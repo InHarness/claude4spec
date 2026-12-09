@@ -1,6 +1,7 @@
 import path from 'node:path';
 import matter from 'gray-matter';
 import type { GitShadow } from '../../shared/git.js';
+import { isPlanArtifactKind } from '../../shared/runs.js';
 import type { GitRepoRoot } from '../services/git.js';
 import { homeRunsDir } from '../workspace/home-workspace.js';
 import {
@@ -708,8 +709,8 @@ async function planHint(
 ): Promise<string | null> {
   // 2.1.68: no hint for a superseded shadow.
   if (view.outcome !== 'done' || !shadow?.accepted || shadow.supersededBy) return null;
-  // 2.1.116 (`get-run` `zachowanie`): only for an artifact of kind `plan` in the task.
-  if (artifact?.artifactKind !== 'plan') return null;
+  // 2.1.116 (`get-run` `zachowanie`): only for a plan artifact in the task — 2.1.129 kind `plans`, `plan` in older tasks.
+  if (!artifact || !isPlanArtifactKind(artifact.artifactKind)) return null;
   // 2.1.110: no hint when the shadow carried the input plan's flag — accepting it marked the plan.
   if (await shadowCarriedPlanFlag(deps, artifact, tip, baseSha)) return null;
   return PLAN_HINT;

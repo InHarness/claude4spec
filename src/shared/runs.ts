@@ -82,12 +82,26 @@ export interface RemoteRunTask {
 
 /** The input artifact of a {@link RemoteRunTask}. */
 export interface RemoteRunTaskArtifact {
-  /** The artifact kind, e.g. `plan` or `brief`. */
+  /**
+   * The artifact kind: 2.1.129 (M66 `zayvd1h0`) the artifact-kind key of the
+   * description's input, e.g. `plans` or `briefs`; an older task or registry
+   * row may still carry the singular kind (`plan`, `brief`).
+   */
   kind: string;
   /** The artifact's project: the `id` of its `workspace.json` record. */
   projectId: string;
   /** The artifact file's path relative to the root of its kind in the artifact's project; a plan: file name with `.md`, no `/`. */
   path: string;
+}
+
+/**
+ * 2.1.129 (M66 `zayvd1h0`) — is the artifact kind of a Remote Run's task (or
+ * of its registry row) a plan? Read by its root kind, as the order resolves
+ * the artifact's root: the artifact-kind key `plans`, and the singular `plan`
+ * of older tasks and rows.
+ */
+export function isPlanArtifactKind(kind: string | null | undefined): boolean {
+  return kind === 'plans' || kind === 'plan';
 }
 
 /**

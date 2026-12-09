@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WORKFLOW_REGISTRY, workflowDeclarationProblems } from '../workflows/registry.js';
 import { validateWorkflowResult } from '../workflows/role-results.js';
 import { nextWorkflowRunId } from '../workflows/start.js';
-import { resolveWorkflowInput } from '../workflows/input-resolution.js';
+import { resolveDescriptionInput } from '../workflows/input-resolution.js';
 import { roleQuestionReason } from '../workflows/loop.js';
 import { describedNodes } from '../workflows/description.js';
 import type { WorkflowRole, WorkflowStartContext } from '../workflows/declaration.js';
@@ -127,14 +127,15 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
   });
 
   it('[section:zz8f1kjj] 2.1.121: the input is `{ projectId: the current project, path }`; another project is a mismatch', () => {
-    const at = { projectId: 'code', registry: WORKFLOW_REGISTRY };
-    expect(resolveWorkflowInput(at, { workflow: 'brief-implementation', artifact: '2-1-120-to-2-1-121.md' })).toEqual({
-      kind: 'brief',
+    // 2.1.129 (M66 `zayvd1h0`): by the description's `inputs` — a brief of the run project.
+    const desc = { inputs: { brief: { type: 'artifact' as const, kind: 'briefs', project: 'run' as const } } };
+    expect(resolveDescriptionInput('brief-implementation', desc, 'code', { artifact: '2-1-120-to-2-1-121.md' })).toEqual({
+      kind: 'briefs',
       projectId: 'code',
       path: '2-1-120-to-2-1-121.md',
     });
-    expect(() => resolveWorkflowInput(at, { workflow: 'brief-implementation', artifact: 'b.md', artifactProjectId: 'app-spec' })).toThrow(
-      /current project/,
+    expect(() => resolveDescriptionInput('brief-implementation', desc, 'code', { artifact: 'b.md', artifactProjectId: 'app-spec' })).toThrow(
+      /run project/,
     );
   });
 

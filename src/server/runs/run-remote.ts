@@ -2,14 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { GitCommitResult, GitPublishResult, GitUpstreamPathResult } from '../../shared/git.js';
 import { STEP_START, TRAILER_STEP, TRAILER_WORKFLOW_RUN } from '../../shared/workflow-runs.js';
-import { WORKFLOW_REGISTRY } from '../workflows/registry.js';
-import { newWorkflowRunIdOf } from '../workflows/start.js';
+import { newWorkflowRunIdOf, workflowRunBaseId } from '../workflows/start.js';
 import type { GitRepoRoot } from '../services/git.js';
 import type { RunnerHostStatus } from '../../shared/runner-hosts.js';
 import { REMOTE_RUN_TASK_VERSION, type RemoteRunTask, type RemoteRunTaskArtifact } from '../../shared/runs.js';
 import { ARTIFACT_ROOT_KIND, type ArtifactKind } from '../services/artifact-registry.js';
-import { resolveWorkflowInput, WorkflowInputInvalidError } from '../workflows/input-resolution.js';
-import { executingDeclaration, resolveNewRunDescription } from '../workflows/run-description.js';
+import { resolveWorkflowInput, WorkflowInputRefusalError } from '../workflows/input-resolution.js';
 import type { WorkflowDescriptionSource } from '../workflows/workflow-candidates.js';
 import { readRemoteRunTask, remoteRunTaskColumns, type RemoteRunRegistry } from './remote-run-registry.js';
 import { newRunId } from './run-id.js';
@@ -934,8 +932,6 @@ export interface ResolvedOrderInput {
   projectId: string;
   /** 2.1.129: the id of the Workflow project. */
   workflow: string;
-  /** 2.1.129: the engine declaration that executes the description (the start trailers' run id). */
-  engineWorkflow: string;
   /** 2.1.129: the latest release of the Workflow project and its marker sha. */
   release: string | null;
   releaseSha: string;
@@ -964,14 +960,8 @@ const INPUT_HINT = 'name a Workflow project of the registry and an artifact its 
  * start's reasons — `WORKFLOW_NOT_RELEASED`, `RELEASE_CONTENT_UNAVAILABLE`,
  * `WORKFLOW_DESCRIPTION_INVALID`, `WORKFLOW_UNAVAILABLE` (with its node and
  * value). An id that is no Workflow project of the workspace is an input the
- * engine does not resolve (`WORKFLOW_INPUT_INVALID`). The artifact's kind and
- * file come from the declaration that executes the description.
- *
- * ASSUMPTION:dev-12901 — a released, available description no declaration of
- * this engine executes (the local start's transitional `501
- * WORKFLOW_ENGINE_UNSUPPORTED`) has no artifact rule and no run id for the
- * start trailers, so it is an input the engine does not resolve:
- * `WORKFLOW_INPUT_INVALID`.
+ * engine does not resolve (`WORKFLOW_INPUT_INVALID`). The artifact's kind key
+ * and file come from the description's one `inputs` entry.
  */
 async function resolveOrderInput(
   deps: RunRemoteDeps,
@@ -979,17 +969,22 @@ async function resolveOrderInput(
   workflowProject: string,
   artifact: string,
 ): Promise<ResolvedOrderInput> {
-  if (!deps.workflowSource) {
-    return fail(
-      'WORKFLOW_INPUT_INVALID',
-      `Workflow ${JSON.stringify(workflowProject)} is not in the workflow registry: no Workflow project can be read here.`,
-      INPUT_HINT,
-    );
-  }
   const capabilities = deps.capabilitiesOf?.(projectId) ?? EVERY_CAPABILITY;
-  const resolved = await resolveNewRunDescription(deps.workflowSource, workflowProject, { kind: 'latest' }, capabilities);
-  if (!resolved.ok) {
-    const { code, message, node, value } = resolved.refusal;
+  try {
+    const input = await resolveWorkflowInput(
+      { projectId, capabilities, ...(deps.workflowSource ? { source: deps.workflowSource } : {}) },
+      { workflow: workflowProject, artifact, artifactProjectId: projectId },
+    );
+    return {
+      projectId,
+      workflow: workflowProject,
+      release: input.release,
+      releaseSha: input.releaseSha,
+      artifact: { kind: input.kind, projectId: input.projectId, path: input.path },
+    };
+  } catch (err) {
+    if (!(err instanceof WorkflowInputRefusalError)) throw err;
+    const { code, message, node, value } = err;
     switch (code) {
       case 'WORKFLOW_NOT_RELEASED':
         return fail(code, message, 'release the Workflow project before it can run remotely');
@@ -1002,35 +997,8 @@ async function resolveOrderInput(
           ...(value !== undefined ? { value } : {}),
         });
       default:
-        // `WORKFLOW_NOT_FOUND`: an id that is no Workflow project of the workspace.
         return fail('WORKFLOW_INPUT_INVALID', message, INPUT_HINT);
     }
-  }
-  const { description, release, releaseSha } = resolved.value;
-  if (!releaseSha) {
-    return fail('RELEASE_CONTENT_UNAVAILABLE', `The release marker of Workflow project ${JSON.stringify(workflowProject)} cannot be read.`);
-  }
-  const decl = executingDeclaration(description, capabilities, WORKFLOW_REGISTRY);
-  if (!decl) {
-    return fail(
-      'WORKFLOW_INPUT_INVALID',
-      `Workflow ${JSON.stringify(workflowProject)} is available, but this engine cannot execute its description yet.`,
-      INPUT_HINT,
-    );
-  }
-  try {
-    const input = resolveWorkflowInput({ projectId }, { workflow: decl.workflow.name, artifact, artifactProjectId: projectId });
-    return {
-      projectId,
-      workflow: workflowProject,
-      engineWorkflow: decl.workflow.name,
-      release,
-      releaseSha,
-      artifact: { kind: input.kind, projectId: input.projectId, path: input.path },
-    };
-  } catch (err) {
-    if (err instanceof WorkflowInputInvalidError) return fail('WORKFLOW_INPUT_INVALID', err.message, INPUT_HINT);
-    throw err;
   }
 }
 
@@ -1063,38 +1031,31 @@ function orderSettings(raw: unknown): Record<string, string> | undefined {
 
 /**
  * The absolute directory of the root of an artifact kind in a project: the
- * project's `.claude4spec/<root kind>/` (`plans` for a plan, `briefs` for a
- * brief), with the directories the workspace reading gives for the plans and
- * the briefs.
+ * project's `.claude4spec/<root kind>/`, with the directories the workspace
+ * reading gives for the plans and the briefs. 2.1.129 (M66 `zayvd1h0`): a
+ * first order's kind is the artifact-kind key of the description's input
+ * (`plans`, `briefs`, `patches`); the task of an older parent may still carry
+ * the singular kind (`plan`, `brief`, `patch`), read as its root kind.
  */
 function artifactRootOf(project: ReturnType<RunRemoteDeps['projects']>[number], kind: string): string {
-  if (kind === 'plan') return project.plansRoot;
-  if (kind === 'brief' && project.briefsRoot !== undefined) return project.briefsRoot;
-  const rootKind = Object.hasOwn(ARTIFACT_ROOT_KIND, kind) ? ARTIFACT_ROOT_KIND[kind as ArtifactKind] : `${kind}s`;
+  const rootKind = Object.hasOwn(ARTIFACT_ROOT_KIND, kind) ? ARTIFACT_ROOT_KIND[kind as ArtifactKind] : kind;
+  if (rootKind === 'plans') return project.plansRoot;
+  if (rootKind === 'briefs' && project.briefsRoot !== undefined) return project.briefsRoot;
   return path.join(path.dirname(project.plansRoot), rootKind);
 }
 
 /**
  * 2.1.122 (M55 `co15xdon` step 3, M66 `1rjdg8u6`) — the id of the run a first
  * order starts, by the rule of a new run's id the local start uses
- * ({@link newWorkflowRunIdOf}): the declaration's id of the artifact, and with
- * `forceNew` the first free `<id>-2`, `<id>-3`, … among the run files of the
- * `workflow-runs` root of the Remote Run's project. `null` for a workflow
- * outside the registry (the input resolution refuses one before this step).
+ * ({@link newWorkflowRunIdOf}): 2.1.129 the input artifact's file name without
+ * its extension, and with `forceNew` the first free `<id>-2`, `<id>-3`, … among
+ * the run files of the `workflow-runs` root of the Remote Run's project.
  */
-function startRunIdOf(
-  deps: RunRemoteDeps,
-  projectId: string,
-  workflow: string,
-  artifact: RemoteRunTaskArtifact,
-  forceNew: boolean,
-): string | null {
-  const decl = WORKFLOW_REGISTRY.get(workflow);
-  if (!decl) return null;
+function startRunIdOf(deps: RunRemoteDeps, projectId: string, artifact: RemoteRunTaskArtifact, forceNew: boolean): string {
   const project = deps.projects().find((p) => p.id === projectId);
   const dir = project ? (project.workflowRunsRoot ?? path.join(path.dirname(project.plansRoot), 'workflow-runs')) : null;
-  if (dir === null) return decl.workflow.runId(artifact);
-  return newWorkflowRunIdOf(decl, artifact, { rootId: 'workflow-runs', dir }, forceNew);
+  if (dir === null) return workflowRunBaseId(artifact);
+  return newWorkflowRunIdOf(artifact, { rootId: 'workflow-runs', dir }, forceNew);
 }
 
 export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Promise<RunRemoteResult> {
@@ -1342,8 +1303,8 @@ async function prepareOrder(
   // as the local start — the input's file name without its extension, and with `new` the first
   // free `-2`, `-3` among the project's run files — so the start trailers name the run the runner's
   // `c4s run-workflow` (with `--new` when `new`) then executes.
-  const runId = startRunIdOf(deps, projectId, task.engineWorkflow, artifact, input.new === true);
-  const trailers: Record<string, string> = { ...(runId ? { [TRAILER_WORKFLOW_RUN]: runId } : {}), [TRAILER_STEP]: STEP_START };
+  const runId = startRunIdOf(deps, projectId, artifact, input.new === true);
+  const trailers: Record<string, string> = { [TRAILER_WORKFLOW_RUN]: runId, [TRAILER_STEP]: STEP_START };
   // The project of the run (`projectId`), not necessarily the thread's: its own `commitProject`.
   // ASSUMPTION:dev-12101 — a project without a git service in this process (its context not built)
   // cannot be committed as a whole, so the order is refused like a failed commit, before the push.

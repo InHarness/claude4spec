@@ -56,6 +56,7 @@ import { homeRunsDir } from '../workspace/home-workspace.js';
 import { RUN_RECORD_FILE } from '../runs/run-read.js';
 import { runIdOfShadow } from '../runs/run-record-proposals.js';
 import { readRemoteRunTask } from '../runs/remote-run-registry.js';
+import { isPlanArtifactKind } from '../../shared/runs.js';
 
 /**
  * 2.1.121 (M56 L13 `n8q4uesw`): one root of a project's registry, as the
@@ -263,7 +264,7 @@ function recordPlan(
   workspaceProjectIds: ReadonlySet<string>,
 ): { projectId: string; path: string } | null {
   const task = recordTask(text);
-  if (!task || task.artifactKind !== 'plan') return null;
+  if (!task || !isPlanArtifactKind(task.artifactKind)) return null;
   const { projectId, artifactProjectId, artifactPath } = task;
   if (projectId === null || artifactProjectId !== projectId || artifactPath === null) return null;
   if (artifactPath.includes('/') || !artifactPath.endsWith('.md')) return null;
@@ -338,7 +339,7 @@ function splitHeader(text: string): { header: Record<string, unknown>; body: str
  */
 function planTaskRun(text: string | null): { projectId: string | null } | null {
   const task = recordTask(text);
-  if (!task || task.artifactKind !== 'plan') return null;
+  if (!task || !isPlanArtifactKind(task.artifactKind)) return null;
   return { projectId: task.projectId };
 }
 

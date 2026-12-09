@@ -31,7 +31,7 @@ export interface RemoteRunRow {
   projectId: string | null;
   /** `task.workflow`. */
   workflow: string | null;
-  /** `task.artifact.kind`, e.g. `plan` or `brief`. */
+  /** `task.artifact.kind`: 2.1.129 the artifact-kind key, e.g. `plans` or `briefs`; an older row may carry `plan` or `brief`. */
   artifactKind: string | null;
   /** `task.artifact.projectId` — may differ from `projectId`. */
   artifactProjectId: string | null;

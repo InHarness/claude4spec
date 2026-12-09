@@ -64,7 +64,7 @@ const briefTask = (briefPath = 'b1.md', projectId = 'spec') => ({
   version: 1,
   projectId,
   workflow: 'brief-implementation',
-  artifact: { kind: 'brief', projectId, path: briefPath },
+  artifact: { kind: 'briefs', projectId, path: briefPath },
 });
 
 /** The real git of the fixture behind a plain object, with some primitives replaced. */
@@ -151,7 +151,7 @@ describe('run_remote (M55)', () => {
     const result = await run(fx.deps(), {});
     const { body } = put();
     const task = body.task as { projectId: string; workflow: string; artifact: { kind: string; projectId: string; path: string } };
-    expect(task.artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
+    expect(task.artifact).toEqual({ kind: 'plans', projectId: 'app', path: 'p1.md' });
     // Not repository- or home-relative (ws/app/plans/p1.md, app/plans/p1.md).
     expect(body.home).toBe('ws');
     // <plans directory of the project>/<artifact.path> is the plan file.
@@ -164,7 +164,7 @@ describe('run_remote (M55)', () => {
     await fx.pushAll('add project docs');
     stub.requests.length = 0;
     await run(fx.deps(), { projectId: 'docs' });
-    expect((put().body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plan', projectId: 'docs', path: 'p1.md' });
+    expect((put().body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plans', projectId: 'docs', path: 'p1.md' });
     expect(fs.existsSync(path.join(docs.plansDir, 'p1.md'))).toBe(true);
   });
 
@@ -175,7 +175,7 @@ describe('run_remote (M55)', () => {
     }
     expect(stub.requests).toHaveLength(0);
     await run(fx.deps(), {});
-    expect(put().body.task).toMatchObject({ projectId: 'app', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
+    expect(put().body.task).toMatchObject({ projectId: 'app', artifact: { kind: 'plans', projectId: 'app', path: 'p1.md' } });
   });
 
   it('[ac:ac-zlecenie-z-promptem-bez-parametru-pro] [ac:ac-run-remote-z-parametrem-prompt-konczy] [ac:ac-run-remote-z-wejsciem-prompt-bez-para] a call with `prompt` or `planPath` — with or without a workflow — ends with INVALID_ARGS before the registry row and the PUT', async () => {
@@ -208,7 +208,7 @@ describe('run_remote (M55)', () => {
         '--handoff',
         RESULT_FILE_MARKER,
       ]);
-      expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
+      expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plans', projectId: 'app', path: 'p1.md' } });
     });
 
     it('[ac:ac-zlecenie-remote-runu-z-new-niesie-new] `new` goes to the command as `--new`; 2.1.121: no `--input-project` — the artifact lies in the project of `--project`', async () => {
@@ -304,7 +304,7 @@ describe('run_remote (M55)', () => {
         thread_project_id: 'app',
         project_id: 'app',
         workflow: 'plan-execution',
-        artifact_kind: 'plan',
+        artifact_kind: 'plans',
         artifact_project_id: 'app',
         artifact_path: 'p1.md',
         resume_id: null,
@@ -318,7 +318,7 @@ describe('run_remote (M55)', () => {
         thread_id: 't1',
         thread_project_id: 'app',
         project_id: 'docs',
-        artifact_kind: 'plan',
+        artifact_kind: 'plans',
         artifact_project_id: 'docs',
         artifact_path: 'p1.md',
       });
@@ -497,7 +497,7 @@ describe('run_remote (M55)', () => {
     const { body } = put();
     expect(body.baseSha).toBe(await fx.upstreamTip());
     expect(body.repo).toBe(fx.bare);
-    expect((body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
+    expect((body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plans', projectId: 'app', path: 'p1.md' });
     expect(fx.rows()).toEqual([{ run_id: result.runId, host_id: 'h_a' }]);
   });
 
@@ -516,7 +516,7 @@ describe('run_remote (M55)', () => {
     const tip = await fx.upstreamTip();
     expect((await git(['show', '--name-only', '--format=', tip], fx.bare)).split('\n')).toContain('ws/app/plans/p3.md');
     expect(put().body.baseSha).toBe(tip);
-    expect((put().body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'p3.md' });
+    expect((put().body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plans', projectId: 'app', path: 'p3.md' });
     expect(put().body.command).toContain('p3.md');
     expect(await git(['status', '--porcelain'], fx.repo)).not.toContain('ws/app/plans/p3.md');
     expect(await git(['status', '--porcelain'], fx.repo)).not.toContain('ws/app/pages/index.md');
@@ -641,7 +641,7 @@ describe('run_remote (M55)', () => {
     it('[entity:run-remote] brief-implementation is ordered on the agent\'s channel like any workflow — no parent needed; the row carries the calling thread', async () => {
       const result = await run(fx.deps(), { ...BRIEF });
       expect(put().body.task).toEqual(briefTask());
-      expect(fx.fullRow(result.runId)).toMatchObject({ thread_id: 't1', thread_project_id: 'app', project_id: 'spec', workflow: 'brief-implementation', artifact_kind: 'brief' });
+      expect(fx.fullRow(result.runId)).toMatchObject({ thread_id: 't1', thread_project_id: 'app', project_id: 'spec', workflow: 'brief-implementation', artifact_kind: 'briefs' });
     });
 
     it('[ac:ac-narzedzie-run-remote-z-agent-brief-im] `agent: brief-implementation` without fromRunId (and without a brief) ends with INVALID_ARGS — no push, no row, no PUT', async () => {
@@ -956,7 +956,7 @@ describe('run_remote (M55)', () => {
     // plan-execution takes the plan of the Remote Run's project — docs, not the thread's.
     expect((await refusal(run(fx.deps(), { artifact: 'only-in-app.md', projectId: 'docs' }))).code).toBe('WORKFLOW_INPUT_INVALID');
     const result = await run(fx.deps(), { projectId: 'docs' });
-    expect((put().body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plan', projectId: 'docs', path: 'p1.md' });
+    expect((put().body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plans', projectId: 'docs', path: 'p1.md' });
     expect(fx.fullRow(result.runId)).toMatchObject({ project_id: 'docs', artifact_project_id: 'docs', artifact_path: 'p1.md' });
     expect(fs.existsSync(path.join(docs.plansDir, 'p1.md'))).toBe(true);
   });
@@ -998,7 +998,7 @@ describe('run_remote (M55)', () => {
     await run(deps, { artifact: 'plan.md' });
     const { body } = put();
     expect(body.home).toBe('ws');
-    expect((body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'plan.md' });
+    expect((body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plans', projectId: 'app', path: 'plan.md' });
     // The publication and the upstream check took the file's repository path.
     expect(body.baseSha).toBe(await fx.upstreamTip());
   });
@@ -2195,7 +2195,7 @@ describe('run_remote of a Workflow project\'s latest release (M55 2.1.129)', () 
     expect(fx.fullRow(result.runId)).toMatchObject({
       project_id: 'app',
       workflow: 'plan-execution',
-      artifact_kind: 'plan',
+      artifact_kind: 'plans',
       artifact_project_id: 'app',
       artifact_path: 'p1.md',
       task_version: 1,

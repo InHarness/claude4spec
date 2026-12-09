@@ -66,13 +66,13 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
       '--handoff',
       RESULT_FILE_MARKER,
     ]);
-    expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'brief-implementation', artifact: { kind: 'brief', projectId: 'app', path: 'b1.md' } });
+    expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'brief-implementation', artifact: { kind: 'briefs', projectId: 'app', path: 'b1.md' } });
     expect(body.private).toEqual({ version: 1, projects: [] });
     // `arzrwkiq` (2.1.116): without `timeoutMinutes` no field — the host's default.
     expect(body).not.toHaveProperty('timeoutMinutes');
     // The window has no thread: the registry row carries the task, no thread.
     expect(fx.fullRow(data.runId as string)).toMatchObject({ thread_id: null, thread_project_id: null, project_id: 'app', workflow: 'brief-implementation' });
-    expect(fx.registry.get(data.runId as string)).toMatchObject({ artifactKind: 'brief', artifactProjectId: 'app', artifactPath: 'b1.md', taskVersion: 1 });
+    expect(fx.registry.get(data.runId as string)).toMatchObject({ artifactKind: 'briefs', artifactProjectId: 'app', artifactPath: 'b1.md', taskVersion: 1 });
   });
 
   it('[ac:ac-post-api-runs-z-polem-inputprojectid] [entity:remote-run-request] a body with `inputProjectId` ends with 400 INVALID_ARGS — no push, no row, no PUT', async () => {
@@ -137,13 +137,13 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
       '--handoff',
       RESULT_FILE_MARKER,
     ]);
-    expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
+    expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plans', projectId: 'app', path: 'p1.md' } });
     expect(body).not.toHaveProperty('timeoutMinutes');
     expect(fx.fullRow(data.runId as string)).toMatchObject({
       thread_id: null,
       project_id: 'app',
       workflow: 'plan-execution',
-      artifact_kind: 'plan',
+      artifact_kind: 'plans',
       artifact_project_id: 'app',
       artifact_path: 'p1.md',
     });

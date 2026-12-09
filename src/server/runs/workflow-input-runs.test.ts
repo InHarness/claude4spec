@@ -118,6 +118,18 @@ describe('listWorkflowInputRuns (get-api-workflow-runs `runs`)', () => {
     expect(await listWorkflowInputRuns(deps({ projectId: 'code', registry, inputKinds: () => new Set() }))).toEqual([]);
   });
 
+  it('[entity:get-api-workflow-runs] [section:zayvd1h0] 2.1.129: a Remote Run ordered with the artifact-kind key (`briefs`) is listed for the declared input kind `brief`; another kind (`patches`) is not', async () => {
+    const RUN_C = '01jb3k9x7q2m4n5p6r8s0t1v2c';
+    const RUN_E = '01jb3k9x7q2m4n5p6r8s0t1v2e';
+    const registry = () =>
+      registryWith([
+        { ...briefRow(RUN_C, 'code', 'b1.md', '2026-12-02T00:00:00.000Z'), artifactKind: 'briefs' },
+        { ...briefRow(RUN_E, 'code', 'x.md', '2026-12-03T00:00:00.000Z'), workflow: 'other', artifactKind: 'patches' },
+      ]);
+    const runs = await listWorkflowInputRuns(deps({ projectId: 'code', registry, inputKinds: () => new Set(['brief']) }));
+    expect(runs.map((r) => [r.runId, r.input])).toEqual([[RUN_C, { kind: 'briefs', projectId: 'app-spec', path: 'b1.md' }]]);
+  });
+
   it('gives no Runs without a workspace home, or for another project', async () => {
     expect(await listWorkflowInputRuns(deps({ workspace: () => ({}) }))).toEqual([]);
     expect(await listWorkflowInputRuns(deps({ projectId: 'other' }))).toEqual([]);

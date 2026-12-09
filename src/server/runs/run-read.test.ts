@@ -191,6 +191,17 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect(unmarked.hint).toBe(PLAN_HINT);
     });
 
+    it('[entity:get-run] (2.1.129) a task whose artifact carries the artifact-kind key `plans` gets the plan-marking hint after its shadow is accepted', async () => {
+      register();
+      const task = { ...TASK, artifact: { ...TASK.artifact, kind: 'plans' } };
+      const sha = await fx.pushRunRecord(RUN, record({ outcome: 'done', task }), { 'ws/app/pages/run.md': '# by the Run\n' });
+      await fx.acceptShadow(RUN);
+      stub.reply = () => ({ status: 200, body: runBody({ resultSha: sha, task }) });
+      const result = await getRun(deps, { runId: RUN });
+      expect(result.shadow).toEqual({ id: `${RUN}/work`, visible: false, accepted: true });
+      expect(result.hint).toBe(PLAN_HINT);
+    });
+
     it('[ac:ac-get-run-z-nieznanym-powodem-podaje-og] get_run with a reason this master does not know reports the general outcome, without the reason', async () => {
       register();
       stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason: 'quantum-flux', handoff: undefined }) });

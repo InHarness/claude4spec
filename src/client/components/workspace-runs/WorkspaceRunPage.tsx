@@ -24,6 +24,7 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { RUNNER_HOSTS_QUERY_KEY, runnerHostsApi } from '../../lib/runner-hosts.js';
 import { workspaceRunsApi, type RemoteRunRow } from '../../lib/workspace-runs-api.js';
+import { isPlanArtifactKind } from '../../../shared/runs.js';
 import { shortRunId, workspaceRunHref, workspaceRunsHref } from '../../lib/workspace-shadows.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { openModal } from '../../ui/events.js';
@@ -273,7 +274,7 @@ function RunDetails({ row, hostLabel }: { row: RemoteRunRow; hostLabel: string }
         {row.artifact && (
           <div className="flex flex-wrap gap-2" data-testid="run-input">
             <span style={MUTED_STYLE}>Input</span>
-            {row.artifact.kind === 'plan' ? (
+            {isPlanArtifactKind(row.artifact.kind) ? (
               <a
                 href={remoteRunPlanHref(row.artifact)}
                 target="_blank"

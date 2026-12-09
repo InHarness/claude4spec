@@ -24,6 +24,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { RUNNER_HOSTS_QUERY_KEY, runnerHostsApi } from '../../lib/runner-hosts.js';
 import { workspaceRunsApi, type RemoteRunRow, type WorkspaceRunsPage as RunsWindow } from '../../lib/workspace-runs-api.js';
+import { isPlanArtifactKind } from '../../../shared/runs.js';
 import { type WorkspaceRunsShow, shortRunId, workspaceRunHref } from '../../lib/workspace-shadows.js';
 import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
@@ -321,7 +322,7 @@ function RunIdCell({ row }: { row: RemoteRunRow }) {
 function InputCell({ row }: { row: RemoteRunRow }) {
   const artifact = row.artifact;
   if (!artifact) return <div data-testid="run-input" />;
-  if (artifact.kind === 'plan') {
+  if (isPlanArtifactKind(artifact.kind)) {
     return (
       <div className="break-all" data-testid="run-input">
         <a href={remoteRunPlanHref(artifact)} target="_blank" rel="noopener noreferrer" style={LINK_STYLE}>

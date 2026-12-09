@@ -158,7 +158,7 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
     expect(body.runId).toMatch(RUN_ID_PATTERN);
     expect(body.host).toEqual({ id: 'a', name: 'name-a' });
     const order = stub.requests[0]!.body;
-    expect(order.task).toEqual({ version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
+    expect(order.task).toEqual({ version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plans', projectId: 'app', path: 'p1.md' } });
     expect(order.command).toEqual([
       'c4s',
       'run-workflow',
@@ -814,7 +814,7 @@ describe('job:M55 — ordering a Run from the chat and reporting it (through the
     expect(ordered.body.host).toEqual({ id: 'a', name: 'name-a' });
     const order = stub.requests[0]!;
     expect(order).toMatchObject({ method: 'PUT', url: `/runs/${runId}` });
-    expect(order.body.task).toMatchObject({ projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
+    expect(order.body.task).toMatchObject({ projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plans', projectId: 'app', path: 'p1.md' } });
     expect(order.body).not.toHaveProperty('agent');
     expect(order.body).not.toHaveProperty('input');
     // The master remembers on which host the Run runs.

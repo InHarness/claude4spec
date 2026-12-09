@@ -1,5 +1,6 @@
 import type { RemoteRunRegistry } from './remote-run-registry.js';
 import type { RunRemoteHost } from './run-remote.js';
+import { ARTIFACT_ROOT_KIND, type ArtifactKind } from '../services/artifact-registry.js';
 import {
   WORKFLOW_INPUT_RUN_STATE_UNKNOWN,
   type WorkflowInputRunRow,
@@ -14,6 +15,16 @@ export interface WorkflowInputRunState {
 
 /** A Run in this state never moves again, so its state is not read again. */
 const FINAL_STATES: readonly string[] = ['finished'];
+
+/**
+ * 2.1.129 (M66 `zayvd1h0`) — the root kind of an artifact kind, as the order
+ * resolves the artifact's root: a registry row of a new order carries the
+ * artifact-kind key (`plans`, `briefs`), an older row and a workflow's
+ * declared input the singular kind (`plan`, `brief`); both read as one root.
+ */
+function rootKindOf(kind: string): string {
+  return Object.hasOwn(ARTIFACT_ROOT_KIND, kind) ? ARTIFACT_ROOT_KIND[kind as ArtifactKind] : kind;
+}
 
 /**
  * 2.1.113 — endpoint `get-api-workflow-runs`: the Runs whose input is a
@@ -61,10 +72,11 @@ export async function listWorkflowInputRuns(deps: WorkflowInputRunsDeps): Promis
     // 2.1.116 (`gsw1z1h3`): the input is the row's artifact (kind, project, path), whatever its kind;
     // the registry gives the rows newest first.
     // 2.1.116 (`get-api-workflow-runs`): only an artifact that is a workflow input of this project.
-    const kinds = deps.inputKinds?.();
+    const declared = deps.inputKinds?.();
+    const kinds = declared ? new Set([...declared].map(rootKindOf)) : undefined;
     rows = registry
       .listArtifactRuns(deps.projectId)
-      .filter((row) => !kinds || kinds.has(row.artifactKind))
+      .filter((row) => !kinds || kinds.has(rootKindOf(row.artifactKind)))
       .map((row) => ({
         runId: row.runId,
         hostId: row.hostId,
