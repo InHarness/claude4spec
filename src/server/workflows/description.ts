@@ -28,11 +28,14 @@
  *    the template of every role is checked by {@link roleTemplateAllNodesProblems}
  *    — in a role declaration the roles are the nodes, so `all.nodes.<id>` must
  *    name a declared role, with no precedence required;
- *  - evaluation (`./loop.ts`, the first message of every role thread): the
- *    run file gives the instances finished so far ({@link runFileNodeInstances})
- *    and {@link renderAllNodesPlaceholders} fills the role's instruction.
+ *  - evaluation (2.1.129, M66 `metjxutm`): {@link runNodeInstances} reads the
+ *    node instances of the run file (`nodes`) in execution order;
+ *    {@link resolvePath} gives the value of a path of every root from the
+ *    place of the reading instance, {@link renderTemplate} fills `{{path}}`
+ *    and `{{#path}}…{{/path}}` of `prompt`, `subject`, `question` and `args`,
+ *    and {@link evaluatePredicate} decides `branch` and `where`.
  */
-import { workflowStepsInOrder, type WorkflowRunFile } from '../../shared/workflow-runs.js';
+import type { WorkflowInstancePath, WorkflowNodeInstanceState, WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowRole } from './declaration.js';
 
 /** A path string of the description (`#/$defs/path`). */
@@ -482,8 +485,8 @@ export interface WorkflowNodeInstance {
   nodeId: string;
   /** The instance path through the containers, e.g. `waves[0]/units[2]/builder` — the instance's key. */
   path: string;
-  /** Only `finished` instances are read; anything else has not finished before the read. */
-  status: 'finished' | 'running' | 'waiting' | 'failed' | string;
+  /** Only `done` instances are read; anything else has not finished before the read. */
+  status: WorkflowNodeInstanceState['status'] | string;
   /** The accepted result of a finished instance. */
   result?: Readonly<Record<string, unknown>> | null;
 }
@@ -500,7 +503,7 @@ export interface WorkflowNodeInstance {
 export function evaluateAllNodes(instances: readonly WorkflowNodeInstance[], nodeId: string, field: string): unknown[] {
   const latest = new Map<string, Readonly<Record<string, unknown>> | null | undefined>();
   for (const inst of instances) {
-    if (inst.nodeId !== nodeId || inst.status !== 'finished') continue;
+    if (inst.nodeId !== nodeId || inst.status !== 'done') continue;
     // Map keeps the first insertion's place; a later set replaces only the value.
     latest.set(inst.path, inst.result);
   }
@@ -515,41 +518,213 @@ export function evaluateAllNodes(instances: readonly WorkflowNodeInstance[], nod
   return out;
 }
 
+/** One segment of an instance path: a node id and, for the iteration of a container, its index. */
+export interface InstancePathSegment {
+  id: string;
+  index: number | null;
+}
+
 /**
- * The node instances a run file records, in execution order, for a role
- * declaration: every step whose writing role handed an accepted result is one
- * finished instance of that role (the role its own field `role` names, else
- * the first writing role), keyed by the step id — a round of fixes replaces
- * the step's result, so the instance counts once with its last result; the
- * accepted whole assessment is one finished instance of the whole-assessing
- * role. A step not run yet, or one whose writer stopped early, adds nothing.
+ * The segments of an instance path (M66 `vhzwphy5`): node ids joined by `/`,
+ * an iteration of a container with its index in brackets —
+ * `stages[1]/executor` → `[{ id: 'stages', index: 1 }, { id: 'executor', index: null }]`.
  */
-export function runFileNodeInstances(
-  roles: readonly Pick<WorkflowRole, 'name' | 'kind'>[],
-  file: Pick<WorkflowRunFile, 'steps'> & { wholeResult?: Record<string, unknown> | null },
-): WorkflowNodeInstance[] {
-  const writers = roles.filter((r) => r.kind === 'writing');
+export function parseInstancePath(path: WorkflowInstancePath): InstancePathSegment[] {
+  if (!path) return [];
+  return path.split('/').map((seg) => {
+    const m = /^(.*)\[(\d+)\]$/.exec(seg);
+    return m ? { id: m[1]!, index: Number(m[2]) } : { id: seg, index: null };
+  });
+}
+
+/**
+ * The output of one instance: its `result`, plus the data the engine keeps on
+ * the instance itself — `findings` of a `checks` instance, `round` of a
+ * `loop` instance (M66 `qkwk4tui`); a field of `result` wins.
+ */
+function instanceOutput(state: WorkflowNodeInstanceState): Readonly<Record<string, unknown>> | null {
+  const own: Record<string, unknown> = {};
+  if (state.findings !== undefined) own.findings = state.findings;
+  if (state.round !== undefined) own.round = state.round;
+  if (state.result && typeof state.result === 'object') return { ...own, ...state.result };
+  return Object.keys(own).length > 0 ? own : null;
+}
+
+/**
+ * 2.1.129 (M66 `metjxutm`, `vhzwphy5`): the node instances of the run file,
+ * in execution order — the order `nodes` recorded them in (a key written again
+ * keeps its place, so a repeated instance counts once, with its last result).
+ * The node of an instance is the id of its path's last segment.
+ */
+export function runNodeInstances(file: Pick<WorkflowRunFile, 'nodes'>): WorkflowNodeInstance[] {
   const out: WorkflowNodeInstance[] = [];
-  for (const step of workflowStepsInOrder(file.steps ?? [])) {
-    const result = step.result;
-    if (!result || typeof result !== 'object' || result.status === 'stopped-early') continue;
-    const named = typeof step.fields?.role === 'string' ? writers.find((r) => r.name === step.fields.role) : undefined;
-    const writer = named ?? writers[0];
-    if (!writer) continue;
-    out.push({ nodeId: writer.name, path: step.id, status: 'finished', result });
-  }
-  const whole = roles.find((r) => r.kind === 'whole-assessing');
-  if (whole && file.wholeResult && typeof file.wholeResult === 'object') {
-    out.push({ nodeId: whole.name, path: `whole/${whole.name}`, status: 'finished', result: file.wholeResult });
+  for (const [path, state] of Object.entries(file.nodes ?? {})) {
+    if (!state || typeof state !== 'object') continue;
+    const last = parseInstancePath(path).at(-1);
+    if (!last || !last.id) continue;
+    out.push({ nodeId: last.id, path, status: state.status, result: instanceOutput(state) });
   }
   return out;
 }
 
-/** The value of an `all.nodes.<id>.<field>` path; `undefined` for any other path. */
-export function resolveAllNodesPath(path: string, instances: readonly WorkflowNodeInstance[]): unknown[] | undefined {
-  const parsed = parseAllNodesPath(path);
-  if (!parsed || parsed.segments !== 1) return undefined;
-  return evaluateAllNodes(instances, parsed.nodeId, parsed.field);
+/**
+ * Where a path is read from: the description, the run file, and the path of
+ * the reading instance (`at`). The containers of `at` give the scope: every
+ * bracketed segment is the current iteration of a `forEach` or a pass of a
+ * `loop`. A `forEach`'s `where` reads its own `as` with `at` set to the
+ * iteration it decides (`stages[1]`).
+ */
+export interface WorkflowPathContext {
+  description: Pick<WorkflowDescription, 'inputs' | 'nodes'>;
+  file: Pick<WorkflowRunFile, 'id' | 'input' | 'settings' | 'nodes'>;
+  at: WorkflowInstancePath;
+}
+
+/** One container iteration of the reading place, outermost first. */
+interface ContainerFrame {
+  id: string;
+  index: number;
+  node: WorkflowDescriptionNode | undefined;
+  /** The path of the container instance itself (it holds `items` of a `forEach`). */
+  containerPath: WorkflowInstancePath;
+  /** The path of the current iteration, e.g. `waves[0]/units[2]`. */
+  iterationPath: WorkflowInstancePath;
+}
+
+function nodesById(desc: Pick<WorkflowDescription, 'nodes'>): Map<string, DescribedNode> {
+  const byId = new Map<string, DescribedNode>();
+  for (const d of describedNodes(desc)) if (!byId.has(d.id)) byId.set(d.id, d);
+  return byId;
+}
+
+function containerFrames(at: WorkflowInstancePath, byId: ReadonlyMap<string, DescribedNode>): ContainerFrame[] {
+  const frames: ContainerFrame[] = [];
+  const prefix: string[] = [];
+  for (const seg of parseInstancePath(at)) {
+    if (seg.index !== null) {
+      const iteration = `${seg.id}[${seg.index}]`;
+      frames.push({
+        id: seg.id,
+        index: seg.index,
+        node: byId.get(seg.id)?.node,
+        containerPath: [...prefix, seg.id].join('/'),
+        iterationPath: [...prefix, iteration].join('/'),
+      });
+      prefix.push(iteration);
+    } else {
+      prefix.push(seg.id);
+    }
+  }
+  return frames;
+}
+
+const nearestFrame = (frames: readonly ContainerFrame[], type: 'forEach' | 'loop') => {
+  for (let i = frames.length - 1; i >= 0; i--) if (frames[i]!.node?.type === type) return { frame: frames[i]!, at: i };
+  return null;
+};
+
+/**
+ * The instance path of node `nodeId` in the reader's iterations: each
+ * container of the node takes the reader's current iteration of it
+ * (`indexAt` overrides the index of one frame). `null` when the node's
+ * containers are not the reader's.
+ */
+function instancePathIn(nodeId: string, byId: ReadonlyMap<string, DescribedNode>, frames: readonly ContainerFrame[], indexAt?: { frame: number; index: number }): string | null {
+  const target = byId.get(nodeId);
+  if (!target) return null;
+  const segs: string[] = [];
+  for (let i = 0; i < target.containers.length; i++) {
+    const frame = frames[i];
+    if (!frame || frame.id !== target.containers[i]) return null;
+    const index = indexAt && indexAt.frame === i ? indexAt.index : frame.index;
+    segs.push(`${frame.id}[${index}]`);
+  }
+  segs.push(nodeId);
+  return segs.join('/');
+}
+
+/** One field of a `done` instance's output; `null` when the instance has not finished or lacks it. */
+function doneInstanceField(file: Pick<WorkflowRunFile, 'nodes'>, path: string | null, field: string): unknown {
+  if (path === null) return null;
+  const state = file.nodes?.[path];
+  if (!state || state.status !== 'done') return null;
+  const v = instanceOutput(state)?.[field];
+  return v === undefined ? null : v;
+}
+
+/**
+ * 2.1.129 (M66 `metjxutm`): the value of a path read at `ctx.at`.
+ *  - `input.<name>` — the path of the input artifact when `<name>` is a declared input, else `null`;
+ *  - `run.id` — the run's id;
+ *  - `settings.<key>` — the run file's copy of the key (`commands` — the run's command set), `null` without it;
+ *  - `<as>.<field>` — the field of the current element of the enclosing `forEach` named `as` (`<as>` alone — the element);
+ *  - `$index`, `$isLast`, `$path` — of the nearest `forEach`: the element's position, whether it is the last, the iteration's path;
+ *  - `loop.round` — the pass of the nearest `loop`, from 0;
+ *  - `nodes.<id>.<field>` — the field of the node's instance of the current iteration; `null` before it finished;
+ *  - `previous.nodes.<id>.<field>` — the same from the previous pass of the nearest `loop`; `null` in pass 0;
+ *  - `all.nodes.<id>.<field>` — {@link evaluateAllNodes} over {@link runNodeInstances}.
+ * `undefined` for a path of no root, of a wrong shape, or out of its scope —
+ * the registration rules refuse such a path before any run.
+ */
+export function resolvePath(path: WorkflowDescriptionPath, ctx: WorkflowPathContext): unknown {
+  const [root, ...rest] = path.trim().split('.');
+  const byId = nodesById(ctx.description);
+  const frames = containerFrames(ctx.at, byId);
+  switch (root) {
+    case 'input':
+      if (rest.length !== 1) return undefined;
+      return Object.prototype.hasOwnProperty.call(ctx.description.inputs ?? {}, rest[0]!) ? (ctx.file.input?.path ?? null) : null;
+    case 'run':
+      return rest.length === 1 && rest[0] === 'id' ? ctx.file.id : undefined;
+    case 'settings': {
+      if (rest.length !== 1) return undefined;
+      const v = ctx.file.settings?.[rest[0]!];
+      return v === undefined ? null : v;
+    }
+    case '$index':
+    case '$isLast':
+    case '$path': {
+      if (rest.length !== 0) return undefined;
+      const near = nearestFrame(frames, 'forEach');
+      if (!near) return undefined;
+      if (root === '$index') return near.frame.index;
+      if (root === '$path') return near.frame.iterationPath;
+      const items = ctx.file.nodes?.[near.frame.containerPath]?.items ?? [];
+      return near.frame.index === items.length - 1;
+    }
+    case 'loop': {
+      if (rest.length !== 1 || rest[0] !== 'round') return undefined;
+      const near = nearestFrame(frames, 'loop');
+      return near ? near.frame.index : undefined;
+    }
+    case 'nodes':
+      if (rest.length !== 2) return undefined;
+      return doneInstanceField(ctx.file, instancePathIn(rest[0]!, byId, frames), rest[1]!);
+    case 'previous': {
+      if (rest.length !== 3 || rest[0] !== 'nodes') return undefined;
+      const near = nearestFrame(frames, 'loop');
+      if (!near) return undefined;
+      if (near.frame.index === 0) return null;
+      return doneInstanceField(ctx.file, instancePathIn(rest[1]!, byId, frames, { frame: near.at, index: near.frame.index - 1 }), rest[2]!);
+    }
+    case 'all':
+      if (rest.length !== 3 || rest[0] !== 'nodes') return undefined;
+      return evaluateAllNodes(runNodeInstances(ctx.file), rest[1]!, rest[2]!);
+    default: {
+      if (!root || rest.length > 1) return undefined;
+      let frame: ContainerFrame | undefined;
+      for (let i = frames.length - 1; i >= 0 && !frame; i--) {
+        const n = frames[i]!.node;
+        if (n?.type === 'forEach' && n.as === root) frame = frames[i];
+      }
+      if (!frame) return undefined;
+      const item = ctx.file.nodes?.[frame.containerPath]?.items?.[frame.index];
+      if (rest.length === 0) return item === undefined ? null : item;
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+      const v = (item as Record<string, unknown>)[rest[0]!];
+      return v === undefined ? null : v;
+    }
+  }
 }
 
 /** M66 `metjxutm` rendering: list of scalars → markdown list, objects → JSON block, empty → `''`. */
@@ -567,19 +742,40 @@ export function renderPathValue(value: unknown): string {
 const isEmptyValue = (v: unknown) => v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0);
 
 /**
- * Fills every `all.nodes.<id>.<field>` placeholder of a template from the
- * instances recorded so far: `{{all.nodes.x.f}}` becomes the rendered list
- * (`''` when empty) and a block `{{#all.nodes.x.f}}…{{/all.nodes.x.f}}` stays
- * only when the list is not empty. Placeholders of other roots are left as they are.
+ * 2.1.129 (M66 `metjxutm`): renders a template of `prompt`, `subject`,
+ * `question` or a value of `args` at `ctx.at`. A block
+ * `{{#path}}…{{/path}}` keeps its inner text only for a non-empty value
+ * (blocks nest); `{{path}}` becomes {@link renderPathValue} of the value. A
+ * path {@link resolvePath} does not resolve is left as written.
  */
-export function renderAllNodesPlaceholders(template: string, instances: readonly WorkflowNodeInstance[]): string {
-  const withBlocks = template.replace(/\{\{\s*#\s*(all\.nodes\.[^{}\s]+)\s*\}\}([\s\S]*?)\{\{\s*\/\s*\1\s*\}\}/g, (whole, path: string, inner: string) => {
-    const v = resolveAllNodesPath(path, instances);
-    if (v === undefined) return whole;
-    return isEmptyValue(v) ? '' : inner;
-  });
-  return withBlocks.replace(/\{\{\s*(all\.nodes\.[^{}\s#/]+)\s*\}\}/g, (whole, path: string) => {
-    const v = resolveAllNodesPath(path, instances);
+export function renderTemplate(template: string, ctx: WorkflowPathContext): string {
+  const block = /\{\{\s*#\s*([^{}\s#/]+)\s*\}\}([\s\S]*?)\{\{\s*\/\s*\1\s*\}\}/g;
+  let text = template;
+  for (let pass = 0; pass < 64; pass++) {
+    let changed = false;
+    const next = text.replace(block, (whole, path: string, inner: string) => {
+      const v = resolvePath(path, ctx);
+      if (v === undefined) return whole;
+      changed = true;
+      return isEmptyValue(v) ? '' : inner;
+    });
+    text = next;
+    if (!changed) break;
+  }
+  return text.replace(/\{\{\s*([^{}\s#/]+)\s*\}\}/g, (whole, path: string) => {
+    const v = resolvePath(path, ctx);
     return v === undefined ? whole : renderPathValue(v);
   });
+}
+
+/**
+ * 2.1.129 (M66 `metjxutm`): a predicate of `branch` and `where` at `ctx.at`.
+ * `is: empty` holds for `null`, an empty string and an empty list (and an
+ * unresolved path); `nonEmpty` for anything else; `equals` compares the value
+ * with the literal strictly (an unresolved path counts as `null`).
+ */
+export function evaluatePredicate(predicate: WorkflowDescriptionPredicate, ctx: WorkflowPathContext): boolean {
+  const v = resolvePath(predicate.path, ctx);
+  if ('is' in predicate) return predicate.is === 'empty' ? isEmptyValue(v) : !isEmptyValue(v);
+  return (v === undefined ? null : v) === predicate.equals;
 }
