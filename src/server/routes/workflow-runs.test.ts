@@ -482,6 +482,27 @@ describe('GET /api/workflow-runs/:id/diff', () => {
     expect(u1.body.data.files.map((f: { path: string }) => f.path)).toEqual(['src/b.ts', 'src/wip.ts']);
   });
 
+  it('[ac:ac-get-run-diff-ze-scope-stages-1-nie-zw] [ac:ac-get-run-diff-ze-scope-nie-pokazuje-zm] [entity:get-api-workflow-runs-id-diff] scope "stages[1]" returns no commits of stages[10]/…, and "stages[10]" none of stages[1]/…', async () => {
+    const baseSha = startRepo({ 'src/one.ts': 'o1\n', 'src/ten.ts': 't1\n' });
+    stepCommit('stages[1]/save', { 'src/one.ts': 'o2\n' });
+    stepCommit('stages[10]/save', { 'src/ten.ts': 't2\n' });
+    run('r1', {
+      baseSha,
+      cursor: 'stages[10]/work',
+      nodes: {
+        'stages[1]/save': { status: 'done' },
+        'stages[10]/work': { status: 'running' },
+        'stages[10]/save': { status: 'done' },
+      },
+    });
+    const one = await request(app(dir)).get('/api/workflow-runs/r1/diff').query({ scope: 'stages[1]', stat: 'true' });
+    expect(one.status).toBe(200);
+    expect(one.body.data.files).toEqual([{ path: 'src/one.ts', status: 'modified', additions: 1, deletions: 1 }]);
+    const ten = await request(app(dir)).get('/api/workflow-runs/r1/diff').query({ scope: 'stages[10]', stat: 'true' });
+    expect(ten.status).toBe(200);
+    expect(ten.body.data.files).toEqual([{ path: 'src/ten.ts', status: 'modified', additions: 1, deletions: 1 }]);
+  });
+
   it('[entity:get-api-workflow-runs-id-diff] without scope: everything since the base, the run file left out, with the diff text', async () => {
     diffRun();
     const res = await request(app(dir)).get('/api/workflow-runs/r1/diff');

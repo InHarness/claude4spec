@@ -358,7 +358,7 @@ describe('workflow-tools (M66)', () => {
     return { ...ctx, pin };
   }
 
-  it('[ac:ac-get-run-diff-ze-scope-nie-pokazuje-zm] get_run_diff with scope leaves out the changes of the run\'s commits whose C4s-Step does not start with scope, also between two commits in scope', async () => {
+  it('[ac:ac-get-run-diff-ze-scope-nie-pokazuje-zm] get_run_diff with scope leaves out the changes of the run\'s commits whose C4s-Step is not in scope — neither equal to it nor continuing it with `/` or `[` — also between two commits in scope', async () => {
     const baseSha = startRepo({ 'src/a.ts': 'a1\n', 'src/b.ts': 'b1\n' });
     stepCommit(U0, { 'src/a.ts': 'a2\n' });
     stepCommit(U1, { 'src/b.ts': 'b2\n', 'src/u1.ts': 'u1\n' });
@@ -398,6 +398,42 @@ describe('workflow-tools (M66)', () => {
     expect(none.body.code).toBe(SCOPE_NOT_FOUND);
     expect(inRunScope('waves[0]/units[10]/builder', 'waves[0]/units[1]')).toBe(false);
     expect(inRunScope('waves[0]/units[1]/builder', 'waves[0]/units')).toBe(true);
+  });
+
+  it('[ac:ac-get-run-diff-ze-scope-stages-1-nie-zw] [ac:ac-get-run-diff-ze-scope-nie-pokazuje-zm] get_run_diff with scope "stages[1]" returns no commits of stages[10]/…, and "stages[10]" none of stages[1]/…', async () => {
+    const baseSha = startRepo({ 'src/one.ts': 'o1\n', 'src/ten.ts': 't1\n' });
+    stepCommit('stages[1]/builder', { 'src/one.ts': 'o2\n' });
+    stepCommit('stages[10]/builder', { 'src/ten.ts': 't2\n', 'src/ten-new.ts': 'n\n' });
+    stepCommit('stages[1]', { 'src/one-close.ts': 'c\n' });
+    const results = new PendingWorkflowResults();
+    const base = runIn(
+      (f) => {
+        f.baseSha = baseSha;
+        f.nodes = {
+          'stages[1]/builder': { status: 'done' },
+          'stages[1]': { status: 'done' },
+          'stages[10]/builder': { status: 'done' },
+        } as WorkflowRunFile['nodes'];
+      },
+      { results },
+    );
+    const pin = { ...base.pin, path: 'stages[1]/builder' };
+    results.register(workflowPinKey(dir, pin), { pin, projectDir: dir, resultSchema: { type: 'object' } });
+    const ctx = { ...base, pin };
+
+    const one = await call(ctx, 'get_run_diff', { scope: 'stages[1]', stat: true });
+    expect(one.isError).toBe(false);
+    expect(one.body.files).toEqual([
+      { path: 'src/one-close.ts', status: 'added', additions: 1, deletions: 0 },
+      { path: 'src/one.ts', status: 'modified', additions: 1, deletions: 1 },
+    ]);
+
+    const ten = await call(ctx, 'get_run_diff', { scope: 'stages[10]', stat: true });
+    expect(ten.isError).toBe(false);
+    expect(ten.body.files).toEqual([
+      { path: 'src/ten-new.ts', status: 'added', additions: 1, deletions: 0 },
+      { path: 'src/ten.ts', status: 'modified', additions: 1, deletions: 1 },
+    ]);
   });
 
   it('[ac:ac-get-unit-diff-po-move-code-file-pokaz] get_run_diff called by a builder after move_code_file shows the moved file as renamed, with and without scope', async () => {
