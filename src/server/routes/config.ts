@@ -44,6 +44,7 @@ import {
 import { DIRECT_FILESYSTEM_DENY_GROUPS } from '../services/agent-tool-posture.js';
 import { hostCapabilityRegistry, projectCapabilitySet, type ProjectCapabilities } from '../project-types/capabilities.js';
 import { contextTypesFor, contextTypeShellRowsFor } from '../services/chat-context.js';
+import { rowKeptGroups, rowsOfRegistry } from '../services/context-types/registry.js';
 import { multiRootViolation, userRootsFor } from '../project-types/resolve.js';
 
 /** 2.1.89 (M61): the user roots the scopes see — none in a project without `pages`. */
@@ -183,13 +184,28 @@ export function stripInactiveKeys(
   for (const key of inactiveKeys) deletePath(body, responsePath(key, registry));
 }
 
+/**
+ * 2.1.130 (M05 `gb3hn349`, dto `app-config-response`): the project needs the
+ * hard sandbox when its turns' base (`cwd`) stands on the deny-list AND at least
+ * one row of its context-type registry keeps a built-in group (`rowKeptGroups`,
+ * the `Grupy wbudowane` column). A project whose every row keeps none is exempt:
+ * its turns switch the sandbox on, but its absence is only a warning. The rule
+ * reads the rows' field, never the project's file-access setting or plan mode.
+ * Without a capability set the registry is every row, as the turn's is.
+ *
+ * `refused`: the architecture (static capability) or host (probe) has no hard
+ * sandbox, so the turns that need it are refused with SANDBOX_REQUIRED.
+ */
 function hardSandboxState(
   c: NormalizedConfig,
   cwd: string,
   capabilities?: ProjectCapabilities,
 ): { required: boolean; refused: boolean } {
   const scope = resolveAgentExecutionScope({ cwd, roots: scopeRoots(c, capabilities), capabilities });
-  if (!baseOnDenyList(scope.disallowedPaths, cwd)) return { required: false, refused: false };
+  const required =
+    baseOnDenyList(scope.disallowedPaths, cwd) &&
+    rowsOfRegistry(capabilities ? contextTypesFor(capabilities) : undefined).some((row) => rowKeptGroups(row).length > 0);
+  if (!required) return { required: false, refused: false };
   const refused =
     !architectureCapabilities(TURN_ARCHITECTURE).pathScope ||
     probePathScope(TURN_ARCHITECTURE, {
@@ -240,6 +256,8 @@ function baseConfigResponse(
         architectureConfig: { claude_sandbox: { enabled: true } },
       }).strength
     : 'none';
+
+  const hardSandbox = hardSandboxState(c, cwd, capabilities);
 
   /**
    * 0.2.53: one report for the whole project-constant posture. The groups are
@@ -304,12 +322,18 @@ function baseConfigResponse(
       // config + host. 'none' when no scope is configured.
       pathScopeStrength,
       /**
-       * 2.1.89 (M05 `5xehv8t2`, `nn4361ab`): the base (`cwd`) on the turn's
-       * deny-list — the project needs a hard file sandbox to run its agent.
-       * `refused`: this architecture (static capability) or host (probe) has
-       * none, so its turns are refused with SANDBOX_REQUIRED.
+       * 2.1.130 (M05 `gb3hn349`, `5xehv8t2`, dto `app-config-response`):
+       * response-only — `true` when the project needs a hard file sandbox for
+       * the agent turns that keep built-in tools (see `hardSandboxState`). Not
+       * accepted by PATCH, like `pathScopeStrength`.
        */
-      hardSandbox: hardSandboxState(c, cwd, capabilities),
+      hardSandboxRequired: hardSandbox.required,
+      /**
+       * 2.1.89 (M05 `5xehv8t2`): `required` is `hardSandboxRequired`;
+       * `refused`: this architecture (static capability) or host (probe) has
+       * none, so the turns that need it are refused with SANDBOX_REQUIRED.
+       */
+      hardSandbox,
       disableDirectFilesystemAccess: c.agent.disableDirectFilesystemAccess,
       /**
        * 0.2.53: what the deny-groups will ACTUALLY buy on this host, probed here

@@ -9,8 +9,10 @@
  *
  * The context is not changed. The test only records the `MountContext` that
  * the context hands to `mountBackend`. The same file checks the Settings side
- * (`GET /config` → `agent.hardSandbox`), which resolves the scope in
- * `routes/config.ts` with the capability set the context mounts it with.
+ * (`GET /config` → `agent.hardSandboxRequired`, `agent.hardSandbox`), which
+ * resolves the scope in `routes/config.ts` with the capability set the context
+ * mounts it with. 2.1.130 (M05 `gb3hn349`): the requirement also needs a row of
+ * the project's context-type registry that keeps a built-in group.
  */
 import fs from 'node:fs';
 import request from 'supertest';
@@ -74,9 +76,11 @@ describe('MountContext.agentScope resolves against the project capability set (2
   it('[goal:codebase-type] GET /config reports the hard-sandbox requirement of a Codebase project (its scope resolved with code-root), not of a spec project', async () => {
     const cb = await request(codebase.app.app).get(`${codebase.app.baseUrl}/config`);
     expect(cb.status).toBe(200);
+    expect(cb.body.agent.hardSandboxRequired).toBe(true);
     expect(cb.body.agent.hardSandbox.required).toBe(true);
     const sp = await request(spec.app.app).get(`${spec.app.baseUrl}/config`);
     expect(sp.status).toBe(200);
+    expect(sp.body.agent.hardSandboxRequired).toBe(false);
     expect(sp.body.agent.hardSandbox.required).toBe(false);
   });
 });

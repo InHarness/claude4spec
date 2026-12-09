@@ -200,25 +200,41 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
   };
 
   /**
-   * 2.1.89 (M05 `5xehv8t2`): with the base on the deny-list, File access
-   * enforcement says — whatever the toggle — that the project needs a hard file
-   * sandbox, and `Turns are refused (SANDBOX_REQUIRED)` where there is none.
+   * 2.1.130 (M05 `5xehv8t2`, `gb3hn349`): when `agent.hardSandboxRequired` is
+   * true, File access enforcement says — whatever the toggle — that the project
+   * needs a hard file sandbox for agent turns that keep built-in tools, and
+   * `Those turns are refused (SANDBOX_REQUIRED)` where there is none.
    */
-  it('[section:5xehv8t2] File access enforcement says the project needs a hard file sandbox, and that turns are refused where there is none', () => {
-    const over = (hardSandbox: { required: boolean; refused: boolean }) =>
-      ({ ...configWithRoots, agent: { hardSandbox } }) as unknown as ConfigResponse;
+  const overSandbox = (hardSandboxRequired: boolean, refused: boolean) =>
+    ({
+      ...configWithRoots,
+      agent: { hardSandboxRequired, hardSandbox: { required: hardSandboxRequired, refused } },
+    }) as unknown as ConfigResponse;
+
+  it('[section:5xehv8t2] File access enforcement says the project needs a hard file sandbox for turns that keep built-in tools, and that those turns are refused where there is none', () => {
     for (const block of [true, false] as const) {
-      const refused = over({ required: true, refused: true });
+      const refused = overSandbox(true, true);
       const html = renderElement('agent', 'file-access-enforcement', { config: refused, draft: draftOver(refused, block) });
+      expect(html).toContain('data-testid="hard-sandbox-required"');
       expect(html).toContain('This project needs a hard file sandbox (seatbelt or bubblewrap) for agent turns that keep built-in tools.');
-      expect(html).toContain('Turns are refused (SANDBOX_REQUIRED)');
-      const ok = over({ required: true, refused: false });
+      expect(html).toContain('Those turns are refused (SANDBOX_REQUIRED)');
+      const ok = overSandbox(true, false);
       const okHtml = renderElement('agent', 'file-access-enforcement', { config: ok, draft: draftOver(ok, block) });
       expect(okHtml).toContain('This project needs a hard file sandbox');
-      expect(okHtml).not.toContain('Turns are refused');
-      const none = over({ required: false, refused: false });
-      const noneHtml = renderElement('agent', 'file-access-enforcement', { config: none, draft: draftOver(none, block) });
-      expect(noneHtml).not.toContain('data-testid="hard-sandbox-required"');
+      expect(okHtml).not.toContain('turns are refused');
+    }
+  });
+
+  it('[ac:ac-element-file-access-enforcement-w-pro] File access enforcement in a project where no registry row keeps a built-in group shows no hard-sandbox requirement', () => {
+    for (const block of [true, false] as const) {
+      for (const refused of [false, true] as const) {
+        const none = overSandbox(false, refused);
+        const html = renderElement('agent', 'file-access-enforcement', { config: none, draft: draftOver(none, block) });
+        expect(html).toContain('data-testid="file-access-enforcement"');
+        expect(html).not.toContain('data-testid="hard-sandbox-required"');
+        expect(html).not.toContain('This project needs a hard file sandbox');
+        expect(html).not.toContain('SANDBOX_REQUIRED');
+      }
     }
   });
 

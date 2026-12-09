@@ -61,10 +61,32 @@ describe('GET /config — inactive keys stripped by response path (2.1.77, M26)'
   });
 
   it('a mount without a capability set reports the posture of the ungated roots: no `sources` root, no hard-sandbox requirement (codebase-type rev-0002)', async () => {
-    const body = (await request(app()).get('/config')).body as { agent: { hardSandbox: { required: boolean; refused: boolean } } };
+    const body = (await request(app()).get('/config')).body as {
+      agent: { hardSandboxRequired: boolean; hardSandbox: { required: boolean; refused: boolean } };
+    };
+    expect(body.agent.hardSandboxRequired).toBe(false);
     expect(body.agent.hardSandbox).toEqual({ required: false, refused: false });
-    // The same router with the Codebase set does report it.
+    // The same router with a Codebase set whose registry has a row keeping a
+    // built-in group (`brief`: `delegation`) does report it.
     const withCodeRoot = express()
+      .use(express.json())
+      .use(
+        configRouter({
+          cwd: dir,
+          skillRegistry: { isSelectable: () => true } as unknown as SkillRegistry,
+          capabilities: new Set(['code-root', 'briefs']) as never,
+        }),
+      );
+    const cb = (await request(withCodeRoot).get('/config')).body;
+    expect(cb.agent.hardSandboxRequired).toBe(true);
+    expect(cb.agent.hardSandbox.required).toBe(true);
+  });
+
+  it('2.1.130 (M05 `gb3hn349`): base on the deny-list but no registry row keeping a built-in group → hardSandboxRequired false', async () => {
+    // `code-root` alone puts the `sources` root (dir `.`) on the deny-list, but
+    // its registry keeps only rows with `Grupy wbudowane: —` (`code_reader`) —
+    // every turn of the project is exempt from the requirement.
+    const onlyCodeRoot = express()
       .use(express.json())
       .use(
         configRouter({
@@ -73,7 +95,17 @@ describe('GET /config — inactive keys stripped by response path (2.1.77, M26)'
           capabilities: new Set(['code-root']) as never,
         }),
       );
-    expect((await request(withCodeRoot).get('/config')).body.agent.hardSandbox.required).toBe(true);
+    const body = (await request(onlyCodeRoot).get('/config')).body;
+    expect(body.agent.hardSandboxRequired).toBe(false);
+    expect(body.agent.hardSandbox).toEqual({ required: false, refused: false });
+  });
+
+  it('2.1.130 (dto `app-config-response`): agent.hardSandboxRequired is response-only — PATCH ignores it', async () => {
+    const res = await request(app()).patch('/config').send({ agent: { hardSandboxRequired: true } });
+    expect(res.status).toBe(200);
+    expect(res.body.agent.hardSandboxRequired).toBe(false);
+    const file = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as { agent?: Record<string, unknown> };
+    expect(file.agent && 'hardSandboxRequired' in file.agent).toBeFalsy();
   });
 
   it('a mirrored nested key is answered at its file path', () => {

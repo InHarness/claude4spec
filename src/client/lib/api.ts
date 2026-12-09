@@ -258,9 +258,17 @@ export interface ConfigResponse {
      */
     pathScopeStrength: 'hard' | 'soft' | 'none';
     /**
-     * 2.1.89 (M05 `5xehv8t2`): `required` — the project base is on the turn's
-     * deny-list, so the agent needs a hard file sandbox; `refused` — this
-     * architecture or host has none, and turns are refused (SANDBOX_REQUIRED).
+     * 2.1.130 (M05 `gb3hn349`, dto `app-config-response`): `true` when the
+     * project base is on the turns' deny-list AND at least one row of the
+     * project's context-type registry keeps a built-in group — the project needs
+     * a hard file sandbox for agent turns that keep built-in tools. Server-computed;
+     * not client-settable (ignored by PATCH).
+     */
+    hardSandboxRequired?: boolean;
+    /**
+     * 2.1.89 (M05 `5xehv8t2`): `required` — equal to `hardSandboxRequired`;
+     * `refused` — this architecture or host has no hard sandbox, and the turns
+     * that need it are refused (SANDBOX_REQUIRED).
      */
     hardSandbox?: { required: boolean; refused: boolean };
     /**
