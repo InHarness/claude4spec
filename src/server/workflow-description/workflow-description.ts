@@ -21,7 +21,8 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { describedNodes, workflowDescriptionProblems, type WorkflowDescription } from '../workflows/description.js';
+import { describedNodes, type WorkflowDescription } from '../workflows/description.js';
+import { descriptionNodePath, validateWorkflowDescription } from '../workflows/description-validation.js';
 import { CONTEXT_TYPE_REGISTRY } from '../services/context-types/registry.js';
 import { workflowDescriptionFileName, type RegistryRoot } from '../../shared/root-kinds.js';
 
@@ -48,18 +49,14 @@ export function workflowDescriptionHash(content: string): string {
   return createHash('sha256').update(content, 'utf8').digest('hex');
 }
 
-/** The path of a node in the description: `nodes.<a>.body.nodes.<b>` for a node in the body of `a`. */
-function nodePath(containers: readonly string[], id: string): string {
-  return [...containers, id].map((c) => `nodes.${c}`).join('.body.');
-}
-
 /**
  * The errors of a parsed description under the rules the engine's workflow
- * registry applies to a description (M66 `j50xaclv`,
- * {@link workflowDescriptionProblems}, and the `contextType` of every
- * `context-agent` naming a value of the context-type registry), each bound to
- * the path of the node or field it concerns. `knownContextTypes` defaults to
- * the process-wide context-type registry.
+ * registry applies to a description (M66 `j50xaclv`: the engine's internal
+ * validation of the description, {@link validateWorkflowDescription} — the
+ * schema `c4s-workflow/1` and the static rules, each error with the path of a
+ * node or a field — and the `contextType` of every `context-agent` naming a
+ * value of the context-type registry). `knownContextTypes` defaults to the
+ * process-wide context-type registry.
  */
 export function workflowDescriptionErrors(
   parsed: unknown,
@@ -75,47 +72,22 @@ export function workflowDescriptionErrors(
   } catch (err) {
     return [{ path: 'nodes', message: `the nodes of the description cannot be read: ${(err as Error).message}` }];
   }
-  const pathOfNode = new Map<string, string>();
-  for (const { id, containers } of described) if (!pathOfNode.has(id)) pathOfNode.set(id, nodePath(containers, id));
-
   const errors: WorkflowDescriptionError[] = [];
-  let problems: string[];
   try {
-    problems = workflowDescriptionProblems(desc);
+    errors.push(...validateWorkflowDescription(desc));
   } catch (err) {
-    problems = [];
     errors.push({ path: '', message: `the description cannot be checked: ${(err as Error).message}` });
   }
-  for (const message of problems) errors.push({ path: problemPath(message, pathOfNode), message });
 
   for (const { id, node, containers } of described) {
     if (node?.type === 'context-agent' && !knownContextTypes.has(node.contextType)) {
       errors.push({
-        path: `${nodePath(containers, id)}.contextType`,
+        path: `${descriptionNodePath(containers, id)}.contextType`,
         message: `unknown context type ${JSON.stringify(node.contextType)}`,
       });
     }
   }
   return errors;
-}
-
-/**
- * The path a problem of the engine's rules concerns, read from the shape of its
- * message: `$schema …`, `node id <id> …` and `<reader>.<field>: <path> …`
- * (the reader being a node id or `outputs`). `''` — the whole description.
- */
-function problemPath(message: string, pathOfNode: ReadonlyMap<string, string>): string {
-  if (message.startsWith('$schema')) return '$schema';
-  const dup = /^node id (\S+) /.exec(message);
-  if (dup) return pathOfNode.get(dup[1]!) ?? `nodes.${dup[1]}`;
-  const read = /^([^.\s:]+)\.([^:]+): /.exec(message);
-  if (read) {
-    const [, reader, field] = read;
-    if (reader === 'outputs') return `outputs.${field}`;
-    const at = pathOfNode.get(reader!);
-    if (at) return `${at}.${field}`;
-  }
-  return '';
 }
 
 /** The working state of the description of a project whose root of kind `workflow` is `root`. */

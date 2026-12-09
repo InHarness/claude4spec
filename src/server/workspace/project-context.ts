@@ -161,6 +161,8 @@ import { codeRouter } from '../routes/code.js';
 import { workflowDescriptionRouter } from '../routes/workflow-description.js';
 import { workflowDescriptionReader, type WorkflowDescriptionReader } from '../workflow-description/workflow-description.js';
 import { buildWorkflowDescriptionToolsServer, type WorkflowDescriptionToolsFactory } from '../mcp/workflow-description-tools.js';
+import { workflowsRouter } from '../routes/workflows.js';
+import { workflowCandidates } from '../workflows/workflow-candidates.js';
 import { codeSpecProjectsRouter } from '../routes/code-spec-projects.js';
 import { runsRouter } from '../routes/runs.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
@@ -2282,6 +2284,29 @@ async function buildInner(
   // 2.1.129 (M70 `3qm86zd4`, `oo6ingwv`): `/api/workflow-description` — the graph
   // view's read of the description, only with a root of kind `workflow`.
   if (workflowDescription) router.use('/workflow-description', workflowDescriptionRouter(workflowDescription));
+  // 2.1.129 (M66 `j50xaclv`, endpoint `get-api-workflows`): `/api/workflows` — the
+  // list of the workspace's workflows, in every project: each Workflow project is
+  // a candidate everywhere, read from its latest release per request (no cache),
+  // with its availability against THIS project's context-type registry.
+  {
+    const types = hostProjectTypeRegistry();
+    router.use(
+      '/workflows',
+      workflowsRouter({
+        capabilities,
+        candidates: () =>
+          workflowCandidates({
+            currentProjectId: projectId,
+            currentContext: { cwd, releaseService },
+            workspaceProjects,
+            capabilitiesOfCopy: (copy) => types.capabilitiesOfCopy(copy),
+            nameOf: (ctx) => readPeerConfigSummary(ctx.cwd).name ?? null,
+            ...(deps.withReleasedContext ? { withReleasedContext: deps.withReleasedContext } : {}),
+            ...(deps.providerContext ? { providerContext: deps.providerContext } : {}),
+          }),
+      }),
+    );
+  }
   // 2.1.93 (M64 `fvuiw20u`, `mj4u0rz8`): `/api/code-spec-projects` — the list
   // of specification projects, only with `code-root`. Every source is read per
   // request: the config key (`per-operacja`), the composition, the states.

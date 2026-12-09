@@ -78,10 +78,26 @@ export type WorkflowDescriptionNode =
   | { type: 'wait'; reason: string; question: string; gate?: boolean }
   | { type: 'end'; reason?: string };
 
+/** One declaration of `settings` (`#/$defs/settingDecl`). */
+export type WorkflowSettingDeclaration =
+  | { type: 'boolean'; default: boolean; description?: string }
+  | { type: 'integer'; default: number; minimum?: number; maximum?: number; description?: string }
+  | { type: 'string'; default: string; enum?: readonly string[]; description?: string };
+
 /** The description `c4s-workflow/1`. */
 export interface WorkflowDescription {
   $schema: 'c4s-workflow/1';
+  /**
+   * The name of a code declaration of the engine. 2.1.129 (M66 `59lf33kc`): a
+   * description read from a Workflow project has none — the schema refuses it
+   * and the workflow is addressed by the project's id — so the registry never
+   * reads this field of a released description.
+   */
   name: string;
+  /** 2.1.129: the sentence for a human — what the workflow does with its input artifact. */
+  description?: string;
+  /** 2.1.129: the settings read by `settings.<key>`, their values chosen at start. */
+  settings?: Readonly<Record<string, WorkflowSettingDeclaration>>;
   inputs: Readonly<Record<string, { type: 'artifact'; kind: string; project?: 'run' | 'param' }>>;
   commitRepository: 'spec' | 'code';
   entry: string;
@@ -141,7 +157,7 @@ export function templatePaths(template: string): string[] {
 }
 
 /** Every path one node reads, with the field it stands in. */
-function nodePaths(node: WorkflowDescriptionNode): { where: string; path: string }[] {
+export function nodePaths(node: WorkflowDescriptionNode): { where: string; path: string }[] {
   const out: { where: string; path: string }[] = [];
   const tpl = (where: string, t: unknown) => {
     if (typeof t === 'string') for (const path of templatePaths(t)) out.push({ where, path });

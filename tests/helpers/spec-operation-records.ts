@@ -1991,6 +1991,28 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     kodyBledow: ['n/d'],
     narzedzia: { internal: ['workflow-description-tools-get-workflow-description'] },
   },
+  // 2.1.129 (M66 `j50xaclv`) — the list of the workspace's workflows.
+  {
+    slug: 'list-workflows',
+    nazwa: 'list_workflows',
+    zasieg: 'workspace',
+    mediacja: 'direct',
+    internal: 'n/a',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'direct',
+    powody: {
+      internal: 'agent w wątku nie wybiera workflowu do startu; identyfikator projektu Workflow dostaje od człowieka',
+      cli: 'komenda startu przyjmuje identyfikator projektu Workflow podany przez człowieka, a listę do wyboru pokazuje okno startu',
+      mcp: 'konsument zewnętrzny nie startuje przebiegu workflow, więc nie wybiera go z listy',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'echo-free' }, { id: 'explicit-addressing' }],
+    kodyBledow: ['INVALID_ARGS'],
+    narzedzia: {},
+  },
 ];
 
 /** mcp-tool slug → its record's `server` and `name`. */

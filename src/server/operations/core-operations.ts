@@ -68,6 +68,7 @@ import { CANCEL_RUN_SUMMARY, GET_RUN_SUMMARY, RUN_ID_INPUT_SCHEMA } from '../run
 import { LIST_RUNS_ERROR_CODES } from '../runs/run-list.js';
 import * as CODE from '../code-root/code-tools-schema.js';
 import * as WFD from '../workflow-description/workflow-description-tools-schema.js';
+import { LIST_WORKFLOWS_ERROR_CODES, LIST_WORKFLOWS_SUMMARY } from '../workflows/list-schema.js';
 import {
   RUN_WORKFLOW_ERROR_CODES,
   RUN_WORKFLOW_INPUT_SCHEMA,
@@ -3548,6 +3549,39 @@ export function registerCoreOperations(): void {
   registerCodeRootOperations();
   registerCodeSpecProjectsOperations();
   registerWorkflowDescriptionOperations();
+  registerWorkflowListOperation();
+}
+
+/**
+ * 2.1.129 (M66 `j50xaclv`, `vk0kul02`, spec-operation `list-workflows`) — the
+ * list of the workspace's workflows matching an artifact kind, each with its
+ * availability in the current project and its settings declarations. Class
+ * `read`, workspace scope, direct, effect `none`, idempotent, code
+ * `INVALID_ARGS`, the rules `echo-free` and `explicit-addressing`. Rendered on
+ * `rest` alone (`GET /api/workflows`, endpoint `get-api-workflows`); `internal`,
+ * `cli` and `mcp` are `n/a` with the record's `powody`, verbatim. Owning core:
+ * `listWorkflows` (`src/server/workflows/workflow-list.ts`).
+ */
+function registerWorkflowListOperation(): void {
+  registerRow({
+    name: 'list_workflows',
+    summary: LIST_WORKFLOWS_SUMMARY,
+    scope: 'workspace',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: {
+      kind: z.string().describe('The key of the artifact kind of the workflow input: plans, briefs or patches.'),
+    },
+    errorCodes: [...LIST_WORKFLOWS_ERROR_CODES],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: na('agent w wątku nie wybiera workflowu do startu; identyfikator projektu Workflow dostaje od człowieka'),
+      cli: na('komenda startu przyjmuje identyfikator projektu Workflow podany przez człowieka, a listę do wyboru pokazuje okno startu'),
+      mcp: na('konsument zewnętrzny nie startuje przebiegu workflow, więc nie wybiera go z listy'),
+      rest: direct(),
+    },
+  });
 }
 
 /**
