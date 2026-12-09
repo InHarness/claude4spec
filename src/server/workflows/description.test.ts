@@ -22,8 +22,7 @@ import {
   type WorkflowDescriptionNode,
   type WorkflowNodeInstance,
 } from './description.js';
-import { workflowDeclarationProblems } from './registry.js';
-import { BRIEF_IMPLEMENTATION_WORKFLOW } from '../implementations/workflow.js';
+import { BRIEF_IMPLEMENTATION_DESCRIPTION } from '../implementations/workflow.js';
 
 const agent = (prompt: string, fields: string[] = ['deviations']): WorkflowDescriptionNode => ({
   type: 'context-agent',
@@ -103,13 +102,10 @@ describe('description registration (M66 j50xaclv)', () => {
     expect(problems).toMatch(/deeper than one field/);
   });
 
-  it('keeps a declaration whose description repeats a node id out of the registry', () => {
-    // The description is the entry's source: its name is the workflow's.
-    const d = description({ name: 'brief-implementation' });
-    const bad = { ...BRIEF_IMPLEMENTATION_WORKFLOW, description: { ...d, nodes: { ...d.nodes, builder: agent('top') } } };
-    expect(workflowDeclarationProblems(bad).join('\n')).toMatch(/Opis: node id builder is declared 2 times/);
-    const good = { ...BRIEF_IMPLEMENTATION_WORKFLOW, description: d };
-    expect(workflowDeclarationProblems(good).filter((p) => p.startsWith('Opis:'))).toEqual([]);
+  it('refuses a description that repeats a node id through its registration rules', () => {
+    const d = description();
+    expect(workflowDescriptionProblems({ ...d, nodes: { ...d.nodes, builder: agent('top') } }).join('\n')).toMatch(/node id builder is declared 2 times/);
+    expect(workflowDescriptionProblems(d)).toEqual([]);
   });
 });
 
@@ -118,7 +114,7 @@ describe('the path rules of a description (M66 j50xaclv)', () => {
     description({ entry: 'planner', nodes, edges, outputs: undefined });
 
   it('admits the description of brief-implementation the host package carries', () => {
-    expect(workflowDescriptionProblems(BRIEF_IMPLEMENTATION_WORKFLOW.description!)).toEqual([]);
+    expect(workflowDescriptionProblems(BRIEF_IMPLEMENTATION_DESCRIPTION)).toEqual([]);
   });
 
   it('computes the dominators of a container: a node reached on two paths keeps only what both share', () => {

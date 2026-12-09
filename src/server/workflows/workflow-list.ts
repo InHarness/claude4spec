@@ -181,6 +181,31 @@ export function workflowSettingRows(desc: WorkflowDescription): WorkflowSettingR
 }
 
 /**
+ * The artifact kinds that are the input of a workflow available in the run
+ * project: the `artifact` input kind of every released description that
+ * passes conditions 1–4. A candidate whose read fails is left out, with a
+ * warning, as on the list.
+ */
+export async function workflowInputKinds(deps: WorkflowRegistryDeps): Promise<Set<string>> {
+  const kinds = new Set<string>();
+  for (const candidate of await deps.candidates()) {
+    let read: ReleasedWorkflowDescription;
+    try {
+      read = await readReleasedWorkflowDescription(candidate);
+    } catch (err) {
+      (deps.warn ?? console.warn)(
+        `[workflows] Workflow project '${candidate.workflowProject}' left out of the input kinds: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      continue;
+    }
+    if (!read.ok || workflowProjectAvailability(read.description, deps.capabilities) !== null) continue;
+    const kind = inputKindOf(read.description);
+    if (typeof kind === 'string') kinds.add(kind);
+  }
+  return kinds;
+}
+
+/**
  * `list_workflows`: every Workflow project of the workspace whose released
  * description has an `artifact` input of `kind`, plus every project whose
  * input kind cannot be read from a release, each with its availability in the

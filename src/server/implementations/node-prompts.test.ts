@@ -1,20 +1,17 @@
 /**
  * 2.1.122 — M65 (Brief Implementation) `### Opis` (`zz8f1kjj`): the prompts and results of the
  * nodes of the description `brief-implementation`, the first message every role thread gets from
- * them (`./role-instructions.ts`) and the node `finalize` that marks the brief (`./workflow.ts`).
+ * them (`./role-instructions.ts`) and the node `finalize` that marks the brief. 2.1.129 (M66
+ * `j50xaclv`): there is no code declaration — the run of `finalize` is the graph's
+ * (`./brief-implementation-run.test.ts`).
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { WorkflowRoleMessageContext, WorkflowStartContext } from '../workflows/declaration.js';
 import type { WorkflowRunFile, WorkflowStep } from '../../shared/workflow-runs.js';
 import { describedNodes, type WorkflowDescriptionNode } from '../workflows/description.js';
-import { registerBriefImplementationSpec, unregisterBriefImplementationSpec, type BriefImplementationSpec, type BriefRef } from './brief-spec.js';
+import { nodeResultSchema, schemaProblems } from '../workflows/result-schema.js';
 import { nodeOfRole, nodePrompt, renderNodePrompt, renderRoleInstructions } from './role-instructions.js';
-import {
-  BRIEF_IMPLEMENTATION_DESCRIPTION,
-  BRIEF_IMPLEMENTATION_WORKFLOW,
-  FINALIZE_ROLE_DECLARATION,
-  briefImplementationReportDecisions,
-} from './workflow.js';
+import { BRIEF_IMPLEMENTATION_DESCRIPTION, briefImplementationReportDecisions } from './workflow.js';
 
 /** The built-in tools of the agent SDK: no prompt of a writing node may name one. */
 const BUILT_IN_TOOLS = ['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task', 'TodoWrite', 'Agent', 'Skill'];
@@ -148,18 +145,16 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
   });
 
   it('[ac:ac-porazka-create-patch-nie-zatrzymuje-k] a failed create_patch does not stop the builder: its result with a deviation without `patchPath` is accepted and the report says the patch was not filed', () => {
-    const builder = BRIEF_IMPLEMENTATION_WORKFLOW.roles.find((r) => r.name === 'builder')!;
     const result = {
       status: 'finished',
       deviations: [{ kind: 'drift', description: 'the tool takes stepId, not scope', specProject: 'app-spec', release: '2.1.122' }],
     };
-    expect(builder.resultSchema.validate(result)).toEqual([]);
+    expect(schemaProblems(nodeResultSchema(BRIEF_IMPLEMENTATION_DESCRIPTION, 'builder'), result)).toEqual([]);
     const decisions = briefImplementationReportDecisions(runFile([unit({ status: 'committed', result })]));
     expect(decisions).toEqual(['u4: drift — the tool takes stepId, not scope (not filed at app-spec@2.1.122)']);
   });
 
   it('[ac:ac-patch-zgloszony-przez-buildera-jest-w] a patch the builder filed enters the commit of its unit: no action stands before the unit commit, and the report names the patch on its unit', () => {
-    expect(BRIEF_IMPLEMENTATION_WORKFLOW.commitScope.beforeStepCommit).toBeNull();
     const units = describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === 'units')?.node;
     if (units?.type !== 'forEach') throw new Error('units is not a forEach');
     // The portions (where the builder files) run before the fixes and the unit commit, in the same unit.
@@ -278,63 +273,5 @@ describe('the first message of a role thread is its node\'s prompt, filled (M65 
       'Wywołaj `mark_brief_implemented` dla briefu `2-1-121-to-2-1-122.md`. Niczego poza tym nie zmieniaj.',
     );
     expect(renderNodePrompt('{{all.nodes.builder.deviations}} {{wave.title}}', message(null))).toBe('{{all.nodes.builder.deviations}} {{wave.title}}');
-  });
-
-  it('[section:zz8f1kjj] every role of the declaration is instructed by the render of its node', () => {
-    const whole = new Set(['planner', 'auditor', 'finalize']);
-    for (const r of BRIEF_IMPLEMENTATION_WORKFLOW.roles) {
-      if (r.instructions.kind !== 'template') throw new Error('expected a template');
-      expect(r.instructions.render?.(message(whole.has(r.name) ? null : unit(), 'p1'))).toBe(
-        renderRoleInstructions(r.name as 'planner', message(whole.has(r.name) ? null : unit(), 'p1')),
-      );
-    }
-  });
-});
-
-describe('the node finalize (M65 zz8f1kjj, spec-operation mark-brief-implemented)', () => {
-  let marked: BriefRef[];
-  let spec: BriefImplementationSpec;
-  beforeEach(() => {
-    marked = [];
-    spec = {
-      readBrief: async () => ({ body: '# Brief', origin: null, implemented: false }),
-      markImplemented: async (ref) => {
-        marked.push(ref);
-      },
-    };
-    registerBriefImplementationSpec(DIR, spec);
-  });
-  afterEach(() => unregisterBriefImplementationSpec(DIR));
-
-  const committed = () => [unit({ status: 'committed' })];
-
-  it('[ac:ac-rola-sprawdzajaca-calosc-w-przebiegu] [ac:ac-flaga-implemented-postawiona-przez-au] after the verdict complete the engine runs the context agent finalize; it is done once the brief reads implemented', async () => {
-    const file = runFile(committed(), { verdict: 'complete', findings: [] });
-    const final = BRIEF_IMPLEMENTATION_WORKFLOW.closing.finalRole!;
-    expect(final).toBe(FINALIZE_ROLE_DECLARATION);
-    expect(final.role).toBe('finalize');
-    expect(BRIEF_IMPLEMENTATION_WORKFLOW.roles.find((r) => r.name === 'finalize')).toMatchObject({ kind: 'writing', contextType: 'brief_implementation' });
-    expect(final.when(file)).toBe(true);
-    await expect(final.done(ctx, file)).resolves.toBe(false);
-    // The agent's mark_brief_implemented sets the flag; the engine reads it from the brief, not from the result.
-    spec.readBrief = async () => ({ body: '# Brief', origin: null, implemented: true });
-    await expect(final.done(ctx, file)).resolves.toBe(true);
-    expect(marked).toEqual([]);
-    expect(BRIEF_IMPLEMENTATION_WORKFLOW.closing.actions).toEqual([]);
-  });
-
-  it('[ac:ac-werdykt-incomplete-roli-auditor-zosta] [ac:ac-przebieg-brief-implementation-z-werdy] at incomplete it does not run: the brief stays pending', () => {
-    const final = FINALIZE_ROLE_DECLARATION;
-    expect(final.when(runFile(committed(), { verdict: 'incomplete', findings: [{ file: 'a.ts', line: 1, text: 'missing' }] }))).toBe(false);
-    expect(final.when(runFile(committed()))).toBe(false);
-  });
-
-  it('[ac:ac-wezel-finalize-ktory-nie-oznaczyl-bri] a brief that cannot be read counts as not marked, and the question of no-changes names it', async () => {
-    spec.readBrief = async () => {
-      throw new Error("brief '2-1-121-to-2-1-122.md' not found");
-    };
-    const file = runFile(committed(), { verdict: 'complete', findings: [] });
-    await expect(FINALIZE_ROLE_DECLARATION.done(ctx, file)).resolves.toBe(false);
-    expect(FINALIZE_ROLE_DECLARATION.question(file)).toContain('2-1-121-to-2-1-122.md');
   });
 });

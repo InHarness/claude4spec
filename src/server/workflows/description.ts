@@ -23,11 +23,10 @@
  * Pure functions: no I/O, no engine state.
  *
  * The engine consumes them on both ends:
- *  - registration (`./registry.ts`, `workflowDeclarationProblems`): a
- *    declaration's `description` goes through {@link workflowDescriptionProblems};
- *    the template of every role is checked by {@link roleTemplateAllNodesProblems}
- *    — in a role declaration the roles are the nodes, so `all.nodes.<id>` must
- *    name a declared role, with no precedence required;
+ *  - registration (2.1.129, M66 `j50xaclv`): a description goes through
+ *    {@link workflowDescriptionProblems} (the static rules, through
+ *    `./description-validation.ts`); there is no code declaration and no role
+ *    template any more;
  *  - evaluation (2.1.129, M66 `metjxutm`): {@link runNodeInstances} reads the
  *    node instances of the run file (`nodes`) in execution order;
  *    {@link resolvePath} gives the value of a path of every root from the
@@ -36,7 +35,6 @@
  *    and {@link evaluatePredicate} decides `branch` and `where`.
  */
 import type { WorkflowInstancePath, WorkflowNodeInstanceState, WorkflowRunFile } from '../../shared/workflow-runs.js';
-import type { WorkflowRole } from './declaration.js';
 
 /** A path string of the description (`#/$defs/path`). */
 export type WorkflowDescriptionPath = string;
@@ -455,29 +453,6 @@ export function workflowDescriptionProblems(desc: WorkflowDescription): string[]
   const problems: string[] = [];
   if (desc.$schema !== 'c4s-workflow/1') problems.push(`$schema must be c4s-workflow/1, got ${JSON.stringify(desc.$schema)}`);
   return [...problems, ...descriptionNodeIdProblems(desc), ...descriptionAllNodesPathProblems(desc), ...descriptionPathRuleProblems(desc)];
-}
-
-/**
- * M66 `j50xaclv` for a role declaration: its roles are its nodes, one
- * container. Every `all.nodes.<id>.<field>` path of a role's template must
- * name a declared role — any role, also one that runs later or never — and
- * reach one field of its result.
- */
-export function roleTemplateAllNodesProblems(roles: readonly Pick<WorkflowRole, 'name' | 'instructions'>[]): string[] {
-  const names = new Set(roles.map((r) => r.name));
-  const problems: string[] = [];
-  for (const role of roles) {
-    const src = role.instructions;
-    if (!src || src.kind !== 'template' || typeof src.template !== 'string') continue;
-    for (const path of templatePaths(src.template)) {
-      const parsed = parseAllNodesPath(path);
-      if (!parsed) continue;
-      const at = `${role.name}: ${path}`;
-      if (parsed.segments !== 1) problems.push(`${at} reaches deeper than one field of the result`);
-      else if (!names.has(parsed.nodeId)) problems.push(`${at} names node ${parsed.nodeId}, which is not a declared role`);
-    }
-  }
-  return problems;
 }
 
 /** One instance of a node as the run recorded it, in the order the run executed it. */

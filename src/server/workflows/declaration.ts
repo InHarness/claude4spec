@@ -1,11 +1,13 @@
 /**
- * 2.1.113 — M66 (Workflow Runs) — the declaration of one workflow as the
- * engine reads it: the slice schema of L22 (`nproes48`) put into code. A
- * workflow module fills its `## Workflow (L22)` section with every field below,
- * in this order, and adds one entry to the engine's registry
- * (`./registry.ts`, M66 `j50xaclv`). The declaration is the ONLY place the
- * engine learns anything about a workflow (L22 `9prt2t68`, M66 `3azq033q`):
- * no role, template, result schema or step rule lives in the engine.
+ * 2.1.113 — M66 (Workflow Runs) — the types of the run path the engine still
+ * shares: the start context, the input file rule ({@link relativeArtifactPath}),
+ * the result problem, and the shape the posture and the step precondition read
+ * (`commitScope`, `posture`).
+ *
+ * 2.1.129 (M66 `j50xaclv`, `lp42hwva`): there is no code declaration of a
+ * workflow and no code registry any more — a workflow is a Workflow project and
+ * its released description; no module adds an entry here. The interfaces below
+ * keep the L22 slice schema only as far as the run path and its tests read it.
  *
  * The Polish field labels of L22 are kept in the comments; the values are
  * English identifiers:
@@ -491,22 +493,3 @@ export interface WorkflowDeclaration {
   description?: WorkflowDescription;
 }
 
-/** 2.1.129: the run settings of a declaration — its `runSettings`, else its description's `settings`. */
-export function declaredRunSettings(
-  decl: Pick<WorkflowDeclaration, 'runSettings' | 'description'>,
-): Readonly<Record<string, WorkflowSettingDeclaration>> {
-  return decl.runSettings ?? decl.description?.settings ?? {};
-}
-
-/** The settings keys the `Przebieg kroku` fields name, in field order, without duplicates. */
-export function stepRunSettingKeys(decl: Pick<WorkflowDeclaration, 'stepRun'>): string[] {
-  const s = decl.stepRun;
-  const keys = [
-    s.checksKey,
-    ...s.stepAssessments.map((a) => a.disabledBy ?? null),
-    s.wholeAssessment?.disabledBy ?? null,
-    s.maxRoundsKey,
-    s.gatesKey,
-  ].filter((k): k is string => typeof k === 'string' && k.length > 0);
-  return [...new Set(keys)];
-}

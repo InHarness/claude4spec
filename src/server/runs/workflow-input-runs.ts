@@ -49,7 +49,7 @@ export interface WorkflowInputRunsDeps {
    * artifact from `task` is of another kind is no workflow input of this
    * project and is left out. Absent — every artifact kind is listed.
    */
-  inputKinds?: () => ReadonlySet<string>;
+  inputKinds?: () => ReadonlySet<string> | Promise<ReadonlySet<string>>;
   /** The workspace of this process; without a home there is no workspace DB, so no Runs. */
   workspace(): { home?: string };
   /** The Runs registry (workspace DB). */
@@ -72,7 +72,7 @@ export async function listWorkflowInputRuns(deps: WorkflowInputRunsDeps): Promis
     // 2.1.116 (`gsw1z1h3`): the input is the row's artifact (kind, project, path), whatever its kind;
     // the registry gives the rows newest first.
     // 2.1.116 (`get-api-workflow-runs`): only an artifact that is a workflow input of this project.
-    const declared = deps.inputKinds?.();
+    const declared = await deps.inputKinds?.();
     const kinds = declared ? new Set([...declared].map(rootKindOf)) : undefined;
     rows = registry
       .listArtifactRuns(deps.projectId)

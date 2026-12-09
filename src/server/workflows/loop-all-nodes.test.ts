@@ -20,7 +20,6 @@ import { createWorkflowThread } from '../services/server-turn.js';
 import { STEP_PLAN, TRAILER_STEP, TRAILER_WORKFLOW_RUN } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
-import { workflowDeclarationProblems } from './registry.js';
 import { PendingWorkflowResults } from './role-results.js';
 import { newWorkflowRunFile, writeWorkflowRunFile } from './run-file.js';
 import { resetLoopLocksForTests } from './run-state.js';
@@ -151,11 +150,6 @@ afterEach(() => {
 });
 
 describe('all.nodes in the first message of a role thread (M66 metjxutm)', () => {
-  it('the declaration whose template reads all.nodes of a declared role enters the registry', () => {
-    // The fixture leaves the module's L17 settings out; only the rules of all.nodes are looked at here.
-    expect(workflowDeclarationProblems(DECL, new Set(['chat'])).filter((p) => p.includes('all.nodes'))).toEqual([]);
-  });
-
   it('is an empty list before any instance of the node finished, then the values of every finished instance in execution order', async () => {
     plannedRun();
     const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
@@ -171,14 +165,3 @@ describe('all.nodes in the first message of a role thread (M66 metjxutm)', () =>
   });
 });
 
-describe('all.nodes in a role template at registration (M66 j50xaclv)', () => {
-  it('refuses a role template whose all.nodes names no declared role, or reaches deeper than one field', () => {
-    const bad: WorkflowDeclaration = {
-      ...DECL,
-      roles: [role('planner', 'planning', '{{all.nodes.ghost.notes}} {{all.nodes.builder.deviations.kind}}'), DECL.roles[1]!],
-    };
-    const problems = workflowDeclarationProblems(bad, new Set(['chat'])).join('\n');
-    expect(problems).toMatch(/Role: planner: all\.nodes\.ghost\.notes names node ghost, which is not a declared role/);
-    expect(problems).toMatch(/Role: planner: all\.nodes\.builder\.deviations\.kind reaches deeper than one field/);
-  });
-});

@@ -1900,9 +1900,10 @@ export function registerCoreOperations(): void {
    * `plan-tools` mount carries this tool); the flag then reaches the master
    * with the Run's shadow, and the user unsets it in the UI as always.
    * 2.1.113 (M10 `m10opappl`, M63 `hx4nlv5i`) — the third actor: the loop of
-   * the workflow `plan-execution` sets the flag, on its input plan only, by its
-   * closing action `mark-plan-applied` (`plan-execution/workflow.ts`), locally
-   * and in a Run (where it travels with the shadow).
+   * the workflow `plan-execution` sets the flag, on its input plan only — since
+   * 2.1.129 through its `finalize` node calling `mark_plan_applied`
+   * (`plan-execution/plan-execution.json`), locally and in a Run (where it
+   * travels with the shadow).
    * The record's channels are structured (`internalTools`, `mcpTools`,
    * `cliCommands`, `restEndpoints`, no `*Via`): `renderings` below is its
    * `internalTools` / `mcpTools`, `cli` is `n/a` because `cliCommands` is

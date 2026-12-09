@@ -10,16 +10,15 @@
  * roles lives here any more: this module only picks the node of a role and
  * fills the description's paths for one thread.
  *
- * The engine still runs the declaration's roles (M66), so a role maps onto
- * the description's nodes:
+ * For the prompts rendered from the template's description, this module maps
+ * a role onto a node of the description:
  *  - `planner` → node `planner`;
  *  - `builder` → node `builder` in the first pass of a unit (the engine's
  *    round 1, one thread per portion), node `fixer` in a round of fixes (the
  *    engine's round 2 and on: the whole unit, with the findings of the
- *    previous pass: `from: check`, the verifier's and the reviewer's);
- *  - `verifier`, `reviewer`, `auditor` → the nodes of the same name;
- *  - `finalize` → node `finalize`, the context agent the engine runs at
- *    closing after the verdict `complete` (`./workflow.ts`).
+ *    previous pass: `from: check`, the verifier's and the reviewer's) and in a
+ *    step `fix-<n>`;
+ *  - any other role → the node of the same name.
  * `loop.round` is the pass of the description's loop `fixes`: 0 in the first
  * pass, so the engine's round minus one.
  *
@@ -72,21 +71,6 @@ const FIX_STEP_PREFIX = 'fix-';
 export function nodeOfRole(role: BriefImplementationRoleName, step: Pick<WorkflowStep, 'round' | 'id'> | null): BriefImplementationAgentNode {
   if (role === 'builder' && step && (loopRoundOf(step) > 0 || step.id.startsWith(FIX_STEP_PREFIX))) return 'fixer';
   return role;
-}
-
-/** The first-message template of every role: the prompt of its node (the builder's first pass). */
-export const ROLE_INSTRUCTIONS: Readonly<Record<BriefImplementationRoleName, string>> = {
-  planner: nodePrompt('planner'),
-  builder: nodePrompt('builder'),
-  verifier: nodePrompt('verifier'),
-  reviewer: nodePrompt('reviewer'),
-  auditor: nodePrompt('auditor'),
-  finalize: nodePrompt('finalize'),
-};
-
-/** The snippet name a role's template is known by (the declaration's `Źródło instrukcji`). */
-export function roleInstructionSnippet(role: BriefImplementationRoleName): string {
-  return `opis-workflow-brief-implementation#${role}`;
 }
 
 const findingsFrom = (findings: readonly WorkflowFinding[], from: string) =>

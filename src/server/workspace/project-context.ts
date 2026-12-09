@@ -148,7 +148,7 @@ import { createPatch as createPatchOperation } from '../services/patch-write.js'
 import { workflowRunsRouter } from '../routes/workflow-runs.js';
 import { startWorkflowRun } from '../workflows/loop.js';
 import { workflowRunsRoot } from '../workflows/run-file.js';
-import { findWorkflow, workflowNamesFor } from '../workflows/registry.js';
+import { workflowInputKinds } from '../workflows/workflow-list.js';
 import type { WorkflowStartProject } from '../workflows/start.js';
 import { getPath } from '../settings/field-registry.js';
 import { gitToplevelSync } from './project-repo.js';
@@ -2445,13 +2445,9 @@ async function buildInner(
                   projectId,
                   // 2.1.116 (`get-api-workflow-runs`): a Remote Run whose artifact from `task` is the
                   // input of a workflow this project has (M65 `4e4yjrq8`: a brief; M63: a plan).
-                  inputKinds: () =>
-                    new Set(
-                      workflowNamesFor(capabilities).flatMap((name) => {
-                        const kind = findWorkflow(name, capabilities)?.workflow.input.kind;
-                        return kind ? [kind] : [];
-                      }),
-                    ),
+                  // 2.1.129 (M66 `j50xaclv`): the kinds come from the released descriptions of the
+                  // Workflow projects available here, read per call — no code registry.
+                  inputKinds: () => workflowInputKinds({ capabilities, candidates: () => workflowCandidates(workflowSourceDeps) }),
                   workspace: liveWorkspaceRecord,
                   registry: runRemoteDeps.registry,
                   hosts: () => runSources.hosts(),

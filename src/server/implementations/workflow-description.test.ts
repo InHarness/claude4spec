@@ -2,12 +2,13 @@
  * 2.1.122 — M65 (Brief Implementation) `## Workflow (L22)` → `### Opis` (`zz8f1kjj`): the
  * description `c4s-workflow/1` of `brief-implementation` is the file of the host package
  * `./brief-implementation.json` (code-snippet `opis-workflow-brief-implementation`), loaded — not
- * rewritten — into the declaration, and checked by the registry when the server starts.
+ * rewritten. 2.1.129 (M66 `j50xaclv`, `lp42hwva`): it is a template of the catalog, never a
+ * registry entry; a run executes a Workflow project's copy of it.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { WORKFLOW_REGISTRY, buildWorkflowRegistry, workflowDeclarationProblems } from '../workflows/registry.js';
+import { workflowTemplateCatalog } from '../workflow-templates/workflow-templates.js';
 import {
   describedNodes,
   workflowDescriptionProblems,
@@ -15,7 +16,7 @@ import {
   type WorkflowDescriptionEdge,
   type WorkflowDescriptionNode,
 } from '../workflows/description.js';
-import { BRIEF_IMPLEMENTATION_DESCRIPTION, BRIEF_IMPLEMENTATION_WORKFLOW, briefGateQuestion } from './workflow.js';
+import { BRIEF_IMPLEMENTATION_DESCRIPTION, briefGateQuestion, unitCommitEmptyLeadsOn } from './workflow.js';
 import type { WorkflowRunFile, WorkflowStep } from '../../shared/workflow-runs.js';
 
 const D = BRIEF_IMPLEMENTATION_DESCRIPTION;
@@ -41,7 +42,7 @@ const fixes = bodyOf(units, 'fixes');
 describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)', () => {
   it('[section:zz8f1kjj] is the template file of the host package as it is, with the declaration\'s name: the code loads it, it does not rewrite it', () => {
     const file = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'brief-implementation.json'), 'utf8'));
-    // 2.1.129: the template has no `name` (the schema refuses it); the engine's declaration adds its own.
+    // 2.1.129: the template has no `name` (the schema refuses it); the helpers add the template's slug.
     expect(file).not.toHaveProperty('name');
     expect(D).toEqual({ ...file, name: 'brief-implementation' });
     expect(D.$schema).toBe('c4s-workflow/1');
@@ -49,29 +50,12 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
     expect(D.commitRepository).toBe('code');
   });
 
-  it('[section:zz8f1kjj] is the registry entry\'s description, registered with no problem at server start', () => {
-    expect(BRIEF_IMPLEMENTATION_WORKFLOW.description).toBe(D);
-    expect(BRIEF_IMPLEMENTATION_WORKFLOW.workflow.name).toBe(D.name);
-    expect(BRIEF_IMPLEMENTATION_WORKFLOW.workflow.commitRepository).toBe(D.commitRepository);
+  it('[section:lp42hwva] is a template of the catalog with no problem of the static rules', () => {
     expect(workflowDescriptionProblems(D)).toEqual([]);
-    expect(workflowDeclarationProblems(BRIEF_IMPLEMENTATION_WORKFLOW)).toEqual([]);
-    expect(WORKFLOW_REGISTRY.get('brief-implementation')?.description).toBe(D);
-  });
-
-  it('[section:zz8f1kjj] keeps the workflow out of the registry when its description does not fit the entry', () => {
-    const warnings: string[] = [];
-    const renamed = { ...BRIEF_IMPLEMENTATION_WORKFLOW, description: { ...D, name: 'other-flow' } };
-    expect(buildWorkflowRegistry([renamed], undefined, (m) => warnings.push(m)).size).toBe(0);
-    expect(warnings.join('\n')).toMatch(/Opis: name "other-flow" is not the workflow's name "brief-implementation"/);
-
-    const otherRepo = { ...BRIEF_IMPLEMENTATION_WORKFLOW, description: { ...D, commitRepository: 'spec' as const } };
-    expect(workflowDeclarationProblems(otherRepo).join('\n')).toMatch(/Opis: commitRepository "spec"/);
-
-    const unknownType = {
-      ...BRIEF_IMPLEMENTATION_WORKFLOW,
-      description: { ...D, nodes: { ...D.nodes, planner: { ...(D.nodes.planner as object), contextType: 'nope' } as WorkflowDescriptionNode } },
-    };
-    expect(workflowDeclarationProblems(unknownType).join('\n')).toMatch(/Opis: node planner names contextType "nope"/);
+    const template = workflowTemplateCatalog().get('brief-implementation');
+    expect(template).toBeDefined();
+    expect(JSON.parse(template!.content)).toEqual(JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'brief-implementation.json'), 'utf8')));
+    expect(template!.inputKind).toBe('briefs');
   });
 
   it('[section:1zgve19j] reading nodes run in code_reader, writing nodes in brief_implementation', () => {
@@ -139,7 +123,6 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
   it('[ac:ac-przy-implementation-gates-unit-przebi-2] the engine asks a gate with the question of its node, unit or wave', () => {
     const step = { id: 'u1', title: 'M65: the gate', fields: {}, status: 'committed', round: 1, baseSha: null, result: null, findings: [] } as WorkflowStep;
     const file = {} as WorkflowRunFile;
-    expect(BRIEF_IMPLEMENTATION_WORKFLOW.stepRun.gateQuestion).toBe(briefGateQuestion);
     expect(briefGateQuestion(file, step, null)).toBe('Unit `M65: the gate` zacommitowany. Wdrażać dalej?');
     expect(briefGateQuestion(file, step, { id: 'w1', title: 'Engine', fields: {}, steps: [step] })).toBe('Fala `Engine` zacommitowana. Wdrażać dalej?');
   });
@@ -195,8 +178,7 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
   it('[ac:ac-unit-przebiegu-brief-implementation-k] a unit that changed nothing goes on: the empty port of its commit leads on, as its next port does', () => {
     expect(edge(units, 'unitCommit', 'empty')).toBe(edge(units, 'unitCommit', 'next'));
     expect(describedNodes(units).some(({ node }) => node.type === 'wait' && !node.gate)).toBe(false);
-    // The engine reads that edge: the declaration lets an empty unit pass on (brief-run-loop.test.ts runs it).
-    expect(BRIEF_IMPLEMENTATION_WORKFLOW.stepRun.emptyStepPassesOn).toBe(true);
+    expect(unitCommitEmptyLeadsOn(D)).toBe(true);
   });
 
   it('[ac:ac-po-zakonczeniu-implementacji-brief-w] [ac:ac-rola-sprawdzajaca-calosc-w-przebiegu] only the verdict complete reaches finalize, and the close commit stands after it', () => {
@@ -212,10 +194,6 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
     for (const { id, node } of describedNodes(D)) {
       expect(node, id).not.toHaveProperty('model');
       expect(node, id).not.toHaveProperty('effort');
-    }
-    for (const r of BRIEF_IMPLEMENTATION_WORKFLOW.roles) {
-      expect(r, r.name).not.toHaveProperty('model');
-      expect(r, r.name).not.toHaveProperty('effort');
     }
   });
 

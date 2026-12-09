@@ -10,10 +10,9 @@ import { closeWorkspaceDbs, openWorkspaceDb } from '../../src/server/db/workspac
 import { remoteRunRegistry, type RemoteRunRegistry } from '../../src/server/runs/remote-run-registry.js';
 import type { RunRemoteDeps, RunRemoteHost } from '../../src/server/runs/run-remote.js';
 import type { RunReadDeps } from '../../src/server/runs/run-read.js';
-import { WORKFLOW_REGISTRY } from '../../src/server/workflows/registry.js';
+import { workflowTemplateCatalog } from '../../src/server/workflow-templates/workflow-templates.js';
 import type { WorkflowDescriptionSource } from '../../src/server/workflows/workflow-candidates.js';
 import { DomainError } from '../../src/server/services/tags.js';
-import { testWorkflowDescription } from './workflow-source.js';
 
 /**
  * Test fixture of `run_remote` (M55): a real repository whose `main` tracks
@@ -39,10 +38,11 @@ export async function git(args: string[], cwd: string): Promise<string> {
 export const FIXTURE_WORKFLOW_RELEASE = 'v1';
 
 /**
- * 2.1.129 (M55 `co15xdon` step 1): the fixture's Workflow projects — every declaration of the
- * engine's registry is a Workflow project with its name as its id and one release whose marker is
- * `markerSha` (a commit of the fixture's history, so step 4's gate passes). `descriptions`
- * overrides a project's description; `unreleased` lists projects without a release.
+ * 2.1.129 (M55 `co15xdon` step 1): the fixture's Workflow projects — every template of the host's
+ * catalog is a Workflow project with its slug as its id, its description the template's text, and
+ * one release whose marker is `markerSha` (a commit of the fixture's history, so step 4's gate
+ * passes). `descriptions` overrides a project's description; `unreleased` lists projects without
+ * a release.
  */
 export function fixtureWorkflowSource(
   markerSha: string,
@@ -50,13 +50,14 @@ export function fixtureWorkflowSource(
 ): WorkflowDescriptionSource {
   return {
     async read(workflowProject, version) {
-      const decl = WORKFLOW_REGISTRY.get(workflowProject);
-      if (!decl) return { kind: 'not-found' };
+      const template = workflowTemplateCatalog().get(workflowProject);
+      if (!template) return { kind: 'not-found' };
       if (opts.unreleased?.includes(workflowProject) && version.kind === 'latest') return { kind: 'not-released' };
       if (version.kind === 'sha' && version.sha !== markerSha) {
         throw new DomainError('RELEASE_CONTENT_UNAVAILABLE', `${version.sha} is no marker`);
       }
-      const content = JSON.stringify(opts.descriptions?.[workflowProject] ?? testWorkflowDescription(decl));
+      const override = opts.descriptions?.[workflowProject];
+      const content = override ? JSON.stringify(override) : template.content;
       if (version.kind === 'draft') return { kind: 'read', release: null, releaseSha: null, file: { kind: 'ok', content, truncated: false } };
       return { kind: 'read', release: FIXTURE_WORKFLOW_RELEASE, releaseSha: markerSha, file: { kind: 'ok', content, truncated: false } };
     },
@@ -317,7 +318,7 @@ export async function makeRunRemoteFixture(): Promise<RunRemoteFixture> {
         projects: () => projects,
         hosts: () => hosts,
         registry: () => registry,
-        // 2.1.129: every engine workflow a released Workflow project, its marker the first commit.
+        // 2.1.129: every host template a released Workflow project, its marker the first commit.
         workflowSource: fixtureWorkflowSource(markerSha),
         ...rest,
       };

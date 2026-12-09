@@ -1,11 +1,11 @@
 /**
- * 2.1.113 — M66 (Workflow Runs): the workflow registry (`j50xaclv`), the run
- * file (`vhzwphy5`, code-snippet `plik-przebiegu-workflow`) and the derived run
- * state (`wkck84tf`, diagram `maszyna-stanow-przebiegu-workflow`).
+ * 2.1.113 — M66 (Workflow Runs): the run file (`vhzwphy5`, code-snippet
+ * `plik-przebiegu-workflow`) and the derived run state (`wkck84tf`, diagram
+ * `maszyna-stanow-przebiegu-workflow`). 2.1.129 (M66 `j50xaclv`): the code
+ * registry of declarations is gone — the registry is the Workflow projects of
+ * the workspace (`./workflow-list.test.ts`).
  */
 import { describe, expect, it, beforeEach } from 'vitest';
-import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
-import { buildWorkflowRegistry, findWorkflow, workflowDeclarationProblems } from './registry.js';
 import {
   WorkflowRunFileError,
   WorkflowRunUnsupportedError,
@@ -26,64 +26,6 @@ import {
   workflowRunState,
 } from './run-state.js';
 import { nextWorkflowRunId } from './start.js';
-
-const role = (name: string, kind: WorkflowRole['kind'], extra: Partial<WorkflowRole> = {}): WorkflowRole => ({
-  name,
-  kind,
-  contextType: 'chat',
-  pinnedArtifact: null,
-  instructions: { kind: 'template', snippet: `${name}-template`, template: '…' },
-  roleTools: [],
-  resultSchema: { snippet: `${name}-result`, validate: () => [] },
-  verdicts: kind === 'step-assessing' || kind === 'whole-assessing' ? { approve: 'next', changes: 'round' } : null,
-  ...extra,
-});
-
-function declaration(over: Partial<WorkflowDeclaration> = {}): WorkflowDeclaration {
-  return {
-    workflow: { name: 'demo-flow', input: { kind: 'plan', project: 'spec' }, commitRepository: 'spec', runId: (i) => i.path },
-    startRefusals: [],
-    roles: [role('planner', 'planning'), role('executor', 'writing'), role('reviewer', 'whole-assessing')],
-    stepModel: { levels: ['group', 'step'], stepFields: ['sections'], planRules: [], validatePlan: () => [] },
-    stepRun: { checksKey: null, stepAssessments: [], wholeAssessment: { role: 'reviewer' }, maxRoundsKey: 'demo.maxRounds', gatesKey: null },
-    commitScope: { paths: { kind: 'whole-tree' }, dirtyAtStart: 'refuse', subject: () => 'step', beforeStepCommit: null },
-    posture: [],
-    waitingReasons: [],
-    closing: { done: () => true, actions: [] },
-    report: { kind: 'own', decisions: () => [], conflicts: () => [] },
-    settingsFields: [{ key: 'demo.maxRounds' } as WorkflowDeclaration['settingsFields'][number]],
-    ...over,
-  };
-}
-
-describe('workflow registry (M66 j50xaclv)', () => {
-  it('admits a declaration that fits the L22 schema', () => {
-    expect(workflowDeclarationProblems(declaration())).toEqual([]);
-  });
-
-  it('refuses a wrong count of roles per kind, a missing `krok`, an undeclared settings key and an unknown context type', () => {
-    const bad = declaration({
-      roles: [role('executor', 'writing', { contextType: 'no-such-value' })],
-      stepModel: { levels: ['group', 'part'], stepFields: [], planRules: [], validatePlan: () => [] },
-      stepRun: { checksKey: 'demo.checks', stepAssessments: [], wholeAssessment: null, maxRoundsKey: 'demo.maxRounds', gatesKey: null },
-    });
-    const problems = workflowDeclarationProblems(bad).join('\n');
-    expect(problems).toMatch(/exactly one role planująca/);
-    expect(problems).toMatch(/Poziomy must contain krok/);
-    expect(problems).toMatch(/demo\.checks/);
-    expect(problems).toMatch(/no-such-value/);
-  });
-
-  it('leaves an invalid declaration out of the registry, and an unknown name is not found', () => {
-    const warnings: string[] = [];
-    const registry = buildWorkflowRegistry([declaration(), declaration({ roles: [] })], undefined, (m) => warnings.push(m));
-    expect([...registry.keys()]).toEqual(['demo-flow']);
-    expect(warnings).toHaveLength(1);
-    const all = { has: () => true };
-    expect(findWorkflow('demo-flow', all, registry)).not.toBeNull();
-    expect(findWorkflow('missing', all, registry)).toBeNull();
-  });
-});
 
 describe('run file (M66 vhzwphy5)', () => {
   const base = () =>

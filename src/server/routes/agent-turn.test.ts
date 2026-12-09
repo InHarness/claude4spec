@@ -6746,8 +6746,13 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
   });
 
   it('[section:1zgve19j] [section:m62ctxreg] the reading nodes (planner, verifier, reviewer) run in code_reader: their step-pinned turn mounts code-tools but no implementation-tools', async () => {
-    const { BRIEF_IMPLEMENTATION_WORKFLOW } = await import('../implementations/workflow.js');
-    const contextTypeOf = (name: string) => BRIEF_IMPLEMENTATION_WORKFLOW.roles.find((r) => r.name === name)!.contextType;
+    // 2.1.129 (M66 `j50xaclv`): the context types are the template's nodes' — no code declaration.
+    const { BRIEF_IMPLEMENTATION_DESCRIPTION } = await import('../implementations/workflow.js');
+    const { describedNodes } = await import('../workflows/description.js');
+    const contextTypeOf = (name: string) => {
+      const node = describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === name)?.node;
+      return node?.type === 'context-agent' ? node.contextType : undefined;
+    };
     for (const node of ['planner', 'verifier', 'reviewer'] as const) {
       expect(contextTypeOf(node), node).toBe('code_reader');
       const turn = await roleTurn(node, undefined, { contextType: 'code_reader' });
