@@ -170,6 +170,7 @@ import { workflowsRouter } from '../routes/workflows.js';
 import { workflowTemplatesRouter } from '../routes/workflow-templates.js';
 import { workflowTemplates } from '../workflow-templates/workflow-templates.js';
 import { workflowCandidates, workflowDescriptionSource, type WorkflowCandidateSourceDeps } from '../workflows/workflow-candidates.js';
+import { resolveResumedRunDescription } from '../workflows/run-description.js';
 import { codeSpecProjectsRouter } from '../routes/code-spec-projects.js';
 import { runsRouter } from '../routes/runs.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
@@ -2087,9 +2088,27 @@ async function buildInner(
    * built from the workflow sub-thread's `workflow_step_pin`. The run file is
    * read from the root of the `workflow-runs` kind, resolved from the registry
    * by kind inside the server; the turn mounts it only on a pinned thread.
+   * 2.1.129: `get_my_step` reads the description the run executes (by the run
+   * file's marker, or a draft's copy), and `get_run_input` an input artifact
+   * of another project of the workspace from that project's directory.
    */
   const workflowTools: WorkflowToolsFactory = {
-    build: ({ threadId, pin }) => buildWorkflowToolsServer({ threadId, pin, projectId, projectDir: cwd, roots: rootRegistry }),
+    build: ({ threadId, pin }) =>
+      buildWorkflowToolsServer({
+        threadId,
+        pin,
+        projectId,
+        projectDir: cwd,
+        roots: rootRegistry,
+        describe: async (file) => {
+          const resolved = await resolveResumedRunDescription(
+            { read: (workflowProject, version) => workflowDescriptionSource(workflowSourceDeps).read(workflowProject, version) },
+            file,
+          );
+          return resolved.ok ? resolved.value.description : null;
+        },
+        projectDirOf: (id) => workspaceProjects().find((p) => p.id === id)?.cwd ?? null,
+      }),
   };
   const liveWorkspaceRecord = () => registry.getWorkspace(workspace.name) ?? workspace;
   /**

@@ -230,6 +230,176 @@ export async function unitDiff(
 }
 
 /**
+ * 2.1.129 (mcp-tool `workflow-tools-get-run-diff`, `scope`): what a composed
+ * diff carries — the changes of some commits, each against its first parent,
+ * oldest first, and optionally the uncommitted changes of the working tree
+ * since one commit.
+ */
+export interface ComposedDiffPlan {
+  /** The commits whose changes the diff carries, oldest first; commits between them that are not listed are left out. */
+  readonly commits: readonly string[];
+  /** Also carry the working tree's uncommitted changes since this commit (untracked, not ignored files included); `null` for none. */
+  readonly worktreeSince: string | null;
+}
+
+/** The tree of no file (SHA-1 repositories). */
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
+/**
+ * 2.1.129 — the diff of a chosen set of changes, not of a range: starting from
+ * the tree before the first of `plan.commits` (or `plan.worktreeSince` when no
+ * commit is listed), the changes of every listed commit and then the working
+ * tree's changes since `plan.worktreeSince` are applied to a throw-away index;
+ * the answer is the diff of the starting tree against the tree that index
+ * writes, with renames detected — so a commit not listed, even one between two
+ * listed ones, adds nothing of its own. The same file shapes, `stat`,
+ * `fromPath`, `path` and budget as {@link unitDiff}, without the directory of
+ * `excluded` and limited to `opts.include`. The repository stays as it was:
+ * every object goes to a temp object directory.
+ *
+ * ASSUMPTION:run-diff-compose — a listed commit whose patch does not apply to
+ * the composed index (a file a commit left out changed in between) carries
+ * that commit's version of its files instead of its patch.
+ */
+export async function composedDiff(
+  codeRoot: string,
+  excluded: ExcludedRoot,
+  plan: ComposedDiffPlan,
+  opts: UnitDiffOptions = {},
+): Promise<UnitDiffResult> {
+  checkRelPath('path', opts.path);
+  checkRelPath('fromPath', opts.fromPath);
+  const budget = opts.budgetChars ?? DEFAULT_BUDGET_CHARS;
+  const stat = opts.stat === true;
+  const startFrom = plan.commits[0] ?? plan.worktreeSince;
+  if (startFrom === undefined || startFrom === null) return cut([], stat, budget);
+
+  const { GIT_INDEX_FILE: _ownIndex, GIT_OBJECT_DIRECTORY: _ownObjects, GIT_ALTERNATE_OBJECT_DIRECTORIES: _ownAlt, ...repoEnv } = process.env;
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'c4s-run-diff-'));
+  const composeIndex = path.join(tmp, 'compose-index');
+  const worktreeIndex = path.join(tmp, 'worktree-index');
+  const patchFile = path.join(tmp, 'patch');
+  const objects = path.join(tmp, 'objects');
+  try {
+    const gitPath = async (name: string) =>
+      (await execFileP('git', ['rev-parse', '--path-format=absolute', '--git-path', name], { cwd: codeRoot, env: repoEnv })).stdout.trim();
+    let repoIndex: string;
+    let repoObjects: string;
+    try {
+      [repoIndex, repoObjects] = await Promise.all([gitPath('index'), gitPath('objects')]);
+    } catch {
+      throw new DomainError('UNIT_BASE_NOT_FOUND', `the code root is not a git repository, so the commit '${startFrom}' cannot be read`);
+    }
+    await fs.mkdir(objects);
+    const envOf = (indexFile: string) => ({
+      ...repoEnv,
+      GIT_INDEX_FILE: indexFile,
+      GIT_OBJECT_DIRECTORY: objects,
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: repoObjects,
+      GIT_OPTIONAL_LOCKS: '0',
+    });
+    const gitIn = (indexFile: string) => async (args: string[], cwd = codeRoot): Promise<string> =>
+      (await execFileP('git', args, { cwd, env: envOf(indexFile), maxBuffer: 256 * 1024 * 1024 })).stdout;
+    const git = gitIn(composeIndex);
+    const gitW = gitIn(worktreeIndex);
+
+    for (const sha of [...plan.commits, ...(plan.worktreeSince ? [plan.worktreeSince] : [])]) {
+      try {
+        await git(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]);
+      } catch {
+        throw new DomainError('UNIT_BASE_NOT_FOUND', `the commit '${sha}' is not in the repository`);
+      }
+    }
+    const top = (await git(['rev-parse', '--show-toplevel'])).trim();
+    const excludedDir = await rootDirInRepo(top, excluded);
+    const included = opts.include === undefined ? ['.'] : opts.include.map((p) => (p === '.' ? '.' : `:(literal)${p}`));
+    if (included.length === 0) return cut([], stat, budget);
+    const pathspec = excludedDir === null ? included : [...included, `:(top,exclude,literal)${excludedDir}`];
+
+    // The starting tree: before the first listed commit (its first parent; none — the empty tree).
+    let start: string;
+    if (plan.commits.length > 0) {
+      try {
+        start = (await git(['rev-parse', '--verify', '--quiet', `${plan.commits[0]}^1^{tree}`])).trim();
+      } catch {
+        start = EMPTY_TREE;
+      }
+    } else {
+      start = (await git(['rev-parse', `${plan.worktreeSince}^{tree}`])).trim();
+    }
+    await git(['read-tree', start]);
+
+    /** Applies `patch` (top-relative paths) to the composed index; `false` when it does not apply. */
+    const apply = async (patch: string): Promise<boolean> => {
+      if (patch.trim() === '') return true;
+      await fs.writeFile(patchFile, patch);
+      try {
+        await git(['apply', '--cached', '--binary', '--whitespace=nowarn', patchFile], top);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    // Top-relative paths whatever `diff.relative` says: `git apply` runs at the top.
+    const PATCH_FLAGS = ['--no-color', '--no-ext-diff', '--no-relative', '--no-renames', '--binary', '--full-index', ...TEXT_FLAGS];
+
+    for (const sha of plan.commits) {
+      let parent: string;
+      try {
+        parent = (await git(['rev-parse', '--verify', '--quiet', `${sha}^1`])).trim();
+      } catch {
+        parent = EMPTY_TREE;
+      }
+      const patch = await git(['diff', ...PATCH_FLAGS, parent, sha, '--', ...pathspec]);
+      if (await apply(patch)) continue;
+      // The patch does not apply: the commit's version of each file it changed.
+      const changed = parseNameStatus(await git(['diff', '--no-renames', '--name-status', '-z', parent, sha, '--', ...pathspec]));
+      for (const f of changed) {
+        if (f.status === 'deleted') {
+          await git(['update-index', '--force-remove', '--', f.path], top);
+          continue;
+        }
+        const entry = (await git(['ls-tree', '-z', '--full-tree', sha, '--', f.path], top)).split('\0')[0] ?? '';
+        const m = /^(\d+) \w+ ([0-9a-f]+)\t/.exec(entry);
+        if (m) await git(['update-index', '--add', '--cacheinfo', `${m[1]},${m[2]},${f.path}`], top);
+      }
+    }
+
+    if (plan.worktreeSince) {
+      // The working tree against `worktreeSince` over its own throw-away index, untracked files as intent-to-add.
+      await readBaseTree(repoIndex, plan.worktreeSince, worktreeIndex, gitW);
+      const others = (await gitW(['ls-files', '-z', '--others', '--exclude-standard', '--full-name', '--', ...pathspec]))
+        .split('\0')
+        .filter((p) => p !== '' && !p.endsWith('/'));
+      for (let i = 0; i < others.length; i += ADD_CHUNK) {
+        await gitW(['add', '-N', '--', ...others.slice(i, i + ADD_CHUNK).map((p) => `:(top,literal)${p}`)], top);
+      }
+      const patch = await gitW(['diff', ...PATCH_FLAGS, plan.worktreeSince, '--', ...pathspec]);
+      if (!(await apply(patch))) {
+        throw new DomainError('UNIT_BASE_NOT_FOUND', `the uncommitted changes since '${plan.worktreeSince}' do not apply to the scope's changes`);
+      }
+    }
+
+    const end = (await git(['write-tree'])).trim();
+    const entries = parseNameStatus(await git(['diff', ...DIFF_FLAGS, '--name-status', '-z', start, end, '--', ...pathspec]));
+    const text = await git(['diff', ...DIFF_FLAGS, ...TEXT_FLAGS, start, end, '--', ...pathspec]);
+    let items = matchChunks(entries, splitDiff(text));
+    items.sort((a, b) => (a.file.path < b.file.path ? -1 : a.file.path > b.file.path ? 1 : 0));
+    if (opts.path !== undefined) {
+      const want = opts.path.replace(/\\/g, '/').replace(/^\.\//, '');
+      items = items.filter((x) => x.file.path === want || x.file.from === want);
+    }
+    if (opts.fromPath !== undefined) {
+      const from = opts.fromPath.replace(/\\/g, '/').replace(/^\.\//, '');
+      items = items.filter((x) => x.file.path >= from);
+    }
+    return cut(items, stat, budget);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+}
+
+/**
  * The files from the front whose entries (and diff text) fit the budget — at least one.
  * ASSUMPTION:dev-1069 — a truncated answer's `files[]` lists only the files whose
  * diff it carries; `stat: true` is cut by the same rule.
