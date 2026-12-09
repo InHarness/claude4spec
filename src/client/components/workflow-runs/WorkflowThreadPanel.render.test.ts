@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 /**
  * 2.1.114 (M66 L5 `k4f5501k` „Sloty”) — M66's contributions to the `Overlay
- * czatu` slot for a thread of kind `workflow`: the panel body (the step tree
- * with state, round and commit SHA; the run's sub-threads as clickable items at
- * their step and part; the `waiting` question above an input field active only
+ * czatu` slot for a thread of kind `workflow`: the panel body (2.1.129: the
+ * tree of node instances by their paths — `forEach` and `loop` as expandable
+ * groups, state per instance, the pass of a `loop`, the commit SHA; the run's
+ * sub-threads as clickable items at their instance; the `waiting` question above an input field active only
  * at `waiting`; „Resume” at `interrupted`; „Stop” at `running`) and the
- * decoration of the thread's row (workflow, input, state).
+ * decoration of the thread's row (Workflow project, input, state, `Draft`).
  *
  * The real components run under a QueryClient; the fetch stub answers the runs
  * list, the run detail, `POST /workflow-runs` and `POST /workflow-runs/:id/stop`.
@@ -55,11 +56,9 @@ const THREAD = {
 const row = (state: WorkflowRunState, over: Partial<WorkflowRunListRow> = {}): WorkflowRunListRow => ({
   id: 'rollout',
   workflowProject: 'plan-execution',
-  workflow: 'plan-execution',
   input: { kind: 'plan', projectId: 'app', path: 'rollout.md' },
   state,
-  committedSteps: 1,
-  totalSteps: 2,
+  commitCount: 1,
   threadId: 'wf-1',
   ...over,
 });
@@ -71,53 +70,29 @@ function makeDetail(state: WorkflowRunState, over: Partial<WorkflowRunDetail> = 
     workflowProject: 'plan-execution',
     release: 'v1',
     releaseSha: 'b'.repeat(40),
-    workflow: 'plan-execution',
     input: { kind: 'plan', projectId: 'app', path: 'rollout.md' },
     createdAt: '2026-12-03T10:00:00Z',
     createdBy: 'me',
     baseSha: 'aaaaaaaaaaaa',
-    settings: {},
+    cursor: 'waves[0]/fix[1]/builder',
     done: state === 'done',
-    reviewRound: 0,
-    steps: [
-      {
-        id: 'w1',
-        title: 'Wave one',
-        fields: {},
-        steps: [
-          {
-            id: 'u1',
-            title: 'Data',
-            fields: {},
-            parts: [{ id: 'p1', status: 'done', fields: {} }],
-            status: 'committed',
-            round: 1,
-            baseSha: 'aaaaaaaaaaaa',
-            result: null,
-            findings: [],
-            commitSha: 'bbbbbbbbbbbbbbbb',
-          },
-          {
-            id: 'u2',
-            fields: {},
-            status: 'writing',
-            round: 2,
-            baseSha: 'bbbbbbbbbbbb',
-            result: null,
-            findings: [],
-            commitSha: null,
-          },
-        ],
-      },
-    ],
+    nodes: {
+      planner: { status: 'done', attempt: 1 },
+      waves: { status: 'running', items: ['Wave one'] },
+      'waves[0]/fix': { status: 'running', round: 1, repeats: 1 },
+      'waves[0]/fix[0]/builder': { status: 'done', attempt: 1 },
+      'waves[0]/fix[0]/commit': { status: 'done', commitSha: 'bbbbbbbbbbbbbbbb' },
+      'waves[0]/fix[1]/builder': { status: 'running', attempt: 1 },
+    },
     waiting: null,
     decisions: [],
     state,
     threadId: 'wf-1',
     threads: [
-      { threadId: 'c-plan', title: 'Planner', role: 'planner', createdAt: '2026-12-03T10:00:00Z' },
-      { threadId: 'c-u1', title: 'Verify u1', role: 'verifier', stepId: 'u1', createdAt: '2026-12-03T10:01:00Z' },
-      { threadId: 'c-p1', title: 'Build p1', role: 'builder', stepId: 'u1', partId: 'p1', createdAt: '2026-12-03T10:02:00Z' },
+      { threadId: 'c-plan', title: 'Planner', node: 'planner', path: 'planner', createdAt: '2026-12-03T10:00:00Z' },
+      { threadId: 'c-b0', title: 'Build pass 0', node: 'builder', path: 'waves[0]/fix[0]/builder', createdAt: '2026-12-03T10:01:00Z' },
+      { threadId: 'c-b1', title: 'Build pass 1', node: 'builder', path: 'waves[0]/fix[1]/builder', createdAt: '2026-12-03T10:02:00Z' },
+      { threadId: 'c-gone', title: 'Old', node: 'reviewer', path: 'gone[3]/reviewer', createdAt: '2026-12-03T10:03:00Z' },
     ],
     ...over,
   } as WorkflowRunDetail;
@@ -202,35 +177,63 @@ describe('the workflow thread panel body (M66 k4f5501k, 2.1.114)', () => {
     expect(c?.RowDecoration).toBe(WorkflowThreadRowDecoration);
   });
 
-  it('shows the tree group → step → part with status, round and the commit SHA of the run found by the thread', async () => {
+  it('2.1.129: shows the tree of node instances by their paths — groups, iterations, passes, state, the pass of the `loop` and the commit SHA', async () => {
     await render();
     const panel = host.querySelector('[data-workflow-thread-panel]');
     expect(panel?.getAttribute('data-workflow-thread-panel')).toBe('running');
     expect(panel?.getAttribute('data-workflow-run-id')).toBe('rollout');
-    expect(host.querySelector('[data-workflow-thread-group="w1"]')?.textContent).toContain('Wave one');
-    const u1 = host.querySelector('[data-workflow-thread-step="u1"]')!;
-    expect(u1.getAttribute('data-status')).toBe('committed');
-    expect(u1.querySelector('[data-step-round]')?.textContent).toBe('round 1');
-    expect(u1.querySelector('[data-step-commit]')?.textContent).toBe('bbbbbbb');
-    expect(u1.querySelector('[data-workflow-thread-part="p1"]')?.getAttribute('data-status')).toBe('done');
-    const u2 = host.querySelector('[data-workflow-thread-step="u2"]')!;
-    expect(u2.getAttribute('data-status')).toBe('writing');
-    expect(u2.querySelector('[data-step-commit]')).toBeNull();
+    expect(host.querySelector('[data-workflow-thread-workflow]')?.textContent).toBe('plan-execution');
+    const tree = host.querySelector('[data-workflow-thread-tree]')!;
+    // Top level in the order the file recorded the instances.
+    const top = [...tree.querySelectorAll('[data-workflow-instance-tree] > ul > li')].map((li) => li.getAttribute('data-workflow-instance'));
+    expect(top).toEqual(['planner', 'waves']);
+    const waves = tree.querySelector('[data-workflow-instance="waves"]')!;
+    expect(waves.getAttribute('data-kind')).toBe('forEach');
+    expect(waves.getAttribute('data-status')).toBe('running');
+    expect(waves.querySelector('[data-workflow-iteration="waves[0]"]')?.textContent).toContain('Wave one');
+    const fix = waves.querySelector('[data-workflow-instance="waves[0]/fix"]')!;
+    expect(fix.getAttribute('data-kind')).toBe('loop');
+    expect(fix.querySelector('[data-instance-pass]')?.textContent).toBe('pass 1');
+    const passes = [...fix.querySelectorAll('[data-workflow-iteration]')].map((it) => it.getAttribute('data-workflow-iteration'));
+    expect(passes).toEqual(['waves[0]/fix[0]', 'waves[0]/fix[1]']);
+    const commit = fix.querySelector('[data-workflow-instance="waves[0]/fix[0]/commit"]')!;
+    expect(commit.getAttribute('data-status')).toBe('done');
+    expect(commit.querySelector('[data-instance-commit]')?.textContent).toBe('bbbbbbb');
+    const current = fix.querySelector('[data-workflow-instance="waves[0]/fix[1]/builder"]')!;
+    expect(current.getAttribute('data-status')).toBe('running');
+    expect(current.hasAttribute('data-current')).toBe(true);
+    expect(current.querySelector('[data-instance-commit]')).toBeNull();
   });
 
-  it('lists the sub-threads at their step and part; a click opens one in the overlay', async () => {
+  it('a `forEach` or `loop` group collapses and expands', async () => {
     await render();
-    const u1 = host.querySelector('[data-workflow-thread-step="u1"]')!;
-    const atPart = u1.querySelector('[data-workflow-thread-part="p1"] [data-workflow-thread-subthread]');
-    expect(atPart?.getAttribute('data-workflow-thread-subthread')).toBe('c-p1');
-    const atStep = u1.querySelector('[data-workflow-thread-subthread="c-u1"]');
-    expect(atStep).not.toBeNull();
-    expect(atStep!.closest('[data-workflow-thread-part]')).toBeNull();
-    // A sub-thread without a step stands below the tree.
-    expect(host.querySelector('[data-workflow-thread-other-threads] [data-workflow-thread-subthread="c-plan"]')).not.toBeNull();
-    await click(atPart?.querySelector('button'));
-    expect(useChatStore.getState().chatThreadId).toBe('c-p1');
+    const fix = () => host.querySelector('[data-workflow-instance="waves[0]/fix"]')!;
+    expect(fix().getAttribute('data-expanded')).toBe('true');
+    await click(host.querySelector('[data-workflow-instance-toggle="waves[0]/fix"]'));
+    expect(fix().getAttribute('data-expanded')).toBe('false');
+    expect(fix().querySelector('[data-workflow-iteration]')).toBeNull();
+    await click(host.querySelector('[data-workflow-instance-toggle="waves[0]/fix"]'));
+    expect(fix().querySelectorAll('[data-workflow-iteration]')).toHaveLength(2);
+  });
+
+  it('lists the sub-threads at their instance; one whose instance is not in the tree below it; a click opens one in the overlay', async () => {
+    await render();
+    const pass0 = host.querySelector('[data-workflow-instance="waves[0]/fix[0]/builder"]')!;
+    expect(pass0.querySelector('[data-workflow-thread-subthread]')?.getAttribute('data-workflow-thread-subthread')).toBe('c-b0');
+    const pass1 = host.querySelector('[data-workflow-instance="waves[0]/fix[1]/builder"]')!;
+    const atPass1 = pass1.querySelector('[data-workflow-thread-subthread]');
+    expect(atPass1?.getAttribute('data-workflow-thread-subthread')).toBe('c-b1');
+    expect(host.querySelector('[data-workflow-instance="planner"] [data-workflow-thread-subthread="c-plan"]')).not.toBeNull();
+    expect(host.querySelector('[data-workflow-instance-other-threads] [data-workflow-thread-subthread="c-gone"]')).not.toBeNull();
+    await click(atPass1?.querySelector('button'));
+    expect(useChatStore.getState().chatThreadId).toBe('c-b1');
     expect(useChatStore.getState().chatOpen).toBe(true);
+  });
+
+  it('a run with no instance yet shows the empty tree', async () => {
+    detail = makeDetail('running', { nodes: {}, cursor: null, threads: [] });
+    await render();
+    expect(host.querySelector('[data-workflow-instance-tree-empty]')).not.toBeNull();
   });
 
   it('`running`: „Stop” calls the stop route; no „Resume”; the input field is inactive', async () => {
@@ -263,9 +266,13 @@ describe('the workflow thread panel body (M66 k4f5501k, 2.1.114)', () => {
   it('`waiting`: the reason and the question above the field, which is active; the answer starts the run with `{ id, answer }`', async () => {
     list = { ...list, data: [row('waiting')] };
     detail = makeDetail('waiting', {
-      waiting: { at: { step: 'u2' }, since: '2026-12-03T10:05:00Z', reason: 'role-question', question: 'Which table?' },
+      waiting: { at: 'waves[0]/fix[1]/builder', since: '2026-12-03T10:05:00Z', reason: 'role-question', question: 'Which table?' },
     });
     await render();
+    expect(host.querySelector('[data-workflow-instance="waves[0]/fix[1]/builder"] [data-instance-waiting]')).not.toBeNull();
+    // The question stands above the input field.
+    const question = host.querySelector('[data-workflow-thread-waiting]')!;
+    expect(question.compareDocumentPosition(field()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(host.querySelector('[data-workflow-thread-waiting]')?.getAttribute('data-workflow-thread-waiting')).toBe('role-question');
     expect(host.querySelector('[data-workflow-thread-waiting-reason]')?.textContent).toContain('A role asked a question');
     expect(host.querySelector('[data-workflow-thread-waiting-question]')?.textContent).toBe('Which table?');
@@ -286,14 +293,15 @@ describe('the workflow thread panel body (M66 k4f5501k, 2.1.114)', () => {
 });
 
 describe('the workflow thread row decoration (M66 k4f5501k, 2.1.114)', () => {
-  it('shows the workflow, the input and the run state next to the title', async () => {
-    list = { ...list, data: [row('waiting')] };
+  it('shows the Workflow project, the input, the run state and `Draft` next to the title', async () => {
+    list = { ...list, data: [row('waiting', { draft: true })] };
     await render(WorkflowThreadRowDecoration);
     const deco = host.querySelector('[data-workflow-thread-row]')!;
     expect(deco.getAttribute('data-state')).toBe('waiting');
     expect(deco.querySelector('[data-workflow-thread-row-workflow]')?.textContent).toBe('plan-execution');
     expect(deco.querySelector('[data-workflow-thread-row-input]')?.textContent).toBe('plan rollout.md');
     expect(deco.querySelector('[data-workflow-thread-row-state]')?.textContent).toBe('waiting');
+    expect(deco.querySelector('[data-workflow-thread-row-draft]')?.textContent).toBe('Draft');
   });
 
   it('renders nothing for a thread whose run is not in the list', async () => {

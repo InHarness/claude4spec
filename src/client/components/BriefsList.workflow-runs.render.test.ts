@@ -68,11 +68,9 @@ const runRow = (runId: string, path: string, state: string, createdAt: string, o
 const wfRow = (id: string, path: string, state: WorkflowRunListRow['state'], threadId?: string): WorkflowRunListRow => ({
   id,
   workflowProject: 'wf-briefs',
-  workflow: 'brief-implementation',
   input: BRIEF_INPUT(path),
   state,
-  committedSteps: 1,
-  totalSteps: 3,
+  commitCount: 3,
   ...(threadId ? { threadId } : {}),
 });
 
@@ -270,7 +268,7 @@ describe('/briefs — the badge of the brief\'s last run and `Cancel` (M66 k4f55
       ...workflowRuns,
       data: [
         wfRow('b-01', 'b-01.md', 'done', 'wf-old'),
-        { ...wfRow('b-01-2', 'b-01.md', 'waiting', 'wf-new'), workflowProject: 'other-wf', workflow: 'other' },
+        { ...wfRow('b-01-2', 'b-01.md', 'waiting', 'wf-new'), workflowProject: 'other-wf' },
         // the same path in another project is not this brief
         { ...wfRow('b-00-x', 'b-00.md', 'running'), input: { kind: 'briefs', projectId: 'other', path: 'b-00.md' } },
       ],
@@ -281,7 +279,7 @@ describe('/briefs — the badge of the brief\'s last run and `Cancel` (M66 k4f55
     const badge = localBadge('b-01.md')!;
     expect(badge.getAttribute('data-brief-workflow-run-badge')).toBe('waiting');
     expect(badge.getAttribute('data-brief-workflow-run-id')).toBe('b-01-2');
-    expect(badge.textContent).toContain('1/3');
+    expect(badge.textContent).toContain('3 commits');
   });
 
   it('[section:k4f5501k] a run file of an older shape (input kind `brief`) is still this brief\'s run; a `done` run keeps its badge', async () => {

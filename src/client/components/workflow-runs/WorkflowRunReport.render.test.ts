@@ -52,11 +52,9 @@ const onModal = (e: Event) => {
 const row = (id: string, state: WorkflowRunState, over: Partial<WorkflowRunListRow> = {}): WorkflowRunListRow => ({
   id,
   workflowProject: 'plan-execution',
-  workflow: 'plan-execution',
   input: { kind: 'plan', projectId: 'app', path: `${id}.md` },
   state,
-  committedSteps: 1,
-  totalSteps: 2,
+  commitCount: 2,
   ...over,
 });
 
@@ -67,32 +65,25 @@ function makeDetail(state: WorkflowRunState, over: Partial<WorkflowRunDetail> = 
     workflowProject: 'plan-execution',
     release: 'v1',
     releaseSha: 'b'.repeat(40),
-    workflow: 'plan-execution',
     input: { kind: 'plan', projectId: 'app', path: 'rollout.md' },
     createdAt: '2026-12-03T10:00:00Z',
     createdBy: 'me',
     baseSha: 'aaaaaaaaaaaa',
-    settings: {},
+    cursor: null,
     done: state === 'done',
-    reviewRound: 0,
-    steps: [
-      {
-        id: 'u1',
-        title: 'Data',
-        fields: {},
-        status: 'committed',
-        round: 1,
-        baseSha: 'aaaaaaaaaaaa',
-        result: null,
-        findings: [],
-        commitSha: 'bbbbbbbbbbbbbbbb',
-      },
-    ],
+    nodes: {
+      plan: { status: 'done', result: { units: ['u1'] } },
+      units: { status: 'running', items: [{ id: 'u1' }] },
+      'units[0]/fix': { status: 'running', round: 1, repeats: 1 },
+      'units[0]/fix[0]/builder': { status: 'done', attempt: 1 },
+      'units[0]/fix[1]/builder': { status: 'running', attempt: 1 },
+      'units[0]/commit': { status: 'done', commitSha: 'bbbbbbbbbbbbbbbb' },
+    },
     waiting: null,
     decisions: [],
     state,
     threadId: 'wf-1',
-    threads: [{ threadId: 'c-u1', title: 'Build u1', role: 'builder', stepId: 'u1', createdAt: '2026-12-03T10:01:00Z' }],
+    threads: [{ threadId: 'c-u1', title: 'Build u1', node: 'builder', path: 'units[0]/fix[1]/builder', createdAt: '2026-12-03T10:01:00Z' }],
     ...over,
   } as WorkflowRunDetail;
 }
@@ -192,13 +183,40 @@ describe('the workflow run page is a report (ui-view workflow-run-page, 2.1.114)
   it('shows the tree, the decisions and „Open thread” for a run with a workflow thread; no sub-thread list', async () => {
     await render('/workflow-runs/rollout');
     expect(host.querySelector('[data-workflow-run-page-state]')?.getAttribute('data-workflow-run-page-state')).toBe('interrupted');
-    expect(host.querySelector('[data-workflow-run-step="u1"] [data-step-commit]')?.textContent).toBe('bbbbbbb');
+    expect(host.querySelector('[data-workflow-run-tree] [data-workflow-instance="units[0]/commit"] [data-instance-commit]')?.textContent).toBe('bbbbbbb');
     expect(host.querySelector('[data-workflow-run-decisions]')).not.toBeNull();
     expect(host.querySelector('[data-workflow-run-threads]')).toBeNull();
     expect(host.querySelector('[data-workflow-run-thread]')).toBeNull();
+    // 2.1.129: no sub-thread at its instance on the page — those are in the workflow thread.
+    expect(host.querySelector('[data-workflow-thread-subthread]')).toBeNull();
     await click(buttonIn(host.querySelector('[data-workflow-run-open-thread="wf-1"]'), 'Open thread'));
     expect(useChatStore.getState().chatThreadId).toBe('wf-1');
     expect(useChatStore.getState().chatOpen).toBe(true);
+  });
+
+  it('2.1.129: the instance tree by paths — `forEach` and `loop` as expandable groups, iterations and passes inside, the pass number at the `loop`', async () => {
+    await render('/workflow-runs/rollout');
+    const tree = host.querySelector('[data-workflow-run-tree]')!;
+    const units = tree.querySelector('[data-workflow-instance="units"]')!;
+    expect(units.getAttribute('data-kind')).toBe('forEach');
+    expect(units.getAttribute('data-workflow-instance-group')).toBe('units');
+    expect(units.querySelector('[data-workflow-iteration="units[0]"]')?.textContent).toContain('u1');
+    const fix = units.querySelector('[data-workflow-iteration="units[0]"] [data-workflow-instance="units[0]/fix"]')!;
+    expect(fix.getAttribute('data-kind')).toBe('loop');
+    expect(fix.querySelector('[data-instance-pass]')?.textContent).toBe('pass 1');
+    expect(fix.querySelectorAll('[data-workflow-iteration]')).toHaveLength(2);
+    expect(fix.querySelector('[data-workflow-instance="units[0]/fix[1]/builder"]')?.getAttribute('data-status')).toBe('running');
+    expect(tree.querySelector('[data-workflow-instance="plan"]')?.getAttribute('data-kind')).toBe('node');
+    await click(tree.querySelector<HTMLElement>('[data-workflow-instance-toggle="units"]'));
+    expect(units.getAttribute('data-expanded')).toBe('false');
+    expect(units.querySelector('[data-workflow-iteration]')).toBeNull();
+  });
+
+  it('`done`: the commit range up to the last commit instance and the reason the run ended with', async () => {
+    detail = makeDetail('done', { endReason: 'stopped-at-gate' });
+    await render('/workflow-runs/rollout');
+    expect(host.querySelector('[data-workflow-run-commit-range]')?.textContent).toBe('aaaaaaa..bbbbbbb');
+    expect(host.querySelector('[data-workflow-run-end-reason]')?.getAttribute('data-workflow-run-end-reason')).toBe('stopped-at-gate');
   });
 
   it('no „Open thread” when the detail carries no `threadId`', async () => {
@@ -230,10 +248,11 @@ describe('the workflow run page is a report (ui-view workflow-run-page, 2.1.114)
 
   it('`waiting`: the reason and the question, without an answer field or an answer window', async () => {
     detail = makeDetail('waiting', {
-      waiting: { at: { step: 'u1' }, since: '2026-12-03T10:05:00Z', reason: 'role-question', question: 'Which table?' },
+      waiting: { at: 'units[0]/fix[1]/builder', since: '2026-12-03T10:05:00Z', reason: 'role-question', question: 'Which table?' },
     });
     await render('/workflow-runs/rollout');
     expect(host.querySelector('[data-workflow-run-waiting]')?.getAttribute('data-workflow-run-waiting')).toBe('role-question');
+    expect(host.querySelector('[data-workflow-run-waiting-at]')?.textContent).toBe('at units[0]/fix[1]/builder');
     expect(host.querySelector('[data-workflow-run-waiting-question]')?.textContent).toBe('Which table?');
     expect(host.querySelector('[data-workflow-run-answer]')).toBeNull();
     expect(host.querySelector('textarea')).toBeNull();
@@ -249,6 +268,15 @@ describe('the workflow runs list is a history (ui-view workflow-runs-list, 2.1.1
       data: [row('rollout', 'interrupted', { threadId: 'wf-1' }), row('other', 'done'), row('busy', 'running', { threadId: 'wf-2' })],
       total: 3,
     };
+  });
+
+  it('2.1.129: each row shows its progress as `<n> commits` and the `Draft` marker of a draft run', async () => {
+    list = { ...list, data: [row('rollout', 'interrupted', { commitCount: 3, draft: true }), row('other', 'done', { commitCount: 1 })], total: 2 };
+    await render('/workflow-runs');
+    expect(host.querySelector('[data-workflow-run-row="rollout"] [data-workflow-run-progress]')?.textContent).toBe('3 commits');
+    expect(host.querySelector('[data-workflow-run-row="other"] [data-workflow-run-progress]')?.textContent).toBe('1 commit');
+    expect(host.querySelector('[data-workflow-run-row="rollout"] [data-workflow-run-draft]')).not.toBeNull();
+    expect(host.querySelector('[data-workflow-run-row="other"] [data-workflow-run-draft]')).toBeNull();
   });
 
   it('„Open thread” stands only at a row with `threadId` and opens it in the agent panel', async () => {

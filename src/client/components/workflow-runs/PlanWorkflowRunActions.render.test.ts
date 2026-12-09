@@ -54,11 +54,9 @@ const onModal = (e: Event) => {
 const wfRow = (id: string, state: WorkflowRunListRow['state'], threadId?: string, path = 'rollout.md'): WorkflowRunListRow => ({
   id,
   workflowProject: 'wf-plans',
-  workflow: 'plan-execution',
   input: PLAN_INPUT(path),
   state,
-  committedSteps: 1,
-  totalSteps: 2,
+  commitCount: 1,
   ...(threadId ? { threadId } : {}),
 });
 
@@ -178,7 +176,7 @@ describe('plan page — the badge of the plan\'s last run and `Cancel` (M66 k4f5
       ...list,
       data: [
         wfRow('rollout', 'done', 'wf-old'),
-        { ...wfRow('rollout-2', 'done', 'wf-new'), workflowProject: 'other-wf', workflow: 'other' },
+        { ...wfRow('rollout-2', 'done', 'wf-new'), workflowProject: 'other-wf' },
         wfRow('other', 'running', undefined, 'other.md'),
         // the same path in another project is not this plan
         { ...wfRow('rollout-x', 'waiting'), input: { kind: 'plans', projectId: 'elsewhere', path: 'rollout.md' } },
@@ -188,7 +186,8 @@ describe('plan page — the badge of the plan\'s last run and `Cancel` (M66 k4f5
     await render();
     expect(localBadge()!.getAttribute('data-plan-workflow-run-badge')).toBe('done');
     expect(localBadge()!.getAttribute('data-plan-workflow-run-id')).toBe('rollout-2');
-    expect(localBadge()!.textContent).toContain('1/2');
+    expect(localBadge()!.textContent).toContain('1 commit');
+    expect(localBadge()!.getAttribute('title')).toContain('(other-wf): 1 commit');
   });
 
   it('[section:k4f5501k] a run file of an older shape (input kind `plan`) is still this plan\'s run; a click opens its workflow thread', async () => {

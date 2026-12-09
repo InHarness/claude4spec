@@ -2,6 +2,7 @@ import { apiFetch, handle, unwrap } from './api-core.js';
 import {
   WORKFLOW_RUNS_KIND,
   type WorkflowRunDetail,
+  type WorkflowRunDiffResponse,
   type WorkflowRunStartRequest,
   type WorkflowRunStartResponse,
   type WorkflowRunStopResponse,
@@ -55,6 +56,23 @@ export const workflowRunsApi = {
   /** `GET /api/workflow-runs/:id` (`get-api-workflow-runs-id`). */
   async get(id: string): Promise<WorkflowRunDetail> {
     return unwrap<WorkflowRunDetail>(await apiFetch(`/api/workflow-runs/${encodeURIComponent(id)}`));
+  },
+  /**
+   * 2.1.129 — `GET /api/workflow-runs/:id/diff` (`get-api-workflow-runs-id-diff`):
+   * the diff of the run, or of the instances in `scope` (an instance path),
+   * without the run file; `stat` gives the changed files only, `fromPath`
+   * continues an answer that came back `truncated`. A refusal
+   * (`WORKFLOW_RUN_NOT_FOUND`, `SCOPE_NOT_FOUND`) is an `ApiError`.
+   */
+  async diff(id: string, opts: { scope?: string; stat?: boolean; fromPath?: string } = {}): Promise<WorkflowRunDiffResponse> {
+    const q = new URLSearchParams();
+    if (opts.scope !== undefined) q.set('scope', opts.scope);
+    if (opts.stat !== undefined) q.set('stat', String(opts.stat));
+    if (opts.fromPath !== undefined && opts.fromPath !== '') q.set('fromPath', opts.fromPath);
+    const qs = q.toString();
+    return unwrap<WorkflowRunDiffResponse>(
+      await apiFetch(`/api/workflow-runs/${encodeURIComponent(id)}/diff${qs ? `?${qs}` : ''}`),
+    );
   },
   /**
    * `POST /api/workflow-runs` (`post-api-workflow-runs`): a start, a resume or a

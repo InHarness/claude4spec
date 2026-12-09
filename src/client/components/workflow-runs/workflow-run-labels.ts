@@ -1,4 +1,4 @@
-import type { WorkflowRunState, WorkflowStepStatus } from '../../../shared/workflow-runs.js';
+import type { WorkflowNodeInstanceStatus, WorkflowRunState } from '../../../shared/workflow-runs.js';
 
 /**
  * 2.1.113 (M66 L5 `k4f5501k`) — the English labels of the workflow run views
@@ -18,20 +18,29 @@ export const WORKFLOW_RUN_STATE_COLOR: Record<WorkflowRunState, string> = {
   done: 'var(--c-green)',
 };
 
-export const WORKFLOW_STEP_STATUS_COLOR: Record<WorkflowStepStatus, string> = {
+/** 2.1.129 (M66 `vhzwphy5`): the colour of a node instance's status in the instance tree. */
+export const WORKFLOW_NODE_INSTANCE_STATUS_COLOR: Record<WorkflowNodeInstanceStatus, string> = {
   pending: 'var(--c-muted)',
-  writing: 'var(--c-accent)',
-  assessing: 'var(--c-accent)',
-  committed: 'var(--c-green)',
+  running: 'var(--c-accent)',
+  done: 'var(--c-green)',
 };
+
+/**
+ * 2.1.129 (`get-api-workflow-runs`): a run's progress — the number of its
+ * `commit` node instances that ended with a commit (`commitCount`).
+ */
+export function workflowRunCommitsLabel(count: number): string {
+  return count === 1 ? '1 commit' : `${count} commits`;
+}
 
 /** The engine's reasons (M66 `2cfcivj6`) and the known reasons of the registered workflows. */
 const WAITING_REASON_LABEL: Record<string, string> = {
-  gate: 'Gate — the loop stops here for you',
-  'max-rounds': 'The step reached its round limit',
+  'max-rounds': 'The node reached its round limit',
   'unclear-state': 'The working tree or HEAD is not what the loop expected',
   'no-valid-result': 'A role gave no valid result',
   'role-question': 'A role asked a question',
+  'no-changes': 'A writing role changed nothing',
+  'checks-failed': 'The checks failed',
   'plan-changed': 'The input plan changed during the run',
 };
 

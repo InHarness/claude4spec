@@ -3,10 +3,12 @@
  * (`ui-view` `workflow-run-page`, url `/workflow-runs/:id`, a project route
  * registered directly; `id` = the file name without `.json`).
  *
- * 2.1.114: the page is the run's report. The steps in the layout of the
- * workflow's step model (group → step → part); at each step its status, round,
- * open findings and the SHA of its commit; above the tree the decision log and
- * the run's report. "Open thread" stands when the detail carries `threadId`
+ * 2.1.114: the page is the run's report. 2.1.129: the tree of node instances
+ * by their paths through the containers ({@link WorkflowInstanceTree}:
+ * `forEach` and `loop` as expandable groups, iterations and passes as their
+ * elements), at each instance its status, the pass number at a `loop` and the
+ * commit SHA at a `commit` node; above the tree the decision log, the reason
+ * the run ended with and the run's report. "Open thread" stands when the detail carries `threadId`
  * (the run has a workflow thread on this machine) and opens that thread in the
  * agent panel; "Resume" stands at `interrupted`. No live progress, no list of
  * sub-threads and no answer field: all of that is in the workflow thread
@@ -27,13 +29,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, MessageSquare, Workflow } from 'lucide-react';
-import {
-  isWorkflowGroup,
-  type WorkflowRunDetail,
-  type WorkflowRunDetailGroup,
-  type WorkflowRunDetailStep,
-  type WorkflowRunReportView,
-} from '../../../shared/workflow-runs.js';
+import type { WorkflowRunDetail, WorkflowRunReportView } from '../../../shared/workflow-runs.js';
 import { useChatStore } from '../../state/chat.js';
 import { useOptionalThreadListContext } from '../../chat/ThreadListContext.js';
 import { ApiError } from '../../lib/api-core.js';
@@ -51,7 +47,8 @@ import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { WorkflowRunStateBadge, workflowInputLabel } from './WorkflowRunsList.js';
-import { WORKFLOW_STEP_STATUS_COLOR, workflowWaitingReasonLabel } from './workflow-run-labels.js';
+import { workflowWaitingReasonLabel } from './workflow-run-labels.js';
+import { WorkflowInstanceTree } from './WorkflowInstanceTree.js';
 
 /** The message a refused start shows in its toast: the route's own words. */
 export function workflowStartRefusalMessage(err: unknown): string {
@@ -59,18 +56,13 @@ export function workflowStartRefusalMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** The steps of the detail in plan order, groups flattened. */
-function detailSteps(detail: WorkflowRunDetail): WorkflowRunDetailStep[] {
-  return detail.steps.flatMap((n) => (isDetailGroup(n) ? n.steps : [n]));
-}
-
-function isDetailGroup(node: WorkflowRunDetailGroup | WorkflowRunDetailStep): node is WorkflowRunDetailGroup {
-  return isWorkflowGroup(node as never);
-}
-
-/** The commit range of a run: from its `baseSha` to the last step commit. */
+/**
+ * The commit range of a run: from its `baseSha` to the commit of the last
+ * `commit` node instance that ended with one (instances in the order the file
+ * recorded them).
+ */
 export function workflowRunCommitRange(detail: WorkflowRunDetail): { from: string; to: string | null } {
-  const shas = detailSteps(detail)
+  const shas = Object.values(detail.nodes ?? {})
     .map((s) => s.commitSha)
     .filter((s): s is string => !!s);
   return { from: detail.baseSha, to: shas[shas.length - 1] ?? null };
@@ -152,30 +144,8 @@ export function WorkflowRunPage({ id }: { id: string }) {
         <Controls detail={d} sending={resuming != null} onResume={() => void resume(d.id)} />
         {d.report && <Report report={d.report} />}
         <DecisionLog detail={d} />
-        <div data-workflow-run-tree className="mt-6 flex flex-col gap-4">
-          {d.steps.length === 0 ? (
-            <div data-workflow-run-no-steps className="text-[13px]" style={{ color: 'var(--c-muted)' }}>
-              No steps yet — the run has not planned them.
-            </div>
-          ) : (
-            d.steps.map((n) =>
-              isDetailGroup(n) ? (
-                <section key={n.id} data-workflow-run-group={n.id}>
-                  <h3 className="text-[13px] font-semibold mb-2" style={{ color: 'var(--c-ink)' }}>
-                    <span className="font-mono">{n.id}</span>
-                    {n.title ? ` · ${n.title}` : ''}
-                  </h3>
-                  <div className="flex flex-col gap-2">
-                    {n.steps.map((s) => (
-                      <StepCard key={s.id} step={s} />
-                    ))}
-                  </div>
-                </section>
-              ) : (
-                <StepCard key={n.id} step={n} />
-              ),
-            )
-          )}
+        <div data-workflow-run-tree className="mt-6">
+          <WorkflowInstanceTree detail={d} />
         </div>
       </div>
     );
@@ -197,7 +167,8 @@ export function WorkflowRunPage({ id }: { id: string }) {
         {detail.data && <WorkflowRunStateBadge state={detail.data.state} />}
         {detail.data && (
           <span data-workflow-run-input className="text-[12px]" style={{ color: 'var(--c-muted)' }}>
-            {detail.data.workflow} · {workflowInputLabel(detail.data.input)}
+            {detail.data.workflowProject}
+            {detail.data.draft ? ' · Draft' : ''} · {workflowInputLabel(detail.data.input)}
           </span>
         )}
         <span className="flex-1" />
@@ -254,9 +225,8 @@ function Controls({
           <div data-workflow-run-waiting-reason className="font-medium">
             Waiting for you — {workflowWaitingReasonLabel(w.reason)}
           </div>
-          <div className="mt-1 text-[12px] font-mono" style={{ color: 'var(--c-muted)' }}>
-            at {w.at.step}
-            {w.at.part ? ` / ${w.at.part}` : ''}
+          <div data-workflow-run-waiting-at={w.at} className="mt-1 text-[12px] font-mono" style={{ color: 'var(--c-muted)' }}>
+            at {w.at}
           </div>
           <div data-workflow-run-waiting-question className="mt-2" style={{ whiteSpace: 'pre-wrap' }}>
             {w.question}
@@ -275,6 +245,14 @@ function Controls({
           <code data-workflow-run-commit-range className="font-mono" style={{ color: 'var(--c-ink)' }}>
             {short(range.from)}..{range.to ? short(range.to) : 'HEAD'}
           </code>
+          {detail.endReason && (
+            <span data-workflow-run-end-reason={detail.endReason}>
+              {' '}· ended with{' '}
+              <code className="font-mono" style={{ color: 'var(--c-ink)' }}>
+                {detail.endReason}
+              </code>
+            </span>
+          )}
         </div>
       );
     }
@@ -335,8 +313,7 @@ function DecisionLog({ detail }: { detail: WorkflowRunDetail }) {
           {detail.decisions.map((d, i) => (
             <li key={i} data-workflow-run-decision={d.reason ?? ''} className="text-[12.5px]" style={{ color: 'var(--c-ink)' }}>
               <span className="font-mono" style={{ color: 'var(--c-subtle)' }}>
-                {d.at.step}
-                {d.at.part ? `/${d.at.part}` : ''}
+                {d.at}
                 {d.reason ? ` · ${d.reason}` : ''}
               </span>{' '}
               {d.question} — <strong>{d.answer}</strong>{' '}
@@ -351,57 +328,3 @@ function DecisionLog({ detail }: { detail: WorkflowRunDetail }) {
   );
 }
 
-function StepCard({ step }: { step: WorkflowRunDetailStep }) {
-  return (
-    <div
-      data-workflow-run-step={step.id}
-      data-status={step.status}
-      className="rounded-md px-4 py-3"
-      style={{ background: 'var(--c-card)', border: '1px solid var(--c-hair)' }}
-    >
-      <div className="flex items-baseline gap-2 flex-wrap">
-        <span className="text-[13px] font-mono font-semibold" style={{ color: 'var(--c-ink)' }}>
-          {step.id}
-        </span>
-        {step.title && (
-          <span className="text-[12.5px]" style={{ color: 'var(--c-muted)' }}>
-            {step.title}
-          </span>
-        )}
-        <span data-step-status={step.status}>
-          <Badge label={step.status} mono small foreground={WORKFLOW_STEP_STATUS_COLOR[step.status]} />
-        </span>
-        <span data-step-round className="text-[11.5px] font-mono" style={{ color: 'var(--c-subtle)' }}>
-          round {step.round}
-        </span>
-        {step.commitSha && (
-          <code data-step-commit={step.commitSha} className="text-[11.5px] font-mono" style={{ color: 'var(--c-ink)' }}>
-            {short(step.commitSha)}
-          </code>
-        )}
-      </div>
-      {(step.parts ?? []).length > 0 && (
-        <ul data-step-parts className="mt-2 flex flex-col gap-0.5">
-          {step.parts!.map((p) => (
-            <li key={p.id} data-step-part={p.id} data-status={p.status} className="text-[12px]" style={{ color: 'var(--c-muted)' }}>
-              <span className="font-mono">{p.id}</span> · {p.status}
-              {typeof p.fields.scope === 'string' ? ` · ${p.fields.scope}` : ''}
-            </li>
-          ))}
-        </ul>
-      )}
-      {step.findings.length > 0 && (
-        <ul data-step-findings className="mt-2 flex flex-col gap-0.5">
-          {step.findings.map((f, i) => (
-            <li key={i} data-step-finding={f.from} className="text-[12px]" style={{ color: 'var(--c-ink)' }}>
-              <span className="font-mono" style={{ color: 'var(--c-subtle)' }}>
-                {f.from}
-              </span>{' '}
-              {f.text}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}

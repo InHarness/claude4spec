@@ -5,7 +5,8 @@
  *
  * Each row: the workflow's name (2.1.129: its Workflow project), the input,
  * the state (`running`, `waiting`, `interrupted`, `done`), the `Draft` marker
- * of a draft run and the progress `committed/all` steps; next to the
+ * of a draft run and its progress `<n> commits` (2.1.129: the row's
+ * `commitCount`, the `commit` node instances that ended with a commit); next to the
  * rows, the Runs of these inputs with their state. 2.1.114: the list is the
  * history of the runs — a click on a row opens the run's report (the workflow
  * run page); "Open thread" stands at a run that has a workflow thread on this
@@ -41,7 +42,7 @@ import { Badge } from '../../host-ui-kit/actions/Badge.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
-import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL } from './workflow-run-labels.js';
+import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL, workflowRunCommitsLabel } from './workflow-run-labels.js';
 import { useOpenWorkflowThread, useResumeWorkflowRun } from './WorkflowRunPage.js';
 import type { Tag } from '../../../shared/plugin-host/tag.js';
 
@@ -176,7 +177,7 @@ function WorkflowRunRowBody({ row }: { row: WorkflowRunListRow }) {
   return (
     <span data-workflow-run-row={row.id} data-state={row.state} className="flex items-baseline gap-2 flex-wrap">
       <span data-workflow-run-workflow className="text-[13px] font-mono font-semibold truncate" style={{ color: 'var(--c-ink)' }}>
-        {row.workflowProject ?? row.workflow}
+        {row.workflowProject}
       </span>
       {row.draft && (
         <span data-workflow-run-draft>
@@ -188,7 +189,7 @@ function WorkflowRunRowBody({ row }: { row: WorkflowRunListRow }) {
       </span>
       <WorkflowRunStateBadge state={row.state} />
       <span data-workflow-run-progress className="text-[11.5px] font-mono" style={{ color: 'var(--c-subtle)' }}>
-        {row.committedSteps}/{row.totalSteps} steps
+        {workflowRunCommitsLabel(row.commitCount)}
       </span>
       <span className="text-[11.5px] font-mono" style={{ color: 'var(--c-subtle)' }}>
         {row.id}

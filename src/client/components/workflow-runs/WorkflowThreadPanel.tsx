@@ -4,10 +4,13 @@
  * thread of kind `workflow`:
  *
  * - {@link WorkflowThreadPanel} — the panel body in place of the message list:
- *   the tree group → step → part with its status, round and the SHA of the
- *   step's commit; the run's workflow sub-threads (`threads[]` of the run
- *   detail) as clickable items at their step and part, opened as a
- *   conversation; the `waiting` question (reason and text) above an input field
+ *   2.1.129 — the tree of node instances by their paths through the
+ *   containers ({@link WorkflowInstanceTree}: `forEach` and `loop` as
+ *   expandable groups, iterations and passes as their elements, the state of
+ *   each instance, the pass number at a `loop` and the commit SHA at a
+ *   `commit` node instance); the run's workflow sub-threads (`threads[]` of
+ *   the run detail) as clickable items at their instance (`path` of the pin),
+ *   opened as a conversation; the `waiting` question (reason and text) above an input field
  *   that is active only at `waiting` — the sent answer starts the run with
  *   `{ id, answer }` (`POST /api/workflow-runs`); „Resume” at `interrupted`
  *   (`{ id }`, same route); „Stop” at `running` (`POST /api/workflow-runs/:id/stop`).
@@ -15,8 +18,8 @@
  *   and `['workflow-runs']` right after the route answers; a refusal is a toast
  *   with the route's (English) message.
  * - {@link WorkflowThreadRowDecoration} — next to the title of a workflow
- *   thread's row in the panel's thread list: the workflow's name, the input and
- *   the run's state.
+ *   thread's row in the panel's thread list: the Workflow project's name, the
+ *   input, the run's state and the `Draft` marker of a draft run.
  *
  * The run of a thread: the thread DTO carries no run data (dto `chat-thread`),
  * so the thread is matched to its run through the list of runs, whose row
@@ -28,17 +31,8 @@
  */
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { MessageSquare } from 'lucide-react';
 import type { ChatThread } from '../../../shared/entities.js';
-import {
-  isWorkflowGroup,
-  type WorkflowRunDetail,
-  type WorkflowRunDetailGroup,
-  type WorkflowRunDetailStep,
-  type WorkflowRunListRow,
-  type WorkflowRunRoleThread,
-  type WorkflowRunStartRequest,
-} from '../../../shared/workflow-runs.js';
+import type { WorkflowRunDetail, WorkflowRunListRow, WorkflowRunStartRequest } from '../../../shared/workflow-runs.js';
 import { useChatStore } from '../../state/chat.js';
 import { useOptionalThreadListContext } from '../../chat/ThreadListContext.js';
 import {
@@ -56,9 +50,8 @@ import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { WorkflowRunStateBadge, useWorkflowRunsList, workflowInputLabel, workflowRunsPollInterval } from './WorkflowRunsList.js';
 import { workflowStartRefusalMessage } from './WorkflowRunPage.js';
-import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL, WORKFLOW_STEP_STATUS_COLOR, workflowWaitingReasonLabel } from './workflow-run-labels.js';
-
-const short = (sha: string) => sha.slice(0, 7);
+import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL, workflowWaitingReasonLabel } from './workflow-run-labels.js';
+import { WorkflowInstanceTree } from './WorkflowInstanceTree.js';
 
 /**
  * Opens a thread in the agent panel: the chat overlay shows it and opens. A
@@ -160,42 +153,19 @@ function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail }) {
   }
 
   const waiting = detail.state === 'waiting' ? detail.waiting : null;
-  const threads = detail.threads ?? [];
-  const threadsAt = (stepId: string, partId?: string): WorkflowRunRoleThread[] =>
-    threads.filter((t) => t.stepId === stepId && (partId === undefined ? !t.partId : t.partId === partId));
-  // A sub-thread whose step (or part) is not in the tree is listed under it, never lost.
-  const places = new Set<string>();
-  for (const s of detail.steps.flatMap((n) => (isDetailGroup(n) ? n.steps : [n]))) {
-    places.add(`${s.id}/`);
-    for (const p of s.parts ?? []) places.add(`${s.id}/${p.id}`);
-  }
-
-  const tree = detail.steps.map((n) =>
-    isDetailGroup(n) ? (
-      <li key={n.id} data-workflow-thread-group={n.id}>
-        <div className="text-[12px] font-semibold" style={{ color: 'var(--c-ink)' }}>
-          <span className="font-mono">{n.id}</span>
-          {n.title ? ` · ${n.title}` : ''}
-        </div>
-        <ul className="pl-3 mt-1 flex flex-col gap-1.5">
-          {n.steps.map((s) => (
-            <StepNode key={s.id} step={s} threadsAt={threadsAt} onOpen={openThread} />
-          ))}
-        </ul>
-      </li>
-    ) : (
-      <StepNode key={n.id} step={n} threadsAt={threadsAt} onOpen={openThread} />
-    ),
-  );
-  const unplaced = threads.filter((t) => !t.stepId || !places.has(`${t.stepId}/${t.partId ?? ''}`));
 
   return (
     <div data-workflow-thread-panel={detail.state} data-workflow-run-id={detail.id} className="flex-1 flex flex-col min-h-0">
       <div className="flex-1 overflow-auto nice-scroll px-3 py-3">
         <div className="flex items-center gap-2 flex-wrap">
           <span data-workflow-thread-workflow className="text-[12.5px] font-mono font-semibold" style={{ color: 'var(--c-ink)' }}>
-            {detail.workflow}
+            {detail.workflowProject}
           </span>
+          {detail.draft && (
+            <span data-workflow-thread-draft>
+              <Badge label="Draft" mono small foreground="var(--c-yellow-ink)" />
+            </span>
+          )}
           <span data-workflow-thread-input className="text-[11.5px]" style={{ color: 'var(--c-muted)' }}>
             {workflowInputLabel(detail.input)}
           </span>
@@ -222,22 +192,9 @@ function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail }) {
             Workflow run done{detail.report ? ` — ${detail.report.summary}` : '.'}
           </div>
         )}
-        <ul data-workflow-thread-tree className="mt-3 flex flex-col gap-2">
-          {detail.steps.length === 0 ? (
-            <li data-workflow-thread-no-steps className="text-[12px]" style={{ color: 'var(--c-muted)' }}>
-              No steps yet — the run has not planned them.
-            </li>
-          ) : (
-            tree
-          )}
-        </ul>
-        {unplaced.length > 0 && (
-          <ul data-workflow-thread-other-threads className="mt-3 flex flex-col gap-0.5">
-            {unplaced.map((t) => (
-              <SubThreadItem key={t.threadId} thread={t} onOpen={openThread} />
-            ))}
-          </ul>
-        )}
+        <div data-workflow-thread-tree className="mt-3">
+          <WorkflowInstanceTree detail={detail} onOpenThread={openThread} dense />
+        </div>
       </div>
       <div className="p-2.5" style={{ borderTop: '1px solid var(--c-hair)' }}>
         {waiting && (
@@ -281,92 +238,7 @@ function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail }) {
   );
 }
 
-function isDetailGroup(node: WorkflowRunDetailGroup | WorkflowRunDetailStep): node is WorkflowRunDetailGroup {
-  return isWorkflowGroup(node as never);
-}
-
-function StepNode({
-  step,
-  threadsAt,
-  onOpen,
-}: {
-  step: WorkflowRunDetailStep;
-  threadsAt: (stepId: string, partId?: string) => WorkflowRunRoleThread[];
-  onOpen: (threadId: string) => void;
-}) {
-  const stepThreads = threadsAt(step.id);
-  return (
-    <li data-workflow-thread-step={step.id} data-status={step.status}>
-      <div className="flex items-baseline gap-1.5 flex-wrap">
-        <span className="text-[12px] font-mono font-semibold" style={{ color: 'var(--c-ink)' }}>
-          {step.id}
-        </span>
-        {step.title && (
-          <span className="text-[11.5px]" style={{ color: 'var(--c-muted)' }}>
-            {step.title}
-          </span>
-        )}
-        <span data-step-status={step.status}>
-          <Badge label={step.status} mono small foreground={WORKFLOW_STEP_STATUS_COLOR[step.status]} />
-        </span>
-        <span data-step-round className="text-[10.5px] font-mono" style={{ color: 'var(--c-subtle)' }}>
-          round {step.round}
-        </span>
-        {step.commitSha && (
-          <code data-step-commit={step.commitSha} className="text-[10.5px] font-mono" style={{ color: 'var(--c-ink)' }}>
-            {short(step.commitSha)}
-          </code>
-        )}
-      </div>
-      {stepThreads.length > 0 && (
-        <ul className="pl-3 flex flex-col gap-0.5">
-          {stepThreads.map((t) => (
-            <SubThreadItem key={t.threadId} thread={t} onOpen={onOpen} />
-          ))}
-        </ul>
-      )}
-      {(step.parts ?? []).length > 0 && (
-        <ul className="pl-3 mt-0.5 flex flex-col gap-0.5">
-          {step.parts!.map((p) => {
-            const partThreads = threadsAt(step.id, p.id);
-            return (
-              <li key={p.id} data-workflow-thread-part={p.id} data-status={p.status} className="text-[11.5px]" style={{ color: 'var(--c-muted)' }}>
-                <span className="font-mono">{p.id}</span> · {p.status}
-                {partThreads.length > 0 && (
-                  <ul className="pl-3 flex flex-col gap-0.5">
-                    {partThreads.map((t) => (
-                      <SubThreadItem key={t.threadId} thread={t} onOpen={onOpen} />
-                    ))}
-                  </ul>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </li>
-  );
-}
-
-/** A workflow sub-thread: a click opens it in the overlay as a conversation (read-only, M53 `9fg6yjcp`). */
-function SubThreadItem({ thread, onOpen }: { thread: WorkflowRunRoleThread; onOpen: (threadId: string) => void }) {
-  return (
-    <li data-workflow-thread-subthread={thread.threadId} data-role={thread.role} className="text-[11.5px]">
-      <button
-        type="button"
-        onClick={() => onOpen(thread.threadId)}
-        className="inline-flex items-center gap-1.5 hover:underline text-left"
-        style={{ color: 'var(--c-accent)' }}
-      >
-        <MessageSquare size={11} />
-        <span className="font-mono">{thread.role}</span>
-        {thread.title ? <span style={{ color: 'var(--c-ink)' }}>{thread.title}</span> : null}
-      </button>
-    </li>
-  );
-}
-
-/** The decoration of a workflow thread's row in the panel's thread list (M66 `k4f5501k`): workflow, input and state. */
+/** The decoration of a workflow thread's row in the panel's thread list (M66 `k4f5501k`): Workflow project, input, state and `Draft`. */
 export function WorkflowThreadRowDecoration({ thread }: { thread: ChatThread }) {
   const { row } = useRunOfThread(thread.id);
   if (!row) return null;
@@ -377,7 +249,8 @@ export function WorkflowThreadRowDecoration({ thread }: { thread: ChatThread }) 
       className="inline-flex items-center gap-1.5 min-w-0 text-[10.5px] font-mono shrink-0"
       style={{ color: 'var(--c-muted)' }}
     >
-      <span data-workflow-thread-row-workflow>{row.workflow}</span>
+      <span data-workflow-thread-row-workflow>{row.workflowProject}</span>
+      {row.draft && <span data-workflow-thread-row-draft style={{ color: 'var(--c-yellow-ink)' }}>Draft</span>}
       <span data-workflow-thread-row-input className="truncate" title={workflowInputLabel(row.input)}>
         {row.input.kind} {row.input.path}
       </span>

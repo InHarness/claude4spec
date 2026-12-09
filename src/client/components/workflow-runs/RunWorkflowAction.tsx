@@ -9,7 +9,8 @@
  *   shows the dispatch toast with „View” to the Remote Run's page.
  * - The badge of the state of the artifact's last run, local
  *   ({@link lastArtifactRun}) or as a Remote Run ({@link artifactRemoteRun}),
- *   from the list `GET /api/workflow-runs`, whichever workflow ran.
+ *   from the list `GET /api/workflow-runs`, whichever workflow ran; a local
+ *   run's badge shows its `<n> commits` (2.1.129: the row's `commitCount`).
  * - `Cancel` of a Remote Run in a state that is not final
  *   ({@link useCancelRemoteRun}): `POST /api/runs/:runId/cancel`, the list of
  *   workflow runs invalidated; a refusal is a toast with the route's message.
@@ -33,7 +34,7 @@ import { shortRunId, workspaceNavigation, workspaceRunHref } from '../../lib/wor
 import { useOpenThreadInAgentPanel } from './WorkflowThreadPanel.js';
 import { workflowStartRefusalMessage } from './WorkflowRunPage.js';
 import { workflowInputRunPending } from './WorkflowRunsList.js';
-import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL } from './workflow-run-labels.js';
+import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL, workflowRunCommitsLabel } from './workflow-run-labels.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 
 /** An artifact of the current screen: the kinds its run input may carry, its project and its path. */
@@ -202,8 +203,8 @@ export function ArtifactWorkflowRunBadges({
           }}
           title={
             lastRun.threadId
-              ? `Workflow run ${lastRun.id} (${lastRun.workflowProject}): ${lastRun.committedSteps}/${lastRun.totalSteps} steps — open its workflow thread`
-              : `Workflow run ${lastRun.id} (${lastRun.workflowProject}): ${lastRun.committedSteps}/${lastRun.totalSteps} steps — no workflow thread on this machine`
+              ? `Workflow run ${lastRun.id} (${lastRun.workflowProject}): ${workflowRunCommitsLabel(lastRun.commitCount)} — open its workflow thread`
+              : `Workflow run ${lastRun.id} (${lastRun.workflowProject}): ${workflowRunCommitsLabel(lastRun.commitCount)} — no workflow thread on this machine`
           }
           onClick={() => {
             if (lastRun.threadId) openThread(lastRun.threadId, { refreshList: true });
@@ -218,7 +219,7 @@ export function ArtifactWorkflowRunBadges({
             cursor: lastRun.threadId ? 'pointer' : 'default',
           }}
         >
-          {WORKFLOW_RUN_STATE_LABEL[lastRun.state]} {lastRun.committedSteps}/{lastRun.totalSteps}
+          {WORKFLOW_RUN_STATE_LABEL[lastRun.state]} · {workflowRunCommitsLabel(lastRun.commitCount)}
         </button>
       )}
       {run && (
