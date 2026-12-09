@@ -38,6 +38,7 @@ import { BriefsList } from './components/BriefsList.js';
 import { BriefDetail } from './components/BriefDetail.js';
 import { WorkflowRunsList } from './components/workflow-runs/WorkflowRunsList.js';
 import { WorkflowRunPage } from './components/workflow-runs/WorkflowRunPage.js';
+import { WorkflowGraphView } from './components/workflow/WorkflowGraphView.js';
 import { PatchDetail } from './components/PatchDetail.js';
 import { OnboardingPage } from './components/onboarding/OnboardingPage.js';
 import { needsOnboarding } from './components/onboarding/onboardingFlow.js';
@@ -45,7 +46,7 @@ import { WelcomePage } from './components/onboarding/WelcomePage.js';
 import { CreateProjectPage } from './components/CreateProjectPage.js';
 import { SettingsPage } from './components/settings/SettingsPage.js';
 import { WorkspaceSettingsPage } from './components/settings/WorkspaceSettingsPage.js';
-import { useBaseRootId, useConfig, useHasBriefs, useHasPages, useRoots } from './hooks/useConfig.js';
+import { useBaseRootId, useConfig, useHasBriefs, useHasPages, useHasWorkflow, useRoots } from './hooks/useConfig.js';
 import { EditorBridgeProvider } from './tiptap/EditorContext.js';
 import { usePageViewStore } from './state/pageView.js';
 import { usePersistLastPageOnOpen } from './hooks/useLastPage.js';
@@ -319,6 +320,19 @@ const workflowRunDetailRoute = createRoute({
 });
 
 /**
+ * 2.1.129 (M70 `7406yrvs`, ui-view `workflow-graph`): the workflow graph — a
+ * plain project route registered directly, with the sidebar, not fullscreen.
+ * `/` opens the same view in a project with the capability `workflow`.
+ * Without the capability the URL is the ordinary not-found
+ * (`WorkflowGraphRoute`).
+ */
+const workflowGraphRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workflow',
+  component: WorkflowGraphRoute,
+});
+
+/**
  * M33 phase 3: the host's STATIC routes — every route the host owns directly,
  * minus the de-hardcoded `/database-tables` routes (now a `RouteTreeFragment`).
  * Frozen and treated as immutable: `rebuildRouteTree` always rebuilds the tree
@@ -351,6 +365,7 @@ export const BASE_ROUTE_CHILDREN = Object.freeze([
   patchDetailRoute,
   workflowRunsIndexRoute,
   workflowRunDetailRoute,
+  workflowGraphRoute,
 ]);
 
 /** Whether a route declares itself a workspace route (L5 `tehej2wz`). */
@@ -740,6 +755,19 @@ function BriefsIndexRoute() {
       <BriefsList />
     </RoutePane>
   );
+}
+
+/**
+ * 2.1.129 (M70 `7406yrvs`) — the workflow graph exists only in a project with
+ * the capability `workflow`; elsewhere `/workflow` is the ordinary not-found and
+ * the description is never requested. The capability reads as absent until the
+ * config is read, so the route waits for it instead of flashing not-found.
+ */
+function WorkflowGraphRoute() {
+  const { hasWorkflow, loading } = useHasWorkflow();
+  if (loading) return null;
+  if (!hasWorkflow) return <RouteNotFound />;
+  return <WorkflowGraphView />;
 }
 
 function WorkflowRunsRoute() {

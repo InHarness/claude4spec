@@ -7,7 +7,12 @@ import type { ElementsMenuEntry } from '../../shared/elements-menu.js';
 import { recordRootRename } from '../state/rootRenames.js';
 import { setEditorEntitiesCapability } from '../tiptap/contextSpec.js';
 import { setProjectRegistry } from '../lib/root-kind.js';
-import { hasBriefsCapability, hasEntitiesCapability, hasPagesCapability } from '../lib/capabilities.js';
+import {
+  hasBriefsCapability,
+  hasEntitiesCapability,
+  hasPagesCapability,
+  hasWorkflowCapability,
+} from '../lib/capabilities.js';
 
 /**
  * M31: fields that rebuild the project context server-side (the PATCH handler
@@ -53,6 +58,17 @@ export function useConfig() {
 export function useHasBriefs(): boolean {
   const { data: config } = useConfig();
   return hasBriefsCapability(config?.capabilities);
+}
+
+/**
+ * 2.1.129 (M70 `7406yrvs`) — the project has the capability `workflow` (the
+ * workflow graph view, `/workflow`). Unlike the hooks around it, `capabilities`
+ * absent = ABSENT (`hasWorkflowCapability`); `loading` is true while the config
+ * is still being read, so a caller can wait instead of deciding on no data.
+ */
+export function useHasWorkflow(): { hasWorkflow: boolean; loading: boolean } {
+  const { data: config, isPending } = useConfig();
+  return { hasWorkflow: hasWorkflowCapability(config?.capabilities), loading: isPending && !config };
 }
 
 /**

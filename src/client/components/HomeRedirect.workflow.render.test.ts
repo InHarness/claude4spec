@@ -33,6 +33,12 @@ vi.mock('../hooks/useLastPage.js', () => ({ useLastPage: () => [h.lastPage, () =
 vi.mock('../hooks/usePages.js', () => ({
   usePages: (rootId: string | null) => ({ data: rootId ? (h.trees[rootId] ?? []) : [], isLoading: false }),
 }));
+// The graph view reads its description through React Query; its own states are
+// proven in `workflow/WorkflowGraphView.render.test.ts`. Here only the mount.
+vi.mock('./workflow/WorkflowGraphView.js', async () => {
+  const { createElement: el } = await import('react');
+  return { WorkflowGraphView: () => el('main', { 'data-testid': 'workflow-graph' }) };
+});
 
 import { HomeRedirect } from './HomeRedirect.js';
 
