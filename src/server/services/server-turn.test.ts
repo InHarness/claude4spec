@@ -150,6 +150,31 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('[section:8icfbtzp] a sub-thread is founded with the brief or patch its value pins (`brief_path`, `patch_path`); a path the value does not carry is refused and founds nothing', async () => {
+    const withArtifacts = { ...deps(), contextTypes: ['code_reader', 'brief', 'patch'] } as unknown as AgentTurnDeps;
+    const brief = await openThreadAndRunTurn(
+      withArtifacts,
+      { thread: { contextType: 'brief', workflowStepPin: pin, briefPath: 'v1-to-v2.md' }, prompt: 'go' },
+      ok,
+    );
+    expect(chat.getThreadMeta(brief.threadId)).toMatchObject({ contextType: 'brief', briefPath: 'v1-to-v2.md', patchPath: null });
+    const patch = await openThreadAndRunTurn(
+      withArtifacts,
+      { thread: { contextType: 'patch', workflowStepPin: { ...pin, path: 'units[1]/builder' }, patchPath: 'p.md' }, prompt: 'go' },
+      ok,
+    );
+    expect(chat.getThreadMeta(patch.threadId)).toMatchObject({ contextType: 'patch', patchPath: 'p.md', briefPath: null });
+    const rows = () => (db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n;
+    const before = rows();
+    await expect(
+      openThreadAndRunTurn(withArtifacts, { thread: { contextType: 'brief', workflowStepPin: pin, patchPath: 'p.md' }, prompt: 'go' }, ok),
+    ).rejects.toThrow(/carries no patch_path/);
+    await expect(
+      openThreadAndRunTurn(withArtifacts, { thread: { contextType: 'code_reader', workflowStepPin: pin, briefPath: 'b.md' }, prompt: 'go' }, ok),
+    ).rejects.toThrow(/carries no brief_path/);
+    expect(rows()).toBe(before);
+  });
+
   it('[ac:ac-pierwsza-tura-watku-bez-podanego-mode] [ac:ac-pierwsza-tura-watku-bez-podanego-pozi] a first turn without model and level runs on the default model at medium', async () => {
     await openThreadAndRunTurn(deps(), { thread: { contextType: 'brief_implementation', workflowStepPin: pin }, prompt: 'go' }, ok);
     expect(calls[0]!.model).toBe('opus-5.5');

@@ -953,7 +953,7 @@ async function runNode(ctx: RunCtx, step: Extract<WalkStep, { kind: 'node' }>): 
 
 // ── context-agent ─────────────────────────────────────────────────────────────
 
-type AgentNode = Extract<WorkflowDescriptionNode, { type: 'context-agent' }>;
+export type AgentNode = Extract<WorkflowDescriptionNode, { type: 'context-agent' }>;
 
 /** The prompt of one instance: the node's prompt rendered at it, the answer's block, and how to hand the result. */
 function agentPrompt(ctx: RunCtx, at: WorkflowInstancePath, nodeId: string, node: AgentNode, block: string | null): string {
@@ -976,13 +976,14 @@ function agentPrompt(ctx: RunCtx, at: WorkflowInstancePath, nodeId: string, node
 async function runAgentNode(ctx: RunCtx, at: WorkflowInstancePath, nodeId: string, node: AgentNode): Promise<LoopStep> {
   let failed = 0;
   let stoppedEarly = 0;
+  // M66 `2cfcivj6`: the answer's block belongs to this instance — every fresh sub-thread of it carries it.
+  const block = ctx.promptBlock;
+  ctx.promptBlock = null;
   for (;;) {
     const file = ctx.walk.file;
     const state = file.nodes[at] ?? { status: 'running' as const };
     file.nodes[at] = { ...state, status: 'running', attempt: (state.attempt ?? 0) + 1 };
     write(ctx, file);
-    const block = ctx.promptBlock;
-    ctx.promptBlock = null;
     const outcome = await oneThread(ctx, at, nodeId, node, agentPrompt(ctx, at, nodeId, node, block));
     if ('waiting' in outcome) throw outcome.waiting;
     const result = outcome.result;
@@ -991,6 +992,9 @@ async function runAgentNode(ctx: RunCtx, at: WorkflowInstancePath, nodeId: strin
       return leaveNode(ctx.walk, at, 'next', { result: result.result });
     }
     if (result) {
+      // M66 `4wjznbrz`: the accepted result goes to the run file under the instance's path, `stopped-early` too.
+      file.nodes[at] = { ...file.nodes[at]!, status: 'running', result: result.result };
+      write(ctx, file);
       stoppedEarly++;
       log(ctx, `${at} stopped early (${stoppedEarly}); the same instance in a fresh sub-thread`);
       if (stoppedEarly >= MAX_ATTEMPTS) {
@@ -1038,23 +1042,9 @@ async function runThread(
 ): Promise<{ result: WorkflowNodeResult | null } | { waiting: NodeWaiting }> {
   // No new sub-thread after a stop or with the workflow thread gone.
   checkpoint(ctx);
-  const turn = await afterTurn(
-    ctx,
-    ctx.deps.runTurn({
-      thread: {
-        contextType: node.contextType as ChatContextType,
-        title: `${pin.node} — ${ctx.id} / ${at}`,
-        workflowStepPin: pin,
-        parentThreadId: ctx.threadId,
-        ...(node.planMode ? { planMode: true } : {}),
-      },
-      prompt,
-      disableBackgroundTasks: true,
-      endTurnOnQuestion: true,
-      ...(node.model ? { model: node.model as NonNullable<OpenThreadAndRunTurnInput['model']> } : {}),
-      ...(node.effort ? { effort: node.effort as NonNullable<OpenThreadAndRunTurnInput['effort']> } : {}),
-    }),
-  );
+  const opening = agentThreadOpening(ctx.walk, ctx.threadId, ctx.id, at, node, pin, prompt);
+  for (const key of opening.unsupportedArgs) log(ctx, `${at}: the opening argument ${key} is not taken by the server turn function; the sub-thread opens without it`);
+  const turn = await afterTurn(ctx, ctx.deps.runTurn(opening.input));
   const threadId = turn.threadId;
   let outcome = turn.outcome;
   let question = turn.question;
@@ -1080,6 +1070,56 @@ async function runThread(
   } finally {
     ctx.results.discard(threadId);
   }
+}
+
+/** The `args` keys the server turn function takes: the camelCase names of the `Wątek` columns (M66 `8icfbtzp`). */
+const THREAD_ARTIFACT_ARGS: ReadonlySet<string> = new Set(['planPath', 'briefPath', 'patchPath']);
+
+/**
+ * M66 `4wjznbrz`, `8icfbtzp`: the opening of a `context-agent` instance's
+ * sub-thread through the server turn function — the run's workflow thread as
+ * its parent, the node's `contextType`, its `args` rendered at the instance
+ * (camelCase keys of the value's `Wątek` column), `planMode`, `model` and
+ * `effort` rendered (absent or empty — the server's default), the pin
+ * `{ runPath, node, path }`, background tasks off and the rendered prompt as
+ * the first message. `unsupportedArgs` — the keys of `args` the server turn
+ * function does not take. Pure.
+ */
+export function agentThreadOpening(
+  walk: Pick<GraphWalk, 'description' | 'file'>,
+  workflowThreadId: string,
+  runId: string,
+  at: WorkflowInstancePath,
+  node: AgentNode,
+  pin: WorkflowStepPin,
+  prompt: string,
+): { input: OpenThreadAndRunTurnInput; unsupportedArgs: string[] } {
+  const render = (template: string | undefined): string => (template === undefined ? '' : renderTemplate(template, { description: walk.description, file: walk.file, at }).trim());
+  const args: Record<string, string> = {};
+  for (const [key, value] of Object.entries(node.args ?? {})) args[key] = render(value);
+  const unsupportedArgs = Object.keys(args).filter((k) => !THREAD_ARTIFACT_ARGS.has(k));
+  const model = render(node.model);
+  const effort = render(node.effort);
+  return {
+    input: {
+      thread: {
+        contextType: node.contextType as ChatContextType,
+        title: `${pin.node} — ${runId} / ${at}`,
+        workflowStepPin: pin,
+        parentThreadId: workflowThreadId,
+        ...(args.planPath ? { planPath: args.planPath } : {}),
+        ...(args.briefPath ? { briefPath: args.briefPath } : {}),
+        ...(args.patchPath ? { patchPath: args.patchPath } : {}),
+        ...(node.planMode ? { planMode: true } : {}),
+      },
+      prompt,
+      disableBackgroundTasks: true,
+      endTurnOnQuestion: true,
+      ...(model ? { model: model as NonNullable<OpenThreadAndRunTurnInput['model']> } : {}),
+      ...(effort ? { effort: effort as NonNullable<OpenThreadAndRunTurnInput['effort']> } : {}),
+    },
+    unsupportedArgs,
+  };
 }
 
 /**

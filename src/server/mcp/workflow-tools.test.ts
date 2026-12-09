@@ -9,7 +9,7 @@ import type { WorkflowDeclaration } from '../workflows/declaration.js';
 import { CONTEXT_TYPE_REGISTRY, rowOperationClasses } from '../services/context-types/registry.js';
 import { turnServerNames } from '../services/turn-mcp-servers.js';
 import { effectiveToolClass, gateServers } from '../operations/profile-gate.js';
-import { PendingWorkflowResults, type WorkflowRoleThread } from '../workflows/role-results.js';
+import { PendingWorkflowResults } from '../workflows/role-results.js';
 import type { WorkflowRole } from '../workflows/declaration.js';
 import {
   buildWorkflowToolsServer,
@@ -69,27 +69,30 @@ describe('workflow-tools (M66)', () => {
 
   it('[section:vk0kul02] the tools have no catalog record and pass the profile gate', () => {
     for (const name of WORKFLOW_TOOLS) expect(effectiveToolClass(name, { server: WORKFLOW_TOOLS_SERVER }), name).toBeUndefined();
-    const server = buildWorkflowToolsServer({ threadId: 't', pin: { runPath: 'r.json', role: 'x' }, projectId: 'p', projectDir: '/p', roots });
+    const server = buildWorkflowToolsServer({ threadId: 't', pin: { runPath: 'r.json', node: 'x', path: 'x' }, projectId: 'p', projectDir: '/p', roots });
     const [gated] = gateServers(rowOperationClasses(CONTEXT_TYPE_REGISTRY.chat), [{ name: WORKFLOW_TOOLS_SERVER, server }]);
-    expect(gated?.server.tools?.map((t) => t.name)).toEqual(['get_my_step', 'validate_result', 'submit_result']);
+    expect(gated?.server.tools?.map((t) => t.name)).toEqual([...WORKFLOW_TOOLS]);
   });
 
-  it('[section:8icfbtzp] the server mounts the tools of the role the loop registered for the pin', () => {
+  it('[section:8icfbtzp] a thread pinned to a context-agent node instance mounts all six tools', () => {
     const results = new PendingWorkflowResults();
-    const pin = { runPath: 'r.json', role: 'reviewer', stepId: 's1' };
-    results.register('k', {
-      decl: {} as never,
-      role: role('step-assessing'),
-      ctx: { projectId: 'p', projectDir: '/p', roots, repoRoot: '/p', input: { kind: 'plan', projectId: 'p', path: 'a.md' } },
-      pin,
-      snapshot: null,
-      takeSnapshot: null,
-    } as WorkflowRoleThread);
+    const pin = { runPath: 'r.json', node: 'builder', path: 'units[0]/builder' };
+    results.register('k', { pin, projectDir: '/p', resultSchema: { type: 'object' } });
     expect(results.findByPin(pin, '/p')?.key).toBe('k');
-    expect(results.findByPin({ ...pin, stepId: 's2' }, '/p')).toBeUndefined();
+    expect(results.findByPin({ ...pin, path: 'units[1]/builder' }, '/p')).toBeUndefined();
     expect(results.findByPin(pin, '/other')).toBeUndefined();
     const server = buildWorkflowToolsServer({ threadId: 't', pin, projectId: 'p', projectDir: '/p', roots, results });
-    expect(server.tools?.map((t) => t.name)).toEqual(['get_my_step', 'validate_result', 'submit_result', 'get_run_overview', 'get_run_diff']);
+    expect(server.tools?.map((t) => t.name)).toEqual([
+      'get_my_step',
+      'validate_result',
+      'submit_result',
+      'get_run_input',
+      'get_run_overview',
+      'get_run_diff',
+    ]);
+    // Without a registration (no loop holds the thread) the set is the same.
+    const unheld = buildWorkflowToolsServer({ threadId: 't', pin, projectId: 'p', projectDir: '/p', roots, results: new PendingWorkflowResults() });
+    expect(unheld.tools?.map((t) => t.name)).toEqual([...WORKFLOW_TOOLS]);
   });
 
   it('[section:1zgve19j] 2.1.122: get_run_input answers the run\'s input and its content as the declaration\'s `Wejście.read` reads it; without a read it refuses', async () => {

@@ -85,6 +85,18 @@ export type ServerTurnThread =
        * `plan_path`. Absent ⇒ no plan is pinned.
        */
       planPath?: string | null;
+      /**
+       * M66 `8icfbtzp` (`args.briefPath` ↔ `Wątek: brief_path`): the brief the
+       * thread is pinned to (`chat_thread.brief_path`), bound at founding. Only
+       * for a value whose `Wątek` column is `brief_path`. Absent ⇒ none.
+       */
+      briefPath?: string | null;
+      /**
+       * M66 `8icfbtzp` (`args.patchPath` ↔ `Wątek: patch_path`): the patch the
+       * thread is pinned to (`chat_thread.patch_path`), bound at founding. Only
+       * for a value whose `Wątek` column is `patch_path`. Absent ⇒ none.
+       */
+      patchPath?: string | null;
       /** `chat_thread.plan_mode` at founding. Absent ⇒ false. */
       planMode?: boolean;
     };
@@ -210,11 +222,19 @@ function threadOf(deps: AgentTurnDeps, spec: ServerTurnThread): ChatThread {
   if (spec.planPath && row.threadArtifact !== 'plan_path') {
     throw new DomainError('VALIDATION', `context_type '${spec.contextType}' carries no plan_path`);
   }
+  if (spec.briefPath && row.threadArtifact !== 'brief_path') {
+    throw new DomainError('VALIDATION', `context_type '${spec.contextType}' carries no brief_path`);
+  }
+  if (spec.patchPath && row.threadArtifact !== 'patch_path') {
+    throw new DomainError('VALIDATION', `context_type '${spec.contextType}' carries no patch_path`);
+  }
   return chat.createThread(spec.title ?? null, {
     contextType: row.value,
     ...(spec.workflowStepPin ? { workflowStepPin: spec.workflowStepPin } : {}),
     ...(parentThreadId !== null ? { parentThreadId } : {}),
     ...(spec.planPath ? { planPath: spec.planPath } : {}),
+    ...(spec.briefPath ? { briefPath: spec.briefPath } : {}),
+    ...(spec.patchPath ? { patchPath: spec.patchPath } : {}),
     ...(spec.planMode !== undefined ? { planMode: spec.planMode } : {}),
   });
 }

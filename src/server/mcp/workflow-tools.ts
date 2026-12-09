@@ -14,11 +14,10 @@
  * Mounting (M66 `8icfbtzp`, the only home of the condition): the server is
  * mounted in a turn of a value whose registry row names it in `Serwery`, and
  * only in a thread with `workflow_step_pin` ({@link workflowToolsMountCondition}).
- * Its tools follow the role kind of the pin ({@link workflowToolsForRole}):
- * every role gets `get_my_step`, `validate_result` and `submit_result`; the
- * assessing roles also `get_run_overview` and `get_run_diff`; beyond that only
- * the tools of the declaration's `Narzędzia roli` column (`get_run_input` is
- * given only that way).
+ * 2.1.129 (M66 `8icfbtzp`): a thread pinned to a `context-agent` node
+ * (`{ runPath, node, path }`) mounts all six tools ({@link WORKFLOW_TOOLS});
+ * the description does not narrow the set. ({@link workflowToolsForRole} is
+ * the older per-role-kind set, no longer used for mounting.)
  *
  * The tools are outside the operation catalog and pass the turn's profile gate
  * as tools without a record (M44 `3f5ej79s`). They read the run file from the
@@ -371,7 +370,9 @@ export function buildWorkflowToolsServer(ctx: WorkflowToolsContext): CapturedMcp
     ),
   };
 
-  const tools = workflowToolsForRole(pinnedWorkflowRole(ctx)).map((name) => all[name]);
+  // M66 `8icfbtzp` (2.1.129): every `context-agent` node gets the same six tools — the description does not narrow
+  // them, and the pin `{ runPath, node, path }` names no role whose kind could.
+  const tools = WORKFLOW_TOOLS.map((name) => all[name]);
   return createMcpServer({ name: WORKFLOW_TOOLS_SERVER, tools });
 }
 
