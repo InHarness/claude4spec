@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
-import { stepSubject } from './loop.js';
+import { commitSubject } from './loop.js';
 import { failedWorkflowReport, reportOutcome, stepResultsReport, workflowRunReport } from './report.js';
 import { newWorkflowRunFile } from './run-file.js';
 import type { WorkflowStep } from '../../shared/workflow-runs.js';
@@ -55,9 +55,10 @@ function step(over: Partial<WorkflowStep> = {}): WorkflowStep {
   return { id: 's1', fields: {}, status: 'committed', round: 1, baseSha: 'abc', result: null, findings: [], ...over };
 }
 
-describe('step commit subject (M66 g7e2ozoz)', () => {
-  it('never starts with `run <runId>: `', () => {
-    expect(stepSubject({ decl: declaration(), id: 'r1' }, file(), step())).toBe('Do the thing');
+describe('commit node subject (M66 g7e2ozoz)', () => {
+  it('is one line and never starts with `run <runId>: `', () => {
+    expect(commitSubject('run r1: Do the thing\nmore', 'fallback')).toBe('Do the thing');
+    expect(commitSubject('run r1: run r1:   ', 'fallback')).toBe('fallback');
   });
 });
 

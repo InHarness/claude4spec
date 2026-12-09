@@ -260,6 +260,14 @@ export interface WorkflowRunFile {
    */
   treeSnapshot?: Record<string, string> | null;
   /**
+   * 2.1.129 (M66 `vhzwphy5`, `surkms5e`): the second snapshot of the working
+   * layer — the tree before the current `context-agent` instance `at`, in the
+   * shape of {@link treeSnapshot}. A resume on the same machine compares the
+   * tree with it, after a restart of the server too. Never in the durable
+   * layer. Absent or `null` — no instance snapshot.
+   */
+  instanceSnapshot?: { at: WorkflowInstancePath; files: Record<string, string> } | null;
+  /**
    * 2.1.122 (M66 `st109le9`): why a `done` run ended — the `reason` of the `end` node it reached
    * (`stopped-at-gate` after a rejected gate, the workflow's own reason at closing). Absent — the
    * run ended without a reason.

@@ -25,7 +25,8 @@
  *    with their results, the frozen lists, `decisions`, `waiting` of every
  *    reason, `done` ({@link durableLayer});
  *  - WORKING — the same file in the tree between commits: the instances in
- *    progress, their results and `treeSnapshot`.
+ *    progress, their results and the snapshots `treeSnapshot` (the run's
+ *    last commit) and `instanceSnapshot` (before the current `context-agent`).
  * A resume from the durable layer repeats from its start the iteration of the
  * container the cursor stood in ({@link restartCursorIteration}).
  */
@@ -233,6 +234,8 @@ function toJson(f: WorkflowRunFile): Record<string, unknown> {
     nodes,
     // 2.1.121 (M66 `vhzwphy5`): the working layer's snapshot; absent from the durable layer.
     ...(f.treeSnapshot ? { treeSnapshot: { ...f.treeSnapshot } } : {}),
+    // 2.1.129 (M66 `vhzwphy5`, `surkms5e`): the snapshot before the current `context-agent` instance; working layer only.
+    ...(f.instanceSnapshot ? { instanceSnapshot: { at: f.instanceSnapshot.at, files: { ...f.instanceSnapshot.files } } } : {}),
     waiting: f.waiting ? { at: f.waiting.at, since: f.waiting.since, reason: f.waiting.reason, question: f.waiting.question } : null,
     decisions: f.decisions.map((d) => ({
       at: d.at,
@@ -322,6 +325,7 @@ export function toWorkflowRunFile(raw: unknown): WorkflowRunFile {
     cursor: r.cursor === undefined || r.cursor === null ? null : instancePath(r.cursor, 'cursor'),
     nodes,
     ...(r.treeSnapshot === undefined || r.treeSnapshot === null ? {} : { treeSnapshot: treeSnapshot(r.treeSnapshot, 'treeSnapshot') }),
+    ...(r.instanceSnapshot === undefined || r.instanceSnapshot === null ? {} : { instanceSnapshot: instanceSnapshot(r.instanceSnapshot, 'instanceSnapshot') }),
     ...(r.endReason === undefined || r.endReason === null ? {} : { endReason: str(r.endReason, 'endReason') }),
     waiting: r.waiting === null || r.waiting === undefined ? null : waiting(r.waiting, 'waiting'),
     decisions: (r.decisions === undefined ? [] : arr(r.decisions, 'decisions')).map((d, i) => decision(d, `decisions[${i}]`)),
@@ -386,6 +390,11 @@ function treeSnapshot(raw: unknown, at: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(o)) out[k] = str(v, `${at}[${JSON.stringify(k)}]`);
   return out;
+}
+
+function instanceSnapshot(raw: unknown, at: string): { at: WorkflowInstancePath; files: Record<string, string> } {
+  const o = obj(raw, at);
+  return { at: instancePath(o.at, `${at}.at`), files: treeSnapshot(o.files, `${at}.files`) };
 }
 
 function obj(v: unknown, at: string): Record<string, unknown> {
@@ -462,7 +471,7 @@ export function newWorkflowRunFile(args: {
  * instance stays as it is, with its result; an instance not `done` keeps only
  * its frozen list (`items`), the rest of it — and every instance in progress
  * without one — goes. `cursor`, `waiting` of every reason, `decisions`,
- * `endReason` and `done` are untouched; `treeSnapshot` goes. Pure.
+ * `endReason` and `done` are untouched; `treeSnapshot` and `instanceSnapshot` go. Pure.
  */
 export function durableLayer(file: WorkflowRunFile): WorkflowRunFile {
   const copy = parseWorkflowRunFile(serializeWorkflowRunFile(file));
@@ -474,6 +483,7 @@ export function durableLayer(file: WorkflowRunFile): WorkflowRunFile {
   copy.nodes = nodes;
   // 2.1.121 (M66 `vhzwphy5`): the tree snapshot is working layer only.
   delete copy.treeSnapshot;
+  delete copy.instanceSnapshot;
   return copy;
 }
 
@@ -496,6 +506,8 @@ export function durableLayer(file: WorkflowRunFile): WorkflowRunFile {
  */
 export function restartCursorIteration(file: WorkflowRunFile): WorkflowRunFile {
   const copy = parseWorkflowRunFile(serializeWorkflowRunFile(file));
+  // The instance the snapshot was taken for is dropped or repeated from the start of its iteration.
+  delete copy.instanceSnapshot;
   const cursor = copy.cursor;
   if (cursor === null) return copy;
   let iteration = containerIterationOf(cursor);
