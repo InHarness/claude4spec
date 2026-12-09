@@ -62,7 +62,6 @@ import {
   TRAILER_STEP,
   TRAILER_WORKFLOW_RUN,
   WORKFLOW_ENGINE_WAITING_REASONS,
-  WORKFLOW_REFUSALS,
   type WorkflowFinding,
   type WorkflowInstancePath,
   type WorkflowRunFile,
@@ -106,7 +105,6 @@ import {
 } from './report.js';
 import { nodeResultSchema } from './result-schema.js';
 import { PENDING_WORKFLOW_RESULTS, workflowPinKey, type PendingWorkflowResults, type WorkflowNodeResult } from './role-results.js';
-import { resolveResumedRunDescription } from './run-description.js';
 import {
   durableLayer,
   parseWorkflowRunFile,
@@ -286,7 +284,7 @@ export async function startWorkflowRun(
   const memory = deps.memory ?? WORKFLOW_LOOP_MEMORY;
   let handedOver = false;
   try {
-    const description = await runDescription(project, admitted.file, deps);
+    const description = deps.describe ? await deps.describe(admitted.file) : admitted.description;
     // Before the first node and before a new run's file is written: a failure here
     // ends the start with nothing written and the lock released.
     const threadId = ensureWorkflowThread(deps.workflowThreads, admitted);
@@ -307,17 +305,6 @@ export async function startWorkflowRun(
   } finally {
     if (!handedOver) releaseLoopLock(repoRoot, id);
   }
-}
-
-/** The description of the run (M66 `1pt9rpzs`): by the file's marker or its draft copy, never the registry. */
-async function runDescription(project: WorkflowStartProject, file: WorkflowRunFile, deps: WorkflowLoopDeps): Promise<WorkflowDescription> {
-  if (deps.describe) return deps.describe(file);
-  const resolved = await resolveResumedRunDescription(project.workflowSource, file);
-  if (!resolved.ok) {
-    const r = resolved.refusal;
-    throw new WorkflowStartRefusalError(r.code, WORKFLOW_REFUSALS[r.code], r.message);
-  }
-  return resolved.value.description;
 }
 
 /**
@@ -600,7 +587,6 @@ class LoopStopped extends Error {
 
 interface RunCtx {
   deps: WorkflowLoopDeps;
-  decl: WorkflowDeclaration;
   wctx: WorkflowStartContext;
   runsRoot: WorkflowRunsRoot;
   repoRoot: string;
@@ -615,8 +601,6 @@ interface RunCtx {
   walk: GraphWalk;
   /** The run's whole description — the report reads its `outputs` (M66 `6eai970x`). */
   description: WorkflowDescription;
-  /** `retry-close-actions`: a `done` run — there are no closing actions in the graph; nothing runs. */
-  retryCloseOnly: boolean;
   /** The first move of the loop: a new run's entry, an answer's effect or a resume. */
   firstMove: () => Promise<LoopStep>;
   /** The answer's block for the prompt of the next `context-agent` (M66 `2cfcivj6`). */
@@ -644,9 +628,9 @@ function checkpoint(ctx: RunCtx): void {
  * fresh clone or the next Remote Run. A read that fails counts as a working
  * layer present.
  */
-async function workingLayerIsCommitted(admitted: Pick<AdmittedWorkflowStart, 'decl' | 'ctx' | 'file'>): Promise<boolean> {
+async function workingLayerIsCommitted(admitted: Pick<AdmittedWorkflowStart, 'ctx' | 'file'>): Promise<boolean> {
   try {
-    const scope = commitScopePaths(admitted.decl, admitted.ctx, admitted.file.id);
+    const scope = commitScopePaths(null, admitted.ctx, admitted.file.id);
     const committed = await fileAtHead(admitted.ctx.repoRoot, scope.runFile);
     if (committed === null) return false;
     return serializeWorkflowRunFile(parseWorkflowRunFile(committed)) === serializeWorkflowRunFile(admitted.file);
@@ -670,11 +654,10 @@ function prepare(
   handle: LoopRunHandle,
   freshTree: boolean,
 ): RunCtx {
-  const { decl, ctx: wctx, runsRoot, file } = admitted;
+  const { ctx: wctx, runsRoot, file } = admitted;
   const walkDescription: WalkDescription = description;
   const ctx: RunCtx = {
     deps,
-    decl,
     wctx,
     runsRoot,
     repoRoot: wctx.repoRoot,
@@ -687,7 +670,6 @@ function prepare(
     memory,
     walk: { description: walkDescription, file },
     description,
-    retryCloseOnly: admitted.start === 'retry-close-actions',
     firstMove: async () => startWalk(ctx.walk),
     promptBlock: null,
     acceptState: false,
@@ -801,7 +783,6 @@ async function runLoop(ctx: RunCtx): Promise<WorkflowRunEnd> {
   await Promise.resolve();
   try {
     const file = ctx.walk.file;
-    if (ctx.retryCloseOnly) return { state: 'done' };
     // `done` written but the close commit is missing (it failed, or the process stopped in between).
     if (file.done) {
       const commits = await runCommits(ctx.repoRoot, ctx.id);
@@ -913,13 +894,19 @@ async function tryCommitWaiting(ctx: RunCtx, working: WorkflowRunFile): Promise<
   }
 }
 
+/** A run of a description has no code declaration: the whole tree, no `Postura` rules (M66 `g7e2ozoz`, `surkms5e`). */
+const NO_DECLARATION: Pick<WorkflowDeclaration, 'commitScope' | 'posture'> = {
+  commitScope: { subject: () => '', beforeStepCommit: null },
+  posture: [],
+};
+
 /** M66 `surkms5e`: the precondition of a node, or `waiting: unclear-state`; an answer to `unclear-state` skips it once. */
 async function nodePrecondition(ctx: RunCtx, at: WorkflowInstancePath): Promise<void> {
   if (ctx.acceptState) {
     ctx.acceptState = false;
     return;
   }
-  const verdict = await stepPrecondition(ctx.decl, ctx.wctx, ctx.walk.file, ctx.git);
+  const verdict = await stepPrecondition(NO_DECLARATION, ctx.wctx, ctx.walk.file, ctx.git);
   if (!verdict.ok) throw new NodeWaiting('unclear-state', at, `${verdict.question} Take the current tree and HEAD as expected?`);
 }
 

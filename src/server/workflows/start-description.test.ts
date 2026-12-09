@@ -4,7 +4,8 @@
  * its LATEST release, keeps the release and the marker SHA in the run file
  * (`$schemaVersion: 3`), refuses with the registry's availability reasons and
  * validates the settings; a resume reads the description by the file's
- * `releaseSha`, and a run file of another version is not resumed.
+ * `releaseSha`, and a run file of another version is not resumed. The admitted
+ * start carries the description the loop walks; no code declaration executes it.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
@@ -12,10 +13,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
+import { DomainError } from '../services/tags.js';
 import { readWorkflowRunFile, writeWorkflowRunFile } from './run-file.js';
 import { releaseLoopLock, resetLoopLocksForTests } from './run-state.js';
 import { admitWorkflowStart, WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStartRequest } from './start.js';
-import type { WorkflowDescriptionSource, WorkflowDescriptionVersion } from './workflow-candidates.js';
+import type { WorkflowDescriptionRead, WorkflowDescriptionSource, WorkflowDescriptionVersion } from './workflow-candidates.js';
 import {
   TEST_WORKFLOW_RELEASE,
   TEST_WORKFLOW_RELEASE_SHA,
@@ -24,7 +26,8 @@ import {
 } from '../../../tests/helpers/workflow-source.js';
 
 const RUNS_DIR = '.claude4spec/workflow-runs';
-const RUN_ID = 'r1';
+/** M66 `1rjdg8u6`: the id of a new run is the input file's name without its extension. */
+const RUN_ID = 'p';
 const INPUT = { kind: '', projectId: 'app-spec', path: 'p.md' };
 
 const role = (name: string, kind: WorkflowRole['kind']): WorkflowRole => ({
@@ -126,7 +129,7 @@ describe('the start of a run from the latest release of a Workflow project (M66 
     const reads: WorkflowDescriptionVersion[] = [];
     const admitted = await admitWorkflowStart(project({ workflowSource: source(reads) }), NEW, deps());
     expect(reads).toEqual([{ kind: 'latest' }]);
-    expect(admitted.decl).toBe(DECL);
+    expect(admitted.description).toEqual(DESCRIPTION);
     expect(admitted.file).toMatchObject({
       $schemaVersion: 3,
       id: RUN_ID,
@@ -188,11 +191,39 @@ describe('the start of a run from the latest release of a Workflow project (M66 
     expect([err.code, err.status, err.details]).toEqual(['WORKFLOW_UNAVAILABLE', 422, { node: 'work', value: 'no-such-context-type' }]);
   });
 
-  it('an available description no declaration of the engine executes is no WORKFLOW_UNAVAILABLE refusal', async () => {
+  it('an available description no code declaration matches is admitted: the run executes the description itself', async () => {
+    // No declaration of the registry commits to `code`: the description alone drives the run.
+    const desc = testWorkflowDescription(DECL, { commitRepository: 'code' });
+    const admitted = await admitWorkflowStart(
+      project({ workflowSource: source([], { [WORKFLOW_ID]: desc }), repoRootFor: () => repo }),
+      NEW,
+      { registry: new Map() },
+    );
+    expect(admitted.start).toBe('new');
+    expect(admitted.description).toEqual(desc);
+    expect(admitted.ctx.repoRoot).toBe(repo);
+  });
+
+  it('the commit repository comes from the description: a project without it is 422 WORKFLOW_NOT_FOUND', async () => {
     const desc = testWorkflowDescription(DECL, { commitRepository: 'code' });
     const err = await refusalOf(admitWorkflowStart(project({ workflowSource: source([], { [WORKFLOW_ID]: desc }) }), NEW, deps()));
-    expect(err.code).not.toBe('WORKFLOW_UNAVAILABLE');
-    expect([err.code, err.status, err.details]).toEqual(['WORKFLOW_ENGINE_UNSUPPORTED', 501, undefined]);
+    expect([err.code, err.status]).toEqual(['WORKFLOW_NOT_FOUND', 422]);
+  });
+
+  it('a next run of the same input gets the suffix -2, -3', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const admitted = await admitWorkflowStart(project(), { ...NEW, forceNew: true } as WorkflowStartRequest, deps());
+      writeWorkflowRunFile(runsRoot(), admitted.file);
+      releaseLoopLock(repo, admitted.file.id);
+      ids.push(admitted.file.id);
+    }
+    expect(ids).toEqual([RUN_ID, `${RUN_ID}-2`, `${RUN_ID}-3`]);
+  });
+
+  it('an explicit releaseSha that is no marker of the project is 409 RELEASE_CONTENT_UNAVAILABLE', async () => {
+    const err = await refusalOf(admitWorkflowStart(project(), { ...NEW, releaseSha: 'abc1234' } as WorkflowStartRequest, deps()));
+    expect([err.code, err.status]).toEqual(['RELEASE_CONTENT_UNAVAILABLE', 409]);
   });
 
   it('an invalid description is 422 WORKFLOW_DESCRIPTION_INVALID; draft with releaseSha is 400 INVALID_ARGS', async () => {
@@ -225,9 +256,123 @@ describe('the resume reads the description by releaseSha (M66 1pt9rpzs)', () => 
     expect([err.code, err.status]).toEqual(['RELEASE_CONTENT_UNAVAILABLE', 409]);
   });
 
+  it('a resume of a done run is 409 WORKFLOW_DONE, without reading the description', async () => {
+    const first = await admitWorkflowStart(project(), NEW, deps());
+    writeWorkflowRunFile(runsRoot(), { ...first.file, done: true });
+    releaseLoopLock(repo, RUN_ID);
+    const reads: WorkflowDescriptionVersion[] = [];
+    const err = await refusalOf(admitWorkflowStart(project({ workflowSource: source(reads) }), { kind: 'resume', id: RUN_ID }, deps()));
+    expect([err.code, err.status]).toEqual(['WORKFLOW_DONE', 409]);
+    expect(reads).toEqual([]);
+  });
+
   it('[ac:ac-wznowienie-przebiegu-ktorego-plik-ma] a run file with $schemaVersion 2 is 422 WORKFLOW_RUN_UNSUPPORTED', async () => {
     fs.writeFileSync(path.join(repo, RUNS_DIR, `${RUN_ID}.json`), JSON.stringify({ $schemaVersion: 2, id: RUN_ID, workflow: 'demo-flow' }));
     const err = await refusalOf(admitWorkflowStart(project(), { kind: 'resume', id: RUN_ID }, deps()));
     expect([err.code, err.status]).toEqual(['WORKFLOW_RUN_UNSUPPORTED', 422]);
+  });
+});
+
+/** The Workflow project `my-workflow` as its reader sees it: releases with their marker trees, and a working tree. */
+interface WorkflowProjectState {
+  releases: { name: string; sha: string; description: Record<string, unknown> }[];
+  /** The description in the working tree; `null` once it was deleted. */
+  working: Record<string, unknown> | null;
+}
+
+function historySource(state: WorkflowProjectState, reads: WorkflowDescriptionVersion[] = []): WorkflowDescriptionSource {
+  const read = (release: string | null, releaseSha: string | null, description: Record<string, unknown>): WorkflowDescriptionRead => ({
+    kind: 'read',
+    release,
+    releaseSha,
+    file: { kind: 'ok', content: JSON.stringify(description), truncated: false },
+  });
+  return {
+    async read(id, version) {
+      reads.push(version);
+      if (id !== WORKFLOW_ID) return { kind: 'not-found' };
+      if (version.kind === 'draft') {
+        if (!state.working) throw new Error('the working tree has no description');
+        return read(null, null, state.working);
+      }
+      if (version.kind === 'latest') {
+        const latest = state.releases[state.releases.length - 1];
+        return latest ? read(latest.name, latest.sha, latest.description) : { kind: 'not-released' };
+      }
+      const marker = state.releases.find((r) => r.sha.startsWith(version.sha));
+      if (!marker) throw new DomainError('RELEASE_CONTENT_UNAVAILABLE', `${version.sha} is no marker`);
+      return read(marker.name, marker.sha, marker.description);
+    },
+  };
+}
+
+/** A description of `my-workflow` whose one agent node has `prompt` — the graphs below differ by it. */
+function graph(prompt: string): Record<string, unknown> {
+  const desc = testWorkflowDescription(DECL);
+  (desc.nodes as Record<string, Record<string, unknown>>).work!.prompt = prompt;
+  return desc;
+}
+
+const SHA_V1 = '1'.repeat(40);
+const SHA_V2 = '2'.repeat(40);
+
+describe('the run executes the description of the release marker tree (M66 1rjdg8u6, 59lf33kc, 1pt9rpzs)', () => {
+  it('[ac:ac-przebieg-wykonuje-opis-z-drzewa-commi] a start reads the description from the tree of the latest release marker, not from the differing working tree', async () => {
+    const state: WorkflowProjectState = {
+      releases: [{ name: 'v1', sha: SHA_V1, description: graph('Released work.') }],
+      working: graph('Unreleased edit of an agent.'),
+    };
+    const reads: WorkflowDescriptionVersion[] = [];
+    const admitted = await admitWorkflowStart(project({ workflowSource: historySource(state, reads) }), NEW, deps());
+    expect(reads).toEqual([{ kind: 'latest' }]);
+    expect(admitted.description).toEqual(graph('Released work.'));
+    expect(admitted.description).not.toEqual(state.working);
+    expect(admitted.file).toMatchObject({ release: 'v1', releaseSha: SHA_V1 });
+    // A run on a release carries the marker's SHA, not a copy of the description.
+    expect(admitted.file.description).toBeUndefined();
+    expect(admitted.file.draft).toBeUndefined();
+  });
+
+  it('[ac:ac-zmiana-opisu-w-projekcie-workflow-po] a resume after a new release and after deleting the description runs the graph the run started with', async () => {
+    const state: WorkflowProjectState = {
+      releases: [{ name: 'v1', sha: SHA_V1, description: graph('Original graph.') }],
+      working: graph('Original graph.'),
+    };
+    const first = await admitWorkflowStart(project({ workflowSource: historySource(state) }), NEW, deps());
+    writeWorkflowRunFile(runsRoot(), first.file);
+    gitIn('add', '-A');
+    gitIn('commit', '-q', '-m', 'run file', '-m', `C4s-Workflow-Run: ${RUN_ID}\nC4s-Step: start`);
+    releaseLoopLock(repo, RUN_ID);
+
+    // A new release with another graph, then the description deleted from the working tree.
+    state.releases.push({ name: 'v2', sha: SHA_V2, description: graph('Changed graph.') });
+    const reads: WorkflowDescriptionVersion[] = [];
+    const afterRelease = await admitWorkflowStart(project({ workflowSource: historySource(state, reads) }), { kind: 'resume', id: RUN_ID }, deps());
+    expect(afterRelease.description).toEqual(graph('Original graph.'));
+    releaseLoopLock(repo, RUN_ID);
+
+    state.working = null;
+    const afterDelete = await admitWorkflowStart(project({ workflowSource: historySource(state, reads) }), { kind: 'resume', id: RUN_ID }, deps());
+    expect(afterDelete.description).toEqual(graph('Original graph.'));
+    expect(afterDelete.file).toMatchObject({ workflowProject: WORKFLOW_ID, release: 'v1', releaseSha: SHA_V1 });
+    // Every read went to the run file's marker: never the latest release, never the working tree.
+    expect(reads).toEqual([
+      { kind: 'sha', sha: SHA_V1 },
+      { kind: 'sha', sha: SHA_V1 },
+    ]);
+  });
+
+  it('a resumed draft run executes its copy, whatever the working tree holds now', async () => {
+    const state: WorkflowProjectState = { releases: [], working: graph('Draft graph.') };
+    const first = await admitWorkflowStart(project({ workflowSource: historySource(state) }), { ...NEW, draft: true } as WorkflowStartRequest, deps());
+    writeWorkflowRunFile(runsRoot(), first.file);
+    gitIn('add', '-A');
+    gitIn('commit', '-q', '-m', 'run file', '-m', `C4s-Workflow-Run: ${RUN_ID}\nC4s-Step: start`);
+    releaseLoopLock(repo, RUN_ID);
+    state.working = null;
+    const reads: WorkflowDescriptionVersion[] = [];
+    const resumed = await admitWorkflowStart(project({ workflowSource: historySource(state, reads) }), { kind: 'resume', id: RUN_ID }, deps());
+    expect(resumed.description).toEqual(graph('Draft graph.'));
+    expect(reads).toEqual([]);
   });
 });

@@ -25,11 +25,12 @@ import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import { newWorkflowRunFile, writeWorkflowRunFile } from './run-file.js';
 import { loopLockHolder, resetLoopLocksForTests } from './run-state.js';
 import { admitWorkflowStart, type WorkflowStartProject } from './start.js';
-import { testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
+import { TEST_WORKFLOW_RELEASE, TEST_WORKFLOW_RELEASE_SHA, testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 
 const PROJECT_DIR = 'app';
 const RUNS_DIR = '.claude4spec/workflow-runs';
-const RUN_ID = 'r1';
+/** M66 `1rjdg8u6`: the id of a new run is the input file's name without its extension. */
+const RUN_ID = 'b';
 const INPUT = { kind: 'brief', projectId: 'app', path: 'b.md' };
 
 const role = (name: string, kind: WorkflowRole['kind']): WorkflowRole => ({
@@ -202,7 +203,15 @@ describe('the start commit of a new run (M66 g7e2ozoz)', () => {
 
 describe('a resume makes no start commit (M66 g7e2ozoz)', () => {
   it('[ac:ac-wznowienie-przebiegu-nie-tworzy-commi] resuming an existing run does not call `commitProject`, also with uncommitted changes in the project', async () => {
-    const file = newWorkflowRunFile({ id: RUN_ID, workflow: DECL.workflow.name, input: INPUT, createdBy: 'user', baseSha: head(), settings: {} });
+    const file = newWorkflowRunFile({
+      id: RUN_ID,
+      workflowProject: DECL.workflow.name,
+      source: { release: TEST_WORKFLOW_RELEASE, releaseSha: TEST_WORKFLOW_RELEASE_SHA },
+      input: { ...INPUT, kind: 'briefs' },
+      createdBy: 'user',
+      baseSha: head(),
+      settings: {},
+    });
     writeWorkflowRunFile(runsRootAbs(), file);
     gitIn('add', '-A');
     gitIn('commit', '-q', '-m', 'run file', '-m', `${TRAILER_WORKFLOW_RUN}: ${RUN_ID}\n${TRAILER_STEP}: plan`);

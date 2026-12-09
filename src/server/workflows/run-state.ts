@@ -19,8 +19,7 @@
  * `waiting` (waiting written) | `interrupted` (restart, or an error without
  * waiting) | `done` (done condition, closing actions, the close commit);
  * `waiting` → `running` (resume with an answer); `interrupted` → `running`
- * (resume); `done` → `done` (resume with a pending `retried` action: that
- * action only).
+ * (resume). A resume of a `done` run is refused (`WORKFLOW_DONE`).
  */
 import path from 'node:path';
 import type { WorkflowRunFile, WorkflowRunState } from '../../shared/workflow-runs.js';
@@ -151,19 +150,17 @@ export type WorkflowStartKind =
   /** `waiting` → `running`: the answer is required. */
   | 'answer'
   /** `interrupted` → `running`: an answer is not expected. */
-  | 'resume'
-  /** `done` → `done`: only a pending `retried` closing action runs. */
-  | 'retry-close-actions';
+  | 'resume';
 
 /**
  * The transition a resume of a run in `state` takes, or the refusal code.
  * `running` refuses `WORKFLOW_RUNNING`; `waiting` without an answer
  * `ANSWER_REQUIRED`; an answer outside `waiting` `ANSWER_NOT_EXPECTED`;
- * `done` without a pending `retried` action `WORKFLOW_DONE`.
+ * `done` `WORKFLOW_DONE`.
  */
 export function resumeTransition(
   state: WorkflowRunState,
-  opts: { answer?: string | null; pendingRetriedAction: boolean },
+  opts: { answer?: string | null } = {},
 ):
   | { ok: true; kind: WorkflowStartKind }
   | { ok: false; code: 'WORKFLOW_RUNNING' | 'ANSWER_REQUIRED' | 'ANSWER_NOT_EXPECTED' | 'WORKFLOW_DONE' } {
@@ -176,7 +173,6 @@ export function resumeTransition(
     case 'interrupted':
       return hasAnswer ? { ok: false, code: 'ANSWER_NOT_EXPECTED' } : { ok: true, kind: 'resume' };
     case 'done':
-      if (hasAnswer) return { ok: false, code: 'ANSWER_NOT_EXPECTED' };
-      return opts.pendingRetriedAction ? { ok: true, kind: 'retry-close-actions' } : { ok: false, code: 'WORKFLOW_DONE' };
+      return { ok: false, code: 'WORKFLOW_DONE' };
   }
 }

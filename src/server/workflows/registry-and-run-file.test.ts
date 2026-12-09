@@ -261,11 +261,13 @@ describe('derived run state (M66 wkck84tf)', () => {
   });
 
   it('maps a resume to its transition or refusal', () => {
-    expect(resumeTransition('running', { pendingRetriedAction: false })).toEqual({ ok: false, code: 'WORKFLOW_RUNNING' });
-    expect(resumeTransition('waiting', { pendingRetriedAction: false })).toEqual({ ok: false, code: 'ANSWER_REQUIRED' });
-    expect(resumeTransition('waiting', { answer: 'go', pendingRetriedAction: false })).toEqual({ ok: true, kind: 'answer' });
-    expect(resumeTransition('interrupted', { answer: 'go', pendingRetriedAction: false })).toEqual({ ok: false, code: 'ANSWER_NOT_EXPECTED' });
-    expect(resumeTransition('done', { pendingRetriedAction: false })).toEqual({ ok: false, code: 'WORKFLOW_DONE' });
-    expect(resumeTransition('done', { pendingRetriedAction: true })).toEqual({ ok: true, kind: 'retry-close-actions' });
+    expect(resumeTransition('running')).toEqual({ ok: false, code: 'WORKFLOW_RUNNING' });
+    expect(resumeTransition('waiting')).toEqual({ ok: false, code: 'ANSWER_REQUIRED' });
+    expect(resumeTransition('waiting', { answer: 'go' })).toEqual({ ok: true, kind: 'answer' });
+    expect(resumeTransition('interrupted', { answer: 'go' })).toEqual({ ok: false, code: 'ANSWER_NOT_EXPECTED' });
+    expect(resumeTransition('interrupted')).toEqual({ ok: true, kind: 'resume' });
+    // M66 `1rjdg8u6`: a `done` run is never resumed — there are no closing actions to retry.
+    expect(resumeTransition('done')).toEqual({ ok: false, code: 'WORKFLOW_DONE' });
+    expect(resumeTransition('done', { answer: 'go' })).toEqual({ ok: false, code: 'WORKFLOW_DONE' });
   });
 });

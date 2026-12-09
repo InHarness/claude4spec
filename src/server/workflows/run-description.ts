@@ -16,20 +16,15 @@
  *    value against its declaration's type or bounds, is
  *    `WORKFLOW_SETTING_INVALID`; a key not given takes its `default`. Values
  *    from the terminal come as strings and are read by the declaration's type.
- *  - The engine's loop is still driven by the code declarations of the
- *    workflow registry: the declaration that executes a description is the one
- *    whose input kind and commit repository are the description's
- *    ({@link executingDeclaration}).
+ *  - The loop walks the graph of the resolved description itself; no code
+ *    declaration executes it.
  *
  * Pure except for the source's read.
  */
-import { ARTIFACT_KIND_OF_ROOT_KIND } from '../services/artifact-registry.js';
 import type { ReleaseFileResult } from '../services/release.js';
 import { DomainError } from '../services/tags.js';
-import type { WorkflowDeclaration } from './declaration.js';
-import { inputKindOf, type WorkflowDescription, type WorkflowSettingDeclaration } from './description.js';
+import type { WorkflowDescription, WorkflowSettingDeclaration } from './description.js';
 import { validateWorkflowDescription } from './description-validation.js';
-import { findWorkflow } from './registry.js';
 import type { WorkflowDescriptionRead, WorkflowDescriptionSource, WorkflowDescriptionVersion } from './workflow-candidates.js';
 import { workflowProjectAvailability } from './workflow-list.js';
 
@@ -231,25 +226,4 @@ export function workflowRunSettingValues(
     }
   }
   return { ok: true, values };
-}
-
-/**
- * The engine declaration that executes `desc` in the run project: the one of
- * the registry the project has whose input kind is the artifact kind of the
- * description's `artifact` input and whose commit repository is the
- * description's. `null` when none — the workflow is then not available here.
- */
-export function executingDeclaration(
-  desc: Pick<WorkflowDescription, 'inputs' | 'commitRepository'>,
-  capabilities: { has(name: string): boolean },
-  registry: ReadonlyMap<string, WorkflowDeclaration>,
-): WorkflowDeclaration | null {
-  const kind = inputKindOf(desc);
-  const artifactKind = kind ? (ARTIFACT_KIND_OF_ROOT_KIND as Readonly<Record<string, string>>)[kind] : undefined;
-  for (const decl of registry.values()) {
-    if (decl.workflow.commitRepository !== desc.commitRepository) continue;
-    if (decl.workflow.input.kind !== artifactKind && decl.workflow.input.kind !== kind) continue;
-    if (findWorkflow(decl.workflow.name, capabilities, registry)) return decl;
-  }
-  return null;
 }
