@@ -2063,8 +2063,24 @@ export async function runAgentTurn(
        * group — so the deny filter this value passes through never strips it. The
        * constant is imported rather than spelled out so a rename upstream cannot
        * drift past us in silence.
+       *
+       * 2.1.130 (M05 `gb3hn349`, inharness-packages `o6q60z0m`): plus every MCP
+       * server this turn mounts, as `mcp__<server>`. On a host without
+       * bubblewrap/seatbelt the library runs the soft scope with
+       * `permissionMode: 'dontAsk'`, and its `permissions.allow` carries only
+       * `Read`/`Edit`/`Write` path rules — so under `dontAsk` every
+       * `mcp__<server>__<tool>` call would be refused. A turn exempt from the hard
+       * sandbox (row without built-in groups, e.g. `code_reader`) runs exactly
+       * there, and its MCP servers are its whole working surface. The names come
+       * from the mounted, gated inventory (row names, owner conditions, pool and
+       * profile gate), so nothing the turn does not mount is approved; MCP names
+       * belong to no tool group, so the library's group filter keeps them. In
+       * the hard arm (`bypassPermissions`) the entries change nothing.
        */
-      autoApproveTools: CLAUDE_CODE_TASK_TRACKING_TOOLS,
+      autoApproveTools: [
+        ...CLAUDE_CODE_TASK_TRACKING_TOOLS,
+        ...mcpInventory.map((entry) => `mcp__${entry.name}`),
+      ],
       onUserInput: input.onUserInput,
       /**
        * `ask` passes its own tighter 15 min and gets NO idle clock: its bound is

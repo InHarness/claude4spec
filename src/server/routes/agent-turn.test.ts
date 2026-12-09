@@ -542,7 +542,7 @@ describe('runAgentTurn — task-tool opt-in (0.2.65)', () => {
 
       await runAgentTurn(deps, makeInput());
 
-      expect(hoisted.lastExecute?.autoApproveTools).toEqual(TASK_TOOLS);
+      expect((hoisted.lastExecute?.autoApproveTools as string[]).filter((t) => !t.startsWith('mcp__'))).toEqual(TASK_TOOLS);
     });
   }
 
@@ -558,7 +558,9 @@ describe('runAgentTurn — task-tool opt-in (0.2.65)', () => {
 
     await runAgentTurn(deps, makeInput());
 
-    expect(hoisted.lastExecute?.autoApproveTools).toBe(CLAUDE_CODE_TASK_TRACKING_TOOLS);
+    expect((hoisted.lastExecute?.autoApproveTools as string[]).filter((t) => !t.startsWith('mcp__'))).toEqual([
+      ...CLAUDE_CODE_TASK_TRACKING_TOOLS,
+    ]);
     // And the constant is what we think it is — a rename upstream fails HERE,
     // with a message naming the tools, rather than silently at runtime.
     expect(CLAUDE_CODE_TASK_TRACKING_TOOLS).toEqual(TASK_TOOLS);
@@ -6370,6 +6372,32 @@ describe('runAgentTurn — base on the deny-list requires the hard sandbox (2.1.
 
   it('[ac:ac-tura-workflow-editor-w-projekcie-work] a workflow_editor turn in a Workflow project on a host without bubblewrap or seatbelt ends without SANDBOX_REQUIRED', async () => {
     await expectExemptTurnRuns('workflow_editor');
+  });
+
+  /**
+   * 2.1.130 (M05 `gb3hn349`, inharness-packages `o6q60z0m`): on such a host the
+   * adapter runs the soft scope under `permissionMode: 'dontAsk'`, which refuses
+   * every tool not pre-approved — and its path rules approve only
+   * `Read`/`Edit`/`Write`. So the turn approves each MCP server it mounts, by
+   * the `mcp__<server>` prefix that covers every `mcp__<server>__<tool>`.
+   */
+  it('[ac:ac-wywolanie-narzedzia-serwera-mcp-w-tur] an MCP server tool call in a turn exempt from the hard sandbox, on a host without bubblewrap or seatbelt, is not refused', async () => {
+    expect(CONTEXT_TYPE_REGISTRY.code_reader.builtinGroups).toBe('none');
+    onHostWithoutSandbox();
+    const { deps, input, emitted } = turnOfRow('code_reader');
+
+    await expect(runAgentTurn(deps, input)).resolves.toBeDefined();
+    expect(emitted.some((e) => e.type === 'error')).toBe(false);
+
+    const mounted = Object.keys((hoisted.lastExecute?.mcpServers ?? {}) as Record<string, unknown>);
+    expect(mounted).toContain('code-tools');
+    const approved = hoisted.lastExecute!.autoApproveTools as string[];
+    // Every server the turn mounts is pre-approved, so `dontAsk` lets its tools through…
+    for (const server of mounted) expect(approved).toContain(`mcp__${server}`);
+    // …and nothing the turn does not mount is.
+    expect(approved.filter((t) => t.startsWith('mcp__')).sort()).toEqual(mounted.map((s) => `mcp__${s}`).sort());
+    // The task family stays approved alongside.
+    for (const tool of CLAUDE_CODE_TASK_TRACKING_TOOLS) expect(approved).toContain(tool);
   });
 
   it('[ac:ac-tura-brief-w-projekcie-codebase-na-ho] a brief turn in a Codebase project on a host without bubblewrap or seatbelt ends with SANDBOX_REQUIRED', async () => {
