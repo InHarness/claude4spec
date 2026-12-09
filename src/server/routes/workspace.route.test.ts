@@ -150,18 +150,187 @@ describe('M31 workspace routes — workspace with a home and registry workspace 
     fs.writeFileSync(path.join(home, 'README.md'), 'x');
     const atHome = await request(appFor('team').app).get('/api/workspace/fs');
     expect(atHome.status).toBe(200);
-    expect(atHome.body.path).toBe(home);
-    expect(atHome.body.parent).toBe(path.dirname(home));
-    // Directories only — README.md is a file.
-    expect(atHome.body.entries.map((e: { name: string }) => e.name).sort()).toEqual(['.claude4spec', 'services']);
+    // 2.1.134: the canonical path (symlinks resolved, e.g. macOS /var → /private/var).
+    expect(atHome.body.path).toBe(fs.realpathSync(home));
+    // Directories only — README.md is a file; `.claude4spec` is hidden (2.1.134).
+    expect(atHome.body.entries.map((e: { name: string }) => e.name).sort()).toEqual(['services']);
 
     const atCwd = await request(appFor('solo').app).get('/api/workspace/fs');
     expect(atCwd.status).toBe(200);
     expect(atCwd.body.path).toBe(process.cwd());
 
-    const missing = await request(appFor('team').app).get('/api/workspace/fs').query({ path: path.join(tmp, 'nope') });
+    const missing = await request(appFor('team').app).get('/api/workspace/fs').query({ path: path.join(home, 'nope') });
     expect(missing.status).toBe(400);
     expect(missing.body.error.code).toBe('VALIDATION');
+  });
+
+  describe('2.1.134 (M31 `6zx6i9m4`) bounded listing and directory creation', () => {
+    const real = (p: string) => fs.realpathSync(p);
+    const names = (body: { entries: Array<{ name: string }> }) => body.entries.map((e) => e.name).sort();
+
+    it('[entity:get-api-workspace-fs] [entity:directory-listing-response] [ac:m31-fs-home-listing-parent-null] the listing of the workspace home has `parent` null and `boundary` the home', async () => {
+      const res = await request(appFor('team').app).get('/api/workspace/fs').query({ path: home });
+      expect(res.status).toBe(200);
+      expect(res.body.path).toBe(real(home));
+      expect(res.body.boundary).toBe(real(home));
+      expect(res.body.parent).toBeNull();
+
+      const below = await request(appFor('team').app).get('/api/workspace/fs').query({ path: path.join(home, 'services') });
+      expect(below.body.parent).toBe(real(home));
+    });
+
+    it('[entity:get-api-workspace-fs] [ac:m31-fs-boundary-listing-parent-null] the listing of the directory equal to `boundary` has `parent` null and carries that boundary', async () => {
+      const services = path.join(home, 'services');
+      const { app } = appFor('team');
+      const res = await request(app).get('/api/workspace/fs').query({ path: services, boundary: services });
+      expect(res.status).toBe(200);
+      expect(res.body.boundary).toBe(real(services));
+      expect(res.body.parent).toBeNull();
+      expect(names(res.body)).toEqual(['api']);
+
+      // Without `path` the listing starts at the narrowed boundary.
+      const start = await request(app).get('/api/workspace/fs').query({ boundary: services });
+      expect(start.body.path).toBe(real(services));
+
+      // The home lies outside the narrowed boundary.
+      const up = await request(app).get('/api/workspace/fs').query({ path: home, boundary: services });
+      expect(up.status).toBe(400);
+      expect(up.body.error.code).toBe('FS_PATH_OUTSIDE_BOUNDARY');
+    });
+
+    it('[entity:get-api-workspace-fs] [ac:m31-fs-registry-workspace-boundary-null] a registry workspace lists without a boundary: `boundary` null, any path allowed', async () => {
+      const res = await request(appFor('solo').app).get('/api/workspace/fs').query({ path: tmp });
+      expect(res.status).toBe(200);
+      expect(res.body.boundary).toBeNull();
+      expect(res.body.parent).toBe(path.dirname(real(tmp)));
+    });
+
+    it('[entity:get-api-workspace-fs] [ac:m31-fs-hidden-directory-not-listed] a directory whose name starts with a dot is not listed', async () => {
+      dirOf(home, '.hidden');
+      dirOf(home, 'visible');
+      const res = await request(appFor('team').app).get('/api/workspace/fs').query({ path: home });
+      expect(names(res.body)).toEqual(['services', 'visible']);
+    });
+
+    it('[entity:get-api-workspace-fs] [ac:m31-fs-list-outside-home-refused] listing a path outside the workspace home — also through `~` or a symlink — is refused 400 FS_PATH_OUTSIDE_BOUNDARY', async () => {
+      const { app } = appFor('team');
+      const outside = await request(app).get('/api/workspace/fs').query({ path: tmp });
+      expect(outside.status).toBe(400);
+      expect(outside.body.error.code).toBe('FS_PATH_OUTSIDE_BOUNDARY');
+
+      const tilde = await request(app).get('/api/workspace/fs').query({ path: '~' });
+      // The test's home lies in a temporary directory, never the user's home or above it.
+      expect(tilde.status).toBe(400);
+      expect(tilde.body.error.code).toBe('FS_PATH_OUTSIDE_BOUNDARY');
+
+      fs.symlinkSync(dirOf(tmp, 'elsewhere'), path.join(home, 'link-out'));
+      const viaLink = await request(app).get('/api/workspace/fs').query({ path: path.join(home, 'link-out') });
+      expect(viaLink.status).toBe(400);
+      expect(viaLink.body.error.code).toBe('FS_PATH_OUTSIDE_BOUNDARY');
+    });
+
+    it('[entity:get-api-workspace-fs] [ac:m31-fs-boundary-outside-home-refused] a `boundary` outside the workspace home is refused 400 FS_PATH_OUTSIDE_BOUNDARY', async () => {
+      const res = await request(appFor('team').app)
+        .get('/api/workspace/fs')
+        .query({ path: home, boundary: dirOf(tmp, 'elsewhere') });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('FS_PATH_OUTSIDE_BOUNDARY');
+    });
+
+    it('[entity:get-api-workspace-fs] [ac:m31-fs-symlink-outside-boundary-not-listed] a symlink pointing outside the boundary is not listed; one pointing inside is', async () => {
+      fs.symlinkSync(dirOf(tmp, 'elsewhere'), path.join(home, 'link-out'));
+      fs.symlinkSync(path.join(home, 'services'), path.join(home, 'link-in'));
+      const res = await request(appFor('team').app).get('/api/workspace/fs').query({ path: home });
+      expect(res.status).toBe(200);
+      expect(names(res.body)).toEqual(['link-in', 'services']);
+    });
+
+    it('[entity:post-api-workspace-fs] [entity:create-directory-response] [ac:m31-fs-create-returns-canonical-path] creating a directory answers 201 with its canonical path and makes exactly one directory', async () => {
+      const res = await request(appFor('team').app)
+        .post('/api/workspace/fs')
+        .send({ path: path.join(home, 'services'), name: 'billing' });
+      expect(res.status).toBe(201);
+      expect(res.body).toEqual({ path: real(path.join(home, 'services', 'billing')) });
+      expect(fs.statSync(path.join(home, 'services', 'billing')).isDirectory()).toBe(true);
+
+      // Never recursive: a missing parent is 400 VALIDATION, nothing created.
+      const missing = await request(appFor('team').app)
+        .post('/api/workspace/fs')
+        .send({ path: path.join(home, 'nope'), name: 'x' });
+      expect(missing.status).toBe(400);
+      expect(missing.body.error.code).toBe('VALIDATION');
+      expect(fs.existsSync(path.join(home, 'nope'))).toBe(false);
+
+      // A malformed body is 400 VALIDATION.
+      const malformed = await request(appFor('team').app).post('/api/workspace/fs').send({ name: 'x' });
+      expect(malformed.status).toBe(400);
+      expect(malformed.body.error.code).toBe('VALIDATION');
+    });
+
+    it('[entity:post-api-workspace-fs] [ac:m31-fs-create-hidden-name-refused] a name starting with a dot is refused 400 FS_NAME_INVALID', async () => {
+      const res = await request(appFor('team').app).post('/api/workspace/fs').send({ path: home, name: '.secret' });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('FS_NAME_INVALID');
+      expect(fs.existsSync(path.join(home, '.secret'))).toBe(false);
+    });
+
+    it('[entity:post-api-workspace-fs] [ac:m31-fs-create-name-separator-refused] a name with a path separator, `..`, `.` or empty is refused 400 FS_NAME_INVALID', async () => {
+      const { app } = appFor('team');
+      for (const name of ['a/b', 'a\\b', '..', '.', '']) {
+        const res = await request(app).post('/api/workspace/fs').send({ path: path.join(home, 'services'), name });
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('FS_NAME_INVALID');
+      }
+      expect(fs.existsSync(path.join(home, 'services', 'a'))).toBe(false);
+    });
+
+    it('[entity:post-api-workspace-fs] [ac:m31-fs-create-existing-name-refused] a name already taken in the parent is refused 409 FS_ENTRY_EXISTS', async () => {
+      fs.writeFileSync(path.join(home, 'taken-file'), 'x');
+      const { app } = appFor('team');
+      for (const name of ['services', 'taken-file']) {
+        const res = await request(app).post('/api/workspace/fs').send({ path: home, name });
+        expect(res.status).toBe(409);
+        expect(res.body.error.code).toBe('FS_ENTRY_EXISTS');
+      }
+    });
+
+    it('[entity:post-api-workspace-fs] [entity:create-directory-request] [ac:m31-fs-create-outside-boundary-refused] creating in a directory outside the boundary is refused 400 FS_PATH_OUTSIDE_BOUNDARY and creates nothing', async () => {
+      const { app } = appFor('team');
+      const elsewhere = dirOf(tmp, 'elsewhere');
+      const outside = await request(app).post('/api/workspace/fs').send({ path: elsewhere, name: 'x' });
+      expect(outside.status).toBe(400);
+      expect(outside.body.error.code).toBe('FS_PATH_OUTSIDE_BOUNDARY');
+
+      // Through a symlink inside the home that points out of it.
+      fs.symlinkSync(elsewhere, path.join(home, 'link-out'));
+      const viaLink = await request(app).post('/api/workspace/fs').send({ path: path.join(home, 'link-out'), name: 'x' });
+      expect(viaLink.status).toBe(400);
+      expect(viaLink.body.error.code).toBe('FS_PATH_OUTSIDE_BOUNDARY');
+
+      // Outside a narrowed boundary, and a boundary outside the home.
+      const narrowed = await request(app)
+        .post('/api/workspace/fs')
+        .send({ path: home, name: 'x', boundary: path.join(home, 'services') });
+      expect(narrowed.status).toBe(400);
+      expect(narrowed.body.error.code).toBe('FS_PATH_OUTSIDE_BOUNDARY');
+      const badBoundary = await request(app).post('/api/workspace/fs').send({ path: home, name: 'x', boundary: elsewhere });
+      expect(badBoundary.status).toBe(400);
+      expect(badBoundary.body.error.code).toBe('FS_PATH_OUTSIDE_BOUNDARY');
+
+      expect(fs.readdirSync(elsewhere)).toEqual([]);
+      expect(fs.existsSync(path.join(home, 'x'))).toBe(false);
+    });
+
+    it('[entity:post-api-workspace-projects] [section:6zx6i9m4] PROJECT_PATH_OUTSIDE_HOME is decided on canonical paths: a symlink inside the home pointing out of it is refused', async () => {
+      const elsewhere = dirOf(tmp, 'elsewhere');
+      fs.symlinkSync(elsewhere, path.join(home, 'link-out'));
+      const res = await request(appFor('team').app)
+        .post('/api/workspace/projects')
+        .send({ cwd: path.join(home, 'link-out') });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('PROJECT_PATH_OUTSIDE_HOME');
+      expect(fs.readdirSync(elsewhere)).toEqual([]);
+    });
   });
 
   it('[entity:post-api-workspace-projects] [ac:ac-projekt-dodany-w-workspace-ie-z-katal] [section:m31boot01] a project added in a workspace with a home lands in workspace.json with its path relative to the home, and answers 201 { projectId }', async () => {

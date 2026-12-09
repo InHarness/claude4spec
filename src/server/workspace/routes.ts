@@ -10,7 +10,13 @@ import { workspaceMcpRouter } from '../routes/mcp.js';
 import { readPackageVersion } from '../../bin/c4s/package-version.js';
 import { ProjectPathModeError, WorkspaceHomeNotProjectError } from './bootstrap.js';
 import { ProjectTypeError } from '../project-types/resolve.js';
-import { ProjectPathError } from './home-workspace.js';
+import { canonicalPath, isInsideBoundary, ProjectPathError } from './home-workspace.js';
+import type {
+  CreateDirectoryResponse,
+  DirectoryEntry,
+  DirectoryListingResponse,
+  WorkspaceFsErrorCode,
+} from '../../shared/workspace-fs.js';
 import { assertProjectInRepo, ProjectNotInRepoError } from './project-repo.js';
 import { httpStatusForCode } from '../operations/error-codes.js';
 import type { WorkspaceResponse } from '../../shared/workspace-response.js';
@@ -173,25 +179,100 @@ export function workspaceRouter(deps: WorkspaceRoutesDeps): Router {
   // Operates on the host filesystem, hence workspace scope (outside any project
   // prefix). ENOENT/EACCES (or any read error) → 400 shown inline under the
   // list — the server never crashes on a bad path.
+  // 2.1.134 (M31 `6zx6i9m4`, DTO `directory-listing-response`): bounded. The
+  // boundary is `boundary` (inside the workspace boundary), else the workspace
+  // home, else none; all on canonical paths. A `path` or `boundary` outside →
+  // 400 FS_PATH_OUTSIDE_BOUNDARY. Hidden entries and entries whose canonical
+  // path leaves the boundary are not listed; `parent` is `null` at the boundary.
   router.get('/workspace/fs', (req, res) => {
+    const bounded = resolveBoundary(workspace, req.query.boundary);
+    if ('refusal' in bounded) return refuseFs(res, bounded.refusal);
+    const boundary = bounded.boundary;
     const raw = typeof req.query.path === 'string' ? req.query.path.trim() : '';
-    const expanded =
-      raw === '~' || raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(1)) : raw;
-    const target = expanded === '' ? (workspace.home ?? process.cwd()) : path.resolve(expanded);
+    const target =
+      raw === ''
+        ? canonicalPath(bounded.narrowed ? boundary! : (workspace.home ?? process.cwd()))
+        : canonicalPath(expandHome(raw));
+    if (!isInsideBoundary(target, boundary)) {
+      return refuseFs(res, outsideBoundary(target, boundary));
+    }
     try {
-      const entries = fs
-        .readdirSync(target, { withFileTypes: true })
-        .filter((e) => e.isDirectory())
-        .map((e) => ({ name: e.name, path: path.join(target, e.name) }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-      const parent = path.dirname(target);
-      res.json({ path: target, parent: parent === target ? null : parent, entries });
+      const entries: DirectoryEntry[] = [];
+      for (const e of fs.readdirSync(target, { withFileTypes: true })) {
+        if (e.name.startsWith('.')) continue;
+        if (!e.isDirectory() && !e.isSymbolicLink()) continue;
+        const child = path.join(target, e.name);
+        if (e.isSymbolicLink()) {
+          // A symlink is listed only when it leads to a directory inside the boundary.
+          let real: string;
+          try {
+            real = fs.realpathSync(child);
+            if (!fs.statSync(real).isDirectory()) continue;
+          } catch {
+            continue;
+          }
+          if (!isInsideBoundary(real, boundary)) continue;
+        }
+        entries.push({ name: e.name, path: child });
+      }
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      const up = path.dirname(target);
+      const parent = up === target || target === boundary ? null : up;
+      const body: DirectoryListingResponse = { path: target, boundary, parent, entries };
+      res.json(body);
     } catch (err) {
       res.status(400).json({
         error: {
           code: 'VALIDATION',
           message: err instanceof Error ? err.message : String(err),
         },
+      });
+    }
+  });
+
+  // 2.1.134 (M31 `6zx6i9m4`, endpoint `post-api-workspace-fs`): one directory
+  // of a one-segment name in an existing parent, never recursive; the same
+  // boundary as the listing. 201 { path } — the new directory's canonical path.
+  // Refusals: FS_NAME_INVALID (empty, `.`, `..`, a separator, a leading dot),
+  // FS_PATH_OUTSIDE_BOUNDARY (parent or boundary outside), 409 FS_ENTRY_EXISTS,
+  // VALIDATION (a malformed body, a parent missing or without permission). It
+  // sits on this router next to the listing, behind the same access as the
+  // rest of the workspace surface (M31 `m31dec001`).
+  router.post('/workspace/fs', (req, res) => {
+    const rawPath: unknown = req.body?.path;
+    const name: unknown = req.body?.name;
+    const rawBoundary: unknown = req.body?.boundary;
+    if (typeof rawPath !== 'string' || rawPath.trim() === '' || typeof name !== 'string') {
+      return res.status(400).json({
+        error: { code: 'VALIDATION', message: 'path must be a non-empty string and name a string' },
+      });
+    }
+    if (rawBoundary !== undefined && rawBoundary !== null && typeof rawBoundary !== 'string') {
+      return res.status(400).json({ error: { code: 'VALIDATION', message: 'boundary must be a string' } });
+    }
+    const nameRefusal = invalidDirectoryName(name);
+    if (nameRefusal) return refuseFs(res, { status: 400, code: 'FS_NAME_INVALID', message: nameRefusal });
+    const bounded = resolveBoundary(workspace, rawBoundary ?? undefined);
+    if ('refusal' in bounded) return refuseFs(res, bounded.refusal);
+    const boundary = bounded.boundary;
+    const parent = canonicalPath(expandHome(rawPath.trim()));
+    if (!isInsideBoundary(parent, boundary)) return refuseFs(res, outsideBoundary(parent, boundary));
+    const target = path.join(parent, name);
+    if (!isInsideBoundary(target, boundary)) return refuseFs(res, outsideBoundary(target, boundary));
+    try {
+      if (!fs.statSync(parent).isDirectory()) {
+        return res.status(400).json({ error: { code: 'VALIDATION', message: `not a directory: ${parent}` } });
+      }
+      fs.mkdirSync(target);
+      const body: CreateDirectoryResponse = { path: fs.realpathSync(target) };
+      res.status(201).json(body);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code === 'EEXIST') {
+        return refuseFs(res, { status: 409, code: 'FS_ENTRY_EXISTS', message: `${target} already exists` });
+      }
+      res.status(400).json({
+        error: { code: 'VALIDATION', message: err instanceof Error ? err.message : String(err) },
       });
     }
   });
@@ -377,6 +458,56 @@ export function workspaceRouter(deps: WorkspaceRoutesDeps): Router {
  */
 function refuseEntryGone(res: Response, err: WorkspaceEntryGoneError) {
   return res.status(409).json({ error: { code: err.code, message: err.message } });
+}
+
+interface FsRefusal {
+  status: number;
+  code: WorkspaceFsErrorCode;
+  message: string;
+}
+
+function refuseFs(res: Response, refusal: FsRefusal) {
+  return res.status(refusal.status).json({ error: { code: refusal.code, message: refusal.message } });
+}
+
+function outsideBoundary(p: string, boundary: string | null): FsRefusal {
+  return {
+    status: 400,
+    code: 'FS_PATH_OUTSIDE_BOUNDARY',
+    message: `${p} lies outside the boundary ${boundary ?? ''}`.trim(),
+  };
+}
+
+/** A leading `~` expands to the user's home; the result is absolute. */
+function expandHome(raw: string): string {
+  return path.resolve(raw === '~' || raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(1)) : raw);
+}
+
+/**
+ * 2.1.134 (M31 `6zx6i9m4`): the boundary in force — the caller's `boundary`
+ * when given (canonical, inside the workspace boundary), else the workspace
+ * home (canonical), else `null` (a registry workspace).
+ */
+function resolveBoundary(
+  workspace: WorkspaceRecord,
+  raw: unknown,
+): { boundary: string | null; narrowed: boolean } | { refusal: FsRefusal } {
+  const workspaceBoundary = workspace.home !== undefined ? canonicalPath(workspace.home) : null;
+  const given = typeof raw === 'string' ? raw.trim() : '';
+  if (given === '') return { boundary: workspaceBoundary, narrowed: false };
+  const narrowed = canonicalPath(expandHome(given));
+  if (!isInsideBoundary(narrowed, workspaceBoundary)) {
+    return { refusal: outsideBoundary(narrowed, workspaceBoundary) };
+  }
+  return { boundary: narrowed, narrowed: true };
+}
+
+/** Why `name` cannot name a new directory, or `null` when it can. */
+function invalidDirectoryName(name: string): string | null {
+  if (name === '' || name === '.' || name === '..') return `invalid directory name: '${name}'`;
+  if (/[\\/\0]/.test(name)) return `a directory name is one segment, without a separator: '${name}'`;
+  if (name.startsWith('.')) return `a directory name must not start with a dot: '${name}'`;
+  return null;
 }
 
 /** Filesystem refusals that are the caller's path, not the server's fault. */

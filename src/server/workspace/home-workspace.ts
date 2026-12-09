@@ -154,12 +154,42 @@ export class ProjectPathError extends Error {
 }
 
 /**
+ * 2.1.134 (M31 `6zx6i9m4`): the canonical form of a host path — absolute, with
+ * symlinks resolved. A path that does not exist (yet) keeps its missing tail
+ * on top of the canonical form of its nearest existing ancestor.
+ */
+export function canonicalPath(p: string): string {
+  const abs = path.resolve(p);
+  const tail: string[] = [];
+  let head = abs;
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(head), ...tail);
+    } catch {
+      const parent = path.dirname(head);
+      if (parent === head) return abs;
+      tail.unshift(path.basename(head));
+      head = parent;
+    }
+  }
+}
+
+/** Whether canonical `p` lies inside canonical `boundary` or is it; no boundary admits everything. */
+export function isInsideBoundary(p: string, boundary: string | null): boolean {
+  if (boundary === null) return true;
+  const rel = path.relative(boundary, p);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+/**
  * The `workspace.json` path of an absolute project directory: relative to the
  * home, `/`-separated. A directory that is not strictly inside the home is
  * refused with {@link ProjectPathError}.
  */
 export function toProjectPath(home: string, absDir: string): string {
-  const rel = path.relative(path.resolve(home), path.resolve(absDir));
+  // 2.1.134 (M31 `6zx6i9m4`): decided on canonical paths, symlinks resolved —
+  // a symlink inside the home pointing out of it lies outside the home.
+  const rel = path.relative(canonicalPath(home), canonicalPath(absDir));
   if (rel === '') throw new ProjectPathError('PROJECT_PATH_IS_HOME', absDir, home);
   if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
     throw new ProjectPathError('PROJECT_PATH_OUTSIDE_HOME', absDir, home);
