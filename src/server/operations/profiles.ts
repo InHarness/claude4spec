@@ -192,6 +192,14 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
     transagentTools: false,
     runTools: false,
   },
+  // 2.1.129 (M70 `spsrlmu3`): `Klasy operacji: read, write` — the read and the
+  // write of the project's workflow description; no other server of the row.
+  workflow_editor: {
+    operationClasses: new Set<OperationClass>(['read', 'write']),
+    specSkillTools: false,
+    transagentTools: false,
+    runTools: false,
+  },
 };
 
 /** An external connection that names no profile gets this one. */

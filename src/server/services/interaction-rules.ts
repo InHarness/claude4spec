@@ -197,6 +197,27 @@ Turn invariant:
   - Leave the working tree as it is when you finish; never revert changes you did not make.`;
 
 /**
+ * 2.1.129 (M70 `bn30plik`, `umt6oxiu`) — the body of
+ * `<interaction_context type="workflow_editor">`, code-snippet
+ * `szablon-interaction-context-workflow-editor`, verbatim.
+ */
+const WORKFLOW_EDITOR_RULES = `You are the workflow editor of THIS project. Its content is one workflow description: a JSON file in the \`c4s-workflow/1\` format, which the workflow engine runs in the projects of this workspace once this project is released. A person asks you here to create or change it, and sees it as a read-only graph.
+
+Scope:
+  - Read the description with get_workflow_description and write it with update_workflow_description, always as the whole file. This project has no pages, no entities and no plans.
+  - Before an edit, read the description and keep its hash; pass it as expectedHash. On a conflict, read again and redo the edit on the fresh content.
+  - The workflow is addressed by this project's id; the description has no name of its own.
+
+Editing:
+  - Write only what the format allows: a description sentence for people, inputs, settings, commitRepository, entry, nodes, edges and outputs.
+  - The bodies of forEach and loop are graphs of their own, each with entry, nodes and edges.
+  - Content that is not valid JSON is refused. Content that breaks the registry rules is saved and comes back with errors; the person sees them on the graph. Fix them before you end the turn, or name the ones you leave and why.
+
+Turn invariant:
+  - The output of this turn is the description and an answer. You do not run the workflow, release this project or change any other project.
+  - What runs elsewhere is the last release of this project, never your working edit. When the person asks when a change takes effect, say that it takes effect with the next release.`;
+
+/**
  * The rules a turn renders: the row's, verbatim. 2.1.122 (M65 `rcs4dsha`): a
  * `brief_implementation` thread has one body for every node, so nothing is
  * filled from the thread's pin.
@@ -218,4 +239,6 @@ export const INTERACTION_RULES: Record<ChatContextType, string> = {
   code_reader: CODE_READER_RULES,
   // M65 `pj3hrslu` → `Reguły domenowe`: `mn0svltc` (2.1.122: one body for every node, nothing filled per turn).
   brief_implementation: BRIEF_IMPLEMENTATION_RULES_TEMPLATE,
+  // M70 `spsrlmu3` → `Reguły domenowe`: `bn30plik`.
+  workflow_editor: WORKFLOW_EDITOR_RULES,
 };

@@ -1,5 +1,5 @@
 /**
- * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`; 98 since 2.1.121 replaced `list-spec-project-briefs` and `get-spec-project-brief` with `get-spec-project-scope`; 99 since 2.1.124 added `list-runs`; 100 since 2.1.129 added `get-workflow-description`), as `release-diff --from
+ * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`; 98 since 2.1.121 replaced `list-spec-project-briefs` and `get-spec-project-brief` with `get-spec-project-scope`; 99 since 2.1.124 added `list-runs`; 100 since 2.1.129 added `get-workflow-description`, 2.1.129 also `list-workflows` and `update-workflow-description`), as `release-diff --from
  * initial --to 2.1.26` returns them, in the fields a catalog row answers for:
  * `nazwa`, scope, mediation, the four channel values with the channel entries of
  * `powody`, `efekty`, `idempotencja`, `opisTresci`, `reguly`, `kodyBledow` and
@@ -1991,6 +1991,28 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     kodyBledow: ['n/d'],
     narzedzia: { internal: ['workflow-description-tools-get-workflow-description'] },
   },
+  // 2.1.129 (M70 `robuufo2`) — the write of the workflow description.
+  {
+    slug: 'update-workflow-description',
+    nazwa: 'update_workflow_description',
+    zasieg: 'project',
+    mediacja: 'agent-mediated',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'opis zmienia agent w wątku edytora workflowu, a nie człowiek w terminalu',
+      mcp: 'zewnętrzny harness nie edytuje opisu workflowu w v1',
+      rest: 'graf jest tylko do odczytu, a edycja opisu z interfejsu jest odłożona',
+    },
+    efekty: ['plik'],
+    idempotencja: 'tak',
+    opisTresci: 'dosłowny',
+    reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'destructive-declared' }, { id: 'operation-only-write' }],
+    kodyBledow: ['WORKFLOW_DESCRIPTION_CONFLICT', 'WORKFLOW_DESCRIPTION_NOT_JSON', 'INVALID_ARGUMENT'],
+    narzedzia: { internal: ['workflow-description-tools-update-workflow-description'] },
+  },
   // 2.1.129 (M66 `j50xaclv`) — the list of the workspace's workflows.
   {
     slug: 'list-workflows',
@@ -2045,4 +2067,5 @@ export const CATALOGUE_TOOL_RECORDS: Readonly<Record<string, { server: string; n
   'code-tools-spec-project-release-diff': { server: 'code-tools', name: 'spec_project_release_diff' },
   'code-tools-spec-project-release-show': { server: 'code-tools', name: 'spec_project_release_show' },
   'workflow-description-tools-get-workflow-description': { server: 'workflow-description-tools', name: 'get_workflow_description' },
+  'workflow-description-tools-update-workflow-description': { server: 'workflow-description-tools', name: 'update_workflow_description' },
 };

@@ -159,7 +159,11 @@ import {
 } from '../services/server-turn.js';
 import { codeRouter } from '../routes/code.js';
 import { workflowDescriptionRouter } from '../routes/workflow-description.js';
-import { workflowDescriptionReader, type WorkflowDescriptionReader } from '../workflow-description/workflow-description.js';
+import {
+  workflowDescriptionReader,
+  workflowDescriptionWriter,
+  type WorkflowDescriptionReader,
+} from '../workflow-description/workflow-description.js';
 import { buildWorkflowDescriptionToolsServer, type WorkflowDescriptionToolsFactory } from '../mcp/workflow-description-tools.js';
 import { workflowsRouter } from '../routes/workflows.js';
 import { workflowCandidates } from '../workflows/workflow-candidates.js';
@@ -2022,8 +2026,13 @@ async function buildInner(
   const workflowDescription: WorkflowDescriptionReader | undefined = workflowRoot
     ? workflowDescriptionReader(cwd, workflowRoot)
     : undefined;
+  // 2.1.129 (M70 `kf1l3e46`): the write `update_workflow_description` rides the same server, over the same root.
+  const workflowDescriptionWrite = workflowRoot ? workflowDescriptionWriter(cwd, workflowRoot) : undefined;
   const workflowDescriptionTools: WorkflowDescriptionToolsFactory | undefined = workflowDescription
-    ? { build: () => buildWorkflowDescriptionToolsServer({ reader: workflowDescription, projectId }) }
+    ? {
+        build: () =>
+          buildWorkflowDescriptionToolsServer({ reader: workflowDescription, writer: workflowDescriptionWrite, projectId }),
+      }
     : undefined;
   /**
    * 2.1.103 (M65 `pj3hrslu`, completes `implementation-data`): the

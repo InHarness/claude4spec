@@ -119,6 +119,13 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   BRIEF_CONFLICT: 409,
   PAGE_CONFLICT: 409,
   /**
+   * 2.1.129 (M70, spec-operation `update-workflow-description`) — the write's
+   * `expectedHash` is not the hash of the description on disk. 409 like
+   * `PAGE_CONFLICT`: re-reading and redoing the edit succeeds.
+   * `WORKFLOW_DESCRIPTION_NOT_JSON` is a bad request and takes the default 400.
+   */
+  WORKFLOW_DESCRIPTION_CONFLICT: 409,
+  /**
    * 0.2.13 (M02) — the page WRITE operations' own two codes.
    *
    * Both were already produced by `routes/pages.ts`, hand-rolled into a literal

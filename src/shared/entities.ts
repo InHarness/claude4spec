@@ -946,8 +946,11 @@ export const isChatRole = (value: unknown): value is ChatRole =>
  * `pj3hrslu`): 2.1.115 — a role sub-thread of a run of the workflow
  * `brief-implementation`, pinned through `chat_thread.workflow_step_pin`;
  * exists only with the capability `code-write`.
+ * 2.1.129 'workflow_editor' = the editor of a Workflow project's one workflow
+ * description (M70 `spsrlmu3`): the default value of that project, exists only
+ * with the capability `workflow`.
  */
-export type ChatContextType = 'chat' | 'brief' | 'patch' | 'ask' | 'code_reader' | 'brief_implementation';
+export type ChatContextType = 'chat' | 'brief' | 'patch' | 'ask' | 'code_reader' | 'brief_implementation' | 'workflow_editor';
 
 /**
  * M05 (`2wvhusb1`, database-table `chat-thread`, column `thread_kind`) — the

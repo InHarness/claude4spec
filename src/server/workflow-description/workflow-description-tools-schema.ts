@@ -5,7 +5,7 @@
  * (`mcp/workflow-description-tools.ts`) and the `rest` rendering
  * (`routes/workflow-description.ts`) all read them.
  */
-import type { z } from 'zod';
+import { z } from 'zod';
 
 /** M70 `eaej3gkh` — the server built from the `workflow-description-tools.…` renderings of the catalog. */
 export const WORKFLOW_DESCRIPTION_TOOLS_SERVER = 'workflow-description-tools';
@@ -23,3 +23,32 @@ export const GET_WORKFLOW_DESCRIPTION_INPUT_SCHEMA: z.ZodRawShape = {};
 
 /** `kodyBledow: n/d` — the read answers with no code of its own. */
 export const GET_WORKFLOW_DESCRIPTION_ERROR_CODES: readonly string[] = [];
+
+/** spec-operation `update-workflow-description` — `podsumowanie`, verbatim. */
+export const UPDATE_WORKFLOW_DESCRIPTION_SUMMARY =
+  'Zastępuje cały opis workflowu projektu nową treścią na rzecz agenta edytującego workflow.';
+
+/** mcp-tool `workflow-description-tools-update-workflow-description` — `description`, verbatim. */
+export const UPDATE_WORKFLOW_DESCRIPTION_DESCRIPTION =
+  "Replace this project's workflow description with `content` — the whole JSON file, never a fragment. Pass the `hash` from get_workflow_description as `expectedHash`; omit it only when the project has no description yet. Content that is not valid JSON is refused. Content that parses but breaks the workflow registry rules IS saved and comes back with `errors`: fix them, because the author sees them on the graph and the registry will not run such a description.";
+
+/** The params of mcp-tool `workflow-description-tools-update-workflow-description`, descriptions verbatim. */
+export const UPDATE_WORKFLOW_DESCRIPTION_INPUT_SCHEMA: z.ZodRawShape = {
+  content: z.string().describe('The whole workflow description as JSON text, in the `c4s-workflow/1` format.'),
+  expectedHash: z
+    .string()
+    .optional()
+    .describe('The `hash` returned by get_workflow_description. Omit it only when the project has no description yet.'),
+};
+
+/** The write's `expectedHash` is not the hash of the file on disk (also: given without a file, omitted with one). */
+export const WORKFLOW_DESCRIPTION_CONFLICT = 'WORKFLOW_DESCRIPTION_CONFLICT';
+/** The write's content does not parse as JSON; the file is not touched. */
+export const WORKFLOW_DESCRIPTION_NOT_JSON = 'WORKFLOW_DESCRIPTION_NOT_JSON';
+
+/** spec-operation `update-workflow-description` — `kodyBledow`. */
+export const UPDATE_WORKFLOW_DESCRIPTION_ERROR_CODES: readonly string[] = [
+  WORKFLOW_DESCRIPTION_CONFLICT,
+  WORKFLOW_DESCRIPTION_NOT_JSON,
+  'INVALID_ARGUMENT',
+];

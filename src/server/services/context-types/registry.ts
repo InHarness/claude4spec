@@ -13,6 +13,7 @@ import { CHAT_ROW } from './rows/chat.js';
 import { CODE_READER_ROW } from './rows/code-reader.js';
 import { BRIEF_IMPLEMENTATION_ROW } from './rows/brief-implementation.js';
 import { PATCH_ROW } from './rows/patch.js';
+import { WORKFLOW_EDITOR_ROW } from './rows/workflow-editor.js';
 import { rowRequiredCapabilities, type ContextTypeRow, type KeepableGroup } from './row.js';
 
 /** All operation classes the host catalog knows (M43 `l3route0`) — what `Klasy operacji: wszystkie` stands for. */
@@ -30,6 +31,8 @@ export const CONTEXT_TYPE_ROWS: readonly ContextTypeRow[] = [
   CODE_READER_ROW,
   // 2.1.103 (M44 `k3gkrn09` / `3f5ej79s`, M65 `pj3hrslu`).
   BRIEF_IMPLEMENTATION_ROW,
+  // 2.1.129 (M44 `k3gkrn09` / `3f5ej79s`, M70 `spsrlmu3`).
+  WORKFLOW_EDITOR_ROW,
 ];
 
 /** The code map, keyed by value. */

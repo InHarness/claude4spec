@@ -20,11 +20,16 @@ import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runt
 import { toolFailure, toolSuccess } from '../operations/envelope.js';
 import { CATALOG, type OperationDeclaration } from '../operations/catalog.js';
 import { registerCoreOperations } from '../operations/core-operations.js';
-import type { WorkflowDescriptionReader } from '../workflow-description/workflow-description.js';
+import type {
+  WorkflowDescriptionReader,
+  WorkflowDescriptionWriter,
+} from '../workflow-description/workflow-description.js';
 import {
   GET_WORKFLOW_DESCRIPTION_DESCRIPTION,
+  UPDATE_WORKFLOW_DESCRIPTION_DESCRIPTION,
   WORKFLOW_DESCRIPTION_TOOLS_SERVER,
 } from '../workflow-description/workflow-description-tools-schema.js';
+import { DomainError } from '../services/tags.js';
 import { WORKFLOW_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 
 registerCoreOperations();
@@ -33,6 +38,11 @@ export { WORKFLOW_DESCRIPTION_TOOLS_SERVER };
 
 export interface WorkflowDescriptionToolsOptions {
   reader: WorkflowDescriptionReader;
+  /**
+   * 2.1.129 (spec-operation `update-workflow-description`) — the write over the
+   * same root. Absent (read-only rigs) ⇒ `update_workflow_description` is left out.
+   */
+  writer?: WorkflowDescriptionWriter;
   projectId: string | null;
 }
 
@@ -56,7 +66,9 @@ export function workflowDescriptionToolsOperations(): Array<{ operation: Operati
 /** One tool's adapter: its record's description, hints and the call of its operation's one function. */
 interface WorkflowDescriptionToolAdapter {
   description: string;
-  hints: { readOnlyHint?: boolean };
+  hints: { readOnlyHint?: boolean; destructiveHint?: boolean };
+  /** Whether the server can carry the tool with these options. */
+  available?: (opts: WorkflowDescriptionToolsOptions) => boolean;
   call: (opts: WorkflowDescriptionToolsOptions, args: Record<string, unknown>) => Promise<unknown>;
 }
 
@@ -67,6 +79,18 @@ const ADAPTERS: Record<string, WorkflowDescriptionToolAdapter> = {
     hints: { readOnlyHint: true },
     call: (o) => o.reader.read(),
   },
+  update_workflow_description: {
+    description: UPDATE_WORKFLOW_DESCRIPTION_DESCRIPTION,
+    hints: { destructiveHint: true },
+    available: (o) => o.writer !== undefined,
+    call: (o, args) => {
+      if (!o.writer) throw new DomainError('INTERNAL', 'the workflow description write is not available');
+      return o.writer.update({
+        content: args.content as string,
+        ...(typeof args.expectedHash === 'string' ? { expectedHash: args.expectedHash } : {}),
+      });
+    },
+  },
 };
 
 export function buildWorkflowDescriptionToolsServer(opts: WorkflowDescriptionToolsOptions): CapturedMcpServer {
@@ -74,6 +98,7 @@ export function buildWorkflowDescriptionToolsServer(opts: WorkflowDescriptionToo
     const adapter = ADAPTERS[tool];
     // A rendering whose adapter another unit brings is left out until it lands.
     if (!adapter) return [];
+    if (adapter.available && !adapter.available(opts)) return [];
     return [
       mcpTool(
         tool,

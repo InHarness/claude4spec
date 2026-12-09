@@ -12,9 +12,17 @@ import { CONTEXT_TYPE_REGISTRY } from './chat-context.js';
 
 describe('INTERACTION_RULES', () => {
   it('covers every context type, and only `chat` is empty', () => {
-    expect(Object.keys(INTERACTION_RULES).sort()).toEqual(['ask', 'brief', 'brief_implementation', 'chat', 'code_reader', 'patch']);
+    expect(Object.keys(INTERACTION_RULES).sort()).toEqual([
+      'ask',
+      'brief',
+      'brief_implementation',
+      'chat',
+      'code_reader',
+      'patch',
+      'workflow_editor',
+    ]);
     expect(INTERACTION_RULES.chat).toBe('');
-    for (const ct of ['brief', 'patch', 'ask', 'code_reader', 'brief_implementation'] as const) {
+    for (const ct of ['brief', 'patch', 'ask', 'code_reader', 'brief_implementation', 'workflow_editor'] as const) {
       expect(INTERACTION_RULES[ct].length).toBeGreaterThan(0);
     }
   });

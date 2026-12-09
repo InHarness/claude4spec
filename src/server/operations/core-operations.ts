@@ -3614,6 +3614,35 @@ function registerWorkflowDescriptionOperations(): void {
     },
     renderings: { internal: [`${WFD.WORKFLOW_DESCRIPTION_TOOLS_SERVER}.get_workflow_description`] },
   });
+
+  /**
+   * 2.1.129 (M70 `robuufo2`, `kf1l3e46`, spec-operation
+   * `update-workflow-description`) — the write of the whole description file:
+   * class `write`, project scope, agent-mediated, effect `file`, idempotent,
+   * guard `expectedHash` required, content literal. Rendered in `internal` alone
+   * (`workflow-description-tools`); `cli`, `mcp` and `rest` are `n/a` with the
+   * record's `powody`, verbatim. Owning core: `updateWorkflowDescription`
+   * (`src/server/workflow-description/workflow-description.ts`).
+   */
+  registerRow({
+    name: 'update_workflow_description',
+    summary: WFD.UPDATE_WORKFLOW_DESCRIPTION_SUMMARY,
+    scope: 'project',
+    mediation: 'agent-mediated',
+    opClass: 'write',
+    inputSchema: WFD.UPDATE_WORKFLOW_DESCRIPTION_INPUT_SCHEMA,
+    errorCodes: [...WFD.UPDATE_WORKFLOW_DESCRIPTION_ERROR_CODES],
+    sideEffects: ['file'],
+    contentInput: 'literal',
+    idempotent: true,
+    channels: {
+      internal: direct(),
+      cli: na('opis zmienia agent w wątku edytora workflowu, a nie człowiek w terminalu'),
+      mcp: na('zewnętrzny harness nie edytuje opisu workflowu w v1'),
+      rest: na('graf jest tylko do odczytu, a edycja opisu z interfejsu jest odłożona'),
+    },
+    renderings: { internal: [`${WFD.WORKFLOW_DESCRIPTION_TOOLS_SERVER}.update_workflow_description`] },
+  });
 }
 
 /**
