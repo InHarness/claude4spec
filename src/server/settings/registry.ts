@@ -10,7 +10,6 @@ import { entitySettingsFields } from '../core/plugin-host/entity-settings-fields
 import { PROJECT_TYPE_SETTINGS_FIELDS } from '../project-types/project-type-settings-fields.js';
 import { CODE_SPEC_PROJECTS_SETTINGS_FIELDS } from '../code-spec-projects/code-spec-projects-settings-fields.js';
 import { IMPLEMENTATION_SETTINGS_FIELDS } from '../implementations/implementation-settings-fields.js';
-import { PLAN_EXECUTION_SETTINGS_FIELDS } from '../plan-execution/settings-fields.js';
 import { PROJECT_COMMANDS_SETTINGS_FIELDS } from '../project-commands/project-commands-settings-fields.js';
 
 export interface BuildFieldRegistryInput {
@@ -38,8 +37,8 @@ export function buildFieldRegistry(input: BuildFieldRegistryInput = {}): FieldRe
       ...entitySettingsFields(input.knownEntityTypes),
       ...CODE_SPEC_PROJECTS_SETTINGS_FIELDS,
       ...IMPLEMENTATION_SETTINGS_FIELDS,
-      // 2.1.113 (M63 `ks6yu53l`): `planExecution.review`, `planExecution.maxRounds`.
-      ...PLAN_EXECUTION_SETTINGS_FIELDS,
+      // 2.1.129 (M63 `kxc054ww`, M65 `t7fw7nwq`): no `planExecution.*` nor
+      // `implementation.gates|review|maxRounds` — a workflow's settings are not the project's.
       // 2.1.117 (M68 `v38b9gxj`): `commands`, the project's command registry.
       ...PROJECT_COMMANDS_SETTINGS_FIELDS,
     )

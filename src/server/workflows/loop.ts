@@ -830,7 +830,7 @@ function maxRounds(ctx: RunCtx, file: WorkflowRunFile): number {
 
 /**
  * An assessment runs unless the run's `settings` switch it off with its key:
- * the key is the assessment's switch (`planExecution.review`), so `false`
+ * the key is the assessment's switch (`review` of `plan-execution`), so `false`
  * turns it off and `true` or no value leaves it on.
  */
 function assessmentActive(file: WorkflowRunFile, ref: WorkflowAssessmentRef): boolean {

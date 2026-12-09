@@ -328,9 +328,21 @@ describe('plan-execution workflow declaration (M63 L22)', () => {
     ]);
   });
 
-  it('the plan is marked applied after a finish with no outOfScope point, not on a clean review', () => {
+  it('[section:kxc054ww] [section:bvz0j1vx] the step run reads the template settings review and maxRounds, never project settings; no capability is required', () => {
+    const s = PLAN_EXECUTION_WORKFLOW.stepRun;
+    expect(s.wholeAssessment).toEqual({ role: 'reviewer', disabledBy: 'review' });
+    expect(s.maxRoundsKey).toBe('maxRounds');
+    expect(PLAN_EXECUTION_WORKFLOW.settingsFields).toEqual([]);
+    expect(PLAN_EXECUTION_WORKFLOW.runSettings).toEqual({
+      review: { type: 'boolean', default: true },
+      maxRounds: { type: 'integer', default: 2, minimum: 1, maximum: 10 },
+    });
+    expect(PLAN_EXECUTION_WORKFLOW.requires ?? []).toEqual([]);
+  });
+
+  it('[ac:ac-przy-planexecution-review-false-petla] the plan is marked applied after a finish with no outOfScope point, not on a clean review', () => {
     const close = PLAN_EXECUTION_WORKFLOW.closing.actions[0]!;
-    // no review step at all (`planExecution.review: false`): done, and the action holds
+    // no review step at all (the setting `review: false` of the run): done, and the action holds
     const clean = runFile([stage('s1', ['cccccccc'], { status: 'committed', result: { status: 'finished', decisions: [], outOfScope: [] } })]);
     expect(PLAN_EXECUTION_WORKFLOW.closing.done(clean)).toBe(true);
     expect(close.when(clean)).toBe(true);

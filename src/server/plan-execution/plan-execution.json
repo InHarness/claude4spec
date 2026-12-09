@@ -1,0 +1,110 @@
+{
+  "$schema": "c4s-workflow/1",
+  "description": "Wykonuje plan etapami, z commitem na etap i recenzją, i oznacza go jako zastosowany.",
+  "settings": { "review": { "type": "boolean", "default": true }, "maxRounds": { "type": "integer", "default": 2, "minimum": 1, "maximum": 10 } },
+  "inputs": { "plan": { "type": "artifact", "kind": "plans" } },
+  "commitRepository": "spec",
+  "entry": "planner",
+  "nodes": {
+    "planner": {
+      "type": "context-agent", "contextType": "chat", "args": { "planPath": "{{input.plan}}" }, "planMode": true,
+      "prompt": "Jesteś planerem wykonania przypiętego planu `{{input.plan}}` (przebieg `{{run.id}}`). Pracujesz w trybie planu tylko do odczytu: nie wołaj `update_plan` ani `create_plan`, niczego nie zapisuj, wynik oddaj przez `submit_result`.\n\nPrzeczytaj plan (`get_plan`). Gdy frontmatter ma `applied: true`, oddaj `alreadyApplied: true` z pustymi `stages` i `context`.\n\nInaczej podziel plan na etapy:\n- etap to porcja zapisów na jeden wątek i jeden commit, cięta wzdłuż granic modułów, w kolejności wpisów;\n- etap wskazuje sekcje po kotwicach (`sections`), a sekcja z poddrzewem należy do jednego etapu;\n- sekcje bez działania (intencja, obraz stanu, decyzje) idą do `context`, a sekcje bez zapisu (weryfikacja) do osobnego etapu;\n- etap ma `title` (temat commitu) i `goal`: zdanie o tym, co po nim jest prawdą.\n\nPrzed oddaniem sprawdź sam, bo silnik tego nie sprawdza: kotwice z `sections` i `context` istnieją w planie; poddrzewa różnych etapów są rozłączne; każda sekcja jest w jednym etapie albo w `context`; etapów jest co najmniej jeden.",
+      "result": {"type":"object","required":["alreadyApplied","stages","context"],"properties":{
+        "alreadyApplied":{"type":"boolean"},
+        "stages":{"type":"array","items":{"type":"object","required":["title","goal","sections"],"properties":{
+          "title":{"type":"string"},"goal":{"type":"string"},"sections":{"type":"array","minItems":1,"items":{"type":"string"}}}}},
+        "context":{"type":"array","items":{"type":"string"}}}}
+    },
+    "applied": { "type": "branch", "predicate": { "path": "nodes.planner.alreadyApplied", "equals": true } },
+    "alreadyApplied": { "type": "end", "reason": "already-applied" },
+    "stages": {
+      "type": "forEach", "items": "nodes.planner.stages", "as": "stage",
+      "body": {
+        "entry": "executor",
+        "nodes": {
+          "executor": {
+            "type": "context-agent", "contextType": "chat", "args": { "planPath": "{{input.plan}}" }, "planMode": false,
+            "prompt": "Jesteś wykonawcą etapu `{{stage.title}}` przypiętego planu `{{input.plan}}` (przebieg `{{run.id}}`).\nCel: {{stage.goal}}\nSekcje:\n{{stage.sections}}\nPlan czytaj jako kontekst, wykonuj tylko sekcje etapu. Gdy którejś kotwicy nie ma w planie, zadaj pytanie.\n\nZasady:\n- poza tym nie pytasz: decyzję podjętą za człowieka zapisujesz w `decisions`;\n- operacje decyzji człowieka (`release_create`, `release_update`, `release_restore`, `delete_thread`, `accept_shadow`, `reject_shadow`), zapis w innym projekcie i prośbę przez `ask` oddajesz w `outOfScope`, z projektem docelowym;\n- nie wołasz `mark_plan_applied` ani `run_remote`; punkt, który wymagałby zmiany `applied` któregoś planu, zapisu `.gitignore` albo `config.json`, usunięcia albo przeniesienia pliku planu, oddajesz w `outOfScope` zamiast go wykonać;\n- nie zapisujesz w korzeniu wydań; treść planu poprawiasz bez usuwania kotwic;\n- nie commitujesz.\n\nWynik oddaj przez `submit_result`; `changed: false` tylko, gdy etap niczego nie zmienił.",
+            "result": {"type":"object","required":["changed","decisions","outOfScope","summary"],"properties":{
+              "changed":{"type":"boolean"},"summary":{"type":"string"},
+              "decisions":{"type":"array","items":{"type":"object","required":["at","decision","why"]}},
+              "outOfScope":{"type":"array","items":{"type":"object","required":["at","detail"]}}}}
+          },
+          "stageCommit": { "type": "commit", "subject": "{{stage.title}}", "exceptKinds": ["releases"] },
+          "unchanged": { "type": "branch", "predicate": { "path": "nodes.executor.changed", "equals": false } },
+          "emptyStage": { "type": "wait", "reason": "empty-stage", "question": "Commit etapu `{{stage.title}}` jest pusty, choć wykonawca zgłosił zmiany. Odpowiedź przechodzi do następnego etapu." }
+        },
+        "edges": [
+          {"from":"executor","port":"next","to":"stageCommit"},
+          {"from":"stageCommit","port":"empty","to":"unchanged"},
+          {"from":"unchanged","port":"false","to":"emptyStage"}
+        ]
+      }
+    },
+    "reviewOn": { "type": "branch", "predicate": { "path": "settings.review", "equals": true } },
+    "review": {
+      "type": "loop", "max": "settings.maxRounds",
+      "body": {
+        "entry": "firstPass",
+        "nodes": {
+          "firstPass": { "type": "branch", "predicate": { "path": "loop.round", "equals": 0 } },
+          "fixer": {
+            "type": "context-agent", "contextType": "chat", "args": { "planPath": "{{input.plan}}" }, "planMode": false,
+            "prompt": "Poprawiasz wykonanie przypiętego planu `{{input.plan}}` (przebieg `{{run.id}}`, przejście {{loop.round}}) według uwag recenzenta:\n{{previous.nodes.reviewer.findings}}\nPlan czytaj jako kontekst; zmianę przebiegu dają `get_run_diff` i `get_run_overview`.\n\nZasady:\n- nie pytasz: decyzję podjętą za człowieka zapisujesz w `decisions`;\n- operacje decyzji człowieka (`release_create`, `release_update`, `release_restore`, `delete_thread`, `accept_shadow`, `reject_shadow`), zapis w innym projekcie i prośbę przez `ask` oddajesz w `outOfScope`;\n- nie wołasz `mark_plan_applied` ani `run_remote`; punkt, który wymagałby zmiany `applied` któregoś planu, zapisu `.gitignore` albo `config.json`, usunięcia albo przeniesienia pliku planu, oddajesz w `outOfScope` zamiast go wykonać;\n- nie zapisujesz w korzeniu wydań; kotwic planu nie usuwasz;\n- nie commitujesz.\n\nWynik oddaj przez `submit_result`.",
+            "result": {"type":"object","required":["decisions","outOfScope","summary"],"properties":{
+              "summary":{"type":"string"},
+              "decisions":{"type":"array","items":{"type":"object","required":["at","decision","why"]}},
+              "outOfScope":{"type":"array","items":{"type":"object","required":["at","detail"]}}}}
+          },
+          "fixCommit": { "type": "commit", "subject": "Plan review fixes {{loop.round}}", "exceptKinds": ["releases"] },
+          "reviewer": {
+            "type": "context-agent", "contextType": "chat", "args": { "planPath": "{{input.plan}}" }, "planMode": true,
+            "prompt": "Jesteś recenzentem wykonania przypiętego planu `{{input.plan}}` (przebieg `{{run.id}}`, przejście {{loop.round}}). Pracujesz w trybie planu tylko do odczytu: nie wołaj `update_plan` ani `create_plan`, niczego nie zapisuj, wynik oddaj przez `submit_result`.\n\nOceń całą zmianę przebiegu (`get_run_diff` bez `scope`, `get_run_overview`) w trzech osiach:\n1. pokrycie: każdy wpis planu jest wykonany albo w `outOfScope`;\n2. spójność: `check_consistency` i audyty typów encji z tej tury;\n3. styl: ocenę deleguj subagentowi oceniającemu zapisaną zmianę, jeśli jest w turze.\n\nWerdykt `approve`, gdy zmiana pokrywa plan bez uwag; inaczej `changes`, a każda uwaga wskazuje miejsce i to, co ma być zamiast.",
+            "result": {"type":"object","required":["verdict","findings"],"properties":{
+              "verdict":{"enum":["approve","changes"]},
+              "findings":{"type":"array","items":{"type":"object","required":["axis","at","text"]}}}}
+          },
+          "verdict": { "type": "branch", "predicate": { "path": "nodes.reviewer.verdict", "equals": "approve" } }
+        },
+        "edges": [
+          {"from":"firstPass","port":"true","to":"reviewer"},
+          {"from":"firstPass","port":"false","to":"fixer"},
+          {"from":"fixer","port":"next","to":"fixCommit"},
+          {"from":"fixCommit","port":"next","to":"reviewer"},
+          {"from":"reviewer","port":"next","to":"verdict"},
+          {"from":"verdict","port":"true","to":"@break"},
+          {"from":"verdict","port":"false","to":"@continue"}
+        ]
+      }
+    },
+    "execClean": { "type": "branch", "predicate": { "path": "all.nodes.executor.outOfScope", "is": "empty" } },
+    "fixClean": { "type": "branch", "predicate": { "path": "all.nodes.fixer.outOfScope", "is": "empty" } },
+    "finalize": {
+      "type": "context-agent", "contextType": "chat", "args": { "planPath": "{{input.plan}}" }, "planMode": false,
+      "prompt": "Wywołaj `mark_plan_applied` dla przypiętego planu `{{input.plan}}`. Niczego poza tym nie zmieniaj. Wynik oddaj przez `submit_result`.",
+      "result": { "type": "object" }
+    },
+    "closeCommit": { "type": "commit", "subject": "Plan {{input.plan}} applied", "exceptKinds": ["releases"] },
+    "done": { "type": "end" },
+    "leftOver": { "type": "end", "reason": "out-of-scope" }
+  },
+  "edges": [
+    {"from":"planner","port":"next","to":"applied"},
+    {"from":"applied","port":"true","to":"alreadyApplied"},
+    {"from":"applied","port":"false","to":"stages"},
+    {"from":"stages","port":"next","to":"reviewOn"},
+    {"from":"reviewOn","port":"true","to":"review"},
+    {"from":"reviewOn","port":"false","to":"execClean"},
+    {"from":"review","port":"next","to":"execClean"},
+    {"from":"execClean","port":"true","to":"fixClean"},
+    {"from":"execClean","port":"false","to":"leftOver"},
+    {"from":"fixClean","port":"true","to":"finalize"},
+    {"from":"fixClean","port":"false","to":"leftOver"},
+    {"from":"finalize","port":"next","to":"closeCommit"},
+    {"from":"closeCommit","port":"next","to":"done"}
+  ],
+  "outputs": {
+    "decisions": ["all.nodes.executor.decisions", "all.nodes.fixer.decisions"],
+    "conflicts": ["all.nodes.executor.outOfScope", "all.nodes.fixer.outOfScope"]
+  }
+}

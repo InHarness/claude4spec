@@ -18,6 +18,7 @@ import { CONTEXT_TYPE_REGISTRY, projectContextTypeRows } from '../services/conte
 import {
   WORKFLOW_LEVELS,
   WORKFLOW_ROLE_KINDS,
+  declaredRunSettings,
   stepRunSettingKeys,
   type WorkflowDeclaration,
   type WorkflowRole,
@@ -124,9 +125,12 @@ export function workflowDeclarationProblems(
   }
   if (!whole && count('whole-assessing') > 0) problems.push('Przebieg kroku.Ocena całości: the role oceniająca całości is never run');
   if (!decl.stepRun?.maxRoundsKey) problems.push('Przebieg kroku.Rundy poprawek must name a settings key');
-  const declaredKeys = new Set((decl.settingsFields ?? []).map((f) => f.key));
+  // 2.1.129 (M66 `84y3pgo2`): a key is an L17 key of the module or a setting of the template it executes.
+  const declaredKeys = new Set([...(decl.settingsFields ?? []).map((f) => f.key), ...Object.keys(declaredRunSettings(decl))]);
   for (const key of decl.stepRun ? stepRunSettingKeys(decl) : []) {
-    if (!declaredKeys.has(key)) problems.push(`Przebieg kroku names the settings key ${key}, which the module's L17 section does not declare`);
+    if (!declaredKeys.has(key)) {
+      problems.push(`Przebieg kroku names the settings key ${key}, which neither the module's L17 section nor its template's settings declare`);
+    }
   }
 
   // Zakres commitu. 2.1.121 (M66 `g7e2ozoz`): `Ścieżki` and `Brudny zakres przy starcie` are

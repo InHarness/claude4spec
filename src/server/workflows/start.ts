@@ -70,7 +70,7 @@ import {
 } from './run-description.js';
 import { inputKindOf } from './description.js';
 import type { WorkflowDescriptionSource } from './workflow-candidates.js';
-import { stepRunSettingKeys } from './declaration.js';
+import { declaredRunSettings, stepRunSettingKeys } from './declaration.js';
 import { commitScopePaths, headFollowsRun } from './posture.js';
 import { findWorkflow, WORKFLOW_REGISTRY } from './registry.js';
 import {
@@ -418,9 +418,16 @@ export async function admitWorkflowStart(
     if (project.readCommands) settings.commands = project.readCommands();
     for (const key of stepRunSettingKeys(decl)) {
       if (Object.prototype.hasOwnProperty.call(settings, key)) continue;
-      // 2.1.113 — a key absent from the config takes the default the module's L17
-      // section declares, so the run's file always carries the value the run is
-      // bound to (`planExecution.maxRounds` defaults to 2, not the engine's fallback).
+      // 2.1.129 (M66 `84y3pgo2`): a setting of the template the declaration executes is never a
+      // project setting — absent from the description's values, it takes the template's default
+      // (`maxRounds` of `plan-execution` defaults to 2, not the engine's fallback).
+      const runSetting = declaredRunSettings(decl)[key];
+      if (runSetting) {
+        settings[key] = runSetting.default;
+        continue;
+      }
+      // 2.1.113 — an L17 key absent from the config takes the default the module's L17
+      // section declares, so the run's file always carries the value the run is bound to.
       const value = project.readSetting(key);
       settings[key] = value !== undefined ? value : decl.settingsFields.find((f) => f.key === key)?.default;
     }

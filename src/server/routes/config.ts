@@ -130,10 +130,10 @@ function configResponse(
   if (capabilities && !inactiveKeys.includes('code.specProjects')) {
     (body as unknown as Record<string, unknown>).code = { specProjects: normalizeCodeConfig(c).specProjects };
   }
-  // 2.1.103 (M65 `8chskqxk`): `implementation.*` — answered at their file paths,
-  // with their defaults, only where the keys are active (the `code-write`
-  // capability); elsewhere the project does not have them.
-  if (capabilities && !inactiveKeys.includes('implementation.gates')) {
+  // 2.1.103 (M65): `implementation.*` — answered at its file path, with its
+  // default, only where the key is active (the `code-write` capability). 2.1.129:
+  // only `implementation.checks` is left (M65 `t7fw7nwq`).
+  if (capabilities && !inactiveKeys.includes('implementation.checks')) {
     (body as unknown as Record<string, unknown>).implementation = normalizeImplementationConfig(c);
   }
   // 2.1.117 (M68 `v38b9gxj`): `commands` — answered at its file path, with its

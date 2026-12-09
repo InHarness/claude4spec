@@ -177,26 +177,23 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
     }
   });
 
-  it('[section:q3lmevyu] the step run takes its keys from implementation.*; the whole assessment is the auditor', () => {
+  it('[section:q3lmevyu] the step run takes `gates`, `review`, `maxRounds` from the template settings; the whole assessment is the auditor', () => {
     const s = BRIEF_IMPLEMENTATION_WORKFLOW.stepRun;
-    expect([s.checksKey, s.maxRoundsKey, s.gatesKey]).toEqual(['implementation.checks', 'implementation.maxRounds', 'implementation.gates']);
-    expect(s.stepAssessments).toEqual([{ role: 'verifier' }, { role: 'reviewer', disabledBy: 'implementation.review' }]);
+    expect([s.checksKey, s.maxRoundsKey, s.gatesKey]).toEqual(['implementation.checks', 'maxRounds', 'gates']);
+    expect(s.stepAssessments).toEqual([{ role: 'verifier' }, { role: 'reviewer', disabledBy: 'review' }]);
     expect(s.wholeAssessment).toEqual({ role: 'auditor' });
   });
 
-  it('[section:8chskqxk] the implementation.* keys are the declaration settings fields, with their defaults and rules', async () => {
+  it('[section:t7fw7nwq] the settings are the template\'s, not project settings: only `implementation.checks` stays an L17 field', () => {
     const fields = new Map(BRIEF_IMPLEMENTATION_WORKFLOW.settingsFields.map((f) => [f.key, f]));
-    expect([...fields.keys()].sort()).toEqual(['implementation.checks', 'implementation.gates', 'implementation.maxRounds', 'implementation.review']);
-    expect(fields.get('implementation.gates')!.default).toBe('none');
-    expect(fields.get('implementation.review')!.default).toBe(true);
-    expect(fields.get('implementation.maxRounds')!.default).toBe(3);
+    expect([...fields.keys()]).toEqual(['implementation.checks']);
     expect(fields.get('implementation.checks')!.default).toEqual([]);
-    const rule = fields.get('implementation.maxRounds')!.validate!;
-    const maxRounds = (v: unknown) => rule(v, {} as Parameters<typeof rule>[1]);
-    expect(await maxRounds(1)).toEqual({ ok: true });
-    expect(await maxRounds(10)).toEqual({ ok: true });
-    expect(await maxRounds(11)).toMatchObject({ ok: false });
     expect(fields.get('implementation.checks')!.apiWritable).toBe(false);
+    expect(BRIEF_IMPLEMENTATION_DESCRIPTION.settings).toEqual({
+      gates: { type: 'string', default: 'none', enum: ['none', 'wave', 'unit'] },
+      review: { type: 'boolean', default: true },
+      maxRounds: { type: 'integer', default: 3, minimum: 1, maximum: 10 },
+    });
   });
 
   it('[ac:ac-przy-implementation-gates-wave-przebi] [ac:ac-przy-implementation-gates-unit-przebi] [ac:ac-przy-implementation-gates-none-przebi] gates map wave → grupa, unit → krok, none → no gate', () => {

@@ -31,6 +31,9 @@ import {
   WORKFLOW_ROOT_MISSING,
   WORKFLOW_TEMPLATE_NOT_FOUND,
 } from './templates-schema.js';
+// 2.1.129 (M65 `zz8f1kjj`, M63 `bvz0j1vx`): the template files the workflow modules contribute.
+import BRIEF_IMPLEMENTATION_TEMPLATE_FILE from '../implementations/brief-implementation.json' with { type: 'json' };
+import PLAN_EXECUTION_TEMPLATE_FILE from '../plan-execution/plan-execution.json' with { type: 'json' };
 
 /** A template file a workflow module contributes: its slug and its exact text. */
 export interface WorkflowTemplateSource {
@@ -75,10 +78,25 @@ export interface WorkflowTemplateCatalog {
 const TEMPLATE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
- * The template files of the host package. Each workflow module whose
- * workflow-layer section carries `### Szablon` adds its template here.
+ * The text of a template file of the host package, as the catalog keeps it and
+ * the import copies it: the file's JSON, two-space indented, with a final
+ * newline. The file is loaded through the module graph (so it ships with the
+ * compiled package), not read from disk by a path.
  */
-export const WORKFLOW_TEMPLATE_SOURCES: readonly WorkflowTemplateSource[] = [];
+export function templateText(file: unknown): string {
+  return `${JSON.stringify(file, null, 2)}\n`;
+}
+
+/**
+ * The template files of the host package. Each workflow module whose
+ * workflow-layer section carries `### Szablon` adds its template here:
+ *  - `brief-implementation` — M65 `zz8f1kjj` (code-snippet `opis-workflow-brief-implementation`);
+ *  - `plan-execution` — M63 `bvz0j1vx` (code-snippet `opis-workflow-plan-execution`).
+ */
+export const WORKFLOW_TEMPLATE_SOURCES: readonly WorkflowTemplateSource[] = [
+  { template: 'brief-implementation', content: templateText(BRIEF_IMPLEMENTATION_TEMPLATE_FILE) },
+  { template: 'plan-execution', content: templateText(PLAN_EXECUTION_TEMPLATE_FILE) },
+];
 
 /** Every reason `source` cannot enter the catalog; `[]` when it can. */
 export function workflowTemplateProblems(source: WorkflowTemplateSource): string[] {

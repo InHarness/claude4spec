@@ -1,7 +1,8 @@
 {
 "$schema":"c4s-workflow/1",
-"name":"brief-implementation",
-"inputs":{"brief":{"type":"artifact","kind":"brief"}},
+"description":"Wdraża brief w repozytorium kodu falami i unitami, z checkami, weryfikacją i recenzją każdego unitu, i oznacza go jako wdrożony po audycie całości.",
+"settings":{"gates":{"type":"string","default":"none","enum":["none","wave","unit"]},"review":{"type":"boolean","default":true},"maxRounds":{"type":"integer","default":3,"minimum":1,"maximum":10}},
+"inputs":{"brief":{"type":"artifact","kind":"briefs"}},
 "commitRepository":"code",
 "entry":"planner",
 "nodes":{
@@ -14,7 +15,7 @@
  "builder":{"type":"context-agent","contextType":"brief_implementation",
   "prompt":"Budujesz porcję `{{portion.id}}` unitu `{{unit.title}}`.\nCel: {{unit.goal}}\nZakres: {{portion.scope}}\nOstatnia porcja unitu: {{$isLast}}\nLektura:\n{{unit.read}}\n\nKod zmieniasz tylko w zakresie porcji i tylko `smart_replace`, `write_code_file`, `move_code_file` i `delete_code_file`. Gdy lektury nie przeczytasz albo porcji nie zrealizujesz, pytasz. Zależności daje `get_dependencies`, twoją zmianę `get_run_diff` (najpierw `stat: true`).\n\nKomendy tylko z `list_commands`, przez `run_command`. W ostatniej porcji przed końcem uruchom komendy rodzaju `check` i napraw błędy kodu; we wcześniejszej czerwony check nie uzasadnia pracy spoza porcji. Checka nie osłabiasz. Lockfile i plik generowany odświeża tylko komenda z zestawu; bez niej zmiana jest odchyleniem, jak każdy plik binarny do dodania.\n\nOdchylenie od briefu zgłaszasz `create_patch` w tej turze, z projektem i wydaniem, które czytałeś, i oddajesz w `deviations`, bez `patchPath`, gdy zgłoszenie zawiodło. Czego nie zrobisz narzędziami, nie obchodzisz w kodzie: to odchylenie albo, gdy unit bez tego nie przejdzie, pytanie. Nie wołasz `mark_brief_implemented`. Gdy praca nie mieści się w turze, oddaj `status: stopped-early`.",
   "result":{"type":"object","required":["deviations"],"properties":{"deviations":{"type":"array","items":{"type":"object","required":["kind","description"]}}}}}}}},
- "fixes":{"type":"loop","max":"settings.implementation.maxRounds","body":{"entry":"firstPass","nodes":{
+ "fixes":{"type":"loop","max":"settings.maxRounds","body":{"entry":"firstPass","nodes":{
  "firstPass":{"type":"branch","predicate":{"path":"loop.round","equals":0}},
  "fixer":{"type":"context-agent","contextType":"brief_implementation",
   "prompt":"Poprawiasz unit `{{unit.title}}` (przejście {{loop.round}}).\nCel: {{unit.goal}}\nLektura:\n{{unit.read}}\nUwagi:\n{{previous.nodes.checks.findings}}\n{{previous.nodes.verifier.findings}}\n{{previous.nodes.reviewer.findings}}\n\nPoprawiasz cały unit według uwag, narzędziami zapisu kodu i komendami z `list_commands`. Uwaga `from: check` to wyjście komendy: błąd kodu naprawiasz, także zastany w bazie, a brak zależności, narzędzia albo sieci nie jest błędem kodu. Przed końcem uruchom komendy rodzaju `check`. Checka nie osłabiasz; lockfile'i, plików generowanych i binarnych nie zapisujesz. Odchylenie zgłaszasz `create_patch` z projektem i wydaniem, które czytałeś, i oddajesz w `deviations`; czego nie zrobisz narzędziami, nie obchodzisz w kodzie, a gdy unit bez tego nie przejdzie, pytasz. Nie wołasz `mark_brief_implemented`.",
@@ -24,7 +25,7 @@
   "prompt":"Weryfikujesz unit `{{unit.title}}`. Niczego nie zapisujesz.\nCel: {{unit.goal}}\nLektura:\n{{unit.read}}\n\nCzytasz zmianę unitu (`get_run_diff`, `scope: {{$path}}`) i lekturę w jej wydaniach; gdy lektury nie przeczytasz, pytasz. `covered`, gdy zmiana pokrywa cel i kryteria; inaczej `gaps` z uwagami: czego brakuje i gdzie. Naprawa błędu checka spoza celu nie jest odchyleniem, a plik zostawiony przez komendę nie jest wadą.",
   "result":{"type":"object","required":["verdict","findings"],"properties":{"verdict":{"enum":["covered","gaps"]},"findings":{"type":"array"}}}},
  "covered":{"type":"branch","predicate":{"path":"nodes.verifier.verdict","equals":"covered"}},
- "reviewOn":{"type":"branch","predicate":{"path":"settings.implementation.review","equals":true}},
+ "reviewOn":{"type":"branch","predicate":{"path":"settings.review","equals":true}},
  "reviewer":{"type":"context-agent","contextType":"code_reader",
   "prompt":"Recenzujesz unit `{{unit.title}}`. Niczego nie zapisujesz.\n\nOceniasz jakość zmiany unitu (`get_run_diff`, `scope: {{$path}}`) na tle kodu: `approve` albo `changes` z uwagami, każda z miejscem i tym, co zamiast. Plik zostawiony przez komendę nie jest wadą; zmianę pliku, od którego zależą komendy projektu, zgłaszasz uwagą.",
   "result":{"type":"object","required":["verdict","findings"],"properties":{"verdict":{"enum":["approve","changes"]},"findings":{"type":"array"}}}},
@@ -36,13 +37,13 @@
  {"from":"reviewOn","port":"false","to":"@break"},{"from":"reviewer","port":"next","to":"approved"},{"from":"approved","port":"true","to":"@break"},
  {"from":"approved","port":"false","to":"@continue"}]}},
  "unitCommit":{"type":"commit","subject":"{{unit.title}}"},
- "unitGateOn":{"type":"branch","predicate":{"path":"settings.implementation.gates","equals":"unit"}},
+ "unitGateOn":{"type":"branch","predicate":{"path":"settings.gates","equals":"unit"}},
  "unitGate":{"type":"wait","reason":"unit-gate","gate":true,"question":"Unit `{{unit.title}}` zacommitowany. Wdrażać dalej?"},
  "unitStop":{"type":"end","reason":"stopped-at-gate"}},
  "edges":[
  {"from":"portions","port":"next","to":"fixes"},{"from":"fixes","port":"next","to":"unitCommit"},{"from":"unitCommit","port":"next","to":"unitGateOn"},
  {"from":"unitCommit","port":"empty","to":"unitGateOn"},{"from":"unitGateOn","port":"true","to":"unitGate"},{"from":"unitGate","port":"reject","to":"unitStop"}]}},
- "waveGateOn":{"type":"branch","predicate":{"path":"settings.implementation.gates","equals":"wave"}},
+ "waveGateOn":{"type":"branch","predicate":{"path":"settings.gates","equals":"wave"}},
  "waveGate":{"type":"wait","reason":"wave-gate","gate":true,"question":"Fala `{{wave.title}}` zacommitowana. Wdrażać dalej?"},
  "waveStop":{"type":"end","reason":"stopped-at-gate"}},
  "edges":[{"from":"units","port":"next","to":"waveGateOn"},{"from":"waveGateOn","port":"true","to":"waveGate"},{"from":"waveGate","port":"reject","to":"waveStop"}]}},

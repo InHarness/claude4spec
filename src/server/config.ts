@@ -11,18 +11,7 @@ import {
   systemRootDir,
   type SystemRootKind,
 } from '../shared/root-kinds.js';
-import {
-  IMPLEMENTATION_GATES,
-  implementationChecksError,
-  type ImplementationCheck,
-  type ImplementationGates,
-  type ImplementationSettings,
-} from '../shared/implementations.js';
-import {
-  IMPLEMENTATION_MAX_ROUNDS_MAX as MAX_ROUNDS_MAX,
-  IMPLEMENTATION_MAX_ROUNDS_MIN as MAX_ROUNDS_MIN,
-  IMPLEMENTATION_SETTINGS_DEFAULTS as DEFAULT_IMPLEMENTATION_SETTINGS,
-} from './implementations/implementation-settings-fields.js';
+import { implementationChecksError, type ImplementationCheck } from '../shared/implementations.js';
 import {
   copyProjectCommands,
   moveChecksToCommands,
@@ -114,20 +103,16 @@ export interface Config {
    */
   code?: CodeConfig;
   /**
-   * 2.1.103 (M65 `8chskqxk`): the defaults of a NEW brief implementation —
-   * `implementation.gates`, `.review`, `.maxRounds`. Read only when an
-   * implementation is founded and copied into its file; active only with the
-   * `code-write` capability. Additive — no `$schemaVersion` bump. Read through
-   * {@link normalizeImplementationConfig}.
+   * 2.1.109 (M65): `implementation.checks`, the legacy check list the file's
+   * step `4 → 5` moves into `commands`; active only with the `code-write`
+   * capability. Read through {@link normalizeImplementationConfig}.
+   * 2.1.129 (M65 `t7fw7nwq`, M63 `kxc054ww`): `implementation.gates`, `.review`,
+   * `.maxRounds` and the whole `planExecution` left the file — the settings of a
+   * workflow are declared by its description and chosen when a run starts. A
+   * legacy key in an existing file is an unknown key now: neither validated nor
+   * copied, so the next write drops it.
    */
   implementation?: ImplementationConfig;
-  /**
-   * 2.1.113 (M63 `ks6yu53l`): the defaults of a NEW run of the workflow
-   * `plan-execution` — `planExecution.review`, `.maxRounds`. Read only when a
-   * run is founded and copied into its file; active only with the `pages`
-   * capability. Additive — no `$schemaVersion` bump.
-   */
-  planExecution?: PlanExecutionConfig;
   /**
    * 2.1.117 (M68 `v38b9gxj`): the project's command registry — a list of
    * `{ id, kind, run, timeoutSeconds }`, default `[]`. Hand-edited only — not
@@ -148,17 +133,8 @@ export function normalizeCommandsConfig(c: Pick<Config, 'commands'>): ProjectCom
   return copyProjectCommands(c.commands ?? []);
 }
 
-/** 2.1.113 (M63) — `planExecution.*` as the file holds it; every key optional. */
-export interface PlanExecutionConfig {
-  review?: boolean;
-  maxRounds?: number;
-}
-
 /** 2.1.103 (M65) — `implementation.*` as the file holds it; every key optional. */
 export interface ImplementationConfig {
-  gates?: ImplementationGates;
-  review?: boolean;
-  maxRounds?: number;
   /**
    * 2.1.109 (M65 `8chskqxk`, `ao0op0lo`): the commands the loop runs from the
    * code root after the builder's step. Hand-edited only — not writable through
@@ -167,29 +143,17 @@ export interface ImplementationConfig {
   checks?: ImplementationCheck[];
 }
 
-/**
- * 2.1.103 (M65) — `implementation.*` with every default applied; 2.1.109 adds
- * `checks` (default `[]` — no check, the loop behaves as without checks).
- */
-export type NormalizedImplementationConfig = ImplementationSettings & { checks: ImplementationCheck[] };
+/** 2.1.109 (M65) — `implementation.*` with its default applied: `checks` `[]` (no check). */
+export type NormalizedImplementationConfig = { checks: ImplementationCheck[] };
 
 /**
- * 2.1.103 (M65 `8chskqxk`): the single place the `implementation.*` defaults
- * are applied — `gates` `none`, `review` `true`, `maxRounds` `3`. The result is
- * what a new implementation copies into its `settings`.
+ * The single place the `implementation.*` default is applied. 2.1.129: only
+ * `checks` is left — `gates`, `review` and `maxRounds` are the settings of the
+ * workflow's description, chosen when a run starts (M66 `84y3pgo2`).
  */
 export function normalizeImplementationConfig(c: Pick<Config, 'implementation'>): NormalizedImplementationConfig {
   const k = c.implementation ?? {};
   return {
-    gates: k.gates ?? DEFAULT_IMPLEMENTATION_SETTINGS.gates,
-    review: k.review ?? DEFAULT_IMPLEMENTATION_SETTINGS.review,
-    // A hand-edited file may carry an integer outside MAX_ROUNDS_MIN..MAX_ROUNDS_MAX
-    // (`validate` checks only the type): it falls back to the default, so a new
-    // implementation never writes a `settings.maxRounds` its parser refuses.
-    maxRounds:
-      k.maxRounds !== undefined && k.maxRounds >= MAX_ROUNDS_MIN && k.maxRounds <= MAX_ROUNDS_MAX
-        ? k.maxRounds
-        : DEFAULT_IMPLEMENTATION_SETTINGS.maxRounds,
     // A copy, in file order, with exactly the three fields of a check.
     checks: (k.checks ?? []).map((c) => ({ name: c.name, run: c.run, timeoutSeconds: c.timeoutSeconds })),
   };
@@ -1151,29 +1115,13 @@ function validate(raw: unknown): Partial<Config> {
     }
     out.code = code;
   }
-  // 2.1.103 (M65 `8chskqxk`): `implementation.*` — the type of each key (the
-  // `gates` enum included); the `maxRounds` range is the field rule, applied on save.
+  // 2.1.103 (M65): `implementation.*`. 2.1.129 (M65 `t7fw7nwq`): only `checks` is
+  // left; a legacy `gates`, `review` or `maxRounds` is an unknown key, not copied.
   if ('implementation' in r) {
     const k = r.implementation;
     if (k === null || typeof k !== 'object' || Array.isArray(k)) throw typeError('implementation', 'object', k);
     const kr = k as Record<string, unknown>;
     const implementation: ImplementationConfig = {};
-    if ('gates' in kr) {
-      if (typeof kr.gates !== 'string' || !(IMPLEMENTATION_GATES as readonly string[]).includes(kr.gates)) {
-        throw new Error(
-          `config.json: field 'implementation.gates' expected ${IMPLEMENTATION_GATES.map((g) => `'${g}'`).join(' | ')}, got ${JSON.stringify(kr.gates)}`,
-        );
-      }
-      implementation.gates = kr.gates as ImplementationGates;
-    }
-    if ('review' in kr) {
-      if (typeof kr.review !== 'boolean') throw typeError('implementation.review', 'boolean', kr.review);
-      implementation.review = kr.review;
-    }
-    if ('maxRounds' in kr) {
-      if (!Number.isInteger(kr.maxRounds)) throw typeError('implementation.maxRounds', 'integer', kr.maxRounds);
-      implementation.maxRounds = kr.maxRounds as number;
-    }
     // 2.1.109 (M65 `8chskqxk`): `implementation.checks` is hand-edited only, so
     // its whole rule (shape, unique non-empty `name`, non-empty `run`,
     // `timeoutSeconds` 1..3600) is applied here, on read: a check is never
@@ -1189,23 +1137,7 @@ function validate(raw: unknown): Partial<Config> {
     }
     out.implementation = implementation;
   }
-  // 2.1.113 (M63 `ks6yu53l`): `planExecution.*` — the type of each key; the
-  // `maxRounds` range is the field rule, applied on save.
-  if ('planExecution' in r) {
-    const k = r.planExecution;
-    if (k === null || typeof k !== 'object' || Array.isArray(k)) throw typeError('planExecution', 'object', k);
-    const kr = k as Record<string, unknown>;
-    const planExecution: PlanExecutionConfig = {};
-    if ('review' in kr) {
-      if (typeof kr.review !== 'boolean') throw typeError('planExecution.review', 'boolean', kr.review);
-      planExecution.review = kr.review;
-    }
-    if ('maxRounds' in kr) {
-      if (!Number.isInteger(kr.maxRounds)) throw typeError('planExecution.maxRounds', 'integer', kr.maxRounds);
-      planExecution.maxRounds = kr.maxRounds as number;
-    }
-    out.planExecution = planExecution;
-  }
+  // 2.1.129 (M63 `kxc054ww`): `planExecution` is gone — a legacy key is an unknown key.
   // 2.1.117 (M68 `v38b9gxj`): `commands` is hand-edited only, so its whole rule
   // (shape, unique kebab-case `id`, the `kind` enum, non-empty `run`,
   // `timeoutSeconds` 1..3600) is applied here, on read: a command is never
@@ -1763,10 +1695,6 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
   // 2.1.103 (M65): the same deep-merge for `implementation`.
   if (validated.implementation) {
     merged.implementation = { ...current.implementation, ...validated.implementation };
-  }
-  // 2.1.113 (M63): the same deep-merge for `planExecution`.
-  if (validated.planExecution) {
-    merged.planExecution = { ...current.planExecution, ...validated.planExecution };
   }
   for (const key of remove) delete merged[key];
   // 2.1.77 (M26 `hozcm4w5`): a key of a capability the project lacks stays in

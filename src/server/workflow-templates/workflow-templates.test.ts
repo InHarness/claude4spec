@@ -17,6 +17,7 @@ import {
   buildWorkflowTemplateCatalog,
   EMPTY_WORKFLOW_DESCRIPTION,
   listWorkflowTemplates,
+  WORKFLOW_TEMPLATE_SOURCES,
   workflowTemplates,
   type WorkflowTemplateSource,
 } from './workflow-templates.js';
@@ -83,6 +84,29 @@ describe('the template catalog (M66 lp42hwva)', () => {
     });
     const none = express().use('/t', workflowTemplatesRouter(workflowTemplates(cwd, ROOT, buildWorkflowTemplateCatalog([]))));
     expect((await request(none).get('/t')).body).toEqual({ data: [] });
+  });
+
+  it('[section:zz8f1kjj] [section:bvz0j1vx] the host package brings the templates brief-implementation (M65) and plan-execution (M63), both entering the catalog', () => {
+    const warnings: string[] = [];
+    const catalog = buildWorkflowTemplateCatalog(WORKFLOW_TEMPLATE_SOURCES, (m) => warnings.push(m));
+    expect(warnings).toEqual([]);
+    expect(catalog.list().map((t) => [t.template, t.inputKind])).toEqual([
+      ['brief-implementation', 'briefs'],
+      ['plan-execution', 'plans'],
+    ]);
+    const brief = JSON.parse(catalog.get('brief-implementation')!.content);
+    expect(brief).not.toHaveProperty('name');
+    expect(brief.settings).toEqual({
+      gates: { type: 'string', default: 'none', enum: ['none', 'wave', 'unit'] },
+      review: { type: 'boolean', default: true },
+      maxRounds: { type: 'integer', default: 3, minimum: 1, maximum: 10 },
+    });
+    const plan = JSON.parse(catalog.get('plan-execution')!.content);
+    expect(plan.settings).toEqual({
+      review: { type: 'boolean', default: true },
+      maxRounds: { type: 'integer', default: 2, minimum: 1, maximum: 10 },
+    });
+    expect(plan.nodes.reviewOn).toEqual({ type: 'branch', predicate: { path: 'settings.review', equals: true } });
   });
 
   it('both operations are catalog rows rendered on rest alone', () => {

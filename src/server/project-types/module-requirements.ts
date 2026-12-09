@@ -47,9 +47,8 @@ export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = 
   // every type; each branch of the dispatcher and each list of its server is gated
   // by its own capability (`qq84x14h`).
   M56: [PAGES], // Shadows — `ss25x10l`
-  // 2.1.113 (M63 `gwwpggbk`): Plan Execution (the workflow `plan-execution`)
-  // exists only in a project with pages (`m63-requires-m02`).
-  M63: [PAGES],
+  // 2.1.129 (M63 `cgkfbaha`): Plan Execution Template requires nothing — all it
+  // brings is a template, and the template catalog is process-wide.
   // 2.1.93 (M64 `mj4u0rz8`): Code Spec Projects exists only in a project with
   // `code-root` (owner M62, `m64-requires-m62`).
   M64: [CODE_ROOT_CAPABILITY_NAME],

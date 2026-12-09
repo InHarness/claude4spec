@@ -15,8 +15,6 @@ import { SPEC_SKILLS_SETTINGS } from '../spec-skills/specSkillsSettings.js';
 import { PLUGIN_HOST_SETTINGS } from '../../core/plugin-host/pluginSettings.js';
 import { RUNNER_HOSTS_SETTINGS } from '../runner-hosts/runnerHostsSettings.js';
 import { CODE_SPEC_PROJECTS_SETTINGS } from '../code-spec-projects/codeSpecProjectsSettings.js';
-import { IMPLEMENTATION_SETTINGS } from '../implementations/implementationSettings.js';
-import { PLAN_EXECUTION_SETTINGS } from '../plan-execution/planExecutionSettings.js';
 import { PROJECT_COMMANDS_SETTINGS } from '../project-commands/projectCommandsSettings.js';
 
 /**
@@ -52,10 +50,8 @@ export function staticSettingsContributions(): SettingsContribution[] {
     RUNNER_HOSTS_SETTINGS,
     // 2.1.93 (M64 L17 `sgayj9tv`): `#spec-projects`, only with `code-root`.
     CODE_SPEC_PROJECTS_SETTINGS,
-    // 2.1.103 (M65 L17 `9zd3z8sa`): `#implementation`, only with `code-write`.
-    IMPLEMENTATION_SETTINGS,
-    // 2.1.113 (M63 L17 `njdhxwdm`): `#plan-execution`, only with `pages`.
-    PLAN_EXECUTION_SETTINGS,
+    // 2.1.129 (M63 `kxc054ww`, M65 `t7fw7nwq`): no `#implementation` nor `#plan-execution` — the
+    // settings of a workflow are not the project's; their values are chosen when a run starts.
     // 2.1.117 (M68 L17 `ftz4ykjs`): `#commands`, read-only, in every project type.
     PROJECT_COMMANDS_SETTINGS,
   ];

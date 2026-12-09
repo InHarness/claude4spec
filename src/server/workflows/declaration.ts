@@ -24,7 +24,7 @@
 import type { FieldDeclaration } from '../settings/field-registry.js';
 import type { RegistryRoot, RootRegistry } from '../roots/registry.js';
 import type { WorkflowGroup, WorkflowRunFile, WorkflowRunInput, WorkflowStep, WorkflowStepNode } from '../../shared/workflow-runs.js';
-import type { WorkflowDescription } from './description.js';
+import type { WorkflowDescription, WorkflowSettingDeclaration } from './description.js';
 
 /**
  * `Repozytorium commitów`. 2.1.115 (M66 `vhzwphy5`, `g7e2ozoz`): with `code`
@@ -452,6 +452,14 @@ export interface WorkflowDeclaration {
    */
   settingsFields: readonly FieldDeclaration[];
   /**
+   * 2.1.129 (M66 `84y3pgo2`): the `settings` of the template the declaration executes — the
+   * keys a run's `settings` carries from the description, their values chosen at start, never
+   * project settings. A `Przebieg kroku` key may be one of them instead of an L17 key; a run
+   * whose `settings` lack it takes the declaration's `default`. Absent — none; the declaration
+   * with a `description` uses that description's `settings`.
+   */
+  runSettings?: Readonly<Record<string, WorkflowSettingDeclaration>>;
+  /**
    * 2.1.113 — the workflow module's `Moduł wymaga` (L19): the capabilities a
    * project must have for the workflow to exist there. A project without one of
    * them does not have the workflow (its start is `422 WORKFLOW_NOT_FOUND`).
@@ -471,6 +479,13 @@ export interface WorkflowDeclaration {
    * their `forEach`. Absent — nothing to check.
    */
   description?: WorkflowDescription;
+}
+
+/** 2.1.129: the run settings of a declaration — its `runSettings`, else its description's `settings`. */
+export function declaredRunSettings(
+  decl: Pick<WorkflowDeclaration, 'runSettings' | 'description'>,
+): Readonly<Record<string, WorkflowSettingDeclaration>> {
+  return decl.runSettings ?? decl.description?.settings ?? {};
 }
 
 /** The settings keys the `Przebieg kroku` fields name, in field order, without duplicates. */

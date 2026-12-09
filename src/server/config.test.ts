@@ -1048,17 +1048,17 @@ describe('config — v5: the command registry `commands` (2.1.117)', () => {
   });
 
   it('[section:hozcm4w5] a v4 file without checks is still stamped 5 by the activation — once; a second activation leaves it byte for byte', () => {
-    writeRaw({ $schemaVersion: 4, ...base, language: 'Polski', implementation: { review: false } });
+    writeRaw({ $schemaVersion: 4, ...base, language: 'Polski' });
     expect(readConfig(dir).$schemaVersion).toBe(5);
     expect(configMigrationPending(dir)).toBe(true);
     expect(migrateConfigToV5(dir).migrated).toBe(true);
-    expect(onDisk()).toEqual({ $schemaVersion: 5, ...base, language: 'Polski', implementation: { review: false } });
+    expect(onDisk()).toEqual({ $schemaVersion: 5, ...base, language: 'Polski' });
     const text = fs.readFileSync(configPath(dir), 'utf8');
     expect(configMigrationPending(dir)).toBe(false);
     expect(migrateConfigToV5(dir).migrated).toBe(false);
     expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
     writeConfig(dir, { language: 'English' });
-    expect(onDisk()).toEqual({ $schemaVersion: 5, ...base, language: 'English', implementation: { review: false } });
+    expect(onDisk()).toEqual({ $schemaVersion: 5, ...base, language: 'English' });
   });
 
   it('[section:hozcm4w5] a file already at 5 and a file from a newer version are not touched', () => {

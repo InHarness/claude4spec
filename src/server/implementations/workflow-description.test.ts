@@ -39,12 +39,13 @@ const portions = bodyOf(units, 'portions');
 const fixes = bodyOf(units, 'fixes');
 
 describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)', () => {
-  it('[section:zz8f1kjj] is the file of the host package as it is: the code loads it, it does not rewrite it', () => {
+  it('[section:zz8f1kjj] is the template file of the host package as it is, with the declaration\'s name: the code loads it, it does not rewrite it', () => {
     const file = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'brief-implementation.json'), 'utf8'));
-    expect(D).toEqual(file);
+    // 2.1.129: the template has no `name` (the schema refuses it); the engine's declaration adds its own.
+    expect(file).not.toHaveProperty('name');
+    expect(D).toEqual({ ...file, name: 'brief-implementation' });
     expect(D.$schema).toBe('c4s-workflow/1');
-    expect(D.name).toBe('brief-implementation');
-    expect(D.inputs).toEqual({ brief: { type: 'artifact', kind: 'brief' } });
+    expect(D.inputs).toEqual({ brief: { type: 'artifact', kind: 'briefs' } });
     expect(D.commitRepository).toBe('code');
   });
 
@@ -119,16 +120,16 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
     expect(units.nodes.unitCommit).toEqual({ type: 'commit', subject: '{{unit.title}}' });
     expect(edge(units, 'unitCommit', 'next')).toBe('unitGateOn');
     expect(edge(units, 'unitCommit', 'empty')).toBe('unitGateOn');
-    expect(units.nodes.unitGateOn).toEqual({ type: 'branch', predicate: { path: 'settings.implementation.gates', equals: 'unit' } });
+    expect(units.nodes.unitGateOn).toEqual({ type: 'branch', predicate: { path: 'settings.gates', equals: 'unit' } });
     expect(edge(units, 'unitGateOn', 'true')).toBe('unitGate');
     expect(units.nodes.unitGate).toMatchObject({ type: 'wait', reason: 'unit-gate', gate: true });
     expect(edge(units, 'unitGate', 'reject')).toBe('unitStop');
     expect(units.nodes.unitStop).toEqual({ type: 'end', reason: 'stopped-at-gate' });
   });
 
-  it('[section:q3lmevyu] a wave ends at the wave gate when implementation.gates is wave', () => {
+  it('[section:h14yypvd] a wave ends at the wave gate when the setting gates is wave', () => {
     expect(edge(waves, 'units', 'next')).toBe('waveGateOn');
-    expect(waves.nodes.waveGateOn).toEqual({ type: 'branch', predicate: { path: 'settings.implementation.gates', equals: 'wave' } });
+    expect(waves.nodes.waveGateOn).toEqual({ type: 'branch', predicate: { path: 'settings.gates', equals: 'wave' } });
     expect(edge(waves, 'waveGateOn', 'true')).toBe('waveGate');
     expect(waves.nodes.waveGate).toMatchObject({ type: 'wait', reason: 'wave-gate', gate: true });
     expect(edge(waves, 'waveGate', 'reject')).toBe('waveStop');
@@ -144,7 +145,7 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
   });
 
   it('[section:bfkmw9v8] the fix loop starts every pass at checks; a red check reruns through the fixer, not a wait', () => {
-    expect(units.nodes.fixes).toMatchObject({ type: 'loop', max: 'settings.implementation.maxRounds' });
+    expect(units.nodes.fixes).toMatchObject({ type: 'loop', max: 'settings.maxRounds' });
     expect(fixes.entry).toBe('firstPass');
     expect(fixes.nodes.firstPass).toEqual({ type: 'branch', predicate: { path: 'loop.round', equals: 0 } });
     expect(edge(fixes, 'firstPass', 'true')).toBe('checks');
@@ -156,12 +157,12 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
     expect(describedNodes(D).some(({ node }) => node.type === 'wait' && /check/i.test(node.reason))).toBe(false);
   });
 
-  it('[section:q3lmevyu] verifier, then the reviewer only with implementation.review', () => {
+  it('[section:h14yypvd] verifier, then the reviewer only with the setting review', () => {
     expect(edge(fixes, 'verifier', 'next')).toBe('covered');
     expect(fixes.nodes.covered).toEqual({ type: 'branch', predicate: { path: 'nodes.verifier.verdict', equals: 'covered' } });
     expect(edge(fixes, 'covered', 'false')).toBe('@continue');
     expect(edge(fixes, 'covered', 'true')).toBe('reviewOn');
-    expect(fixes.nodes.reviewOn).toEqual({ type: 'branch', predicate: { path: 'settings.implementation.review', equals: true } });
+    expect(fixes.nodes.reviewOn).toEqual({ type: 'branch', predicate: { path: 'settings.review', equals: true } });
     expect(edge(fixes, 'reviewOn', 'false')).toBe('@break');
     expect(edge(fixes, 'reviewOn', 'true')).toBe('reviewer');
     expect(edge(fixes, 'reviewer', 'next')).toBe('approved');
@@ -169,14 +170,15 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
     expect(edge(fixes, 'approved', 'false')).toBe('@continue');
   });
 
-  it('[section:q3lmevyu] reads only the implementation.* settings keys of the module', () => {
+  it('[section:t7fw7nwq] reads only the settings the template declares: gates, maxRounds, review', () => {
     const settings = new Set<string>();
     const scan = (v: unknown) => {
       if (typeof v === 'string') for (const m of v.matchAll(/settings\.([a-zA-Z.]+)/g)) settings.add(m[1]!);
       else if (v && typeof v === 'object') for (const x of Object.values(v)) scan(x);
     };
     scan(D.nodes);
-    expect([...settings].sort()).toEqual(['implementation.gates', 'implementation.maxRounds', 'implementation.review']);
+    expect([...settings].sort()).toEqual(['gates', 'maxRounds', 'review']);
+    expect(Object.keys(D.settings ?? {}).sort()).toEqual(['gates', 'maxRounds', 'review']);
   });
 
   it('[ac:ac-odrzucenie-bramki-przebiegu-brief-imp] a rejected gate, unit or wave, leads to an end with stopped-at-gate — never to an edge-less port', () => {

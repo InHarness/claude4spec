@@ -17,6 +17,6 @@
     "sourceMap": true,
     "types": ["node"]
   },
-  "include": ["src/bin/**/*", "src/server/**/*", "src/server/implementations/brief-implementation.json", "src/shared/**/*", "src/core/**/*"],
+  "include": ["src/bin/**/*", "src/server/**/*", "src/server/implementations/brief-implementation.json", "src/server/plan-execution/plan-execution.json", "src/shared/**/*", "src/core/**/*"],
   "exclude": ["src/client/**/*", "src/**/*.test.ts", "node_modules", "dist"]
 }

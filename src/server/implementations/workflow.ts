@@ -34,9 +34,10 @@
  *    (unique ids, `dependsOn` backward, `read` present in its release, a
  *    portion per unit, at most 64 KB of reading per portion), as its prompt says.
  *  - **Step run** (`q3lmevyu`): checks `implementation.checks`, step
- *    assessments `verifier` and `reviewer` (off with `implementation.review:
- *    false`), whole assessment `auditor`, rounds `implementation.maxRounds`,
- *    gates `implementation.gates` (`wave` → `grupa`, `unit` → `krok`, `none`).
+ *    assessments `verifier` and `reviewer` (off with `review: false`), whole
+ *    assessment `auditor`, rounds `maxRounds`, gates `gates` (`wave` →
+ *    `grupa`, `unit` → `krok`, `none`). 2.1.129 (M65 `t7fw7nwq`): `review`,
+ *    `maxRounds` and `gates` are the template's settings, chosen at start.
  *  - **Commit scope** (`r6r3dhno`): subject = the unit's title; no action
  *    before a step commit — a patch the builder filed enters the commit of its
  *    step because the step changed its file. `Ścieżki` and `Brudny zakres przy
@@ -92,20 +93,25 @@ import {
   type BriefImplementationRoleName,
 } from './role-instructions.js';
 
+/** The name of the engine's code declaration that executes the template's descriptions. */
+export const BRIEF_IMPLEMENTATION_WORKFLOW_NAME = 'brief-implementation';
+
 /**
- * 2.1.122 (M65 `zz8f1kjj`, L22 `nproes48`) — `Opis`: the description `c4s-workflow/1` of the
- * workflow, the exact content of the code-snippet `opis-workflow-brief-implementation`, kept as
- * the file `./brief-implementation.json` of the host package. The code does not rewrite it, it
- * loads it: the node graph planner → waves/units/portions builder → the fix loop (`checks` first,
- * a red check reruns the pass through `fixer`, then `verifier` and, with `implementation.review`,
+ * 2.1.122 (M65 `zz8f1kjj`, L22 `nproes48`) — the description `c4s-workflow/1` of the
+ * workflow. 2.1.129 (M65 `zz8f1kjj` `### Szablon`): the file `./brief-implementation.json` of the
+ * host package is the exact content of the code-snippet `opis-workflow-brief-implementation` —
+ * the TEMPLATE the template catalog loads (`../workflow-templates/workflow-templates.ts`); it has
+ * no `name` (the schema refuses it), so the engine's declaration keeps it with its own name. The
+ * code does not rewrite it, it loads it: the node graph planner → waves/units/portions builder → the fix loop (`checks` first,
+ * a red check reruns the pass through `fixer`, then `verifier` and, with the setting `review`,
  * `reviewer`) → unit commit → gates → auditor → audit commit → `finalize` → close commit. The
  * registry (`../workflows/registry.ts`) checks it when the server starts, together with the rest
  * of the declaration below; a description that fails the check keeps the workflow out of the registry.
  */
-export const BRIEF_IMPLEMENTATION_DESCRIPTION: WorkflowDescription =
-  BRIEF_IMPLEMENTATION_DESCRIPTION_FILE as unknown as WorkflowDescription;
-
-export const BRIEF_IMPLEMENTATION_WORKFLOW_NAME = BRIEF_IMPLEMENTATION_DESCRIPTION.name;
+export const BRIEF_IMPLEMENTATION_DESCRIPTION: WorkflowDescription = {
+  ...(BRIEF_IMPLEMENTATION_DESCRIPTION_FILE as unknown as Omit<WorkflowDescription, 'name'>),
+  name: BRIEF_IMPLEMENTATION_WORKFLOW_NAME,
+};
 
 /** The code-snippet the description is the content of. */
 export const DESCRIPTION_SNIPPET = 'opis-workflow-brief-implementation';
@@ -113,11 +119,15 @@ export const DESCRIPTION_SNIPPET = 'opis-workflow-brief-implementation';
 /** `Wejście`: the artifact kind of the input. */
 export const BRIEF_INPUT_KIND = 'brief';
 
-/** The keys of `Przebieg kroku` — the module's L17 section (`8chskqxk`). */
+/**
+ * The keys of `Przebieg kroku`. `Checki` is the L17 key `implementation.checks`; 2.1.129 (M65
+ * `t7fw7nwq`, M66 `84y3pgo2`): the others are the template's `settings` — `review`, `maxRounds`,
+ * `gates` — whose values the run's `settings` carries from its start, not project settings.
+ */
 export const IMPLEMENTATION_CHECKS_KEY = 'implementation.checks';
-export const IMPLEMENTATION_REVIEW_KEY = 'implementation.review';
-export const IMPLEMENTATION_MAX_ROUNDS_KEY = 'implementation.maxRounds';
-export const IMPLEMENTATION_GATES_KEY = 'implementation.gates';
+export const IMPLEMENTATION_REVIEW_KEY = 'review';
+export const IMPLEMENTATION_MAX_ROUNDS_KEY = 'maxRounds';
+export const IMPLEMENTATION_GATES_KEY = 'gates';
 
 /** 2.1.121 (M65 `y25ecgwj`): the role assessing the whole run. */
 export const AUDITOR_ROLE = 'auditor';
@@ -263,7 +273,7 @@ export const BRIEF_PLAN_RULES: readonly string[] = [];
 
 // ── Przebieg kroku ────────────────────────────────────────────────────────────
 
-/** `implementation.gates`: `wave` is the level `grupa`, `unit` the level `krok`, `none` no gate. */
+/** The setting `gates`: `wave` is the level `grupa`, `unit` the level `krok`, `none` no gate. */
 export function briefGateLevels(value: unknown): readonly WorkflowLevel[] {
   if (value === 'wave') return ['group'];
   if (value === 'unit') return ['step'];

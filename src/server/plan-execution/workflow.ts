@@ -17,8 +17,10 @@
  *  - **Step model** (`uhnmlduz`): one level (`krok` = stage) with `title`,
  *    `goal`, `sections[]`; the stage validator.
  *  - **Step run** (`ixyl2v2i`): no checks, no step assessments, the reviewer as
- *    the whole assessment switched by `planExecution.review`, rounds from
- *    `planExecution.maxRounds`, no gates.
+ *    the whole assessment switched by `review`, rounds from `maxRounds`, no
+ *    gates. 2.1.129 (M63 `kxc054ww`, `bvz0j1vx`): `review` and `maxRounds` are
+ *    the settings of the template `./plan-execution.json`, chosen at start — not
+ *    project settings; the module requires no capability (`cgkfbaha`).
  *  - **Commit scope** (`6pm8gnla`): subject = the stage's title, `Plan review
  *    fixes <n>` for a step of fixes after the review. 2.1.121 (M63 `6pm8gnla`,
  *    `tghf9720`): no `Ścieżki` and no `Brudny zakres przy starcie` — the
@@ -78,12 +80,8 @@ import {
   validateReviewerResult,
   validateStages,
 } from './results.js';
-import {
-  PLAN_EXECUTION_MAX_ROUNDS_KEY,
-  PLAN_EXECUTION_REQUIRES,
-  PLAN_EXECUTION_REVIEW_KEY,
-  PLAN_EXECUTION_SETTINGS_FIELDS,
-} from './settings-fields.js';
+import type { WorkflowDescription } from '../workflows/description.js';
+import PLAN_EXECUTION_TEMPLATE_FILE from './plan-execution.json' with { type: 'json' };
 import {
   EXECUTOR_TEMPLATE,
   EXECUTOR_TEMPLATE_SNIPPET,
@@ -97,6 +95,17 @@ import {
 } from './templates.js';
 
 export const PLAN_EXECUTION_WORKFLOW_NAME = 'plan-execution';
+
+/**
+ * 2.1.129 (M63 `bvz0j1vx`): the template `plan-execution` — the exact content of the
+ * code-snippet `opis-workflow-plan-execution`, the file `./plan-execution.json` the template
+ * catalog loads. The declaration reads only its `settings`.
+ */
+export const PLAN_EXECUTION_TEMPLATE = PLAN_EXECUTION_TEMPLATE_FILE as unknown as Omit<WorkflowDescription, 'name'>;
+
+/** The keys of `Przebieg kroku`: the template's settings (M63 `kxc054ww`, M66 `84y3pgo2`). */
+export const PLAN_EXECUTION_REVIEW_KEY = 'review';
+export const PLAN_EXECUTION_MAX_ROUNDS_KEY = 'maxRounds';
 
 /** The own refusal codes of a start (`Odmowy startu`). */
 export const PLAN_NOT_FOUND = 'PLAN_NOT_FOUND';
@@ -284,7 +293,7 @@ const WAITING_REASONS: WorkflowWaitingReason[] = [
 /**
  * `mark-plan-applied` on the input plan, by the loop, once the run is done with
  * every stage's `outOfScope` empty (not on the review's verdict alone: a run with
- * `planExecution.review: false` gets it too, a run with points out of scope does
+ * `review: false` gets it too, a run with points out of scope does
  * not, whatever the review said). The header's `applied`
  * goes to `true`, nothing else of the file changes (no new version, like the
  * operation). A plan already applied is left as it is.
@@ -344,7 +353,7 @@ export const PLAN_EXECUTION_WORKFLOW: WorkflowDeclaration = {
   waitingReasons: WAITING_REASONS,
   closing: {
     // `done`: after the reviewer's `approve` (the engine reaches closing only then) or, with
-    // `planExecution.review: false`, after the last stage — every step is committed either way.
+    // `review: false`, after the last stage — every step is committed either way.
     done: (file) => {
       const steps = workflowStepsInOrder(file.steps);
       return steps.length > 0 && steps.every((s) => s.status === 'committed');
@@ -358,7 +367,8 @@ export const PLAN_EXECUTION_WORKFLOW: WorkflowDeclaration = {
     decisions: (file) => reportDecisions(file.steps),
     conflicts: (file) => reportOutOfScope(file.steps),
   },
-  settingsFields: PLAN_EXECUTION_SETTINGS_FIELDS,
-  // M63 `gwwpggbk` (L19 `Moduł wymaga`): the workflow exists only in a project with pages.
-  requires: PLAN_EXECUTION_REQUIRES,
+  // 2.1.129 (M63 `kxc054ww`): no project settings — the settings are the template's.
+  settingsFields: [],
+  runSettings: PLAN_EXECUTION_TEMPLATE.settings ?? {},
+  // 2.1.129 (M63 `cgkfbaha`): the module requires no capability.
 };

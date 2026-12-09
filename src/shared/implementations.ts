@@ -19,7 +19,12 @@ export const IMPLEMENTATION_SCHEMA_VERSION = 1 as const;
  */
 export const BRIEF_IMPLEMENTATION_CONTEXT_TYPE = 'brief_implementation' as const;
 
-/** `settings.gates` — where the loop stops for a person (key `implementation.gates`). */
+/**
+ * `settings.gates` of the older implementation file ({@link ImplementationFile}):
+ * where its loop stopped for a person. Since 2.1.129 (M65 `t7fw7nwq`) the gates
+ * of a run are a setting of the workflow template, chosen at start — no project
+ * key holds them.
+ */
 export const IMPLEMENTATION_GATES = ['none', 'wave', 'unit'] as const;
 export type ImplementationGates = (typeof IMPLEMENTATION_GATES)[number];
 
@@ -57,7 +62,12 @@ export interface ImplementationBriefRef {
   path: string;
 }
 
-/** `settings` — copied from the project config at start; binding for the implementation's life. */
+/**
+ * `settings` of the older implementation file ({@link ImplementationFile}).
+ * Since 2.1.129 (M65 `t7fw7nwq`, M66 `84y3pgo2`) `gates`, `review` and
+ * `maxRounds` of a run are settings of the workflow template, chosen at start —
+ * not copied from the project config.
+ */
 export interface ImplementationSettings {
   gates: ImplementationGates;
   review: boolean;

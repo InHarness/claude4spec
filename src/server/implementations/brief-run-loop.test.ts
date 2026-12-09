@@ -1,7 +1,7 @@
 /**
  * 2.1.122 — M65 (Brief Implementation) `zz8f1kjj`, `q3lmevyu`: the step run of
  * `brief-implementation` as the engine executes it —
- *  - with `implementation.review: false` the unit goes on after the verifier's `covered`, and no
+ *  - with the setting `review: false` (2.1.129: the template's, chosen at start) the unit goes on after the verifier's `covered`, and no
  *    sub-thread of the node `reviewer` is made; with `true` the reviewer runs after the verifier;
  *  - a unit that changed nothing (`unitCommit`/`empty` → `unitGateOn`) goes on to the next unit
  *    without a commit and without `waiting`.
@@ -179,8 +179,8 @@ afterEach(() => {
   fs.rmSync(codeRepo, { recursive: true, force: true });
 });
 
-describe('the reviewer is switched by implementation.review (M65 q3lmevyu)', () => {
-  it('[ac:ac-przy-review-false-unit-przechodzi-z-v] with implementation.review false the unit goes on after the verifier: no sub-thread of the node reviewer', async () => {
+describe('the reviewer is switched by the setting review (M65 h14yypvd)', () => {
+  it('[ac:ac-przy-review-false-unit-przechodzi-z-v] with the setting review false the unit goes on after the verifier: no sub-thread of the node reviewer', async () => {
     plannedRun(['u1'], false);
     const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
     await expect(started.run).resolves.toMatchObject({ state: 'done' });
@@ -193,7 +193,7 @@ describe('the reviewer is switched by implementation.review (M65 q3lmevyu)', () 
     expect(file.waiting).toBeNull();
   });
 
-  it('with implementation.review true the reviewer runs after the verifier', async () => {
+  it('with the setting review true the reviewer runs after the verifier', async () => {
     plannedRun(['u1'], true);
     const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
     await expect(started.run).resolves.toMatchObject({ state: 'done' });
