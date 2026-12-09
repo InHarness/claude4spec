@@ -8,6 +8,8 @@ import type { ToolGroup } from '@inharness-ai/agent-adapters';
 import type { Root } from '../../shared/types.js';
 import { SANDBOX_REQUIRED_MESSAGE } from '../../shared/agent-turn.js';
 import type { SessionConfigSnapshot } from './session-config.js';
+import { rowKeptGroups } from './context-types/registry.js';
+import type { ContextTypeRow } from './context-types/row.js';
 
 /**
  * 0.2.8 (A19): the ONE place that composes an agent turn's filesystem scope from
@@ -266,8 +268,8 @@ export function rowlessTurnDeniedGroups(cwd: string, planMode: boolean): ToolGro
  * (dir `.`), or one whose user put the project itself in `agent.disallowedPaths`.
  *
  * The rule reads the deny-list, never the context type: whatever put the base
- * there, such a turn needs the HARD sandbox — only the OS sandbox covers the
- * native subagent, which inherits neither the posture nor the deny-groups.
+ * there, such a turn switches the HARD sandbox on (`claude_sandbox.enabled`).
+ * Whether it also REQUIRES it is {@link hardSandboxRequired} (M05 `gb3hn349`).
  */
 export function baseOnDenyList(disallowedPaths: readonly string[], cwd: string): boolean {
   const base = path.resolve(cwd);
@@ -277,13 +279,38 @@ export function baseOnDenyList(disallowedPaths: readonly string[], cwd: string):
   });
 }
 
+/**
+ * 2.1.130 (M05 `gb3hn349`) — whether a turn REQUIRES the hard sandbox: its base
+ * stands on the deny-list ({@link baseOnDenyList}) AND the thread's registry row
+ * keeps at least one built-in group (`rowKeptGroups(row)`, the `Grupy wbudowane`
+ * column). A row with none is exempt: it still switches the sandbox on, but its
+ * absence or fall to the soft one is only a warning.
+ *
+ * The rule reads the ROW's field, never the turn's `toolPolicy.keepToolGroups`:
+ * groups the project setting takes or the plan preset denies do not change the
+ * answer — the exemption covers only a row that keeps no group by design. A row
+ * keeping `delegation` stays under the requirement even with subagents exclusive.
+ */
+export function hardSandboxRequired(
+  row: ContextTypeRow,
+  disallowedPaths: readonly string[],
+  cwd: string,
+): boolean {
+  return baseOnDenyList(disallowedPaths, cwd) && rowKeptGroups(row).length > 0;
+}
+
 export { SANDBOX_REQUIRED_MESSAGE };
 
 /**
- * 2.1.89 (M05 `lr7b5blv`) — the PRE-DISPATCH gate. A turn with its base on the
- * deny-list does not accept a degraded scope, so an architecture without native
+ * 2.1.89 (M05 `lr7b5blv`) — the PRE-DISPATCH gate. A turn that requires the
+ * hard sandbox does not accept a degraded scope, so an architecture without native
  * sandbox support in its STATIC capability (`architectureCapabilities(arch).pathScope`)
  * is refused before `execute` — before the stream opens (`400 SANDBOX_REQUIRED`).
+ *
+ * 2.1.130 (M05 `gb3hn349`): the caller passes the RESOLVED requirement
+ * ({@link hardSandboxRequired} of the turn's row), not the deny-list — a turn
+ * exempt from it (base on the deny-list, row without built-in groups) passes
+ * like a turn without its base there.
  *
  * Returns `null` when the turn may start. The static capability does not
  * guarantee a hard sandbox — its strength depends on the host — which is why
@@ -291,10 +318,9 @@ export { SANDBOX_REQUIRED_MESSAGE };
  */
 export function sandboxRequiredRefusal(
   architecture: Architecture,
-  scope: { disallowedPaths: readonly string[] },
-  cwd: string,
+  required: boolean,
 ): { code: 'SANDBOX_REQUIRED'; message: string } | null {
-  if (!baseOnDenyList(scope.disallowedPaths, cwd)) return null;
+  if (!required) return null;
   if (architectureCapabilities(architecture).pathScope) return null;
   return {
     code: 'SANDBOX_REQUIRED',

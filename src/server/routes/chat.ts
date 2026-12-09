@@ -3,7 +3,14 @@ import { restError } from '../operations/envelope.js';
 import { httpStatusForCode, STATUS_FOR_TURN_ERROR } from '../operations/error-codes.js';
 import { AgentTurnError } from '../../shared/agent-turn.js';
 import { assertKnownContextType } from '../services/chat-context.js';
-import { PLAN_MODE_UNAVAILABLE, assertPlanModeAvailable, defaultRowOf, planPostureOf, rowsOfRegistry } from '../services/context-types/registry.js';
+import {
+  PLAN_MODE_UNAVAILABLE,
+  assertPlanModeAvailable,
+  defaultRowOf,
+  planPostureOf,
+  rowOfValue,
+  rowsOfRegistry,
+} from '../services/context-types/registry.js';
 import { nanoid } from 'nanoid';
 import {
   architectureCapabilities,
@@ -30,6 +37,7 @@ import {
 } from './agent-turn.js';
 import { checkResumeConfigLock, isSessionInFlight } from './resume-lock.js';
 import {
+  hardSandboxRequired,
   resolveAgentExecutionScope,
   sandboxRequiredRefusal,
   withSessionScope,
@@ -274,14 +282,27 @@ export function chatRouter(deps: AgentTurnDeps): Router {
       // native one in its static capability is refused here, before the stream
       // opens — and before a thread is created, so the refusal leaves none behind.
       // The scope is the one the turn would run with (a resumed session keeps its own).
-      const sandboxRefusal = sandboxRequiredRefusal(
-        TURN_ARCHITECTURE,
-        withSessionScope(
-          resolveAgentExecutionScope({ cwd: deps.cwd, roots: deps.roots, capabilities: deps.capabilities }),
-          existingThread?.lastSessionId ? parseSessionConfigSnapshot(snapshotJson) : null,
-        ),
-        deps.cwd,
-      );
+      // 2.1.130 (M05 `gb3hn349`): the requirement is resolved from the ROW of the
+      // thread's value — the existing thread's, else the `domyślny` row a new thread
+      // would get. A row without built-in groups is exempt: its turn opens the stream
+      // (sandbox still switched on; its absence is only a warning). A value the
+      // registry does not know has no row here — `assertKnownContextType` below refuses it.
+      const turnRow = existingThread
+        ? rowOfValue(existingThread.contextType ?? null)
+        : defaultRowOf(rowsOfRegistry(deps.contextTypes));
+      const sandboxRefusal = turnRow
+        ? sandboxRequiredRefusal(
+            TURN_ARCHITECTURE,
+            hardSandboxRequired(
+              turnRow,
+              withSessionScope(
+                resolveAgentExecutionScope({ cwd: deps.cwd, roots: deps.roots, capabilities: deps.capabilities }),
+                existingThread?.lastSessionId ? parseSessionConfigSnapshot(snapshotJson) : null,
+              ).disallowedPaths,
+              deps.cwd,
+            ),
+          )
+        : null;
       if (sandboxRefusal) {
         return res
           .status(STATUS_FOR_TURN_ERROR.SANDBOX_REQUIRED)

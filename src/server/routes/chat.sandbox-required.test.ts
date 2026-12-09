@@ -108,4 +108,29 @@ describe('POST /api/chat — base on the deny-list needs a native sandbox (2.1.8
     expect(noBase.status).toBe(200);
     expect(rig.turns).toBe(2);
   });
+
+  it('[ac:ac-tura-z-baza-projektu-na-liscie-odmow-2] 2.1.130 (M05 `gb3hn349`): a thread whose row keeps no built-in group is exempt — base on the deny-list, no native sandbox, and the stream still opens', async () => {
+    writeDisallowed([dir]);
+    rig.pathScope = false;
+    // `code_reader` keeps no built-in group (`Grupy wbudowane: —`).
+    const thread = chat.createThread(null, { contextType: 'code_reader' });
+
+    const res = await request(app()).post('/api/chat').send({ prompt: 'hello', threadId: thread.id });
+
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/text\/event-stream/);
+    expect(rig.turns).toBe(1);
+  });
+
+  it('[ac:ac-tura-z-baza-projektu-na-liscie-odmow] 2.1.130 (M05 `gb3hn349`): an existing thread whose row keeps a built-in group stays under the requirement', async () => {
+    writeDisallowed([dir]);
+    rig.pathScope = false;
+    const thread = chat.createThread(null, { contextType: 'chat' });
+
+    const res = await request(app()).post('/api/chat').send({ prompt: 'hello', threadId: thread.id });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatchObject({ code: 'SANDBOX_REQUIRED' });
+    expect(rig.turns).toBe(0);
+  });
 });

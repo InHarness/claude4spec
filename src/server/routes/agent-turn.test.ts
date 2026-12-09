@@ -6134,12 +6134,28 @@ describe('runAgentTurn — profile tool inventory (2.1.83 snapshot)', () => {
  * deny-list needs the HARD sandbox and accepts no degradation. The rig's base
  * goes onto the deny-list through `agent.disallowedPaths` — the rule reads the
  * list, not what put the base there.
+ *
+ * 2.1.130 (M05 `gb3hn349`): only when the thread's registry row keeps a built-in
+ * group (`chat`, the rig's default). A row with `Grupy wbudowane: —`
+ * (`code_reader`) is exempt: the sandbox is still switched on, its absence or
+ * fall is only a warning, and the turn runs on.
  */
 describe('runAgentTurn — base on the deny-list requires the hard sandbox (2.1.89)', () => {
+  /** A thread whose row keeps no built-in group (`code_reader`), in a rig that serves it. */
+  const exemptTurn = () => {
+    expect(CONTEXT_TYPE_REGISTRY.code_reader.builtinGroups).toBe('none');
+    const made = makeDeps();
+    (made.deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(['code-root']);
+    (made.deps as { contextTypes?: string[] }).contextTypes = ['ask', 'code_reader'];
+    const input = makeInput();
+    (input.thread as { contextType: string }).contextType = 'code_reader';
+    return { ...made, input };
+  };
   const CLAUDE_CODE_DEGRADED =
     'claude-code: claude_sandbox.enabled was requested but this host has no OS sandbox (bubblewrap on Linux / seatbelt on macOS) \u2014 filesystem path scope degraded hard\u2192soft. The gate is model-visible permission rules only, NOT OS-syscall enforced.';
 
-  it('[ac:ac-ostrzezenie-o-spadku-sandboxa-w-turze] a sandbox-degradation warning in a turn with the base on the deny-list ends that turn with SANDBOX_REQUIRED', async () => {
+  it('[ac:ac-ostrzezenie-o-spadku-sandboxa-w-turze] a sandbox-degradation warning in a turn with the base on the deny-list whose row keeps a built-in group ends that turn with SANDBOX_REQUIRED', async () => {
+    expect(CONTEXT_TYPE_REGISTRY.chat.builtinGroups).not.toBe('none');
     hoisted.agent = { disallowedPaths: [process.cwd()] };
     hoisted.events = [
       { type: 'text_delta', text: 'Starting. ' },
@@ -6207,7 +6223,63 @@ describe('runAgentTurn — base on the deny-list requires the hard sandbox (2.1.
     expect(hoisted.aborts).toBe(0);
   });
 
-  it('[ac:ac-tura-z-baza-projektu-na-liscie-odmow] an architecture without a native sandbox is refused SANDBOX_REQUIRED before dispatch, for any entry into the turn', async () => {
+  it('[ac:ac-ostrzezenie-o-spadku-sandboxa-w-turze-2] a sandbox-degradation warning in a turn with the base on the deny-list whose row keeps no built-in group does not end that turn', async () => {
+    hoisted.agent = { disallowedPaths: [process.cwd()] };
+    hoisted.events = [
+      { type: 'text_delta', text: 'Starting. ' },
+      { type: 'warning', message: CLAUDE_CODE_DEGRADED },
+      { type: 'text_delta', text: 'answer' },
+      { type: 'result', sessionId: 's1' },
+    ];
+    const { deps, messages, input } = exemptTurn();
+    // The replay buffer dies with the turn, so read it when the warning row is written.
+    let replayed: Array<Record<string, unknown>> = [];
+    const chatService = deps.chatService as unknown as { addMessage: (...a: unknown[]) => unknown };
+    const addMessage = chatService.addMessage.bind(chatService);
+    chatService.addMessage = (...args: unknown[]) => {
+      if (args[1] === 'warning') {
+        const active = (deps.activeAdapters as Map<string, { replay: { events: Array<Record<string, unknown>> } }>).get('t1');
+        replayed = [...(active?.replay.events ?? [])];
+      }
+      return addMessage(...args);
+    };
+    const emitted: Array<Record<string, unknown>> = [];
+    input.onEvent = (e) => emitted.push(e as Record<string, unknown>);
+
+    // The turn runs on to its result…
+    await expect(runAgentTurn(deps, input)).resolves.toBeDefined();
+    // …with the hard sandbox still asked for.
+    expect((hoisted.lastExecute!.architectureConfig as Record<string, { enabled?: boolean }>).claude_sandbox!.enabled).toBe(true);
+    expect(hoisted.lastExecute!.disallowedPaths as string[]).toContain(path.resolve(process.cwd()));
+    expect(hoisted.aborts).toBe(0);
+    expect(emitted.some((e) => e.type === 'error')).toBe(false);
+    expect(emitted.some((e) => e.type === 'text_delta' && e.text === 'answer')).toBe(true);
+    expect(emitted.some((e) => e.type === 'result')).toBe(true);
+    // The warning is persisted, forwarded and kept for replay like any other.
+    expect(messages.filter((m) => m.role === 'warning')).toHaveLength(1);
+    expect(emitted.filter((e) => e.type === 'warning')).toEqual([{ type: 'warning', message: CLAUDE_CODE_DEGRADED }]);
+    expect(replayed.filter((e) => e.type === 'warning')).toEqual([{ type: 'warning', message: CLAUDE_CODE_DEGRADED }]);
+  });
+
+  it('[ac:ac-tura-z-baza-projektu-na-liscie-odmow-2] a turn with the base on the deny-list whose row keeps no built-in group starts on an architecture without a native sandbox', async () => {
+    hoisted.agent = { disallowedPaths: [process.cwd()] };
+    hoisted.pathScopeCapability = false;
+    hoisted.lastExecute = null;
+    hoisted.events = [{ type: 'text_delta', text: 'answer' }, { type: 'result', sessionId: 's1' }];
+    const { deps, input } = exemptTurn();
+    const emitted: Array<Record<string, unknown>> = [];
+    input.onEvent = (e) => emitted.push(e as Record<string, unknown>);
+
+    await expect(runAgentTurn(deps, input)).resolves.toBeDefined();
+    // Dispatched: the adapter ran, with the base on its deny-list and the sandbox switched on.
+    expect(hoisted.lastExecute).not.toBeNull();
+    expect(hoisted.lastExecute!.disallowedPaths as string[]).toContain(path.resolve(process.cwd()));
+    expect((hoisted.lastExecute!.architectureConfig as Record<string, { enabled?: boolean }>).claude_sandbox!.enabled).toBe(true);
+    expect(emitted.some((e) => e.type === 'error')).toBe(false);
+  });
+
+  it('[ac:ac-tura-z-baza-projektu-na-liscie-odmow] an architecture without a native sandbox is refused SANDBOX_REQUIRED before dispatch, for any entry into the turn whose row keeps a built-in group', async () => {
+    expect(CONTEXT_TYPE_REGISTRY.chat.builtinGroups).not.toBe('none');
     hoisted.agent = { disallowedPaths: [process.cwd()] };
     hoisted.pathScopeCapability = false;
     hoisted.lastExecute = null;

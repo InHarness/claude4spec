@@ -61,7 +61,7 @@ import {
 import { readConfig } from '../config.js';
 import {
   normalizeResumePathScope,
-  baseOnDenyList,
+  hardSandboxRequired,
   isSandboxDegradationWarning,
   TURN_ARCHITECTURE,
   resolveAgentExecutionScope,
@@ -1323,13 +1323,17 @@ export async function runAgentTurn(
      */
     const directFilesystemDenied = !keptGroups.has('file-read');
     /**
-     * 2.1.89 (M05 `nn4361ab`): the base (`cwd`) on the turn's deny-list makes the
-     * hard sandbox REQUIRED — `claude_sandbox.enabled` is already on every turn
-     * (below), and such a turn accepts no soft scope: an architecture without a
-     * native sandbox is refused before dispatch, and a degradation warning ends
-     * the turn (`lr7b5blv`). Read from the deny-list itself, not the context type.
+     * 2.1.130 (M05 `gb3hn349`): whether this turn REQUIRES the hard sandbox —
+     * its base (`cwd`) on the deny-list AND the thread's registry row keeping a
+     * built-in group. `claude_sandbox.enabled` is on every turn regardless
+     * (below); a turn that requires it accepts no soft scope: an architecture
+     * without a native sandbox is refused before dispatch, and a degradation
+     * warning ends the turn (`lr7b5blv`). A turn exempt from it (row without
+     * built-in groups) takes the warning as a warning and runs on. Computed ONCE
+     * from the row field (not `toolPolicy.keepToolGroups`), so both gates below
+     * read the same value.
      */
-    const hardSandboxRequired = baseOnDenyList(resolvedPathScope.disallowedPaths, deps.cwd);
+    const sandboxRequired = hardSandboxRequired(ctx, resolvedPathScope.disallowedPaths, deps.cwd);
 
     // 0.1.69 Transagents: the dispatcher is turn-scoped, NOT execute-scoped. It is
     // itself stateless (two injected fields), but the correlation state it reaches —
@@ -1972,7 +1976,7 @@ export async function runAgentTurn(
      * Thrown, so the `catch` emits the one `error` + `done`, as for a refusal above.
      */
     {
-      const refusal = sandboxRequiredRefusal(TURN_ARCHITECTURE, resolvedPathScope, deps.cwd);
+      const refusal = sandboxRequiredRefusal(TURN_ARCHITECTURE, sandboxRequired);
       if (refusal) throw new AgentTurnError(refusal.code, refusal.message);
     }
     const baseExecuteArgs = {
@@ -2224,13 +2228,14 @@ export async function runAgentTurn(
             deps.chatService.addMessage(thread.id, 'warning', JSON.stringify({ message: event.message }));
             /**
              * 2.1.89 (M05 `lr7b5blv`) — the IN-TURN sandbox gate. The strength of
-             * the sandbox is known only now, so a turn with its base on the
-             * deny-list that hears "hard fell to soft" (or "no sandbox") ends
-             * here: the host stops the run and closes the stream with
-             * `SANDBOX_REQUIRED`. The warning itself was persisted above and was
-             * already forwarded/buffered for replay, like any other.
+             * the sandbox is known only now, so a turn that requires the hard
+             * sandbox (`gb3hn349`) that hears "hard fell to soft" (or "no
+             * sandbox") ends here: the host stops the run and closes the stream
+             * with `SANDBOX_REQUIRED`. The warning itself was persisted above and
+             * was already forwarded/buffered for replay, like any other. A turn
+             * exempt from the requirement keeps the warning and runs on.
              */
-            if (hardSandboxRequired && isSandboxDegradationWarning(event.message) && !deliveredError) {
+            if (sandboxRequired && isSandboxDegradationWarning(event.message) && !deliveredError) {
               deliveredError = new AgentTurnError(
                 'SANDBOX_REQUIRED',
                 `${SANDBOX_REQUIRED_MESSAGE} The sandbox degraded during the turn: ${event.message}`,

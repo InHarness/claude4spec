@@ -30,7 +30,7 @@ import {
   type RuntimeExecuteParams,
   type ToolGroup,
 } from '@inharness-ai/agent-adapters';
-import { sandboxRequiredRefusal } from './agent-execution-scope.js';
+import { hardSandboxRequired, sandboxRequiredRefusal } from './agent-execution-scope.js';
 import {
   DIRECT_FILESYSTEM_DENY_GROUPS,
   toolGroupsRemovedBy,
@@ -85,11 +85,17 @@ describe('agent-adapters — path-scope degradation signal (M05)', () => {
     expect(architectureCapabilities('opencode').pathScope).toBe(false);
     expect(architectureCapabilities('opencode-openrouter').pathScope).toBe(false);
     expect(architectureCapabilities('claude-code').pathScope).toBe(true);
-    // The runtime reads that capability before dispatch: the same base-on-deny-list
-    // scope is refused on opencode and allowed on claude-code.
-    const scope = { disallowedPaths: [process.cwd()] };
-    expect(sandboxRequiredRefusal('opencode', scope, process.cwd())).toMatchObject({ code: 'SANDBOX_REQUIRED' });
-    expect(sandboxRequiredRefusal('claude-code', scope, process.cwd())).toBeNull();
+    // The runtime reads that capability before dispatch: a turn that requires the
+    // hard sandbox (base on the deny-list, row keeping a built-in group) is refused
+    // on opencode and allowed on claude-code; a turn exempt from it passes on both.
+    const disallowedPaths = [process.cwd()];
+    const required = hardSandboxRequired(CONTEXT_TYPE_REGISTRY.chat, disallowedPaths, process.cwd());
+    expect(required).toBe(true);
+    expect(sandboxRequiredRefusal('opencode', required)).toMatchObject({ code: 'SANDBOX_REQUIRED' });
+    expect(sandboxRequiredRefusal('claude-code', required)).toBeNull();
+    const exempt = hardSandboxRequired(CONTEXT_TYPE_REGISTRY.code_reader, disallowedPaths, process.cwd());
+    expect(exempt).toBe(false);
+    expect(sandboxRequiredRefusal('opencode', exempt)).toBeNull();
 
     // Channel 2 — a `warning` event in the execute() stream, before anything runs.
     const { adapter, it: stream } = iteratorOf(
