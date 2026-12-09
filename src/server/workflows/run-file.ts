@@ -9,36 +9,38 @@
  *
  * The loop is the file's only writer (`zapis: nie`): it writes it here,
  * outside every facade. The file never carries a thread id or a commit SHA
- * beside `baseSha` (M66 `h1ln6guh`): the parser drops any key outside the
- * shape, and the serializer writes only the shape.
+ * beside `baseSha` and the description's marker (M66 `h1ln6guh`, `anmj4ion`):
+ * the parser drops any key outside the shape, and the serializer writes only
+ * the shape.
+ *
+ * 2.1.129 (M66 `vhzwphy5`): the file holds the state of the graph — `cursor`,
+ * the path of the instance that runs or waits, and `nodes`, instance path →
+ * its state. `waiting.at` and `decisions[].at` are instance paths. A file of
+ * version 3 that still carries `steps` or lacks `nodes` is a run of the step
+ * model: refused as {@link WorkflowRunUnsupportedError}, like any other
+ * `$schemaVersion`.
  *
  * Two layers (M66 `1pt9rpzs`):
- *  - DURABLE — the file as it entered the last run commit: the skeleton,
- *    statuses `pending` and `committed`, `decisions`, `waiting` of every
- *    reason (2.1.116: each `waiting` is committed, M66 `g7e2ozoz`), `done`
- *    ({@link durableLayer});
- *  - WORKING — the same file in the tree between commits: rounds, findings
- *    and statuses in progress, and (2.1.121, M66 `vhzwphy5`) `treeSnapshot`,
- *    the snapshot of the tree before the turn that ends with a commit.
+ *  - DURABLE — the file as it entered the last run commit: the instances done
+ *    with their results, the frozen lists, `decisions`, `waiting` of every
+ *    reason, `done` ({@link durableLayer});
+ *  - WORKING — the same file in the tree between commits: the instances in
+ *    progress, their results and `treeSnapshot`.
+ * A resume from the durable layer repeats from its start the iteration of the
+ * container the cursor stood in ({@link restartCursorIteration}).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { rootDirAbs, type RootRegistry } from '../roots/registry.js';
 import {
-  WORKFLOW_PART_STATUSES,
+  WORKFLOW_NODE_INSTANCE_STATUSES,
   WORKFLOW_RUNS_KIND,
   WORKFLOW_RUN_SCHEMA_VERSION,
-  WORKFLOW_STEP_STATUSES,
-  isWorkflowGroup,
-  workflowStepsInOrder,
   type WorkflowDecision,
   type WorkflowFinding,
-  type WorkflowGroup,
-  type WorkflowPart,
-  type WorkflowPosition,
+  type WorkflowInstancePath,
+  type WorkflowNodeInstanceState,
   type WorkflowRunFile,
-  type WorkflowStep,
-  type WorkflowStepNode,
   type WorkflowWaiting,
 } from '../../shared/workflow-runs.js';
 
@@ -47,7 +49,7 @@ export const WORKFLOW_RUN_FILE_INVALID = 'WORKFLOW_RUN_FILE_INVALID';
 
 export class WorkflowRunFileError extends Error {
   readonly code = WORKFLOW_RUN_FILE_INVALID;
-  /** The dotted path of the offending field (`steps[0].steps[1].status`). */
+  /** The dotted path of the offending field (`nodes["stages[0]/executor"].status`). */
   readonly field: string;
   constructor(field: string, message: string) {
     super(`${WORKFLOW_RUN_FILE_INVALID}: ${field} — ${message}`);
@@ -56,19 +58,26 @@ export class WorkflowRunFileError extends Error {
   }
 }
 
-/** 2.1.129 (M66 `vhzwphy5`): the refusal of a run file whose `$schemaVersion` is not the current one. */
+/** 2.1.129 (M66 `vhzwphy5`): the refusal of a run file the engine does not resume nor read. */
 export const WORKFLOW_RUN_UNSUPPORTED = 'WORKFLOW_RUN_UNSUPPORTED';
 
 /**
  * 2.1.129: a run file of another `$schemaVersion` than
- * {@link WORKFLOW_RUN_SCHEMA_VERSION} — neither resumed nor read (the start,
- * the resume and the read answer `422 WORKFLOW_RUN_UNSUPPORTED`).
+ * {@link WORKFLOW_RUN_SCHEMA_VERSION}, or of that version but in the step
+ * model's shape (`steps`, no `nodes`) — neither resumed nor read (the start,
+ * the resume and the read answer `422 WORKFLOW_RUN_UNSUPPORTED`; the list
+ * leaves it out).
  */
 export class WorkflowRunUnsupportedError extends Error {
   readonly code = WORKFLOW_RUN_UNSUPPORTED;
-  constructor(readonly version: unknown) {
+  constructor(
+    readonly version: unknown,
+    readonly reason?: string,
+  ) {
     super(
-      `${WORKFLOW_RUN_UNSUPPORTED}: the run file has $schemaVersion ${JSON.stringify(version)}; only version ${WORKFLOW_RUN_SCHEMA_VERSION} is supported`,
+      reason === undefined
+        ? `${WORKFLOW_RUN_UNSUPPORTED}: the run file has $schemaVersion ${JSON.stringify(version)}; only version ${WORKFLOW_RUN_SCHEMA_VERSION} is supported`
+        : `${WORKFLOW_RUN_UNSUPPORTED}: the run file of $schemaVersion ${JSON.stringify(version)} ${reason}`,
     );
     this.name = 'WorkflowRunUnsupportedError';
   }
@@ -142,7 +151,11 @@ export function listWorkflowRunIds(root: WorkflowRunsRoot): string[] {
     .sort();
 }
 
-/** Reads and parses run `<id>`; `null` when the file does not exist. Throws {@link WorkflowRunFileError} on a bad shape. */
+/**
+ * Reads and parses run `<id>`; `null` when the file does not exist. Throws
+ * {@link WorkflowRunFileError} on a bad shape and
+ * {@link WorkflowRunUnsupportedError} on a file the engine does not read.
+ */
 export function readWorkflowRunFile(root: WorkflowRunsRoot, id: string): WorkflowRunFile | null {
   let text: string;
   try {
@@ -164,6 +177,35 @@ export function writeWorkflowRunFile(root: WorkflowRunsRoot, file: WorkflowRunFi
   return abs;
 }
 
+// ── instance paths ────────────────────────────────────────────────────────────
+
+/** One segment of an instance path: a node id, optionally with the index of a container's iteration (`stages[1]`). */
+const PATH_SEGMENT_RE = /^[^/[\]\s]+(\[\d+\])?$/;
+
+/** `true` when `p` is an instance path: node ids joined by `/`, an iteration's index in brackets. */
+export function isWorkflowInstancePath(p: unknown): p is WorkflowInstancePath {
+  return typeof p === 'string' && p.length > 0 && p.split('/').every((s) => PATH_SEGMENT_RE.test(s));
+}
+
+/**
+ * The path of the container iteration an instance path stands in — the
+ * longest prefix that ends with an iteration index (`stages[1]` of
+ * `stages[1]/executor`); `null` when the instance stands in the top-level
+ * graph, outside every container.
+ */
+export function containerIterationOf(p: WorkflowInstancePath): WorkflowInstancePath | null {
+  const segments = p.split('/');
+  for (let i = segments.length - 1; i >= 0; i--) {
+    if (segments[i]!.endsWith(']')) return segments.slice(0, i + 1).join('/');
+  }
+  return null;
+}
+
+/** `true` when instance `p` is `prefix` itself or lies inside it. */
+function isWithin(p: WorkflowInstancePath, prefix: WorkflowInstancePath): boolean {
+  return p === prefix || p.startsWith(`${prefix}/`);
+}
+
 // ── serializer ────────────────────────────────────────────────────────────────
 
 /** The canonical text: the snippet's key order, two-space JSON, a trailing newline. */
@@ -172,6 +214,8 @@ export function serializeWorkflowRunFile(file: WorkflowRunFile): string {
 }
 
 function toJson(f: WorkflowRunFile): Record<string, unknown> {
+  const nodes: Record<string, unknown> = {};
+  for (const [p, n] of Object.entries(f.nodes)) nodes[p] = instanceJson(n);
   return {
     $schemaVersion: f.$schemaVersion,
     id: f.id,
@@ -180,65 +224,57 @@ function toJson(f: WorkflowRunFile): Record<string, unknown> {
     ...(f.draft
       ? { draft: true, description: f.description ?? {} }
       : { ...(f.release !== undefined ? { release: f.release } : {}), ...(f.releaseSha !== undefined ? { releaseSha: f.releaseSha } : {}) }),
-    workflow: f.workflow,
     input: { kind: f.input.kind, projectId: f.input.projectId, path: f.input.path },
     createdAt: f.createdAt,
     createdBy: f.createdBy,
     baseSha: f.baseSha,
     settings: { ...f.settings },
-    done: f.done,
-    reviewRound: f.reviewRound,
+    cursor: f.cursor,
+    nodes,
     // 2.1.121 (M66 `vhzwphy5`): the working layer's snapshot; absent from the durable layer.
     ...(f.treeSnapshot ? { treeSnapshot: { ...f.treeSnapshot } } : {}),
-    // 2.1.121 (M65 `1wchm3xq`): the whole assessment's result that led on; absent without one.
-    ...(f.wholeResult ? { wholeResult: { ...f.wholeResult } } : {}),
-    // 2.1.122 (M66 `st109le9`): the reason the run ended with; absent without one.
-    ...(f.endReason ? { endReason: f.endReason } : {}),
-    steps: f.steps.map(nodeJson),
-    waiting: f.waiting
-      ? { at: atJson(f.waiting.at), since: f.waiting.since, reason: f.waiting.reason, question: f.waiting.question }
-      : null,
+    waiting: f.waiting ? { at: f.waiting.at, since: f.waiting.since, reason: f.waiting.reason, question: f.waiting.question } : null,
     decisions: f.decisions.map((d) => ({
-      at: atJson(d.at),
+      at: d.at,
       ...(d.reason !== undefined ? { reason: d.reason } : {}),
       question: d.question,
       answer: d.answer,
       answeredAt: d.answeredAt,
       answeredBy: d.answeredBy,
     })),
+    endReason: f.endReason ?? null,
+    done: f.done,
   };
 }
 
-function nodeJson(n: WorkflowStepNode): Record<string, unknown> {
-  if (isWorkflowGroup(n)) {
-    return { id: n.id, ...(n.title !== undefined ? { title: n.title } : {}), ...n.fields, steps: n.steps.map(stepJson) };
-  }
-  return stepJson(n);
-}
-
-function stepJson(s: WorkflowStep): Record<string, unknown> {
+function instanceJson(n: WorkflowNodeInstanceState): Record<string, unknown> {
   return {
-    id: s.id,
-    ...(s.title !== undefined ? { title: s.title } : {}),
-    ...s.fields,
-    ...(s.parts ? { parts: s.parts.map((p) => ({ id: p.id, ...p.fields, status: p.status })) } : {}),
-    status: s.status,
-    round: s.round,
-    baseSha: s.baseSha,
-    result: s.result,
-    findings: s.findings.map((x) => ({ from: x.from, text: x.text })),
-    // 2.1.122 (M65 `zz8f1kjj`): a step committed through the port `empty`; absent otherwise.
-    ...(s.committedEmpty ? { committedEmpty: true } : {}),
+    status: n.status,
+    ...(n.result !== undefined ? { result: n.result === null ? null : { ...n.result } } : {}),
+    ...(n.items !== undefined ? { items: [...n.items] } : {}),
+    ...(n.round !== undefined ? { round: n.round } : {}),
+    ...(n.repeats !== undefined ? { repeats: n.repeats } : {}),
+    ...(n.findings !== undefined ? { findings: n.findings.map(findingJson) } : {}),
+    ...(n.attempt !== undefined ? { attempt: n.attempt } : {}),
   };
 }
 
-function atJson(at: WorkflowPosition): WorkflowPosition {
-  return at.part === undefined ? { step: at.step } : { step: at.step, part: at.part };
+function findingJson(x: WorkflowFinding): Record<string, unknown> {
+  return {
+    from: x.from,
+    ...(x.id !== undefined ? { id: x.id } : {}),
+    ...(x.exit !== undefined ? { exit: x.exit } : {}),
+    text: x.text,
+  };
 }
 
 // ── parser ────────────────────────────────────────────────────────────────────
 
-/** Parses the file's text. Throws {@link WorkflowRunFileError} naming the first offending field. */
+/**
+ * Parses the file's text. Throws {@link WorkflowRunUnsupportedError} on a file
+ * the engine does not read and {@link WorkflowRunFileError} naming the first
+ * offending field.
+ */
 export function parseWorkflowRunFile(text: string): WorkflowRunFile {
   let raw: unknown;
   try {
@@ -249,15 +285,15 @@ export function parseWorkflowRunFile(text: string): WorkflowRunFile {
   return toWorkflowRunFile(raw);
 }
 
-/** Envelope keys of a step and keys a run file never carries; everything else of a step is the workflow's own field. */
-const STEP_ENVELOPE = new Set(['id', 'title', 'parts', 'status', 'round', 'baseSha', 'result', 'findings', 'committedEmpty', 'steps']);
-/** Keys that would carry a thread id — never read into the file (M66 `h1ln6guh`). */
-const FORBIDDEN_KEYS = new Set(['threadId', 'threadIds', 'thread', 'threads']);
-
 /** Validates an already-parsed value as a run file. */
 export function toWorkflowRunFile(raw: unknown): WorkflowRunFile {
   const r = obj(raw, '$');
   if (r.$schemaVersion !== WORKFLOW_RUN_SCHEMA_VERSION) throw new WorkflowRunUnsupportedError(r.$schemaVersion);
+  // 2.1.129 (M66 `vhzwphy5`): a version-3 file of the step model is not this shape.
+  if (r.steps !== undefined) throw new WorkflowRunUnsupportedError(r.$schemaVersion, 'carries `steps` (the step model); the engine reads only the graph state `cursor` + `nodes`');
+  if (r.nodes === undefined || r.nodes === null) {
+    throw new WorkflowRunUnsupportedError(r.$schemaVersion, 'has no `nodes`; the engine reads only the graph state `cursor` + `nodes`');
+  }
   // 2.1.129 (M66 `vhzwphy5`): `release` and `releaseSha`, or `draft` and `description`.
   const draft = r.draft === undefined || r.draft === null || r.draft === false ? false : bool(r.draft, 'draft');
   let source: Pick<WorkflowRunFile, 'release' | 'releaseSha' | 'draft' | 'description'>;
@@ -267,113 +303,66 @@ export function toWorkflowRunFile(raw: unknown): WorkflowRunFile {
     source = { release: str(r.release, 'release'), releaseSha: str(r.releaseSha, 'releaseSha') };
   }
   const input = obj(r.input, 'input');
-  const reviewRound = r.reviewRound === undefined ? 0 : r.reviewRound;
-  if (!Number.isInteger(reviewRound) || (reviewRound as number) < 0) {
-    throw new WorkflowRunFileError('reviewRound', 'expected a non-negative integer');
-  }
-  const steps = arr(r.steps, 'steps').map((n, i) => node(n, `steps[${i}]`));
-  const ids = new Set<string>();
-  for (const s of workflowStepsInOrder(steps)) {
-    if (ids.has(s.id)) throw new WorkflowRunFileError('steps', `the step id ${JSON.stringify(s.id)} is not unique`);
-    ids.add(s.id);
+  const nodes: Record<WorkflowInstancePath, WorkflowNodeInstanceState> = {};
+  for (const [p, n] of Object.entries(obj(r.nodes, 'nodes'))) {
+    const at = `nodes[${JSON.stringify(p)}]`;
+    if (!isWorkflowInstancePath(p)) throw new WorkflowRunFileError(at, 'the key is not an instance path');
+    nodes[p] = instance(n, at);
   }
   return {
     $schemaVersion: WORKFLOW_RUN_SCHEMA_VERSION,
     id: str(r.id, 'id'),
     workflowProject: str(r.workflowProject, 'workflowProject'),
     ...source,
-    workflow: str(r.workflow, 'workflow'),
     input: { kind: str(input.kind, 'input.kind'), projectId: str(input.projectId, 'input.projectId'), path: str(input.path, 'input.path') },
     createdAt: str(r.createdAt, 'createdAt'),
     createdBy: str(r.createdBy, 'createdBy'),
     baseSha: str(r.baseSha, 'baseSha'),
     settings: r.settings === undefined ? {} : { ...obj(r.settings, 'settings') },
-    done: bool(r.done, 'done'),
-    reviewRound: reviewRound as number,
+    cursor: r.cursor === undefined || r.cursor === null ? null : instancePath(r.cursor, 'cursor'),
+    nodes,
     ...(r.treeSnapshot === undefined || r.treeSnapshot === null ? {} : { treeSnapshot: treeSnapshot(r.treeSnapshot, 'treeSnapshot') }),
-    ...(r.wholeResult === undefined || r.wholeResult === null ? {} : { wholeResult: { ...obj(r.wholeResult, 'wholeResult') } }),
     ...(r.endReason === undefined || r.endReason === null ? {} : { endReason: str(r.endReason, 'endReason') }),
-    steps,
     waiting: r.waiting === null || r.waiting === undefined ? null : waiting(r.waiting, 'waiting'),
     decisions: (r.decisions === undefined ? [] : arr(r.decisions, 'decisions')).map((d, i) => decision(d, `decisions[${i}]`)),
+    done: bool(r.done, 'done'),
   };
 }
 
-function ownFields(o: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(o)) if (!STEP_ENVELOPE.has(k) && !FORBIDDEN_KEYS.has(k)) out[k] = v;
-  return out;
-}
-
-function node(raw: unknown, at: string): WorkflowStepNode {
-  const o = obj(raw, at);
-  if (Array.isArray(o.steps) && o.status === undefined) {
-    const group: WorkflowGroup = {
-      id: str(o.id, `${at}.id`),
-      ...(o.title !== undefined ? { title: str(o.title, `${at}.title`) } : {}),
-      fields: ownFields(o),
-      steps: (o.steps as unknown[]).map((s, i) => step(s, `${at}.steps[${i}]`)),
-    };
-    return group;
-  }
-  return step(o, at);
-}
-
-function step(raw: unknown, at: string): WorkflowStep {
-  const s = obj(raw, at);
-  const round = s.round === undefined ? 0 : s.round;
-  if (!Number.isInteger(round) || (round as number) < 0) throw new WorkflowRunFileError(`${at}.round`, 'expected a non-negative integer');
-  // 2.1.115 (M66 `vhzwphy5`): at the level `część` a step carries `parts[]`; each part has
-  // an `id` unique in its step — the `partId` of its sub-thread's `workflow_step_pin`.
-  const parts = s.parts !== undefined ? arr(s.parts, `${at}.parts`).map((p, i) => part(p, `${at}.parts[${i}]`)) : undefined;
-  if (parts) {
-    const partIds = new Set<string>();
-    parts.forEach((p, i) => {
-      if (partIds.has(p.id)) throw new WorkflowRunFileError(`${at}.parts[${i}].id`, `the part id ${JSON.stringify(p.id)} is not unique in its step`);
-      partIds.add(p.id);
-    });
-  }
+/** The state of one instance; keys outside the shape (a thread id among them) are dropped. */
+function instance(raw: unknown, at: string): WorkflowNodeInstanceState {
+  const n = obj(raw, at);
   return {
-    id: str(s.id, `${at}.id`),
-    ...(s.title !== undefined ? { title: str(s.title, `${at}.title`) } : {}),
-    fields: ownFields(s),
-    ...(parts ? { parts } : {}),
-    status: oneOf(s.status, WORKFLOW_STEP_STATUSES, `${at}.status`),
-    round: round as number,
-    baseSha: s.baseSha === null || s.baseSha === undefined ? null : str(s.baseSha, `${at}.baseSha`),
-    result: s.result === null || s.result === undefined ? null : { ...obj(s.result, `${at}.result`) },
-    findings: (s.findings === undefined ? [] : arr(s.findings, `${at}.findings`)).map((f, i) => finding(f, `${at}.findings[${i}]`)),
-    ...(s.committedEmpty === undefined || s.committedEmpty === null || s.committedEmpty === false
-      ? {}
-      : { committedEmpty: bool(s.committedEmpty, `${at}.committedEmpty`) }),
+    status: oneOf(n.status, WORKFLOW_NODE_INSTANCE_STATUSES, `${at}.status`),
+    ...(n.result === undefined ? {} : { result: n.result === null ? null : { ...obj(n.result, `${at}.result`) } }),
+    ...(n.items === undefined ? {} : { items: [...arr(n.items, `${at}.items`)] }),
+    ...(n.round === undefined ? {} : { round: count(n.round, `${at}.round`) }),
+    ...(n.repeats === undefined ? {} : { repeats: count(n.repeats, `${at}.repeats`) }),
+    ...(n.findings === undefined ? {} : { findings: arr(n.findings, `${at}.findings`).map((f, i) => finding(f, `${at}.findings[${i}]`)) }),
+    ...(n.attempt === undefined ? {} : { attempt: count(n.attempt, `${at}.attempt`) }),
   };
-}
-
-function part(raw: unknown, at: string): WorkflowPart {
-  const p = obj(raw, at);
-  const fields: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(p)) if (k !== 'id' && k !== 'status' && !FORBIDDEN_KEYS.has(k)) fields[k] = v;
-  const id = str(p.id, `${at}.id`);
-  if (id.trim() === '') throw new WorkflowRunFileError(`${at}.id`, 'expected a non-empty string');
-  return { id, status: oneOf(p.status, WORKFLOW_PART_STATUSES, `${at}.status`), fields };
 }
 
 function finding(raw: unknown, at: string): WorkflowFinding {
   const f = obj(raw, at);
-  return { from: str(f.from, `${at}.from`), text: str(f.text, `${at}.text`) };
+  const out: WorkflowFinding = { from: str(f.from, `${at}.from`), text: str(f.text, `${at}.text`) };
+  if (f.id !== undefined && f.id !== null) out.id = str(f.id, `${at}.id`);
+  if (f.exit !== undefined && f.exit !== null) {
+    if (typeof f.exit !== 'number' || !Number.isInteger(f.exit)) throw new WorkflowRunFileError(`${at}.exit`, 'expected an integer');
+    out.exit = f.exit;
+  }
+  return out;
 }
 
-function position(raw: unknown, at: string): WorkflowPosition {
-  const p = obj(raw, at);
-  const out: WorkflowPosition = { step: str(p.step, `${at}.step`) };
-  if (p.part !== undefined && p.part !== null) out.part = str(p.part, `${at}.part`);
-  return out;
+function instancePath(v: unknown, at: string): WorkflowInstancePath {
+  if (!isWorkflowInstancePath(v)) throw new WorkflowRunFileError(at, `expected an instance path, got ${JSON.stringify(v)}`);
+  return v;
 }
 
 function waiting(raw: unknown, at: string): WorkflowWaiting {
   const w = obj(raw, at);
   return {
-    at: position(w.at, `${at}.at`),
+    at: instancePath(w.at, `${at}.at`),
     since: str(w.since, `${at}.since`),
     reason: str(w.reason, `${at}.reason`),
     question: str(w.question, `${at}.question`),
@@ -383,7 +372,7 @@ function waiting(raw: unknown, at: string): WorkflowWaiting {
 function decision(raw: unknown, at: string): WorkflowDecision {
   const d = obj(raw, at);
   return {
-    at: position(d.at, `${at}.at`),
+    at: instancePath(d.at, `${at}.at`),
     ...(d.reason !== undefined && d.reason !== null ? { reason: str(d.reason, `${at}.reason`) } : {}),
     question: str(d.question, `${at}.question`),
     answer: str(d.answer, `${at}.answer`),
@@ -415,6 +404,10 @@ function bool(v: unknown, at: string): boolean {
   if (typeof v !== 'boolean') throw new WorkflowRunFileError(at, 'expected a boolean');
   return v;
 }
+function count(v: unknown, at: string): number {
+  if (!Number.isInteger(v) || (v as number) < 0) throw new WorkflowRunFileError(at, 'expected a non-negative integer');
+  return v as number;
+}
 function oneOf<T extends string>(v: unknown, values: readonly T[], at: string): T {
   if (typeof v !== 'string' || !(values as readonly string[]).includes(v)) {
     throw new WorkflowRunFileError(at, `expected one of ${values.join(' | ')}, got ${JSON.stringify(v)}`);
@@ -425,17 +418,16 @@ function oneOf<T extends string>(v: unknown, values: readonly T[], at: string): 
 // ── a new file ────────────────────────────────────────────────────────────────
 
 /**
- * The file of a NEW run, before the planning role: empty skeleton, no
- * `waiting`, no decisions, `done: false`, `reviewRound: 0`, `settings` the
- * values copied at start (M66 `vhzwphy5`).
+ * The file of a NEW run, before its first node: `cursor: null`, `nodes: {}`,
+ * no `waiting`, no decisions, `done: false`, `settings` the values copied at
+ * start (M66 `vhzwphy5`).
  */
 export function newWorkflowRunFile(args: {
   id: string;
-  /** 2.1.129: the Workflow project; the declaration's name when not given. */
-  workflowProject?: string;
+  /** 2.1.129: the Workflow project whose description the run executes. */
+  workflowProject: string;
   /** 2.1.129: the release whose marker holds the description, or a draft's copy of it. */
   source?: { release: string; releaseSha: string } | { draft: true; description: Record<string, unknown> };
-  workflow: string;
   input: WorkflowRunFile['input'];
   createdBy: string;
   baseSha: string;
@@ -446,60 +438,86 @@ export function newWorkflowRunFile(args: {
   return {
     $schemaVersion: WORKFLOW_RUN_SCHEMA_VERSION,
     id: args.id,
-    workflowProject: args.workflowProject ?? args.workflow,
+    workflowProject: args.workflowProject,
     ...(args.source && 'draft' in args.source
       ? { draft: true as const, description: { ...args.source.description } }
       : { release: args.source?.release ?? '', releaseSha: args.source?.releaseSha ?? '' }),
-    workflow: args.workflow,
     input: { ...args.input },
     createdAt: (args.now ?? new Date()).toISOString(),
     createdBy: args.createdBy,
     baseSha: args.baseSha,
     settings: { ...args.settings },
-    done: false,
-    reviewRound: 0,
-    steps: [],
+    cursor: null,
+    nodes: {},
     waiting: null,
     decisions: [],
+    done: false,
   };
 }
 
 // ── the two layers ────────────────────────────────────────────────────────────
 
 /**
- * The file reduced to its DURABLE layer (M66 `1pt9rpzs`): committed steps stay
- * as they were; every other step is back to `pending`, from scratch — round 0,
- * no base sha, no result, no findings, every part `pending`. 2.1.116: the
- * `waiting` of every reason stays (the commit `waiting`, M66 `g7e2ozoz`);
- * `reviewRound` is a round, so it is back to 0, and `treeSnapshot` goes
- * (2.1.121). The skeleton, `settings`,
- * `decisions` and `done` are untouched. With `committedSteps` given, a step
- * `committed` in the file whose commit is not among them (its commit failed)
- * is back to `pending` too — unless it is `committedEmpty` (2.1.122): such a step has
- * no commit of its own by design. Pure.
+ * The file reduced to its DURABLE layer (M66 `1pt9rpzs`): every `done`
+ * instance stays as it is, with its result; an instance not `done` keeps only
+ * its frozen list (`items`), the rest of it — and every instance in progress
+ * without one — goes. `cursor`, `waiting` of every reason, `decisions`,
+ * `endReason` and `done` are untouched; `treeSnapshot` goes. Pure.
  */
-export function durableLayer(file: WorkflowRunFile, committedSteps?: ReadonlySet<string>): WorkflowRunFile {
+export function durableLayer(file: WorkflowRunFile): WorkflowRunFile {
   const copy = parseWorkflowRunFile(serializeWorkflowRunFile(file));
-  const reset = (s: WorkflowStep): WorkflowStep =>
-    s.status === 'committed' && (!committedSteps || s.committedEmpty === true || committedSteps.has(s.id))
-      ? s
-      : {
-          ...s,
-          status: 'pending',
-          round: 0,
-          baseSha: null,
-          result: null,
-          findings: [],
-          ...(s.parts ? { parts: s.parts.map((p) => ({ ...p, status: 'pending' as const })) } : {}),
-        };
-  copy.steps = copy.steps.map((n) => (isWorkflowGroup(n) ? { ...n, steps: n.steps.map(reset) } : reset(n)));
-  copy.reviewRound = 0;
+  const nodes: Record<WorkflowInstancePath, WorkflowNodeInstanceState> = {};
+  for (const [p, n] of Object.entries(copy.nodes)) {
+    if (n.status === 'done') nodes[p] = n;
+    else if (n.items !== undefined) nodes[p] = { status: n.status, items: n.items };
+  }
+  copy.nodes = nodes;
   // 2.1.121 (M66 `vhzwphy5`): the tree snapshot is working layer only.
   delete copy.treeSnapshot;
   return copy;
 }
 
-/** The first step, in plan order, that is not `committed` — where a resume starts; `null` when every step is. */
-export function firstUncommittedStep(file: WorkflowRunFile): WorkflowStep | null {
-  return workflowStepsInOrder(file.steps).find((s) => s.status !== 'committed') ?? null;
+/**
+ * Where a resume from the durable layer starts (M66 `1pt9rpzs`): it repeats
+ * from its start the iteration of the container the cursor stood in. Every
+ * instance of that iteration ({@link containerIterationOf}), `done` ones too,
+ * is dropped and the cursor is set to the iteration's path (`stages[1]`), from
+ * which the loop enters the iteration's first node again. With the cursor in
+ * the top-level graph the cursor's own instance is dropped unless it is
+ * `done`, and the cursor stays. A file without a cursor is returned as is.
+ * The containers holding the iteration keep their state (a `forEach` its
+ * frozen list). An iteration whose container has no instance in `nodes` (a
+ * `loop` in progress has no durable state, so {@link durableLayer} drops it
+ * with its `round`) cannot be restarted on its own: the restart moves out to
+ * the iteration holding that container (`stages[1]` for a cursor at
+ * `stages[1]/review[2]/auditor`), and in the top-level graph to the container
+ * itself, dropping everything under it. `waiting` and `decisions` are
+ * untouched: the answer's effect follows M66 `2cfcivj6`. Pure.
+ */
+export function restartCursorIteration(file: WorkflowRunFile): WorkflowRunFile {
+  const copy = parseWorkflowRunFile(serializeWorkflowRunFile(file));
+  const cursor = copy.cursor;
+  if (cursor === null) return copy;
+  let iteration = containerIterationOf(cursor);
+  while (iteration !== null) {
+    const container = iteration.replace(/\[\d+\]$/, '');
+    if (copy.nodes[container] !== undefined) break;
+    const outer = containerIterationOf(container);
+    if (outer === null) {
+      // The container stands in the top-level graph and has no state: it starts again from scratch.
+      for (const p of Object.keys(copy.nodes)) {
+        if (isWithin(p, container) || p.startsWith(`${container}[`)) delete copy.nodes[p];
+      }
+      copy.cursor = container;
+      return copy;
+    }
+    iteration = outer;
+  }
+  if (iteration === null) {
+    if (copy.nodes[cursor] && copy.nodes[cursor]!.status !== 'done') delete copy.nodes[cursor];
+    return copy;
+  }
+  for (const p of Object.keys(copy.nodes)) if (isWithin(p, iteration)) delete copy.nodes[p];
+  copy.cursor = iteration;
+  return copy;
 }

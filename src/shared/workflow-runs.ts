@@ -75,22 +75,32 @@ export interface WorkflowRunPin {
  */
 export const WORKFLOW_RUN_SCHEMA_VERSION = 3 as const;
 
-/** The engine's own reasons of `waiting` (M66 `2cfcivj6`); a workflow adds its own in `Powody waiting`. */
 /**
- * 2.1.114: `role-question` — a role asked a question in its turn (the built-in
- * question tool or an MCP elicitation); the loop aborted the turn and waits
- * with the question's text (M66 `4wjznbrz`).
+ * The engine's own reasons of `waiting` (M66 `2cfcivj6`, code-snippet
+ * `plik-przebiegu-workflow`); a `wait` node of the description adds its own
+ * `reason`. 2.1.129: a gate is no engine reason any more — it is a `wait` node
+ * with its own reason; `no-changes` and `checks-failed` join the list.
+ * `role-question` — a role asked a question in its turn (the built-in question
+ * tool or an MCP elicitation); the loop aborted the turn and waits with the
+ * question's text (M66 `4wjznbrz`).
  */
-export const WORKFLOW_ENGINE_WAITING_REASONS = ['gate', 'max-rounds', 'unclear-state', 'no-valid-result', 'role-question'] as const;
+export const WORKFLOW_ENGINE_WAITING_REASONS = [
+  'max-rounds',
+  'unclear-state',
+  'no-valid-result',
+  'role-question',
+  'no-changes',
+  'checks-failed',
+] as const;
 export type WorkflowEngineWaitingReason = (typeof WORKFLOW_ENGINE_WAITING_REASONS)[number];
 
-/** The statuses of a step's envelope. */
-export const WORKFLOW_STEP_STATUSES = ['pending', 'writing', 'assessing', 'committed'] as const;
-export type WorkflowStepStatus = (typeof WORKFLOW_STEP_STATUSES)[number];
-
-/** The statuses of a part (level `część`). */
-export const WORKFLOW_PART_STATUSES = ['pending', 'done'] as const;
-export type WorkflowPartStatus = (typeof WORKFLOW_PART_STATUSES)[number];
+/**
+ * 2.1.129 (M66 `vhzwphy5`): the statuses of a node instance in `nodes`. An
+ * instance is `pending` before it starts (a `loop` before its first round),
+ * `running` while it runs or waits, `done` when it ended.
+ */
+export const WORKFLOW_NODE_INSTANCE_STATUSES = ['pending', 'running', 'done'] as const;
+export type WorkflowNodeInstanceStatus = (typeof WORKFLOW_NODE_INSTANCE_STATUSES)[number];
 
 /**
  * The derived state of a run (M66 `wkck84tf`): `done` when the file has
@@ -112,16 +122,9 @@ export const TRAILER_DONE = 'C4s-Done';
 export const STEP_BASE = 'base';
 /** 2.1.121 (M66 `g7e2ozoz`): the start commit — the whole project of the run, before the planning role. */
 export const STEP_START = 'start';
-export const STEP_PLAN = 'plan';
 export const STEP_CLOSE = 'close';
 /** 2.1.116 (M66 `g7e2ozoz`): the commit of a `waiting` that does not enter a step commit — the run file alone. */
 export const STEP_WAITING = 'waiting';
-/**
- * 2.1.122 (M65 `zz8f1kjj`, node `auditCommit`): the commit after the whole assessment that led
- * on, when the declaration asks for one ({@link import('../server/workflows/declaration.js').WorkflowStepRun}).
- * The value is the whole assessment's position, an id no step may take.
- */
-export const STEP_WHOLE = 'review';
 /** 2.1.122 (M66 `st109le9`, `qkwk4tui`): the `endReason` of a run whose gate was rejected. */
 export const END_REASON_STOPPED_AT_GATE = 'stopped-at-gate';
 
@@ -155,74 +158,45 @@ export interface WorkflowRunInput {
   path: string;
 }
 
-/** A place in the skeleton: the step, optionally its part. */
-export interface WorkflowPosition {
-  step: string;
-  part?: string;
-}
+/**
+ * 2.1.129 (M66 `vhzwphy5`): the path of a node instance — the key of `nodes`,
+ * the `cursor`, `waiting.at` and `decisions[].at`. Node ids joined by `/`; an
+ * iteration of a container carries its index in brackets (`stages[1]/executor`).
+ */
+export type WorkflowInstancePath = string;
 
-/** A finding on a step: from an assessing role, `user` or `check`. */
+/**
+ * A finding: from an assessing role, `user` or `check`. A finding of a
+ * `checks` instance names the command (`id`) and its exit code (`exit`).
+ */
 export interface WorkflowFinding {
   from: string;
   text: string;
-}
-
-/** A part (level `część`): its id, the workflow's own fields and its status. */
-export interface WorkflowPart {
-  id: string;
-  status: WorkflowPartStatus;
-  /** The workflow's own fields of a part (`Pola kroku`). */
-  fields: Record<string, unknown>;
+  id?: string;
+  exit?: number;
 }
 
 /**
- * A step (level `krok`): the workflow's own fields, the optional parts and the
- * envelope the engine adds — `id`, `status`, `round`, `baseSha`, `result`,
- * `findings[]` (M66 `vhzwphy5`).
+ * 2.1.129 (M66 `vhzwphy5`, code-snippet `plik-przebiegu-workflow`): the state
+ * of one node instance in `nodes`. Every instance has `status` and, once a
+ * role or the engine gave one, `result`; a `forEach` instance carries its
+ * frozen list `items`, a `loop` instance its `round` and its count of
+ * `repeats`, a `checks` instance its `findings[]`, a `context-agent` instance
+ * the `attempt` of its sub-thread.
  */
-export interface WorkflowStep {
-  id: string;
-  title?: string;
-  /** The workflow's own fields of a step (`Pola kroku`). */
-  fields: Record<string, unknown>;
-  parts?: WorkflowPart[];
-  status: WorkflowStepStatus;
-  round: number;
-  /** HEAD when the step entered `writing`; `null` before. */
-  baseSha: string | null;
-  /** The last accepted result of the writing role; `null` before. */
-  result: Record<string, unknown> | null;
-  findings: WorkflowFinding[];
-  /**
-   * 2.1.122 (M65 `zz8f1kjj`): `true` when the step is `committed` through its commit node's
-   * port `empty` — its turn changed no file, so it has no commit of its own in history.
-   * Absent otherwise.
-   */
-  committedEmpty?: boolean;
-}
-
-/** A group (level `grupa`): an id, a title, its own fields and its steps. */
-export interface WorkflowGroup {
-  id: string;
-  title?: string;
-  fields: Record<string, unknown>;
-  steps: WorkflowStep[];
-}
-
-/** A top-level entry of `steps`: a group when the workflow has the level `grupa`, a step otherwise. */
-export type WorkflowStepNode = WorkflowGroup | WorkflowStep;
-
-export function isWorkflowGroup(node: WorkflowStepNode): node is WorkflowGroup {
-  return Array.isArray((node as WorkflowGroup).steps) && (node as Partial<WorkflowStep>).status === undefined;
-}
-
-/** The steps of the skeleton in plan order, groups flattened. */
-export function workflowStepsInOrder(nodes: readonly WorkflowStepNode[]): WorkflowStep[] {
-  return nodes.flatMap((n) => (isWorkflowGroup(n) ? n.steps : [n]));
+export interface WorkflowNodeInstanceState {
+  status: WorkflowNodeInstanceStatus;
+  result?: Record<string, unknown> | null;
+  items?: unknown[];
+  round?: number;
+  repeats?: number;
+  findings?: WorkflowFinding[];
+  attempt?: number;
 }
 
 export interface WorkflowWaiting {
-  at: WorkflowPosition;
+  /** 2.1.129: the path of the instance that waits. */
+  at: WorkflowInstancePath;
   since: string;
   /** An engine reason ({@link WORKFLOW_ENGINE_WAITING_REASONS}) or one of the workflow's own. */
   reason: string;
@@ -231,7 +205,8 @@ export interface WorkflowWaiting {
 
 /** One answer of a person to a `waiting` (M66 `2cfcivj6`). */
 export interface WorkflowDecision {
-  at: WorkflowPosition;
+  /** 2.1.129: the path of the instance whose `waiting` was answered. */
+  at: WorkflowInstancePath;
   reason?: string;
   question: string;
   answer: string;
@@ -256,12 +231,6 @@ export interface WorkflowRunFile {
   draft?: true;
   /** 2.1.129: the draft run's copy of the description, frozen at start. Absent in a run on a release. */
   description?: Record<string, unknown>;
-  /**
-   * The engine declaration that executes the description (the loop is still
-   * declaration-driven): matched at start by the description's input kind and
-   * commit repository.
-   */
-  workflow: string;
   input: WorkflowRunInput;
   createdAt: string;
   createdBy: string;
@@ -270,10 +239,18 @@ export interface WorkflowRunFile {
    * the start commit, which is the run's base and not part of its change.
    */
   baseSha: string;
-  /** The values of the keys named in `Przebieg kroku`, copied at start. */
+  /**
+   * The value of every key of the description's `settings` declaration, chosen
+   * at start or its `default`, and the run's command set under `commands`.
+   */
   settings: Record<string, unknown>;
-  done: boolean;
-  reviewRound: number;
+  /**
+   * 2.1.129 (M66 `vhzwphy5`): the path of the instance that runs or waits;
+   * `null` before the first node and after the end.
+   */
+  cursor: WorkflowInstancePath | null;
+  /** 2.1.129: the node instances — instance path → its state. */
+  nodes: Record<WorkflowInstancePath, WorkflowNodeInstanceState>;
   /**
    * 2.1.121 (M66 `vhzwphy5`): the snapshot of the tree before the turn that
    * ends with a commit — repository-relative path changed against HEAD or
@@ -284,20 +261,14 @@ export interface WorkflowRunFile {
    */
   treeSnapshot?: Record<string, string> | null;
   /**
-   * 2.1.121 (M65 `1wchm3xq`): the accepted result of the whole assessment whose
-   * verdict led on (`dalej`) — written before the close commit, so the report
-   * can name the verdict and its findings. Absent — no whole assessment ran.
-   */
-  wholeResult?: Record<string, unknown> | null;
-  /**
    * 2.1.122 (M66 `st109le9`): why a `done` run ended — the `reason` of the `end` node it reached
    * (`stopped-at-gate` after a rejected gate, the workflow's own reason at closing). Absent — the
    * run ended without a reason.
    */
   endReason?: string | null;
-  steps: WorkflowStepNode[];
   waiting: WorkflowWaiting | null;
   decisions: WorkflowDecision[];
+  done: boolean;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -400,10 +371,6 @@ export interface WorkflowRunReportView {
   conflicts: string[];
 }
 
-/** A step of the detail: the file's step plus the SHA of its commit, found by the trailers (`null` until `committed`). */
-export type WorkflowRunDetailStep = WorkflowStep & { commitSha: string | null };
-export type WorkflowRunDetailGroup = Omit<WorkflowGroup, 'steps'> & { steps: WorkflowRunDetailStep[] };
-
 /**
  * A role thread of a run (ui-view `workflow-run-page`): a chat thread whose
  * `workflow_step_pin.runPath` is this run's file. The run file carries no
@@ -419,8 +386,7 @@ export interface WorkflowRunRoleThread {
 }
 
 /** The body's `data` of `GET /api/workflow-runs/:id`. */
-export interface WorkflowRunDetail extends Omit<WorkflowRunFile, 'steps'> {
-  steps: Array<WorkflowRunDetailGroup | WorkflowRunDetailStep>;
+export interface WorkflowRunDetail extends WorkflowRunFile {
   state: WorkflowRunState;
   /**
    * 2.1.114 (`get-api-workflow-runs-id`): the run's workflow thread on this

@@ -8,9 +8,13 @@ import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import { stepResultsReport } from './report.js';
 import { buildWorkflowRegistry, findWorkflow, workflowDeclarationProblems } from './registry.js';
 import {
+  WorkflowRunFileError,
+  WorkflowRunUnsupportedError,
+  containerIterationOf,
   durableLayer,
   newWorkflowRunFile,
   parseWorkflowRunFile,
+  restartCursorIteration,
   serializeWorkflowRunFile,
   workflowRunIdOfPath,
   workflowRunRelPath,
@@ -86,7 +90,8 @@ describe('run file (M66 vhzwphy5)', () => {
   const base = () =>
     newWorkflowRunFile({
       id: 'plan-a',
-      workflow: 'demo-flow',
+      workflowProject: 'demo-flow',
+      source: { release: '1.0.0', releaseSha: 'marker' },
       input: { kind: 'plan', projectId: 'app-spec', path: 'plan-a.md' },
       createdBy: 'user',
       baseSha: 'abc',
@@ -100,60 +105,133 @@ describe('run file (M66 vhzwphy5)', () => {
     expect(() => workflowRunRelPath('../x')).toThrow(/WORKFLOW_RUN_ID_INVALID/);
   });
 
-  it('round-trips in the snippet key order and keeps the workflow’s own step fields', () => {
+  /** The graph state of the snippet `plik-przebiegu-workflow`: stage 0 done, the cursor in stage 1. */
+  const midRun = () => {
     const file = base();
-    file.steps = [
-      {
-        id: 'g1',
-        title: 'Group',
-        fields: {},
-        steps: [
-          { id: 's1', title: 'Step', fields: { sections: ['a'] }, status: 'committed', round: 1, baseSha: 'abc', result: { status: 'finished' }, findings: [] },
-          { id: 's2', fields: {}, status: 'writing', round: 2, baseSha: 'def', result: null, findings: [{ from: 'reviewer', text: 'fix' }] },
-        ],
-      },
-    ];
-    const text = serializeWorkflowRunFile(file);
-    expect(Object.keys(JSON.parse(text))).toEqual([
-      '$schemaVersion', 'id', 'workflow', 'input', 'createdAt', 'createdBy', 'baseSha', 'settings', 'done', 'reviewRound', 'steps', 'waiting', 'decisions',
-    ]);
-    expect(serializeWorkflowRunFile(parseWorkflowRunFile(text))).toBe(text);
+    file.cursor = 'stages[1]/executor';
+    file.nodes = {
+      planner: { status: 'done', result: { status: 'finished', stages: [{ title: 'a' }, { title: 'b' }] } },
+      stages: { status: 'running', items: [{ title: 'a' }, { title: 'b' }] },
+      'stages[0]/executor': { status: 'done', result: { status: 'finished', summary: '…' } },
+      'stages[0]/stageCommit': { status: 'done' },
+      'stages[1]/executor': { status: 'done', result: { status: 'finished' } },
+      'stages[1]/stageCommit': { status: 'running', attempt: 1 },
+      review: { status: 'pending', round: 0, repeats: 0 },
+      checksAfterBuild: { status: 'done', findings: [{ from: 'check', id: 'typecheck', exit: 2, text: 'out' }] },
+    };
+    return file;
+  };
+
+  it('[section:vhzwphy5] a new run starts with `cursor: null` and empty `nodes`', () => {
+    const file = base();
+    expect(file.cursor).toBeNull();
+    expect(file.nodes).toEqual({});
+    expect(file).not.toHaveProperty('steps');
+    expect(file).not.toHaveProperty('workflow');
   });
 
-  it('[section:1wchm3xq] 2.1.121: the whole assessment\'s result that led on round-trips as `wholeResult` and stays in the durable layer', () => {
-    const file = base();
-    file.wholeResult = { verdict: 'complete', findings: [] };
+  it('[section:vhzwphy5] round-trips in the snippet key order, with the graph state and instance paths', () => {
+    const file = midRun();
+    file.waiting = { at: 'stages[1]/stageCommit', since: 'now', reason: 'checks-failed', question: '?' };
+    file.decisions = [{ at: 'stages[0]/executor', reason: 'role-question', question: 'q', answer: 'a', answeredAt: 't', answeredBy: 'user' }];
     const text = serializeWorkflowRunFile(file);
-    expect(JSON.parse(text).wholeResult).toEqual({ verdict: 'complete', findings: [] });
-    expect(parseWorkflowRunFile(text).wholeResult).toEqual({ verdict: 'complete', findings: [] });
-    expect(durableLayer(file).wholeResult).toEqual({ verdict: 'complete', findings: [] });
-    // A file without one carries no key.
-    expect(JSON.parse(serializeWorkflowRunFile(base()))).not.toHaveProperty('wholeResult');
+    expect(Object.keys(JSON.parse(text))).toEqual([
+      '$schemaVersion', 'id', 'workflowProject', 'release', 'releaseSha', 'input', 'createdAt', 'createdBy', 'baseSha', 'settings',
+      'cursor', 'nodes', 'waiting', 'decisions', 'endReason', 'done',
+    ]);
+    const parsed = parseWorkflowRunFile(text);
+    expect(parsed.nodes).toEqual(file.nodes);
+    expect(parsed.waiting?.at).toBe('stages[1]/stageCommit');
+    expect(parsed.decisions[0]!.at).toBe('stages[0]/executor');
+    expect(serializeWorkflowRunFile(parsed)).toBe(text);
+  });
+
+  it('[section:vhzwphy5] a version-3 file of the step model — with `steps` or without `nodes` — is WORKFLOW_RUN_UNSUPPORTED', () => {
+    const raw = JSON.parse(serializeWorkflowRunFile(base()));
+    const withSteps = { ...raw, steps: [] };
+    expect(() => parseWorkflowRunFile(JSON.stringify(withSteps))).toThrow(WorkflowRunUnsupportedError);
+    const { nodes: _nodes, ...withoutNodes } = raw;
+    expect(() => parseWorkflowRunFile(JSON.stringify(withoutNodes))).toThrow(WorkflowRunUnsupportedError);
+    expect(() => parseWorkflowRunFile(JSON.stringify({ ...raw, $schemaVersion: 2 }))).toThrow(/WORKFLOW_RUN_UNSUPPORTED/);
+  });
+
+  it('[section:vhzwphy5] refuses an instance of an unknown status and a key or an `at` that is not an instance path', () => {
+    const raw = JSON.parse(serializeWorkflowRunFile(base()));
+    expect(() => parseWorkflowRunFile(JSON.stringify({ ...raw, nodes: { planner: { status: 'writing' } } }))).toThrow(WorkflowRunFileError);
+    expect(() => parseWorkflowRunFile(JSON.stringify({ ...raw, nodes: { 'a//b': { status: 'done' } } }))).toThrow(WorkflowRunFileError);
+    expect(() =>
+      parseWorkflowRunFile(JSON.stringify({ ...raw, waiting: { at: { step: 's1' }, since: '', reason: 'gate', question: '' } })),
+    ).toThrow(WorkflowRunFileError);
   });
 
   it('[ac-plik-przebiegu-nie-zawiera-identyfika] never carries a thread id', () => {
     const raw = JSON.parse(serializeWorkflowRunFile(base()));
-    raw.steps = [{ id: 's1', status: 'pending', round: 0, baseSha: null, result: null, findings: [], threadId: 't-1' }];
+    raw.nodes = { planner: { status: 'running', threadId: 't-1' } };
     expect(serializeWorkflowRunFile(parseWorkflowRunFile(JSON.stringify(raw)))).not.toMatch(/threadId|t-1/);
   });
 
-  it('[section:1pt9rpzs] reduces to the durable layer: uncommitted steps from scratch, a `waiting` of every reason kept', () => {
-    const file = base();
-    file.steps = [{ id: 's1', fields: {}, status: 'assessing', round: 2, baseSha: 'x', result: { a: 1 }, findings: [{ from: 'user', text: 'y' }] }];
-    file.waiting = { at: { step: 's1' }, since: 'now', reason: 'max-rounds', question: '?' };
+  it('[section:1pt9rpzs] reduces to the durable layer: done instances with results and frozen lists stay, a `waiting` of every reason kept', () => {
+    const file = midRun();
+    file.waiting = { at: 'stages[1]/stageCommit', since: 'now', reason: 'max-rounds', question: '?' };
+    file.treeSnapshot = { 'a.ts': 'x' };
     const durable = durableLayer(file);
-    expect(durable.steps[0]).toMatchObject({ status: 'pending', round: 0, baseSha: null, result: null, findings: [] });
+    expect(Object.keys(durable.nodes)).toEqual(['planner', 'stages', 'stages[0]/executor', 'stages[0]/stageCommit', 'stages[1]/executor', 'checksAfterBuild']);
+    expect(durable.nodes.planner).toEqual(file.nodes.planner);
+    expect(durable.nodes.stages).toEqual({ status: 'running', items: [{ title: 'a' }, { title: 'b' }] });
+    expect(durable.nodes.checksAfterBuild).toEqual(file.nodes.checksAfterBuild);
+    expect(durable.cursor).toBe('stages[1]/executor');
     expect(durable.waiting).toEqual(file.waiting);
+    expect(durable).not.toHaveProperty('treeSnapshot');
   });
 
-  it('[section:1pt9rpzs] a step `committed` in the file but without its commit is back to `pending` in the durable layer', () => {
-    const file = base();
-    file.steps = [
-      { id: 's1', fields: {}, status: 'committed', round: 1, baseSha: 'a', result: null, findings: [] },
-      { id: 's2', fields: {}, status: 'committed', round: 1, baseSha: 'b', result: null, findings: [] },
-    ];
-    const durable = durableLayer(file, new Set(['s1']));
-    expect(durable.steps.map((s) => (s as { status: string }).status)).toEqual(['committed', 'pending']);
+  it('[section:1pt9rpzs] a resume repeats from its start the iteration of the container the cursor stood in', () => {
+    expect(containerIterationOf('stages[1]/executor')).toBe('stages[1]');
+    expect(containerIterationOf('stages[1]/review[2]/auditor')).toBe('stages[1]/review[2]');
+    expect(containerIterationOf('planner')).toBeNull();
+
+    const restarted = restartCursorIteration(durableLayer(midRun()));
+    expect(restarted.cursor).toBe('stages[1]');
+    expect(Object.keys(restarted.nodes)).toEqual(['planner', 'stages', 'stages[0]/executor', 'stages[0]/stageCommit', 'checksAfterBuild']);
+
+    const top = base();
+    top.cursor = 'planner';
+    top.nodes = { planner: { status: 'running', attempt: 1 } };
+    const atTop = restartCursorIteration(top);
+    expect(atTop.cursor).toBe('planner');
+    expect(atTop.nodes).toEqual({});
+  });
+
+  it('[section:1pt9rpzs] a cursor in an iteration of a `loop` nested in a `forEach` restarts the outer iteration, the loop having no durable state', () => {
+    const file = midRun();
+    file.cursor = 'stages[1]/review[2]/auditor';
+    file.nodes = {
+      ...file.nodes,
+      'stages[1]/review': { status: 'running', round: 2 },
+      'stages[1]/review[1]/auditor': { status: 'done', result: { verdict: 'changes' } },
+      'stages[1]/review[2]/auditor': { status: 'running', attempt: 1 },
+    } as typeof file.nodes;
+    const durable = durableLayer(file);
+    expect(durable.nodes).not.toHaveProperty(['stages[1]/review']);
+    const restarted = restartCursorIteration(durable);
+    expect(restarted.cursor).toBe('stages[1]');
+    expect(Object.keys(restarted.nodes).filter((p) => p.startsWith('stages[1]'))).toEqual([]);
+    expect(restarted.nodes.stages).toEqual({ status: 'running', items: [{ title: 'a' }, { title: 'b' }] });
+
+    // Without the durable reduction the loop keeps its state, and only its round restarts.
+    const working = restartCursorIteration(file);
+    expect(working.cursor).toBe('stages[1]/review[2]');
+    expect(working.nodes['stages[1]/review']).toEqual({ status: 'running', round: 2 });
+
+    // A top-level loop without state starts again from the loop itself.
+    const top = base();
+    top.cursor = 'review[2]/auditor';
+    top.nodes = {
+      planner: { status: 'done', result: {} },
+      'review[1]/auditor': { status: 'done', result: {} },
+    } as typeof top.nodes;
+    const atTop = restartCursorIteration(top);
+    expect(atTop.cursor).toBe('review');
+    expect(Object.keys(atTop.nodes)).toEqual(['planner']);
   });
 
   it('a forced new run of the same input gets the first free suffix', () => {
@@ -173,7 +251,7 @@ describe('derived run state (M66 wkck84tf)', () => {
     expect(workflowRunState(run, repo)).toBe('running');
     expect(tryTakeLoopLock(repo, 'r2')).toBe(false);
     releaseLoopLock(repo, 'r1');
-    expect(workflowRunState({ ...run, waiting: { at: { step: 's' }, since: '', reason: 'gate', question: '' } }, repo)).toBe('waiting');
+    expect(workflowRunState({ ...run, waiting: { at: 's', since: '', reason: 'max-rounds', question: '' } }, repo)).toBe('waiting');
     expect(workflowRunState({ ...run, done: true }, repo)).toBe('done');
   });
 
