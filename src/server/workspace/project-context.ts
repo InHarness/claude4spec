@@ -167,6 +167,8 @@ import {
 } from '../workflow-description/workflow-description.js';
 import { buildWorkflowDescriptionToolsServer, type WorkflowDescriptionToolsFactory } from '../mcp/workflow-description-tools.js';
 import { workflowsRouter } from '../routes/workflows.js';
+import { workflowTemplatesRouter } from '../routes/workflow-templates.js';
+import { workflowTemplates } from '../workflow-templates/workflow-templates.js';
 import { workflowCandidates, workflowDescriptionSource, type WorkflowCandidateSourceDeps } from '../workflows/workflow-candidates.js';
 import { codeSpecProjectsRouter } from '../routes/code-spec-projects.js';
 import { runsRouter } from '../routes/runs.js';
@@ -2294,6 +2296,10 @@ async function buildInner(
   // 2.1.129 (M70 `3qm86zd4`, `oo6ingwv`): `/api/workflow-description` — the graph
   // view's read of the description, only with a root of kind `workflow`.
   if (workflowDescription) router.use('/workflow-description', workflowDescriptionRouter(workflowDescription));
+  // 2.1.129 (M69 `73k5v6k4`): `/api/workflow-templates` — the process-wide template
+  // catalog and the import into the description of the root of kind `workflow`.
+  // Mounted in every project: without that root the import is `404 WORKFLOW_ROOT_MISSING`.
+  router.use('/workflow-templates', workflowTemplatesRouter(workflowTemplates(cwd, workflowRoot)));
   // 2.1.129 (M66 `j50xaclv`, endpoint `get-api-workflows`): `/api/workflows` — the
   // list of the workspace's workflows, in every project: each Workflow project is
   // a candidate everywhere, read from its latest release per request (no cache),

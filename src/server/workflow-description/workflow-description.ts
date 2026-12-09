@@ -38,6 +38,7 @@ import {
   WORKFLOW_DESCRIPTION_CONFLICT,
   WORKFLOW_DESCRIPTION_NOT_JSON,
 } from './workflow-description-tools-schema.js';
+import { WORKFLOW_DESCRIPTION_EXISTS } from '../workflow-templates/templates-schema.js';
 import { workflowDescriptionFileName, type RegistryRoot } from '../../shared/root-kinds.js';
 
 /** One rule error of the description: `path` names a node or a field, `message` is in English. */
@@ -229,11 +230,44 @@ export async function updateWorkflowDescription(
         currentHash,
       );
     }
-    await fs.mkdir(dir, { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, input.content, 'utf8');
-    await fs.rename(tmp, file);
+    await writeWhole(dir, file, input.content);
     return { hash: workflowDescriptionHash(input.content), errors: workflowDescriptionErrors(parsed) };
+  });
+}
+
+/** Writes the whole description file: a temporary file renamed over it. */
+async function writeWhole(dir: string, file: string, content: string): Promise<void> {
+  await fs.mkdir(dir, { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, content, 'utf8');
+  await fs.rename(tmp, file);
+}
+
+/**
+ * Creates the description file of the root of kind `workflow` with `content`,
+ * only while the project has none — the write of `import_workflow_template`.
+ * It runs in the same per-file queue as {@link updateWorkflowDescription}, so
+ * the existence check and the write are one step against the agent's write as
+ * well. A file already on disk is refused with `WORKFLOW_DESCRIPTION_EXISTS`
+ * and left as it is.
+ */
+export async function createWorkflowDescription(
+  cwd: string,
+  root: Pick<RegistryRoot, 'dir'>,
+  content: string,
+): Promise<{ hash: string }> {
+  const dir = path.resolve(cwd, root.dir);
+  const file = path.join(dir, workflowDescriptionFileName());
+  return serialized(file, async () => {
+    if ((await readCurrent(file)) !== null) {
+      throw new DomainError(
+        WORKFLOW_DESCRIPTION_EXISTS,
+        'this project already has a workflow description',
+        'ask the workflow editor agent to change the description; the import does not overwrite it',
+      );
+    }
+    await writeWhole(dir, file, content);
+    return { hash: workflowDescriptionHash(content) };
   });
 }
 

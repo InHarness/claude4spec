@@ -15,8 +15,9 @@
  *
  * States: `loading`; `empty` — no description file: the view leaves room for
  * the contribution of the Workflow project type's module (`emptyContent`) and
- * brings no action of its own; `invalid-json` — the parser's message instead of
- * the graph.
+ * brings no action of its own; the mounts of the view hand it M69's template
+ * choice (`WorkflowTemplatePicker`: the catalog's templates and „Empty
+ * workflow”); `invalid-json` — the parser's message instead of the graph.
  *
  * Query `['workflow-description']` (`GET /api/workflow-description`),
  * invalidated by a `file:changed` in the root of kind `workflow`

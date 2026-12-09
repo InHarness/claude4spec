@@ -126,6 +126,16 @@ export const STATUS_FOR_CODE: Record<string, number> = {
    */
   WORKFLOW_DESCRIPTION_CONFLICT: 409,
   /**
+   * 2.1.129 (M69, spec-operation `import-workflow-template`) — the import into
+   * a project that already has `workflow.json` (409: a state of the project,
+   * the file is left as it is), a slug outside the template catalog and a
+   * project without a root of kind `workflow` (404). `INVALID_ARGUMENT` takes
+   * the discovery table's 400.
+   */
+  WORKFLOW_DESCRIPTION_EXISTS: 409,
+  WORKFLOW_TEMPLATE_NOT_FOUND: 404,
+  WORKFLOW_ROOT_MISSING: 404,
+  /**
    * 0.2.13 (M02) — the page WRITE operations' own two codes.
    *
    * Both were already produced by `routes/pages.ts`, hand-rolled into a literal

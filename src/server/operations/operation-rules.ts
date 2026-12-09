@@ -34,6 +34,9 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
   update_workflow_description: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'destructive-declared' }, { id: 'operation-only-write' }],
   // 2.1.129 (M66 `j50xaclv`) — the list of the workspace's workflows.
   list_workflows: [{ id: 'echo-free' }, { id: 'explicit-addressing' }],
+  // 2.1.129 (M69 `30fesxaa`) — the workflow template catalog and the import.
+  list_workflow_templates: [{ id: 'echo-free', exclusion: 'nie mutuje' }],
+  import_workflow_template: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'operation-only-write' }],
   abort_turn: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
   accept_shadow: [
     { id: 'destructive-declared' },

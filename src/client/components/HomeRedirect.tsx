@@ -7,6 +7,7 @@ import { resolveLandingTarget } from '../lib/landing.js';
 import { hasPagesCapability, hasWorkflowCapability } from '../lib/capabilities.js';
 import { HomeEmptyState, HomeNoPagesState } from './HomeEmptyState.js';
 import { WorkflowGraphView } from './workflow/WorkflowGraphView.js';
+import { WorkflowTemplatePicker } from './workflow/WorkflowTemplatePicker.js';
 
 function promptNewPage() {
   window.dispatchEvent(new CustomEvent('c4s:new-page'));
@@ -51,7 +52,8 @@ export function HomeRedirect() {
     return resolveLandingTarget({ lastPage, roots, pagesTree, lastPageTree, capabilities });
   }, [stillValidatingLastPage, isWorkflow, lastPage, roots, pagesTree, lastPageTree, capabilities]);
   if (isWorkflow) {
-    return <WorkflowGraphView />;
+    // M69: the `empty` state carries the template choice and „Empty workflow”.
+    return <WorkflowGraphView emptyContent={<WorkflowTemplatePicker />} />;
   }
   if (target === undefined) {
     return null;

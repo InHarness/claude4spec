@@ -2035,6 +2035,50 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     kodyBledow: ['INVALID_ARGS'],
     narzedzia: {},
   },
+  // 2.1.129 (M69 `30fesxaa`) — the workflow template catalog.
+  {
+    slug: 'list-workflow-templates',
+    nazwa: 'list_workflow_templates',
+    zasieg: 'workspace',
+    mediacja: 'direct',
+    internal: 'n/a',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'direct',
+    powody: {
+      internal: 'szablon wybiera człowiek w stanie pustym grafu; agent edytora workflowu pisze opis od zera albo zmienia zaimportowany',
+      cli: 'import szablonu jest krokiem zakładania projektu w interfejsie, nie w terminalu',
+      mcp: 'zewnętrzny harness nie zakłada projektów Workflow w v1',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'echo-free', wykluczenie: 'nie mutuje' }],
+    kodyBledow: ['n/d'],
+    narzedzia: {},
+  },
+  // 2.1.129 (M69 `30fesxaa`) — the import of a template into the Workflow project.
+  {
+    slug: 'import-workflow-template',
+    nazwa: 'import_workflow_template',
+    zasieg: 'project',
+    mediacja: 'human-mediated',
+    internal: 'n/a',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'direct',
+    powody: {
+      internal: 'agent edytora workflowu tworzy opis operacją zapisu opisu; wybór szablonu jest decyzją autora w stanie pustym grafu',
+      cli: 'import szablonu jest krokiem zakładania projektu w interfejsie, nie w terminalu',
+      mcp: 'zewnętrzny harness nie zakłada projektów Workflow w v1',
+    },
+    efekty: ['plik'],
+    idempotencja: 'nie',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'operation-only-write' }],
+    kodyBledow: ['WORKFLOW_DESCRIPTION_EXISTS', 'WORKFLOW_TEMPLATE_NOT_FOUND', 'WORKFLOW_ROOT_MISSING', 'INVALID_ARGUMENT'],
+    narzedzia: {},
+  },
 ];
 
 /** mcp-tool slug → its record's `server` and `name`. */

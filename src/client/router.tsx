@@ -39,6 +39,7 @@ import { BriefDetail } from './components/BriefDetail.js';
 import { WorkflowRunsList } from './components/workflow-runs/WorkflowRunsList.js';
 import { WorkflowRunPage } from './components/workflow-runs/WorkflowRunPage.js';
 import { WorkflowGraphView } from './components/workflow/WorkflowGraphView.js';
+import { WorkflowTemplatePicker } from './components/workflow/WorkflowTemplatePicker.js';
 import { PatchDetail } from './components/PatchDetail.js';
 import { OnboardingPage } from './components/onboarding/OnboardingPage.js';
 import { needsOnboarding } from './components/onboarding/onboardingFlow.js';
@@ -767,7 +768,8 @@ function WorkflowGraphRoute() {
   const { hasWorkflow, loading } = useHasWorkflow();
   if (loading) return null;
   if (!hasWorkflow) return <RouteNotFound />;
-  return <WorkflowGraphView />;
+  // 2.1.129 (M69): the `empty` state carries the template choice and „Empty workflow”.
+  return <WorkflowGraphView emptyContent={<WorkflowTemplatePicker />} />;
 }
 
 function WorkflowRunsRoute() {

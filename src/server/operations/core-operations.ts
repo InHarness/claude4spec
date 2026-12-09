@@ -69,6 +69,7 @@ import { LIST_RUNS_ERROR_CODES } from '../runs/run-list.js';
 import * as CODE from '../code-root/code-tools-schema.js';
 import * as WFD from '../workflow-description/workflow-description-tools-schema.js';
 import { LIST_WORKFLOWS_ERROR_CODES, LIST_WORKFLOWS_SUMMARY } from '../workflows/list-schema.js';
+import * as WFT from '../workflow-templates/templates-schema.js';
 import {
   RUN_WORKFLOW_ERROR_CODES,
   RUN_WORKFLOW_INPUT_SCHEMA,
@@ -3550,6 +3551,71 @@ export function registerCoreOperations(): void {
   registerCodeSpecProjectsOperations();
   registerWorkflowDescriptionOperations();
   registerWorkflowListOperation();
+  registerWorkflowTemplateOperations();
+}
+
+/**
+ * 2.1.129 (M69 `30fesxaa`) — the two operations of the workflow template
+ * catalog, called from the empty state of the graph view, both rendered on
+ * `rest` alone (`/api/workflow-templates`); `internal`, `cli` and `mcp` are
+ * `n/a` with the records' `powody`, verbatim. Owning cores:
+ * `listWorkflowTemplates` and `importWorkflowTemplate`
+ * (`src/server/workflow-templates/workflow-templates.ts`).
+ */
+function registerWorkflowTemplateOperations(): void {
+  const CLI = 'import szablonu jest krokiem zakładania projektu w interfejsie, nie w terminalu';
+  const MCP = 'zewnętrzny harness nie zakłada projektów Workflow w v1';
+  /**
+   * spec-operation `list-workflow-templates`: class `read`, workspace scope,
+   * direct, effect `none`, idempotent, multiplicity batch, no code of its own,
+   * the rule `echo-free` (excluded: it does not mutate).
+   */
+  registerRow({
+    name: 'list_workflow_templates',
+    summary: WFT.LIST_WORKFLOW_TEMPLATES_SUMMARY,
+    scope: 'workspace',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: {},
+    errorCodes: [...WFT.LIST_WORKFLOW_TEMPLATES_ERROR_CODES],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: na(
+        'szablon wybiera człowiek w stanie pustym grafu; agent edytora workflowu pisze opis od zera albo zmienia zaimportowany',
+      ),
+      cli: na(CLI),
+      mcp: na(MCP),
+      rest: direct(),
+    },
+  });
+
+  /**
+   * spec-operation `import-workflow-template`: class `write`, project scope,
+   * human-mediated, effect `file`, not idempotent, single-target, guard `n/d`
+   * (an existing file is a refusal), content `n/d`, the rules `echo-free`,
+   * `error-code-once` and `operation-only-write`.
+   */
+  registerRow({
+    name: 'import_workflow_template',
+    summary: WFT.IMPORT_WORKFLOW_TEMPLATE_SUMMARY,
+    scope: 'project',
+    mediation: 'human-mediated',
+    opClass: 'write',
+    inputSchema: WFT.IMPORT_WORKFLOW_TEMPLATE_INPUT_SCHEMA,
+    errorCodes: [...WFT.IMPORT_WORKFLOW_TEMPLATE_ERROR_CODES],
+    sideEffects: ['file'],
+    contentInput: 'n/a',
+    idempotent: false,
+    channels: {
+      internal: na(
+        'agent edytora workflowu tworzy opis operacją zapisu opisu; wybór szablonu jest decyzją autora w stanie pustym grafu',
+      ),
+      cli: na(CLI),
+      mcp: na(MCP),
+      rest: direct(),
+    },
+  });
 }
 
 /**
