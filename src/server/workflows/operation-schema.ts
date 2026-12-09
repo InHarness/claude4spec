@@ -27,26 +27,41 @@ export const STOP_WORKFLOW_SUMMARY =
   'Stops a running workflow run at the next checkpoint of its loop; a run without a loop in process comes back unchanged.';
 
 /**
- * `run_workflow`: the workflow's name with its input (a new run, `new` for the
- * next run of the same input), or the run's id (a resume), with `answer` for
- * the answer to its `waiting`. Exactly one of `workflow` and `id`.
+ * `run_workflow`: the Workflow project id (`workflowProject`) with its input,
+ * settings and description version (a new run, `new` for the next run of the
+ * same input), or the run's id (a resume), with `answer` for the answer to its
+ * `waiting`. Exactly one of `workflowProject` and `id`.
  */
 export const RUN_WORKFLOW_INPUT_SCHEMA = {
-  workflow: z.string().min(1).optional().describe('The workflow\'s name — a new run over `input`. Not together with `id`.'),
+  workflowProject: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('2.1.129: the id of the Workflow project whose description the new run executes, over `input`. Not together with `id`.'),
   input: z
     .object({
       kind: z
         .string()
         .min(1)
         .optional()
-        .describe('The kind of the input artifact (e.g. `plan`); omitted, the kind of the workflow declaration\'s `Wejście`.'),
+        .describe('The kind of the input artifact; omitted, the kind of the `artifact` input of the description.'),
       projectId: z.string().min(1).describe('The project of the input artifact.'),
       path: z.string().min(1).describe('The input artifact\'s path in its root.'),
     })
     .optional()
-    .describe('The run\'s input; required with `workflow`.'),
-  new: z.boolean().optional().describe('With `workflow`: start the next run of the same input, with a suffixed id.'),
-  id: z.string().min(1).optional().describe('The run\'s id — resumes it. Not together with `workflow`.'),
+    .describe('The run\'s input; required with `workflowProject`.'),
+  settings: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe('With `workflowProject`: the values of the description\'s `settings` keys; a key not given takes its `default`.'),
+  draft: z.boolean().optional().describe('With `workflowProject`: a draft run from the Workflow project\'s working tree. Not together with `releaseSha`.'),
+  releaseSha: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('With `workflowProject`: the marker SHA of a release to read the description from, instead of the latest release.'),
+  new: z.boolean().optional().describe('With `workflowProject`: start the next run of the same input, with a suffixed id.'),
+  id: z.string().min(1).optional().describe('The run\'s id — resumes it. Not together with `workflowProject`.'),
   answer: z.string().min(1).optional().describe('With `id`: the answer to the run\'s current `waiting`.'),
 };
 
@@ -62,6 +77,14 @@ export const RUN_WORKFLOW_ERROR_CODES = [
   'WORKFLOW_DIR_IGNORED',
   'WORKFLOW_HEAD_MOVED',
   'WORKFLOW_NOT_FOUND',
+  // 2.1.129 (M66 `1rjdg8u6`): the registry's availability reasons, the settings and the file version.
+  'WORKFLOW_NOT_RELEASED',
+  'RELEASE_CONTENT_UNAVAILABLE',
+  'WORKFLOW_DESCRIPTION_INVALID',
+  'WORKFLOW_UNAVAILABLE',
+  'WORKFLOW_SETTING_INVALID',
+  'WORKFLOW_RUN_UNSUPPORTED',
+  'WORKFLOW_INPUT_NOT_FOUND',
   'ANSWER_REQUIRED',
   'ANSWER_NOT_EXPECTED',
   'WORKFLOW_RUN_NOT_FOUND',

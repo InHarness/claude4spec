@@ -1664,6 +1664,47 @@ export class ReleaseService {
   }
 
   /**
+   * 2.1.129 (M66 `1rjdg8u6`, `vhzwphy5`): the full SHA of the commit-marker of
+   * `release` — the `releaseSha` a workflow run keeps in its run file. No
+   * marker ⇒ `RELEASE_CONTENT_UNAVAILABLE` (`s7554pgt`), as for every read of
+   * the release's state.
+   */
+  async releaseMarkerSha(release: Release): Promise<string> {
+    const row = this.findReleaseRowById(release.id);
+    if (!row) throw new DomainError('RELEASE_NOT_FOUND', `release '${release.name}' not found`);
+    return this.requireReleaseMarker(row);
+  }
+
+  /**
+   * 2.1.129 (M66 `1rjdg8u6`, `1pt9rpzs`): the release of this project whose
+   * commit-marker is `markerSha` (a full SHA, or a prefix of at least 7
+   * characters), newest first; `RELEASE_CONTENT_UNAVAILABLE` when no release
+   * of this project has that marker in the history — the start with an
+   * explicit sha and the resume of a run read their description through it.
+   */
+  async releaseOfMarker(markerSha: string): Promise<{ release: Release; sha: string }> {
+    const wanted = markerSha.trim().toLowerCase();
+    if (/^[0-9a-f]{7,64}$/.test(wanted)) {
+      for (const release of this.listReleases()) {
+        const row = this.findReleaseRowById(release.id);
+        if (!row) continue;
+        let sha: string;
+        try {
+          sha = await this.requireReleaseMarker(row);
+        } catch (err) {
+          if (err instanceof DomainError && err.code === 'RELEASE_CONTENT_UNAVAILABLE') continue;
+          throw err;
+        }
+        if (sha.toLowerCase().startsWith(wanted)) return { release, sha };
+      }
+    }
+    throw new DomainError(
+      'RELEASE_CONTENT_UNAVAILABLE',
+      `the commit ${JSON.stringify(markerSha)} is not the marker of a release of this project in the history of any ref outside the shadow namespace`,
+    );
+  }
+
+  /**
    * The release-flag root `rootId` with its realpath'd dir and namespace
    * exclusions — a `pages` root, the `entities` root, a file-branch root (the
    * code root, the workflow description root) or the `releases` root. `null`

@@ -9,7 +9,7 @@
  * (`['runner-hosts']`); with at least one host whose status is `connected` it
  * opens the window (`Locally` first; a host orders a Run with the plan as its
  * input), without one — or when the hosts cannot be read — it starts locally
- * with no window. A local start sends `{ workflow, input }` to `POST
+ * with no window. A local start sends `{ workflowProject, input }` to `POST
  * /api/workflow-runs` and (2.1.114, M66 `k4f5501k`) opens the run's workflow
  * thread (`threadId` of the answer) in the agent panel, re-reading the panel's
  * thread list first; a refusal is a toast with the
@@ -47,6 +47,13 @@ import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL } from './workflow-r
 export const PLAN_EXECUTION_WORKFLOW_NAME = 'plan-execution';
 /** The input kind of that workflow: a plan of the current project. */
 export const PLAN_INPUT_KIND = 'plan';
+/** 2.1.129 (M66 `vhzwphy5`): the artifact kind key a v3 run file keeps for that input — the `plans` root kind. */
+export const PLAN_INPUT_ROOT_KIND = 'plans';
+
+/** A run input of a plan: the v3 artifact kind key or the declaration's kind of an older run file. */
+export function isPlanInputKind(kind: string): boolean {
+  return kind === PLAN_INPUT_KIND || kind === PLAN_INPUT_ROOT_KIND;
+}
 
 /** The input of a run on this plan of the current project. */
 export function planWorkflowInput(planPath: string, projectId: string = PROJECT_ID): WorkflowRunInput {
@@ -67,7 +74,7 @@ export function lastPlanExecutionRun(
   const mine = (rows ?? []).filter(
     (r) =>
       r.workflow === PLAN_EXECUTION_WORKFLOW_NAME &&
-      r.input.kind === PLAN_INPUT_KIND &&
+      isPlanInputKind(r.input.kind) &&
       r.input.path === planPath &&
       (!projectId || r.input.projectId === projectId),
   );
@@ -95,7 +102,9 @@ export function PlanApplyAction({ planPath, applied }: { planPath: string; appli
   async function startLocally(newRun = false) {
     try {
       const started = await workflowRunsApi.start({
-        workflow: PLAN_EXECUTION_WORKFLOW_NAME,
+        // 2.1.129 (M66): a workflow is addressed by its Workflow project; until
+        // the start window lists them (u11) its id is the workflow's name.
+        workflowProject: PLAN_EXECUTION_WORKFLOW_NAME,
         input,
         ...(newRun || last?.state === 'done' ? { new: true } : {}),
       });

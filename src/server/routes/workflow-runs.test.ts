@@ -15,7 +15,6 @@ import { workflowRunsRouter } from './workflow-runs.js';
 import { newWorkflowRunFile, writeWorkflowRunFile, type WorkflowRunsRoot } from '../workflows/run-file.js';
 import { WorkflowStartRefusalError, type WorkflowStartRequest } from '../workflows/start.js';
 import type { StartedWorkflowRun } from '../workflows/loop.js';
-import type { WorkflowDeclaration } from '../workflows/declaration.js';
 import { loopRunOf, resetLoopLocksForTests, tryTakeLoopLock } from '../workflows/run-state.js';
 import { WORKFLOW_REFUSALS, type WorkflowRunFile } from '../../shared/workflow-runs.js';
 
@@ -109,11 +108,11 @@ describe('POST /api/workflow-runs', () => {
   it('[entity:post-api-workflow-runs] [entity:workflow-run-started-response] answers 202 with the id of a new run and the threadId of its workflow thread, before the loop', async () => {
     const res = await request(app())
       .post('/api/workflow-runs')
-      .send({ workflow: 'demo-flow', input: { kind: 'plan', projectId: 'spec', path: 'p.md' }, new: true });
+      .send({ workflowProject: 'demo-flow', input: { kind: 'plan', projectId: 'spec', path: 'p.md' }, new: true });
     expect(res.status).toBe(202);
     expect(res.body.data).toEqual({ id: 'r-new', threadId: 'thread-of-r-new', state: 'running' });
     expect(requests).toEqual([
-      { kind: 'new', workflow: 'demo-flow', input: { kind: 'plan', projectId: 'spec', path: 'p.md' }, forceNew: true },
+      { kind: 'new', workflowProject: 'demo-flow', input: { kind: 'plan', projectId: 'spec', path: 'p.md' }, forceNew: true },
     ]);
   });
 
@@ -129,7 +128,19 @@ describe('POST /api/workflow-runs', () => {
   });
 
   it('refuses a malformed body with 400 VALIDATION', async () => {
-    for (const body of [{}, { workflow: 'x', id: 'y' }, { workflow: 'x' }, { workflow: 'x', input: { kind: 'plan' } }, { id: 'r', answer: '' }]) {
+    for (const body of [
+      {},
+      { workflow: 'x', id: 'y' },
+      { workflow: 'x' },
+      { workflow: 'x', input: { kind: 'plan' } },
+      // 2.1.129: a workflow is addressed by its Workflow project, never by a declaration's name.
+      { workflow: 'demo-flow', input: { projectId: 'spec', path: 'p.md' } },
+      { workflowProject: 'x', id: 'y' },
+      { workflowProject: 'x' },
+      { workflowProject: 'x', input: { projectId: 'spec', path: 'p.md' }, settings: ['a'] },
+      { id: 'r', settings: { review: false } },
+      { id: 'r', answer: '' },
+    ]) {
       const res = await request(app()).post('/api/workflow-runs').send(body);
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('VALIDATION');
@@ -148,49 +159,45 @@ describe('POST /api/workflow-runs', () => {
     refusal = new WorkflowStartRefusalError('PLAN_NOT_READY', 412, 'the plan is not ready');
     const res = await request(app())
       .post('/api/workflow-runs')
-      .send({ workflow: 'demo-flow', input: { kind: 'plan', projectId: 'spec', path: 'p.md' } });
+      .send({ workflowProject: 'demo-flow', input: { kind: 'plan', projectId: 'spec', path: 'p.md' } });
     expect(res.status).toBe(412);
     expect(res.body.error.code).toBe('PLAN_NOT_READY');
   });
 
   /**
-   * 2.1.114 (`c4s run-workflow`): the terminal names the workflow and the
-   * artifact, not its kind — an input without `kind` takes the kind of the
-   * declaration's `Wejście`; a workflow outside the registry is the engine's
-   * `422 WORKFLOW_NOT_FOUND`, before any start.
+   * 2.1.129 (`post-api-workflow-runs`): `{ workflowProject, input, settings?, draft?,
+   * releaseSha?, new? }`; an input without `kind` is passed on — the engine takes the
+   * kind from the description; `draft` with `releaseSha` is the engine's `400
+   * INVALID_ARGS` (start-description.test.ts), which the router passes on.
    */
-  it('[entity:post-api-workflow-runs] [entity:run-workflow] an input without `kind` takes the kind of the declaration\'s `Wejście`; for a workflow outside the registry it is 422 WORKFLOW_NOT_FOUND', async () => {
-    const DECL = {
-      workflow: { name: 'demo-flow', input: { kind: 'plan', project: 'current' }, commitRepository: 'spec' },
-      roles: [],
-    } as unknown as WorkflowDeclaration;
-    const withRegistry = express();
-    withRegistry.use(express.json());
-    withRegistry.use(
-      '/api/workflow-runs',
-      workflowRunsRouter({
-        runsRoot,
-        project: { capabilities: { has: () => true }, repoRootFor: () => null },
-        registry: new Map([['demo-flow', DECL]]),
-        start: async (req) => {
-          requests.push(req);
-          const never = new Promise<never>(() => {});
-          return { id: 'r-new', path: 'r-new.json', rootId: runsRoot.rootId, threadId: 't', run: never, report: never } as StartedWorkflowRun;
-        },
-      }),
-    );
-    const res = await request(withRegistry)
+  it('[entity:post-api-workflow-runs] [entity:run-workflow] passes workflowProject, settings, draft and releaseSha to the engine; passes on its refusal of draft with releaseSha as 400 INVALID_ARGS', async () => {
+    const res = await request(app())
       .post('/api/workflow-runs')
-      .send({ workflow: 'demo-flow', input: { projectId: 'spec', path: 'p.md' } });
+      .send({ workflowProject: 'my-workflow', input: { projectId: 'spec', path: 'p.md' }, settings: { review: 'false' }, draft: true });
     expect(res.status).toBe(202);
-    expect(requests).toEqual([{ kind: 'new', workflow: 'demo-flow', input: { kind: 'plan', projectId: 'spec', path: 'p.md' } }]);
-
-    const unknown = await request(withRegistry)
+    await request(app())
       .post('/api/workflow-runs')
-      .send({ workflow: 'nope', input: { projectId: 'spec', path: 'p.md' } });
-    expect(unknown.status).toBe(WORKFLOW_REFUSALS.WORKFLOW_NOT_FOUND);
-    expect(unknown.body.error.code).toBe('WORKFLOW_NOT_FOUND');
-    expect(requests).toHaveLength(1);
+      .send({ workflowProject: 'my-workflow', input: { projectId: 'spec', path: 'p.md' }, releaseSha: 'abc1234' });
+    expect(requests).toEqual([
+      { kind: 'new', workflowProject: 'my-workflow', input: { kind: '', projectId: 'spec', path: 'p.md' }, settings: { review: 'false' }, draft: true },
+      { kind: 'new', workflowProject: 'my-workflow', input: { kind: '', projectId: 'spec', path: 'p.md' }, releaseSha: 'abc1234' },
+    ]);
+    refusal = new WorkflowStartRefusalError('INVALID_ARGS', 400, 'give `draft` or `releaseSha`, not both');
+    const both = await request(app())
+      .post('/api/workflow-runs')
+      .send({ workflowProject: 'my-workflow', input: { projectId: 'spec', path: 'p.md' }, draft: true, releaseSha: 'abc1234' });
+    expect(both.status).toBe(400);
+    expect(both.body.error.code).toBe('INVALID_ARGS');
+    expect(requests[2]).toMatchObject({ kind: 'new', draft: true, releaseSha: 'abc1234' });
+  });
+
+  it('[ac:ac-c4s-run-workflow-z-workflowem-ktorego] [entity:post-api-workflow-runs] WORKFLOW_UNAVAILABLE carries the node and the missing value', async () => {
+    refusal = new WorkflowStartRefusalError('WORKFLOW_UNAVAILABLE', 422, 'not here', { node: 'builder', value: 'brief_implementation' });
+    const res = await request(app())
+      .post('/api/workflow-runs')
+      .send({ workflowProject: 'my-workflow', input: { projectId: 'spec', path: 'p.md' } });
+    expect(res.status).toBe(422);
+    expect(res.body.error).toEqual({ code: 'WORKFLOW_UNAVAILABLE', message: 'not here', node: 'builder', value: 'brief_implementation' });
   });
 });
 
@@ -208,7 +215,17 @@ describe('GET /api/workflow-runs', () => {
       ['r2', 'done'],
       ['r3', 'waiting'],
     ]);
-    expect(res.body.data[0]).toMatchObject({ workflow: 'demo-flow', committedSteps: 0, totalSteps: 0 });
+    expect(res.body.data[0]).toMatchObject({ workflowProject: 'demo-flow', workflow: 'demo-flow', committedSteps: 0, totalSteps: 0 });
+  });
+
+  it('[ac:ac-wznowienie-przebiegu-ktorego-plik-ma] [entity:get-api-workflow-runs] a run file of $schemaVersion 2 is left out of the list and its read answers 422 WORKFLOW_RUN_UNSUPPORTED', async () => {
+    run('r1');
+    fs.writeFileSync(path.join(dir, 'old.json'), JSON.stringify({ $schemaVersion: 2, id: 'old', workflow: 'demo-flow' }));
+    const list = await request(app()).get('/api/workflow-runs');
+    expect(list.body.data.map((r: { id: string }) => r.id)).toEqual(['r1']);
+    const read = await request(app()).get('/api/workflow-runs/old');
+    expect(read.status).toBe(422);
+    expect(read.body.error.code).toBe('WORKFLOW_RUN_UNSUPPORTED');
   });
 
   it('[entity:get-api-workflow-runs] carries `runs`: empty without a Runs source, else the Runs with a workflow input of the project', async () => {

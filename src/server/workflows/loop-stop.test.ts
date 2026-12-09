@@ -25,6 +25,7 @@ import { PendingWorkflowResults } from './role-results.js';
 import { readWorkflowRunFile } from './run-file.js';
 import { loopLockHolder, requestLoopRunStop, resetLoopLocksForTests, workflowRunState } from './run-state.js';
 import type { WorkflowStartProject } from './start.js';
+import { testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 
 const RUNS_DIR = '.claude4spec/workflow-runs';
 const RUN_ID = 'r1';
@@ -79,6 +80,7 @@ function project(): WorkflowStartProject {
     capabilities: { has: () => true },
     repoRootFor: () => dir,
     readSetting: () => undefined,
+    workflowSource: testWorkflowSource([DECL]),
   };
 }
 
@@ -136,7 +138,7 @@ describe('stop_workflow (M66 wkck84tf)', () => {
     let workflowThreadId = '';
     const started = await startWorkflowRun(
       project(),
-      { kind: 'new', workflow: 'demo-flow', input: INPUT },
+      { kind: 'new', workflowProject: 'demo-flow', input: INPUT },
       deps(async (input) => {
         turns.push(input);
         // The person stops the run while the role's turn is in progress.
@@ -157,7 +159,7 @@ describe('stop_workflow (M66 wkck84tf)', () => {
   it('[ac:ac-zatrzymany-przebieg-ma-stan-interrupt] after the stop the run reads `interrupted`, with no `waiting` written and the lock released; its report is not `failed`', async () => {
     const started = await startWorkflowRun(
       project(),
-      { kind: 'new', workflow: 'demo-flow', input: INPUT },
+      { kind: 'new', workflowProject: 'demo-flow', input: INPUT },
       deps(async (input) => {
         turns.push(input);
         requestLoopRunStop(dir, RUN_ID);
@@ -180,7 +182,7 @@ describe('stop_workflow (M66 wkck84tf)', () => {
   it('a stop before the first step: the loop leaves at its first checkpoint and orders no turn', async () => {
     const started = await startWorkflowRun(
       project(),
-      { kind: 'new', workflow: 'demo-flow', input: INPUT },
+      { kind: 'new', workflowProject: 'demo-flow', input: INPUT },
       deps(async (input) => {
         turns.push(input);
         return { threadId: 'sub-1', outcome: { status: 'completed' } };
@@ -195,7 +197,7 @@ describe('stop_workflow (M66 wkck84tf)', () => {
   it('a run without a loop in process is left as it is, also on a repeated stop; the marker does not outlive the loop', async () => {
     const started = await startWorkflowRun(
       project(),
-      { kind: 'new', workflow: 'demo-flow', input: INPUT },
+      { kind: 'new', workflowProject: 'demo-flow', input: INPUT },
       deps(async () => {
         requestLoopRunStop(dir, RUN_ID);
         return { threadId: 'sub-1', outcome: { status: 'completed' } };
@@ -227,7 +229,7 @@ describe('the checkpoint on the workflow thread (M66 wkck84tf)', () => {
   it('[ac:ac-usuniecie-watku-workflow-biegnacego-p] [ac:ac-po-usunieciu-watku-workflow-biegnaceg] the workflow thread deleted during a turn ends the loop at the next checkpoint: no nudge, and the run reads `interrupted`', async () => {
     const started = await startWorkflowRun(
       project(),
-      { kind: 'new', workflow: 'demo-flow', input: INPUT },
+      { kind: 'new', workflowProject: 'demo-flow', input: INPUT },
       deps(async (input) => {
         turns.push(input);
         // The person deletes the run's workflow thread while the role works.
@@ -247,7 +249,7 @@ describe('the checkpoint on the workflow thread (M66 wkck84tf)', () => {
   it('a turn that fails because its thread went with the workflow thread is the checkpoint\'s exit, not the run\'s error', async () => {
     const started = await startWorkflowRun(
       project(),
-      { kind: 'new', workflow: 'demo-flow', input: INPUT },
+      { kind: 'new', workflowProject: 'demo-flow', input: INPUT },
       deps(async (input) => {
         turns.push(input);
         db.prepare(`DELETE FROM chat_thread WHERE thread_kind = 'workflow'`).run();

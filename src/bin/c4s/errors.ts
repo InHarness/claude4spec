@@ -207,9 +207,21 @@ export type CliErrorCode =
   | 'WORKFLOW_HEAD_MOVED'
   | 'WORKFLOW_NOT_FOUND'
   | 'WORKFLOW_RUN_NOT_FOUND'
-  // 2.1.114 M66 — `c4s run-workflow`. The command's own (argv: no workflow name
-  // without `--resume`; a name, an artifact, `--input-project` or `--new` with
-  // `--resume`; `--answer` without `--resume`; `--handoff` without `--wait`),
+  // 2.1.129 (M66 `1rjdg8u6`, `vhzwphy5`): a run starts from the description of
+  // a Workflow project — the registry's availability reasons, the settings, the
+  // input and the run file's version, passed through 1:1 by `c4s run-workflow`.
+  | 'WORKFLOW_NOT_RELEASED'
+  | 'RELEASE_CONTENT_UNAVAILABLE'
+  | 'WORKFLOW_DESCRIPTION_INVALID'
+  | 'WORKFLOW_UNAVAILABLE'
+  | 'WORKFLOW_SETTING_INVALID'
+  | 'WORKFLOW_RUN_UNSUPPORTED'
+  | 'WORKFLOW_INPUT_NOT_FOUND'
+  // 2.1.114 M66 — `c4s run-workflow`. The command's own (argv: no Workflow
+  // project without `--resume`; a project, an artifact, `--input-project`,
+  // `--set`, `--draft`, `--release-sha` or `--new` with `--resume`; `--draft`
+  // with `--release-sha`; a `--set` without `=` or with a repeated key;
+  // `--answer` without `--resume`; `--handoff` without `--wait`),
   // raised before the server is addressed; the generic exit 1. The engine's
   // refusals above pass through 1:1.
   | 'RUN_WORKFLOW_ARGS_CONFLICT'

@@ -7,6 +7,7 @@ import {
   migrateConfigToV4,
   migrateConfigToV5,
   normalizeCodeConfig,
+  normalizeCommandsConfig,
   normalizeSkillConfig,
   readConfig,
   validateRootDirs,
@@ -166,7 +167,7 @@ import {
 } from '../workflow-description/workflow-description.js';
 import { buildWorkflowDescriptionToolsServer, type WorkflowDescriptionToolsFactory } from '../mcp/workflow-description-tools.js';
 import { workflowsRouter } from '../routes/workflows.js';
-import { workflowCandidates } from '../workflows/workflow-candidates.js';
+import { workflowCandidates, workflowDescriptionSource, type WorkflowCandidateSourceDeps } from '../workflows/workflow-candidates.js';
 import { codeSpecProjectsRouter } from '../routes/code-spec-projects.js';
 import { runsRouter } from '../routes/runs.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
@@ -2297,25 +2298,26 @@ async function buildInner(
   // list of the workspace's workflows, in every project: each Workflow project is
   // a candidate everywhere, read from its latest release per request (no cache),
   // with its availability against THIS project's context-type registry.
-  {
+  // 2.1.129 (M66 `1rjdg8u6`): the same reads of the Workflow projects serve the start of a run.
+  const workflowSourceDeps: WorkflowCandidateSourceDeps = (() => {
     const types = hostProjectTypeRegistry();
-    router.use(
-      '/workflows',
-      workflowsRouter({
-        capabilities,
-        candidates: () =>
-          workflowCandidates({
-            currentProjectId: projectId,
-            currentContext: { cwd, releaseService },
-            workspaceProjects,
-            capabilitiesOfCopy: (copy) => types.capabilitiesOfCopy(copy),
-            nameOf: (ctx) => readPeerConfigSummary(ctx.cwd).name ?? null,
-            ...(deps.withReleasedContext ? { withReleasedContext: deps.withReleasedContext } : {}),
-            ...(deps.providerContext ? { providerContext: deps.providerContext } : {}),
-          }),
-      }),
-    );
-  }
+    return {
+      currentProjectId: projectId,
+      currentContext: { cwd, releaseService },
+      workspaceProjects,
+      capabilitiesOfCopy: (copy) => types.capabilitiesOfCopy(copy),
+      nameOf: (ctx) => readPeerConfigSummary(ctx.cwd).name ?? null,
+      ...(deps.withReleasedContext ? { withReleasedContext: deps.withReleasedContext } : {}),
+      ...(deps.providerContext ? { providerContext: deps.providerContext } : {}),
+    };
+  })();
+  router.use(
+    '/workflows',
+    workflowsRouter({
+      capabilities,
+      candidates: () => workflowCandidates(workflowSourceDeps),
+    }),
+  );
   // 2.1.93 (M64 `fvuiw20u`, `mj4u0rz8`): `/api/code-spec-projects` — the list
   // of specification projects, only with `code-root`. Every source is read per
   // request: the config key (`per-operacja`), the composition, the states.
@@ -2381,6 +2383,11 @@ async function buildInner(
       // 2.1.121 (M66 `g7e2ozoz`, M28 `av612dpe`): the start commit of a new run — the scope
       // "the whole project" of this project's git service, nothing of another project.
       commitProject: (opts) => gitService.commitProject(opts),
+      // 2.1.129 (M66 `1rjdg8u6`, `1pt9rpzs`): the description of a Workflow project — its latest
+      // release's marker, an explicit marker, or its working tree (a draft run).
+      workflowSource: workflowDescriptionSource(workflowSourceDeps),
+      // 2.1.129 (M66 `vhzwphy5`): the command registry (M68), frozen in `settings.commands` at start.
+      readCommands: () => normalizeCommandsConfig(readConfig(cwd)),
     };
     // 2.1.113 (`get-api-workflow-runs`): the Runs with a workflow input of this project, read in
     // process — the registry and the host's state, never the REST channel; finished ones kept.

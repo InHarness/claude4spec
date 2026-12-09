@@ -53,6 +53,7 @@ const onModal = (e: Event) => {
 
 const row = (id: string, state: WorkflowRunListRow['state'], path = 'rollout.md'): WorkflowRunListRow => ({
   id,
+  workflowProject: 'plan-execution',
   workflow: 'plan-execution',
   input: { kind: 'plan', projectId: 'app', path },
   state,
@@ -169,7 +170,7 @@ describe('Apply plan on the plan page (M63 sfwtdmhw, 2.1.113)', () => {
     await render();
     await click(applyButton());
     expect(modals).toEqual([]);
-    expect(posts).toEqual([{ workflow: 'plan-execution', input: { kind: 'plan', projectId: 'app', path: 'rollout.md' } }]);
+    expect(posts).toEqual([{ workflowProject: 'plan-execution', input: { kind: 'plan', projectId: 'app', path: 'rollout.md' } }]);
     // M66 `k4f5501k`: the local start opens the workflow thread of `threadId`, not the run page.
     expect(useChatStore.getState().chatThreadId).toBe('wf-1');
     expect(useChatStore.getState().chatOpen).toBe(true);
@@ -184,7 +185,7 @@ describe('Apply plan on the plan page (M63 sfwtdmhw, 2.1.113)', () => {
     expect(modals.map((m) => [m.kind, m.props])).toEqual([
       ['workflow-run-place', { workflow: 'plan-execution', input: { kind: 'plan', projectId: 'app', path: 'rollout.md' } }],
     ]);
-    expect(posts).toEqual([{ workflow: 'plan-execution', input: { kind: 'plan', projectId: 'app', path: 'rollout.md' } }]);
+    expect(posts).toEqual([{ workflowProject: 'plan-execution', input: { kind: 'plan', projectId: 'app', path: 'rollout.md' } }]);
     expect(useChatStore.getState().chatThreadId).toBe('wf-1');
   });
 
@@ -193,7 +194,7 @@ describe('Apply plan on the plan page (M63 sfwtdmhw, 2.1.113)', () => {
     modalAnswer = { place: 'local', new: true };
     await render();
     await click(applyButton());
-    expect(posts).toEqual([{ workflow: 'plan-execution', input: { kind: 'plan', projectId: 'app', path: 'rollout.md' }, new: true }]);
+    expect(posts).toEqual([{ workflowProject: 'plan-execution', input: { kind: 'plan', projectId: 'app', path: 'rollout.md' }, new: true }]);
   });
 
   it('a Run ordered in the window starts nothing locally and is announced', async () => {
@@ -241,7 +242,7 @@ describe('Apply plan on the plan page (M63 sfwtdmhw, 2.1.113)', () => {
     list = { ...list, data: [row('rollout', 'done')], total: 1 };
     await render();
     await click(applyButton());
-    expect(posts).toEqual([{ workflow: 'plan-execution', input: { kind: 'plan', projectId: 'app', path: 'rollout.md' }, new: true }]);
+    expect(posts).toEqual([{ workflowProject: 'plan-execution', input: { kind: 'plan', projectId: 'app', path: 'rollout.md' }, new: true }]);
   });
 
   it('a refused local start is a toast with the route\'s English message', async () => {

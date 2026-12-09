@@ -28,6 +28,7 @@ import {
   readWorkflowRunFile,
   WorkflowRunFileError,
   WorkflowRunIdError,
+  WorkflowRunUnsupportedError,
   workflowRunRelPath,
   type WorkflowRunsRoot,
 } from '../workflows/run-file.js';
@@ -56,7 +57,12 @@ import { WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStar
  *    is not `running`, its report. 2.1.114: with `threadId?` — the run's
  *    workflow thread found by its run pin, as in a row of the list — and
  *    `threads[]`, its workflow sub-threads found by their step pin.
- *  - `POST /` (`post-api-workflow-runs`) — `{ workflow, input, new? }` starts a
+ *  - `POST /` (`post-api-workflow-runs`) — 2.1.129: `{ workflowProject, input,
+ *    settings?, draft?, releaseSha?, new? }` starts a run of the Workflow project's
+ *    description (`draft` and `releaseSha` together → `400 INVALID_ARGS`); a run file
+ *    of another `$schemaVersion` than 3 is skipped by the list and answers
+ *    `422 WORKFLOW_RUN_UNSUPPORTED` at its read and resume. Before 2.1.129 it was
+ *    `{ workflow, input, new? }`, which now answers `400 VALIDATION`; it starts a
  *    run, `{ id }` resumes one, `{ id, answer }` resumes it with the answer to
  *    its `waiting`; `202` with the id before the loop's first step (the
  *    deviation of `Kody`, M66 `zr4pu38c`). 2.1.114: with the `threadId` of the
@@ -151,13 +157,17 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
         try {
           file = readWorkflowRunFile(deps.runsRoot, id);
         } catch (err) {
-          if (err instanceof WorkflowRunFileError || err instanceof SyntaxError) continue;
+          // 2.1.129: a run file of another `$schemaVersion` is not read (`WORKFLOW_RUN_UNSUPPORTED`).
+          if (err instanceof WorkflowRunFileError || err instanceof WorkflowRunUnsupportedError || err instanceof SyntaxError) continue;
           throw err;
         }
         if (!file) continue;
         const steps = workflowStepsInOrder(file.steps);
         rows.push({
           id: file.id,
+          workflowProject: file.workflowProject,
+          ...(file.draft ? { draft: true as const } : {}),
+          ...(file.done && file.endReason ? { endReason: file.endReason } : {}),
           workflow: file.workflow,
           input: { ...file.input },
           state: stateOf(file, repoRootOf(declOf(file))),
@@ -262,16 +272,11 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
 
   router.post('/', async (req, res, next) => {
     try {
-      // 2.1.114 (`c4s run-workflow`): an input without `kind` takes the kind of
-      // the declaration's `Wejście` — the terminal names the workflow and the
-      // artifact, and the registry knows what kind of artifact that is.
-      const inputKindOf = (workflow: string): string | null =>
-        findWorkflow(workflow, deps.project.capabilities, registry)?.workflow.input.kind ?? null;
-      const request = startRequest(req.body, inputKindOf);
+      // 2.1.114 (`c4s run-workflow`): an input without `kind` is fine — 2.1.129: the
+      // engine takes the kind from the description the Workflow project's release holds.
+      const request = startRequest(req.body);
       if (typeof request === 'string') return refuse(res, 'VALIDATION', request);
-      if (request.kind === 'new' && request.input.kind === '') {
-        return refuse(res, 'WORKFLOW_NOT_FOUND', `Workflow ${JSON.stringify(request.workflow)} is not in the workflow registry.`);
-      }
+      // `draft` with `releaseSha` is the engine's refusal (400 INVALID_ARGS), passed on by `handle`.
       const started = await deps.start(request);
       // The state at the moment of the order: the loop already holds the lock.
       let state: WorkflowRunState = 'running';
@@ -295,29 +300,48 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
 
 /**
  * The body of `POST /`, or the reason it is malformed (`400 VALIDATION`).
- * `inputKindOf` gives the input kind of a workflow's declaration for an input
- * without `kind`; a workflow outside the registry gives `kind: ''`, which the
- * caller refuses as `WORKFLOW_NOT_FOUND`.
+ * 2.1.129: a new run names its Workflow project (`workflowProject`); the
+ * input's `kind` is optional — the engine takes it from the description.
  */
-function startRequest(raw: unknown, inputKindOf: (workflow: string) => string | null): WorkflowStartRequest | string {
+function startRequest(raw: unknown): WorkflowStartRequest | string {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return 'the body must be an object: `{ workflow, input, new? }`, `{ id }` or `{ id, answer }`';
+    return 'the body must be an object: `{ workflowProject, input, settings?, draft?, releaseSha?, new? }`, `{ id }` or `{ id, answer }`';
   }
   const body = raw as Record<string, unknown>;
-  const hasWorkflow = body.workflow !== undefined;
+  if (body.workflow !== undefined) {
+    return '`workflow` is no longer accepted: a workflow is addressed by its Workflow project — give `workflowProject`';
+  }
+  const hasWorkflow = body.workflowProject !== undefined;
   const hasId = body.id !== undefined;
-  if (hasWorkflow === hasId) return 'give exactly one of `workflow` (a new run) and `id` (a resume)';
+  if (hasWorkflow === hasId) return 'give exactly one of `workflowProject` (a new run) and `id` (a resume)';
   if (hasWorkflow) {
-    if (body.answer !== undefined) return '`answer` goes with `id` (a resume), not with `workflow`';
-    if (typeof body.workflow !== 'string' || body.workflow === '') return '`workflow` must be a non-empty string';
-    const input = inputOf(body.input, () => inputKindOf(body.workflow as string) ?? '');
+    if (body.answer !== undefined) return '`answer` goes with `id` (a resume), not with `workflowProject`';
+    if (typeof body.workflowProject !== 'string' || body.workflowProject === '') return '`workflowProject` must be a non-empty string';
+    const input = inputOf(body.input, () => '');
     if (typeof input === 'string') return input;
     if (body.new !== undefined && typeof body.new !== 'boolean') return '`new` must be a boolean';
-    return { kind: 'new', workflow: body.workflow, input, ...(body.new === true ? { forceNew: true } : {}) };
+    if (body.draft !== undefined && typeof body.draft !== 'boolean') return '`draft` must be a boolean';
+    if (body.releaseSha !== undefined && (typeof body.releaseSha !== 'string' || body.releaseSha === '')) {
+      return '`releaseSha` must be a non-empty string';
+    }
+    if (body.settings !== undefined && (!body.settings || typeof body.settings !== 'object' || Array.isArray(body.settings))) {
+      return '`settings` must be an object of `key: value`';
+    }
+    return {
+      kind: 'new',
+      workflowProject: body.workflowProject,
+      input,
+      ...(body.settings !== undefined ? { settings: { ...(body.settings as Record<string, unknown>) } } : {}),
+      ...(body.draft === true ? { draft: true } : {}),
+      ...(typeof body.releaseSha === 'string' ? { releaseSha: body.releaseSha } : {}),
+      ...(body.new === true ? { forceNew: true } : {}),
+    };
   }
   if (typeof body.id !== 'string' || body.id === '') return '`id` must be a non-empty string';
-  if (body.new !== undefined) return '`new` goes with `workflow` (a new run), not with `id`';
-  if (body.input !== undefined) return '`input` goes with `workflow` (a new run), not with `id`';
+  // M66 `7ngb3k54`: a resume takes the Workflow project, the release, the settings and the draft mode from the run file.
+  for (const key of ['new', 'input', 'settings', 'draft', 'releaseSha'] as const) {
+    if (body[key] !== undefined) return `\`${key}\` goes with \`workflowProject\` (a new run), not with \`id\``;
+  }
   if (body.answer !== undefined && (typeof body.answer !== 'string' || body.answer.trim() === '')) {
     return '`answer` must be a non-empty string';
   }
@@ -354,7 +378,15 @@ function refuse(res: Response, code: string, message: string, status?: number) {
 
 function handle(err: unknown, res: Response, next: (err: unknown) => void) {
   // The engine's refusals — and a workflow's own, with the status its declaration gives.
-  if (err instanceof WorkflowStartRefusalError) return refuse(res, err.code, err.message, err.status);
+  // 2.1.129: `WORKFLOW_UNAVAILABLE` carries the node and the missing value, as on the list of workflows.
+  if (err instanceof WorkflowStartRefusalError) {
+    if (err.details) return res.status(err.status).json({ error: { code: err.code, message: err.message, ...err.details } });
+    return refuse(res, err.code, err.message, err.status);
+  }
+  // 2.1.129 (M66 `vhzwphy5`): a run file of another `$schemaVersion` is neither read nor resumed.
+  if (err instanceof WorkflowRunUnsupportedError) {
+    return refuse(res, err.code, err.message, WORKFLOW_REFUSALS.WORKFLOW_RUN_UNSUPPORTED);
+  }
   // A run file without the shape, or an id that reached here unchecked: a failure of the server.
   if (err instanceof WorkflowRunFileError || err instanceof WorkflowRunIdError) {
     return res.status(500).json({ error: { code: err.code, message: err.message } });

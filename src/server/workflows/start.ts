@@ -23,7 +23,23 @@
  *    leave the run's files (2.1.121: the run file and the files the run committed since
  *    `baseSha`) untouched (not an answer to `waiting:
  *    unclear-state`, which takes the current HEAD as expected);
- *  - `422 WORKFLOW_NOT_FOUND` — a name outside the project's workflow registry;
+ *  - `422 WORKFLOW_NOT_FOUND` — 2.1.129: an id that is no Workflow project of the workspace;
+ *  - 2.1.129 (M66 `j50xaclv`): `422 WORKFLOW_NOT_RELEASED`, `409 RELEASE_CONTENT_UNAVAILABLE`,
+ *    `422 WORKFLOW_DESCRIPTION_INVALID`, `422 WORKFLOW_UNAVAILABLE` — the registry's availability
+ *    conditions, with the same reason as on the list; at a resume `RELEASE_CONTENT_UNAVAILABLE` is
+ *    the run file's marker that is no longer in the history;
+ *  - 2.1.129: `422 WORKFLOW_SETTING_INVALID` — a settings key outside the description's `settings`,
+ *    or a value against its declaration; checked before the loop lock;
+ *  - 2.1.129: `422 WORKFLOW_RUN_UNSUPPORTED` — a resume of a run file whose `$schemaVersion` is not 3;
+ *
+ * 2.1.129 (M66 `1rjdg8u6`, `vhzwphy5`) — the version of the description: a new start without
+ * `draft` reads the description from the tree of the marker of the Workflow project's LATEST
+ * release, or from an explicit `releaseSha` when it is a marker of that project's releases, and
+ * keeps the release's name and marker SHA in the run file; a draft start reads the Workflow
+ * project's working tree and keeps a copy of the description. A resume reads the description by
+ * the file's `releaseSha` (or its copy), never from the registry. The loop is still driven by the
+ * code declaration that executes the description ({@link executingDeclaration}).
+ *
  *  - `422 ANSWER_REQUIRED` — a resume of a `waiting` run without an answer;
  *  - `422 ANSWER_NOT_EXPECTED` — an answer to a run without `waiting`;
  *  - `404 WORKFLOW_RUN_NOT_FOUND` — a resume of an unknown run;
@@ -45,6 +61,15 @@ import {
 } from '../../shared/workflow-runs.js';
 import type { RootRegistry } from '../roots/registry.js';
 import type { WorkflowDeclaration, WorkflowStartContext } from './declaration.js';
+import {
+  executingDeclaration,
+  resolveNewRunDescription,
+  resolveResumedRunDescription,
+  workflowRunSettingValues,
+  type RunDescriptionRefusal,
+} from './run-description.js';
+import { inputKindOf } from './description.js';
+import type { WorkflowDescriptionSource } from './workflow-candidates.js';
 import { stepRunSettingKeys } from './declaration.js';
 import { commitScopePaths, headFollowsRun } from './posture.js';
 import { findWorkflow, WORKFLOW_REGISTRY } from './registry.js';
@@ -54,10 +79,17 @@ import {
   newWorkflowRunFile,
   readWorkflowRunFile,
   workflowRunsRoot,
+  WorkflowRunUnsupportedError,
   type WorkflowRunsRoot,
 } from './run-file.js';
 import { headSha, lastRunCommit, repoRelative, runsDirIgnored, type WorkflowTreeReader } from './run-git.js';
 import { releaseLoopLock, resumeTransition, tryTakeLoopLock, workflowRunState, type WorkflowStartKind } from './run-state.js';
+
+/**
+ * 2.1.129: an available description no declaration of the engine executes — not an availability
+ * refusal (`WORKFLOW_UNAVAILABLE` is the registry's condition only), `501`.
+ */
+export const WORKFLOW_ENGINE_UNSUPPORTED = 'WORKFLOW_ENGINE_UNSUPPORTED';
 
 /** A refusal of a start: the engine's code with its status, or a workflow's own code with the declared status. */
 export class WorkflowStartRefusalError extends Error {
@@ -65,6 +97,8 @@ export class WorkflowStartRefusalError extends Error {
     readonly code: WorkflowEngineRefusalCode | string,
     readonly status: number,
     message: string,
+    /** 2.1.129: `WORKFLOW_UNAVAILABLE`'s node and missing value — the same as on the list of workflows. */
+    readonly details?: { node?: string; value?: string },
   ) {
     super(message);
     this.name = 'WorkflowStartRefusalError';
@@ -73,6 +107,15 @@ export class WorkflowStartRefusalError extends Error {
 
 function refuse(code: WorkflowEngineRefusalCode, message: string): never {
   throw new WorkflowStartRefusalError(code, WORKFLOW_REFUSALS[code], message);
+}
+
+/** 2.1.129: a refusal of the description's resolution, with the node and value of `WORKFLOW_UNAVAILABLE`. */
+function refuseDescription(r: RunDescriptionRefusal): never {
+  const details =
+    r.node !== undefined || r.value !== undefined
+      ? { ...(r.node !== undefined ? { node: r.node } : {}), ...(r.value !== undefined ? { value: r.value } : {}) }
+      : undefined;
+  throw new WorkflowStartRefusalError(r.code, WORKFLOW_REFUSALS[r.code], r.message, details);
 }
 
 /** The project a start runs in. */
@@ -104,6 +147,15 @@ export interface WorkflowStartProject {
    * commit.
    */
   commitProject?(opts: { subject: string; body?: string; trailers: Record<string, string> }): Promise<GitCommitResult | { status: 'busy' }>;
+  /**
+   * 2.1.129 (M66 `j50xaclv`, `1rjdg8u6`): the reader of the workspace's Workflow projects'
+   * descriptions — the latest release's marker, an explicit marker SHA, or the working tree.
+   * Absent — no Workflow project can be read: a new start refuses `WORKFLOW_NOT_FOUND`, and a
+   * resume of a run on a release does not re-read its description.
+   */
+  workflowSource?: WorkflowDescriptionSource;
+  /** 2.1.129 (M66 `vhzwphy5`): the project's command registry (M68), copied into `settings.commands` at start. */
+  readCommands?(): unknown[];
 }
 
 /**
@@ -113,7 +165,20 @@ export interface WorkflowStartProject {
  * project, `c4s run-workflow --input-project`); the run file keeps it as given.
  */
 export type WorkflowStartRequest =
-  | { kind: 'new'; workflow: string; input: WorkflowRunInput; forceNew?: boolean; createdBy?: string }
+  | {
+      kind: 'new';
+      /** 2.1.129: the id of the Workflow project whose description the run executes. */
+      workflowProject: string;
+      input: WorkflowRunInput;
+      /** 2.1.129: the values of the description's `settings` keys; a key not given takes its `default`. */
+      settings?: Record<string, unknown>;
+      /** 2.1.129: a draft run — the description from the Workflow project's working tree. */
+      draft?: boolean;
+      /** 2.1.129: the marker SHA to read the description from, instead of the latest release (a Remote Run). */
+      releaseSha?: string;
+      forceNew?: boolean;
+      createdBy?: string;
+    }
   | { kind: 'resume'; id: string; answer?: string | null };
 
 /** An admitted start: the loop lock is held for `file.id`. */
@@ -186,15 +251,68 @@ export async function admitWorkflowStart(
   let existing: WorkflowRunFile | null = null;
   let workflowName: string;
   let input: WorkflowRunInput;
+  /** 2.1.129: what a NEW run keeps of its description — the release and its marker, or a draft's copy. */
+  let newRun: { workflowProject: string; source: NonNullable<Parameters<typeof newWorkflowRunFile>[0]['source']>; settings: Record<string, unknown> } | null =
+    null;
   if (request.kind === 'resume') {
     if (!isValidWorkflowRunId(request.id)) refuse('WORKFLOW_RUN_NOT_FOUND', `Workflow run ${request.id} not found.`);
-    existing = readWorkflowRunFile(runsRoot, request.id);
+    try {
+      existing = readWorkflowRunFile(runsRoot, request.id);
+    } catch (err) {
+      if (err instanceof WorkflowRunUnsupportedError) refuse('WORKFLOW_RUN_UNSUPPORTED', `Workflow run ${request.id}: ${err.message}`);
+      throw err;
+    }
     if (!existing) refuse('WORKFLOW_RUN_NOT_FOUND', `Workflow run ${request.id} not found.`);
+    // 2.1.129 (M66 `1pt9rpzs`): the description by the file's `releaseSha` (or its draft copy), in the
+    // context of its Workflow project — a new release or a removed description does not concern it.
+    if (existing.draft || (project.workflowSource && existing.releaseSha)) {
+      const resolved = await resolveResumedRunDescription(project.workflowSource, existing);
+      if (!resolved.ok) refuseDescription(resolved.refusal);
+    }
     workflowName = existing.workflow;
     input = existing.input;
   } else {
-    workflowName = request.workflow;
-    input = request.input;
+    // 2.1.129 (M66 `1rjdg8u6`): the description first, with the registry's availability conditions.
+    if (request.draft && request.releaseSha) {
+      throw new WorkflowStartRefusalError('INVALID_ARGS', 400, 'A draft run reads the working tree: give `draft` or `releaseSha`, not both.');
+    }
+    if (!project.workflowSource) {
+      refuse('WORKFLOW_NOT_FOUND', `Workflow ${JSON.stringify(request.workflowProject)} is not in the workflow registry: no Workflow project can be read here.`);
+    }
+    const version = request.draft
+      ? ({ kind: 'draft' } as const)
+      : request.releaseSha
+        ? ({ kind: 'sha', sha: request.releaseSha } as const)
+        : ({ kind: 'latest' } as const);
+    const resolved = await resolveNewRunDescription(project.workflowSource, request.workflowProject, version, project.capabilities);
+    if (!resolved.ok) refuseDescription(resolved.refusal);
+    const { description, release, releaseSha } = resolved.value;
+    // Then the settings, before the loop lock.
+    const settings = workflowRunSettingValues(description, request.settings);
+    if (!settings.ok) refuseDescription(settings.refusal);
+    // The availability is the registry's condition alone (checked above, with the list's node and
+    // value). An available description the engine has no executing declaration for is no
+    // unavailability: the engine cannot execute it yet (see the patch on the executor of the graph).
+    const inputKind = inputKindOf(description) ?? '';
+    const executing = executingDeclaration(description, project.capabilities, registry);
+    if (!executing) {
+      throw new WorkflowStartRefusalError(
+        WORKFLOW_ENGINE_UNSUPPORTED,
+        501,
+        `Workflow ${JSON.stringify(request.workflowProject)} is available, but this engine cannot execute its description yet: it executes no ${description.commitRepository} workflow on ${inputKind || '?'}.`,
+      );
+    }
+    newRun = {
+      workflowProject: request.workflowProject,
+      source: request.draft
+        ? { draft: true, description: description as unknown as Record<string, unknown> }
+        : { release: release ?? '', releaseSha: releaseSha ?? '' },
+      settings: settings.values,
+    };
+    workflowName = executing.workflow.name;
+    // M66 `vhzwphy5`: the input's kind is the key of the artifact kind of the description's
+    // `artifact` input (`plans`, `briefs`); the terminal names none.
+    input = { ...request.input, kind: inputKind };
   }
 
   const decl = findWorkflow(workflowName, project.capabilities, registry);
@@ -295,8 +413,11 @@ export async function admitWorkflowStart(
     const head = await headSha(repoRoot);
     if (!head) throw new Error('workflow engine: the commit repository has no commit');
 
-    const settings: Record<string, unknown> = {};
+    // 2.1.129 (M66 `vhzwphy5`): the description's settings values and the command registry, frozen.
+    const settings: Record<string, unknown> = { ...(newRun?.settings ?? {}) };
+    if (project.readCommands) settings.commands = project.readCommands();
     for (const key of stepRunSettingKeys(decl)) {
+      if (Object.prototype.hasOwnProperty.call(settings, key)) continue;
       // 2.1.113 — a key absent from the config takes the default the module's L17
       // section declares, so the run's file always carries the value the run is
       // bound to (`planExecution.maxRounds` defaults to 2, not the engine's fallback).
@@ -305,6 +426,7 @@ export async function admitWorkflowStart(
     }
     const file = newWorkflowRunFile({
       id: runId,
+      ...(newRun ? { workflowProject: newRun.workflowProject, source: newRun.source } : {}),
       workflow: decl.workflow.name,
       input,
       createdBy: request.kind === 'new' ? (request.createdBy ?? 'user') : 'user',

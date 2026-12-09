@@ -56,6 +56,24 @@ export class WorkflowRunFileError extends Error {
   }
 }
 
+/** 2.1.129 (M66 `vhzwphy5`): the refusal of a run file whose `$schemaVersion` is not the current one. */
+export const WORKFLOW_RUN_UNSUPPORTED = 'WORKFLOW_RUN_UNSUPPORTED';
+
+/**
+ * 2.1.129: a run file of another `$schemaVersion` than
+ * {@link WORKFLOW_RUN_SCHEMA_VERSION} — neither resumed nor read (the start,
+ * the resume and the read answer `422 WORKFLOW_RUN_UNSUPPORTED`).
+ */
+export class WorkflowRunUnsupportedError extends Error {
+  readonly code = WORKFLOW_RUN_UNSUPPORTED;
+  constructor(readonly version: unknown) {
+    super(
+      `${WORKFLOW_RUN_UNSUPPORTED}: the run file has $schemaVersion ${JSON.stringify(version)}; only version ${WORKFLOW_RUN_SCHEMA_VERSION} is supported`,
+    );
+    this.name = 'WorkflowRunUnsupportedError';
+  }
+}
+
 // ── place and id ──────────────────────────────────────────────────────────────
 
 /** The root of the `workflow-runs` kind as the engine consumes it: its registry id and its absolute directory. */
@@ -157,6 +175,11 @@ function toJson(f: WorkflowRunFile): Record<string, unknown> {
   return {
     $schemaVersion: f.$schemaVersion,
     id: f.id,
+    workflowProject: f.workflowProject,
+    // 2.1.129 (M66 `vhzwphy5`): the release whose marker holds the description, or a draft's copy.
+    ...(f.draft
+      ? { draft: true, description: f.description ?? {} }
+      : { ...(f.release !== undefined ? { release: f.release } : {}), ...(f.releaseSha !== undefined ? { releaseSha: f.releaseSha } : {}) }),
     workflow: f.workflow,
     input: { kind: f.input.kind, projectId: f.input.projectId, path: f.input.path },
     createdAt: f.createdAt,
@@ -234,8 +257,14 @@ const FORBIDDEN_KEYS = new Set(['threadId', 'threadIds', 'thread', 'threads']);
 /** Validates an already-parsed value as a run file. */
 export function toWorkflowRunFile(raw: unknown): WorkflowRunFile {
   const r = obj(raw, '$');
-  if (r.$schemaVersion !== WORKFLOW_RUN_SCHEMA_VERSION) {
-    throw new WorkflowRunFileError('$schemaVersion', `expected ${WORKFLOW_RUN_SCHEMA_VERSION}, got ${JSON.stringify(r.$schemaVersion)}`);
+  if (r.$schemaVersion !== WORKFLOW_RUN_SCHEMA_VERSION) throw new WorkflowRunUnsupportedError(r.$schemaVersion);
+  // 2.1.129 (M66 `vhzwphy5`): `release` and `releaseSha`, or `draft` and `description`.
+  const draft = r.draft === undefined || r.draft === null || r.draft === false ? false : bool(r.draft, 'draft');
+  let source: Pick<WorkflowRunFile, 'release' | 'releaseSha' | 'draft' | 'description'>;
+  if (draft) {
+    source = { draft: true, description: { ...obj(r.description, 'description') } };
+  } else {
+    source = { release: str(r.release, 'release'), releaseSha: str(r.releaseSha, 'releaseSha') };
   }
   const input = obj(r.input, 'input');
   const reviewRound = r.reviewRound === undefined ? 0 : r.reviewRound;
@@ -251,6 +280,8 @@ export function toWorkflowRunFile(raw: unknown): WorkflowRunFile {
   return {
     $schemaVersion: WORKFLOW_RUN_SCHEMA_VERSION,
     id: str(r.id, 'id'),
+    workflowProject: str(r.workflowProject, 'workflowProject'),
+    ...source,
     workflow: str(r.workflow, 'workflow'),
     input: { kind: str(input.kind, 'input.kind'), projectId: str(input.projectId, 'input.projectId'), path: str(input.path, 'input.path') },
     createdAt: str(r.createdAt, 'createdAt'),
@@ -400,6 +431,10 @@ function oneOf<T extends string>(v: unknown, values: readonly T[], at: string): 
  */
 export function newWorkflowRunFile(args: {
   id: string;
+  /** 2.1.129: the Workflow project; the declaration's name when not given. */
+  workflowProject?: string;
+  /** 2.1.129: the release whose marker holds the description, or a draft's copy of it. */
+  source?: { release: string; releaseSha: string } | { draft: true; description: Record<string, unknown> };
   workflow: string;
   input: WorkflowRunFile['input'];
   createdBy: string;
@@ -411,6 +446,10 @@ export function newWorkflowRunFile(args: {
   return {
     $schemaVersion: WORKFLOW_RUN_SCHEMA_VERSION,
     id: args.id,
+    workflowProject: args.workflowProject ?? args.workflow,
+    ...(args.source && 'draft' in args.source
+      ? { draft: true as const, description: { ...args.source.description } }
+      : { release: args.source?.release ?? '', releaseSha: args.source?.releaseSha ?? '' }),
     workflow: args.workflow,
     input: { ...args.input },
     createdAt: (args.now ?? new Date()).toISOString(),

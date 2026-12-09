@@ -35,6 +35,7 @@ import { PendingWorkflowResults } from './role-results.js';
 import { newWorkflowRunFile, readWorkflowRunFile, writeWorkflowRunFile } from './run-file.js';
 import { resetLoopLocksForTests } from './run-state.js';
 import { WorkflowStartRefusalError, type WorkflowStartProject } from './start.js';
+import { testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 
 const RUNS_DIR = '.claude4spec/workflow-runs';
 const RUN_ID = 'r1';
@@ -102,6 +103,7 @@ function project(dir = repo): WorkflowStartProject {
     capabilities: { has: () => true },
     repoRootFor: (repository) => (repository === 'code' ? dir : null),
     readSetting: () => undefined,
+    workflowSource: testWorkflowSource([DECL]),
     remoteRunRecordsDir: () => homeRunsDir(dir),
   };
 }
@@ -342,7 +344,7 @@ describe('the Remote Run records directory (M66 0funew1v)', () => {
     fs.mkdirSync(path.dirname(record), { recursive: true });
     fs.writeFileSync(record, '{}\n');
     // A dirty record enters no commit of the run (2.1.121: the start checks no cleanliness at all).
-    const started = await startWorkflowRun(project(), { kind: 'new', workflow: DECL.workflow.name, input: INPUT }, deps());
+    const started = await startWorkflowRun(project(), { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT }, deps());
     await started.run;
     // No commit of the run took the record.
     const touched = gitIn('log', '--format=', '--name-only', 'HEAD').split('\n').filter(Boolean);

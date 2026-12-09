@@ -13,7 +13,7 @@
  * (`Locally` selected first; a host orders a Remote Run with the brief as its
  * artifact through `POST /api/runs`, in the one order shape of every workflow;
  * the window's `New run` goes to the local start as `new`), without one — or when the hosts cannot be read —
- * it starts locally with no window. A local start sends `{ workflow, input }`
+ * it starts locally with no window. A local start sends `{ workflowProject, input }`
  * to `POST /api/workflow-runs` and opens the run's workflow thread (`threadId`
  * of the answer) in the agent panel; a refusal is a toast with the route's own
  * (English) message. When the brief's last run is `done`, the start asks for a
@@ -69,6 +69,13 @@ import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL } from '../workflow-
 export const BRIEF_IMPLEMENTATION_WORKFLOW_NAME = 'brief-implementation';
 /** The input kind of that workflow: a brief of the current codebase project. */
 export const BRIEF_INPUT_KIND = 'brief';
+/** 2.1.129 (M66 `vhzwphy5`): the artifact kind key a v3 run file keeps for that input — the `briefs` root kind. */
+export const BRIEF_INPUT_ROOT_KIND = 'briefs';
+
+/** A run input of a brief: the v3 artifact kind key or the declaration's kind of an older run file. */
+export function isBriefInputKind(kind: string): boolean {
+  return kind === BRIEF_INPUT_KIND || kind === BRIEF_INPUT_ROOT_KIND;
+}
 
 /** The input of a `brief-implementation` run on a brief of the project `projectId` (the current one). */
 export function briefWorkflowInput(projectId: string, briefPath: string): WorkflowRunInput {
@@ -76,7 +83,7 @@ export function briefWorkflowInput(projectId: string, briefPath: string): Workfl
 }
 
 function isBriefInput(input: WorkflowRunInput | undefined, brief: { projectId: string; path: string }): boolean {
-  return !!input && input.kind === BRIEF_INPUT_KIND && input.projectId === brief.projectId && input.path === brief.path;
+  return !!input && isBriefInputKind(input.kind) && input.projectId === brief.projectId && input.path === brief.path;
 }
 
 /**
@@ -168,7 +175,9 @@ export function BriefImplementAction({
   async function startLocally(newRun = false) {
     try {
       const started = await workflowRunsApi.start({
-        workflow: BRIEF_IMPLEMENTATION_WORKFLOW_NAME,
+        // 2.1.129 (M66): a workflow is addressed by its Workflow project; until
+        // the start window lists them (u11) its id is the workflow's name.
+        workflowProject: BRIEF_IMPLEMENTATION_WORKFLOW_NAME,
         input,
         ...(newRun || lastRun?.state === 'done' ? { new: true } : {}),
       });

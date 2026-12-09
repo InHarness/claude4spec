@@ -59,6 +59,7 @@ import {
   PLAN_INPUT_FILE,
   PLAN_INPUT_KIND,
   appliedOf,
+  isPlanInputKind,
   inputPlanAbs,
   inputPlanRepoPath,
   readInputPlan,
@@ -146,7 +147,8 @@ const START_REFUSALS: WorkflowStartRefusal[] = [
     code: PLAN_NOT_FOUND,
     status: 404,
     check: (ctx) => {
-      if (ctx.input.kind !== PLAN_INPUT_KIND) return `The input of ${PLAN_EXECUTION_WORKFLOW_NAME} is a plan, not ${JSON.stringify(ctx.input.kind)}.`;
+      // 2.1.129 (M66 `vhzwphy5`): a run file keeps the artifact kind key `plans`; `plan` is the declaration's.
+      if (!isPlanInputKind(ctx.input.kind)) return `The input of ${PLAN_EXECUTION_WORKFLOW_NAME} is a plan, not ${JSON.stringify(ctx.input.kind)}.`;
       if (ctx.input.projectId !== ctx.projectId) {
         return `The plan ${JSON.stringify(ctx.input.path)} is not in the current project ${ctx.projectId}.`;
       }

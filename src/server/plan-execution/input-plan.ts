@@ -20,6 +20,15 @@ export const PLANS_ROOT_KIND = 'plans' as const;
 /** The artifact kind of the workflow's input (`Wejście`). */
 export const PLAN_INPUT_KIND = 'plan';
 
+/**
+ * 2.1.129 (M66 `vhzwphy5`): the input kind of a plan run — the artifact kind
+ * key a v3 run file keeps (the `plans` root kind) or the declaration's `plan`
+ * of an older file.
+ */
+export function isPlanInputKind(kind: string): boolean {
+  return kind === PLAN_INPUT_KIND || kind === PLANS_ROOT_KIND;
+}
+
 /** One anchored section of the plan: lines of the body (1-based), its subtree end and its level. */
 export interface InputPlanSection {
   anchor: string;

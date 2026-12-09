@@ -116,6 +116,16 @@ export interface DescribedNode {
   containers: readonly string[];
 }
 
+/**
+ * The kind of the one `artifact` input of a description (the artifact kind key,
+ * e.g. `plans`), or `null` when it has none. The one place the rule of the
+ * description's input is read.
+ */
+export function inputKindOf(desc: Pick<WorkflowDescription, 'inputs'>): string | null {
+  const input = Object.values(desc.inputs ?? {})[0];
+  return input ? input.kind : null;
+}
+
 /** Every node of every container, depth first, in key order. Repeated ids appear once per occurrence. */
 export function describedNodes(desc: Pick<WorkflowDescription, 'nodes'>): DescribedNode[] {
   const out: DescribedNode[] = [];

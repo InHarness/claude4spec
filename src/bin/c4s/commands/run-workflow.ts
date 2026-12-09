@@ -1,4 +1,4 @@
-import { optionalString, type ParsedArgs } from '../args.js';
+import { optionalString, repeatedStrings, type ParsedArgs } from '../args.js';
 import { delegateGet, delegatePost, delegateProjectId } from '../delegate.js';
 import { CliError, cliErrorFromDiscovery } from '../errors.js';
 import { writeOutput } from '../output.js';
@@ -12,15 +12,26 @@ import type { WorkflowRunReportView } from '../../../shared/workflow-runs.js';
  * `run_workflow` (M43 `l3admit0`). Shared by every workflow of the registry —
  * a workflow module brings no start command of its own.
  *
- *   c4s run-workflow <nazwa> <artefakt> [--input-project <id>] [--new] [--wait [--handoff <file>]]
+ *   c4s run-workflow <workflow> <artefakt> [--input-project <id>] [--set <klucz=wartość>]...
+ *                    [--draft | --release-sha <sha>] [--new] [--wait [--handoff <file>]]
  *   c4s run-workflow --resume <id> [--answer <text>] [--wait [--handoff <file>]]
+ *
+ * 2.1.129 (M66 `1rjdg8u6`, cli-command `run-workflow`): `<workflow>` is the id
+ * of a Workflow project of the registry; a new run sends `{ workflowProject,
+ * input, settings?, draft?, releaseSha?, new? }`. `--set klucz=wartość`
+ * (repeatable, one per key) fills `settings` — the values travel as strings,
+ * the server reads them by the description's declarations
+ * (`WORKFLOW_SETTING_INVALID`); `--draft` reads the description from the
+ * Workflow project's working tree; `--release-sha` names the release marker
+ * (a Remote Run's start). A resume takes all of them from the run file.
  *
  * Orders the server to start or resume a run: one `POST /api/workflow-runs`
  * (the M66 engine's router), which answers `202` before the loop's first step.
- * A new run sends `{ workflow, input: { projectId, path }, new? }` — the input's
- * project is `--input-project`, by default the current project; the input's
- * kind is the declaration's `Wejście`, filled in by the server, which also
- * judges the name and the input.
+ * A new run sends `{ workflowProject, input: { projectId, path }, settings?,
+ * draft?, releaseSha?, new? }` — the input's project is `--input-project`, by
+ * default the current project; the input's kind is not sent: the engine takes
+ * it from the `artifact` input of the description, and judges the Workflow
+ * project id and the input.
  *
  *  - Without `--wait` it reads the run's state once (`GET
  *    /api/workflow-runs/:id`) and prints `{ id, state, threadId }`.
@@ -56,7 +67,7 @@ import type { WorkflowRunReportView } from '../../../shared/workflow-runs.js';
 export const RUN_WORKFLOW_ARGS_CONFLICT = 'RUN_WORKFLOW_ARGS_CONFLICT' as const;
 
 const FIX =
-  'give a workflow name with its input (`c4s run-workflow <nazwa> <artefakt>`) or --resume <id> (`c4s run-workflow --resume <id> [--answer <text>]`); --answer only with --resume, --handoff only with --wait';
+  'give a Workflow project id with its input (`c4s run-workflow <workflow> <artefakt>`) or --resume <id> (`c4s run-workflow --resume <id> [--answer <text>]`); --draft or --release-sha, not both; every --set as key=value, once per key; --answer only with --resume, --handoff only with --wait';
 
 /** How often `--wait` reads the run's state. */
 export const RUN_WORKFLOW_POLL_MS = 2_000;
@@ -155,7 +166,17 @@ const PROCESS_SIGNALS: WorkflowSignalSource = {
 
 /** The order from argv, before the project id is known. */
 export type RunWorkflowRequest =
-  | { kind: 'new'; workflow: string; artifact: string; inputProject?: string; new: boolean }
+  | {
+      kind: 'new';
+      workflow: string;
+      artifact: string;
+      inputProject?: string;
+      /** 2.1.129: the `--set` values, as strings; absent when no `--set` was given. */
+      settings?: Record<string, string>;
+      draft?: true;
+      releaseSha?: string;
+      new: boolean;
+    }
   | { kind: 'resume'; id: string; answer?: string };
 
 /**
@@ -251,8 +272,11 @@ async function orderAndReport(
     const body =
       request.kind === 'new'
         ? {
-            workflow: request.workflow,
+            workflowProject: request.workflow,
             input: { projectId: request.inputProject ?? (await delegateProjectId(args)), path: request.artifact },
+            ...(request.settings !== undefined ? { settings: request.settings } : {}),
+            ...(request.draft ? { draft: true } : {}),
+            ...(request.releaseSha !== undefined ? { releaseSha: request.releaseSha } : {}),
             ...(request.new ? { new: true } : {}),
           }
         : { id: request.id, ...(request.answer !== undefined ? { answer: request.answer } : {}) };
@@ -314,7 +338,7 @@ export function runWorkflowRequest(args: ParsedArgs): RunWorkflowRequest {
   if (args.positional.length > 2) {
     throw new CliError(
       'INVALID_ARGS',
-      `run-workflow takes a workflow name and one input artifact, got ${args.positional.length}: ${args.positional.join(' ')}`,
+      `run-workflow takes a Workflow project id and one input artifact, got ${args.positional.length}: ${args.positional.join(' ')}`,
       FIX,
     );
   }
@@ -323,15 +347,21 @@ export function runWorkflowRequest(args: ParsedArgs): RunWorkflowRequest {
   const answer = optionalString(args, 'answer');
   const inputProject = optionalString(args, 'input-project');
   const isNew = args.flags.get('new') === true;
+  const sets = repeatedStrings(args, 'set');
+  const draft = args.flags.get('draft') === true;
+  const releaseSha = optionalString(args, 'release-sha');
 
   if (answer !== undefined && resume === undefined) {
     throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, '--answer goes only with --resume', FIX);
   }
   if (resume !== undefined) {
     const extra = [
-      ...(workflow !== undefined ? ['a workflow name'] : []),
+      ...(workflow !== undefined ? ['a Workflow project id'] : []),
       ...(artifact !== undefined ? ['an input artifact'] : []),
       ...(inputProject !== undefined ? ['--input-project'] : []),
+      ...(sets !== undefined ? ['--set'] : []),
+      ...(draft ? ['--draft'] : []),
+      ...(releaseSha !== undefined ? ['--release-sha'] : []),
       ...(isNew ? ['--new'] : []),
     ];
     if (extra.length > 0) {
@@ -340,19 +370,48 @@ export function runWorkflowRequest(args: ParsedArgs): RunWorkflowRequest {
     return { kind: 'resume', id: resume, ...(answer !== undefined ? { answer } : {}) };
   }
   if (workflow === undefined) {
-    throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, 'give a workflow name or --resume <id>', FIX);
+    throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, 'give a Workflow project id or --resume <id>', FIX);
   }
   // A new run always carries its input: the server refuses `{ workflow }` alone.
   if (artifact === undefined) {
     throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, `a new run of '${workflow}' needs its input artifact`, FIX);
   }
+  if (draft && releaseSha !== undefined) {
+    throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, '--draft does not go with --release-sha', FIX);
+  }
+  const settings = sets !== undefined ? runWorkflowSettings(sets) : undefined;
   return {
     kind: 'new',
     workflow,
     artifact,
     ...(inputProject !== undefined ? { inputProject } : {}),
+    ...(settings !== undefined ? { settings } : {}),
+    ...(draft ? { draft: true as const } : {}),
+    ...(releaseSha !== undefined ? { releaseSha } : {}),
     new: isNew,
   };
+}
+
+/**
+ * 2.1.129: the `--set klucz=wartość` values as `settings`. A value without `=`
+ * (or with an empty key) and a key given twice are `RUN_WORKFLOW_ARGS_CONFLICT`;
+ * the values stay strings — the server reads them by the description's
+ * declarations and judges the keys.
+ */
+export function runWorkflowSettings(sets: readonly string[]): Record<string, string> {
+  const settings: Record<string, string> = {};
+  for (const set of sets) {
+    const eq = set.indexOf('=');
+    const key = eq > 0 ? set.slice(0, eq).trim() : '';
+    if (key === '') {
+      throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, `--set ${JSON.stringify(set)} is not key=value`, FIX);
+    }
+    if (Object.prototype.hasOwnProperty.call(settings, key)) {
+      throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, `--set gives the key ${JSON.stringify(key)} more than once`, FIX);
+    }
+    settings[key] = set.slice(eq + 1);
+  }
+  return settings;
 }
 
 function runUrl(id: string): string {
@@ -450,7 +509,7 @@ export const runWorkflowCommand: CliCommandContribution = {
     unit: 'one ordered workflow run; with --wait its final report',
     fields: ['id', 'state', 'threadId', 'outcome', 'summary', 'decisions', 'conflicts', 'commits', 'runState', 'code', 'message'],
   },
-  flags: ['input-project', 'new', 'resume', 'answer', 'wait', 'handoff'],
+  flags: ['input-project', 'set', 'draft', 'release-sha', 'new', 'resume', 'answer', 'wait', 'handoff'],
   errorCodes: [
     ...SERVER_DELEGATING_CODES,
     'INVALID_ARGS',
@@ -462,6 +521,14 @@ export const runWorkflowCommand: CliCommandContribution = {
     'WORKFLOW_DIR_IGNORED',
     'WORKFLOW_HEAD_MOVED',
     'WORKFLOW_NOT_FOUND',
+    // 2.1.129 (M66 `1rjdg8u6`): the registry's availability reasons, the settings and the file version.
+    'WORKFLOW_NOT_RELEASED',
+    'RELEASE_CONTENT_UNAVAILABLE',
+    'WORKFLOW_DESCRIPTION_INVALID',
+    'WORKFLOW_UNAVAILABLE',
+    'WORKFLOW_SETTING_INVALID',
+    'WORKFLOW_RUN_UNSUPPORTED',
+    'WORKFLOW_INPUT_NOT_FOUND',
     'WORKFLOW_RUN_NOT_FOUND',
     'ANSWER_NOT_EXPECTED',
     'ANSWER_REQUIRED',

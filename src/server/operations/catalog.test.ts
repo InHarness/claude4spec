@@ -2564,6 +2564,13 @@ describe('workflow run — the fourth form of a turn (2.1.114)', () => {
         'WORKFLOW_NOT_FOUND',
         'WORKFLOW_RUNNING',
         'WORKFLOW_RUN_NOT_FOUND',
+        'WORKFLOW_NOT_RELEASED',
+        'RELEASE_CONTENT_UNAVAILABLE',
+        'WORKFLOW_DESCRIPTION_INVALID',
+        'WORKFLOW_UNAVAILABLE',
+        'WORKFLOW_SETTING_INVALID',
+        'WORKFLOW_RUN_UNSUPPORTED',
+        'WORKFLOW_INPUT_NOT_FOUND',
       ].sort(),
     );
     expect(op.renderings).toBeUndefined();

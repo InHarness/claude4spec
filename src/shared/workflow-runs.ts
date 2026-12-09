@@ -66,8 +66,14 @@ export interface WorkflowRunPin {
 /* `workflow_step_pin.runPath`.                                              */
 /* ------------------------------------------------------------------------ */
 
-/** `$schemaVersion` of the run file. */
-export const WORKFLOW_RUN_SCHEMA_VERSION = 1 as const;
+/**
+ * `$schemaVersion` of the run file. 2.1.129 (M66 `vhzwphy5`): `3` — the file
+ * names the Workflow project (`workflowProject`) and the release whose marker
+ * holds the description (`release`, `releaseSha`), or carries a draft run's
+ * copy of the description (`draft`, `description`). A file of another version
+ * is neither resumed nor read: `WORKFLOW_RUN_UNSUPPORTED`.
+ */
+export const WORKFLOW_RUN_SCHEMA_VERSION = 3 as const;
 
 /** The engine's own reasons of `waiting` (M66 `2cfcivj6`); a workflow adds its own in `Powody waiting`. */
 /**
@@ -126,6 +132,16 @@ export const WORKFLOW_REFUSALS = {
   WORKFLOW_DIR_IGNORED: 409,
   WORKFLOW_HEAD_MOVED: 409,
   WORKFLOW_NOT_FOUND: 422,
+  /** 2.1.129 (M66 `j50xaclv`): the availability conditions of the registry, the same reason as on the list. */
+  WORKFLOW_NOT_RELEASED: 422,
+  RELEASE_CONTENT_UNAVAILABLE: 409,
+  WORKFLOW_DESCRIPTION_INVALID: 422,
+  WORKFLOW_UNAVAILABLE: 422,
+  /** 2.1.129: a settings key outside the description's `settings`, or a value against its declaration. */
+  WORKFLOW_SETTING_INVALID: 422,
+  /** 2.1.129: a run file whose `$schemaVersion` is not {@link WORKFLOW_RUN_SCHEMA_VERSION}. */
+  WORKFLOW_RUN_UNSUPPORTED: 422,
+  WORKFLOW_INPUT_NOT_FOUND: 404,
   ANSWER_REQUIRED: 422,
   ANSWER_NOT_EXPECTED: 422,
   WORKFLOW_RUN_NOT_FOUND: 404,
@@ -227,6 +243,24 @@ export interface WorkflowDecision {
 export interface WorkflowRunFile {
   $schemaVersion: typeof WORKFLOW_RUN_SCHEMA_VERSION;
   id: string;
+  /** 2.1.129 (M66 `vhzwphy5`): the id of the Workflow project whose description the run executes. */
+  workflowProject: string;
+  /**
+   * 2.1.129: the name of the Workflow project's release and the SHA of its
+   * marker commit; the start and every resume read the description from that
+   * commit's tree. Absent in a draft run.
+   */
+  release?: string;
+  releaseSha?: string;
+  /** 2.1.129: a draft run — the description was read from the Workflow project's working tree. */
+  draft?: true;
+  /** 2.1.129: the draft run's copy of the description, frozen at start. Absent in a run on a release. */
+  description?: Record<string, unknown>;
+  /**
+   * The engine declaration that executes the description (the loop is still
+   * declaration-driven): matched at start by the description's input kind and
+   * commit repository.
+   */
   workflow: string;
   input: WorkflowRunInput;
   createdAt: string;
@@ -279,6 +313,12 @@ export interface WorkflowRunFile {
 /** One row of `GET /api/workflow-runs`. */
 export interface WorkflowRunListRow {
   id: string;
+  /** 2.1.129 (`get-api-workflow-runs`): the Workflow project of the run. */
+  workflowProject: string;
+  /** 2.1.129: present (`true`) for a draft run. */
+  draft?: true;
+  /** 2.1.129: the reason a `done` run ended with, when it has one. */
+  endReason?: string;
   workflow: string;
   input: WorkflowRunInput;
   state: WorkflowRunState;
@@ -340,7 +380,14 @@ export const WORKFLOW_RUNS_DIR_UNIGNORE_LINE = `!${WORKFLOW_RUNS_DIR}/`;
 
 /** The body of `POST /api/workflow-runs`: a new run, a resume, or a resume with the answer to `waiting`. */
 export type WorkflowRunStartRequest =
-  | { workflow: string; input: WorkflowRunInput; new?: boolean }
+  | {
+      workflowProject: string;
+      input: WorkflowRunInput;
+      settings?: Record<string, unknown>;
+      draft?: boolean;
+      releaseSha?: string;
+      new?: boolean;
+    }
   | { id: string }
   | { id: string; answer: string };
 

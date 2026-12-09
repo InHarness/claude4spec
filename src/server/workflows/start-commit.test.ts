@@ -26,6 +26,7 @@ import { stepResultsReport } from './report.js';
 import { newWorkflowRunFile, writeWorkflowRunFile } from './run-file.js';
 import { loopLockHolder, resetLoopLocksForTests } from './run-state.js';
 import { admitWorkflowStart, type WorkflowStartProject } from './start.js';
+import { testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 
 const PROJECT_DIR = 'app';
 const RUNS_DIR = '.claude4spec/workflow-runs';
@@ -105,6 +106,7 @@ function project(over: Partial<WorkflowStartProject> = {}): WorkflowStartProject
     capabilities: { has: () => true },
     repoRootFor: (repository) => (repository === 'code' ? repo : null),
     readSetting: () => undefined,
+    workflowSource: testWorkflowSource([DECL]),
     ...over,
   };
 }
@@ -137,7 +139,7 @@ describe('the start commit of a new run (M66 g7e2ozoz)', () => {
     fs.writeFileSync(path.join(projectDir(), 'README.md'), '# app, edited\n');
     const before = head();
     const commitProject = commitProjectStandIn();
-    const admitted = await admitWorkflowStart(project({ commitProject }), { kind: 'new', workflow: DECL.workflow.name, input: INPUT }, deps());
+    const admitted = await admitWorkflowStart(project({ commitProject }), { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT }, deps());
     expect(commitProject).toHaveBeenCalledTimes(1);
     expect(commitProject.mock.calls[0]![0].trailers).toEqual({ [TRAILER_WORKFLOW_RUN]: RUN_ID, [TRAILER_STEP]: STEP_START });
     expect(gitIn('rev-parse', 'HEAD~1').trim()).toBe(before);
@@ -149,7 +151,7 @@ describe('the start commit of a new run (M66 g7e2ozoz)', () => {
 
   it('[ac:ac-basesha-w-pliku-nowego-przebiegu-jest] `baseSha` of the new run file is HEAD after the start commit', async () => {
     fs.writeFileSync(path.join(projectDir(), 'b.md'), '# brief\n');
-    const admitted = await admitWorkflowStart(project({ commitProject: commitProjectStandIn() }), { kind: 'new', workflow: DECL.workflow.name, input: INPUT }, deps());
+    const admitted = await admitWorkflowStart(project({ commitProject: commitProjectStandIn() }), { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT }, deps());
     expect(admitted.file.baseSha).toBe(head());
     expect(admitted.file.baseSha).toBe(admitted.startCommit);
   });
@@ -158,7 +160,7 @@ describe('the start commit of a new run (M66 g7e2ozoz)', () => {
     fs.writeFileSync(path.join(projectDir(), 'b.md'), '# brief\n');
     fs.writeFileSync(path.join(repo, 'other', 'README.md'), '# other, edited\n');
     fs.writeFileSync(path.join(repo, 'other', 'new.md'), 'new\n');
-    await admitWorkflowStart(project({ commitProject: commitProjectStandIn() }), { kind: 'new', workflow: DECL.workflow.name, input: INPUT }, deps());
+    await admitWorkflowStart(project({ commitProject: commitProjectStandIn() }), { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT }, deps());
     const files = gitIn('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean);
     expect(files.some((f) => f.startsWith('other/'))).toBe(false);
     expect(gitIn('status', '--porcelain', '--', 'other').trim()).not.toBe('');
@@ -168,7 +170,7 @@ describe('the start commit of a new run (M66 g7e2ozoz)', () => {
     fs.writeFileSync(path.join(repo, 'other', 'new.md'), 'new\n');
     fs.writeFileSync(path.join(projectDir(), 'b.md'), '# brief\n');
     await expect(
-      admitWorkflowStart(project({ commitProject: commitProjectStandIn() }), { kind: 'new', workflow: DECL.workflow.name, input: INPUT }, deps()),
+      admitWorkflowStart(project({ commitProject: commitProjectStandIn() }), { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT }, deps()),
     ).resolves.toMatchObject({ start: 'new' });
     expect(loopLockHolder(repo)).toBe(RUN_ID);
   });
@@ -177,7 +179,7 @@ describe('the start commit of a new run (M66 g7e2ozoz)', () => {
     fs.writeFileSync(path.join(repo, 'other', 'new.md'), 'new\n');
     const before = head();
     const commitProject = commitProjectStandIn();
-    const admitted = await admitWorkflowStart(project({ commitProject }), { kind: 'new', workflow: DECL.workflow.name, input: INPUT }, deps());
+    const admitted = await admitWorkflowStart(project({ commitProject }), { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT }, deps());
     expect(commitProject).toHaveBeenCalledTimes(1);
     expect(admitted.startCommit).toBeNull();
     expect(head()).toBe(before);
@@ -186,14 +188,14 @@ describe('the start commit of a new run (M66 g7e2ozoz)', () => {
 
   it('makes no base commit: no commit of the run carries `C4s-Step: base`', async () => {
     fs.writeFileSync(path.join(projectDir(), 'b.md'), '# brief\n');
-    await admitWorkflowStart(project({ commitProject: commitProjectStandIn() }), { kind: 'new', workflow: DECL.workflow.name, input: INPUT }, deps());
+    await admitWorkflowStart(project({ commitProject: commitProjectStandIn() }), { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT }, deps());
     expect(gitIn('log', '--format=%B')).not.toContain(`${TRAILER_STEP}: base`);
   });
 
   it('a failed start commit fails the start and releases the loop lock', async () => {
     const commitProject = vi.fn(async (): Promise<GitCommitResult> => ({ status: 'error', message: 'boom' }));
     await expect(
-      admitWorkflowStart(project({ commitProject }), { kind: 'new', workflow: DECL.workflow.name, input: INPUT }, deps()),
+      admitWorkflowStart(project({ commitProject }), { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT }, deps()),
     ).rejects.toThrow(/start commit failed: boom/);
     expect(loopLockHolder(repo)).toBeNull();
   });

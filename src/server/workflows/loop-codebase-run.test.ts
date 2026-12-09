@@ -33,6 +33,7 @@ import { PendingWorkflowResults } from './role-results.js';
 import { newWorkflowRunFile, readWorkflowRunFile } from './run-file.js';
 import { resetLoopLocksForTests } from './run-state.js';
 import { WorkflowStartRefusalError, type WorkflowStartProject } from './start.js';
+import { testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 
 const RUNS_DIR = '.claude4spec/workflow-runs';
 const RUN_ID = 'r1';
@@ -95,6 +96,7 @@ function codebaseProject(over: Partial<WorkflowStartProject> = {}): WorkflowStar
     capabilities: { has: () => true },
     repoRootFor: (repository) => (repository === 'code' ? codeRepo : null),
     readSetting: () => undefined,
+    workflowSource: testWorkflowSource([DECL]),
     ...over,
   };
 }
@@ -169,7 +171,7 @@ afterEach(() => {
 
 describe('a run with the commit repository `kod` lives in the Codebase project it starts in (M66 vhzwphy5)', () => {
   it('[ac:ac-watek-workflow-przebiegu-z-repozytori] its workflow thread is founded in the Codebase project\'s database, never in the input project\'s', async () => {
-    const started = await startWorkflowRun(codebaseProject(), { kind: 'new', workflow: 'code-flow', input: INPUT }, deps());
+    const started = await startWorkflowRun(codebaseProject(), { kind: 'new', workflowProject: 'code-flow', input: INPUT }, deps());
     await started.run;
     expect(workflowThreadIds(codebaseDb)).toEqual([started.threadId]);
     expect(codebaseChat.getWorkflowRunPin(started.threadId)).toEqual({ runPath: RUN_PATH, workflow: 'code-flow', input: INPUT });
@@ -180,7 +182,7 @@ describe('a run with the commit repository `kod` lives in the Codebase project i
   });
 
   it('[ac:ac-podwatki-rol-przebiegu-z-repozytorium] its role sub-threads are founded under that workflow thread, by the Codebase project\'s turn', async () => {
-    const started = await startWorkflowRun(codebaseProject(), { kind: 'new', workflow: 'code-flow', input: INPUT }, deps());
+    const started = await startWorkflowRun(codebaseProject(), { kind: 'new', workflowProject: 'code-flow', input: INPUT }, deps());
     await started.run;
     expect(turns).toHaveLength(1);
     expect(turns[0]!.thread).toMatchObject({
@@ -198,7 +200,7 @@ describe('the report of a run in the shape of the runner\'s handoff (M66 6eai970
   it('[ac:ac-odmowa-startu-przebiegu-daje-raport-z] a refused start gives a report with `outcome: failed` and the refusal', async () => {
     // A project without the code repository does not have a `kod` workflow.
     const project = codebaseProject({ repoRootFor: () => null });
-    const err = await startWorkflowRun(project, { kind: 'new', workflow: 'code-flow', input: INPUT }, deps()).then(
+    const err = await startWorkflowRun(project, { kind: 'new', workflowProject: 'code-flow', input: INPUT }, deps()).then(
       () => null,
       (e: unknown) => e,
     );
@@ -213,7 +215,7 @@ describe('the report of a run in the shape of the runner\'s handoff (M66 6eai970
   });
 
   it('[ac:ac-przebieg-w-stanie-waiting-daje-raport] a run in `waiting` gives a report with `outcome: partial` and the question in `summary`', async () => {
-    const started = await startWorkflowRun(codebaseProject(), { kind: 'new', workflow: 'code-flow', input: INPUT }, deps(askingTurn));
+    const started = await startWorkflowRun(codebaseProject(), { kind: 'new', workflowProject: 'code-flow', input: INPUT }, deps(askingTurn));
     await expect(started.run).resolves.toMatchObject({ state: 'waiting', reason: 'role-question' });
     const report = await started.report;
     expect(Object.keys(report).sort()).toEqual(HANDOFF_KEYS);
@@ -225,7 +227,7 @@ describe('the report of a run in the shape of the runner\'s handoff (M66 6eai970
   });
 
   it('[ac:ac-przebieg-w-stanie-interrupted-daje-ra] a run in `interrupted` gives a report with `outcome: partial`, its commits read from the code repository', async () => {
-    const started = await startWorkflowRun(codebaseProject(), { kind: 'new', workflow: 'code-flow', input: INPUT }, deps(askingTurn));
+    const started = await startWorkflowRun(codebaseProject(), { kind: 'new', workflowProject: 'code-flow', input: INPUT }, deps(askingTurn));
     await started.run;
     // A commit of the run in the code repository, found by its trailer.
     fs.writeFileSync(path.join(codeRepo, 'src.ts'), 'export {};\n');

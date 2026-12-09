@@ -33,7 +33,7 @@ import type { ReleaseFileResult } from '../services/release.js';
 import { ARTIFACT_KIND_OF_ROOT_KIND } from '../services/artifact-registry.js';
 import { projectContextTypeRows } from '../services/context-types/registry.js';
 import type { ContextTypeRow } from '../services/context-types/row.js';
-import { describedNodes, type WorkflowDescription } from './description.js';
+import { describedNodes, inputKindOf, type WorkflowDescription } from './description.js';
 import { validateWorkflowDescription } from './description-validation.js';
 
 export const WORKFLOW_NOT_RELEASED = 'WORKFLOW_NOT_RELEASED' as const;
@@ -178,12 +178,6 @@ export function workflowSettingRows(desc: WorkflowDescription): WorkflowSettingR
     if (decl.type === 'string' && decl.enum) row.enum = [...decl.enum];
     return row;
   });
-}
-
-/** The kind of the one `artifact` input of a description. */
-function inputKindOf(desc: WorkflowDescription): string | null {
-  const input = Object.values(desc.inputs)[0];
-  return input ? input.kind : null;
 }
 
 /**

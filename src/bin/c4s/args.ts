@@ -38,6 +38,8 @@ const KNOWN_BOOLEAN_FLAGS = new Set([
   'new',
   // `c4s run-workflow --wait <nazwa> <artefakt>` must not swallow the name as its value.
   'wait',
+  // 2.1.129 — `c4s run-workflow --draft <workflow> <artefakt>` must not swallow the id as its value.
+  'draft',
   // 2.1.112 (M31) — `c4s convert-to-workspace --yes --cwd <dir>` must not swallow `--cwd`'s neighbour.
   'yes',
 ]);

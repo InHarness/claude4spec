@@ -98,6 +98,9 @@ export function skeletonOfPlanResult(raw: unknown): { steps: WorkflowStepNode[] 
     const file = toWorkflowRunFile({
       $schemaVersion: WORKFLOW_RUN_SCHEMA_VERSION,
       id: 'plan',
+      workflowProject: 'plan',
+      release: '',
+      releaseSha: '',
       workflow: 'plan',
       input: { kind: 'plan', projectId: 'plan', path: 'plan' },
       createdAt: '',

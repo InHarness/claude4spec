@@ -391,10 +391,21 @@ Plans (M10 — server-delegating; the one plan command, the rest are agent/UI op
                                     — continue with agent --thread <threads[0]> or --plan <planPath>
 
 Workflow runs (M66 — server-delegating; the engine's start and stop, shared by every workflow):
-  run-workflow <nazwa> <artefakt> [--input-project <id>] [--new] [--wait [--handoff <file>]]
-                                    orders a new run of the registry's workflow <nazwa> over the
+  run-workflow <workflow> <artefakt> [--input-project <id>] [--set <key=value>]...
+               [--draft | --release-sha <sha>] [--new] [--wait [--handoff <file>]]
+                                    orders a new run of the Workflow project <workflow> over the
                                     input artifact <artefakt> (its project: --input-project, by
-                                    default the current one; its kind: the workflow's declaration).
+                                    default the current one; its kind: the description's input),
+                                    executing the description of its latest release (the release
+                                    and its marker SHA go to the run file). --set key=value: a
+                                    value of the description's settings, once per key; a key not
+                                    given takes its default (a wrong key or value is
+                                    WORKFLOW_SETTING_INVALID). --draft: the description of the
+                                    Workflow project's working tree, copied into the run file.
+                                    --release-sha: the description of that release marker.
+                                    No release: WORKFLOW_NOT_RELEASED; no such Workflow project:
+                                    WORKFLOW_NOT_FOUND; a node this project cannot run:
+                                    WORKFLOW_UNAVAILABLE (with the node and the value).
                                     --new: another run of the same input, suffixed -2, -3.
                                     Plan execution (M63; needs pages): run-workflow plan-execution
                                     <plan>, <plan> relative to the plans root; a plan already
@@ -403,7 +414,10 @@ Workflow runs (M66 — server-delegating; the engine's start and stop, shared by
                                     run-workflow brief-implementation <brief>, <brief> relative to
                                     the briefs root of the current (Codebase) project
   run-workflow --resume <id> [--answer <text>] [--wait [--handoff <file>]]
-                                    resumes the run; --answer answers its current waiting. Without
+                                    resumes the run with the Workflow project, release, settings and
+                                    draft mode of its run file (a run file of another
+                                    $schemaVersion: WORKFLOW_RUN_UNSUPPORTED); --answer answers its
+                                    current waiting. Without
                                     --wait it prints { id, state, threadId } (POST /api/workflow-runs
                                     answers 202 before the loop's first step). --wait polls
                                     GET /api/workflow-runs/:id until the state is not running and
@@ -413,9 +427,12 @@ Workflow runs (M66 — server-delegating; the engine's start and stop, shared by
                                     error once --handoff is read writes outcome failed with code and
                                     message (id when the run exists). SIGTERM/SIGINT during --wait
                                     stops the run (report partial); before the start answered,
-                                    failed without id (ABORTED). No name without
-                                    --resume; a name without its artifact; a name, artifact, --input-project or --new with --resume;
-                                    --answer without --resume; --handoff without --wait
+                                    failed without id (ABORTED). No <workflow> without
+                                    --resume; a <workflow> without its artifact; a <workflow>,
+                                    artifact, --input-project, --set, --draft, --release-sha or --new
+                                    with --resume; --draft with --release-sha; a --set without = or
+                                    with a repeated key; --answer without --resume; --handoff without
+                                    --wait
                                     → RUN_WORKFLOW_ARGS_CONFLICT
   stop-workflow <id>                stops the running run at the next checkpoint of its loop (it then
                                     reads interrupted; resume with run-workflow --resume). A run

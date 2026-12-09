@@ -38,7 +38,7 @@ import { shortRunId, workspaceNavigation, workspaceRunHref } from '../lib/worksp
 const WF_UNIGNORE = '!.claude4spec/workflow-runs/';
 const BRIEF_INPUT = (path: string) => ({ kind: 'brief', projectId: 'code-app', path });
 const startBody = (path: string, extra: Record<string, unknown> = {}) => ({
-  workflow: 'brief-implementation',
+  workflowProject: 'brief-implementation',
   input: BRIEF_INPUT(path),
   ...extra,
 });
@@ -95,6 +95,7 @@ const runRow = (runId: string, path: string, state: string, createdAt: string, o
 
 const wfRow = (id: string, path: string, state: WorkflowRunListRow['state'], threadId?: string): WorkflowRunListRow => ({
   id,
+  workflowProject: 'brief-implementation',
   workflow: 'brief-implementation',
   input: BRIEF_INPUT(path),
   state,

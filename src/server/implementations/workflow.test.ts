@@ -80,8 +80,11 @@ function step(over: Partial<WorkflowStep> = {}): WorkflowStep {
 
 function runFile(steps: WorkflowStep[]): WorkflowRunFile {
   return {
-    $schemaVersion: 1,
+    $schemaVersion: 3,
     id: '2-1-114-to-2-1-115',
+    workflowProject: 'brief-implementation',
+    release: 'v1',
+    releaseSha: 'b'.repeat(40),
     workflow: 'brief-implementation',
     input: ctx.input,
     createdAt: '',

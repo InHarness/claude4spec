@@ -31,6 +31,7 @@ import { PendingWorkflowResults } from './role-results.js';
 import { newWorkflowRunFile } from './run-file.js';
 import { resetLoopLocksForTests } from './run-state.js';
 import type { WorkflowStartProject } from './start.js';
+import { testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 
 const RUNS_DIR = '.claude4spec/workflow-runs';
 const RUN_ID = 'r1';
@@ -84,6 +85,7 @@ function project(): WorkflowStartProject {
     capabilities: { has: () => true },
     repoRootFor: () => dir,
     readSetting: () => undefined,
+    workflowSource: testWorkflowSource([DECL]),
   };
 }
 
@@ -144,7 +146,7 @@ afterEach(() => {
 
 describe('the workflow thread of a run (M66 wkck84tf)', () => {
   it('[ac:ac-start-nowego-przebiegu-zaklada-watek] [entity:workflow-run-started-response] a new run founds its workflow thread with the run pin before the first step, and the start answers its id', async () => {
-    const started = await startWorkflowRun(project(), { kind: 'new', workflow: 'demo-flow', input: INPUT }, deps());
+    const started = await startWorkflowRun(project(), { kind: 'new', workflowProject: 'demo-flow', input: INPUT }, deps());
     // Made sure of before the loop's first step: no role turn was ordered yet.
     expect(turns).toEqual([]);
     expect(started.threadId).toEqual(expect.any(String));
@@ -155,7 +157,7 @@ describe('the workflow thread of a run (M66 wkck84tf)', () => {
   });
 
   it('[ac:ac-wznowienie-przebiegu-ktory-ma-watek-w] a resume finds the workflow thread by its run pin and founds none', async () => {
-    const first = await startWorkflowRun(project(), { kind: 'new', workflow: 'demo-flow', input: INPUT }, deps());
+    const first = await startWorkflowRun(project(), { kind: 'new', workflowProject: 'demo-flow', input: INPUT }, deps());
     await first.run;
     const resumed = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
     expect(resumed.threadId).toBe(first.threadId);
@@ -164,7 +166,7 @@ describe('the workflow thread of a run (M66 wkck84tf)', () => {
   });
 
   it('[ac:ac-wznowienie-przebiegu-bez-watku-workfl] a resume of a run without a workflow thread on this machine founds a new one with the run pin', async () => {
-    const first = await startWorkflowRun(project(), { kind: 'new', workflow: 'demo-flow', input: INPUT }, deps());
+    const first = await startWorkflowRun(project(), { kind: 'new', workflowProject: 'demo-flow', input: INPUT }, deps());
     await first.run;
     // The thread is gone (deleted, or the run came from another machine).
     db.prepare('DELETE FROM chat_thread WHERE id = ?').run(first.threadId);
@@ -177,7 +179,7 @@ describe('the workflow thread of a run (M66 wkck84tf)', () => {
   });
 
   it('[ac:ac-plik-przebiegu-nie-zawiera-identyfika] the run file carries no thread id', async () => {
-    const started = await startWorkflowRun(project(), { kind: 'new', workflow: 'demo-flow', input: INPUT }, deps());
+    const started = await startWorkflowRun(project(), { kind: 'new', workflowProject: 'demo-flow', input: INPUT }, deps());
     await started.run;
     const text = runFileText();
     expect(text).not.toContain(started.threadId);
@@ -187,7 +189,7 @@ describe('the workflow thread of a run (M66 wkck84tf)', () => {
 
 describe('the role steps run in workflow sub-threads (M66 4wjznbrz)', () => {
   it('[ac:ac-watek-roli-ma-workflow-step-pin-z-run] [ac:ac-watek-roli-nie-uruchamia-zadan-w-tle] the role thread is founded under the run\'s workflow thread, with the step pin and background tasks off', async () => {
-    const started = await startWorkflowRun(project(), { kind: 'new', workflow: 'demo-flow', input: INPUT }, deps());
+    const started = await startWorkflowRun(project(), { kind: 'new', workflowProject: 'demo-flow', input: INPUT }, deps());
     await started.run;
     expect(turns).toHaveLength(1);
     const [turn] = turns;
@@ -214,7 +216,7 @@ describe('a role question in the turn (M66 4wjznbrz, 2cfcivj6)', () => {
         return { threadId: `sub-${asked}`, outcome: { status: 'error', code: 'ABORTED', message: 'Aborted' }, question: QUESTION };
       },
     };
-    const started = await startWorkflowRun(project(), { kind: 'new', workflow: 'demo-flow', input: INPUT }, d);
+    const started = await startWorkflowRun(project(), { kind: 'new', workflowProject: 'demo-flow', input: INPUT }, d);
     await expect(started.run).resolves.toMatchObject({ state: 'waiting', reason: 'role-question' });
     // One turn, never a nudge; every role turn asks the question to end it.
     expect(turns).toHaveLength(1);
@@ -226,7 +228,7 @@ describe('a role question in the turn (M66 4wjznbrz, 2cfcivj6)', () => {
   it('the answer runs the step again in a fresh sub-thread, with the question and the answer as its instruction', async () => {
     const first = await startWorkflowRun(
       project(),
-      { kind: 'new', workflow: 'demo-flow', input: INPUT },
+      { kind: 'new', workflowProject: 'demo-flow', input: INPUT },
       {
         ...deps(),
         runTurn: async (input) => {

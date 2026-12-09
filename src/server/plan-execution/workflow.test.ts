@@ -76,8 +76,11 @@ const role = (name: string) => PLAN_EXECUTION_WORKFLOW.roles.find((r) => r.name 
 
 function runFile(steps: WorkflowStep[] = []): WorkflowRunFile {
   return {
-    $schemaVersion: 1,
+    $schemaVersion: 3,
     id: 'rollout',
+    workflowProject: 'plan-execution',
+    release: 'v1',
+    releaseSha: 'b'.repeat(40),
     workflow: 'plan-execution',
     input: ctx.input,
     createdAt: '',

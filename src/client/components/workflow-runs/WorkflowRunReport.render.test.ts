@@ -51,6 +51,7 @@ const onModal = (e: Event) => {
 
 const row = (id: string, state: WorkflowRunState, over: Partial<WorkflowRunListRow> = {}): WorkflowRunListRow => ({
   id,
+  workflowProject: 'plan-execution',
   workflow: 'plan-execution',
   input: { kind: 'plan', projectId: 'app', path: `${id}.md` },
   state,
@@ -61,8 +62,11 @@ const row = (id: string, state: WorkflowRunState, over: Partial<WorkflowRunListR
 
 function makeDetail(state: WorkflowRunState, over: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
   return {
-    $schemaVersion: 1,
+    $schemaVersion: 3,
     id: 'rollout',
+    workflowProject: 'plan-execution',
+    release: 'v1',
+    releaseSha: 'b'.repeat(40),
     workflow: 'plan-execution',
     input: { kind: 'plan', projectId: 'app', path: 'rollout.md' },
     createdAt: '2026-12-03T10:00:00Z',

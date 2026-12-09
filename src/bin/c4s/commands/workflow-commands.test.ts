@@ -120,13 +120,13 @@ describe('c4s run-workflow / stop-workflow', () => {
   const runsUrl = () => `/api/projects/${projectId}/workflow-runs`;
 
   describe('[entity:run-workflow] c4s run-workflow', () => {
-    it('[entity:run-workflow] a name and an artifact are ONE POST /api/workflow-runs with `{ workflow, input: { projectId, path } }` (the kind is the declaration\'s), then a read of the run; it prints `{ id, state, threadId }`', async () => {
+    it('[entity:run-workflow] a Workflow project id and an artifact are ONE POST /api/workflow-runs with `{ workflowProject, input: { projectId, path } }` (the kind is the description\'s), then a read of the run; it prints `{ id, state, threadId }`', async () => {
       await runRunWorkflow(runArgs('plan-execution', 'silnik-workflow.md'));
       const posts = seen.filter((r) => r.method === 'POST');
       expect(posts).toHaveLength(1);
       expect(posts[0]!.url).toBe(runsUrl());
       expect(JSON.parse(posts[0]!.body)).toEqual({
-        workflow: 'plan-execution',
+        workflowProject: 'plan-execution',
         input: { projectId, path: 'silnik-workflow.md' },
       });
       const gets = seen.filter((r) => r.method === 'GET');
@@ -137,11 +137,42 @@ describe('c4s run-workflow / stop-workflow', () => {
     it('[entity:run-workflow] --input-project names the artifact\'s project; --new adds `new: true`', async () => {
       await runRunWorkflow(runArgs('brief-implementation', '2-1-99-to-2-1-100.md', '--input-project', 'app-spec', '--new'));
       expect(JSON.parse(seen[0]!.body)).toEqual({
-        workflow: 'brief-implementation',
+        workflowProject: 'brief-implementation',
         input: { projectId: 'app-spec', path: '2-1-99-to-2-1-100.md' },
         new: true,
       });
 
+    });
+
+    it('[ac:ac-c4s-run-workflow-workflow-artefakt-se] --set key=value (repeatable) sends `settings` with the values as strings, for the server to read by the description', async () => {
+      await runRunWorkflow(runArgs('plan-execution', 'p.md', '--set', 'review=false', '--set', 'maxRounds=3', '--set', 'note=a=b'));
+      expect(JSON.parse(seen[0]!.body)).toEqual({
+        workflowProject: 'plan-execution',
+        input: { projectId, path: 'p.md' },
+        settings: { review: 'false', maxRounds: '3', note: 'a=b' },
+      });
+    });
+
+    it('[ac:ac-c4s-run-workflow-workflow-artefakt-dr] --draft sends `draft: true` (and does not swallow the id); --release-sha sends `releaseSha`', async () => {
+      await runRunWorkflow(runArgs('--draft', 'my-workflow', 'test-plan.md'));
+      expect(JSON.parse(seen[0]!.body)).toEqual({ workflowProject: 'my-workflow', input: { projectId, path: 'test-plan.md' }, draft: true });
+
+      seen = [];
+      stdout = '';
+      await runRunWorkflow(runArgs('my-workflow', 'test-plan.md', '--release-sha', 'abc1234'));
+      expect(JSON.parse(seen[0]!.body)).toEqual({ workflowProject: 'my-workflow', input: { projectId, path: 'test-plan.md' }, releaseSha: 'abc1234' });
+    });
+
+    it('[ac:ac-c4s-run-workflow-z-workflowem-ktorego] a WORKFLOW_UNAVAILABLE refusal of the start passes through with its node and value', async () => {
+      status = 422;
+      reply = { error: { code: 'WORKFLOW_UNAVAILABLE', message: 'node work needs "no-such"', details: { node: 'work', value: 'no-such' } } };
+      const err = await runRunWorkflow(runArgs('my-workflow', 'p.md')).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(CliError);
+      expect((err as CliError).code).toBe('WORKFLOW_UNAVAILABLE');
+      expect((err as CliError).message).toContain('no-such');
     });
 
     it('[entity:run-workflow] --resume sends `{ id }`, with --answer `{ id, answer }`', async () => {
@@ -165,6 +196,13 @@ describe('c4s run-workflow / stop-workflow', () => {
         ['--resume', 'r', 'flow', 'p.md'],
         ['--resume', 'r', '--input-project', 'x'],
         ['--resume', 'r', '--new'],
+        ['--resume', 'r', '--set', 'a=1'],
+        ['--resume', 'r', '--draft'],
+        ['--resume', 'r', '--release-sha', 'abc'],
+        ['flow', 'p.md', '--draft', '--release-sha', 'abc'],
+        ['flow', 'p.md', '--set', 'novalue'],
+        ['flow', 'p.md', '--set', '=1'],
+        ['flow', 'p.md', '--set', 'a=1', '--set', 'a=2'],
         ['flow', 'p.md', '--answer', 'yes'],
         ['--answer', 'yes'],
         ['flow', 'p.md', '--handoff', path.join(projectDir, 'h.json')],
@@ -182,8 +220,8 @@ describe('c4s run-workflow / stop-workflow', () => {
       expect(runWorkflowCommand.errorCodes).toContain(RUN_WORKFLOW_ARGS_CONFLICT);
     });
 
-    it('[entity:run-workflow] the flags are --input-project, --new, --resume, --answer, --wait, --handoff; it renders the catalog operation run_workflow (cli direct)', () => {
-      expect([...runWorkflowCommand.flags].sort()).toEqual(['answer', 'handoff', 'input-project', 'new', 'resume', 'wait']);
+    it('[entity:run-workflow] the flags are --input-project, --set, --draft, --release-sha, --new, --resume, --answer, --wait, --handoff; it renders the catalog operation run_workflow (cli direct)', () => {
+      expect([...runWorkflowCommand.flags].sort()).toEqual(['answer', 'draft', 'handoff', 'input-project', 'new', 'release-sha', 'resume', 'set', 'wait']);
       expect(() => assertKnownFlags(runArgs('f', 'p.md', '--wait', '--handoff', 'h.json'), runWorkflowCommand)).not.toThrow();
       expect(() => assertKnownFlags(runArgs('f', '--follow'), runWorkflowCommand)).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
       expect(() => runWorkflowRequest(runArgs('f', 'a.md', 'b.md'))).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));

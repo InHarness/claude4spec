@@ -430,8 +430,9 @@ export function ensureWorkflowThread(
   const found = threads.findByRunPath(runPath);
   if (found) return found;
   return threads.create({
-    title: workflowThreadTitle(admitted.decl.workflow.name, admitted.file.id),
-    workflowRunPin: { runPath, workflow: admitted.file.workflow, input: admitted.file.input },
+    title: workflowThreadTitle(admitted.file.workflowProject, admitted.file.id),
+    // 2.1.129 (M66 `666gobpq`): the pin's `workflow` is the id of the Workflow project.
+    workflowRunPin: { runPath, workflow: admitted.file.workflowProject, input: admitted.file.input },
   });
 }
 
