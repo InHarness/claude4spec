@@ -267,7 +267,7 @@ describe('TransagentDispatcher — planMode (0.2.30)', () => {
         // 2.1.115 (M65 `pj3hrslu`): a `brief_implementation` thread exists only with its workflow step pin.
         const off = chat.createThread(`off-${row.value}`, {
           contextType: row.value,
-          ...(row.value === 'brief_implementation' ? { workflowStepPin: { runPath: 'v1-to-v2.json', role: 'planner' } } : {}),
+          ...(row.value === 'brief_implementation' ? { workflowStepPin: { runPath: 'v1-to-v2.json', node: 'planner', path: 'planner' } } : {}),
         });
         expect(planModeOf(off.id), row.value).toBe(0);
         continue;
@@ -1097,7 +1097,7 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
       const sub = chat.createThread('builder', {
         contextType: 'chat',
         parentThreadId: wf.id,
-        workflowStepPin: { runPath: 'runs/r1.json', role: 'builder' },
+        workflowStepPin: { runPath: 'runs/r1.json', node: 'builder', path: 'builder' },
       });
       chat.setLastSessionId(sub.id, 'sess-step');
       chat.setInitialArchitectureConfig(sub.id, SNAPSHOT as never);

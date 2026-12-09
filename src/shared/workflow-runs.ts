@@ -23,20 +23,19 @@ export const WORKFLOW_RUNS_DIR: string = systemRootDir(WORKFLOW_RUNS_KIND);
 /**
  * M66 (`666gobpq`, `4wjznbrz`, database-table `chat-thread`) — the node
  * instance pin (przypięcie instancji węzła): the pin of a workflow sub-thread
- * to one instance of a node of a run. 2.1.122 renames it only; the column and
- * its JSON keep their shape. Column `chat_thread.workflow_step_pin`, JSON
- * `{ runPath, role, stepId?, partId? }`. `runPath` is relative to the root of
- * the {@link WORKFLOW_RUNS_KIND} kind (`<id>.json`, M66 `0funew1v` key shape),
- * `role` the node the instance runs, `stepId`/`partId` the instance's place in
- * the run. Written once, when the workflow loop founds the
- * sub-thread, and never changed. No invariant with the context type: the pin is
- * shared by every value.
+ * to one instance of a node of a run. Column `chat_thread.workflow_step_pin`,
+ * JSON `{ runPath, node, path }` (2.1.129; no migration — an older
+ * `{ runPath, role, … }` value reads as no pin). `runPath` is relative to the
+ * root of the {@link WORKFLOW_RUNS_KIND} kind (`<id>.json`, M66 `0funew1v` key
+ * shape), `node` the id of the `context-agent` node of the description, `path`
+ * the instance's path through the containers. All three non-empty. Written
+ * once, when the workflow loop founds the sub-thread, and never changed. No
+ * invariant with the context type: the pin is shared by every value.
  */
 export interface WorkflowStepPin {
   runPath: string;
-  role: string;
-  stepId?: string;
-  partId?: string;
+  node: string;
+  path: WorkflowInstancePath;
 }
 
 /**

@@ -59,12 +59,12 @@ describe('assertThreadKindInvariants (M05)', () => {
     expect(() => assertThreadKindInvariants({ ...WORKFLOW, planMode: true }, null)).toThrow(/plan_mode/);
     expect(() => assertThreadKindInvariants({ ...WORKFLOW, consultation: true }, null)).toThrow(/consultation/);
     expect(() =>
-      assertThreadKindInvariants({ ...WORKFLOW, workflowStepPin: { runPath: 'r.json', role: 'builder' } }, null),
+      assertThreadKindInvariants({ ...WORKFLOW, workflowStepPin: { runPath: 'r.json', node: 'builder', path: 'builder' } }, null),
     ).toThrow(DomainError);
   });
 
   it('[ac:ac-wiersz-chat-thread-z-niepustym-parent] a child row carries exactly one marker', () => {
-    const step = { runPath: 'r.json', role: 'builder' };
+    const step = { runPath: 'r.json', node: 'builder', path: 'builder' };
     expect(() => assertThreadKindInvariants(fields({ parentThreadId: 'p', spawnedByToolUseId: 'tu' }), 'agent')).not.toThrow();
     expect(() => assertThreadKindInvariants(fields({ parentThreadId: 'p', workflowStepPin: step }), 'workflow')).not.toThrow();
     expect(() => assertThreadKindInvariants(fields({ parentThreadId: 'p' }), 'agent')).toThrow(/exactly one/);
@@ -78,7 +78,7 @@ describe('assertThreadKindInvariants (M05)', () => {
   });
 
   it('[entity:chat-thread] a banka is a child of an agent thread, a workflow sub-thread a child of a workflow thread', () => {
-    const step = { runPath: 'r.json', role: 'builder' };
+    const step = { runPath: 'r.json', node: 'builder', path: 'builder' };
     expect(() => assertThreadKindInvariants(fields({ parentThreadId: 'p', spawnedByToolUseId: 'tu' }), 'workflow')).toThrow(
       /banka/,
     );
@@ -159,7 +159,7 @@ describe('ChatService.createThread — thread kinds (M05)', () => {
         threadKind: 'workflow',
         workflowRunPin: RUN_PIN,
         parentThreadId: parent.id,
-        workflowStepPin: { runPath: 'r.json', role: 'builder' },
+        workflowStepPin: { runPath: 'r.json', node: 'builder', path: 'builder' },
       }),
     ).toThrow(DomainError);
     expect(count()).toBe(1);
@@ -189,7 +189,7 @@ describe('ChatService.createThread — thread kinds (M05)', () => {
     const sub = chat.createThread('builder', {
       contextType: 'chat',
       parentThreadId: wf.id,
-      workflowStepPin: { runPath: RUN_PIN.runPath, role: 'builder' },
+      workflowStepPin: { runPath: RUN_PIN.runPath, node: 'builder', path: 'builder' },
     });
     expect(chat.getChildThreadKind(banka.id)).toBe('banka');
     expect(chat.getChildThreadKind(sub.id)).toBe('workflow-subthread');
@@ -208,7 +208,7 @@ describe('ChatService.createThread — thread kinds (M05)', () => {
       chat.createThread(null, {
         parentThreadId: parent.id,
         spawnedByToolUseId: 'tu',
-        workflowStepPin: { runPath: 'r.json', role: 'builder' },
+        workflowStepPin: { runPath: 'r.json', node: 'builder', path: 'builder' },
       }),
     ).toThrow(/exactly one/);
     expect(count()).toBe(1);
@@ -219,7 +219,7 @@ describe('ChatService.createThread — thread kinds (M05)', () => {
     const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
     expect(() => chat.createThread(null, { parentThreadId: wf.id, spawnedByToolUseId: 'tu' })).toThrow(/banka/);
     expect(() =>
-      chat.createThread(null, { parentThreadId: agentParent.id, workflowStepPin: { runPath: 'r.json', role: 'builder' } }),
+      chat.createThread(null, { parentThreadId: agentParent.id, workflowStepPin: { runPath: 'r.json', node: 'builder', path: 'builder' } }),
     ).toThrow(/sub-thread/);
     expect(count()).toBe(2);
   });

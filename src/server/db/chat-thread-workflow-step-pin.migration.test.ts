@@ -81,29 +81,48 @@ describe('chat_thread.workflow_step_pin (M66)', () => {
     const chat = new ChatService(db);
     const full = chat.createThread('step', {
       contextType: 'chat',
-      workflowStepPin: { runPath: 'r1.json', role: 'builder', stepId: 's1', partId: 'p1' },
+      workflowStepPin: { runPath: 'r1.json', node: 'executor', path: 'stages[1]/executor' },
     });
-    const bare = chat.createThread('step', { contextType: 'chat', workflowStepPin: { runPath: 'r1.json', role: 'planner' } });
+    // Extra keys of an older shape are not written.
+    const extra = chat.createThread('step', {
+      contextType: 'chat',
+      workflowStepPin: { runPath: 'r1.json', node: 'planner', path: 'planner', role: 'planner' } as never,
+    });
     const plain = chat.createThread('plain');
     const raw = (id: string) =>
       (db.prepare(`SELECT workflow_step_pin FROM chat_thread WHERE id = ?`).get(id) as { workflow_step_pin: string | null })
         .workflow_step_pin;
-    expect(JSON.parse(raw(full.id)!)).toEqual({ runPath: 'r1.json', role: 'builder', stepId: 's1', partId: 'p1' });
-    // Optional keys absent ⇒ not written.
-    expect(JSON.parse(raw(bare.id)!)).toEqual({ runPath: 'r1.json', role: 'planner' });
+    expect(raw(full.id)).toBe('{"runPath":"r1.json","node":"executor","path":"stages[1]/executor"}');
+    expect(JSON.parse(raw(extra.id)!)).toEqual({ runPath: 'r1.json', node: 'planner', path: 'planner' });
     expect(raw(plain.id)).toBeNull();
-    expect(chat.getWorkflowStepPin(full.id)).toEqual({ runPath: 'r1.json', role: 'builder', stepId: 's1', partId: 'p1' });
+    expect(chat.getWorkflowStepPin(full.id)).toEqual({ runPath: 'r1.json', node: 'executor', path: 'stages[1]/executor' });
     expect(chat.getWorkflowStepPin(plain.id)).toBeNull();
     expect(chat.getWorkflowStepPin('missing')).toBeNull();
   });
 
-  it('[entity:chat-thread] a pin without runPath or role is refused and leaves no row', () => {
+  it('[entity:chat-thread] an older { runPath, role, stepId?, partId? } value reads as no pin (no migration)', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    const chat = new ChatService(db);
+    const t = chat.createThread('old');
+    db.prepare(`UPDATE chat_thread SET workflow_step_pin = ? WHERE id = ?`).run(
+      '{"runPath":"r1.json","role":"builder","stepId":"s1"}',
+      t.id,
+    );
+    expect(chat.getWorkflowStepPin(t.id)).toBeNull();
+  });
+
+  it('[entity:chat-thread] a pin without a non-empty runPath, node or path is refused and leaves no row', () => {
     const db = new Database(':memory:');
     runMigrations(db);
     const chat = new ChatService(db);
     const count = () => (db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n;
-    expect(() => chat.createThread(null, { workflowStepPin: { runPath: '', role: 'builder' } })).toThrow(/workflow_step_pin/);
-    expect(() => chat.createThread(null, { workflowStepPin: { runPath: 'r.json', role: '' } })).toThrow(/workflow_step_pin/);
+    expect(() => chat.createThread(null, { workflowStepPin: { runPath: '', node: 'n', path: 'n' } })).toThrow(/workflow_step_pin\.runPath/);
+    expect(() => chat.createThread(null, { workflowStepPin: { runPath: 'r.json', node: '', path: 'n' } })).toThrow(/workflow_step_pin\.node/);
+    expect(() => chat.createThread(null, { workflowStepPin: { runPath: 'r.json', node: 'n', path: '' } })).toThrow(/workflow_step_pin\.path/);
+    expect(() =>
+      chat.createThread(null, { workflowStepPin: { runPath: 'r.json', role: 'builder' } as never }),
+    ).toThrow(/workflow_step_pin\.node/);
     expect(count()).toBe(0);
   });
 });

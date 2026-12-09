@@ -115,8 +115,8 @@ describe('chat_thread without implementation_pin (2.1.115)', () => {
     expect(count()).toBe(0);
     const role = chat.createThread('builder', {
       contextType: IMPL,
-      workflowStepPin: { runPath: 'r1.json', role: 'builder', stepId: 'u1' },
+      workflowStepPin: { runPath: 'r1.json', node: 'builder', path: 'units[0]/builder' },
     });
-    expect(chat.getWorkflowStepPin(role.id)).toEqual({ runPath: 'r1.json', role: 'builder', stepId: 'u1' });
+    expect(chat.getWorkflowStepPin(role.id)).toEqual({ runPath: 'r1.json', node: 'builder', path: 'units[0]/builder' });
   });
 });

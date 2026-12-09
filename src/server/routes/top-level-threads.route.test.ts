@@ -16,7 +16,7 @@ import { runMigrations } from '../db/migrate.js';
  * kinds; `DELETE /api/threads/:id` cascades to the children of both kinds.
  */
 const RUN_PIN = { runPath: 'runs/r1.json', workflow: 'plan-execution', input: { plan: 'p.md' } };
-const STEP_PIN = { runPath: RUN_PIN.runPath, role: 'builder' };
+const STEP_PIN = { runPath: RUN_PIN.runPath, node: 'builder', path: 'builder' };
 
 describe('thread lists and cascade over REST (M05)', () => {
   let db: Database.Database;

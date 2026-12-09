@@ -231,7 +231,8 @@ export class ChatService {
       consultation?: boolean;
       /**
        * M66 (`666gobpq`, `chat_thread.workflow_step_pin`): the pin of a workflow
-       * sub-thread to a step of a run, written once, here, by the workflow loop
+       * sub-thread to a node instance of a run (`{ runPath, node, path }`, all
+       * three non-empty), written once, here, by the workflow loop
        * (through the server function "open thread and run turn", M05
        * `nue74ncb`), and never changed. No invariant with the context type.
        * Absent ⇒ NULL.
@@ -498,8 +499,8 @@ export class ChatService {
   }
 
   /**
-   * M66 (`666gobpq`, `chat_thread.workflow_step_pin`): the step pin of a
-   * workflow sub-thread — `null` for every other thread, for an unknown id and
+   * M66 (`666gobpq`, `chat_thread.workflow_step_pin`): the node instance pin of
+   * a workflow sub-thread — `null` for every other thread, for an unknown id and
    * for a value the column cannot be read back as a pin from. The column has no
    * writer besides {@link createThread}: it is immutable once written.
    */
@@ -1547,37 +1548,39 @@ function planPostureOfValue(raw: string | null): ChatPlanPosture {
   return row ? planPostureOf(row) : 'tracks';
 }
 
-/** The column's JSON, keys in the record's order; absent optional keys are not written. */
+/**
+ * M66 (`666gobpq`): the column's JSON `{ runPath, node, path }`, keys in the
+ * record's order; nothing else is written.
+ */
 function serializeWorkflowStepPin(pin: WorkflowStepPin): string {
-  const out: WorkflowStepPin = { runPath: pin.runPath, role: pin.role };
-  if (pin.stepId !== undefined) out.stepId = pin.stepId;
-  if (pin.partId !== undefined) out.partId = pin.partId;
+  const out: WorkflowStepPin = { runPath: pin.runPath, node: pin.node, path: pin.path };
   return JSON.stringify(out);
 }
 
+/** M66 (`666gobpq`): the three fields of the pin are non-empty strings. */
 function assertWorkflowStepPin(pin: WorkflowStepPin): void {
-  if (typeof pin.runPath !== 'string' || pin.runPath === '') {
-    throw new DomainError('VALIDATION', 'workflow_step_pin.runPath must be a non-empty path');
-  }
-  if (typeof pin.role !== 'string' || pin.role === '') {
-    throw new DomainError('VALIDATION', 'workflow_step_pin.role must be a non-empty string');
-  }
-  for (const k of ['stepId', 'partId'] as const) {
-    if (pin[k] !== undefined && typeof pin[k] !== 'string') {
-      throw new DomainError('VALIDATION', `workflow_step_pin.${k} must be a string`);
+  for (const k of ['runPath', 'node', 'path'] as const) {
+    const v = (pin as unknown as Record<string, unknown>)[k];
+    if (typeof v !== 'string' || v === '') {
+      throw new DomainError('VALIDATION', `workflow_step_pin.${k} must be a non-empty string`);
     }
   }
 }
 
+/**
+ * M66 (`666gobpq`): a value without the three non-empty fields (e.g. an older
+ * `{ runPath, role, … }` row — the column is not migrated) reads as no pin.
+ */
 function parseWorkflowStepPin(raw: string | null): WorkflowStepPin | null {
   if (!raw) return null;
   try {
     const v = JSON.parse(raw) as Record<string, unknown>;
-    if (!v || typeof v !== 'object' || typeof v.runPath !== 'string' || typeof v.role !== 'string') return null;
-    const pin: WorkflowStepPin = { runPath: v.runPath, role: v.role };
-    if (typeof v.stepId === 'string') pin.stepId = v.stepId;
-    if (typeof v.partId === 'string') pin.partId = v.partId;
-    return pin;
+    if (!v || typeof v !== 'object') return null;
+    const { runPath, node, path } = v;
+    if (typeof runPath !== 'string' || runPath === '') return null;
+    if (typeof node !== 'string' || node === '') return null;
+    if (typeof path !== 'string' || path === '') return null;
+    return { runPath, node, path };
   } catch {
     return null;
   }

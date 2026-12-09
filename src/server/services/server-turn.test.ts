@@ -23,7 +23,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
   let activeAdapters: Map<string, ActiveAdapter>;
   const calls: AgentTurnInput[] = [];
   // 2.1.115: a `brief_implementation` role thread is a workflow sub-thread pinned by its step pin.
-  const pin: WorkflowStepPin = { runPath: 'v1-to-v2.json', role: 'builder', stepId: 'u1', partId: 'p1' };
+  const pin: WorkflowStepPin = { runPath: 'v1-to-v2.json', node: 'builder', path: 'units[0]/builder' };
 
   const deps = (): AgentTurnDeps =>
     ({
@@ -112,7 +112,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
   });
 
   it('[ac:ac-watek-roli-ma-workflow-step-pin-z-run] [section:nue74ncb] founds a thread with the step pin, writes it once and keeps it on a continuation; the prompt is the first message', async () => {
-    const stepPin = { runPath: 'r1.json', role: 'builder', stepId: 's1' };
+    const stepPin = { runPath: 'r1.json', node: 'builder', path: 'units[0]/builder' };
     const first = await openThreadAndRunTurn(
       deps(),
       { thread: { contextType: 'code_reader', workflowStepPin: stepPin }, prompt: 'the step instruction' },
@@ -132,7 +132,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     expect(calls[0]!.disableBackgroundTasks).toBe(true);
     const step = await openThreadAndRunTurn(
       deps(),
-      { thread: { contextType: 'code_reader', workflowStepPin: { runPath: 'r1.json', role: 'verifier' } }, prompt: 'go' },
+      { thread: { contextType: 'code_reader', workflowStepPin: { runPath: 'r1.json', node: 'verifier', path: 'verifier' } }, prompt: 'go' },
       ok,
     );
     expect(calls[1]!.disableBackgroundTasks).toBe(true);
@@ -144,7 +144,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
 
   it('[section:nue74ncb] a broken step pin is refused and founds nothing', async () => {
     await expect(
-      openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader', workflowStepPin: { runPath: '', role: 'x' } }, prompt: 'go' }, ok),
+      openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader', workflowStepPin: { runPath: '', node: 'x', path: 'x' } }, prompt: 'go' }, ok),
     ).rejects.toThrow(/workflow_step_pin/);
     expect((db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n).toBe(0);
     expect(calls).toHaveLength(0);
@@ -160,7 +160,8 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
   it('[ac:ac-tura-roli-petli-implementacji-biegnie] [section:9db3elwt] a role turn of the implementation loop — founded without model and level, as the loop founds it — runs at medium; its nudge keeps the turn-1 level', async () => {
     const roles = ['planner', 'builder', 'verifier', 'reviewer'] as const;
     for (const role of roles) {
-      const rolePin: WorkflowStepPin = role === 'planner' ? { runPath: pin.runPath, role } : { ...pin, role };
+      const rolePin: WorkflowStepPin =
+        role === 'planner' ? { runPath: pin.runPath, node: role, path: role } : { ...pin, node: role, path: `units[0]/${role}` };
       const before = calls.length;
       // Exactly the input the loop hands its `runTurn`: no `model`, no `effort`.
       const first = await openThreadAndRunTurn(
@@ -251,7 +252,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
 
   it('[section:nue74ncb] [ac:ac-rodzicem-podwatku-workflow-wiersza-z] with a workflow thread as parent it founds a workflow sub-thread: the parent and the step pin on the row, background tasks off', async () => {
     const parent = createWorkflowThread(chat, { title: 'run r1', workflowRunPin: runPin });
-    const stepPin = { runPath: runPin.runPath, role: 'builder', stepId: 's1' };
+    const stepPin = { runPath: runPin.runPath, node: 'builder', path: 'units[0]/builder' };
     const result = await openThreadAndRunTurn(
       deps(),
       { thread: { contextType: 'code_reader', workflowStepPin: stepPin, parentThreadId: parent }, prompt: 'the step instruction' },
@@ -276,7 +277,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     const parent = createWorkflowThread(chat, { workflowRunPin: runPin });
     const agent = await openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader' }, prompt: 'go' }, ok);
     const before = count();
-    const stepPin = { runPath: runPin.runPath, role: 'builder' };
+    const stepPin = { runPath: runPin.runPath, node: 'builder', path: 'builder' };
     await expect(
       openThreadAndRunTurn(
         deps(),
@@ -384,7 +385,7 @@ describe('createWorkflowThread (M05 c11y42w7)', () => {
     const sub = chat.createThread('step', {
       contextType: 'chat',
       parentThreadId: wf,
-      workflowStepPin: { runPath: runPin.runPath, role: 'builder' },
+      workflowStepPin: { runPath: runPin.runPath, node: 'builder', path: 'builder' },
     });
     const rows = chat.listThreads(50, 0);
     expect(rows.map((r) => r.id).sort()).toEqual([agent.id, wf].sort());

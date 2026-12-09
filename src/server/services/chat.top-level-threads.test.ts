@@ -15,7 +15,7 @@ import { CONTEXT_TYPE_ROWS, rowOfValue } from './context-types/registry.js';
  */
 
 const RUN_PIN = { runPath: 'runs/r1.json', workflow: 'plan-execution', input: { plan: 'p.md' } };
-const STEP_PIN = { runPath: RUN_PIN.runPath, role: 'builder' };
+const STEP_PIN = { runPath: RUN_PIN.runPath, node: 'builder', path: 'builder' };
 
 describe('top-level threads of both kinds (M05)', () => {
   let db: Database.Database;
@@ -88,7 +88,7 @@ describe('top-level threads of both kinds (M05)', () => {
     chat.createThread('builder 2', {
       contextType: 'chat',
       parentThreadId: wf,
-      workflowStepPin: { ...STEP_PIN, role: 'verifier' },
+      workflowStepPin: { ...STEP_PIN, node: 'verifier', path: 'verifier' },
       planPath: 'only-children.md',
     });
     expect(chat.threadCountForPlan('only-children.md')).toBe(0);
@@ -103,14 +103,14 @@ describe('top-level threads of both kinds (M05)', () => {
       contextType: 'brief',
       briefPath: 'v1.md',
       parentThreadId: wf,
-      workflowStepPin: { ...STEP_PIN, role: 'brief' },
+      workflowStepPin: { ...STEP_PIN, node: 'brief', path: 'brief' },
     });
     const patch = chat.createThread('patch', { contextType: 'patch', patchPath: 'x.md' }).id;
     chat.createThread('patch step', {
       contextType: 'patch',
       patchPath: 'x.md',
       parentThreadId: wf,
-      workflowStepPin: { ...STEP_PIN, role: 'patch' },
+      workflowStepPin: { ...STEP_PIN, node: 'patch', path: 'patch' },
     });
     expect(chat.threadCountForBrief('v1.md')).toBe(1);
     expect(chat.listThreadsByArtifact({ threadColumn: 'brief_path', path: 'v1.md' }).map((r) => r.id)).toEqual([brief]);

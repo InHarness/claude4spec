@@ -1307,7 +1307,7 @@ describe('POST /threads — values of the project registry and the consultation 
         ...(r.value === 'brief' ? { briefPath: 'v1.md' } : {}),
         ...(r.value === 'patch' ? { patchPath: 'p.md' } : {}),
         // 2.1.115: a role thread is founded with its workflow step pin (the store's invariant).
-        ...(r.value === 'brief_implementation' ? { workflowStepPin: { runPath: 'v1-to-v2.json', role: 'planner' } } : {}),
+        ...(r.value === 'brief_implementation' ? { workflowStepPin: { runPath: 'v1-to-v2.json', node: 'planner', path: 'planner' } } : {}),
       }),
     );
     for (const t of threads) {
