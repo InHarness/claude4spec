@@ -3,7 +3,7 @@ import matter from 'gray-matter';
 import { canonicalize } from '../serialization/snapshot.js';
 
 /**
- * M42 — the two format adapters, and the whole of what a format is allowed to
+ * M42 — the three format adapters, and the whole of what a format is allowed to
  * know.
  *
  * An adapter answers exactly three questions: how a record becomes bytes, how
@@ -16,21 +16,32 @@ import { canonicalize } from '../serialization/snapshot.js';
  * suppression, the phase chain or the shape of the response. All six live in
  * the primitive, once.
  *
- * There is no third adapter, and none is designed ahead of need: a third one
- * arrives when a third content store does.
+ * Two adapters serialize a record (markdown, json) and carry their content as
+ * UTF-8 text; the third (bytes, M42 `m38c6f3u`) hands the caller's bytes to
+ * the disk unchanged and carries them as a `Buffer` end to end — the content
+ * type `C` of an adapter is the type the store reads, answers and refuses with.
  */
 
-export interface RecordFormatAdapter<T> {
-  readonly format: 'markdown' | 'json';
+/** What a store carries as content: text for the serializing adapters, bytes for the byte adapter. */
+export type RecordContent = string | Buffer;
+
+export interface RecordFormatAdapter<T, C extends RecordContent = string> {
+  readonly format: 'markdown' | 'json' | 'bytes';
   /** Record → bytes. The only step in the whole write where format matters. */
-  serialize(record: T): string;
-  deserialize(bytes: string): T;
+  serialize(record: T): C;
+  deserialize(bytes: C): T;
   /** Canonical digest over the ACTUAL on-disk bytes. */
-  hash(bytes: string): string;
+  hash(bytes: C): string;
+  /** The bytes read off the disk, as this adapter carries content. */
+  decode(onDisk: Buffer): C;
 }
 
 function sha256(bytes: string): string {
   return crypto.createHash('sha256').update(bytes, 'utf-8').digest('hex');
+}
+
+function utf8(onDisk: Buffer): string {
+  return onDisk.toString('utf-8');
 }
 
 /**
@@ -69,6 +80,7 @@ export const markdownAdapter: RecordFormatAdapter<MarkdownRecord> = {
     return { frontmatter: (parsed.data ?? {}) as Record<string, unknown>, body: parsed.content };
   },
   hash: sha256,
+  decode: utf8,
 };
 
 /**
@@ -87,4 +99,32 @@ export const jsonAdapter: RecordFormatAdapter<unknown> = {
     return JSON.parse(bytes) as unknown;
   },
   hash: sha256,
+  decode: utf8,
+};
+
+/**
+ * The byte adapter (M42 `m38c6f3u`) — files of the `text` and `raw` formats in a
+ * root of kind `sources`. Serialization is the identity: the caller's bytes land
+ * on disk unchanged, and nothing is normalised — line endings and a BOM are the
+ * caller's to keep.
+ *
+ * The hash is sha256 over the BYTES on disk, never over text decoded as UTF-8:
+ * a binary file decoded and re-encoded would hash differently from what the
+ * code read (`get_code_file`) hands out, and a write is compared against
+ * exactly that value.
+ */
+export const bytesAdapter: RecordFormatAdapter<Buffer, Buffer> = {
+  format: 'bytes',
+  serialize(record) {
+    return record;
+  },
+  deserialize(bytes) {
+    return bytes;
+  },
+  hash(bytes) {
+    return crypto.createHash('sha256').update(bytes).digest('hex');
+  },
+  decode(onDisk) {
+    return onDisk;
+  },
 };

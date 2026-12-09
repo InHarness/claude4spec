@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { RecordFormatAdapter } from './record-adapters.js';
+import type { RecordContent, RecordFormatAdapter } from './record-adapters.js';
 import { KeyedQueue } from './keyed-queue.js';
 import type { ChainResult, ScopedWatchRegistrar, WatchActor, WatchEventKind, WatchOrigin } from './watcher.js';
 
@@ -56,11 +56,16 @@ import type { ChainResult, ScopedWatchRegistrar, WatchActor, WatchEventKind, Wat
  * into one place instead of seven.
  */
 
-/** Refused in step 1: the caller declared a state that is no longer on disk. */
-export class RecordConflictError extends Error {
+/**
+ * Refused in step 1: the caller declared a state that is no longer on disk —
+ * a hash that no longer matches, or an absence (`expectAbsent`) that no longer
+ * holds. `currentContent` is carried as the store's adapter carries content:
+ * text, or a `Buffer` for the byte adapter.
+ */
+export class RecordConflictError<C extends RecordContent = string> extends Error {
   constructor(
     readonly currentHash: string,
-    readonly currentContent: string,
+    readonly currentContent: C,
   ) {
     super('record changed since last read');
     this.name = 'RecordConflictError';
@@ -113,6 +118,13 @@ export class RecordMissingError extends RecordPathError {
 export interface RecordWriteOptions {
   /** The state the caller believes it is writing over. Omitted ⇒ no check. */
   expectedHash?: string;
+  /**
+   * The caller expects NO file at the path (M42 `544jcpq5`, step 1). Checked
+   * under the path lock exactly like `expectedHash`: a file created between the
+   * caller's own check and the write ends in a {@link RecordConflictError}, not
+   * an overwrite.
+   */
+  expectAbsent?: boolean;
   /** Who performed the write; feeds M17's `changed_by` through `peekActor`. */
   actor?: WatchActor;
   /** Defaults to `'server'` — this primitive is only ever driven by the app. */
@@ -142,35 +154,61 @@ export interface RecordWriteOptions {
 }
 
 /** The answer of a settled {@link RecordStore.move}. */
-export interface RecordMoveResult {
+export interface RecordMoveResult<C extends RecordContent = string> {
   /** Where the record now lives — the destination, echoed after settling. */
   path: string;
   /** Hash of the bytes on disk once both chains have run. */
   hash: string;
-  content: string;
+  content: C;
   /** Subscription ids whose critical phase failed twice, across BOTH paths. */
   staleProjections: string[];
 }
 
-/** The answer of a settled {@link RecordStore.restore}: a write without a parsed record. */
-export interface RecordRestoreResult {
+/**
+ * The answer of a settled {@link RecordStore.restore}: a write without a parsed record.
+ *
+ * No version number, on purpose (M42 `f1sxk5gl`): the version track is not a
+ * property of every source and the primitive does not know which have one. The
+ * owner of a source with a `file_version` track reads it after settling and
+ * adds it to the answer of its own operation.
+ */
+export interface RecordRestoreResult<C extends RecordContent = string> {
   /** Hash of the bytes on disk after the chain settled. */
   hash: string;
-  content: string;
+  content: C;
   /** Subscription ids whose critical phase failed twice; empty on a clean run. */
   staleProjections: string[];
 }
 
-export interface RecordWriteResult<T> {
+/** The answer of a settled {@link RecordStore.write} — hash and content, no version number. */
+export interface RecordWriteResult<T, C extends RecordContent = string> {
   /** Hash of the bytes on disk after the chain settled. */
   hash: string;
-  content: string;
+  content: C;
   record: T;
   /** Subscription ids whose critical phase failed twice; empty on a clean run. */
   staleProjections: string[];
 }
 
-export class RecordStore<T> {
+/** `lstat` of a path, or null when nothing is there. */
+function lstatOrNull(abs: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(abs);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') {
+      return null;
+    }
+    throw err;
+  }
+}
+
+/** The temp file's path relative to the source dir: `relPath`'s directory, the temp name. */
+function tempRelPath(relPath: string, tmpName: string): string {
+  const dir = path.posix.dirname(relPath.split(path.sep).join('/'));
+  return dir === '.' ? tmpName : `${dir}/${tmpName}`;
+}
+
+export class RecordStore<T, C extends RecordContent = string> {
   /** Serializes writers on one relPath; a writer that refused still releases it. */
   private readonly locks = new KeyedQueue();
 
@@ -179,7 +217,7 @@ export class RecordStore<T> {
       readonly registrar: ScopedWatchRegistrar;
       readonly source: string;
       readonly dir: string;
-      readonly adapter: RecordFormatAdapter<T>;
+      readonly adapter: RecordFormatAdapter<T, C>;
       /**
        * Refuse a path before serialization. The source owner supplies its own
        * rule (markdown extensions, `<type>/<slug>.json`, …); the primitive only
@@ -193,7 +231,7 @@ export class RecordStore<T> {
     return this.opts.dir;
   }
 
-  get adapter(): RecordFormatAdapter<T> {
+  get adapter(): RecordFormatAdapter<T, C> {
     return this.opts.adapter;
   }
 
@@ -215,13 +253,20 @@ export class RecordStore<T> {
     return abs;
   }
 
-  /** The bytes on disk, or null when the file is absent. */
-  readRaw(relPath: string): string | null {
+  /** The bytes on disk, as the adapter carries content, or null when the file is absent. */
+  readRaw(relPath: string): C | null {
+    let onDisk: Buffer;
     try {
-      return fs.readFileSync(this.absFor(relPath), 'utf-8');
+      onDisk = fs.readFileSync(this.absFor(relPath));
     } catch {
       return null;
     }
+    return this.opts.adapter.decode(onDisk);
+  }
+
+  /** The settled content of a path a chain may have removed: empty when absent. */
+  private settledContent(relPath: string): C {
+    return this.readRaw(relPath) ?? this.opts.adapter.decode(Buffer.alloc(0));
   }
 
   read(relPath: string): T | null {
@@ -275,19 +320,23 @@ export class RecordStore<T> {
    */
   private commit(
     relPath: string,
-    produce: () => string,
-    expectedHash: string | undefined,
+    produce: () => C,
+    check: Pick<RecordWriteOptions, 'expectedHash' | 'expectAbsent'>,
     owner: 'chain' | 'primitive',
-  ): string {
+  ): C {
     const abs = this.absFor(relPath);
 
     // 1 — conflict check, over the state on disk, before anything is produced.
-    // An ABSENT file is not a conflict: a write doubles as create-or-replace.
-    if (expectedHash !== undefined) {
+    // Under the path lock (the caller holds it), so a file created between the
+    // caller's own look and this write is caught here, not overwritten.
+    if (check.expectAbsent === true || check.expectedHash !== undefined) {
       const raw = this.readRaw(relPath);
       if (raw !== null) {
         const currentHash = this.opts.adapter.hash(raw);
-        if (currentHash !== expectedHash) throw new RecordConflictError(currentHash, raw);
+        // The caller expected NO file: any file there is a conflict.
+        if (check.expectAbsent === true) throw new RecordConflictError(currentHash, raw);
+        // An ABSENT file is not a hash conflict: a write doubles as create-or-replace.
+        if (currentHash !== check.expectedHash) throw new RecordConflictError(currentHash, raw);
       }
     }
 
@@ -297,20 +346,29 @@ export class RecordStore<T> {
     const bytes = produce();
 
     fs.mkdirSync(path.dirname(abs), { recursive: true });
+    /**
+     * DOT-PREFIXED, so a registry root whose namespace excludes dot-segment
+     * subtrees (`isExcludedSubtree`) never even sees the temp file, and a crash
+     * between the write and the rename leaves no visible `foo.md.tmp` beside
+     * `foo.md` in the user's own directory.
+     */
+    const tmpName = `.${path.basename(abs)}.tmp`;
+    const tmp = path.join(path.dirname(abs), tmpName);
+    const tmpRel = tempRelPath(relPath, tmpName);
     // 4 — the token goes up immediately before the write, never earlier.
     this.opts.registrar.suppress(this.opts.source, relPath, owner);
-    // 3 — THE COMMIT POINT.
     /**
-     * DOT-PREFIXED, and that is not cosmetic: a registry root's mount excludes
-     * every dot-segment subtree (`isExcludedSubtree`, its namespace), so the
-     * temp file produces no fs event and no per-path bookkeeping in a directory
-     * the provider is watching. A plain `foo.md.tmp`
-     * sitting next to `foo.md` would also be a visible artefact in the user's
-     * own pages directory if a crash landed between the write and the rename.
+     * M42 `79m2bhz3` — the temp file gives no change event. A root with its OWN
+     * exclusions (kind `sources`: only `.git`) does not apply the dot rule, so
+     * the temp file lies in the observed namespace and its creation and removal
+     * would reach the reactions as a change to a file its owner never wrote.
+     * Its path carries a token of its own, retired by this issuer after the
+     * guard window like any primitive token — whatever the mount excludes.
      */
-    const tmp = path.join(path.dirname(abs), `.${path.basename(abs)}.tmp`);
+    this.opts.registrar.suppress(this.opts.source, tmpRel, 'primitive');
+    // 3 — THE COMMIT POINT.
     try {
-      fs.writeFileSync(tmp, bytes, 'utf-8');
+      fs.writeFileSync(tmp, bytes);
       fs.renameSync(tmp, abs);
     } catch (err) {
       // The write never landed, so its token has no event of its own to swallow
@@ -321,8 +379,11 @@ export class RecordStore<T> {
       } catch {
         /* the temp file is not worth a second failure */
       }
+      // The temp path may have produced events of its own: keep its guard window.
+      this.opts.registrar.releaseSuppress(this.opts.source, tmpRel);
       throw err;
     }
+    this.opts.registrar.releaseSuppress(this.opts.source, tmpRel);
     return bytes;
   }
 
@@ -335,10 +396,10 @@ export class RecordStore<T> {
    * otherwise write it straight back and undo the write-back on every cycle —
    * and a hash alone cannot tell it that.
    */
-  async write(relPath: string, record: T, opts: RecordWriteOptions = {}): Promise<RecordWriteResult<T>> {
+  async write(relPath: string, record: T, opts: RecordWriteOptions = {}): Promise<RecordWriteResult<T, C>> {
     const produce = () => this.opts.adapter.serialize(record);
     if (this.isInOwnChain(relPath)) {
-      const bytes = this.commit(relPath, produce, opts.expectedHash, 'chain');
+      const bytes = this.commit(relPath, produce, opts, 'chain');
       return { hash: this.opts.adapter.hash(bytes), content: bytes, record, staleProjections: [] };
     }
     return await this.locks.run(relPath, async () => {
@@ -371,9 +432,9 @@ export class RecordStore<T> {
    * wrote "by further writes through the primitive" — so with the conflict check,
    * the commit, the suppression and the chain of any other write.
    */
-  async restore(relPath: string, bytes: string, opts: RecordWriteOptions = {}): Promise<RecordRestoreResult> {
+  async restore(relPath: string, bytes: C, opts: RecordWriteOptions = {}): Promise<RecordRestoreResult<C>> {
     if (this.isInOwnChain(relPath)) {
-      this.commit(relPath, () => bytes, opts.expectedHash, 'chain');
+      this.commit(relPath, () => bytes, opts, 'chain');
       return { hash: this.opts.adapter.hash(bytes), content: bytes, staleProjections: [] };
     }
     return await this.locks.run(relPath, () => this.commitAndSettle(relPath, () => bytes, opts));
@@ -382,11 +443,11 @@ export class RecordStore<T> {
   /** Steps 1–6 under the path lock the caller already holds. */
   private async commitAndSettle(
     relPath: string,
-    produce: () => string,
+    produce: () => C,
     opts: RecordWriteOptions,
-  ): Promise<RecordRestoreResult> {
+  ): Promise<RecordRestoreResult<C>> {
     const exists = this.readRaw(relPath) !== null;
-    this.commit(relPath, produce, opts.expectedHash, 'primitive');
+    this.commit(relPath, produce, opts, 'primitive');
     // 5 — unless the caller switched it off. Off: no phase runs, the token is
     // still retired by its issuer after the guard window, exactly as after a
     // chain.
@@ -395,13 +456,14 @@ export class RecordStore<T> {
         ? (this.opts.registrar.releaseSuppress(this.opts.source, relPath), { staleProjections: [] })
         : await this.runChain(relPath, exists ? 'change' : 'add', opts);
     // 6 — read the settled state, NOT what was handed in. The chain's
-    // write-back phase may have rewritten the file after the commit.
-    const content = this.readRaw(relPath) ?? '';
+    // write-back phase may have rewritten the file after the commit. No version
+    // number: that belongs to the owner of a source with a version track.
+    const content = this.settledContent(relPath);
     return { hash: this.opts.adapter.hash(content), content, staleProjections: chain.staleProjections };
   }
 
   /** Best-effort parse of the settled bytes; the handed-in record on failure. */
-  private parseSettled(content: string, fallback: T): T {
+  private parseSettled(content: C, fallback: T): T {
     try {
       return this.opts.adapter.deserialize(content);
     } catch {
@@ -432,7 +494,8 @@ export class RecordStore<T> {
    *   5. The phase chain runs on both paths: `unlink` on the old (its projection
    *      row goes), `add` on the new (a fresh one is built, capture records the
    *      move, link propagation goes out as write-back).
-   *   6. The answer is read after settling: new path, hash, version.
+   *   6. The answer is read after settling: new path and hash. The version
+   *      number is added by the owner of a source with a `file_version` track.
    *
    * ## Both paths, one critical section
    *
@@ -442,7 +505,7 @@ export class RecordStore<T> {
    * moves (a→b and b→a) would each hold one lock and wait for the other forever.
    * This is the only place where a critical section spans more than one path.
    */
-  async move(fromRel: string, toRel: string, opts: RecordWriteOptions = {}): Promise<RecordMoveResult> {
+  async move(fromRel: string, toRel: string, opts: RecordWriteOptions = {}): Promise<RecordMoveResult<C>> {
     // Step 2, first half — done before any lock, because a destination outside
     // this source can never become valid by waiting. `absFor` refuses anything
     // that escapes `dir`, which is precisely "a different source".
@@ -463,8 +526,10 @@ export class RecordStore<T> {
         }
         // 2, second half — an occupied destination is refused, never overwritten.
         // `fs.renameSync` would silently clobber it, which is the one outcome a
-        // move must not have.
-        if (fs.existsSync(toAbs)) throw new RecordTargetExistsError(toRel);
+        // move must not have. A destination occupied by the SAME file — a path
+        // differing only in letter case, on a case-insensitive file system — is
+        // not occupied: the move then changes the case of the name alone.
+        if (this.occupiedByOther(fromRel, fromAbs, toRel, toAbs)) throw new RecordTargetExistsError(toRel);
 
         fs.mkdirSync(path.dirname(toAbs), { recursive: true });
         // 4 — tokens up on both paths, immediately before the commit and not earlier.
@@ -488,7 +553,7 @@ export class RecordStore<T> {
         const landed = await this.runChain(toRel, 'add', opts);
 
         // 6 — settled state, read off the destination.
-        const content = this.readRaw(toRel) ?? '';
+        const content = this.settledContent(toRel);
         return {
           path: toRel,
           hash: this.opts.adapter.hash(content),
@@ -499,15 +564,49 @@ export class RecordStore<T> {
     );
   }
 
+  /**
+   * Is the destination of a move taken by a file OTHER than the source?
+   *
+   * M42 `hw8tsqdt`, step 2: a destination occupied by the very same file is
+   * not a refusal. On a case-insensitive file system `Readme.md` → `README.md`
+   * finds the destination "existing" — it is the source itself, which `ino` and
+   * `dev` prove. Only a path that differs in letter case alone qualifies: two
+   * hard links to one inode under unrelated names are two paths, and a rename
+   * between them would be a silent no-op, so that stays a refusal.
+   */
+  private occupiedByOther(fromRel: string, fromAbs: string, toRel: string, toAbs: string): boolean {
+    const to = lstatOrNull(toAbs);
+    if (to === null) return false;
+    if (fromRel.toLowerCase() !== toRel.toLowerCase()) return true;
+    const from = lstatOrNull(fromAbs);
+    return from === null || from.ino !== to.ino || from.dev !== to.dev;
+  }
+
   /** Steps 1–4 only, for callers that are synchronous all the way up. */
-  writeSync(relPath: string, record: T, opts: RecordWriteOptions = {}): string {
+  writeSync(relPath: string, record: T, opts: RecordWriteOptions = {}): C {
     const owner = this.isInOwnChain(relPath) ? 'chain' : 'primitive';
-    const bytes = this.commit(relPath, () => this.opts.adapter.serialize(record), opts.expectedHash, owner);
+    const bytes = this.commit(relPath, () => this.opts.adapter.serialize(record), opts, owner);
     if (owner === 'primitive') this.opts.registrar.releaseSuppress(this.opts.source, relPath);
     return bytes;
   }
 
-  /** Delete a record and run the chain for the unlink. Absent ⇒ nothing to do. */
+  /**
+   * DELETE — the primitive's third sequence (M42 `nropw0gb`), equal in standing
+   * to the write and the move, under the same per-path mutex:
+   *
+   *   1. The path lock, held for the whole sequence.
+   *   2. The path must lie in the source (an addressing refusal otherwise). No
+   *      file there ⇒ the sequence ends HERE with `false` — "no change", not a
+   *      refusal: the state the caller asks for already holds, so there is
+   *      nothing to suppress and no chain to run.
+   *   3. The suppression token, issued immediately before step 4.
+   *   4. The unlink — THE COMMIT POINT. No format adapter: nothing to serialize.
+   *   5. The phase chain with the unlink event, in-band.
+   *   6. The token retired by its issuer, after the chain and the guard window.
+   *
+   * Empty parent directories are left on disk: whether an empty directory means
+   * something belongs to the owner of the source.
+   */
   async remove(relPath: string, opts: RecordWriteOptions = {}): Promise<boolean> {
     /**
      * The same arm-2 shortcut `write` takes, for the same reason. Without it a
@@ -518,27 +617,42 @@ export class RecordStore<T> {
      */
     if (this.isInOwnChain(relPath)) return this.removeSync(relPath);
     return await this.locks.run(relPath, async () => {
-      if (!this.removeSync(relPath)) return false;
+      // 1–4. Absent: no token was issued and no chain runs.
+      if (!this.unlinkCommit(relPath, 'primitive')) return false;
+      // 5–6 — the chain, then the token retired after its guard window.
       await this.runChain(relPath, 'unlink', opts);
       return true;
     });
   }
 
-  /** The delete half of {@link writeSync}. */
+  /** The delete half of {@link writeSync}: steps 1–4, no chain. `false` ⇒ no change. */
   removeSync(relPath: string): boolean {
+    const owner = this.isInOwnChain(relPath) ? 'chain' : 'primitive';
+    const removed = this.unlinkCommit(relPath, owner);
+    if (removed && owner === 'primitive') this.opts.registrar.releaseSuppress(this.opts.source, relPath);
+    return removed;
+  }
+
+  /**
+   * Steps 2–4 of the delete. Returns `false` — no change, no token, nothing
+   * thrown — when there is no file at the path.
+   */
+  private unlinkCommit(relPath: string, owner: 'chain' | 'primitive'): boolean {
     const abs = this.absFor(relPath);
-    this.opts.registrar.suppress(this.opts.source, relPath, 'primitive');
+    // 2 — nothing there: the requested state already holds.
+    if (lstatOrNull(abs) === null) return false;
+    // 3 — the token, immediately before the commit and not earlier.
+    this.opts.registrar.suppress(this.opts.source, relPath, owner);
     try {
+      // 4 — THE COMMIT POINT.
       fs.unlinkSync(abs);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        this.opts.registrar.unsuppress(this.opts.source, relPath);
-        return false;
-      }
+      // Nothing was removed by us, so the token has no event of its own to swallow.
       this.opts.registrar.unsuppress(this.opts.source, relPath);
+      // Gone between the look and the unlink (another process): still no change.
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
       throw err;
     }
-    this.opts.registrar.releaseSuppress(this.opts.source, relPath);
     return true;
   }
 

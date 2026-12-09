@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { FileWatchRuntime, type WatchScope, type WatchSubscriber } from './watcher.js';
 import { RecordStore, RecordConflictError, RecordPathError, RecordTargetExistsError } from './record-store.js';
-import { markdownAdapter, jsonAdapter, type MarkdownRecord } from './record-adapters.js';
+import { markdownAdapter, jsonAdapter, bytesAdapter, type MarkdownRecord } from './record-adapters.js';
+import crypto from 'node:crypto';
 
 /**
  * M42 — the six steps, and the two properties that are only true because they
@@ -49,7 +50,7 @@ afterEach(async () => {
 });
 
 describe('M42 — the write sequence', () => {
-  it('runs the chain in-band and answers with the state the chain settled on', async () => {
+  it('[ac:ac-odpowiedz-operacji-zapisu-niesie-hash] runs the chain in-band and answers with the hash and content of the state after write-back, not of the commit', async () => {
     const { store, runtime, dir } = harness();
     // A write-back that rewrites the very file the chain is handling — anchor
     // injection, in miniature. Under the new phase order it runs FIRST, and the
@@ -70,6 +71,10 @@ describe('M42 — the write sequence', () => {
     // The point of returning content at all: the hash alone could not have told
     // the caller its own text is no longer what is on disk.
     expect(res.content).not.toBe('# A\n');
+    expect(res.hash).not.toBe(markdownAdapter.hash('# A\n'));
+    // [section:f1sxk5gl] no version number: the owner of a source with a
+    // version track adds it to its own operation's answer.
+    expect(Object.keys(res).sort()).toEqual(['content', 'hash', 'record', 'staleProjections']);
   });
 
   it('a write-back into the chain’s own file neither deadlocks nor starts a second chain', async () => {
@@ -110,6 +115,44 @@ describe('M42 — the write sequence', () => {
     });
     // The refusal is CLEAN: nothing was written.
     expect(store.readRaw('a.md')).toBe('one\n');
+  });
+
+  it('[ac:ac-zapis-z-oczekiwaniem-braku-pliku-gdy] a write expecting no file, when the file exists, ends in a conflict and writes nothing', async () => {
+    const { store, runtime, dir } = harness();
+    const captured: string[] = [];
+    runtime.subscribe(
+      SOURCE,
+      { onChange: (_s, _src, p) => void captured.push(p), onUnlink: () => {} },
+      { id: 'cap', phase: 'capture', scope: CTX },
+    );
+    fs.writeFileSync(path.join(dir, 'a.md'), 'theirs\n');
+
+    await expect(store.write('a.md', { body: 'mine\n' }, { expectAbsent: true })).rejects.toMatchObject({
+      name: 'RecordConflictError',
+      currentHash: markdownAdapter.hash('theirs\n'),
+      currentContent: 'theirs\n',
+    });
+    // Refused in step 1: no overwrite, no chain.
+    expect(fs.readFileSync(path.join(dir, 'a.md'), 'utf-8')).toBe('theirs\n');
+    expect(captured).toEqual([]);
+
+    // Absent — the expectation holds and the write creates the file.
+    const created = await store.write('b.md', { body: 'new\n' }, { expectAbsent: true });
+    expect(created.content).toBe('new\n');
+  });
+
+  it('[ac:ac-zapis-z-oczekiwaniem-braku-pliku-gdy] the absence is checked under the path lock: of two creators of one path the second gets a conflict', async () => {
+    const { store } = harness();
+    // Both callers looked and saw no file. Serialized on the path, the second
+    // is checked against what the first left — a conflict, not an overwrite.
+    const results = await Promise.allSettled([
+      store.write('a.md', { body: 'first\n' }, { expectAbsent: true }),
+      store.write('a.md', { body: 'second\n' }, { expectAbsent: true }),
+    ]);
+    expect(results[0]!.status).toBe('fulfilled');
+    expect(results[1]!.status).toBe('rejected');
+    expect((results[1] as PromiseRejectedResult).reason).toBeInstanceOf(RecordConflictError);
+    expect(store.readRaw('a.md')).toBe('first\n');
   });
 
   it('treats an absent file as no conflict — a write doubles as create-or-replace', async () => {
@@ -449,6 +492,89 @@ describe('M42 — the move sequence', () => {
       RecordConflictError,
     );
   });
+
+  it('[ac:ac-przeniesienie-pliku-na-te-sama-sciezk] a move to the same path differing only in letter case is not refused as an occupied destination', async () => {
+    const { store, dir } = harness();
+    const raw = '# readme\n';
+    fs.writeFileSync(path.join(dir, 'Readme.md'), raw, 'utf-8');
+    // On a case-insensitive file system the destination "exists" — it is the
+    // source itself (same ino/dev). On a case-sensitive one it is free. The
+    // move must succeed either way.
+    const caseInsensitive = fs.existsSync(path.join(dir, 'README.md'));
+
+    const res = await store.move('Readme.md', 'README.md');
+
+    expect(res.path).toBe('README.md');
+    expect(res.hash).toBe(markdownAdapter.hash(raw));
+    // Only the case of the name changed: one entry, the new spelling, same bytes.
+    expect(fs.readdirSync(dir).filter((n) => !n.startsWith('.'))).toEqual(['README.md']);
+    expect(fs.readFileSync(path.join(dir, 'README.md'), 'utf-8')).toBe(raw);
+    if (caseInsensitive) expect(fs.existsSync(path.join(dir, 'Readme.md'))).toBe(true);
+  });
+
+  it('[section:hw8tsqdt] a destination that is a DIFFERENT file with the same inode under an unrelated name is still refused', async () => {
+    const { store, dir } = harness();
+    fs.writeFileSync(path.join(dir, 'a.md'), 'x\n', 'utf-8');
+    fs.linkSync(path.join(dir, 'a.md'), path.join(dir, 'b.md'));
+    // A rename between two hard links is a silent no-op — never a move.
+    await expect(store.move('a.md', 'b.md')).rejects.toBeInstanceOf(RecordTargetExistsError);
+    expect(fs.existsSync(path.join(dir, 'a.md'))).toBe(true);
+  });
+});
+
+/** M42 `nropw0gb` — the DELETE sequence: the primitive's third sequence. */
+describe('M42 — the delete sequence', () => {
+  function probe(runtime: FileWatchRuntime): string[] {
+    const seen: string[] = [];
+    runtime.subscribe(
+      SOURCE,
+      {
+        onChange: (_s, _src, p) => void seen.push(`change:${p}`),
+        onUnlink: (_s, _src, p) => void seen.push(`unlink:${p}`),
+      },
+      { id: 'probe', phase: 'capture', scope: CTX },
+    );
+    return seen;
+  }
+
+  it('[ac:ac-usuniecie-pliku-przez-prymityw-nie-wy] a delete through the primitive gives no watcher event for that delete — its chain runs in-band, once', async () => {
+    const { store, runtime, dir } = harness();
+    fs.writeFileSync(path.join(dir, 'a.md'), 'x\n', 'utf-8');
+    const seen = probe(runtime);
+
+    expect(await store.remove('a.md')).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'a.md'))).toBe(false);
+    // Step 5: the chain with the unlink event, run by the primitive itself.
+    expect(seen).toEqual(['unlink:a.md']);
+
+    // What the provider reports for that unlink reaches no reaction.
+    await runtime.flush(CTX, SOURCE, 'a.md', 'unlink');
+    expect(seen).toEqual(['unlink:a.md']);
+  });
+
+  it('[ac:ac-usuniecie-przez-prymityw-nieistniejac] deleting a path with no file ends with "no change", not a refusal — no token and no chain', async () => {
+    const { store, runtime, dir } = harness();
+    const seen = probe(runtime);
+
+    await expect(store.remove('missing.md')).resolves.toBe(false);
+    expect(store.removeSync('missing/deeper.md')).toBe(false);
+    // No chain ran for a delete that changed nothing.
+    expect(seen).toEqual([]);
+
+    // No token was issued: a genuine later change on that path is not swallowed.
+    fs.writeFileSync(path.join(dir, 'missing.md'), 'theirs\n', 'utf-8');
+    await runtime.flush(CTX, SOURCE, 'missing.md', 'add');
+    expect(seen).toEqual(['change:missing.md']);
+  });
+
+  it('[section:nropw0gb] an address outside the source is still a refusal, and empty parent directories stay on disk', async () => {
+    const { store, dir } = harness();
+    await expect(store.remove('../elsewhere.md')).rejects.toBeInstanceOf(RecordPathError);
+
+    await store.write('nested/only.md', { body: 'x\n' });
+    expect(await store.remove('nested/only.md')).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'nested'))).toBe(true);
+  });
 });
 
 describe('M42 — a write without the chain (2.1.14)', () => {
@@ -574,6 +700,108 @@ describe('M42 — a write without the chain (2.1.14)', () => {
     );
     await runtime.flush(CTX, SOURCE, 'a.md');
     expect(seen).toEqual(['a.md']);
+  });
+});
+
+describe('M42 — the temp file of a write (79m2bhz3)', () => {
+  it('[ac:ac-plik-tymczasowy-zapisu-nie-wywoluje-z] the temp file gives no change event, also in a root with its own exclusions', async () => {
+    const dir = tmp();
+    const runtime = new FileWatchRuntime({ fsEvents: false });
+    runtimes.push(runtime);
+    // A root of kind `sources` excludes only `.git` — no dot rule, so the
+    // dot-prefixed temp file lies in the observed namespace.
+    const exclude = (rel: string) => rel === '.git' || rel.startsWith('.git/') || rel.includes('/.git/');
+    runtime.mountSource({ source: 'sources', dir, scope: CTX, exclude });
+    const store = new RecordStore<Buffer, Buffer>({
+      registrar: runtime.scoped(CTX),
+      source: 'sources',
+      dir,
+      adapter: bytesAdapter,
+    });
+    const seen: string[] = [];
+    runtime.subscribe(
+      'sources',
+      {
+        onChange: (_s, _src, p) => void seen.push(`change:${p}`),
+        onUnlink: (_s, _src, p) => void seen.push(`unlink:${p}`),
+      },
+      { id: 'probe', phase: 'projection', scope: CTX },
+    );
+
+    await store.write('src/a.ts', Buffer.from('export {};\n'));
+    seen.length = 0;
+
+    // What a provider reports for the temp file — its creation and its
+    // disappearance in the rename — reaches no reaction.
+    expect(exclude('src/.a.ts.tmp')).toBe(false);
+    await runtime.flush(CTX, 'sources', 'src/.a.ts.tmp', 'add');
+    await runtime.flush(CTX, 'sources', 'src/.a.ts.tmp', 'unlink');
+    expect(seen).toEqual([]);
+    expect(fs.existsSync(path.join(dir, 'src', '.a.ts.tmp'))).toBe(false);
+
+    // The same for a file at the top of the root.
+    await store.write('top.txt', Buffer.from('x'));
+    seen.length = 0;
+    await runtime.flush(CTX, 'sources', '.top.txt.tmp', 'add');
+    expect(seen).toEqual([]);
+  });
+});
+
+describe('M42 — the byte adapter (m38c6f3u)', () => {
+  function bytesHarness(): { store: RecordStore<Buffer, Buffer>; dir: string } {
+    const dir = tmp();
+    const runtime = new FileWatchRuntime({ fsEvents: false });
+    runtimes.push(runtime);
+    runtime.mountSource({ source: 'sources', dir, scope: CTX });
+    const store = new RecordStore<Buffer, Buffer>({
+      registrar: runtime.scoped(CTX),
+      source: 'sources',
+      dir,
+      adapter: bytesAdapter,
+    });
+    return { store, dir };
+  }
+
+  const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
+
+  it('[section:m38c6f3u] writes the caller’s bytes unchanged and answers them as a Buffer', async () => {
+    const { store, dir } = bytesHarness();
+    // A BOM, CRLF line endings and bytes that are not valid UTF-8.
+    const bytes = Buffer.from([0xef, 0xbb, 0xbf, 0x61, 0x0d, 0x0a, 0xff, 0xfe, 0x00, 0x80, 0x0d, 0x0a]);
+
+    const res = await store.write('bin/blob.dat', bytes);
+
+    const onDisk = fs.readFileSync(path.join(dir, 'bin', 'blob.dat'));
+    expect(onDisk.equals(bytes)).toBe(true);
+    expect(Buffer.isBuffer(res.content)).toBe(true);
+    expect(res.content.equals(bytes)).toBe(true);
+    expect(Buffer.isBuffer(store.readRaw('bin/blob.dat'))).toBe(true);
+  });
+
+  it('[section:m38c6f3u] hashes the bytes on disk, not text decoded as UTF-8', async () => {
+    const { store } = bytesHarness();
+    const bytes = Buffer.from([0xff, 0xfe, 0x00, 0x80]);
+    const res = await store.write('blob.dat', bytes);
+    expect(res.hash).toBe(sha(bytes));
+    expect(store.hashOf('blob.dat')).toBe(sha(bytes));
+    // Decoding to UTF-8 would replace the invalid bytes and hash differently.
+    expect(res.hash).not.toBe(markdownAdapter.hash(bytes.toString('utf-8')));
+  });
+
+  it('[section:544jcpq5] checks expectedHash against the byte hash and refuses with the bytes on disk', async () => {
+    const { store } = bytesHarness();
+    const first = await store.write('blob.dat', Buffer.from([1, 2, 3]));
+    const second = await store.write('blob.dat', Buffer.from([4, 5]), { expectedHash: first.hash });
+    expect(second.hash).toBe(sha(Buffer.from([4, 5])));
+
+    const err = await store
+      .write('blob.dat', Buffer.from([6]), { expectedHash: first.hash })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RecordConflictError);
+    const conflict = err as RecordConflictError<Buffer>;
+    expect(conflict.currentHash).toBe(second.hash);
+    expect(Buffer.isBuffer(conflict.currentContent)).toBe(true);
+    expect(conflict.currentContent.equals(Buffer.from([4, 5]))).toBe(true);
   });
 });
 
