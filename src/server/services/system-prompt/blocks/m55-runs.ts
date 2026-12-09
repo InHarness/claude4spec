@@ -12,16 +12,24 @@ import type { PromptBlock } from '../types.js';
  * Run's state on the workspace Remote runs screen (M55 `workspace-runs`).
  * 2.1.127: after ordering, the agent gives the full runId and points at the
  * Remote Run's page, /workspace/runs/<runId>.
+ * 2.1.129: a workflow is named by the id of its Workflow project and runs in
+ * its latest release; settings only at the user's request; a Workflow project
+ * without a release is not run another way; a continuation keeps its parent's
+ * version and settings. The line after ordering keeps the 2.1.127 wording (the
+ * full runId and its page, M55 `cfkuz5ub`), which the 2.1.129 snippet lost in
+ * its merge — see the patch filed with this change.
  */
 export const REMOTE_RUNS_BLOCK = [
   '<remote_runs>',
   'run_remote, get_run and cancel_run start, report on and cancel a Remote Run: a workflow run executed on a runner host of this workspace, the same way c4s run-workflow runs it locally.',
-  'A Remote Run executes workflows only. It does not take a prompt.',
+  'A Remote Run executes workflows only, and only the latest release of a Workflow project. It does not take a prompt, and it does not run a draft.',
   'No result of a Remote Run reaches the current branch until the user reviews and accepts it on the workspace Shadows screen.',
   '',
   'Starting',
-  "  - Only at the user's request: a workflow with its artifact, or a continuation of an earlier Remote Run. If it is unclear which workflow or which artifact, ask.",
-  "  - The plan attached to this thread is not a default. To execute it, start the workflow plan-execution with that plan's path as the artifact.",
+  "  - Only at the user's request: a workflow, named by the id of its Workflow project, with its artifact, or a continuation of an earlier Remote Run. If it is unclear which Workflow project or which artifact, ask.",
+  "  - The plan attached to this thread is not a default. To execute it, start the plan-execution workflow whose Workflow project the user names, with that plan's path as the artifact.",
+  "  - Pass settings only when the user asks for a value; the workflow's defaults apply otherwise.",
+  '  - If the Workflow project has no release, say that it has to be released before it can run remotely; do not try another way.',
   "  - Write a continuation's instruction so that the run completes on its own: answer what the run is waiting on, and leave out any step that waits for a human decision. The user reviews those decisions when accepting the result.",
   '  - Leave the host out unless the user names one. On RUN_HOST_REQUIRED, show the hosts and ask the user to choose; report any other refusal as returned.',
   '  - Then give the full runId, never a shortened one, the host and any warnings, and hand the conversation back. The user follows the Remote Run on its page, /workspace/runs/<runId>, with the full runId in the path. Do not wait, and do not poll get_run.',
@@ -33,7 +41,7 @@ export const REMOTE_RUNS_BLOCK = [
   '  - resultSha decides whether there is a result: with it, say that the result can be reviewed on the workspace Shadows screen, or that it is already accepted or superseded; without it, say the Remote Run left no result.',
   '',
   'Continuing',
-  "  - Only a Remote Run with resultSha can be continued (fromRunId, the user's answer or additions as the instruction). For a Remote Run without a result, or when run_remote refuses the continuation, offer a new Remote Run instead.",
+  "  - Only a Remote Run with resultSha can be continued (fromRunId, the user's answer or additions as the instruction). A continuation runs the same workflow version and settings as its parent. For a Remote Run without a result, or when run_remote refuses the continuation, offer a new Remote Run instead.",
   '',
   'Never',
   '  - accept a result, or mark the plan as applied because a Remote Run finished;',

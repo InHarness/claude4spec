@@ -19,8 +19,10 @@ import { runConsentNeedsOf } from './run-consent-needs.js';
 import { pluginTrustExportOf } from '../workspace/trust-transfer.js';
 import type { HomeProjectTrust } from '../workspace/types.js';
 import { rejectShadow } from '../services/release-reject-shadow.js';
+import { DomainError } from '../services/tags.js';
 import {
   deadUrl,
+  fixtureWorkflowSource,
   git,
   host,
   makeRunRemoteFixture,
@@ -78,6 +80,7 @@ const wrapGit = (real: RunRemoteDeps['git'], over: Partial<RunRemoteDeps['git']>
   upstreamRemoteUrl: () => real.upstreamRemoteUrl(),
   publishBranch: () => real.publishBranch(),
   upstreamTip: () => real.upstreamTip(),
+  isAncestor: (a, d) => real.isAncestor(a, d),
   ...over,
 });
 
@@ -189,10 +192,22 @@ describe('run_remote (M55)', () => {
    * run-workflow`), `task` and `private`, in the closed shape.
    */
   describe('2.1.116 — the order: command, task and private', () => {
-    it('[section:4nq84ypu] [ac:ac-zlecenie-remote-runu-niesie-w-task-na] the first order carries `command` `c4s run-workflow <workflow> <artifact> --wait --project <projectId> --handoff {{resultFile}}` and the task with the workflow and the resolved artifact', async () => {
+    it('[section:4nq84ypu] [section:gwi3zty5] [ac:ac-zlecenie-remote-runu-niesie-w-task-na] the first order carries `command` `c4s run-workflow <workflowProject> <artifact> --release-sha <sha> --wait --project <projectId> --handoff {{resultFile}}` and the task with the Workflow project\'s id and the resolved artifact', async () => {
       await run(fx.deps(), {});
       const { body } = put();
-      expect(body.command).toEqual(['c4s', 'run-workflow', 'plan-execution', 'p1.md', '--wait', '--project', 'app', '--handoff', RESULT_FILE_MARKER]);
+      expect(body.command).toEqual([
+        'c4s',
+        'run-workflow',
+        'plan-execution',
+        'p1.md',
+        '--release-sha',
+        fx.markerSha,
+        '--wait',
+        '--project',
+        'app',
+        '--handoff',
+        RESULT_FILE_MARKER,
+      ]);
       expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
     });
 
@@ -205,6 +220,8 @@ describe('run_remote (M55)', () => {
         'run-workflow',
         'brief-implementation',
         'b1.md',
+        '--release-sha',
+        fx.markerSha,
         '--new',
         '--wait',
         '--project',
@@ -1307,13 +1324,25 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[ac:ac-kontynuacja-niesie-w-command-resume-z] the continuation carries in `command` `--resume` with the `id` of the run from the parent\'s handoff — no workflow name, no artifact, no `--new`', async () => {
+  it('[ac:ac-kontynuacja-niesie-w-command-resume-z] [ac:ac-command-kontynuacji-nie-niesie-set] the continuation carries in `command` `--resume` with the `id` of the run from the parent\'s handoff — no workflow name, no artifact, no `--new`; 2.1.129: no `--release-sha` and no `--set`', async () => {
     await parentWithResult();
     await run(fx.deps(), { fromRunId: PARENT });
     expect(put().body).not.toHaveProperty('agent');
     expect(put().body.command).toEqual(resumeCommand());
     expect(put().body.command).not.toContain('--new');
     expect(put().body.command).not.toContain('plan-execution');
+    expect(put().body.command).not.toContain('--release-sha');
+    expect(put().body.command).not.toContain('--set');
+  });
+
+  it('[section:1ebjftvg] 2.1.129: a continuation takes no `settings` — it keeps its parent\'s (INVALID_ARGS before the push and the registry row)', async () => {
+    await parentWithResult();
+    const before = fx.rowsWithParent();
+    const err = await refusal(run(fx.deps(), { fromRunId: PARENT, settings: { maxRounds: '3' } }));
+    expect(err.code).toBe('INVALID_ARGS');
+    expect(err.message).toContain('`settings`');
+    expect(fx.rowsWithParent()).toEqual(before);
+    expect(stub.requests).toHaveLength(0);
   });
 
   it('[section:ffb3rhrs] the continuation runs the workflow of the parent\'s `task` — whatever its name: the module tells no workflow apart', async () => {
@@ -2007,6 +2036,170 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     const err = await refusal(run(fx.deps(), { fromRunId: PARENT }));
     expect(err.code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
     expect(stub.requests).toHaveLength(0);
+  });
+});
+
+/**
+ * 2.1.129 (M55 `co15xdon`, `e9ce6072`, `gwi3zty5`, `fvmgyimv`, `gsw1z1h3`) — a first order runs the
+ * workflow of a Workflow project in the version of its latest release: the marker in `--release-sha`,
+ * the settings in `--set`, the refusals of the release and of the repository, no draft.
+ */
+describe('run_remote of a Workflow project\'s latest release (M55 2.1.129)', () => {
+  let fx: RunRemoteFixture;
+  let stub: RunsApiStub;
+
+  beforeEach(async () => {
+    fx = await makeRunRemoteFixture();
+    stub = new RunsApiStub();
+    fx.hosts.push(host('a', await stub.listen()));
+  });
+
+  afterEach(async () => {
+    await stub.close();
+    fx.dispose();
+  });
+
+  const put = () => {
+    expect(stub.requests).toHaveLength(1);
+    return stub.requests[0]!;
+  };
+
+  /** The order with a spy on the start commit, to tell whether step 3 ran. */
+  const withCommitSpy = (over: Partial<RunRemoteDeps> = {}) => {
+    const deps = fx.deps(over);
+    const realGit = deps.git;
+    const commitProject = vi.fn((o: { subject: string; body?: string; trailers: Record<string, string> }) => realGit.commitProject(o));
+    return { deps: { ...deps, git: wrapGit(realGit, { commitProject }) }, commitProject };
+  };
+
+  it('[ac:ac-command-pierwszego-zlecenia-remote-ru] the first order\'s `command` carries `--release-sha` with the marker sha of the Workflow project\'s latest release', async () => {
+    await run(fx.deps(), {});
+    const command = put().body.command as string[];
+    expect(command.slice(0, 6)).toEqual(['c4s', 'run-workflow', 'plan-execution', 'p1.md', '--release-sha', fx.markerSha]);
+    expect(command).not.toContain('--draft');
+  });
+
+  it('[ac:ac-command-pierwszego-zlecenia-remote-ru-2] the first order\'s `command` carries `--set <key>=<value>` for each setting value given, in order; none without settings', async () => {
+    await run(fx.deps(), { settings: { maxRounds: '3', mode: 'strict', retry: true } });
+    const command = put().body.command as string[];
+    expect(command).toEqual([
+      'c4s',
+      'run-workflow',
+      'plan-execution',
+      'p1.md',
+      '--release-sha',
+      fx.markerSha,
+      '--set',
+      'maxRounds=3',
+      '--set',
+      'mode=strict',
+      '--set',
+      'retry=true',
+      '--wait',
+      '--project',
+      'app',
+      '--handoff',
+      RESULT_FILE_MARKER,
+    ]);
+    // The task carries neither the marker nor the settings.
+    expect(Object.keys(put().body.task as object).sort()).toEqual(['artifact', 'projectId', 'version', 'workflow']);
+    stub.requests.length = 0;
+    await run(fx.deps(), {});
+    expect(put().body.command).not.toContain('--set');
+  });
+
+  it('[section:gwi3zty5] a setting value or key with `{{resultFile}}` is INVALID_ARGS before the start commit and the registry row', async () => {
+    for (const settings of [{ note: `x${RESULT_FILE_MARKER}` }, { [RESULT_FILE_MARKER]: 'x' }, { 'a=b': 'x' }, { k: { nested: true } }]) {
+      const { deps, commitProject } = withCommitSpy();
+      const err = await refusal(run(deps, { settings: settings as Record<string, unknown> }));
+      expect(err.code, JSON.stringify(settings)).toBe('INVALID_ARGS');
+      expect(commitProject).not.toHaveBeenCalled();
+    }
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[ac:ac-zlecenie-remote-runu-z-polem-draft-ko] an order with `draft` (or `releaseSha`) ends with INVALID_ARGS before the registry row', async () => {
+    for (const input of [{ draft: true }, { draft: false }, { releaseSha: fx.markerSha }]) {
+      const err = await refusal(run(fx.deps(), input));
+      expect(err.code, JSON.stringify(input)).toBe('INVALID_ARGS');
+    }
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[ac:ac-zlecenie-remote-runu-z-projektem-work] [ac:ac-zlecenie-remote-runu-odrzucone-przy-r] [ac:ac-zlecenie-remote-runu-odrzucone-przy-r-2] a Workflow project without a release ends with WORKFLOW_NOT_RELEASED — no start commit, no registry row, no PUT', async () => {
+    write(fx.plansDir, 'p1.md', '# P1 — edited, uncommitted\n');
+    const head = await git(['rev-parse', 'HEAD'], fx.repo);
+    const { deps, commitProject } = withCommitSpy({ workflowSource: fixtureWorkflowSource(fx.markerSha, { unreleased: ['plan-execution'] }) });
+    const err = await refusal(run(deps, {}));
+    expect(err.code).toBe('WORKFLOW_NOT_RELEASED');
+    expect(commitProject).not.toHaveBeenCalled();
+    expect(await git(['rev-parse', 'HEAD'], fx.repo)).toBe(head);
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[section:co15xdon] the other refusals of step 1 carry the local start\'s reasons — an invalid description, a marker out of the history, an id that is no Workflow project — before the start commit', async () => {
+    const cases: Array<[Partial<RunRemoteDeps>, RunRemoteInput, string]> = [
+      [{ workflowSource: fixtureWorkflowSource(fx.markerSha, { descriptions: { 'plan-execution': { $schema: 'nope' } } }) }, {}, 'WORKFLOW_DESCRIPTION_INVALID'],
+      [
+        {
+          workflowSource: {
+            read: () => Promise.reject(new DomainError('RELEASE_CONTENT_UNAVAILABLE', 'the marker is not in the history')),
+          },
+        },
+        {},
+        'RELEASE_CONTENT_UNAVAILABLE',
+      ],
+      [{}, { workflow: 'no-such-workflow-project' }, 'WORKFLOW_INPUT_INVALID'],
+      [{ workflowSource: { read: async () => ({ kind: 'not-found' as const }) } }, {}, 'WORKFLOW_INPUT_INVALID'],
+    ];
+    for (const [over, input, code] of cases) {
+      const { deps, commitProject } = withCommitSpy(over);
+      const err = await refusal(run(deps, input));
+      expect(err.code, code).toBe(code);
+      expect(commitProject).not.toHaveBeenCalled();
+    }
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[ac:ac-zlecenie-remote-runu-z-projektem-work-2] a Workflow project in another repository than the workspace home ends with RUN_PROJECT_OUTSIDE_HOME — before the start commit and the registry row', async () => {
+    const outside = path.join(fx.tmp, 'elsewhere', 'plan-execution');
+    write(outside, '.claude4spec/config.json', '{}\n');
+    const { deps, commitProject } = withCommitSpy({
+      projects: () => [...fx.projects, { id: 'plan-execution', plansRoot: path.join(outside, '.claude4spec', 'plans') }],
+    });
+    const err = await refusal(run(deps, {}));
+    expect(err.code).toBe('RUN_PROJECT_OUTSIDE_HOME');
+    expect(err.message).toContain('plan-execution');
+    expect(commitProject).not.toHaveBeenCalled();
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[ac:ac-zlecenie-remote-runu-ktorego-marker-w] an order whose release marker is no ancestor of the base sha ends with RUN_WORKFLOW_RELEASE_NOT_PUSHED — after the push, before the registry row', async () => {
+    // A commit outside the history of the branch: its tree is HEAD\'s, its parent none.
+    const dangling = await git(['commit-tree', 'HEAD^{tree}', '-m', 'release elsewhere'], fx.repo);
+    const err = await refusal(run(fx.deps({ workflowSource: fixtureWorkflowSource(dangling) }), {}));
+    expect(err.code).toBe('RUN_WORKFLOW_RELEASE_NOT_PUSHED');
+    expect(err.message).toContain(dangling);
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[ac:ac-wiersz-rejestru-runu-zleconego-z-plan] [ac:ac-zlecenie-remote-runu-niesie-w-task-na] the registry row carries the Remote Run\'s project, the Workflow project\'s id and the artifact; `task.workflow` is that id', async () => {
+    const result = await run(fx.deps(), {});
+    expect(taskOf(put().body).workflow).toBe('plan-execution');
+    expect(fx.fullRow(result.runId)).toMatchObject({
+      project_id: 'app',
+      workflow: 'plan-execution',
+      artifact_kind: 'plan',
+      artifact_project_id: 'app',
+      artifact_path: 'p1.md',
+      task_version: 1,
+    });
   });
 });
 

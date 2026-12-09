@@ -58,6 +58,8 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
       'run-workflow',
       'brief-implementation',
       'b1.md',
+      '--release-sha',
+      fx.markerSha,
       '--wait',
       '--project',
       'app',
@@ -122,7 +124,19 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     expect(data.runId).toMatch(RUN_ID_PATTERN);
     expect(stub.requests).toHaveLength(1);
     const { body } = stub.requests[0]!;
-    expect(body.command).toEqual(['c4s', 'run-workflow', 'plan-execution', 'p1.md', '--wait', '--project', 'app', '--handoff', RESULT_FILE_MARKER]);
+    expect(body.command).toEqual([
+      'c4s',
+      'run-workflow',
+      'plan-execution',
+      'p1.md',
+      '--release-sha',
+      fx.markerSha,
+      '--wait',
+      '--project',
+      'app',
+      '--handoff',
+      RESULT_FILE_MARKER,
+    ]);
     expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
     expect(body).not.toHaveProperty('timeoutMinutes');
     expect(fx.fullRow(data.runId as string)).toMatchObject({
@@ -248,11 +262,49 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     expect(fx.rows()).toHaveLength(1);
   });
 
-  it('[entity:post-api-runs] every code of the operation has the endpoint\'s status: 400, 404 (*_NOT_FOUND), 409 or 500', () => {
+  it('[ac:ac-zlecenie-remote-runu-z-polem-draft-ko] [entity:remote-run-request] a body with `draft` or `releaseSha` ends with 400 INVALID_ARGS — no push, no row, no PUT', async () => {
+    const before = await fx.upstreamTip();
+    for (const extra of [{ draft: true }, { releaseSha: fx.markerSha }]) {
+      const res = await post({ ...PLAN, ...extra });
+      expect(res.status, JSON.stringify(extra)).toBe(400);
+      expect(res.body.error.code, JSON.stringify(extra)).toBe('INVALID_ARGS');
+      expect(res.body.error.message).toContain(`\`${Object.keys(extra)[0]}\``);
+    }
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+    expect(await fx.upstreamTip()).toBe(before);
+  });
+
+  it('[entity:remote-run-request] [ac:ac-command-pierwszego-zlecenia-remote-ru-2] `settings` go to the command as `--set <key>=<value>`; a non-string value or the result-file marker in one is 400 INVALID_ARGS', async () => {
+    const res = await post({ ...PLAN, settings: { maxRounds: '3' } });
+    expect(res.status).toBe(201);
+    const command = stub.requests[0]!.body.command as string[];
+    expect(command.slice(4, 8)).toEqual(['--release-sha', fx.markerSha, '--set', 'maxRounds=3']);
+    for (const settings of [{ maxRounds: 3 }, ['x'], { note: RESULT_FILE_MARKER }]) {
+      const bad = await post({ ...PLAN, settings });
+      expect(bad.status, JSON.stringify(settings)).toBe(400);
+      expect(bad.body.error.code, JSON.stringify(settings)).toBe('INVALID_ARGS');
+    }
+    expect(stub.requests).toHaveLength(1);
+  });
+
+  it('[entity:post-api-runs] [ac:ac-zlecenie-runu-briefu-dla-projektu-cod] a project of the route outside the repository of the workspace home ends with 400 RUN_PROJECT_OUTSIDE_HOME', async () => {
+    const outside = fx.deps({
+      projects: () => fx.projects.map((p) => (p.id === 'app' ? { ...p, plansRoot: `${fx.tmp}/elsewhere/app/.claude4spec/plans` } : p)),
+    });
+    const res = await request(express().use('/api/runs', runsRouter(outside))).post('/api/runs').send(PLAN);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('RUN_PROJECT_OUTSIDE_HOME');
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[entity:post-api-runs] every code of the operation has the endpoint\'s status: 400, 404 (*_NOT_FOUND), 409, 422 or 500', () => {
     for (const code of RUN_REMOTE_ERROR_CODES) {
       const status = RUN_REMOTE_REST_STATUS[code];
       if (code.endsWith('_NOT_FOUND')) expect(status, code).toBe(404);
-      else if (code === 'RUN_GIT_BUSY' || code === 'RUN_PUBLISH_FAILED') expect(status, code).toBe(409);
+      else if (['WORKFLOW_NOT_RELEASED', 'WORKFLOW_DESCRIPTION_INVALID', 'WORKFLOW_UNAVAILABLE'].includes(code)) expect(status, code).toBe(422);
+      else if (['RUN_GIT_BUSY', 'RUN_PUBLISH_FAILED', 'RELEASE_CONTENT_UNAVAILABLE', 'RUN_WORKFLOW_RELEASE_NOT_PUSHED'].includes(code)) expect(status, code).toBe(409);
       else if (['RUN_INTERNAL', 'RUN_HOST_ERROR', 'RUN_HOST_UNREACHABLE', 'RUN_HOST_UNAUTHENTICATED'].includes(code)) expect(status, code).toBe(500);
       else expect(status, code).toBe(400);
     }

@@ -15,10 +15,13 @@
  * `fromRunId` and `instruction` included — is refused with `INVALID_ARGS`, as is
  * an artifact path containing `{{resultFile}}`. 2.1.121: `inputProjectId` is no
  * field any more (the artifact lies in the Remote Run's project) and is refused
- * the same way.
+ * the same way. 2.1.129 (M55 `7afo6tc0`, `e9ce6072`): `workflow` is the id of a
+ * Workflow project, whose latest release's marker the order resolves; `draft`
+ * and `releaseSha` are no fields (refused like any other), and a setting value
+ * containing `{{resultFile}}` is refused as the artifact is.
  */
 export interface RemoteRunRequest {
-  /** The workflow's name from the workflow registry. */
+  /** 2.1.129: the id of the Workflow project from the workflow registry. */
   workflow: string;
   /**
    * The workflow's input artifact as the `inputs` field of its `c4s-workflow/1`
@@ -27,6 +30,12 @@ export interface RemoteRunRequest {
    * contract of the order is the same.
    */
   artifact: string;
+  /**
+   * 2.1.129: the values of the settings the description declares, key → value as a string; each
+   * goes to `command` as `--set <key>=<value>`. A key not given takes the description's default.
+   * The host's engine start checks them.
+   */
+  settings?: Record<string, string>;
   /** Local id of the runner host chosen in the window; the window always names it. */
   host: string;
   /** The Remote Run's time limit in minutes; omitted, the host's default. */
@@ -36,7 +45,7 @@ export interface RemoteRunRequest {
 }
 
 /** The fields `RemoteRunRequest` admits — anything else is `INVALID_ARGS`. */
-export const REMOTE_RUN_REQUEST_FIELDS = ['workflow', 'artifact', 'host', 'timeoutMinutes', 'new'] as const;
+export const REMOTE_RUN_REQUEST_FIELDS = ['workflow', 'artifact', 'settings', 'host', 'timeoutMinutes', 'new'] as const;
 
 /** The version of the {@link RemoteRunTask} shape this master writes. */
 export const REMOTE_RUN_TASK_VERSION = 1;
@@ -55,7 +64,11 @@ export interface RemoteRunTask {
   version: number;
   /** The Remote Run's project: the `id` of its `workspace.json` record. */
   projectId: string;
-  /** The name of the workflow whose run the Remote Run executes. */
+  /**
+   * 2.1.129: the id of the Workflow project whose workflow the Remote Run executes. The task
+   * carries neither the release's sha nor the settings: they go in `command`, and a
+   * continuation reads them from the run file.
+   */
   workflow: string;
   /**
    * The workflow's input artifact, resolved by the workflow engine by the

@@ -64,6 +64,21 @@ describe('<remote_runs> (M55, 2.1.121)', () => {
     expect(lines[reporting + 2]).toBe("  - Pass on get_run's state, outcome, reason and hints as returned, without reinterpreting them.");
   });
 
+  it('[entity:szablon-remote-runs] 2.1.129: names a workflow by its Workflow project, runs only its latest release, passes settings on request and keeps a continuation on its parent\'s version', () => {
+    const lines = REMOTE_RUNS_BLOCK.split('\n');
+    expect(lines[2]).toBe(
+      'A Remote Run executes workflows only, and only the latest release of a Workflow project. It does not take a prompt, and it does not run a draft.',
+    );
+    const starting = lines.indexOf('Starting');
+    expect(lines.slice(starting + 1, starting + 5)).toEqual([
+      "  - Only at the user's request: a workflow, named by the id of its Workflow project, with its artifact, or a continuation of an earlier Remote Run. If it is unclear which Workflow project or which artifact, ask.",
+      "  - The plan attached to this thread is not a default. To execute it, start the plan-execution workflow whose Workflow project the user names, with that plan's path as the artifact.",
+      "  - Pass settings only when the user asks for a value; the workflow's defaults apply otherwise.",
+      '  - If the Workflow project has no release, say that it has to be released before it can run remotely; do not try another way.',
+    ]);
+    expect(REMOTE_RUNS_BLOCK).toContain('A continuation runs the same workflow version and settings as its parent.');
+  });
+
   it('stands behind <workspace_projects> and before <agent_path_scope>', () => {
     const out = build({});
     const at = (tag: string) => out.indexOf(`<${tag}`);

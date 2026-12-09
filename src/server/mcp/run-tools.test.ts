@@ -19,20 +19,27 @@ const RUN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: 'run-tools',
     name: 'run_remote',
     description:
-      'Starts a Remote Run on a runner host: a run of the named workflow over its input artifact, executed on a remote machine the same way `c4s run-workflow` runs it locally. Use it when the user asks to execute a workflow remotely (Remote Run) — for the plan attached to the thread that is the `plan-execution` workflow with that plan\'s file name as `artifact` — or when the user asks to continue a Remote Run whose workflow run is waiting or did not finish. Remote Run executes workflows only: the tool does not accept `prompt`, `planPath` or `agent`, and a call with any of them is refused. The call returns as soon as the host accepts the Remote Run; it does not wait for it to finish. The result reaches the master as a shadow of the workspace, which a human reviews and accepts on the Shadows screen. Use get_run later to report its state.',
+      "Starts a Remote Run on a runner host: a run of the workflow of the named Workflow project, in the version of that project's latest release, over its input artifact, executed on a remote machine the same way `c4s run-workflow` runs it locally. Use it when the user asks to execute a workflow remotely (Remote Run) — for the plan attached to this thread, that is the plan-execution workflow whose Workflow project the user names, with that plan's file name as `artifact` — or when the user asks to continue a Remote Run whose workflow run is waiting or did not finish. Remote Run executes released workflows only: the tool does not accept `prompt`, `planPath`, `agent`, `draft` or `releaseSha`, and a call with any of them is refused. A Workflow project without a release is refused; tell the user it has to be released first. The call returns as soon as the host accepts the Remote Run; it does not wait for it to finish. The result reaches the master as a shadow of the workspace, which a human reviews and accepts on the Shadows screen. Use get_run later to report its state.",
     params: [
       {
         name: 'workflow',
         type: 'string',
         required: false,
-        description: 'Name of the workflow to run, from the workflow registry. Required without `fromRunId`; not together with it.',
+        description: 'Id of the Workflow project whose workflow to run, from the workflow registry. Required without `fromRunId`; not together with it.',
       },
       {
         name: 'artifact',
         type: 'string',
         required: false,
         description:
-          'Input artifact of the workflow, as its input declaration expects — e.g. the plan file name for `plan-execution`. Required without `fromRunId`; not together with it.',
+          'Input artifact of the workflow, as its input declaration expects — e.g. the plan file name for a plan-execution workflow. Required without `fromRunId`; not together with it.',
+      },
+      {
+        name: 'settings',
+        type: 'object',
+        required: false,
+        description:
+          "Values of the workflow's declared settings, as an object of setting key to value, e.g. { \"maxRounds\": \"3\" }. Pass only values the user asks for; an omitted key takes the workflow's default. Not together with `fromRunId`: a continuation keeps the settings of its parent.",
       },
       { name: 'projectId', type: 'string', required: false, description: 'Project of the Remote Run. Defaults to the current project. Not together with `fromRunId`.' },
       {
@@ -40,7 +47,7 @@ const RUN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
         type: 'string',
         required: false,
         description:
-          'Id of a finished Remote Run to continue; resumes its workflow run from its result. Not together with `workflow`, `artifact`, `projectId` or `new`.',
+          'Id of a finished Remote Run to continue; resumes its workflow run from its result. Not together with `workflow`, `artifact`, `settings`, `projectId` or `new`.',
       },
       {
         name: 'instruction',
@@ -152,7 +159,33 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
     expect(body.host).toEqual({ id: 'a', name: 'name-a' });
     const order = stub.requests[0]!.body;
     expect(order.task).toEqual({ version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
-    expect(order.command).toEqual(['c4s', 'run-workflow', 'plan-execution', 'p1.md', '--wait', '--project', 'app', '--handoff', RESULT_FILE_MARKER]);
+    expect(order.command).toEqual([
+      'c4s',
+      'run-workflow',
+      'plan-execution',
+      'p1.md',
+      '--release-sha',
+      fx.markerSha,
+      '--wait',
+      '--project',
+      'app',
+      '--handoff',
+      RESULT_FILE_MARKER,
+    ]);
+  });
+
+  it('[entity:run-tools-run-remote] `settings` go to the command as `--set`; `draft` or `releaseSha` is INVALID_ARGS on the MCP channel — the keys reach the operation; no row, no PUT', async () => {
+    const { client } = await connectTo(fx.deps(), fx.readDeps())();
+    for (const args of [{ ...PLAN, draft: true }, { ...PLAN, releaseSha: fx.markerSha }]) {
+      const res = await call(client, args);
+      expect(res.isError, JSON.stringify(args)).toBe(true);
+      expect(res.body.code, JSON.stringify(args)).toBe('INVALID_ARGS');
+    }
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+    const ok = await call(client, { ...PLAN, settings: { maxRounds: '3' } });
+    expect(ok.isError).toBe(false);
+    expect((stub.requests[0]!.body.command as string[]).slice(4, 8)).toEqual(['--release-sha', fx.markerSha, '--set', 'maxRounds=3']);
   });
 
   it('[ac:ac-run-remote-z-planem-przypietym-do-wat] [entity:run-tools-run-remote] the plan pinned to the thread is no default input: a call without `workflow` and `artifact` is INVALID_ARGS — no row, no PUT', async () => {
@@ -197,6 +230,8 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
       'run-workflow',
       'plan-execution',
       'p1.md',
+      '--release-sha',
+      fx.markerSha,
       '--new',
       '--wait',
       '--project',
@@ -716,6 +751,11 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
           'RUN_PARENT_ARTIFACT_MISSING',
           'RUN_RECORD_UNREADABLE',
           'WORKFLOW_INPUT_INVALID',
+          'WORKFLOW_NOT_RELEASED',
+          'RELEASE_CONTENT_UNAVAILABLE',
+          'WORKFLOW_DESCRIPTION_INVALID',
+          'WORKFLOW_UNAVAILABLE',
+          'RUN_WORKFLOW_RELEASE_NOT_PUSHED',
           'RUN_C4S_VERSION_INCOMPATIBLE',
           'INVALID_ARGS',
           'RUN_NO_UPSTREAM',
@@ -732,7 +772,7 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
       RUN_TOOL_RECORDS,
     );
     expect(op.summary).toBe(
-      'Zleca Remote Run: przebieg wskazanego workflowu na hoście runnera, wykonany tak samo jak lokalnie, i wraca, zanim Remote Run się skończy.',
+      'Zleca Remote Run: przebieg workflowu projektu Workflow z jego najnowszego wydania na hoście runnera, tak samo jak lokalnie; wraca przed końcem Remote Runu.',
     );
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
     // The row's input is the tool's wire contract.

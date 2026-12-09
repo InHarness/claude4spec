@@ -10,6 +10,10 @@ import { closeWorkspaceDbs, openWorkspaceDb } from '../../src/server/db/workspac
 import { remoteRunRegistry, type RemoteRunRegistry } from '../../src/server/runs/remote-run-registry.js';
 import type { RunRemoteDeps, RunRemoteHost } from '../../src/server/runs/run-remote.js';
 import type { RunReadDeps } from '../../src/server/runs/run-read.js';
+import { WORKFLOW_REGISTRY } from '../../src/server/workflows/registry.js';
+import type { WorkflowDescriptionSource } from '../../src/server/workflows/workflow-candidates.js';
+import { DomainError } from '../../src/server/services/tags.js';
+import { testWorkflowDescription } from './workflow-source.js';
 
 /**
  * Test fixture of `run_remote` (M55): a real repository whose `main` tracks
@@ -29,6 +33,34 @@ const pexec = promisify(execFile);
 export async function git(args: string[], cwd: string): Promise<string> {
   const { stdout } = await pexec('git', args, { cwd });
   return stdout.trim();
+}
+
+/** The name of the fixture's one release of every Workflow project. */
+export const FIXTURE_WORKFLOW_RELEASE = 'v1';
+
+/**
+ * 2.1.129 (M55 `co15xdon` step 1): the fixture's Workflow projects — every declaration of the
+ * engine's registry is a Workflow project with its name as its id and one release whose marker is
+ * `markerSha` (a commit of the fixture's history, so step 4's gate passes). `descriptions`
+ * overrides a project's description; `unreleased` lists projects without a release.
+ */
+export function fixtureWorkflowSource(
+  markerSha: string,
+  opts: { descriptions?: Record<string, Record<string, unknown>>; unreleased?: readonly string[] } = {},
+): WorkflowDescriptionSource {
+  return {
+    async read(workflowProject, version) {
+      const decl = WORKFLOW_REGISTRY.get(workflowProject);
+      if (!decl) return { kind: 'not-found' };
+      if (opts.unreleased?.includes(workflowProject) && version.kind === 'latest') return { kind: 'not-released' };
+      if (version.kind === 'sha' && version.sha !== markerSha) {
+        throw new DomainError('RELEASE_CONTENT_UNAVAILABLE', `${version.sha} is no marker`);
+      }
+      const content = JSON.stringify(opts.descriptions?.[workflowProject] ?? testWorkflowDescription(decl));
+      if (version.kind === 'draft') return { kind: 'read', release: null, releaseSha: null, file: { kind: 'ok', content, truncated: false } };
+      return { kind: 'read', release: FIXTURE_WORKFLOW_RELEASE, releaseSha: markerSha, file: { kind: 'ok', content, truncated: false } };
+    },
+  };
 }
 
 export function write(dir: string, rel: string, content: string): void {
@@ -138,6 +170,8 @@ export interface RunRemoteFixture {
    * in `plansDir`); {@link addProject} appends to it.
    */
   projects: Array<{ id: string; plansRoot: string; briefsRoot?: string }>;
+  /** 2.1.129: the sha of the fixture's first commit — the release marker of every Workflow project. */
+  markerSha: string;
   /**
    * Add a project `ws/<id>/` to the workspace (and to `workspace.json`), with a
    * plan `p1.md` in its `.claude4spec/plans/`. Nothing is committed: call
@@ -217,6 +251,7 @@ export async function makeRunRemoteFixture(): Promise<RunRemoteFixture> {
   write(plansDir, 'p1.md', '---\ntype: plan\ntitle: P1\n---\n# P1\n');
   await git(['add', '-A'], repo);
   await git(['commit', '-m', 'init'], repo);
+  const markerSha = await git(['rev-parse', 'HEAD'], repo);
   await git(['remote', 'add', 'origin', bare], repo);
   await git(['push', '-u', 'origin', 'main'], repo);
 
@@ -243,6 +278,7 @@ export async function makeRunRemoteFixture(): Promise<RunRemoteFixture> {
     registry,
     hosts,
     projects,
+    markerSha,
     addProject(id) {
       const dir = path.join(home, id);
       const projectPlans = path.join(dir, '.claude4spec/plans');
@@ -281,6 +317,8 @@ export async function makeRunRemoteFixture(): Promise<RunRemoteFixture> {
         projects: () => projects,
         hosts: () => hosts,
         registry: () => registry,
+        // 2.1.129: every engine workflow a released Workflow project, its marker the first commit.
+        workflowSource: fixtureWorkflowSource(markerSha),
         ...rest,
       };
     },

@@ -2121,6 +2121,16 @@ async function buildInner(
           // the view, so a trust given for another path is seen as such; sent verbatim in `private`.
           trustExport: () => pluginTrustExportOf(registry.readStoredEntry(liveWorkspaceRecord())?.projectTrust),
           consentNeeds: (id: string) => runConsentNeedsOf(liveWorkspaceRecord().projects.find((x) => x.id === id)?.cwd ?? null),
+          // 2.1.129 (M55 `co15xdon` step 1, M66 `j50xaclv`): the description of a Workflow project's
+          // latest release, by the same reads of the Workflow projects as the local start.
+          workflowSource: {
+            read: (workflowProject, version) => workflowDescriptionSource(workflowSourceDeps).read(workflowProject, version),
+          },
+          // 2.1.129: the Remote Run's project's capabilities — this project's set, another's from its type copy.
+          capabilitiesOf: (id: string) =>
+            id === projectId
+              ? capabilities
+              : hostProjectTypeRegistry().capabilitiesOfCopy(workspaceProjects().find((p) => p.id === id)?.projectType),
         };
       })()
     : undefined;

@@ -22,9 +22,12 @@ import { errorHandler } from './errors.js';
  * refusals of the order's conditions (`GIT_UNAVAILABLE`, `RUN_NO_BRANCH`, `RUN_NO_UPSTREAM`
  * among them), `404` for the `*_NOT_FOUND` codes,
  * `409` for `RUN_GIT_BUSY` and `RUN_PUBLISH_FAILED` (a rejected push of the
- * current branch), `500` for `RUN_INTERNAL` and the host's errors.
+ * current branch), `500` for `RUN_INTERNAL` and the host's errors. 2.1.129:
+ * `422` for `WORKFLOW_NOT_RELEASED`, `WORKFLOW_DESCRIPTION_INVALID` and
+ * `WORKFLOW_UNAVAILABLE` (the local start's reasons), `409` for
+ * `RELEASE_CONTENT_UNAVAILABLE` and `RUN_WORKFLOW_RELEASE_NOT_PUSHED`.
  */
-export const RUN_REMOTE_REST_STATUS: Record<RunRemoteErrorCode, 400 | 404 | 409 | 500> = {
+export const RUN_REMOTE_REST_STATUS: Record<RunRemoteErrorCode, 400 | 404 | 409 | 422 | 500> = {
   GIT_UNAVAILABLE: 400,
   RUN_NO_BRANCH: 400,
   RUN_WORKSPACE_WITHOUT_HOME: 400,
@@ -43,6 +46,11 @@ export const RUN_REMOTE_REST_STATUS: Record<RunRemoteErrorCode, 400 | 404 | 409 
   RUN_PARENT_ARTIFACT_MISSING: 400,
   RUN_RECORD_UNREADABLE: 400,
   WORKFLOW_INPUT_INVALID: 400,
+  WORKFLOW_NOT_RELEASED: 422,
+  RELEASE_CONTENT_UNAVAILABLE: 409,
+  WORKFLOW_DESCRIPTION_INVALID: 422,
+  WORKFLOW_UNAVAILABLE: 422,
+  RUN_WORKFLOW_RELEASE_NOT_PUSHED: 409,
   RUN_C4S_VERSION_INCOMPATIBLE: 400,
   INVALID_ARGS: 400,
   RUN_NO_UPSTREAM: 400,
@@ -88,6 +96,8 @@ class InvalidRemoteRunRequest extends Error {}
  * refused; `workflow`, `artifact` and `host` are non-empty strings,
  * `timeoutMinutes` a number and `new` a boolean when given. The `{{resultFile}}`
  * marker in the artifact is the operation's refusal, with the same code.
+ * 2.1.129: `settings`, when given, is an object of setting key to string; `draft`
+ * and `releaseSha` are fields outside the DTO — refused like any other.
  */
 export function parseRemoteRunRequest(body: unknown): RemoteRunRequest {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) {
@@ -112,9 +122,19 @@ export function parseRemoteRunRequest(body: unknown): RemoteRunRequest {
   if (b.new !== undefined && typeof b.new !== 'boolean') {
     throw new InvalidRemoteRunRequest('`new` must be a boolean');
   }
+  if (
+    b.settings !== undefined &&
+    (b.settings === null ||
+      typeof b.settings !== 'object' ||
+      Array.isArray(b.settings) ||
+      Object.values(b.settings as Record<string, unknown>).some((v) => typeof v !== 'string'))
+  ) {
+    throw new InvalidRemoteRunRequest('`settings` must be an object of setting key to string value');
+  }
   return {
     workflow: b.workflow as string,
     artifact: b.artifact as string,
+    ...(b.settings !== undefined ? { settings: { ...(b.settings as Record<string, string>) } } : {}),
     host: b.host as string,
     ...(b.timeoutMinutes !== undefined ? { timeoutMinutes: b.timeoutMinutes as number } : {}),
     ...(b.new !== undefined ? { new: b.new as boolean } : {}),

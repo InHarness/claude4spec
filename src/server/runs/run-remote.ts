@@ -9,6 +9,8 @@ import type { RunnerHostStatus } from '../../shared/runner-hosts.js';
 import { REMOTE_RUN_TASK_VERSION, type RemoteRunTask, type RemoteRunTaskArtifact } from '../../shared/runs.js';
 import { ARTIFACT_ROOT_KIND, type ArtifactKind } from '../services/artifact-registry.js';
 import { resolveWorkflowInput, WorkflowInputInvalidError } from '../workflows/input-resolution.js';
+import { executingDeclaration, resolveNewRunDescription } from '../workflows/run-description.js';
+import type { WorkflowDescriptionSource } from '../workflows/workflow-candidates.js';
 import { readRemoteRunTask, remoteRunTaskColumns, type RemoteRunRegistry } from './remote-run-registry.js';
 import { newRunId } from './run-id.js';
 import type { RunContinuation, RunPrivate, RunRequest } from './run-request.js';
@@ -71,6 +73,21 @@ import { mapRunnerApiCode, putRunOverHttp, type PutRun } from './runner-runs-cli
  * 2.1.116 — a first order of any workflow, `brief-implementation` included,
  * takes the same path on every channel.
  *
+ * 2.1.129 (M55 `co15xdon`, `e9ce6072`, `gwi3zty5`) — `workflow` is the id of a
+ * Workflow project. Step 1 also resolves the description of its LATEST release
+ * by the engine's reader (M66 `j50xaclv`): no release is
+ * `WORKFLOW_NOT_RELEASED`, and `RELEASE_CONTENT_UNAVAILABLE`,
+ * `WORKFLOW_DESCRIPTION_INVALID` and `WORKFLOW_UNAVAILABLE` carry the same
+ * reason as a local start; a Workflow project in another repository than the
+ * workspace home is `RUN_PROJECT_OUTSIDE_HOME`. All of them come before the
+ * host selection and the start commit. Step 4 gates on the release marker:
+ * a marker that is no ancestor of the base sha is
+ * `RUN_WORKFLOW_RELEASE_NOT_PUSHED`. The first order's argv carries
+ * `--release-sha <marker>` and one `--set <key>=<value>` per given setting; a
+ * continuation carries neither (`--resume` reads them from the run file). An
+ * order with `draft` or `releaseSha` is `INVALID_ARGS`: a draft run is local
+ * only.
+ *
  * A continuation (`fromRunId`, `fdu51xri`) — ordered on the agent's channel
  * only — resumes the workflow run of its parent, in its own order of steps:
  *
@@ -118,6 +135,11 @@ export type RunRemoteErrorCode =
   | 'RUN_PARENT_ARTIFACT_MISSING'
   | 'RUN_RECORD_UNREADABLE'
   | 'WORKFLOW_INPUT_INVALID'
+  | 'WORKFLOW_NOT_RELEASED'
+  | 'RELEASE_CONTENT_UNAVAILABLE'
+  | 'WORKFLOW_DESCRIPTION_INVALID'
+  | 'WORKFLOW_UNAVAILABLE'
+  | 'RUN_WORKFLOW_RELEASE_NOT_PUSHED'
   | 'RUN_C4S_VERSION_INCOMPATIBLE'
   | 'INVALID_ARGS'
   | 'RUN_NO_UPSTREAM'
@@ -148,6 +170,11 @@ export const RUN_REMOTE_ERROR_CODES: readonly RunRemoteErrorCode[] = [
   'RUN_PARENT_ARTIFACT_MISSING',
   'RUN_RECORD_UNREADABLE',
   'WORKFLOW_INPUT_INVALID',
+  'WORKFLOW_NOT_RELEASED',
+  'RELEASE_CONTENT_UNAVAILABLE',
+  'WORKFLOW_DESCRIPTION_INVALID',
+  'WORKFLOW_UNAVAILABLE',
+  'RUN_WORKFLOW_RELEASE_NOT_PUSHED',
   'RUN_C4S_VERSION_INCOMPATIBLE',
   'INVALID_ARGS',
   'RUN_NO_UPSTREAM',
@@ -210,6 +237,11 @@ export interface RunRemoteGit {
   upstreamTip(): Promise<
     { status: 'ok'; remote: string; tipSha: string } | { status: 'skipped' } | { status: 'no-upstream' } | { status: 'error'; message: string }
   >;
+  /**
+   * 2.1.129 (`co15xdon` step 4): is `ancestor` an ancestor of (or equal to) `descendant`? Never
+   * throws; any failure is `false`.
+   */
+  isAncestor(ancestor: string, descendant: string): Promise<boolean>;
 }
 
 /**
@@ -262,14 +294,37 @@ export interface RunRemoteDeps {
   consentNeeds?(projectId: string): RunConsentNeeds;
   putRun?: PutRun;
   newRunId?: () => string;
+  /**
+   * 2.1.129 (`co15xdon` step 1, M66 `j50xaclv`): the reader of the workspace's Workflow
+   * projects' descriptions the local start uses — here always the latest release's marker.
+   * Absent — no Workflow project can be read: every first order is `WORKFLOW_INPUT_INVALID`.
+   */
+  workflowSource?: WorkflowDescriptionSource;
+  /**
+   * 2.1.129: the capabilities of a project of the workspace, by its `id` — the source of the
+   * Remote Run's project's context-type registry the availability of a description is judged
+   * against. `null` for a project it cannot tell; omitted (or `null`) — no capability is missing.
+   */
+  capabilitiesOf?(projectId: string): { has(name: string): boolean } | null;
 }
 
 export interface RunRemoteInput {
   /**
-   * 2.1.116 (`ffb3rhrs`): the workflow's name from the workflow registry — with
-   * `artifact`, the input of a first order. Not with `fromRunId`.
+   * 2.1.116 (`ffb3rhrs`): the workflow — with `artifact`, the input of a first
+   * order. Not with `fromRunId`. 2.1.129: the id of a Workflow project of the
+   * workflow registry, run in the version of its latest release.
    */
   workflow?: string;
+  /**
+   * 2.1.129 (`gwi3zty5`): the values of the description's settings, key → value; each goes to
+   * `command` as `--set <key>=<value>` (a number or a boolean as its string). The master does not
+   * check them: the engine's start on the host does. Not with `fromRunId`.
+   */
+  settings?: Record<string, unknown>;
+  /** 2.1.129 (`e9ce6072`): no field of any order — a draft run is local only; refused with `INVALID_ARGS`. */
+  draft?: unknown;
+  /** 2.1.129 (`e9ce6072`): no field of any order — the master resolves the marker; refused with `INVALID_ARGS`. */
+  releaseSha?: unknown;
   /** 2.1.116: the workflow's input artifact as its `Wejście` declaration names it (e.g. a plan's file name). */
   artifact?: string;
   /**
@@ -626,10 +681,17 @@ async function trustOf(
  * `--project`), and always `--wait`, `--project <projectId>` (the runner starts
  * `command` in the clone's home, which is no project) and `--handoff
  * {{resultFile}}` (the result file only `run-workflow --handoff` writes).
+ *
+ * 2.1.129 (M55 `gwi3zty5`): `<workflow>` is the id of the Workflow project,
+ * followed by `--release-sha <sha>` — the marker of its latest release
+ * resolved in step 1 — and one `--set <key>=<value>` per setting value the
+ * caller gave, in the order given. Never `--draft`.
  */
 export function firstOrderCommand(opts: {
   workflow: string;
   artifact: string;
+  releaseSha: string;
+  settings?: Readonly<Record<string, string>>;
   new?: boolean;
   projectId: string;
 }): string[] {
@@ -638,6 +700,9 @@ export function firstOrderCommand(opts: {
     'run-workflow',
     opts.workflow,
     opts.artifact,
+    '--release-sha',
+    opts.releaseSha,
+    ...Object.entries(opts.settings ?? {}).flatMap(([key, value]) => ['--set', `${key}=${value}`]),
     ...(opts.new === true ? ['--new'] : []),
     '--wait',
     '--project',
@@ -670,7 +735,9 @@ export function remoteRunTaskOf(projectId: string, workflow: string, artifact: R
  * `instruction` goes as `--answer` and carries the human's answer; an empty
  * one gives the resume alone. A parent not `waiting` with an answer ends in
  * the child with the engine's `ANSWER_NOT_EXPECTED` — a `failed` report, not a
- * refusal here.
+ * refusal here. 2.1.129: no `--release-sha` and no `--set` — `--resume` reads
+ * the Workflow project, the marker and the settings from the run file, so the
+ * child runs its parent's version of the description.
  */
 export function continuationCommand(opts: { resumeId: string; instruction?: string; projectId: string }): string[] {
   const answer = opts.instruction !== undefined && opts.instruction.trim() !== '' ? opts.instruction : undefined;
@@ -865,12 +932,23 @@ interface PreparedOrder {
  */
 export interface ResolvedOrderInput {
   projectId: string;
+  /** 2.1.129: the id of the Workflow project. */
   workflow: string;
+  /** 2.1.129: the engine declaration that executes the description (the start trailers' run id). */
+  engineWorkflow: string;
+  /** 2.1.129: the latest release of the Workflow project and its marker sha. */
+  release: string | null;
+  releaseSha: string;
   artifact: RemoteRunTaskArtifact;
 }
 
 /** The marker of the result file the runner substitutes everywhere in `command` (`4nq84ypu`). */
 export const RESULT_FILE_MARKER = '{{resultFile}}';
+
+/** Every capability present: the context-type registry of a project whose capabilities are not told. */
+const EVERY_CAPABILITY = { has: () => true };
+
+const INPUT_HINT = 'name a Workflow project of the registry and an artifact its input takes';
 
 /**
  * Step 1 (`co15xdon`): the input resolution of M66 (`zayvd1h0`) for the
@@ -879,17 +957,108 @@ export const RESULT_FILE_MARKER = '{{resultFile}}';
  * — is `WORKFLOW_INPUT_INVALID`, before any registry row. 2.1.121 (`ffb3rhrs`):
  * the artifact's project the module hands the engine is the Remote Run's
  * project, so the task's `artifact.projectId` equals its `projectId`.
+ *
+ * 2.1.129 (`co15xdon`, M66 `j50xaclv`): `workflow` is the id of a Workflow
+ * project; its description is read from the marker of its LATEST release by
+ * the engine's reader, judged against the Remote Run's project, with the local
+ * start's reasons — `WORKFLOW_NOT_RELEASED`, `RELEASE_CONTENT_UNAVAILABLE`,
+ * `WORKFLOW_DESCRIPTION_INVALID`, `WORKFLOW_UNAVAILABLE` (with its node and
+ * value). An id that is no Workflow project of the workspace is an input the
+ * engine does not resolve (`WORKFLOW_INPUT_INVALID`). The artifact's kind and
+ * file come from the declaration that executes the description.
+ *
+ * ASSUMPTION:dev-12901 — a released, available description no declaration of
+ * this engine executes (the local start's transitional `501
+ * WORKFLOW_ENGINE_UNSUPPORTED`) has no artifact rule and no run id for the
+ * start trailers, so it is an input the engine does not resolve:
+ * `WORKFLOW_INPUT_INVALID`.
  */
-function resolveOrderInput(projectId: string, workflow: string, artifact: string): ResolvedOrderInput {
-  try {
-    const resolved = resolveWorkflowInput({ projectId }, { workflow, artifact, artifactProjectId: projectId });
-    return { projectId, workflow, artifact: { kind: resolved.kind, projectId: resolved.projectId, path: resolved.path } };
-  } catch (err) {
-    if (err instanceof WorkflowInputInvalidError) {
-      return fail('WORKFLOW_INPUT_INVALID', err.message, 'name a workflow of the registry and an artifact its input takes');
+async function resolveOrderInput(
+  deps: RunRemoteDeps,
+  projectId: string,
+  workflowProject: string,
+  artifact: string,
+): Promise<ResolvedOrderInput> {
+  if (!deps.workflowSource) {
+    return fail(
+      'WORKFLOW_INPUT_INVALID',
+      `Workflow ${JSON.stringify(workflowProject)} is not in the workflow registry: no Workflow project can be read here.`,
+      INPUT_HINT,
+    );
+  }
+  const capabilities = deps.capabilitiesOf?.(projectId) ?? EVERY_CAPABILITY;
+  const resolved = await resolveNewRunDescription(deps.workflowSource, workflowProject, { kind: 'latest' }, capabilities);
+  if (!resolved.ok) {
+    const { code, message, node, value } = resolved.refusal;
+    switch (code) {
+      case 'WORKFLOW_NOT_RELEASED':
+        return fail(code, message, 'release the Workflow project before it can run remotely');
+      case 'RELEASE_CONTENT_UNAVAILABLE':
+      case 'WORKFLOW_DESCRIPTION_INVALID':
+        return fail(code, message);
+      case 'WORKFLOW_UNAVAILABLE':
+        return fail(code, message, undefined, {
+          ...(node !== undefined ? { node } : {}),
+          ...(value !== undefined ? { value } : {}),
+        });
+      default:
+        // `WORKFLOW_NOT_FOUND`: an id that is no Workflow project of the workspace.
+        return fail('WORKFLOW_INPUT_INVALID', message, INPUT_HINT);
     }
+  }
+  const { description, release, releaseSha } = resolved.value;
+  if (!releaseSha) {
+    return fail('RELEASE_CONTENT_UNAVAILABLE', `The release marker of Workflow project ${JSON.stringify(workflowProject)} cannot be read.`);
+  }
+  const decl = executingDeclaration(description, capabilities, WORKFLOW_REGISTRY);
+  if (!decl) {
+    return fail(
+      'WORKFLOW_INPUT_INVALID',
+      `Workflow ${JSON.stringify(workflowProject)} is available, but this engine cannot execute its description yet.`,
+      INPUT_HINT,
+    );
+  }
+  try {
+    const input = resolveWorkflowInput({ projectId }, { workflow: decl.workflow.name, artifact, artifactProjectId: projectId });
+    return {
+      projectId,
+      workflow: workflowProject,
+      engineWorkflow: decl.workflow.name,
+      release,
+      releaseSha,
+      artifact: { kind: input.kind, projectId: input.projectId, path: input.path },
+    };
+  } catch (err) {
+    if (err instanceof WorkflowInputInvalidError) return fail('WORKFLOW_INPUT_INVALID', err.message, INPUT_HINT);
     throw err;
   }
+}
+
+/**
+ * 2.1.129 (`gwi3zty5`, `4nq84ypu`): the settings of a first order as the strings `--set` carries.
+ * An object of keys to strings (a number or a boolean is taken as its string); a key that is
+ * empty or holds `=`, and a key or value with the result-file marker, are `INVALID_ARGS`.
+ */
+function orderSettings(raw: unknown): Record<string, string> | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return fail('INVALID_ARGS', '`settings` must be an object of setting key to value');
+  }
+  const settings: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key.trim() === '' || key.includes('=')) {
+      fail('INVALID_ARGS', `the settings key ${JSON.stringify(key)} must be non-empty and without \`=\``);
+    }
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+      fail('INVALID_ARGS', `the value of setting ${JSON.stringify(key)} must be a string`);
+    }
+    const text = String(value);
+    if (key.includes(RESULT_FILE_MARKER) || text.includes(RESULT_FILE_MARKER)) {
+      fail('INVALID_ARGS', `a setting must not contain \`${RESULT_FILE_MARKER}\` — the runner substitutes it in the order's command`);
+    }
+    settings[key] = text;
+  }
+  return settings;
 }
 
 /**
@@ -931,11 +1100,22 @@ function startRunIdOf(
 export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Promise<RunRemoteResult> {
   // Addressing (mcp-tool `run-tools-run-remote` logic).
   let task: ResolvedOrderInput | null = null;
+  let settings: Record<string, string> | undefined;
   // 2.1.116 (spec-operation `run-remote`, "Wejścia odrzucane"): a Remote Run executes only a workflow
   // run — a prompt, a plan path and an agent definition are no input of any order.
   for (const field of ['prompt', 'planPath', 'agent'] as const) {
     if (input[field] !== undefined) {
       fail('INVALID_ARGS', `\`${field}\` is not a field of a Remote Run order — name the workflow in \`workflow\` and its input in \`artifact\``);
+    }
+  }
+  // 2.1.129 (`e9ce6072`): a Remote Run executes only the description of a release, whose marker
+  // the master resolves — a draft run is local only, and no caller names the marker.
+  for (const field of ['draft', 'releaseSha'] as const) {
+    if (input[field] !== undefined) {
+      fail(
+        'INVALID_ARGS',
+        `\`${field}\` is not a field of a Remote Run order — a Remote Run runs the latest release of the Workflow project; a draft run is local only`,
+      );
     }
   }
   // 2.1.121 (`ffb3rhrs`): the artifact's project is always the Remote Run's project — no field names another one.
@@ -949,14 +1129,14 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
     fail('INVALID_ARGS', '`timeoutMinutes` must be a number');
   }
   if (input.fromRunId !== undefined) {
-    const extra = (['workflow', 'artifact', 'projectId', 'new'] as const).filter((k) => input[k] !== undefined);
+    const extra = (['workflow', 'artifact', 'settings', 'projectId', 'new'] as const).filter((k) => input[k] !== undefined);
     if (input.instruction !== undefined && (typeof input.instruction !== 'string' || input.instruction.includes(RESULT_FILE_MARKER))) {
       fail('INVALID_ARGS', `\`instruction\` must be a string without \`${RESULT_FILE_MARKER}\` — the runner substitutes it in the order's command`);
     }
     if (extra.length > 0) {
       fail(
         'INVALID_ARGS',
-        `\`fromRunId\` takes the workflow, the artifact and the project from the parent's record — not together with ${extra.map((k) => `\`${k}\``).join(', ')}`,
+        `\`fromRunId\` takes the workflow, the artifact, the project and the settings from the parent — not together with ${extra.map((k) => `\`${k}\``).join(', ')}`,
       );
     }
   } else {
@@ -972,9 +1152,12 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
       fail('INVALID_ARGS', `the artifact must not contain \`${RESULT_FILE_MARKER}\` — the runner substitutes it in the order's command`);
     }
     if (input.new !== undefined && typeof input.new !== 'boolean') fail('INVALID_ARGS', '`new` must be a boolean');
+    // 2.1.129 (`gwi3zty5`): the settings as `--set` strings; the marker in one is INVALID_ARGS.
+    settings = orderSettings(input.settings);
     // Step 1 (`co15xdon`): the input resolution by M66, before the conditions and any registry row.
     // Any workflow of the registry is ordered the same way — the module tells none apart (`ffb3rhrs`).
-    task = resolveOrderInput(input.projectId ?? deps.projectId, input.workflow!, input.artifact!);
+    // 2.1.129: with the description and the marker of the Workflow project's latest release.
+    task = await resolveOrderInput(deps, input.projectId ?? deps.projectId, input.workflow!, input.artifact!);
   }
 
   // Conditions (`e9ce6072`).
@@ -995,7 +1178,7 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
   const order =
     input.fromRunId !== undefined
       ? await prepareContinuation(deps, input, repo!, homeAbs, input.fromRunId)
-      : await prepareOrder(deps, input, task!, rootPath, workspace.name);
+      : await prepareOrder(deps, input, task!, settings, rootPath, workspace.name);
 
   // The one minimal c4s version against the recipe at the base sha (`kcxoa7qg`).
   const recipeAbs = path.join(homeAbs, ENVIRONMENT_RECIPE_PATH);
@@ -1127,6 +1310,7 @@ async function prepareOrder(
   deps: RunRemoteDeps,
   input: RunRemoteInput,
   task: ResolvedOrderInput,
+  settings: Record<string, string> | undefined,
   rootPath: string,
   workspaceName: string,
 ): Promise<PreparedOrder> {
@@ -1134,6 +1318,16 @@ async function prepareOrder(
   // publish and check (ASSUMPTION:dev-5501, kept: step 5 — the order's `projectId` — is checked
   // here, with the artifact's project).
   const { repoPath } = artifactFileOf(deps.projects(), task, rootPath, workspaceName);
+  // 2.1.129 (`co15xdon` step 1, `e9ce6072`): the Workflow project lies in the repository of the
+  // workspace home, or the engine on the host could not read its description from the marker's
+  // tree — before the host selection and the start commit.
+  const workflowProjectEntry = deps.projects().find((p) => p.id === task.workflow);
+  if (
+    workflowProjectEntry &&
+    relativeInside(realpathOrSelf(rootPath), realpathOrSelf(path.dirname(path.dirname(workflowProjectEntry.plansRoot)))) === null
+  ) {
+    fail('RUN_PROJECT_OUTSIDE_HOME', `Workflow project '${task.workflow}' is not in the repository of the workspace home`);
+  }
   const { projectId, artifact } = task;
 
   // 2. Host.
@@ -1148,7 +1342,7 @@ async function prepareOrder(
   // as the local start — the input's file name without its extension, and with `new` the first
   // free `-2`, `-3` among the project's run files — so the start trailers name the run the runner's
   // `c4s run-workflow` (with `--new` when `new`) then executes.
-  const runId = startRunIdOf(deps, projectId, task.workflow, artifact, input.new === true);
+  const runId = startRunIdOf(deps, projectId, task.engineWorkflow, artifact, input.new === true);
   const trailers: Record<string, string> = { ...(runId ? { [TRAILER_WORKFLOW_RUN]: runId } : {}), [TRAILER_STEP]: STEP_START };
   // The project of the run (`projectId`), not necessarily the thread's: its own `commitProject`.
   // ASSUMPTION:dev-12101 — a project without a git service in this process (its context not built)
@@ -1183,6 +1377,15 @@ async function prepareOrder(
   } else {
     return upstreamRefusal(deps.git, upstream, what);
   }
+  // 4. 2.1.129 (`co15xdon`): the gate is the release marker of step 1 — a clone of the base would
+  // not hold the tree the engine reads the description from.
+  if (!(await deps.git.isAncestor(task.releaseSha, base.tipSha))) {
+    return fail(
+      'RUN_WORKFLOW_RELEASE_NOT_PUSHED',
+      `the marker ${task.releaseSha}${task.release ? ` of release ${task.release}` : ''} of Workflow project '${task.workflow}' is not an ancestor of the base sha ${base.tipSha}`,
+      'push the branch that holds the release of the Workflow project, then order the Remote Run again',
+    );
+  }
 
   // 5. The order's `task` and `command` (`4nq84ypu`): the Remote Run's project, the workflow and the
   // artifact as resolved (its path relative to the root of its kind) — the master recomputes nothing;
@@ -1196,6 +1399,8 @@ async function prepareOrder(
     command: firstOrderCommand({
       workflow: task.workflow,
       artifact: input.artifact!,
+      releaseSha: task.releaseSha,
+      ...(settings !== undefined ? { settings } : {}),
       ...(input.new === true ? { new: true } : {}),
       projectId,
     }),

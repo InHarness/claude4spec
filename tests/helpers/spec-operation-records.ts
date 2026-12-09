@@ -1538,6 +1538,12 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       'RUN_RECORD_UNREADABLE',
       // 2.1.116: the input the workflow engine does not resolve (M55 `co15xdon` step 1).
       'WORKFLOW_INPUT_INVALID',
+      // 2.1.129: the release of the Workflow project (M55 `co15xdon` steps 1 and 4).
+      'WORKFLOW_NOT_RELEASED',
+      'RELEASE_CONTENT_UNAVAILABLE',
+      'WORKFLOW_DESCRIPTION_INVALID',
+      'WORKFLOW_UNAVAILABLE',
+      'RUN_WORKFLOW_RELEASE_NOT_PUSHED',
       'RUN_C4S_VERSION_INCOMPATIBLE',
       'INVALID_ARGS',
       'RUN_NO_UPSTREAM',

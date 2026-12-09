@@ -2897,6 +2897,24 @@ export class GitService {
   }
 
   /**
+   * 2.1.129 (M55 `co15xdon` step 4) read-only: is `ancestor` an ancestor of (or
+   * equal to) `descendant` (`git merge-base --is-ancestor`)? A Remote Run's
+   * master asks it of the Workflow project's release marker against the base
+   * sha. Never throws — no repository, an unknown sha, or no ancestry all
+   * resolve to `false`.
+   */
+  async isAncestor(ancestor: string, descendant: string): Promise<boolean> {
+    const status = await this.detect();
+    if (!status.detected || !status.rootPath) return false;
+    try {
+      await this.git(['merge-base', '--is-ancestor', ancestor, descendant], status.rootPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * 0.1.124 read-only: a file's content at a specific commit (`git show
    * <sha>:<path>`; 2.1.46: `sha` may also be a tree SHA, e.g. a `mergeTree()` result;
    * 2.1.98: with no `absPath`, `sha` is a file's object SHA — a `versions` entry of a
