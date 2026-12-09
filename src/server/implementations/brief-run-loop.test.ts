@@ -17,11 +17,19 @@
  *    leaves through `pass` and the unit goes from the builder's portions
  *    straight to the verifier (AC `ac-przy-zestawie-przebiegu-bez-komend-ro`).
  *
+ *  - on a host without bubblewrap or seatbelt (an architecture without a native
+ *    sandbox) the node `planner` — row `code_reader`, base on the deny-list —
+ *    runs as a turn ordered by the server process through the real gates and
+ *    hands its result, so the run does not wait `no-valid-result`
+ *    (AC `ac-wezel-planner-przebiegu-brief-impleme`, M05 `gb3hn349`).
+ *
  * Real git over temporary repositories; the agent turns are stubs that hand
  * their results through `submit_result`'s validation against the template's
- * result schemas; the check runner is a stub that always passes.
+ * result schemas — except the planner turn of the sandbox test, which runs the
+ * real `openThreadAndRunTurn` → `runAgentTurn` over a scripted adapter; the
+ * check runner is a stub that always passes.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -40,6 +48,62 @@ import { readWorkflowRunFile } from '../workflows/run-file.js';
 import { resetLoopLocksForTests } from '../workflows/run-state.js';
 import type { WorkflowStartProject } from '../workflows/start.js';
 import { workflowDescriptionSource } from '../workflows/workflow-candidates.js';
+import Database from 'better-sqlite3';
+import { runMigrations } from '../db/migrate.js';
+import { ChatService } from '../services/chat.js';
+import { CONTEXT_TYPE_REGISTRY } from '../services/chat-context.js';
+import { hardSandboxRequired } from '../services/agent-execution-scope.js';
+import { createWorkflowThread, openThreadAndRunTurn } from '../services/server-turn.js';
+import type { AgentTurnDeps } from '../routes/agent-turn.js';
+import BRIEF_IMPLEMENTATION_TEMPLATE from './brief-implementation.json' with { type: 'json' };
+
+/**
+ * The scripted adapter and config of the sandbox test (M05 `gb3hn349`). Inert
+ * by default: the other tests never reach `runAgentTurn`, and `agent` undefined
+ * leaves the config as read.
+ */
+const hoisted = vi.hoisted(() => ({
+  events: [] as Array<Record<string, unknown>>,
+  executes: [] as Array<Record<string, unknown>>,
+  /** Runs inside `execute`, before any event — the agent's own tool calls. */
+  onExecute: null as ((opts: Record<string, unknown>) => void) | null,
+  agent: undefined as { disallowedPaths?: string[] } | undefined,
+  /** Overrides the static `pathScope` capability; null = the library's own. */
+  pathScopeCapability: null as boolean | null,
+  aborts: 0,
+}));
+
+vi.mock('@inharness-ai/agent-adapters', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@inharness-ai/agent-adapters')>();
+  return {
+    ...actual,
+    architectureCapabilities: (arch: Parameters<typeof actual.architectureCapabilities>[0]) => ({
+      ...actual.architectureCapabilities(arch),
+      ...(hoisted.pathScopeCapability != null ? { pathScope: hoisted.pathScopeCapability } : {}),
+    }),
+    createAdapter: () => ({
+      abort: () => {
+        hoisted.aborts += 1;
+      },
+      execute: async function* execute(opts: Record<string, unknown>) {
+        hoisted.executes.push(opts);
+        hoisted.onExecute?.(opts);
+        for (const e of hoisted.events) yield e;
+      },
+    }),
+  };
+});
+
+vi.mock('../config.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../config.js')>();
+  return {
+    ...actual,
+    readConfig: (cwd: string) => {
+      const cfg = actual.readConfig(cwd);
+      return { ...cfg, agent: { ...cfg.agent, ...hoisted.agent } };
+    },
+  };
+});
 
 const WORKFLOW_PROJECT = 'brief-implementation';
 const RELEASE = '1.0.0';
@@ -240,6 +304,12 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  hoisted.events = [];
+  hoisted.executes = [];
+  hoisted.onExecute = null;
+  hoisted.agent = undefined;
+  hoisted.pathScopeCapability = null;
+  hoisted.aborts = 0;
   resetLoopLocksForTests();
   fs.rmSync(dir, { recursive: true, force: true });
   fs.rmSync(wfDir, { recursive: true, force: true });
@@ -372,5 +442,151 @@ describe('the gates of brief-implementation (M65, M66 84y3pgo2)', () => {
     expect(paths().slice(-2)).toEqual(['auditor', 'finalize']);
     expect(runFile().endReason ?? null).toBeNull();
     expect(read(BRIEF_FILE)).toBe(IMPLEMENTED_BRIEF);
+  });
+});
+
+/**
+ * 2.1.130 (M05 `gb3hn349`, `lr7b5blv`, `nue74ncb`) — the node `planner` on a
+ * host without bubblewrap or seatbelt. Its row (`code_reader`) keeps no built-in
+ * group, so with the base on the deny-list the turn is exempt from the hard
+ * sandbox: the pre-dispatch gate lets it through and the in-stream degradation
+ * warning is only a warning. The turn ordered by the server process reads the
+ * same requirement value as the gates of the HTTP routes — the row's field.
+ */
+describe('the planner of brief-implementation on a host without a native sandbox (M05 gb3hn349)', () => {
+  const CLAUDE_CODE_DEGRADED =
+    'claude-code: claude_sandbox.enabled was requested but this host has no OS sandbox (bubblewrap on Linux / seatbelt on macOS) — filesystem path scope degraded hard→soft. The gate is model-visible permission rules only, NOT OS-syscall enforced.';
+
+  let db: Database.Database;
+  let chat: ChatService;
+
+  beforeEach(() => {
+    db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db);
+    chat = new ChatService(db);
+  });
+  afterEach(() => db.close());
+
+  /** The turn's base: the project directory, resolved (the temporary directory may sit behind a symlink). */
+  const base = () => fs.realpathSync(dir);
+
+  /** The deps of the real turn runtime in the Codebase project: the turn's base is the project directory. */
+  function agentDeps(contextTypes: string[]): AgentTurnDeps {
+    return {
+      pluginHost: { listEntities: () => [], buildMcpServers: () => [] },
+      activeAdapters: new Map(),
+      pendingInputs: new Map(),
+      chatService: chat,
+      agentCredentialService: { getDecrypted: async () => null },
+      pagesService: { rootId: 'pages', read: async () => ({ body: '' }), listTree: async () => [] },
+      tagsService: { list: () => [] },
+      sectionsService: { count: () => 0 },
+      planService: { getByThread: async () => null },
+      briefService: {},
+      patchService: {},
+      pageVersions: {},
+      skillResolver: { resolve: () => [], resolveForContext: () => [] },
+      skillRegistry: { has: () => false, resolve: () => { throw new Error('unexpected resolve() call'); } },
+      ws: {},
+      cwd: base(),
+      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+      capabilities: new Set(['code-root', 'code-write']),
+      contextTypes,
+      mode: 'dev',
+      db: { handle: {} },
+    } as unknown as AgentTurnDeps;
+  }
+
+  /** The host: base on the deny-list, an architecture without a native sandbox, and the adapter's fall to the soft scope. */
+  function onHostWithoutSandbox(): void {
+    hoisted.agent = { disallowedPaths: [base()] };
+    hoisted.pathScopeCapability = false;
+    hoisted.executes = [];
+    hoisted.events = [
+      { type: 'warning', message: CLAUDE_CODE_DEGRADED },
+      { type: 'text_delta', text: 'Plan handed over.' },
+      { type: 'result', sessionId: 's-planner' },
+    ];
+  }
+
+  /** The sub-thread the server turn founded last — the one the running turn belongs to. */
+  function lastSubThread(): string {
+    return (db.prepare('SELECT id FROM chat_thread WHERE workflow_step_pin IS NOT NULL ORDER BY rowid DESC LIMIT 1').get() as { id: string }).id;
+  }
+
+  it('[ac:ac-wezel-planner-przebiegu-brief-impleme] the planner node of a brief-implementation run in a Codebase project, on a host without bubblewrap or seatbelt, hands its result instead of leaving the run waiting no-valid-result', async () => {
+    // The template's planner is a `code_reader` turn, and that row keeps no built-in group.
+    expect(BRIEF_IMPLEMENTATION_TEMPLATE.nodes.planner.contextType).toBe('code_reader');
+    expect(CONTEXT_TYPE_REGISTRY.code_reader.builtinGroups).toBe('none');
+    onHostWithoutSandbox();
+
+    const waves = [{ id: 'w1', title: 'Wave one', units: [unit('u1', 'The endpoint')] }];
+    const d = deps(scripts(waves));
+    // The run's workflow thread is a real row: the planner's sub-thread is founded under it.
+    d.workflowThreads = {
+      findByRunPath: (runPath) => chat.findWorkflowThreadByRunPath(runPath),
+      create: (input) => createWorkflowThread(chat, input),
+    };
+    // The planner, inside its turn, calls `submit_result` like any agent of a node.
+    let submitted: unknown = null;
+    hoisted.onExecute = () => {
+      const threadId = lastSubThread();
+      const pin = chat.getWorkflowStepPin(threadId)!;
+      submitted = submitWorkflowResult(threadId, workflowPinKey(dir, pin), { status: 'finished', waves }, results);
+    };
+    // Only the planner runs on the real server turn; the other nodes stay stubs.
+    const stubTurn = d.runTurn;
+    const plannerOutcomes: OpenThreadAndRunTurnResult[] = [];
+    d.runTurn = async (input) => {
+      const pin = (input.thread as unknown as { workflowStepPin?: WorkflowStepPin }).workflowStepPin;
+      if (pin?.node !== 'planner') return stubTurn(input);
+      turns.push(input);
+      const out = await openThreadAndRunTurn(agentDeps(['ask', 'code_reader', 'brief_implementation']), input);
+      plannerOutcomes.push(out);
+      return out;
+    };
+
+    const started = await start(d, {});
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+
+    // The planner's turn was dispatched once and completed; its result was accepted at the first try.
+    expect(plannerOutcomes).toHaveLength(1);
+    expect(plannerOutcomes[0]!.outcome).toEqual({ status: 'completed' });
+    expect(submitted).toEqual({ accepted: true });
+    expect(hoisted.executes).toHaveLength(1);
+    expect(hoisted.aborts).toBe(0);
+    expect(paths().filter((p) => p === 'planner')).toHaveLength(1);
+    const exec = hoisted.executes[0]!;
+    // The base is on the turn's deny-list and the sandbox is still switched on.
+    expect(exec.disallowedPaths as string[]).toContain(base());
+    expect((exec.architectureConfig as Record<string, { enabled?: boolean }>).claude_sandbox!.enabled).toBe(true);
+    // The value the gates read for this turn: not required — the row's field, not the deny-list alone.
+    expect(hardSandboxRequired(CONTEXT_TYPE_REGISTRY.code_reader, exec.disallowedPaths as string[], base())).toBe(false);
+    expect(hardSandboxRequired(CONTEXT_TYPE_REGISTRY.chat, exec.disallowedPaths as string[], base())).toBe(true);
+    // The degradation is only a warning, written to the planner's thread.
+    const plannerThread = plannerOutcomes[0]!.threadId;
+    expect(chat.getMessages(plannerThread).filter((m) => m.role === 'warning')).toHaveLength(1);
+
+    // The run goes on past the planner and never waits `no-valid-result`.
+    const file = runFile();
+    expect(file.nodes.planner).toMatchObject({ status: 'done' });
+    expect(file.waiting ?? null).toBeNull();
+    expect(file.done).toBe(true);
+    expect(paths()).toContain('waves[0]/units[0]/portions[0]/builder');
+    expect(runSteps()).toContain('waves[0]/units[0]/unitCommit');
+  });
+
+  it('[ac:ac-wezel-planner-przebiegu-brief-impleme] a server-ordered turn of a row that keeps a built-in group, on the same host, is refused SANDBOX_REQUIRED before dispatch — the same requirement value as the gates', async () => {
+    expect(CONTEXT_TYPE_REGISTRY.chat.builtinGroups).not.toBe('none');
+    onHostWithoutSandbox();
+    const parent = createWorkflowThread(chat, { workflowRunPin: { runPath: `${RUN_ID}.json`, workflow: WORKFLOW_PROJECT, input: { brief: BRIEF_PATH } } });
+    const out = await openThreadAndRunTurn(agentDeps(['chat', 'code_reader']), {
+      thread: { contextType: 'chat', parentThreadId: parent, workflowStepPin: { runPath: `${RUN_ID}.json`, node: 'planner', path: 'planner' } },
+      prompt: 'plan',
+      endTurnOnQuestion: true,
+    });
+    expect(out.outcome).toMatchObject({ status: 'error', code: 'SANDBOX_REQUIRED' });
+    expect(hoisted.executes).toHaveLength(0);
   });
 });
