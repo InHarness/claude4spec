@@ -18,7 +18,7 @@ describe('c4s-plugin-layered-vertical-slices — the writing style it contribute
   it('is the reference style, at the slug config.writingStyle names', () => {
     expect(style.slug).toBe('layered-vertical-slices');
     expect(style.title).toBe('Layered Vertical Slices');
-    expect(style.version).toBe(2);
+    expect('version' in style).toBe(false);
     expect(style.language).toBe('en');
     expect(style.description.length).toBeGreaterThan(0);
   });

@@ -32,7 +32,7 @@ describe('c4s-plugin-skill-author — the skill it contributes', () => {
   it('is skill-author, contextual, narrowed to chat, patch and code_reader', () => {
     expect(skill.slug).toBe('skill-author');
     expect(skill.title).toBe('Skill Author');
-    expect(skill.version).toBe(1);
+    expect('version' in skill).toBe(false);
     expect(skill.language).toBe('en');
     expect(skill.scope).toBe('contextual');
     // Present-and-equal: omitting the field would mean every value of the registry.

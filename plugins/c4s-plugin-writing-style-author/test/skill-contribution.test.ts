@@ -34,7 +34,7 @@ describe('c4s-plugin-writing-style-author — the skill it contributes', () => {
   it('is the scaffold, at the slug the host used to bundle', () => {
     expect(skill.slug).toBe('writing-style-author');
     expect(skill.title).toBe('Writing Style Author');
-    expect(skill.version).toBe(1);
+    expect('version' in skill).toBe(false);
     expect(skill.language).toBe('en');
     expect(skill.description.length).toBeGreaterThan(40);
   });
