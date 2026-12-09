@@ -33,7 +33,7 @@ vi.mock('@inharness-ai/agent-adapters', async (importOriginal) => {
   return {
     ...actual,
     // The `sources` root (dir `.`, no direct agent fs) puts the base on the
-    // deny-list: the turn needs a native sandbox — granted here on every host.
+    // deny-list; the native-sandbox capability is granted unless a test drops it.
     architectureCapabilities: (arch: Parameters<typeof actual.architectureCapabilities>[0]) => ({
       ...actual.architectureCapabilities(arch),
       pathScope: rig.pathScope,
@@ -123,7 +123,10 @@ describe('a Codebase project context mounts code-tools for its code_reader threa
   // 2.1.89 (rev-0001, round 3; M05 `nn4361ab`, `lr7b5blv`): the chat path resolves its
   // scope with the project's capability set at both points — the turn handed to
   // `execute`, and the pre-dispatch gate of `POST /chat`.
-  it('[goal:codebase-type] the chat turn of a Codebase project runs with the sources root (the base) on its deny-list, and POST /chat refuses SANDBOX_REQUIRED without a native sandbox', async () => {
+  // 2.1.130 (M05 `gb3hn349`): the requirement is a field of the row — `code_reader`
+  // keeps no built-in group, so its turn is exempt: on a host without a native
+  // sandbox POST /chat opens the stream and the turn runs, sandbox still switched on.
+  it('[ac:ac-tura-code-reader-w-projekcie-codebase] [goal:codebase-type] the chat turn of a Codebase project runs with the sources root (the base) on its deny-list, and POST /chat of its code_reader thread runs without SANDBOX_REQUIRED on a host without a native sandbox', async () => {
     const cwd = fs.realpathSync(app.cwd);
     const real = (p: string) => (fs.existsSync(p) ? fs.realpathSync(p) : p);
     const turn = rig.executes[0]!;
@@ -135,9 +138,14 @@ describe('a Codebase project context mounts code-tools for its code_reader threa
     try {
       const before = rig.executes.length;
       const res = await request(app.app).post(`${app.baseUrl}/chat`).send({ prompt: 'again' });
-      expect(res.status).toBe(400);
-      expect(res.body.error.code).toBe('SANDBOX_REQUIRED');
-      expect(rig.executes.length).toBe(before);
+      expect(res.status).toBe(200);
+      expect(res.body?.error?.code).not.toBe('SANDBOX_REQUIRED');
+      expect(res.text).not.toContain('SANDBOX_REQUIRED');
+      expect(rig.executes.length).toBe(before + 1);
+      const exempt = rig.executes[before]!;
+      expect((exempt.disallowedPaths as string[]).map(real)).toContain(cwd);
+      const exemptSandbox = (exempt.architectureConfig as { claude_sandbox: { enabled?: boolean } }).claude_sandbox;
+      expect(exemptSandbox.enabled).toBe(true);
     } finally {
       rig.pathScope = true;
     }

@@ -6303,6 +6303,99 @@ describe('runAgentTurn — base on the deny-list requires the hard sandbox (2.1.
     await expect(runAgentTurn(other.deps, makeInput())).resolves.toBeDefined();
     expect(hoisted.lastExecute).not.toBeNull();
   });
+
+  /**
+   * 2.1.130 (M05 `gb3hn349`, `lr7b5blv`) — the decision per registry row, on a
+   * host without bubblewrap or seatbelt: an architecture without a native
+   * sandbox (`pathScopeCapability = false`, the pre-dispatch gate) AND the
+   * adapter's in-stream degradation warning (the in-turn gate). The base is on
+   * the deny-list in every case, so only the row decides.
+   */
+  const turnOfRow = (contextType: 'code_reader' | 'brief_implementation' | 'workflow_editor' | 'brief') => {
+    const made = makeDeps();
+    const setup: Record<typeof contextType, { capabilities: string[]; contextTypes: string[] }> = {
+      code_reader: { capabilities: ['code-root'], contextTypes: ['ask', 'code_reader'] },
+      brief_implementation: { capabilities: ['code-root', 'code-write'], contextTypes: ['code_reader', 'brief_implementation'] },
+      workflow_editor: { capabilities: ['workflow'], contextTypes: ['workflow_editor'] },
+      brief: { capabilities: ['code-root', 'briefs'], contextTypes: ['ask', 'code_reader', 'brief'] },
+    };
+    (made.deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(setup[contextType].capabilities);
+    (made.deps as { contextTypes?: string[] }).contextTypes = setup[contextType].contextTypes;
+    const input = makeInput();
+    const thread = input.thread as unknown as { contextType: string; briefPath: string | null };
+    thread.contextType = contextType;
+    if (contextType === 'brief') thread.briefPath = 'b.md';
+    const emitted: Array<Record<string, unknown>> = [];
+    input.onEvent = (e) => emitted.push(e as Record<string, unknown>);
+    return { ...made, input, emitted };
+  };
+  const onHostWithoutSandbox = () => {
+    hoisted.agent = { disallowedPaths: [process.cwd()] };
+    hoisted.pathScopeCapability = false;
+    hoisted.lastExecute = null;
+    hoisted.executes = [];
+    hoisted.events = [
+      { type: 'warning', message: CLAUDE_CODE_DEGRADED },
+      { type: 'text_delta', text: 'answer' },
+      { type: 'result', sessionId: 's1' },
+    ];
+  };
+  const expectExemptTurnRuns = async (contextType: 'code_reader' | 'brief_implementation' | 'workflow_editor') => {
+    expect(CONTEXT_TYPE_REGISTRY[contextType].builtinGroups).toBe('none');
+    onHostWithoutSandbox();
+    const { deps, input, emitted, messages } = turnOfRow(contextType);
+
+    // The turn starts (no pre-dispatch refusal) and runs on to its result.
+    await expect(runAgentTurn(deps, input)).resolves.toBeDefined();
+    expect(hoisted.executes).toHaveLength(1);
+    expect(hoisted.aborts).toBe(0);
+    // The base is on the turn's deny-list and the sandbox is still switched on.
+    expect(hoisted.lastExecute!.disallowedPaths as string[]).toContain(path.resolve(process.cwd()));
+    expect((hoisted.lastExecute!.architectureConfig as Record<string, { enabled?: boolean }>).claude_sandbox!.enabled).toBe(true);
+    // No SANDBOX_REQUIRED: the degradation is only a warning, persisted and forwarded.
+    expect(emitted.some((e) => e.type === 'error')).toBe(false);
+    expect(emitted.filter((e) => e.type === 'warning')).toEqual([{ type: 'warning', message: CLAUDE_CODE_DEGRADED }]);
+    expect(messages.filter((m) => m.role === 'warning')).toHaveLength(1);
+    expect(emitted.some((e) => e.type === 'text_delta' && e.text === 'answer')).toBe(true);
+    expect(emitted.some((e) => e.type === 'result')).toBe(true);
+  };
+
+  it('[ac:ac-tura-code-reader-w-projekcie-codebase] a code_reader turn in a Codebase project on a host without bubblewrap or seatbelt ends without SANDBOX_REQUIRED', async () => {
+    await expectExemptTurnRuns('code_reader');
+  });
+
+  it('[ac:ac-tura-brief-implementation-na-hoscie-b] a brief_implementation turn on a host without bubblewrap or seatbelt ends without SANDBOX_REQUIRED', async () => {
+    await expectExemptTurnRuns('brief_implementation');
+  });
+
+  it('[ac:ac-tura-workflow-editor-w-projekcie-work] a workflow_editor turn in a Workflow project on a host without bubblewrap or seatbelt ends without SANDBOX_REQUIRED', async () => {
+    await expectExemptTurnRuns('workflow_editor');
+  });
+
+  it('[ac:ac-tura-brief-w-projekcie-codebase-na-ho] a brief turn in a Codebase project on a host without bubblewrap or seatbelt ends with SANDBOX_REQUIRED', async () => {
+    // The row keeps `delegation` (it brings `diff-explore`), so the turn stays under the requirement.
+    expect(CONTEXT_TYPE_REGISTRY.brief.builtinGroups).toContain('delegation');
+
+    // An architecture without a native sandbox: refused before dispatch.
+    onHostWithoutSandbox();
+    const before = turnOfRow('brief');
+    await expect(runAgentTurn(before.deps, before.input)).rejects.toMatchObject({ code: 'SANDBOX_REQUIRED' });
+    expect(hoisted.executes).toHaveLength(0);
+    expect(before.emitted.map((e) => e.type).filter((t) => t !== 'connected')).toEqual(['error', 'done']);
+    expect(before.emitted.find((e) => e.type === 'error')).toMatchObject({ code: 'SANDBOX_REQUIRED' });
+
+    // A native sandbox the host cannot provide (the in-stream degradation warning): the turn ends with the error.
+    onHostWithoutSandbox();
+    hoisted.pathScopeCapability = true;
+    const during = turnOfRow('brief');
+    await expect(runAgentTurn(during.deps, during.input)).rejects.toMatchObject({ code: 'SANDBOX_REQUIRED' });
+    expect(hoisted.executes).toHaveLength(1);
+    expect(hoisted.aborts).toBe(1);
+    expect(during.emitted.some((e) => e.type === 'result')).toBe(false);
+    expect(during.emitted.filter((e) => e.type === 'error')).toEqual([
+      expect.objectContaining({ type: 'error', code: 'SANDBOX_REQUIRED' }),
+    ]);
+  });
 });
 
 /**
@@ -6437,11 +6530,14 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     expect(sandbox.filesystem.denyWrite).toContain(path.resolve(deps.cwd));
     expect(opts.disallowedPaths as string[]).toContain(path.resolve(deps.cwd));
 
-    // Without a native sandbox the turn does not start at all (SANDBOX_REQUIRED).
+    // 2.1.130 (M05 `gb3hn349`): the row keeps no built-in group, so the turn is
+    // exempt from the hard-sandbox requirement — without a native sandbox it
+    // still starts (no SANDBOX_REQUIRED), its spawn tool still withheld.
     hoisted.executes = [];
     hoisted.pathScopeCapability = false;
-    await expect(runAgentTurn(codeRootDeps().deps, codeReaderInput())).rejects.toMatchObject({ code: 'SANDBOX_REQUIRED' });
-    expect(hoisted.executes).toHaveLength(0);
+    await expect(runAgentTurn(codeRootDeps().deps, codeReaderInput())).resolves.toBeDefined();
+    expect(hoisted.executes).toHaveLength(1);
+    expect(hoisted.executes[0]!.keepToolGroups).toEqual([]);
   });
 
   /**
