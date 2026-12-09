@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.130] - 2026-12-09
+
+Covers 2.1.126–2.1.130: the intermediate versions were never published to npm.
+
+### Added
+
+- **Workflow project type (M70).** A `workflow` project holds a workflow description (`c4s-workflow/1`: context-agent, checks, commit, wait, branch, forEach and loop nodes joined by ports and edges), released like any other project. A graph view of the workflow, the `workflow_editor` context type with `update_workflow_description`, a template catalog with `brief-implementation` and `plan-execution`, and import of a template into a Workflow project.
+- **Workflows from released Workflow projects.** The workflow registry reads the description from the newest release marker of each Workflow project; a run starts and resumes from that release's tree, and a Remote Run orders a workflow by its project and release marker.
+- Run workflow, Implement and run badges on briefs and plans.
+- `agent.hardSandboxRequired` in the project config, shown on the #agent card and in the composer when a conversation needs a hard sandbox.
+
+### Changed
+
+- **The workflow engine is a graph executor (M66).** Run file v3 holds a cursor and node instances keyed by instance path; sub-thread pins are `{ runPath, node, path }`; node results are validated against the node's result schema; the report comes from the description's `outputs` with `runState` and `endReason`; commits carry instance-path trailers. The run panel renders the tree of node instances; `GET /api/workflow-runs/:id/diff`.
+- `brief-implementation` and `plan-execution` run as graphs from their templates; the code declarations of workflows are gone from the run path.
+- Turn policy: built-in tool groups are a keep-list; exclusive subagent spawning; plan-mode lists and the `<builtin>` prompt line derive from the turn policy. A hard sandbox is required only from turns that keep a built-in group; `code_reader`, `brief_implementation` and `workflow_editor` turns run on a host without one.
+
+### Removed
+
+- The step model of workflow runs (`steps`, groups, whole-run result). Run files from earlier versions are refused.
+
 ## [2.1.125] - 2026-12-08
 
 Covers 2.1.112–2.1.125: the intermediate versions were never published to npm.
@@ -633,3 +654,4 @@ Initial public release.
 [2.1.88]: https://github.com/InHarness/claude4spec/compare/v2.1.68...v2.1.88
 [2.1.111]: https://github.com/InHarness/claude4spec/compare/v2.1.88...v2.1.111
 [2.1.125]: https://github.com/InHarness/claude4spec/compare/v2.1.111...v2.1.125
+[2.1.130]: https://github.com/InHarness/claude4spec/compare/v2.1.125...v2.1.130
