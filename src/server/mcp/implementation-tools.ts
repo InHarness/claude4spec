@@ -6,7 +6,7 @@
  * 2.1.115 (M65 `u8q0d4zj` "Bez własnego przypięcia"): the module has no pin of
  * its own. A role runs as a sub-thread of a workflow run, pinned by the engine
  * (`chat_thread.workflow_step_pin`, M66 `666gobpq`) to
- * `{ runPath, role, stepId?, partId? }`; the tools know that pin, so none takes
+ * `{ runPath, node, path }` (2.1.129: the pin of a node instance); the tools know that pin, so none takes
  * a path or an id. The loop's own tools — reading the step, the overview, the
  * run diff, validating and submitting the result — are the engine's
  * (`workflow-tools`, M66 `8icfbtzp`); this server keeps only what the engine
@@ -27,8 +27,10 @@
  * `get_brief` are gone: the input brief is read by the engine's
  * `workflow-tools · get_run_input`. `get_dependencies` takes its unit from
  * the segment `units[<i>]` of the pin's node instance path and finds a
- * committed unit's commit by `C4s-Step` = the unit's instance path (the
- * engine's pin without a path: the pin's `stepId` and the unit id).
+ * committed unit's commit by `C4s-Step` = the unit's instance path or a path
+ * inside it. 2.1.129: the unit is the element `<i>` of the frozen `items` of
+ * the `…/units` `forEach` instance in the run file's `nodes`; the pin has no
+ * `stepId` any more, so there is no fallback to it.
  * Removed at 2.1.115 (read from the release delta 2.1.114 → 2.1.115):
  * `get_my_unit`, `get_implementation_overview`, `get_unit_diff`,
  * `submit_result` (with its `NO_CHANGES` refusal and the nudges) and
@@ -53,18 +55,7 @@ import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runt
 import { toolError, toolFailure, toolSuccess } from '../operations/envelope.js';
 import { DomainError } from '../services/tags.js';
 import type { RootRegistry } from '../roots/registry.js';
-import {
-  STEP_BASE,
-  STEP_CLOSE,
-  STEP_PLAN,
-  STEP_START,
-  STEP_WAITING,
-  STEP_WHOLE,
-  isWorkflowGroup,
-  type WorkflowRunFile,
-  type WorkflowStep,
-  type WorkflowStepPin,
-} from '../../shared/workflow-runs.js';
+import { type WorkflowNodeInstanceStatus, type WorkflowRunFile, type WorkflowStepPin } from '../../shared/workflow-runs.js';
 import {
   readWorkflowRunFile,
   workflowRunIdOfPath,
@@ -260,38 +251,39 @@ function readPinnedRun(ctx: ImplementationToolsContext): WorkflowRunFile {
   return file;
 }
 
-// ── the unit of the pin's node instance (2.1.122, mcp-tool `implementation-tools-get-dependencies`) ──
+// ── the unit of the pin's node instance (2.1.129, mcp-tool `implementation-tools-get-dependencies`) ──
 
-/** The container of the units in the description `brief-implementation` and the one around it (its waves). */
+/** The `forEach` over the units in the description `brief-implementation`. */
 const UNITS_CONTAINER = 'units';
-const WAVES_CONTAINER = 'waves';
 const INDEXED_SEGMENT_RE = /^([^/[\]]+)\[(\d+)\]$/;
 
-/** A unit's place in the run: the unit, its wave index (`null` without the level `grupa`) and its index in the wave. */
-interface UnitPlace {
-  step: WorkflowStep;
-  wave: number | null;
-  index: number;
-}
-
-/** Every unit of the run file with its place, in plan order. */
-function unitPlaces(file: WorkflowRunFile): UnitPlace[] {
-  const out: UnitPlace[] = [];
-  file.steps.forEach((node, w) => {
-    if (isWorkflowGroup(node)) node.steps.forEach((step, i) => out.push({ step, wave: w, index: i }));
-    else out.push({ step: node, wave: null, index: out.filter((p) => p.wave === null).length });
-  });
-  return out;
-}
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
- * The node instance path of the pin (M66 `666gobpq`, e.g. `waves[0]/units[2]/portions[1]/builder`),
- * when the pin carries one. The engine of this codebase pins `{ runPath, role, stepId?, partId? }`
- * without it; then the unit is the pin's `stepId`.
+ * A unit of the run: its instance path (the iteration `…/units[<i>]`, e.g. `waves[0]/units[2]`)
+ * and its element of the frozen list `items` of the `…/units` `forEach` instance in `nodes`.
  */
-function pinInstancePath(pin: WorkflowStepPin): string | null {
-  const p = (pin as WorkflowStepPin & { path?: unknown }).path;
-  return typeof p === 'string' && p.length > 0 ? p : null;
+interface UnitPlace {
+  path: string;
+  item: Record<string, unknown>;
+}
+
+/** The node id of an instance path — its last segment (`units` of `waves[0]/units`). */
+const nodeIdOfPath = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
+
+/**
+ * Every unit the run has frozen so far: the elements of the `items` of each `…/units` `forEach`
+ * instance in `nodes`, in execution order (a wave not entered yet has no instance, so no units).
+ */
+function unitPlaces(file: WorkflowRunFile): UnitPlace[] {
+  const out: UnitPlace[] = [];
+  for (const [p, state] of Object.entries(file.nodes)) {
+    if (nodeIdOfPath(p) !== UNITS_CONTAINER || !Array.isArray(state.items)) continue;
+    state.items.forEach((item, i) => {
+      if (isRecord(item)) out.push({ path: `${p}[${i}]`, item });
+    });
+  }
+  return out;
 }
 
 /**
@@ -305,49 +297,35 @@ export function unitInstanceSegments(instancePath: string): string[] | null {
 }
 
 /**
- * The instance path of the unit at `place`, shaped like `template` (the pinned unit's segments): the
- * same containers, with the unit's own wave and unit indices. Without a template the containers of
- * the description `brief-implementation`: `waves[<w>]/units[<i>]`.
+ * The pinned unit: the segment `units[<i>]` of the pin's instance path resolved in the frozen
+ * `items` of its `…/units` `forEach` instance in `nodes`. A path without that segment (`finalize`)
+ * is `PIN_MISSING`; a segment the run file has no element for is `PIN_INVALID`.
  */
-export function unitInstancePath(place: { wave: number | null; index: number }, template: readonly string[] | null): string {
-  if (!template) return place.wave === null ? `${UNITS_CONTAINER}[${place.index}]` : `${WAVES_CONTAINER}[${place.wave}]/${UNITS_CONTAINER}[${place.index}]`;
-  const out = [...template];
-  const last = out.length - 1;
-  out[last] = `${UNITS_CONTAINER}[${place.index}]`;
-  if (place.wave !== null) {
-    for (let i = last - 1; i >= 0; i--) {
-      const m = INDEXED_SEGMENT_RE.exec(out[i]!);
-      if (m) {
-        out[i] = `${m[1]}[${place.wave}]`;
-        break;
-      }
-    }
+function pinnedUnit(ctx: ImplementationToolsContext, file: WorkflowRunFile): UnitPlace {
+  const segments = unitInstanceSegments(ctx.pin.path);
+  if (!segments) {
+    throw new DomainError(PIN_MISSING, `this sub-thread is pinned without a unit (node ${ctx.pin.node})`, 'this node has no unit, so it has no dependencies to list');
   }
-  return out.join('/');
+  const unitPath = segments.join('/');
+  const m = INDEXED_SEGMENT_RE.exec(segments[segments.length - 1]!)!;
+  const container = [...segments.slice(0, -1), m[1]!].join('/');
+  const item = file.nodes[container]?.items?.[Number(m[2])];
+  if (!isRecord(item)) throw new DomainError(PIN_INVALID, `the pinned unit '${unitPath}' is not in the workflow run`);
+  return { path: unitPath, item };
 }
 
-/** The pinned unit and the segments of its instance path (`null` when the pin carries no instance path). */
-function pinnedUnit(ctx: ImplementationToolsContext, file: WorkflowRunFile): { place: UnitPlace; template: string[] | null } {
-  const places = unitPlaces(file);
-  const instancePath = pinInstancePath(ctx.pin);
-  const noUnit = () =>
-    new DomainError(PIN_MISSING, `this sub-thread is pinned without a unit (node ${ctx.pin.role})`, 'this node has no unit, so it has no dependencies to list');
-  if (instancePath !== null) {
-    // The unit is the segment `units[<i>]` of the instance path; the indexed segment before it is its wave.
-    const template = unitInstanceSegments(instancePath);
-    if (!template) throw noUnit();
-    const index = Number(INDEXED_SEGMENT_RE.exec(template[template.length - 1]!)![2]);
-    const waveSegment = [...template.slice(0, -1)].reverse().find((s) => INDEXED_SEGMENT_RE.test(s));
-    const wave = waveSegment === undefined ? null : Number(INDEXED_SEGMENT_RE.exec(waveSegment)![2]);
-    const place = places.find((p) => p.index === index && p.wave === wave);
-    if (!place) throw new DomainError(PIN_INVALID, `the pinned unit '${template.join('/')}' is not in the workflow run`);
-    return { place, template };
-  }
-  const stepId = ctx.pin.stepId;
-  if (stepId === undefined) throw noUnit();
-  const place = places.find((p) => p.step.id === stepId);
-  if (!place) throw new DomainError(PIN_INVALID, `the pinned unit '${stepId}' is not in the workflow run`);
-  return { place, template: null };
+/**
+ * The status of a unit without a commit, from its instances in `nodes`: `running` while one of
+ * them runs, `done` when all of them ended (a unit whose commit found no change), `pending` before
+ * the first.
+ */
+function unitStatus(file: WorkflowRunFile, unitPath: string): WorkflowNodeInstanceStatus {
+  const prefix = `${unitPath}/`;
+  const states = Object.entries(file.nodes)
+    .filter(([p]) => p.startsWith(prefix))
+    .map(([, s]) => s.status);
+  if (states.length === 0) return 'pending';
+  return states.some((s) => s !== 'done') ? 'running' : 'done';
 }
 
 const asString = (v: unknown): string | null => (typeof v === 'string' ? v : null);
@@ -375,35 +353,34 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
       {},
       guarded('get_dependencies', async () => {
         const file = readPinnedRun(ctx);
-        // The unit is the segment `units[<i>]` of the pin's instance path; its fields and
-        // `dependsOn` are the list frozen in the run file.
-        const { place, template } = pinnedUnit(ctx, file);
-        const byId = new Map(unitPlaces(file).map((p) => [p.step.id, p] as const));
-        const dependsOn = Array.isArray(place.step.fields.dependsOn)
-          ? place.step.fields.dependsOn.filter((d): d is string => typeof d === 'string')
-          : [];
+        // The unit is the segment `units[<i>]` of the pin's instance path, resolved in the frozen
+        // `items` of its `…/units` instance; its fields and `dependsOn` are that element's.
+        const place = pinnedUnit(ctx, file);
+        const byId = new Map<string, UnitPlace>();
+        for (const p of unitPlaces(file)) {
+          const id = asString(p.item.id);
+          if (id !== null && !byId.has(id)) byId.set(id, p);
+        }
+        const dependsOn = Array.isArray(place.item.dependsOn) ? place.item.dependsOn.filter((d): d is string => typeof d === 'string') : [];
         const deps = dependsOn.map((id) => byId.get(id)).filter((p): p is UnitPlace => p !== undefined);
         // Status `committed` and the SHA come from git history, not from the run file: a unit's
         // commit is found by the pair of trailers `C4s-Workflow-Run: <run id>` + `C4s-Step: <unit
-        // instance path>` (unit ids repeat across runs). A commit of the engine before instance
-        // paths carries the unit id instead. A unit without such a commit keeps its run-file status.
-        const shas = new Map<string, string>();
-        if (deps.length > 0) {
-          for (const c of await runCommits(ctx.codeRoot, file.id)) {
-            if (c.step === null || c.step === STEP_START || c.step === STEP_BASE || c.step === STEP_PLAN || c.step === STEP_WAITING || c.step === STEP_WHOLE || c.step === STEP_CLOSE) continue;
-            // Newest first: the first commit of a step is its step commit.
-            if (!shas.has(c.step)) shas.set(c.step, c.sha);
-          }
-        }
-        const commitOf = (p: UnitPlace): string | null =>
-          shas.get(unitInstancePath(p, template)) ?? shas.get(p.step.id) ?? null;
+        // instance path>` or the path of a node inside the unit (its `commit` node, e.g.
+        // `waves[0]/units[1]/unitCommit`); unit ids repeat across runs. A unit without such a commit
+        // has the status of its instances in `nodes`.
+        const commits = deps.length > 0 ? await runCommits(ctx.codeRoot, file.id) : [];
+        const commitOf = (p: UnitPlace): string | null => {
+          // Newest first: the first commit of a unit is its latest one.
+          const c = commits.find((c) => c.step !== null && (c.step === p.path || c.step.startsWith(`${p.path}/`)));
+          return c?.sha ?? null;
+        };
         const units = deps.map((p) => {
           const commit = commitOf(p);
           return {
-            id: p.step.id,
-            title: p.step.title ?? null,
-            goal: asString(p.step.fields.goal),
-            status: commit !== null ? 'committed' : p.step.status,
+            id: asString(p.item.id),
+            title: asString(p.item.title),
+            goal: asString(p.item.goal),
+            status: commit !== null ? 'committed' : unitStatus(file, p.path),
             commit,
           };
         });
@@ -544,7 +521,7 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
           desc: typeof args.desc === 'string' ? args.desc : '',
           patchKind: typeof args.patchKind === 'string' ? args.patchKind : 'drift',
           body: typeof args.body === 'string' ? args.body : '',
-          createdBy: createPatchCreatedBy(ctx.pin.role),
+          createdBy: createPatchCreatedBy(ctx.pin.node),
         });
         return { path };
       }),

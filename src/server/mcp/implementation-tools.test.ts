@@ -15,6 +15,12 @@
  * 2.1.122 (M65 `1zgve19j`): the server mounts its whole set in every
  * `brief_implementation` thread, whatever the node of the pin; `get_brief` is
  * gone (the engine's `get_run_input` reads the input brief).
+ *
+ * 2.1.129 (M65 `u8q0d4zj`): the pin is the node instance's `{ runPath, node, path }`;
+ * `get_dependencies` reads the pinned unit from the frozen `items` of the
+ * `…/units` `forEach` instance in the run file's `nodes`. The engine's
+ * `submit_result` has no `NO_CHANGES` refusal any more (an empty `commit` node
+ * waits with `no-changes`, M66), so its checks are gone from this file.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
@@ -39,7 +45,7 @@ import { PATCH_TOOL_RECORDS } from '../../../tests/helpers/patch-tool-records.js
 import { CodeRootReader } from '../code-root/code-root-reader.js';
 import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
 import { unitDiff } from '../implementations/unit-diff.js';
-import { BRIEF_IMPLEMENTATION_WORKFLOW, BRIEF_INPUT_KIND } from '../implementations/workflow.js';
+import { BRIEF_INPUT_KIND } from '../implementations/workflow.js';
 import {
   newWorkflowRunFile,
   readWorkflowRunFile,
@@ -49,18 +55,12 @@ import {
   writeWorkflowRunFile,
   type WorkflowRunsRoot,
 } from '../workflows/run-file.js';
-import { commitScopePaths, scopeSnapshot } from '../workflows/posture.js';
-import { NO_CHANGES, PendingWorkflowResults, submitWorkflowResult, workflowPinKey } from '../workflows/role-results.js';
-import type { WorkflowStartContext } from '../workflows/declaration.js';
 import {
   TRAILER_STEP,
   TRAILER_WORKFLOW_RUN,
   WORKFLOW_RUNS_KIND,
-  workflowStepsInOrder,
   type WorkflowRunFile,
-  type WorkflowStep,
   type WorkflowStepPin,
-  type WorkflowStepStatus,
 } from '../../shared/workflow-runs.js';
 
 const READ_HINTS = { readOnlyHint: true, destructiveHint: null, idempotentHint: true, openWorldHint: null };
@@ -212,43 +212,46 @@ const RUN_ID = 'v1-to-v2';
 /** The directory of the `workflow-runs` root, relative to the project directory. */
 const RUNS_DIR = '.claude4spec/workflow-runs';
 
-/** A unit of the plan as the engine keeps it: a step with the fields `goal`, `dependsOn`, `read` and one part. */
-function unit(id: string, title: string, goal: string, dependsOn: string[], status: WorkflowStepStatus, baseSha: string | null): WorkflowStep {
-  return {
-    id,
-    title,
-    fields: { goal, dependsOn, read: [] },
-    parts: [{ id: 'p1', status: status === 'committed' ? 'done' : 'pending', fields: { scope: 'all' } }],
-    status,
-    round: status === 'pending' ? 0 : 1,
-    baseSha: status === 'pending' ? null : baseSha,
-    result: null,
-    findings: [],
-  };
+/** A unit of the plan as the planner gives it: `id`, `title`, `goal`, `dependsOn`, `read` and one portion. */
+function unit(id: string, title: string, goal: string, dependsOn: string[]): Record<string, unknown> {
+  return { id, title, goal, dependsOn, read: [], portions: [{ id: 'p1', scope: 'all' }] };
 }
 
-/** A run of `brief-implementation`: wave w1 (u1 committed), wave w2 (u2 writing; u3 pending, depending on u1 and u2). */
+const U1 = unit('u1', 'Store', 'The store exists.', []);
+const U2 = unit('u2', 'Tools', 'The tools read the store.', ['u1']);
+const U3 = unit('u3', 'Later', 'Comes later.', ['u1', 'u2']);
+const WAVES = [
+  { id: 'w1', title: 'Data', units: [U1] },
+  { id: 'w2', title: 'Tools', units: [U2, U3] },
+];
+
+/**
+ * A run of `brief-implementation` as the graph walk leaves it: wave `waves[0]` ended (u1 =
+ * `waves[0]/units[0]`, every instance done), wave `waves[1]` in progress (u2 = `waves[1]/units[0]`
+ * running its builder; u3 = `waves[1]/units[1]`, depending on u1 and u2, not entered yet).
+ */
 function runFile(baseSha: string): WorkflowRunFile {
   const file = newWorkflowRunFile({
     id: RUN_ID,
-    workflow: BRIEF_IMPLEMENTATION_WORKFLOW.workflow.name,
+    workflowProject: 'workflows',
+    source: { release: '1.0.0', releaseSha: baseSha },
     input: BRIEF_INPUT,
     createdBy: 'user',
     baseSha,
     settings: {},
   });
-  file.steps = [
-    { id: 'w1', title: 'Data', fields: {}, steps: [unit('u1', 'Store', 'The store exists.', [], 'committed', baseSha)] },
-    {
-      id: 'w2',
-      title: 'Tools',
-      fields: {},
-      steps: [
-        unit('u2', 'Tools', 'The tools read the store.', ['u1'], 'writing', baseSha),
-        unit('u3', 'Later', 'Comes later.', ['u1', 'u2'], 'pending', null),
-      ],
-    },
-  ];
+  file.nodes = {
+    planner: { status: 'done', result: { status: 'finished', waves: WAVES } },
+    waves: { status: 'running', items: WAVES },
+    'waves[0]/units': { status: 'done', items: [U1] },
+    'waves[0]/units[0]/portions': { status: 'done', items: [{ id: 'p1', scope: 'all' }] },
+    'waves[0]/units[0]/portions[0]/builder': { status: 'done', result: { status: 'finished', deviations: [] }, attempt: 1 },
+    'waves[0]/units[0]/unitCommit': { status: 'done' },
+    'waves[1]/units': { status: 'running', items: [U2, U3] },
+    'waves[1]/units[0]/portions': { status: 'running', items: [{ id: 'p1', scope: 'all' }] },
+    'waves[1]/units[0]/portions[0]/builder': { status: 'running', attempt: 1 },
+  };
+  file.cursor = 'waves[1]/units[0]/portions[0]/builder';
   return file;
 }
 
@@ -257,15 +260,21 @@ function fakeSources(): ImplementationSpecSources {
   return {};
 }
 
+/** 2.1.129: the pin of a node instance — the node's id and the instance's path. */
+const pinAt = (node: string, instancePath: string): TestPin => ({ node, path: instancePath });
+
+/** The builder of u2's first portion (`waves[1]/units[0]`). */
+const BUILDER_PIN = pinAt('builder', 'waves[1]/units[0]/portions[0]/builder');
+/** The fixer of u2, first pass of its loop. */
+const FIXER_PIN = pinAt('fixer', 'waves[1]/units[0]/fixes[0]/fixer');
+/** `finalize` stands outside every unit. */
+const FINALIZE_PIN = pinAt('finalize', 'finalize');
+
 /**
  * 2.1.122 (M65 `1zgve19j`): the nodes of a `brief_implementation` thread —
  * `builder` and `fixer` on a unit, `finalize` without one. Each mounts the same set.
  */
-const NODE_PINS: TestPin[] = [
-  { role: 'builder', stepId: 'u2', partId: 'p1' },
-  { role: 'fixer', stepId: 'u2' },
-  { role: 'finalize' },
-];
+const NODE_PINS: TestPin[] = [BUILDER_PIN, FIXER_PIN, FINALIZE_PIN];
 
 /** A registry holding one root of the `workflow-runs` kind at `dir` (relative to the project directory). */
 function rootsOf(dir: string): Pick<RootRegistry, 'byKind' | 'list'> {
@@ -330,15 +339,8 @@ const declared = (server: { tools: readonly { name: string }[] }, name: string) 
 
 const fileText = (w: World) => fs.readFileSync(workflowRunAbsPath(w.runs, RUN_ID), 'utf8');
 
-/** Sets the status of step `stepId` in the world's run file, as the loop would. */
-function setStepStatus(w: World, stepId: string, status: WorkflowStepStatus): void {
-  const file = readWorkflowRunFile(w.runs, RUN_ID)!;
-  workflowStepsInOrder(file.steps).find((s) => s.id === stepId)!.status = status;
-  writeWorkflowRunFile(w.runs, file);
-}
-
-/** An engine-style commit of step `stepId` of run `runId` (its two trailers); returns its SHA. */
-function commitStepOf(w: World, runId: string, stepId: string, file = `src/${runId}-${stepId}.ts`): string {
+/** An engine-style commit of run `runId` with `C4s-Step: <stepId>` (its two trailers); returns its SHA. */
+function commitStepOf(w: World, runId: string, stepId: string, file = `src/${runId}-${stepId.replace(/[^a-z0-9]+/gi, '-')}.ts`): string {
   fs.writeFileSync(path.join(w.root, file), `export const step = '${stepId}';\n`);
   git(w.root, 'add', '--', file);
   git(w.root, 'commit', '-q', '-m', `Step ${stepId}\n\n${TRAILER_WORKFLOW_RUN}: ${runId}\n${TRAILER_STEP}: ${stepId}`);
@@ -365,10 +367,10 @@ describe('implementation-tools — the whole set in every brief_implementation t
     expect([...IMPLEMENTATION_TOOLS].sort()).toEqual(Object.values(RECORDS).map((r) => r.name).sort());
     const w = world();
     // The pin's node does not narrow the set — not even a node this workflow does not name.
-    for (const pin of [...NODE_PINS, { role: 'executor' }] as TestPin[]) {
+    for (const pin of [...NODE_PINS, pinAt('executor', 'executor')]) {
       const { client, server } = await connect(w, pin);
-      expect(server.tools.map((t) => t.name), pin.role).toEqual([...IMPLEMENTATION_TOOLS]);
-      expect((await client.listTools()).tools.map((t) => t.name), pin.role).toEqual([...IMPLEMENTATION_TOOLS]);
+      expect(server.tools.map((t) => t.name), pin.node).toEqual([...IMPLEMENTATION_TOOLS]);
+      expect((await client.listTools()).tools.map((t) => t.name), pin.node).toEqual([...IMPLEMENTATION_TOOLS]);
     }
   });
 
@@ -377,7 +379,7 @@ describe('implementation-tools — the whole set in every brief_implementation t
     const w = world();
     for (const pin of NODE_PINS) {
       const { client } = await connect(w, pin);
-      expect((await client.listTools()).tools.map((t) => t.name), pin.role).not.toContain('get_brief');
+      expect((await client.listTools()).tools.map((t) => t.name), pin.node).not.toContain('get_brief');
     }
   });
 
@@ -388,19 +390,19 @@ describe('implementation-tools — the whole set in every brief_implementation t
     for (const pin of NODE_PINS) {
       const { client } = await connect(w, pin);
       const names = (await client.listTools()).tools.map((t) => t.name);
-      for (const name of removed) expect(names, `${pin.role}: ${name}`).not.toContain(name);
+      for (const name of removed) expect(names, `${pin.node}: ${name}`).not.toContain(name);
     }
   });
 
-  it('[section:u8q0d4zj] the step pin names the run by `<id>.json` in the `workflow-runs` root: another path, or a run that does not exist, is WORKFLOW_RUN_NOT_FOUND; a step the run does not have PIN_INVALID', async () => {
+  it('[section:u8q0d4zj] the step pin names the run by `<id>.json` in the `workflow-runs` root: another path, or a run that does not exist, is WORKFLOW_RUN_NOT_FOUND; a unit the run does not have PIN_INVALID', async () => {
     const w = world();
     for (const runPath of ['src/a.ts', '.claude4spec/workflow-runs/v1-to-v2.json', 'nope.json']) {
-      const { client } = await connect(w, { runPath, role: 'builder', stepId: 'u2' });
+      const { client } = await connect(w, { runPath, ...BUILDER_PIN });
       const r = await call(client, 'get_dependencies');
       expect(r.isError, runPath).toBe(true);
       expect(r.body.code, runPath).toBe('WORKFLOW_RUN_NOT_FOUND');
     }
-    const { client: stray } = await connect(w, { role: 'builder', stepId: 'nope' });
+    const { client: stray } = await connect(w, pinAt('builder', 'waves[5]/units[0]/portions[0]/builder'));
     expect((await call(stray, 'get_dependencies')).body.code).toBe('PIN_INVALID');
   });
 
@@ -409,7 +411,7 @@ describe('implementation-tools — the whole set in every brief_implementation t
     expect(fs.existsSync(path.join(w.root, '.claude4spec'))).toBe(false);
     expect(fs.existsSync(path.join(w.root, 'records', 'runs', `${RUN_ID}.json`))).toBe(true);
 
-    const { client } = await connect(w, { role: 'fixer', stepId: 'u2' });
+    const { client } = await connect(w, FIXER_PIN);
     const r = await call(client, 'get_dependencies');
     expect(r.isError).toBe(false);
     expect(r.body.units.map((u: { id: string }) => u.id)).toEqual(['u1']);
@@ -475,14 +477,14 @@ const TREE_RUN = 'sleep 30 & echo $! > child.pid; echo $$ > shell.pid; wait';
 describe('implementation-tools — list_commands and run_command (2.1.122, M65 1zgve19j, M68)', () => {
   it('[entity:implementation-tools-list-commands] [entity:implementation-tools-run-command] the records\' names, descriptions, params and hints', async () => {
     const w = world();
-    const { server } = await connect(w, { role: 'builder', stepId: 'u2', partId: 'p1' });
+    const { server } = await connect(w, BUILDER_PIN);
     expectToolMatchesToolRecord(declared(server, 'list_commands'), RECORDS['implementation-tools-list-commands']!);
     expectToolMatchesToolRecord(declared(server, 'run_command'), RECORDS['implementation-tools-run-command']!);
   });
 
   it('[entity:implementation-tools-list-commands] [section:1zgve19j] lists the run\'s command set from the run file\'s `settings`, in registry order; the checks key gives `check` commands; nothing frozen is an empty list', async () => {
     const w = world();
-    const { client } = await connect(w, { role: 'builder', stepId: 'u2', partId: 'p1' });
+    const { client } = await connect(w, BUILDER_PIN);
     expect((await call(client, 'list_commands')).body).toEqual({ commands: [] });
 
     setRunSettings(w, {
@@ -515,7 +517,7 @@ describe('implementation-tools — list_commands and run_command (2.1.122, M65 1
         { id: 'missing', kind: 'check', run: 'c4s-no-such-command-xyz', timeoutSeconds: 30 },
       ],
     });
-    const { client } = await connect(w, { role: 'fixer', stepId: 'u2' });
+    const { client } = await connect(w, FIXER_PIN);
 
     const ok = await call(client, 'run_command', { id: 'where' });
     expect(ok.isError).toBe(false);
@@ -540,7 +542,7 @@ describe('implementation-tools — list_commands and run_command (2.1.122, M65 1
     async () => {
       const w = world();
       setRunSettings(w, { commands: [{ id: 'hang', kind: 'other', run: TREE_RUN, timeoutSeconds: 300 }] });
-      const { client } = await connectWith(w, { role: 'builder', stepId: 'u2', partId: 'p1' }, { commandToolLimitSeconds: 1 });
+      const { client } = await connectWith(w, BUILDER_PIN, { commandToolLimitSeconds: 1 });
       const r = await call(client, 'run_command', { id: 'hang' });
       expect(r.body).toMatchObject({ id: 'hang', exitCode: null, timedOut: true, passed: false });
       const child = Number(fs.readFileSync(path.join(w.root, 'child.pid'), 'utf8'));
@@ -555,7 +557,7 @@ describe('implementation-tools — list_commands and run_command (2.1.122, M65 1
       const w = world();
       setRunSettings(w, { commands: [{ id: 'tree', kind: 'other', run: TREE_RUN, timeoutSeconds: 300 }] });
       const turn = new AbortController();
-      const { client } = await connectWith(w, { role: 'builder', stepId: 'u2', partId: 'p1' }, { signal: turn.signal });
+      const { client } = await connectWith(w, BUILDER_PIN, { signal: turn.signal });
       const pending = call(client, 'run_command', { id: 'tree' });
       const childFile = path.join(w.root, 'child.pid');
       const shellFile = path.join(w.root, 'shell.pid');
@@ -577,7 +579,7 @@ describe('implementation-tools — list_commands and run_command (2.1.122, M65 1
     async () => {
       const w = world();
       setRunSettings(w, { commands: [{ id: 'tree', kind: 'other', run: TREE_RUN, timeoutSeconds: 300 }] });
-      const { client } = await connect(w, { role: 'fixer', stepId: 'u2' });
+      const { client } = await connect(w, FIXER_PIN);
       const pending = call(client, 'run_command', { id: 'tree' }).catch(() => null);
       const childFile = path.join(w.root, 'child.pid');
       const shellFile = path.join(w.root, 'shell.pid');
@@ -599,7 +601,7 @@ describe('implementation-tools — mark_brief_implemented (2.1.121, M21 `mb8v7ra
     const calls: unknown[] = [];
     const server = buildImplementationToolsServer({
       threadId: 't1',
-      pin: pinOf({ role: 'finalize' }),
+      pin: pinOf(FINALIZE_PIN),
       codeRoot: w.root,
       projectDir: w.root,
       roots: w.roots,
@@ -626,7 +628,7 @@ describe('implementation-tools — mark_brief_implemented (2.1.121, M21 `mb8v7ra
     expect((await client.listTools()).tools.map((t) => t.name)).toEqual([...IMPLEMENTATION_TOOLS]);
 
     // Without the project's briefs the tool refuses.
-    const { client: bare } = await connect(w, { role: 'finalize' });
+    const { client: bare } = await connect(w, FINALIZE_PIN);
     const refused = await call(bare, 'mark_brief_implemented', { path: 'v1-to-v2.md' });
     expect(refused.isError).toBe(true);
     expect(refused.body.code).toBe('BRIEF_NOT_FOUND');
@@ -634,7 +636,7 @@ describe('implementation-tools — mark_brief_implemented (2.1.121, M21 `mb8v7ra
     // Mounted in every brief_implementation thread, whatever the node.
     for (const pin of NODE_PINS) {
       const { client: other } = await connect(w, pin);
-      expect((await other.listTools()).tools.map((t) => t.name), pin.role).toContain('mark_brief_implemented');
+      expect((await other.listTools()).tools.map((t) => t.name), pin.node).toContain('mark_brief_implemented');
     }
   });
 });
@@ -652,7 +654,7 @@ describe('implementation-tools — create_patch (2.1.121, M23 `m23mcp01`)', () =
     };
     const server = buildImplementationToolsServer({
       threadId: 't1',
-      pin: pinOf({ role: 'builder', stepId: 'u2', partId: 'p1' }),
+      pin: pinOf(BUILDER_PIN),
       codeRoot: w.root,
       projectDir: w.root,
       roots: w.roots,
@@ -676,7 +678,7 @@ describe('implementation-tools — create_patch (2.1.121, M23 `m23mcp01`)', () =
     // 2.1.122: mounted in every brief_implementation thread, whatever the node.
     for (const pin of NODE_PINS) {
       const { client: other } = await connect(w, pin);
-      expect((await other.listTools()).tools.map((t) => t.name), pin.role).toContain('create_patch');
+      expect((await other.listTools()).tools.map((t) => t.name), pin.node).toContain('create_patch');
     }
   });
 
@@ -691,11 +693,12 @@ describe('implementation-tools — create_patch (2.1.121, M23 `m23mcp01`)', () =
       });
       const { client } = await connect(w, pin);
       const r = await call(client, 'create_patch', { specProject: 'app-spec', release: '2.1.122', desc: 'x', patchKind: 'missing', body: 'b' });
-      expect(r.isError, pin.role).toBe(false);
-      expect(filed, pin.role).toEqual([
-        { specProject: 'app-spec', release: '2.1.122', desc: 'x', patchKind: 'missing', body: 'b', createdBy: createPatchCreatedBy(pin.role) },
+      expect(r.isError, pin.node).toBe(false);
+      expect(filed, pin.node).toEqual([
+        { specProject: 'app-spec', release: '2.1.122', desc: 'x', patchKind: 'missing', body: 'b', createdBy: createPatchCreatedBy(pin.node) },
       ]);
-      expect(createPatchCreatedBy(pin.role)).toBe(`brief-implementation-${pin.role}`);
+      // 2.1.129: the identity is the node of the pin.
+      expect(createPatchCreatedBy(pin.node)).toBe(`brief-implementation-${pin.node}`);
     }
   });
 
@@ -712,7 +715,7 @@ describe('implementation-tools — create_patch (2.1.121, M23 `m23mcp01`)', () =
     };
     const server = buildImplementationToolsServer({
       threadId: 't1',
-      pin: pinOf({ role: 'builder', stepId: 'u2', partId: 'p1' }),
+      pin: pinOf(BUILDER_PIN),
       codeRoot: w.root,
       projectDir: w.root,
       roots: w.roots,
@@ -736,73 +739,82 @@ describe('implementation-tools — the reads (mcp-tool records)', () => {
   });
 
   it('[entity:implementation-tools-get-dependencies] get_dependencies: the record\'s name, description, no params, readOnly + idempotent hints — `units[]` of the `dependsOn` of the unit the thread\'s pin names, with id, title, goal, status and `commit` (the SHA of a committed unit, found by the engine\'s trailers; null otherwise); a pin without a unit (`finalize`) PIN_MISSING', async () => {
-    const { client, server } = await connect(w, { role: 'fixer', stepId: 'u3' });
+    // u3 is waves[1]/units[1].
+    const { client, server } = await connect(w, pinAt('fixer', 'waves[1]/units[1]/fixes[0]/fixer'));
     expectToolMatchesToolRecord(declared(server, 'get_dependencies'), RECORDS['implementation-tools-get-dependencies']!);
-    const u1Commit = commitStepOf(w, RUN_ID, 'u1');
+    const u1Commit = commitStepOf(w, RUN_ID, 'waves[0]/units[0]/unitCommit');
 
     const r = await call(client, 'get_dependencies');
     expect(r.isError).toBe(false);
     expect(r.body).toEqual({
       units: [
         { id: 'u1', title: 'Store', goal: 'The store exists.', status: 'committed', commit: u1Commit },
-        { id: 'u2', title: 'Tools', goal: 'The tools read the store.', status: 'writing', commit: null },
+        { id: 'u2', title: 'Tools', goal: 'The tools read the store.', status: 'running', commit: null },
       ],
     });
 
-    const { client: first } = await connect(w, { role: 'builder', stepId: 'u1', partId: 'p1' });
+    const { client: first } = await connect(w, pinAt('builder', 'waves[0]/units[0]/portions[0]/builder'));
     expect((await call(first, 'get_dependencies')).body).toEqual({ units: [] });
 
-    const { client: noUnit } = await connect(w, { role: 'finalize' });
+    const { client: noUnit } = await connect(w, FINALIZE_PIN);
     const refused = await call(noUnit, 'get_dependencies');
     expect(refused.isError).toBe(true);
     expect(refused.body.code).toBe('PIN_MISSING');
   });
 
-  it('[entity:implementation-tools-get-dependencies] 2.1.122: the unit is the segment `units[<i>]` of the pin\'s node instance path (the wave the indexed segment before it), not the pin\'s `stepId`; a committed unit\'s commit is found by `C4s-Workflow-Run` + `C4s-Step` = the unit\'s instance path, ahead of a commit carrying the bare unit id; the same path in another run does not count', async () => {
-    const withPath = (role: string, instancePath: string, stepId?: string) =>
-      ({ role, path: instancePath, ...(stepId ? { stepId } : {}) }) as unknown as TestPin;
-    // u1 is waves[0]/units[0]; u3 is waves[1]/units[1]. The `stepId` is ignored when the pin carries a path.
-    const { client } = await connect(w, withPath('builder', 'waves[1]/units[1]/portions[0]/builder', 'u1'));
-    commitStepOf(w, 'other-run', 'waves[0]/units[0]', 'src/other-run.ts');
-    const u1Commit = commitStepOf(w, RUN_ID, 'waves[0]/units[0]', 'src/u1-instance.ts');
-    // A later commit of the same run with the bare unit id (the engine before instance paths) does not win.
-    commitStepOf(w, RUN_ID, 'u1', 'src/u1-legacy.ts');
+  it('[entity:implementation-tools-get-dependencies] [section:u8q0d4zj] 2.1.129: the unit is the segment `units[<i>]` of the pin\'s path, resolved in the frozen `items` of its `…/units` instance in `nodes` (not in the planner\'s result); a committed unit\'s commit is found by `C4s-Workflow-Run` + `C4s-Step` = the unit\'s instance path or a node path inside it — a commit with the bare unit id or of another run does not count', async () => {
+    // The frozen list wins over the planner's result: u3 depends only on u1 there.
+    const file = readWorkflowRunFile(w.runs, RUN_ID)!;
+    file.nodes['waves[1]/units']!.items = [U2, { ...U3, dependsOn: ['u1'] }];
+    writeWorkflowRunFile(w.runs, file);
 
+    const { client } = await connect(w, pinAt('builder', 'waves[1]/units[1]/portions[0]/builder'));
+    commitStepOf(w, 'other-run', 'waves[0]/units[0]/unitCommit', 'src/other-run.ts');
+    const u1Commit = commitStepOf(w, RUN_ID, 'waves[0]/units[0]/unitCommit', 'src/u1-instance.ts');
+    // Later commits of the same run with the bare unit id, or with a path that only starts like the unit's, do not win.
+    commitStepOf(w, RUN_ID, 'u1', 'src/u1-legacy.ts');
+    commitStepOf(w, RUN_ID, 'waves[0]/units[0]x', 'src/u1-lookalike.ts');
+
+    const r = await call(client, 'get_dependencies');
+    expect(r.isError).toBe(false);
+    expect(r.body).toEqual({ units: [{ id: 'u1', title: 'Store', goal: 'The store exists.', status: 'committed', commit: u1Commit }] });
+
+    // The fixer's instance path stands inside the unit as well.
+    const { client: fixer } = await connect(w, FIXER_PIN);
+    expect((await call(fixer, 'get_dependencies')).body.units.map((u: { id: string }) => u.id)).toEqual(['u1']);
+
+    // An instance outside a unit has no dependencies; a unit the run file has no element for is PIN_INVALID —
+    // a wave not entered yet, or an index past the frozen list.
+    expect((await call((await connect(w, FINALIZE_PIN)).client, 'get_dependencies')).body.code).toBe('PIN_MISSING');
+    for (const p of ['waves[5]/units[0]/portions[0]/builder', 'waves[1]/units[2]/portions[0]/builder']) {
+      const { client: stray } = await connect(w, pinAt('builder', p));
+      expect((await call(stray, 'get_dependencies')).body.code, p).toBe('PIN_INVALID');
+    }
+  });
+
+  it('[entity:implementation-tools-get-dependencies] 2.1.129: status `committed` and the SHA come from git, not the run file; a unit without its commit has the status of its instances in `nodes` — `done` when all ended, `running` while one runs, `pending` before the first', async () => {
+    // u2 is waves[1]/units[0], still running in the run file; its commit carries the unit's own path.
+    const u2Commit = commitStepOf(w, RUN_ID, 'waves[1]/units[0]', 'src/u2-instance.ts');
+    // A commit of another run with u1's path does not count for u1.
+    commitStepOf(w, 'other-run', 'waves[0]/units[0]/unitCommit', 'src/other-run-u1.ts');
+
+    const { client } = await connect(w, pinAt('builder', 'waves[1]/units[1]/portions[0]/builder'));
     const r = await call(client, 'get_dependencies');
     expect(r.isError).toBe(false);
     expect(r.body).toEqual({
       units: [
-        { id: 'u1', title: 'Store', goal: 'The store exists.', status: 'committed', commit: u1Commit },
-        { id: 'u2', title: 'Tools', goal: 'The tools read the store.', status: 'writing', commit: null },
+        { id: 'u1', title: 'Store', goal: 'The store exists.', status: 'done', commit: null },
+        { id: 'u2', title: 'Tools', goal: 'The tools read the store.', status: 'committed', commit: u2Commit },
       ],
     });
 
-    // The fixer's instance path ends at the unit's container.
-    const { client: fixer } = await connect(w, withPath('fixer', 'waves[1]/units[0]/fixes[0]/fixer'));
-    expect((await call(fixer, 'get_dependencies')).body.units.map((u: { id: string }) => u.id)).toEqual(['u1']);
-
-    // An instance outside a unit has no dependencies; a unit the run does not have is PIN_INVALID.
-    const { client: finalize } = await connect(w, withPath('finalize', 'finalize'));
-    expect((await call(finalize, 'get_dependencies')).body.code).toBe('PIN_MISSING');
-    const { client: stray } = await connect(w, withPath('builder', 'waves[5]/units[0]/portions[0]/builder'));
-    expect((await call(stray, 'get_dependencies')).body.code).toBe('PIN_INVALID');
-  });
-
-  it('[entity:implementation-tools-get-dependencies] 2.1.122: status `committed` and the SHA come from git, not the run file — a unit whose run file says `writing` but which has a commit with `C4s-Workflow-Run` + `C4s-Step` = its instance path is `committed` with that SHA; a unit without such a commit keeps its run-file status', async () => {
-    const withPath = (role: string, instancePath: string) => ({ role, path: instancePath }) as unknown as TestPin;
-    // u2 is waves[1]/units[0]; the run file says `writing`, u1 is `committed` there but has no commit.
-    const u2Commit = commitStepOf(w, RUN_ID, 'waves[1]/units[0]', 'src/u2-instance.ts');
-    // A commit of another run with the same instance path does not count for u1.
-    commitStepOf(w, 'other-run', 'waves[0]/units[0]', 'src/other-run-u1.ts');
-
-    const { client } = await connect(w, withPath('builder', 'waves[1]/units[1]/portions[0]/builder'));
-    const r = await call(client, 'get_dependencies');
-    expect(r.isError).toBe(false);
-    expect(r.body).toEqual({
-      units: [
-        { id: 'u1', title: 'Store', goal: 'The store exists.', status: 'committed', commit: null },
-        { id: 'u2', title: 'Tools', goal: 'The tools read the store.', status: 'committed', commit: u2Commit },
-      ],
+    // A unit of the frozen list no instance of which has started is `pending`.
+    const file = readWorkflowRunFile(w.runs, RUN_ID)!;
+    file.nodes['waves[1]/units']!.items = [U2, U3, unit('u4', 'Last', 'Comes last.', ['u3'])];
+    writeWorkflowRunFile(w.runs, file);
+    const { client: last } = await connect(w, pinAt('builder', 'waves[1]/units[2]/portions[0]/builder'));
+    expect((await call(last, 'get_dependencies')).body).toEqual({
+      units: [{ id: 'u3', title: 'Later', goal: 'Comes later.', status: 'pending', commit: null }],
     });
   });
 });
@@ -849,7 +861,7 @@ async function readHash(w: World, rel: string): Promise<string> {
   return (await reader.getFile({ path: rel })).hash;
 }
 
-const builder = (w: World) => connect(w, { role: 'builder', stepId: 'u2', partId: 'p1' });
+const builder = (w: World) => connect(w, BUILDER_PIN);
 
 describe('implementation-tools — the builder\'s code changes (mcp-tool records, 2.1.106)', () => {
   let w: World;
@@ -911,7 +923,7 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
     // 2.1.122 (M65 `1zgve19j`): mounted in every brief_implementation thread, whatever the node.
     for (const pin of NODE_PINS) {
       const { client: other } = await connect(w, pin);
-      expect((await other.listTools()).tools.map((t) => t.name), pin.role).toContain('write_code_file');
+      expect((await other.listTools()).tools.map((t) => t.name), pin.node).toContain('write_code_file');
     }
   });
 
@@ -1322,7 +1334,7 @@ describe('implementation-tools — smart_replace (mcp-tool record, 2.1.106)', ()
     expect(gitState(w)).toEqual(before);
     for (const pin of NODE_PINS) {
       const { client: other } = await connect(w, pin);
-      expect((await other.listTools()).tools.map((t) => t.name), pin.role).toContain('smart_replace');
+      expect((await other.listTools()).tools.map((t) => t.name), pin.node).toContain('smart_replace');
     }
   });
 
@@ -1581,46 +1593,28 @@ describe('implementation-tools — the posture of the brief_implementation type 
     w = world();
   });
 
-  const builderPin: TestPin = { role: 'builder', stepId: 'u2', partId: 'p1' };
-
-  /**
-   * The engine's registration of the builder's sub-thread, as the loop makes it
-   * before the thread exists: the declaration `brief-implementation`, its
-   * writing role and the snapshot of the commit scope (the run file left out).
-   */
-  async function registerBuilder(store: PendingWorkflowResults): Promise<string> {
-    const decl = BRIEF_IMPLEMENTATION_WORKFLOW;
-    const role = decl.roles.find((r) => r.name === 'builder')!;
-    const ctx = { projectId: 'code', projectDir: w.root, roots: w.roots, repoRoot: w.root, input: BRIEF_INPUT } as unknown as WorkflowStartContext;
-    const scope = commitScopePaths(decl, ctx, RUN_ID);
-    const takeSnapshot = () => scopeSnapshot(scope, w.root);
-    const pin = pinOf(builderPin);
-    const key = workflowPinKey(w.root, pin);
-    store.register(key, { decl, role, ctx, pin, snapshot: await takeSnapshot(), takeSnapshot });
-    return key;
-  }
+  const builderPin: TestPin = BUILDER_PIN;
 
   it('[section:1zgve19j] the write exception belongs to the thread type, not the node: every brief_implementation node (builder, fixer, finalize) has write_code_file and its write lands in the code root (the reading nodes run in code_reader, without this server)', async () => {
     for (const pin of NODE_PINS) {
       const { client } = await connect(w, pin);
-      expect((await client.listTools()).tools.map((t) => t.name), pin.role).toContain('write_code_file');
-      const file = `src/by-${pin.role}.ts`;
-      const r = await call(client, 'write_code_file', { path: file, content: `export const by = '${pin.role}';\n` });
-      expect(r.isError, pin.role).toBe(false);
-      expect(fs.existsSync(path.join(w.root, file)), pin.role).toBe(true);
+      expect((await client.listTools()).tools.map((t) => t.name), pin.node).toContain('write_code_file');
+      const file = `src/by-${pin.node}.ts`;
+      const r = await call(client, 'write_code_file', { path: file, content: `export const by = '${pin.node}';\n` });
+      expect(r.isError, pin.node).toBe(false);
+      expect(fs.existsSync(path.join(w.root, file)), pin.node).toBe(true);
     }
   });
 
   it('[ac:ac-get-dependencies-zwraca-sha-commitu-k] get_dependencies returns the commit SHA of every committed unit it depends on, found by the engine\'s pair of trailers (`C4s-Workflow-Run` + `C4s-Step`) — not the commit of the same unit id of another run, nor the engine\'s own commits', async () => {
-    const u1 = commitStepOf(w, RUN_ID, 'u1');
-    // Another run's commit of a unit with the same id, made later.
-    const foreign = commitStepOf(w, 'v0-to-v1', 'u1', 'src/foreign-u1.ts');
-    setStepStatus(w, 'u2', 'committed');
-    const u2 = commitStepOf(w, RUN_ID, 'u2');
-    // The engine's own commits of the run carry no unit id.
+    const u1 = commitStepOf(w, RUN_ID, 'waves[0]/units[0]/unitCommit');
+    // Another run's commit of a unit at the same instance path, made later.
+    const foreign = commitStepOf(w, 'v0-to-v1', 'waves[0]/units[0]/unitCommit', 'src/foreign-u1.ts');
+    const u2 = commitStepOf(w, RUN_ID, 'waves[1]/units[0]/unitCommit');
+    // The engine's own commits of the run carry no unit's path.
     const close = commitStepOf(w, RUN_ID, 'close', 'src/close.ts');
 
-    const { client } = await connect(w, { role: 'builder', stepId: 'u3', partId: 'p1' });
+    const { client } = await connect(w, pinAt('builder', 'waves[1]/units[1]/portions[0]/builder'));
     const r = await call(client, 'get_dependencies');
     expect(r.isError).toBe(false);
     expect(r.body.units.map((u: { id: string; status: string; commit: string | null }) => [u.id, u.status, u.commit])).toEqual([
@@ -1644,36 +1638,5 @@ describe('implementation-tools — the posture of the brief_implementation type 
     expect(r.diff).toContain('rename to src/lib/kept.ts');
     // `path` finds it by either name.
     expect((await unitDiff(w.root, w.runs, w.head, { path: 'src/gone.ts' })).files).toEqual(r.files);
-  });
-
-  it('[ac:ac-submit-result-buildera-bez-zmian-drze] submit_result of a builder with `status: finished` and no change of the commit scope in the role thread refuses NO_CHANGES — a change of the run file alone does not count (the engine\'s submit_result, M66)', async () => {
-    const store = new PendingWorkflowResults();
-    const key = await registerBuilder(store);
-    // The loop's own file moving is not the builder's change.
-    setStepStatus(w, 'u3', 'writing');
-
-    await expect(submitWorkflowResult('thread-b', key, { status: 'finished', deviations: [] }, {}, store)).rejects.toMatchObject({
-      code: NO_CHANGES,
-      hint: expect.stringContaining('confirmNoChanges: true'),
-    });
-    expect(store.has('thread-b')).toBe(false);
-
-    // `stopped-early` is not refused; a change made in the thread lifts the refusal.
-    // 2.1.122: the result is the builder node's `result` in the description, which requires `deviations`.
-    await expect(submitWorkflowResult('thread-c', key, { status: 'stopped-early', deviations: [] }, {}, store)).resolves.toEqual({ accepted: true });
-    const { client } = await connect(w, builderPin, 'thread-b');
-    expect((await call(client, 'write_code_file', { path: 'src/made.ts', content: 'export const made = 1;\n' })).isError).toBe(false);
-    await expect(submitWorkflowResult('thread-b', key, { status: 'finished', deviations: [] }, {}, store)).resolves.toEqual({ accepted: true });
-    expect(store.take('thread-b')).toMatchObject({ role: 'builder' });
-  });
-
-  it('[ac:ac-submit-result-buildera-bez-zmian-drze-2] submit_result of a builder with no change of the commit scope in the role thread and `confirmNoChanges: true` is accepted (the engine\'s submit_result, M66)', async () => {
-    const store = new PendingWorkflowResults();
-    const key = await registerBuilder(store);
-    await expect(submitWorkflowResult('thread-b', key, { status: 'finished', deviations: [] }, {}, store)).rejects.toMatchObject({ code: NO_CHANGES });
-    await expect(
-      submitWorkflowResult('thread-b', key, { status: 'finished', deviations: [] }, { confirmNoChanges: true }, store),
-    ).resolves.toEqual({ accepted: true });
-    expect(store.take('thread-b')).toMatchObject({ role: 'builder' });
   });
 });
