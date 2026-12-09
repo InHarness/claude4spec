@@ -44,6 +44,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { rootDirAbs, type RootRegistry } from '../roots/registry.js';
 import { STEP_BASE, STEP_START, WORKFLOW_RUNS_KIND, type WorkflowRunFile } from '../../shared/workflow-runs.js';
+import type { RootKind } from '../../shared/root-kinds.js';
 import type { WorkflowDeclaration, WorkflowRoleKind, WorkflowStartContext } from './declaration.js';
 import { commitsChangedPaths, headFollows, headSha, lastRunCommit, repoRelative, runCommits, workflowTree, type WorkflowTreeReader } from './run-git.js';
 import { workflowRunRelPath } from './run-file.js';
@@ -306,7 +307,8 @@ export function exceptKindsPaths(
 ): string[] {
   const rels = exceptKinds.flatMap((kind) =>
     ctx.roots
-      .byKind(kind)
+      // A kind no root declares matches no root: the description validates only its kebab form.
+      .byKind(kind as RootKind)
       .map((r) => repoRelative(ctx.repoRoot, rootDirAbs(ctx.projectDir, r)))
       .filter((p): p is string => p !== null),
   );

@@ -35,7 +35,7 @@ import type { WorkflowStartProject } from './start.js';
 import { TEST_WORKFLOW_RELEASE, TEST_WORKFLOW_RELEASE_SHA, testWorkflowDescription, testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 
 const RUNS_DIR = '.claude4spec/workflow-runs';
-const RUN_ID = 'r1';
+const RUN_ID = 'a'; // the input's file name (M66 1rjdg8u6)
 const INPUT = { kind: 'plans', projectId: 'p', path: 'a.md' };
 
 const role = (name: string, kind: WorkflowRole['kind']): WorkflowRole => ({
@@ -65,15 +65,20 @@ const DECL: WorkflowDeclaration = {
 
 const RESULT_SCHEMA = { type: 'object', properties: { summary: { type: 'string' } } };
 
-/** One agent `work` straight to the end; `over` adds to the agent node. */
+/** One agent `work`, then its commit (M66 j50xaclv; with no change it leaves through `empty`) and the end; `over` adds to the agent node. */
 function oneAgent(over: Record<string, unknown> = {}): Record<string, unknown> {
   return testWorkflowDescription(DECL, {
     entry: 'work',
     nodes: {
       work: { type: 'context-agent', contextType: 'chat', prompt: 'Work on run {{run.id}}.', result: RESULT_SCHEMA, ...over },
+      save: { type: 'commit', subject: 'work' },
       done: { type: 'end', reason: 'finished' },
     },
-    edges: [{ from: 'work', port: 'next', to: 'done' }],
+    edges: [
+      { from: 'work', port: 'next', to: 'save' },
+      { from: 'save', port: 'next', to: 'done' },
+      { from: 'save', port: 'empty', to: 'done' },
+    ],
   });
 }
 
@@ -189,7 +194,7 @@ describe('the opening of the sub-thread (M66 4wjznbrz, 8icfbtzp)', () => {
     const { input, unsupportedArgs } = agentThreadOpening({ description, file }, 'wf-thread', RUN_ID, 'work', node, pin, 'The prompt.');
     expect(unsupportedArgs).toEqual([]);
     expect(input).toMatchObject({
-      thread: { contextType: 'plan', parentThreadId: 'wf-thread', workflowStepPin: pin, planPath: 'plans/r1.md', planMode: true },
+      thread: { contextType: 'plan', parentThreadId: 'wf-thread', workflowStepPin: pin, planPath: `plans/${RUN_ID}.md`, planMode: true },
       prompt: 'The prompt.',
       disableBackgroundTasks: true,
       endTurnOnQuestion: true,
@@ -243,7 +248,7 @@ describe('the opening of the sub-thread (M66 4wjznbrz, 8icfbtzp)', () => {
       thread: { contextType: 'chat', parentThreadId: 'wf-thread', workflowStepPin: { runPath: `${RUN_ID}.json`, node: 'work', path: 'work' } },
       disableBackgroundTasks: true,
     });
-    expect(turns[0]!.prompt).toContain('Work on run r1.');
+    expect(turns[0]!.prompt).toContain(`Work on run ${RUN_ID}.`);
     // M66 surkms5e: the snapshot of the run's last commit and the one before the instance.
     expect(seen.file!.treeSnapshot).not.toBeNull();
     expect(seen.file!.instanceSnapshot).toMatchObject({ at: 'work' });

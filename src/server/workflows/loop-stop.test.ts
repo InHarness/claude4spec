@@ -28,7 +28,7 @@ import { testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 
 const RUNS_DIR = '.claude4spec/workflow-runs';
 const RUN_ID = 'r1';
-const INPUT = { kind: 'plan', projectId: 'p', path: 'a.md' };
+const INPUT = { kind: 'plans', projectId: 'p', path: 'r1.md' };
 
 const role = (name: string, kind: WorkflowRole['kind']): WorkflowRole => ({
   name,

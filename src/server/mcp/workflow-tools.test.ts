@@ -418,8 +418,11 @@ describe('workflow-tools (M66)', () => {
     expect(whole.body.diff).toContain('rename from src/old.ts');
 
     // A rename committed in scope is `renamed` too.
+    // Asked from an instance of unit 0, held by the loop like the first one, so unit 1 has no uncommitted part.
     stepCommit(U1, {});
-    const committed = await call({ ...ctx, pin: { ...ctx.pin, path: 'waves[0]/units[0]/review[0]/builder' } }, 'get_run_diff', {
+    const u0Pin = { ...ctx.pin, path: 'waves[0]/units[0]/review[0]/builder' };
+    ctx.results!.register(workflowPinKey(dir, u0Pin), { pin: u0Pin, projectDir: dir, resultSchema: { type: 'object' } });
+    const committed = await call({ ...ctx, pin: u0Pin }, 'get_run_diff', {
       scope: 'waves[0]/units[1]',
       stat: true,
     });

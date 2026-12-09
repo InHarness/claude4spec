@@ -185,7 +185,7 @@ describe('the workflow thread panel body (M66 k4f5501k, 2.1.114)', () => {
     expect(host.querySelector('[data-workflow-thread-workflow]')?.textContent).toBe('plan-execution');
     const tree = host.querySelector('[data-workflow-thread-tree]')!;
     // Top level in the order the file recorded the instances.
-    const top = [...tree.querySelectorAll('[data-workflow-instance-tree] > ul > li')].map((li) => li.getAttribute('data-workflow-instance'));
+    const top = [...tree.querySelectorAll('[data-workflow-instance-tree] > ul > li[data-workflow-instance]')].map((li) => li.getAttribute('data-workflow-instance'));
     expect(top).toEqual(['planner', 'waves']);
     const waves = tree.querySelector('[data-workflow-instance="waves"]')!;
     expect(waves.getAttribute('data-kind')).toBe('forEach');

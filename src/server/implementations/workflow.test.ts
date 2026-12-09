@@ -12,18 +12,17 @@ import { resolveDescriptionInput } from '../workflows/input-resolution.js';
 import { describedNodes } from '../workflows/description.js';
 import { nodeResultSchema, schemaProblems } from '../workflows/result-schema.js';
 import type { WorkflowStartContext } from '../workflows/declaration.js';
-import type { WorkflowRunFile, WorkflowStep } from '../../shared/workflow-runs.js';
+import type { WorkflowRunFile } from '../../shared/workflow-runs.js';
+import { reportOutputs } from '../workflows/report.js';
+import { newWorkflowRunFile } from '../workflows/run-file.js';
 import { registerBriefImplementationSpec, unregisterBriefImplementationSpec, type BriefImplementationSpec } from './brief-spec.js';
 import {
   AUDIT_COMMIT_NODE,
   BRIEF_IMPLEMENTATION_DESCRIPTION,
   readBriefInput,
   briefGateLevels,
-  briefImplementationEndReason,
-  briefImplementationReportConflicts,
-  briefImplementationReportDecisions,
   briefImplementationRunId,
-  briefImplementationSubject,
+  INCOMPLETE_END_NODE,
   briefPlanSkeleton,
   describedCommitSubject,
 } from './workflow.js';
@@ -78,30 +77,16 @@ function plan(over: Record<string, unknown> = {}) {
   };
 }
 
-function step(over: Partial<WorkflowStep> = {}): WorkflowStep {
-  return { id: 'u1', title: 'Declare the workflow', fields: {}, status: 'assessing', round: 1, baseSha: 'abc', result: null, findings: [], ...over };
+function runFile(): WorkflowRunFile {
+  return newWorkflowRunFile({ id: '2-1-114-to-2-1-115', workflowProject: 'brief-implementation', input: ctx.input, createdBy: 'user', baseSha: 'abc', settings: {} });
 }
 
-function runFile(steps: WorkflowStep[]): WorkflowRunFile {
-  return {
-    $schemaVersion: 3,
-    id: '2-1-114-to-2-1-115',
-    workflowProject: 'brief-implementation',
-    release: 'v1',
-    releaseSha: 'b'.repeat(40),
-    workflow: 'brief-implementation',
-    input: ctx.input,
-    createdAt: '',
-    createdBy: 'user',
-    baseSha: 'abc',
-    settings: {},
-    done: false,
-    reviewRound: 0,
-    steps: [{ id: 'w1', title: 'Engine', fields: {}, steps }],
-    waiting: null,
-    decisions: [],
-  };
-}
+/** The edges of the forEach `units` of the template. */
+const unitsEdges = () => {
+  const units = describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === 'units')?.node;
+  if (units?.type !== 'forEach') throw new Error('units is not a forEach');
+  return units.body.edges;
+};
 
 let spec: BriefImplementationSpec;
 beforeEach(() => {
@@ -235,48 +220,32 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
     expect(problemsOf('auditor', { verdict: 'approve', findings: [] })).not.toEqual([]);
   });
 
-  it('[ac:ac-temat-commitu-unitu-przebiegu-brief-i] the step commit subject is the unit title', () => {
-    expect(briefImplementationSubject(runFile([step()]), 'u1')).toBe('Declare the workflow');
+  it('[ac:ac-temat-commitu-unitu-przebiegu-brief-i] the unit commit subject is the unit title', () => {
+    const commit = describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === 'unitCommit')?.node;
+    expect(commit).toMatchObject({ type: 'commit', subject: '{{unit.title}}' });
+    expect(unitsEdges()).toEqual(expect.arrayContaining([{ from: 'fixes', port: 'next', to: 'unitCommit' }]));
   });
 
   it('[ac:ac-flaga-implemented-postawiona-przez-au] [ac:ac-przebieg-brief-implementation-z-werdy] the commits and end reasons of the description: Audit <run id>, Brief <path> implemented, incomplete', () => {
-    const complete = runFile([step({ status: 'committed' })]);
-    complete.wholeResult = { verdict: 'complete', findings: [] };
-    const incomplete = runFile([step({ status: 'committed' })]);
-    incomplete.wholeResult = { verdict: 'incomplete', findings: ['the endpoint is missing'] };
-    expect(describedCommitSubject(AUDIT_COMMIT_NODE, complete)).toBe(`Audit ${complete.id}`);
-    expect(describedCommitSubject('closeCommit', complete)).toBe(`Brief ${complete.input.path} implemented`);
-    expect(briefImplementationEndReason(complete)).toBeNull();
-    expect(briefImplementationEndReason(incomplete)).toBe('incomplete');
+    const file = runFile();
+    expect(describedCommitSubject(AUDIT_COMMIT_NODE, file)).toBe(`Audit ${file.id}`);
+    expect(describedCommitSubject('closeCommit', file)).toBe(`Brief ${file.input.path} implemented`);
+    expect(describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === INCOMPLETE_END_NODE)?.node).toMatchObject({ type: 'end', reason: 'incomplete' });
   });
 
-  it('[ac:ac-pole-decisions-raportu-koncowego-nies] [section:1wchm3xq] report: `decisions` are the patches of the committed units and the auditor\'s verdict; the person\'s answers go to neither', () => {
-    const file = runFile([
-      step({
-        id: 'u1',
-        status: 'committed',
-        result: {
-          status: 'finished',
-          deviations: [{ kind: 'drift', description: 'renamed the helper', specProject: 'app-spec', release: '2.1.115', patchPath: 'p.md' }],
-        },
-      }),
-      // Not yet accepted by the verifier: its deviations are not in the report.
-      step({
-        id: 'u2',
-        status: 'assessing',
-        result: { status: 'finished', deviations: [{ kind: 'missing', description: 'no endpoint', specProject: 'app-spec', release: '2.1.115' }] },
-      }),
-    ]);
-    file.decisions.push({ at: { step: 'u1' }, reason: 'gate', question: 'Go on?', answer: 'yes', answeredAt: 'now', answeredBy: 'user' });
-    file.wholeResult = { verdict: 'complete', findings: [] };
-    expect(briefImplementationReportDecisions(file)).toEqual(['u1: drift — renamed the helper (patch p.md at app-spec@2.1.115)', 'auditor: complete']);
-    expect(briefImplementationReportConflicts(file)).toEqual([]);
+  it('[ac:ac-pole-decisions-raportu-koncowego-nies] [section:1wchm3xq] report: `decisions` are the deviations of the builder and the fixer; the person\'s answers go to neither', () => {
+    const file = runFile();
+    const deviation = { kind: 'drift', description: 'renamed the helper', specProject: 'app-spec', release: '2.1.115', patchPath: 'p.md' };
+    file.nodes['waves[0]/units[0]/portions[0]/builder'] = { status: 'done', result: { status: 'finished', deviations: [deviation] } };
+    file.nodes['waves[0]/units[0]/fixes[1]/fixer'] = { status: 'done', result: { status: 'finished', deviations: [] } };
+    file.nodes.auditor = { status: 'done', result: { verdict: 'complete', findings: [] } };
+    file.decisions.push({ at: 'waves[0]/units[0]/unitGate', reason: 'gate', question: 'Go on?', answer: 'yes', answeredAt: 'now', answeredBy: 'user' });
+    expect(reportOutputs(BRIEF_IMPLEMENTATION_DESCRIPTION, file)).toEqual({ decisions: [JSON.stringify(deviation)], conflicts: [] });
   });
 
   it('[section:1wchm3xq] at `incomplete` the auditor\'s findings are the report\'s conflicts', () => {
-    const file = runFile([step({ status: 'committed', result: { status: 'finished' } })]);
-    file.wholeResult = { verdict: 'incomplete', findings: ['the endpoint is missing', { file: 'src/a.ts', line: 3, text: 'the route is missing' }] };
-    expect(briefImplementationReportDecisions(file)).toEqual(['auditor: incomplete']);
-    expect(briefImplementationReportConflicts(file)).toEqual(['the endpoint is missing', 'src/a.ts:3: the route is missing']);
+    const file = runFile();
+    file.nodes.auditor = { status: 'done', result: { verdict: 'incomplete', findings: ['the endpoint is missing'] } };
+    expect(reportOutputs(BRIEF_IMPLEMENTATION_DESCRIPTION, file)).toEqual({ decisions: [], conflicts: ['the endpoint is missing'] });
   });
 });

@@ -6,12 +6,10 @@
  * (`./brief-implementation-run.test.ts`).
  */
 import { describe, expect, it } from 'vitest';
-import type { WorkflowRoleMessageContext, WorkflowStartContext } from '../workflows/declaration.js';
-import type { WorkflowRunFile, WorkflowStep } from '../../shared/workflow-runs.js';
 import { describedNodes, type WorkflowDescriptionNode } from '../workflows/description.js';
 import { nodeResultSchema, schemaProblems } from '../workflows/result-schema.js';
-import { nodeOfRole, nodePrompt, renderNodePrompt, renderRoleInstructions } from './role-instructions.js';
-import { BRIEF_IMPLEMENTATION_DESCRIPTION, briefImplementationReportDecisions } from './workflow.js';
+import { nodePrompt } from './role-instructions.js';
+import { BRIEF_IMPLEMENTATION_DESCRIPTION } from './workflow.js';
 
 /** The built-in tools of the agent SDK: no prompt of a writing node may name one. */
 const BUILT_IN_TOOLS = ['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task', 'TodoWrite', 'Agent', 'Skill'];
@@ -30,71 +28,12 @@ const WRITING_NODE_TOOLS = new Set([
   'run_command',
 ]);
 
-const DIR = '/tmp/brief-implementation-node-prompts-test';
-
-const ctx = {
-  projectId: 'code',
-  projectDir: DIR,
-  roots: { byKind: () => [], list: () => [] },
-  repoRoot: DIR,
-  input: { kind: 'brief', projectId: 'code', path: '2-1-121-to-2-1-122.md' },
-} as unknown as WorkflowStartContext;
-
 type AgentNode = Extract<WorkflowDescriptionNode, { type: 'context-agent' }>;
 const agent = (id: string): AgentNode => {
   const found = describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === id)?.node;
   if (found?.type !== 'context-agent') throw new Error(`${id} is not a context-agent node`);
   return found;
 };
-
-function unit(over: Partial<WorkflowStep> = {}): WorkflowStep {
-  return {
-    id: 'u4',
-    title: 'M65: the node graph',
-    fields: { goal: 'the run is a node graph', dependsOn: [], read: [{ kind: 'page', specProject: 'app-spec', release: '2.1.122', path: 'pages/m65.md' }] },
-    parts: [
-      { id: 'p1', status: 'done', fields: { scope: 'the description' } },
-      { id: 'p2', status: 'pending', fields: { scope: 'the prompts' } },
-    ],
-    status: 'writing',
-    // The engine starts a step's first pass at round 1.
-    round: 1,
-    baseSha: 'abc',
-    result: null,
-    findings: [],
-    ...over,
-  };
-}
-
-function runFile(steps: WorkflowStep[], wholeResult?: Record<string, unknown>): WorkflowRunFile {
-  return {
-    $schemaVersion: 3,
-    id: '2-1-121-to-2-1-122',
-    workflowProject: 'brief-implementation',
-    release: 'v1',
-    releaseSha: 'b'.repeat(40),
-    workflow: 'brief-implementation',
-    input: ctx.input,
-    createdAt: '',
-    createdBy: 'user',
-    baseSha: 'abc',
-    settings: {},
-    done: false,
-    reviewRound: 0,
-    steps: [{ id: 'w1', title: 'Wave', fields: {}, steps }],
-    waiting: null,
-    decisions: [],
-    ...(wholeResult ? { wholeResult } : {}),
-  } as WorkflowRunFile;
-}
-
-const message = (step: WorkflowStep | null, partId?: string): WorkflowRoleMessageContext => ({
-  ctx,
-  file: runFile(step ? [step] : []),
-  step,
-  ...(partId !== undefined ? { partId } : {}),
-  instruction: null,
-});
 
 describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () => {
   it('[ac:ac-planer-przebiegu-brief-implementation] [ac:ac-planer-przebiegu-brief-implementation-2] [ac:ac-planer-przebiegu-brief-implementation-3] the planner checks the plan conditions itself and asks instead of a plan it cannot make', () => {
@@ -150,8 +89,7 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
       deviations: [{ kind: 'drift', description: 'the tool takes stepId, not scope', specProject: 'app-spec', release: '2.1.122' }],
     };
     expect(schemaProblems(nodeResultSchema(BRIEF_IMPLEMENTATION_DESCRIPTION, 'builder'), result)).toEqual([]);
-    const decisions = briefImplementationReportDecisions(runFile([unit({ status: 'committed', result })]));
-    expect(decisions).toEqual(['u4: drift — the tool takes stepId, not scope (not filed at app-spec@2.1.122)']);
+    expect(BRIEF_IMPLEMENTATION_DESCRIPTION.outputs?.decisions).toEqual(expect.arrayContaining(['all.nodes.builder.deviations']));
   });
 
   it('[ac:ac-patch-zgloszony-przez-buildera-jest-w] a patch the builder filed enters the commit of its unit: no action stands before the unit commit, and the report names the patch on its unit', () => {
@@ -164,10 +102,7 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
         { from: 'fixes', port: 'next', to: 'unitCommit' },
       ]),
     );
-    const result = { deviations: [{ kind: 'missing', description: 'x', specProject: 'app-spec', release: '2.1.122', patchPath: 'patches/x.md' }] };
-    expect(briefImplementationReportDecisions(runFile([unit({ status: 'committed', result })]))).toEqual([
-      'u4: missing — x (patch patches/x.md at app-spec@2.1.122)',
-    ]);
+    expect(BRIEF_IMPLEMENTATION_DESCRIPTION.outputs?.decisions).toEqual(['all.nodes.builder.deviations', 'all.nodes.fixer.deviations']);
   });
 
   it('[ac:ac-wezel-fixer-przebiegu-brief-implement] [ac:ac-prompt-wezla-fixer-przebiegu-brief-im] the fixer works through the findings of the previous pass, `from: check` first, and files deviations with create_patch', () => {
@@ -189,7 +124,6 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
     expect(v.prompt).toMatch(/gdy lektury nie przeczytasz, pytasz/);
     expect(v.prompt).toContain('Czytasz zmianę unitu (`get_run_diff`, `scope: {{$path}}`)');
     expect(v.prompt).toMatch(/inaczej `gaps` z uwagami: czego brakuje i gdzie/);
-    expect(renderRoleInstructions('verifier', message(unit()))).toContain('(`get_run_diff`, `scope: u4`)');
     expect(v.prompt).toMatch(/Naprawa błędu checka spoza celu nie jest odchyleniem/);
     expect(v.result).toMatchObject({ required: ['verdict', 'findings'], properties: { verdict: { enum: ['covered', 'gaps'] } } });
   });
@@ -212,6 +146,7 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
   });
 
   it('[ac:ac-flaga-implemented-postawiona-przez-au] [section:zz8f1kjj] finalize marks the brief of the run, and only finalize calls mark_brief_implemented', () => {
+    expect(nodePrompt('finalize')).toBe(agent('finalize').prompt);
     const f = agent('finalize');
     expect(f.contextType).toBe('brief_implementation');
     expect(f.prompt).toBe('Wywołaj `mark_brief_implemented` dla briefu `{{input.brief}}`. Niczego poza tym nie zmieniaj.');
@@ -219,59 +154,5 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
       ({ node }) => node.type === 'context-agent' && /mark_brief_implemented/.test(node.prompt) && !/Nie wołasz `mark_brief_implemented`|Briefu nie oznaczasz/.test(node.prompt),
     );
     expect(callers.map((c) => c.id)).toEqual(['finalize']);
-  });
-});
-
-describe('the first message of a role thread is its node\'s prompt, filled (M65 zz8f1kjj)', () => {
-  it('[section:zz8f1kjj] the builder of a portion: the unit, the portion, its scope, whether it is the last one', () => {
-    const first = renderRoleInstructions('builder', message(unit(), 'p1'));
-    expect(first).toContain('Budujesz porcję `p1` unitu `M65: the node graph`.');
-    expect(first).toContain('Cel: the run is a node graph');
-    expect(first).toContain('Zakres: the description');
-    expect(first).toContain('Ostatnia porcja unitu: false');
-    expect(first).toContain('"release": "2.1.122"');
-    expect(first).not.toMatch(/\{\{/);
-    expect(renderRoleInstructions('builder', message(unit(), 'p2'))).toContain('Ostatnia porcja unitu: true');
-  });
-
-  it('[section:zz8f1kjj] the engine\'s first pass of a unit (round 1) runs the builder of a portion, never the fixer', () => {
-    const first = unit({ round: 1 });
-    expect(nodeOfRole('builder', first)).toBe('builder');
-    const text = renderRoleInstructions('builder', message(first, 'p1'));
-    expect(text).toContain('Budujesz porcję `p1` unitu `M65: the node graph`.');
-    expect(text).toContain('Zakres: the description');
-    expect(text).not.toMatch(/\{\{/);
-    // A step `fix-<n>` of the whole assessment has no portion: its builder is the fixer.
-    expect(nodeOfRole('builder', { id: 'fix-1', round: 1 })).toBe('fixer');
-  });
-
-  it('[ac:ac-prompt-wezla-fixer-przebiegu-brief-im] [ac:ac-czerwony-check-po-porcjach-unitu-prze] a round of fixes runs the fixer\'s prompt with the findings of the previous pass, the check\'s among them', () => {
-    const step = unit({
-      round: 2,
-      findings: [
-        { from: 'check', text: 'npm run typecheck: src/a.ts(3,1): error TS2304' },
-        { from: 'verifier', text: 'src/b.ts:1 the endpoint is missing' },
-      ],
-    });
-    expect(nodeOfRole('builder', step)).toBe('fixer');
-    const text = renderRoleInstructions('builder', message(step));
-    expect(text).toContain('Poprawiasz unit `M65: the node graph` (przejście 1).');
-    expect(text).toContain('- npm run typecheck: src/a.ts(3,1): error TS2304');
-    expect(text).toContain('- src/b.ts:1 the endpoint is missing');
-    expect(text).not.toMatch(/\{\{/);
-  });
-
-  it('[section:zz8f1kjj] the verifier and reviewer name the unit\'s instance; the planner and auditor the run', () => {
-    expect(renderRoleInstructions('verifier', message(unit()))).toContain('`scope: u4`');
-    expect(renderRoleInstructions('reviewer', message(unit()))).toContain('Recenzujesz unit `M65: the node graph`.');
-    expect(renderRoleInstructions('planner', message(null))).toContain('przebieg `2-1-121-to-2-1-122`');
-    expect(renderRoleInstructions('auditor', message(null))).toContain('Audytujesz przebieg `2-1-121-to-2-1-122`.');
-  });
-
-  it('[section:zz8f1kjj] finalize names the brief\'s path; `all.nodes` and unknown paths stay for the engine', () => {
-    expect(renderNodePrompt(nodePrompt('finalize'), message(null))).toBe(
-      'Wywołaj `mark_brief_implemented` dla briefu `2-1-121-to-2-1-122.md`. Niczego poza tym nie zmieniaj.',
-    );
-    expect(renderNodePrompt('{{all.nodes.builder.deviations}} {{wave.title}}', message(null))).toBe('{{all.nodes.builder.deviations}} {{wave.title}}');
   });
 });

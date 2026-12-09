@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { workflowTemplatesRouter } from '../routes/workflow-templates.js';
 import { updateWorkflowDescription, workflowDescriptionHash } from '../workflow-description/workflow-description.js';
 import { CATALOG } from '../operations/catalog.js';
+import { registerCoreOperations } from '../operations/core-operations.js';
 import {
   buildWorkflowTemplateCatalog,
   EMPTY_WORKFLOW_DESCRIPTION,
@@ -110,6 +111,7 @@ describe('the template catalog (M66 lp42hwva)', () => {
   });
 
   it('both operations are catalog rows rendered on rest alone', () => {
+    registerCoreOperations();
     const list = CATALOG.require('list_workflow_templates');
     expect(list.scope).toBe('workspace');
     expect(list.channels.rest.kind).toBe('direct');

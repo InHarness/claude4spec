@@ -30,9 +30,13 @@ const description = (input: Record<string, unknown>, over: Record<string, unknow
   entry: 'work',
   nodes: {
     work: { type: 'context-agent', contextType: 'chat', prompt: 'Work.', result: { type: 'object', properties: {} } },
+    save: { type: 'commit', subject: 'work' },
     done: { type: 'end' },
   },
-  edges: [{ from: 'work', port: 'next', to: 'done' }],
+  edges: [
+    { from: 'work', port: 'next', to: 'save' },
+    { from: 'save', port: 'next', to: 'done' },
+  ],
   ...over,
 });
 
@@ -43,7 +47,13 @@ const DESCRIPTIONS: Record<string, Record<string, unknown>> = {
   'broken-flow': { $schema: 'nope' },
   'odd-flow': description(
     { kind: 'plans' },
-    { nodes: { work: { type: 'context-agent', contextType: 'no-such-context-type', prompt: 'Work.', result: { type: 'object', properties: {} } }, done: { type: 'end' } } },
+    {
+      nodes: {
+        work: { type: 'context-agent', contextType: 'no-such-context-type', prompt: 'Work.', result: { type: 'object', properties: {} } },
+        save: { type: 'commit', subject: 'work' },
+        done: { type: 'end' },
+      },
+    },
   ),
 };
 

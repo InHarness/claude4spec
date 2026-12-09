@@ -142,7 +142,10 @@ function registered(ctx: WorkflowToolsContext): { key: string; thread: WorkflowA
 
 /** The description of the pinned run: the port's read, else a draft run's copy; `null` when neither gives one. */
 async function descriptionOf(ctx: WorkflowToolsContext, file: WorkflowRunFile): Promise<WorkflowToolsDescription | null> {
-  const described = ctx.describe ? await ctx.describe(file) : null;
+  // The port that resolves the run's workflow description — not the entity engine's
+  // `describe`, which a transport may not call (discovery-core L9 guard).
+  const readDescription = ctx.describe;
+  const described = readDescription ? await readDescription(file) : null;
   if (described) return described;
   const copy = file.draft ? (file.description as Partial<WorkflowToolsDescription> | undefined) : undefined;
   return copy && copy.nodes && typeof copy.nodes === 'object' ? { inputs: copy.inputs ?? {}, nodes: copy.nodes } : null;

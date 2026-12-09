@@ -459,6 +459,9 @@ function modelErrors(desc: WorkflowDescription): Errors {
  * iteration of that body or of an ancestor's. A container whose body can end
  * with uncommitted work counts, in its parent, as a node that leaves work.
  */
+/** The ports whose missing edge is a `waiting` of the engine, not the end of the container (M66 `k9w6q5f0`). */
+const WAITING_PORTS_WITHOUT_EDGE: ReadonlySet<string> = new Set(['fail', 'exhausted', 'empty']);
+
 function commitErrors(desc: WorkflowDescription): Errors {
   const errs: Errors = [];
   const pathOfNode = new Map<string, string>();
@@ -513,6 +516,10 @@ function commitErrors(desc: WorkflowDescription): Errors {
       }
       for (const port of nodePorts(node)) {
         const to = edgeOf.get(`${id}\u0000${port}`);
+        // M66 `k9w6q5f0`: `fail` of `checks`, `exhausted` of `loop` and `empty` of `commit` without
+        // an edge make the run wait (checks-failed, max-rounds, no-changes): the path stops there
+        // and never leaves the container, so it carries no work out of it.
+        if (to === undefined && WAITING_PORTS_WITHOUT_EDGE.has(port)) continue;
         if (to === undefined || to === '@break' || to === '@continue') {
           if (after !== null && exitDirty === null) exitDirty = after;
           if (after !== null && kind === 'top') report(after, `node ${after} leaves changes on a path that ends the run without a commit`);

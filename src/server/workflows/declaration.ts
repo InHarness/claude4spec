@@ -24,7 +24,7 @@
  *  - akcje zamknięcia: `ponawiana` → `retried`, `jednorazowa` → `once`.
  */
 import type { RegistryRoot, RootRegistry } from '../roots/registry.js';
-import type { WorkflowGroup, WorkflowRunFile, WorkflowRunInput, WorkflowStep, WorkflowStepNode } from '../../shared/workflow-runs.js';
+import type { WorkflowRunFile, WorkflowRunInput } from '../../shared/workflow-runs.js';
 import type { WorkflowDescription, WorkflowSettingDeclaration } from './description.js';
 
 /**
@@ -77,13 +77,6 @@ export interface WorkflowStartContext {
    * `całe drzewo bez ignorowanych`.
    */
   remoteRunRecordsDir?: string | null;
-  /**
-   * Set only while the planning role re-divides a run after an answer to a
-   * reason whose effect is {@link WorkflowWaitingReason.answerEffect} `replan`:
-   * the steps already `committed`, which the new division keeps as they are.
-   * Absent — the first division of the run.
-   */
-  replan?: { committed: readonly WorkflowStep[] };
 }
 
 /** `Workflow` — name, input, commit repository and the run id rule. */
@@ -153,19 +146,6 @@ export interface WorkflowStartRefusal {
   check(ctx: WorkflowStartContext & { resume: boolean }): Promise<string | null> | string | null;
 }
 
-/**
- * What a role's message template is filled from: the run, the step the thread
- * works on (`null` for the planning role and a whole assessment), the part,
- * and the person's answer handed to this thread (`null` when there is none).
- */
-export interface WorkflowRoleMessageContext {
-  ctx: WorkflowStartContext;
-  file: WorkflowRunFile;
-  step: WorkflowStep | null;
-  partId?: string;
-  instruction: string | null;
-}
-
 /** `Źródło instrukcji` of a role. */
 export type WorkflowInstructionSource =
   | {
@@ -176,7 +156,7 @@ export type WorkflowInstructionSource =
        * Fills the template for one thread; absent — the template goes as it is.
        * The workflow names its own variables: the engine knows none of them.
        */
-      render?(message: WorkflowRoleMessageContext): string;
+      render?(message: { ctx: WorkflowStartContext; file: WorkflowRunFile; instruction: string | null }): string;
       /**
        * `true` when {@link render} puts the person's answer into the message
        * itself; the engine then does not append it again.
@@ -245,7 +225,7 @@ export interface WorkflowStepModel {
    * specification project) reads it here.
    */
   validatePlan(
-    steps: WorkflowStepNode[],
+    steps: readonly unknown[],
     ctx: WorkflowStartContext,
     result: Record<string, unknown>,
   ): WorkflowResultProblem[] | Promise<WorkflowResultProblem[]>;
@@ -277,13 +257,6 @@ export interface WorkflowStepRun {
    * (`grupa`, `krok`, a list or a comma-separated string of them).
    */
   gateLevels?(value: unknown): readonly WorkflowLevel[];
-  /**
-   * 2.1.122 (M66 `qkwk4tui`, the `question` of a `wait` node with `gate: true`): the question of
-   * the gate after `step` — after its group `group` when the gate stands at the level `grupa`,
-   * `null` at the level `krok`. The engine adds the two answers the gate takes (`approve`,
-   * `reject`). Absent — the engine's own question.
-   */
-  gateQuestion?(file: WorkflowRunFile, step: WorkflowStep, group: WorkflowGroup | null): string;
   /**
    * 2.1.122 (M65 `zz8f1kjj`, a `commit` node after the whole assessment): when present, the
    * whole assessment whose verdict led on (`dalej`) ends with its own commit — the run file with
@@ -355,12 +328,6 @@ export interface WorkflowWaitingReason {
   question: string;
   /** The effect of the answer, in one sentence (its execution belongs to the loop). */
   effect: string;
-  /**
-   * When the reason holds before a step enters `writing`: the loop then writes
-   * `waiting` with this reason and {@link question} instead of starting it.
-   * Absent — the loop never raises the reason by itself.
-   */
-  holdsBeforeStep?(ctx: WorkflowStartContext, file: WorkflowRunFile, step: WorkflowStep): Promise<boolean> | boolean;
   /**
    * 2.1.121 (M65 `6kzde6pu`): `true` when a role raises the reason itself, with
    * a role question that starts with the reason's name and a colon

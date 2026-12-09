@@ -34,7 +34,7 @@ import type { WorkflowStartProject } from './start.js';
 import { testWorkflowDescription, testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 
 const RUNS_DIR = '.claude4spec/workflow-runs';
-const RUN_ID = 'r1';
+const RUN_ID = 'a'; // the input's file name (M66 1rjdg8u6)
 const INPUT = { kind: 'plans', projectId: 'p', path: 'a.md' };
 
 const role = (name: string, kind: WorkflowRole['kind']): WorkflowRole => ({
@@ -64,20 +64,29 @@ const DECL: WorkflowDeclaration = {
 
 const agent = (prompt: string) => ({ type: 'context-agent', contextType: 'chat', prompt, result: { type: 'object', properties: {} } });
 
-/** The checks of kind `check`, then the end; `fail` has no edge. */
+/** The commit every path through `checks` reaches before `end` (M66 j50xaclv); with no change it leaves through `empty`. */
+const SAVE = { type: 'commit', subject: 'save' };
+
+/** The checks of kind `check`, then the commit and the end; `fail` has no edge. */
 const GATE = testWorkflowDescription(DECL, {
   entry: 'verify',
-  nodes: { verify: { type: 'checks', kind: 'check' }, done: { type: 'end', reason: 'green' } },
-  edges: [{ from: 'verify', port: 'pass', to: 'done' }],
+  nodes: { verify: { type: 'checks', kind: 'check' }, save: SAVE, done: { type: 'end', reason: 'green' } },
+  edges: [
+    { from: 'verify', port: 'pass', to: 'save' },
+    { from: 'save', port: 'next', to: 'done' },
+    { from: 'save', port: 'empty', to: 'done' },
+  ],
 });
 
-/** The checks of kind `setup`, then those of kind `check`, then the end. */
+/** The checks of kind `setup`, then those of kind `check`, then the commit and the end. */
 const SETUP_THEN_CHECK = testWorkflowDescription(DECL, {
   entry: 'prepare',
-  nodes: { prepare: { type: 'checks', kind: 'setup' }, verify: { type: 'checks', kind: 'check' }, done: { type: 'end', reason: 'green' } },
+  nodes: { prepare: { type: 'checks', kind: 'setup' }, verify: { type: 'checks', kind: 'check' }, save: SAVE, done: { type: 'end', reason: 'green' } },
   edges: [
     { from: 'prepare', port: 'pass', to: 'verify' },
-    { from: 'verify', port: 'pass', to: 'done' },
+    { from: 'verify', port: 'pass', to: 'save' },
+    { from: 'save', port: 'next', to: 'done' },
+    { from: 'save', port: 'empty', to: 'done' },
   ],
 });
 
@@ -87,12 +96,15 @@ const CHECKS_THEN_FIX = testWorkflowDescription(DECL, {
   nodes: {
     verify: { type: 'checks', kind: 'check' },
     fix: agent('Fix these:\n{{nodes.verify.findings}}'),
+    save: SAVE,
     done: { type: 'end', reason: 'fixed' },
   },
   edges: [
-    { from: 'verify', port: 'pass', to: 'done' },
+    { from: 'verify', port: 'pass', to: 'save' },
     { from: 'verify', port: 'fail', to: 'fix' },
-    { from: 'fix', port: 'next', to: 'done' },
+    { from: 'fix', port: 'next', to: 'save' },
+    { from: 'save', port: 'next', to: 'done' },
+    { from: 'save', port: 'empty', to: 'done' },
   ],
 });
 
@@ -115,9 +127,14 @@ const FIX_LOOP = testWorkflowDescription(DECL, {
         ],
       },
     },
+    save: SAVE,
     done: { type: 'end', reason: 'green' },
   },
-  edges: [{ from: 'rounds', port: 'next', to: 'done' }],
+  edges: [
+    { from: 'rounds', port: 'next', to: 'save' },
+    { from: 'save', port: 'next', to: 'done' },
+    { from: 'save', port: 'empty', to: 'done' },
+  ],
 });
 
 const LINT = { id: 'lint', kind: 'check', run: 'npm run lint', timeoutSeconds: 60 };

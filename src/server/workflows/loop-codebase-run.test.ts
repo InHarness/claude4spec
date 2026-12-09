@@ -41,7 +41,7 @@ const RUN_PATH = `${RUN_ID}.json`;
 const CODEBASE_ID = 'codebase-app';
 const SPEC_ID = 'app-spec';
 /** The input comes from the spec project: the run file keeps that project's id. */
-const INPUT = { kind: 'brief', projectId: SPEC_ID, path: 'b.md' };
+const INPUT = { kind: 'briefs', projectId: SPEC_ID, path: `${RUN_ID}.md` };
 const QUESTION = 'Which module goes first?';
 const HANDOFF_KEYS = ['commits', 'conflicts', 'decisions', 'outcome', 'summary'];
 /** A report from the loop's exit carries `runState` too (M66 `6eai970x`). */
@@ -123,12 +123,6 @@ function db(): Database.Database {
 function deps(runTurn?: WorkflowLoopDeps['runTurn']): WorkflowLoopDeps {
   return {
     registry: new Map([[DECL.workflow.name, DECL]]),
-    git: {
-      changedPaths: async () => ({ status: 'clean' }),
-      commitPaths: async () => {
-        throw new Error('no commit is expected before the first role step');
-      },
-    } as unknown as WorkflowLoopDeps['git'],
     results: new PendingWorkflowResults(),
     memory: new WorkflowLoopMemory(),
     workflowThreads: {
@@ -163,6 +157,9 @@ beforeEach(() => {
   codeRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-codebase-'));
   fs.mkdirSync(path.join(codeRepo, RUNS_DIR), { recursive: true });
   gitIn('init', '-q');
+  gitIn('config', 'user.email', 't@example.com');
+  gitIn('config', 'user.name', 'Test');
+  gitIn('config', 'commit.gpgsign', 'false');
   fs.writeFileSync(path.join(codeRepo, 'README.md'), '# code\n');
   gitIn('add', 'README.md');
   gitIn('-c', 'user.email=t@example.com', '-c', 'user.name=Test', 'commit', '-q', '-m', 'initial');
@@ -198,12 +195,10 @@ describe('a run with the commit repository `kod` lives in the Codebase project i
     expect(turns).toHaveLength(1);
     expect(turns[0]!.thread).toMatchObject({
       parentThreadId: started.threadId,
-      workflowStepPin: { runPath: RUN_PATH, role: 'planner' },
+      workflowStepPin: { runPath: RUN_PATH, node: 'work', path: 'work' },
     });
     // The parent is a thread of the Codebase project's database.
     expect(codebaseChat.getThreadKind(started.threadId)).toBe('workflow');
-    // The role learns that its input is read in the input's project.
-    expect(turns[0]!.prompt).toContain(SPEC_ID);
   });
 });
 
@@ -240,6 +235,8 @@ describe('the report of a run in the shape of the runner\'s handoff (M66 6eai970
   it('[ac:ac-przebieg-w-stanie-interrupted-daje-ra] a run in `interrupted` gives a report with `outcome: partial`, its commits read from the code repository', async () => {
     const started = await startWorkflowRun(codebaseProject(), { kind: 'new', workflowProject: 'code-flow', input: INPUT }, deps(askingTurn));
     await started.run;
+    // The `waiting` of the question is a run commit already (M66 `g7e2ozoz`).
+    const waitingSha = gitIn('rev-parse', 'HEAD').trim();
     // A commit of the run in the code repository, found by its trailer.
     fs.writeFileSync(path.join(codeRepo, 'src.ts'), 'export {};\n');
     gitIn('add', 'src.ts');
@@ -250,7 +247,8 @@ describe('the report of a run in the shape of the runner\'s handoff (M66 6eai970
     // No error of a loop in this process: the interrupted run is `partial`, not `failed`.
     const report = await workflowRunReportOf(REPORT_DESC, file, 'interrupted', codeRepo, new WorkflowLoopMemory());
     expect(Object.keys(report).sort()).toEqual(EXIT_KEYS);
-    expect(report).toMatchObject({ outcome: 'partial', commits: [sha] });
+    // Every commit of the run since its base, oldest first.
+    expect(report).toMatchObject({ outcome: 'partial', commits: [waitingSha, sha] });
     expect(report.summary).toContain('interrupted');
   });
 

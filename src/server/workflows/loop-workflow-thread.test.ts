@@ -35,7 +35,7 @@ import { testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 const RUNS_DIR = '.claude4spec/workflow-runs';
 const RUN_ID = 'r1';
 const RUN_PATH = `${RUN_ID}.json`;
-const INPUT = { kind: 'plan', projectId: 'p', path: 'a.md' };
+const INPUT = { kind: 'plans', projectId: 'p', path: `${RUN_ID}.md` };
 
 const role = (name: string, kind: WorkflowRole['kind']): WorkflowRole => ({
   name,
@@ -96,13 +96,7 @@ const threads = (): WorkflowThreadPort => ({
 function deps(): WorkflowLoopDeps {
   return {
     registry: new Map([[DECL.workflow.name, DECL]]),
-    // The tree is clean and the project has no `commitProject`: no start commit, and the precondition holds.
-    git: {
-      changedPaths: async () => ({ status: 'clean' }),
-      commitPaths: async () => {
-        throw new Error('no commit is expected before the first role step');
-      },
-    } as unknown as WorkflowLoopDeps['git'],
+    // Real git: the project has no `commitProject`, so no start commit; a `waiting` is committed (M66 `g7e2ozoz`).
     results: new PendingWorkflowResults(),
     memory: new WorkflowLoopMemory(),
     workflowThreads: threads(),
@@ -127,6 +121,9 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-thread-'));
   fs.mkdirSync(path.join(dir, RUNS_DIR), { recursive: true });
   gitIn('init', '-q');
+  gitIn('config', 'user.email', 't@example.com');
+  gitIn('config', 'user.name', 'Test');
+  gitIn('config', 'commit.gpgsign', 'false');
   fs.writeFileSync(path.join(dir, 'README.md'), '# demo\n');
   gitIn('add', 'README.md');
   gitIn('-c', 'user.email=t@example.com', '-c', 'user.name=Test', 'commit', '-q', '-m', 'initial');
@@ -195,7 +192,7 @@ describe('the role steps run in workflow sub-threads (M66 4wjznbrz)', () => {
     expect(turn!.thread).toMatchObject({
       contextType: 'chat',
       parentThreadId: started.threadId,
-      workflowStepPin: { runPath: RUN_PATH, role: 'planner' },
+      workflowStepPin: { runPath: RUN_PATH, node: 'work', path: 'work' },
     });
     expect(turn!.disableBackgroundTasks).toBe(true);
   });
@@ -220,8 +217,8 @@ describe('a role question in the turn (M66 4wjznbrz, 2cfcivj6)', () => {
     // One turn, never a nudge; every role turn asks the question to end it.
     expect(turns).toHaveLength(1);
     expect(turns[0]!.endTurnOnQuestion).toBe(true);
-    const file = JSON.parse(runFileText()) as { waiting: { reason: string; question: string; at: { step: string } } };
-    expect(file.waiting).toMatchObject({ reason: 'role-question', question: QUESTION, at: { step: 'plan' } });
+    const file = JSON.parse(runFileText()) as { waiting: { reason: string; question: string; at: string } };
+    expect(file.waiting).toMatchObject({ reason: 'role-question', question: QUESTION, at: 'work' });
   });
 
   it('the answer runs the step again in a fresh sub-thread, with the question and the answer as its instruction', async () => {
@@ -243,7 +240,7 @@ describe('a role question in the turn (M66 4wjznbrz, 2cfcivj6)', () => {
     expect(turns).toHaveLength(1);
     const [turn] = turns;
     // A fresh sub-thread of the same workflow thread, never the one that asked.
-    expect(turn!.thread).toMatchObject({ parentThreadId: first.threadId, workflowStepPin: { runPath: RUN_PATH, role: 'planner' } });
+    expect(turn!.thread).toMatchObject({ parentThreadId: first.threadId, workflowStepPin: { runPath: RUN_PATH, node: 'work', path: 'work' } });
     expect(turn!.prompt).toContain(QUESTION);
     expect(turn!.prompt).toContain('M05 first');
     const file = JSON.parse(runFileText()) as { decisions: Array<Record<string, unknown>> };
@@ -253,8 +250,7 @@ describe('a role question in the turn (M66 4wjznbrz, 2cfcivj6)', () => {
 
 describe('ensureWorkflowThread', () => {
   const admitted = (id = RUN_ID) => ({
-    decl: DECL,
-    file: newWorkflowRunFile({ id, workflow: 'demo-flow', input: INPUT, createdBy: 'user', baseSha: 'a'.repeat(40), settings: {} }),
+    file: newWorkflowRunFile({ id, workflowProject: 'demo-flow', input: INPUT, createdBy: 'user', baseSha: 'a'.repeat(40), settings: {} }),
   });
 
   it('founds a thread once per run, then finds it; another run gets its own', () => {

@@ -16,8 +16,7 @@ import {
   type WorkflowDescriptionEdge,
   type WorkflowDescriptionNode,
 } from '../workflows/description.js';
-import { BRIEF_IMPLEMENTATION_DESCRIPTION, briefGateQuestion, unitCommitEmptyLeadsOn } from './workflow.js';
-import type { WorkflowRunFile, WorkflowStep } from '../../shared/workflow-runs.js';
+import { BRIEF_IMPLEMENTATION_DESCRIPTION, unitCommitEmptyLeadsOn } from './workflow.js';
 
 const D = BRIEF_IMPLEMENTATION_DESCRIPTION;
 
@@ -121,10 +120,10 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
   });
 
   it('[ac:ac-przy-implementation-gates-unit-przebi-2] the engine asks a gate with the question of its node, unit or wave', () => {
-    const step = { id: 'u1', title: 'M65: the gate', fields: {}, status: 'committed', round: 1, baseSha: null, result: null, findings: [] } as WorkflowStep;
-    const file = {} as WorkflowRunFile;
-    expect(briefGateQuestion(file, step, null)).toBe('Unit `M65: the gate` zacommitowany. Wdrażać dalej?');
-    expect(briefGateQuestion(file, step, { id: 'w1', title: 'Engine', fields: {}, steps: [step] })).toBe('Fala `Engine` zacommitowana. Wdrażać dalej?');
+    // 2.1.129: the graph executor renders the `question` of the wait node itself (`renderTemplate`).
+    const gate = (id: string) => describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === id)?.node;
+    expect(gate('unitGate')).toMatchObject({ type: 'wait', gate: true, question: 'Unit `{{unit.title}}` zacommitowany. Wdrażać dalej?' });
+    expect(gate('waveGate')).toMatchObject({ type: 'wait', gate: true, question: 'Fala `{{wave.title}}` zacommitowana. Wdrażać dalej?' });
   });
 
   it('[section:bfkmw9v8] the fix loop starts every pass at checks; a red check reruns through the fixer, not a wait', () => {

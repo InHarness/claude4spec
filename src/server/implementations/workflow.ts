@@ -61,13 +61,7 @@
  *    neither.
  */
 import path from 'node:path';
-import {
-  workflowStepsInOrder,
-  type WorkflowGroup,
-  type WorkflowRunFile,
-  type WorkflowRunInput,
-  type WorkflowStep,
-} from '../../shared/workflow-runs.js';
+import type { WorkflowRunFile, WorkflowRunInput } from '../../shared/workflow-runs.js';
 import type { WorkflowLevel, WorkflowStartContext } from '../workflows/declaration.js';
 import { describedNodes, type WorkflowDescription } from '../workflows/description.js';
 import BRIEF_IMPLEMENTATION_DESCRIPTION_FILE from './brief-implementation.json' with { type: 'json' };
@@ -189,35 +183,7 @@ export function unitCommitEmptyLeadsOn(desc: WorkflowDescription = BRIEF_IMPLEME
 export const UNIT_GATE_NODE = 'unitGate';
 export const WAVE_GATE_NODE = 'waveGate';
 
-/** The `question` of a gate node of the description (nested in `waves`/`units`), by id. */
-function describedGateQuestion(id: string): string {
-  const found = describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === id);
-  const question = found?.node.type === 'wait' ? found.node.question : undefined;
-  if (typeof question !== 'string') throw new Error(`brief-implementation: the description has no gate node ${id} with a question`);
-  return question;
-}
-
-/**
- * 2.1.122 (M65 `zz8f1kjj`, M66 `qkwk4tui`): the question of a gate — the `question` of the node
- * `unitGate` (`{{unit.title}}`) or, after the last unit of a wave, `waveGate` (`{{wave.title}}`);
- * the engine adds the answers `approve` and `reject`.
- */
-export function briefGateQuestion(_file: WorkflowRunFile, step: WorkflowStep, group: WorkflowGroup | null): string {
-  const template = describedGateQuestion(group ? WAVE_GATE_NODE : UNIT_GATE_NODE);
-  const unitTitle = step.title?.trim() || step.id;
-  const waveTitle = group ? group.title?.trim() || group.id : '';
-  return template.replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (whole, p: string) =>
-    p === 'unit.title' ? unitTitle : p === 'wave.title' ? waveTitle : whole,
-  );
-}
-
 // ── Zakres commitu ────────────────────────────────────────────────────────────
-
-/** `Temat`: the unit's title. */
-export function briefImplementationSubject(file: WorkflowRunFile, stepId: string): string {
-  const step = workflowStepsInOrder(file.steps).find((s) => s.id === stepId);
-  return step?.title?.trim() || stepId;
-}
 
 // ── Raport ────────────────────────────────────────────────────────────────────
 
@@ -282,40 +248,6 @@ export function auditorVerdictOf(result: Record<string, unknown> | null | undefi
   return { verdict: result.verdict, findings };
 }
 
-/**
- * `Raport` → `decisions` (M65 `1wchm3xq`, 2.1.121; 2.1.122: the description's
- * `outputs.decisions`, the deviations of the builder and the fixer): the patches
- * filed in the units the verifier accepted — the `deviations` of the accepted
- * result of every committed unit (a unit commits only after its assessments
- * let it through), in plan order, one line each:
- * `<unit>: <kind> — <description> (patch <path> at <spec>@<release>)`, or
- * `(not filed)` when filing failed — and then the auditor's verdict. The
- * person's answers (the file's `decisions[]`) are not read.
- */
-export function briefImplementationReportDecisions(file: WorkflowRunFile): string[] {
-  const patches = workflowStepsInOrder(file.steps)
-    .filter((s) => s.status === 'committed')
-    .flatMap((s) =>
-      nodeDeviationsOf(s.result).map((d) => {
-        const where = d.specProject && d.release ? ` at ${d.specProject}@${d.release}` : '';
-        return `${s.id}: ${d.kind} — ${d.description} (${d.patchPath ? `patch ${d.patchPath}${where}` : `not filed${where}`})`;
-      }),
-    );
-  const audit = auditorVerdictOf(file.wholeResult);
-  return audit ? [...patches, `${AUDITOR_ROLE}: ${audit.verdict}`] : patches;
-}
-
-/**
- * `Raport` → `conflicts` (M65 `1wchm3xq`, 2.1.121): at the auditor's
- * `incomplete`, what it found missing (its `findings[]`), because the brief
- * stays pending and the report says why; empty otherwise.
- */
-export function briefImplementationReportConflicts(file: WorkflowRunFile): string[] {
-  const audit = auditorVerdictOf(file.wholeResult);
-  if (!audit || audit.verdict !== 'incomplete') return [];
-  return audit.findings.length > 0 ? audit.findings : [`${AUDITOR_ROLE}: the brief is not realised in full`];
-}
-
 // ── Zamknięcie ───────────────────────────────────────────────────────────────
 
 /** The `commit` and `end` nodes of the description read here. */
@@ -342,9 +274,4 @@ export const INCOMPLETE_END_REASON: string = (() => {
   const reason = describedNode(INCOMPLETE_END_NODE).reason;
   return typeof reason === 'string' ? reason : 'incomplete';
 })();
-
-/** The `endReason` at closing: `incomplete` after the auditor's verdict `incomplete`. */
-export function briefImplementationEndReason(file: WorkflowRunFile): string | null {
-  return auditorVerdictOf(file.wholeResult)?.verdict === 'incomplete' ? INCOMPLETE_END_REASON : null;
-}
 

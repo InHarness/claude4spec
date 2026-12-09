@@ -1,13 +1,13 @@
 /**
  * 2.1.116 — M66 (Workflow Runs): the waiting and the resume of a run.
  *
- *  - `g7e2ozoz`: every `waiting` that does not enter a step commit is
- *    committed right after it is written — the run file alone, in its durable
- *    layer with `waiting` and `decisions`, trailer `C4s-Step: waiting`;
+ *  - `g7e2ozoz`: every `waiting` is committed right after it is written —
+ *    the run file alone, in its durable layer with `waiting` and `decisions`,
+ *    trailer `C4s-Step: waiting`;
  *  - `1pt9rpzs`, `2cfcivj6`: a resume on another machine (a fresh clone, the
- *    next Remote Run) starts from the run's last commit and restarts the first
- *    step that is not `committed` in a fresh sub-thread, with the answer as its
- *    instruction, at every reason;
+ *    next Remote Run) starts from the run's last commit and repeats from its
+ *    start the iteration of the container the waiting instance lies in, in a
+ *    fresh sub-thread, with the answer as its instruction, at every reason;
  *  - `surkms5e`, `1rjdg8u6`: HEAD may be a descendant of the run's last commit
  *    whose commits touch none of the run's files (2.1.121: the run file and
  *    the files the run's commits changed since `baseSha`, the start commit aside);
@@ -27,20 +27,23 @@ import { runMigrations } from '../db/migrate.js';
 import { ChatService } from '../services/chat.js';
 import { createWorkflowThread, type OpenThreadAndRunTurnInput, type OpenThreadAndRunTurnResult } from '../services/server-turn.js';
 import { homeRunsDir } from '../workspace/home-workspace.js';
-import { STEP_PLAN, STEP_START, STEP_WAITING, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile } from '../../shared/workflow-runs.js';
+import { STEP_START, STEP_WAITING, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
 import { PendingWorkflowResults } from './role-results.js';
 import { newWorkflowRunFile, readWorkflowRunFile, writeWorkflowRunFile } from './run-file.js';
 import { resetLoopLocksForTests } from './run-state.js';
 import { WorkflowStartRefusalError, type WorkflowStartProject } from './start.js';
-import { testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
+import { TEST_WORKFLOW_RELEASE, TEST_WORKFLOW_RELEASE_SHA, testWorkflowDescription, testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 
 const RUNS_DIR = '.claude4spec/workflow-runs';
 const RUN_ID = 'r1';
 const RUN_FILE = `${RUNS_DIR}/${RUN_ID}.json`;
-const INPUT = { kind: 'brief', projectId: 'app-spec', path: 'b.md' };
+const INPUT = { kind: 'briefs', projectId: 'app-spec', path: `${RUN_ID}.md` };
 const ANSWER = 'Split the step in two and go on.';
+/** The instance paths of the description below. */
+const BUILDER_AT = 'steps[0]/rounds[0]/builder';
+const ROUNDS_AT = 'steps[0]/rounds';
 
 const role = (name: string, kind: WorkflowRole['kind']): WorkflowRole => ({
   name,
@@ -66,6 +69,40 @@ const DECL: WorkflowDeclaration = {
   report: { kind: 'own', decisions: () => [], conflicts: () => [] },
   settingsFields: [],
 };
+
+const agent = (prompt: string, properties: Record<string, unknown> = {}) => ({ type: 'context-agent', contextType: 'chat', prompt, result: { type: 'object', properties } });
+
+/**
+ * The planner lists the steps and its plan is committed; each step runs the
+ * builder in a loop of rounds, then the step's commit.
+ */
+const DESCRIPTION = testWorkflowDescription(DECL, {
+  entry: 'planner',
+  nodes: {
+    planner: agent('Plan the brief.', { steps: { type: 'array', items: { type: 'string' } } }),
+    planCommit: { type: 'commit', subject: 'Plan of {{run.id}}' },
+    steps: {
+      type: 'forEach',
+      items: 'nodes.planner.steps',
+      as: 'step',
+      body: {
+        entry: 'rounds',
+        nodes: {
+          rounds: { type: 'loop', max: 2, body: { entry: 'builder', nodes: { builder: agent('Build {{step}}.') }, edges: [{ from: 'builder', port: 'next', to: '@break' }] } },
+          save: { type: 'commit', subject: 'step {{step}}' },
+        },
+        edges: [{ from: 'rounds', port: 'next', to: 'save' }],
+      },
+    },
+    done: { type: 'end' },
+  },
+  edges: [
+    { from: 'planner', port: 'next', to: 'planCommit' },
+    { from: 'planCommit', port: 'next', to: 'steps' },
+    { from: 'planCommit', port: 'empty', to: 'steps' },
+    { from: 'steps', port: 'next', to: 'done' },
+  ],
+});
 
 let repo: string;
 let chatDb: Database.Database;
@@ -102,7 +139,7 @@ function project(dir = repo): WorkflowStartProject {
     capabilities: { has: () => true },
     repoRootFor: (repository) => (repository === 'code' ? dir : null),
     readSetting: () => undefined,
-    workflowSource: testWorkflowSource([DECL]),
+    workflowSource: testWorkflowSource([DECL], { [DECL.workflow.name]: DESCRIPTION }),
     remoteRunRecordsDir: () => homeRunsDir(dir),
   };
 }
@@ -126,28 +163,33 @@ function deps(turn?: (input: OpenThreadAndRunTurnInput) => Promise<OpenThreadAnd
 }
 
 /**
- * A planned run, its plan committed: `s1` and `s2` pending. With `waiting`, a
- * commit `waiting` of the run file follows, carrying that `waiting` — the
- * history a run that waited leaves for a fresh clone.
+ * A planned run: the planner listed `s1` and `s2`, and its plan went in with
+ * the commit `planCommit` together with the run file, whose cursor stands on
+ * the `forEach` of the steps. With `waiting`, a commit `waiting` of the run
+ * file follows, carrying that `waiting` at its instance — the history a run
+ * that waited leaves for a fresh clone.
  */
 function plannedRun(waiting?: WorkflowRunFile['waiting']): void {
   const file = newWorkflowRunFile({
     id: RUN_ID,
-    workflow: DECL.workflow.name,
+    workflowProject: DECL.workflow.name,
+    source: { release: TEST_WORKFLOW_RELEASE, releaseSha: TEST_WORKFLOW_RELEASE_SHA },
     input: INPUT,
     createdBy: 'user',
     baseSha: gitIn('rev-parse', 'HEAD').trim(),
-    settings: { 'demo.maxRounds': 3 },
+    settings: {},
   });
-  file.steps = [
-    { id: 's1', fields: {}, status: 'pending', round: 0, baseSha: null, result: null, findings: [] },
-    { id: 's2', fields: {}, status: 'pending', round: 0, baseSha: null, result: null, findings: [] },
-  ];
+  file.nodes.planner = { status: 'done', result: { steps: ['s1', 's2'] } };
+  file.nodes.planCommit = { status: 'done' };
+  file.nodes.steps = { status: 'running', items: ['s1', 's2'] };
+  file.cursor = 'steps';
+  fs.writeFileSync(path.join(repo, 'plan.md'), '# plan\n');
   writeWorkflowRunFile(runsRootAbs(), file);
-  gitIn('add', RUNS_DIR);
-  gitIn('commit', '-q', '-m', `Plan of workflow run ${RUN_ID}`, '-m', `${TRAILER_WORKFLOW_RUN}: ${RUN_ID}\n${TRAILER_STEP}: ${STEP_PLAN}`);
+  gitIn('add', 'plan.md', RUNS_DIR);
+  gitIn('commit', '-q', '-m', `Plan of ${RUN_ID}`, '-m', `${TRAILER_WORKFLOW_RUN}: ${RUN_ID}\n${TRAILER_STEP}: planCommit`);
   if (!waiting) return;
   file.waiting = waiting;
+  file.cursor = waiting.at;
   writeWorkflowRunFile(runsRootAbs(), file);
   gitIn('add', RUNS_DIR);
   gitIn('commit', '-q', '-m', `Waiting of workflow run ${RUN_ID}`, '-m', `${TRAILER_WORKFLOW_RUN}: ${RUN_ID}\n${TRAILER_STEP}: ${STEP_WAITING}`);
@@ -203,13 +245,14 @@ describe('the commit `waiting` (M66 g7e2ozoz)', () => {
     expect(message).toContain(`${TRAILER_STEP}: ${STEP_WAITING}`);
     expect(gitIn('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean)).toEqual([RUN_FILE]);
 
-    // The committed file carries the `waiting`, in the durable layer: the step in progress is `pending` there.
+    // The committed file carries the `waiting`, in the durable layer: the instance in progress is not there.
     const committed = committedRunFile();
-    expect(committed.waiting).toMatchObject({ reason: 'role-question', question: 'Which module owns the parser?', at: { step: 's1' } });
-    expect((committed.steps[0] as { status: string }).status).toBe('pending');
+    expect(committed.waiting).toMatchObject({ reason: 'role-question', question: 'Which module owns the parser?', at: BUILDER_AT });
+    expect(committed.nodes[BUILDER_AT]).toBeUndefined();
+    expect(committed.nodes.steps).toEqual({ status: 'running', items: ['s1', 's2'] });
     // The working layer stays in the tree for a resume on this machine.
     const working = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
-    expect((working.steps[0] as { status: string }).status).toBe('writing');
+    expect(working.nodes[BUILDER_AT]?.status).toBe('running');
     expect(working.waiting?.reason).toBe('role-question');
   });
 
@@ -238,33 +281,35 @@ describe('a resume in a fresh clone (M66 2cfcivj6, 1pt9rpzs)', () => {
     return clone;
   }
 
-  it('[ac:ac-wznowienie-z-odpowiedzia-przebiegu-cz] an answer to `unclear-state`, in a fresh clone with the run\'s last commit, restarts the step `at` with the answer as its instruction', async () => {
-    plannedRun({ at: { step: 's1' }, since: new Date().toISOString(), reason: 'unclear-state', question: 'HEAD moved. Take it as expected?' });
+  it('[ac:ac-wznowienie-z-odpowiedzia-przebiegu-cz] an answer to `unclear-state`, in a fresh clone with the run\'s last commit, restarts the iteration of the instance `at` with the answer as its instruction', async () => {
+    plannedRun({ at: BUILDER_AT, since: new Date().toISOString(), reason: 'unclear-state', question: 'HEAD moved. Take it as expected?' });
     const clone = cloneOf();
     const cloneChat = newChat();
     const started = await startWorkflowRun(project(clone), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps(undefined, cloneChat));
     await started.run;
-    // The step `at` restarted: the writing role's turn in a fresh sub-thread of step s1, the answer in its prompt.
+    // The iteration of `at` restarted: the builder's turn in a fresh sub-thread of step s1, the answer in its prompt.
     expect(turns.length).toBeGreaterThan(0);
     const first = turns[0]!;
-    expect(first.thread).toMatchObject({ workflowStepPin: { runPath: `${RUN_ID}.json`, role: 'builder', stepId: 's1' } });
+    expect(first.thread).toMatchObject({ workflowStepPin: { runPath: `${RUN_ID}.json`, node: 'builder', path: BUILDER_AT } });
     expect(first.thread).not.toHaveProperty('threadId');
     expect(first.prompt).toContain(ANSWER);
     // The answer is a decision of the run.
     const file = readWorkflowRunFile(runsRootAbs(clone), RUN_ID)!;
-    expect(file.decisions).toEqual([expect.objectContaining({ reason: 'unclear-state', answer: ANSWER, at: { step: 's1' } })]);
+    expect(file.decisions).toEqual([expect.objectContaining({ reason: 'unclear-state', answer: ANSWER, at: BUILDER_AT })]);
   });
 
-  it('[section:2cfcivj6] an answer to `max-rounds` in a fresh clone restarts the first step not `committed` with the answer as its instruction, not as a finding', async () => {
-    plannedRun({ at: { step: 's1' }, since: new Date().toISOString(), reason: 'max-rounds', question: 'The limit of rounds is reached. How to go on?' });
+  it('[section:2cfcivj6] an answer to `max-rounds` in a fresh clone restarts the iteration of the loop with the answer as its instruction, not as a finding', async () => {
+    plannedRun({ at: ROUNDS_AT, since: new Date().toISOString(), reason: 'max-rounds', question: 'The limit of rounds is reached. How to go on?' });
     const clone = cloneOf();
     const started = await startWorkflowRun(project(clone), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps(undefined, newChat()));
     await started.run;
-    expect(turns[0]!.thread).toMatchObject({ workflowStepPin: { stepId: 's1' } });
+    expect(turns[0]!.thread).toMatchObject({ workflowStepPin: { node: 'builder', path: BUILDER_AT } });
     expect(turns[0]!.prompt).toContain(ANSWER);
-    const s1 = readWorkflowRunFile(runsRootAbs(clone), RUN_ID)!.steps[0] as { findings: unknown[]; round: number };
-    expect(s1.findings).toEqual([]);
-    expect(s1.round).toBe(1);
+    // The step's iteration starts from its beginning: the loop's first pass, with no finding.
+    const file = readWorkflowRunFile(runsRootAbs(clone), RUN_ID)!;
+    expect(file.nodes[ROUNDS_AT]).toMatchObject({ status: 'running', round: 0, repeats: 0 });
+    expect(file.nodes[ROUNDS_AT]!.findings).toBeUndefined();
+    expect(file.decisions).toEqual([expect.objectContaining({ reason: 'max-rounds', answer: ANSWER, at: ROUNDS_AT })]);
   });
 });
 
@@ -278,9 +323,9 @@ describe('the HEAD rule (M66 surkms5e, 1rjdg8u6)', () => {
     gitIn('commit', '-q', '-m', 'Run record run-1');
     const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
     await started.run;
-    // The step's precondition held too: the writing role's turn was ordered.
+    // The node's precondition held too: the builder's turn was ordered.
     expect(turns).toHaveLength(1);
-    expect(turns[0]!.thread).toMatchObject({ workflowStepPin: { stepId: 's1' } });
+    expect(turns[0]!.thread).toMatchObject({ workflowStepPin: { node: 'builder', path: BUILDER_AT } });
   });
 
   it('[ac:ac-wznowienie-z-head-ktory-nad-ostatnim-3] a resume with HEAD whose commits above the run\'s last commit change only files the run never committed does not give `409 WORKFLOW_HEAD_MOVED`', async () => {
@@ -292,17 +337,17 @@ describe('the HEAD rule (M66 surkms5e, 1rjdg8u6)', () => {
     gitIn('commit', '-q', '-m', 'outside the run');
     const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
     await started.run;
-    // The step's precondition held too: the writing role's turn was ordered.
+    // The node's precondition held too: the builder's turn was ordered.
     expect(turns).toHaveLength(1);
   });
 
   it('[ac:ac-wznowienie-z-head-ktory-nad-ostatnim-4] a resume with HEAD whose commit above the run\'s last commit changes only a file the start commit brought in does not give `WORKFLOW_HEAD_MOVED`', async () => {
     // The start commit of the run: the project's uncommitted brief, before `baseSha`.
-    fs.writeFileSync(path.join(repo, 'b.md'), '# brief\n');
-    gitIn('add', 'b.md');
+    fs.writeFileSync(path.join(repo, INPUT.path), '# brief\n');
+    gitIn('add', INPUT.path);
     gitIn('commit', '-q', '-m', `Start of workflow run ${RUN_ID}`, '-m', `${TRAILER_WORKFLOW_RUN}: ${RUN_ID}\n${TRAILER_STEP}: ${STEP_START}`);
     plannedRun();
-    fs.writeFileSync(path.join(repo, 'b.md'), '# brief, edited after the start\n');
+    fs.writeFileSync(path.join(repo, INPUT.path), '# brief, edited after the start\n');
     gitIn('commit', '-q', '-am', 'edit of the brief');
     const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
     await started.run;
@@ -311,10 +356,10 @@ describe('the HEAD rule (M66 surkms5e, 1rjdg8u6)', () => {
 
   it('[ac:ac-wznowienie-z-head-ktory-nad-ostatnim-2] a resume with HEAD that has, above the run\'s last commit, a commit changing a file the run committed earlier gives `409 WORKFLOW_HEAD_MOVED`', async () => {
     plannedRun();
-    // A step commit of the run: src.ts is a file of the run from here on.
+    // A commit node's commit of the run: src.ts is a file of the run from here on.
     fs.writeFileSync(path.join(repo, 'src.ts'), 'export {};\n');
     gitIn('add', 'src.ts');
-    gitIn('commit', '-q', '-m', 'step', '-m', `${TRAILER_WORKFLOW_RUN}: ${RUN_ID}\n${TRAILER_STEP}: s1`);
+    gitIn('commit', '-q', '-m', 'step', '-m', `${TRAILER_WORKFLOW_RUN}: ${RUN_ID}\n${TRAILER_STEP}: steps[0]/save`);
     fs.writeFileSync(path.join(repo, 'src.ts'), 'export const x = 1;\n');
     gitIn('commit', '-q', '-am', 'outside the run');
     const err = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps()).then(

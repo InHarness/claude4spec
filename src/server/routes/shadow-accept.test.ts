@@ -865,7 +865,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     await expectUntouched(res, 'ACCEPT_DIRTY', before, dbBefore);
   });
 
-  it('[ac:ac-cien-zmieniajacy-plik-poza-korzeniami-2] a shadow changing a file outside the roots of the repository's projects → 409 ACCEPT_OUTSIDE_PROJECTS', async () => {
+  it('[ac:ac-cien-zmieniajacy-plik-poza-korzeniami-2] a shadow changing a file outside the roots of the repository\'s projects → 409 ACCEPT_OUTSIDE_PROJECTS', async () => {
     tip = await shadow('run-1/spec', c1, () => {
       write('pages/a.md', '# A\n\nA shadow\n');
       write('src/app.ts', 'export {};\n');

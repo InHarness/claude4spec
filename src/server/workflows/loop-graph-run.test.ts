@@ -35,7 +35,7 @@ import type { WorkflowStartProject } from './start.js';
 import { TEST_WORKFLOW_RELEASE, TEST_WORKFLOW_RELEASE_SHA, testWorkflowDescription, testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 
 const RUNS_DIR = '.claude4spec/workflow-runs';
-const RUN_ID = 'r1';
+const RUN_ID = 'a'; // the input's file name (M66 1rjdg8u6)
 const RUN_FILE = `${RUNS_DIR}/${RUN_ID}.json`;
 const INPUT = { kind: 'plans', projectId: 'p', path: 'a.md' };
 
@@ -74,13 +74,15 @@ const WAIT_DESCRIPTION = testWorkflowDescription(DECL, {
   edges: [{ from: 'ask', port: 'answer', to: 'done' }],
 });
 
-/** Two agents of one iteration (the top-level graph): `first`, then `second`. */
+/** Two agents of one iteration (the top-level graph): `first`, then `second`, then their commit (M66 j50xaclv). */
 const TWO_AGENTS = testWorkflowDescription(DECL, {
   entry: 'first',
-  nodes: { first: agent('First.'), second: agent('Second.'), done: { type: 'end' } },
+  nodes: { first: agent('First.'), second: agent('Second.'), save: { type: 'commit', subject: 'Save the work' }, done: { type: 'end' } },
   edges: [
     { from: 'first', port: 'next', to: 'second' },
-    { from: 'second', port: 'next', to: 'done' },
+    { from: 'second', port: 'next', to: 'save' },
+    { from: 'save', port: 'next', to: 'done' },
+    { from: 'save', port: 'empty', to: 'done' },
   ],
 });
 

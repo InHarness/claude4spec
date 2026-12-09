@@ -36,7 +36,7 @@ import type { WorkflowStartProject } from './start.js';
 import { testWorkflowDescription, testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 
 const RUNS_DIR = '.claude4spec/workflow-runs';
-const RUN_ID = 'r1';
+const RUN_ID = 'b'; // the input's file name (M66 1rjdg8u6)
 const RUN_FILE = `${RUNS_DIR}/${RUN_ID}.json`;
 const INPUT = { kind: 'brief', projectId: 'app-spec', path: 'b.md' };
 const SAVE_PATH = 'rounds[0]/save';

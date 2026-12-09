@@ -1,15 +1,17 @@
 /**
- * 2.1.122 — M66 (Workflow Runs) `st109le9`, `qkwk4tui`, `2cfcivj6`, as M65 `zz8f1kjj` uses them:
- *  - the whole assessment that led on ends with its own commit (`wholeAssessmentCommit`, the node
- *    `auditCommit` of `brief-implementation`);
- *  - the context agent that closes the work (`closing.finalRole`, the node `finalize`) runs after
- *    the verdict that lets it, its change enters the close commit under the declaration's subject
- *    (the node `closeCommit`); an operation it did not do is `waiting: no-changes`;
- *  - the run ends with the declaration's `endReason` (`incomplete`), and a rejected gate ends it
- *    with `endReason: stopped-at-gate`.
+ * 2.1.129 — M66 (Workflow Runs) `st109le9`, `qkwk4tui`, `2cfcivj6`, `g7e2ozoz`, as M65 `zz8f1kjj`
+ * uses them in the graph of `brief-implementation`:
+ *  - the auditor's commit (`auditCommit`) leaves through `empty` when the auditor changed no
+ *    file — no commit, the run goes on;
+ *  - the context agent that closes the work (the node `finalize`) runs after the verdict that
+ *    lets it (`complete`), and its change enters the commit node after it (`closeCommit`,
+ *    `Brief <path> implemented`); an operation it did not do is `waiting: no-changes`, whose
+ *    answer runs it again in a fresh sub-thread;
+ *  - the run ends with the `reason` of its `end` node (`incomplete`), and a rejected gate (a
+ *    `wait` node with `gate: true`) ends it at the `end` node `stopped-at-gate`.
  *
  * The loop runs for real over a temporary code repository with real git and an in-memory thread
- * store; the role turns are stubs.
+ * store; the agent turns are stubs.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
@@ -20,20 +22,21 @@ import path from 'node:path';
 import { runMigrations } from '../db/migrate.js';
 import { ChatService } from '../services/chat.js';
 import { createWorkflowThread } from '../services/server-turn.js';
-import { STEP_PLAN, STEP_WHOLE, TRAILER_DONE, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile } from '../../shared/workflow-runs.js';
+import { TRAILER_DONE, TRAILER_STEP } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import { gateAnswerPort, isGateRejection, startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
 import { PendingWorkflowResults } from './role-results.js';
-import { newWorkflowRunFile, readWorkflowRunFile, writeWorkflowRunFile } from './run-file.js';
+import { readWorkflowRunFile } from './run-file.js';
 import { resetLoopLocksForTests } from './run-state.js';
 import type { WorkflowStartProject } from './start.js';
+import { testWorkflowDescription, testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 
 const RUNS_DIR = '.claude4spec/workflow-runs';
 const RUN_ID = 'r1';
-const BRIEF = 'b.md';
-const INPUT = { kind: 'brief', projectId: 'codebase-app', path: BRIEF };
+const BRIEF = `${RUN_ID}.md`;
+const INPUT = { kind: 'briefs', projectId: 'codebase-app', path: BRIEF };
 
-const role = (name: string, kind: WorkflowRole['kind'], verdicts: WorkflowRole['verdicts'] = null): WorkflowRole => ({
+const role = (name: string, kind: WorkflowRole['kind']): WorkflowRole => ({
   name,
   kind,
   contextType: 'chat',
@@ -41,7 +44,7 @@ const role = (name: string, kind: WorkflowRole['kind'], verdicts: WorkflowRole['
   instructions: { kind: 'template', snippet: `${name}-template`, template: `Do the ${name} work.` },
   roleTools: [],
   resultSchema: { snippet: `${name}-result`, validate: () => [] },
-  verdicts,
+  verdicts: null,
 });
 
 let codeRepo: string;
@@ -49,48 +52,86 @@ let chatDb: Database.Database;
 let chat: ChatService;
 let results: PendingWorkflowResults;
 let turns: string[];
+let steps: string[];
 let verdict: 'complete' | 'incomplete';
 let finalizeMarks: boolean;
 
 const marked = () => fs.readFileSync(path.join(codeRepo, BRIEF), 'utf8').includes('implemented: true');
-const verdictOf = (file: WorkflowRunFile) => (file.wholeResult as { verdict?: string } | null | undefined)?.verdict;
 
+/** The engine side of the test workflow: its name, input kind and commit repository. */
 const DECL: WorkflowDeclaration = {
   workflow: { name: 'brief-flow', input: { kind: 'brief', project: 'current' }, commitRepository: 'code', runId: () => RUN_ID },
   startRefusals: [],
-  roles: [
-    role('planner', 'planning'),
-    role('builder', 'writing'),
-    role('auditor', 'whole-assessing', { complete: 'next', incomplete: 'next' }),
-    role('finalize', 'writing'),
-  ],
+  roles: [role('planner', 'planning')],
   stepModel: { levels: ['step'], stepFields: [], planRules: [], validatePlan: () => [] },
-  stepRun: {
-    checksKey: null,
-    stepAssessments: [],
-    wholeAssessment: { role: 'auditor' },
-    maxRoundsKey: 'demo.maxRounds',
-    gatesKey: 'demo.gates',
-    wholeAssessmentCommit: { subject: (file) => `Audit ${file.id}` },
-  },
-  commitScope: { paths: { kind: 'whole-tree' }, subject: (_file, stepId) => `step ${stepId}`, beforeStepCommit: null },
+  stepRun: { checksKey: null, stepAssessments: [], wholeAssessment: null, maxRoundsKey: 'demo.maxRounds', gatesKey: null },
+  commitScope: { paths: { kind: 'whole-tree' }, subject: () => 'step', beforeStepCommit: null },
   posture: [],
   waitingReasons: [],
-  closing: {
-    done: () => true,
-    actions: [],
-    finalRole: {
-      role: 'finalize',
-      when: (file) => verdictOf(file) === 'complete',
-      done: () => marked(),
-      question: (file) => `finalize did not mark ${file.input.path}`,
-    },
-    subject: (file) => (verdictOf(file) === 'complete' && !file.endReason ? `Brief ${file.input.path} implemented` : `Close of workflow run ${file.id}`),
-    endReason: (file) => (verdictOf(file) === 'incomplete' ? 'incomplete' : null),
-  },
+  closing: { done: () => true, actions: [] },
   report: { kind: 'own', decisions: () => [], conflicts: () => [] },
   settingsFields: [],
 };
+
+const agent = (prompt: string, properties: Record<string, unknown> = {}, over: Record<string, unknown> = {}) => ({
+  type: 'context-agent',
+  contextType: 'chat',
+  prompt,
+  result: { type: 'object', properties },
+  ...over,
+});
+
+/**
+ * The tail of `brief-implementation` in small: the planner lists the steps; every step is the
+ * builder, its commit and — with `gates: step` — a gate whose `reject` ends the run; then the
+ * auditor and its commit, the verdict, `finalize` and its commit `Brief <path> implemented`.
+ */
+const DESCRIPTION = testWorkflowDescription(DECL, {
+  settings: { gates: { type: 'string', default: 'none', enum: ['none', 'step'] } },
+  entry: 'planner',
+  nodes: {
+    planner: agent('Plan {{input.artifact}}.', { steps: { type: 'array', items: { type: 'string' } } }, { planMode: true }),
+    steps: {
+      type: 'forEach',
+      items: 'nodes.planner.steps',
+      as: 'step',
+      body: {
+        entry: 'builder',
+        nodes: {
+          builder: agent('Build {{step}}.'),
+          stepCommit: { type: 'commit', subject: 'step {{step}}' },
+          gateOn: { type: 'branch', predicate: { path: 'settings.gates', equals: 'step' } },
+          gate: { type: 'wait', reason: 'step-gate', gate: true, question: 'Step `{{step}}` committed. Go on?' },
+          stepStop: { type: 'end', reason: 'stopped-at-gate' },
+        },
+        edges: [
+          { from: 'builder', port: 'next', to: 'stepCommit' },
+          { from: 'stepCommit', port: 'next', to: 'gateOn' },
+          { from: 'gateOn', port: 'true', to: 'gate' },
+          { from: 'gate', port: 'reject', to: 'stepStop' },
+        ],
+      },
+    },
+    auditor: agent('Audit run {{run.id}}.', { verdict: { type: 'string', enum: ['complete', 'incomplete'] }, findings: { type: 'array', items: { type: 'string' } } }),
+    auditCommit: { type: 'commit', subject: 'Audit {{run.id}}' },
+    complete: { type: 'branch', predicate: { path: 'nodes.auditor.verdict', equals: 'complete' } },
+    finalize: agent('Call `mark_brief_implemented` for {{input.artifact}}.'),
+    closeCommit: { type: 'commit', subject: 'Brief {{input.artifact}} implemented' },
+    done: { type: 'end' },
+    incomplete: { type: 'end', reason: 'incomplete' },
+  },
+  edges: [
+    { from: 'planner', port: 'next', to: 'steps' },
+    { from: 'steps', port: 'next', to: 'auditor' },
+    { from: 'auditor', port: 'next', to: 'auditCommit' },
+    { from: 'auditCommit', port: 'next', to: 'complete' },
+    { from: 'auditCommit', port: 'empty', to: 'complete' },
+    { from: 'complete', port: 'true', to: 'finalize' },
+    { from: 'complete', port: 'false', to: 'incomplete' },
+    { from: 'finalize', port: 'next', to: 'closeCommit' },
+    { from: 'closeCommit', port: 'next', to: 'done' },
+  ],
+});
 
 function gitIn(...args: string[]): string {
   return execFileSync('git', args, { cwd: codeRepo, encoding: 'utf8' });
@@ -113,12 +154,12 @@ function project(): WorkflowStartProject {
     capabilities: { has: () => true },
     repoRootFor: (repository) => (repository === 'code' ? codeRepo : null),
     readSetting: () => undefined,
+    workflowSource: testWorkflowSource([DECL], { [DECL.workflow.name]: DESCRIPTION }),
   };
 }
 
 function deps(): WorkflowLoopDeps {
   return {
-    registry: new Map([[DECL.workflow.name, DECL]]),
     results,
     memory: new WorkflowLoopMemory(),
     workflowThreads: {
@@ -126,41 +167,31 @@ function deps(): WorkflowLoopDeps {
       create: (input) => createWorkflowThread(chat, input),
     },
     runTurn: async (input) => {
-      const pin = (input.thread as { workflowStepPin?: { role: string; stepId?: string } }).workflowStepPin;
-      const name = pin?.role ?? 'nudge';
+      const pin = 'workflowStepPin' in input.thread ? input.thread.workflowStepPin : null;
+      const name = pin?.node ?? 'nudge';
       turns.push(name);
       const threadId = `sub-${turns.length}`;
-      if (name === 'builder') {
-        fs.writeFileSync(path.join(codeRepo, `${pin?.stepId ?? 'x'}.ts`), `export const turn = ${turns.length};\n`);
-        results.submit(threadId, { role: 'builder', result: { status: 'finished' }, status: 'finished' });
+      const submit = (result: Record<string, unknown>) =>
+        results.submit(threadId, { node: pin!.node, path: pin!.path, status: 'finished', result: { status: 'finished', ...result } });
+      if (name === 'planner') {
+        submit({ steps });
+      } else if (name === 'builder') {
+        fs.writeFileSync(path.join(codeRepo, `${pin!.path.replace(/\W+/g, '_')}.ts`), `export const turn = ${turns.length};\n`);
+        submit({});
       } else if (name === 'auditor') {
-        const findings = verdict === 'complete' ? [] : ['the endpoint is missing'];
-        results.submit(threadId, { role: 'auditor', result: { verdict, findings }, verdict, findings });
+        submit({ verdict, findings: verdict === 'complete' ? [] : ['the endpoint is missing'] });
       } else if (name === 'finalize') {
         if (finalizeMarks) fs.writeFileSync(path.join(codeRepo, BRIEF), '---\nimplemented: true\n---\n# Brief\n');
-        results.submit(threadId, { role: 'finalize', result: { status: 'finished' }, status: 'finished' });
+        submit({});
       }
       return { threadId, outcome: { status: 'completed' } };
     },
   };
 }
 
-/** A planned run, its plan committed: the steps `ids`, `pending`. */
-function plannedRun(ids: string[], settings: Record<string, unknown> = {}): void {
-  const file = newWorkflowRunFile({
-    id: RUN_ID,
-    workflow: DECL.workflow.name,
-    input: INPUT,
-    createdBy: 'user',
-    baseSha: gitIn('rev-parse', 'HEAD').trim(),
-    settings: { 'demo.maxRounds': 3, ...settings },
-  });
-  file.steps = ids.map((id) => ({ id, fields: {}, status: 'pending' as const, round: 0, baseSha: null, result: null, findings: [] }));
-  writeWorkflowRunFile(runsRootAbs(), file);
-  gitIn('add', RUNS_DIR);
-  gitIn('commit', '-q', '-m', `Plan of workflow run ${RUN_ID}`, '-m', `${TRAILER_WORKFLOW_RUN}: ${RUN_ID}\n${TRAILER_STEP}: ${STEP_PLAN}`);
-}
-
+const startNew = (settings: Record<string, unknown> = {}) =>
+  startWorkflowRun(project(), { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT, settings }, deps());
+const resume = (answer?: string) => startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, ...(answer !== undefined ? { answer } : {}) }, deps());
 const subjects = () => gitIn('log', '--format=%s').trim().split('\n');
 const commitOf = (grep: string) => gitIn('log', '--format=%H', `--grep=${grep}`).trim().split('\n')[0]!;
 const filesOf = (sha: string) => gitIn('show', '--name-only', '--format=', sha).trim().split('\n').filter(Boolean);
@@ -182,6 +213,7 @@ beforeEach(() => {
   chat = new ChatService(chatDb);
   results = new PendingWorkflowResults();
   turns = [];
+  steps = ['s1'];
   verdict = 'complete';
   finalizeMarks = true;
 });
@@ -192,19 +224,20 @@ afterEach(() => {
   fs.rmSync(codeRepo, { recursive: true, force: true });
 });
 
-describe('the whole assessment commit, the closing context agent and the end reason (M66 st109le9, M65 zz8f1kjj)', () => {
-  it('[ac:ac-rola-sprawdzajaca-calosc-w-przebiegu] [ac:ac-flaga-implemented-postawiona-przez-au] complete: Audit commit, then the agent finalize, its flag in the commit `Brief <path> implemented`', async () => {
-    plannedRun(['s1']);
-    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
-    await expect(started.run).resolves.toMatchObject({ state: 'done' });
-    expect(turns).toEqual(['builder', 'auditor', 'finalize']);
+describe('the auditor, the closing context agent and the end reason (M66 st109le9, M65 zz8f1kjj)', () => {
+  it('[ac:ac-rola-sprawdzajaca-calosc-w-przebiegu] [ac:ac-flaga-implemented-postawiona-przez-au] complete: no audit commit without a change, then the agent finalize, its flag in the commit `Brief <path> implemented`', async () => {
+    const started = await startNew();
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    expect(turns).toEqual(['planner', 'builder', 'auditor', 'finalize']);
 
-    expect(subjects().slice(0, 3)).toEqual([`Brief ${BRIEF} implemented`, `Audit ${RUN_ID}`, 'step s1']);
-    const audit = commitOf(`${TRAILER_STEP}: ${STEP_WHOLE}`);
-    expect(filesOf(audit)).toEqual([`${RUNS_DIR}/${RUN_ID}.json`]);
-    const close = commitOf(`${TRAILER_DONE}: true`);
-    expect(filesOf(close)).toContain(BRIEF);
-    expect(gitIn('show', `${close}:${BRIEF}`)).toContain('implemented: true');
+    // The auditor changed no file: `auditCommit` left through `empty`, with no commit.
+    expect(subjects().slice(0, 3)).toEqual([`Close of workflow run ${RUN_ID}`, `Brief ${BRIEF} implemented`, 'step s1']);
+    expect(gitIn('log', '--format=%H', `--grep=${TRAILER_STEP}: auditCommit`).trim()).toBe('');
+    const implemented = commitOf(`${TRAILER_STEP}: closeCommit`);
+    expect(filesOf(implemented)).toContain(BRIEF);
+    expect(gitIn('show', `${implemented}:${BRIEF}`)).toContain('implemented: true');
+    // The close commit carries the run file alone.
+    expect(filesOf(commitOf(`${TRAILER_DONE}: true`))).toEqual([`${RUNS_DIR}/${RUN_ID}.json`]);
     const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
     expect(file.done).toBe(true);
     expect(file.endReason ?? null).toBeNull();
@@ -212,10 +245,9 @@ describe('the whole assessment commit, the closing context agent and the end rea
 
   it('[ac:ac-przebieg-brief-implementation-z-werdy] [ac:ac-werdykt-incomplete-roli-auditor-zosta] incomplete: no finalize, the brief stays pending, the run ends with endReason incomplete', async () => {
     verdict = 'incomplete';
-    plannedRun(['s1']);
-    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
-    await expect(started.run).resolves.toMatchObject({ state: 'done' });
-    expect(turns).toEqual(['builder', 'auditor']);
+    const started = await startNew();
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    expect(turns).toEqual(['planner', 'builder', 'auditor']);
     expect(subjects()[0]).toBe(`Close of workflow run ${RUN_ID}`);
     expect(marked()).toBe(false);
     const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
@@ -226,33 +258,39 @@ describe('the whole assessment commit, the closing context agent and the end rea
 
   it('[ac:ac-wezel-finalize-ktory-nie-oznaczyl-bri] a finalize that did not mark the brief is waiting: no-changes; the answer runs it again and the run closes', async () => {
     finalizeMarks = false;
-    plannedRun(['s1']);
-    const first = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
+    const first = await startNew();
     await expect(first.run).resolves.toEqual({ state: 'waiting', reason: 'no-changes' });
-    expect(turns).toEqual(['builder', 'auditor', 'finalize']);
-    expect(readWorkflowRunFile(runsRootAbs(), RUN_ID)!.done).toBe(false);
+    expect(turns).toEqual(['planner', 'builder', 'auditor', 'finalize']);
+    const waiting = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
+    expect(waiting.done).toBe(false);
+    expect(waiting.waiting).toMatchObject({ at: 'closeCommit', reason: 'no-changes' });
 
-    // The auditor does not run again: its commit is in history.
+    // The auditor does not run again: only the last context agent before the commit repeats.
     finalizeMarks = true;
-    const second = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: 'call mark_brief_implemented' }, deps());
-    await expect(second.run).resolves.toMatchObject({ state: 'done' });
-    expect(turns).toEqual(['builder', 'auditor', 'finalize', 'finalize']);
-    expect(subjects()[0]).toBe(`Brief ${BRIEF} implemented`);
+    const second = await resume('call mark_brief_implemented');
+    await expect(second.run).resolves.toEqual({ state: 'done' });
+    expect(turns).toEqual(['planner', 'builder', 'auditor', 'finalize', 'finalize']);
+    expect(subjects()[1]).toBe(`Brief ${BRIEF} implemented`);
+    expect(marked()).toBe(true);
   });
 
-  it('[ac:ac-odrzucenie-bramki-przebiegu-brief-imp] [ac:ac-przy-implementation-gates-unit-przebi-2] a rejected gate ends the run done with endReason stopped-at-gate; an approved one goes on', async () => {
-    plannedRun(['s1', 's2'], { 'demo.gates': 'krok' });
-    const first = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
-    await expect(first.run).resolves.toEqual({ state: 'waiting', reason: 'gate' });
-    expect(turns).toEqual(['builder']);
+  it('[ac:ac-odrzucenie-bramki-przebiegu-brief-imp] [ac:ac-przy-implementation-gates-unit-przebi-2] with step gates the run waits after each step\'s commit; a rejected gate ends the run done with endReason stopped-at-gate', async () => {
+    steps = ['s1', 's2'];
+    const first = await startNew({ gates: 'step' });
+    await expect(first.run).resolves.toEqual({ state: 'waiting', reason: 'step-gate' });
+    expect(turns).toEqual(['planner', 'builder']);
+    // The gate comes after the step's commit.
+    expect(subjects().slice(0, 2)).toEqual([`Waiting of workflow run ${RUN_ID}`, 'step s1']);
 
-    const second = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: 'Reject.' }, deps());
-    await expect(second.run).resolves.toMatchObject({ state: 'done' });
-    expect(turns).toEqual(['builder']);
+    const second = await resume('Reject.');
+    await expect(second.run).resolves.toEqual({ state: 'done' });
+    expect(turns).toEqual(['planner', 'builder']);
     const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
     expect(file.done).toBe(true);
     expect(file.endReason).toBe('stopped-at-gate');
-    expect(file.steps.map((s) => ('status' in s ? s.status : null))).toEqual(['committed', 'pending']);
+    // The second step never started.
+    expect(file.nodes['steps[0]/stepCommit']?.status).toBe('done');
+    expect(file.nodes['steps[1]/builder']).toBeUndefined();
     expect(subjects()[0]).toBe(`Close of workflow run ${RUN_ID}`);
     expect(gitIn('log', '-1', '--format=%B')).toContain(`${TRAILER_DONE}: true`);
     expect(marked()).toBe(false);
@@ -268,35 +306,42 @@ describe('the whole assessment commit, the closing context agent and the end rea
   });
 
   it('[ac:ac-odrzucenie-bramki-przebiegu-brief-imp] the gate\'s question names both answers, and a refusal in a sentence ends the run', async () => {
-    plannedRun(['s1', 's2'], { 'demo.gates': 'krok' });
-    const first = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
-    await expect(first.run).resolves.toEqual({ state: 'waiting', reason: 'gate' });
+    steps = ['s1', 's2'];
+    const first = await startNew({ gates: 'step' });
+    await expect(first.run).resolves.toEqual({ state: 'waiting', reason: 'step-gate' });
     const question = readWorkflowRunFile(runsRootAbs(), RUN_ID)!.waiting!.question;
+    expect(question).toContain('Step `s1` committed.');
     expect(question).toContain('`approve`');
     expect(question).toContain('`reject`');
 
-    const second = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: 'Nie, zatrzymaj przebieg' }, deps());
-    await expect(second.run).resolves.toMatchObject({ state: 'done' });
-    expect(turns).toEqual(['builder']);
+    const second = await resume('Nie, zatrzymaj przebieg');
+    await expect(second.run).resolves.toEqual({ state: 'done' });
+    expect(turns).toEqual(['planner', 'builder']);
     expect(readWorkflowRunFile(runsRootAbs(), RUN_ID)!.endReason).toBe('stopped-at-gate');
   });
 
   it('[section:2cfcivj6] an answer that neither approves nor rejects asks the gate again instead of going on', async () => {
-    plannedRun(['s1', 's2'], { 'demo.gates': 'krok' });
-    const first = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
-    await expect(first.run).resolves.toEqual({ state: 'waiting', reason: 'gate' });
+    steps = ['s1', 's2'];
+    const first = await startNew({ gates: 'step' });
+    await expect(first.run).resolves.toEqual({ state: 'waiting', reason: 'step-gate' });
 
-    const unclear = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: 'hmm, not sure' }, deps());
-    await expect(unclear.run).resolves.toEqual({ state: 'waiting', reason: 'gate' });
-    expect(turns).toEqual(['builder']);
+    const unclear = await resume('hmm, not sure');
+    await expect(unclear.run).resolves.toEqual({ state: 'waiting', reason: 'step-gate' });
+    expect(turns).toEqual(['planner', 'builder']);
     const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
     expect(file.done).toBe(false);
-    expect(file.waiting).toMatchObject({ reason: 'gate', at: { step: 's1' } });
+    expect(file.waiting).toMatchObject({ reason: 'step-gate', at: 'steps[0]/gate' });
     expect(file.waiting!.question).toMatch(/^The answer "hmm, not sure" neither approves nor rejects the gate\. /);
     expect(file.waiting!.question).toContain('`reject`');
 
-    const approved = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: 'approve' }, deps());
-    await expect(approved.run).resolves.toMatchObject({ state: 'done' });
-    expect(turns).toEqual(['builder', 'builder', 'auditor', 'finalize']);
+    const approved = await resume('approve');
+    await expect(approved.run).resolves.toEqual({ state: 'waiting', reason: 'step-gate' });
+    expect(turns).toEqual(['planner', 'builder', 'builder']);
+    expect(readWorkflowRunFile(runsRootAbs(), RUN_ID)!.waiting).toMatchObject({ at: 'steps[1]/gate' });
+
+    const last = await resume('approve');
+    await expect(last.run).resolves.toEqual({ state: 'done' });
+    expect(turns).toEqual(['planner', 'builder', 'builder', 'auditor', 'finalize']);
+    expect(marked()).toBe(true);
   });
 });
