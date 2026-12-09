@@ -1,37 +1,90 @@
 /**
  * 2.1.113 — M66 (Workflow Runs), API (L4 `zr4pu38c`): the router
  * `/api/workflow-runs` (endpoints `post-api-workflow-runs`,
- * `get-api-workflow-runs`, `get-api-workflow-runs-id`) over run files in a
- * temporary runs root. The start is a stub: the router maps the engine's
- * refusals onto their statuses and decides nothing itself.
+ * `get-api-workflow-runs`, `get-api-workflow-runs-id`, 2.1.129
+ * `get-api-workflow-runs-id-diff`) over run files in a temporary runs root.
+ * The start is a stub: the router maps the engine's refusals onto their
+ * statuses and decides nothing itself. 2.1.129: a run's commit repository is
+ * the one its description names, read by the file's `releaseSha` from a
+ * stand-in Workflow project source — no code declaration is read.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { workflowRunsRouter } from './workflow-runs.js';
+import { workflowRunsRouter, type WorkflowRunsRouterDeps } from './workflow-runs.js';
 import { newWorkflowRunFile, writeWorkflowRunFile, type WorkflowRunsRoot } from '../workflows/run-file.js';
 import { WorkflowStartRefusalError, type WorkflowStartRequest } from '../workflows/start.js';
 import type { StartedWorkflowRun } from '../workflows/loop.js';
+import type { WorkflowDescriptionSource } from '../workflows/workflow-candidates.js';
 import { loopRunOf, resetLoopLocksForTests, tryTakeLoopLock } from '../workflows/run-state.js';
 import { WORKFLOW_REFUSALS, type WorkflowRunFile } from '../../shared/workflow-runs.js';
 
+const RUNS_DIR = '.claude4spec/workflow-runs';
+const RELEASE_SHA = 'f'.repeat(40);
+
+/** The description of the Workflow project `demo-flow`: an agent, a commit, the end. */
+const DESCRIPTION = {
+  $schema: 'c4s-workflow/1',
+  description: 'Demo workflow.',
+  inputs: { artifact: { type: 'artifact', kind: 'plans' } },
+  commitRepository: 'spec',
+  entry: 'work',
+  nodes: {
+    work: { type: 'context-agent', contextType: 'chat', prompt: 'Work.', result: { type: 'object', properties: {} } },
+    save: { type: 'commit', subject: 'work' },
+    done: { type: 'end', reason: 'finished' },
+  },
+  edges: [
+    { from: 'work', port: 'next', to: 'save' },
+    { from: 'save', port: 'next', to: 'done' },
+  ],
+};
+
+/** `demo-flow` released at {@link RELEASE_SHA}; every other Workflow project is unknown. */
+const SOURCE: WorkflowDescriptionSource = {
+  async read(workflowProject) {
+    if (workflowProject !== 'demo-flow') return { kind: 'not-found' };
+    return { kind: 'read', release: 'v1', releaseSha: RELEASE_SHA, file: { kind: 'ok', content: JSON.stringify(DESCRIPTION), truncated: false } };
+  },
+};
+
+/** The project directory, also the repository of `spec` in the tests that make it one. */
 let dir: string;
 let runsRoot: WorkflowRunsRoot;
 let requests: WorkflowStartRequest[];
 let refusal: WorkflowStartRefusalError | null;
 
-function app() {
+function git(...args: string[]): string {
+  return execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], {
+    cwd: dir,
+    encoding: 'utf8',
+  });
+}
+
+/** The project as the router sees it; `repo` is the commit repository of `spec` (none by default). */
+function project(repo: string | null = null): WorkflowRunsRouterDeps['project'] {
+  const root = { id: 'workflow-runs', kind: 'workflow-runs', dir: RUNS_DIR };
+  return {
+    projectDir: dir,
+    roots: { byKind: (k: string) => (k === 'workflow-runs' ? [root] : []), list: () => [root] } as unknown as WorkflowRunsRouterDeps['project']['roots'],
+    capabilities: { has: () => true },
+    repoRootFor: (r) => (r === 'spec' ? repo : null),
+    workflowSource: SOURCE,
+  };
+}
+
+function app(repo: string | null = null) {
   const a = express();
   a.use(express.json());
   a.use(
     '/api/workflow-runs',
     workflowRunsRouter({
       runsRoot,
-      project: { capabilities: { has: () => true }, repoRootFor: () => null },
-      registry: new Map(),
+      project: project(repo),
       start: async (req) => {
         requests.push(req);
         if (refusal) throw refusal;
@@ -55,13 +108,12 @@ function app() {
  * 2.1.114: a router over a thread store stub — `r1` has a workflow thread on
  * this machine and two workflow sub-threads; every other run has neither.
  */
-function appWithThreads() {
+function appWithThreads(repo: string | null = null) {
   return express().use(
     '/api/workflow-runs',
     workflowRunsRouter({
       runsRoot,
-      project: { capabilities: { has: () => true }, repoRootFor: () => null },
-      registry: new Map(),
+      project: project(repo),
       start: async () => {
         throw new Error('not used');
       },
@@ -69,12 +121,12 @@ function appWithThreads() {
       threadsOfRun: (runPath) =>
         runPath === 'r1.json'
           ? [
-              { id: 'sub-1', title: 'planner — r1', createdAt: '2026-12-01T00:00:00.000Z', pin: { runPath, role: 'planner' } },
+              { id: 'sub-1', title: 'work — r1', createdAt: '2026-12-01T00:00:00.000Z', pin: { runPath, node: 'work', path: 'work' } },
               {
                 id: 'sub-2',
-                title: 'executor — r1 / s1',
+                title: 'builder — r1 / u1',
                 createdAt: '2026-12-01T00:01:00.000Z',
-                pin: { runPath, role: 'executor', stepId: 's1', partId: 'p1' },
+                pin: { runPath, node: 'builder', path: 'units[1]/builder' },
               },
             ]
           : [],
@@ -85,24 +137,54 @@ function appWithThreads() {
 function run(id: string, over: Partial<WorkflowRunFile> = {}): WorkflowRunFile {
   const file = newWorkflowRunFile({
     id,
-    workflow: 'demo-flow',
-    input: { kind: 'plan', projectId: 'spec', path: `${id}.md` },
+    workflowProject: 'demo-flow',
+    source: { release: 'v1', releaseSha: RELEASE_SHA },
+    input: { kind: 'plans', projectId: 'spec', path: `${id}.md` },
     createdBy: 'user',
     baseSha: 'a'.repeat(40),
-    settings: {},
+    settings: { secret: 'x' },
   });
   const full = { ...file, ...over };
   writeWorkflowRunFile(runsRoot, full);
   return full;
 }
 
+/** Makes `dir` a repository with a start commit of run `r1`; returns its sha. */
+function startRepo(files: Record<string, string>): string {
+  git('init', '-q');
+  write(files);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'start', '-m', 'C4s-Workflow-Run: r1\nC4s-Step: start');
+  return git('rev-parse', 'HEAD').trim();
+}
+
+function write(files: Record<string, string>): void {
+  for (const [p, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
+    fs.writeFileSync(path.join(dir, p), text);
+  }
+}
+
+/** A commit of run `r1` with `C4s-Step: <step>` (the run files left out); returns its sha. */
+function stepCommit(step: string, files: Record<string, string>): string {
+  write(files);
+  git('add', '-A', '--', 'src');
+  git('commit', '-q', '--allow-empty', '-m', `step ${step}`, '-m', `C4s-Workflow-Run: r1\nC4s-Step: ${step}`);
+  return git('rev-parse', 'HEAD').trim();
+}
+
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-runs-route-'));
-  runsRoot = { rootId: 'workflow-runs', dir };
+  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wf-runs-route-')));
+  runsRoot = { rootId: 'workflow-runs', dir: path.join(dir, RUNS_DIR) };
+  fs.mkdirSync(runsRoot.dir, { recursive: true });
   requests = [];
   refusal = null;
+  resetLoopLocksForTests();
 });
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  resetLoopLocksForTests();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
 
 describe('POST /api/workflow-runs', () => {
   it('[entity:post-api-workflow-runs] [entity:workflow-run-started-response] answers 202 with the id of a new run and the threadId of its workflow thread, before the loop', async () => {
@@ -202,25 +284,51 @@ describe('POST /api/workflow-runs', () => {
 });
 
 describe('GET /api/workflow-runs', () => {
-  it('lists the run files with their derived state and step counts, skipping a broken file', async () => {
+  it('[entity:get-api-workflow-runs] lists the run files with their derived state, without workflow name or step counts, skipping a broken file', async () => {
     run('r1');
-    run('r2', { done: true });
-    run('r3', { waiting: { at: { step: 's1' }, since: '2026-01-01T00:00:00.000Z', reason: 'gate', question: 'ok?' } });
-    fs.writeFileSync(path.join(dir, 'broken.json'), '{ not json');
+    run('r2', { done: true, endReason: 'finished' });
+    run('r3', { waiting: { at: 'work', since: '2026-01-01T00:00:00.000Z', reason: 'gate', question: 'ok?' } });
+    run('r4', { draft: true, description: DESCRIPTION, release: undefined, releaseSha: undefined });
+    fs.writeFileSync(path.join(runsRoot.dir, 'broken.json'), '{ not json');
     const res = await request(app()).get('/api/workflow-runs');
     expect(res.status).toBe(200);
-    expect(res.body.total).toBe(3);
+    expect(res.body.total).toBe(4);
     expect(res.body.data.map((r: { id: string; state: string }) => [r.id, r.state])).toEqual([
       ['r1', 'interrupted'],
       ['r2', 'done'],
       ['r3', 'waiting'],
+      ['r4', 'interrupted'],
     ]);
-    expect(res.body.data[0]).toMatchObject({ workflowProject: 'demo-flow', workflow: 'demo-flow', committedSteps: 0, totalSteps: 0 });
+    expect(res.body.data[0]).toEqual({
+      id: 'r1',
+      workflowProject: 'demo-flow',
+      input: { kind: 'plans', projectId: 'spec', path: 'r1.md' },
+      state: 'interrupted',
+      commitCount: 0,
+    });
+    expect(res.body.data[1]).toMatchObject({ id: 'r2', endReason: 'finished' });
+    expect(res.body.data[3]).toMatchObject({ id: 'r4', draft: true });
+    for (const row of res.body.data) {
+      expect(row).not.toHaveProperty('workflow');
+      expect(row).not.toHaveProperty('committedSteps');
+      expect(row).not.toHaveProperty('totalSteps');
+    }
+  });
+
+  it('[entity:get-api-workflow-runs] counts the commit node instances that ended with a commit, by the trailers; the engine commits are not counted', async () => {
+    startRepo({ 'src/a.ts': 'a1\n' });
+    stepCommit('save', { 'src/a.ts': 'a2\n' });
+    stepCommit('waiting', {});
+    stepCommit('close', {});
+    run('r1', { nodes: { work: { status: 'done' }, save: { status: 'done' }, done: { status: 'done' } }, done: true });
+    const res = await request(app(dir)).get('/api/workflow-runs');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual([expect.objectContaining({ id: 'r1', state: 'done', commitCount: 1 })]);
   });
 
   it('[ac:ac-wznowienie-przebiegu-ktorego-plik-ma] [entity:get-api-workflow-runs] a run file of $schemaVersion 2 is left out of the list and its read answers 422 WORKFLOW_RUN_UNSUPPORTED', async () => {
     run('r1');
-    fs.writeFileSync(path.join(dir, 'old.json'), JSON.stringify({ $schemaVersion: 2, id: 'old', workflow: 'demo-flow' }));
+    fs.writeFileSync(path.join(runsRoot.dir, 'old.json'), JSON.stringify({ $schemaVersion: 2, id: 'old', workflow: 'demo-flow' }));
     const list = await request(app()).get('/api/workflow-runs');
     expect(list.body.data.map((r: { id: string }) => r.id)).toEqual(['r1']);
     const read = await request(app()).get('/api/workflow-runs/old');
@@ -241,8 +349,7 @@ describe('GET /api/workflow-runs', () => {
       '/api/workflow-runs',
       workflowRunsRouter({
         runsRoot,
-        project: { capabilities: { has: () => true }, repoRootFor: () => null },
-        registry: new Map(),
+        project: project(),
         start: async () => {
           throw new Error('not used');
         },
@@ -274,12 +381,34 @@ describe('GET /api/workflow-runs', () => {
 });
 
 describe('GET /api/workflow-runs/:id', () => {
-  it('returns the file, its state and a report when not running', async () => {
-    run('r1', { done: true });
-    const res = await request(app()).get('/api/workflow-runs/r1');
+  it('[entity:get-api-workflow-runs-id] returns the file without settings, its state, the commit SHA of each commit instance and the report with endReason', async () => {
+    startRepo({ 'src/a.ts': 'a1\n' });
+    const saveSha = stepCommit('save', { 'src/a.ts': 'a2\n' });
+    stepCommit('close', {});
+    run('r1', {
+      nodes: { work: { status: 'done', result: { status: 'finished' } }, save: { status: 'done' }, done: { status: 'done' } },
+      done: true,
+      endReason: 'finished',
+    });
+    const res = await request(app(dir)).get('/api/workflow-runs/r1');
     expect(res.status).toBe(200);
-    expect(res.body.data).toMatchObject({ id: 'r1', state: 'done', steps: [] });
-    expect(res.body.data.report).toMatchObject({ commits: [], decisions: [], conflicts: [] });
+    const data = res.body.data;
+    expect(data).toMatchObject({ id: 'r1', workflowProject: 'demo-flow', releaseSha: RELEASE_SHA, state: 'done', threads: [] });
+    expect(data).not.toHaveProperty('settings');
+    expect(data.nodes.save).toEqual({ status: 'done', commitSha: saveSha });
+    expect(data.nodes.work).toEqual({ status: 'done', result: { status: 'finished' } });
+    expect(data.nodes.done).not.toHaveProperty('commitSha');
+    expect(data.report).toMatchObject({ outcome: 'done', decisions: [], conflicts: [], endReason: 'finished' });
+    expect(data.report).not.toHaveProperty('runState');
+  });
+
+  it('[entity:get-api-workflow-runs-id] without a readable description the run has no commit repository: the report is failed with the refusal', async () => {
+    run('r1', { workflowProject: 'gone-flow', done: true });
+    const res = await request(app(dir)).get('/api/workflow-runs/r1');
+    expect(res.status).toBe(200);
+    expect(res.body.data.state).toBe('done');
+    expect(res.body.data.report).toMatchObject({ outcome: 'failed', commits: [] });
+    expect(res.body.data.report.summary).toContain('WORKFLOW_NOT_FOUND');
   });
 
   it('[ac:ac-get-api-workflow-runs-id-niesie-threa] [entity:get-api-workflow-runs-id] carries threadId only for a run with a workflow thread on this machine', async () => {
@@ -294,20 +423,13 @@ describe('GET /api/workflow-runs/:id', () => {
     expect(without.body.data.threads).toEqual([]);
   });
 
-  it('[ac:ac-get-api-workflow-runs-id-zwraca-w-thr] [entity:get-api-workflow-runs-id] returns the workflow sub-threads of the run in threads[], from their step pins', async () => {
+  it('[ac:ac-get-api-workflow-runs-id-zwraca-w-thr] [entity:get-api-workflow-runs-id] returns the workflow sub-threads of the run in threads[], from their instance pins', async () => {
     run('r1');
     const res = await request(appWithThreads()).get('/api/workflow-runs/r1');
     expect(res.status).toBe(200);
     expect(res.body.data.threads).toEqual([
-      { threadId: 'sub-1', title: 'planner — r1', role: 'planner', createdAt: '2026-12-01T00:00:00.000Z' },
-      {
-        threadId: 'sub-2',
-        title: 'executor — r1 / s1',
-        role: 'executor',
-        stepId: 's1',
-        partId: 'p1',
-        createdAt: '2026-12-01T00:01:00.000Z',
-      },
+      { threadId: 'sub-1', title: 'work — r1', node: 'work', path: 'work', createdAt: '2026-12-01T00:00:00.000Z' },
+      { threadId: 'sub-2', title: 'builder — r1 / u1', node: 'builder', path: 'units[1]/builder', createdAt: '2026-12-01T00:01:00.000Z' },
     ]);
   });
 
@@ -320,7 +442,7 @@ describe('GET /api/workflow-runs/:id', () => {
   });
 
   it('answers 500 WORKFLOW_RUN_FILE_INVALID for a file without the shape', async () => {
-    fs.writeFileSync(path.join(dir, 'broken.json'), '{ not json');
+    fs.writeFileSync(path.join(runsRoot.dir, 'broken.json'), '{ not json');
     const res = await request(app()).get('/api/workflow-runs/broken');
     expect(res.status).toBe(500);
     expect(res.body.error.code).toBe('WORKFLOW_RUN_FILE_INVALID');
@@ -328,45 +450,75 @@ describe('GET /api/workflow-runs/:id', () => {
 });
 
 /**
- * 2.1.114 — `POST /api/workflow-runs/:id/stop` (endpoint
- * `post-api-workflow-runs-id-stop`, dto `workflow-run-stop-response`), the
- * REST channel of `stop_workflow`. The workflow is in the registry and its
- * commit repository is a temporary directory, so a run can hold the loop lock.
+ * 2.1.129 — `GET /api/workflow-runs/:id/diff` (endpoint
+ * `get-api-workflow-runs-id-diff`, dto `workflow-run-diff-response`): the
+ * `rest` channel of `get-run-diff`, the same code as the `get_run_diff` tool.
  */
-describe('POST /api/workflow-runs/:id/stop', () => {
-  let repo: string;
-  const DECL = {
-    workflow: { name: 'demo-flow', commitRepository: 'spec' },
-    roles: [],
-  } as unknown as WorkflowDeclaration;
-
-  function stopApp() {
-    return express().use(
-      '/api/workflow-runs',
-      workflowRunsRouter({
-        runsRoot,
-        project: { capabilities: { has: () => true }, repoRootFor: () => repo },
-        registry: new Map([['demo-flow', DECL]]),
-        start: async () => {
-          throw new Error('not used');
-        },
-      }),
-    );
+describe('GET /api/workflow-runs/:id/diff', () => {
+  /** Run `r1` with commits of units 0 and 1, the cursor in unit 1, and uncommitted work there. */
+  function diffRun(): void {
+    const baseSha = startRepo({ 'src/a.ts': 'a1\n', 'src/b.ts': 'b1\n' });
+    stepCommit('units[0]/save', { 'src/a.ts': 'a2\n' });
+    stepCommit('units[1]/save', { 'src/b.ts': 'b2\n' });
+    write({ 'src/wip.ts': 'wip\n' });
+    run('r1', {
+      baseSha,
+      cursor: 'units[1]/work',
+      nodes: {
+        'units[0]/work': { status: 'done' },
+        'units[0]/save': { status: 'done' },
+        'units[1]/work': { status: 'running' },
+        'units[1]/save': { status: 'done' },
+      },
+    });
   }
 
-  beforeEach(() => {
-    resetLoopLocksForTests();
-    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-stop-repo-'));
+  it('[entity:get-api-workflow-runs-id-diff] [entity:workflow-run-diff-response] with scope: the commits of that instance and, while the cursor lies in it, the uncommitted changes', async () => {
+    diffRun();
+    const u0 = await request(app(dir)).get('/api/workflow-runs/r1/diff').query({ scope: 'units[0]', stat: 'true' });
+    expect(u0.status).toBe(200);
+    expect(u0.body.data).toEqual({ files: [{ path: 'src/a.ts', status: 'modified', additions: 1, deletions: 1 }], truncated: false });
+    const u1 = await request(app(dir)).get('/api/workflow-runs/r1/diff').query({ scope: 'units[1]', stat: 'true' });
+    expect(u1.body.data.files.map((f: { path: string }) => f.path)).toEqual(['src/b.ts', 'src/wip.ts']);
   });
-  afterEach(() => {
-    resetLoopLocksForTests();
-    fs.rmSync(repo, { recursive: true, force: true });
+
+  it('[entity:get-api-workflow-runs-id-diff] without scope: everything since the base, the run file left out, with the diff text', async () => {
+    diffRun();
+    const res = await request(app(dir)).get('/api/workflow-runs/r1/diff');
+    expect(res.status).toBe(200);
+    expect(res.body.data.files.map((f: { path: string }) => f.path)).toEqual(['src/a.ts', 'src/b.ts', 'src/wip.ts']);
+    expect(res.body.data.truncated).toBe(false);
+    expect(res.body.data).not.toHaveProperty('nextPath');
+    expect(res.body.data.diff).toContain('+a2');
+    expect(res.body.data.diff).not.toContain('r1.json');
   });
+
+  it('[entity:get-api-workflow-runs-id-diff] answers 404 SCOPE_NOT_FOUND for a scope no instance lies in, 404 WORKFLOW_RUN_NOT_FOUND for an unknown run', async () => {
+    diffRun();
+    const scope = await request(app(dir)).get('/api/workflow-runs/r1/diff').query({ scope: 'units[5]' });
+    expect(scope.status).toBe(404);
+    expect(scope.body.error.code).toBe('SCOPE_NOT_FOUND');
+    for (const id of ['nope', '..%2Fx']) {
+      const res = await request(app(dir)).get(`/api/workflow-runs/${id}/diff`);
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('WORKFLOW_RUN_NOT_FOUND');
+    }
+  });
+});
+
+/**
+ * 2.1.114 — `POST /api/workflow-runs/:id/stop` (endpoint
+ * `post-api-workflow-runs-id-stop`, dto `workflow-run-stop-response`), the
+ * REST channel of `stop_workflow`. The run's description names `spec`, whose
+ * repository is the temporary directory, so a run can hold the loop lock.
+ */
+describe('POST /api/workflow-runs/:id/stop', () => {
+  const stopApp = () => app(dir);
 
   it('[entity:post-api-workflow-runs-id-stop] [entity:workflow-run-stop-response] a running run: sets the stop marker, aborts the turn in progress and answers 200 with the state at the moment of the answer; a repeat gives the same', async () => {
     run('r1');
-    expect(tryTakeLoopLock(repo, 'r1')).toBe(true);
-    const handle = loopRunOf(repo, 'r1')!;
+    expect(tryTakeLoopLock(dir, 'r1')).toBe(true);
+    const handle = loopRunOf(dir, 'r1')!;
     let aborts = 0;
     handle.abortTurn = () => {
       aborts++;
@@ -384,7 +536,7 @@ describe('POST /api/workflow-runs/:id/stop', () => {
   });
 
   it('[entity:post-api-workflow-runs-id-stop] a run without a loop in process (waiting, interrupted, done) comes back unchanged with its state, also on a repeat', async () => {
-    const waiting = run('r-wait', { waiting: { at: { step: 's1' }, since: '2026-01-01T00:00:00.000Z', reason: 'gate', question: 'ok?' } });
+    const waiting = run('r-wait', { waiting: { at: 'work', since: '2026-01-01T00:00:00.000Z', reason: 'gate', question: 'ok?' } });
     const interrupted = run('r-int');
     const done = run('r-done', { done: true });
     for (const [file, state] of [
@@ -392,16 +544,16 @@ describe('POST /api/workflow-runs/:id/stop', () => {
       [interrupted, 'interrupted'],
       [done, 'done'],
     ] as const) {
-      const before = fs.readFileSync(path.join(dir, `${file.id}.json`), 'utf8');
+      const before = fs.readFileSync(path.join(runsRoot.dir, `${file.id}.json`), 'utf8');
       for (let i = 0; i < 2; i++) {
         const res = await request(stopApp()).post(`/api/workflow-runs/${file.id}/stop`);
         expect(res.status).toBe(200);
         expect(res.body.data).toEqual({ id: file.id, state });
       }
-      expect(fs.readFileSync(path.join(dir, `${file.id}.json`), 'utf8')).toBe(before);
+      expect(fs.readFileSync(path.join(runsRoot.dir, `${file.id}.json`), 'utf8')).toBe(before);
     }
     // No loop of these runs holds the lock, so no stop marker was made.
-    expect(loopRunOf(repo, 'r-int')).toBeNull();
+    expect(loopRunOf(dir, 'r-int')).toBeNull();
   });
 
   it('[entity:post-api-workflow-runs-id-stop] answers 404 WORKFLOW_RUN_NOT_FOUND for an unknown or a bad id', async () => {

@@ -2,26 +2,27 @@ import { Router, type Response } from 'express';
 import { httpStatusForCode } from '../operations/error-codes.js';
 import { errorHandler } from './errors.js';
 import {
-  isWorkflowGroup,
-  workflowStepsInOrder,
   WORKFLOW_REFUSALS,
   WORKFLOW_RUNS_DIR_UNIGNORE_LINE,
   type WorkflowRunDetail,
-  type WorkflowRunDetailStep,
+  type WorkflowRunDetailInstance,
+  type WorkflowRunDiffResponse,
   type WorkflowInputRunRow,
   type WorkflowRunFile,
   type WorkflowRunInput,
   type WorkflowRunListRow,
-  type WorkflowRunRoleThread,
+  type WorkflowRunThread,
   type WorkflowRunState,
   type WorkflowRunsListResponse,
   type WorkflowRunStartResponse,
   type WorkflowRunStopResponse,
-  type WorkflowStep,
   type WorkflowStepPin,
 } from '../../shared/workflow-runs.js';
-import type { WorkflowDeclaration } from '../workflows/declaration.js';
-import { findWorkflow, WORKFLOW_REGISTRY } from '../workflows/registry.js';
+import { DomainError } from '../services/tags.js';
+import type { WorkflowDescription } from '../workflows/description.js';
+import { resolveResumedRunDescription } from '../workflows/run-description.js';
+import { commitScopePaths } from '../workflows/posture.js';
+import { runDiff, SCOPE_NOT_FOUND } from '../workflows/run-diff.js';
 import {
   isValidWorkflowRunId,
   listWorkflowRunIds,
@@ -32,7 +33,7 @@ import {
   workflowRunRelPath,
   type WorkflowRunsRoot,
 } from '../workflows/run-file.js';
-import { repoRelative, runCommits, runsDirIgnored } from '../workflows/run-git.js';
+import { repoRelative, runCommits, runsDirIgnored, type WorkflowRunCommit } from '../workflows/run-git.js';
 import { requestLoopRunStop, workflowRunState } from '../workflows/run-state.js';
 import { workflowRunReportOf, type StartedWorkflowRun, type WorkflowLoopMemory } from '../workflows/loop.js';
 import { WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStartRequest } from '../workflows/start.js';
@@ -44,19 +45,33 @@ import { WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStar
  * kind. The module brings no entity type.
  *
  *  - `GET /` (`get-api-workflow-runs`) — the run files of the root, read from
- *    the working tree, each with its derived `state` (file + loop lock) and its
- *    step counts. No database. The layer's window (`limit`/`offset`, 50, max 200).
+ *    the working tree, each with its derived `state` (file + loop lock).
+ *    2.1.129: a row is `{ id, workflowProject, draft?, input, state,
+ *    endReason?, threadId?, commitCount }` — no workflow name, no step counts;
+ *    `commitCount` is the number of `commit` node instances that ended with a
+ *    commit (by the trailers). No database but `threadId`. The layer's window (`limit`/`offset`, 50, max 200).
  *    2.1.113: next to the rows, `runs` — the Runs whose input is a workflow
  *    input of this project, from the Runs registry with their state from the
  *    host (`deps.runs`); a host that does not answer gives a Run with the
  *    unknown state, never a refusal of the list. 2.1.114: each row with
  *    `threadId?`, the run's workflow thread on this machine (`deps.workflowThreadOf`).
- *  - `GET /:id` (`get-api-workflow-runs-id`) — the file, its `state`, for every
- *    `committed` step the SHA of its commit found by the trailers
- *    `C4s-Workflow-Run` + `C4s-Step` (the file holds no SHA), and, when the run
- *    is not `running`, its report. 2.1.114: with `threadId?` — the run's
+ *  - `GET /:id` (`get-api-workflow-runs-id`) — the file without `settings`,
+ *    its `state`, for every `commit` node instance that ended with a commit
+ *    the SHA of that commit found by the trailers `C4s-Workflow-Run` +
+ *    `C4s-Step` (the file holds no SHA), and, when the run is not `running`,
+ *    its report (with `endReason?`). 2.1.114: with `threadId?` — the run's
  *    workflow thread found by its run pin, as in a row of the list — and
- *    `threads[]`, its workflow sub-threads found by their step pin.
+ *    `threads[]`, its workflow sub-threads found by their instance pin
+ *    (2.1.129: `{ threadId, title, node, path, createdAt }`).
+ *  - 2.1.129 `GET /:id/diff` (`get-api-workflow-runs-id-diff`, the `rest`
+ *    channel of `get-run-diff`) — `scope?`, `stat?`, `fromPath?`; the same
+ *    code as the `get_run_diff` tool (`../workflows/run-diff.ts`). `404
+ *    WORKFLOW_RUN_NOT_FOUND`, `404 SCOPE_NOT_FOUND`.
+ *
+ * 2.1.129: the commit repository of a run is the one its description names
+ * (`commitRepository`); the description is read as a resume reads it — by the
+ * file's `releaseSha` in the context of its `workflowProject`, or its draft
+ * copy. No code declaration of a workflow is read.
  *  - `POST /` (`post-api-workflow-runs`) — 2.1.129: `{ workflowProject, input,
  *    settings?, draft?, releaseSha?, new? }` starts a run of the Workflow project's
  *    description (`draft` and `releaseSha` together → `400 INVALID_ARGS`); a run file
@@ -85,12 +100,14 @@ import { WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStar
 export interface WorkflowRunsRouterDeps {
   /** The root of the `workflow-runs` kind: where the run files are read. */
   runsRoot: WorkflowRunsRoot;
-  /** The project as the engine sees it: capabilities and the commit repositories. */
-  project: Pick<WorkflowStartProject, 'capabilities' | 'repoRootFor'>;
+  /**
+   * The project as the engine sees it: its directory and roots (the commit
+   * scope of the diff), the commit repositories, and the reader of the
+   * Workflow projects' descriptions (2.1.129) that names a run's repository.
+   */
+  project: Pick<WorkflowStartProject, 'projectDir' | 'roots' | 'capabilities' | 'repoRootFor' | 'workflowSource' | 'remoteRunRecordsDir'>;
   /** `startWorkflowRun` bound to this project: returns before the loop's first step. */
   start: (request: WorkflowStartRequest) => Promise<StartedWorkflowRun>;
-  /** The workflow registry; the engine's by default. */
-  registry?: ReadonlyMap<string, WorkflowDeclaration>;
   /** The loop's process memory (the error an interrupted run stopped on); the engine's by default. */
   memory?: WorkflowLoopMemory;
   /**
@@ -122,23 +139,54 @@ const MAX_LIMIT = 200;
 
 export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
   const router = Router();
-  const registry = deps.registry ?? WORKFLOW_REGISTRY;
 
-  const declOf = (file: WorkflowRunFile): WorkflowDeclaration | null =>
-    findWorkflow(file.workflow, deps.project.capabilities, registry);
-  const repoRootOf = (decl: WorkflowDeclaration | null): string | null =>
-    decl ? deps.project.repoRootFor(decl.workflow.commitRepository) : null;
-  /** The derived state; a run of a workflow the project does not have can hold no loop lock. */
+  /**
+   * 2.1.129: the description a run executes, read as a resume reads it (the
+   * file's `releaseSha`, or its draft copy), or the refusal of that read. One
+   * request reads one marker once.
+   */
+  type DescriptionRead = { ok: true; description: WorkflowDescription } | { ok: false; code: string; message: string };
+  const describer = () => {
+    const cache = new Map<string, Promise<DescriptionRead>>();
+    return (file: WorkflowRunFile): Promise<DescriptionRead> => {
+      const key = file.draft ? `draft\0${file.id}` : `${file.workflowProject}\0${file.releaseSha ?? ''}`;
+      let read = cache.get(key);
+      if (!read) {
+        read = resolveResumedRunDescription(deps.project.workflowSource, file).then(
+          (r): DescriptionRead => (r.ok ? { ok: true, description: r.value.description } : { ok: false, code: r.refusal.code, message: r.refusal.message }),
+          (err: unknown): DescriptionRead => ({ ok: false, code: 'RELEASE_CONTENT_UNAVAILABLE', message: err instanceof Error ? err.message : String(err) }),
+        );
+        cache.set(key, read);
+      }
+      return read;
+    };
+  };
+  /** The commit repository the description names (`commitRepository`); `null` without a description or a repository. */
+  const repoRootOf = (read: DescriptionRead): string | null =>
+    read.ok ? deps.project.repoRootFor(read.description.commitRepository) : null;
   /** `{ threadId }` when the run has a workflow thread on this machine, `{}` otherwise. */
   const threadIdOf = (runId: string): { threadId?: string } => {
     const threadId = deps.workflowThreadOf?.(workflowRunRelPath(runId)) ?? null;
     return threadId ? { threadId } : {};
   };
+  /** The derived state; a run without a commit repository can hold no loop lock. */
   const stateOf = (file: WorkflowRunFile, repoRoot: string | null): WorkflowRunState => {
     if (repoRoot) return workflowRunState(file, repoRoot);
     if (file.done) return 'done';
     if (file.waiting) return 'waiting';
     return 'interrupted';
+  };
+  /**
+   * Instance path → the SHA of the newest commit of the run whose `C4s-Step`
+   * is that path: the commit of a `commit` node instance. The engine's own
+   * commits (`start`, `waiting`, `close`) name no instance of `nodes`.
+   */
+  const commitShasOf = (file: WorkflowRunFile, commits: readonly WorkflowRunCommit[]): Map<string, string> => {
+    const shas = new Map<string, string>();
+    for (const c of commits) {
+      if (c.step && Object.prototype.hasOwnProperty.call(file.nodes, c.step) && !shas.has(c.step)) shas.set(c.step, c.sha);
+    }
+    return shas;
   };
 
   router.get('/', async (req, res, next) => {
@@ -152,6 +200,7 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
       // file's shape is left out, so the good ones stay visible; its own
       // `GET /:id` still answers `500 WORKFLOW_RUN_FILE_INVALID`.
       const rows: WorkflowRunListRow[] = [];
+      const describe = describer();
       for (const id of listWorkflowRunIds(deps.runsRoot)) {
         let file: WorkflowRunFile | null;
         try {
@@ -162,18 +211,17 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
           throw err;
         }
         if (!file) continue;
-        const steps = workflowStepsInOrder(file.steps);
+        const repoRoot = repoRootOf(await describe(file));
+        const commitCount = repoRoot ? commitShasOf(file, await runCommits(repoRoot, file.id)).size : 0;
         rows.push({
           id: file.id,
           workflowProject: file.workflowProject,
           ...(file.draft ? { draft: true as const } : {}),
-          ...(file.done && file.endReason ? { endReason: file.endReason } : {}),
-          workflow: file.workflow,
           input: { ...file.input },
-          state: stateOf(file, repoRootOf(declOf(file))),
-          committedSteps: steps.filter((s) => s.status === 'committed').length,
-          totalSteps: steps.length,
+          state: stateOf(file, repoRoot),
+          ...(file.done && file.endReason ? { endReason: file.endReason } : {}),
           ...threadIdOf(file.id),
+          commitCount,
         });
       }
       const runs = deps.runs ? await deps.runs() : [];
@@ -207,47 +255,57 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
       if (!isValidWorkflowRunId(id)) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
       const file = readWorkflowRunFile(deps.runsRoot, id);
       if (!file) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
-      const decl = declOf(file);
-      const repoRoot = repoRootOf(decl);
+      const read = await describer()(file);
+      const repoRoot = repoRootOf(read);
       const state = stateOf(file, repoRoot);
-      // `C4s-Step` → the SHA of the newest commit of that step.
-      const shas = new Map<string, string>();
-      if (repoRoot) {
-        for (const c of await runCommits(repoRoot, file.id)) {
-          if (c.step && !shas.has(c.step)) shas.set(c.step, c.sha);
-        }
+      const shas = repoRoot ? commitShasOf(file, await runCommits(repoRoot, file.id)) : new Map<string, string>();
+      const nodes: Record<string, WorkflowRunDetailInstance> = {};
+      for (const [at, instance] of Object.entries(file.nodes)) {
+        const sha = shas.get(at);
+        nodes[at] = sha ? { ...instance, commitSha: sha } : { ...instance };
       }
-      const withSha = (s: WorkflowStep): WorkflowRunDetailStep => ({
-        ...s,
-        commitSha: s.status === 'committed' ? (shas.get(s.id) ?? null) : null,
-      });
-      const threads: WorkflowRunRoleThread[] = (deps.threadsOfRun?.(workflowRunRelPath(file.id)) ?? []).map((t) => ({
+      const threads: WorkflowRunThread[] = (deps.threadsOfRun?.(workflowRunRelPath(file.id)) ?? []).map((t) => ({
         threadId: t.id,
         title: t.title,
-        role: t.pin.role,
-        ...(t.pin.stepId !== undefined ? { stepId: t.pin.stepId } : {}),
-        ...(t.pin.partId !== undefined ? { partId: t.pin.partId } : {}),
+        node: t.pin.node,
+        path: t.pin.path,
         createdAt: t.createdAt,
       }));
+      // The file without `settings` (endpoint `get-api-workflow-runs-id`).
+      const { settings, nodes: fileNodes, ...rest } = file;
+      void settings;
+      void fileNodes;
       const detail: WorkflowRunDetail = {
-        ...file,
-        steps: file.steps.map((n) => (isWorkflowGroup(n) ? { ...n, steps: n.steps.map(withSha) } : withSha(n))),
+        ...rest,
+        nodes,
         state,
         ...threadIdOf(file.id),
         threads,
       };
       if (state !== 'running') {
-        detail.report = repoRoot
-          ? // The run's description reaches the report with u14; until then no outputs lists.
-            await workflowRunReportOf(null, file, state, repoRoot, deps.memory)
-          : {
-              // No commit repository to read: a workflow this project does not have.
-              outcome: 'failed',
-              summary: `Workflow ${JSON.stringify(file.workflow)} of run ${file.id} is not in the workflow registry.`,
-              commits: [],
-              decisions: [],
-              conflicts: [],
-            };
+        if (repoRoot && read.ok) {
+          const report = await workflowRunReportOf(read.description, file, state, repoRoot, deps.memory);
+          detail.report = {
+            outcome: report.outcome,
+            summary: report.summary,
+            commits: report.commits,
+            decisions: report.decisions,
+            conflicts: report.conflicts,
+            ...(report.endReason ? { endReason: report.endReason } : {}),
+          };
+        } else {
+          // No commit repository to read: the description cannot be read, or names a repository the project lacks.
+          detail.report = {
+            outcome: 'failed',
+            summary: read.ok
+              ? `Workflow ${JSON.stringify(file.workflowProject)} of run ${file.id} commits to a ${read.description.commitRepository} repository, which this project does not have.`
+              : `${read.code}: ${read.message}`,
+            commits: [],
+            decisions: [],
+            conflicts: [],
+            ...(file.done && file.endReason ? { endReason: file.endReason } : {}),
+          };
+        }
       }
       res.json({ data: detail });
     } catch (err) {
@@ -255,13 +313,68 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
     }
   });
 
-  router.post('/:id/stop', (req, res, next) => {
+  /**
+   * 2.1.129 (endpoint `get-api-workflow-runs-id-diff`): the `rest` channel of
+   * `get-run-diff`, the same code as the `get_run_diff` tool. The current
+   * instance is the file's `cursor`: its uncommitted changes count while it
+   * lies in `scope`.
+   */
+  router.get('/:id/diff', async (req, res, next) => {
+    try {
+      const id = req.params.id!;
+      if (!isValidWorkflowRunId(id)) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
+      const q = req.query as Record<string, unknown>;
+      for (const key of ['scope', 'stat', 'fromPath'] as const) {
+        if (q[key] !== undefined && typeof q[key] !== 'string') return refuse(res, 'VALIDATION', `\`${key}\` must be given once, as a string`);
+      }
+      if (q.stat !== undefined && q.stat !== 'true' && q.stat !== 'false') return refuse(res, 'VALIDATION', '`stat` must be `true` or `false`');
+      const file = readWorkflowRunFile(deps.runsRoot, id);
+      if (!file) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
+      const read = await describer()(file);
+      if (!read.ok) return refuse(res, read.code, read.message);
+      const repoRoot = deps.project.repoRootFor(read.description.commitRepository);
+      if (!repoRoot) {
+        return refuse(
+          res,
+          'WORKFLOW_NOT_FOUND',
+          `Workflow ${JSON.stringify(file.workflowProject)} of run ${file.id} commits to a ${read.description.commitRepository} repository, which this project does not have.`,
+        );
+      }
+      const scopePaths = commitScopePaths(
+        null,
+        { projectDir: deps.project.projectDir, roots: deps.project.roots, repoRoot, remoteRunRecordsDir: deps.project.remoteRunRecordsDir?.() ?? null },
+        file.id,
+      );
+      const diff = await runDiff({
+        repoRoot,
+        runsRoot: { rootId: deps.runsRoot.rootId, dir: deps.runsRoot.dir },
+        file,
+        include: scopePaths.paths,
+        ...(typeof q.scope === 'string' ? { scope: q.scope } : {}),
+        currentPath: file.cursor,
+        stat: q.stat === 'true',
+        ...(typeof q.fromPath === 'string' && q.fromPath !== '' ? { fromPath: q.fromPath } : {}),
+      });
+      const body: WorkflowRunDiffResponse = {
+        ...(diff.diff !== undefined ? { diff: diff.diff } : {}),
+        files: diff.files,
+        truncated: diff.truncated === true,
+        ...(diff.truncated === true && diff.nextPath !== undefined ? { nextPath: diff.nextPath } : {}),
+      };
+      res.json({ data: body });
+    } catch (err) {
+      if (err instanceof DomainError && err.code === SCOPE_NOT_FOUND) return refuse(res, SCOPE_NOT_FOUND, err.message, 404);
+      handle(err, res, next);
+    }
+  });
+
+  router.post('/:id/stop', async (req, res, next) => {
     try {
       const id = req.params.id!;
       if (!isValidWorkflowRunId(id)) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
       const file = readWorkflowRunFile(deps.runsRoot, id);
       if (!file) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
-      const repoRoot = repoRootOf(declOf(file));
+      const repoRoot = repoRootOf(await describer()(file));
       // Only a loop running in this process holds the lock; without it nothing changes.
       if (repoRoot) requestLoopRunStop(repoRoot, file.id);
       const body: WorkflowRunStopResponse = { id: file.id, state: stateOf(file, repoRoot) };
@@ -283,7 +396,7 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
       let state: WorkflowRunState = 'running';
       try {
         const file = readWorkflowRunFile(deps.runsRoot, started.id);
-        if (file) state = stateOf(file, repoRootOf(declOf(file)));
+        if (file) state = stateOf(file, repoRootOf(await describer()(file)));
       } catch {
         // The loop writes the file; a read racing its write says nothing about the order.
       }

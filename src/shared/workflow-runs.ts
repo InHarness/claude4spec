@@ -284,24 +284,32 @@ export interface WorkflowRunFile {
 /* `post-api-workflow-runs`).                                                */
 /*                                                                          */
 /* ASSUMPTION:workflow-runs-api-shapes — the records name the content, not  */
-/* the field names (no linked DTO): `committedSteps` / `totalSteps` in a     */
-/* row, `commitSha` per step in the detail, `{ id, state }` in the `202`.    */
+/* the field names (no linked DTO): `commitCount` in a row, `commitSha` per  */
+/* commit instance in the detail, `{ id, state }` in the `202`.              */
 /* ------------------------------------------------------------------------ */
 
-/** One row of `GET /api/workflow-runs`. */
+/**
+ * One row of `GET /api/workflow-runs` (2.1.129, endpoint
+ * `get-api-workflow-runs`): no workflow name and no step counts — the run
+ * names its Workflow project, and its progress is the number of `commit`
+ * node instances that ended with a commit.
+ */
 export interface WorkflowRunListRow {
   id: string;
   /** 2.1.129 (`get-api-workflow-runs`): the Workflow project of the run. */
   workflowProject: string;
   /** 2.1.129: present (`true`) for a draft run. */
   draft?: true;
-  /** 2.1.129: the reason a `done` run ended with, when it has one. */
-  endReason?: string;
-  workflow: string;
   input: WorkflowRunInput;
   state: WorkflowRunState;
-  committedSteps: number;
-  totalSteps: number;
+  /** 2.1.129: the reason a `done` run ended with, when it has one; absent otherwise. */
+  endReason?: string;
+  /**
+   * 2.1.129: the number of `commit` node instances of the run that ended with a
+   * commit — the instances whose path is the `C4s-Step` trailer of a commit of
+   * the run (`C4s-Workflow-Run`) in its commit repository.
+   */
+  commitCount: number;
   /**
    * 2.1.114 (`get-api-workflow-runs`): the run's workflow thread on this
    * machine, found by `workflow_run_pin.runPath`; absent when there is none
@@ -381,21 +389,34 @@ export interface WorkflowRunReportView {
 }
 
 /**
- * A role thread of a run (ui-view `workflow-run-page`): a chat thread whose
- * `workflow_step_pin.runPath` is this run's file. The run file carries no
- * thread id (M66 `h1ln6guh`); the threads are found by their pin.
+ * A workflow sub-thread of a run (endpoint `get-api-workflow-runs-id`): a chat
+ * thread whose `workflow_step_pin.runPath` is this run's file. The run file
+ * carries no thread id (M66 `h1ln6guh`); the threads are found by their pin,
+ * and `node` / `path` are the pin's — the `context-agent` node and its instance.
  */
-export interface WorkflowRunRoleThread {
+export interface WorkflowRunThread {
   threadId: string;
   title: string | null;
-  role: string;
-  stepId?: string;
-  partId?: string;
+  node: string;
+  path: WorkflowInstancePath;
   createdAt: string;
 }
 
-/** The body's `data` of `GET /api/workflow-runs/:id`. */
-export interface WorkflowRunDetail extends WorkflowRunFile {
+/**
+ * A node instance of the detail: its state from the run file, plus — for a
+ * `commit` node instance that ended with a commit — the SHA of that commit,
+ * found by the trailers `C4s-Workflow-Run` + `C4s-Step` (the file holds no SHA).
+ */
+export interface WorkflowRunDetailInstance extends WorkflowNodeInstanceState {
+  commitSha?: string;
+}
+
+/**
+ * The body's `data` of `GET /api/workflow-runs/:id` (2.1.129): the run file
+ * without `settings`, every node instance with its commit SHA where it has one.
+ */
+export interface WorkflowRunDetail extends Omit<WorkflowRunFile, 'settings' | 'nodes'> {
+  nodes: Record<WorkflowInstancePath, WorkflowRunDetailInstance>;
   state: WorkflowRunState;
   /**
    * 2.1.114 (`get-api-workflow-runs-id`): the run's workflow thread on this
@@ -408,9 +429,34 @@ export interface WorkflowRunDetail extends WorkflowRunFile {
    * `workflow_step_pin.runPath`), oldest first; empty where the server has no
    * thread store.
    */
-  threads: WorkflowRunRoleThread[];
+  threads: WorkflowRunThread[];
   /** Present when `state` is not `running`. */
   report?: WorkflowRunReportView;
+}
+
+/** One changed file of {@link WorkflowRunDiffResponse}; `from` only for a `renamed` one. */
+export interface WorkflowRunDiffFile {
+  /** Path relative to the commit repository's root. */
+  path: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed';
+  from?: string;
+  additions: number;
+  deletions: number;
+}
+
+/**
+ * 2.1.129 (dto `workflow-run-diff-response`): the body's `data` of `GET
+ * /api/workflow-runs/:id/diff` — the diff of a run or of one of its
+ * instances, without the run file and the `workflow-runs` roots.
+ */
+export interface WorkflowRunDiffResponse {
+  /** Unified diff text; absent with `stat=true`. */
+  diff?: string;
+  files: WorkflowRunDiffFile[];
+  /** `true` when an answer over the budget ends on a whole file. */
+  truncated: boolean;
+  /** The file to continue from with `fromPath`; only with `truncated: true`. */
+  nextPath?: string;
 }
 
 /**
