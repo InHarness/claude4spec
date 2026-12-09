@@ -9,7 +9,7 @@ import { CONSISTENCY_SETTINGS_FIELDS } from '../discovery/ops/consistency-settin
 import { entitySettingsFields } from '../core/plugin-host/entity-settings-fields.js';
 import { PROJECT_TYPE_SETTINGS_FIELDS } from '../project-types/project-type-settings-fields.js';
 import { CODE_SPEC_PROJECTS_SETTINGS_FIELDS } from '../code-spec-projects/code-spec-projects-settings-fields.js';
-import { IMPLEMENTATION_SETTINGS_FIELDS } from '../implementations/implementation-settings-fields.js';
+import { IMPLEMENTATION_SETTINGS_FIELDS } from './implementation-checks-field.js';
 import { PROJECT_COMMANDS_SETTINGS_FIELDS } from '../project-commands/project-commands-settings-fields.js';
 
 export interface BuildFieldRegistryInput {

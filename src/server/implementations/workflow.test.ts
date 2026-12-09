@@ -188,7 +188,6 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
     const fields = new Map(BRIEF_IMPLEMENTATION_WORKFLOW.settingsFields.map((f) => [f.key, f]));
     expect([...fields.keys()]).toEqual(['implementation.checks']);
     expect(fields.get('implementation.checks')!.default).toEqual([]);
-    expect(fields.get('implementation.checks')!.apiWritable).toBe(false);
     expect(BRIEF_IMPLEMENTATION_DESCRIPTION.settings).toEqual({
       gates: { type: 'string', default: 'none', enum: ['none', 'wave', 'unit'] },
       review: { type: 'boolean', default: true },

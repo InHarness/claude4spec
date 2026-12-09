@@ -1,4 +1,4 @@
-import type { FieldDeclaration } from '../settings/field-registry.js';
+import type { FieldDeclaration } from './field-registry.js';
 import { MODULE_REQUIREMENTS } from '../project-types/module-requirements.js';
 import { implementationChecksError } from '../../shared/implementations.js';
 
@@ -20,6 +20,11 @@ import { implementationChecksError } from '../../shared/implementations.js';
  * a workflow are not the project's (M66 `84y3pgo2`): the template
  * `brief-implementation` declares `gates`, `review` and `maxRounds`, and their
  * values are chosen when a run starts.
+ *
+ * 2.1.129 (module dependencies: M65 no longer requires M26): the row of the
+ * legacy key lives with the settings module, which still reads and migrates
+ * it (`../config.ts`, step `4 → 5`); the brief implementation names the key
+ * only (`../implementations/workflow.ts`), with no import of the field registry.
  */
 const requires = () => [...MODULE_REQUIREMENTS.M65!];
 

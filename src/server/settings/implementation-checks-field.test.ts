@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
-import { STATIC_FIELD_REGISTRY } from '../settings/registry.js';
+import { STATIC_FIELD_REGISTRY } from './registry.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
 import { configRouter } from '../routes/config.js';
 import type { SkillRegistry } from '../services/skill-registry.js';

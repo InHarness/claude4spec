@@ -21,10 +21,19 @@
  *    ponawiana przy wznowieniu` → `commit-and-retry`, `waiting: unclear-state` → `unclear-state`;
  *  - akcje zamknięcia: `ponawiana` → `retried`, `jednorazowa` → `once`.
  */
-import type { FieldDeclaration } from '../settings/field-registry.js';
 import type { RegistryRoot, RootRegistry } from '../roots/registry.js';
 import type { WorkflowGroup, WorkflowRunFile, WorkflowRunInput, WorkflowStep, WorkflowStepNode } from '../../shared/workflow-runs.js';
 import type { WorkflowDescription, WorkflowSettingDeclaration } from './description.js';
+
+/**
+ * 2.1.129 — a key the run's `settings` may carry outside the template's `settings`, with the
+ * value a run whose `settings` lack it takes. Structural on purpose: the engine imports no
+ * settings-module type (M66 no longer requires M26).
+ */
+export interface WorkflowSettingsField {
+  readonly key: string;
+  readonly default?: unknown;
+}
 
 /**
  * `Repozytorium commitów`. 2.1.115 (M66 `vhzwphy5`, `g7e2ozoz`): with `code`
@@ -447,10 +456,11 @@ export interface WorkflowDeclaration {
   /** `### Raport`. */
   report: WorkflowReport;
   /**
-   * The keys of the workflow module's L17 section (`Project Settings`) — the
-   * keys the `Przebieg kroku` fields name must be among them (M66 `j50xaclv`).
+   * The keys the `Przebieg kroku` fields name that are not the template's `settings` — the
+   * keys must be among them (M66 `j50xaclv`). 2.1.129 (module dependencies: M66 no longer
+   * requires M26): the engine knows only a key and its default, never a field-registry row.
    */
-  settingsFields: readonly FieldDeclaration[];
+  settingsFields: readonly WorkflowSettingsField[];
   /**
    * 2.1.129 (M66 `84y3pgo2`): the `settings` of the template the declaration executes — the
    * keys a run's `settings` carries from the description, their values chosen at start, never

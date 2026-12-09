@@ -83,7 +83,6 @@ import { relativeArtifactPath } from '../workflows/declaration.js';
 import { describedNodes, type WorkflowDescription } from '../workflows/description.js';
 import BRIEF_IMPLEMENTATION_DESCRIPTION_FILE from './brief-implementation.json' with { type: 'json' };
 import { briefImplementationSpecFor, type BriefContent, type BriefRef } from './brief-spec.js';
-import { IMPLEMENTATION_SETTINGS_FIELDS } from './implementation-settings-fields.js';
 import { nodeResultSchema, schemaProblems } from './node-results.js';
 import {
   FINALIZE_ROLE,
@@ -565,7 +564,9 @@ export const BRIEF_IMPLEMENTATION_WORKFLOW: WorkflowDeclaration = {
     decisions: briefImplementationReportDecisions,
     conflicts: briefImplementationReportConflicts,
   },
-  settingsFields: IMPLEMENTATION_SETTINGS_FIELDS,
+  // 2.1.129 (module dependencies: M65 no longer requires M26): the legacy key is named here with
+  // its default only; its L17 row lives with the settings module (`../settings/implementation-checks-field.ts`).
+  settingsFields: [{ key: IMPLEMENTATION_CHECKS_KEY, default: [] }],
   // M65 `kku0ujzx` (L19 `Moduł wymaga`): the workflow exists only in a project with `code-write`.
   requires: [...MODULE_REQUIREMENTS.M65!],
   // 2.1.122 (M65 `zz8f1kjj`): the description loaded from the host package's file.
