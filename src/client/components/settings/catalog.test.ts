@@ -210,7 +210,7 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     for (const block of [true, false] as const) {
       const refused = over({ required: true, refused: true });
       const html = renderElement('agent', 'file-access-enforcement', { config: refused, draft: draftOver(refused, block) });
-      expect(html).toContain('This project needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.');
+      expect(html).toContain('This project needs a hard file sandbox (seatbelt or bubblewrap) for agent turns that keep built-in tools.');
       expect(html).toContain('Turns are refused (SANDBOX_REQUIRED)');
       const ok = over({ required: true, refused: false });
       const okHtml = renderElement('agent', 'file-access-enforcement', { config: ok, draft: draftOver(ok, block) });

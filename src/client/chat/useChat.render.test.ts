@@ -373,7 +373,7 @@ describe('thread load (F5 / switch)', () => {
  * composer its own message, not a generic turn error; the next send clears it.
  */
 describe('the composer message of a SANDBOX_REQUIRED turn (2.1.89)', () => {
-  it('[ac:ac-tura-zakonczona-bledem-sandbox-requir] a turn the host ended with SANDBOX_REQUIRED gives the composer "This project needs a hard file sandbox (seatbelt or bubblewrap) to run its agent."', async () => {
+  it('[ac:ac-tura-zakonczona-bledem-sandbox-requir] a turn the host ended with SANDBOX_REQUIRED gives the composer "This conversation needs a hard file sandbox (seatbelt or bubblewrap) to run its agent."', async () => {
     const toastSpy = vi.spyOn(toast, 'error');
     const turn = sse();
     routes[CHAT_ENDPOINTS.chat] = () => stream(turn);
@@ -385,10 +385,10 @@ describe('the composer message of a SANDBOX_REQUIRED turn (2.1.89)', () => {
     await emit(turn, 'connected', { requestId: 'r1', threadId: 't1' });
     await emit(turn, 'turn_start', turnStart);
     await emit(turn, 'warning', { message: 'claude-code: … filesystem path scope degraded hard→soft.' });
-    await emit(turn, 'error', { code: 'SANDBOX_REQUIRED', error: 'This project needs a hard file sandbox (seatbelt or bubblewrap) to run its agent. The sandbox degraded during the turn.' });
+    await emit(turn, 'error', { code: 'SANDBOX_REQUIRED', error: 'This conversation needs a hard file sandbox (seatbelt or bubblewrap) to run its agent. The sandbox degraded during the turn.' });
     await emit(turn, 'done', {});
 
-    expect(hook.composerNotice).toBe('This project needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.');
+    expect(hook.composerNotice).toBe('This conversation needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.');
     // Its own message instead of the generic turn-error toast.
     expect(toastSpy).not.toHaveBeenCalled();
     toastSpy.mockRestore();
@@ -406,7 +406,7 @@ describe('the composer message of a SANDBOX_REQUIRED turn (2.1.89)', () => {
   it('[ac:ac-tura-zakonczona-bledem-sandbox-requir] a turn refused BEFORE its stream opened (400 SANDBOX_REQUIRED) gives the composer the sandbox message, not the generic turn-error toast', async () => {
     const toastSpy = vi.spyOn(toast, 'error');
     const refusalBody = {
-      error: { code: 'SANDBOX_REQUIRED', message: 'This project needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.' },
+      error: { code: 'SANDBOX_REQUIRED', message: 'This conversation needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.' },
     };
     // The host's answer to POST /api/chat as `restError` shapes it, before any SSE.
     const refused = () => ({ ...json(refusalBody, 400), clone: () => json(refusalBody, 400) });
@@ -419,7 +419,7 @@ describe('the composer message of a SANDBOX_REQUIRED turn (2.1.89)', () => {
     });
 
     expect(calls.some((c) => c.url === CHAT_ENDPOINTS.chat && c.init?.method === 'POST')).toBe(true);
-    expect(hook.composerNotice).toBe('This project needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.');
+    expect(hook.composerNotice).toBe('This conversation needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.');
     // Not the generic "Chat stream disconnected: [object Object]" toast.
     expect(toastSpy).not.toHaveBeenCalled();
     expect(hook.isStreaming).toBe(false);

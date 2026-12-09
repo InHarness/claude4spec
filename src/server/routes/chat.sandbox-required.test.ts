@@ -87,7 +87,7 @@ describe('POST /api/chat — base on the deny-list needs a native sandbox (2.1.8
     // A JSON refusal, not an event stream: the stream never opened.
     expect(res.headers['content-type']).toMatch(/application\/json/);
     expect(res.body.error).toMatchObject({ code: 'SANDBOX_REQUIRED' });
-    expect(res.body.error.message).toContain('This project needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.');
+    expect(res.body.error.message).toContain('This conversation needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.');
     // No turn was dispatched, and no empty thread is left behind.
     expect(rig.turns).toBe(0);
     expect(chat.listThreads().length).toBe(0);

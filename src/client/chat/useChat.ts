@@ -310,7 +310,7 @@ export function terminalErrorToast(
  * 2.1.89 (M53 `ie5g78h8`): the message the COMPOSER shows for a turn that ended
  * with this terminal code, or null for none. A turn closed with
  * `SANDBOX_REQUIRED` — refused before its stream opened or stopped mid-turn
- * (M05 `lr7b5blv`) — says the project needs a hard file sandbox, rather than
+ * (M05 `lr7b5blv`) — says the conversation needs a hard file sandbox (2.1.130), rather than
  * reading as a failed turn.
  *
  * Both endings reach it: the stream's `error` frame (in-turn, and the backstop

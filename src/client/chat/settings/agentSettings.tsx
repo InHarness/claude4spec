@@ -1,5 +1,5 @@
 import { agentDeniedDirs } from '../../../shared/root-kinds.js';
-import { SANDBOX_REQUIRED_MESSAGE } from '../../../shared/agent-turn.js';
+import { HARD_SANDBOX_REQUIRED_CARD_MESSAGE } from '../../../shared/agent-turn.js';
 import { useState } from 'react';
 import {
   useAgentCredentials,
@@ -220,7 +220,7 @@ function FileAccessEnforcement(ctx: ElementContext) {
       {hardSandbox?.required && (
         <div className="flex flex-col gap-1" data-testid="hard-sandbox-required">
           <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }}>
-            {SANDBOX_REQUIRED_MESSAGE}
+            {HARD_SANDBOX_REQUIRED_CARD_MESSAGE}
           </span>
           {hardSandbox.refused && (
             <span
