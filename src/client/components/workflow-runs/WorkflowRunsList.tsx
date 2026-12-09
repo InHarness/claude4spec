@@ -3,8 +3,9 @@
  * (`ui-view` `workflow-runs-list`, url `/workflow-runs`, a project route
  * registered directly): the workflow runs of the project.
  *
- * Each row: the workflow's name, the input, the state (`running`, `waiting`,
- * `interrupted`, `done`) and the progress `committed/all` steps; next to the
+ * Each row: the workflow's name (2.1.129: its Workflow project), the input,
+ * the state (`running`, `waiting`, `interrupted`, `done`), the `Draft` marker
+ * of a draft run and the progress `committed/all` steps; next to the
  * rows, the Runs of these inputs with their state. 2.1.114: the list is the
  * history of the runs — a click on a row opens the run's report (the workflow
  * run page); "Open thread" stands at a run that has a workflow thread on this
@@ -118,7 +119,7 @@ export function WorkflowRunsList() {
           <div data-workflow-runs-state="empty">
             <EmptyState
               title="No workflow runs yet."
-              hint="Start one with the workflow's action at the screen of its input, e.g. Apply plan on a plan."
+              hint="Start one with Run workflow… at the screen of its input, e.g. a brief or a plan."
             />
           </div>
         ) : (
@@ -175,8 +176,13 @@ function WorkflowRunRowBody({ row }: { row: WorkflowRunListRow }) {
   return (
     <span data-workflow-run-row={row.id} data-state={row.state} className="flex items-baseline gap-2 flex-wrap">
       <span data-workflow-run-workflow className="text-[13px] font-mono font-semibold truncate" style={{ color: 'var(--c-ink)' }}>
-        {row.workflow}
+        {row.workflowProject ?? row.workflow}
       </span>
+      {row.draft && (
+        <span data-workflow-run-draft>
+          <Badge label="Draft" mono small foreground="var(--c-yellow-ink)" />
+        </span>
+      )}
       <span data-workflow-run-input className="text-[12px]" style={{ color: 'var(--c-muted)' }}>
         {workflowInputLabel(row.input)}
       </span>

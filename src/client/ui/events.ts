@@ -2,7 +2,7 @@ import type { DtoCreateInput, EndpointCreateInput, EntityType, HttpMethod } from
 import type { GitErrorRecovery } from '../../shared/git.js';
 import type { RunnerHostResponse } from '../../shared/runner-hosts.js';
 import type { RunCancelResponse, RunStartedResponse } from '../../shared/runs.js';
-import type { WorkflowRunInput } from '../../shared/workflow-runs.js';
+import type { WorkflowRunInput, WorkflowRunStartResponse } from '../../shared/workflow-runs.js';
 import type { PageRefSyntax } from '../tiptap/extensions/PageRefNode.js';
 
 // ---------- Toasts ----------
@@ -331,10 +331,16 @@ export type ModalMap = {
    * run itself through `POST /api/workflow-runs`) or the Run the window already
    * ordered on the chosen host (`POST /api/runs`). 2.1.116: `new` is the
    * window's `New run` option, which the action passes to the local start.
+   *
+   * 2.1.129 (M66 `k4f5501k`): opened by `Run workflow…` at the screen of an
+   * artifact with `{ input }`, `input.kind` being the artifact kind key; the
+   * window lists the workflows of that kind, takes the settings and starts the
+   * run itself — locally (`POST /api/workflow-runs`, the result carrying the
+   * start's answer with `threadId`) or as a Remote Run (`POST /api/runs`).
    */
   'workflow-run-place': {
-    props: { workflow: string; input: WorkflowRunInput };
-    result: { place: 'local'; new: boolean } | { place: 'run'; run: RunStartedResponse };
+    props: { input: WorkflowRunInput };
+    result: { place: 'local'; started: WorkflowRunStartResponse } | { place: 'run'; run: RunStartedResponse };
   };
   /**
    * 2.1.124 (M55, ui-view `workspace-runs`) — the Remote Run cancel window,

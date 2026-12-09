@@ -24,7 +24,8 @@ import { useOutlineStore } from '../state/outline.js';
 import { stem } from '../lib/artifact-path.js';
 import { withFrontmatterOf } from '../lib/artifact-frontmatter.js';
 import { AppliedBadge } from './AppliedBadge.js';
-import { PlanApplyAction } from './workflow-runs/PlanApplyAction.js';
+import { PlanWorkflowRunBadges, planWorkflowInput } from './workflow-runs/PlanWorkflowRunActions.js';
+import { useRunWorkflow } from './workflow-runs/RunWorkflowAction.js';
 import { Badge } from '../host-ui-kit/actions/Badge.js';
 import { useUnsavedEditsSource } from '../tiptap/unsavedEdits.js';
 
@@ -74,6 +75,9 @@ export function PlanPage({ planPath }: Props) {
   const createThread = useCreateThreadFromPlan();
   const updateTitle = useUpdatePlanTitle();
   const setApplied = useSetPlanApplied();
+  // 2.1.129 (M66 L5 `k4f5501k`): `Run workflow…` opens the engine's
+  // `workflow-run-place` window with this plan as the input, any workflow.
+  const { runWorkflow, opening: workflowWindowOpening } = useRunWorkflow();
   // 0.1.139: the generic artifact listing — one query shared with the brief and
   // patch panels, not a plan-specific projection.
   const threadsQuery = useArtifactThreads('plan', planPath);
@@ -368,10 +372,11 @@ export function PlanPage({ planPath }: Props) {
           >
             <AppliedBadge applied={applied} />
           </button>
-          {/* 2.1.113 (M63 `sfwtdmhw`): `Apply plan` (while `applied: false`) starts
-              the `plan-execution` workflow through the engine's place window;
-              beside it the badge of the plan's last run, when one exists. */}
-          <PlanApplyAction planPath={plan.path} applied={applied} />
+          {/* 2.1.129 (M66 `k4f5501k`; M63 `sfwtdmhw` brings nothing here — its
+              `Apply plan` is gone): the header's place for the workflow engine —
+              the badge of the plan's last run (local or Remote Run, any
+              workflow) and `Cancel` beside a Remote Run that is not final. */}
+          <PlanWorkflowRunBadges planPath={plan.path} />
         </div>
         <span className="flex-1" />
         <SegmentedControl
@@ -466,6 +471,14 @@ export function PlanPage({ planPath }: Props) {
                             title:
                               'Open a new thread with this plan attached and draft the analysis prompt',
                             onClick: () => void runWithPrompt(ANALYSE_PLAN_PROMPT),
+                          },
+                          {
+                            key: 'run-workflow',
+                            label: 'Run workflow…',
+                            variant: 'secondary' as const,
+                            disabled: workflowWindowOpening,
+                            title: 'Choose a workflow to run on this plan, and where',
+                            onClick: () => void runWorkflow(planWorkflowInput(plan.path)),
                           },
                           {
                             key: 'run',

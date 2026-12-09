@@ -43,6 +43,8 @@ interface FakeEditor {
 
 const h = vi.hoisted(() => ({
   actionBars: [] as ActionBarProps[],
+  /** The inputs `Run workflow…` opened the `workflow-run-place` window with. */
+  runWorkflowInputs: [] as unknown[],
   /** The plan's thread rows (`useArtifactThreads`). */
   threads: [] as unknown[],
   /** Render the real shared threads panel instead of its marker. */
@@ -140,9 +142,21 @@ vi.mock('../state/outline.js', () => {
 vi.mock('../chat/chatPrefill.js', () => ({ requestChatPrefill: () => {} }));
 vi.mock('../tiptap/unsavedEdits.js', () => ({ useUnsavedEditsSource: () => {} }));
 vi.mock('./OutlineButton.js', () => ({ OutlineButton: () => null }));
-// 2.1.113 (M63 `sfwtdmhw`): the `Apply plan` fragment navigates through the
-// router and reads the workflow runs list — it has its own test; here it stays out.
-vi.mock('./workflow-runs/PlanApplyAction.js', () => ({ PlanApplyAction: () => null }));
+// 2.1.129 (M66 `k4f5501k`): the workflow engine's header fragment (badges,
+// `Cancel`) reads the workflow runs list — it has its own test; here it stays
+// out. `Run workflow…` is recorded: the window it opens has its own test too.
+vi.mock('./workflow-runs/PlanWorkflowRunActions.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./workflow-runs/PlanWorkflowRunActions.js')>();
+  return { ...real, PlanWorkflowRunBadges: () => null };
+});
+vi.mock('./workflow-runs/RunWorkflowAction.js', () => ({
+  useRunWorkflow: () => ({
+    runWorkflow: async (input: unknown) => {
+      h.runWorkflowInputs.push(input);
+    },
+    opening: false,
+  }),
+}));
 vi.mock('./ArtifactThreadsPanel.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./ArtifactThreadsPanel.js')>();
   return {
@@ -295,6 +309,7 @@ beforeEach(() => {
   server.applied = false;
   server.calls = [];
   h.actionBars = [];
+  h.runWorkflowInputs = [];
   h.editor = null;
   h.threads = [];
   h.realPanel = false;
@@ -317,7 +332,7 @@ describe('[section:0dy3js11] M10 Host UI Kit slice — plan-page footer is the c
     await render();
     expect(h.actionBars.length).toBeGreaterThan(0);
     const bar = lastBar()!;
-    expect(bar.actions.map((a) => a.label)).toEqual(['Analyse plan', 'Run plan']);
+    expect(bar.actions.map((a) => a.label)).toEqual(['Analyse plan', 'Run workflow…', 'Run plan']);
     expect(bar.actions.find((a) => a.label === 'Run plan')?.variant).toBe('primary');
     expect(bar.status).toBeUndefined();
     // The buttons are drawn inside the catalog's sticky bar, not by page markup.
@@ -333,7 +348,7 @@ describe('[section:0dy3js11] M10 Host UI Kit slice — plan-page footer is the c
     await render();
     await type('Step 1: do another thing.\n');
     const bar = lastBar()!;
-    expect(bar.actions.map((a) => a.label)).toEqual(['Discard', 'Save', 'Analyse plan', 'Run plan']);
+    expect(bar.actions.map((a) => a.label)).toEqual(['Discard', 'Save', 'Analyse plan', 'Run workflow…', 'Run plan']);
     expect(bar.status).toBe('Unsaved changes');
     const sticky = stickyBar()!;
     expect(sticky.contains(button('Save'))).toBe(true);
@@ -357,6 +372,23 @@ describe('[section:0dy3js11] M10 Host UI Kit slice — plan-page footer is the c
     const history = host.querySelector('[data-testid="file-version-history"]');
     expect(history).not.toBeNull();
     expect(history!.getAttribute('data-kind')).toBe('plan');
+  });
+});
+
+describe('PlanPage (/plans/$slug) — `Run workflow…` (M66 k4f5501k, 2.1.129)', () => {
+  it('[ac:ac-ekran-planu-ma-akcje-run-workflow-kto] the plan page has `Run workflow…`, which opens the start window with `{ input }` of kind `plans` — the plan of the current project', async () => {
+    await render();
+    const sticky = stickyBar()!;
+    expect(sticky.contains(button('Run workflow…'))).toBe(true);
+    await click(button('Run workflow…'));
+    expect(h.runWorkflowInputs).toEqual([{ kind: 'plans', projectId: expect.any(String), path: 'my-plan.md' }]);
+    // `Run workflow…` is not a variant of „Run plan”: no plan thread is founded.
+    expect(server.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  });
+
+  it('[section:sfwtdmhw] M63 brings nothing to the plan page: no `Apply plan` any more', async () => {
+    await render();
+    expect(button('Apply plan')).toBeNull();
   });
 });
 
@@ -424,11 +456,11 @@ describe('PlanPage (/plans/$slug) — the whole plan file, Save and the 409 bann
     expect(detailGets()).toHaveLength(1);
     expect(detailGets()[0]!.url).toMatch(/\/api\/artifacts\/plan\/my-plan\.md$/);
     expect(docText()).toBe(LONG_BODY);
-    expect(lastBar()!.actions.map((a) => a.label)).toEqual(['Analyse plan', 'Run plan']);
+    expect(lastBar()!.actions.map((a) => a.label)).toEqual(['Analyse plan', 'Run workflow…', 'Run plan']);
 
     // Dirty → Save / Discard; Save writes the whole file, and a Save changing the content makes a new version.
     await type(editedBody());
-    expect(lastBar()!.actions.map((a) => a.label)).toEqual(['Discard', 'Save', 'Analyse plan', 'Run plan']);
+    expect(lastBar()!.actions.map((a) => a.label)).toEqual(['Discard', 'Save', 'Analyse plan', 'Run workflow…', 'Run plan']);
     await click(button('Save'));
     expect(puts()).toHaveLength(1);
     expect(server.file).toBe(FRONTMATTER + LONG_BODY.replace('Step 0: start here.', 'Step 0: start somewhere else.'));

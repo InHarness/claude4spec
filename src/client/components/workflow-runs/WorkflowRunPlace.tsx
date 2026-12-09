@@ -2,32 +2,67 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Dialog } from '../../host-ui-kit/overlay/Dialog.js';
 import type { ModalFormProps } from '../../ui/ModalHost.js';
-import { ApiError } from '../../lib/api-core.js';
+import { ApiError, PROJECT_ID } from '../../lib/api-core.js';
 import { RUNNER_HOSTS_QUERY_KEY, connectedRunnerHosts, runnerHostName, runnerHostsApi } from '../../lib/runner-hosts.js';
 import { runsApi } from '../../lib/runs-api.js';
+import { workflowRunsApi } from '../../lib/workflow-runs-api.js';
+import {
+  changedSettings,
+  workflowUnavailableReasonText,
+  workflowsApi,
+  workflowsQueryKey,
+  type WorkflowListRowView,
+  type WorkflowSettingView,
+} from '../../lib/workflows-api.js';
 import type { RunStartedResponse } from '../../../shared/runs.js';
-import type { WorkflowRunInput } from '../../../shared/workflow-runs.js';
+import type { WorkflowRunInput, WorkflowRunStartResponse } from '../../../shared/workflow-runs.js';
 
 /** The value of the `Locally` option; a host option's value is the host record's id. */
 export const WORKFLOW_RUN_PLACE_LOCAL = 'local';
 
+/** The workspace route of a new project with the Workflow type preselected (ui-view `create-project-page`). */
+export const CREATE_WORKFLOW_PROJECT_HREF = '/create-project?type=workflow';
+
+/** The releases list of a project (ui-view `releases-list`), under that project's prefix. */
+export function projectReleasesHref(projectId: string): string {
+  return `/p/${encodeURIComponent(projectId)}/releases`;
+}
+
+/** Loads another document at `href` (a seam the tests replace). */
+export const workflowRunPlaceNavigation = {
+  assign(href: string): void {
+    window.location.assign(href);
+  },
+};
+
 /**
- * The order of a Remote Run of the workflow with its input on a chosen host
- * (`POST /api/runs`). 2.1.116 (dto `remote-run-request`): one shape for every
- * workflow and every artifact kind — the workflow and the artifact; the master
- * resolves them with the workflow engine. 2.1.121 (M55 `7afo6tc0`): no
- * `inputProjectId` — the artifact lies in the Remote Run's project, the
- * project of the route.
+ * The settings values as an order carries them: key → value as a string
+ * (dto `remote-run-request`, `settings`).
+ */
+export function settingsAsStrings(values: Readonly<Record<string, unknown>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(values)) out[k] = String(v);
+  return out;
+}
+
+/**
+ * The order of a Remote Run of a workflow on its input on a chosen host
+ * (`POST /api/runs`). 2.1.129 (dto `remote-run-request`, M66 `k4f5501k`): one
+ * shape for every workflow — the Workflow project's id, the artifact, the
+ * settings values from the window, the host named explicitly, the time limit
+ * and `new`; the release's sha is resolved by the order, not by the window.
  */
 export async function orderWorkflowInputRun(
-  workflow: string,
+  workflowProject: string,
   input: WorkflowRunInput,
   host: string,
-  options: { timeoutMinutes?: number; new?: boolean } = {},
+  options: { settings?: Record<string, unknown>; timeoutMinutes?: number; new?: boolean } = {},
 ): Promise<RunStartedResponse> {
+  const settings = options.settings && Object.keys(options.settings).length > 0 ? settingsAsStrings(options.settings) : null;
   return runsApi.start({
-    workflow,
+    workflow: workflowProject,
     artifact: input.path,
+    ...(settings ? { settings } : {}),
     host,
     ...(options.timeoutMinutes !== undefined ? { timeoutMinutes: options.timeoutMinutes } : {}),
     ...(options.new ? { new: true } : {}),
@@ -46,37 +81,72 @@ export function parseTimeoutMinutes(text: string): number | undefined | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/** The form's starting values: every setting at its `default`. */
+function defaultValues(settings: readonly WorkflowSettingView[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const s of settings) out[s.key] = s.default;
+  return out;
+}
+
+/** A value of the form that does not fit its declaration, in English; `null` when it fits. */
+function settingProblem(s: WorkflowSettingView, v: unknown): string | null {
+  if (s.type !== 'integer') return null;
+  if (typeof v !== 'number' || !Number.isInteger(v)) return `${s.key} must be a whole number.`;
+  if (s.minimum !== undefined && v < s.minimum) return `${s.key} must be at least ${s.minimum}.`;
+  if (s.maximum !== undefined && v > s.maximum) return `${s.key} must be at most ${s.maximum}.`;
+  return null;
+}
+
 /**
- * 2.1.113 (M66 L5 `k4f5501k` „Okna”) — the `workflow-run-place` window: where a
- * workflow run starts. Payload `{ workflow, input }`; opened by a workflow
- * module's action at the screen of its input (M63: `Apply plan` on a plan;
- * M65: `Implement` at a brief in `spec-briefs-list`).
+ * 2.1.113, 2.1.129 (M66 L5 `k4f5501k` „Okna”) — the `workflow-run-place`
+ * window: the choice of the workflow, its settings and the place where its run
+ * starts. Payload `{ input }`, `input.kind` being the artifact kind key
+ * (`briefs`, `plans`); opened by `Run workflow…` at the screen of an artifact.
  *
- * - `Locally` stands first and is selected; confirming it closes the window
- *   with `{ place: 'local', new }` and the action starts the run through `POST
- *   /api/workflow-runs` (a refusal there is a toast with the route's message).
+ * - The workflows of `GET /api/workflows?kind=<input.kind>` (`['workflows',
+ *   projectId, kind]`, read at every opening), each with its Workflow project's
+ *   name and its `description` sentence. An unavailable one is greyed with its
+ *   reason in English (`WORKFLOW_UNAVAILABLE` names the node and the missing
+ *   value); `WORKFLOW_NOT_RELEASED` carries `Open releases` → the Workflow
+ *   project's releases list. An empty list is an empty state with `Create
+ *   Workflow project` → `/create-project?type=workflow`.
+ * - Choosing an available workflow shows its settings form, filled with the
+ *   `default` values: `boolean` a switch, `integer` a number field with
+ *   `minimum`/`maximum`, `string` with `enum` a select, anything else a text
+ *   field. Only values that differ from `default` go to the start.
+ * - `Locally` stands first and is selected; confirming it starts the run
+ *   through `POST /api/workflow-runs` with `{ workflowProject, input, settings,
+ *   draft, new }` and closes with `{ place: 'local', started }` — the opener
+ *   opens the workflow thread `started.threadId` in the agent panel.
  * - The other options are the workspace's runner hosts whose status is
- *   `connected` (`['runner-hosts']`, read when the window opens), named by
- *   their `label`, else `binding.hostName`.
- * - Confirming a host orders a Remote Run through `POST /api/runs` in one
- *   order shape, the same for every workflow (2.1.116): the workflow and the
- *   input from the payload, the host named explicitly, the time limit and
- *   `new`; the window closes with `{ place: 'run', run }`.
- * - 2.1.116: `Timeout (minutes)` is active only while a host is selected; empty,
- *   it leaves the host's default term (no `timeoutMinutes` in the order).
- * - 2.1.116: `New run`, unchecked by default, starts a new run of this input
- *   instead of resuming an existing one; it goes as `new` both to the local
- *   start (`{ place: 'local', new }`) and to the order.
- * - A refused order shows the route's `message` inside the window, and the
- *   window stays open.
+ *   `connected`, named by `label`, else `binding.hostName`.
+ * - Confirming a host orders a Remote Run through `POST /api/runs` (one order
+ *   shape, {@link orderWorkflowInputRun}) and closes with `{ place: 'run', run }`.
+ * - `Draft`, off by default, is active only with `Locally`.
+ * - `Timeout (minutes)` is active only with a host; empty, the host's default.
+ * - `New run`, unchecked by default, goes as `new` to the local start and the order.
+ * - A refused start or order shows the route's `message` in the window, which stays open.
  */
 export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-run-place'>) {
-  const { workflow, input } = request.props;
+  const { input } = request.props;
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [values, setValues] = useState<Record<string, unknown>>({});
   const [place, setPlace] = useState<string>(WORKFLOW_RUN_PLACE_LOCAL);
+  const [draft, setDraft] = useState(false);
   const [timeoutText, setTimeoutText] = useState('');
   const [newRun, setNewRun] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const workflowsQuery = useQuery({
+    queryKey: workflowsQueryKey(PROJECT_ID, input.kind),
+    queryFn: () => workflowsApi.list(input.kind),
+    refetchOnMount: 'always',
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+  });
+  const workflows = workflowsQuery.data ?? [];
 
   const hostsQuery = useQuery({
     queryKey: RUNNER_HOSTS_QUERY_KEY,
@@ -85,11 +155,44 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
     retry: false,
   });
   const hosts = connectedRunnerHosts(hostsQuery.data);
+  const local = place === WORKFLOW_RUN_PLACE_LOCAL;
+
+  const selected: WorkflowListRowView | null =
+    workflows.find((w) => w.workflowProject === chosen && w.available) ?? null;
+
+  function choose(w: WorkflowListRowView) {
+    if (!w.available || sending) return;
+    setChosen(w.workflowProject);
+    setValues(defaultValues(w.settings));
+    setError(null);
+  }
 
   async function submit() {
-    if (sending) return;
-    if (place === WORKFLOW_RUN_PLACE_LOCAL) {
-      onClose({ place: 'local', new: newRun });
+    if (sending || !selected) return;
+    for (const s of selected.settings) {
+      const problem = settingProblem(s, values[s.key]);
+      if (problem) {
+        setError(problem);
+        return;
+      }
+    }
+    const settings = changedSettings(selected.settings, values);
+    if (local) {
+      setSending(true);
+      setError(null);
+      try {
+        const started: WorkflowRunStartResponse = await workflowRunsApi.start({
+          workflowProject: selected.workflowProject,
+          input,
+          ...(Object.keys(settings).length > 0 ? { settings } : {}),
+          ...(draft ? { draft: true } : {}),
+          ...(newRun ? { new: true } : {}),
+        });
+        onClose({ place: 'local', started });
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : String(err));
+        setSending(false);
+      }
       return;
     }
     const timeoutMinutes = parseTimeoutMinutes(timeoutText);
@@ -100,7 +203,7 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
     setSending(true);
     setError(null);
     try {
-      const run = await orderWorkflowInputRun(workflow, input, place, { timeoutMinutes, new: newRun });
+      const run = await orderWorkflowInputRun(selected.workflowProject, input, place, { settings, timeoutMinutes, new: newRun });
       onClose({ place: 'run', run });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : String(err));
@@ -123,6 +226,7 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
         disabled={sending}
         onChange={() => {
           setPlace(value);
+          if (value !== WORKFLOW_RUN_PLACE_LOCAL) setDraft(false);
           setError(null);
         }}
       />
@@ -135,11 +239,94 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
     </label>
   );
 
+  let workflowList;
+  if (workflowsQuery.isPending) {
+    workflowList = (
+      <div data-workflow-run-place-workflows="loading" style={{ fontSize: 12.5, color: 'var(--c-subtle)' }}>
+        Loading workflows…
+      </div>
+    );
+  } else if (workflowsQuery.isError) {
+    const e = workflowsQuery.error;
+    workflowList = (
+      <div data-workflow-run-place-workflows="error" role="alert" style={{ fontSize: 12.5, color: 'var(--c-red, #c45a3b)' }}>
+        {e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e)}
+      </div>
+    );
+  } else if (workflows.length === 0) {
+    workflowList = (
+      <div
+        data-workflow-run-place-workflows="empty"
+        className="rounded-md px-3 py-3 flex items-center gap-3"
+        style={{ fontSize: 12.5, color: 'var(--c-muted)', border: '1px dashed var(--c-hair-strong, var(--c-hair))' }}
+      >
+        <span className="flex-1">No workflow takes {input.kind} as its input yet.</span>
+        <button
+          type="button"
+          data-workflow-run-place-create-workflow
+          onClick={() => workflowRunPlaceNavigation.assign(CREATE_WORKFLOW_PROJECT_HREF)}
+          style={{ fontSize: 12, padding: '4px 10px', borderRadius: 4, background: 'var(--c-accent)', color: '#fff' }}
+        >
+          Create Workflow project
+        </button>
+      </div>
+    );
+  } else {
+    workflowList = (
+      <div data-workflow-run-place-workflows="list" role="radiogroup" className="flex flex-col gap-1">
+        {workflows.map((w) => (
+          <div
+            key={w.workflowProject}
+            data-workflow-run-place-workflow={w.workflowProject}
+            data-available={w.available ? 'true' : 'false'}
+            className="rounded-md px-3 py-2"
+            style={{
+              border: `1px solid ${chosen === w.workflowProject && w.available ? 'var(--c-accent)' : 'var(--c-hair)'}`,
+              opacity: w.available ? 1 : 0.55,
+            }}
+          >
+            <label className="flex items-start gap-2" style={{ cursor: w.available ? 'pointer' : 'default' }}>
+              <input
+                type="radio"
+                name="workflow-run-place-workflow"
+                value={w.workflowProject}
+                checked={chosen === w.workflowProject && w.available}
+                disabled={!w.available || sending}
+                onChange={() => choose(w)}
+                style={{ marginTop: 3 }}
+              />
+              <span className="flex flex-col">
+                <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-ink)' }}>{w.name}</span>
+                {w.description && <span style={{ fontSize: 12, color: 'var(--c-muted)' }}>{w.description}</span>}
+                {!w.available && (
+                  <span data-workflow-run-place-reason={w.reason?.code ?? ''} style={{ fontSize: 11.5, color: 'var(--c-subtle)' }}>
+                    {workflowUnavailableReasonText(w.reason)}
+                  </span>
+                )}
+              </span>
+            </label>
+            {!w.available && w.reason?.code === 'WORKFLOW_NOT_RELEASED' && (
+              <button
+                type="button"
+                data-workflow-run-place-open-releases={w.workflowProject}
+                onClick={() => workflowRunPlaceNavigation.assign(projectReleasesHref(w.workflowProject))}
+                className="mt-1"
+                style={{ fontSize: 11.5, color: 'var(--c-accent)', opacity: 1 }}
+              >
+                Open releases
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <Dialog
       open
       onClose={() => onClose(null)}
-      title="Start workflow run"
+      title="Run workflow"
       size="md"
       footer={
         <>
@@ -154,7 +341,7 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
           <button
             type="button"
             data-workflow-run-place-submit
-            disabled={sending}
+            disabled={sending || !selected}
             onClick={() => void submit()}
             style={{
               fontSize: 12,
@@ -163,27 +350,60 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
               fontWeight: 500,
               background: 'var(--c-accent)',
               color: '#fff',
-              opacity: sending ? 0.4 : 1,
+              opacity: sending || !selected ? 0.4 : 1,
             }}
           >
-            {sending ? 'Ordering…' : 'Start'}
+            {sending ? (local ? 'Starting…' : 'Ordering…') : 'Start'}
           </button>
         </>
       }
     >
       <div style={{ fontSize: 12.5, color: 'var(--c-muted)', marginBottom: 8 }}>
-        Where should <span className="font-mono">{workflow}</span> run on{' '}
+        Which workflow should run on{' '}
         <span className="font-mono">
           {input.kind} {input.path}
         </span>
         ?
+      </div>
+      {workflowList}
+      {selected && selected.settings.length > 0 && (
+        <div data-workflow-run-place-settings className="mt-3 flex flex-col gap-2" style={{ fontSize: 13, color: 'var(--c-ink)' }}>
+          {selected.settings.map((s) => (
+            <SettingField
+              key={s.key}
+              setting={s}
+              value={values[s.key]}
+              disabled={sending}
+              onChange={(v) => {
+                setValues((prev) => ({ ...prev, [s.key]: v }));
+                setError(null);
+              }}
+            />
+          ))}
+        </div>
+      )}
+      <div className="mt-3" style={{ fontSize: 12.5, color: 'var(--c-muted)' }}>
+        Where should it run?
       </div>
       <div data-workflow-run-place-options role="radiogroup">
         {option(WORKFLOW_RUN_PLACE_LOCAL, 'Locally', 'on this machine')}
         {hosts.map((h) => option(h.id, runnerHostName(h), 'Run on a runner host'))}
       </div>
       <div className="mt-3 flex flex-col gap-2" style={{ fontSize: 13, color: 'var(--c-ink)' }}>
-        <label className="flex items-center gap-2" style={{ opacity: place === WORKFLOW_RUN_PLACE_LOCAL ? 0.5 : 1 }}>
+        <label className="flex items-center gap-2 cursor-pointer" style={{ opacity: local ? 1 : 0.5 }}>
+          <input
+            type="checkbox"
+            data-workflow-run-place-draft
+            checked={draft}
+            disabled={sending || !local}
+            onChange={(e) => setDraft(e.target.checked)}
+          />
+          <span>Draft</span>
+          <span className="font-mono" style={{ fontSize: 11, color: 'var(--c-subtle)' }}>
+            run the description from the Workflow project's working tree
+          </span>
+        </label>
+        <label className="flex items-center gap-2" style={{ opacity: local ? 0.5 : 1 }}>
           <span>Timeout (minutes)</span>
           <input
             type="number"
@@ -191,7 +411,7 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
             data-workflow-run-place-timeout
             value={timeoutText}
             placeholder="host default"
-            disabled={sending || place === WORKFLOW_RUN_PLACE_LOCAL}
+            disabled={sending || local}
             onChange={(e) => {
               setTimeoutText(e.target.value);
               setError(null);
@@ -225,5 +445,80 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
         </div>
       )}
     </Dialog>
+  );
+}
+
+/** One field of the settings form, by the declaration's type. */
+function SettingField({
+  setting,
+  value,
+  disabled,
+  onChange,
+}: {
+  setting: WorkflowSettingView;
+  value: unknown;
+  disabled: boolean;
+  onChange: (v: unknown) => void;
+}) {
+  const title = setting.description ?? undefined;
+  if (setting.type === 'boolean') {
+    return (
+      <label data-workflow-run-place-setting={setting.key} className="flex items-center gap-2 cursor-pointer" title={title}>
+        <input type="checkbox" role="switch" checked={value === true} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+        <span className="font-mono">{setting.key}</span>
+        {setting.description && <span style={{ fontSize: 11, color: 'var(--c-subtle)' }}>{setting.description}</span>}
+      </label>
+    );
+  }
+  const field = { width: 200, fontSize: 12, border: '1px solid var(--c-hair)' };
+  let control;
+  if (setting.type === 'integer') {
+    control = (
+      <input
+        type="number"
+        step={1}
+        min={setting.minimum}
+        max={setting.maximum}
+        value={typeof value === 'number' ? String(value) : ''}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value.trim() === '' ? undefined : Number(e.target.value))}
+        className="rounded px-2 py-1 font-mono"
+        style={field}
+      />
+    );
+  } else if (setting.type === 'string' && setting.enum && setting.enum.length > 0) {
+    control = (
+      <select
+        value={typeof value === 'string' ? value : ''}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        className="rounded px-2 py-1 font-mono"
+        style={field}
+      >
+        {setting.enum.map((o) => (
+          <option key={o} value={o}>
+            {o}
+          </option>
+        ))}
+      </select>
+    );
+  } else {
+    control = (
+      <input
+        type="text"
+        value={value === undefined || value === null ? '' : String(value)}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        className="rounded px-2 py-1 font-mono"
+        style={field}
+      />
+    );
+  }
+  return (
+    <label data-workflow-run-place-setting={setting.key} className="flex items-center gap-2" title={title}>
+      <span className="font-mono">{setting.key}</span>
+      {control}
+      {setting.description && <span style={{ fontSize: 11, color: 'var(--c-subtle)' }}>{setting.description}</span>}
+    </label>
   );
 }

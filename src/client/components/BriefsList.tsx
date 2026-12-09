@@ -16,13 +16,8 @@ import type { CodeSpecProjectRow } from '../../shared/code-spec-projects.js';
 import type { BriefOrigin } from '../../shared/entities.js';
 import { CreateBriefDialog } from './CreateBriefDialog.js';
 import { PROJECT_ID } from '../lib/api-core.js';
-import { useConfig } from '../hooks/useConfig.js';
-import { hasCodeWriteCapability } from '../lib/implementations-api.js';
-import {
-  BriefImplementAction,
-  briefInputRun,
-  lastBriefImplementationRun,
-} from './implementations/BriefImplementAction.js';
+import { BriefWorkflowRunActions, briefArtifact } from './workflow-runs/BriefWorkflowRunActions.js';
+import { artifactRemoteRun, lastArtifactRun } from './workflow-runs/RunWorkflowAction.js';
 import { useWorkflowRunsList } from './workflow-runs/WorkflowRunsList.js';
 import type { WorkflowRunsListResponse } from '../../shared/workflow-runs.js';
 
@@ -51,13 +46,12 @@ type ImplementedFilter = 'all' | 'done' | 'pending';
  * unknown" group) live on the release cards of `/releases`; the nested patch
  * rows and the "Orphaned patches" group of this list are gone.
  *
- * 2.1.121 (M65 L5 `4e4yjrq8`, „Wkład w cudze ekrany”): the row's place for
- * the implementation module holds M65's fragment (`BriefImplementAction`) —
- * the `Implement` action, the badge of the brief's implementation (local run
- * or Remote Run) and `Cancel` — wherever the project has `code-write`. The
- * workflow input is `{ projectId: <this project>, path: <brief> }`; the
- * workflow runs list is read once for the whole list, and not at all without
- * `code-write`.
+ * 2.1.129 (ui-view `briefs-list`, M66 L5 `k4f5501k` „Wkład w cudze ekrany”):
+ * the row's place for the workflow engine holds its fragment
+ * (`BriefWorkflowRunActions`) — `Run workflow…`, the badge of the brief's last
+ * run (local or Remote Run) of any workflow and `Cancel` — in every project
+ * with briefs. The input is `{ kind: "briefs", projectId: <this project>,
+ * path: <brief> }`; the workflow runs list is read once for the whole list.
  */
 export function BriefsList() {
   const [filter, setFilter] = useState<ImplementedFilter>('all');
@@ -75,12 +69,8 @@ export function BriefsList() {
     briefs.map((b) => b.origin),
     specsQuery.isSuccess ? specs : null,
   );
-  const { data: config } = useConfig();
-  const canImplement = hasCodeWriteCapability(config?.capabilities);
-  const workflowRuns = useWorkflowRunsList(canImplement);
-  const implementation: BriefImplementContext | null = canImplement
-    ? { workflowRuns: workflowRuns.data ?? null }
-    : null;
+  const workflowRuns = useWorkflowRunsList();
+  const implementation: BriefWorkflowRunsContext = { workflowRuns: workflowRuns.data ?? null };
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
@@ -186,8 +176,8 @@ function BriefRow({
   brief: BriefListItemView;
   /** Why the origin is shown with a warning; `null` = nothing to warn about. */
   originWarning: string | null;
-  /** M65's fragment where the project has `code-write`, else `null`. */
-  implementation: BriefImplementContext | null;
+  /** The workflow engine's fragment: the workflow runs list read for the whole list. */
+  implementation: BriefWorkflowRunsContext;
 }) {
   const createThread = useCreateBriefThread(brief.path);
   const setChatThreadId = useChatStore((s) => s.setChatThreadId);
@@ -225,19 +215,12 @@ function BriefRow({
           <span>last modified {formatRelative(brief.lastModifiedAt ?? brief.generatedAt)}</span>
         </div>
       </div>
-      {implementation && (
-        <BriefImplementAction
-          projectId={PROJECT_ID}
-          briefPath={brief.path}
-          lastRun={lastBriefImplementationRun(implementation.workflowRuns?.data, {
-            projectId: PROJECT_ID,
-            path: brief.path,
-          })}
-          run={briefInputRun(implementation.workflowRuns?.runs, { projectId: PROJECT_ID, path: brief.path })}
-          dirIgnored={implementation.workflowRuns?.dirIgnored === true}
-          unignoreLine={implementation.workflowRuns?.unignoreLine ?? ''}
-        />
-      )}
+      <BriefWorkflowRunActions
+        projectId={PROJECT_ID}
+        briefPath={brief.path}
+        lastRun={lastArtifactRun(implementation.workflowRuns?.data, briefArtifact(PROJECT_ID, brief.path))}
+        run={artifactRemoteRun(implementation.workflowRuns?.runs, briefArtifact(PROJECT_ID, brief.path))}
+      />
       <button
         type="button"
         onClick={handleNewThread}
@@ -253,11 +236,10 @@ function BriefRow({
 }
 
 /**
- * M65's fragment of the list: present only where the project has `code-write`.
- * `workflowRuns` is `null` until read (or when the read fails); the
- * `Implement` action stands regardless.
+ * The workflow engine's fragment of the list. `workflowRuns` is `null` until
+ * read (or when the read fails); `Run workflow…` stands regardless.
  */
-interface BriefImplementContext {
+interface BriefWorkflowRunsContext {
   workflowRuns: WorkflowRunsListResponse | null;
 }
 
