@@ -1,58 +1,40 @@
 /**
  * 2.1.113 — M66 (Workflow Runs): the step commit's subject (`g7e2ozoz`) and
  * the report (`6eai970x`). 2.1.129: a node's result (`4wjznbrz`) is tested in
- * `./role-results.test.ts`.
+ * `./role-results.test.ts`; the report's `decisions` and `conflicts` come from
+ * the description's `outputs`, and it carries `runState` and `endReason`.
  */
 import { describe, expect, it } from 'vitest';
-import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import { commitSubject } from './loop.js';
-import { failedWorkflowReport, reportOutcome, stepResultsReport, workflowRunReport } from './report.js';
+import { failedWorkflowReport, reportOutcome, reportOutputs, workflowRunReport, type WorkflowReportDescription } from './report.js';
 import { newWorkflowRunFile } from './run-file.js';
-import type { WorkflowStep } from '../../shared/workflow-runs.js';
+import type { WorkflowRunFile } from '../../shared/workflow-runs.js';
 
-const role = (name: string, kind: WorkflowRole['kind']): WorkflowRole => ({
-  name,
-  kind,
-  contextType: 'chat',
-  pinnedArtifact: null,
-  instructions: { kind: 'template', snippet: `${name}-template`, template: '…' },
-  roleTools: [],
-  resultSchema: { snippet: `${name}-result`, validate: () => [] },
-  verdicts: kind === 'step-assessing' || kind === 'whole-assessing' ? { approve: 'next', changes: 'round' } : null,
-});
-
-const planner = role('planner', 'planning');
-const executor = role('executor', 'writing');
-const reviewer = role('reviewer', 'whole-assessing');
-
-function declaration(over: Partial<WorkflowDeclaration> = {}): WorkflowDeclaration {
-  return {
-    workflow: { name: 'demo-flow', input: { kind: 'plan', project: 'spec' }, commitRepository: 'spec', runId: (i) => i.path },
-    startRefusals: [],
-    roles: [planner, executor, reviewer],
-    stepModel: {
-      levels: ['step'],
-      stepFields: [],
-      planRules: ['at most two steps'],
-      validatePlan: (steps) => (steps.length > 2 ? [{ path: 'steps', message: 'at most two steps' }] : []),
+const DESC: WorkflowReportDescription = {
+  inputs: { brief: { type: 'artifact', kind: 'brief' } },
+  nodes: {
+    units: {
+      type: 'forEach',
+      items: 'input.brief',
+      as: 'unit',
+      body: {
+        entry: 'builder',
+        nodes: {
+          builder: { type: 'context-agent', prompt: '…' },
+          fixer: { type: 'context-agent', prompt: '…' },
+        },
+      },
     },
-    stepRun: { checksKey: null, stepAssessments: [], wholeAssessment: { role: 'reviewer' }, maxRoundsKey: 'demo.maxRounds', gatesKey: null },
-    commitScope: { paths: { kind: 'whole-tree' }, dirtyAtStart: 'refuse', subject: () => 'run r1: Do the thing', beforeStepCommit: null },
-    posture: [],
-    waitingReasons: [],
-    closing: { done: () => true, actions: [] },
-    report: stepResultsReport,
-    settingsFields: [],
-    ...over,
-  };
-}
+    auditor: { type: 'context-agent', prompt: '…' },
+  } as unknown as WorkflowReportDescription['nodes'],
+  outputs: {
+    decisions: ['all.nodes.builder.deviations', 'all.nodes.fixer.deviations'],
+    conflicts: 'all.nodes.auditor.findings',
+  },
+};
 
-function file() {
-  return newWorkflowRunFile({ id: 'r1', workflow: 'demo-flow', input: { kind: 'plan', projectId: 'p', path: 'a.md' }, createdBy: 'user', baseSha: 'abc', settings: {} });
-}
-
-function step(over: Partial<WorkflowStep> = {}): WorkflowStep {
-  return { id: 's1', fields: {}, status: 'committed', round: 1, baseSha: 'abc', result: null, findings: [], ...over };
+function file(): WorkflowRunFile {
+  return newWorkflowRunFile({ id: 'r1', workflowProject: 'demo-flow', input: { kind: 'brief', projectId: 'p', path: 'a.md' }, createdBy: 'user', baseSha: 'abc', settings: {} });
 }
 
 describe('commit node subject (M66 g7e2ozoz)', () => {
@@ -71,31 +53,72 @@ describe('report (M66 6eai970x)', () => {
     expect(reportOutcome({ state: 'failed', error: 'x' }, null, [])).toBe('failed');
   });
 
+  it('[section:6eai970x] decisions and conflicts are the values of the outputs paths through all.nodes, flattened per key in path order', () => {
+    const f = file();
+    f.nodes['units[0]/builder'] = { status: 'done', result: { deviations: ['b0'] } };
+    f.nodes['units[0]/fixer'] = { status: 'done', result: { deviations: ['f0'] } };
+    f.nodes['units[1]/builder'] = { status: 'done', result: { deviations: [{ kind: 'drift', description: 'd1' }] } };
+    f.nodes['units[2]/builder'] = { status: 'running' };
+    f.nodes.auditor = { status: 'done', result: { verdict: 'incomplete', findings: ['missing X', '  '] } };
+    expect(reportOutputs(DESC, f)).toEqual({
+      decisions: ['b0', JSON.stringify({ kind: 'drift', description: 'd1' }), 'f0'],
+      conflicts: ['missing X'],
+    });
+  });
+
+  it('no description or no outputs gives empty lists', () => {
+    const f = file();
+    f.nodes.auditor = { status: 'done', result: { findings: ['x'] } };
+    expect(reportOutputs(null, f)).toEqual({ decisions: [], conflicts: [] });
+    expect(reportOutputs({ ...DESC, outputs: undefined }, f)).toEqual({ decisions: [], conflicts: [] });
+  });
+
   it("a person's answers go to neither decisions nor conflicts", () => {
     const f = file();
     f.done = true;
-    f.steps = [step({ result: { status: 'finished', decisions: ['chose A'], conflicts: [] } })];
-    f.decisions.push({ at: { step: 's1' }, reason: 'gate', question: 'Go on?', answer: 'yes', answeredAt: 'now', answeredBy: 'user' });
-    const report = workflowRunReport(declaration(), f, { state: 'done' }, ['c1', 'c2']);
+    f.nodes['units[0]/builder'] = { status: 'done', result: { deviations: ['chose A'] } };
+    f.decisions.push({ at: 'units[0]/builder', reason: 'role-question', question: 'Go on?', answer: 'yes', answeredAt: 'now', answeredBy: 'user' });
+    const report = workflowRunReport(DESC, f, { state: 'done' }, ['c1', 'c2']);
     expect(report).toMatchObject({ outcome: 'done', commits: ['c1', 'c2'], decisions: ['chose A'], conflicts: [] });
     expect(report.decisions).not.toContain('yes');
+    expect(report.conflicts).not.toContain('yes');
   });
 
-  it('[ac:ac-raport-przebiegu-zatrzymanego-na-pyta] the report of a run stopped on a question carries `runState: waiting`', () => {
+  it('conflicts make a done run partial', () => {
     const f = file();
-    f.steps = [step({ status: 'writing' })];
-    f.waiting = { at: { step: 's1' }, since: 'now', reason: 'question', question: 'Which way?' };
-    const report = workflowRunReport(declaration(), f, { state: 'waiting' }, []);
+    f.done = true;
+    f.nodes.auditor = { status: 'done', result: { findings: ['gap'] } };
+    expect(workflowRunReport(DESC, f, { state: 'done' }, [])).toMatchObject({ outcome: 'partial', runState: 'done', conflicts: ['gap'] });
+  });
+
+  it('[ac:ac-raport-przebiegu-zatrzymanego-na-pyta] the report of a run stopped on a question carries `runState: waiting`, its reason and question in `summary`', () => {
+    const f = file();
+    f.waiting = { at: 'units[0]/builder', since: 'now', reason: 'role-question', question: 'Which way?' };
+    const report = workflowRunReport(DESC, f, { state: 'waiting' }, []);
     expect(report).toMatchObject({ outcome: 'partial', runState: 'waiting' });
     expect(report.summary).toContain('Which way?');
+    expect(report.summary).toContain('role-question');
+    expect(report).not.toHaveProperty('endReason');
   });
 
   it('[section:6eai970x] `runState` is the state at the loop\'s exit; a `failed` report has none', () => {
     const f = file();
     f.done = true;
-    expect(workflowRunReport(declaration(), f, { state: 'done' }, []).runState).toBe('done');
-    expect(workflowRunReport(declaration(), f, { state: 'interrupted' }, []).runState).toBe('interrupted');
-    expect(workflowRunReport(declaration(), f, { state: 'failed', error: 'x' }, [])).not.toHaveProperty('runState');
+    expect(workflowRunReport(DESC, f, { state: 'done' }, []).runState).toBe('done');
+    expect(workflowRunReport(DESC, f, { state: 'interrupted' }, []).runState).toBe('interrupted');
+    expect(workflowRunReport(DESC, f, { state: 'failed', error: 'x' }, [])).not.toHaveProperty('runState');
+    expect(workflowRunReport(DESC, f, { state: 'failed', error: 'x' }, []).outcome).toBe('failed');
     expect(failedWorkflowReport('refused')).not.toHaveProperty('runState');
+  });
+
+  it('[section:6eai970x] `endReason` is the reason of the `end` node a done run reached; absent without one', () => {
+    const f = file();
+    f.done = true;
+    f.endReason = 'stopped-at-gate';
+    const report = workflowRunReport(DESC, f, { state: 'done' }, []);
+    expect(report.endReason).toBe('stopped-at-gate');
+    expect(report.summary).toContain('stopped-at-gate');
+    f.endReason = null;
+    expect(workflowRunReport(DESC, f, { state: 'done' }, [])).not.toHaveProperty('endReason');
   });
 });

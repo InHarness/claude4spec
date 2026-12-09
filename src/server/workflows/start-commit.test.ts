@@ -22,7 +22,6 @@ import path from 'node:path';
 import type { GitCommitResult } from '../../shared/git.js';
 import { STEP_START, TRAILER_STEP, TRAILER_WORKFLOW_RUN } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
-import { stepResultsReport } from './report.js';
 import { newWorkflowRunFile, writeWorkflowRunFile } from './run-file.js';
 import { loopLockHolder, resetLoopLocksForTests } from './run-state.js';
 import { admitWorkflowStart, type WorkflowStartProject } from './start.js';
@@ -55,7 +54,7 @@ const DECL: WorkflowDeclaration = {
   posture: [],
   waitingReasons: [],
   closing: { done: () => false, actions: [] },
-  report: stepResultsReport,
+  report: { kind: 'own', decisions: () => [], conflicts: () => [] },
   settingsFields: [],
 };
 

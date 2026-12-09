@@ -28,7 +28,7 @@ import {
   WorkflowLoopMemory,
   type WorkflowLoopDeps,
 } from './loop.js';
-import { stepResultsReport, workflowRunReport } from './report.js';
+import { workflowRunReport, type WorkflowReportDescription } from './report.js';
 import { PendingWorkflowResults } from './role-results.js';
 import { newWorkflowRunFile, readWorkflowRunFile } from './run-file.js';
 import { resetLoopLocksForTests } from './run-state.js';
@@ -44,6 +44,17 @@ const SPEC_ID = 'app-spec';
 const INPUT = { kind: 'brief', projectId: SPEC_ID, path: 'b.md' };
 const QUESTION = 'Which module goes first?';
 const HANDOFF_KEYS = ['commits', 'conflicts', 'decisions', 'outcome', 'summary'];
+/** A report from the loop's exit carries `runState` too (M66 `6eai970x`). */
+const EXIT_KEYS = [...HANDOFF_KEYS, 'runState'].sort();
+/** The description's `outputs`: the report's `decisions` and `conflicts`. */
+const REPORT_DESC: WorkflowReportDescription = {
+  inputs: { brief: { type: 'artifact', kind: 'brief' } },
+  nodes: {
+    builder: { type: 'context-agent', contextType: 'chat', prompt: '…', result: {} },
+    auditor: { type: 'context-agent', contextType: 'chat', prompt: '…', result: {} },
+  },
+  outputs: { decisions: 'all.nodes.builder.deviations', conflicts: 'all.nodes.auditor.findings' },
+};
 
 const role = (name: string, kind: WorkflowRole['kind']): WorkflowRole => ({
   name,
@@ -66,7 +77,7 @@ const DECL: WorkflowDeclaration = {
   posture: [],
   waitingReasons: [],
   closing: { done: () => false, actions: [] },
-  report: stepResultsReport,
+  report: { kind: 'own', decisions: () => [], conflicts: () => [] },
   settingsFields: [],
 };
 
@@ -218,12 +229,12 @@ describe('the report of a run in the shape of the runner\'s handoff (M66 6eai970
     const started = await startWorkflowRun(codebaseProject(), { kind: 'new', workflowProject: 'code-flow', input: INPUT }, deps(askingTurn));
     await expect(started.run).resolves.toMatchObject({ state: 'waiting', reason: 'role-question' });
     const report = await started.report;
-    expect(Object.keys(report).sort()).toEqual(HANDOFF_KEYS);
+    expect(Object.keys(report).sort()).toEqual(EXIT_KEYS);
     expect(report.outcome).toBe('partial');
     expect(report.summary).toContain(QUESTION);
     // The same report as the read of the run answers it.
     const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
-    await expect(workflowRunReportOf(DECL, file, 'waiting', codeRepo, new WorkflowLoopMemory())).resolves.toMatchObject({ outcome: 'partial' });
+    await expect(workflowRunReportOf(REPORT_DESC, file, 'waiting', codeRepo, new WorkflowLoopMemory())).resolves.toMatchObject({ outcome: 'partial', runState: 'waiting' });
   });
 
   it('[ac:ac-przebieg-w-stanie-interrupted-daje-ra] a run in `interrupted` gives a report with `outcome: partial`, its commits read from the code repository', async () => {
@@ -237,20 +248,19 @@ describe('the report of a run in the shape of the runner\'s handoff (M66 6eai970
     const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
     file.waiting = null;
     // No error of a loop in this process: the interrupted run is `partial`, not `failed`.
-    const report = await workflowRunReportOf(DECL, file, 'interrupted', codeRepo, new WorkflowLoopMemory());
-    expect(Object.keys(report).sort()).toEqual(HANDOFF_KEYS);
+    const report = await workflowRunReportOf(REPORT_DESC, file, 'interrupted', codeRepo, new WorkflowLoopMemory());
+    expect(Object.keys(report).sort()).toEqual(EXIT_KEYS);
     expect(report).toMatchObject({ outcome: 'partial', commits: [sha] });
     expect(report.summary).toContain('interrupted');
   });
 
   it('[ac:ac-raport-przebiegu-z-done-true-i-niepus] a run with `done: true` and non-empty `conflicts` has `outcome: partial`', () => {
-    const file = newWorkflowRunFile({ id: RUN_ID, workflow: 'code-flow', input: INPUT, createdBy: 'user', baseSha: 'a'.repeat(40), settings: {} });
+    const file = newWorkflowRunFile({ id: RUN_ID, workflowProject: 'code-flow', input: INPUT, createdBy: 'user', baseSha: 'a'.repeat(40), settings: {} });
     file.done = true;
-    file.steps = [
-      { id: 's1', fields: {}, status: 'committed', round: 1, baseSha: 'a'.repeat(40), result: { status: 'finished', decisions: ['d'], conflicts: ['c'] }, findings: [] },
-    ];
-    const report = workflowRunReport(DECL, file, { state: 'done' }, ['c1']);
-    expect(Object.keys(report).sort()).toEqual(HANDOFF_KEYS);
+    file.nodes.builder = { status: 'done', result: { deviations: ['d'] } };
+    file.nodes.auditor = { status: 'done', result: { verdict: 'incomplete', findings: ['c'] } };
+    const report = workflowRunReport(REPORT_DESC, file, { state: 'done' }, ['c1']);
+    expect(Object.keys(report).sort()).toEqual(EXIT_KEYS);
     expect(report).toMatchObject({ outcome: 'partial', decisions: ['d'], conflicts: ['c'], commits: ['c1'] });
   });
 });

@@ -29,7 +29,6 @@ import { createWorkflowThread, type OpenThreadAndRunTurnInput, type OpenThreadAn
 import { homeRunsDir } from '../workspace/home-workspace.js';
 import { STEP_PLAN, STEP_START, STEP_WAITING, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
-import { stepResultsReport } from './report.js';
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
 import { PendingWorkflowResults } from './role-results.js';
 import { newWorkflowRunFile, readWorkflowRunFile, writeWorkflowRunFile } from './run-file.js';
@@ -64,7 +63,7 @@ const DECL: WorkflowDeclaration = {
   posture: [],
   waitingReasons: [],
   closing: { done: () => false, actions: [] },
-  report: stepResultsReport,
+  report: { kind: 'own', decisions: () => [], conflicts: () => [] },
   settingsFields: [],
 };
 

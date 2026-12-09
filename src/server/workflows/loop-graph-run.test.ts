@@ -25,7 +25,6 @@ import { projectlessGit } from '../services/git.js';
 import type { OpenThreadAndRunTurnInput } from '../services/server-turn.js';
 import { STEP_CLOSE, STEP_WAITING, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
-import { stepResultsReport } from './report.js';
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
 import { takeTreeSnapshot } from './posture.js';
 import { PendingWorkflowResults } from './role-results.js';
@@ -62,7 +61,7 @@ const DECL: WorkflowDeclaration = {
   posture: [],
   waitingReasons: [],
   closing: { done: () => false, actions: [] },
-  report: stepResultsReport,
+  report: { kind: 'own', decisions: () => [], conflicts: () => [] },
   settingsFields: [],
 };
 

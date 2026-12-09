@@ -19,7 +19,6 @@ import { runMigrations } from '../db/migrate.js';
 import { ChatService } from '../services/chat.js';
 import { createWorkflowThread, type OpenThreadAndRunTurnInput } from '../services/server-turn.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
-import { stepResultsReport } from './report.js';
 import {
   ensureWorkflowThread,
   startWorkflowRun,
@@ -59,7 +58,7 @@ const DECL: WorkflowDeclaration = {
   posture: [],
   waitingReasons: [],
   closing: { done: () => false, actions: [] },
-  report: stepResultsReport,
+  report: { kind: 'own', decisions: () => [], conflicts: () => [] },
   settingsFields: [],
 };
 

@@ -19,7 +19,6 @@ import { runMigrations } from '../db/migrate.js';
 import { ChatService } from '../services/chat.js';
 import { createWorkflowThread, type OpenThreadAndRunTurnInput } from '../services/server-turn.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
-import { stepResultsReport } from './report.js';
 import { startWorkflowRun, WorkflowLoopMemory, workflowRunReportOf, type WorkflowLoopDeps } from './loop.js';
 import { PendingWorkflowResults } from './role-results.js';
 import { readWorkflowRunFile } from './run-file.js';
@@ -52,7 +51,7 @@ const DECL: WorkflowDeclaration = {
   posture: [],
   waitingReasons: [],
   closing: { done: () => false, actions: [] },
-  report: stepResultsReport,
+  report: { kind: 'own', decisions: () => [], conflicts: () => [] },
   settingsFields: [],
 };
 
@@ -176,7 +175,7 @@ describe('stop_workflow (M66 wkck84tf)', () => {
     expect(report.outcome).toBe('partial');
     expect(report.summary).toContain('was interrupted');
     // The read of the run afterwards does not take the stop for an error either.
-    expect((await workflowRunReportOf(DECL, file, 'interrupted', dir, memory)).outcome).toBe('partial');
+    expect((await workflowRunReportOf(null, file, 'interrupted', dir, memory)).outcome).toBe('partial');
   });
 
   it('a stop before the first step: the loop leaves at its first checkpoint and orders no turn', async () => {

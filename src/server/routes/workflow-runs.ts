@@ -238,7 +238,8 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
       };
       if (state !== 'running') {
         detail.report = repoRoot
-          ? await workflowRunReportOf(decl, file, state, repoRoot, deps.memory)
+          ? // The run's description reaches the report with u14; until then no outputs lists.
+            await workflowRunReportOf(null, file, state, repoRoot, deps.memory)
           : {
               // No commit repository to read: a workflow this project does not have.
               outcome: 'failed',

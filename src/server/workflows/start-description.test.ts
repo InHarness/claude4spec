@@ -12,7 +12,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
-import { stepResultsReport } from './report.js';
 import { readWorkflowRunFile, writeWorkflowRunFile } from './run-file.js';
 import { releaseLoopLock, resetLoopLocksForTests } from './run-state.js';
 import { admitWorkflowStart, WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStartRequest } from './start.js';
@@ -49,7 +48,7 @@ const DECL: WorkflowDeclaration = {
   posture: [],
   waitingReasons: [],
   closing: { done: () => false, actions: [] },
-  report: stepResultsReport,
+  report: { kind: 'own', decisions: () => [], conflicts: () => [] },
   settingsFields: [],
 };
 

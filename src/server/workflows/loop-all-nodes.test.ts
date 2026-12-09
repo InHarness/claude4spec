@@ -19,7 +19,6 @@ import { ChatService } from '../services/chat.js';
 import { createWorkflowThread } from '../services/server-turn.js';
 import { STEP_PLAN, TRAILER_STEP, TRAILER_WORKFLOW_RUN } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
-import { stepResultsReport } from './report.js';
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
 import { workflowDeclarationProblems } from './registry.js';
 import { PendingWorkflowResults } from './role-results.js';
@@ -54,7 +53,7 @@ const DECL: WorkflowDeclaration = {
   posture: [],
   waitingReasons: [],
   closing: { done: () => true, actions: [] },
-  report: stepResultsReport,
+  report: { kind: 'own', decisions: () => [], conflicts: () => [] },
   settingsFields: [],
 };
 

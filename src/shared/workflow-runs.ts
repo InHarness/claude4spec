@@ -376,6 +376,8 @@ export interface WorkflowRunReportView {
   commits: string[];
   decisions: string[];
   conflicts: string[];
+  /** 2.1.129 (M66 `6eai970x`): the `reason` of the `end` node a `done` run reached; absent — none. */
+  endReason?: string;
 }
 
 /**

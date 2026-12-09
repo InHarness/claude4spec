@@ -22,7 +22,6 @@ import { ChatService } from '../services/chat.js';
 import { createWorkflowThread } from '../services/server-turn.js';
 import { STEP_PLAN, STEP_WHOLE, TRAILER_DONE, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
-import { stepResultsReport } from './report.js';
 import { gateAnswerPort, isGateRejection, startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
 import { PendingWorkflowResults } from './role-results.js';
 import { newWorkflowRunFile, readWorkflowRunFile, writeWorkflowRunFile } from './run-file.js';
@@ -89,7 +88,7 @@ const DECL: WorkflowDeclaration = {
     subject: (file) => (verdictOf(file) === 'complete' && !file.endReason ? `Brief ${file.input.path} implemented` : `Close of workflow run ${file.id}`),
     endReason: (file) => (verdictOf(file) === 'incomplete' ? 'incomplete' : null),
   },
-  report: stepResultsReport,
+  report: { kind: 'own', decisions: () => [], conflicts: () => [] },
   settingsFields: [],
 };
 

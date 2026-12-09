@@ -27,7 +27,6 @@ import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../s
 import type { WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import type { WorkflowDescription } from './description.js';
-import { stepResultsReport } from './report.js';
 import { agentThreadOpening, engineAnswerBlock, MAX_NUDGES, startWorkflowRun, WorkflowLoopMemory, type AgentNode, type WorkflowLoopDeps } from './loop.js';
 import { PendingWorkflowResults } from './role-results.js';
 import { newWorkflowRunFile, readWorkflowRunFile } from './run-file.js';
@@ -60,7 +59,7 @@ const DECL: WorkflowDeclaration = {
   posture: [],
   waitingReasons: [],
   closing: { done: () => false, actions: [] },
-  report: stepResultsReport,
+  report: { kind: 'own', decisions: () => [], conflicts: () => [] },
   settingsFields: [],
 };
 

@@ -5,7 +5,6 @@
  */
 import { describe, expect, it, beforeEach } from 'vitest';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
-import { stepResultsReport } from './report.js';
 import { buildWorkflowRegistry, findWorkflow, workflowDeclarationProblems } from './registry.js';
 import {
   WorkflowRunFileError,
@@ -51,7 +50,7 @@ function declaration(over: Partial<WorkflowDeclaration> = {}): WorkflowDeclarati
     posture: [],
     waitingReasons: [],
     closing: { done: () => true, actions: [] },
-    report: stepResultsReport,
+    report: { kind: 'own', decisions: () => [], conflicts: () => [] },
     settingsFields: [{ key: 'demo.maxRounds' } as WorkflowDeclaration['settingsFields'][number]],
     ...over,
   };

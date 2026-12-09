@@ -97,7 +97,13 @@ import {
   type ScopeSnapshot,
   type WorkflowCommitScopePaths,
 } from './posture.js';
-import { failedWorkflowReport, workflowRunReportFromRepo, type WorkflowReportEnd, type WorkflowRunReport } from './report.js';
+import {
+  failedWorkflowReport,
+  workflowRunReportFromRepo,
+  type WorkflowReportDescription,
+  type WorkflowReportEnd,
+  type WorkflowRunReport,
+} from './report.js';
 import { nodeResultSchema } from './result-schema.js';
 import { PENDING_WORKFLOW_RESULTS, workflowPinKey, type PendingWorkflowResults, type WorkflowNodeResult } from './role-results.js';
 import { resolveResumedRunDescription } from './run-description.js';
@@ -346,7 +352,7 @@ export function refusedWorkflowStartReport(err: unknown): WorkflowRunReport {
  * `failed` with that error.
  */
 export async function workflowRunReportOf(
-  decl: WorkflowDeclaration | null,
+  description: WorkflowReportDescription | null,
   file: WorkflowRunFile,
   state: 'done' | 'waiting' | 'interrupted',
   repoRoot: string,
@@ -354,7 +360,7 @@ export async function workflowRunReportOf(
 ): Promise<WorkflowRunReport> {
   const failure = state === 'interrupted' ? memory.failures.get(memory.key(repoRoot, file.id)) : undefined;
   const end: WorkflowReportEnd = failure !== undefined ? { state: 'failed', error: failure } : { state };
-  return workflowRunReportFromRepo(decl, file, end, repoRoot);
+  return workflowRunReportFromRepo(description, file, end, repoRoot);
 }
 
 async function exitReport(ctx: RunCtx, end: WorkflowRunEnd): Promise<WorkflowRunReport> {
@@ -363,7 +369,7 @@ async function exitReport(ctx: RunCtx, end: WorkflowRunEnd): Promise<WorkflowRun
     if (!file) return failedWorkflowReport(`Workflow run ${ctx.id} failed: its run file is gone from the working tree.`);
     const reportEnd: WorkflowReportEnd =
       end.state === 'interrupted' ? (end.stopped ? { state: 'interrupted' } : { state: 'failed', error: end.error }) : { state: end.state };
-    return await workflowRunReportFromRepo(ctx.decl, file, reportEnd, ctx.repoRoot);
+    return await workflowRunReportFromRepo(ctx.description, file, reportEnd, ctx.repoRoot);
   } catch (err) {
     ctx.deps.log?.(`workflow run ${ctx.id}: the report could not be composed`, err);
     return failedWorkflowReport(`Workflow run ${ctx.id}: the report could not be composed (${err instanceof Error ? err.message : String(err)}).`);
@@ -607,6 +613,8 @@ interface RunCtx {
   memory: WorkflowLoopMemory;
   /** The walk over the run's description; `walk.file` is the run file the loop alone writes. */
   walk: GraphWalk;
+  /** The run's whole description — the report reads its `outputs` (M66 `6eai970x`). */
+  description: WorkflowDescription;
   /** `retry-close-actions`: a `done` run — there are no closing actions in the graph; nothing runs. */
   retryCloseOnly: boolean;
   /** The first move of the loop: a new run's entry, an answer's effect or a resume. */
@@ -678,6 +686,7 @@ function prepare(
     results: deps.results ?? PENDING_WORKFLOW_RESULTS,
     memory,
     walk: { description: walkDescription, file },
+    description,
     retryCloseOnly: admitted.start === 'retry-close-actions',
     firstMove: async () => startWalk(ctx.walk),
     promptBlock: null,
