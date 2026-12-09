@@ -431,7 +431,11 @@ export function pagesRouter(
       const body = (req.body ?? {}) as {
         body?: string;
         frontmatter?: Record<string, unknown>;
-        /** M02 m02octconc: optional sha256 hex of full file content known to client. Mismatch → 409 PAGE_CONFLICT. */
+        /**
+         * M02 m02octconc: required sha256 hex of the full file content known to
+         * the client. Forwarded verbatim so the core answers every refusal:
+         * absent → INVALID_ARGUMENT, mismatch → 409 PAGE_CONFLICT.
+         */
         expectedHash?: string;
       };
       res.json(
