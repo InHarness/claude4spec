@@ -26,6 +26,7 @@ import {
   workflowRunState,
 } from './run-state.js';
 import { nextWorkflowRunId } from './start.js';
+import { WORKFLOW_NODE_TYPES, workflowRunFileFields } from './node-types.js';
 
 describe('run file (M66 vhzwphy5)', () => {
   const base = () =>
@@ -178,6 +179,45 @@ describe('run file (M66 vhzwphy5)', () => {
   it('a forced new run of the same input gets the first free suffix', () => {
     expect(nextWorkflowRunId('plan-a', ['plan-a', 'plan-a-2'], true)).toBe('plan-a-3');
     expect(nextWorkflowRunId('plan-a', ['plan-a'], false)).toBe('plan-a');
+  });
+});
+
+describe('instance fields of the run file come from the registry (M66 vhzwphy5, card field „Plik przebiegu”)', () => {
+  it('[section:vhzwphy5] each type declares its instance fields; the union is what the file carries beside status and result', () => {
+    const declared = Object.fromEntries([...WORKFLOW_NODE_TYPES].map(([t, e]) => [t, e.runFile.map((f) => f.name)]));
+    expect(declared).toEqual({
+      'context-agent': ['attempt'],
+      checks: ['findings'],
+      commit: [],
+      branch: [],
+      wait: [],
+      forEach: ['items'],
+      loop: ['round', 'repeats'],
+      end: [],
+    });
+    expect(workflowRunFileFields().map((f) => f.name).sort()).toEqual(['attempt', 'findings', 'items', 'repeats', 'round']);
+    expect(workflowRunFileFields().filter((f) => f.durable).map((f) => f.name)).toEqual(['items']);
+  });
+
+  it('[section:vhzwphy5] a field no type declares is dropped by the parser; the declared ones round-trip', () => {
+    const file = newWorkflowRunFile({
+      id: 'plan-a',
+      workflowProject: 'demo-flow',
+      source: { release: '1.0.0', releaseSha: 'marker' },
+      input: { kind: 'plan', projectId: 'app-spec', path: 'plan-a.md' },
+      createdBy: 'user',
+      baseSha: 'abc',
+      settings: {},
+      now: new Date('2026-12-02T10:00:00Z'),
+    });
+    const raw = JSON.parse(serializeWorkflowRunFile(file));
+    raw.nodes = {
+      loopy: { status: 'running', round: 2, repeats: 1, undeclared: 'x' },
+      checks: { status: 'done', findings: [{ from: 'check', id: 'tc', exit: 2, text: 'boom' }] },
+    };
+    const parsed = parseWorkflowRunFile(JSON.stringify(raw));
+    expect(parsed.nodes.loopy).toEqual({ status: 'running', round: 2, repeats: 1 });
+    expect(parseWorkflowRunFile(serializeWorkflowRunFile(parsed)).nodes).toEqual(parsed.nodes);
   });
 });
 

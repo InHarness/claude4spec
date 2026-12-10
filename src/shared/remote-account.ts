@@ -1,14 +1,14 @@
 /**
- * M24 Remote Account — DTOs exposed by `/api/remote-account/*` to the c4s
+ * M24 Remote Account — DTOs exposed by `/api/workspace/remote-account/*` to the c4s
  * client. These are M24's OWN surface, intentionally decoupled from the
  * remote-API wire format (claude4spec-api `@c4s/types`). The backend
  * (`remote-auth.ts`) maps the remote's device-flow contract onto these shapes.
  */
 
 /**
- * `POST /api/remote-account/login/start` — device flow initiated. The raw
+ * `POST /api/workspace/remote-account/login/start` — device flow initiated. The raw
  * `device_code` is NOT exposed: the backend keeps it in memory (single flow per
- * c4s instance) and supplies it itself when polling, so the secret never lands
+ * process) and supplies it itself when polling, so the secret never lands
  * in the browser.
  */
 export interface DeviceLoginStartResponse {
@@ -25,7 +25,7 @@ export interface DeviceLoginStartResponse {
 }
 
 /**
- * Status surfaced by `POST /api/remote-account/login/poll`. Non-terminal:
+ * Status surfaced by `POST /api/workspace/remote-account/login/poll`. Non-terminal:
  * `pending` / `slow_down` (keep polling). Terminal: `authorized` (session
  * saved) and `expired` / `denied` / `invalid` (stop). Mapped from the remote
  * device-token enum (`authorization_pending | slow_down | expired_token |
@@ -50,23 +50,23 @@ export interface DeviceLoginPollResponse {
 }
 
 /**
- * `GET /api/remote-account` — the sidebar's identity source. NEVER exposes
- * `access_token`. Consumed by the sidebar `User` slot and the settings User card
- * (TanStack Query key `["remote-account"]`).
+ * `GET /api/workspace/remote-account` — the workspace's account identity. NEVER
+ * exposes `access_token`. Consumed by the settings User card (TanStack Query
+ * key `["remote-account"]`).
  */
 export interface RemoteAccountResponse {
   /**
-   * `true` when a `remote_session` row exists that was issued under the current
-   * effective remote address (`issuer_url` = that address); a row issued under
-   * another address, or with `issuer_url` NULL, reads `false`.
+   * `true` when the workspace's session record (`remoteSession` of its registry
+   * entry) exists and was issued under the current effective remote address
+   * (`issuer_url` = that address); a record issued under another address reads `false`.
    */
   connected: boolean;
-  /** UUID of the remote account (`remote_session.remote_account_id`). For diagnostics. */
+  /** UUID of the remote account (the session record's `remote_account_id`). For diagnostics. */
   remoteAccountId?: string;
   /** UI label — the only "connected as X" identity the remote exposes. */
   accountEmail?: string;
   /** `deactivated` is signalled in the UI (a badge on the avatar); it blocks no action. */
   accountStatus?: 'active' | 'deactivated';
-  /** ISO 8601 from `remote_session.connected_at`. */
+  /** ISO 8601 from the session record's `connected_at`. */
   connectedAt?: string;
 }

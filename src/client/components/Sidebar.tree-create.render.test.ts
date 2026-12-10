@@ -84,7 +84,6 @@ vi.mock('../ui/events.js', async (importOriginal) => {
   };
 });
 
-vi.mock('./UserSection.js', () => ({ UserSection: () => null }));
 vi.mock('./GitStatusBadge.js', () => ({ GitStatusBadge: () => null }));
 vi.mock('./ProjectSwitcher.js', () => ({ ProjectSwitcher: () => null }));
 

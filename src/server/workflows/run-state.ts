@@ -88,12 +88,13 @@ export interface LoopRunHandle {
   /** Aborts the turn of the run's sub-thread in progress; set by the loop. */
   abortTurn: (() => void) | null;
   /**
-   * 2.1.115 (M66 `wkck84tf`): aborts the run's check in progress; set by the
-   * loop for the time of one check, `null` otherwise. 2.1.117 (M66 `vig1wpm2`):
-   * what the abort means for the command is the project command executor's
-   * (M68 `0gigzc06`).
+   * 2.1.142 (M66 `1juyomaa`, `vig1wpm2`): interrupts the running node
+   * instance through its type's executor (and aborts its stop signal); set by
+   * the loop for the time of one instance, `null` otherwise. What the
+   * interruption means for an instance of a type is its card's (e.g. a
+   * running command of `checks` is aborted, M68 `0gigzc06`).
    */
-  abortCheck?: (() => void) | null;
+  interruptInstance?: (() => void) | null;
 }
 
 /** Repository root (real path) → the run of the loop that holds its lock. */
@@ -130,9 +131,9 @@ export function requestLoopRunStop(repoRoot: string, runId: string): boolean {
     // An abort that fails leaves the turn to end on its own; the loop stops at its next checkpoint.
   }
   try {
-    handle.abortCheck?.();
+    handle.interruptInstance?.();
   } catch {
-    // The check then ends on its own (or at its time limit); the loop stops at the checkpoint after it.
+    // The instance then ends on its own (or at its time limit); the loop stops at the checkpoint after it.
   }
   return true;
 }

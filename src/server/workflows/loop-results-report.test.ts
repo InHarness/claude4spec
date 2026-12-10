@@ -111,7 +111,7 @@ describe('report (M66 6eai970x)', () => {
     expect(failedWorkflowReport('refused')).not.toHaveProperty('runState');
   });
 
-  it('[section:6eai970x] `endReason` is the reason of the `end` node a done run reached; absent without one', () => {
+  it('[section:6eai970x] [ac:ac-reason-wezla-end-do-ktorego-doszedl-p] `endReason` is the reason of the `end` node a done run reached; absent without one', () => {
     const f = file();
     f.done = true;
     f.endReason = 'stopped-at-gate';

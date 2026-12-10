@@ -274,13 +274,18 @@ describe('the auditor, the closing context agent and the end reason (M66 st109le
     expect(marked()).toBe(true);
   });
 
-  it('[ac:ac-odrzucenie-bramki-przebiegu-brief-imp] [ac:ac-przy-implementation-gates-unit-przebi-2] with step gates the run waits after each step\'s commit; a rejected gate ends the run done with endReason stopped-at-gate', async () => {
+  it('[ac:ac-odrzucenie-bramki-przebiegu-brief-imp] [ac:ac-przy-implementation-gates-unit-przebi-2] [ac:ac-waiting-gate-jest-w-pliku-przebiegu-w] [ac:ac-reason-wezla-end-do-ktorego-doszedl-p] with step gates the run waits after each step\'s commit; a rejected gate ends the run done with endReason stopped-at-gate', async () => {
     steps = ['s1', 's2'];
     const first = await startNew({ gates: 'step' });
     await expect(first.run).resolves.toEqual({ state: 'waiting', reason: 'step-gate' });
     expect(turns).toEqual(['planner', 'builder']);
     // The gate comes after the step's commit.
     expect(subjects().slice(0, 2)).toEqual([`Waiting of workflow run ${RUN_ID}`, 'step s1']);
+    // M71 `qy96lq2n`: the `waiting` of the `wait` node — its own `reason` and its question — is in the run file of the commit `waiting`.
+    const committed = JSON.parse(gitIn('show', `HEAD:${RUNS_DIR}/${RUN_ID}.json`));
+    expect(committed.waiting).toMatchObject({ reason: 'step-gate' });
+    expect(committed.waiting.question).toContain('Step `s1` committed.');
+    expect(committed.done).toBe(false);
 
     const second = await resume('Reject.');
     await expect(second.run).resolves.toEqual({ state: 'done' });
@@ -293,6 +298,8 @@ describe('the auditor, the closing context agent and the end reason (M66 st109le
     expect(file.nodes['steps[1]/builder']).toBeUndefined();
     expect(subjects()[0]).toBe(`Close of workflow run ${RUN_ID}`);
     expect(gitIn('log', '-1', '--format=%B')).toContain(`${TRAILER_DONE}: true`);
+    // M71 `hekdhykx`: the `reason` of the `end` node is the `endReason` of the close commit's run file.
+    expect(JSON.parse(gitIn('show', `HEAD:${RUNS_DIR}/${RUN_ID}.json`)).endReason).toBe('stopped-at-gate');
     expect(marked()).toBe(false);
   });
 

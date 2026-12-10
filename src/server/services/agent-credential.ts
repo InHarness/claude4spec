@@ -17,9 +17,10 @@ const PROVIDER = 'anthropic';
 
 /**
  * M05 — owns the single-row `agent_credential` store: the user's own ANTHROPIC API
- * key, encrypted at-rest. Mirrors the `remote_session` precedent: write is an
- * atomic upsert (delete-then-insert), clear is a delete, and the single-row
- * discipline lives here (not in a SQL constraint). The plaintext key never leaves
+ * key, encrypted at-rest (M05 agcrdtbl). It lives in the per-project database,
+ * outside the repo, because the secret must survive a restart but must never be
+ * committed. Write is an atomic upsert (delete-then-insert), clear is a delete,
+ * and the single-row discipline lives here (not in a SQL constraint). The plaintext key never leaves
  * the server — only `getDecrypted()` (server-side, at architectureConfig assembly)
  * exposes it; the public API surface returns only `{ isSet, last4 }`.
  */

@@ -313,7 +313,7 @@ describe('claude4spec launcher — start flags (M01 flagi-cli-m01)', () => {
     expect(fs.readdirSync(launchDir)).toEqual([]);
   });
 
-  it('[section:3ebblo1q] --remote-url is validated once at the start with the remoteApiUrl rule (http/https URL); an invalid value refuses, an empty one is absent', async () => {
+  it('[entity:flagi-cli-m01#--remote-url] --remote-url is validated once at the start with M24\'s rule (http/https URL); an invalid value refuses, an empty one is absent', async () => {
     for (const argv of [['--remote-url', 'https://staging.example'], ['--remote-url=http://localhost:3001']]) {
       const value = argv.length === 2 ? argv[1] : argv[0]!.slice('--remote-url='.length);
       expect(parseLaunchArgs(argv, tmp).remoteUrl, argv.join(' ')).toBe(value);
@@ -326,7 +326,7 @@ describe('claude4spec launcher — start flags (M01 flagi-cli-m01)', () => {
     for (const argv of [['--remote-url', 'https://user:secret@staging.example'], ['--remote-url=https://user@staging.example']]) {
       expect(() => parseLaunchArgs(argv, tmp), argv.join(' ')).toThrow(/^--remote-url must be an http\(s\) URL, got '/);
     }
-    // An empty value is no override: config.remoteApiUrl still applies downstream (`??`).
+    // An empty value is no override: the production constant still applies downstream.
     for (const argv of [['--remote-url='], ['--remote-url=  ']]) {
       const args = parseLaunchArgs(argv, tmp);
       expect(args.remoteUrl, argv.join(' ')).toBeUndefined();

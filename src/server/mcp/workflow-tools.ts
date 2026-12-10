@@ -6,9 +6,10 @@
  * `workflow-tools-get-run-overview`, `workflow-tools-get-run-diff`).
  *
  * 2.1.129: the thread is pinned (`chat_thread.workflow_step_pin`, M66
- * `666gobpq`) to one instance of a `context-agent` node, `{ runPath, node,
- * path }`, and the tools know the pin: none takes a run path, a node or an
- * instance of its own. Every `context-agent` node mounts all six tools
+ * `666gobpq`) to one instance of a node with a sub-thread (its type's trait
+ * `opensSubthread`), `{ runPath, node, path }`, and the tools know the pin:
+ * none takes a run path, a node or an instance of its own. Every node
+ * sub-thread mounts all six tools
  * ({@link WORKFLOW_TOOLS}); the description does not narrow the set.
  *
  * Mounting (M66 `8icfbtzp`, the only home of the condition): the server is
@@ -51,7 +52,9 @@ import {
   parseInstancePath,
   resolvePath,
   type WorkflowDescription,
+  type WorkflowDescriptionNode,
 } from '../workflows/description.js';
+import { nodeContainer, WORKFLOW_NODE_TYPES } from '../workflows/node-types.js';
 import {
   PENDING_WORKFLOW_RESULTS,
   submitWorkflowResult,
@@ -179,18 +182,53 @@ async function descriptionOf(ctx: WorkflowToolsContext, file: WorkflowRunFile): 
  * instance's latest accepted result or `null`. Without a description the
  * elements are keyed by the id of their `forEach` node.
  */
+/**
+ * `get_my_step` read through the description (M66 `t7abl151`): for every
+ * iteration on the instance's path, the container's entry gives what it shows
+ * — the element under each body root field's name (`as`), and its
+ * `stepFields` (`$index`, `$isLast` of a `forEach`, `loop` of a `loop`) read
+ * at the step, the nearest iteration last; a field of no container on the
+ * path is `null`.
+ */
+function describedStepView(
+  file: WorkflowRunFile,
+  at: string,
+  nodeId: string,
+  description: WorkflowToolsDescription,
+  result: unknown,
+): Record<string, unknown> {
+  const byId = new Map<string, WorkflowDescriptionNode>();
+  for (const d of describedNodes(description)) if (!byId.has(d.id)) byId.set(d.id, d.node);
+  const pathCtx = { description, file, at };
+  const resolve = (p: string): unknown => {
+    const v = resolvePath(p, pathCtx);
+    return v === undefined ? null : v;
+  };
+  const items: Record<string, unknown> = {};
+  const step: Record<string, unknown> = {};
+  for (const entry of WORKFLOW_NODE_TYPES.values()) for (const key of Object.keys(entry.container?.stepFields ?? {})) step[key] = null;
+  for (const seg of parseInstancePath(at)) {
+    if (seg.index === null) continue;
+    const node = byId.get(seg.id);
+    const container = nodeContainer(node);
+    if (!node || !container) continue;
+    for (const field of container.bodyRootFields) {
+      const name = (node as unknown as Record<string, unknown>)[field];
+      if (typeof name === 'string') items[name] = resolve(name);
+    }
+    for (const [key, view] of Object.entries(container.stepFields)) step[key] = view(resolve);
+  }
+  return { path: at, node: nodeId, items, ...step, result };
+}
+
 export function myStepView(
   file: WorkflowRunFile,
   pin: Pick<WorkflowStepPin, 'node' | 'path'>,
   description: WorkflowToolsDescription | null,
 ): Record<string, unknown> {
   const at = pin.path;
-  const byId = new Map<string, { type: string; as?: string }>();
-  if (description) {
-    for (const d of describedNodes(description)) {
-      if (!byId.has(d.id)) byId.set(d.id, { type: d.node.type, ...(d.node.type === 'forEach' ? { as: d.node.as } : {}) });
-    }
-  }
+  const result = file.nodes[at]?.result;
+  if (description) return describedStepView(file, at, pin.node, description, result ?? null);
   const items: Record<string, unknown> = {};
   let nearestForEach: { index: number; containerPath: string } | null = null;
   let nearestLoop: { index: number } | null = null;
@@ -202,12 +240,10 @@ export function myStepView(
     }
     const containerPath = [...prefix, seg.id].join('/');
     const frozen = file.nodes[containerPath]?.items;
-    const node = byId.get(seg.id);
-    // A container with a frozen list is a `forEach`; one without it a `loop` (the description, when read, decides).
-    const isForEach = node ? node.type === 'forEach' : Array.isArray(frozen);
-    if (isForEach) {
-      const element = frozen?.[seg.index];
-      items[node?.as ?? seg.id] = element === undefined ? null : element;
+    // Without a description: a container with a frozen list is read as a `forEach`, one without it as a `loop`.
+    if (Array.isArray(frozen)) {
+      const element = frozen[seg.index];
+      items[seg.id] = element === undefined ? null : element;
       nearestForEach = { index: seg.index, containerPath };
     } else {
       nearestLoop = { index: seg.index };
@@ -217,16 +253,9 @@ export function myStepView(
   let $index: number | null = null;
   let $isLast: boolean | null = null;
   if (nearestForEach) {
-    if (description) {
-      const pathCtx = { description, file, at };
-      $index = resolvePath('$index', pathCtx) as number;
-      $isLast = resolvePath('$isLast', pathCtx) as boolean;
-    } else {
-      $index = nearestForEach.index;
-      $isLast = nearestForEach.index === (file.nodes[nearestForEach.containerPath]?.items?.length ?? 0) - 1;
-    }
+    $index = nearestForEach.index;
+    $isLast = nearestForEach.index === (file.nodes[nearestForEach.containerPath]?.items?.length ?? 0) - 1;
   }
-  const result = file.nodes[at]?.result;
   return {
     path: at,
     node: pin.node,
@@ -488,7 +517,7 @@ export function buildWorkflowToolsServer(ctx: WorkflowToolsContext): CapturedMcp
     ),
   };
 
-  // M66 `8icfbtzp` (2.1.129): every `context-agent` node gets the same six tools — the description does not narrow them.
+  // M66 `8icfbtzp`: every node sub-thread gets the same six tools — the description does not narrow them.
   const tools = WORKFLOW_TOOLS.map((name) => all[name]);
   return createMcpServer({ name: WORKFLOW_TOOLS_SERVER, tools });
 }

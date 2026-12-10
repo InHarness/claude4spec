@@ -124,6 +124,15 @@ export interface WorkspaceRecord {
    * writes it with the entry-write guarantee (`WorkspaceRegistry.updateEntry`).
    */
   runnerHosts?: unknown[];
+  /**
+   * 2.1.142 (M31 `whxy8m3r`, `ox9sja1n`): the remote-account session — one
+   * record or none, both kinds, a machine-local attribute: it lives in the
+   * registry entry, never in `workspace.json`. The record shape, its writes and
+   * the token's encryption belong to the remote-account module (M24 `yuhlv2qw`,
+   * `RemoteSessionStore`); M31 only carries it and writes it with the
+   * entry-write guarantee (`WorkspaceRegistry.updateEntry`).
+   */
+  remoteSession?: unknown;
   projects: ProjectRecord[];
   /**
    * M33: npm plugin package names loaded at process bootstrap, workspace-global

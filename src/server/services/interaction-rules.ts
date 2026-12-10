@@ -201,7 +201,9 @@ Turn invariant:
  * `<interaction_context type="workflow_editor">`, code-snippet
  * `szablon-interaction-context-workflow-editor`, verbatim. 2.1.139: the
  * `Release:` section and the release bullet of `Scope:` — the agent releases
- * the project only with the person's consent.
+ * the project only with the person's consent. 2.1.142: the body rule of
+ * `Editing:` names container node types of the M66 registry, not
+ * forEach and loop.
  */
 const WORKFLOW_EDITOR_RULES = `You are the workflow editor of THIS project. Its content is one workflow description: a JSON file in the \`c4s-workflow/1\` format, which the workflow engine runs in the projects of this workspace once this project is released. A person asks you here to create or change it, and sees it as a read-only graph.
 
@@ -213,7 +215,7 @@ Scope:
 
 Editing:
   - Write only what the format allows: a description sentence for people, inputs, settings, commitRepository, entry, nodes, edges and outputs.
-  - The bodies of forEach and loop are graphs of their own, each with entry, nodes and edges.
+  - The body of a node whose type is a container in the node type registry is a graph of its own, with entry, nodes and edges.
   - Content that is not valid JSON is refused. Content that breaks the registry rules is saved and comes back with errors; the person sees them on the graph. Fix them before you end the turn, or name the ones you leave and why.
 
 Release:

@@ -26,13 +26,17 @@ import path from 'node:path';
 import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../services/server-turn.js';
 import type { WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
-import type { WorkflowDescription } from './description.js';
-import { agentThreadOpening, engineAnswerBlock, MAX_NUDGES, startWorkflowRun, WorkflowLoopMemory, type AgentNode, type WorkflowLoopDeps } from './loop.js';
+import type { WorkflowDescription, WorkflowDescriptionNode } from './description.js';
+import { nodeFieldsAt } from './graph-walk.js';
+import { agentThreadOpening, engineAnswerBlock, MAX_NUDGES, startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
+import { contextAgentSubthreadOpening } from './node-types.js';
 import { PendingWorkflowResults } from './role-results.js';
 import { newWorkflowRunFile, readWorkflowRunFile } from './run-file.js';
 import { resetLoopLocksForTests } from './run-state.js';
 import type { WorkflowStartProject } from './start.js';
 import { TEST_WORKFLOW_RELEASE, TEST_WORKFLOW_RELEASE_SHA, testWorkflowDescription, testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
+
+type AgentNode = Extract<WorkflowDescriptionNode, { type: 'context-agent' }>;
 
 const RUNS_DIR = '.claude4spec/workflow-runs';
 const RUN_ID = 'a'; // the input's file name (M66 1rjdg8u6)
@@ -191,7 +195,9 @@ describe('the opening of the sub-thread (M66 4wjznbrz, 8icfbtzp)', () => {
       result: RESULT_SCHEMA,
     };
     const pin = { runPath: `${RUN_ID}.json`, node: 'work', path: 'work' };
-    const { input, unsupportedArgs } = agentThreadOpening({ description, file }, 'wf-thread', RUN_ID, 'work', node, pin, 'The prompt.');
+    // M66 `8icfbtzp`: the value and the opening come from the type's executor, resolved at the instance.
+    const opening = contextAgentSubthreadOpening(nodeFieldsAt({ description, file }, 'work', node));
+    const { input, unsupportedArgs } = agentThreadOpening('wf-thread', RUN_ID, 'work', opening, pin, 'The prompt.');
     expect(unsupportedArgs).toEqual([]);
     expect(input).toMatchObject({
       thread: { contextType: 'plan', parentThreadId: 'wf-thread', workflowStepPin: pin, planPath: `plans/${RUN_ID}.md`, planMode: true },
@@ -215,7 +221,8 @@ describe('the opening of the sub-thread (M66 4wjznbrz, 8icfbtzp)', () => {
       settings: {},
     });
     const node: AgentNode = { type: 'context-agent', contextType: 'brief', args: { briefPath: 'b.md' }, prompt: 'Work.', result: RESULT_SCHEMA };
-    const { input, unsupportedArgs } = agentThreadOpening({ description, file }, 'wf-thread', RUN_ID, 'work', node, { runPath: 'r1.json', node: 'work', path: 'work' }, 'P');
+    const openingOf = (n: AgentNode) => contextAgentSubthreadOpening(nodeFieldsAt({ description, file }, 'work', n));
+    const { input, unsupportedArgs } = agentThreadOpening('wf-thread', RUN_ID, 'work', openingOf(node), { runPath: 'r1.json', node: 'work', path: 'work' }, 'P');
     expect(input).not.toHaveProperty('model');
     expect(input).not.toHaveProperty('effort');
     expect(input.thread).not.toHaveProperty('planMode');
@@ -229,7 +236,7 @@ describe('the opening of the sub-thread (M66 4wjznbrz, 8icfbtzp)', () => {
       prompt: 'Work.',
       result: RESULT_SCHEMA,
     };
-    const patched = agentThreadOpening({ description, file }, 'wf-thread', RUN_ID, 'work', patchNode, { runPath: 'r1.json', node: 'work', path: 'work' }, 'P');
+    const patched = agentThreadOpening('wf-thread', RUN_ID, 'work', openingOf(patchNode), { runPath: 'r1.json', node: 'work', path: 'work' }, 'P');
     expect(patched.input.thread).toMatchObject({ contextType: 'patch', patchPath: 'p.md' });
     expect(patched.input.thread).not.toHaveProperty('briefPath');
     expect(patched.unsupportedArgs).toEqual(['other']);

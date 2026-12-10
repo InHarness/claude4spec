@@ -41,8 +41,6 @@ export interface AppConfigResponse {
     /** Response-only: probed sandbox strength. */
     pathScopeStrength: 'none' | 'hard' | 'soft';
   };
-  /** Remote-API override as the file holds it; `null` = production constant. */
-  remoteApiUrl?: string | null;
   /**
    * 2.1.111 (M28): no `enabled` — git sync has no switch, a detected repository is the gate.
    * 2.1.131: no `commitTarget` / `switchAfterRelease` — the release commit lands on the current HEAD.
@@ -71,7 +69,6 @@ export const APP_CONFIG_RESPONSE_FIELDS = [
   'entities',
   'elementsMenu',
   'agent',
-  'remoteApiUrl',
   'git',
   'onboarding',
   '$schemaVersion',

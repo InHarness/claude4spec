@@ -4,19 +4,35 @@
  * (M66 `vhzwphy5`: node ids joined by `/`, an iteration of a container with
  * its index in brackets — `stages[1]/executor`).
  *
- * A `forEach` and a `loop` are expandable groups, their iterations and passes
- * the group's elements; at each instance its status, the pass number at a
- * `loop` (`round`, the index of its current pass — the same number as the
- * pass's path `fix[<round>]`) and the SHA of the commit at a `commit` node instance
- * (`commitSha` of the detail). The run's workflow sub-threads (`threads[]` of
+ * 2.1.142: a node whose type has the kind container in the registry of node
+ * types (M66 `t75ndpiz`) is an expandable group, the passes of its body the
+ * group's elements. The container's type is read from the markers in its
+ * instance's data (`workflowContainerTypeOfInstance`); from that type's
+ * presentation the tree takes the name of an iteration (`iteration.noun`)
+ * and the number of the current pass (`iteration.passField` — `round` of a
+ * `loop`, the same number as the pass's path `fix[<round>]`). At each
+ * instance it shows its status, the outcome the presentation reads from the
+ * instance (`instanceOutcome` — M73: the port of a `checks` instance, at
+ * `fail` the command's `id` and exit code of its finding) and the short SHA
+ * of a commit (`commitSha` of the detail).
+ *
+ * A leaf instance shows its node id, not the `label` of its type's
+ * presentation: the run detail does not carry the node's type, so the tree
+ * cannot tell a leaf's type — an open gap, reported by the patch
+ * `2-1-142-drzewo-instancji-nie-zna-typu-wez-a-liscia…` (.claude4spec/patches).
+ *
+ * The run's workflow sub-threads (`threads[]` of
  * the detail, pinned to `{ node, path }`) stand as clickable items at their
  * instance when the caller passes `onOpenThread`; a sub-thread whose instance
  * is not in the tree is listed below it, never lost.
  *
  * Shared by the panel body of the workflow thread and the run page; the tree
  * is built from the detail alone — the client has no description, so a
- * container's kind is read from its instance: `items` → `forEach`, `round` or
- * `repeats` → `loop`.
+ * container's type is read from its instance through the presentation of the
+ * container types (M66 `t7abl151`, card field „Prezentacja”): the iteration
+ * markers of a type (`items` of a `forEach`, `round` / `repeats` of a `loop`)
+ * tell its type, and its `iteration` tells how an iteration is named, which
+ * list labels it and which number is the current pass. No type is named here.
  */
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, MessageSquare } from 'lucide-react';
@@ -27,10 +43,15 @@ import type {
   WorkflowRunThread,
 } from '../../../shared/workflow-runs.js';
 import { Badge } from '../../host-ui-kit/actions/Badge.js';
+import { workflowContainerTypeOfInstance, workflowInstanceOutcome, workflowNodePresentation } from '../../../shared/workflow-node-presentation.js';
 import { WORKFLOW_NODE_INSTANCE_STATUS_COLOR } from './workflow-run-labels.js';
 
-/** What an instance of the tree is: a container (`forEach`, `loop`, or one whose kind its state does not tell) or a node. */
-export type WorkflowInstanceKind = 'forEach' | 'loop' | 'container' | 'node';
+/**
+ * What an instance of the tree is: a container of a type its state tells (the
+ * type's name, e.g. `forEach`), a container whose type its state does not tell
+ * (`container`), or a node (`node`).
+ */
+export type WorkflowInstanceKind = string;
 
 /** One node instance of the tree; `state` is `null` for a container the file names only through its iterations. */
 export interface WorkflowInstanceTreeNode {
@@ -111,8 +132,8 @@ export function workflowInstanceTree(nodes: Readonly<Record<WorkflowInstancePath
   }
 
   const classify = (n: WorkflowInstanceTreeNode): void => {
-    if (n.state?.items !== undefined) n.kind = 'forEach';
-    else if (n.state?.round !== undefined || n.state?.repeats !== undefined) n.kind = 'loop';
+    const containerType = workflowContainerTypeOfInstance(n.state as unknown as Record<string, unknown> | null);
+    if (containerType !== null) n.kind = containerType;
     else if (n.iterations.length > 0) n.kind = 'container';
     else n.kind = 'node';
     for (const it of n.iterations) it.children.forEach(classify);
@@ -220,6 +241,10 @@ function InstanceItem({ node, ctx }: { node: WorkflowInstanceTreeNode; ctx: Tree
   const waiting = ctx.detail.state === 'waiting' && ctx.detail.waiting?.at === node.path;
   const text = ctx.dense ? 'text-[12px]' : 'text-[13px]';
   const small = ctx.dense ? 'text-[10.5px]' : 'text-[11.5px]';
+  const passField = workflowNodePresentation(node.kind)?.iteration?.passField ?? null;
+  const pass = passField !== null ? (node.state as unknown as Record<string, unknown> | null)?.[passField] : undefined;
+  // The outcome its type's presentation reads from the instance (e.g. the port of a checks instance, with the red command).
+  const outcome = group ? null : workflowInstanceOutcome(node.state as unknown as Record<string, unknown> | null);
 
   return (
     <li
@@ -257,9 +282,14 @@ function InstanceItem({ node, ctx }: { node: WorkflowInstanceTreeNode; ctx: Tree
             <Badge label={status} mono small foreground={WORKFLOW_NODE_INSTANCE_STATUS_COLOR[status]} />
           </span>
         )}
-        {node.kind === 'loop' && node.state?.round !== undefined && (
-          <span data-instance-pass={node.state.round} className={`${small} font-mono`} style={{ color: 'var(--c-subtle)' }}>
-            pass {node.state.round}
+        {pass !== undefined && pass !== null && (
+          <span data-instance-pass={String(pass)} className={`${small} font-mono`} style={{ color: 'var(--c-subtle)' }}>
+            pass {String(pass)}
+          </span>
+        )}
+        {outcome && (
+          <span data-instance-outcome={outcome} className={`${small} font-mono`} style={{ color: 'var(--c-subtle)' }}>
+            {outcome}
           </span>
         )}
         {node.state?.commitSha && (
@@ -293,13 +323,10 @@ function InstanceItem({ node, ctx }: { node: WorkflowInstanceTreeNode; ctx: Tree
 
 function IterationItem({ node, iteration, ctx }: { node: WorkflowInstanceTreeNode; iteration: WorkflowInstanceTreeIteration; ctx: TreeContext }) {
   const small = ctx.dense ? 'text-[11px]' : 'text-[12px]';
-  const label =
-    node.kind === 'loop'
-      ? `pass ${iteration.index}`
-      : node.kind === 'forEach'
-        ? `item ${iteration.index}`
-        : `[${iteration.index}]`;
-  const item = node.kind === 'forEach' ? itemLabel(node.state?.items?.[iteration.index]) : null;
+  const shown = workflowNodePresentation(node.kind)?.iteration ?? null;
+  const label = shown ? `${shown.noun} ${iteration.index}` : `[${iteration.index}]`;
+  const list = shown?.itemsField ? (node.state as unknown as Record<string, unknown> | null)?.[shown.itemsField] : undefined;
+  const item = Array.isArray(list) ? itemLabel(list[iteration.index]) : null;
   const threads = ctx.threadsAt?.get(iteration.path) ?? [];
   return (
     <li data-workflow-iteration={iteration.path} data-index={iteration.index} data-status={iteration.state?.status ?? ''}>

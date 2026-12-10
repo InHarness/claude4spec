@@ -13,6 +13,9 @@
  *  - The findings are read by the next nodes as `nodes.<id>.findings` and, in
  *    a `loop`, as `previous.nodes.<id>.findings`.
  *  - A check red already at the base HEAD shows in the run's first `checks` node.
+ *  - 2.1.142 (M73 `kd2voqf2`): a stop during a check kills the check's
+ *    process tree, the result of the interrupted check is dropped and the run
+ *    reads `interrupted`.
  *
  * Real git over a temporary repository; the agent turn and (but for one case)
  * the check runner are stubs.
@@ -29,7 +32,8 @@ import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import { checkCommandsOf, startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
 import { PendingWorkflowResults } from './role-results.js';
 import { readWorkflowRunFile } from './run-file.js';
-import { resetLoopLocksForTests } from './run-state.js';
+import { requestLoopRunStop, resetLoopLocksForTests, workflowRunState } from './run-state.js';
+import { CHECK_OUTPUT_LIMIT, runCheck } from './check-runner.js';
 import type { WorkflowStartProject } from './start.js';
 import { testWorkflowDescription, testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
 
@@ -237,7 +241,7 @@ afterEach(() => {
 });
 
 describe('the checks of a node are the commands of its kind (M66 rj12047l)', () => {
-  it('[ac:ac-bramka-nie-uruchamia-komend-rodzaju-i] a `checks` node runs only the commands of its `kind`, in registry order, in the project directory; all `0` — `pass`', async () => {
+  it('[ac:ac-bramka-nie-uruchamia-komend-rodzaju-i] [ac:ac-silnik-uruchamia-jako-check-komende-z] [ac:ac-krok-ktorego-wszystkie-checki-koncza] a `checks` node runs only the commands of its `kind`, in registry order, in the project directory; all `0` — `pass`', async () => {
     const started = await start(SETUP_THEN_CHECK, [LINT, DEPS, FMT, TYPES], deps(stubRunner({})));
     await expect(started.run).resolves.toEqual({ state: 'done' });
     expect(ran.map((r) => r.name)).toEqual(['deps', 'lint', 'types']);
@@ -249,7 +253,7 @@ describe('the checks of a node are the commands of its kind (M66 rj12047l)', () 
     expect(file.endReason).toBe('green');
   });
 
-  it('[ac:ac-bramka-nie-uruchamia-komend-rodzaju-i] no command of the kind in the run\'s command set — no check runs and the node leaves through `pass`', async () => {
+  it('[ac:ac-bramka-nie-uruchamia-komend-rodzaju-i] [ac:ac-krok-bez-checkow-przechodzi-po-roli-p] no command of the kind in the run\'s command set — no check runs and the node leaves through `pass`', async () => {
     const started = await start(GATE, [DEPS, FMT], deps(stubRunner({})));
     await expect(started.run).resolves.toEqual({ state: 'done' });
     expect(ran).toEqual([]);
@@ -268,7 +272,7 @@ describe('the checks of a node are the commands of its kind (M66 rj12047l)', () 
 });
 
 describe('a red check (M66 rj12047l)', () => {
-  it('[ac:ac-check-z-kodem-innym-niz-0-i-127-daje] a code other than `0` and `127` stops the checks after it and leaves through `fail` with a finding `from: check`; without an edge — `waiting: checks-failed`', async () => {
+  it('[ac:ac-check-z-kodem-innym-niz-0-i-127-daje] [ac:ac-po-pierwszym-czerwonym-checku-kolejne] [ac:ac-uwaga-from-check-niesie-nazwe-checka] [ac:ac-uwaga-from-check-niesie-kod-wyjscia] a code other than `0` and `127` stops the checks after it and leaves through `fail` with a finding `from: check`; without an edge — `waiting: checks-failed`', async () => {
     const started = await start(GATE, [LINT, TYPES], deps(stubRunner({ lint: [outcome(2, 'src/a.ts: 3 problems')] })));
     await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'checks-failed' });
     expect(ran.map((r) => r.name)).toEqual(['lint']);
@@ -282,7 +286,7 @@ describe('a red check (M66 rj12047l)', () => {
     expect(file.waiting!.question).toContain('src/a.ts: 3 problems');
   });
 
-  it('[ac:ac-check-z-kodem-innym-niz-0-i-127-daje] past the time limit: a finding with „limit czasu” and no exit code, and `fail`', async () => {
+  it('[ac:ac-check-z-przekroczonym-limitem-czasu-d] past the time limit: a finding with „limit czasu” and no exit code, the checks after it do not run, and `fail`', async () => {
     const started = await start(GATE, [LINT, TYPES], deps(stubRunner({ lint: [outcome(null, 'still going', { timedOut: true })] })));
     await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'checks-failed' });
     expect(ran.map((r) => r.name)).toEqual(['lint']);
@@ -293,7 +297,7 @@ describe('a red check (M66 rj12047l)', () => {
     expect(finding.text).not.toMatch(/exit code \d/);
   });
 
-  it('[ac:ac-check-z-kodem-innym-niz-0-i-127-daje] the real executor: the finding carries the command\'s exit code and output', async () => {
+  it('[ac:ac-check-z-kodem-innym-niz-0-i-127-daje] [ac:ac-uwaga-from-check-niesie-kod-wyjscia] the real executor: the finding carries the command\'s exit code and output', async () => {
     const loud = { id: 'loud', kind: 'check', run: `node -e "process.stdout.write('boom'); process.exit(3)"`, timeoutSeconds: 60 };
     const started = await start(GATE, [loud], deps());
     await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'checks-failed' });
@@ -302,7 +306,19 @@ describe('a red check (M66 rj12047l)', () => {
     expect(finding.text).toContain('boom');
   });
 
-  it('a check with `127`, its program missing, is `waiting: unclear-state` with no finding; the checks after it do not run', async () => {
+  it('[ac:ac-uwaga-from-check-niesie-uciete-wyjscie] the real executor: the finding carries the command\'s output cut to the executor\'s limit', async () => {
+    const long = 'x'.repeat(CHECK_OUTPUT_LIMIT * 3);
+    const loud = { id: 'loud', kind: 'check', run: `node -e "process.stdout.write('${'y'.repeat(10)}' + 'x'.repeat(${CHECK_OUTPUT_LIMIT * 3})); process.exit(4)"`, timeoutSeconds: 60 };
+    const started = await start(GATE, [loud], deps());
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'checks-failed' });
+    const finding = runFile().nodes.verify!.findings![0]!;
+    expect(finding).toMatchObject({ from: 'check', id: 'loud', exit: 4 });
+    expect(finding.text).toContain('xxxx');
+    expect(finding.text).not.toContain(long);
+    expect(finding.text.length).toBeLessThan(CHECK_OUTPUT_LIMIT + 1_000);
+  });
+
+  it('[ac:ac-check-z-kodem-127-daje-waiting-unclea] a check with `127`, its program missing, is `waiting: unclear-state` with no finding; the checks after it do not run', async () => {
     const started = await start(GATE, [LINT, TYPES], deps(stubRunner({ lint: [outcome(127, 'sh: npm: command not found')] })));
     await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'unclear-state' });
     expect(ran.map((r) => r.name)).toEqual(['lint']);
@@ -314,8 +330,10 @@ describe('a red check (M66 rj12047l)', () => {
 });
 
 describe('the findings are read by the next nodes (M66 rj12047l)', () => {
-  it('[ac:ac-check-czerwony-juz-na-head-bazy-daje] a check red already at the base HEAD gives the finding in the run\'s first `checks` node; the next node reads it as `nodes.<id>.findings`', async () => {
+  it('[ac:ac-check-czerwony-juz-na-head-bazy-daje] [ac:ac-przebieg-startuje-na-head-bazy-na-kto] a check red already at the base HEAD gives the finding in the run\'s first `checks` node; the next node reads it as `nodes.<id>.findings`', async () => {
     const started = await start(CHECKS_THEN_FIX, [LINT], deps(stubRunner({ lint: [outcome(1, 'red at base')] })));
+    // The red check at the base HEAD refused no start: the run started and went on.
+    expect(started.threadId).toBeTruthy();
     await expect(started.run).resolves.toEqual({ state: 'done' });
     // The checks ran before any agent turn: the red comes from the base HEAD.
     expect(ran.map((r) => r.name)).toEqual(['lint']);
@@ -340,5 +358,35 @@ describe('the findings are read by the next nodes (M66 rj12047l)', () => {
     expect(now(turns[1]!.prompt)).toContain('second red');
     expect(before(turns[1]!.prompt)).toContain('first red');
     expect(runFile().nodes['rounds[2]/verify']).toEqual({ status: 'done', findings: [] });
+  });
+});
+
+describe('a stop during a check (M73 kd2voqf2, M68 0gigzc06)', () => {
+  it('[ac:ac-zatrzymanie-przebiegu-w-trakcie-check] [ac:ac-przebieg-zatrzymany-w-trakcie-checku] the stop kills the check\'s process tree, drops the interrupted check\'s result, runs no check after it, and the run reads `interrupted`', async () => {
+    // The check's child process writes `late.txt` a second after it starts — unless the stop killed it with the shell.
+    const slow = { id: 'slow', kind: 'check', run: '(sleep 1; echo late > late.txt) & wait', timeoutSeconds: 60 };
+    let aborted = false;
+    const stopping: WorkflowLoopDeps['runCheck'] = async (check, opts) => {
+      ran.push({ name: check.name, run: check.run, cwd: opts.cwd });
+      const result = runCheck(check, opts);
+      // The person stops the run while the check runs.
+      setTimeout(() => requestLoopRunStop(dir, RUN_ID), 200);
+      const ended = await result;
+      aborted = opts.signal?.aborted === true;
+      return ended;
+    };
+    const started = await start(GATE, [slow, LINT], deps(stopping));
+    await expect(started.run).resolves.toMatchObject({ state: 'interrupted', stopped: 'stop' });
+    expect(aborted).toBe(true);
+    expect(ran.map((r) => r.name)).toEqual(['slow']);
+    // The process tree is gone: the child never writes its file.
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(fs.existsSync(path.join(dir, 'late.txt'))).toBe(false);
+    // The checkpoint dropped the interrupted check's result: no finding, no port, no `waiting`.
+    const file = runFile();
+    expect(file.nodes.verify?.findings).toBeUndefined();
+    expect(file.waiting).toBeNull();
+    expect(file.cursor).toBe('verify');
+    expect(workflowRunState(file, dir)).toBe('interrupted');
   });
 });

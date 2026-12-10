@@ -25,6 +25,7 @@ import { PluginRegistryImpl } from './core/plugin-host/registry.js';
 import { hostCapabilityRegistry } from './project-types/capabilities.js';
 import { hostProjectTypeRegistry } from './project-types/registry.js';
 import { validateContextTypeRegistry } from './services/context-types/registry.js';
+import { validateWorkflowNodeTypeRegistry } from './workflows/node-types.js';
 import { BUILTIN_SUBAGENTS } from './services/chat-context.js';
 import { installInactiveConfigKeys } from './settings/inactive-config-keys.js';
 import { logRefRegistrationWarnings, refRegistrationWarnings } from './core/plugin-host/ref-warnings.js';
@@ -53,6 +54,10 @@ import { shadowAcceptRouter } from './routes/shadow-accept.js';
 import { workspaceShadowRepos } from './routes/shadow-repo.js';
 import type { GitService } from './services/git.js';
 import { runHostsFromSupervisor } from './runs/run-remote.js';
+import { RemoteAuthService } from './services/remote-auth.js';
+import { remoteAccountRouter } from './routes/remote-account.js';
+import { RemoteSessionStore } from './services/remote-session-store.js';
+import { RemoteHttpClient, effectiveRemoteUrl } from './services/remote-http-client.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -84,11 +89,12 @@ export interface StartOptions {
   host?: string;
   mode?: 'dev' | 'prod';
   /**
-   * 2.1.58 (M01 `3ebblo1q`): the `--remote-url` start flag. It overrides
-   * `config.remoteApiUrl` of EVERY project of the process for the process
-   * lifetime and is never written to a file. Absent ⇒ each project's
-   * `config.remoteApiUrl`, then the M24 prod constant — resolved per project
-   * by `effectiveRemoteUrl` (services/remote-http-client.ts).
+   * 2.1.58 (M01 `3ebblo1q`): the `--remote-url` start flag — the effective
+   * remote address of the process for its lifetime, for every project of the
+   * workspace, never written to a file. Absent ⇒ the M24 prod constant
+   * (`effectiveRemoteUrl`, services/remote-http-client.ts). 2.1.142 (M24
+   * `o65ffoym`): the remote-account service is one per process, so no
+   * project's `config.json` takes part.
    */
   remoteApiUrl?: string;
 }
@@ -267,6 +273,12 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // `uomqh1pu`): every row's `Subagent` naming a built-in definition of the host.
   // A violation throws `CONTEXT_TYPE_REGISTRY_INVALID` and the server does not start.
   validateContextTypeRegistry(projectTypes.list(), undefined, Object.keys(BUILTIN_SUBAGENTS));
+  // 2.1.142 (M66 `1et8bjvv`): the registry of workflow node types — every index row
+  // with an entry and back, ports unique per type and none on a type of kind end,
+  // a body on containers only, fragments closed and without `type`, waiting reasons
+  // and body names unique and apart from the engine's. A violation throws
+  // `WORKFLOW_NODE_TYPE_REGISTRY_INVALID` and the server does not start.
+  validateWorkflowNodeTypeRegistry();
   // 2.1.77 (M26 `hozcm4w5`): the type first, then the keys — config.json reads
   // skip, and writes keep untouched, the keys of a capability the type lacks.
   installInactiveConfigKeys();
@@ -410,6 +422,16 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
     store: new RunnerHostStore(registry, workspace),
     records: runnerHostRecordsOf(workspace.runnerHosts),
   });
+  // M24 L10 `o65ffoym` (2.1.142): the remote-account service — one per process,
+  // one account for every project of the workspace. Its HTTP client talks to the
+  // effective address (`--remote-url` for the process lifetime, else the prod
+  // constant; `ux690pt2`), and its session is the `remoteSession` record of the
+  // workspace's registry entry (`yuhlv2qw`), read from the VIEW this process
+  // started with and written one record at a time under the entry-write guarantee.
+  const remoteAuth = new RemoteAuthService(
+    new RemoteSessionStore(registry, workspace, workspace.remoteSession),
+    new RemoteHttpClient(effectiveRemoteUrl(opts.remoteApiUrl)),
+  );
   // 2.1.64 (M55 `7bo43wak`): the process-level source of `run-tools` — the
   // hosts with their names. 2.1.121 (M28 `dadc3w49`): `get_run` reads the
   // repository's one shadow list through the project's own git service, and
@@ -441,7 +463,6 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       gateway,
       watchRuntime,
       mode,
-      remoteApiUrl: opts.remoteApiUrl,
       projectWrites,
       signal,
       onTurnFinished: () => cache.reapIdle(),
@@ -590,6 +611,9 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   app.use('/api', workspaceRouter({ registry, workspace, cache, mode, activateProject, types: projectTypes }));
   // M57 L4 (2.1.77): the project-type list — no project prefix, no open project.
   app.use('/api/workspace/project-types', projectTypesRouter({ types: projectTypes }));
+  // M24 L4 `vzzlu2qz` (2.1.142): the workspace's remote account — no project
+  // prefix, mounted once per process on the process's one service (`o65ffoym`).
+  app.use('/api/workspace/remote-account', remoteAccountRouter(remoteAuth));
   // M54 L4 `pyxt16pa` (2.1.62): the workspace's runner hosts — no project prefix.
   app.use('/api/workspace/runner-hosts', runnerHostsRouter({ supervisor: runnerHosts }));
   // M55 L4 `eqw9gsqt` (2.1.124): the workspace's Remote Runs — the list and the

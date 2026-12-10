@@ -534,14 +534,14 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
       disableDirectFilesystemAccess: true,
       pathScopeStrength: 'none',
     });
-    expect(body.remoteApiUrl).toBeNull();
     expect(body.git).toEqual({ syncPushOnRelease: false });
     expect('syncPushOnPush' in (body.git as Record<string, unknown>)).toBe(false);
     expect(body.onboarding).toEqual({ completed: true });
     // 2.1.117: a v4 file with nothing left to move (`implementation.checks`) reads as v5.
     expect(body.$schemaVersion).toBe(5);
     // 2.1.55: `remoteProjectId` left the response with M25 (release push removed).
-    for (const k of ['plansDir', 'briefsDir', 'patchesDir', 'entitiesDir', 'releasesDir', 'consistency', 'plugins', 'remoteProjectId']) {
+    // 2.1.142 (M24): so did `remoteApiUrl` — the remote address is not a project key.
+    for (const k of ['plansDir', 'briefsDir', 'patchesDir', 'entitiesDir', 'releasesDir', 'consistency', 'plugins', 'remoteProjectId', 'remoteApiUrl']) {
       expect(k in body, k).toBe(false);
     }
   });

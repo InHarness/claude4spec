@@ -46,10 +46,7 @@ vi.mock('../hooks/usePages.js', () => ({
   usePagesSearch: () => ({ data: [], isFetching: false }),
 }));
 
-// The later strips, as markers: the Branding strip must come before them.
-vi.mock('./UserSection.js', () => ({
-  UserSection: () => createElement('div', { 'data-testid': 'strip-user' }),
-}));
+// The later strip, as a marker: the Branding strip must come before it.
 vi.mock('./GitStatusBadge.js', () => ({
   GitStatusBadge: () => createElement('div', { 'data-testid': 'strip-git' }),
 }));
@@ -127,20 +124,30 @@ function render() {
 }
 
 describe('M50 project-route header — the Branding strip', () => {
+  it('[ac:ac-naglowek-sidebara-projektu-nie-ma-pas] [section:8h2a734u] the project sidebar header has no remote-account login bar — two strips, Branding then Git', async () => {
+    render();
+    await flush();
+    const aside = host.querySelector('aside')!;
+    const strip = aside.firstElementChild as HTMLElement;
+    const git = aside.querySelector('[data-testid="strip-git"]')!;
+    expect(strip.nextElementSibling).toBe(git);
+    // No Log in, no device-flow code, no account link in the header.
+    expect([...aside.querySelectorAll('button')].some((b) => /log in|log out/i.test(b.textContent ?? ''))).toBe(false);
+    expect(aside.querySelector('a[href*="user-section"]')).toBeNull();
+    expect(aside.querySelector('[data-deactivated-badge]')).toBeNull();
+  });
+
   it('[section:8h2a734u] the first strip holds the app branding, the gear and the Nagłówek entry with the project name and switcher; the gear navigates to the project settings page', async () => {
     render();
 
     const aside = host.querySelector('aside')!;
     expect(aside).not.toBeNull();
-    // The Branding strip is the first strip of the header, above Logowanie and Git.
+    // The Branding strip is the first strip of the header, above Git (2.1.142: two strips).
     const strip = aside.firstElementChild as HTMLElement;
-    const user = aside.querySelector('[data-testid="strip-user"]')!;
     const git = aside.querySelector('[data-testid="strip-git"]')!;
-    expect(user).not.toBeNull();
     expect(git).not.toBeNull();
-    expect(strip.contains(user)).toBe(false);
-    expect(strip.compareDocumentPosition(user) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(user.compareDocumentPosition(git) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(strip.contains(git)).toBe(false);
+    expect(strip.nextElementSibling).toBe(git);
 
     // Application branding — a shell element of the strip.
     const branding = strip.querySelector<HTMLAnchorElement>('a[href="https://claude4spec.inharness.ai"]');
@@ -216,7 +223,7 @@ describe('M50 project-route header — the Branding strip', () => {
     const strip = aside.firstElementChild as HTMLElement;
     expect(strip.textContent).not.toContain('Remote runs');
     expect(aside.querySelector('[data-remote-runs-entry]')).toBeNull();
-    // Nowhere in the header strips (Branding, Logowanie, Git) either.
+    // Nowhere in the header strips (Branding, Git) either.
     const git = aside.querySelector('[data-testid="strip-git"]')!;
     expect(git.textContent).not.toContain('Remote runs');
   });

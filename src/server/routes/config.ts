@@ -356,7 +356,7 @@ function baseConfigResponse(
     git: {
       syncPushOnRelease: c.git.syncPushOnRelease,
     },
-    remoteApiUrl: c.remoteApiUrl ?? null,
+    // 2.1.142 (M24): no `remoteApiUrl` — the remote address is not a project key.
     $schemaVersion: c.$schemaVersion,
     /** 0.2.113: the running app's version, for the About card beside `$schemaVersion`. */
     appVersion: readPackageVersion(),

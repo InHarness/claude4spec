@@ -55,9 +55,9 @@ export interface CliArgs {
   noOpen: boolean;
   /**
    * 2.1.58 (M01 `3ebblo1q`): `--remote-url <url>` — the remote claude4spec-API
-   * base for the process lifetime, for every project of the workspace; never
-   * written to any file. Validated once here with M24's rule for
-   * `remoteApiUrl` (an http(s) URL); an empty value is absent.
+   * base for the process lifetime, for every project of the workspace; written
+   * neither to `config.json` nor to `workspaces.json`. Validated once here with
+   * M24's rule (an http(s) URL); an empty value is absent.
    */
   remoteUrl?: string;
   /**
@@ -100,9 +100,8 @@ export function parseLaunchArgs(argv: string[], launchDir: string = process.cwd(
     if (raw !== 'dev' && raw !== 'prod') throw new Error(`--mode must be 'dev' or 'prod', got '${raw}'`);
     return raw;
   };
-  // M24 owns the rule (`isRemoteApiUrl`, the one `config.remoteApiUrl` passes);
-  // an invalid value refuses the start, an empty one (`--remote-url=`) is absent
-  // so `config.remoteApiUrl` still applies.
+  // M24 owns the rule (`isRemoteApiUrl`); an invalid value refuses the start,
+  // an empty one (`--remote-url=`) is absent so the production constant applies.
   const parseRemoteUrl = (raw: string): string | undefined => {
     const value = raw.trim();
     if (value === '') return undefined;

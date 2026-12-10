@@ -52,6 +52,9 @@ const basePool = {
 
 /** 2.1.62 (M54): the list read of the Runner hosts card — workspace scope, no project prefix. */
 const RUNNER_HOSTS_URL = '/api/workspace/runner-hosts?limit=200';
+/** 2.1.142 (M24 `va7hqsxc`): the User card's read — workspace scope, no project prefix. */
+const REMOTE_ACCOUNT_URL = '/api/workspace/remote-account';
+const WORKSPACE_CARDS = ['user-section', 'appearance', 'runner-hosts', 'plugin-pool'];
 
 const pathOf = (route: unknown): string | undefined => (route as { options?: { path?: string } }).options?.path;
 
@@ -94,6 +97,7 @@ beforeEach(() => {
       if (String(url) === '/api/workspace') return new Response(JSON.stringify(workspace), { status: 200 });
       if (String(url) === '/api/_meta/plugins') return new Response(JSON.stringify(basePool), { status: 200 });
       if (String(url) === RUNNER_HOSTS_URL) return new Response(JSON.stringify({ data: [], total: 0 }), { status: 200 });
+      if (String(url) === REMOTE_ACCOUNT_URL) return new Response(JSON.stringify({ connected: false }), { status: 200 });
       return new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: String(url) } }), { status: 404 });
     }),
   );
@@ -151,13 +155,13 @@ describe('ui-view workspace-settings-page', () => {
     expect(host.querySelector('[data-testid="workspace-frame"]')).not.toBeNull();
     expect(host.querySelector('h1')?.textContent).toBe('Workspace settings');
     expect(host.querySelector('[data-testid="workspace-settings-name"]')?.textContent).toBe('team-ws');
-    expect(cardAnchors()).toEqual(['appearance', 'runner-hosts', 'plugin-pool']);
+    expect(cardAnchors()).toEqual(WORKSPACE_CARDS);
     expect(host.textContent).not.toContain('Could not load this project');
     // It asks only the workspace-scope reads, no project config. 2.1.121: the
     // frame's „Shadows (N)” entry (M56) finds the workspace's repository through
     // the git status of a ready project — the one project-prefixed read.
     expect(new Set(requests)).toEqual(
-      new Set(['/api/workspace', '/api/_meta/plugins', RUNNER_HOSTS_URL, '/api/projects/alpha/git/status']),
+      new Set(['/api/workspace', '/api/_meta/plugins', RUNNER_HOSTS_URL, REMOTE_ACCOUNT_URL, '/api/projects/alpha/git/status']),
     );
     expect(
       requests.some((u) => (u.startsWith('/api/projects/') && u !== '/api/projects/alpha/git/status') || u === '/api/config'),
@@ -167,10 +171,19 @@ describe('ui-view workspace-settings-page', () => {
   it('[section:7f76eszm] [section:m26route] only the cards of scope workspace render here — no project card', async () => {
     await openWorkspaceDocument('/workspace/settings');
     const anchors = cardAnchors();
-    expect(anchors).toEqual(['appearance', 'runner-hosts', 'plugin-pool']);
-    for (const projectCard of ['user-section', 'project', 'git', 'directories', 'entities', 'agent', 'skills', 'about', 'danger-zone']) {
+    expect(anchors).toEqual(WORKSPACE_CARDS);
+    for (const projectCard of ['project', 'git', 'directories', 'entities', 'agent', 'skills', 'about', 'danger-zone']) {
       expect(anchors, projectCard).not.toContain(projectCard);
     }
+  });
+
+  it('[ac:ac-karta-user-section-renderuje-sie-na-w] [section:va7hqsxc] the `#user-section` card renders on /workspace/settings, with its Log in', async () => {
+    await openWorkspaceDocument('/workspace/settings');
+    const card = host.querySelector('#user-section');
+    expect(card).not.toBeNull();
+    expect(card!.textContent).toContain('You are not signed in to a remote account.');
+    expect([...card!.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Log in')).toBe(true);
+    expect(requests).toContain(REMOTE_ACCOUNT_URL);
   });
 
   it('[section:oqp0up79] the workspace settings page has no [Save] at all', async () => {

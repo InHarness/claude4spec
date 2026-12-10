@@ -4,11 +4,15 @@
  *
  * The core the loop (`./loop.ts`) drives: it moves the run's one active
  * instance through the description and keeps `cursor` and `nodes` of the run
- * file in step with every move. It runs the control nodes itself — `branch`,
- * `forEach`, `loop`, the edges `@break` and `@continue`, the end of a
- * container — and stops at every node that needs the loop (`context-agent`,
- * `checks`, `commit`, `wait`, `end`), at a `waiting` of a port without an edge
- * and at the end of the top-level graph:
+ * file in step with every move.
+ *
+ * 2.1.142 (M66 `t7abl151`, `1juyomaa`): the walk names no node type. Every
+ * node is resolved through its entry of the registry of node types
+ * (`./node-types.ts`): a type whose executor decides without I/O
+ * (`executor.decide` — a control node, a container) is decided here at once;
+ * any other stops the walk, and the loop runs it through its executor. The
+ * outcome of an executor — the next position in a body, a port with output
+ * data, a `waiting` — is applied by {@link applyNodeOutcome}:
  *
  *  - **One active instance.** There is no parallelism (M66 `qkwk4tui`): the
  *    walk is a sequence of instances, and `cursor` names the one that runs or
@@ -17,22 +21,13 @@
  *    is its id; a container instance is the path of its node, an iteration of it
  *    the container's path with the index in brackets (`stages[1]`), and a node
  *    of its body that iteration's path, `/` and its id (`stages[1]/rounds[0]/builder`).
- *  - **`forEach`.** At entry the list of `items` is computed, filtered by
- *    `where` (paths relative to the element `as`) and frozen in the instance;
- *    a list frozen already (a resume) is kept. Iterations go in order over it.
- *  - **`loop`.** The body passes until `@break`; `@continue` or the end of the
- *    body starts the next pass. `round` is the pass from 0, never reset;
- *    `repeats` counts the passes after the first, since the loop's start or
- *    the last answer to `max-rounds`. A repeat over `max` (a number or a path
- *    `settings.<key>`) starts no pass: the loop leaves through `exhausted`.
- *  - **Ports without an edge** (M66 `k9w6q5f0`): `next`, `true`, `false`,
- *    `pass`, `answer`, `approve`, `reject` end the container — the iteration of
- *    a `forEach`, the pass of a `loop`, or at the top level the run, as `end`
- *    with no reason; `fail` of `checks` is `waiting: checks-failed`,
- *    `exhausted` of `loop` `waiting: max-rounds`, `empty` of `commit`
- *    `waiting: no-changes`. The effects of the answers are
- *    {@link repeatChecks}, {@link answerMaxRounds} and
- *    {@link lastContextAgentBefore}.
+ *  - **Containers.** The body of a container sits in its entry's body field;
+ *    the container's executor decides the first iteration at entry and the
+ *    next position when an iteration ends — by the end of its body or by an
+ *    edge marker of its entry (`@continue`, `@break`).
+ *  - **Ports without an edge** (M66 `k9w6q5f0`): what the port of the entry
+ *    says — the container's pass ends (at the top level the run, as `end`
+ *    with no reason), or the run waits with the port's reason and question.
  *
  * No I/O of its own: the loop hands a {@link GraphWalk} with the hooks that
  * write the run file on every transition and run the checkpoint before every
@@ -41,27 +36,42 @@
 import type { WorkflowInstancePath, WorkflowNodeInstanceState, WorkflowRunFile } from '../../shared/workflow-runs.js';
 import {
   evaluatePredicate,
+  renderTemplate,
   resolvePath,
   type WorkflowDescription,
   type WorkflowDescriptionBody,
   type WorkflowDescriptionNode,
+  type WorkflowDescriptionPredicate,
   type WorkflowPathContext,
 } from './description.js';
+import {
+  nodeBody,
+  nodeContainer,
+  nodeTypeEntry,
+  nodeTypePorts,
+  repeatLimit,
+  type WorkflowNodeDecisionContext,
+  type WorkflowNodeInstanceData,
+  type WorkflowNodeOutcome,
+  type WorkflowNodePosition,
+  type WorkflowNodeRunRead,
+  type WorkflowNodeTypeEntry,
+} from './node-types.js';
 
 /** The part of the description the walk reads. */
 export type WalkDescription = Pick<WorkflowDescription, 'inputs' | 'entry' | 'nodes' | 'edges'>;
 
-/** The nodes the walk stops at: the loop runs them and leaves them through a port ({@link leaveNode}). */
-export type WorkflowLeafNode = Extract<WorkflowDescriptionNode, { type: 'context-agent' | 'checks' | 'commit' | 'wait' | 'end' }>;
+/** A node the walk stops at: the loop runs it through its executor and leaves it through a port ({@link leaveNode}). */
+export type WorkflowLeafNode = WorkflowDescriptionNode;
 
-/** The engine's reasons of a port without an edge (M66 `k9w6q5f0`). */
-export type PortWaitingReason = 'checks-failed' | 'max-rounds' | 'no-changes';
+/** The reason of a port without an edge — a reason its type contributes (M66 `k9w6q5f0`). */
+export type PortWaitingReason = string;
 
 /** What the walk gives the loop after a move. */
 export type WalkStep =
   /** The node instance `at` is the active one (`running`): the loop runs it. */
   | { kind: 'node'; at: WorkflowInstancePath; nodeId: string; node: WorkflowLeafNode }
-  /** A port without an edge stops the run: the loop writes `waiting` at `at` and commits it. */
+  /** The run waits at `at`: the loop writes `waiting` there and commits it. */
   | { kind: 'waiting'; at: WorkflowInstancePath; reason: PortWaitingReason; question: string }
   /** The top-level graph ended through a port without an edge — as `end` without a reason. */
   | { kind: 'end' };
@@ -132,11 +142,9 @@ export function bodyAt(desc: WalkDescription, iteration: WorkflowInstancePath | 
   for (const seg of iteration.split('/')) {
     const m = ITERATION_RE.exec(seg);
     if (!m) throw new WorkflowGraphError(iteration, `segment ${seg} is no iteration of a container`);
-    const node = body.nodes[m[1]!];
-    if (!node || (node.type !== 'forEach' && node.type !== 'loop')) {
-      throw new WorkflowGraphError(iteration, `${m[1]} is not a forEach or loop of the description`);
-    }
-    body = node.body;
+    const inner = nodeBody<WorkflowDescriptionBody>(body.nodes[m[1]!]);
+    if (!inner) throw new WorkflowGraphError(iteration, `${m[1]} is not a container of the description`);
+    body = inner;
   }
   return body;
 }
@@ -148,8 +156,80 @@ export function nodeAt(desc: WalkDescription, at: WorkflowInstancePath): Workflo
   return node;
 }
 
-function pathContext(walk: GraphWalk, at: WorkflowInstancePath): WorkflowPathContext {
+function entryOf(at: WorkflowInstancePath, node: WorkflowDescriptionNode): WorkflowNodeTypeEntry {
+  const entry = nodeTypeEntry(node.type);
+  if (!entry) throw new WorkflowGraphError(at, `the type ${String(node.type)} is not in the registry of node types`);
+  return entry;
+}
+
+function pathContext(walk: Pick<GraphWalk, 'description' | 'file'>, at: WorkflowInstancePath): WorkflowPathContext {
   return { description: walk.description, file: walk.file, at };
+}
+
+// ── the executor's view of an instance (M66 `1juyomaa`) ───────────────────────
+
+const isPredicate = (v: unknown): v is WorkflowDescriptionPredicate => v !== null && typeof v === 'object' && !Array.isArray(v) && typeof (v as { path?: unknown }).path === 'string';
+
+/**
+ * The node's field values resolved at the instance `at` by its entry: a
+ * template field rendered (a map of templates — each value), a path field
+ * resolved (a predicate — evaluated); a field the type reads in the scope of
+ * its own body (`ownScopeFields`) and any other field as written.
+ */
+export function nodeFieldsAt(walk: Pick<GraphWalk, 'description' | 'file'>, at: WorkflowInstancePath, node: WorkflowDescriptionNode): Record<string, unknown> {
+  const entry = nodeTypeEntry(node.type);
+  const raw = node as unknown as Record<string, unknown>;
+  const fields: Record<string, unknown> = { ...raw };
+  if (!entry) return fields;
+  const ctx = pathContext(walk, at);
+  const render = (t: string) => renderTemplate(t, ctx).trim();
+  for (const f of entry.templateFields) {
+    const v = raw[f];
+    if (typeof v === 'string') fields[f] = render(v);
+    else if (v && typeof v === 'object' && !Array.isArray(v)) {
+      fields[f] = Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, typeof x === 'string' ? render(x) : x]));
+    }
+  }
+  const own = entry.container?.ownScopeFields ?? [];
+  for (const f of entry.pathFields) {
+    if (own.includes(f)) continue;
+    const v = raw[f];
+    if (typeof v === 'string') fields[f] = resolvePath(v, ctx);
+    else if (isPredicate(v)) fields[f] = evaluatePredicate(v, ctx);
+  }
+  return fields;
+}
+
+/** The read of the run an executor of the instance `at` gets. */
+export function runReadAt(walk: Pick<GraphWalk, 'description' | 'file'>, at: WorkflowInstancePath): WorkflowNodeRunRead {
+  return {
+    result: (p) => walk.file.nodes[p]?.result ?? null,
+    settings: walk.file.settings ?? {},
+    input: (walk.file.input ?? {}) as unknown as Readonly<Record<string, unknown>>,
+    holdsInIteration: (predicate, iteration, data) => {
+      if (!isPredicate(predicate)) return false;
+      // The body names of the predicate read the iteration through the instance's data: a probe file holds it.
+      const probe: WorkflowRunFile = { ...walk.file, nodes: { ...walk.file.nodes, [at]: { ...(walk.file.nodes[at] ?? {}), ...data, status: 'running' } as WorkflowNodeInstanceState } };
+      return evaluatePredicate(predicate, { description: walk.description, file: probe, at: iterationPathOf(at, iteration) });
+    },
+  };
+}
+
+/** What the executor of the instance `at` decides from. */
+export function decisionContextAt(
+  walk: Pick<GraphWalk, 'description' | 'file'>,
+  at: WorkflowInstancePath,
+  node: WorkflowDescriptionNode,
+  position: WorkflowNodePosition,
+): WorkflowNodeDecisionContext {
+  const instance = walk.file.nodes[at];
+  return {
+    instancePath: at,
+    fields: nodeFieldsAt(walk, at, node),
+    instance: instance ? (instance as unknown as WorkflowNodeInstanceData) : null,
+    position,
+    read: runReadAt(walk, at),
+  };
 }
 
 // ── writes ────────────────────────────────────────────────────────────────────
@@ -163,6 +243,12 @@ function setCursor(walk: GraphWalk, at: WorkflowInstancePath): void {
 function setInstance(walk: GraphWalk, at: WorkflowInstancePath, state: WorkflowNodeInstanceState): void {
   walk.file.nodes[at] = state;
   walk.onTransition?.(walk.file);
+}
+
+function defined(data: WorkflowNodeInstanceData | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(data ?? {})) if (v !== undefined && k !== 'status') out[k] = v;
+  return out;
 }
 
 // ── moves ─────────────────────────────────────────────────────────────────────
@@ -187,189 +273,136 @@ export function enterAt(walk: GraphWalk, at: WorkflowInstancePath): WalkStep {
 }
 
 /**
- * The loop left the node instance `at` through `port`, with the instance's
- * data `out` — its `result`, and `findings` of a `checks` instance (a field
- * absent — the instance keeps what it has). The instance is
- * `done` and the walk follows the port's edge; a port without an edge acts
- * per M66 `k9w6q5f0` — the instance then stays `running` while the run
- * waits on it.
+ * The instance `at` left through `port`, with its output data `out` (a field
+ * absent — the instance keeps what it has). The instance is `done` and the
+ * walk follows the port's edge; a port without an edge acts as its entry says
+ * (M66 `k9w6q5f0`) — with a `waiting`, the instance stays `running` while the
+ * run waits on it.
  */
-export function leaveNode(
-  walk: GraphWalk,
-  at: WorkflowInstancePath,
-  port: string,
-  out: Pick<WorkflowNodeInstanceState, 'result' | 'findings'> = {},
-): WalkStep {
+export function leaveNode(walk: GraphWalk, at: WorkflowInstancePath, port: string, out: WorkflowNodeInstanceData = {}): WalkStep {
   const prev = walk.file.nodes[at];
   const iteration = parentIterationOf(at);
   const id = nodeIdOf(at);
   const edge = (bodyAt(walk.description, iteration).edges ?? []).find((e) => e.from === id && e.port === port);
-  const reason = edge ? null : portWaitingReason(port);
-  const data = {
-    ...(prev ?? {}),
-    ...(out.result !== undefined ? { result: out.result } : {}),
-    ...(out.findings !== undefined ? { findings: out.findings } : {}),
-  };
-  if (reason) {
-    setInstance(walk, at, { ...data, status: 'running' });
-    setCursor(walk, at);
-    return { kind: 'waiting', at, reason, question: portWaitingQuestion(walk, at, reason) };
+  const data = { ...(prev ?? {}), ...defined(out) } as WorkflowNodeInstanceState;
+  if (!edge) {
+    const node = nodeAt(walk.description, at);
+    const without = nodeTypePorts(node).find((p) => p.name === port)?.withoutEdge;
+    if (without?.kind === 'waiting') {
+      setInstance(walk, at, { ...data, status: 'running' });
+      setCursor(walk, at);
+      const question = without.question({ at, instance: walk.file.nodes[at] as unknown as WorkflowNodeInstanceData, fields: nodeFieldsAt(walk, at, node) });
+      return { kind: 'waiting', at, reason: without.waitingReason, question };
+    }
   }
   setInstance(walk, at, { ...data, status: 'done' });
   if (!edge) return iteration === null ? { kind: 'end' } : endIteration(walk, iteration, 'end');
-  if (edge.to === '@break') return endIteration(walk, requireIteration(iteration, at, edge.to), 'break');
-  if (edge.to === '@continue') return endIteration(walk, requireIteration(iteration, at, edge.to), 'continue');
+  if (edge.to.startsWith('@')) {
+    if (iteration === null) throw new WorkflowGraphError(at, `${edge.to} stands only in the body of a container`);
+    return endIteration(walk, iteration, edge.to.slice(1));
+  }
   return enterNode(walk, iteration, edge.to);
 }
 
-/** M66 `k9w6q5f0`: the answer to `checks-failed` — the `checks` instance runs again. */
-export function repeatChecks(walk: GraphWalk, at: WorkflowInstancePath): WalkStep {
-  return enterAt(walk, at);
+/**
+ * M66 `1juyomaa`: applies the outcome of the executor of the instance `at` —
+ * its data written to the instance, then the next position in its body, the
+ * port it leaves through, or its `waiting`. An `end` is the loop's to close.
+ */
+export function applyNodeOutcome(walk: GraphWalk, at: WorkflowInstancePath, outcome: WorkflowNodeOutcome): WalkStep {
+  switch (outcome.kind) {
+    case 'body': {
+      setInstance(walk, at, { ...(walk.file.nodes[at] ?? {}), ...defined(outcome.data), status: 'running' } as WorkflowNodeInstanceState);
+      return enterIteration(walk, at, outcome.iteration);
+    }
+    case 'port':
+      return leaveNode(walk, at, outcome.port, outcome.data);
+    case 'waiting':
+      setInstance(walk, at, { ...(walk.file.nodes[at] ?? {}), ...defined(outcome.data), status: 'running' } as WorkflowNodeInstanceState);
+      setCursor(walk, at);
+      return { kind: 'waiting', at, reason: outcome.reason, question: outcome.question };
+    case 'end':
+      throw new WorkflowGraphError(at, 'an end is closed by the loop, not by the walk');
+  }
 }
 
 /**
- * M66 `977hk73a`, `k9w6q5f0`: the answer to `max-rounds` of the `loop`
- * instance `at` — its count of repeats is reset (its `round` is not) and the
- * loop starts its next pass, the first repeat counted since the answer.
+ * M66 `2cfcivj6`: a human answer to the `waiting` of the instance `at` that
+ * its executor takes — its own `waiting`, or a port `waiting` whose answer is
+ * the executor's. Its outcome is applied as any other.
  */
-export function answerMaxRounds(walk: GraphWalk, at: WorkflowInstancePath): WalkStep {
+export function answerInstance(walk: GraphWalk, at: WorkflowInstancePath, answered: { answer: string; question: string; reason: string }): WalkStep {
   const state = walk.file.nodes[at];
-  if (!state || nodeAt(walk.description, at).type !== 'loop') throw new WorkflowGraphError(at, 'is no loop instance in progress');
-  setInstance(walk, at, { ...state, status: 'running', repeats: 0 });
-  return nextPass(walk, at, true);
+  const node = nodeAt(walk.description, at);
+  const answer = entryOf(at, node).executor.answer;
+  if (!state || !answer) throw new WorkflowGraphError(at, 'is no instance in progress whose type takes an answer');
+  return applyNodeOutcome(walk, at, answer({ ...decisionContextAt(walk, at, node, { kind: 'enter' }), ...answered }));
 }
 
 /**
- * M66 `k9w6q5f0`, `2cfcivj6`: the answer to `no-changes` of the `commit`
- * instance `at` repeats the last `context-agent` instance before it in the
- * current iteration (in execution order); `null` when that iteration ran none.
+ * M66 `k9w6q5f0`, `2cfcivj6`: the last instance before `at` in its iteration
+ * (in execution order) whose type has the trait `repeatableOnNoChanges` — what
+ * the answer to `no-changes` repeats; `null` when that iteration ran none.
  */
-export function lastContextAgentBefore(walk: Pick<GraphWalk, 'description' | 'file'>, at: WorkflowInstancePath): WorkflowInstancePath | null {
+export function lastRepeatableBefore(walk: Pick<GraphWalk, 'description' | 'file'>, at: WorkflowInstancePath): WorkflowInstancePath | null {
   const iteration = parentIterationOf(at);
   const body = bodyAt(walk.description, iteration);
   let last: WorkflowInstancePath | null = null;
   for (const p of Object.keys(walk.file.nodes)) {
     if (p === at) break;
     if (parentIterationOf(p) !== iteration) continue;
-    if (body.nodes[nodeIdOf(p)]?.type === 'context-agent') last = p;
+    if (nodeTypeEntry(body.nodes[nodeIdOf(p)]?.type)?.traits.repeatableOnNoChanges) last = p;
   }
   return last;
-}
-
-function requireIteration(iteration: WorkflowInstancePath | null, at: WorkflowInstancePath, to: string): WorkflowInstancePath {
-  if (iteration === null) throw new WorkflowGraphError(at, `${to} stands only in the body of a loop`);
-  return iteration;
-}
-
-function portWaitingReason(port: string): PortWaitingReason | null {
-  if (port === 'fail') return 'checks-failed';
-  if (port === 'exhausted') return 'max-rounds';
-  if (port === 'empty') return 'no-changes';
-  return null;
-}
-
-function portWaitingQuestion(walk: GraphWalk, at: WorkflowInstancePath, reason: PortWaitingReason): string {
-  const state = walk.file.nodes[at];
-  switch (reason) {
-    case 'checks-failed': {
-      const findings = state?.findings ?? [];
-      const lines = findings.map((f) => `- ${f.id ? `${f.id}: ` : ''}${f.text}`).join('\n');
-      return `The checks of ${at} failed${lines ? `:\n${lines}` : '.'}\nAnswer to run the checks again.`;
-    }
-    case 'max-rounds':
-      return `The loop ${at} used its limit of ${loopMax(walk, at)} repeats after pass ${state?.round ?? 0}. Answer to start its next pass.`;
-    case 'no-changes':
-      return `The commit ${at} found no file a context agent changed since the run's previous commit. Answer to repeat the last context agent before it in a fresh sub-thread.`;
-  }
 }
 
 function enterNode(walk: GraphWalk, iteration: WorkflowInstancePath | null, id: string): WalkStep {
   const at = instancePathOf(iteration, id);
   const node = bodyAt(walk.description, iteration).nodes[id];
   if (!node) throw new WorkflowGraphError(at, `node ${id} is not in its container of the description`);
+  const entry = entryOf(at, node);
   // M66 `4933sord`: the cursor stands on the instance before its checkpoint, so a stop there resumes into it.
   setCursor(walk, at);
   const before = walk.file.nodes[at];
-  if (before?.status === 'done' && node.type !== 'forEach' && node.type !== 'loop') {
+  if (before?.status === 'done' && entry.kind !== 'container') {
     // An instance entered anew (the answer to `no-changes`) no longer reads as where a closing waited.
     setInstance(walk, at, { status: 'running', ...(before.attempt !== undefined ? { attempt: before.attempt } : {}) });
   }
   walk.beforeNode?.(at);
-  switch (node.type) {
-    case 'branch': {
-      const holds = evaluatePredicate(node.predicate, pathContext(walk, at));
-      setInstance(walk, at, { status: 'running' });
-      return leaveNode(walk, at, holds ? 'true' : 'false');
-    }
-    case 'forEach': {
-      // M66 `rj12047l`: a list frozen already (a resume) is kept; a later change of its source never counts.
-      const frozen = walk.file.nodes[at]?.items;
-      const items = frozen ?? forEachItems(walk, at, node);
-      setInstance(walk, at, { status: 'running', items });
-      if (items.length === 0) return leaveNode(walk, at, 'next');
-      return enterIteration(walk, at, 0);
-    }
-    case 'loop':
-      setInstance(walk, at, { status: 'running', round: 0, repeats: 0 });
-      return enterIteration(walk, at, 0);
-    default: {
-      const prev = walk.file.nodes[at];
-      setInstance(walk, at, { status: 'running', ...(prev?.attempt !== undefined ? { attempt: prev.attempt } : {}) });
-      return { kind: 'node', at, nodeId: id, node };
-    }
+  const decide = entry.executor.decide;
+  if (decide) {
+    const outcome = decide(decisionContextAt(walk, at, node, { kind: 'enter' }));
+    // A decision at entry starts the instance afresh; a container keeps only what its executor hands back (its frozen list).
+    setInstance(walk, at, { status: 'running' });
+    return applyNodeOutcome(walk, at, outcome);
   }
-}
-
-/** The list of a `forEach` at entry: the value of `items`, filtered by `where` read at each element's iteration. */
-function forEachItems(walk: GraphWalk, at: WorkflowInstancePath, node: Extract<WorkflowDescriptionNode, { type: 'forEach' }>): unknown[] {
-  const raw = resolvePath(node.items, pathContext(walk, at));
-  const list = Array.isArray(raw) ? [...raw] : raw === null || raw === undefined ? [] : [raw];
-  const where = node.where;
-  if (!where) return list;
-  // The `as` of the predicate reads the element through the instance's list: a probe file holds the unfiltered one.
-  const probe: WorkflowRunFile = { ...walk.file, nodes: { ...walk.file.nodes, [at]: { status: 'running', items: list } } };
-  return list.filter((_, i) => evaluatePredicate(where, { description: walk.description, file: probe, at: iterationPathOf(at, i) }));
+  const prev = walk.file.nodes[at];
+  setInstance(walk, at, { status: 'running', ...(prev?.attempt !== undefined ? { attempt: prev.attempt } : {}) });
+  return { kind: 'node', at, nodeId: id, node };
 }
 
 function enterIteration(walk: GraphWalk, container: WorkflowInstancePath, index: number): WalkStep {
   const iteration = iterationPathOf(container, index);
   const node = nodeAt(walk.description, container);
-  const state = walk.file.nodes[container];
-  if (node.type === 'loop' && state && state.round !== index) setInstance(walk, container, { ...state, round: index });
+  const field = nodeContainer(node)?.iterationField ?? null;
+  const state = walk.file.nodes[container] as (WorkflowNodeInstanceState & Record<string, unknown>) | undefined;
+  if (field !== null && state && state[field] !== index) setInstance(walk, container, { ...state, [field]: index } as WorkflowNodeInstanceState);
   setCursor(walk, iteration);
   return enterNode(walk, iteration, bodyAt(walk.description, iteration).entry);
 }
 
-/** The iteration `iteration` ended: by the end of its body, `@continue` or `@break`. */
-function endIteration(walk: GraphWalk, iteration: WorkflowInstancePath, how: 'end' | 'continue' | 'break'): WalkStep {
+/** The iteration `iteration` ended: by the end of its body (`end`) or by an edge marker (`continue`, `break`); its container's executor decides. */
+function endIteration(walk: GraphWalk, iteration: WorkflowInstancePath, how: string): WalkStep {
   const { container, index } = splitIteration(iteration);
   const node = nodeAt(walk.description, container);
-  if (node.type === 'forEach') {
-    const items = walk.file.nodes[container]?.items ?? [];
-    if (index + 1 < items.length) return enterIteration(walk, container, index + 1);
-    setCursor(walk, container);
-    return leaveNode(walk, container, 'next');
-  }
-  setCursor(walk, container);
-  if (how === 'break') return leaveNode(walk, container, 'next');
-  return nextPass(walk, container, false);
+  const decide = entryOf(container, node).executor.decide;
+  if (!decide) throw new WorkflowGraphError(container, 'is no container whose executor decides its body');
+  const outcome = decide(decisionContextAt(walk, container, node, { kind: 'iteration-ended', index, how }));
+  if (outcome.kind !== 'body') setCursor(walk, container);
+  return applyNodeOutcome(walk, container, outcome);
 }
 
-/** The next pass of the loop `at`; a repeat over `max` leaves through `exhausted` instead (unless `forced` by an answer). */
-function nextPass(walk: GraphWalk, at: WorkflowInstancePath, forced: boolean): WalkStep {
-  const state: WorkflowNodeInstanceState = walk.file.nodes[at] ?? { status: 'running' };
-  const repeats = state.repeats ?? 0;
-  if (!forced && repeats >= loopMax(walk, at)) return leaveNode(walk, at, 'exhausted');
-  const round = (state.round ?? 0) + 1;
-  setInstance(walk, at, { ...state, status: 'running', round, repeats: repeats + 1 });
-  return enterIteration(walk, at, round);
-}
-
-/** The `max` of the loop `at`: a number, or the value of its path (`settings.<key>`); not a number — `0`. */
+/** The limit of repeats of the instance `at` from its resolved `max` (a number, or the value of its path); not a number — `0`. */
 export function loopMax(walk: Pick<GraphWalk, 'description' | 'file'>, at: WorkflowInstancePath): number {
-  const node = nodeAt(walk.description, at);
-  if (node.type !== 'loop') throw new WorkflowGraphError(at, 'is no loop');
-  const raw = typeof node.max === 'number' ? node.max : resolvePath(node.max, { description: walk.description, file: walk.file, at });
-  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
-  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+  return repeatLimit(nodeFieldsAt(walk, at, nodeAt(walk.description, at)).max);
 }

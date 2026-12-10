@@ -17,20 +17,28 @@ import { WorkspaceRegistry } from '../../../src/server/workspace/registry.js';
 import { activatingBuild, backgroundBuild } from '../../../src/server/workspace/bootstrap.js';
 import { bootstrapFixture } from '../../helpers/bootstrap-fixture.js';
 import { configPath } from '../../../src/server/config.js';
-import { PROD_REMOTE_URL } from '../../../src/server/services/remote-http-client.js';
+import { PROD_REMOTE_URL, RemoteHttpClient, effectiveRemoteUrl } from '../../../src/server/services/remote-http-client.js';
+import { RemoteAuthService } from '../../../src/server/services/remote-auth.js';
+import { RemoteSessionStore } from '../../../src/server/services/remote-session-store.js';
+import { remoteAccountRouter } from '../../../src/server/routes/remote-account.js';
 import type { ProjectRecord, WorkspaceRecord } from '../../../src/server/workspace/types.js';
 
 /**
  * 2.1.58 (M24 `ux690pt2`, M01 `3ebblo1q`) — the effective remote address on a
  * REAL project build, behind the cache and the dispatch middleware the server
  * mounts, with the activation on the first request (`activatingBuild`, as
- * `startServer` wires it). `--remote-url` reaches the build as the process
- * value `deps.remoteApiUrl` (`startServer` → every project's build); which
- * address a project talks to is read off the outbound request of its first
- * remote action (`POST /remote-account/login/start` → `/v1/auth/device/code`),
- * captured by a stubbed `fetch`.
+ * `startServer` wires it). 2.1.142 (M24 `o65ffoym`): the remote-account
+ * service is the PROCESS's — built once from `--remote-url` (else the
+ * production constant), as `startServer` does, and mounted once under
+ * `/api/workspace/remote-account` (`vzzlu2qz`), beside the projects' routes.
+ * 2.1.142 (M24): `remoteApiUrl` is no key of
+ * `config.json` any more — a legacy one in a project's file takes no part and
+ * fails no build, whatever its value.
+ * Which address a project talks to is read off the outbound request of its
+ * first remote action (`POST /api/workspace/remote-account/login/start` →
+ * `/v1/auth/device/code`), captured by a stubbed `fetch`.
  */
-describe('--remote-url and config.remoteApiUrl on a real project build (M24)', () => {
+describe('--remote-url and a legacy config.remoteApiUrl on a real project build (M24)', () => {
   const FLAG = 'https://flag.example';
   const CONFIGURED = 'https://configured.example';
 
@@ -46,28 +54,33 @@ describe('--remote-url and config.remoteApiUrl on a real project build (M24)', (
   /** A process started without the flag. */
   let plainApp: express.Express;
 
-  /** One real context build — the process value `--remote-url`, the project, the build's write mode. */
-  let buildWith: (
-    remoteApiUrl: string | undefined,
-    project: ProjectRecord,
-    projectWrites: 'allowed' | 'none',
-  ) => Promise<ProjectContext>;
-  const appOver = (cache: ProjectContextCache): express.Express => {
+  /** One real context build — the project, the build's write mode. */
+  let buildWith: (project: ProjectRecord, projectWrites: 'allowed' | 'none') => Promise<ProjectContext>;
+  /** The remote-account service of a process started with `--remote-url` = `flag` (as `startServer` builds it). */
+  const processRemoteAuth = (flag: string | undefined): RemoteAuthService =>
+    new RemoteAuthService(
+      new RemoteSessionStore(registry, workspace, workspace.remoteSession),
+      new RemoteHttpClient(effectiveRemoteUrl(flag)),
+    );
+  /** The server's composition: the process's remote-account router once, the projects behind the dispatch middleware. */
+  const appOver = (cache: ProjectContextCache, remoteAuth: RemoteAuthService): express.Express => {
     const app = express();
     app.use(express.json());
+    app.use('/api/workspace/remote-account', remoteAccountRouter(remoteAuth));
     app.use('/api/projects/:id', projectDispatchMiddleware(registry, workspace, cache));
     return app;
   };
 
-  /** Projects: with a configured remote, without one, invalid, unreachable — one per process each. */
+  /** Projects: with a legacy remote key, without one, with an unparsable legacy key, a plain one — one per process each. */
   const projects: Record<string, ProjectRecord> = {};
 
-  function addProject(name: string, remoteApiUrl: string | null): ProjectRecord {
+  /** A project whose file carries the legacy `remoteApiUrl` key with this value (`undefined`: no key). */
+  function addProject(name: string, remoteApiUrl: string | null | undefined): ProjectRecord {
     const cwd = path.join(home, name);
     const project = bootstrapFixture(registry, workspace, cwd).project;
     const file = configPath(cwd);
     const cfg = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
-    fs.writeFileSync(file, JSON.stringify({ ...cfg, remoteApiUrl }, null, 2));
+    fs.writeFileSync(file, JSON.stringify(remoteApiUrl === undefined ? cfg : { ...cfg, remoteApiUrl }, null, 2));
     return project;
   }
 
@@ -103,12 +116,12 @@ describe('--remote-url and config.remoteApiUrl on a real project build (M24)', (
     workspace = registry.selectOrCreate({ name: 'default' });
 
     projects.flagConfigured = addProject('flag-configured', CONFIGURED);
-    projects.flagBare = addProject('flag-bare', null);
+    projects.flagBare = addProject('flag-bare', undefined);
     projects.plainConfigured = addProject('plain-configured', CONFIGURED);
-    projects.plainBare = addProject('plain-bare', null);
+    projects.plainBare = addProject('plain-bare', undefined);
+    // A legacy key no URL parser accepts: once a build failure, now an unknown key.
     projects.invalid = addProject('invalid', 'not-a-url');
-    // Syntactically valid, nothing listens there: a closed loopback port.
-    projects.unreachable = addProject('unreachable', 'http://127.0.0.1:1');
+    projects.unreachable = addProject('unreachable', undefined);
     workspace = registry.getWorkspace('default')!;
 
     const pluginRegistry = new PluginRegistryImpl();
@@ -118,7 +131,7 @@ describe('--remote-url and config.remoteApiUrl on a real project build (M24)', (
     watchRuntime = new FileWatchRuntime({ broadcaster: { broadcast: () => {} } });
     const frontendBase = { workspacePackages: [], envelopes: [], resolveWorkspaceRoot: () => null };
 
-    buildWith = (remoteApiUrl, project, projectWrites) =>
+    buildWith = (project, projectWrites) =>
       buildProjectContext({
         registry,
         pluginRegistry,
@@ -130,15 +143,15 @@ describe('--remote-url and config.remoteApiUrl on a real project build (M24)', (
         gateway,
         watchRuntime,
         mode: 'prod',
-        remoteApiUrl,
         projectWrites,
       });
-    const serve = (remoteApiUrl: string | undefined): express.Express => {
+    const serve = (flag: string | undefined): express.Express => {
+      const remoteAuth = processRemoteAuth(flag);
       const cache = new ProjectContextCache(
-        activatingBuild(registry, workspace, (project) => buildWith(remoteApiUrl, project, 'allowed')),
+        activatingBuild(registry, workspace, (project) => buildWith(project, 'allowed')),
       );
       caches.push(cache);
-      return appOver(cache);
+      return appOver(cache, remoteAuth);
     };
     flagApp = serve(FLAG);
     plainApp = serve(undefined);
@@ -160,7 +173,7 @@ describe('--remote-url and config.remoteApiUrl on a real project build (M24)', (
   async function remoteOf(app: express.Express, project: ProjectRecord): Promise<string> {
     expect((await request(app).get(`/api/projects/${project.id}/meta`)).status).toBe(200);
     stubRemote();
-    const res = await request(app).post(`/api/projects/${project.id}/remote-account/login/start`);
+    const res = await request(app).post('/api/workspace/remote-account/login/start');
     vi.unstubAllGlobals();
     expect(res.status).toBe(200);
     expect(outbound).toHaveLength(1);
@@ -169,18 +182,18 @@ describe('--remote-url and config.remoteApiUrl on a real project build (M24)', (
   }
 
   // One project build per test (the default timeout carries one build): the
-  // flag's process — flag > config, flag > production — and the same files
-  // without the flag — config > production.
+  // flag's process — the flag, with or without a legacy key — and the same
+  // files without the flag — the production constant.
   it.each([
-    { process: 'with --remote-url', app: () => flagApp, project: 'flagConfigured', expected: () => FLAG, rule: 'the flag over its config.remoteApiUrl' },
+    { process: 'with --remote-url', app: () => flagApp, project: 'flagConfigured', expected: () => FLAG, rule: 'the flag — its legacy config.remoteApiUrl takes no part' },
     { process: 'with --remote-url', app: () => flagApp, project: 'flagBare', expected: () => FLAG, rule: 'the flag over the production constant' },
-    { process: 'without the flag', app: () => plainApp, project: 'plainConfigured', expected: () => CONFIGURED, rule: 'config.remoteApiUrl over the production constant' },
+    { process: 'without the flag', app: () => plainApp, project: 'plainConfigured', expected: () => PROD_REMOTE_URL, rule: 'the production constant — its legacy config.remoteApiUrl takes no part' },
     { process: 'without the flag', app: () => plainApp, project: 'plainBare', expected: () => PROD_REMOTE_URL, rule: 'the production constant' },
   ])('[ac:ac-remote-url-url-ustawia-effectivec] $process, project $project talks to $rule', async ({ app, project, expected }) => {
     expect(await remoteOf(app(), projects[project]!)).toBe(expected());
   });
 
-  it('[ac:ac-remote-url-url-nie-zapisuje-wartosci] --remote-url writes its value to no project\'s config.json — the activation, the build and the remote action leave remoteApiUrl as the file had it', async () => {
+  it('[ac:ac-remote-url-url-nie-zapisuje-wartosci] --remote-url writes its value neither to a project\'s config.json nor to workspaces.json — the activation, the build and the remote action leave the files as they were', async () => {
     const before = {
       configured: readRaw(projects.flagConfigured!),
       bare: readRaw(projects.flagBare!),
@@ -190,15 +203,19 @@ describe('--remote-url and config.remoteApiUrl on a real project build (M24)', (
     await remoteOf(flagApp, projects.flagConfigured!);
     await remoteOf(flagApp, projects.flagBare!);
 
-    for (const [project, raw, expected] of [
-      [projects.flagConfigured!, before.configured, CONFIGURED],
-      [projects.flagBare!, before.bare, null],
+    for (const [project, raw] of [
+      [projects.flagConfigured!, before.configured],
+      [projects.flagBare!, before.bare],
     ] as const) {
       const after = readRaw(project);
       expect(after).not.toContain(FLAG);
-      expect((JSON.parse(after) as { remoteApiUrl: unknown }).remoteApiUrl).toBe(expected);
       expect(JSON.parse(after)).toEqual(JSON.parse(raw));
     }
+    expect(JSON.parse(readRaw(projects.flagBare!))).not.toHaveProperty('remoteApiUrl');
+    // The registry file holds no address either.
+    const registryFile = path.join(process.env.C4S_HOME!, 'workspaces.json');
+    expect(fs.existsSync(registryFile)).toBe(true);
+    expect(fs.readFileSync(registryFile, 'utf8')).not.toContain(FLAG);
     // No file anywhere under the workspace's projects or the registry carries the flag.
     const all: string[] = [];
     const walk = (dir: string) => {
@@ -214,11 +231,13 @@ describe('--remote-url and config.remoteApiUrl on a real project build (M24)', (
     // Two project builds when run alone (the precedence cases build them otherwise).
   }, 30_000);
 
-  it('[ac:ac-nieparsowalny-bez-schematu-remoteapiur] an unparsable remoteApiUrl is a hard error "config.json: field \'remoteApiUrl\': invalid URL" in the cause of the project\'s failed build; a valid but unreachable one builds normally and fails only its first remote action, gracefully', async () => {
-    // The server's composition: the background build queue after listen.
+  it('[ac:ac-projekt-ze-starym-kluczem-remoteapiur] a project whose config.json carries a legacy remoteApiUrl — even an unparsable one — builds without an error; a process on a valid but unreachable --remote-url builds normally and fails only its first remote action, gracefully', async () => {
+    // The server's composition: the background build queue after listen, in a
+    // process started with an unreachable (closed loopback port) --remote-url.
+    const remoteAuth = processRemoteAuth('http://127.0.0.1:1');
     const cache = new ProjectContextCache(
-      activatingBuild(registry, workspace, (project) => buildWith(undefined, project, 'allowed')),
-      { background: backgroundBuild(registry, (project, mode) => buildWith(undefined, project, mode.projectWrites)) },
+      activatingBuild(registry, workspace, (project) => buildWith(project, 'allowed')),
+      { background: backgroundBuild(registry, (project, mode) => buildWith(project, mode.projectWrites)) },
     );
     caches.push(cache);
     const outcomes = new Map<string, ProjectBuildStateChange>();
@@ -231,30 +250,27 @@ describe('--remote-url and config.remoteApiUrl on a real project build (M24)', (
     });
     cache.start([projects.invalid!, projects.unreachable!]);
     await settled;
-    // The invalid address: the failed build, its cause naming the field.
-    expect(outcomes.get(projects.invalid!.id)).toEqual({
-      projectId: projects.invalid!.id,
-      state: 'failed',
-      cause: expect.stringContaining("config.json: field 'remoteApiUrl': invalid URL"),
-    });
-    // The unreachable one: built normally — no probe at the build.
+    // The legacy unparsable key: an unknown key, the build is ready.
+    expect(outcomes.get(projects.invalid!.id)).toEqual({ projectId: projects.invalid!.id, state: 'ready' });
+    // The unreachable process address: built normally — no probe at the build.
     expect(outcomes.get(projects.unreachable!.id)).toEqual({ projectId: projects.unreachable!.id, state: 'ready' });
 
-    const app = appOver(cache);
-    const bad = await request(app).get(`/api/projects/${projects.invalid!.id}/meta`);
-    expect(bad.status).toBe(500);
-    expect(bad.body.error.code).toBe('PROJECT_BUILD_FAILED');
-    expect(bad.body.error.message).toContain("config.json: field 'remoteApiUrl': invalid URL");
+    const app = appOver(cache, remoteAuth);
+    const legacy = await request(app).get(`/api/projects/${projects.invalid!.id}/meta`);
+    expect(legacy.status).toBe(200);
+    const legacyConfig = await request(app).get(`/api/projects/${projects.invalid!.id}/config`);
+    expect(legacyConfig.status).toBe(200);
+    expect('remoteApiUrl' in legacyConfig.body).toBe(false);
 
     // Unreachable: the project serves from its background build.
     const base = `/api/projects/${projects.unreachable!.id}`;
     expect((await request(app).get(`${base}/meta`)).status).toBe(200);
-    expect((await request(app).get(`${base}/remote-account`)).body).toEqual({ connected: false });
+    expect((await request(app).get('/api/workspace/remote-account')).body).toEqual({ connected: false });
 
     // The first remote action fails — that action only, with the reachability error.
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      const login = await request(app).post(`${base}/remote-account/login/start`);
+      const login = await request(app).post('/api/workspace/remote-account/login/start');
       expect(login.status).toBe(500);
       expect(login.body.error.message).toContain('request to remote /v1/auth/device/code failed');
     } finally {
@@ -262,6 +278,6 @@ describe('--remote-url and config.remoteApiUrl on a real project build (M24)', (
     }
     // … and the project keeps serving.
     expect((await request(app).get(`${base}/meta`)).status).toBe(200);
-    // Two background builds (one fails at its config read, one builds).
+    // Two background builds, both ready.
   }, 30_000);
 });

@@ -228,6 +228,18 @@ describe('the template plan-execution.json (M63 bvz0j1vx)', () => {
     const released = git(wfDir, 'show', `${markerSha}:${descriptionRel()}`);
     expect(JSON.parse(released)).toEqual(PLAN_EXECUTION_TEMPLATE_FILE);
   });
+
+  it('[ac:ac-wykonawca-poprawek-plan-execution-odd-5] 2.1.142 (M63 2yo19q7x): the fixer hands a point needing a write in another project in outOfScope; executor and fixer no longer name a request through `ask`', () => {
+    const nodes = PLAN_EXECUTION_TEMPLATE_FILE.nodes as unknown as {
+      stages: { body: { nodes: { executor: { prompt: string } } } };
+      review: { body: { nodes: { fixer: { prompt: string } } } };
+    };
+    const executor = nodes.stages.body.nodes.executor.prompt;
+    const fixer = nodes.review.body.nodes.fixer.prompt;
+    expect(fixer).toContain('i zapis w innym projekcie oddajesz w `outOfScope`;');
+    expect(executor).toContain('i zapis w innym projekcie oddajesz w `outOfScope`, z projektem docelowym;');
+    for (const prompt of [executor, fixer]) expect(prompt).not.toContain('`ask`');
+  });
 });
 
 describe('a run of plan-execution from its imported, released Workflow project (M63, M66)', () => {

@@ -60,7 +60,6 @@ vi.mock('../hooks/usePages.js', () => ({
   useSidebarAccordions: () => ({ data: [], isSuccess: true }),
   usePagesSearch: () => ({ data: [], isFetching: false }),
 }));
-vi.mock('./UserSection.js', () => ({ UserSection: () => null }));
 vi.mock('./GitStatusBadge.js', () => ({ GitStatusBadge: () => null }));
 vi.mock('./ProjectSwitcher.js', () => ({
   ProjectSwitcher: () => createElement('div', { 'data-testid': 'project-switcher' }),

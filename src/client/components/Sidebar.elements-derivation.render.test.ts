@@ -75,7 +75,6 @@ vi.mock('../hooks/usePages.js', () => ({
   usePagesSearch: () => ({ data: [], isFetching: false }),
 }));
 
-vi.mock('./UserSection.js', () => ({ UserSection: () => null }));
 vi.mock('./GitStatusBadge.js', () => ({ GitStatusBadge: () => null }));
 vi.mock('./ProjectSwitcher.js', () => ({ ProjectSwitcher: () => null }));
 

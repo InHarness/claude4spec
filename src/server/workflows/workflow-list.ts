@@ -35,6 +35,7 @@ import { projectContextTypeRows } from '../services/context-types/registry.js';
 import type { ContextTypeRow } from '../services/context-types/row.js';
 import { describedNodes, inputKindOf, type WorkflowDescription } from './description.js';
 import { validateWorkflowDescription } from './description-validation.js';
+import { nodeProjectRuleErrors, type WorkflowNodeRuleProject } from './node-types.js';
 
 export const WORKFLOW_NOT_RELEASED = 'WORKFLOW_NOT_RELEASED' as const;
 export const WORKFLOW_RELEASE_CONTENT_UNAVAILABLE = 'RELEASE_CONTENT_UNAVAILABLE' as const;
@@ -132,36 +133,23 @@ export async function readReleasedWorkflowDescription(candidate: WorkflowCandida
   return { ok: true, description: parsed as WorkflowDescription };
 }
 
-/** The key of the `args` of a node that carries the thread column of a row (`plan_path` → `planPath`). */
-function argsKeyOf(row: ContextTypeRow): string | null {
-  return row.threadArtifact === null ? null : row.threadArtifact.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase());
-}
-
 /**
- * Condition 4 of the registry: every `context-agent` names a row of the run
- * project's context-type registry, its `args` keys are the row's thread
- * column, and its `planMode` agrees with the row's posture. `null` when the
- * description passes; otherwise the first node with the missing value.
+ * Condition 4 of the registry: every node passes the static rules of its
+ * type marked „against the project” (M66 `t7abl151`; for `context-agent` —
+ * its `contextType` names a row of the run project's context-type registry,
+ * its `args` keys are the row's thread column, its `planMode` agrees with the
+ * row's posture). `null` when the description passes; otherwise the first
+ * node with the missing value.
  */
 export function workflowProjectAvailability(
   desc: WorkflowDescription,
   capabilities: { has(name: string): boolean },
 ): WorkflowUnavailableReason | null {
-  const rows = new Map(projectContextTypeRows(capabilities).map((r) => [r.value as string, r]));
+  const rows = new Map<string, ContextTypeRow>(projectContextTypeRows(capabilities).map((r) => [r.value as string, r]));
+  const project: WorkflowNodeRuleProject = { contextTypeRow: (value) => rows.get(value) };
   for (const { id, node } of describedNodes(desc)) {
-    if (node.type !== 'context-agent') continue;
-    const row = rows.get(node.contextType);
-    if (!row) return { code: WORKFLOW_UNAVAILABLE, node: id, value: node.contextType };
-    const allowed = argsKeyOf(row);
-    for (const key of Object.keys(node.args ?? {})) {
-      if (key !== allowed) return { code: WORKFLOW_UNAVAILABLE, node: id, value: key };
-    }
-    if (node.planMode !== undefined) {
-      const posture = row.posture;
-      const mismatch =
-        (posture.kind === 'unavailable' && node.planMode) || (posture.kind === 'pinned' && posture.planMode !== node.planMode);
-      if (mismatch) return { code: WORKFLOW_UNAVAILABLE, node: id, value: 'planMode' };
-    }
+    const [first] = nodeProjectRuleErrors(node, project);
+    if (first) return { code: WORKFLOW_UNAVAILABLE, node: id, value: first.value ?? first.path };
   }
   return null;
 }

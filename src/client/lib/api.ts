@@ -306,12 +306,6 @@ export interface ConfigResponse {
   git: {
     syncPushOnRelease: boolean;
   };
-  /**
-   * M24: remote-API override as `config.json` holds it (set by hand in the file);
-   * null = production constant. The `--remote-url` start flag overrides it for the
-   * process lifetime without changing it, so it never shows here. UI hides this.
-   */
-  remoteApiUrl: string | null;
   /** M01: config schema version (0.1.96 bumped to 4 — pagesDir → roots[]). */
   $schemaVersion: number;
   /** 0.2.113: the running app's version (About card). */
@@ -902,24 +896,28 @@ export const plansApi = {
 };
 
 // M24 Remote Account. Login is a human action — no agent path. `access_token`
-// is never present in any of these responses.
+// and the device flow's `device_code` are never present in any of these
+// responses. 2.1.142 (M24 `vzzlu2qz`): the routes are the workspace's —
+// `/api/workspace/remote-account`, no project prefix — so they go through plain
+// `fetch`, not `apiFetch`.
+const REMOTE_ACCOUNT_BASE = '/api/workspace/remote-account';
 export const remoteAccountApi = {
   async get(): Promise<RemoteAccountResponse> {
-    return handle<RemoteAccountResponse>(await apiFetch('/api/remote-account'));
+    return handle<RemoteAccountResponse>(await fetch(REMOTE_ACCOUNT_BASE));
   },
   async startLogin(): Promise<DeviceLoginStartResponse> {
     return handle<DeviceLoginStartResponse>(
-      await apiFetch('/api/remote-account/login/start', { method: 'POST' }),
+      await fetch(`${REMOTE_ACCOUNT_BASE}/login/start`, { method: 'POST' }),
     );
   },
   async poll(): Promise<DeviceLoginPollResponse> {
     return handle<DeviceLoginPollResponse>(
-      await apiFetch('/api/remote-account/login/poll', { method: 'POST' }),
+      await fetch(`${REMOTE_ACCOUNT_BASE}/login/poll`, { method: 'POST' }),
     );
   },
   async logout(): Promise<RemoteAccountResponse> {
     return handle<RemoteAccountResponse>(
-      await apiFetch('/api/remote-account/logout', { method: 'POST' }),
+      await fetch(`${REMOTE_ACCOUNT_BASE}/logout`, { method: 'POST' }),
     );
   },
 };

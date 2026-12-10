@@ -65,7 +65,7 @@ const SNIPPET_RULES = [
   '',
   'Editing:',
   '  - Write only what the format allows: a description sentence for people, inputs, settings, commitRepository, entry, nodes, edges and outputs.',
-  '  - The bodies of forEach and loop are graphs of their own, each with entry, nodes and edges.',
+  '  - The body of a node whose type is a container in the node type registry is a graph of its own, with entry, nodes and edges.',
   '  - Content that is not valid JSON is refused. Content that breaks the registry rules is saved and comes back with errors; the person sees them on the graph. Fix them before you end the turn, or name the ones you leave and why.',
   '',
   'Release:',

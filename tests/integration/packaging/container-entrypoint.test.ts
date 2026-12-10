@@ -22,7 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseLaunchArgs } from '../../../src/bin/launch.js';
-import { effectiveRemoteUrl } from '../../../src/server/services/remote-http-client.js';
+import { PROD_REMOTE_URL, effectiveRemoteUrl } from '../../../src/server/services/remote-http-client.js';
 
 const REPO_ROOT = path.join(import.meta.dirname, '../../..');
 const ENTRYPOINT = path.join(REPO_ROOT, 'docker/entrypoint.sh');
@@ -258,10 +258,10 @@ describe('container entrypoint — environment contract (M01 mcdkzcb6)', () => {
     const port = await freePort();
     const argv = await startArgv({ PORT: String(port) });
     expect(argv.some((a) => a.startsWith('--remote-url'))).toBe(false);
-    // So the owner's value applies: config.remoteApiUrl, then the production address.
+    // So the production address applies (M01 `mcdkzcb6`).
     const parsed = parseLaunchArgs(argv, workspaceDir);
     expect(parsed.remoteUrl).toBeUndefined();
-    expect(effectiveRemoteUrl(parsed.remoteUrl, 'https://configured.example.test')).toBe('https://configured.example.test');
+    expect(effectiveRemoteUrl(parsed.remoteUrl)).toBe(PROD_REMOTE_URL);
   });
 
   it('[ac:ac-remote-api-url-ustawiona-na-pusty-cia] REMOTE_API_URL set to an empty string starts without --remote-url (never an empty flag)', async () => {
@@ -279,12 +279,12 @@ describe('container entrypoint — environment contract (M01 mcdkzcb6)', () => {
     expect(dockerfile).not.toMatch(/^CMD\b/m);
 
     // 2. With only the variable set, the server's effective remote base is its address,
-    //    ahead of a different config.remoteApiUrl.
+    //    ahead of the production constant.
     const port = await freePort();
     const argv = await startArgv({ PORT: String(port), REMOTE_API_URL: 'https://remote.example.test' });
     const parsed = parseLaunchArgs(argv, workspaceDir);
     expect(parsed.remoteUrl).toBe('https://remote.example.test');
-    expect(effectiveRemoteUrl(parsed.remoteUrl, 'https://configured.example.test')).toBe('https://remote.example.test');
+    expect(effectiveRemoteUrl(parsed.remoteUrl)).toBe('https://remote.example.test');
   });
 
   it('[section:3zqke46q] a syntactically invalid REMOTE_API_URL reaches the server as --remote-url and is refused by its validation', async () => {

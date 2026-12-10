@@ -72,12 +72,10 @@ export interface Config {
   elementsMenu?: ElementsMenuEntry[];
   consistency?: ConsistencyConfig;
   agent?: AgentConfig;
-  /**
-   * M24: base URL of the remote claude4spec-API (dev/staging override).
-   * `null`/absent = the hardcoded production constant in M24. Additive — no
-   * `$schemaVersion` bump; projects from before M24 keep production behaviour.
-   */
-  remoteApiUrl?: string | null;
+  // 2.1.142 (M24, code-snippet `config-json-shape`): `remoteApiUrl` left the
+  // file — the remote address is the production constant, overridden only by
+  // the `--remote-url` start flag. A legacy key in an existing file is an
+  // unknown key now — neither validated nor copied, so it never fails a build.
   // 2.1.55 (code-snippet `config-json-shape`): `remoteProjectId` left the file with
   // M25 (release push removed). A legacy key in an existing file is an unknown key
   // now — neither validated nor copied, so the next write drops it.
@@ -272,8 +270,8 @@ export interface ConsistencyConfig {
 
 export interface AgentConfig {
   // 0.1.62: the agent's own ANTHROPIC API key is intentionally NOT a config field.
-  // It is a per-user secret (precedent: `remote_session.access_token`) kept in the
-  // gitignored `agent_credential` table (M05), encrypted at-rest — never in this
+  // It is a per-user secret kept in the per-project, gitignored
+  // `agent_credential` table (M05 agcrdtbl), encrypted at-rest — never in this
   // team-shared / committed `config.json`. No `anthropicApiKey` field, no `$schemaVersion` bump.
   //
   // Brak pola = effective false (0.2.112; wczesniej true — zmiana lamiaca, bez
@@ -482,8 +480,6 @@ export function bootstrapDefaults(cwd: string): Config {
     // traktowany jako ukonczony onboarding (zaden retroaktywny redirect).
     // Swiezy bootstrap nadpisuje to na false w loadOrCreateConfig.
     onboardingCompleted: true,
-    // M24: null = use the hardcoded production remote in M24.
-    remoteApiUrl: null,
   };
 }
 
@@ -498,7 +494,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
  *
  * - key absent / `undefined` → the value from `base`;
  * - key present with `null` → **stays `null`**. `null` carries meaning for
- *   `writingStyle` (no style) and `remoteApiUrl` (default remote);
+ *   `writingStyle` (no style);
  *   substituting a default there would erase a deliberate choice;
  * - array in `loaded` → **replaces** the base array wholesale (`roots`,
  *   `agent.allowedPaths`, `agent.disallowedPaths`) — never element-wise;
@@ -962,20 +958,8 @@ function validate(raw: unknown): Partial<Config> {
     }
     out.agent = agent;
   }
-  if ('remoteApiUrl' in r) {
-    if (r.remoteApiUrl !== null && typeof r.remoteApiUrl !== 'string') {
-      throw typeError('remoteApiUrl', 'string | null', r.remoteApiUrl);
-    }
-    // Syntactic-only check here (sync): parsable via `new URL()` + an `http(s)://`
-    // scheme. Reachability is NOT probed at boot (0.1.65) — the client bootstrap is
-    // cold; an unreachable-but-syntactically-valid host lets the process start, and
-    // the reachability error surfaces only at the first remote action (today: the
-    // M24 login) as a graceful per-action failure.
-    if (typeof r.remoteApiUrl === 'string' && r.remoteApiUrl.trim() !== '' && !isRemoteApiUrl(r.remoteApiUrl)) {
-      throw new Error(`config.json: field 'remoteApiUrl': invalid URL`);
-    }
-    out.remoteApiUrl = r.remoteApiUrl;
-  }
+  // 2.1.142 (M24): a legacy `remoteApiUrl` key is ignored whatever its value —
+  // never validated, never copied, never an error.
   if ('git' in r) {
     const g = r.git;
     if (g === null || typeof g !== 'object' || Array.isArray(g)) {
@@ -1698,8 +1682,8 @@ export function resolveDirAbs(cwd: string, dir: string, fieldName: string): stri
 /**
  * M24: the syntactic rule for a remote claude4spec-API base — parsable by
  * `new URL()` with an `http(s)://` scheme and no userinfo; reachability is
- * never probed. One rule for `config.remoteApiUrl` and the `--remote-url`
- * start flag.
+ * never probed. The rule of the `--remote-url` start flag, checked once at
+ * the start.
  *
  * ASSUMPTION:dev-0802 — an address carrying userinfo (`https://user:pw@host`)
  * is refused: Node's fetch cannot send a request to such a URL, so it could

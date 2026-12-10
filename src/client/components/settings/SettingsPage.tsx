@@ -96,6 +96,9 @@ export function useScrollToCardHash(ready: unknown): void {
   }, [ready]);
 }
 
+/** 2.1.142 (M26 `m26route`): the workspace settings page's address. */
+export const WORKSPACE_SETTINGS_HREF = '/workspace/settings';
+
 /**
  * M26 → 0.2.113 — the PROJECT settings page at `/settings`, ASSEMBLED from the
  * declared cards and elements of scope `project` (2.1.58: a `workspace` card
@@ -118,9 +121,25 @@ export function SettingsPage() {
   return (
     <div className="flex-1 min-h-0 overflow-y-auto" style={{ background: 'var(--c-bg)' }}>
       <div className="mx-auto py-10 px-6" style={{ maxWidth: 720 }}>
-        <h1 className="text-[22px] font-semibold mb-6" style={{ color: 'var(--c-ink)' }}>
-          Settings
-        </h1>
+        <div className="flex items-baseline justify-between gap-3 mb-6">
+          <h1 className="text-[22px] font-semibold" style={{ color: 'var(--c-ink)' }}>
+            Settings
+          </h1>
+          {/*
+            * 2.1.142 (M26 `m26route`, ui-view `settings-page`): the link to the
+            * workspace settings page. A plain anchor, not a router `<Link>` — the
+            * workspace route is not mounted in a project document, so the
+            * browser loads it as its own document.
+            */}
+          <a
+            href={WORKSPACE_SETTINGS_HREF}
+            className="text-[12px]"
+            style={{ color: 'var(--c-accent)' }}
+            data-testid="workspace-settings-link"
+          >
+            Workspace settings
+          </a>
+        </div>
         <div className="flex flex-col gap-6">
           {config
             ? visibleCards.map((card) => <SettingsCardFrame key={card.decl.anchor} card={card} config={config} />)

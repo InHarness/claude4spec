@@ -34,7 +34,7 @@
  *    reason, `done` ({@link durableLayer});
  *  - WORKING — the same file in the tree between commits: the instances in
  *    progress, their results and the snapshots `treeSnapshot` (the run's
- *    last commit) and `instanceSnapshot` (before the current `context-agent`).
+ *    last commit) and `instanceSnapshot` (before the current instance with a sub-thread).
  * A resume from the durable layer repeats from its start the iteration of the
  * container the cursor stood in ({@link restartCursorIteration}).
  */
@@ -43,6 +43,7 @@ import path from 'node:path';
 import { rootDirAbs, type RootRegistry } from '../roots/registry.js';
 import { jsonAdapter, type RecordFormatAdapter } from '../fs/record-adapters.js';
 import type { RecordStore } from '../fs/record-store.js';
+import { workflowRunFileFields, type WorkflowRunFileFieldValue } from './node-types.js';
 import {
   WORKFLOW_NODE_INSTANCE_STATUSES,
   WORKFLOW_RUNS_KIND,
@@ -320,7 +321,7 @@ function toJson(f: WorkflowRunFile): Record<string, unknown> {
     nodes,
     // 2.1.121 (M66 `vhzwphy5`): the working layer's snapshot; absent from the durable layer.
     ...(f.treeSnapshot ? { treeSnapshot: { ...f.treeSnapshot } } : {}),
-    // 2.1.129 (M66 `vhzwphy5`, `surkms5e`): the snapshot before the current `context-agent` instance; working layer only.
+    // 2.1.129 (M66 `vhzwphy5`, `surkms5e`): the snapshot before the current instance whose type opens a sub-thread; working layer only.
     ...(f.instanceSnapshot ? { instanceSnapshot: { at: f.instanceSnapshot.at, files: { ...f.instanceSnapshot.files } } } : {}),
     waiting: f.waiting ? { at: f.waiting.at, since: f.waiting.since, reason: f.waiting.reason, question: f.waiting.question } : null,
     decisions: f.decisions.map((d) => ({
@@ -336,16 +337,28 @@ function toJson(f: WorkflowRunFile): Record<string, unknown> {
   };
 }
 
+/**
+ * 2.1.142 (M66 `vhzwphy5`): an instance carries `status` and `result`, and
+ * the fields the card field „Plik przebiegu” of a type declares — read from
+ * the registry of node types ({@link workflowRunFileFields}), never listed here.
+ */
 function instanceJson(n: WorkflowNodeInstanceState): Record<string, unknown> {
-  return {
+  const out: Record<string, unknown> = {
     status: n.status,
     ...(n.result !== undefined ? { result: n.result === null ? null : { ...n.result } } : {}),
-    ...(n.items !== undefined ? { items: [...n.items] } : {}),
-    ...(n.round !== undefined ? { round: n.round } : {}),
-    ...(n.repeats !== undefined ? { repeats: n.repeats } : {}),
-    ...(n.findings !== undefined ? { findings: n.findings.map(findingJson) } : {}),
-    ...(n.attempt !== undefined ? { attempt: n.attempt } : {}),
   };
+  const fields = n as unknown as Record<string, unknown>;
+  for (const f of workflowRunFileFields()) {
+    const v = fields[f.name];
+    if (v !== undefined) out[f.name] = fieldJson(f.value, v);
+  }
+  return out;
+}
+
+function fieldJson(value: WorkflowRunFileFieldValue, v: unknown): unknown {
+  if (value === 'list') return [...(v as unknown[])];
+  if (value === 'findings') return (v as WorkflowFinding[]).map(findingJson);
+  return v;
 }
 
 function findingJson(x: WorkflowFinding): Record<string, unknown> {
@@ -422,15 +435,21 @@ export function toWorkflowRunFile(raw: unknown): WorkflowRunFile {
 /** The state of one instance; keys outside the shape (a thread id among them) are dropped. */
 function instance(raw: unknown, at: string): WorkflowNodeInstanceState {
   const n = obj(raw, at);
-  return {
+  const out: Record<string, unknown> = {
     status: oneOf(n.status, WORKFLOW_NODE_INSTANCE_STATUSES, `${at}.status`),
     ...(n.result === undefined ? {} : { result: n.result === null ? null : { ...obj(n.result, `${at}.result`) } }),
-    ...(n.items === undefined ? {} : { items: [...arr(n.items, `${at}.items`)] }),
-    ...(n.round === undefined ? {} : { round: count(n.round, `${at}.round`) }),
-    ...(n.repeats === undefined ? {} : { repeats: count(n.repeats, `${at}.repeats`) }),
-    ...(n.findings === undefined ? {} : { findings: arr(n.findings, `${at}.findings`).map((f, i) => finding(f, `${at}.findings[${i}]`)) }),
-    ...(n.attempt === undefined ? {} : { attempt: count(n.attempt, `${at}.attempt`) }),
   };
+  // The fields the registry's types declare (card field „Plik przebiegu”).
+  for (const f of workflowRunFileFields()) {
+    if (n[f.name] !== undefined) out[f.name] = fieldValue(f.value, n[f.name], `${at}.${f.name}`);
+  }
+  return out as unknown as WorkflowNodeInstanceState;
+}
+
+function fieldValue(value: WorkflowRunFileFieldValue, raw: unknown, at: string): unknown {
+  if (value === 'list') return [...arr(raw, at)];
+  if (value === 'findings') return arr(raw, at).map((f, i) => finding(f, `${at}[${i}]`));
+  return count(raw, at);
 }
 
 function finding(raw: unknown, at: string): WorkflowFinding {
@@ -562,9 +581,17 @@ export function newWorkflowRunFile(args: {
 export function durableLayer(file: WorkflowRunFile): WorkflowRunFile {
   const copy = parseWorkflowRunFile(serializeWorkflowRunFile(file));
   const nodes: Record<WorkflowInstancePath, WorkflowNodeInstanceState> = {};
+  const durable = workflowRunFileFields().filter((f) => f.durable);
   for (const [p, n] of Object.entries(copy.nodes)) {
-    if (n.status === 'done') nodes[p] = n;
-    else if (n.items !== undefined) nodes[p] = { status: n.status, items: n.items };
+    if (n.status === 'done') {
+      nodes[p] = n;
+      continue;
+    }
+    // The fields a type declares durable (a `forEach`'s frozen `items`) survive on an instance in progress.
+    const kept: Record<string, unknown> = {};
+    const fields = n as unknown as Record<string, unknown>;
+    for (const f of durable) if (fields[f.name] !== undefined) kept[f.name] = fields[f.name];
+    if (Object.keys(kept).length > 0) nodes[p] = { status: n.status, ...kept } as WorkflowNodeInstanceState;
   }
   copy.nodes = nodes;
   // 2.1.121 (M66 `vhzwphy5`): the tree snapshot is working layer only.

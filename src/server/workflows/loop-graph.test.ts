@@ -7,18 +7,9 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowDescriptionEdge, WorkflowDescriptionNode } from './description.js';
-import { leaveNode, startWalk, type GraphWalk, type WalkDescription, type WalkStep } from './graph-walk.js';
-import {
-  answerWaiting,
-  checkCommandsOf,
-  engineAnswerBlock,
-  GATE_ANSWER_HINT,
-  gateAnswerPort,
-  markRunDone,
-  takeWaitAnswer,
-  waitNodeWaiting,
-  type LoopStep,
-} from './loop.js';
+import { answerInstance, decisionContextAt, leaveNode, startWalk, type GraphWalk, type WalkDescription, type WalkStep } from './graph-walk.js';
+import { answerWaiting, checkCommandsOf, engineAnswerBlock, GATE_ANSWER_HINT, gateAnswerPort, markRunDone, type LoopStep } from './loop.js';
+import { nodeTypeEntry, type WorkflowNodeServices } from './node-types.js';
 import { durableLayer, newWorkflowRunFile } from './run-file.js';
 
 const agent = (prompt = 'work'): WorkflowDescriptionNode => ({ type: 'context-agent', contextType: 'chat', prompt, result: { type: 'object' } });
@@ -46,6 +37,15 @@ function node(step: LoopStep): Extract<WalkStep, { kind: 'node' }> {
   return step;
 }
 
+/** The outcome of the executor of the instance `at` at its entry (the `wait` type's needs no service). */
+async function executeAt(w: GraphWalk, at: string, n: WorkflowDescriptionNode) {
+  return nodeTypeEntry(n.type)!.executor.execute({
+    ...decisionContextAt(w, at, n, { kind: 'enter' }),
+    services: {} as WorkflowNodeServices,
+    signal: new AbortController().signal,
+  });
+}
+
 function wait(w: GraphWalk, at: string, reason: string, question: string): void {
   w.file.waiting = { at, since: 'then', reason, question };
   w.file.cursor = at;
@@ -61,12 +61,11 @@ describe('wait node (M66 qkwk4tui, 2cfcivj6)', () => {
     [{ from: 'ask', port: 'answer', to: 'after' }],
   );
 
-  it('writes its reason and its question rendered at the instance', () => {
+  it('writes its reason and its question rendered at the instance', async () => {
     const w = walkOf(d);
     const s = node(startWalk(w));
     expect(s.node.type).toBe('wait');
-    if (s.node.type !== 'wait') return;
-    expect(waitNodeWaiting(w, s.at, s.node)).toEqual({ reason: 'confirm', question: 'Go on with b.md?' });
+    expect(await executeAt(w, s.at, s.node)).toEqual({ kind: 'waiting', reason: 'confirm', question: 'Go on with b.md?' });
   });
 
   it('the answer is its data `{ answer }` and leaves through `answer`; the decision is recorded', () => {
@@ -81,7 +80,7 @@ describe('wait node (M66 qkwk4tui, 2cfcivj6)', () => {
     expect(w.file.nodes.ask).toEqual({ status: 'done', result: { answer: 'yes, go' } });
   });
 
-  it('a gate picks `approve` or `reject` from the answer, and asks again when it is neither', () => {
+  it('a gate picks `approve` or `reject` from the answer, and asks again when it is neither', async () => {
     const g = desc(
       'gate',
       {
@@ -96,21 +95,22 @@ describe('wait node (M66 qkwk4tui, 2cfcivj6)', () => {
     );
     const w = walkOf(g);
     const s = node(startWalk(w));
-    if (s.node.type !== 'wait') throw new Error('wait expected');
-    const q = waitNodeWaiting(w, 'gate', s.node).question;
+    const out = await executeAt(w, 'gate', s.node);
+    if (out.kind !== 'waiting') throw new Error('waiting expected');
+    const q = out.question;
     expect(q).toBe(`Plan ready. ${GATE_ANSWER_HINT}`);
 
-    const again = takeWaitAnswer(w, 'gate', s.node, 'maybe later', q);
-    expect(again).toMatchObject({ kind: 'ask', at: 'gate', reason: 'review-plan' });
-    if (again.kind === 'ask') expect(again.question).toContain('neither approves nor rejects');
+    const again = answerInstance(w, 'gate', { answer: 'maybe later', question: q, reason: 'review-plan' });
+    expect(again).toMatchObject({ kind: 'waiting', at: 'gate', reason: 'review-plan' });
+    if (again.kind === 'waiting') expect(again.question).toContain('neither approves nor rejects');
 
-    const rejected = node(takeWaitAnswer(w, 'gate', s.node, 'Nie, zatrzymaj', q));
+    const rejected = node(answerInstance(w, 'gate', { answer: 'Nie, zatrzymaj', question: q, reason: 'review-plan' }));
     expect(rejected.at).toBe('stop');
     expect(w.file.nodes.gate!.result).toEqual({ answer: 'Nie, zatrzymaj' });
 
     const w2 = walkOf(g);
     startWalk(w2);
-    expect(node(takeWaitAnswer(w2, 'gate', s.node, 'approve', q)).at).toBe('go');
+    expect(node(answerInstance(w2, 'gate', { answer: 'approve', question: q, reason: 'review-plan' })).at).toBe('go');
     expect(gateAnswerPort('Tak, dalej')).toBe('approve');
   });
 
@@ -239,7 +239,7 @@ describe('an answer without the working layer (M66 1pt9rpzs, 2cfcivj6)', () => {
     expect(w.file.nodes['units[0]/build']).toBeUndefined();
     expect(w.file.nodes.units!.items).toEqual(['u1', 'u2']);
     expect(w.file.decisions).toHaveLength(1);
-    expect(answered.waitAnswer).toEqual({ at: 'units[0]/ok', answer: 'yes', question: 'Unit u1 fine?' });
+    expect(answered.waitAnswer).toEqual({ at: 'units[0]/ok', answer: 'yes', question: 'Unit u1 fine?', reason: 'confirm' });
     expect(node(answered.move()).at).toBe('units[0]/build');
   });
 

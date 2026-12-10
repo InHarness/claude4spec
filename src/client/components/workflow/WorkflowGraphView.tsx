@@ -7,8 +7,10 @@
  *
  * Read-only: no control edits the description, nodes and edges cannot be
  * moved or connected, the layout is computed on every read
- * (`workflow-graph-layout.ts`). A `forEach` / `loop` node holds its body as a
- * nested subgraph; edges carry their port name. When the description breaks
+ * (`workflow-graph-layout.ts`). 2.1.142: a node whose type has the kind
+ * container in the registry of node types (M66 `t75ndpiz`) holds its body as
+ * a nested subgraph, and a node's label comes from the presentation its type
+ * declares there; edges carry their port name. When the description breaks
  * the workflow registry's rules, the list of errors (path and message) stands
  * above the graph and every node an error concerns is highlighted; the graph is
  * drawn with what can be drawn.
@@ -131,7 +133,7 @@ function DescriptionGraph({ content, errors }: { content: string; errors: readon
   }, [content]);
   const flagged = useMemo(() => (layout ? nodesWithErrors(layout, errors) : new Set<string>()), [layout, errors]);
   // One arrow marker for the whole graph: `Container` renders recursively for
-  // every forEach / loop body, so a marker defined there would repeat its id.
+  // every container's body, so a marker defined there would repeat its id.
   const arrowId = `wf-arrow-${useId().replace(/:/g, '')}`;
 
   return (
@@ -261,8 +263,8 @@ function GraphNode({ node, flagged, arrowId }: { node: GraphNodeLayout } & Graph
           <span className="text-[12.5px] font-medium truncate" style={{ color: 'var(--c-ink)' }}>
             {node.id}
           </span>
-          <span className="text-[10.5px] shrink-0" style={{ color: 'var(--c-subtle)' }}>
-            {node.type}
+          <span data-node-label className="text-[10.5px] truncate" style={{ color: 'var(--c-subtle)' }} title={node.label}>
+            {node.label}
           </span>
         </div>
         {node.detail && (

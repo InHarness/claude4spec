@@ -71,7 +71,7 @@ describe('field registry — one declarant per key (0.2.113)', () => {
   it('derives the rebuild and resume-lock sets from the declarations', () => {
     // 2.1.8: the artifact `*Dir` keys are gone — system roots are code-registered.
     expect(new Set(STATIC_FIELD_REGISTRY.contextRebuildKeys())).toEqual(
-      new Set(['roots', 'entities', 'remoteApiUrl']),
+      new Set(['roots', 'entities']),
     );
     expect(new Set(STATIC_FIELD_REGISTRY.resumeLockedKeys())).toEqual(
       new Set(['agent.allowedPaths', 'agent.disallowedPaths', 'agent.disableDirectFilesystemAccess']),
@@ -133,7 +133,8 @@ describe('PATCH /config on the field registry (0.2.113)', () => {
     expect(onDisk()).not.toHaveProperty('consistency');
   });
 
-  it('remoteApiUrl is not API-writable (the open decision keeps it hand-edited)', async () => {
+  it('2.1.142: remoteApiUrl is not a field — not declared, and a PATCH carrying it writes nothing', async () => {
+    expect(STATIC_FIELD_REGISTRY.get('remoteApiUrl')).toBeUndefined();
     await request(app()).patch('/config').send({ remoteApiUrl: 'https://example.com' }).expect(200);
     expect(onDisk()).not.toHaveProperty('remoteApiUrl');
   });

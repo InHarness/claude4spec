@@ -32,6 +32,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { describedNodes, type WorkflowDescription } from '../workflows/description.js';
 import { descriptionNodePath, validateWorkflowDescription } from '../workflows/description-validation.js';
+import { nodeProjectRuleErrors, type WorkflowNodeRuleProject } from '../workflows/node-types.js';
 import { CONTEXT_TYPE_REGISTRY } from '../services/context-types/registry.js';
 import { DomainError } from '../services/tags.js';
 import {
@@ -69,8 +70,9 @@ export function workflowDescriptionHash(content: string): string {
  * registry applies to a description (M66 `j50xaclv`: the engine's internal
  * validation of the description, {@link validateWorkflowDescription} — the
  * schema `c4s-workflow/1` and the static rules, each error with the path of a
- * node or a field — and the `contextType` of every `context-agent` naming a
- * value of the context-type registry). `knownContextTypes` defaults to the
+ * node or a field — and the static rules „against the project” of every
+ * node's type, against the values of the context-type registry, e.g. the
+ * `contextType` of a `context-agent`). `knownContextTypes` defaults to the
  * process-wide context-type registry.
  */
 export function workflowDescriptionErrors(
@@ -94,13 +96,12 @@ export function workflowDescriptionErrors(
     errors.push({ path: '', message: `the description cannot be checked: ${(err as Error).message}` });
   }
 
+  // M66 `t7abl151`: the rules „against the project” of every node's type, against the known context types by value only.
+  const project: WorkflowNodeRuleProject = { contextTypeRow: (value) => (knownContextTypes.has(value) ? null : undefined) };
   for (const { id, node, containers } of described) {
-    if (node?.type === 'context-agent' && !knownContextTypes.has(node.contextType)) {
-      errors.push({
-        path: `${descriptionNodePath(containers, id)}.contextType`,
-        message: `unknown context type ${JSON.stringify(node.contextType)}`,
-      });
-    }
+    if (!node) continue;
+    const base = descriptionNodePath(containers, id);
+    for (const e of nodeProjectRuleErrors(node, project)) errors.push({ path: e.path === '' ? base : `${base}.${e.path}`, message: e.message });
   }
   return errors;
 }

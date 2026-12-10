@@ -14,7 +14,7 @@
  *    first) are the engine's; `decisions` and `conflicts` are the values of
  *    the paths of the description's `outputs`, flattened into one list per
  *    key. A person's answers (the file's `decisions[]`) go to neither;
- *  - `endReason` — the `reason` of the `end` node the run reached.
+ *  - `endReason` — the end reason of the node of the kind `end` the run reached.
  *
  * 2.1.129: the declaration's `Raport` and the step results' lists are gone —
  * the description's `outputs` alone name what the report carries. The
@@ -46,8 +46,8 @@ export interface WorkflowRunReport extends RunHandoff {
    */
   runState?: WorkflowReportRunState;
   /**
-   * 2.1.129 (M66 `6eai970x`, `st109le9`): the `reason` of the `end` node the
-   * run reached; the runner carries it to the Remote Run's record verbatim.
+   * 2.1.142 (M66 `6eai970x`, `st109le9`): the end reason the executor of the
+   * node of the kind `end` the run reached gave; the runner carries it to the Remote Run's record verbatim.
    * Absent — the run is not done or ended without a reason.
    */
   endReason?: string;

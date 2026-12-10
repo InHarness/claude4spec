@@ -508,7 +508,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
     expect(activation.configCreated).toBe(true);
     const onDisk = JSON.parse(fs.readFileSync(configPath(cwd), 'utf8')) as Record<string, unknown>;
     expect(Object.keys(onDisk).sort()).toEqual(
-      ['$schemaVersion', 'language', 'name', 'onboardingCompleted', 'projectType', 'remoteApiUrl', 'roots', 'writingStyle'].sort(),
+      ['$schemaVersion', 'language', 'name', 'onboardingCompleted', 'projectType', 'roots', 'writingStyle'].sort(),
     );
     expect(onDisk).toEqual({
       $schemaVersion: 5,
@@ -519,7 +519,6 @@ describe('M01 lazy project activation (2.1.58)', () => {
       writingStyle: null,
       language: null,
       onboardingCompleted: false,
-      remoteApiUrl: null,
     });
     // Absent keys are not "off": the read fills them from the defaults.
     expect(activation.config.git.syncPushOnRelease).toBe(false);
@@ -547,7 +546,8 @@ describe('M01 lazy project activation (2.1.58)', () => {
     expect(prepared.options.remoteApiUrl).toBe('https://staging.example');
     const fresh = dirOf('remote-fresh');
     activateProjectDir(registry, ws, fresh);
-    expect((JSON.parse(fs.readFileSync(configPath(fresh), 'utf8')) as { remoteApiUrl: unknown }).remoteApiUrl).toBeNull();
+    expect(JSON.parse(fs.readFileSync(configPath(fresh), 'utf8'))).not.toHaveProperty('remoteApiUrl');
+    expect(fs.readFileSync(configPath(fresh), 'utf8')).not.toContain('staging.example');
   });
 
   it('[section:cfg0gitw] after activation the project .claude4spec/ holds committed text only — the database lives in the workspace slot, outside the project', () => {
@@ -676,7 +676,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
     expect(typeof body.configHash).toBe('string');
     expect(body.writingStyle).toBeNull();
     expect(body.language).toBeNull();
-    expect(body.remoteApiUrl).toBeNull();
+    expect('remoteApiUrl' in body).toBe(false);
     expect(body.$schemaVersion).toBe(5);
     expect(typeof body.agent).toBe('object');
     expect(typeof body.git).toBe('object');

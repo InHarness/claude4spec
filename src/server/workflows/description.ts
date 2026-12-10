@@ -35,6 +35,7 @@
  *    and {@link evaluatePredicate} decides `branch` and `where`.
  */
 import type { WorkflowInstancePath, WorkflowNodeInstanceState, WorkflowRunFile } from '../../shared/workflow-runs.js';
+import { bodyRootOwner, containerProvidesName, nodeBody, nodeContainer, nodeTypeEntry } from './node-types.js';
 
 /** A path string of the description (`#/$defs/path`). */
 export type WorkflowDescriptionPath = string;
@@ -133,7 +134,12 @@ export function describedNodes(desc: Pick<WorkflowDescription, 'nodes'>): Descri
   const walk = (nodes: Readonly<Record<string, WorkflowDescriptionNode>> | undefined, containers: readonly string[]) => {
     for (const [id, node] of Object.entries(nodes ?? {})) {
       out.push({ id, node, containers });
-      if (node && (node.type === 'forEach' || node.type === 'loop')) walk(node.body?.nodes, [...containers, id]);
+      // M66 `t7abl151`: a container is a node whose type's entry is of kind container; its body sits in the entry's body field.
+      const container = nodeContainer(node);
+      if (container) {
+        const body = (node as unknown as Record<string, Partial<WorkflowDescriptionBody> | undefined>)[container.bodyField];
+        walk(body?.nodes, [...containers, id]);
+      }
     }
   };
   walk(desc.nodes, []);
@@ -167,37 +173,31 @@ export function templatePaths(template: string): string[] {
   return out;
 }
 
-/** Every path one node reads, with the field it stands in. */
+/**
+ * Every path one node reads, with the field it stands in — from its entry
+ * (M66 `t7abl151`): the placeholders of its template fields (a map of
+ * templates — each value, `<field>.<key>`), and the path of each of its path
+ * fields (a predicate — its `path`).
+ */
 export function nodePaths(node: WorkflowDescriptionNode): { where: string; path: string }[] {
   const out: { where: string; path: string }[] = [];
+  const entry = nodeTypeEntry(node?.type);
+  if (!entry) return out;
+  const raw = node as unknown as Record<string, unknown>;
   const tpl = (where: string, t: unknown) => {
     if (typeof t === 'string') for (const path of templatePaths(t)) out.push({ where, path });
   };
-  switch (node.type) {
-    case 'context-agent':
-      tpl('prompt', node.prompt);
-      tpl('model', node.model);
-      tpl('effort', node.effort);
-      for (const [k, v] of Object.entries(node.args ?? {})) tpl(`args.${k}`, v);
-      break;
-    case 'branch':
-      if (node.predicate?.path) out.push({ where: 'predicate', path: node.predicate.path });
-      break;
-    case 'forEach':
-      if (node.items) out.push({ where: 'items', path: node.items });
-      if (node.where?.path) out.push({ where: 'where', path: node.where.path });
-      break;
-    case 'loop':
-      if (typeof node.max === 'string') out.push({ where: 'max', path: node.max });
-      break;
-    case 'commit':
-      tpl('subject', node.subject);
-      break;
-    case 'wait':
-      tpl('question', node.question);
-      break;
-    default:
-      break;
+  for (const field of entry.templateFields) {
+    const v = raw[field];
+    if (v && typeof v === 'object' && !Array.isArray(v)) for (const [k, x] of Object.entries(v as Record<string, unknown>)) tpl(`${field}.${k}`, x);
+    else tpl(field, v);
+  }
+  for (const field of entry.pathFields) {
+    const v = raw[field];
+    if (typeof v === 'string' && v) out.push({ where: field, path: v });
+    else if (v && typeof v === 'object' && typeof (v as { path?: unknown }).path === 'string' && (v as { path: string }).path) {
+      out.push({ where: field, path: (v as { path: string }).path });
+    }
   }
   return out;
 }
@@ -210,30 +210,18 @@ export function parseAllNodesPath(path: string): { nodeId: string; field: string
 }
 
 /**
- * The output fields of a node's result (M66 `qkwk4tui`):
- *  - `context-agent`: `status` plus the `properties` of its result schema, or
- *    `null` (any field admitted) when that schema names no `properties`;
- *  - `checks`: `findings`;
- *  - `loop`: `round`;
- *  - `wait`: `answer`.
- * Any other node type has no result and gives `[]`.
+ * The output fields of a node's result (M66 `qkwk4tui`), from its entry's
+ * `output`: the fields it names, or the `extra` fields plus the `properties`
+ * of the schema in the field it names — `null` (any field admitted) when that
+ * schema names no `properties`. A type the registry does not hold gives `[]`.
  */
 function resultFields(node: WorkflowDescriptionNode): readonly string[] | null {
-  // M66 `qkwk4tui`: the output data of each node type; a `context-agent` result carries `status`.
-  switch (node.type) {
-    case 'context-agent': {
-      const props = node.result?.properties;
-      return props && typeof props === 'object' ? ['status', ...Object.keys(props)] : null;
-    }
-    case 'checks':
-      return ['findings'];
-    case 'loop':
-      return ['round'];
-    case 'wait':
-      return ['answer'];
-    default:
-      return [];
-  }
+  const entry = nodeTypeEntry(node?.type);
+  if (!entry) return [];
+  if ('fields' in entry.output) return entry.output.fields;
+  const schema = (node as unknown as Record<string, unknown>)[entry.output.fromSchemaField] as { properties?: unknown } | undefined;
+  const props = schema?.properties;
+  return props && typeof props === 'object' ? [...entry.output.extra, ...Object.keys(props)] : null;
 }
 
 /** The problem of the field segments of a path to `target`, or `null` when they name one field of its result. */
@@ -296,8 +284,16 @@ export function descriptionPathRuleProblems(desc: Pick<WorkflowDescription, 'ent
   const byId = new Map<string, DescribedNode>();
   for (const d of nodes) if (!byId.has(d.id)) byId.set(d.id, d);
   const nodeOf = (id: string) => byId.get(id)?.node;
-  const asNames = new Set<string>();
-  for (const { node } of nodes) if (node?.type === 'forEach' && typeof node.as === 'string') asNames.add(node.as);
+  // M66 `t7abl151`: the names a container's body sees are its entry's — its body roots and the values of its body root fields.
+  const fieldNames = new Map<string, string>();
+  for (const { node } of nodes) {
+    const container = nodeContainer(node);
+    if (!container) continue;
+    for (const f of container.bodyRootFields) {
+      const v = (node as unknown as Record<string, unknown>)[f];
+      if (typeof v === 'string' && !fieldNames.has(v)) fieldNames.set(v, String(node.type));
+    }
+  }
 
   const domCache = new Map<string, Map<string, ReadonlySet<string>> | null>();
   const dominators = (chain: readonly string[]) => {
@@ -306,8 +302,7 @@ export function descriptionPathRuleProblems(desc: Pick<WorkflowDescription, 'ent
       let body: Pick<WorkflowDescriptionBody, 'entry' | 'nodes' | 'edges'> | undefined;
       if (chain.length === 0) body = { entry: desc.entry, nodes: desc.nodes, edges: desc.edges };
       else {
-        const n = nodeOf(chain[chain.length - 1]!);
-        body = n && (n.type === 'forEach' || n.type === 'loop') ? n.body : undefined;
+        body = nodeBody<WorkflowDescriptionBody>(nodeOf(chain[chain.length - 1]!));
       }
       domCache.set(key, body ? containerDominators(body) : null);
     }
@@ -318,7 +313,7 @@ export function descriptionPathRuleProblems(desc: Pick<WorkflowDescription, 'ent
   for (const { id, node, containers } of nodes) {
     if (!node) continue;
     for (const r of nodePaths(node)) {
-      reads.push({ reader: id, chain: containers, ...r, ownScope: node.type === 'forEach' && r.where === 'where', afterRun: false });
+      reads.push({ reader: id, chain: containers, ...r, ownScope: nodeContainer(node)?.ownScopeFields.includes(r.where) ?? false, afterRun: false });
     }
   }
   for (const key of ['decisions', 'conflicts'] as const) {
@@ -334,45 +329,14 @@ export function descriptionPathRuleProblems(desc: Pick<WorkflowDescription, 'ent
     const root = segs[0]!;
     const at = `${reader}.${where}: ${path}`;
     const scope = ownScope ? [...chain, reader] : [...chain];
-    const scopeNodes = scope.map(nodeOf);
-    const loops = scope.filter((id) => nodeOf(id)?.type === 'loop');
+    // The nearest container of the reader's scope whose body sees the root.
+    const provider = [...scope].reverse().find((id) => containerProvidesName(nodeOf(id), root));
     switch (root) {
       case 'input':
       case 'run':
       case 'settings':
       case 'all':
         break;
-      case '$index':
-      case '$isLast':
-      case '$path':
-        if (!scopeNodes.some((n) => n?.type === 'forEach')) problems.push(`${at} stands outside the body of a forEach`);
-        break;
-      case 'loop':
-        if (loops.length === 0) problems.push(`${at} stands outside the body of a loop`);
-        break;
-      case 'previous': {
-        if (loops.length === 0) {
-          problems.push(`${at} stands outside the body of a loop`);
-          break;
-        }
-        if (segs[1] !== 'nodes' || segs.length < 4) {
-          problems.push(`${at} is not a path previous.nodes.<id>.<field>`);
-          break;
-        }
-        const target = byId.get(segs[2]!);
-        if (!target) {
-          problems.push(`${at} names node ${segs[2]}, which no container of the description declares`);
-          break;
-        }
-        const nearest = loops[loops.length - 1]!;
-        if (!target.containers.includes(nearest)) {
-          problems.push(`${at} names node ${target.id}, which is not in the body of loop ${nearest}`);
-          break;
-        }
-        const fp = fieldProblem(at, target.id, target.node, segs.slice(3));
-        if (fp) problems.push(fp);
-        break;
-      }
       case 'nodes': {
         if (segs.length < 3) {
           problems.push(`${at} is not a path nodes.<id>.<field>`);
@@ -400,11 +364,38 @@ export function descriptionPathRuleProblems(desc: Pick<WorkflowDescription, 'ent
         if (fp) problems.push(fp);
         break;
       }
-      default:
-        if (asNames.has(root) && !scopeNodes.some((n) => n?.type === 'forEach' && n.as === root)) {
-          problems.push(`${at} reads ${root}, which stands only in the body of its forEach`);
+      default: {
+        const rootOwner = bodyRootOwner(root);
+        const fieldOwner = fieldNames.get(root);
+        if (rootOwner === null && fieldOwner === undefined) {
+          // A `$` root is never a plain name: it is a root of the engine or of an entry, so an unknown one is a typo.
+          if (root.startsWith('$')) problems.push(`${at} names an unknown root ${root}`);
+          break;
         }
+        if (provider === undefined) {
+          problems.push(rootOwner !== null ? `${at} stands outside the body of a ${rootOwner}` : `${at} reads ${root}, which stands only in the body of its ${fieldOwner}`);
+          break;
+        }
+        const providerNode = nodeOf(provider);
+        if (!nodeContainer(providerNode)?.previousIterationRoots.includes(root)) break;
+        // A root of the previous iteration: `<root>.nodes.<id>.<field>`, a node of the provider's body.
+        if (segs[1] !== 'nodes' || segs.length < 4) {
+          problems.push(`${at} is not a path ${root}.nodes.<id>.<field>`);
+          break;
+        }
+        const target = byId.get(segs[2]!);
+        if (!target) {
+          problems.push(`${at} names node ${segs[2]}, which no container of the description declares`);
+          break;
+        }
+        if (!target.containers.includes(provider)) {
+          problems.push(`${at} names node ${target.id}, which is not in the body of ${String(providerNode?.type)} ${provider}`);
+          break;
+        }
+        const fp = fieldProblem(at, target.id, target.node, segs.slice(3));
+        if (fp) problems.push(fp);
         break;
+      }
     }
   }
   return problems;
@@ -593,10 +584,6 @@ function containerFrames(at: WorkflowInstancePath, byId: ReadonlyMap<string, Des
   return frames;
 }
 
-const nearestFrame = (frames: readonly ContainerFrame[], type: 'forEach' | 'loop') => {
-  for (let i = frames.length - 1; i >= 0; i--) if (frames[i]!.node?.type === type) return { frame: frames[i]!, at: i };
-  return null;
-};
 
 /**
  * The instance path of node `nodeId` in the reader's iterations: each
@@ -656,48 +643,34 @@ export function resolvePath(path: WorkflowDescriptionPath, ctx: WorkflowPathCont
       const v = ctx.file.settings?.[rest[0]!];
       return v === undefined ? null : v;
     }
-    case '$index':
-    case '$isLast':
-    case '$path': {
-      if (rest.length !== 0) return undefined;
-      const near = nearestFrame(frames, 'forEach');
-      if (!near) return undefined;
-      if (root === '$index') return near.frame.index;
-      if (root === '$path') return near.frame.iterationPath;
-      const items = ctx.file.nodes?.[near.frame.containerPath]?.items ?? [];
-      return near.frame.index === items.length - 1;
-    }
-    case 'loop': {
-      if (rest.length !== 1 || rest[0] !== 'round') return undefined;
-      const near = nearestFrame(frames, 'loop');
-      return near ? near.frame.index : undefined;
-    }
     case 'nodes':
       if (rest.length !== 2) return undefined;
       return doneInstanceField(ctx.file, instancePathIn(rest[0]!, byId, frames), rest[1]!);
-    case 'previous': {
-      if (rest.length !== 3 || rest[0] !== 'nodes') return undefined;
-      const near = nearestFrame(frames, 'loop');
-      if (!near) return undefined;
-      if (near.frame.index === 0) return null;
-      return doneInstanceField(ctx.file, instancePathIn(rest[1]!, byId, frames, { frame: near.at, index: near.frame.index - 1 }), rest[2]!);
-    }
     case 'all':
       if (rest.length !== 3 || rest[0] !== 'nodes') return undefined;
       return evaluateAllNodes(runNodeInstances(ctx.file), rest[1]!, rest[2]!);
     default: {
-      if (!root || rest.length > 1) return undefined;
-      let frame: ContainerFrame | undefined;
-      for (let i = frames.length - 1; i >= 0 && !frame; i--) {
-        const n = frames[i]!.node;
-        if (n?.type === 'forEach' && n.as === root) frame = frames[i];
+      if (!root) return undefined;
+      // M66 `t7abl151`: a body name — read in the nearest iteration whose container's entry provides it.
+      for (let i = frames.length - 1; i >= 0; i--) {
+        const frame = frames[i]!;
+        const container = nodeContainer(frame.node);
+        if (!container || !containerProvidesName(frame.node, root)) continue;
+        if (container.previousIterationRoots.includes(root)) {
+          // `<root>.nodes.<id>.<field>` — the node's instance in the previous iteration of this container.
+          if (rest.length !== 3 || rest[0] !== 'nodes') return undefined;
+          if (frame.index === 0) return null;
+          return doneInstanceField(ctx.file, instancePathIn(rest[1]!, byId, frames, { frame: i, index: frame.index - 1 }), rest[2]!);
+        }
+        const instance = ctx.file.nodes?.[frame.containerPath];
+        return container.resolveBodyName(root, rest, {
+          node: frame.node as unknown as Readonly<Record<string, unknown>>,
+          index: frame.index,
+          iterationPath: frame.iterationPath,
+          instance: instance ? (instance as unknown as Readonly<Record<string, unknown>>) : null,
+        });
       }
-      if (!frame) return undefined;
-      const item = ctx.file.nodes?.[frame.containerPath]?.items?.[frame.index];
-      if (rest.length === 0) return item === undefined ? null : item;
-      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-      const v = (item as Record<string, unknown>)[rest[0]!];
-      return v === undefined ? null : v;
+      return undefined;
     }
   }
 }

@@ -26,11 +26,13 @@ import path from 'node:path';
 import type { OpenThreadAndRunTurnInput } from '../services/server-turn.js';
 import { STEP_CLOSE, STEP_PLAN, TRAILER_STEP, TRAILER_WORKFLOW_RUN } from '../../shared/workflow-runs.js';
 import type { ImplementationCheck } from '../../shared/implementations.js';
+import { projectlessGit } from '../services/git.js';
 import type { CheckRunResult, RunCheckOptions } from './check-runner.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
 import { PendingWorkflowResults } from './role-results.js';
 import { readWorkflowRunFile } from './run-file.js';
+import { changedPaths } from './run-git.js';
 import { resetLoopLocksForTests } from './run-state.js';
 import type { WorkflowStartProject } from './start.js';
 import { testWorkflowDescription, testWorkflowSource } from '../../../tests/helpers/workflow-source.js';
@@ -96,7 +98,37 @@ const ROUND = testWorkflowDescription(DECL, {
   edges: [{ from: 'rounds', port: 'next', to: 'done' }],
 });
 
+/** The same round without an edge from the port `empty` of the commit node (M73 `jlp91gs6`). */
+const ROUND_NO_EMPTY_EDGE = testWorkflowDescription(DECL, {
+  entry: 'rounds',
+  nodes: {
+    rounds: {
+      type: 'loop',
+      max: 1,
+      body: {
+        entry: 'work',
+        nodes: {
+          work: agent('Work.'),
+          verify: { type: 'checks', kind: 'check' },
+          save: { type: 'commit', subject: `run ${RUN_ID}: Save the work` },
+        },
+        edges: [
+          { from: 'work', port: 'next', to: 'verify' },
+          { from: 'verify', port: 'pass', to: 'save' },
+          { from: 'save', port: 'next', to: '@break' },
+        ],
+      },
+    },
+    done: { type: 'end', reason: 'finished' },
+  },
+  edges: [{ from: 'rounds', port: 'next', to: 'done' }],
+});
+
 const LINT = { id: 'lint', kind: 'check', run: 'npm run lint', timeoutSeconds: 60 };
+const TYPES = { id: 'types', kind: 'check', run: 'npm run types', timeoutSeconds: 60 };
+
+/** The commands of the run's set; one test adds a second check. */
+let commands: Array<typeof LINT>;
 
 /** The code repository (the project's directory) and the repository of the input's project. */
 let codeRepo: string;
@@ -116,7 +148,7 @@ function initRepo(dir: string): void {
   gitAt(dir, 'config', 'commit.gpgsign', 'false');
 }
 
-function project(): WorkflowStartProject {
+function project(description = ROUND): WorkflowStartProject {
   const root = { id: 'workflow-runs', kind: 'workflow-runs', dir: RUNS_DIR };
   const roots = {
     byKind: (kind: string) => (kind === 'workflow-runs' ? [root] : []),
@@ -129,8 +161,8 @@ function project(): WorkflowStartProject {
     capabilities: { has: () => true },
     repoRootFor: (repository) => (repository === 'code' ? codeRepo : specRepo),
     readSetting: () => undefined,
-    readCommands: () => [LINT],
-    workflowSource: testWorkflowSource([DECL], { [DECL.workflow.name]: ROUND }),
+    readCommands: () => commands,
+    workflowSource: testWorkflowSource([DECL], { [DECL.workflow.name]: description }),
   };
 }
 
@@ -157,7 +189,10 @@ function deps(work: () => void, check: () => void = () => {}): WorkflowLoopDeps 
   };
 }
 
-const start = (d: WorkflowLoopDeps) => startWorkflowRun(project(), { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT }, d);
+const start = (d: WorkflowLoopDeps, description = ROUND) =>
+  startWorkflowRun(project(description), { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT }, d);
+
+const runFile = () => readWorkflowRunFile({ rootId: 'workflow-runs', dir: path.join(codeRepo, RUNS_DIR) }, RUN_ID)!;
 
 /** Every commit of `repo` from HEAD down: its subject, body and trailer values. */
 function commitsOf(repo: string): Array<{ sha: string; subject: string; body: string; run: string; step: string }> {
@@ -202,6 +237,7 @@ beforeEach(() => {
   gitAt(specRepo, 'add', 'b.md');
   gitAt(specRepo, 'commit', '-q', '-m', 'spec initial');
   turns = [];
+  commands = [LINT];
 });
 
 afterEach(() => {
@@ -224,14 +260,14 @@ describe('the commit of a commit node (M66 g7e2ozoz)', () => {
     expect(commitsOf(codeRepo)[0]!.step).toBe(STEP_CLOSE);
   });
 
-  it('[ac:ac-commit-kroku-niesie-plik-zmieniony-w] carries the file changed in another project of the same repository, and the run file', async () => {
+  it('[ac:ac-commit-kroku-niesie-plik-zmieniony-w] [ac:ac-plik-zmieniony-w-turze-roli-oceniajac] carries the file changed in another project of the same repository, and the run file', async () => {
     const started = await start(deps(agentChanges));
     await expect(started.run).resolves.toEqual({ state: 'done' });
     const node = commitsOf(codeRepo).find((c) => c.step === SAVE_PATH)!;
     expect(filesOf(codeRepo, node.sha)).toEqual(['a.ts', RUN_FILE, 'other-project/patches/p.md'].sort());
   });
 
-  it('no file a context agent changed — no commit, the port `empty`; a check\'s trace alone does not count', async () => {
+  it('[ac:ac-no-changes-liczy-sie-z-migawki-zakres] [ac:ac-niezacommitowana-zmiana-drzewa-przy-d] no file a context agent changed — no commit, the port `empty`; a check\'s trace alone does not count and stays uncommitted at the end: `waiting: unclear-state`', async () => {
     const started = await start(
       deps(
         () => {},
@@ -276,6 +312,57 @@ describe('the commit of a commit node (M66 g7e2ozoz)', () => {
     expect(gitAt(bare, 'rev-parse', `refs/heads/${branch}`).trim()).toBe(upstream);
     expect(gitIn('rev-parse', `refs/remotes/origin/${branch}`).trim()).toBe(upstream);
     expect(gitIn('symbolic-ref', '--short', 'HEAD').trim()).toBe(branch);
+  });
+});
+
+describe('the commit node (M73 jlp91gs6)', () => {
+  it('[ac:ac-plik-zapisany-przez-komende-checka-kt] a file a check command wrote, which git does not ignore, enters the nearest commit of the node', async () => {
+    const started = await start(
+      deps(agentChanges, () => fs.writeFileSync(path.join(codeRepo, 'lint.cache'), 'trace\n')),
+    );
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    const node = commitsOf(codeRepo).find((c) => c.step === SAVE_PATH)!;
+    expect(filesOf(codeRepo, node.sha)).toContain('lint.cache');
+  });
+
+  it('[ac:ac-tresc-commitu-kroku-niesie-wynik-kazd] the body carries the result of every check since the run\'s previous commit', async () => {
+    commands = [LINT, TYPES];
+    const started = await start(deps(agentChanges));
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    const node = commitsOf(codeRepo).find((c) => c.step === SAVE_PATH)!;
+    expect(node.body).toContain('Check lint (rounds[0]/verify): passed');
+    expect(node.body).toContain('Check types (rounds[0]/verify): passed');
+  });
+
+  it('[ac:ac-rola-piszaca-z-finished-bez-zmian-dos] [ac:ac-rola-piszaca-z-finished-i-confirmnoch] no file changed since the run\'s previous commit: the port `empty`, whose edge leads the run on without a commit and without `waiting`', async () => {
+    const started = await start(deps(() => {}));
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    expect(commitsOf(codeRepo).some((c) => c.step === SAVE_PATH)).toBe(false);
+    const file = runFile();
+    expect(file.waiting ?? null).toBeNull();
+    expect(file.nodes[SAVE_PATH]?.status).toBe('done');
+  });
+
+  it('[ac:ac-port-empty-wezla-commit-bez-krawedzi] the port `empty` without an edge is `waiting: no-changes` at the commit node', async () => {
+    const started = await start(deps(() => {}), ROUND_NO_EMPTY_EDGE);
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'no-changes' });
+    expect(commitsOf(codeRepo).some((c) => c.step === SAVE_PATH)).toBe(false);
+    expect(runFile().waiting).toMatchObject({ at: SAVE_PATH, reason: 'no-changes' });
+  });
+
+  it('[ac:ac-nieudany-commit-kroku-daje-waiting-un] a failed commit of the node is `waiting: unclear-state`', async () => {
+    const d = deps(agentChanges);
+    d.git = {
+      changedPaths,
+      commitPaths: async (root, opts) =>
+        opts.trailers[TRAILER_STEP] === SAVE_PATH ? { status: 'error', message: 'index.lock exists' } : projectlessGit.commitPaths(root, opts),
+    };
+    const started = await start(d);
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'unclear-state' });
+    expect(commitsOf(codeRepo).some((c) => c.step === SAVE_PATH)).toBe(false);
+    const file = runFile();
+    expect(file.waiting).toMatchObject({ at: SAVE_PATH, reason: 'unclear-state' });
+    expect(file.waiting?.question).toContain('index.lock exists');
   });
 });
 

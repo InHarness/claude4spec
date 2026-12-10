@@ -10,12 +10,11 @@ import { describe, expect, it } from 'vitest';
 import type { WorkflowRunFile } from '../../shared/workflow-runs.js';
 import { resolvePath, type WorkflowDescriptionEdge, type WorkflowDescriptionNode } from './description.js';
 import {
-  answerMaxRounds,
+  answerInstance,
   enterAt,
-  lastContextAgentBefore,
+  lastRepeatableBefore,
   leaveNode,
   loopMax,
-  repeatChecks,
   startWalk,
   type GraphWalk,
   type WalkDescription,
@@ -329,7 +328,7 @@ describe('graph walk — loop', () => {
     expect(w.file.cursor).toBe('rounds');
     expect(w.file.nodes.rounds).toEqual({ status: 'running', round: 1, repeats: 1 });
 
-    const p2 = node(answerMaxRounds(w, 'rounds'));
+    const p2 = node(answerInstance(w, 'rounds', { answer: 'go on', question: waiting.kind === 'waiting' ? waiting.question : '', reason: 'max-rounds' }));
     expect(p2.at).toBe('rounds[2]/review');
     expect(w.file.nodes.rounds).toEqual({ status: 'running', round: 2, repeats: 1 });
     expect(leaveNode(w, p2.at, 'next', { result: { ok: false } })).toMatchObject({ kind: 'waiting', reason: 'max-rounds' });
@@ -351,7 +350,7 @@ describe('graph walk — ports without an edge', () => {
     expect(step.kind === 'waiting' && step.question).toContain('test: test failed: 2 errors');
     expect(w.file.nodes.verify!.status).toBe('running');
     expect(w.file.cursor).toBe('verify');
-    expect(node(repeatChecks(w, 'verify')).at).toBe('verify');
+    expect(node(enterAt(w, 'verify')).at).toBe('verify');
     expect(node(leaveNode(w, 'verify', 'pass', { findings: [] })).at).toBe('save');
   });
 
@@ -387,7 +386,7 @@ describe('graph walk — ports without an edge', () => {
     const step = leaveNode(w, 'each[0]/save', 'empty');
     expect(step).toMatchObject({ kind: 'waiting', at: 'each[0]/save', reason: 'no-changes' });
     expect(w.file.nodes['each[0]/save']!.status).toBe('running');
-    const again = lastContextAgentBefore(w, 'each[0]/save');
+    const again = lastRepeatableBefore(w, 'each[0]/save');
     expect(again).toBe('each[0]/build');
     expect(node(enterAt(w, again!)).at).toBe('each[0]/build');
     expect(node(leaveNode(w, 'each[0]/build', 'next', { result: {} })).at).toBe('each[0]/save');

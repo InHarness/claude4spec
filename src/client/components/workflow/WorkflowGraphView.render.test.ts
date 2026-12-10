@@ -238,6 +238,17 @@ describe('ui-view workflow-graph (2.1.129, M70)', () => {
     expect(body.querySelector('[data-edge="build:done->check"]')).not.toBeNull();
   });
 
+  it('[entity:workflow-graph] 2.1.142: a node\'s label comes from the presentation its type declares in the registry of node types', async () => {
+    h.answer = { status: 200, body: described(NESTED) };
+    await render();
+    const label = (id: string) => node(id)!.querySelector<HTMLElement>('[data-node-label]')!.textContent;
+    expect(label('units')).toBe('forEach · unit');
+    expect(label('rounds')).toBe('loop');
+    expect(label('build')).toBe('context-agent · builder');
+    expect(label('check')).toBe('checks · check');
+    expect(label('finish')).toBe('end');
+  });
+
   it('[entity:workflow-graph] the arrow marker is defined once for the whole graph, and every edge — also in nested bodies — points at it', async () => {
     h.answer = { status: 200, body: described(NESTED) };
     await render();

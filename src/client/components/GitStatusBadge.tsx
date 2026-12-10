@@ -21,7 +21,7 @@ import { Popover } from '../host-ui-kit/overlay-feedback/Popover.js';
 import { toast } from '../ui/events.js';
 
 /**
- * M28 — sidebar git-status badge (slot `Nagłówek`). Mirrors `UserSection`'s fixed-block
+ * M28 — sidebar git-status badge (slot `Nagłówek`). Mirrors the (since removed) login bar's fixed-block
  * placement, but unlike it does NOT reserve a constant height when hidden:
  * most projects won't have git wired up, and an empty reserved block would be
  * more noise than signal for a solo dev.

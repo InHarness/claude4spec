@@ -19,6 +19,12 @@
  *    `commit` before `end` (in a `forEach` body: before the end of the
  *    iteration of that body or of an ancestor's).
  *
+ * 2.1.142 (M66 `t7abl151`, `ys98qkcz`): every place that depends on the type
+ * of a node reads the field of its entry in the registry of node types
+ * (`./node-types.ts`) — the schema fragment of the node, its ports and what a
+ * port without an edge does, its kind and container (body names, barrier), its
+ * tree effect and its static rules. No rule here names a type.
+ *
  * The project-dependent rules — `contextType`, the `args` keys and `planMode`
  * against the run project's context-type registry — are not here: the list
  * and the start check them in the run project (`./workflow-list.ts`).
@@ -27,8 +33,15 @@
  * workflow registry and by the description read of M70. No agent tool exposes it.
  * Pure functions: no I/O.
  */
-import { SELECTABLE_MODELS } from '../../core/agent/models.js';
 import { ARTIFACT_KIND_OF_ROOT_KIND } from '../services/artifact-registry.js';
+import {
+  nodeContainer,
+  nodeTreeEffect,
+  nodeTypeEntry,
+  nodeTypePorts,
+  registeredNodeTypes,
+  type WorkflowNodeContainer,
+} from './node-types.js';
 import {
   descriptionAllNodesPathProblems,
   descriptionNodeIdProblems,
@@ -50,12 +63,10 @@ type Errors = WorkflowDescriptionRuleError[];
 
 const ID_RE = /^[a-z][A-Za-z0-9]*$/;
 const KEBAB_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const PATH_RE = /^(input|run|settings|loop|nodes|previous\.nodes|all\.nodes|[a-z][A-Za-z0-9]*)(\.[A-Za-z0-9_-]+)+$|^\$(index|isLast|path)$/;
-const EFFORT_LEVELS = ['off', 'low', 'medium', 'high', 'max'];
-const EFFORT_SETTING_RE = /^\{\{settings\.[^}]+\}\}$/;
+const PATH_RE = /^\$?[a-z][A-Za-z0-9]*(\.[A-Za-z0-9_-]+)*$/;
+const PORT_RE = /^[a-z][a-z0-9-]*$/;
+const EDGE_MARKER_RE = /^@[a-z]+$/;
 const INPUT_KINDS = ['plans', 'briefs', 'patches'];
-const PORTS = ['next', 'pass', 'fail', 'true', 'false', 'exhausted', 'empty', 'answer', 'approve', 'reject'];
-const NODE_TYPES = ['context-agent', 'checks', 'branch', 'forEach', 'loop', 'commit', 'wait', 'end'] as const;
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const at = (base: string, key: string) => (base === '' ? key : `${base}.${key}`);
@@ -163,8 +174,8 @@ function edgesValue(errs: Errors, path: string, v: unknown): void {
     const p = `${path}[${i}]`;
     if (!objectShape(errs, p, e, ['from', 'port', 'to'], ['from', 'port', 'to'])) return;
     if ('from' in e) idValue(errs, at(p, 'from'), e.from);
-    if ('port' in e) enumValue(errs, at(p, 'port'), e.port, PORTS);
-    if ('to' in e && e.to !== '@break' && e.to !== '@continue') idValue(errs, at(p, 'to'), e.to);
+    if ('port' in e && (typeof e.port !== 'string' || !PORT_RE.test(e.port))) errs.push({ path: at(p, 'port'), message: `must be a port name ^[a-z][a-z0-9-]*$, got ${show(e.port)}` });
+    if ('to' in e && !(typeof e.to === 'string' && EDGE_MARKER_RE.test(e.to))) idValue(errs, at(p, 'to'), e.to);
   });
 }
 
@@ -180,75 +191,97 @@ function nodeValue(errs: Errors, path: string, v: unknown): void {
     errs.push({ path, message: 'must be an object with a type' });
     return;
   }
-  const type = v.type;
-  if (!(NODE_TYPES as readonly unknown[]).includes(type)) {
-    errs.push({ path: at(path, 'type'), message: `must be one of ${NODE_TYPES.map(show).join(', ')}, got ${show(type)}` });
+  const entry = nodeTypeEntry(v.type);
+  if (!entry) {
+    errs.push({ path: at(path, 'type'), message: `must be one of ${registeredNodeTypes().map(show).join(', ')}, got ${show(v.type)}` });
     return;
   }
-  switch (type) {
-    case 'context-agent': {
-      objectShape(errs, path, v, ['type', 'contextType', 'prompt', 'result'], ['type', 'contextType', 'args', 'planMode', 'model', 'effort', 'prompt', 'result']);
-      if ('contextType' in v && typeof v.contextType !== 'string') errs.push({ path: at(path, 'contextType'), message: 'must be a string' });
-      if ('args' in v) {
-        if (!isObj(v.args)) errs.push({ path: at(path, 'args'), message: 'must be an object' });
-        else {
-          for (const [k, a] of Object.entries(v.args)) {
-            if (!ID_RE.test(k)) errs.push({ path: at(path, `args.${k}`), message: 'is not a key ^[a-z][A-Za-z0-9]*$' });
-            templateValue(errs, at(path, `args.${k}`), a);
-          }
-        }
+  // The branch of `$defs/node` for the entry: its fragment, `type` added by the envelope.
+  const { type: _type, ...fields } = v;
+  schemaValue(errs, path, fields, entry.fragment);
+}
+
+/** The shared definitions of the envelope a fragment may point at (`#/$defs/<name>`). */
+const ENVELOPE_DEFS: Readonly<Record<string, (errs: Errors, path: string, v: unknown) => void>> = {
+  id: idValue,
+  kebab: kebabValue,
+  path: pathValue,
+  template: templateValue,
+  predicate: predicateValue,
+  body: bodyValue,
+};
+
+const JSON_TYPE_CHECKS: Readonly<Record<string, (v: unknown) => boolean>> = {
+  object: isObj,
+  array: Array.isArray,
+  string: (v) => typeof v === 'string',
+  integer: (v) => Number.isInteger(v),
+  number: (v) => typeof v === 'number',
+  boolean: (v) => typeof v === 'boolean',
+  null: (v) => v === null,
+};
+
+/**
+ * `v` against a schema fragment of a node type's card: the subset of JSON
+ * Schema the cards use — `$ref` to a shared definition of the envelope,
+ * `anyOf`, `const`, `enum`, `type`, `pattern`, `minLength`, `minimum`,
+ * `items`, `required`, `properties`, `additionalProperties`, `propertyNames`.
+ */
+function schemaValue(errs: Errors, path: string, v: unknown, schema: Readonly<Record<string, unknown>>): void {
+  if (typeof schema.$ref === 'string') {
+    const def = schema.$ref.replace(/^#\/\$defs\//, '');
+    const check = ENVELOPE_DEFS[def];
+    if (check) check(errs, path, v);
+    else errs.push({ path, message: `refers to ${schema.$ref}, which is not a definition of the envelope` });
+    return;
+  }
+  if (Array.isArray(schema.anyOf)) {
+    const ok = schema.anyOf.some((alt) => {
+      const e: Errors = [];
+      schemaValue(e, path, v, alt as Record<string, unknown>);
+      return e.length === 0;
+    });
+    if (!ok) errs.push({ path, message: `matches none of its allowed forms, got ${show(v)}` });
+    return;
+  }
+  if ('const' in schema && v !== schema.const) {
+    errs.push({ path, message: `must be ${show(schema.const)}, got ${show(v)}` });
+    return;
+  }
+  if (Array.isArray(schema.enum)) {
+    enumValue(errs, path, v, schema.enum);
+    return;
+  }
+  const types = schema.type === undefined ? [] : Array.isArray(schema.type) ? (schema.type as string[]) : [schema.type as string];
+  if (types.length > 0 && !types.some((t) => JSON_TYPE_CHECKS[t]?.(v))) {
+    errs.push({ path, message: `must be ${types.map((t) => (t === 'object' || t === 'array' || t === 'integer' ? `an ${t}` : `a ${t}`)).join(' or ')}` });
+    return;
+  }
+  if (typeof v === 'string') {
+    if (typeof schema.minLength === 'number' && v.length < schema.minLength) errs.push({ path, message: 'must be a non-empty string' });
+    if (typeof schema.pattern === 'string' && !new RegExp(schema.pattern).test(v)) errs.push({ path, message: `must match ${schema.pattern}, got ${show(v)}` });
+  }
+  if (typeof v === 'number' && typeof schema.minimum === 'number' && v < schema.minimum) errs.push({ path, message: `must be ≥ ${schema.minimum}, got ${v}` });
+  if (Array.isArray(v) && isObj(schema.items)) {
+    const items = schema.items;
+    v.forEach((item, i) => schemaValue(errs, `${path}[${i}]`, item, items));
+  }
+  if (isObj(v)) {
+    const required = Array.isArray(schema.required) ? (schema.required as string[]) : [];
+    for (const key of required) if (!(key in v)) errs.push({ path: at(path, key), message: 'is required' });
+    const properties = isObj(schema.properties) ? schema.properties : {};
+    for (const [key, value] of Object.entries(v)) {
+      const p = at(path, key);
+      if (isObj(schema.propertyNames)) {
+        const e: Errors = [];
+        schemaValue(e, p, key, schema.propertyNames);
+        if (e.length > 0) errs.push({ path: p, message: `is not an allowed key (${e[0]!.message})` });
       }
-      if ('planMode' in v && typeof v.planMode !== 'boolean') errs.push({ path: at(path, 'planMode'), message: 'must be a boolean' });
-      if ('model' in v && typeof v.model !== 'string') errs.push({ path: at(path, 'model'), message: 'must be a string' });
-      if ('effort' in v && !(EFFORT_LEVELS.includes(v.effort as string) || (typeof v.effort === 'string' && EFFORT_SETTING_RE.test(v.effort)))) {
-        errs.push({ path: at(path, 'effort'), message: `must be one of ${EFFORT_LEVELS.join(', ')} or {{settings.<key>}}, got ${show(v.effort)}` });
-      }
-      if ('prompt' in v) templateValue(errs, at(path, 'prompt'), v.prompt);
-      if ('result' in v && !isObj(v.result)) errs.push({ path: at(path, 'result'), message: 'must be an object (the JSON Schema of the result)' });
-      break;
+      const own = properties[key];
+      if (isObj(own)) schemaValue(errs, p, value, own);
+      else if (schema.additionalProperties === false) errs.push({ path: p, message: 'is not a property of the schema' });
+      else if (isObj(schema.additionalProperties)) schemaValue(errs, p, value, schema.additionalProperties);
     }
-    case 'checks':
-      objectShape(errs, path, v, ['type', 'kind'], ['type', 'kind']);
-      if ('kind' in v) kebabValue(errs, at(path, 'kind'), v.kind);
-      break;
-    case 'branch':
-      objectShape(errs, path, v, ['type', 'predicate'], ['type', 'predicate']);
-      if ('predicate' in v) predicateValue(errs, at(path, 'predicate'), v.predicate);
-      break;
-    case 'forEach':
-      objectShape(errs, path, v, ['type', 'items', 'as', 'body'], ['type', 'items', 'as', 'where', 'body']);
-      if ('items' in v) pathValue(errs, at(path, 'items'), v.items);
-      if ('as' in v) idValue(errs, at(path, 'as'), v.as);
-      if ('where' in v) predicateValue(errs, at(path, 'where'), v.where);
-      if ('body' in v) bodyValue(errs, at(path, 'body'), v.body);
-      break;
-    case 'loop':
-      objectShape(errs, path, v, ['type', 'max', 'body'], ['type', 'max', 'body']);
-      if ('max' in v) {
-        const max = v.max;
-        const ok = (Number.isInteger(max) && (max as number) >= 0) || (typeof max === 'string' && max.startsWith('settings.'));
-        if (!ok) errs.push({ path: at(path, 'max'), message: `must be an integer ≥ 0 or a path settings.<key>, got ${show(max)}` });
-      }
-      if ('body' in v) bodyValue(errs, at(path, 'body'), v.body);
-      break;
-    case 'commit':
-      objectShape(errs, path, v, ['type', 'subject'], ['type', 'subject', 'exceptKinds']);
-      if ('subject' in v) templateValue(errs, at(path, 'subject'), v.subject);
-      if ('exceptKinds' in v) {
-        if (!Array.isArray(v.exceptKinds)) errs.push({ path: at(path, 'exceptKinds'), message: 'must be a list' });
-        else v.exceptKinds.forEach((k, i) => kebabValue(errs, `${at(path, 'exceptKinds')}[${i}]`, k));
-      }
-      break;
-    case 'wait':
-      objectShape(errs, path, v, ['type', 'reason', 'question'], ['type', 'reason', 'question', 'gate']);
-      if ('reason' in v) kebabValue(errs, at(path, 'reason'), v.reason);
-      if ('question' in v) templateValue(errs, at(path, 'question'), v.question);
-      if ('gate' in v && typeof v.gate !== 'boolean') errs.push({ path: at(path, 'gate'), message: 'must be a boolean' });
-      break;
-    case 'end':
-      objectShape(errs, path, v, ['type'], ['type', 'reason']);
-      if ('reason' in v) kebabValue(errs, at(path, 'reason'), v.reason);
-      break;
   }
 }
 
@@ -323,40 +356,31 @@ function containerPath(containers: readonly string[]): string {
   return containers.length === 0 ? '' : `${descriptionNodePath(containers.slice(0, -1), containers[containers.length - 1]!)}.body`;
 }
 
-/** The ports of a node's type (M66 `qkwk4tui`). */
+/** The ports of a node — the ports of its type's entry in the registry of node types (M66 `t7abl151`). */
 export function nodePorts(node: WorkflowDescriptionNode): readonly string[] {
-  switch (node.type) {
-    case 'context-agent':
-    case 'forEach':
-      return ['next'];
-    case 'checks':
-      return ['pass', 'fail'];
-    case 'branch':
-      return ['true', 'false'];
-    case 'loop':
-      return ['next', 'exhausted'];
-    case 'commit':
-      return ['next', 'empty'];
-    case 'wait':
-      return node.gate === true ? ['approve', 'reject'] : ['answer'];
-    case 'end':
-      return [];
-  }
+  return nodeTypePorts(node).map((p) => p.name);
 }
+
+type ContainerBody = Pick<WorkflowDescriptionBody, 'entry' | 'nodes' | 'edges'>;
 
 interface Container {
   containers: readonly string[];
-  /** The kind of the container: the top level, or the body of a `forEach` / `loop`. */
-  kind: 'top' | 'forEach' | 'loop';
-  body: Pick<WorkflowDescriptionBody, 'entry' | 'nodes' | 'edges'>;
+  /** The container of the type whose body this is; `null` — the top level. */
+  container: WorkflowNodeContainer | null;
+  body: ContainerBody;
+}
+
+/** The body of a container node, read from the body field of its type's entry. */
+function bodyOf(node: WorkflowDescriptionNode, container: WorkflowNodeContainer): ContainerBody {
+  const body = (node as unknown as Record<string, ContainerBody>)[container.bodyField]!;
+  return { entry: body.entry, nodes: body.nodes, edges: body.edges ?? [] };
 }
 
 function containersOf(desc: WorkflowDescription): Container[] {
-  const out: Container[] = [{ containers: [], kind: 'top', body: { entry: desc.entry, nodes: desc.nodes, edges: desc.edges ?? [] } }];
+  const out: Container[] = [{ containers: [], container: null, body: { entry: desc.entry, nodes: desc.nodes, edges: desc.edges ?? [] } }];
   for (const { id, node, containers } of describedNodes(desc)) {
-    if (node.type === 'forEach' || node.type === 'loop') {
-      out.push({ containers: [...containers, id], kind: node.type, body: { entry: node.body.entry, nodes: node.body.nodes, edges: node.body.edges ?? [] } });
-    }
+    const container = nodeContainer(node);
+    if (container) out.push({ containers: [...containers, id], container, body: bodyOf(node, container) });
   }
   return out;
 }
@@ -364,7 +388,7 @@ function containersOf(desc: WorkflowDescription): Container[] {
 /** Edges, ports, `@break` / `@continue`, `entry` and acyclicity of every container. */
 function graphErrors(desc: WorkflowDescription): Errors {
   const errs: Errors = [];
-  for (const { containers, kind, body } of containersOf(desc)) {
+  for (const { containers, container, body } of containersOf(desc)) {
     const cp = containerPath(containers);
     const ids = new Set(Object.keys(body.nodes));
     if (!ids.has(body.entry)) errs.push({ path: at(cp, 'entry'), message: `names ${show(body.entry)}, which is not a node of this container` });
@@ -376,8 +400,10 @@ function graphErrors(desc: WorkflowDescription): Errors {
       else if (!nodePorts(from).includes(e.port)) {
         errs.push({ path: at(ep, 'port'), message: `${show(e.port)} is not a port of node ${e.from} of type ${from.type} (ports: ${nodePorts(from).join(', ') || 'none'})` });
       }
-      if (e.to === '@break' || e.to === '@continue') {
-        if (kind !== 'loop') errs.push({ path: at(ep, 'to'), message: `${e.to} stands only in the body of a loop` });
+      if (EDGE_MARKER_RE.test(e.to)) {
+        if (!container?.edgeMarkers.includes(e.to)) {
+          errs.push({ path: at(ep, 'to'), message: `${e.to} is not an edge marker of ${containers.length === 0 ? 'the top level' : `the body of ${containers.join('/')}`}` });
+        }
       } else if (!ids.has(e.to)) errs.push({ path: at(ep, 'to'), message: `names ${show(e.to)}, which is not a node of this container` });
       else if (from) next.get(e.from)!.push(e.to);
     });
@@ -440,28 +466,29 @@ function inputErrors(desc: WorkflowDescription): Errors {
   );
 }
 
-/** `model` of every `context-agent`: an alias of the server or `{{settings.<key>}}`. */
-function modelErrors(desc: WorkflowDescription): Errors {
+/** The static rules of every node's type that are not checked against the run project (M66 `t7abl151`). */
+function nodeTypeRuleErrors(desc: WorkflowDescription): Errors {
   const errs: Errors = [];
   for (const { id, node, containers } of describedNodes(desc)) {
-    if (node.type !== 'context-agent' || node.model === undefined) continue;
-    if (/^\{\{\s*settings\.[^}]+\}\}$/.test(node.model)) continue;
-    if (!(SELECTABLE_MODELS as readonly string[]).includes(node.model)) {
-      errs.push({ path: `${descriptionNodePath(containers, id)}.model`, message: `${show(node.model)} is not a model alias of the server (${SELECTABLE_MODELS.join(', ')})` });
+    const entry = nodeTypeEntry(node.type);
+    if (!entry) continue;
+    const base = descriptionNodePath(containers, id);
+    for (const rule of entry.staticRules) {
+      if (rule.againstProject) continue;
+      for (const e of rule.check(node as unknown as Readonly<Record<string, unknown>>)) errs.push({ path: at(base, e.path), message: e.message });
     }
   }
   return errs;
 }
 
 /**
- * Every path through a `context-agent` without plan mode or through `checks`
- * reaches a `commit` before `end`; in a `forEach` body before the end of the
- * iteration of that body or of an ancestor's. A container whose body can end
- * with uncommitted work counts, in its parent, as a node that leaves work.
+ * Every path through a node that changes the tree (field Drzewo of its type)
+ * passes a node that commits the tree before it reaches a node of kind `end`;
+ * in the body of a container whose end of a pass is a barrier — before the end
+ * of the pass of that body or of an ancestor's. A container whose body can end
+ * with uncommitted work counts, in its parent, as a node that leaves work. A
+ * port whose missing edge makes the run wait (M66 `k9w6q5f0`) stops the path.
  */
-/** The ports whose missing edge is a `waiting` of the engine, not the end of the container (M66 `k9w6q5f0`). */
-const WAITING_PORTS_WITHOUT_EDGE: ReadonlySet<string> = new Set(['fail', 'exhausted', 'empty']);
-
 function commitErrors(desc: WorkflowDescription): Errors {
   const errs: Errors = [];
   const pathOfNode = new Map<string, string>();
@@ -476,22 +503,23 @@ function commitErrors(desc: WorkflowDescription): Errors {
 
   /**
    * The node whose uncommitted work can leave the container, or `null`.
-   * `underForEach` — some ancestor of the container is a `forEach`, whose
-   * iteration still has to take that work; a `forEach` with no `forEach`
-   * ancestor is where uncommitted work of its body is reported.
+   * `underBarrier` — some ancestor of the container is a barrier container,
+   * whose pass still has to take that work; a barrier container with no
+   * barrier ancestor is where uncommitted work of its body is reported.
    */
-  const walk = (containers: readonly string[], kind: Container['kind'], body: Container['body'], underForEach: boolean): string | null => {
+  const walk = (containers: readonly string[], own: WorkflowNodeContainer | null, body: ContainerBody, underBarrier: boolean): string | null => {
     const nodes = body.nodes;
     const edgeOf = new Map<string, string>();
     for (const e of body.edges ?? []) edgeOf.set(`${e.from}\u0000${e.port}`, e.to);
     // The dirty source a container node leaves when its body ends uncommitted.
     const containerDirty = new Map<string, string | null>();
     for (const [id, node] of Object.entries(nodes)) {
-      if (node.type === 'forEach' || node.type === 'loop') {
+      const container = nodeContainer(node);
+      if (container) {
         const inner = [...containers, id];
-        const leaves = walk(inner, node.type, node.body, underForEach || node.type === 'forEach');
-        if (leaves !== null && node.type === 'forEach' && !underForEach) {
-          report(leaves, `node ${leaves} leaves changes that no commit takes before the end of the iteration of forEach ${id}`);
+        const leaves = walk(inner, container, bodyOf(node, container), underBarrier || container.barrier);
+        if (leaves !== null && container.barrier && !underBarrier) {
+          report(leaves, `node ${leaves} leaves changes that no commit takes before the end of the iteration of ${node.type} ${id}`);
           containerDirty.set(id, null);
         } else containerDirty.set(id, leaves);
       }
@@ -506,23 +534,23 @@ function commitErrors(desc: WorkflowDescription): Errors {
       seen.add(key);
       const node = nodes[id];
       if (!node) continue;
+      const effect = nodeTreeEffect(node);
       let after = dirty;
-      if (node.type === 'commit') after = null;
-      else if ((node.type === 'context-agent' && node.planMode !== true) || node.type === 'checks') after = id;
-      else if (node.type === 'forEach' || node.type === 'loop') after = containerDirty.get(id) ?? dirty;
-      if (node.type === 'end') {
+      if (effect === 'commits') after = null;
+      else if (effect === 'changes') after = id;
+      else if (containerDirty.has(id)) after = containerDirty.get(id) ?? dirty;
+      if (nodeTypeEntry(node.type)?.kind === 'end') {
         if (dirty !== null) report(dirty, `node ${dirty} leaves changes on a path that reaches end ${id} without a commit`);
         continue;
       }
-      for (const port of nodePorts(node)) {
-        const to = edgeOf.get(`${id}\u0000${port}`);
-        // M66 `k9w6q5f0`: `fail` of `checks`, `exhausted` of `loop` and `empty` of `commit` without
-        // an edge make the run wait (checks-failed, max-rounds, no-changes): the path stops there
+      for (const port of nodeTypePorts(node)) {
+        const to = edgeOf.get(`${id}\u0000${port.name}`);
+        // M66 `k9w6q5f0`: a port whose missing edge makes the run wait: the path stops there
         // and never leaves the container, so it carries no work out of it.
-        if (to === undefined && WAITING_PORTS_WITHOUT_EDGE.has(port)) continue;
-        if (to === undefined || to === '@break' || to === '@continue') {
+        if (to === undefined && port.withoutEdge.kind === 'waiting') continue;
+        if (to === undefined || EDGE_MARKER_RE.test(to)) {
           if (after !== null && exitDirty === null) exitDirty = after;
-          if (after !== null && kind === 'top') report(after, `node ${after} leaves changes on a path that ends the run without a commit`);
+          if (after !== null && own === null) report(after, `node ${after} leaves changes on a path that ends the run without a commit`);
           continue;
         }
         stack.push({ id: to, dirty: after });
@@ -530,7 +558,7 @@ function commitErrors(desc: WorkflowDescription): Errors {
     }
     return exitDirty;
   };
-  walk([], 'top', { entry: desc.entry, nodes: desc.nodes, edges: desc.edges ?? [] }, false);
+  walk([], null, { entry: desc.entry, nodes: desc.nodes, edges: desc.edges ?? [] }, false);
   return errs;
 }
 
@@ -577,7 +605,7 @@ export function validateWorkflowDescription(raw: unknown): WorkflowDescriptionRu
     ...inputErrors(desc),
     ...graphErrors(desc),
     ...pathRuleErrors(desc),
-    ...modelErrors(desc),
+    ...nodeTypeRuleErrors(desc),
     ...commitErrors(desc),
   ];
 }

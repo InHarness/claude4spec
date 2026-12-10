@@ -10,30 +10,38 @@
  * release marker or a draft's copy (M66 `1pt9rpzs`) — and nothing else: the
  * walk of `./graph-walk.ts` moves the one active instance through the graph
  * and keeps `cursor` and `nodes` in step with every move (each move is written
- * to the run file at once); the loop runs the nodes the walk stops at:
+ * to the run file at once); the loop runs the nodes the walk stops at.
  *
- *  - **`context-agent`** — a workflow sub-thread of the run's workflow thread,
- *    pinned `{ runPath, node, path }`, with the node's rendered prompt; the
- *    result comes only through `submit_result`. A turn without a valid result
- *    gets at most {@link MAX_NUDGES} nudges, then a fresh sub-thread; after
- *    {@link MAX_ATTEMPTS} attempts (or `stopped-early`s) `waiting:
- *    no-valid-result`. A question of the agent aborts its turn and writes
- *    `waiting: role-question`.
- *  - **`checks`** — the commands of the node's `kind` from the run's command
- *    set (`settings.commands`), one after another (M66 `rj12047l`).
- *  - **`commit`** — the files changed since the run's last commit and the run
- *    file; no file a context agent changed — the port `empty` (M66 `g7e2ozoz`).
- *  - **`wait`** — `waiting` with the node's `reason` and its rendered
- *    `question`; the answer is the node's data `{ answer }` and, with `gate`,
- *    picks the port `approve` or `reject` ({@link gateAnswerPort}).
- *  - **`end`** — the closing (M66 `st109le9`): `done: true`, `endReason` from
- *    the node's `reason`, the close commit of the run file alone. The end of
- *    the top-level graph through a port without an edge closes the same way,
- *    without a reason.
+ * 2.1.142 (M66 `t7abl151`, `1juyomaa`): the loop names no node type. It runs
+ * every instance through the executor of its type's entry
+ * (`./node-types.ts`, {@link runNode}) and gives it the engine's services —
+ * the node sub-thread for a type with the trait `opensSubthread`, „commit the
+ * scope”, the run of a project command; what it does around an instance
+ * (the node precondition, the snapshot of the tree, the answer's block, the
+ * fresh sub-thread after a restart, the effect of an answer) reads the entry.
+ * On a stop it interrupts the running instance through its executor. What
+ * the types do is their cards' (M71, M72, M73); the engine's services:
  *
- * Every `waiting` — of a `wait` node, of a port without an edge
- * (`checks-failed`, `max-rounds`, `no-changes`) or an engine reason — is
- * committed at once, the run file alone in its durable layer
+ *  - **the node sub-thread** (M66 `4wjznbrz`) — a workflow sub-thread of the
+ *    run's workflow thread, pinned `{ runPath, node, path }`, opened with what
+ *    the executor gave; the result comes only through `submit_result`. A turn
+ *    without a valid result gets at most {@link MAX_NUDGES} nudges, then a
+ *    fresh sub-thread; after {@link MAX_ATTEMPTS} attempts (or
+ *    `stopped-early`s) the executor gets no result. A question of the agent
+ *    aborts its turn and goes back to the executor; the reason of the
+ *    `waiting` is the type's.
+ *  - **„commit the scope”** (M66 `g7e2ozoz`) — the files changed since the
+ *    run's last commit and the run file; no file an instance with a
+ *    sub-thread changed — no commit.
+ *  - **the run of a project command** (M68) — killable, its result noted for
+ *    the body of the next commit.
+ *  - **the closing** (M66 `st109le9`) — an instance of the kind `end`:
+ *    `done: true`, `endReason` from the end reason its executor gave, the
+ *    close commit of the run file alone. The end of the top-level graph
+ *    through a port without an edge closes the same way, without a reason.
+ *
+ * Every `waiting` — a reason a type contributes (its executor's, or of a port
+ * without an edge) or the engine's own `unclear-state` — is committed at once, the run file alone in its durable layer
  * ({@link commitWaiting}). Every answer enters `decisions[]`, and its effect
  * follows its reason ({@link answerWaiting}); an answer on a tree without the
  * working layer (another machine, the next Remote Run) repeats from its start
@@ -51,7 +59,9 @@
  * refusal `WORKFLOW_HEAD_MOVED`, `./start.ts`).
  *
  * The run file carries no thread id and no commit SHA (M66 `h1ln6guh`). After
- * a server restart every `context-agent` instance starts in a fresh sub-thread.
+ * a server restart every instance with a node sub-thread starts in a fresh one.
+ * The value of the context-type registry and the opening of a sub-thread come
+ * from the executor of its type (M66 `8icfbtzp`); the loop names no value.
  *
  * 2.1.134 (M66 `vhzwphy5`, `0xhb15qq`): the loop alone writes the run file,
  * through the content-write primitive — the record store of the
@@ -75,30 +85,39 @@ import {
   TRAILER_DONE,
   TRAILER_STEP,
   TRAILER_WORKFLOW_RUN,
-  WORKFLOW_ENGINE_WAITING_REASONS,
-  type WorkflowFinding,
   type WorkflowInstancePath,
   type WorkflowRunFile,
   type WorkflowStepPin,
 } from '../../shared/workflow-runs.js';
-import { runCommandSet } from '../implementations/run-commands.js';
 import { CHECK_COMMAND_NOT_FOUND, runCheck as defaultRunCheck, type CheckRunResult, type RunCheckOptions } from './check-runner.js';
 import { projectlessGit, type GitServiceProjectless } from '../services/git.js';
 import type { CreateWorkflowThreadInput, OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../services/server-turn.js';
 import type { WorkflowDeclaration, WorkflowStartContext } from './declaration.js';
-import { renderTemplate, type WorkflowDescription, type WorkflowDescriptionNode } from './description.js';
+import type { WorkflowDescription, WorkflowDescriptionNode } from './description.js';
 import {
-  answerMaxRounds,
+  answerInstance,
+  applyNodeOutcome,
+  decisionContextAt,
   enterAt,
-  lastContextAgentBefore,
+  lastRepeatableBefore,
   leaveNode,
   nodeAt,
-  repeatChecks,
   startWalk,
   type GraphWalk,
   type WalkDescription,
   type WalkStep,
 } from './graph-walk.js';
+import {
+  ENGINE_WAITING_REASON,
+  nodeTreeEffect,
+  nodeTypeEntry,
+  nodeTypePorts,
+  type WorkflowNodeOutcome,
+  type WorkflowNodeServices,
+  type WorkflowNodeTypeEntry,
+  type WorkflowSubthreadOpening,
+  type WorkflowSubthreadOutcome,
+} from './node-types.js';
 import {
   commitScopePaths,
   filesChangedSince,
@@ -143,62 +162,22 @@ import {
 
 /** A turn without a valid result gets at most this many nudges in the same sub-thread (M66 `4wjznbrz`). */
 export const MAX_NUDGES = 2;
-/** Attempts of one `context-agent` instance (fresh sub-threads without a valid result, or `stopped-early`) before `waiting: no-valid-result`. */
+/** Attempts of one instance with a node sub-thread (fresh sub-threads without a valid result, or `stopped-early`) before the service hands the executor no result (M66 `4wjznbrz`). */
 export const MAX_ATTEMPTS = 3;
 /** `answeredBy` of a person's answer in `decisions[]`. */
 export const ANSWERED_BY_USER = 'user';
 
-/**
- * 2.1.122 (M66 `2cfcivj6`, `qkwk4tui`): the first words of an answer to a gate that choose its
- * port `reject` (`Reject.`, `Nie, zatrzymaj przebieg`, `no, stop here please`).
- */
-export const GATE_REJECT_ANSWERS: readonly string[] = ['reject', 'rejected', 'stop', 'no', 'nope', 'nie', 'odrzuć', 'odrzucam', 'odrzucone', 'zatrzymaj', 'stój', 'koniec', 'zakończ', 'end', 'abort', 'cancel'];
-
-/** The first words of an answer to a gate that choose its port `approve` (`approve`, `go on`, `Tak, dalej`). */
-export const GATE_APPROVE_ANSWERS: readonly string[] = ['approve', 'approved', 'yes', 'y', 'ok', 'okay', 'go', 'continue', 'proceed', 'tak', 'dalej', 'kontynuuj', 'wdrażaj', 'zatwierdzam', 'zgoda', 'akceptuję'];
-
-/** What a gate's question says about its two answers. */
-export const GATE_ANSWER_HINT = 'Answer `approve` to go on, or `reject` to take the other way.';
-
-/**
- * The port an answer to a `wait` node with `gate: true` picks, from its first word (any case,
- * punctuation aside): `reject`, `approve`, or `null` when the answer is neither — the gate then
- * asks again instead of guessing, so a refusal in other words never goes on silently.
- */
-export function gateAnswerPort(answer: string): 'approve' | 'reject' | null {
-  const first = answer.trim().toLowerCase().split(/[\s,.;:!?()"'`—–-]+/u).find((w) => w !== '') ?? '';
-  if (GATE_REJECT_ANSWERS.includes(first)) return 'reject';
-  if (GATE_APPROVE_ANSWERS.includes(first)) return 'approve';
-  return null;
-}
-
-/** Whether an answer to a gate picks its port `reject`. */
-export function isGateRejection(answer: string): boolean {
-  return gateAnswerPort(answer) === 'reject';
-}
-
-const GATE_UNCLEAR_PREFIX = /^The answer [\s\S]*? neither approves nor rejects the gate\. /;
-
-/** The question of a gate asked again after an answer that is neither `approve` nor `reject`. */
-export function gateQuestionAgain(question: string, answer: string): string {
-  return `The answer ${JSON.stringify(answer.trim())} neither approves nor rejects the gate. ${question.replace(GATE_UNCLEAR_PREFIX, '')}`;
-}
+// 2.1.142 (M66 `1juyomaa`): the gate answers are the `wait` type's executor's (`./node-types.ts`).
+export { GATE_ANSWER_HINT, GATE_APPROVE_ANSWERS, GATE_REJECT_ANSWERS, gateAnswerPort, gateQuestionAgain, isGateRejection } from './node-types.js';
 
 /**
  * M66 `2cfcivj6`: the block the engine adds to the prompt of the first
- * `context-agent` that runs after an answer to an engine reason — the question
- * and the answer. There is no placeholder of the answer in the prompts.
+ * instance whose type has the trait `acceptsAnswer` that runs after an answer
+ * its type does not take as the instance's data — the question and the
+ * answer. There is no placeholder of the answer in the prompts.
  */
 export function engineAnswerBlock(question: string, answer: string): string {
   return `The run waited with this question:\n${question}\n\nThe person's answer:\n${answer}`;
-}
-
-/**
- * M66 `2cfcivj6`: the reason of the `waiting` an agent's question writes — always
- * `role-question`: a workflow has no reasons of its own outside its `wait` nodes.
- */
-export function roleQuestionReason(_workflow: unknown, _question: string): 'role-question' {
-  return 'role-question';
 }
 
 const NUDGE =
@@ -268,7 +247,7 @@ export interface StartedWorkflowRun {
 /**
  * What the process remembers about runs between their exits (lifetime
  * `proces`): the error a run stopped on — its report then reads `failed`. A
- * restart forgets it. The snapshot before a `context-agent` instance is not
+ * restart forgets it. The snapshot before an instance with a sub-thread is not
  * here but in the run file's working layer (`instanceSnapshot`, M66
  * `vhzwphy5`, `surkms5e`), so a resume after a restart of the server reads it.
  */
@@ -398,55 +377,51 @@ export class NodeWaiting extends Error {
   }
 }
 
-type WaitNode = Extract<WorkflowDescriptionNode, { type: 'wait' }>;
-
-/**
- * M66 `2cfcivj6`, `qkwk4tui`: the `waiting` a `wait` node writes — its
- * `reason` and its `question` rendered at the instance; a gate's question
- * also names its two answers.
- */
-export function waitNodeWaiting(walk: Pick<GraphWalk, 'description' | 'file'>, at: WorkflowInstancePath, node: WaitNode): { reason: string; question: string } {
-  const question = renderTemplate(node.question, { description: walk.description, file: walk.file, at }).trim();
-  return { reason: node.reason, question: node.gate ? `${question} ${GATE_ANSWER_HINT}`.trim() : question };
-}
-
-/**
- * M66 `2cfcivj6`: the answer to a `wait` node — its data `{ answer }`, and the
- * port `answer`, or with `gate: true` `approve` / `reject`. An answer to a gate
- * that is neither asks the same gate again.
- */
-export function takeWaitAnswer(walk: GraphWalk, at: WorkflowInstancePath, node: WaitNode, answer: string, question: string): LoopStep {
-  if (node.gate) {
-    const port = gateAnswerPort(answer);
-    if (port === null) return { kind: 'ask', at, reason: node.reason, question: gateQuestionAgain(question, answer) };
-    return leaveNode(walk, at, port, { result: { answer } });
-  }
-  return leaveNode(walk, at, 'answer', { result: { answer } });
+/** A kept answer to the own `waiting` of an instance, taken by its executor when the walk reaches it again. */
+export interface KeptAnswer {
+  at: WorkflowInstancePath;
+  answer: string;
+  question: string;
+  reason: string;
 }
 
 /** What an answer does to the loop besides its first move. */
 export interface AnsweredWaiting {
-  /** The block for the prompt of the first `context-agent` after the answer; `null` after a `wait` node's answer. */
+  /** The block appended to the next turn of an instance whose type has the trait `acceptsAnswer`; `null` after an answer the executor took. */
   promptBlock: string | null;
   /** `unclear-state`: the current tree and HEAD are taken as expected once. */
   acceptState: boolean;
-  /** A `wait` node's answer kept until the walk comes back to its instance (a repeated iteration). */
-  waitAnswer: { at: WorkflowInstancePath; answer: string; question: string } | null;
+  /** An answer to an instance's own `waiting` kept until the walk comes back to its instance (a repeated iteration). */
+  waitAnswer: KeptAnswer | null;
   /** The first move of the walk after the answer. */
   move: () => LoopStep;
 }
 
-function isEngineReason(reason: string): boolean {
-  return (WORKFLOW_ENGINE_WAITING_REASONS as readonly string[]).includes(reason);
-}
+/**
+ * The effect of an answer to the `waiting` with `reason` at `at`, by the
+ * entry of the instance's type (M66 `t7abl151`, `2cfcivj6`):
+ *  - `engine` — the engine's own reason: the instance repeats;
+ *  - a port of the type whose `waiting` has the reason — that port's `onAnswer`;
+ *  - a reason the type contributes otherwise — the instance starts anew;
+ *  - the instance's own `waiting` — its executor takes the answer (`executor`), or the instance repeats.
+ */
+type AnswerEffect = { kind: 'engine' } | { kind: 'port'; onAnswer: 'repeat-instance' | 'repeat-repeatable-before' | 'executor' } | { kind: 'type-reason' } | { kind: 'own'; executor: boolean };
 
-function waitNodeAt(walk: Pick<GraphWalk, 'description'>, at: WorkflowInstancePath): WaitNode | null {
+function answerEffectAt(walk: Pick<GraphWalk, 'description'>, at: WorkflowInstancePath, reason: string): AnswerEffect {
+  if (reason === ENGINE_WAITING_REASON) return { kind: 'engine' };
+  let node: WorkflowDescriptionNode;
   try {
-    const node = nodeAt(walk.description, at);
-    return node.type === 'wait' ? node : null;
+    node = nodeAt(walk.description, at);
   } catch {
-    return null;
+    return { kind: 'engine' };
   }
+  const entry = nodeTypeEntry(node.type);
+  if (!entry) return { kind: 'engine' };
+  for (const p of nodeTypePorts(node)) {
+    if (p.withoutEdge.kind === 'waiting' && p.withoutEdge.waitingReason === reason) return { kind: 'port', onAnswer: p.withoutEdge.onAnswer };
+  }
+  if (entry.waitingReasons.includes(reason)) return { kind: 'type-reason' };
+  return { kind: 'own', executor: entry.executor.answer !== undefined };
 }
 
 /**
@@ -458,7 +433,7 @@ function reenter(walk: GraphWalk, at: WorkflowInstancePath): LoopStep {
   const state = walk.file.nodes[at];
   if (state?.status === 'done') {
     try {
-      if (nodeAt(walk.description, at).type !== 'end') return { kind: 'end' };
+      if (nodeTypeEntry(nodeAt(walk.description, at).type)?.kind !== 'end') return { kind: 'end' };
     } catch {
       // A path out of the description: enter it and let the walk refuse it.
     }
@@ -474,20 +449,21 @@ function fromCursor(walk: GraphWalk): LoopStep {
 /**
  * M66 `2cfcivj6`: the answer to the run's `waiting`. It enters `decisions[]`,
  * `waiting` is cleared, and the effect follows the reason:
- *  - a `wait` node — the answer is its data and picks its port ({@link takeWaitAnswer});
- *  - `max-rounds` — the loop's count of repeats is reset and it starts its next pass;
- *  - `checks-failed` — the `checks` instance runs again;
- *  - `no-changes` — the last `context-agent` before the commit in the current
- *    iteration runs again in a fresh sub-thread, then the commit again;
+ *  - the instance's own `waiting` (a `wait` node) — its executor takes the
+ *    answer ({@link answerInstance}): the answer is its data and picks its port;
+ *  - a port `waiting` — the port's `onAnswer` in the entry: the instance runs
+ *    again (`checks-failed`), the last instance before it whose type is
+ *    `repeatableOnNoChanges` runs again in a fresh sub-thread (`no-changes`),
+ *    or its executor takes the answer (`max-rounds`);
  *  - `unclear-state` — the current tree and HEAD are taken as expected and the instance repeats;
- *  - `no-valid-result`, `role-question` — the instance starts anew (a fresh sub-thread).
- * An answer to an engine reason goes to the prompt of the first
- * `context-agent` that runs ({@link engineAnswerBlock}).
+ *  - another reason of the type (`no-valid-result`, `role-question`) — the instance starts anew.
+ * An answer its executor does not take goes to the next turn of the first
+ * instance whose type has the trait `acceptsAnswer` ({@link engineAnswerBlock}).
  *
  * With `freshTree` — no working layer in the tree — every reason repeats from
  * its start the iteration of the container the instance lies in, in the state
- * of the run's last commit ({@link restartCursorIteration}); a `wait` node's
- * answer is kept for its instance when the walk reaches it again.
+ * of the run's last commit ({@link restartCursorIteration}); an answer to an
+ * instance's own `waiting` is kept for it until the walk reaches it again.
  * `walk.file` is changed in place (replaced on `freshTree`).
  */
 export function answerWaiting(walk: GraphWalk, answer: string, opts: { freshTree: boolean; now: Date; answeredBy?: string }): AnsweredWaiting {
@@ -502,11 +478,11 @@ export function answerWaiting(walk: GraphWalk, answer: string, opts: { freshTree
     answeredBy: opts.answeredBy ?? ANSWERED_BY_USER,
   });
   walk.file.waiting = null;
-  const atNode = waitNodeAt(walk, w.at);
-  // The `waiting` of a `wait` node carries its own reason; an engine reason at its path is the engine's.
-  const waitNode = atNode && (atNode.reason === w.reason || !isEngineReason(w.reason)) ? atNode : null;
-  const promptBlock = waitNode === null ? engineAnswerBlock(w.question, answer) : null;
-  const acceptState = waitNode === null && w.reason === 'unclear-state';
+  const effect = answerEffectAt(walk, w.at, w.reason);
+  const own = effect.kind === 'own' && effect.executor;
+  const promptBlock = own ? null : engineAnswerBlock(w.question, answer);
+  const acceptState = !own && w.reason === ENGINE_WAITING_REASON;
+  const answered = { answer, question: w.question, reason: w.reason };
 
   if (opts.freshTree) {
     const restarted = restartCursorIteration({ ...walk.file, cursor: walk.file.cursor ?? w.at });
@@ -515,39 +491,32 @@ export function answerWaiting(walk: GraphWalk, answer: string, opts: { freshTree
     return {
       promptBlock,
       acceptState,
-      waitAnswer: waitNode ? { at: w.at, answer, question: w.question } : null,
+      waitAnswer: own ? { at: w.at, ...answered } : null,
       move: () => fromCursor(walk),
     };
   }
 
-  if (waitNode) {
-    const node = waitNode;
-    return { promptBlock: null, acceptState: false, waitAnswer: null, move: () => takeWaitAnswer(walk, w.at, node, answer, w.question) };
-  }
+  if (own) return { promptBlock: null, acceptState: false, waitAnswer: null, move: () => answerInstance(walk, w.at, answered) };
   const base = { promptBlock, acceptState, waitAnswer: null };
-  switch (w.reason) {
-    case 'max-rounds':
-      return { ...base, move: () => answerMaxRounds(walk, w.at) };
-    case 'checks-failed':
-      return { ...base, move: () => repeatChecks(walk, w.at) };
-    case 'no-changes':
-      return {
-        ...base,
-        move: () => {
-          const agent = lastContextAgentBefore(walk, w.at);
-          return enterAt(walk, agent ?? w.at);
-        },
-      };
-    default:
-      // `unclear-state`, `no-valid-result`, `role-question`, and a reason the engine does not know.
-      return { ...base, move: () => reenter(walk, w.at) };
+  if (effect.kind === 'port') {
+    switch (effect.onAnswer) {
+      case 'executor':
+        return { ...base, move: () => answerInstance(walk, w.at, answered) };
+      case 'repeat-repeatable-before':
+        return { ...base, move: () => enterAt(walk, lastRepeatableBefore(walk, w.at) ?? w.at) };
+      case 'repeat-instance':
+        return { ...base, move: () => enterAt(walk, w.at) };
+    }
   }
+  // `unclear-state`, another reason of the type, and a reason the engine does not know.
+  return { ...base, move: () => reenter(walk, w.at) };
 }
 
 /**
  * M66 `st109le9`: the closing of the run in its file — `done: true`, the
- * `endReason` of the `end` node (`null` without one, as at the end of the
- * top-level graph through a port without an edge), the `end` instance `done`,
+ * `endReason` the executor of the instance of the kind `end` gave (`null`
+ * without one, as at the end of the top-level graph through a port without an
+ * edge), that instance `done`,
  * no cursor, no snapshot. Pure over `file`.
  */
 export function markRunDone(file: WorkflowRunFile, endAt: WorkflowInstancePath | null, reason: string | null): void {
@@ -559,28 +528,8 @@ export function markRunDone(file: WorkflowRunFile, endAt: WorkflowInstancePath |
   file.instanceSnapshot = null;
 }
 
-/**
- * M66 `rj12047l`: the checks of `kind` — the commands of that kind of the
- * run's command set ({@link runCommandSet}, the set the run froze in its
- * `settings`), in the registry's order. A check's `name` is the command's `id`.
- */
-export function checkCommandsOf(settings: Readonly<Record<string, unknown>> | null | undefined, kind: string): ImplementationCheck[] {
-  return runCommandSet(settings as Record<string, unknown> | null | undefined)
-    .filter((c) => c.kind === kind)
-    .map((c) => ({ name: c.id, run: c.run, timeoutSeconds: c.timeoutSeconds }));
-}
-
-/**
- * The text of a red check's finding (M66 `rj12047l`): the command's `id`, its
- * exit code — or „limit czasu” past the time limit — and its cut output. Pure.
- */
-export function workflowCheckFindingText(check: ImplementationCheck, result: Pick<CheckRunResult, 'exitCode' | 'timedOut' | 'output'>): string {
-  const head = result.timedOut
-    ? `Check '${check.name}' (\`${check.run}\`): time limit (limit czasu) — killed after ${check.timeoutSeconds} s, no exit code.`
-    : `Check '${check.name}' (\`${check.run}\`): exit code ${result.exitCode ?? 'none'}.`;
-  const output = result.output.trim() === '' ? '(no output)' : result.output;
-  return `${head}\n\n${output}`;
-}
+// 2.1.142 (M66 `1juyomaa`): the commands of a `checks` instance are its type's executor's (`./node-types.ts`).
+export { checkCommandsOf, workflowCheckFindingText } from './node-types.js';
 
 /** The subject of a commit node: the rendered `subject`, one line, never starting with `run <runId>: ` (M56 `cd3mxjn7`). */
 export function commitSubject(rendered: string, fallback: string): string {
@@ -621,13 +570,15 @@ interface RunCtx {
   description: WorkflowDescription;
   /** The first move of the loop: a new run's entry, an answer's effect or a resume. */
   firstMove: () => Promise<LoopStep>;
-  /** The answer's block for the prompt of the next `context-agent` (M66 `2cfcivj6`). */
+  /** The answer's block for the next turn of an instance whose type has the trait `acceptsAnswer` (M66 `2cfcivj6`). */
   promptBlock: string | null;
   /** `unclear-state` answered: the current tree and HEAD are taken as expected once. */
   acceptState: boolean;
-  /** A `wait` node's answer waiting for the walk to reach its instance again. */
-  waitAnswer: { at: WorkflowInstancePath; answer: string; question: string } | null;
-  /** Whether a context agent changed a file since the run's last commit; `null` — unknown (a resume). */
+  /** An answer to an instance's own `waiting` waiting for the walk to reach its instance again. */
+  waitAnswer: KeptAnswer | null;
+  /** The move the service „commit the scope” made before its commit, taken when the executor leaves through that port. */
+  premoved: { at: WorkflowInstancePath; port: string; step: LoopStep } | null;
+  /** Whether an instance with a sub-thread changed a file since the run's last commit; `null` — unknown (a resume). */
   agentChanged: boolean | null;
   /** The result line of every check since the run's last commit, for the body of the next commit. */
   checkLines: string[];
@@ -696,6 +647,7 @@ function prepare(
     promptBlock: null,
     acceptState: false,
     waitAnswer: null,
+    premoved: null,
     agentChanged: admitted.start === 'new' ? false : null,
     checkLines: [],
     writes: Promise.resolve(),
@@ -726,7 +678,7 @@ function prepare(
  * M66 `surkms5e`, `1pt9rpzs`: the first move of a resumed `interrupted` run.
  * Without the working layer the run starts from its last commit: the
  * iteration of the cursor's container repeats from its start. On the same
- * machine an interrupted `context-agent` instance does not go on on its
+ * machine an interrupted instance with a sub-thread does not go on on its
  * changes: the tree is compared with the snapshot taken before it; with no
  * file changed it starts anew in a fresh sub-thread, with files changed the
  * run waits with `unclear-state`, whose answer repeats it on those changes.
@@ -741,9 +693,10 @@ async function resumeInterrupted(ctx: RunCtx, freshTree: boolean): Promise<LoopS
   }
   const cursor = walk.file.cursor;
   if (cursor === null) return startWalk(walk);
+  // M66 `t7abl151`: an instance whose type opens a sub-thread starts after a restart in a fresh one.
   let agent = false;
   try {
-    agent = nodeAt(walk.description, cursor).type === 'context-agent' && walk.file.nodes[cursor]?.status === 'running';
+    agent = nodeTypeEntry(nodeAt(walk.description, cursor).type)?.traits.opensSubthread != null && walk.file.nodes[cursor]?.status === 'running';
   } catch {
     agent = false;
   }
@@ -769,7 +722,7 @@ async function resumeInterrupted(ctx: RunCtx, freshTree: boolean): Promise<LoopS
 
 /**
  * M66 `surkms5e`, `vhzwphy5`: the snapshot a resume compares the tree with
- * for the interrupted `context-agent` instance at `cursor` — the one taken
+ * for the interrupted instance with a sub-thread at `cursor` — the one taken
  * before it, from the working layer of the run file, so a restart of the
  * server does not lose it; without one (the instance never reached its
  * sub-thread), the snapshot of the run's last commit. Pure.
@@ -869,13 +822,9 @@ async function runLoop(ctx: RunCtx): Promise<WorkflowRunEnd> {
         case 'ask':
           throw new NodeWaiting(step.reason, step.at, step.question);
         case 'node': {
-          if (step.node.type === 'end') {
-            // An answer to `unclear-state` takes the tree and HEAD as expected: no precondition, no check of changes.
-            const accepted = ctx.acceptState;
-            await nodePrecondition(ctx, step.at);
-            return await closeRun(ctx, step.at, step.node.reason ?? null, accepted);
-          }
-          step = await runNode(ctx, step);
+          const next = await runNode(ctx, step);
+          if (next.kind === 'closed') return next.end;
+          step = next;
           break;
         }
       }
@@ -1001,41 +950,83 @@ async function ensureTreeSnapshot(ctx: RunCtx, at: WorkflowInstancePath): Promis
   write(ctx, file);
 }
 
-/** One node the walk stopped at, run to its next move. */
-async function runNode(ctx: RunCtx, step: Extract<WalkStep, { kind: 'node' }>): Promise<LoopStep> {
+/** The end of the loop reached through an instance whose executor ended the run. */
+type ClosedRun = { kind: 'closed'; end: WorkflowRunEnd };
+
+/**
+ * One node the walk stopped at, run to its next move through its type's
+ * executor (M66 `t7abl151`, `1juyomaa`). The node precondition runs before
+ * every node, whatever its type (M66 `surkms5e`); what else the loop does
+ * around it reads the entry: the snapshot of the tree for one that changes or commits it or opens a
+ * sub-thread, the answer's block for one with the trait `acceptsAnswer`; the
+ * outcome is applied by the walk, an `end` closes the run.
+ */
+async function runNode(ctx: RunCtx, step: Extract<WalkStep, { kind: 'node' }>): Promise<LoopStep | ClosedRun> {
   await flushWrites(ctx);
   const { at, nodeId, node } = step;
-  if (node.type === 'wait') {
-    // A `wait` node's answer kept over a repeated iteration (M66 `2cfcivj6`).
-    if (ctx.waitAnswer && ctx.waitAnswer.at === at) {
-      const kept = ctx.waitAnswer;
-      ctx.waitAnswer = null;
-      return takeWaitAnswer(ctx.walk, at, node, kept.answer, kept.question);
-    }
-    const w = waitNodeWaiting(ctx.walk, at, node);
-    return { kind: 'ask', at, reason: w.reason, question: w.question };
+  const entry = nodeTypeEntry(node.type);
+  if (!entry) throw new Error(`workflow run ${ctx.id}: the type ${String(node.type)} of ${at} is not in the registry of node types`);
+  // An answer to the instance's own `waiting` kept over a repeated iteration (M66 `2cfcivj6`).
+  if (ctx.waitAnswer && ctx.waitAnswer.at === at && entry.executor.answer) {
+    const kept = ctx.waitAnswer;
+    ctx.waitAnswer = null;
+    return answerInstance(ctx.walk, at, { answer: kept.answer, question: kept.question, reason: kept.reason });
   }
+  const effect = nodeTreeEffect(node);
+  const subthread = entry.traits.opensSubthread !== null;
+  // An answer to `unclear-state` takes the tree and HEAD as expected: no precondition, no check of changes at the end.
+  const accepted = ctx.acceptState;
+  // M66 `surkms5e`: the node precondition before every node, whatever its type.
   await nodePrecondition(ctx, at);
-  await ensureTreeSnapshot(ctx, at);
-  switch (node.type) {
-    case 'context-agent':
-      return runAgentNode(ctx, at, nodeId, node);
-    case 'checks':
-      return runChecksNode(ctx, at, node.kind);
-    case 'commit':
-      return runCommitNode(ctx, at, node);
-    default:
-      throw new Error(`workflow run ${ctx.id}: the loop does not run a ${node.type} node (${at})`);
+  if (subthread || effect === 'changes' || effect === 'commits') await ensureTreeSnapshot(ctx, at);
+  const outcome = await executeInstance(ctx, at, nodeId, node, entry);
+  if (outcome.kind === 'end') return { kind: 'closed', end: await closeRun(ctx, at, outcome.reason, accepted) };
+  const premoved = ctx.premoved;
+  ctx.premoved = null;
+  if (premoved && premoved.at === at && outcome.kind === 'port' && outcome.port === premoved.port) return premoved.step;
+  return applyNodeOutcome(ctx.walk, at, outcome);
+}
+
+/**
+ * M66 `1juyomaa`: the instance `at` through its executor — the instance path,
+ * the node's fields resolved, the read of the run and the engine's services;
+ * on the stop signal the engine interrupts it through its executor
+ * (`handle.interruptInstance`, M66 `vig1wpm2`).
+ */
+async function executeInstance(ctx: RunCtx, at: WorkflowInstancePath, nodeId: string, node: WorkflowDescriptionNode, entry: WorkflowNodeTypeEntry): Promise<WorkflowNodeOutcome> {
+  const controller = new AbortController();
+  const interrupt = () => {
+    if (!controller.signal.aborted) controller.abort();
+    try {
+      entry.executor.interrupt?.(at);
+    } catch (err) {
+      log(ctx, `the interruption of ${at} failed`, err);
+    }
+  };
+  ctx.handle.interruptInstance = interrupt;
+  if (ctx.handle.stopRequested) interrupt();
+  // M66 `2cfcivj6`: the answer's block belongs to the first instance whose type accepts an answer.
+  const block = entry.traits.acceptsAnswer ? ctx.promptBlock : null;
+  if (entry.traits.acceptsAnswer) ctx.promptBlock = null;
+  const services: WorkflowNodeServices = {
+    commitScope: (scope) => commitScope(ctx, at, scope),
+    runCommand: (command, signal) => runOneCheck(ctx, at, command, signal),
+    ...(entry.traits.opensSubthread !== null
+      ? { openSubthread: (opening: WorkflowSubthreadOpening) => runSubthread(ctx, at, nodeId, node, opening, block) }
+      : {}),
+  };
+  try {
+    return await entry.executor.execute({ ...decisionContextAt(ctx.walk, at, node, { kind: 'enter' }), services, signal: controller.signal });
+  } finally {
+    if (ctx.handle.interruptInstance === interrupt) ctx.handle.interruptInstance = null;
   }
 }
 
-// ── context-agent ─────────────────────────────────────────────────────────────
-
-export type AgentNode = Extract<WorkflowDescriptionNode, { type: 'context-agent' }>;
+// ── the node sub-thread (trait `opensSubthread`) ────────────────────────────────────────────
 
 /** The prompt of one instance: the node's prompt rendered at it, the answer's block, and how to hand the result. */
-function agentPrompt(ctx: RunCtx, at: WorkflowInstancePath, nodeId: string, node: AgentNode, block: string | null): string {
-  const lines = [renderTemplate(node.prompt, { description: ctx.walk.description, file: ctx.walk.file, at }).trim()];
+function agentPrompt(ctx: RunCtx, at: WorkflowInstancePath, nodeId: string, prompt: string, block: string | null): string {
+  const lines = [prompt.trim()];
   if (block) lines.push('', block);
   lines.push(
     '',
@@ -1045,29 +1036,39 @@ function agentPrompt(ctx: RunCtx, at: WorkflowInstancePath, nodeId: string, node
 }
 
 /**
- * A `context-agent` instance (M66 `4wjznbrz`): a fresh pinned sub-thread, at
- * most {@link MAX_NUDGES} nudges in it; without a valid result a fresh
- * sub-thread; `stopped-early` the same instance in a fresh sub-thread; after
- * {@link MAX_ATTEMPTS} attempts `waiting: no-valid-result`. A `finished`
- * result is the instance's data and the walk leaves through `next`.
+ * The service „node sub-thread” (M66 `4wjznbrz`) of an instance whose type
+ * opens one: a fresh pinned sub-thread, at most {@link MAX_NUDGES} nudges in
+ * it; without a valid result a fresh sub-thread; `stopped-early` the same
+ * instance in a fresh sub-thread; after {@link MAX_ATTEMPTS} attempts
+ * no result for the executor. Resolves with the `finished` result, the
+ * agent's question or no result; the reason of a `waiting` is the type's. Every
+ * sub-thread of the instance carries the answer's `block`. The value and the
+ * opening come from the type's executor (M66 `8icfbtzp`); of the node the
+ * engine reads only its entry's tree effect.
  */
-async function runAgentNode(ctx: RunCtx, at: WorkflowInstancePath, nodeId: string, node: AgentNode): Promise<LoopStep> {
+async function runSubthread(
+  ctx: RunCtx,
+  at: WorkflowInstancePath,
+  nodeId: string,
+  node: WorkflowDescriptionNode,
+  opening: WorkflowSubthreadOpening,
+  block: string | null,
+): Promise<WorkflowSubthreadOutcome> {
   let failed = 0;
   let stoppedEarly = 0;
-  // M66 `2cfcivj6`: the answer's block belongs to this instance — every fresh sub-thread of it carries it.
-  const block = ctx.promptBlock;
-  ctx.promptBlock = null;
   for (;;) {
     const file = ctx.walk.file;
     const state = file.nodes[at] ?? { status: 'running' as const };
     file.nodes[at] = { ...state, status: 'running', attempt: (state.attempt ?? 0) + 1 };
     write(ctx, file);
-    const outcome = await oneThread(ctx, at, nodeId, node, agentPrompt(ctx, at, nodeId, node, block));
+    const outcome = await oneThread(ctx, at, nodeId, node, opening, agentPrompt(ctx, at, nodeId, opening.prompt, block));
     if ('waiting' in outcome) throw outcome.waiting;
+    // M66 `4wjznbrz`: the agent's question goes back to the executor; the reason of its `waiting` is the type's.
+    if ('question' in outcome) return { kind: 'question', question: outcome.question };
     const result = outcome.result;
     if (result && result.status === 'finished') {
       file.instanceSnapshot = null;
-      return leaveNode(ctx.walk, at, 'next', { result: result.result });
+      return { kind: 'finished', result: result.result };
     }
     if (result) {
       // M66 `4wjznbrz`: the accepted result goes to the run file under the instance's path, `stopped-early` too.
@@ -1075,29 +1076,30 @@ async function runAgentNode(ctx: RunCtx, at: WorkflowInstancePath, nodeId: strin
       write(ctx, file);
       stoppedEarly++;
       log(ctx, `${at} stopped early (${stoppedEarly}); the same instance in a fresh sub-thread`);
-      if (stoppedEarly >= MAX_ATTEMPTS) {
-        throw new NodeWaiting('no-valid-result', at, `The agent of ${at} stopped early ${stoppedEarly} times. How should it go on?`);
-      }
+      if (stoppedEarly >= MAX_ATTEMPTS) return { kind: 'no-result', attempts: stoppedEarly, stoppedEarly };
       continue;
     }
     failed++;
-    if (failed >= MAX_ATTEMPTS) {
-      throw new NodeWaiting('no-valid-result', at, `The agent of ${at} gave no valid result in ${failed} attempts. How should it go on?`);
-    }
+    // M66 `4wjznbrz`: no valid result after the fresh sub-threads goes back to the executor; the reason is the type's.
+    if (failed >= MAX_ATTEMPTS) return { kind: 'no-result', attempts: failed, stoppedEarly };
     log(ctx, `${at}: attempt ${failed} gave no valid result; a fresh sub-thread`);
   }
 }
+
+/** What one sub-thread of an instance gave: a result (or none), the agent's question, or the engine's own `waiting` (`unclear-state`). */
+type ThreadOutcome = { result: WorkflowNodeResult | null } | { question: string } | { waiting: NodeWaiting };
 
 async function oneThread(
   ctx: RunCtx,
   at: WorkflowInstancePath,
   nodeId: string,
-  node: AgentNode,
+  node: WorkflowDescriptionNode,
+  opening: WorkflowSubthreadOpening,
   prompt: string,
-): Promise<{ result: WorkflowNodeResult | null } | { waiting: NodeWaiting }> {
+): Promise<ThreadOutcome> {
   const pin: WorkflowStepPin = { runPath: ctx.runPath, node: nodeId, path: at };
   const scope = scopeOf(ctx);
-  // M66 `surkms5e`, `vhzwphy5`: the snapshot before every `context-agent` instance, in the working layer of the run file;
+  // M66 `surkms5e`, `vhzwphy5`: the snapshot before every instance with a sub-thread, in the working layer of the run file;
   // the writes queued before it (the instance's `attempt`) settle first, so no temp file of theirs is in it.
   await flushWrites(ctx);
   const before = await scopeSnapshot(scope, ctx.repoRoot, ctx.git);
@@ -1108,7 +1110,7 @@ async function oneThread(
   const key = workflowPinKey(ctx.repoRoot, pin);
   ctx.results.register(key, { pin, projectDir: ctx.wctx.projectDir, resultSchema: nodeResultSchema(ctx.walk.description, nodeId) });
   try {
-    return await runThread(ctx, at, node, pin, prompt, before);
+    return await runThread(ctx, at, node, opening, pin, prompt, before);
   } finally {
     ctx.results.unregister(key);
   }
@@ -1117,14 +1119,15 @@ async function oneThread(
 async function runThread(
   ctx: RunCtx,
   at: WorkflowInstancePath,
-  node: AgentNode,
+  node: WorkflowDescriptionNode,
+  subthread: WorkflowSubthreadOpening,
   pin: WorkflowStepPin,
   prompt: string,
   before: ScopeSnapshot,
-): Promise<{ result: WorkflowNodeResult | null } | { waiting: NodeWaiting }> {
+): Promise<ThreadOutcome> {
   // No new sub-thread after a stop or with the workflow thread gone.
   checkpoint(ctx);
-  const opening = agentThreadOpening(ctx.walk, ctx.threadId, ctx.id, at, node, pin, prompt);
+  const opening = agentThreadOpening(ctx.threadId, ctx.id, at, subthread, pin, prompt);
   for (const key of opening.unsupportedArgs) log(ctx, `${at}: the opening argument ${key} is not taken by the server turn function; the sub-thread opens without it`);
   const turn = await afterTurn(ctx, ctx.deps.runTurn(opening.input));
   const threadId = turn.threadId;
@@ -1136,8 +1139,8 @@ async function runThread(
       checkpoint(ctx);
       const posture = await postureAfterAgent(ctx, node, before);
       if (posture) return { waiting: new NodeWaiting('unclear-state', at, `${posture} The loop undid nothing — take the current tree and HEAD as expected?`) };
-      // M66 `4wjznbrz`: a question aborts the turn — no nudge, and the run waits with it.
-      if (question !== undefined) return { waiting: new NodeWaiting(roleQuestionReason(null, question), at, question) };
+      // M66 `4wjznbrz`: a question aborts the turn — no nudge; its text goes back to the executor.
+      if (question !== undefined) return { question };
       const result = ctx.results.take(threadId);
       if (result && result.path === at) return { result };
       if (outcome.status !== 'completed') {
@@ -1158,41 +1161,38 @@ async function runThread(
 const THREAD_ARTIFACT_ARGS: ReadonlySet<string> = new Set(['planPath', 'briefPath', 'patchPath']);
 
 /**
- * M66 `4wjznbrz`, `8icfbtzp`: the opening of a `context-agent` instance's
- * sub-thread through the server turn function — the run's workflow thread as
- * its parent, the node's `contextType`, its `args` rendered at the instance
- * (camelCase keys of the value's `Wątek` column), `planMode`, `model` and
- * `effort` rendered (absent or empty — the server's default), the pin
- * `{ runPath, node, path }`, background tasks off and the rendered prompt as
- * the first message. `unsupportedArgs` — the keys of `args` the server turn
- * function does not take. Pure.
+ * M66 `4wjznbrz`, `8icfbtzp`: the opening of an instance's node sub-thread
+ * through the server turn function — the run's workflow thread as its parent,
+ * the value and the opening the type's executor gave (`subthread`, resolved at
+ * the instance: `args` as camelCase keys of the value's `Wątek` column,
+ * `planMode`, `model` and `effort` — absent or empty, the server's default),
+ * the pin `{ runPath, node, path }`, background tasks off and `prompt` as the
+ * first message. `unsupportedArgs` — the keys of `args` the server turn
+ * function does not take. The engine names no value. Pure.
  */
 export function agentThreadOpening(
-  walk: Pick<GraphWalk, 'description' | 'file'>,
   workflowThreadId: string,
   runId: string,
   at: WorkflowInstancePath,
-  node: AgentNode,
+  subthread: WorkflowSubthreadOpening,
   pin: WorkflowStepPin,
   prompt: string,
 ): { input: OpenThreadAndRunTurnInput; unsupportedArgs: string[] } {
-  const render = (template: string | undefined): string => (template === undefined ? '' : renderTemplate(template, { description: walk.description, file: walk.file, at }).trim());
-  const args: Record<string, string> = {};
-  for (const [key, value] of Object.entries(node.args ?? {})) args[key] = render(value);
+  const args: Record<string, string> = { ...(subthread.args ?? {}) };
   const unsupportedArgs = Object.keys(args).filter((k) => !THREAD_ARTIFACT_ARGS.has(k));
-  const model = render(node.model);
-  const effort = render(node.effort);
+  const model = (subthread.model ?? '').trim();
+  const effort = (subthread.effort ?? '').trim();
   return {
     input: {
       thread: {
-        contextType: node.contextType as ChatContextType,
+        contextType: subthread.contextType as ChatContextType,
         title: `${pin.node} — ${runId} / ${at}`,
         workflowStepPin: pin,
         parentThreadId: workflowThreadId,
         ...(args.planPath ? { planPath: args.planPath } : {}),
         ...(args.briefPath ? { briefPath: args.briefPath } : {}),
         ...(args.patchPath ? { patchPath: args.patchPath } : {}),
-        ...(node.planMode ? { planMode: true } : {}),
+        ...(subthread.planMode ? { planMode: true } : {}),
       },
       prompt,
       disableBackgroundTasks: true,
@@ -1205,17 +1205,19 @@ export function agentThreadOpening(
 }
 
 /**
- * M66 `surkms5e`: after a `context-agent` — a new commit, or a changed file
- * after a node in plan mode, is a discrepancy (its text); a change after a
- * node without plan mode belongs to its turn and enters the next commit.
+ * M66 `surkms5e`: after a node sub-thread — a new commit, or a changed file
+ * after a node whose entry's tree effect is `untouched`, is a discrepancy (its
+ * text); a change after a node that changes the tree belongs to its turn and
+ * enters the next commit.
  */
-async function postureAfterAgent(ctx: RunCtx, node: AgentNode, before: ScopeSnapshot): Promise<string | null> {
+async function postureAfterAgent(ctx: RunCtx, node: WorkflowDescriptionNode, before: ScopeSnapshot): Promise<string | null> {
   await flushWrites(ctx);
   const after = await scopeSnapshot(scopeOf(ctx), ctx.repoRoot, ctx.git);
   if (after.head !== before.head) return `A new commit appeared during the agent's turn: HEAD moved from ${before.head ?? 'unborn'} to ${after.head ?? 'unborn'}.`;
   const changes = snapshotChanges(before, after);
   if (changes.length === 0) return null;
-  if (node.planMode) return `The tree changed during a node in plan mode: ${changes.join(', ')}.`;
+  // M66 `t7abl151`: the tree effect of the node's entry — a node that leaves the tree untouched (plan mode) changed it.
+  if (nodeTreeEffect(node) === 'untouched') return `The tree changed during a node in plan mode: ${changes.join(', ')}.`;
   ctx.agentChanged = true;
   return null;
 }
@@ -1236,48 +1238,30 @@ async function afterTurn<T>(ctx: RunCtx, turn: Promise<T>): Promise<T> {
 const CHECK_THREAD_POLL_MS = 1_000;
 
 /**
- * M66 `rj12047l`: the commands of `kind`, one after another. All `0` (or
- * none) — `pass`; the first other code or a time limit — the checks after it
- * do not run, a finding `from: check` and `fail`; `127` — `waiting:
- * unclear-state`. The checkpoint runs before and after every check.
+ * The service „run a project command” (M66 `rj12047l`, M68): one command,
+ * killable — by the executor's `signal` (its interruption on a stop), and by
+ * the workflow thread gone. The checkpoint runs before and after it; its
+ * result line is kept for the body of the next commit. A runner that throws
+ * gives a red result.
  */
-async function runChecksNode(ctx: RunCtx, at: WorkflowInstancePath, kind: string): Promise<LoopStep> {
-  for (const check of checkCommandsOf(ctx.walk.file.settings, kind)) {
-    checkpoint(ctx);
-    const result = await runOneCheck(ctx, check);
-    checkpoint(ctx);
-    if (!result.timedOut && result.exitCode === 0) {
-      ctx.checkLines.push(`Check ${check.name} (${at}): passed`);
-      continue;
-    }
-    if (!result.timedOut && result.exitCode === CHECK_COMMAND_NOT_FOUND) {
-      ctx.checkLines.push(`Check ${check.name} (${at}): exit code 127, program not found`);
-      throw new NodeWaiting(
-        'unclear-state',
-        at,
-        `The check ${check.name} ended with exit code 127: its program is missing (\`${check.run}\`). Install the program or fix the command, then answer to run the checks again?`,
-      );
-    }
-    ctx.checkLines.push(`Check ${check.name} (${at}): failed, ${result.timedOut ? `time limit (limit czasu) of ${check.timeoutSeconds} s` : `exit code ${result.exitCode ?? 'none'}`}`);
-    const finding: WorkflowFinding = {
-      from: 'check',
-      id: check.name,
-      ...(result.exitCode !== null && !result.timedOut ? { exit: result.exitCode } : {}),
-      text: workflowCheckFindingText(check, result),
-    };
-    return leaveNode(ctx.walk, at, 'fail', { findings: [finding] });
-  }
-  return leaveNode(ctx.walk, at, 'pass', { findings: [] });
+async function runOneCheck(ctx: RunCtx, at: WorkflowInstancePath, check: ImplementationCheck, signal: AbortSignal): Promise<CheckRunResult> {
+  checkpoint(ctx);
+  const result = await runKillable(ctx, check, signal);
+  checkpoint(ctx);
+  if (!result.timedOut && result.exitCode === 0) ctx.checkLines.push(`Check ${check.name} (${at}): passed`);
+  else if (!result.timedOut && result.exitCode === CHECK_COMMAND_NOT_FOUND) ctx.checkLines.push(`Check ${check.name} (${at}): exit code 127, program not found`);
+  else ctx.checkLines.push(`Check ${check.name} (${at}): failed, ${result.timedOut ? `time limit (limit czasu) of ${check.timeoutSeconds} s` : `exit code ${result.exitCode ?? 'none'}`}`);
+  return result;
 }
 
-/** One check, killable: a stop aborts it, and so does the workflow thread gone. A runner that throws gives a red result. */
-async function runOneCheck(ctx: RunCtx, check: ImplementationCheck): Promise<CheckRunResult> {
+async function runKillable(ctx: RunCtx, check: ImplementationCheck, signal: AbortSignal): Promise<CheckRunResult> {
   const run = ctx.deps.runCheck ?? defaultRunCheck;
   const controller = new AbortController();
   const abort = () => {
     if (!controller.signal.aborted) controller.abort();
   };
-  ctx.handle.abortCheck = abort;
+  if (signal.aborted) abort();
+  signal.addEventListener('abort', abort, { once: true });
   const threads = ctx.deps.workflowThreads;
   const watch = threads.exists
     ? setInterval(() => {
@@ -1295,14 +1279,12 @@ async function runOneCheck(ctx: RunCtx, check: ImplementationCheck): Promise<Che
   } catch (err) {
     return { name: check.name, exitCode: null, timedOut: false, output: err instanceof Error ? err.message : String(err), truncated: false, durationMs: 0 };
   } finally {
+    signal.removeEventListener('abort', abort);
     if (watch) clearInterval(watch);
-    if (ctx.handle.abortCheck === abort) ctx.handle.abortCheck = null;
   }
 }
 
 // ── commit ────────────────────────────────────────────────────────────────────
-
-type CommitNode = Extract<WorkflowDescriptionNode, { type: 'commit' }>;
 
 /**
  * The files changed since the run's last commit (M66 `g7e2ozoz`), in any
@@ -1317,24 +1299,32 @@ async function filesToCommit(ctx: RunCtx, at: WorkflowInstancePath, exceptKinds:
 }
 
 /**
- * The commit node (M66 `g7e2ozoz`): the files changed since the run's last
- * commit and the run file, the subject rendered, the body with every check's
- * result since then; trailer `C4s-Step: <instance path>`. No file a context
- * agent changed — no commit, the port `empty`. After the commit the snapshot
- * of the run's last commit is taken again.
+ * The service „commit the scope” (M66 `g7e2ozoz`): the files changed since
+ * the run's last commit and the run file, the rendered subject, the body with
+ * every check's result since then; trailer `C4s-Step: <path of the instance
+ * that asked>`. No file an instance whose type opens a sub-thread changed —
+ * no commit, `null`; a file left only by an instance without that trait waits
+ * for the next commit that is made. The instance leaves
+ * through `leaveThrough` before the commit, so the commit carries the run
+ * file with the next instance (the move is kept for {@link runNode}); after
+ * the commit the snapshot of the run's last commit is taken again.
  */
-async function runCommitNode(ctx: RunCtx, at: WorkflowInstancePath, node: CommitNode): Promise<LoopStep> {
-  const changed = await filesToCommit(ctx, at, node.exceptKinds);
-  if (changed.length === 0 || ctx.agentChanged === false) return leaveNode(ctx.walk, at, 'empty');
+async function commitScope(
+  ctx: RunCtx,
+  at: WorkflowInstancePath,
+  scopeOfCommit: { subject: string; exceptKinds?: readonly string[]; leaveThrough: string },
+): Promise<{ sha: string } | null> {
+  const changed = await filesToCommit(ctx, at, scopeOfCommit.exceptKinds);
+  if (changed.length === 0 || ctx.agentChanged === false) return null;
   const walk = ctx.walk;
-  const subject = commitSubject(renderTemplate(node.subject, { description: walk.description, file: walk.file, at }), `Commit ${at} of workflow run ${ctx.id}`);
+  const subject = commitSubject(scopeOfCommit.subject, `Commit ${at} of workflow run ${ctx.id}`);
   const body = ctx.checkLines.length > 0 ? ['Checks:', ...ctx.checkLines.map((l) => `- ${l}`)].join('\n') : `Commit ${at} of workflow run ${ctx.id}.`;
   // The move is made before the commit, so the commit carries the run file with the next instance; its checkpoint runs after the commit.
   const beforeNode = walk.beforeNode;
   walk.beforeNode = undefined;
   let next: LoopStep;
   try {
-    next = leaveNode(walk, at, 'next');
+    next = leaveNode(walk, at, scopeOfCommit.leaveThrough);
   } finally {
     walk.beforeNode = beforeNode;
   }
@@ -1342,8 +1332,9 @@ async function runCommitNode(ctx: RunCtx, at: WorkflowInstancePath, node: Commit
   walk.file.treeSnapshot = null;
   write(ctx, walk.file);
   const scope = scopeOf(ctx);
+  let sha: string | null;
   try {
-    await loopCommit(ctx, at, { paths: [...new Set([...changed, scope.runFile])], exclude: scope.excluded, subject, body, trailers: { [TRAILER_WORKFLOW_RUN]: ctx.id, [TRAILER_STEP]: at } });
+    sha = await loopCommit(ctx, at, { paths: [...new Set([...changed, scope.runFile])], exclude: scope.excluded, subject, body, trailers: { [TRAILER_WORKFLOW_RUN]: ctx.id, [TRAILER_STEP]: at } });
   } catch (err) {
     walk.file.treeSnapshot = snapshot;
     write(ctx, walk.file);
@@ -1360,7 +1351,8 @@ async function runCommitNode(ctx: RunCtx, at: WorkflowInstancePath, node: Commit
   // M66 `4933sord`: the checkpoint before the next node, skipped by the move above. The cursor already
   // stands on the next instance, so a stop or a gone workflow thread here resumes into it anew.
   checkpoint(ctx);
-  return next;
+  ctx.premoved = { at, port: scopeOfCommit.leaveThrough, step: next };
+  return { sha: sha ?? '' };
 }
 
 /** A commit of the loop; a failed one is `waiting: unclear-state` (M66 `g7e2ozoz`). */
@@ -1382,7 +1374,8 @@ async function loopCommit(
 // ── closing ───────────────────────────────────────────────────────────────────
 
 /**
- * M66 `st109le9`: the end node `endAt` with its `reason`, or (both `null`) the
+ * M66 `st109le9`: the instance `endAt` of the kind `end` with the end reason
+ * its executor gave, or (both `null`) the
  * end of the top-level graph. An uncommitted change of the tree is `waiting:
  * unclear-state` (its answer takes the tree as expected and closes); otherwise
  * `done: true`, `endReason`, and the close commit of the run file alone.

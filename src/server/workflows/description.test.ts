@@ -225,6 +225,25 @@ describe('the path rules of a description (M66 j50xaclv)', () => {
     expect(problems.join('\n')).toMatch(/reads stage, which stands only in the body of its forEach/);
   });
 
+  it('refuses a $ root that is neither a root of the engine nor a body name of an entry', () => {
+    const d = flow(
+      {
+        planner: agent('Plan', ['stages']),
+        stages: {
+          type: 'forEach',
+          items: 'nodes.planner.stages',
+          as: 'stage',
+          body: { entry: 'builder', nodes: { builder: agent('{{$indx}} {{$isFirst}} {{$index}}') } },
+        },
+      },
+      [{ from: 'planner', port: 'next', to: 'stages' }],
+    );
+    const problems = descriptionPathRuleProblems(d);
+    expect(problems).toHaveLength(2);
+    expect(problems.join('\n')).toMatch(/builder\.prompt: \$indx names an unknown root \$indx/);
+    expect(problems.join('\n')).toMatch(/names an unknown root \$isFirst/);
+  });
+
   it('admits the outputs of checks, loop and wait and refuses another field of theirs', () => {
     const d = flow(
       {

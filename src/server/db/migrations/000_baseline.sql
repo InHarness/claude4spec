@@ -166,19 +166,6 @@ CREATE TABLE plan_version (
   changed_by TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-CREATE TABLE remote_session (
-  id                INTEGER PRIMARY KEY,
-  access_token      TEXT NOT NULL,
-  token_id          TEXT NOT NULL,
-  issued_at         TEXT NOT NULL,
-  remote_account_id TEXT NOT NULL,
-  account_email     TEXT NOT NULL,
-  account_status    TEXT NOT NULL,
-  connected_at      TEXT NOT NULL DEFAULT (datetime('now')),
-  created_at        TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at        TEXT NOT NULL DEFAULT (datetime('now')),
-  issuer_url        TEXT                           -- 063: effective remote address the token was issued under; NULL = logged out
-);
 CREATE TABLE section_entity_link (
   rootId TEXT NOT NULL DEFAULT 'pages',
   anchor TEXT NOT NULL REFERENCES section_index(anchor) ON DELETE CASCADE,
@@ -268,8 +255,6 @@ CREATE INDEX idx_file_version_root_release   ON file_version(rootId, release_id)
 CREATE INDEX idx_file_version_operation_id   ON file_version(operation_id);
 CREATE INDEX idx_pv_plan ON plan_version(plan_id);
 CREATE UNIQUE INDEX uq_pv_plan_version ON plan_version(plan_id, version);
-CREATE UNIQUE INDEX uq_remote_session_remote_account_id
-  ON remote_session(remote_account_id);
 CREATE INDEX idx_sel_anchor ON section_entity_link(anchor);
 CREATE INDEX idx_sel_entity ON section_entity_link(rootId, entity_type, entity_slug);
 CREATE INDEX idx_si_root_page ON section_index(rootId, page_path);

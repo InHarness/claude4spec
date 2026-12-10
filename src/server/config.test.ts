@@ -64,11 +64,11 @@ describe('config — description field (0.1.58)', () => {
   });
 });
 
-// 0.1.65: the M24 remote client bootstrap is "cold". `validate()` checks only URL
-// *syntax* — parsable via `new URL()` + an `http(s)://` scheme — never reachability.
-// A syntactically-valid but unreachable host must NOT block config load / boot; its
-// reachability error surfaces only at the first remote action.
-describe('config — remoteApiUrl syntax-only validation (0.1.65)', () => {
+// 2.1.142 (M24, code-snippet `config-json-shape`): `remoteApiUrl` left the file —
+// the remote address is the production constant, overridden only by the
+// `--remote-url` start flag. A legacy key is an unknown key: whatever its value,
+// it neither fails the load nor reaches the loaded config, and a write drops it.
+describe('config — legacy remoteApiUrl key (2.1.142)', () => {
   let dir: string;
 
   beforeEach(() => {
@@ -84,51 +84,20 @@ describe('config — remoteApiUrl syntax-only validation (0.1.65)', () => {
     fs.writeFileSync(file, JSON.stringify({ $schemaVersion: 3, name: 'X', ...cfg }));
   };
 
-  const INVALID_URL = "config.json: field 'remoteApiUrl': invalid URL";
-
-  it('accepts a syntactically-valid http(s) URL', () => {
-    write({ remoteApiUrl: 'http://localhost:3000' });
-    expect(readConfig(dir).remoteApiUrl).toBe('http://localhost:3000');
-    write({ remoteApiUrl: 'https://api.example.com' });
-    expect(readConfig(dir).remoteApiUrl).toBe('https://api.example.com');
+  it('[ac:ac-projekt-ze-starym-kluczem-remoteapiur] a file with a legacy remoteApiUrl loads without an error, whatever the value, and the key is not read', () => {
+    for (const value of ['https://api.example.com', 'not-a-url', 'ftp://example.com', 'https://user@api.example.com', 42, null, { x: 1 }]) {
+      write({ remoteApiUrl: value });
+      const cfg = readConfig(dir) as unknown as Record<string, unknown>;
+      expect('remoteApiUrl' in cfg, JSON.stringify(value)).toBe(false);
+    }
   });
 
-  it('accepts a syntactically-valid but unreachable host (no boot-time probe)', () => {
-    // Reachability is deferred to the first remote action — config load must succeed.
-    write({ remoteApiUrl: 'https://nope.invalid:9999' });
-    expect(readConfig(dir).remoteApiUrl).toBe('https://nope.invalid:9999');
-  });
-
-  it('rejects an unparsable URL with the shortened message (no "unreachable host")', () => {
+  it('[ac:ac-projekt-ze-starym-kluczem-remoteapiur] the next write drops the legacy key', () => {
     write({ remoteApiUrl: 'not-a-url' });
-    expect(() => readConfig(dir)).toThrow(INVALID_URL);
-  });
-
-  it('rejects a URL without an http(s) scheme', () => {
-    // `new URL('localhost:3000')` parses (protocol 'localhost:'); the scheme check rejects it.
-    write({ remoteApiUrl: 'localhost:3000' });
-    expect(() => readConfig(dir)).toThrow(INVALID_URL);
-    write({ remoteApiUrl: 'ftp://example.com' });
-    expect(() => readConfig(dir)).toThrow(INVALID_URL);
-  });
-
-  it('rejects a URL carrying userinfo (ASSUMPTION:dev-0802)', () => {
-    write({ remoteApiUrl: 'https://user:secret@api.example.com' });
-    expect(() => readConfig(dir)).toThrow(INVALID_URL);
-    write({ remoteApiUrl: 'https://user@api.example.com' });
-    expect(() => readConfig(dir)).toThrow(INVALID_URL);
-  });
-
-  it('rejects a non-string, non-null remoteApiUrl with a typed error', () => {
-    write({ remoteApiUrl: 42 });
-    expect(() => readConfig(dir)).toThrow(
-      "config.json: field 'remoteApiUrl' expected string | null, got number",
-    );
-  });
-
-  it('accepts a null remoteApiUrl (use prod default)', () => {
-    write({ remoteApiUrl: null });
-    expect(readConfig(dir).remoteApiUrl).toBeNull();
+    writeConfig(dir, { description: 'after' });
+    const after = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as Record<string, unknown>;
+    expect(after).not.toHaveProperty('remoteApiUrl');
+    expect(after.description).toBe('after');
   });
 });
 
@@ -765,11 +734,10 @@ describe('config — central default normalizer (C23, 0.2.8)', () => {
     expect(cfg.agent.disableDirectFilesystemAccess).toBe(true);
   });
 
-  it('keeps an explicit null where null carries meaning (writingStyle, remoteApiUrl)', () => {
-    write({ writingStyle: null, remoteApiUrl: null });
+  it('keeps an explicit null where null carries meaning (writingStyle)', () => {
+    write({ writingStyle: null });
     const cfg = readConfig(dir);
     expect(cfg.writingStyle).toBeNull();
-    expect(cfg.remoteApiUrl).toBeNull();
   });
 
   it('keeps an explicit null inside a nested branch', () => {
@@ -864,7 +832,6 @@ describe('config — the config.json envelope (2.1.8)', () => {
     // 2.1.117 (snippet `config-json-shape`, v5): the project's command registry.
     'commands',
     'onboardingCompleted',
-    'remoteApiUrl',
     // 2.1.77 (M01 `v878dqht`, M26 key table): the bootstrap set writes `projectType`
     // even when it is the default; the snippet does not list it yet — ASSUMPTION:dev-0808.
     'projectType',

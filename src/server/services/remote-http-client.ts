@@ -2,8 +2,8 @@
  * M24 — the single abstraction over `fetch` to the remote claude4spec-API.
  * Owned by M24; no other module talks to the remote directly. Base URL = the
  * effective address (`effectiveRemoteUrl`): the `--remote-url` start flag >
- * `config.remoteApiUrl` > `PROD_REMOTE_URL`. The address is not a secret; a
- * login records it in `remote_session.issuer_url` (2.1.58, `ux690pt2`). The
+ * `PROD_REMOTE_URL`. The address is not a secret; a
+ * login records it in the session record's `issuer_url` (2.1.58, `ux690pt2`). The
  * Bearer is injected into owner-only calls only; `/v1/auth/device/*` are
  * unauthenticated.
  *
@@ -14,23 +14,23 @@
 
 /**
  * Hardcoded production remote — the last step of the effective address
- * (`effectiveRemoteUrl`): the `--remote-url` start flag and then
- * `config.remoteApiUrl` override it for dev/staging.
+ * (`effectiveRemoteUrl`): only the `--remote-url` start flag overrides it, for
+ * dev/staging (2.1.142: no project key does).
  */
 export const PROD_REMOTE_URL = 'https://claude4spec.inharness.ai';
 
 /**
- * 2.1.58 (M24 `ux690pt2`): the effective remote address of a project context —
- * the `--remote-url` start flag (process lifetime, every project of the
- * workspace, never written anywhere) > `config.remoteApiUrl` > the production
- * constant. An empty value is no override. The result is the address as
+ * 2.1.58 (M24 `ux690pt2`), 2.1.142: the effective remote address of the
+ * process — the `--remote-url` start flag (process lifetime, every project of
+ * the workspace, written neither to `config.json` nor to `workspaces.json`) >
+ * the production constant. An empty value is no override. The result is the address as
  * configured — trimmed, the path's trailing slashes dropped, everything else
  * (the query included, character for character) kept — because it is the base
  * every request is sent to. Comparing two addresses as the same issuer is
  * `remoteAddressIdentity`'s job, done once by the session service, never here.
  */
-export function effectiveRemoteUrl(flag: string | undefined, configured: string | null | undefined): string {
-  const chosen = [flag, configured].find((v): v is string => typeof v === 'string' && v.trim() !== '');
+export function effectiveRemoteUrl(flag: string | undefined): string {
+  const chosen = typeof flag === 'string' && flag.trim() !== '' ? flag : undefined;
   const trimmed = (chosen ?? PROD_REMOTE_URL).trim();
   // Only the part before the query/fragment is the path; the rest stays as is.
   const cut = trimmed.search(/[?#]/);
@@ -105,7 +105,7 @@ export type DeviceTokenResult =
 
 /**
  * Thrown when an owner-only remote call returns 401 — the caller must clear the
- * local `remote_session` and force a fresh device flow.
+ * session record of the workspace entry and force a fresh device flow.
  */
 export class RemoteUnauthorizedError extends Error {
   constructor(message = 'remote session expired') {

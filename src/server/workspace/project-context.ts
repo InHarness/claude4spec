@@ -68,9 +68,6 @@ import { listProjects } from './list-projects.js';
 import { readPeerConfigSummary, workspacePeers } from './peer-config.js';
 import { PatchService } from '../services/patch.js';
 import { artifactsRouter } from '../routes/artifacts.js';
-import { RemoteAuthService } from '../services/remote-auth.js';
-import { RemoteHttpClient, effectiveRemoteUrl } from '../services/remote-http-client.js';
-import { remoteAccountRouter } from '../routes/remote-account.js';
 import { agentRouter } from '../routes/agent-credential.js';
 import { PagesFrontmatterIndexer } from '../services/pages-frontmatter-indexer.js';
 import { SectionIndexerService } from '../services/section-indexer.js';
@@ -301,13 +298,6 @@ export interface ProjectContextDeps {
   /** M40: the process-wide file-watch runtime. Mounts made here carry `scope: 'context:<id>'`. */
   watchRuntime: FileWatchRuntime;
   mode: 'dev' | 'prod';
-  /**
-   * 2.1.58 (M01 `3ebblo1q`): the `--remote-url` start flag — the one start value
-   * that reaches a project, for every project of the process and for its
-   * lifetime, never written to `config.json`. Absent ⇒ `config.remoteApiUrl`,
-   * then the prod constant.
-   */
-  remoteApiUrl?: string;
   /**
    * 2.1.60 (M01 `dsh8ezbz`): `'none'` — the background build, which writes
    * nothing into the project directory except the missing directories of its
@@ -696,14 +686,6 @@ async function buildInner(
     const { errors } = validateRootDirs(effectiveRoots);
     if (errors.length > 0) throw new Error(errors[0]);
   }
-  // M01 `3ebblo1q` / M24 `ux690pt2`: the effective remote address —
-  // `--remote-url` flag (process lifetime, deps) > config.json > prod constant.
-  // M24 (0.1.65): an explicit override (flag or config.json) is only
-  // syntax-validated (start / config load); the client bootstrap is cold — no network probe
-  // here. An unreachable-but-valid host lets the project build succeed; the
-  // reachability error surfaces at the first remote action as a graceful failure.
-  const remoteApiUrl = effectiveRemoteUrl(deps.remoteApiUrl, bootConfig.remoteApiUrl);
-
   // M33 phase 2: project-local plugin overlay, behind the machine-local
   // `trustProjectPlugins` gate (see `loadOverlayLayer`). The trust prompt surfaces
   // on the client when `localPluginsPresent && trust === undefined`.
@@ -879,11 +861,9 @@ async function buildInner(
   // M17: wire snapshot capture deps. After this, every entity service
   // mutation captures a deterministic snapshot via host.snapshot(...).
   versionService.configureSnapshot(rawReader, pluginHost);
-  // M24: remote-account identity (device flow + local session). Single HTTP
-  // client per project context, on the effective remote address; the session
-  // counts only under the address that issued it (`remote_session.issuer_url`).
-  const remoteHttpClient = new RemoteHttpClient(remoteApiUrl);
-  const remoteAuthService = new RemoteAuthService(db.handle, remoteHttpClient);
+  // M24 `o65ffoym`, `vzzlu2qz` (2.1.142): remote-account identity is the
+  // process's, not the context's — its routes stand under
+  // `/api/workspace/remote-account`, mounted once by the server, not here.
   // `activeAdapters` (wyzej w tym pliku) jest jedynym zrodlem prawdy dla trzech rzeczy:
   // istnienia bufora replay, kodu odpowiedzi live-join (200 vs 404) i pola `isLive` na DTO.
   const chatService = new ChatService(db.handle, (threadId) => activeAdapters.has(threadId));
@@ -2575,7 +2555,6 @@ async function buildInner(
     }),
   );
   router.use('/agent', agentRouter(agentCredentialService));
-  router.use('/remote-account', remoteAccountRouter(remoteAuthService));
   router.use('/chat', chatRouter(agentDeps));
   router.use(errorHandler);
 

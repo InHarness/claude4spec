@@ -16,6 +16,7 @@
  */
 import { describedNodes, type WorkflowDescription } from './description.js';
 import type { WorkflowResultProblem } from './declaration.js';
+import { nodeTypeEntry } from './node-types.js';
 
 /** A node's result schema — a JSON Schema object. */
 export type WorkflowResultSchema = Readonly<Record<string, unknown>>;
@@ -33,11 +34,20 @@ export const BASE_RESULT_SCHEMA: WorkflowResultSchema = Object.freeze({
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-/** The `result` schema of the context-agent node `nodeId` of the description, in any container. */
+/**
+ * The result schema of the node `nodeId` of the description, in any container
+ * (M66 `t7abl151`, L23 `k2ed75wr`): the node's type must have the trait
+ * `opensSubthread`, and the schema is the node's field that trait names
+ * (`traits.opensSubthread.resultSchemaField` of the type's entry).
+ */
 export function nodeResultSchema(desc: Pick<WorkflowDescription, 'nodes'>, nodeId: string): WorkflowResultSchema {
-  const found = describedNodes(desc).find((n) => n.id === nodeId)?.node;
-  if (found?.type !== 'context-agent') throw new Error(`the description has no context-agent node ${nodeId}`);
-  return found.result;
+  const found = describedNodes(desc).find((n) => n.id === nodeId)?.node as unknown as Readonly<Record<string, unknown>> | undefined;
+  if (!found) throw new Error(`the description has no node ${nodeId}`);
+  const subthread = nodeTypeEntry(found.type)?.traits.opensSubthread ?? null;
+  if (subthread === null) throw new Error(`the node ${nodeId} is of a type that opens no node sub-thread`);
+  const schema = found[subthread.resultSchemaField];
+  if (!isObject(schema)) throw new Error(`the node ${nodeId} has no result schema in its field ${subthread.resultSchemaField}`);
+  return schema;
 }
 
 /** The node's schema composed with the base field `status` — what `submit_result` validates against. */

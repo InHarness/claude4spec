@@ -9,8 +9,10 @@ import { createPluginTestApp, type PluginTestApp } from '../../../tests/helpers/
  * response / list, the remote-project info and edit body) is served any more.
  *
  * Proven on a real project context (`buildProjectContext`, the router the server
- * mounts under `/api/projects/<id>`). The remote account (M24) stays: its route
- * still answers, which is the control that the router itself is up.
+ * mounts under `/api/projects/<id>`). The project's `/meta` still answers, which
+ * is the control that the router itself is up. 2.1.142 (M24 `vzzlu2qz`): the
+ * remote account is the workspace's — `/api/workspace/remote-account`, mounted
+ * once by the server — so the project router no longer serves it.
  */
 describe('M25 release push routes are no longer served (2.1.55)', () => {
   let t: PluginTestApp;
@@ -23,10 +25,14 @@ describe('M25 release push routes are no longer served (2.1.55)', () => {
     await t?.cleanup();
   });
 
-  it('control: the project router is up — GET /api/remote-account (M24) still answers 200', async () => {
-    const res = await request(t.app).get(`${t.baseUrl}/remote-account`);
+  it('control: the project router is up — GET /meta answers 200', async () => {
+    const res = await request(t.app).get(`${t.baseUrl}/meta`);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ connected: false });
+  });
+
+  it('[entity:get-api-remote-account] the remote account (M24) is no longer served under the project prefix (404) — it lives under /api/workspace/remote-account', async () => {
+    expect((await request(t.app).get(`${t.baseUrl}/remote-account`)).status).toBe(404);
+    expect((await request(t.app).post(`${t.baseUrl}/remote-account/login/start`)).status).toBe(404);
   });
 
   it('[entity:post-api-release-pushes] POST /api/release-pushes is no longer served (404)', async () => {

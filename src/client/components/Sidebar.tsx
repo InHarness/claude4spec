@@ -37,7 +37,6 @@ import { useConfig, useElementsMenuLayout, useHasEntities, useRoots } from '../h
 import { hasPagesCapability } from '../lib/capabilities.js';
 import { useNewPageAction } from '../hooks/useNewPage.js';
 import { usePersistedState, projectKey } from '../state/persisted.js';
-import { UserSection } from './UserSection.js';
 import { GitStatusBadge } from './GitStatusBadge.js';
 import { clientPluginHost } from '../core/plugin-host/host.js';
 import { useRegistryVersion } from '../core/plugin-host/useRegistryVersion.js';
@@ -158,7 +157,8 @@ export function Sidebar({
         </button>
       </div>
 
-      <UserSection />
+      {/* 2.1.142 (M50 `8h2a734u`): two bars — Branding and Git; the remote-account
+          login lives only on the User card of `/workspace/settings` (M24 `m26usec`). */}
       <GitStatusBadge />
 
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden">

@@ -1,4 +1,3 @@
-import type Database from 'better-sqlite3';
 import { DomainError } from './tags.js';
 import { encrypt } from './agent-credential-crypto.js';
 import {
@@ -9,28 +8,13 @@ import {
   type DeviceTokenError,
   type DeviceTokenResponse,
 } from './remote-http-client.js';
+import type { RemoteSessionRecord, RemoteSessionStore } from './remote-session-store.js';
 import type {
   DeviceLoginPollResponse,
   DeviceLoginStartResponse,
   DeviceLoginStatus,
   RemoteAccountResponse,
 } from '../../shared/remote-account.js';
-
-interface RemoteSessionRow {
-  id: number;
-  /** Ciphertext of the M05 secrets primitive (`agent-credential-crypto`), never the token itself. */
-  access_token: string;
-  /** 2.1.58: the effective remote address the token was issued under; NULL = written before the column (logged out). */
-  issuer_url: string | null;
-  token_id: string;
-  issued_at: string;
-  remote_account_id: string;
-  account_email: string;
-  account_status: string;
-  connected_at: string;
-  created_at: string;
-  updated_at: string;
-}
 
 /**
  * In-memory device-flow state — single flow per c4s process. Lives only in
@@ -47,25 +31,31 @@ interface FlowState {
 /**
  * M24 — authenticates c4s against the remote API via OAuth Device Authorization
  * Grant. Login is a human action (no MCP tool): the agent never logs in or
- * touches the device flow. The token is an operational secret kept in
- * `remote_session` and never returned to the UI.
+ * touches the device flow. The token is an operational secret and never
+ * returned to the UI.
  *
- * 2.1.57 (yuhlv2qw, m24-requires-m05): the token is stored encrypted at-rest
- * with the M05 secrets primitive — the same AES-256-GCM and keyring file as the
- * agent's own API key. It is decrypted server-side only, right before an
- * owner-only remote call; rows written as plaintext before that are encrypted
- * by the one-off data step of migration 062. ASSUMPTION:dev-0010 — no call reads
- * the stored token today (the only owner-only call, the post-login
+ * 2.1.142 (`o65ffoym`, `yuhlv2qw`): one instance per PROCESS — a process
+ * serves one workspace, and the account is one for all its projects. The
+ * session is the `remoteSession` record of the workspace's registry entry
+ * and its routes stand under `/api/workspace/remote-account` (`vzzlu2qz`),
+ * kept through `RemoteSessionStore` (one-record writes under the M31
+ * entry-write guarantee; reads from the process's view). No project database
+ * is a source of the session.
+ *
+ * The token is stored encrypted at-rest with the M05 secrets primitive — the
+ * same AES-256-GCM and keyring file as the agent's own API key; it never lies
+ * in `workspaces.json` as plain text. ASSUMPTION:dev-0010 — no call reads the
+ * stored token today (the only owner-only call, the post-login
  * `GET /v1/account`, uses the fresh token), so there is no decrypt path here yet.
  *
- * 2.1.58 (`ux690pt2`): the session remembers its issuer. A login records the
- * client's effective address (its identity form) in `issuer_url`, and every read and delete of the
- * session — the identity, the logout, the wipe on a 401 — is scoped to that
- * issuer (`readSession`, `deleteSession`): under another effective address the project is logged out,
- * and the row is neither sent nor deleted, so returning to the issuer restores
- * the session. A row with `issuer_url` NULL never matches (logged out).
+ * `ux690pt2`: the session remembers its issuer. A login records the client's
+ * effective address (its identity form) in `issuer_url`, and every read and
+ * delete of the session — the identity, the logout, the wipe on a 401 — is
+ * scoped to that issuer: under another effective address the workspace is
+ * logged out, and the record is neither sent nor deleted, so returning to the
+ * issuer restores the session.
  * ASSUMPTION:dev-0801 — logout and the 401 wipe delete only the session of the
- * current effective address; a login elsewhere replaces the single row.
+ * current effective address; a login elsewhere replaces the single record.
  */
 export class RemoteAuthService {
   private flow: FlowState | null = null;
@@ -78,13 +68,13 @@ export class RemoteAuthService {
   private readonly issuer: string;
 
   constructor(
-    private db: Database.Database,
+    private store: RemoteSessionStore,
     private client: RemoteHttpClient,
   ) {
     this.issuer = remoteAddressIdentity(client.base);
   }
 
-  /** POST /api/remote-account/login/start. */
+  /** POST /api/workspace/remote-account/login/start. */
   async startDeviceFlow(): Promise<DeviceLoginStartResponse> {
     const r = await this.client.startDeviceFlow();
     this.flow = {
@@ -102,7 +92,7 @@ export class RemoteAuthService {
     };
   }
 
-  /** POST /api/remote-account/login/poll. */
+  /** POST /api/workspace/remote-account/login/poll. */
   async pollDeviceFlow(): Promise<DeviceLoginPollResponse> {
     if (!this.flow) {
       throw new DomainError('NO_ACTIVE_FLOW', 'no active device flow; call login/start first');
@@ -125,16 +115,16 @@ export class RemoteAuthService {
     return { status }; // pending — keep polling
   }
 
-  /** GET /api/remote-account. Never exposes access_token. */
+  /** GET /api/workspace/remote-account. Never exposes access_token. */
   getCurrentAccount(): RemoteAccountResponse {
-    const row = this.readSession();
-    return row ? toRemoteAccount(row) : { connected: false };
+    const session = this.readSession();
+    return session ? toRemoteAccount(session) : { connected: false };
   }
 
   /**
-   * POST /api/remote-account/logout. Idempotent; also aborts an in-flight device
+   * POST /api/workspace/remote-account/logout. Idempotent; also aborts an in-flight device
    * flow. Deletes only the session of the current effective address — a session
-   * issued elsewhere is not this project's login here and stays for its issuer.
+   * issued elsewhere is not the login here and stays for its issuer.
    */
   logout(): RemoteAccountResponse {
     this.flow = null;
@@ -145,52 +135,47 @@ export class RemoteAuthService {
   // --- internals ----------------------------------------------------------
 
   /** The session issued under the current effective address, or null (logged out here). */
-  private readSession(): RemoteSessionRow | null {
-    return (
-      (this.db.prepare('SELECT * FROM remote_session WHERE issuer_url = ? LIMIT 1').get(this.issuer) as
-        | RemoteSessionRow
-        | undefined) ?? null
-    );
+  private readSession(): RemoteSessionRecord | null {
+    const session = this.store.current();
+    return session && session.issuer_url === this.issuer ? session : null;
   }
 
   /** Deletes the session of the current effective address; one issued elsewhere is kept. */
   private deleteSession(): void {
-    this.db.prepare('DELETE FROM remote_session WHERE issuer_url = ?').run(this.issuer);
+    const session = this.readSession();
+    if (session) this.store.remove(session.token_id);
   }
 
   /**
-   * Fetch the account profile (email/status), then atomically replace the
-   * single `remote_session` row. Profile-first so a failed enrich never leaves
-   * a half-written row; a 401 here means the freshly-issued token was already
-   * rejected: the local session is wiped (as on any owner-only 401) and the
-   * flow dropped, so the user must start a new device flow.
+   * M24 `c12buble` step 4: the first `200` of the polling writes the session
+   * record in one write — it replaces whatever session there is (also one
+   * issued under another address) and records this token's issuer. Then
+   * `GET /v1/account` fills `account_email` and `account_status` with a second
+   * write of the same record. A 401 there means the fresh token was already
+   * rejected: its record is deleted (M24 `yuhlv2qw`) and the flow dropped, so
+   * the user must start a new device flow.
    */
   private async persistSession(token: DeviceTokenResponse): Promise<RemoteAccountResponse> {
+    this.store.replace({
+      access_token: encrypt(token.access_token),
+      issuer_url: this.issuer,
+      token_id: token.token_id,
+      issued_at: token.issued_at,
+      remote_account_id: token.account_id,
+      connected_at: new Date().toISOString(),
+    });
     let profile: AccountProfileResponse;
     try {
       profile = await this.client.getAccount(token.access_token);
     } catch (err) {
       if (err instanceof RemoteUnauthorizedError) {
-        this.deleteSession();
+        this.store.remove(token.token_id);
         this.flow = null;
         throw new DomainError('REMOTE_UNAUTHORIZED', 'remote session expired; log in again');
       }
       throw err;
     }
-    const ciphertext = encrypt(token.access_token);
-    // Single-row store: a login replaces whatever row there is — also one issued
-    // under another address — and records the address that issued this token.
-    const tx = this.db.transaction(() => {
-      this.db.prepare('DELETE FROM remote_session').run();
-      this.db
-        .prepare(
-          `INSERT INTO remote_session
-             (access_token, issuer_url, token_id, issued_at, remote_account_id, account_email, account_status)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(ciphertext, this.issuer, token.token_id, token.issued_at, token.account_id, profile.email, profile.status);
-    });
-    tx();
+    this.store.completeProfile(token.token_id, { account_email: profile.email, account_status: profile.status });
     return this.getCurrentAccount();
   }
 }
@@ -211,12 +196,12 @@ function mapPollStatus(error: DeviceTokenError): DeviceLoginStatus {
   }
 }
 
-function toRemoteAccount(row: RemoteSessionRow): RemoteAccountResponse {
+function toRemoteAccount(session: RemoteSessionRecord): RemoteAccountResponse {
   return {
     connected: true,
-    remoteAccountId: row.remote_account_id,
-    accountEmail: row.account_email,
-    accountStatus: row.account_status === 'deactivated' ? 'deactivated' : 'active',
-    connectedAt: row.connected_at,
+    remoteAccountId: session.remote_account_id,
+    ...(session.account_email !== undefined ? { accountEmail: session.account_email } : {}),
+    ...(session.account_status !== undefined ? { accountStatus: session.account_status === 'deactivated' ? ('deactivated' as const) : ('active' as const) } : {}),
+    connectedAt: session.connected_at,
   };
 }

@@ -3,17 +3,21 @@
  * graph view (`ui-view` `workflow-graph`).
  *
  * The description is drawn as a directed graph: nodes from `nodes`, edges from
- * `edges` with their port name, the entry from `entry`. The body of a
- * `forEach` and a `loop` node is a subgraph drawn INSIDE that node,
- * recursively. The layout is computed on every read — the description keeps
- * no node positions, so the graph is read-only and nothing is saved.
+ * `edges` with their port name, the entry from `entry`. The body of a node
+ * whose type has the kind container in the registry of node types (M66
+ * `t75ndpiz`) is a subgraph drawn INSIDE that node, recursively. The layout
+ * is computed on every read — the description keeps no node positions, so
+ * the graph is read-only and nothing is saved.
  *
  * A description breaking the registry's rules is drawn with what can be drawn:
  * an edge to a node that does not exist is skipped (its error stands on the
  * list), a node that is not an object is drawn with type `?`.
  *
  * No I/O, no React: the view (`WorkflowGraphView.tsx`) renders the result.
+ * Which node is a container, where its body is and its detail line come
+ * from the presentation of its type (`shared/workflow-node-presentation.ts`).
  */
+import { workflowNodeBody, workflowNodePresentation } from '../../../shared/workflow-node-presentation.js';
 
 /** Sizes of the layout, in CSS pixels. */
 export const GRAPH_LAYOUT = {
@@ -37,6 +41,12 @@ export interface GraphNodeLayout {
   path: string;
   /** The node's `type`; `?` when the node carries none. */
   type: string;
+  /**
+   * 2.1.142 (ui-view `workflow-graph`): the node's label from the presentation
+   * its type declares in the registry of node types (M66 `t75ndpiz`); the bare
+   * `type` for a type the registry does not hold.
+   */
+  label: string;
   /** One short line of the node's own fields (context type, kind, …), or `null`. */
   detail: string | null;
   isEntry: boolean;
@@ -44,7 +54,7 @@ export interface GraphNodeLayout {
   y: number;
   width: number;
   height: number;
-  /** The body of a `forEach` / `loop` node, laid out inside it; `null` for any other node. */
+  /** The body of a node whose type has the kind container, laid out inside it; `null` for any other node. */
   body: GraphContainerLayout | null;
 }
 
@@ -76,29 +86,14 @@ export function graphNodePath(containers: readonly string[], id: string): string
   return [...containers, id].map((c) => `nodes.${c}`).join('.body.');
 }
 
+/** M66 `t7abl151`: the detail line is the presentation of the node's type (card field „Prezentacja”); no type is named here. */
 function nodeDetail(node: Json): string | null {
-  switch (node.type) {
-    case 'context-agent':
-      return typeof node.contextType === 'string' ? node.contextType : null;
-    case 'checks':
-      return typeof node.kind === 'string' ? `kind: ${node.kind}` : null;
-    case 'forEach':
-      return typeof node.items === 'string' ? `${typeof node.as === 'string' ? node.as : 'item'} in ${node.items}` : null;
-    case 'loop':
-      return node.max !== undefined ? `max ${String(node.max)}` : null;
-    case 'commit':
-      return typeof node.subject === 'string' ? node.subject : null;
-    case 'wait':
-      return typeof node.reason === 'string' ? node.reason : null;
-    case 'end':
-      return typeof node.reason === 'string' ? node.reason : null;
-    case 'branch': {
-      const p = isObject(node.predicate) ? node.predicate : null;
-      return p && typeof p.path === 'string' ? p.path : null;
-    }
-    default:
-      return null;
-  }
+  return workflowNodePresentation(node.type)?.detail(node) ?? null;
+}
+
+/** 2.1.142 (ui-view `workflow-graph`): the label of a node from the presentation of its type; `type` when the registry does not hold it. */
+function nodeLabel(node: Json, type: string): string {
+  return workflowNodePresentation(node.type)?.label(node) ?? type;
 }
 
 function readEdges(raw: unknown, ids: ReadonlySet<string>): Array<{ from: string; to: string; port: string }> {
@@ -167,8 +162,9 @@ export function layoutContainer(
     let body: GraphContainerLayout | null = null;
     let width: number = L.nodeWidth;
     let height: number = L.nodeHeight;
-    if ((type === 'forEach' || type === 'loop') && isObject(node.body)) {
-      body = layoutContainer(node.body.nodes, node.body.edges, node.body.entry, [...containers, id]);
+    const ownBody = workflowNodeBody(node);
+    if (ownBody) {
+      body = layoutContainer(ownBody.nodes, ownBody.edges, ownBody.entry, [...containers, id]);
       width = Math.max(L.nodeWidth, body.width + 2 * L.bodyPad);
       height = L.headerHeight + body.height + L.bodyPad;
     }
@@ -176,6 +172,7 @@ export function layoutContainer(
       id,
       path: graphNodePath(containers, id),
       type,
+      label: nodeLabel(node, type),
       detail: nodeDetail(node),
       isEntry: id === entryId,
       width,

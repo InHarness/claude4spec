@@ -26,7 +26,7 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
 
   it('renders the core cards in group → weight order', () => {
     expect(page.map((c) => c.decl.anchor)).toEqual([
-      'user-section',
+      // 2.1.142 (M24 `va7hqsxc`): `#user-section` is a workspace card now.
       'project',
       // 2.1.93 (M64 `sgayj9tv`): Project group, weight 20 — no capability set here, nothing filtered.
       'spec-projects',
@@ -55,7 +55,8 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     ['df0ri1ao', 'plugin-pool', 'workspace'],
     // 2.1.62 (M54 L17): the Runner hosts card is a workspace card.
     ['cx6b7xjn', 'runner-hosts', 'workspace'],
-    ['va7hqsxc', 'user-section', 'project'],
+    // 2.1.142 (M24 `va7hqsxc`): the User card moved to the workspace settings page.
+    ['va7hqsxc', 'user-section', 'workspace'],
     ['m26psec', 'project', 'project'],
     ['m26psec', 'directories', 'project'],
     ['4cp5vqa6', 'git', 'project'],
@@ -78,9 +79,10 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     expect((scope === 'workspace' ? page : workspacePage).some((c) => c.decl.anchor === anchor)).toBe(false);
   });
 
-  it('[section:6tn2yf92] [section:df0ri1ao] [section:cx6b7xjn] the workspace settings page is Appearance, Runner hosts (Integrations) then Plugin pool, none with a file-backed element', () => {
-    expect(workspacePage.map((c) => c.decl.anchor)).toEqual(['appearance', 'runner-hosts', 'plugin-pool']);
+  it('[section:6tn2yf92] [section:df0ri1ao] [section:cx6b7xjn] [section:va7hqsxc] the workspace settings page is User, Appearance (Account), Runner hosts (Integrations) then Plugin pool, none with a file-backed element', () => {
+    expect(workspacePage.map((c) => c.decl.anchor)).toEqual(['user-section', 'appearance', 'runner-hosts', 'plugin-pool']);
     expect(workspacePage.flatMap((c) => c.elements).map((e) => [e.id, e.kind])).toEqual([
+      ['remote-account', 'custom'],
       ['theme', 'custom'],
       ['runner-host-list', 'custom'],
       ['plugin-pool', 'custom'],

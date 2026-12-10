@@ -17,8 +17,8 @@ set -euo pipefail
 # An empty value means the same as an unset one, for every variable. For
 # PUBLIC_URL and REMOTE_API_URL the flag is then NOT passed — never passed
 # empty: `--public-url=` has its own meaning (restore the default), and an
-# absent flag leaves the value its owner settles (`config.remoteApiUrl`, then
-# the production address). The flags' semantics and validation belong to
+# absent flag leaves the value its owner settles (for the remote API: the
+# production address). The flags' semantics and validation belong to
 # M31 / M24, not to this script. `--mode` is internal and gets no variable.
 # PORT is always passed, so it overrides and persists the `defaultPort` of the
 # workspace the rule selects.
