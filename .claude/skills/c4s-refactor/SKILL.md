@@ -119,8 +119,12 @@ Four parts, in this order:
 **Step 2 — save the brief.** One call, no turn:
 
 ```sh
-c4s create-brief --body-file /tmp/drift-<topic>.md --server 'http://localhost:4508' --project 'app-spec'
+c4s create-brief --body-file /tmp/drift-<topic>.md --server 'http://localhost:4508' --project 'claude4spec-app'
 ```
+
+Briefs live in the **codebase** project `claude4spec-app`, not in the spec
+project `app-spec` — against `app-spec` this call fails with HTTP 404
+(`UNKNOWN_ARTIFACT_KIND 'brief'`). Reading the spec and `c4s ask` stay on `app-spec`.
 
 It prints `briefPath` (and the brief's `hash`). Passing no release window is
 what makes this a brief **against the current state**: the window's `to` end
