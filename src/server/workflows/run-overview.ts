@@ -222,7 +222,8 @@ function packByBudget(file: WorkflowRunFile, truncated: readonly string[], room:
 function readOnCall(channel: RunOverviewChannel, runId: string, scope: readonly string[], stat: boolean): string {
   switch (channel) {
     case 'rest': {
-      const query = [...(stat ? ['stat=true'] : []), ...scope.map((s) => `scope=${encodeURIComponent(s)}`)].join('&');
+      // The read on keeps `view=operation` (endpoint `get-api-workflow-runs-id`).
+      const query = ['view=operation', ...(stat ? ['stat=true'] : []), ...scope.map((s) => `scope=${encodeURIComponent(s)}`)].join('&');
       return `\`GET /api/workflow-runs/${encodeURIComponent(runId)}?${query}\``;
     }
     case 'cli':

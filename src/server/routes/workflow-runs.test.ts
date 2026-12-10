@@ -447,6 +447,77 @@ describe('GET /api/workflow-runs/:id', () => {
     expect(res.status).toBe(500);
     expect(res.body.error.code).toBe('WORKFLOW_RUN_FILE_INVALID');
   });
+
+  it('[ac:ac-get-api-workflow-runs-id-bez-view-zwr] [entity:get-api-workflow-runs-id] without view returns the draft description', async () => {
+    run('r1', { draft: true, description: DESCRIPTION });
+    const res = await request(appWithThreads()).get('/api/workflow-runs/r1');
+    expect(res.status).toBe(200);
+    expect(res.body.data.description).toEqual(DESCRIPTION);
+    expect(res.body.data.threadId).toBe('wf-thread-r1');
+  });
+
+  /** Run `r1` with a container of two units, each with an agent result. */
+  function overviewRun(): void {
+    run('r1', {
+      draft: true,
+      description: DESCRIPTION,
+      cursor: 'units[1]/work',
+      nodes: {
+        units: { status: 'running', items: [{ id: 'a' }, { id: 'b' }] },
+        'units[0]/work': { status: 'done', result: { status: 'finished', note: 'zero' } },
+        'units[1]/work': { status: 'running' },
+      },
+    });
+  }
+
+  it('[entity:get-api-workflow-runs-id] [entity:workflow-run-overview-response] with view=operation returns the overview: nodes as a list, no settings, description, threadId or threads', async () => {
+    overviewRun();
+    const res = await request(appWithThreads()).get('/api/workflow-runs/r1').query({ view: 'operation' });
+    expect(res.status).toBe(200);
+    const data = res.body.data;
+    expect(data).toMatchObject({ id: 'r1', truncated: false });
+    for (const key of ['settings', 'description', 'threadId', 'threads']) expect(data).not.toHaveProperty(key);
+    expect(data.nodes.map((n: { path: string }) => n.path)).toEqual(['units', 'units[0]/work', 'units[1]/work']);
+    expect(data.nodes[1]).toMatchObject({ path: 'units[0]/work', status: 'done', result: { status: 'finished', note: 'zero' } });
+    expect(data.nodes[1]).not.toHaveProperty('commitSha');
+  });
+
+  it('[entity:get-api-workflow-runs-id] with view=operation takes a repeated scope and stat', async () => {
+    overviewRun();
+    const res = await request(app()).get('/api/workflow-runs/r1?view=operation&scope=units%5B0%5D&scope=units%5B1%5D&stat=true');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ id: 'r1', cursor: 'units[1]/work', truncated: false });
+    expect(res.body.data.nodes.map((n: { path: string }) => n.path)).toEqual(['units[0]/work', 'units[1]/work']);
+    expect(res.body.data.nodes[0]).not.toHaveProperty('result');
+    expect(res.body.data).not.toHaveProperty('report');
+  });
+
+  it('[ac:ac-get-api-workflow-runs-id-ze-scope-bez] [entity:get-api-workflow-runs-id] scope or stat without view=operation, and another view, answer 400 naming view=operation', async () => {
+    overviewRun();
+    for (const query of [{ scope: 'units[0]' }, { stat: 'true' }, { view: 'detail' }, { view: 'detail', scope: 'units[0]' }]) {
+      const res = await request(app()).get('/api/workflow-runs/r1').query(query);
+      expect(res.status).toBe(400);
+      expect(res.body.error.message).toContain('view=operation');
+    }
+  });
+
+  it('[entity:get-api-workflow-runs-id] with view=operation an empty scope or more than the limit of scopes answer 400 INVALID_ARGUMENT, a scope no instance lies in 404 SCOPE_NOT_FOUND', async () => {
+    overviewRun();
+    const empty = await request(app()).get('/api/workflow-runs/r1?view=operation&scope=');
+    expect(empty.status).toBe(400);
+    expect(empty.body.error.code).toBe('INVALID_ARGUMENT');
+    const many = Array.from({ length: 51 }, () => 'scope=units').join('&');
+    const tooLong = await request(app()).get(`/api/workflow-runs/r1?view=operation&${many}`);
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body.error.code).toBe('INVALID_ARGUMENT');
+    expect(tooLong.body.error.message).toContain('50');
+    const missing = await request(app()).get('/api/workflow-runs/r1').query({ view: 'operation', scope: 'units[5]' });
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe('SCOPE_NOT_FOUND');
+    const unknown = await request(app()).get('/api/workflow-runs/nope').query({ view: 'operation' });
+    expect(unknown.status).toBe(404);
+    expect(unknown.body.error.code).toBe('WORKFLOW_RUN_NOT_FOUND');
+  });
 });
 
 /**

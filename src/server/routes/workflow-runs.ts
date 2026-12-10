@@ -11,6 +11,7 @@ import {
   type WorkflowRunFile,
   type WorkflowRunInput,
   type WorkflowRunListRow,
+  type WorkflowRunReportView,
   type WorkflowRunThread,
   type WorkflowRunState,
   type WorkflowRunsListResponse,
@@ -23,6 +24,8 @@ import type { WorkflowDescription } from '../workflows/description.js';
 import { resolveResumedRunDescription } from '../workflows/run-description.js';
 import { commitScopePaths } from '../workflows/posture.js';
 import { runDiff, SCOPE_NOT_FOUND } from '../workflows/run-diff.js';
+import { INVALID_ARGUMENT, overviewScope, runOverview } from '../workflows/run-overview.js';
+import { MAX_ANCHORS_PER_CALL } from '../discovery/budget.js';
 import {
   isValidWorkflowRunId,
   listWorkflowRunIds,
@@ -63,6 +66,11 @@ import { WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStar
  *    workflow thread found by its run pin, as in a row of the list — and
  *    `threads[]`, its workflow sub-threads found by their instance pin
  *    (2.1.129: `{ threadId, title, node, path, createdAt }`).
+ *    2.1.134: with `view=operation` the route is the `rest` channel of
+ *    `get-run-overview` (`../workflows/run-overview.ts`): `scope?` (repeatable,
+ *    at most `MAX_ANCHORS_PER_CALL`) and `stat?`, no `threadId`/`threads[]`/SHAs.
+ *    `scope`/`stat` without `view=operation`, or another `view`, → `400`; an
+ *    empty or too long `scope` → `400 INVALID_ARGUMENT`; `404 SCOPE_NOT_FOUND`.
  *  - 2.1.129 `GET /:id/diff` (`get-api-workflow-runs-id-diff`, the `rest`
  *    channel of `get-run-diff`) — `scope?`, `stat?`, `fromPath?`; the same
  *    code as the `get_run_diff` tool (`../workflows/run-diff.ts`). `404
@@ -193,6 +201,37 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
     return shas;
   };
 
+  /** The report of a run at a state other than `running`, in the shape of the runner's handoff. */
+  const reportOf = async (
+    read: DescriptionRead,
+    file: WorkflowRunFile,
+    state: Exclude<WorkflowRunState, 'running'>,
+    repoRoot: string | null,
+  ): Promise<WorkflowRunReportView> => {
+    if (repoRoot && read.ok) {
+      const report = await workflowRunReportOf(read.description, file, state, repoRoot, deps.memory);
+      return {
+        outcome: report.outcome,
+        summary: report.summary,
+        commits: report.commits,
+        decisions: report.decisions,
+        conflicts: report.conflicts,
+        ...(report.endReason ? { endReason: report.endReason } : {}),
+      };
+    }
+    // No commit repository to read: the description cannot be read, or names a repository the project lacks.
+    return {
+      outcome: 'failed',
+      summary: read.ok
+        ? `Workflow ${JSON.stringify(file.workflowProject)} of run ${file.id} commits to a ${read.description.commitRepository} repository, which this project does not have.`
+        : `${read.code}: ${read.message}`,
+      commits: [],
+      decisions: [],
+      conflicts: [],
+      ...(file.done && file.endReason ? { endReason: file.endReason } : {}),
+    };
+  };
+
   router.get('/', async (req, res, next) => {
     try {
       const q = req.query as Record<string, unknown>;
@@ -256,12 +295,56 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
   router.get('/:id', async (req, res, next) => {
     try {
       const id = req.params.id!;
+      const q = req.query as Record<string, unknown>;
+      // 2.1.134 (endpoint `get-api-workflow-runs-id`): two views. `view=operation`
+      // is the `rest` channel of `get-run-overview`; `scope`/`stat` belong to it only.
+      if (q.view !== undefined && q.view !== 'operation') {
+        return refuse(res, 'VALIDATION', '`view` takes only the value `operation` (`view=operation`); omit it for the default view', 400);
+      }
+      const operation = q.view === 'operation';
+      if (!operation && (q.scope !== undefined || q.stat !== undefined)) {
+        return refuse(res, 'VALIDATION', '`scope` and `stat` are parameters of `view=operation`; add `view=operation` or omit them', 400);
+      }
+      let scope: string[] | undefined;
+      if (operation) {
+        if (q.stat !== undefined && q.stat !== 'true' && q.stat !== 'false') {
+          return refuse(res, 'VALIDATION', '`stat` must be `true` or `false`', 400);
+        }
+        if (q.scope !== undefined) {
+          // Every `scope` value as sent, in order: the raw query string, not the
+          // parser's object, which folds a long repetition into an index map.
+          const raw = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?') + 1) : '';
+          const given = new URLSearchParams(raw).getAll('scope');
+          if (given.length === 0 || given.length > MAX_ANCHORS_PER_CALL || given.some((s) => s.trim() === '')) {
+            return refuse(
+              res,
+              INVALID_ARGUMENT,
+              `\`scope\` must be given 1..${MAX_ANCHORS_PER_CALL} times, each a non-empty instance path prefix, got ${given.length}`,
+              400,
+            );
+          }
+          scope = given;
+        }
+      }
       if (!isValidWorkflowRunId(id)) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
       const file = readWorkflowRunFile(deps.runsRoot, id);
       if (!file) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
+      // The refusals of `scope` come before the state and the report are read.
+      if (operation) overviewScope(file, scope);
       const read = await describer()(file);
       const repoRoot = repoRootOf(read);
       const state = stateOf(file, repoRoot);
+      if (operation) {
+        const report = scope === undefined && state !== 'running' ? await reportOf(read, file, state, repoRoot) : undefined;
+        const overview = runOverview(file, {
+          ...(scope !== undefined ? { scope } : {}),
+          stat: q.stat === 'true',
+          channel: 'rest',
+          state,
+          ...(report !== undefined ? { report } : {}),
+        });
+        return res.json({ data: overview });
+      }
       const shas = repoRoot ? commitShasOf(file, await runCommits(repoRoot, file.id)) : new Map<string, string>();
       const nodes: Record<string, WorkflowRunDetailInstance> = {};
       for (const [at, instance] of Object.entries(file.nodes)) {
@@ -286,33 +369,11 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
         ...threadIdOf(file.id),
         threads,
       };
-      if (state !== 'running') {
-        if (repoRoot && read.ok) {
-          const report = await workflowRunReportOf(read.description, file, state, repoRoot, deps.memory);
-          detail.report = {
-            outcome: report.outcome,
-            summary: report.summary,
-            commits: report.commits,
-            decisions: report.decisions,
-            conflicts: report.conflicts,
-            ...(report.endReason ? { endReason: report.endReason } : {}),
-          };
-        } else {
-          // No commit repository to read: the description cannot be read, or names a repository the project lacks.
-          detail.report = {
-            outcome: 'failed',
-            summary: read.ok
-              ? `Workflow ${JSON.stringify(file.workflowProject)} of run ${file.id} commits to a ${read.description.commitRepository} repository, which this project does not have.`
-              : `${read.code}: ${read.message}`,
-            commits: [],
-            decisions: [],
-            conflicts: [],
-            ...(file.done && file.endReason ? { endReason: file.endReason } : {}),
-          };
-        }
-      }
+      if (state !== 'running') detail.report = await reportOf(read, file, state, repoRoot);
       res.json({ data: detail });
     } catch (err) {
+      if (err instanceof DomainError && err.code === SCOPE_NOT_FOUND) return refuse(res, SCOPE_NOT_FOUND, err.message, 404);
+      if (err instanceof DomainError && err.code === INVALID_ARGUMENT) return refuse(res, INVALID_ARGUMENT, err.message, 400);
       handle(err, res, next);
     }
   });
