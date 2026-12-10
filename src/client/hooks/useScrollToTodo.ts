@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { Editor } from '@tiptap/react';
 import { useRouterState } from '@tanstack/react-router';
 import { useTodos } from './useTodos.js';
+import { settleScrollTo } from './settleScroll.js';
 
 // 0.2.110: the TODO list links `#anchor-<TodoHit.anchor>` (M08/M50), i.e.
 // `#anchor-todo-<line>[-<col>]`. The bare pre-0.2.110 `#todo-…` still resolves,
@@ -31,6 +32,7 @@ export function useScrollToTodo(editor: Editor | null, ready: boolean, rootId: s
     if (!editor || !ready || !data) return;
     const dom = editor.view.dom as HTMLElement;
     let raf = 0;
+    let cancelSettle: (() => void) | null = null;
 
     function scrollToHash() {
       const m = TODO_HASH_RE.exec(window.location.hash);
@@ -53,7 +55,8 @@ export function useScrollToTodo(editor: Editor | null, ready: boolean, rootId: s
           else console.warn(`[todoscr] todo chip not found in DOM: ${anchor}`);
           return;
         }
-        chip.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        cancelSettle?.();
+        cancelSettle = settleScrollTo(chip, { block: 'center', observe: dom });
         chip.classList.add('anchor-highlight');
         window.setTimeout(() => chip.classList.remove('anchor-highlight'), 1000);
       };
@@ -64,6 +67,7 @@ export function useScrollToTodo(editor: Editor | null, ready: boolean, rootId: s
     window.addEventListener('hashchange', scrollToHash);
     return () => {
       cancelAnimationFrame(raf);
+      cancelSettle?.();
       window.removeEventListener('hashchange', scrollToHash);
     };
   }, [editor, ready, data, rootId, path, routerHash]);

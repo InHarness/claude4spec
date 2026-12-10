@@ -1,6 +1,10 @@
 import { useEffect } from 'react';
 import type { Editor } from '@tiptap/react';
 import { useRouterState } from '@tanstack/react-router';
+import { settleScrollTo } from './settleScroll.js';
+
+// Same budget as useScrollToTodo: the marker may mount a few frames after `ready`.
+const MAX_FRAMES = 30;
 
 /**
  * Scroll a tiptap document to the heading referenced by a `#anchor-<id>` URL hash and
@@ -23,15 +27,28 @@ export function useScrollToAnchor(editor: Editor | null, ready: boolean, resetKe
   useEffect(() => {
     if (!editor || !ready) return;
     const dom = editor.view.dom as HTMLElement;
+    let raf = 0;
+    let cancelSettle: (() => void) | null = null;
+
+    function stopPending() {
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      cancelSettle?.();
+      cancelSettle = null;
+    }
 
     function scrollToHash() {
+      stopPending();
       const m = /^#anchor-([a-z0-9]{6,12})$/.exec(window.location.hash);
       if (!m) return;
       const anchorId = m[1];
-      requestAnimationFrame(() => {
+      let frames = 0;
+      const attempt = () => {
+        raf = 0;
         const marker = dom.querySelector(`anchor_marker[data-anchor="${anchorId}"]`);
         if (!marker) {
-          console.warn(`[anchorscr] anchor not found in DOM: ${anchorId}`);
+          if (++frames < MAX_FRAMES) raf = requestAnimationFrame(attempt);
+          else console.warn(`[anchorscr] anchor not found in DOM: ${anchorId}`);
           return;
         }
         let target: Element | null = marker.nextElementSibling;
@@ -39,16 +56,20 @@ export function useScrollToAnchor(editor: Editor | null, ready: boolean, resetKe
           target = target.nextElementSibling;
         }
         const scrollTarget = (target ?? marker) as HTMLElement;
-        scrollTarget.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        cancelSettle = settleScrollTo(scrollTarget, { block: 'start', observe: dom });
         if (target) {
           target.classList.add('anchor-highlight');
           window.setTimeout(() => target.classList.remove('anchor-highlight'), 1000);
         }
-      });
+      };
+      raf = requestAnimationFrame(attempt);
     }
 
     scrollToHash();
     window.addEventListener('hashchange', scrollToHash);
-    return () => window.removeEventListener('hashchange', scrollToHash);
+    return () => {
+      stopPending();
+      window.removeEventListener('hashchange', scrollToHash);
+    };
   }, [editor, ready, resetKey, routerHash]);
 }
