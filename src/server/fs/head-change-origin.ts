@@ -1,6 +1,7 @@
 /**
- * 2.1.10 (M40 j37qjvvh) — origin labelling for a HEAD change made from the app
- * (M28 `checkout()` and `sync()`).
+ * 2.1.10 (M40 j37qjvvh) — origin labelling for a HEAD change made from the app.
+ * 2.1.131: its only caller is M28 `sync()` (`fast-forwarded` / `merged`) — the
+ * app never switches branches.
  *
  * Git rewrites files the server did not write byte for byte, so the reaction
  * chain must run from the `watcher` trigger (only it sees those files) while
@@ -26,7 +27,7 @@ export interface OriginLabeller {
 /**
  * Build the `markHeadChangeOrigin` callback `GitService` takes: every absolute
  * path that lies inside one of `mounts()` is labelled `origin: 'server'`
- * (actor `user` — the sidebar action is the user's) on `registrar`.
+ * (actor `user` — the sidebar sync is the user's action) on `registrar`.
  * `mounts` is read on every call, so mounts added after construction count.
  */
 export function headChangeOriginMarker(

@@ -222,43 +222,6 @@ describe('history reads — gated on a detected repository only (M28 dj6r1sam, 4
   });
 });
 
-describe('the branch switch in a project without pages (M28 1svflc6b / ja538czb, L19 q0ez9vkq)', () => {
-  let repo: string;
-
-  beforeEach(async () => {
-    repo = path.join(base, 'repo');
-    await initRepo(repo);
-    writeConfigJson(repo, { enabled: false });
-    fs.writeFileSync(path.join(repo, '.gitignore'), '.claude4spec/\n');
-    fs.writeFileSync(path.join(repo, 'a.txt'), 'a');
-    await git(['add', '.'], repo);
-    await git(['commit', '-m', 'seed'], repo);
-    await git(['branch', 'feature'], repo);
-  });
-
-  it('[goal:git-core] with or without pages, listBranches() and checkout() are gated on a detected repository alone — a legacy git.enabled = false is ignored', async () => {
-    const noPages = new GitService(repo, [repo], undefined, null, null, { hasPages: false });
-    expect(await noPages.listBranches()).toEqual({ current: 'main', branches: ['feature', 'main'] });
-    expect(await noPages.checkout('feature')).toMatchObject({ status: 'switched', branch: 'feature' });
-    expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], repo)).trim()).toBe('feature');
-    // The other guards stay: an unknown branch is not-found.
-    expect((await noPages.checkout('nope')).status).toBe('not-found');
-
-    // With pages the same calls run too (2.1.111: no git.enabled gate).
-    const withPages = new GitService(repo, [repo]);
-    expect(await withPages.listBranches()).toEqual({ current: 'feature', branches: ['feature', 'main'] });
-    expect(await withPages.checkout('main')).toMatchObject({ status: 'switched', branch: 'main' });
-
-    // Without pages and without a repository → nothing to list, checkout skipped.
-    const plain = path.join(base, 'plain');
-    fs.mkdirSync(plain);
-    writeConfigJson(plain, { enabled: false });
-    const none = new GitService(plain, [plain], undefined, null, null, { hasPages: false });
-    expect(await none.listBranches()).toEqual({ current: null, branches: [] });
-    expect((await none.checkout('main')).status).toBe('skipped');
-  });
-});
-
 describe('history reads — review fixes (git-multi-root rev-0001…rev-0003)', () => {
   let repo: string;
 

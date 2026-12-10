@@ -7,8 +7,6 @@
  * only (see brief 0.1.38; 2.1.55 for `gitPush`).
  */
 
-import { slugify } from './slug.js';
-
 /**
  * Result of `gitService.detect()` — the repository probe alone, without the
  * upstream measurement. `GET /api/git/status` widens it to `GitStatusResponse`.
@@ -23,9 +21,9 @@ export interface GitRepoInfo {
   remoteUrl: string | null;
   /**
    * Current branch; `null` when not detected, on detached HEAD or an unborn
-   * branch (fresh repo, 0 commits). 2.1.14: with `null` a `current`-mode
-   * release commit does not run (`gitSync: null`), the pull commit
-   * answers `skipped`; `named`/`new` release commits run on detached HEAD too.
+   * branch (fresh repo, 0 commits). 2.1.14/2.1.131: with `null` the release
+   * commit does not run (`commitOnRelease` → `gitSync: null`); the pull
+   * commit answers `skipped`.
    */
   branch: string | null;
   /** `true` when `git status --porcelain` is non-empty. */
@@ -134,11 +132,9 @@ export interface GitErrorRecovery {
   /** Pre-composed prompt for `startSeededThread(recovery.intentPrompt, { autoSubmit: true })`. */
   intentPrompt: string;
   /**
-   * 0.1.125: additive — narrows WHY a commit-target/switch operation failed,
-   * orthogonal to `operation` (WHAT action was running). Absent for ordinary
-   * git failures (e.g. a plain commit/push error) predating commit-target
-   * support. All kinds still map onto `status: 'error'` — no new status
-   * values were introduced.
+   * Additive — narrows WHY an operation failed, orthogonal to `operation`
+   * (WHAT action was running). Absent for ordinary git failures (e.g. a plain
+   * commit/push error). All kinds still map onto `status: 'error'`.
    *
    * 2.1.10 (M28 eu1rffp6/sw1u84nn): `'non-fast-forward'` — operation `push`,
    * the remote rejected the push because it has commits the local branch
@@ -151,10 +147,6 @@ export interface GitErrorRecovery {
    * release exists.
    */
   kind?:
-    | 'branch-missing'
-    | 'base-missing'
-    | 'switch-failed'
-    | 'switch-dirty'
     | 'non-fast-forward'
     | 'merge-open'
     | 'merge-abort-failed';
@@ -168,16 +160,11 @@ export interface GitCommitResult {
   /** Present only when `status === 'error'`. */
   recovery?: GitErrorRecovery;
   /**
-   * 0.1.125: branch the commit actually landed on (or was targeting when a
-   * post-commit switch failed). Populated on `status: 'committed'` in every
-   * mode (2.1.55: also `current` — `pushOnRelease` pushes it), and also
-   * on `status: 'error'` when the commit itself succeeded but a subsequent
-   * `switchAfterRelease` attempt failed (`recovery.kind` is
-   * `'switch-failed'`/`'switch-dirty'` in that case — the commit is durable).
+   * The current branch the commit landed on — the release commit always lands
+   * on the current HEAD (2.1.131). Populated on `status: 'committed'`;
+   * `pushOnRelease` pushes it.
    */
   branch?: string;
-  /** 0.1.125: whether HEAD was switched to `branch` after the commit (`config.git.switchAfterRelease`); `false` in mode `current`. */
-  switched?: boolean;
 }
 
 /**
@@ -233,10 +220,11 @@ export type GitPublishResult =
  * with no `assignUnreleased`) — no repo there answers `skipped`. The
  * release page reacts only to `status: 'error'` (`surfaceGitSync`).
  *
- * 0.1.125: `branch`/`switched` added — see `GitCommitResult`. 2.1.55: `sha`.
+ * 0.1.125: `branch` added — see `GitCommitResult`. 2.1.55: `sha`.
+ * 2.1.131: `switched` removed — the release commit never switches branches.
  */
 export type GitSyncField<TStatus extends string> =
-  | { status: TStatus; sha?: string; message?: string; recovery?: GitErrorRecovery; branch?: string; switched?: boolean }
+  | { status: TStatus; sha?: string; message?: string; recovery?: GitErrorRecovery; branch?: string }
   | null;
 
 /**
@@ -453,115 +441,4 @@ export interface GitAheadBehindStatus {
   isDirty: boolean;
   ahead: number | null;
   behind: number | null;
-}
-
-/**
- * 0.1.123: result of `gitService.listBranches()`, exposed by `GET /api/git/branches`.
- * Local branches only — no remote-tracking `origin/*`. Never throws; degrades to
- * `{ current: null, branches: [] }` when no repo is detected.
- */
-export interface GitBranchesResponse {
-  /** `git rev-parse --abbrev-ref HEAD`; `null` on detached HEAD or no repo. */
-  current: string | null;
-  /** The names under `refs/heads/` (`git for-each-ref`). Non-empty in detached HEAD — branches
-   *  still exist, there's just no current one, so the UI can offer a way out. */
-  branches: string[];
-}
-
-/**
- * 0.1.123: result of `gitService.checkout()`, exposed by `POST /api/git/checkout`.
- * `'switched'` = success; `'dirty-blocked'` = tracked modified/staged files exist
- * (a pre-check, NOT derived from the actual checkout's exit code); `'not-found'` =
- * branch doesn't exist locally; `'busy'` = an in-flight agent turn is mutating disk;
- * `'skipped'` = no repo detected; `'error'` = git itself
- * failed the checkout (e.g. an untracked-file collision) despite the pre-checks
- * passing. Never a non-200 HTTP response — every outcome, including failure, rides
- * `status`/`message` here.
- */
-export type GitCheckoutStatus = 'switched' | 'dirty-blocked' | 'not-found' | 'skipped' | 'busy' | 'error';
-
-export interface GitCheckoutResponse {
-  status: GitCheckoutStatus;
-  /** New current branch on `'switched'`; `null` for every other status. */
-  branch: string | null;
-  /** Human-readable detail for a toast/hint; `null` on `'switched'` and `'skipped'`. */
-  message: string | null;
-}
-
-/** 0.1.125: `config.git.commitTarget.mode` — see `GitCommitTargetConfig` in server config. */
-export type GitCommitTargetMode = 'current' | 'named' | 'new';
-
-/**
- * 0.1.125: substitute `{release_slug}`/`{release_name}`/`{date}` into a
- * `commitTarget.template`. Pure, isomorphic — shared between the server
- * (`git.ts`'s real `'new'`-mode branch naming, and the PATCH /api/config
- * route's preview-render check) and the client (`components/git/gitSettings.tsx`'s live
- * template preview), so the two never drift out of sync. Only dependency is
- * `slugify`, also shared.
- *
- * A SINGLE regex pass over the ORIGINAL `template` string — critical: naive
- * sequential `.replace()` calls would let one placeholder's substituted text
- * get re-matched by a later `.replace()` (e.g. a release named
- * `Sprint {date} Wrapup` would have its own literal `{date}` text rewritten
- * a second time by the `{date}` substitution). A single `String.replace`
- * with a global regex only ever matches against the ORIGINAL input, never
- * against already-substituted output, so this is immune to that.
- */
-export function renderCommitTargetTemplate(
-  template: string,
-  ctx: { releaseName: string; date: string },
-): string {
-  return template.replace(/\{release_slug\}|\{release_name\}|\{date\}/g, (token) => {
-    switch (token) {
-      case '{release_slug}':
-        return slugify(ctx.releaseName);
-      case '{release_name}':
-        return ctx.releaseName;
-      case '{date}':
-        return ctx.date;
-      default:
-        return token;
-    }
-  });
-}
-
-/**
- * 2.1.49 (M28 fxcropku): the release name a commit-target template is rendered
- * with for its preview and its validity check — ref-safe itself (a space, as in
- * "Preview Release", is an invalid ref character and would fail every template
- * using `{release_name}`). Shared by the PATCH /api/config rule and the `#git`
- * card's live preview, so both judge the same rendered name.
- */
-export const COMMIT_TARGET_PREVIEW_RELEASE_NAME = 'preview-release';
-
-/**
- * 2.1.49 (M28 fxcropku): the `#git` card's live check of a rendered branch
- * name — the rules of `git check-ref-format --branch`. The server still runs
- * git's own check on save (`isValidGitRefName`); this mirrors it so the error
- * shows while typing.
- */
-export function isRefSafeBranchName(name: string): boolean {
-  if (!name || name === '@' || name.startsWith('-')) return false;
-  if (name.startsWith('/') || name.endsWith('/') || name.endsWith('.')) return false;
-  if (name.includes('..') || name.includes('//') || name.includes('@{')) return false;
-  // Control characters, space, DEL and ~ ^ : ? * [ \ are never allowed in a ref.
-  for (const ch of name) {
-    const code = ch.charCodeAt(0);
-    if (code <= 0x20 || code === 0x7f || '~^:?*[\\'.includes(ch)) return false;
-  }
-  return name.split('/').every((part) => !part.startsWith('.') && !part.endsWith('.lock'));
-}
-
-/**
- * 0.1.125: local (NOT UTC) calendar date as `YYYY-MM-DD`, for the `{date}`
- * commit-target placeholder — a user's "today" shouldn't flip a day
- * early/late just because UTC has already turned over (e.g. `toISOString()`
- * at 9pm US Pacific already reports the next UTC day). Shared so the
- * server's real commit and the client's live template preview always agree.
- */
-export function localDateYYYYMMDD(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
 }

@@ -43,16 +43,12 @@ export interface AppConfigResponse {
   };
   /** Remote-API override as the file holds it; `null` = production constant. */
   remoteApiUrl?: string | null;
-  /** 2.1.111 (M28): no `enabled` — git sync has no switch, a detected repository is the gate. */
+  /**
+   * 2.1.111 (M28): no `enabled` — git sync has no switch, a detected repository is the gate.
+   * 2.1.131: no `commitTarget` / `switchAfterRelease` — the release commit lands on the current HEAD.
+   */
   git?: {
     syncPushOnRelease: boolean;
-    commitTarget: {
-      mode: 'current' | 'named' | 'new';
-      branch: string | null;
-      template: string | null;
-      base: string | null;
-    };
-    switchAfterRelease: boolean;
   };
   /** Derived from `config.onboardingCompleted`. */
   onboarding: { completed: boolean };

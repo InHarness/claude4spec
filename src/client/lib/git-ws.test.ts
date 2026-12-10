@@ -46,10 +46,10 @@ describe('handleGitStatusChanged — the publishing thread', () => {
     expect(reload.calls).toBe(1);
   });
 
-  it('the publishing thread claims no own operation: an own checkout still absorbs the next HEAD event', () => {
-    useGitOpsStore.getState().begin('checkout');
+  it('the publishing thread claims no own operation: an own sync still absorbs the next HEAD event', () => {
+    useGitOpsStore.getState().begin('sync');
     fire({ headChanged: true, threadId: 'thread-7' });
-    expect(useGitOpsStore.getState().ops).toEqual([{ op: 'checkout', headSeen: false, answered: false }]);
+    expect(useGitOpsStore.getState().ops).toEqual([{ op: 'sync', headSeen: false, answered: false }]);
   });
 
   it('an event without a thread keeps the M31 rule: another client moved HEAD → reload', () => {

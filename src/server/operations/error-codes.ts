@@ -302,7 +302,6 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   ACCEPT_NO_BRANCH: 409,
   // 2.1.68 — the shadow is superseded by its child's shadow (M28 `dadc3w49`); only the end of the chain is accepted.
   ACCEPT_SUPERSEDED: 409,
-  ACCEPT_TARGET_NOT_CURRENT: 409,
   ACCEPT_BUSY: 409,
   // 2.1.121 (M56 `1v6myis5`) — the context of a project the shadow changes is not ready;
   // `releaseProjects` is empty (no release-flag root changed, no readable own Run record).

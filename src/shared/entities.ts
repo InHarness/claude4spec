@@ -316,8 +316,10 @@ export interface ReleaseDetail extends Release {
  * M28: body of `POST /api/releases` and the MCP `release_create` result.
  * `ReleaseDetail` plus the best-effort `git commit` outcome (dto `release`,
  * field `gitSync`). 2.1.14 (M17 hybasevj): `null` when the `commitOnRelease`
- * gate did not let it through — git off, no repo, or detached/unborn HEAD in
- * commitTarget `current`; `skipped` when the commit ran with nothing to do.
+ * gate did not let it through — no repo, or detached/unborn HEAD; `skipped`
+ * when the commit ran with nothing to do. 2.1.131 (M17 18dkumzo): the commit
+ * lands on the current HEAD — the field carries `status`, `sha?`, `branch?`,
+ * `message?`, `recovery?`, never `switched`.
  * Not persisted (no column on the `release` table); present only on the
  * synchronous create response. The UI reacts only to `status: 'error'`.
  */

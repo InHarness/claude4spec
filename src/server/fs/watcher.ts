@@ -684,8 +684,8 @@ export class FileWatchRuntime {
    * Named cost: a genuinely external write to a suppressed path during the
    * operation (bounded by the upper limit) is swallowed and runs no chain.
    * State returns to agreement on the next write of that path, or on a full
-   * rebuild. Unrelated to `markOrigin`: a HEAD change (checkout, pull) must run
-   * the chain from the watcher and never suppresses.
+   * rebuild. Unrelated to `markOrigin`: a HEAD change (a sync from the app, a
+   * pull) must run the chain from the watcher and never suppresses.
    */
   suppressOperation(scope: WatchScope, absPaths: readonly string[]): OperationSuppression {
     const mounts = [...this.mounts.values()].filter((m) => m.scope === scope);

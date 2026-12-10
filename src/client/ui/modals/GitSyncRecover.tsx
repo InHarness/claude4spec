@@ -16,14 +16,11 @@ const OPERATION_LABEL: Record<GitErrorRecovery['operation'], string> = {
 };
 
 /**
- * 0.1.125: narrows WHY a commit-target/switch operation failed — orthogonal
- * to `OPERATION_LABEL` (WHAT was running). Absent for ordinary git failures.
+ * Narrows WHY an operation failed — orthogonal to `OPERATION_LABEL` (WHAT was
+ * running). Absent for ordinary git failures. 2.1.131: the commit-target and
+ * post-release switch kinds are gone with those modes (M28 u5vl07ch).
  */
 const KIND_HINT: Record<NonNullable<GitErrorRecovery['kind']>, string> = {
-  'branch-missing': 'The configured target branch no longer exists.',
-  'base-missing': 'The configured base branch no longer exists (or the repository has no commits).',
-  'switch-dirty': 'The commit succeeded, but uncommitted changes blocked switching to the target branch.',
-  'switch-failed': 'The commit succeeded, but switching to the target branch failed.',
   // 2.1.10 (M28 u5vl07ch): the window offers Sync instead of the agent.
   'non-fast-forward': "The remote has commits you don't have yet.",
   // 2.1.47 (M28 eu1rffp6): a shadow acceptance left a merge open.

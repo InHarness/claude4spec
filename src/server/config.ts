@@ -245,36 +245,11 @@ export interface GitSyncConfig {
    * `config.json` is an unknown key — ignored on read, dropped by the next write.
    */
   syncPushOnRelease?: boolean;
-  /**
-   * 0.1.125: where a release commit lands. Absent/missing ⇒
-   * `{ mode: 'current', branch: null, template: null, base: null }` (prior
-   * behavior — commit on current HEAD). Additive — no `$schemaVersion` bump.
-   */
-  commitTarget?: GitCommitTargetConfig;
-  /**
-   * 0.1.125: after a `named`/`new` commit-target commit succeeds, switch
-   * HEAD/working tree to the target branch. Absent/missing ⇒ `false`. Has no
-   * effect when `commitTarget.mode === 'current'`.
-   */
-  switchAfterRelease?: boolean;
-}
-
-/**
- * 0.1.125: `config.git.commitTarget` — see `GitSyncConfig.commitTarget`.
- * Conditional-required fields (`branch` for `named`, `template` for `new`)
- * are typed loosely here (`string | null`) — semantic "non-empty when this
- * mode is active" validation lives in the PATCH /api/config route, not here
- * (this shape must also tolerate a config.json where the inactive mode's
- * field was never set, e.g. `mode: 'current'` with `branch: null`).
- */
-export interface GitCommitTargetConfig {
-  mode?: 'current' | 'named' | 'new';
-  /** Used only when `mode === 'named'`. */
-  branch?: string | null;
-  /** Used only when `mode === 'new'`. Supports `{release_slug}`/`{release_name}`/`{date}`. */
-  template?: string | null;
-  /** Used only when `mode === 'new'`. `null` = auto-detect via `resolveDefaultBranch()`. */
-  base?: string | null;
+  // 2.1.131 (M28 `vlxf9jw8`): `commitTarget` and `switchAfterRelease` are
+  // retired — the release commit always lands on the current HEAD. A file that
+  // still carries either key loads without an error, the keys have no effect,
+  // a warning is logged once per project directory and the file is not
+  // rewritten. They are not fields of this type: `validate` never copies them.
 }
 
 export type ConsistencySeverity = 'off' | 'warn' | 'error';
@@ -340,17 +315,8 @@ export interface AgentConfig {
   disableDirectFilesystemAccess?: boolean;
 }
 
-export interface NormalizedGitCommitTargetConfig {
-  mode: 'current' | 'named' | 'new';
-  branch: string | null;
-  template: string | null;
-  base: string | null;
-}
-
 export interface NormalizedGitSyncConfig {
   syncPushOnRelease: boolean;
-  commitTarget: NormalizedGitCommitTargetConfig;
-  switchAfterRelease: boolean;
 }
 
 export interface NormalizedConsistencyConfig {
@@ -486,12 +452,11 @@ export function defaults(cwd: string): NormalizedConfig {
       // wprost, bez `?? true` rozsianego po call-siteach.
       disableDirectFilesystemAccess: true,
     },
-    // M28/0.1.125: commits land on HEAD. 2.1.111: no master switch — the gate
-    // of the git layer is the detected repository.
+    // M28: release commits land on the current HEAD (2.1.131: no commit-target
+    // keys). 2.1.111: no master switch — the gate of the git layer is the
+    // detected repository.
     git: {
       syncPushOnRelease: false,
-      commitTarget: { mode: 'current', branch: null, template: null, base: null },
-      switchAfterRelease: false,
     },
     // Consistency gates report only when explicitly turned on.
     consistency: { requireAcCoverage: 'off', requireModuleAc: 'off', requireTagConsumer: 'off' },
@@ -533,13 +498,12 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
  *
  * - key absent / `undefined` → the value from `base`;
  * - key present with `null` → **stays `null`**. `null` carries meaning for
- *   `writingStyle` (no style), `remoteApiUrl` (default remote) and
- *   `commitTarget.branch`; substituting a default there would erase a
- *   deliberate choice;
+ *   `writingStyle` (no style) and `remoteApiUrl` (default remote);
+ *   substituting a default there would erase a deliberate choice;
  * - array in `loaded` → **replaces** the base array wholesale (`roots`,
  *   `agent.allowedPaths`, `agent.disallowedPaths`) — never element-wise;
  * - plain object in `loaded` → recursive merge (`agent`, `git`,
- *   `git.commitTarget`, `consistency`).
+ *   `consistency`).
  */
 export function normalizeConfig(loaded: Partial<Config>, base: NormalizedConfig): NormalizedConfig {
   const out = deepMerge(base as unknown as Record<string, unknown>, loaded as Record<string, unknown>, 0) as unknown as NormalizedConfig;
@@ -573,8 +537,8 @@ function withChecksFromCommands(loaded: Partial<Config>, out: NormalizedConfig):
 
 /**
  * Recursion is bounded: objects are merged at the top level, at branch level
- * (`git`, `agent`) and one level below it (`git.commitTarget`). Deeper than
- * that, values replace wholesale.
+ * (`git`, `agent`) and one level below it. Deeper than that, values replace
+ * wholesale.
  */
 function deepMerge(
   base: Record<string, unknown>,
@@ -1032,40 +996,10 @@ function validate(raw: unknown): Partial<Config> {
       }
       git.syncPushOnRelease = gr.syncPushOnRelease;
     }
-    // 0.1.125: shape-only validation — semantic checks (non-empty branch/template
-    // for the active mode, ref-format) live in the PATCH /api/config route, since
-    // this function is also reused by readConfig() on every boot, which must
-    // tolerate a config.json where the inactive mode's field was never set.
-    if ('commitTarget' in gr) {
-      const ct = gr.commitTarget;
-      if (ct === null || typeof ct !== 'object' || Array.isArray(ct)) {
-        throw typeError('git.commitTarget', 'object', ct);
-      }
-      const ctr = ct as Record<string, unknown>;
-      const commitTarget: GitCommitTargetConfig = {};
-      if ('mode' in ctr) {
-        if (ctr.mode !== 'current' && ctr.mode !== 'named' && ctr.mode !== 'new') {
-          throw typeError('git.commitTarget.mode', "'current' | 'named' | 'new'", ctr.mode);
-        }
-        commitTarget.mode = ctr.mode;
-      }
-      for (const field of ['branch', 'template', 'base'] as const) {
-        if (field in ctr) {
-          const v = ctr[field];
-          if (v !== null && typeof v !== 'string') {
-            throw typeError(`git.commitTarget.${field}`, 'string | null', v);
-          }
-          commitTarget[field] = v;
-        }
-      }
-      git.commitTarget = commitTarget;
-    }
-    if ('switchAfterRelease' in gr) {
-      if (typeof gr.switchAfterRelease !== 'boolean') {
-        throw typeError('git.switchAfterRelease', 'boolean', gr.switchAfterRelease);
-      }
-      git.switchAfterRelease = gr.switchAfterRelease;
-    }
+    // 2.1.131 (M28 `vlxf9jw8`): `commitTarget` and `switchAfterRelease` — the
+    // retired commit-target keys — are ignored whatever their value: never an
+    // error, never copied into `git` (`readValidatedFile` logs the warning; the
+    // file is not rewritten).
     out.git = git;
   }
   // 2.1.21 (M26 `vm9rajvn`): `plugins` is no longer a key of the file — plugins
@@ -1232,6 +1166,28 @@ function warnLegacyGitEnabled(cwd: string, raw: Record<string, unknown>): void {
   );
 }
 
+/** `cwd`s already warned about a retired commit-target key — `readConfig` runs per agent turn. */
+const WARNED_LEGACY_GIT_COMMIT_TARGET = new Set<string>();
+
+/**
+ * 2.1.131 (M28 `vlxf9jw8`): the only trace a legacy `git.commitTarget` or
+ * `git.switchAfterRelease` leaves — a log warning, once per project directory.
+ * The keys have no effect (the release commit always lands on the current
+ * HEAD) and the file is not rewritten.
+ */
+function warnLegacyGitCommitTarget(cwd: string, raw: Record<string, unknown>): void {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return;
+  const git = raw.git;
+  if (git === null || typeof git !== 'object' || Array.isArray(git)) return;
+  const keys = (['commitTarget', 'switchAfterRelease'] as const).filter((k) => k in git);
+  if (keys.length === 0) return;
+  if (WARNED_LEGACY_GIT_COMMIT_TARGET.has(cwd)) return;
+  WARNED_LEGACY_GIT_COMMIT_TARGET.add(cwd);
+  console.warn(
+    `[config] ${cwd}: ${keys.map((k) => `'git.${k}'`).join(' and ')} ${keys.length > 1 ? 'are' : 'is'} no longer read — the release commit always lands on the current HEAD`,
+  );
+}
+
 /**
  * Pure disk read configu — bez side-effectow (mkdir/atomic write/CLI merge).
  * Uzywany przez SkillResolver per query, zeby edycja config.json miedzy turami
@@ -1327,6 +1283,7 @@ function readValidatedFile(cwd: string): Partial<Config> | null {
   const loaded = validate(withoutInactiveKeys(parsed));
   warnLegacyDirKeys(cwd, parsed as Record<string, unknown>);
   warnLegacyGitEnabled(cwd, parsed as Record<string, unknown>);
+  warnLegacyGitCommitTarget(cwd, parsed as Record<string, unknown>);
   // Auto-bump older schemas in memory (v1→v2: `entities` undefined = all
   // plugins active; v2→v3: stale port/mode ignored; v3→v4: legacy pagesDir →
   // pages root; v4→5: `implementation.checks` → `commands`). Physical rewrite
@@ -1672,11 +1629,6 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
   // (shallow spread would replace the whole object and drop the untouched flag).
   if (validated.git) {
     merged.git = { ...current.git, ...validated.git };
-    // 0.1.125: one level deeper for `commitTarget`, so patching e.g. just `mode` preserves the
-    // previously-saved `branch`/`template`/`base`.
-    if (validated.git.commitTarget) {
-      merged.git.commitTarget = { ...current.git?.commitTarget, ...validated.git.commitTarget };
-    }
   }
   // 0.1.51: same deep-merge precedent for `agent` — patching `conversationalLanguage`
   // alone must preserve `claudeUsePreset` (and vice versa).

@@ -29,7 +29,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { configPath, readConfig, type NormalizedGitCommitTargetConfig } from '../config.js';
+import { configPath, readConfig } from '../config.js';
 import type {
   GitAbortMergeResult,
   GitShadowDeleteResult,
@@ -37,8 +37,6 @@ import type {
   GitMergePrimitiveRefusal,
   GitPendingChangesResult,
   GitAheadBehindStatus,
-  GitBranchesResponse,
-  GitCheckoutResponse,
   GitCommitResult,
   GitErrorRecovery,
   GitFetchResponse,
@@ -63,7 +61,6 @@ import type {
   GitRefs,
   GitShowCommitResult,
 } from '../../shared/git.js';
-import { renderCommitTargetTemplate, localDateYYYYMMDD } from '../../shared/git.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import { openBlobReader, type BlobReader } from './git-blob-reader.js';
 
@@ -79,9 +76,9 @@ export const GIT_NETWORK_TIMEOUT_MS = 60_000;
 
 /**
  * 2.1.10 (M28 ezudoqef): ONE lock per repository over every operation of this
- * module that writes to `.git` — release commit, project commit, push, checkout,
+ * module that writes to `.git` — release commit, project commit, push,
  * fetch and sync. Release-driven operations WAIT (`run`); sidebar
- * operations (`checkout`, `fetch`, `sync`) REFUSE with `busy` when it is taken
+ * operations (`fetch`, `sync`) REFUSE with `busy` when it is taken
  * (`tryRun`). Status reads never take it. The hand-off in `release()` keeps
  * the lock held while a waiter exists, so a `tryRun` can never slip in between
  * one holder and the next queued one.
@@ -196,8 +193,6 @@ function lockForKey(key: string): GitRepoLock {
   return lock;
 }
 
-const BUSY_MESSAGE = 'A background task is running — try again in a moment.';
-
 /**
  * 2.1.64 (M28 xp56ebqc, "Oczyszczony remote"): a remote address without
  * credentials. `http(s)`: the whole userinfo goes. SSH (`ssh://` or the
@@ -308,21 +303,6 @@ export function supportsTrialMerge(versionOutput: string): boolean {
 
 /** `git --version` output, read once per process (the binary does not change under a running server). */
 let gitVersionOutput: Promise<string | null> | null = null;
-
-/**
- * 0.1.125: is `name` a valid git ref (branch) name (`git check-ref-format
- * --branch <name>`)? Doesn't need a repo — git validates the syntax alone.
- * Used by the PATCH /api/config route (preview-render check on a `new`-mode
- * template) and available for any other ref-safety check. Never throws.
- */
-export async function isValidGitRefName(name: string): Promise<boolean> {
-  try {
-    await pexec('git', ['check-ref-format', '--branch', name]);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * 2.1.111 (M28 mm4bidri, code-snippet `git-service-contract`): the base
@@ -868,17 +848,6 @@ export class GitService {
   private readonly registryRoots: ReadonlyArray<{ dir: string; kind: RootKind }>;
 
   /**
-   * 2.1.55 (M28 sw1u84nn): the release commits that CREATED their branch in
-   * this run (commit target `new`), each mapped to the base branch it grew
-   * from — set by `commitToNewBranch` from what it actually did, read by
-   * `pushOnRelease` to set the new branch's upstream. Internal: keyed by the
-   * result object, so nothing leaks into the serialized `gitSync`, and the
-   * push never re-derives it from a config or HEAD that may have changed
-   * since the commit.
-   */
-  private readonly createdBranchBases = new WeakMap<GitCommitResult, string>();
-
-  /**
    * 2.1.110 (M28 `dadc3w49`, `m28l13rt`): the plan admission of the shadow
    * list — does `shadow` (a ref whose diff `merge-base..tip` does not touch
    * the release-flag roots) still go on the list, because it is a Remote Run
@@ -928,8 +897,9 @@ export class GitService {
    *                           detection (a page root may live in a sub-worktree)
    *                           and, with the system roots, the staging set.
    * @param hasInFlightTurn    0.1.123: reports whether an agent turn is
-   *                           currently mutating disk — `checkout()` hard-blocks
-   *                           on this (a branch switch would race live writes).
+   *                           currently mutating disk — `sync()` and the shadow
+   *                           acceptance refuse `busy` on this (moving HEAD
+   *                           would race live writes).
    *                           Defaults to "never busy" so every existing
    *                           `new GitService(cwd, dirs)` call site keeps working.
    * @param ws                 2.1.10 (M49 7xmafzkd): the project's room emitter —
@@ -938,7 +908,7 @@ export class GitService {
    *                           emission (tests, tools without a room).
    * @param markHeadChangeOrigin 2.1.10 (M40 j37qjvvh): labels — as caused by the
    *                           server — every ABSOLUTE path a HEAD change made
-   *                           from the app (checkout, sync) is about to rewrite,
+   *                           from the app (sync) is about to rewrite,
    *                           on the CURRENT context instance, before HEAD moves.
    *                           `null` = no labelling (tests, tools without mounts).
    */
@@ -964,9 +934,7 @@ export class GitService {
 
   /**
    * Run `git <args>` in `dir`. Throws on non-zero exit or a missing binary.
-   * 0.1.125: optional `env` override — used by the temp-index commit-target
-   * flow (`GIT_INDEX_FILE`) so `read-tree`/`add`/`write-tree` operate on a
-   * scratch index instead of the repo's real one.
+   * Optional `env` override (e.g. the non-interactive network environment).
    */
   private async git(
     args: string[],
@@ -1053,7 +1021,7 @@ export class GitService {
 
   /**
    * 2.1.47 (M28 ezudoqef): is an agent turn mutating the disk right now? The
-   * shadow acceptance refuses `busy` on it, like `sync()` and `checkout()`.
+   * shadow acceptance refuses `busy` on it, like `sync()`.
    */
   agentTurnActive(): boolean {
     return this.hasInFlightTurn();
@@ -1088,8 +1056,8 @@ export class GitService {
    * a worktree; the first such root wins. Never
    * throws — git missing (ENOENT), no repo, or a root outside any worktree
    * (exit 128) all resolve to `null`. Shared by `detect()` and every
-   * lighter-weight caller (`listBranches()`, `checkout()`) that only needs the
-   * root, not the full `remote get-url`/`status --porcelain` probe.
+   * lighter-weight caller that only needs the root, not the full
+   * `remote get-url`/`status --porcelain` probe.
    */
   private async probeRoot(): Promise<string | null> {
     // 2.1.111 (M28 mm4bidri): the project dir itself must lie in a worktree.
@@ -1121,27 +1089,6 @@ export class GitService {
         return b && b !== 'HEAD' ? b : null;
       })
       .catch(() => null);
-  }
-
-  /**
-   * 0.1.125: read-only, never-throw resolution of the "default" base branch
-   * for `commitTarget.mode === 'new'` when `base` is `null` (auto-detect).
-   * Order: `origin/HEAD` symref (stripped of the `origin/` prefix) → local
-   * `main` → local `master` → current branch (`null` on detached HEAD or a
-   * repo with no commits at all — the caller maps that to `base-missing`).
-   */
-  private async resolveDefaultBranch(root: string): Promise<string | null> {
-    const originHead = await this.git(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], root)
-      .then((r) => r.stdout.trim().replace(/^origin\//, ''))
-      .catch(() => '');
-    if (originHead) return originHead;
-    for (const candidate of ['main', 'master']) {
-      const exists = await this.git(['rev-parse', '--verify', `refs/heads/${candidate}`], root)
-        .then(() => true)
-        .catch(() => false);
-      if (exists) return candidate;
-    }
-    return this.currentBranch(root);
   }
 
   /**
@@ -1381,37 +1328,23 @@ export class GitService {
     // 2.1.55 (M28 contract): a committed result names its commit and the branch
     // it landed on — the current one — so `pushOnRelease` can push it.
     const sha = (await this.git(['rev-parse', 'HEAD'], root).catch(() => null))?.stdout.trim();
-    return { status: 'committed', ...(sha ? { sha } : {}), branch: status.branch, switched: false };
+    return { status: 'committed', ...(sha ? { sha } : {}), branch: status.branch };
   }
 
   /**
    * The release commit EXECUTION — reads no config switch of the gate
    * (`enabled`); `commitOnRelease()` is the gated entry that calls it (tests
-   * call it directly). Stages the staging set (`resolveStagingTargets`: roots of kinds with `zapis` or `release`, with their exclusions) + `config.json` and
-   * commits with `{name}\n\n{description}`. Never throws. `'skipped'` only from
-   * the real-index path on detached HEAD (reachable through the config
-   * fallback: `named` without `branch` / `new` without `template`) or when the
-   * staging targets all lie outside the repository; `'nothing-to-commit'` when
-   * nothing is staged; `'error'` (with `recovery`) on any git failure.
+   * call it directly). Stages the staging set (`resolveStagingTargets`: roots of kinds with `zapis` or `release`, with their exclusions) + `config.json`
+   * through the real index and commits on the current HEAD with
+   * `{name}\n\n{description}` (2.1.131, M28 `33dtpmme` / `8iig9o0i`: the release
+   * commit always lands on the current branch — no commit target, no switch).
+   * Never throws. `'skipped'` on detached HEAD or when the staging targets all
+   * lie outside the repository; `'nothing-to-commit'` when nothing is staged;
+   * `'error'` (with `recovery`) on any git failure.
    *
-   * 0.1.125: dispatches on `config.git.commitTarget.mode`:
-   *   - `'current'` (default, absent): unchanged — stage + commit on the
-   *     real index/HEAD via `stageAndCommit`.
-   *   - `'named'`: commit onto an EXISTING branch's tip via a temp index —
-   *     never touches HEAD, the working tree, or the real index.
-   *   - `'new'`: commit onto a NEW branch grown from a base branch's tip
-   *     (never from HEAD) — same temp-index mechanism.
-   * For `'named'`/`'new'`, when `switchAfterRelease` is on, attempts a
-   * post-commit switch (bypassing the dirty/busy pre-guards `checkout()`
-   * enforces — see `switchAfterCommit`). The commit itself is already
-   * durable by the time a switch is attempted, so a switch failure is
-   * reported as `status: 'error'` (with `recovery.kind`) while still
-   * carrying `branch` — the caller can tell the commit landed even though
-   * the switch didn't.
-   *
-   * 2.1.47 (M28 aqys9dje / ezudoqef): with an open merge (`MERGE_HEAD`, the
-   * shadow acceptance) every mode commits on the current HEAD — a merge commit
-   * with two parents (see `commitUnlocked`). Called with the live handle of the
+   * 2.1.47 (M28 hx3ecmcl / ezudoqef): with an open merge (`MERGE_HEAD`, the
+   * shadow acceptance) the commit is a merge commit with two parents (see
+   * `commitUnlocked`). Called with the live handle of the
    * repository lock (`lockHandle`) the commit does not wait for the lock: it
    * runs under the one its caller holds.
    */
@@ -1423,17 +1356,10 @@ export class GitService {
     // 2.1.10 (M28 ezudoqef): a release commit WAITS for the repository lock —
     // a release never loses to a sidebar click.
     const lock = await this.repoLock();
-    const body = async () => {
-      const status = await this.detect();
-      return { result: await this.commitUnlocked(opts, status, extra.alsoStage ?? []), headBranch: status.branch };
-    };
-    const { result, headBranch } = lock.holds(lockHandle) ? await body() : await lock.run(body);
-    if (result.status === 'committed') {
-      // HEAD of the current branch moved: a 'current'-mode commit (no `branch`),
-      // a named target that IS the current branch, or a post-commit switch.
-      const headChanged = result.switched === true || !result.branch || result.branch === headBranch;
-      this.emitStatusChanged(headChanged);
-    }
+    const body = async () => this.commitUnlocked(opts, await this.detect(), extra.alsoStage ?? []);
+    const result = lock.holds(lockHandle) ? await body() : await lock.run(body);
+    // The commit always lands on the current HEAD, so a committed result moved it.
+    if (result.status === 'committed') this.emitStatusChanged(true);
     return result;
   }
 
@@ -1442,363 +1368,20 @@ export class GitService {
     status: GitRepoInfo,
     alsoStage: readonly string[] = [],
   ): Promise<GitCommitResult> {
-    // 2.1.14 (M28 aqys9dje): ONE message for every mode, computed once here —
+    // 2.1.14 (M28 8iig9o0i): the message, computed once here —
     // `{name}\n\n{description}`, no `Release ` prefix; a bare `{name}` for an
     // empty description (defensive — createRelease refuses an empty one).
     const message = opts.description ? `${opts.name}\n\n${opts.description}` : opts.name;
-    const config = readConfig(this.cwd);
-    const commitTarget: NormalizedGitCommitTargetConfig = config.git.commitTarget;
-    const mode = commitTarget.mode;
 
-    // 2.1.47 (M28 aqys9dje): an open merge (the shadow acceptance) — every mode
-    // takes the `current` path: `git commit` without pathspecs concludes the
-    // merge as a commit with two parents (HEAD + the merged shadow tip). A
-    // temp-index `commit-tree -p <tip>` would lose the second parent. `branch`
-    // = the current branch, never a switch; a failure is `merge-open`.
+    // 2.1.47 (M28 hx3ecmcl): an open merge (the shadow acceptance) — `git
+    // commit` without pathspecs concludes the merge as a commit with two
+    // parents (HEAD + the merged shadow tip); a failure is `merge-open`.
     // 2.1.121 (M17 `wh8x023p`): `alsoStage` — the `releases` roots of the other
     // projects the acceptance released in; their files ride in this one merge commit.
     if (status.detected && status.rootPath && (await this.mergeHeadOpen(status.rootPath))) {
       return this.stageAndCommit(status, message, 'commit-on-release', 'merge-open', { alsoStage });
     }
-
-    let result: GitCommitResult;
-    if (mode === 'named' && status.detected && status.rootPath && commitTarget.branch) {
-      if (commitTarget.branch === status.branch) {
-        // The "named" target IS the currently checked-out branch — commit
-        // via the real index/HEAD path instead of the scratch-index one.
-        // Advancing the current branch's ref through a scratch index while
-        // never touching the real index/working tree would leave `git
-        // status` permanently confused (the just-committed file would show
-        // as both staged-deleted and untracked, even though its on-disk
-        // content matches the commit exactly) — this produces the identical
-        // outcome (a commit lands on `status.branch`) via the safe path.
-        result = await this.stageAndCommit(status, message, 'commit-on-release');
-      } else {
-        result = await this.commitToNamedBranch(status, message, commitTarget.branch);
-      }
-    } else if (mode === 'new' && status.detected && status.rootPath && commitTarget.template) {
-      result = await this.commitToNewBranch(status, message, {
-        template: commitTarget.template,
-        base: commitTarget.base,
-        releaseName: opts.name,
-        date: localDateYYYYMMDD(new Date()),
-      });
-    } else {
-      // 'current' mode, OR a 'named'/'new' config missing its required
-      // sub-field (e.g. a hand-edited config.json) — defensively fall back
-      // to the always-safe legacy behavior rather than failing the release.
-      result = await this.stageAndCommit(status, message, 'commit-on-release');
-    }
-
-    if (
-      result.status === 'committed' &&
-      mode !== 'current' &&
-      config.git.switchAfterRelease &&
-      result.branch &&
-      status.rootPath
-    ) {
-      const { switched, recovery } = await this.switchAfterCommit(status.rootPath, result.branch);
-      if (!switched) {
-        return { status: 'error', branch: result.branch, recovery };
-      }
-      const switchedResult: GitCommitResult = { ...result, switched: true };
-      const createdFrom = this.createdBranchBases.get(result);
-      if (createdFrom) this.createdBranchBases.set(switchedResult, createdFrom);
-      return switchedResult;
-    }
-    return result;
-  }
-
-  /**
-   * 0.1.125: commit-target `'named'` — commit the staged spec deltas onto
-   * an EXISTING branch's tip via a temporary index, without touching HEAD,
-   * the working tree, or the real index. `branch-missing` when it doesn't
-   * resolve as a local branch.
-   */
-  private async commitToNamedBranch(
-    status: GitRepoInfo,
-    message: string,
-    branch: string,
-  ): Promise<GitCommitResult> {
-    const root = status.rootPath!;
-    const tipSha = await this.git(['rev-parse', '--verify', `refs/heads/${branch}`], root)
-      .then((r) => r.stdout.trim())
-      .catch(() => null);
-    if (!tipSha) {
-      const err = new Error(`Branch "${branch}" was not found.`);
-      return {
-        status: 'error',
-        message: err.message,
-        recovery: this.buildRecovery('commit-on-release', err, root, 'branch-missing'),
-      };
-    }
-    return this.commitOntoTipViaTempIndex(root, message, tipSha, branch);
-  }
-
-  /**
-   * 0.1.125: commit-target `'new'` — commit onto a brand-new branch grown
-   * from a base branch's tip (never HEAD), via the same temp-index
-   * mechanism. `base-missing` when the base can't be resolved (explicit
-   * `base` gone, or auto-detection finds nothing — e.g. a repo with no
-   * commits). A rendered name colliding with an existing branch gets a `-2`,
-   * `-3`, … suffix until one is free.
-   */
-  private async commitToNewBranch(
-    status: GitRepoInfo,
-    message: string,
-    target: { template: string; base: string | null; releaseName: string; date: string },
-  ): Promise<GitCommitResult> {
-    const root = status.rootPath!;
-    const baseBranch = target.base ?? (await this.resolveDefaultBranch(root));
-    if (!baseBranch) {
-      const err = new Error('Could not resolve a base branch (repository has no commits).');
-      return {
-        status: 'error',
-        message: err.message,
-        recovery: this.buildRecovery('commit-on-release', err, root, 'base-missing'),
-      };
-    }
-    const baseTipSha = await this.git(['rev-parse', '--verify', `refs/heads/${baseBranch}`], root)
-      .then((r) => r.stdout.trim())
-      .catch(() => null);
-    if (!baseTipSha) {
-      const err = new Error(`Base branch "${baseBranch}" was not found.`);
-      return {
-        status: 'error',
-        message: err.message,
-        recovery: this.buildRecovery('commit-on-release', err, root, 'base-missing'),
-      };
-    }
-
-    const renderedName = renderCommitTargetTemplate(target.template, {
-      releaseName: target.releaseName,
-      date: target.date,
-    });
-    let finalName = renderedName;
-    let suffix = 2;
-    while (
-      await this.git(['rev-parse', '--verify', `refs/heads/${finalName}`], root)
-        .then(() => true)
-        .catch(() => false)
-    ) {
-      finalName = `${renderedName}-${suffix}`;
-      suffix += 1;
-    }
-
-    const result = await this.commitOntoTipViaTempIndex(root, message, baseTipSha, finalName);
-    if (result.status === 'committed') this.createdBranchBases.set(result, baseBranch);
-    return result;
-  }
-
-  /**
-   * 0.1.125: shared plumbing for `commitToNamedBranch`/`commitToNewBranch`.
-   *
-   * Two phases, each in its own SCRATCH index (`GIT_INDEX_FILE`, never the
-   * repo's real one) — never touches HEAD or the working tree:
-   *
-   * 1. Compute a "capture tree" for `resolveStagingTargets()` seeded from
-   *    CURRENT HEAD (not `parentSha`) + a working-tree `git add` overlay —
-   *    IDENTICAL to what a normal `'current'`-mode commit would produce for
-   *    these same paths. Seeding from HEAD (rather than the foreign
-   *    `parentSha`) matters: `git add <pathspec>` also stages a DELETION for
-   *    anything tracked-in-index-but-missing-on-disk, so seeding from
-   *    `parentSha` would silently delete any content the target/base branch
-   *    has under these paths that the CURRENT branch's history never had —
-   *    unrelated content divergence (e.g. a page that exists on a long-lived
-   *    named branch's own accumulated history but was never on the current
-   *    branch) would be destroyed. Scoping the deletion-sensitive `add` to
-   *    HEAD keeps deletions meaningful only relative to the CURRENT branch's
-   *    own history, exactly as `stageAndCommit` already does for `'current'`
-   *    mode.
-   * 2. Graft the capture tree's blobs at each staging-target path onto a
-   *    FRESH index seeded from `parentSha` (the named/base branch's tip),
-   *    via `git update-index --add --cacheinfo` per blob (enumerated with
-   *    `git ls-tree -r`) — NEVER a wholesale `git rm`/replace of the path
-   *    first. This only ever ADDS/UPDATES paths the capture actually has;
-   *    anything parentSha already has under a staging-target path that the
-   *    capture DOESN'T have is left untouched — EXCEPT a path tracked in
-   *    HEAD and absent from the capture tree (`git diff-tree -r
-   *    --diff-filter=D HEAD <captureTree> -- <targets>`): that is a removal
-   *    the user made in the working tree, so it is dropped from the graft
-   *    index (`git update-index --force-remove`) and disappears from the
-   *    new commit's tree (M28 `btcf34xj`). A file present only on the
-   *    target tip and never tracked in HEAD (e.g. a release file from
-   *    another machine on a long-lived named branch) stays: what HEAD never
-   *    had, this commit has no grounds to delete. On an unborn HEAD there is
-   *    nothing tracked, so nothing is removed.
-   *
-   * `'nothing-to-commit'` when the resulting tree equals `parentSha`'s tree.
-   */
-  private async commitOntoTipViaTempIndex(
-    root: string,
-    message: string,
-    parentSha: string,
-    targetBranch: string,
-  ): Promise<GitCommitResult> {
-    const targets = this.resolveStagingTargets(root);
-    if (targets.length === 0) {
-      return {
-        status: 'skipped',
-        message: 'page roots / config.json are outside the detected repository',
-      };
-    }
-    const relTargets = targets.map((t) => path.relative(root, t.path).split(path.sep).join('/'));
-
-    let captureTree: string;
-    try {
-      captureTree = await this.buildCaptureTree(root, targets);
-    } catch (err) {
-      return { status: 'error', message: errMessage(err), recovery: this.buildRecovery('commit-on-release', err, root) };
-    }
-
-    const tmpIndex = tmpIndexPath();
-    const env = { ...process.env, GIT_INDEX_FILE: tmpIndex };
-    try {
-      await this.git(['read-tree', parentSha], root, env);
-      for (const rel of relTargets) {
-        // rel === '' (a registry root's dir configured as the repo root itself)
-        // means the capture's ENTIRE tree is in scope — `ls-tree -r <tree>`
-        // with no pathspec lists everything; `-- ''` would be a malformed
-        // empty pathspec, so omit `--`/the pathspec entirely in that case.
-        const lsArgs = rel === '' ? ['ls-tree', '-r', captureTree] : ['ls-tree', '-r', captureTree, '--', rel];
-        const lsOut = await this.git(lsArgs, root).then((r) => r.stdout).catch(() => '');
-        for (const line of lsOut.split('\n')) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-          // `<mode> blob <sha>\t<path>` — non-recursive subdir entries never
-          // appear since `-r` recurses fully into blobs only.
-          const m = trimmed.match(/^(\d+) blob ([0-9a-f]+)\t(.+)$/);
-          if (m) {
-            await this.git(['update-index', '--add', '--cacheinfo', `${m[1]},${m[2]},${m[3]}`], root, env);
-          }
-        }
-      }
-      // Propagate the working-tree removals: staging-set paths tracked in
-      // HEAD but absent from the capture tree leave the graft index too.
-      const headExists = await this.git(['rev-parse', '--verify', 'HEAD'], root)
-        .then(() => true)
-        .catch(() => false);
-      if (headExists) {
-        const removed = new Set<string>();
-        for (const rel of relTargets) {
-          const diffArgs = ['diff-tree', '-r', '-z', '--name-only', '--diff-filter=D', 'HEAD', captureTree];
-          if (rel !== '') diffArgs.push('--', rel);
-          const out = (await this.git(diffArgs, root)).stdout;
-          for (const p of out.split('\0')) {
-            if (p) removed.add(p);
-          }
-        }
-        if (removed.size > 0) {
-          await this.git(['update-index', '--force-remove', '--', ...removed], root, env);
-        }
-      }
-      const treeSha = (await this.git(['write-tree'], root, env)).stdout.trim();
-      return this.finishCommitOntoTip(root, message, parentSha, targetBranch, treeSha);
-    } catch (err) {
-      return { status: 'error', message: errMessage(err), recovery: this.buildRecovery('commit-on-release', err, root) };
-    } finally {
-      cleanupTmpIndex(tmpIndex);
-    }
-  }
-
-  /**
-   * Build the "capture tree" described in `commitOntoTipViaTempIndex`'s doc
-   * comment: `read-tree HEAD` (or an empty tree on unborn HEAD — a repo with
-   * no commits yet) + `git add -- <targets>`, in its own scratch index.
-   */
-  private async buildCaptureTree(root: string, targets: StagingTarget[]): Promise<string> {
-    const tmpIndex = tmpIndexPath();
-    const env = { ...process.env, GIT_INDEX_FILE: tmpIndex };
-    try {
-      const headExists = await this.git(['rev-parse', '--verify', 'HEAD'], root)
-        .then(() => true)
-        .catch(() => false);
-      if (headExists) {
-        await this.git(['read-tree', 'HEAD'], root, env);
-      }
-      await this.addStagingTargets(root, targets, env);
-      return (await this.git(['write-tree'], root, env)).stdout.trim();
-    } finally {
-      cleanupTmpIndex(tmpIndex);
-    }
-  }
-
-  /** Compare `treeSha` to `parentSha`'s tree; commit-tree + update-ref if different, else 'nothing-to-commit'. */
-  private async finishCommitOntoTip(
-    root: string,
-    message: string,
-    parentSha: string,
-    targetBranch: string,
-    treeSha: string,
-  ): Promise<GitCommitResult> {
-    const parentTreeSha = (await this.git(['rev-parse', `${parentSha}^{tree}`], root)).stdout.trim();
-    if (treeSha === parentTreeSha) {
-      return { status: 'nothing-to-commit' };
-    }
-    const commitSha = (await this.git(['commit-tree', treeSha, '-p', parentSha, '-m', message], root)).stdout.trim();
-    await this.git(['update-ref', `refs/heads/${targetBranch}`, commitSha], root);
-    return { status: 'committed', sha: commitSha, branch: targetBranch, switched: false };
-  }
-
-  /**
-   * 0.1.125: post-commit branch switch for `switchAfterRelease`, run only
-   * after a `'named'`/`'new'` commit already succeeded. Deliberately does
-   * NOT reuse the public `checkout()`'s dirty/busy pre-guards, which the
-   * brief specifically wants bypassed here (the commit is already durable; a
-   * failed switch must not be reported as if nothing happened) — EXCEPT the
-   * `hasInFlightTurn()` busy check, which is NOT a pre-guard about this
-   * switch's own state (unlike dirty) but a guard against racing a
-   * concurrent agent turn's disk writes — the exact class of corruption
-   * `hasInFlightTurn` was added in 0.1.123 to prevent for `checkout()`, and
-   * equally applicable here (this method calls `git checkout` too).
-   * Classifies a checkout failure by git's own stderr: a real working-tree
-   * conflict → `'switch-dirty'`, anything else → `'switch-failed'`.
-   */
-  private async switchAfterCommit(
-    root: string,
-    branch: string,
-  ): Promise<{ switched: boolean; recovery?: GitErrorRecovery }> {
-    if (this.hasInFlightTurn()) {
-      const err = new Error('A background task is running — try again in a moment.');
-      return { switched: false, recovery: this.buildRecovery('commit-on-release', err, root, 'switch-failed') };
-    }
-    // Stage the same in-scope targets into the REAL index first. The
-    // temp-index commit above never touched the real index, so these files
-    // are still untracked here — and git's checkout unconditionally refuses
-    // to overwrite ANY untracked file it would need to create, even one
-    // whose content is byte-identical to the target branch's. Staging them
-    // (relative to current HEAD) makes checkout compare them as ordinary
-    // identical adds instead of untracked collisions. A genuine
-    // out-of-scope conflict (a file NOT in resolveStagingTargets) still
-    // blocks the checkout as intended — see `commitOntoTipViaTempIndex`.
-    const targets = this.resolveStagingTargets(root);
-    try {
-      if (targets.length > 0) {
-        await this.addStagingTargets(root, targets);
-      }
-      // Force English/portable git messages — the `switch-dirty` vs
-      // `switch-failed` classification below pattern-matches git's stderr
-      // text, which would otherwise misclassify under a non-English git
-      // diagnostic locale (e.g. LANG=pl_PL.UTF-8).
-      await this.git(['checkout', branch], root, { ...process.env, LC_ALL: 'C', LANG: 'C' });
-      return { switched: true };
-    } catch (err) {
-      // Roll back the staging above so a failed switch never leaves the
-      // real index holding release files staged on the ORIGINAL branch
-      // (invisible to the caller, and a trap for a later unrelated `git
-      // commit` there). `git reset` only touches the index, never the
-      // working tree.
-      for (const t of targets) {
-        await this.git(['reset', '--', t.path, ...t.excludes], root).catch(() => {});
-      }
-      const stderr = rawStderr(err);
-      const kind: GitErrorRecovery['kind'] = /would be overwritten by checkout|commit your changes or stash/i.test(
-        stderr,
-      )
-        ? 'switch-dirty'
-        : 'switch-failed';
-      return { switched: false, recovery: this.buildRecovery('commit-on-release', err, root, kind) };
-    }
+    return this.stageAndCommit(status, message, 'commit-on-release');
   }
 
   /**
@@ -1807,8 +1390,8 @@ export class GitService {
    * (`resolveStagingTargets`: this project's roots of kinds with `zapis` or
    * `release`, with their exclusions, + `config.json`; nothing of another
    * project of the repository) — with `opts.subject`, the optional `opts.body`
-   * and `opts.trailers` last. No marker file is written, so it is no release
-   * and `commitTarget` does not apply. No push, no git hook (neither the
+   * and `opts.trailers` last. No marker file is written, so it is no release.
+   * No push, no git hook (neither the
    * repository's nor a global one), no branch switch.
    *
    * Gate: a detected repository with a named HEAD; otherwise `skipped`. Under
@@ -1853,24 +1436,11 @@ export class GitService {
   }
 
   /**
-   * Gated commit ENTRY (2.1.14 M28 aqys9dje). `null` — never `'skipped'` —
-   * when the gate is not met: no repo is
-   * detected, or (mode `current` only) HEAD is detached/unborn; otherwise the
-   * `commit()` result, passed by createRelease verbatim as `gitSync`. 2.1.111: no config switch — a detected
-   * repository is the gate. Reads config
-   * per-call (hot-reload).
-   *
-   * 0.1.124: the gate no longer also checks a separate commit-sync toggle —
-   * `git.enabled` alone now means "commit on release too" (the
-   * `syncCommitOnRelease` sub-toggle was removed; there is no longer a "git
-   * on, but doesn't commit" state).
-   *
-   * 0.1.125: the `!status.branch` (detached HEAD) part of the gate only
-   * applies to `commitTarget.mode === 'current'` — that mode commits via the
-   * real index/HEAD, which genuinely needs a branch to advance. `'named'`/
-   * `'new'` commit onto a DIFFERENT ref via a scratch index and never read
-   * `status.branch` at all, so requiring one here would silently no-op the
-   * very modes built to not need current HEAD on a branch.
+   * Gated commit ENTRY (2.1.131, M28 pbpp4cxm). `null` — never `'skipped'` —
+   * when the gate is not met: no repo is detected, or HEAD is detached/unborn
+   * (`detect().branch === null`); otherwise the `commit()` result, passed by
+   * createRelease verbatim as `gitSync`. No config switch — a detected
+   * repository with a named HEAD is the gate.
    */
   async commitOnRelease(
     release: { name: string; description: string },
@@ -1878,10 +1448,7 @@ export class GitService {
     opts: { alsoStage?: readonly string[] } = {},
   ): Promise<GitCommitResult | null> {
     const status = await this.detect();
-    if (!status.detected) return null;
-    const config = readConfig(this.cwd);
-    const mode = config.git.commitTarget.mode;
-    if (mode === 'current' && !status.branch) return null;
+    if (!status.detected || !status.branch) return null;
     // 2.1.47 (M28 ezudoqef): with the caller's live lock handle the commit runs
     // under the held lock instead of waiting for it.
     return this.commit(release, lockHandle, opts);
@@ -1898,22 +1465,17 @@ export class GitService {
    * `'error'` (with `recovery`, operation `push`) on a missing upstream, a
    * network failure or a rejection — `recovery.kind: 'non-fast-forward'` when
    * the remote has commits the branch lacks.
-   *
-   * `opts.setUpstreamFrom` — a branch created by this run (commit target
-   * `new`) has no upstream yet: it is pushed with `git push -u <remote>
-   * <branch>`, `<remote>` being the remote of the upstream of the named base
-   * branch; a base without an upstream is an `'error'` like any missing upstream.
    */
-  async push(branch?: string, opts: { setUpstreamFrom?: string } = {}): Promise<GitPushResult> {
+  async push(branch?: string): Promise<GitPushResult> {
     // 2.1.10 (M28 ezudoqef): a push driven by a release WAITS for the lock.
     const lock = await this.repoLock();
-    const result = await lock.run(() => this.pushUnlocked(branch, opts.setUpstreamFrom));
+    const result = await lock.run(() => this.pushUnlocked(branch));
     // A push moves only remote-tracking refs — never HEAD.
     if (result.status === 'pushed') this.emitStatusChanged(false);
     return result;
   }
 
-  private async pushUnlocked(branch: string | undefined, setUpstreamFrom: string | undefined): Promise<GitPushResult> {
+  private async pushUnlocked(branch: string | undefined): Promise<GitPushResult> {
     // The root and (without an explicit branch) the current branch only — not
     // `detect()`'s remote probe and working-tree scan, which a push never reads.
     const root = await this.probeRoot();
@@ -1925,12 +1487,6 @@ export class GitService {
     const upstream = await this.branchUpstream(root, target);
     if (upstream) {
       args = ['push', upstream.remote, `refs/heads/${target}:${upstream.merge}`];
-    } else if (setUpstreamFrom) {
-      const baseUpstream = await this.branchUpstream(root, setUpstreamFrom);
-      if (!baseUpstream) {
-        return this.pushRefused(root, target, `fatal: The base branch '${setUpstreamFrom}' has no upstream branch, so '${target}' has no remote to be pushed to.`);
-      }
-      args = ['push', '-u', baseUpstream.remote, target];
     } else {
       return this.pushRefused(root, target, `fatal: The branch '${target}' has no upstream branch.`);
     }
@@ -1968,11 +1524,7 @@ export class GitService {
    * `skipped`, `error`, or `null` — no commit ran); createRelease passes it on
    * verbatim as `gitPush`. A named HEAD is not a condition: the branch comes
    * from the commit (`commit.branch`), never from HEAD. Otherwise the `push()`
-   * result for `commit.branch`. A branch created by this run (commit target
-   * `new`) gets its upstream set from the base branch's upstream remote — the
-   * fact and the base travel with `commit` itself (recorded by
-   * `commitToNewBranch`), never re-derived from the config or HEAD at push
-   * time. Reads config per call (hot-reload) for the gate only. Called by the release channel after
+   * result for `commit.branch`. Reads config per call (hot-reload) for the gate only. Called by the release channel after
    * the release commit has released the repository lock — never under it.
    * 2.1.91 (M28 ezudoqef): also for the merge commit of the shadow
    * acceptance — after the acceptance's sequence, not as part of it: the push
@@ -1982,8 +1534,7 @@ export class GitService {
     const config = readConfig(this.cwd);
     if (!config.git.syncPushOnRelease) return null;
     if (commit?.status !== 'committed' || !commit.branch) return null;
-    const setUpstreamFrom = this.createdBranchBases.get(commit);
-    return this.push(commit.branch, setUpstreamFrom ? { setUpstreamFrom } : {});
+    return this.push(commit.branch);
   }
 
   // --- 2.1.47 (M28 es9w55mr): merging into the index for the shadow acceptance ---
@@ -2036,8 +1587,8 @@ export class GitService {
    * path segments, never by string prefix. The staged rule stays because the
    * three-way merge strategy does not start while the index differs from HEAD,
    * and if it did, the merge commit would take the whole index — someone
-   * else's staged file would ride in the acceptance commit. Stricter than
-   * `checkout()`, which ignores untracked files. One `git status` for both
+   * else's staged file would ride in the acceptance commit. No tolerance: an
+   * untracked file alone makes the result dirty. One `git status` for both
    * sets. Paths are repository-relative, sorted. Non-empty → `dirty { paths }`,
    * empty → `clean`.
    */
@@ -2476,10 +2027,8 @@ export class GitService {
    * operations (`status`/`stash`/`commit`) via its built-in Bash tool — never
    * `--force`/`reset --hard`/anything that could discard work.
    *
-   * 0.1.125: optional `kind` — narrows WHY, for the new branch-related
-   * failure modes (`branch-missing`/`base-missing`/`switch-failed`/
-   * `switch-dirty`). Omitted for ordinary git failures (pre-existing 3 call
-   * sites keep working unchanged).
+   * Optional `kind` — narrows WHY (`non-fast-forward`, `merge-open`,
+   * `merge-abort-failed`). Omitted for ordinary git failures.
    */
   private buildRecovery(
     operation: GitErrorRecovery['operation'],
@@ -2593,12 +2142,13 @@ export class GitService {
    * — fetch every add and take the oldest so this always resolves to the
    * ORIGINAL creation commit, matching the documented contract.
    *
-   * 0.1.125: a commit-target `'named'`/`'new'` commit may land on a branch
-   * other than the current one, so the marker must be findable regardless
-   * of which branch it's actually reachable from now. So: try the narrow,
-   * HEAD-scoped search FIRST (unambiguous for the default `'current'` mode
-   * and any marker still reachable from HEAD) — only widen when that comes
-   * up empty (a `'named'`/`'new'` marker never reachable from current HEAD).
+   * 0.1.125: a marker commit may not be reachable from the current HEAD (e.g.
+   * a release committed on another branch that was later not merged, or a
+   * branch switched away from afterwards), so the marker must be findable
+   * regardless of which branch it's actually reachable from now. So: try the
+   * narrow, HEAD-scoped search FIRST (unambiguous for any marker still
+   * reachable from HEAD) — only widen when that comes up empty (a marker
+   * not reachable from the current HEAD).
    *
    * 2.1.46 (M28 eu1rffp6 / aqys9dje / m28aug01): the widened search covers
    * every ref EXCEPT the shadow namespace `refs/runs/*` —
@@ -3266,8 +2816,8 @@ export class GitService {
    * 2.1.109 (M28 qq85qs6g): push the current branch to its upstream WITHOUT a
    * commit — so work on another machine sees the same HEAD as here. The index
    * and the working tree are never touched: uncommitted changes do not reach
-   * the upstream. Gate: the release commit's gate in mode `current`, no push
-   * switches → `skipped`; no upstream → `no-upstream`.
+   * the upstream. Gate: the release commit's gate (a detected repository with
+   * a named HEAD), no push switches → otherwise `skipped`; no upstream → `no-upstream`.
    * The branch and its state against the upstream are read under the
    * repository lock; a taken lock → `busy` without waiting (an agent turn does
    * not block it — the turn itself calls it). A branch not ahead of its
@@ -4142,21 +3692,6 @@ export class GitService {
     return merged;
   }
 
-  /** Local branch names (`refs/heads/*`) at an already-detected `rootPath`. */
-  private async listBranchesAt(rootPath: string): Promise<string[]> {
-    // 2.1.49 (dto git-branches-response): local branch names only. `git branch
-    // --format` adds a `(HEAD detached at <sha>)` line on a detached HEAD —
-    // not a branch; `for-each-ref refs/heads/` lists exactly the local ones.
-    return this.git(['for-each-ref', '--format=%(refname:short)', 'refs/heads/'], rootPath)
-      .then((r) =>
-        r.stdout
-          .split('\n')
-          .map((s) => s.trim())
-          .filter(Boolean),
-      )
-      .catch(() => []);
-  }
-
   // --- 2.1.89 (M28 dj6r1sam / 43k2laa1): history reads --------------------
   //
   // No gate but a detected repository
@@ -4418,99 +3953,6 @@ export class GitService {
       return null;
     }
   }
-
-  /**
-   * 0.1.123 read-only: local branches for the interactive git badge dropdown +
-   * (2.1.49) the commit-target lists of the `#git` settings card. `current` is `null` on detached
-   * HEAD. `branches` is non-empty even in detached HEAD, so the UI can offer a
-   * way out. Never throws — degrades to `{ current: null, branches: [] }` when
-   * no repo is detected. Uses `probeRoot()`/`currentBranch()`
-   * rather than the full `detect()` — this doesn't need the remote URL or a
-   * working-tree status probe.
-   */
-  async listBranches(): Promise<GitBranchesResponse> {
-    // 2.1.111 (M28 ja538czb): a detected repository is the whole gate.
-    const rootPath = await this.probeRoot();
-    if (!rootPath) return { current: null, branches: [] };
-    const [current, branches] = await Promise.all([this.currentBranch(rootPath), this.listBranchesAt(rootPath)]);
-    return { current, branches };
-  }
-
-  /**
-   * 0.1.123: switch HEAD/working tree to an EXISTING local branch. Never
-   * throws — every failure maps to a `status`, no HTTP error. Does not create
-   * branches or tags. Guard chain, first match wins:
-   *   1. `'skipped'`   — no repo.
-   *   2. `'busy'`      — an in-flight agent turn is mutating disk.
-   *   3. `'dirty-blocked'` — tracked modified/staged files exist (untracked
-   *      files alone do NOT block — checked via `--untracked-files=no`).
-   *   4. `'not-found'` — `branch` isn't a local branch.
-   *   5. `'switched'`  — success. `'error'` if git itself refuses the checkout
-   *      (e.g. an untracked-file collision) despite the pre-checks passing —
-   *      that case must NOT be reported as `'dirty-blocked'`.
-   */
-  async checkout(branch: string): Promise<GitCheckoutResponse> {
-    // 2.1.111 (M28 1svflc6b): the gate is a detected repository alone.
-    // Doesn't need detect()'s remote-URL/status probe — just the root, plus
-    // its own dirty check below (narrower than detect()'s isDirty).
-    const root = await this.probeRoot();
-    if (!root) return { status: 'skipped', branch: null, message: null };
-
-    if (this.hasInFlightTurn()) {
-      return { status: 'busy', branch: null, message: BUSY_MESSAGE };
-    }
-
-    // 2.1.10 (M28 ezudoqef): a sidebar operation REFUSES with `busy` while
-    // another git operation holds the repository lock — the second cause of
-    // `busy`, same result and same hint as an in-flight turn.
-    const locked = lockForKey(root).tryRun(() => this.checkoutLocked(root, branch));
-    if (!locked) return { status: 'busy', branch: null, message: BUSY_MESSAGE };
-    const result = await locked;
-    // 2.1.10 (M28 1svflc6b, M49 7xmafzkd): the same sequence as a sync that
-    // moved HEAD — label (inside the lock, before the switch) → switch → event.
-    if (result.status === 'switched') this.emitStatusChanged(true);
-    return result;
-  }
-
-  private async checkoutLocked(root: string, branch: string): Promise<GitCheckoutResponse> {
-    // Tracked modified/staged files only — `--untracked-files=no` excludes
-    // bare `??` entries, so an untracked file alone never blocks the switch.
-    const dirty = await this.git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=no'], root)
-      .then((r) => r.stdout.trim().length > 0)
-      .catch(() => false);
-    if (dirty) {
-      return {
-        status: 'dirty-blocked',
-        branch: null,
-        message: 'Commit or stash your changes before switching branches.',
-      };
-    }
-
-    const branches = await this.listBranchesAt(root);
-    if (!branches.includes(branch)) {
-      return { status: 'not-found', branch: null, message: `Branch "${branch}" was not found.` };
-    }
-
-    // Best-effort re-check immediately before the mutating call: narrows (does
-    // not close) the TOCTOU window between the busy-check above and the actual
-    // checkout — the guard chain is explicitly "first match wins", not a lock.
-    if (this.hasInFlightTurn()) {
-      return { status: 'busy', branch: null, message: BUSY_MESSAGE };
-    }
-
-    // 2.1.10 (M40 j37qjvvh): label the paths differing between the current and
-    // the target branch as caused by the server, on the current context
-    // instance, BEFORE HEAD moves — then again right after, for late events.
-    const changed = await this.changedPaths(root, 'HEAD', `refs/heads/${branch}`);
-    this.labelHeadChange(root, changed);
-    try {
-      await this.git(['checkout', branch], root);
-      this.labelHeadChange(root, changed);
-      return { status: 'switched', branch, message: null };
-    } catch (err) {
-      return { status: 'error', branch: null, message: errMessage(err) };
-    }
-  }
 }
 
 /** 2.1.89: `%H%x1f%an%x1f%aI%x1f%s%x1e` records of `git log`. */
@@ -4582,23 +4024,6 @@ function parseBlamePorcelain(
     out.push({ line, sha, authorName: m.authorName, authoredAt: new Date(m.authorTime * 1000).toISOString(), text });
   }
   return out.sort((a, b) => a.line - b.line);
-}
-
-/** Fresh scratch-index path under the OS tmpdir — never the repo's real `.git/index`. */
-function tmpIndexPath(): string {
-  return path.join(
-    os.tmpdir(),
-    `c4s-git-index-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-  );
-}
-
-/** Best-effort delete of a scratch index file — a leaked one is harmless. */
-function cleanupTmpIndex(p: string): void {
-  try {
-    fs.rmSync(p, { force: true });
-  } catch {
-    // best-effort cleanup
-  }
 }
 
 /** 2.1.10: a `GitSyncResponse` with every field present (`null` unless given). */

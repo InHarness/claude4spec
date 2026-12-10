@@ -105,7 +105,6 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       'SHADOW_NOT_FOUND',
       'ACCEPT_BUSY',
       'ACCEPT_NO_BRANCH',
-      'ACCEPT_TARGET_NOT_CURRENT',
       'ACCEPT_SUPERSEDED',
       'ACCEPT_PROJECT_NOT_READY',
       'ACCEPT_NO_RELEASE_PROJECT',

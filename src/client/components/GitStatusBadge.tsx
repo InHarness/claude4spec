@@ -3,12 +3,9 @@ import { useNavigate } from '@tanstack/react-router';
 import { Download, GitBranch, GitFork, Loader2, RefreshCw, Settings } from 'lucide-react';
 import { useConfig } from '../hooks/useConfig.js';
 import { useGitStatus } from '../hooks/useGitStatus.js';
-import { useGitBranches } from '../hooks/useGitBranches.js';
 import { useGitShadows } from '../hooks/useGitShadows.js';
-import { useGitCheckout } from '../hooks/useGitCheckout.js';
 import { useGitFetch, useGitSync } from '../hooks/useGitRemoteOps.js';
 import {
-  checkoutOutcome,
   entryTooltip,
   fetchOutcome,
   hasUpstream,
@@ -29,24 +26,26 @@ import { toast } from '../ui/events.js';
  * most projects won't have git wired up, and an empty reserved block would be
  * more noise than signal for a solo dev.
  *
- * 0.1.123: interactive — click opens a dropdown of local branches (including
- * in detached HEAD, so the user has a way out of it); picking one fires
- * `POST /api/git/checkout`. On `'switched'` the project route reloads so
- * every module-load-time constant and the in-memory entity/section index
- * pick up the new working tree (see M31 reload contract, `project-context.ts`).
+ * 2.1.131 (M28 846dmtbu): the branch name is read-only — the current branch,
+ * or „detached HEAD”. The entry does not switch branches: there is no branch
+ * list and no checkout.
  *
  * 2.1.10 (M28 846dmtbu): a Fetch action (icon, only with an upstream) and a
- * `Sync ↓N` button (only with `behind > 0`). While checkout, fetch or sync runs
- * the entry shows a spinner and both actions and the branch list are locked.
+ * `Sync ↓N` button (only with `behind > 0`). While fetch or sync runs the
+ * entry shows a spinner and both actions and the shadow list are locked.
+ * (Picking a shadow takes no repository lock itself; the list is only locked
+ * while a Fetch/Sync of the entry runs.)
  * Results are toasts and hints (`lib/git-results.ts`); after a sync that moved
- * HEAD the route reloads and "Updated from the remote" is shown after it. The
- * tooltip carries the full ahead/behind counts and "Last fetched …".
+ * HEAD the route reloads (M31 reload contract) and "Updated from the remote"
+ * is shown after it. The tooltip carries the full ahead/behind counts and
+ * "Last fetched …".
  *
- * 2.1.46 (M28 8i5qf0xx / 846dmtbu): the dropdown has two sections — „Branches”
- * and, when the shadow list (`GET /api/git/shadows`) is not empty, „Shadows”:
+ * 2.1.46 (M28 8i5qf0xx / 846dmtbu): click opens a list with, when the shadow
+ * list (`GET /api/git/shadows`) is not empty, a „Shadows” section:
  * set apart visually, never current, each item its id and the tip commit's
  * time (the subject in the tooltip). Picking a shadow ONLY navigates: no
- * checkout, no dirty/busy guard, no lock, HEAD and the disk untouched.
+ * checkout, no dirty guard, takes no repository lock, HEAD and the disk
+ * untouched (the list itself is disabled while a Fetch/Sync runs).
  * 2.1.121 (M28 `8i5qf0xx`, M56): to the comparison of that shadow on the
  * workspace screen `/workspace/shadows?ref=<id>&repoRoot=<root>` — a
  * workspace route outside the project prefix, so a document load.
@@ -55,9 +54,6 @@ import { toast } from '../ui/events.js';
  * no config switch gates it. 2.1.121 (M28 `9k88kd4v`, `4cp5vqa6`): with the
  * same content in every project type — Fetch, Sync, the Shadows section (the
  * repository's one list) and the `Git settings` link no longer need `pages`.
- * When the branch list
- * cannot be determined (`GET /api/git/branches` fails) the entry is read-only:
- * the list shows no branch to switch to, only a note that it is unavailable.
  */
 
 export function GitStatusBadge() {
@@ -70,13 +66,10 @@ export function GitStatusBadge() {
   const { data: status } = useGitStatus({ enabled: gated });
   const [open, setOpen] = useState(false);
   const [entryHint, setEntryHint] = useState<string | null>(null);
-  const [listHint, setListHint] = useState<string | null>(null);
   const anchorRef = useRef<HTMLButtonElement>(null);
-  // Only fetch the branch list while the dropdown is actually open.
-  const { data: branchesData, isError: branchesUnavailable } = useGitBranches({ enabled: open && gated });
+  // Only fetch the shadow list while the dropdown is actually open.
   const { data: shadowsData } = useGitShadows({ enabled: open && gated });
   const endShadows = (shadowsData?.shadows ?? []).filter((s) => !(s.supersededBy && s.supersededBy.length > 0));
-  const checkout = useGitCheckout();
   const fetchOp = useGitFetch();
   const syncOp = useGitSync();
   const navigate = useNavigate();
@@ -96,7 +89,7 @@ export function GitStatusBadge() {
   const behind = status.behind ?? null;
   const upstream = hasUpstream(status);
   const toPull = syncCount(status);
-  const busy = checkout.isPending || fetchOp.isPending || syncOp.isPending;
+  const busy = fetchOp.isPending || syncOp.isPending;
 
   function apply(outcome: GitUiOutcome) {
     if (outcome.reload) {
@@ -106,24 +99,14 @@ export function GitStatusBadge() {
     }
     if (outcome.toast) toast[outcome.toast.variant](outcome.toast.message);
     if (outcome.entryHint) setEntryHint(outcome.entryHint);
-    if (outcome.listHint) setListHint(outcome.listHint);
-    if (outcome.closeList) setOpen(false);
   }
 
   function resetHints() {
     setEntryHint(null);
-    setListHint(null);
-  }
-
-  function onPick(branch: string) {
-    resetHints();
-    checkout.mutate(branch, {
-      onSuccess: (result) => apply(checkoutOutcome(result)),
-      onError: () => toast.error('Branch switch failed.'),
-    });
   }
 
   function onOpenShadow(id: string) {
+    if (busy) return;
     setOpen(false);
     // 2.1.121: the workspace screen of the repository this project lies in.
     workspaceNavigation.assign(workspaceShadowsHref(id, status?.rootPath ?? null));
@@ -262,67 +245,24 @@ export function GitStatusBadge() {
         }
       >
         <div className="flex flex-col" style={{ minWidth: 180, maxWidth: 260 }}>
-          {listHint ? (
-            <span className="px-2 py-1 text-[11px]" style={{ color: '#a87033' }} role="status" data-git-list-hint>
-              {listHint}
-            </span>
-          ) : null}
-          <SectionLabel>Branches</SectionLabel>
-          {branchesUnavailable ? (
-            <span
-              className="px-2 py-1 text-[11px]"
-              style={{ color: 'var(--c-muted)' }}
-              role="status"
-              data-git-branches-unavailable
-            >
-              Branch list unavailable
-            </span>
-          ) : null}
-          {(branchesUnavailable ? [] : (branchesData?.branches ?? [])).map((branch) => {
-            const isCurrent = branch === (branchesData?.current ?? status.branch);
-            return (
-              <button
-                key={branch}
-                type="button"
-                disabled={busy || isCurrent}
-                onClick={() => {
-                  if (isCurrent || busy) return;
-                  onPick(branch);
-                }}
-                className="px-2 py-1 text-left rounded text-[11.5px] font-mono truncate"
-                style={{
-                  color: isCurrent ? 'var(--c-accent)' : 'var(--c-ink)',
-                  fontWeight: isCurrent ? 600 : 400,
-                  opacity: busy ? 0.5 : 1,
-                  cursor: busy || isCurrent ? 'default' : 'pointer',
-                }}
-              >
-                {branch}
-              </button>
-            );
-          })}
-          {!branchesUnavailable && branchesData && branchesData.branches.length === 0 ? (
-            <span className="px-2 py-1 text-[11px]" style={{ color: 'var(--c-muted)' }}>
-              No local branches
-            </span>
-          ) : null}
           {/* 2.1.100 (M28): only END shadows — an entry with `supersededBy` is left out
               (the API list keeps it; the /releases picker marks it „superseded”). Nothing
               left after the filter hides the section. */}
           {endShadows.length > 0 ? (
-            <div
-              className="flex flex-col mt-1 pt-1"
-              style={{ borderTop: '1px solid var(--c-hair)' }}
-              data-git-shadows
-            >
+            <div className="flex flex-col" data-git-shadows>
               <SectionLabel>Shadows</SectionLabel>
               {endShadows.map((shadow) => (
                 <button
                   key={shadow.id}
                   type="button"
                   onClick={() => onOpenShadow(shadow.id)}
+                  disabled={busy}
                   className="px-2 py-1 text-left rounded flex items-center gap-1.5 text-[11.5px]"
-                  style={{ color: 'var(--c-muted)', cursor: 'pointer' }}
+                  style={{
+                    color: 'var(--c-muted)',
+                    opacity: busy ? 0.5 : 1,
+                    cursor: busy ? 'default' : 'pointer',
+                  }}
                   title={shadow.tipSubject}
                   data-git-shadow={shadow.id}
                 >

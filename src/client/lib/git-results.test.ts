@@ -1,12 +1,11 @@
 /**
  * 2.1.10 (M28 8i5qf0xx "Okna" toast table, 846dmtbu "Stany") — the outcome of
- * every checkout / fetch / sync result in the header branch switcher.
+ * every fetch / sync result in the header branch entry. 2.1.131: the entry
+ * no longer switches branches, so there is no checkout outcome.
  */
 import { describe, expect, it } from 'vitest';
 import {
   BUSY_HINT,
-  DIRTY_CHECKOUT_HINT,
-  checkoutOutcome,
   fetchOutcome,
   lastFetchedLine,
   syncCount,
@@ -61,20 +60,6 @@ describe('sync results', () => {
   it('error → error toast; busy → entry hint', () => {
     expect(sync({ status: 'error', message: 'fatal: boom' }).toast).toEqual({ variant: 'error', message: 'fatal: boom' });
     expect(sync({ status: 'busy' })).toEqual({ entryHint: BUSY_HINT });
-  });
-});
-
-describe('checkout results', () => {
-  it('dirty-blocked → hint in the list; busy → hint at the entry; not-found → "Branch no longer exists"', () => {
-    expect(checkoutOutcome({ status: 'dirty-blocked', branch: null, message: 'x' })).toEqual({
-      listHint: DIRTY_CHECKOUT_HINT,
-    });
-    expect(checkoutOutcome({ status: 'busy', branch: null, message: 'x' })).toEqual({ entryHint: BUSY_HINT });
-    expect(checkoutOutcome({ status: 'not-found', branch: null, message: 'x' }).toast).toEqual({
-      variant: 'warning',
-      message: 'Branch no longer exists',
-    });
-    expect(checkoutOutcome({ status: 'switched', branch: 'dev', message: null })).toEqual({ reload: true });
   });
 });
 

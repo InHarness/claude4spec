@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 /**
  * 2.1.10 (M28 8i5qf0xx, M31 ic35jwy6) — the git operations THIS client has in
- * flight. The WS map needs them to tell "my own sync/checkout moved HEAD" (the
+ * flight. The WS map needs them to tell "my own sync moved HEAD" (the
  * response handler reloads the project route) from "another client moved HEAD"
  * (`git:status-changed { headChanged: true }` → reload here).
  *
@@ -12,11 +12,14 @@ import { create } from 'zustand';
  * event before it answers, but the WS frame and the HTTP answer travel on two
  * channels, so either may arrive first: an acceptance whose answer says HEAD
  * moved stays registered until its event has been attributed to it.
+ *
+ * 2.1.131 (M28 846dmtbu): the header entry no longer switches branches, so no
+ * own `checkout` operation exists.
  */
-export type GitOwnOp = 'accept' | 'checkout' | 'fetch' | 'sync';
+export type GitOwnOp = 'accept' | 'fetch' | 'sync';
 
 /** The own operations whose success moves HEAD (`fetch` only moves remote refs). */
-const MOVES_HEAD: ReadonlySet<GitOwnOp> = new Set<GitOwnOp>(['accept', 'checkout', 'sync']);
+const MOVES_HEAD: ReadonlySet<GitOwnOp> = new Set<GitOwnOp>(['accept', 'sync']);
 
 export interface GitOwnOpEntry {
   op: GitOwnOp;

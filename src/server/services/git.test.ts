@@ -641,414 +641,30 @@ describe('GitService — 0.1.118 read-only methods', () => {
     });
   });
 
-  describe('listBranches (0.1.123)', () => {
-    it('[ac:ac-get-api-git-branches-zwraca-current] a legacy git.enabled = false is ignored — a detected repository is the gate', async () => {
+  /**
+   * 2.1.131 (M28): the release commit always lands on the current HEAD through
+   * the real index — no commit-target modes, no switch after the commit.
+   */
+  describe('release commit on the current HEAD and push(branch) (2.1.131)', () => {
+    it('[ac:ac-brak-pola-git-committarget-lub-mode-cur] the release commit lands on the current HEAD through the real index — the branch moves by one commit and git status is clean', async () => {
       await initRepo(dir);
-      writeConfigJson(dir, { enabled: false });
       fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      const svc = new GitService(dir, [dir]);
-      expect(await svc.listBranches()).toEqual({ current: 'main', branches: ['main'] });
-    });
-
-    it('returns {current: null, branches: []} when no repo exists', async () => {
-      fs.mkdirSync(dir, { recursive: true });
-      writeConfigJson(dir, {});
-      const svc = new GitService(dir, [dir]);
-      expect(await svc.listBranches()).toEqual({ current: null, branches: [] });
-    });
-
-    it('lists local branches with the correct current branch', async () => {
-      await initRepo(dir);
       writeConfigJson(dir, { enabled: true });
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'seed'], dir);
-      await git(['checkout', '-b', 'feature'], dir);
-      await git(['checkout', 'main'], dir);
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.listBranches();
-      expect(result.current).toBe('main');
-      expect(result.branches.sort()).toEqual(['feature', 'main']);
-    });
-
-    it('is non-empty in detached HEAD, with current: null', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, { enabled: true });
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      const sha = (await git(['rev-parse', 'HEAD'], dir)).trim();
-      await git(['checkout', sha], dir);
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.listBranches();
-      expect(result.current).toBeNull();
-      // Branch names only — not git's `(HEAD detached at <sha>)` line.
-      expect(result.branches).toEqual(['main']);
-    });
-  });
-
-  describe('checkout (0.1.123)', () => {
-    it('[ac:ac-checkout-przy-master-gate-off-conf] returns skipped when no repo exists', async () => {
-      fs.mkdirSync(dir, { recursive: true });
-      writeConfigJson(dir, {});
-      const svc = new GitService(dir, [dir]);
-      expect(await svc.checkout('main')).toEqual({ status: 'skipped', branch: null, message: null });
-    });
-
-    it('returns busy when an agent turn is in flight, before any git mutation', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, { enabled: true });
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      await git(['checkout', '-b', 'feature'], dir);
-      await git(['checkout', 'main'], dir);
-
-      const svc = new GitService(dir, [dir], () => true);
-      const result = await svc.checkout('feature');
-      expect(result.status).toBe('busy');
-      expect(result.message).toMatch(/background task/i);
-      // HEAD did not move.
-      expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('main');
-    });
-
-    it('returns dirty-blocked when a tracked file is modified (uncommitted)', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, { enabled: true });
-      fs.writeFileSync(path.join(dir, 'tracked.txt'), 'v1');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      await git(['checkout', '-b', 'feature'], dir);
-      await git(['checkout', 'main'], dir);
-      fs.writeFileSync(path.join(dir, 'tracked.txt'), 'v2 (uncommitted)');
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.checkout('feature');
-      expect(result.status).toBe('dirty-blocked');
-      expect(result.message).toMatch(/commit or stash/i);
-    });
-
-    it('does NOT block on an untracked file alone (regression)', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, { enabled: true });
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      await git(['checkout', '-b', 'feature'], dir);
-      await git(['checkout', 'main'], dir);
-      fs.writeFileSync(path.join(dir, 'untracked.txt'), 'never added');
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.checkout('feature');
-      expect(result.status).toBe('switched');
-      expect(result.branch).toBe('feature');
-    });
-
-    it('returns not-found for a nonexistent branch', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, { enabled: true });
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.checkout('does-not-exist');
-      expect(result).toEqual({
-        status: 'not-found',
-        branch: null,
-        message: 'Branch "does-not-exist" was not found.',
-      });
-    });
-
-    it('switches HEAD on the happy path', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, { enabled: true });
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      await git(['checkout', '-b', 'feature'], dir);
-      await git(['checkout', 'main'], dir);
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.checkout('feature');
-      expect(result).toEqual({ status: 'switched', branch: 'feature', message: null });
-      expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('feature');
-    });
-
-    it('returns error (not dirty-blocked) when git refuses the checkout due to an untracked-file collision', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, { enabled: true });
-      // main: seed commit.
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      // feature: tracks x.txt with content A.
-      await git(['checkout', '-b', 'feature'], dir);
-      fs.writeFileSync(path.join(dir, 'x.txt'), 'content on feature');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'add x on feature'], dir);
-      // Back on main: x.txt is untracked here, with DIFFERENT content — git
-      // refuses to check out feature because it would overwrite it.
-      await git(['checkout', 'main'], dir);
-      fs.writeFileSync(path.join(dir, 'x.txt'), 'different untracked content on main');
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.checkout('feature');
-      expect(result.status).toBe('error');
-      expect(result.message).toBeTruthy();
-      // Still on main — the checkout never happened.
-      expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('main');
-    });
-  });
-
-  describe('commitTarget (0.1.125)', () => {
-    it('mode "named" commits onto an existing branch tip via temp index — HEAD/working tree/real index untouched', async () => {
-      await initRepo(dir);
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      await git(['branch', 'release-target'], dir);
-      const mainShaBefore = (await git(['rev-parse', 'main'], dir)).trim();
-
-      writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'named', branch: 'release-target' } });
-      // Uncommitted "captured spec delta" on main — never staged to the real index.
-      fs.writeFileSync(path.join(dir, 'new-spec.txt'), 'captured delta');
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.commit({ name: 'v1', description: '' });
-      expect(result.status).toBe('committed');
-      expect(result.branch).toBe('release-target');
-
-      // HEAD/current branch untouched.
-      expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('main');
-      expect((await git(['rev-parse', 'main'], dir)).trim()).toBe(mainShaBefore);
-      // Real index/working tree untouched — the new file is still untracked on main.
-      const porcelain = (await git(['status', '--porcelain'], dir)).trim();
-      expect(porcelain).toContain('?? new-spec.txt');
-      // The new commit landed on release-target and contains the file.
-      const tracked = (await git(['ls-tree', '-r', '--name-only', 'release-target'], dir)).split('\n');
-      expect(tracked).toContain('new-spec.txt');
-    });
-
-    it('mode "named" returns nothing-to-commit when the tree is already identical to the target tip', async () => {
-      await initRepo(dir);
-      // Write + commit config.json itself, so it's already identical on both
-      // branches — writing it AFTER the seed commit would introduce a real
-      // (untracked config.json) diff and defeat the nothing-to-commit case.
-      writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'named', branch: 'release-target' } });
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      await git(['branch', 'release-target'], dir);
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.commit({ name: 'v1', description: '' });
-      expect(result.status).toBe('nothing-to-commit');
-    });
-
-    it('mode "named" returns branch-missing when the configured branch does not exist', async () => {
-      await initRepo(dir);
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-
-      writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'named', branch: 'does-not-exist' } });
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.commit({ name: 'v1', description: '' });
-      expect(result.status).toBe('error');
-      expect(result.recovery?.kind).toBe('branch-missing');
-    });
-
-    it('mode "new" grows the new branch from the BASE tip, never from HEAD, even when HEAD is elsewhere', async () => {
-      await initRepo(dir);
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      const mainTip = (await git(['rev-parse', 'main'], dir)).trim();
-
-      // HEAD moves to a divergent branch with its own extra commit.
-      await git(['checkout', '-b', 'other'], dir);
-      fs.writeFileSync(path.join(dir, 'other-only.txt'), 'other');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'other commit'], dir);
-
-      writeConfigJson(dir, {
-        enabled: true,
-        commitTarget: { mode: 'new', template: 'release-{date}', base: 'main' },
-      });
-      fs.writeFileSync(path.join(dir, 'new-spec.txt'), 'captured delta');
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.commit({ name: 'v1', description: '' });
-      expect(result.status).toBe('committed');
-      expect(result.branch).toBeTruthy();
-
-      const parentSha = (await git(['rev-parse', `${result.branch}~1`], dir)).trim();
-      expect(parentSha).toBe(mainTip);
-      // HEAD is still on 'other' — never touched.
-      expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('other');
-    });
-
-    it('mode "new" suffixes the rendered branch name on collision', async () => {
-      await initRepo(dir);
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      await git(['branch', 'release-fixed'], dir);
-
-      writeConfigJson(dir, {
-        enabled: true,
-        commitTarget: { mode: 'new', template: 'release-fixed', base: 'main' },
-      });
-      fs.writeFileSync(path.join(dir, 'new-spec.txt'), 'captured delta');
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.commit({ name: 'v1', description: '' });
-      expect(result.status).toBe('committed');
-      expect(result.branch).toBe('release-fixed-2');
-    });
-
-    it('mode "new" returns base-missing when the explicit base branch does not exist', async () => {
-      await initRepo(dir);
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-
-      writeConfigJson(dir, {
-        enabled: true,
-        commitTarget: { mode: 'new', template: 'release-{date}', base: 'does-not-exist' },
-      });
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.commit({ name: 'v1', description: '' });
-      expect(result.status).toBe('error');
-      expect(result.recovery?.kind).toBe('base-missing');
-    });
-
-    it('mode "new" with base: null returns base-missing in a repo with no commits at all', async () => {
-      fs.mkdirSync(dir, { recursive: true });
-      await pexec('git', ['init', '-b', 'main'], { cwd: dir });
-      writeConfigJson(dir, {
-        enabled: true,
-        commitTarget: { mode: 'new', template: 'release-{date}', base: null },
-      });
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.commit({ name: 'v1', description: '' });
-      expect(result.status).toBe('error');
-      expect(result.recovery?.kind).toBe('base-missing');
-    });
-
-    it('switchAfterRelease switches HEAD to the target branch on success', async () => {
-      await initRepo(dir);
-      // Write + commit config.json itself, so checkout doesn't have to adopt
-      // it as a brand-new untracked file (see the nothing-to-commit test's
-      // comment above for why that matters).
-      writeConfigJson(dir, {
-        enabled: true,
-        commitTarget: { mode: 'named', branch: 'release-target' },
-        switchAfterRelease: true,
-      });
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      await git(['branch', 'release-target'], dir);
-
-      fs.writeFileSync(path.join(dir, 'new-spec.txt'), 'captured delta');
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.commit({ name: 'v1', description: '' });
-      expect(result.status).toBe('committed');
-      expect(result.switched).toBe(true);
-      expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('release-target');
-    });
-
-    it('switchAfterRelease reports switch-dirty (commit still durable) when an out-of-scope tracked file genuinely conflicts', async () => {
-      // Narrow the page root to `pages/` only, so README.md (repo root)
-      // is "outside spec" — the brief's switch-dirty scenario needs a
-      // conflicting file that ISN'T part of what commitForRelease stages
-      // (a staged file's target-branch content always matches the working
-      // tree exactly right after the commit, so it can never itself produce
-      // a real checkout conflict).
-      const pagesDir = path.join(dir, 'pages');
-      fs.mkdirSync(pagesDir, { recursive: true });
-      await initRepo(dir);
-      fs.writeFileSync(path.join(dir, 'README.md'), 'orig');
-      fs.writeFileSync(path.join(pagesDir, 'index.md'), 'page1');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-
-      await git(['checkout', '-b', 'release-target'], dir);
-      fs.writeFileSync(path.join(dir, 'README.md'), 'target-version');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'readme on target'], dir);
-      await git(['checkout', 'main'], dir);
-
-      // Uncommitted, tracked, out-of-scope change that conflicts with BOTH
-      // main's and release-target's committed README.md.
-      fs.writeFileSync(path.join(dir, 'README.md'), 'dirty-version');
-      // A genuine in-scope spec delta so the commit itself has something to do.
-      fs.writeFileSync(path.join(pagesDir, 'index2.md'), 'page2');
-
-      writeConfigJson(dir, {
-        enabled: true,
-        commitTarget: { mode: 'named', branch: 'release-target' },
-        switchAfterRelease: true,
-      }, [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
-      const svc = new GitService(dir, [pagesDir]);
-      const result = await svc.commit({ name: 'v1', description: '' });
-
-      expect(result.status).toBe('error');
-      expect(result.branch).toBe('release-target');
-      expect(result.recovery?.kind).toBe('switch-dirty');
-      // Still on main — the switch never happened, but the commit is durable.
-      expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('main');
-      const tracked = (await git(['ls-tree', '-r', '--name-only', 'release-target'], dir)).split('\n');
-      expect(tracked).toContain('pages/index2.md');
-    });
-
-    it('[ac:ac-przy-switchafterrelease-off-z-commitem-n] switchAfterRelease=off with a commit to another branch: the release file and the spec text stay on disk, HEAD does not move, and resolveReleaseCommit — searching every ref outside refs/runs/* — finds the marker on the target branch', async () => {
-      await initRepo(dir);
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      await git(['branch', 'release-target'], dir);
       const headBefore = (await git(['rev-parse', 'HEAD'], dir)).trim();
 
-      // The release identity file and the spec text are written to disk
-      // before the commit hook (M17 m17reldisk), then committed — for the
-      // first time — onto release-target by the temp-index path; main
-      // (current HEAD) never has the file in its history.
-      const filePath = path.join(dir, '.claude4spec', 'releases', 'v1.json');
-      const pagePath = path.join(dir, 'spec.md');
-      writeConfigJson(dir, {
-        enabled: true,
-        commitTarget: { mode: 'named', branch: 'release-target' },
-        switchAfterRelease: false,
-      });
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, '{"name":"v1"}');
-      fs.writeFileSync(pagePath, '# spec at v1');
+      fs.writeFileSync(path.join(dir, 'new-spec.txt'), 'captured delta');
       const svc = new GitService(dir, [dir]);
-      const commitResult = await svc.commitOnRelease({ name: 'v1', description: 'd' });
-      expect(commitResult?.status).toBe('committed');
-      expect(commitResult?.branch).toBe('release-target');
-      expect(commitResult?.switched ?? false).toBe(false); // `switched` is additive: absent = not switched
+      const result = await svc.commit({ name: 'v1', description: '' });
+      expect(result.status).toBe('committed');
+      expect(result.branch).toBe('main');
+      expect(result).not.toHaveProperty('switched');
 
-      // HEAD did not move (no ProjectContext reload is due) and the files the
-      // SQLite cache derives from are still on disk, byte for byte — the
-      // cache stays consistent with the disk.
       expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('main');
-      expect((await git(['rev-parse', 'HEAD'], dir)).trim()).toBe(headBefore);
-      expect(fs.readFileSync(filePath, 'utf8')).toBe('{"name":"v1"}');
-      expect(fs.readFileSync(pagePath, 'utf8')).toBe('# spec at v1');
-      expect((await git(['log', '--diff-filter=A', '--format=%H', '--', filePath], dir)).trim()).toBe('');
-
-      // The marker is the release-target commit that introduced the file.
-      const targetTip = (await git(['rev-parse', 'release-target'], dir)).trim();
-      expect(await svc.resolveReleaseCommit(filePath)).toBe(targetTip);
+      expect((await git(['rev-parse', 'HEAD~1'], dir)).trim()).toBe(headBefore);
+      expect((await git(['status', '--porcelain'], dir)).trim()).toBe('');
+      expect((await git(['ls-tree', '-r', '--name-only', 'HEAD'], dir)).split('\n')).toContain('new-spec.txt');
     });
 
     it('[section:sw1u84nn] push(branch) pushes an explicit non-current branch to ITS upstream, not the current HEAD', async () => {
@@ -1111,190 +727,34 @@ describe('GitService — 0.1.118 read-only methods', () => {
       }
     });
 
-    it('mode "named" preserves content unique to the target branch that current HEAD never had (code review regression)', async () => {
-      // Narrow the page root to `sub/` so `sub/fileA.txt` (present on the
-      // target branch's own history, absent from current HEAD's) is
-      // in-scope, and the bug (naively `git add`-ing from a target-tip-seeded
-      // index silently stages a deletion for anything tracked-there-but-
-      // missing-on-disk) would otherwise delete it.
-      const subDir = path.join(dir, 'sub');
-      fs.mkdirSync(subDir, { recursive: true });
-      await initRepo(dir);
-      fs.writeFileSync(path.join(subDir, 'fileA.txt'), 'a');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed with fileA'], dir);
-      await git(['branch', 'release-target'], dir);
-
-      // On CURRENT branch (main), fileA.txt is removed — it never existed
-      // as far as main's own history is concerned going forward.
-      fs.rmSync(path.join(subDir, 'fileA.txt'));
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'remove fileA on main'], dir);
-
-      writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'named', branch: 'release-target' } }, [
-        { id: 'pages', name: 'Pages', dir: 'sub', builtin: true },
-      ]);
-      fs.writeFileSync(path.join(subDir, 'fileB.txt'), 'b');
-
-      const svc = new GitService(dir, [subDir]);
-      const result = await svc.commit({ name: 'v1', description: '' });
-      expect(result.status).toBe('committed');
-
-      const tracked = (await git(['ls-tree', '-r', '--name-only', 'release-target'], dir)).split('\n');
-      expect(tracked).toContain('sub/fileA.txt'); // preserved — unrelated to this release
-      expect(tracked).toContain('sub/fileB.txt'); // the actual release delta
-    });
-
-    it.each([
-      ['named', { mode: 'named', branch: 'release-target' }],
-      ['new', { mode: 'new', template: 'release/{release_slug}', base: 'release-target' }],
-    ] as const)(
-      '[ac:ac-plik-usuniety-z-drzewa-roboczego-prze] mode "%s": a file deleted from the working tree before the release is absent from the marker tree',
-      async (_mode, commitTarget) => {
-        const subDir = path.join(dir, 'sub');
-        fs.mkdirSync(subDir, { recursive: true });
-        await initRepo(dir);
-        fs.writeFileSync(path.join(subDir, 'gone.md'), 'to be removed');
-        fs.writeFileSync(path.join(subDir, 'kept.md'), 'kept');
-        await git(['add', '.'], dir);
-        await git(['commit', '-m', 'seed'], dir);
-        await git(['branch', 'release-target'], dir);
-
-        writeConfigJson(dir, { enabled: true, commitTarget }, [
-          { id: 'pages', name: 'Pages', dir: 'sub', builtin: true },
-        ]);
-        // The user removes a tracked page in the working tree (not staged).
-        fs.rmSync(path.join(subDir, 'gone.md'));
-        fs.writeFileSync(path.join(subDir, 'new.md'), 'release delta');
-
-        const svc = new GitService(dir, [subDir]);
-        const result = await svc.commit({ name: 'v1', description: '' });
-        expect(result.status).toBe('committed');
-
-        const tracked = (await git(['ls-tree', '-r', '--name-only', result.branch!], dir)).split('\n');
-        expect(tracked).not.toContain('sub/gone.md');
-        expect(tracked).toContain('sub/kept.md');
-        expect(tracked).toContain('sub/new.md');
-        // HEAD still tracks the file; the deletion stays an unstaged working-tree change.
-        expect((await git(['ls-tree', '-r', '--name-only', 'HEAD'], dir)).split('\n')).toContain('sub/gone.md');
-        expect((await git(['diff', '--cached', '--name-only'], dir)).trim()).toBe('');
-      },
-    );
-
-    it.each([
-      ['named', { mode: 'named', branch: 'release-target' }],
-      ['new', { mode: 'new', template: 'release/{release_slug}', base: 'release-target' }],
-    ] as const)(
-      '[ac:ac-plik-obecny-tylko-na-galezi-docelowej] mode "%s": a file present only on the target branch and untracked in HEAD stays in the marker tree',
-      async (_mode, commitTarget) => {
-        const subDir = path.join(dir, 'sub');
-        fs.mkdirSync(subDir, { recursive: true });
-        await initRepo(dir);
-        fs.writeFileSync(path.join(subDir, 'base.md'), 'base');
-        await git(['add', '.'], dir);
-        await git(['commit', '-m', 'seed'], dir);
-
-        // The target branch gains a file the current branch never had
-        // (e.g. a release file from another machine).
-        await git(['checkout', '-b', 'release-target'], dir);
-        fs.writeFileSync(path.join(subDir, 'target-only.md'), 'from elsewhere');
-        await git(['add', '.'], dir);
-        await git(['commit', '-m', 'target-only file'], dir);
-        await git(['checkout', 'main'], dir);
-        expect(fs.existsSync(path.join(subDir, 'target-only.md'))).toBe(false);
-
-        writeConfigJson(dir, { enabled: true, commitTarget }, [
-          { id: 'pages', name: 'Pages', dir: 'sub', builtin: true },
-        ]);
-        fs.writeFileSync(path.join(subDir, 'new.md'), 'release delta');
-
-        const svc = new GitService(dir, [subDir]);
-        const result = await svc.commit({ name: 'v1', description: '' });
-        expect(result.status).toBe('committed');
-
-        const tracked = (await git(['ls-tree', '-r', '--name-only', result.branch!], dir)).split('\n');
-        expect(tracked).toContain('sub/target-only.md');
-        expect(tracked).toContain('sub/base.md');
-        expect(tracked).toContain('sub/new.md');
-      },
-    );
-
-    it('[ac:ac-w-trybie-config-git-committarget-mode-n] mode "named" commits onto the existing branch tip via a temp index, leaving the working tree, HEAD and the real index untouched — also with a working-tree deletion', async () => {
+    it('[ac:ac-plik-usuniety-z-drzewa-roboczego-prze] a file deleted from the working tree before the release is absent from the marker tree', async () => {
       const subDir = path.join(dir, 'sub');
       fs.mkdirSync(subDir, { recursive: true });
       await initRepo(dir);
       fs.writeFileSync(path.join(subDir, 'gone.md'), 'to be removed');
-      fs.writeFileSync(path.join(subDir, 'edited.md'), 'v0');
+      fs.writeFileSync(path.join(subDir, 'kept.md'), 'kept');
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'seed'], dir);
-      await git(['branch', 'release-target'], dir);
-      const targetTipBefore = (await git(['rev-parse', 'release-target'], dir)).trim();
-      const headBefore = (await git(['rev-parse', 'HEAD'], dir)).trim();
 
-      writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'named', branch: 'release-target' } }, [
-        { id: 'pages', name: 'Pages', dir: 'sub', builtin: true },
-      ]);
+      writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'sub', builtin: true }]);
+      // The user removes a tracked page in the working tree (not staged).
       fs.rmSync(path.join(subDir, 'gone.md'));
-      fs.writeFileSync(path.join(subDir, 'edited.md'), 'v1');
       fs.writeFileSync(path.join(subDir, 'new.md'), 'release delta');
-      const statusBefore = await git(['status', '--porcelain', '--untracked-files=all'], dir);
-      const indexBefore = await git(['ls-files', '--stage'], dir);
 
       const svc = new GitService(dir, [subDir]);
       const result = await svc.commit({ name: 'v1', description: '' });
       expect(result.status).toBe('committed');
-      expect(result.branch).toBe('release-target');
-      expect(result.switched ?? false).toBe(false);
-
-      // The commit sits on the existing branch tip.
-      expect((await git(['rev-parse', 'release-target~1'], dir)).trim()).toBe(targetTipBefore);
-      // HEAD, the real index and the working tree are untouched.
-      expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('main');
-      expect((await git(['rev-parse', 'HEAD'], dir)).trim()).toBe(headBefore);
-      expect(await git(['ls-files', '--stage'], dir)).toBe(indexBefore);
-      expect(await git(['status', '--porcelain', '--untracked-files=all'], dir)).toBe(statusBefore);
-      expect(fs.existsSync(path.join(subDir, 'gone.md'))).toBe(false);
-      expect(fs.readFileSync(path.join(subDir, 'edited.md'), 'utf8')).toBe('v1');
-      expect(fs.readFileSync(path.join(subDir, 'new.md'), 'utf8')).toBe('release delta');
-    });
-
-    it('mode "named" targeting the CURRENTLY CHECKED-OUT branch commits via the real index, leaving git status clean (code review regression)', async () => {
-      await initRepo(dir);
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'named', branch: 'main' } });
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-
-      fs.writeFileSync(path.join(dir, 'new-spec.txt'), 'captured delta');
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.commit({ name: 'v1', description: '' });
-      expect(result.status).toBe('committed');
       expect(result.branch).toBe('main');
 
-      const porcelain = (await git(['status', '--porcelain'], dir)).trim();
-      expect(porcelain).toBe(''); // clean — not the "staged-deletion + untracked" corruption
-      expect((await git(['ls-tree', '-r', '--name-only', 'HEAD'], dir)).split('\n')).toContain('new-spec.txt');
+      // The marker is the new HEAD commit.
+      const tracked = (await git(['ls-tree', '-r', '--name-only', 'HEAD'], dir)).split('\n');
+      expect(tracked).not.toContain('sub/gone.md');
+      expect(tracked).toContain('sub/kept.md');
+      expect(tracked).toContain('sub/new.md');
+      expect((await git(['diff', '--cached', '--name-only'], dir)).trim()).toBe('');
     });
 
-    it('commitOnRelease commits on detached HEAD when mode is "named" (branch-independent by design; code review regression)', async () => {
-      await initRepo(dir);
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      await git(['branch', 'release-target'], dir);
-      const sha = (await git(['rev-parse', 'HEAD'], dir)).trim();
-      await git(['checkout', sha], dir); // detached HEAD
-
-      writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'named', branch: 'release-target' } });
-      fs.writeFileSync(path.join(dir, 'new-spec.txt'), 'captured delta');
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.commitOnRelease({ name: 'v1', description: '' });
-      expect(result?.status).toBe('committed');
-      expect(result?.branch).toBe('release-target');
-    });
-
-    it('commitOnRelease still returns null on detached HEAD when mode is "current" (unchanged default behavior)', async () => {
+    it('commitOnRelease returns null on detached HEAD — the gate needs a named branch', async () => {
       await initRepo(dir);
       fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
       await git(['add', '.'], dir);
@@ -1351,65 +811,6 @@ describe('GitService — 0.1.118 read-only methods', () => {
       expect(result).toEqual({ status: 'skipped', message: 'detached HEAD' });
     });
 
-    it('switchAfterRelease rolls back the real-index staging when the switch fails (code review regression)', async () => {
-      const pagesDir = path.join(dir, 'pages');
-      fs.mkdirSync(pagesDir, { recursive: true });
-      await initRepo(dir);
-      fs.writeFileSync(path.join(dir, 'README.md'), 'orig');
-      fs.writeFileSync(path.join(pagesDir, 'index.md'), 'page1');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-
-      await git(['checkout', '-b', 'release-target'], dir);
-      fs.writeFileSync(path.join(dir, 'README.md'), 'target-version');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'readme on target'], dir);
-      await git(['checkout', 'main'], dir);
-
-      fs.writeFileSync(path.join(dir, 'README.md'), 'dirty-version');
-      fs.writeFileSync(path.join(pagesDir, 'index2.md'), 'page2');
-
-      writeConfigJson(dir, {
-        enabled: true,
-        commitTarget: { mode: 'named', branch: 'release-target' },
-        switchAfterRelease: true,
-      }, [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
-      const svc = new GitService(dir, [pagesDir]);
-      const result = await svc.commit({ name: 'v1', description: '' });
-      expect(result.status).toBe('error');
-      expect(result.recovery?.kind).toBe('switch-dirty');
-
-      // The real index must NOT be left holding pages/index2.md staged on
-      // main — that would be invisible to the caller and would land inside
-      // whatever main's NEXT unrelated commit happens to be.
-      const staged = (await git(['diff', '--cached', '--name-only'], dir)).trim();
-      expect(staged).toBe('');
-    });
-
-    it('switchAfterCommit refuses to switch while an agent turn is in flight (code review regression)', async () => {
-      await initRepo(dir);
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      await git(['branch', 'release-target'], dir);
-
-      writeConfigJson(dir, {
-        enabled: true,
-        commitTarget: { mode: 'named', branch: 'release-target' },
-        switchAfterRelease: true,
-      });
-      fs.writeFileSync(path.join(dir, 'new-spec.txt'), 'captured delta');
-
-      const svc = new GitService(dir, [dir], () => true); // always busy
-      const result = await svc.commit({ name: 'v1', description: '' });
-      // The commit itself still succeeds — only the switch is refused.
-      expect(result.status).toBe('error');
-      expect(result.recovery?.kind).toBe('switch-failed');
-      expect(result.branch).toBe('release-target');
-      expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('main');
-      const tracked = (await git(['ls-tree', '-r', '--name-only', 'release-target'], dir)).split('\n');
-      expect(tracked).toContain('new-spec.txt');
-    });
   });
 
   /**
@@ -1521,9 +922,8 @@ describe('GitService — 0.1.118 read-only methods', () => {
  * 2.1.14 (M28 eu1rffp6 / aqys9dje / yn1oesly / sw1u84nn / rslvdfbr) — the gated
  * entries (`commitOnRelease`, `pushOnRelease`) vs the executions (`commit`, `push`):
  * only an entry answers `null` (gate not met); `skipped` comes from an execution.
- * `named`/`new` never read HEAD, so they commit on detached
- * HEAD and end in a target error (not `null`) in a repository with no commits.
- * One message for every mode: `{name}\n\n{description}`, no `Release ` prefix.
+ * 2.1.131: the release commit always lands on the current HEAD; its message is
+ * `{name}\n\n{description}`, no `Release ` prefix.
  */
 describe('GitService — gated entry vs execution (2.1.14)', () => {
   let dir: string;
@@ -1559,88 +959,35 @@ describe('GitService — gated entry vs execution (2.1.14)', () => {
     return head;
   }
 
-  it.each([
-    ['current', {}],
-    ['named', { mode: 'named', branch: 'release-target' }],
-    ['new', { mode: 'new', template: 'release/{release_slug}', base: 'main' }],
-  ])(
-    '[ac:ac-commit-release-u-ma-komunikat-name-pu] mode %s: the release commit message is `{name}` + blank line + `{description}`, without a `Release ` prefix',
-    async (_mode, commitTarget) => {
-      await seed(dir);
-      await git(['branch', 'release-target'], dir);
-      writeConfigJson(dir, { enabled: true, commitTarget });
-      fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.commitOnRelease({ name: 'v1', description: 'first cut' });
-      expect(result?.status).toBe('committed');
-
-      const ref = result?.branch ?? 'HEAD';
-      const message = (await git(['log', '-1', '--format=%B', ref], dir)).trim();
-      expect(message).toBe('v1\n\nfirst cut');
-      expect(message.startsWith('Release ')).toBe(false);
-    },
-  );
-
-  it('[ac:ac-przy-committarget-named-bez-branch-al] named without `branch` (or new without `template`) on detached HEAD → commitOnRelease returns { status: skipped, message: detached HEAD }', async () => {
+  it('[ac:ac-commit-release-u-ma-komunikat-name-pu] the release commit message is `{name}` + blank line + `{description}`, without a `Release ` prefix', async () => {
     await seed(dir);
-    await detachHead();
+    writeConfigJson(dir, { enabled: true });
     fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
+
     const svc = new GitService(dir, [dir]);
-
-    writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'named', branch: null } });
-    expect(await svc.commitOnRelease({ name: 'v1', description: 'd' })).toEqual({
-      status: 'skipped',
-      message: 'detached HEAD',
-    });
-
-    writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'new', template: null, base: 'main' } });
-    expect(await svc.commitOnRelease({ name: 'v1', description: 'd' })).toEqual({
-      status: 'skipped',
-      message: 'detached HEAD',
-    });
-  });
-
-  it('[ac:ac-w-swiezym-repo-bez-commitow-commitonr] in a fresh repository with no commits commitOnRelease in mode `named` returns status error with recovery.kind branch-missing', async () => {
-    await initRepo(dir); // no commits: HEAD is unborn
-    writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'named', branch: 'main' } });
-    fs.writeFileSync(path.join(dir, 'spec.md'), '# first');
-
-    const result = await new GitService(dir, [dir]).commitOnRelease({ name: 'v1', description: 'd' });
-    expect(result).not.toBeNull();
-    expect(result?.status).toBe('error');
-    expect(result?.recovery?.kind).toBe('branch-missing');
-    expect(await branchExists('main')).toBe(false);
-  });
-
-  it('[ac:ac-w-swiezym-repo-bez-commitow-commitonr-2] in a fresh repository with no commits commitOnRelease in mode `new` returns status error with recovery.kind base-missing', async () => {
-    await initRepo(dir);
-    writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'new', template: 'release/{release_slug}', base: null } });
-    fs.writeFileSync(path.join(dir, 'spec.md'), '# first');
-
-    const result = await new GitService(dir, [dir]).commitOnRelease({ name: 'v1', description: 'd' });
-    expect(result).not.toBeNull();
-    expect(result?.status).toBe('error');
-    expect(result?.recovery?.kind).toBe('base-missing');
-    expect(await branchExists('release/v1')).toBe(false);
-  });
-
-  it('[ac:ac-w-trybie-committarget-named-przy-deta] in mode `named` on detached HEAD commitOnRelease commits onto the tip of the target branch', async () => {
-    await seed(dir);
-    await git(['branch', 'release-target'], dir);
-    const tipBefore = await sha('release-target');
-    const head = await detachHead();
-    writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'named', branch: 'release-target' } });
-    fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
-
-    const result = await new GitService(dir, [dir]).commitOnRelease({ name: 'v1', description: 'd' });
+    const result = await svc.commitOnRelease({ name: 'v1', description: 'first cut' });
     expect(result?.status).toBe('committed');
-    expect(result?.branch).toBe('release-target');
-    expect(await sha('release-target~1')).toBe(tipBefore);
-    expect((await git(['ls-tree', '-r', '--name-only', 'release-target'], dir)).split('\n')).toContain('spec.md');
-    // HEAD stays detached where it was.
+    expect(result?.branch).toBe('main');
+
+    const message = (await git(['log', '-1', '--format=%B', 'HEAD'], dir)).trim();
+    expect(message).toBe('v1\n\nfirst cut');
+    expect(message.startsWith('Release ')).toBe(false);
+  });
+
+  it('commitOnRelease answers null on detached HEAD and on an unborn branch — no commit, no branch created', async () => {
+    await initRepo(dir); // no commits: HEAD is unborn
+    writeConfigJson(dir, { enabled: true });
+    fs.writeFileSync(path.join(dir, 'spec.md'), '# first');
+    const svc = new GitService(dir, [dir]);
+    expect(await svc.commitOnRelease({ name: 'v1', description: 'd' })).toBeNull();
+    expect(await branchExists('main')).toBe(false);
+
+    await git(['add', '.'], dir);
+    await git(['commit', '-m', 'seed'], dir);
+    const head = await detachHead();
+    fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
+    expect(await svc.commitOnRelease({ name: 'v1', description: 'd' })).toBeNull();
     expect(await sha('HEAD')).toBe(head);
-    expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('HEAD');
   });
 
   it('[ac:ac-commitforrelease-przed-git-add-kan] commitOnRelease canonicalizes staging targets (realpath per root): a cwd/root reached through a symlink commits without "outside repository"; a root resolving outside the repo is skipped, not fatal', async () => {
@@ -1712,104 +1059,20 @@ describe('GitService — gated entry vs execution (2.1.14)', () => {
     expect(await sha('HEAD')).toBe(headBefore);
   });
 
-  it('[ac:ac-gdy-wyrenderowana-nazwa-nowego-brancha] mode `new`: a rendered name colliding with existing branches gets the next free numeric suffix (-2, -3, …) — a fresh branch', async () => {
-    await seed(dir);
-    await git(['branch', 'release/v1'], dir);
-    await git(['branch', 'release/v1-2'], dir);
-    const takenTip = await sha('release/v1');
-    writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'new', template: 'release/{release_slug}', base: 'main' } });
-    fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
-
-    const result = await new GitService(dir, [dir]).commitOnRelease({ name: 'v1', description: 'd' });
-    expect(result?.status).toBe('committed');
-    expect(result?.branch).toBe('release/v1-3');
-    expect(await branchExists('release/v1-3')).toBe(true);
-    // The colliding branches are left as they were.
-    expect(await sha('release/v1')).toBe(takenTip);
-    expect(await sha('release/v1-2')).toBe(takenTip);
-  });
-
-  it('[ac:ac-w-trybie-config-git-committarget-mode-n] mode `named`: commitOnRelease commits the spec deltas onto the existing branch tip via a temp index (commit-tree -p <tip> + update-ref) — working tree, HEAD and the real index untouched', async () => {
+  it('[ac:ac-brak-pola-git-committarget-lub-mode-cur] a legacy git.commitTarget / git.switchAfterRelease in config.json changes nothing: the release commit lands on the current HEAD, the other branch stays put, HEAD does not switch', async () => {
     await seed(dir);
     await git(['branch', 'release-target'], dir);
-    writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'named', branch: 'release-target' } });
-    fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
-    const tipBefore = await sha('release-target');
+    const otherTip = await sha('release-target');
     const headBefore = await sha('HEAD');
-    const indexBefore = await git(['ls-files', '--stage'], dir);
-    const porcelainBefore = await git(['status', '--porcelain'], dir);
+    writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'named', branch: 'release-target' }, switchAfterRelease: true });
+    fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
 
     const result = await new GitService(dir, [dir]).commitOnRelease({ name: 'v1', description: 'd' });
-    expect(result?.status).toBe('committed');
-    expect(result?.branch).toBe('release-target');
-
-    // The branch fast-forwarded by exactly one commit whose parent is the old tip.
-    expect(await sha('release-target~1')).toBe(tipBefore);
-    expect((await git(['ls-tree', '-r', '--name-only', 'release-target'], dir)).split('\n')).toContain('spec.md');
-    // HEAD, the real index and the working tree are as they were.
-    expect(await sha('HEAD')).toBe(headBefore);
+    expect(result).toEqual({ status: 'committed', sha: await sha('HEAD'), branch: 'main' });
+    expect(await sha('HEAD~1')).toBe(headBefore);
+    expect(await sha('release-target')).toBe(otherTip);
     expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('main');
-    expect(await git(['ls-files', '--stage'], dir)).toBe(indexBefore);
-    expect(await git(['status', '--porcelain'], dir)).toBe(porcelainBefore);
-    expect(fs.readFileSync(path.join(dir, 'spec.md'), 'utf8')).toBe('# delta');
-  });
-
-  it('[ac:ac-w-trybie-named-new-gdy-tree-po-stage-je] mode named/new: when the staged tree equals the target tip tree, commitOnRelease returns nothing-to-commit — no empty commit, no new branch', async () => {
-    await initRepo(dir);
-    writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'named', branch: 'release-target' } });
-    fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-    await git(['add', '.'], dir);
-    await git(['commit', '-m', 'seed'], dir);
-    await git(['branch', 'release-target'], dir);
-    const tip = await sha('release-target');
-    const svc = new GitService(dir, [dir]);
-
-    expect(await svc.commitOnRelease({ name: 'v1', description: 'd' })).toEqual({ status: 'nothing-to-commit' });
-    expect(await sha('release-target')).toBe(tip);
-
-    // Same for `new`: rewrite config.json identically to what is committed, then switch the mode in a commit.
-    writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'new', template: 'release/{release_slug}', base: 'main' } });
-    await git(['commit', '-am', 'mode new'], dir);
-    const mainTip = await sha('main');
-    expect(await svc.commitOnRelease({ name: 'v1', description: 'd' })).toEqual({ status: 'nothing-to-commit' });
-    expect(await branchExists('release/v1')).toBe(false);
-    expect(await sha('main')).toBe(mainTip);
-  });
-
-  it('[ac:ac-w-trybie-new-commitforrelease-tworzy-n] mode `new`: commitOnRelease creates the release branch from the base tip (explicit base, or the private default-branch resolution when base is null) via commit-tree -p <base-tip> + update-ref, named from the rendered template', async () => {
-    await seed(dir);
-    const mainTip = await sha('main');
-    // HEAD elsewhere, with its own commit — the new branch must not grow from it.
-    await git(['checkout', '-b', 'work'], dir);
-    fs.writeFileSync(path.join(dir, 'work-only.txt'), 'w');
-    await git(['add', '.'], dir);
-    await git(['commit', '-m', 'work'], dir);
-    const workTip = await sha('work');
-    fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
-    const svc = new GitService(dir, [dir]);
-
-    writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'new', template: 'release/{release_slug}', base: 'main' } });
-    const explicit = await svc.commitOnRelease({ name: 'v1', description: 'd' });
-    expect(explicit?.status).toBe('committed');
-    expect(explicit?.branch).toBe('release/v1');
-    expect(await sha('release/v1~1')).toBe(mainTip);
-    expect((await git(['ls-tree', '-r', '--name-only', 'release/v1'], dir)).split('\n')).toContain('spec.md');
-
-    // base: null → the default branch is resolved privately (local `main` here).
-    writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'new', template: 'auto/{release_slug}', base: null } });
-    const auto = await svc.commitOnRelease({ name: 'v2', description: 'd' });
-    expect(auto?.status).toBe('committed');
-    expect(auto?.branch).toBe('auto/v2');
-    expect(await sha('auto/v2~1')).toBe(mainTip);
-
-    // HEAD never moved.
-    expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('work');
-    expect(await sha('work')).toBe(workTip);
-    // resolveDefaultBranch is private — outside the public GitService surface (checked by the type checker).
-    const callsPrivate = (): unknown =>
-      // @ts-expect-error resolveDefaultBranch is a private method of GitService
-      svc.resolveDefaultBranch(dir);
-    expect(typeof callsPrivate).toBe('function');
+    expect((await git(['status', '--porcelain'], dir)).trim()).toBe('');
   });
 });
 
@@ -2430,9 +1693,9 @@ describe('GitService — 2.1.46 shadow layer', () => {
 /**
  * 2.1.55 (M28 sw1u84nn / dj6r1sam / 43k2laa1) — push on release: the gated
  * entry `pushOnRelease(commit)` takes the release commit's result and pushes
- * `commit.branch` — the branch the commit landed on, never HEAD; a branch the
- * commit created (`new`) gets its upstream from the base branch's remote. The
- * old HEAD-resolving entry and its branch lookup are gone.
+ * `commit.branch` — the current branch the commit landed on, never HEAD at push
+ * time; a branch without an upstream is the ordinary push error (no `push -u`
+ * setup). The old HEAD-resolving entry and its branch lookup are gone.
  */
 describe('GitService — push on release (2.1.55)', () => {
   let base: string;
@@ -2462,7 +1725,7 @@ describe('GitService — push on release (2.1.55)', () => {
       .catch(() => null);
   const localSha = async (ref: string): Promise<string> => (await git(['rev-parse', ref], dir)).trim();
 
-  it('[entity:git-service-contract] the contract members are on GitService — pushOnRelease(commit), push(branch?) and diffRefToWorkingTree among them — and the old push entry, its branch lookup and commitPull are gone; a committed result carries sha, branch and switched', async () => {
+  it('[entity:git-service-contract] the contract members are on GitService — pushOnRelease(commit), push(branch?) and diffRefToWorkingTree among them — and the old push entry, its branch lookup and commitPull are gone; a committed result carries exactly sha, branch and status — no switched', async () => {
     const svc = new GitService(dir, [dir]);
     for (const member of [
       'detect',
@@ -2476,8 +1739,6 @@ describe('GitService — push on release (2.1.55)', () => {
       // 2.1.125: the diff to the working tree.
       'diffRefToWorkingTree',
       'statusAheadBehind',
-      'listBranches',
-      'checkout',
       'listShadows',
       'resolveShadow',
       'mergeTree',
@@ -2498,32 +1759,40 @@ describe('GitService — push on release (2.1.55)', () => {
       expect(typeof svc[member], member).toBe('function');
     }
     // 2.1.125 (M28): no pull commit any more.
-    for (const removed of ['pushOnPush', 'branchContainingCommit', 'commitPull']) {
+    // 2.1.131 (M28 dj6r1sam): the module never switches branches — no branch
+    // list and no checkout.
+    for (const removed of ['pushOnPush', 'branchContainingCommit', 'commitPull', 'listBranches', 'checkout']) {
       expect(removed in svc, removed).toBe(false);
     }
 
     writeConfigJson(dir, { enabled: true });
     fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
     const commit = await svc.commitOnRelease({ name: 'v1', description: 'd' });
-    expect(commit).toEqual({ status: 'committed', sha: await localSha('HEAD'), branch: 'main', switched: false });
+    expect(commit).toEqual({ status: 'committed', sha: await localSha('HEAD'), branch: 'main' });
+    expect(Object.keys(JSON.parse(JSON.stringify(commit))).sort()).toEqual(['branch', 'sha', 'status']);
     // Gate not met → null from the entry, never `skipped`.
     expect(await svc.pushOnRelease(commit)).toBeNull();
   });
 
-  it('[ac:ac-gitservice-push-branch-pushuje-branch] pushOnRelease(commit) pushes commit.branch — the branch the release commit landed on — and not the current HEAD', async () => {
+  it('[ac:ac-gitservice-push-branch-pushuje-branch] pushOnRelease(commit) pushes commit.branch — the current branch the release commit landed on — even after HEAD has moved elsewhere', async () => {
     await git(['branch', 'release-target'], dir);
     await git(['push', '-u', 'origin', 'release-target'], dir);
-    // HEAD (main) is ahead of its upstream too: a blind `git push` of HEAD would move origin/main.
+    // main is ahead of its upstream too: a blind `git push` of HEAD would move origin/main.
     fs.writeFileSync(path.join(dir, 'local-only.txt'), 'x');
     await git(['add', 'local-only.txt'], dir);
     await git(['commit', '-m', 'local only'], dir);
     const remoteMainBefore = await remoteSha('main');
-    writeConfigJson(dir, { enabled: true, syncPushOnRelease: true, commitTarget: { mode: 'named', branch: 'release-target' } });
+    // The release is cut on the checked-out release-target.
+    await git(['checkout', '-q', 'release-target'], dir);
+    writeConfigJson(dir, { enabled: true, syncPushOnRelease: true });
     fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
 
     const svc = new GitService(dir, [dir]);
     const commit = await svc.commitOnRelease({ name: 'v1', description: 'd' });
-    expect(commit).toMatchObject({ status: 'committed', branch: 'release-target', switched: false });
+    expect(commit).toEqual({ status: 'committed', sha: await localSha('HEAD'), branch: 'release-target' });
+    // HEAD moves back to main (outside the app) before the push.
+    await git(['checkout', '-q', 'main'], dir);
+    writeConfigJson(dir, { enabled: true, syncPushOnRelease: true });
     expect(await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).toBe('main\n');
 
     const pushed = await svc.pushOnRelease(commit);
@@ -2533,85 +1802,19 @@ describe('GitService — push on release (2.1.55)', () => {
     expect(await remoteSha('main')).toBe(remoteMainBefore);
   });
 
-  it('[ac:ac-push-po-commicie-wydania-na-branch-ut] a push after a release commit onto a branch created in this run (commitTarget new) sets that branch\'s upstream', async () => {
-    writeConfigJson(dir, {
-      enabled: true,
-      syncPushOnRelease: true,
-      commitTarget: { mode: 'new', template: 'release/{release_slug}', base: 'main' },
-    });
-    fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
-
-    const svc = new GitService(dir, [dir]);
-    const commit = await svc.commitOnRelease({ name: 'v1', description: 'd' });
-    expect(commit).toMatchObject({ status: 'committed', branch: 'release/v1' });
-
-    const pushed = await svc.pushOnRelease(commit);
-    expect(pushed).toEqual({ status: 'pushed', branch: 'release/v1' });
-    // The upstream is set: the remote of the base branch's upstream, the same name.
-    expect((await git(['config', '--get', 'branch.release/v1.remote'], dir)).trim()).toBe('origin');
-    expect((await git(['config', '--get', 'branch.release/v1.merge'], dir)).trim()).toBe('refs/heads/release/v1');
-    expect(await remoteSha('release/v1')).toBe(await localSha('release/v1'));
-  });
-
-  it('[section:sw1u84nn] a branch created in this run whose base has no upstream ends in { status: error, message, recovery } — nothing is pushed; with base null the default branch is the base', async () => {
-    await git(['branch', 'lonely'], dir); // a base without an upstream
-    writeConfigJson(dir, {
-      enabled: true,
-      syncPushOnRelease: true,
-      commitTarget: { mode: 'new', template: 'release/{release_slug}', base: 'lonely' },
-    });
+  it('[section:sw1u84nn] a release committed on a branch without an upstream ends the push in { status: error, message, recovery } — nothing is pushed', async () => {
+    await git(['checkout', '-q', '-b', 'lonely'], dir); // a branch without an upstream
+    writeConfigJson(dir, { enabled: true, syncPushOnRelease: true });
     fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
     const svc = new GitService(dir, [dir]);
     const commit = await svc.commitOnRelease({ name: 'v1', description: 'd' });
-    expect(commit?.status).toBe('committed');
+    expect(commit).toMatchObject({ status: 'committed', branch: 'lonely' });
 
     const refused = await svc.pushOnRelease(commit);
     expect(refused?.status).toBe('error');
     expect(refused?.message).toContain("'lonely' has no upstream");
     expect(refused?.recovery).toMatchObject({ operation: 'push' });
-    expect(await remoteSha('release/v1')).toBeNull();
-
-    // base null → the default branch (main, which tracks origin) is the base.
-    writeConfigJson(dir, {
-      enabled: true,
-      syncPushOnRelease: true,
-      commitTarget: { mode: 'new', template: 'release/{release_slug}', base: null },
-    });
-    fs.writeFileSync(path.join(dir, 'spec.md'), '# delta 2');
-    const second = await svc.commitOnRelease({ name: 'v2', description: 'd' });
-    expect(await svc.pushOnRelease(second)).toEqual({ status: 'pushed', branch: 'release/v2' });
-    expect((await git(['config', '--get', 'branch.release/v2.remote'], dir)).trim()).toBe('origin');
-  });
-
-  it('[ac:ac-push-po-commicie-wydania-na-branch-ut] a branch created in this run keeps its upstream even when, after switchAfterRelease, the default-branch fallback would name the new branch itself (base null, no origin/HEAD, no main/master) — the base travels with the commit, not re-derived at push time', async () => {
-    // Default branch `develop`: no local main/master, and `remote add` sets no origin/HEAD.
-    await git(['branch', '-m', 'main', 'develop'], dir);
-    await git(['push', '-u', 'origin', 'develop'], dir);
-    expect(await git(['branch', '--list', 'main', 'master'], dir)).toBe('');
-    await expect(git(['symbolic-ref', 'refs/remotes/origin/HEAD'], dir)).rejects.toThrow();
-    writeConfigJson(dir, {
-      enabled: true,
-      syncPushOnRelease: true,
-      switchAfterRelease: true,
-      commitTarget: { mode: 'new', template: 'release/{release_slug}', base: null },
-    });
-    fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
-
-    const svc = new GitService(dir, [dir]);
-    const commit = await svc.commitOnRelease({ name: 'v1', description: 'd' });
-    expect(commit).toMatchObject({ status: 'committed', branch: 'release/v1', switched: true });
-    // HEAD is now the new branch — the current-branch fallback would answer the branch itself.
-    expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('release/v1');
-    // The marker stays internal: the serialized gitSync carries only the contract fields.
-    expect(Object.keys(JSON.parse(JSON.stringify(commit))).sort()).toEqual(['branch', 'sha', 'status', 'switched']);
-    // A config edit between commit and push does not change what the commit did.
-    writeConfigJson(dir, { enabled: true, syncPushOnRelease: true, commitTarget: { mode: 'current' } });
-
-    const pushed = await svc.pushOnRelease(commit);
-    expect(pushed).toEqual({ status: 'pushed', branch: 'release/v1' });
-    expect((await git(['config', '--get', 'branch.release/v1.remote'], dir)).trim()).toBe('origin');
-    expect((await git(['config', '--get', 'branch.release/v1.merge'], dir)).trim()).toBe('refs/heads/release/v1');
-    expect(await remoteSha('release/v1')).toBe(await localSha('release/v1'));
+    expect(await remoteSha('lonely')).toBeNull();
   });
 
   it('[section:sw1u84nn] the gate: push-on-release off, or a commit other than committed (nothing-to-commit, skipped, error, null) → null, nothing pushed; a named HEAD is not a condition', async () => {
@@ -2620,7 +1823,7 @@ describe('GitService — push on release (2.1.55)', () => {
     await git(['commit', '-m', 'ahead'], dir);
     const head = await localSha('HEAD');
     const remoteBefore = await remoteSha('main');
-    const committed = { status: 'committed' as const, sha: head, branch: 'main', switched: false };
+    const committed = { status: 'committed' as const, sha: head, branch: 'main' };
     const svc = new GitService(dir, [dir]);
 
     writeConfigJson(dir, { syncPushOnRelease: false });

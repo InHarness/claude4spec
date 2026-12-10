@@ -32,8 +32,13 @@ describe('field registry — one declarant per key (0.2.113)', () => {
   });
 
   it('a key overlapping an ancestor or a descendant leaf is a registration error', () => {
-    const registry = new FieldRegistry().register(field('git.commitTarget.mode', 'git-sync'));
-    expect(() => registry.register(field('git.commitTarget', 'other'))).toThrow(FieldRegistrationError);
+    const registry = new FieldRegistry().register(field('consistency.requireAcCoverage', 'consistency'));
+    expect(() => registry.register(field('consistency', 'other'))).toThrow(FieldRegistrationError);
+  });
+
+  it('2.1.131 (M28 `fxcropku`): the assembled registry declares no `git.commitTarget.*` nor `git.switchAfterRelease` — `git.syncPushOnRelease` is the only git key', () => {
+    const keys = buildFieldRegistry().list().map((d) => d.key);
+    expect(keys.filter((k) => k === 'git' || k.startsWith('git.'))).toEqual(['git.syncPushOnRelease']);
   });
 
   it('the assembled registry builds — no core field has two declarants', () => {

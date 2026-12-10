@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 /**
- * 2.1.46 (M28 8i5qf0xx / 846dmtbu) — the header branch switcher's dropdown has
- * two sections: „Branches” and, with a detected repository and a non-empty
- * shadow list (`GET /api/git/shadows`), „Shadows” — set apart, never current, each item
+ * 2.1.46 (M28 8i5qf0xx / 846dmtbu) — the header branch entry's dropdown has,
+ * with a detected repository and a non-empty shadow list (`GET /api/git/shadows`), „Shadows” — set apart, never current, each item
  * its id and the tip commit's time, the subject in the tooltip. Picking a
  * shadow only navigates — 2.1.121: to the workspace screen
  * `/workspace/shadows?ref=<id>&repoRoot=<root>` (M56): no checkout, no
  * guard, no lock, HEAD untouched. 2.1.111: no config switch gates the
- * section — the detected repository alone does.
+ * section — the detected repository alone does. 2.1.131: the dropdown has no
+ * „Branches” section any more — the branch name is read-only.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
@@ -116,9 +116,6 @@ beforeEach(() => {
   fetchMock = vi.fn(async (url: string) => {
     const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1');
     if (path === '/api/git/status') return new Response(JSON.stringify(status), { status: 200 });
-    if (path === '/api/git/branches') {
-      return new Response(JSON.stringify({ current: 'main', branches: ['main', 'feature'] }), { status: 200 });
-    }
     if (path === '/api/git/shadows') return new Response(JSON.stringify({ shadows }), { status: 200 });
     throw new Error(`unexpected request ${path}`);
   });
@@ -137,15 +134,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('header branch switcher — Shadows section', () => {
-  it('[section:8i5qf0xx] [section:846dmtbu] the dropdown has a "Branches" and a "Shadows" section; a shadow item shows its id and the tip time, its subject in the tooltip, and is never current', async () => {
+describe('header branch entry — Shadows section', () => {
+  it('[section:8i5qf0xx] [section:846dmtbu] the dropdown has a "Shadows" section and no "Branches" section; a shadow item shows its id and the tip time, its subject in the tooltip, and is never current', async () => {
     await mount();
     // The list is read only while the dropdown is open.
     expect(requests().map((r) => r.path)).not.toContain('/api/git/shadows');
 
     await openDropdown();
     expect(requests().map((r) => r.path)).toContain('/api/git/shadows');
-    expect(document.body.textContent).toContain('Branches');
+    expect(document.body.textContent).not.toContain('Branches');
     const section = shadowSection()!;
     expect(section).not.toBeNull();
     expect(section.textContent).toContain('Shadows');
@@ -163,7 +160,7 @@ describe('header branch switcher — Shadows section', () => {
     shadows = [];
     await mount();
     await openDropdown();
-    expect(document.body.textContent).toContain('feature');
+    expect(document.body.textContent).toContain('Git settings');
     expect(shadowSection()).toBeNull();
   });
 

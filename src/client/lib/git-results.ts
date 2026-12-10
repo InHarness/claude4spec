@@ -1,35 +1,26 @@
-import type {
-  GitCheckoutResponse,
-  GitFetchResponse,
-  GitStatusResponse,
-  GitSyncResponse,
-} from '../../shared/git.js';
+import type { GitFetchResponse, GitStatusResponse, GitSyncResponse } from '../../shared/git.js';
 import type { ToastVariant } from '../ui/events.js';
 
 /**
  * 2.1.10 (M28 8i5qf0xx "Okna", 846dmtbu "Stany") — what the header branch
- * switcher shows for each result of checkout, fetch and sync. Pure: the
- * component only executes the outcome (toast / hint / reload), so the table of
- * the spec lives in one place and is tested without rendering.
+ * entry shows for each result of fetch and sync. Pure: the component only
+ * executes the outcome (toast / hint / reload), so the table of the spec lives
+ * in one place and is tested without rendering.
  *
- * `busy` is a hint at the entry for all three operations, never a window;
- * `dirty-blocked` on checkout is a hint in the branch list, on sync a toast.
+ * `busy` is a hint at the entry for fetch and sync, never a window;
+ * `dirty-blocked` on sync is a toast. 2.1.131: the entry no longer switches
+ * branches, so there is no checkout outcome.
  */
 
 export const BUSY_HINT = 'A background task is running — try again in a moment';
-export const DIRTY_CHECKOUT_HINT = 'Commit or stash your changes before switching branches';
 export const SYNC_UPDATED_TOAST = { variant: 'success', message: 'Updated from the remote' } as const;
 
 export interface GitUiOutcome {
   toast?: { variant: ToastVariant; message: string };
   /** Hint next to the header entry. */
   entryHint?: string;
-  /** Hint inside the branch list. */
-  listHint?: string;
   /** HEAD changed — the initiating client reloads the project route (M31 ic35jwy6). */
   reload?: boolean;
-  /** Close the branch list. */
-  closeList?: boolean;
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -89,23 +80,6 @@ export function syncOutcome(r: GitSyncResponse): GitUiOutcome {
     case 'skipped':
     case 'no-upstream':
       return {};
-  }
-}
-
-export function checkoutOutcome(r: GitCheckoutResponse): GitUiOutcome {
-  switch (r.status) {
-    case 'switched':
-      return { reload: true };
-    case 'dirty-blocked':
-      return { listHint: DIRTY_CHECKOUT_HINT };
-    case 'busy':
-      return { entryHint: BUSY_HINT };
-    case 'not-found':
-      // The hook refreshes the branch list on this status.
-      return { toast: { variant: 'warning', message: 'Branch no longer exists' }, closeList: true };
-    case 'error':
-    case 'skipped':
-      return { toast: { variant: 'error', message: r.message ?? 'Branch switch failed.' }, closeList: true };
   }
 }
 

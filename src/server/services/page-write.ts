@@ -527,8 +527,8 @@ async function writeThroughPrimitive(
    * rig constructed the target.
    *
    * `markOrigin` itself stays in M40 for the job it still has: labelling a change
-   * the app CAUSED but did not write — a branch checkout, an archive unpacked
-   * under a watched directory.
+   * the app CAUSED but did not write — a sync that fast-forwarded or merged,
+   * an archive unpacked under a watched directory.
    */
   const records = target.pages.records;
   if (!records) {

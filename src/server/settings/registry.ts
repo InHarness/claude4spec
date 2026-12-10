@@ -3,7 +3,7 @@ import { PROJECT_SETTINGS_FIELDS, ROOTS_OVERLAP_RULE } from '../workspace/projec
 import { WRITING_STYLE_SETTINGS_FIELDS } from '../services/writing-style-settings-fields.js';
 import { SPEC_SKILLS_SETTINGS_FIELDS } from '../services/spec-skills-settings-fields.js';
 import { AGENT_SETTINGS_FIELDS } from '../services/agent-settings-fields.js';
-import { GIT_COMMIT_TARGET_RULE, GIT_SETTINGS_FIELDS } from '../services/git-settings-fields.js';
+import { GIT_SETTINGS_FIELDS } from '../services/git-settings-fields.js';
 import { REMOTE_SETTINGS_FIELDS } from '../services/remote-settings-fields.js';
 import { CONSISTENCY_SETTINGS_FIELDS } from '../discovery/ops/consistency-settings-fields.js';
 import { entitySettingsFields } from '../core/plugin-host/entity-settings-fields.js';
@@ -42,8 +42,8 @@ export function buildFieldRegistry(input: BuildFieldRegistryInput = {}): FieldRe
       // 2.1.117 (M68 `v38b9gxj`): `commands`, the project's command registry.
       ...PROJECT_COMMANDS_SETTINGS_FIELDS,
     )
-    .registerCrossFieldRule(ROOTS_OVERLAP_RULE)
-    .registerCrossFieldRule(GIT_COMMIT_TARGET_RULE);
+    // 2.1.131 (M28 `fxcropku`): no `git.commitTarget` rule — the keys are retired.
+    .registerCrossFieldRule(ROOTS_OVERLAP_RULE);
 }
 
 /** The registry without the known-entity-types probe — what the resume-config snapshot locks. */

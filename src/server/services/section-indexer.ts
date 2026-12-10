@@ -340,7 +340,8 @@ export class SectionIndexerService implements WatchSubscriber {
   }
 
   /**
-   * The full rebuild (boot, branch checkout, root rename, the manual rebuild).
+   * The full rebuild (boot, a HEAD change made from the app — sync, root
+   * rename, the manual rebuild).
    *
    * No reaction chain runs for these files, so with `suppress` given each file
    * first goes through `m06-anchor-injection` ({@link mintAnchors}) and only then

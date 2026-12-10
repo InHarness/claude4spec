@@ -170,11 +170,10 @@ describe('GitService — repository lock and git:status-changed (2.1.10)', () =>
     }
   }, 30_000);
 
-  it('[entity:git-fetch-response] a sidebar operation (fetch, checkout) during a running fetch answers busy (fetch: message null)', async () => {
+  it('[entity:git-fetch-response] a sidebar operation (fetch, sync) during a running fetch answers busy (fetch: message null)', async () => {
     const remote = await slowRemote(1500);
     try {
       await trackSlowUpstream(remote.url);
-      await git(['branch', 'other'], dir);
       const svc = new GitService(dir, [dir]);
       const fetchP = svc.fetch();
       await remote.hit;
@@ -186,10 +185,10 @@ describe('GitService — repository lock and git:status-changed (2.1.10)', () =>
         behind: null,
         message: null,
       });
-      expect((await svc.checkout('other')).status).toBe('busy');
+      expect((await svc.sync()).status).toBe('busy');
       await fetchP;
       // Lock released — the sidebar operation goes through again.
-      expect((await svc.checkout('other')).status).toBe('switched');
+      expect((await svc.sync()).status).not.toBe('busy');
     } finally {
       await remote.close();
     }
@@ -203,7 +202,7 @@ describe('GitService — repository lock and git:status-changed (2.1.10)', () =>
 
     const result = await svc.commitOnRelease({ name: 'v2', description: 'second' });
     expect(result?.status).toBe('committed');
-    // A 'current'-mode commit moved HEAD of the current branch.
+    // The release commit moved HEAD of the current branch.
     expect(gateway.broadcast).toHaveBeenCalledWith('proj-1', { kind: 'git:status-changed', headChanged: true });
   });
 
@@ -217,20 +216,14 @@ describe('GitService — repository lock and git:status-changed (2.1.10)', () =>
     expect(gateway.broadcast).not.toHaveBeenCalled();
   });
 
-  it('[section:snn15dck] M28 broadcasts its repository state changes through the local server: a branch switch, a release commit moving the ref and a fetch each reach the project room as git:status-changed', async () => {
+  it('[section:snn15dck] M28 broadcasts its repository state changes through the local server: a release commit moving the ref and a fetch each reach the project room as git:status-changed', async () => {
     const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-lock-remote-'));
     try {
       await git(['init', '--bare', '-b', 'main', bare], bare);
       await git(['remote', 'add', 'origin', bare], dir);
       await git(['push', '-u', 'origin', 'main'], dir);
-      await git(['branch', 'other'], dir);
       const gateway = { broadcast: vi.fn() };
       const svc = new GitService(dir, [dir], () => false, new ProjectWsEmitter(gateway as unknown as WsGateway, 'proj-1'));
-
-      // Branch change — HEAD moved.
-      expect((await svc.checkout('other')).status).toBe('switched');
-      expect(gateway.broadcast).toHaveBeenLastCalledWith('proj-1', { kind: 'git:status-changed', headChanged: true });
-      expect((await svc.checkout('main')).status).toBe('switched');
 
       // Ref moved by a release commit.
       fs.writeFileSync(path.join(dir, 'page.md'), '# v2\n');

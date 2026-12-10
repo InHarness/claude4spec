@@ -132,13 +132,13 @@ describe('git status refresh — WS event', () => {
     expect(takeGitFlashToast()).toEqual({ variant: 'success', message: 'Updated from the remote' });
   });
 
-  it('the client whose own checkout moved HEAD does not reload on the event either', async () => {
+  it('[section:846dmtbu] an own fetch does not move HEAD: a HEAD event during it comes from another client and reloads', async () => {
     await mount(true);
-    useGitOpsStore.getState().begin('checkout');
+    useGitOpsStore.getState().begin('fetch');
 
     act(() => FakeSocket.last!.emit({ kind: 'git:status-changed', headChanged: true }));
-    expect(reload.calls).toBe(0);
-    expect(takeGitFlashToast()).toBeNull();
+    expect(reload.calls).toBe(1);
+    expect(useGitOpsStore.getState().ops).toEqual([{ op: 'fetch', headSeen: false, answered: false }]);
   });
 });
 

@@ -151,7 +151,7 @@ describe('M28 2.1.121 — the staging set of the scope "the whole project"', () 
       const result = await codeService().commitProject(opts);
       expect(result.status).toBe('committed');
       if (result.status !== 'committed') return;
-      expect(result.switched).toBe(false);
+      expect(result).not.toHaveProperty('switched');
       expect(result.branch).toBe('main');
       expect((await git(['rev-parse', 'HEAD'], base)).trim()).toBe(result.sha);
 

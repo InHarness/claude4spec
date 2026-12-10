@@ -351,15 +351,10 @@ function baseConfigResponse(
     },
     // 2.1.111 (M28 `vlxf9jw8`): no `enabled` — git sync has no switch; a
     // detected repository is the gate, so the response carries no master toggle.
+    // 2.1.131 (M28 `fxcropku`): no `commitTarget` / `switchAfterRelease` — the
+    // release commit always lands on the current HEAD.
     git: {
       syncPushOnRelease: c.git.syncPushOnRelease,
-      commitTarget: {
-        mode: c.git.commitTarget.mode,
-        branch: c.git.commitTarget.branch,
-        template: c.git.commitTarget.template,
-        base: c.git.commitTarget.base,
-      },
-      switchAfterRelease: c.git.switchAfterRelease,
     },
     remoteApiUrl: c.remoteApiUrl ?? null,
     $schemaVersion: c.$schemaVersion,

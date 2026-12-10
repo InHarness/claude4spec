@@ -2,9 +2,8 @@
 /**
  * 2.1.14 (M28 bramki gita) — the client half of the release commit's outcome.
  * The create-release dialog reads `gitSync` from `POST /api/releases`:
- * - `status: 'error'` with `recovery.kind: 'branch-missing'` (a `named` target
- *   branch that vanished) opens the kind-aware `git-sync-recover` window — the
- *   release itself stays created (the dialog still navigates to it);
+ * - `status: 'error'` opens the `git-sync-recover` window — the release itself
+ *   stays created (the dialog still navigates to it);
  * - `status: 'nothing-to-commit'` is a success with no signal in the UI at all:
  *   no toast and no recovery window.
  */
@@ -32,14 +31,6 @@ import { GitSyncRecover } from '../ui/modals/GitSyncRecover.js';
 import { UI_EVENTS } from '../ui/events.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-const branchMissing: GitErrorRecovery = {
-  operation: 'commit-on-release',
-  kind: 'branch-missing',
-  reason: "target branch 'spec/releases' does not exist",
-  gitStderr: '',
-  intentPrompt: 'The configured target branch is gone — recreate it or change the target.',
-};
 
 let host: HTMLDivElement;
 let root: Root;
@@ -162,29 +153,6 @@ afterEach(() => {
 });
 
 describe('create-release dialog — gitSync outcome of commitOnRelease (M28 2.1.14)', () => {
-  it('[ac:ac-gdy-docelowy-branch-tryb-named-zniknal] a branch-missing commit error keeps the release created and opens the kind-aware git-sync-recover window naming the vanished target branch', async () => {
-    createResponse = releaseWith({ status: 'error', recovery: branchMissing });
-    await createRelease();
-
-    expect(requests).toContainEqual({ path: '/api/releases', method: 'POST' });
-    // The release is durable: the dialog closes and navigates to it.
-    expect(closed).toBe(1);
-    expect(nav.calls).toEqual([{ to: '/releases/$name', params: { name: 'v2.1.14' } }]);
-    // A window, not a toast.
-    expect(toasts).toEqual([]);
-    expect(modals).toHaveLength(1);
-    expect(modals[0]!.kind).toBe('git-sync-recover');
-    expect(modals[0]!.props.recovery.kind).toBe('branch-missing');
-
-    // The window is kind-aware: it says WHY — the target branch is gone.
-    await renderRecoverWindow(modals[0]!);
-    expect(host.textContent).toContain('Done — but git sync hit a problem');
-    expect(host.textContent).toContain(`Committing the release failed: ${branchMissing.reason}`);
-    expect(host.querySelector('[data-git-recover-kind-hint]')?.textContent).toBe(
-      'The configured target branch no longer exists.',
-    );
-  });
-
   it('[ac:ac-gdy-git-add-niczego-nie-wniosl-commi] a nothing-to-commit outcome is a plain success with no UI signal — no toast and no recovery window', async () => {
     createResponse = releaseWith({ status: 'nothing-to-commit' });
     await createRelease();
@@ -199,7 +167,7 @@ describe('create-release dialog — gitSync outcome of commitOnRelease (M28 2.1.
   });
 
   const nonError: Array<[string, CreateReleaseResponse['gitSync']]> = [
-    ['committed', { status: 'committed', branch: 'main', switched: false }],
+    ['committed', { status: 'committed', sha: 'abc1234', branch: 'main' }],
     ['nothing-to-commit', { status: 'nothing-to-commit' }],
     ['skipped', { status: 'skipped', message: 'pages are outside the repository' }],
     ['null', null],
@@ -246,7 +214,7 @@ describe('create-release dialog — gitSync outcome of commitOnRelease (M28 2.1.
  * push result, `null` included, gives no signal.
  */
 describe('create-release dialog — gitPush outcome of the push on release (2.1.55)', () => {
-  const committed: CreateReleaseResponse['gitSync'] = { status: 'committed', sha: 'abc1234', branch: 'main', switched: false };
+  const committed: CreateReleaseResponse['gitSync'] = { status: 'committed', sha: 'abc1234', branch: 'main' };
   const rejected: GitErrorRecovery = {
     operation: 'push',
     kind: 'non-fast-forward',

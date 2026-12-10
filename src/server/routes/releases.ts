@@ -67,9 +67,11 @@ export function releasesRouter(
         // gitSync rides this synchronous response and never blocks release
         // creation. 2.1.14 (M17 hybasevj): `null` when the `commitOnRelease` gate
         // did not let it through (no detected repository, detached/unborn HEAD
-        // in `current` mode — 2.1.111: no config switch gates it); the UI reacts
-        // only to `status: 'error'`. The metadata file was written by
-        // `createRelease` above whatever the repository state.
+        // — 2.1.111: no config switch gates it); the UI reacts only to
+        // `status: 'error'`. 2.1.131 (M28 33dtpmme): the commit lands on the
+        // current HEAD, so `gitSync` carries `status`, `sha`, `branch` (plus
+        // `message`/`recovery` on failure) — no `switched`. The metadata file
+        // was written by `createRelease` above whatever the repository state.
         const gitSync = gitService ? await gitService.commitOnRelease(release) : null;
         return { ...release, gitSync };
       });

@@ -492,50 +492,6 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
     );
   }
 
-  const branchExists = (name: string): boolean => {
-    try {
-      git('rev-parse', '--verify', `refs/heads/${name}`);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  it('[ac:ac-gdy-docelowy-branch-tryb-named-zniknal] named target branch gone between configuration and release → gitSync status error with recovery.kind branch-missing, the branch is not created, the release stays created', async () => {
-    git('branch', 'release-target');
-    setGitConfig({ commitTarget: { mode: 'named', branch: 'release-target' } });
-    git('branch', '-D', 'release-target'); // removed after it was configured
-
-    const res = await request(app).post('/api/releases').send({ name: 'v1', description: 'first cut' });
-    expect(res.status).toBe(201);
-    expect(res.body.name).toBe('v1');
-    expect(res.body.gitSync.status).toBe('error');
-    expect(res.body.gitSync.recovery.operation).toBe('commit-on-release');
-    expect(res.body.gitSync.recovery.kind).toBe('branch-missing');
-    expect(res.body.gitSync.recovery.intentPrompt).toBeTruthy();
-    expect(branchExists('release-target')).toBe(false);
-
-    const persisted = await request(app).get('/api/releases/v1');
-    expect(persisted.status).toBe(200);
-    expect(persisted.body.name).toBe('v1');
-  });
-
-  it('[ac:ac-gdy-explicit-committarget-base-tryb-new] explicit commitTarget.base (mode new) gone before the release → gitSync status error with recovery.kind base-missing, the release itself succeeds', async () => {
-    git('branch', 'base-branch');
-    setGitConfig({ commitTarget: { mode: 'new', template: 'release/{release_slug}', base: 'base-branch' } });
-    git('branch', '-D', 'base-branch');
-
-    const res = await request(app).post('/api/releases').send({ name: 'v1', description: 'first cut' });
-    expect(res.status).toBe(201);
-    expect(res.body.name).toBe('v1');
-    expect(res.body.gitSync.status).toBe('error');
-    expect(res.body.gitSync.recovery.kind).toBe('base-missing');
-    expect(branchExists('release/v1')).toBe(false);
-
-    const persisted = await request(app).get('/api/releases/v1');
-    expect(persisted.status).toBe(200);
-  });
-
   const commitSubjects = (): string[] => git('log', '--all', '--format=%s').split('\n').filter(Boolean);
 
   it('[entity:release] 2.1.47: gitSync carries the repair context of an open merge — a release commit that fails while MERGE_HEAD is open answers gitSync { status: error, recovery.kind: merge-open, operation commit-on-release }; the release exists, the merge stays open', async () => {
@@ -551,9 +507,6 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
     fs.mkdirSync(hooks);
     fs.writeFileSync(path.join(hooks, 'pre-commit'), '#!/bin/sh\necho "pre-commit refused the commit" >&2\nexit 1\n', { mode: 0o755 });
     git('config', 'core.hooksPath', hooks);
-    // Named target: an open merge still takes the `current` path, so the failure is merge-open, not a target error.
-    git('branch', 'release-target');
-    setGitConfig({ commitTarget: { mode: 'named', branch: 'release-target' } });
 
     const res = await request(app).post('/api/releases').send({ name: 'v1', description: 'accepts a shadow' });
     expect(res.status).toBe(201);
@@ -679,8 +632,7 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
     }
   });
 
-  it('[ac:ac-przy-detached-head-lub-unborn-branch-d] detached HEAD in commitTarget `current` → createRelease answers gitSync: null and makes no commit', async () => {
-    setGitConfig({ commitTarget: { mode: 'current' } });
+  it('[ac:ac-przy-detached-head-lub-unborn-branch-d] detached HEAD → createRelease answers gitSync: null and makes no commit', async () => {
     git('checkout', '--detach');
     const head = git('rev-parse', 'HEAD').trim();
 
@@ -693,7 +645,7 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
     expect(commitSubjects()).toEqual(['seed']);
   });
 
-  it('[ac:ac-przy-detached-head-lub-unborn-branch-d] unborn branch (fresh repo, 0 commits) in commitTarget `current` → the first release answers gitSync: null and creates no initial commit', async () => {
+  it('[ac:ac-przy-detached-head-lub-unborn-branch-d] unborn branch (fresh repo, 0 commits) → the first release answers gitSync: null and creates no initial commit', async () => {
     const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-rel-unborn-'));
     const gitFresh = (...args: string[]): string => execFileSync('git', args, { cwd: fresh, encoding: 'utf8' });
     const freshDb = new Database(':memory:');
@@ -708,7 +660,6 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
           $schemaVersion: 4,
           name: 'p',
           roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
-          git: { commitTarget: { mode: 'current' } },
         }),
       );
       fs.mkdirSync(path.join(fresh, 'pages'), { recursive: true });
@@ -1065,7 +1016,7 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
     const created = await createRelease();
     expect(created.status).toBe(201);
     expectReleasePayload(created.body);
-    expect(created.body.gitSync).toMatchObject({ status: 'committed', branch: 'main', switched: false });
+    expect(created.body.gitSync).toMatchObject({ status: 'committed', branch: 'main' });
     expect(typeof created.body.gitSync.sha).toBe('string');
     expect(created.body.gitPush).toEqual({ status: 'pushed', branch: 'main' });
 
@@ -1139,18 +1090,30 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
     expect(remoteSha('main')).toBe(remoteBefore);
   });
 
-  it('[ac:ac-response-createrelease-oraz-release-push] gitSync of createRelease with status committed carries the additive branch (where the commit landed) and switched (whether HEAD moved)', async () => {
+  it('[ac:ac-response-createrelease-oraz-release-push] gitSync of createRelease with status committed carries branch — the current branch the commit landed on', async () => {
     setGitConfig({});
     work();
-    const current = await createRelease('v1');
-    expect(current.body.gitSync).toMatchObject({ status: 'committed', branch: 'main', switched: false });
+    const onMain = await createRelease('v1');
+    expect(onMain.body.gitSync).toMatchObject({ status: 'committed', branch: 'main' });
+    expect(onMain.body.gitSync.sha).toBe(git('rev-parse', 'main').trim());
 
-    git('branch', 'release-target');
-    setGitConfig({ commitTarget: { mode: 'named', branch: 'release-target' }, switchAfterRelease: true });
+    // On another checked-out branch the release commit lands there — HEAD never moves to another branch.
+    git('checkout', '-q', '-b', 'feature');
     work('c.md');
-    const named = await createRelease('v2');
-    expect(named.body.gitSync).toMatchObject({ status: 'committed', branch: 'release-target', switched: true });
-    expect(git('rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('release-target');
+    const onFeature = await createRelease('v2');
+    expect(onFeature.body.gitSync).toMatchObject({ status: 'committed', branch: 'feature' });
+    expect(onFeature.body.gitSync.sha).toBe(git('rev-parse', 'feature').trim());
+    expect(git('rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('feature');
+    expect(git('log', '-1', '--format=%s', 'main').trim()).toBe('v1');
+  });
+
+  it('[entity:release] [section:18dkumzo] a committed gitSync of createRelease carries exactly status, sha and branch — no switched', async () => {
+    setGitConfig({});
+    work();
+    const res = await createRelease('v1');
+    expect(res.status).toBe(201);
+    expect(Object.keys(res.body.gitSync).sort()).toEqual(['branch', 'sha', 'status']);
+    expect(res.body.gitSync).not.toHaveProperty('switched');
   });
 
   it('[ac:ac-push-bez-upstream-przy-bledzie-sie] push with no upstream, on a network error and on a non-fast-forward answers gitPush { status: error, message } — best-effort: the release stands untouched each time', async () => {

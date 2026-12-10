@@ -141,9 +141,11 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
           // M28: agent-surface parity — same best-effort git commit as the HTTP
           // surface, with the outcome returned in `gitSync` (`null` when the
           // `commitOnRelease` gate did not let it through — no detected
-          // repository, or detached/unborn HEAD in `current` mode; 2.1.111: no
-          // config switch). The metadata file is written by `createRelease`
-          // whatever the repository state.
+          // repository, or detached/unborn HEAD; 2.1.111: no config switch).
+          // 2.1.131: the commit lands on the current HEAD — `gitSync` carries
+          // `status`, `sha?`, `branch?`, `message?`, `recovery?`, no `switched`. The
+          // metadata file is written by `createRelease` whatever the
+          // repository state.
           // ASSUMPTION:dev-0002 — no push here: the release_create record answers
           // `gitSync` only; push on release (`gitPush`) rides POST /api/releases.
           return { release: created, gitSync: await deps.gitService.commitOnRelease(created) };

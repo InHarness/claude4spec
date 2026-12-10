@@ -1,36 +1,25 @@
-import { useEffect } from 'react';
 import { useGitStatus } from '../../hooks/useGitStatus.js';
-import { useGitBranches } from '../../hooks/useGitBranches.js';
-import {
-  COMMIT_TARGET_PREVIEW_RELEASE_NAME,
-  isRefSafeBranchName,
-  renderCommitTargetTemplate,
-  localDateYYYYMMDD,
-} from '../../../shared/git.js';
 import { EFFECT, type ElementContext, type SettingsContribution } from '../settings/registry.js';
 
 // 2.1.111 (M28 4cp5vqa6): `git.enabled` is no longer a key of the card — a
-// detected repository is the whole gate, so the card writes only these.
+// detected repository is the whole gate. 2.1.131 (M28 4cp5vqa6): a release
+// commit always lands on the current HEAD, so the card binds the push alone.
 const K = {
   syncPushOnRelease: ['git', 'syncPushOnRelease'],
-  mode: ['git', 'commitTarget', 'mode'],
-  branch: ['git', 'commitTarget', 'branch'],
-  template: ['git', 'commitTarget', 'template'],
-  base: ['git', 'commitTarget', 'base'],
-  switchAfterRelease: ['git', 'switchAfterRelease'],
 } as const;
 
 /**
  * 0.2.113 — the git-sync module's card. 2.1.111 (M28 fxcropku): one element,
  * two states read from `GET /api/git/status` alone — no repository detected,
- * and a detected repository with its settings. There is no master switch, no
+ * and a detected repository with its setting. There is no master switch, no
  * „Git off” state and no B1 regression banner: commit on release happens
- * whenever a repository is detected, and the push on release is the card's
- * only sync toggle. Everything saves through the card's [Save]; a change acts
+ * whenever a repository is detected. 2.1.131 (M28 fxcropku): the push on
+ * release is the card's only setting — no commit target, no branch lists, no
+ * switch after release. It saves through the card's [Save]; a change acts
  * on the next release or shadow acceptance (2.1.55, M28 4cp5vqa6: the push is a step of creating a release,
  * not an action of its own; 2.1.91, M28 fxcropku: accepting a shadow creates a
  * release, so it pushes too, its result in the answer's `gitPush`). The card
- * itself runs no git operation, so its copy is unchanged.
+ * itself runs no git operation.
  */
 export const GIT_SETTINGS: SettingsContribution = {
   cards: [
@@ -62,40 +51,11 @@ export const GIT_SETTINGS: SettingsContribution = {
 
 function GitIntegrationElement({ draft }: ElementContext) {
   const syncPushOnRelease = Boolean(draft.get(K.syncPushOnRelease));
-  const mode = (draft.get(K.mode) as 'current' | 'named' | 'new' | undefined) ?? 'current';
-  const branch = (draft.get(K.branch) as string | null | undefined) ?? '';
-  const template = (draft.get(K.template) as string | null | undefined) ?? '';
-  const base = (draft.get(K.base) as string | null | undefined) ?? '';
-  const switchAfterRelease = Boolean(draft.get(K.switchAfterRelease));
   const disabled = draft.saving;
 
   // M28 rhj0h9rl / fxcropku: the card's states come from `GET /api/git/status`
-  // (`["git-status"]`); the branch list (`GET /api/git/branches`,
-  // `["git-branches"]`) feeds only the commit-target lists, which exist only
-  // with a detected repository — so it is not read before that.
+  // (`["git-status"]`) alone.
   const { data: status, isLoading } = useGitStatus();
-  const { data: branches } = useGitBranches({
-    enabled: status?.detected === true && mode !== 'current',
-  });
-
-  // The companion field of the active mode must be set before anything is sent —
-  // the server would refuse the pair anyway. 2.1.49 (M28 fxcropku): the template
-  // is also checked live against the ref-name rule on its rendered preview.
-  const branchMissing = mode === 'named' && !branch;
-  const templateMissing = mode === 'new' && !template;
-  const preview = template ? renderTemplatePreview(template) : '';
-  const templateInvalid = mode === 'new' && !!preview && !isRefSafeBranchName(preview);
-  useEffect(() => {
-    draft.setLiveError(K.branch, branchMissing ? 'Pick a branch for the commit target.' : null);
-    draft.setLiveError(
-      K.template,
-      templateMissing
-        ? 'Enter a branch name template.'
-        : templateInvalid
-          ? `The template renders to an invalid branch name: "${preview}".`
-          : null,
-    );
-  }, [branchMissing, templateMissing, templateInvalid, preview, draft]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -125,173 +85,12 @@ function GitIntegrationElement({ draft }: ElementContext) {
               disabled={disabled}
               onChange={(next) => draft.set(K.syncPushOnRelease, next)}
               title="Push to git remote on release"
-              hint="When you create a release, also git push the release's target branch."
+              hint="When you create a release, also git push the current branch."
             />
-          </div>
-
-          <div className="flex flex-col gap-3 pt-3" style={{ borderTop: '1px solid var(--c-hair)' }}>
-            <div>
-              <span className="block text-[13px] font-medium" style={{ color: 'var(--c-ink)' }}>
-                Commit target
-              </span>
-              <span className="block text-[11.5px] mt-0.5" style={{ color: 'var(--c-subtle)' }}>
-                Where a release commit lands.
-              </span>
-            </div>
-            <RadioRow
-              checked={mode === 'current'}
-              disabled={disabled}
-              onChange={() => draft.set(K.mode, 'current')}
-              label="Current branch"
-              hint="Commit on whatever branch HEAD is currently on (previous behavior)."
-            />
-            <RadioRow
-              checked={mode === 'named'}
-              disabled={disabled}
-              onChange={() => draft.set(K.mode, 'named')}
-              label="Specific branch"
-              hint="Commit onto an existing branch's tip, without switching HEAD."
-            />
-            {mode === 'named' ? (
-              <div className="ml-7 flex flex-col gap-1">
-                <select
-                  value={branch}
-                  disabled={disabled}
-                  onChange={(e) => draft.set(K.branch, e.target.value || null)}
-                  className="rounded-md px-2 py-1 text-[12.5px] w-56"
-                  style={selectStyle}
-                >
-                  <option value="" disabled>
-                    Select a branch…
-                  </option>
-                  {(branches?.branches ?? []).map((b) => (
-                    <option key={b} value={b}>
-                      {b === branches?.current ? `${b} (current)` : b}
-                    </option>
-                  ))}
-                </select>
-                {draft.error(K.branch) ? <ErrorText>{draft.error(K.branch)}</ErrorText> : null}
-                {branch && branches && !branches.branches.includes(branch) ? (
-                  <span className="text-[11.5px]" style={{ color: '#a87033' }} role="status" data-git-branch-missing>
-                    This branch no longer exists — pick another or it will fail on release.
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
-            <RadioRow
-              checked={mode === 'new'}
-              disabled={disabled}
-              onChange={() => draft.set(K.mode, 'new')}
-              label="New branch"
-              hint="Create a new branch from a base branch's tip for each release."
-            />
-            {mode === 'new' ? (
-              <div className="ml-7 flex flex-col gap-2">
-                <div className="flex flex-col gap-1">
-                  <input
-                    type="text"
-                    value={template}
-                    disabled={disabled}
-                    placeholder="release/{release_slug}"
-                    onChange={(e) => draft.set(K.template, e.target.value || null)}
-                    className="rounded-md px-2 py-1 text-[12.5px] w-56"
-                    style={selectStyle}
-                  />
-                  <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }}>
-                    Placeholders: {'{release_slug}'}, {'{release_name}'}, {'{date}'}
-                    {preview ? (
-                      <>
-                        {' '}
-                        — preview: <span className="font-mono">{preview}</span>
-                      </>
-                    ) : null}
-                  </span>
-                  {draft.error(K.template) ? <ErrorText>{draft.error(K.template)}</ErrorText> : null}
-                </div>
-                <div className="flex flex-col gap-1">
-                  <span className="text-[11.5px]" style={{ color: 'var(--c-muted)' }}>
-                    Base branch
-                  </span>
-                  <select
-                    value={base}
-                    disabled={disabled}
-                    onChange={(e) => draft.set(K.base, e.target.value || null)}
-                    className="rounded-md px-2 py-1 text-[12.5px] w-56"
-                    style={selectStyle}
-                  >
-                    <option value="">(default)</option>
-                    {(branches?.branches ?? []).map((b) => (
-                      <option key={b} value={b}>
-                        {b === branches?.current ? `${b} (current)` : b}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            ) : null}
-            {mode !== 'current' ? (
-              <Toggle
-                checked={switchAfterRelease}
-                disabled={disabled}
-                onChange={(next) => draft.set(K.switchAfterRelease, next)}
-                title="Switch to branch after release"
-                hint="After a successful commit, switch HEAD/working tree to the target branch."
-              />
-            ) : null}
           </div>
         </div>
       )}
     </div>
-  );
-}
-
-const selectStyle: React.CSSProperties = {
-  background: 'var(--c-bg)',
-  border: '1px solid var(--c-hair)',
-  color: 'var(--c-ink)',
-};
-
-function ErrorText({ children }: { children: React.ReactNode }) {
-  return (
-    <span className="text-[11.5px]" role="alert" style={{ color: '#a83232' }}>
-      {children}
-    </span>
-  );
-}
-
-/** Live preview — rendered exactly as the server's PATCH check renders it (`renderCommitTargetTemplate` + the shared preview release name), so the live ref-name check and the server's `git check-ref-format` judge the same name. */
-function renderTemplatePreview(template: string): string {
-  return renderCommitTargetTemplate(template, {
-    releaseName: COMMIT_TARGET_PREVIEW_RELEASE_NAME,
-    date: localDateYYYYMMDD(new Date()),
-  });
-}
-
-function RadioRow({
-  checked,
-  disabled,
-  onChange,
-  label,
-  hint,
-}: {
-  checked: boolean;
-  disabled: boolean;
-  onChange: () => void;
-  label: string;
-  hint: string;
-}) {
-  return (
-    <label className="flex items-start gap-3">
-      <input type="radio" checked={checked} disabled={disabled} onChange={onChange} className="mt-0.5 h-4 w-4" />
-      <span className="flex-1">
-        <span className="block text-[13px] font-medium" style={{ color: 'var(--c-ink)' }}>
-          {label}
-        </span>
-        <span className="block text-[11.5px] mt-0.5" style={{ color: 'var(--c-subtle)' }}>
-          {hint}
-        </span>
-      </span>
-    </label>
   );
 }
 

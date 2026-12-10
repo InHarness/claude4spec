@@ -257,7 +257,7 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
     }
   });
 
-  it('[entity:git-status-response] 2.1.14: on detached HEAD GET /api/git/status reports branch null (every field present, typed) — and with branch null a `current`-mode release commit does not run (null), `named` still commits', async () => {
+  it('[entity:git-status-response] 2.1.14: on detached HEAD GET /api/git/status reports branch null (every field present, typed) — and with branch null the release commit does not run (null)', async () => {
     const head = (await git(['rev-parse', 'HEAD'], work)).trim();
     await git(['checkout', head], work);
     writeConfigJson(work, {});
@@ -279,12 +279,6 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
 
     fs.writeFileSync(path.join(work, 'page.md'), '# page v2\n');
     expect(await svc.commitOnRelease({ name: 'v1', description: 'd' })).toBeNull();
-
-    await git(['branch', 'release-target', 'main'], work);
-    writeConfigJson(work, { commitTarget: { mode: 'named', branch: 'release-target' } });
-    const named = await svc.commitOnRelease({ name: 'v1', description: 'd' });
-    expect(named?.status).toBe('committed');
-    expect(named?.branch).toBe('release-target');
   });
 
   it('[ac:ac-po-post-api-git-fetch-z-wynikiem-fetc-2] after a fetched POST /api/git/fetch the server emits git:status-changed to the project room', async () => {
@@ -964,13 +958,13 @@ describe('GET /api/git/shadows (2.1.46)', () => {
 });
 
 /**
- * 2.1.49 (endpoints get-api-git-status / get-api-git-branches, dtos
- * git-status-response / git-branches-response) — the two reads the `#git`
- * settings card and the header `GitStatusBadge` consume: method + path, the
- * documented 200 and the exact DTO shape (every required field, typed, nothing
- * else).
+ * 2.1.49 (endpoint get-api-git-status, dto git-status-response) — the read
+ * the `#git` settings card and the header `GitStatusBadge` consume: method +
+ * path, the documented 200 and the exact DTO shape (every required field,
+ * typed, nothing else). 2.1.131 (M28 dj6r1sam): no branch list and no checkout
+ * route any more.
  */
-describe('GET /api/git/status + GET /api/git/branches — the settings card and header reads (2.1.49)', () => {
+describe('GET /api/git/status — the settings card and header read (2.1.49)', () => {
   let base: string;
   let work: string;
   let bare: string;
@@ -1035,48 +1029,11 @@ describe('GET /api/git/status + GET /api/git/branches — the settings card and 
     }
   });
 
-  it('[entity:get-api-git-branches] [entity:git-branches-response] GET /api/git/branches → 200 { current, branches } with the current branch and the local branches only', async () => {
+  it('[section:dj6r1sam] the router mounts neither GET /api/git/branches nor POST /api/git/checkout — both answer 404 and HEAD stays on the current branch', async () => {
     const app = appFor(new GitService(work, [work]));
-    const res = await request(app).get('/api/git/branches');
-    expect(res.status).toBe(200);
-    expect(Object.keys(res.body).sort()).toEqual(['branches', 'current']);
-    expect(res.body.current).toBe('main');
-    expect([...res.body.branches].sort()).toEqual(['feature', 'main']);
-    // Local branches only — no remote-tracking `origin/*`.
-    expect(res.body.branches.some((b: string) => b.startsWith('origin/'))).toBe(false);
-  });
-
-  it('[entity:get-api-git-branches] [entity:git-branches-response] [ac:ac-get-api-git-branches-zwraca-current] on a branch → current + the local branches; detached HEAD → current null with a non-empty list; a legacy git.enabled = false is ignored; only no repository → current null with an empty list (always 200)', async () => {
-    const onBranch = await request(appFor(new GitService(work, [work]))).get('/api/git/branches');
-    expect(onBranch.status).toBe(200);
-    expect(onBranch.body.current).toBe('main');
-    expect([...onBranch.body.branches].sort()).toEqual(['feature', 'main']);
-
-    const head = (await git(['rev-parse', 'HEAD'], work)).trim();
-    await git(['checkout', head], work);
-    const detached = await request(appFor(new GitService(work, [work]))).get('/api/git/branches');
-    expect(detached.status).toBe(200);
-    expect(detached.body.current).toBeNull();
-    expect([...detached.body.branches].sort()).toEqual(['feature', 'main']);
-
-    // 2.1.111 (M28 ja538czb): a legacy `git.enabled: false` has no effect.
-    writeConfigJson(work, { enabled: false });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const legacy = await request(appFor(new GitService(work, [work]))).get('/api/git/branches');
-      expect(legacy.status).toBe(200);
-      expect(legacy.body.current).toBeNull(); // still detached
-      expect([...legacy.body.branches].sort()).toEqual(['feature', 'main']);
-    } finally {
-      warn.mockRestore();
-    }
-
-    const plain = path.join(base, 'plain');
-    fs.mkdirSync(plain);
-    writeConfigJson(plain, {});
-    const noRepo = await request(appFor(new GitService(plain, [plain]))).get('/api/git/branches');
-    expect(noRepo.status).toBe(200);
-    expect(noRepo.body).toEqual({ current: null, branches: [] });
+    expect((await request(app).get('/api/git/branches')).status).toBe(404);
+    expect((await request(app).post('/api/git/checkout').send({ branch: 'feature' })).status).toBe(404);
+    expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], work)).trim()).toBe('main');
   });
 });
 

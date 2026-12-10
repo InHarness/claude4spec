@@ -505,25 +505,15 @@ describe('POST /api/git/sync (2.1.10)', () => {
     }
   });
 
-  it('checkout labels the paths differing from the target branch before switching and emits headChanged: true', async () => {
-    await git(['checkout', '-b', 'other-branch'], work);
-    await commitFiles(work, { 'page.md': '# page — other branch\n' }, 'other branch');
-    await git(['checkout', 'main'], work);
-    const gateway = { broadcast: vi.fn() };
-    const ws = new ProjectWsEmitter(gateway as unknown as WsGateway, 'proj-1');
-    const labelled: Array<{ head: string; paths: string[] }> = [];
-    const svc = new GitService(work, [work], () => false, ws, (abs) => {
-      labelled.push({
-        head: execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: work, encoding: 'utf8' }).trim(),
-        paths: abs,
-      });
-    });
+  it('[section:dj6r1sam] there is no checkout route — POST /api/git/checkout answers 404, HEAD stays and no reload fires', async () => {
+    await git(['branch', 'other-branch'], work);
     const onHeadChanged = vi.fn();
-    const res = await request(appFor(svc, onHeadChanged)).post('/api/git/checkout').send({ branch: 'other-branch' });
-    expect(res.body.status).toBe('switched');
-    expect(labelled[0]).toEqual({ head: 'main', paths: [path.join(fs.realpathSync(work), 'page.md')] });
-    expect(gateway.broadcast).toHaveBeenCalledWith('proj-1', { kind: 'git:status-changed', headChanged: true });
-    expect(onHeadChanged).toHaveBeenCalledTimes(1);
+    const res = await request(appFor(new GitService(work, [work]), onHeadChanged))
+      .post('/api/git/checkout')
+      .send({ branch: 'other-branch' });
+    expect(res.status).toBe(404);
+    expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], work)).trim()).toBe('main');
+    expect(onHeadChanged).not.toHaveBeenCalled();
   });
 
   describe('M31 reload contract after a sync that moved HEAD', () => {
@@ -615,23 +605,177 @@ describe('POST /api/git/sync (2.1.10)', () => {
 
     it('[ac:ac-trigger-rebuild-on-head-change-git-on] 2.1.111: a HEAD change from the app rebuilds the project whenever the repository is detected — a legacy git.enabled = false has no say', async () => {
       await commitFiles(work, { [ENTITY]: '{"slug":"get-users","title":"List users"}\n' }, 'entity v1');
-      await git(['checkout', '-b', 'other-branch'], work);
-      await commitFiles(work, { [ENTITY]: '{"slug":"get-users","title":"List all users"}\n' }, 'entity v2');
-      await git(['checkout', 'main'], work);
+      await git(['push', 'origin', 'main'], work);
+      await git(['pull', 'origin', 'main'], other);
+      await teammatePushes(other, { [ENTITY]: '{"slug":"get-users","title":"List all users"}\n' }, 'entity v2');
       writeConfigJson(work, { enabled: false });
 
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const t = reloadingApp(new GitService(work, [work]));
       try {
         expect(await t.entityTitle()).toBe('List users');
-        const res = await request(t.app).post('/api/git/checkout').send({ branch: 'other-branch' });
-        expect(res.body.status).toBe('switched');
+        const res = await request(t.app).post('/api/git/sync');
+        expect(res.body.status).toBe('fast-forwarded');
         expect(await t.entityTitle()).toBe('List all users');
         expect(t.builds()).toBe(2);
       } finally {
         warn.mockRestore();
         await t.cache.disposeAll();
       }
+    });
+
+    /**
+     * 2.1.131 (M31 jq9syoj6 / x09lvb44): a builder shaped like the real one —
+     * the M29 entity pass (with the `spec_release` cache) is AWAITED before the
+     * context is ready, the M06 section pass is fire-and-forget and finishes
+     * only when the test lets it. Every built context records the content it
+     * read, and its turn-in-flight flag is settable.
+     */
+    function stagedApp(svc: GitService): {
+      app: express.Express;
+      cache: ProjectContextCache;
+      project: ProjectRecord;
+      contexts: Array<{
+        entityTitle: string;
+        sectionHeading: string | null;
+        turn: boolean;
+        disposed: boolean;
+        finishSections: () => void;
+      }>;
+    } {
+      const contexts: ReturnType<typeof stagedApp>['contexts'] = [];
+      const cache = new ProjectContextCache(async (p: ProjectRecord) => {
+        // Awaited — the entity title is read before the context is handed out.
+        const entityTitle = await Promise.resolve(
+          (JSON.parse(fs.readFileSync(path.join(work, ENTITY), 'utf8')) as { title: string }).title,
+        );
+        const state = {
+          entityTitle,
+          sectionHeading: null as string | null,
+          turn: false,
+          disposed: false,
+          finishSections: () => {},
+        };
+        // Fire-and-forget — the section index lags until the pass finishes.
+        void new Promise<void>((resolve) => (state.finishSections = resolve)).then(() => {
+          state.sectionHeading = fs.readFileSync(path.join(work, 'page.md'), 'utf8').split('\n')[0]!;
+        });
+        contexts.push(state);
+        return {
+          projectId: p.id,
+          hasInFlightTurn: () => state.turn,
+          dispose: async () => {
+            state.disposed = true;
+          },
+          state,
+        } as unknown as ProjectContext;
+      });
+      return {
+        app: appFor(svc, () => cache.invalidate('proj-1')),
+        cache,
+        project: { id: 'proj-1', cwd: work } as ProjectRecord,
+        contexts,
+      };
+    }
+
+    async function entityChangeUpstream(): Promise<void> {
+      await commitFiles(work, { [ENTITY]: '{"slug":"get-users","title":"List users"}\n' }, 'entity v1');
+      await git(['push', 'origin', 'main'], work);
+      await git(['pull', 'origin', 'main'], other);
+      await teammatePushes(
+        other,
+        { [ENTITY]: '{"slug":"get-users","title":"List all users"}\n', 'page.md': '# page v2\n' },
+        'entity v2',
+      );
+    }
+
+    it('[ac:ac-po-sync-z-wynikiem-fast-forwarded-alb] after fast-forwarded and after merged the reloaded context has the entities of the new HEAD as soon as it is served — the awaited entity pass, one rebuild per sync', async () => {
+      await entityChangeUpstream();
+      const t = stagedApp(new GitService(work, [work]));
+      try {
+        expect(((await t.cache.get(t.project)) as unknown as { state: { entityTitle: string } }).state.entityTitle).toBe(
+          'List users',
+        );
+        const ff = await request(t.app).post('/api/git/sync');
+        expect(ff.body.status).toBe('fast-forwarded');
+        // The first context served after the sync already reads the new HEAD —
+        // no per-file reindex has to catch up first.
+        const afterFf = (await t.cache.get(t.project)) as unknown as { state: { entityTitle: string } };
+        expect(afterFf.state.entityTitle).toBe('List all users');
+        expect(t.contexts).toHaveLength(2);
+
+        await commitFiles(work, { 'local.md': '# local\n' }, 'local');
+        await teammatePushes(other, { [ENTITY]: '{"slug":"get-users","title":"List every user"}\n' }, 'entity v3');
+        const merged = await request(t.app).post('/api/git/sync');
+        expect(merged.body.status).toBe('merged');
+        const afterMerge = (await t.cache.get(t.project)) as unknown as { state: { entityTitle: string } };
+        expect(afterMerge.state.entityTitle).toBe('List every user');
+        expect(t.contexts).toHaveLength(3);
+      } finally {
+        await t.cache.disposeAll();
+      }
+    });
+
+    it('[ac:ac-po-reloadzie-wywolanym-przez-sync-rei] after the reload a sync started, the context is served before its section reindex ends — the section index lags, then catches up with the new HEAD', async () => {
+      await entityChangeUpstream();
+      const t = stagedApp(new GitService(work, [work]));
+      try {
+        await t.cache.get(t.project);
+        t.contexts[0]!.finishSections();
+        await vi.waitFor(() => expect(t.contexts[0]!.sectionHeading).toBe('# page v1'));
+
+        const res = await request(t.app).post('/api/git/sync');
+        expect(res.body.status).toBe('fast-forwarded');
+        const ctx = (await t.cache.get(t.project)) as unknown as {
+          state: { entityTitle: string; sectionHeading: string | null };
+        };
+        // Ready: entities fresh, sections not yet.
+        expect(ctx.state.entityTitle).toBe('List all users');
+        expect(ctx.state.sectionHeading).toBeNull();
+        // The background pass ends — the sections reach the new HEAD.
+        t.contexts[1]!.finishSections();
+        await vi.waitFor(() => expect(ctx.state.sectionHeading).toBe('# page v2'));
+      } finally {
+        await t.cache.disposeAll();
+      }
+    });
+
+    it('[ac:ac-tura-czatu-w-locie-w-momencie-sync-z] a chat turn in flight when a sync merges ends on the captured old ProjectContext — not disposed until the turn ends; the next build reads the new HEAD', async () => {
+      await entityChangeUpstream();
+      await commitFiles(work, { 'local.md': '# local\n' }, 'local');
+      const t = stagedApp(new GitService(work, [work]));
+      try {
+        const captured = (await t.cache.get(t.project)) as unknown as {
+          state: { entityTitle: string; turn: boolean; disposed: boolean };
+        };
+        // A read-only turn is in flight (a disk-mutating one would make sync busy).
+        captured.state.turn = true;
+
+        const res = await request(t.app).post('/api/git/sync');
+        expect(res.body.status).toBe('merged');
+
+        // The turn keeps its context: not disposed, still on the old content.
+        expect(captured.state.disposed).toBe(false);
+        expect(captured.state.entityTitle).toBe('List users');
+        // The next build is a new context on the new HEAD.
+        const next = (await t.cache.get(t.project)) as unknown as { state: { entityTitle: string } };
+        expect(next).not.toBe(captured);
+        expect(next.state.entityTitle).toBe('List all users');
+
+        // The turn ends — only now the old context is released.
+        captured.state.turn = false;
+        t.cache.reapIdle();
+        await vi.waitFor(() => expect(captured.state.disposed).toBe(true));
+      } finally {
+        await t.cache.disposeAll();
+      }
+    });
+
+    it('[ac:ac-po-sync-z-wynikiem-fast-forwarded-alb] [ac:ac-po-reloadzie-wywolanym-przez-sync-rei] production: the context build awaits the entity and release passes and leaves the section pass to the background', () => {
+      const build = fs.readFileSync(path.join(import.meta.dirname, '../workspace/project-context.ts'), 'utf8');
+      expect(build).toContain('await entityIndexer.indexAll(');
+      expect(build).toContain('await releaseIndexer.indexAll()');
+      expect(build).toMatch(/bootWork\.push\(sectionIndexer\s*\n\s*\.indexAll\(/);
     });
 
     it('results that leave HEAD alone do not reload the project', async () => {
@@ -654,7 +798,8 @@ describe('POST /api/git/sync (2.1.10)', () => {
       // …and the git HEAD-change path calls it with none, so it still reloads (M31).
       const git = fs.readFileSync(path.join(import.meta.dirname, 'git.ts'), 'utf8');
       expect(git).toContain('onHeadChanged?: () => void;');
-      expect(git.match(/opts\.onHeadChanged\?\.\(([^)]*)\)/g)).toEqual(['opts.onHeadChanged?.()', 'opts.onHeadChanged?.()']);
+      // 2.1.131: sync is the only caller — there is no checkout route.
+      expect(git.match(/opts\.onHeadChanged\?\.\(([^)]*)\)/g)).toEqual(['opts.onHeadChanged?.()']);
     });
   });
 });

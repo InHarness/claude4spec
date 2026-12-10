@@ -512,41 +512,29 @@ describe('GitService — merge primitives of the shadow acceptance (2.1.47)', ()
   });
 
   describe('[section:aqys9dje] the release commit with MERGE_HEAD open', () => {
-    it.each([
-      ['current', { mode: 'current' }],
-      ['named', { mode: 'named', branch: 'release-target' }],
-      ['new', { mode: 'new', template: 'release/{release_slug}', base: 'main' }],
-    ])(
-      '[section:eu1rffp6] [section:m17reldiff] mode %s: a merge commit with two parents (HEAD + the shadow tip) on the current branch, branch = current, switched false; the release file entering only in the merge commit makes it the marker',
-      async (_mode, commitTarget) => {
-        const tip = await shadowWith({ 'pages/c.md': '# c\n' });
-        await git(['branch', 'release-target'], dir);
-        writeConfigJson(dir, { enabled: true, commitTarget, switchAfterRelease: true });
-        const headBefore = await sha('HEAD');
-        const targetBefore = await sha('release-target');
-        expect((await svc.mergeIntoIndex(tip, abs('pages/c.md'))).status).toBe('merged');
-        const releaseFile = path.join(dir, '.claude4spec', 'releases', 'v1.json');
-        fs.mkdirSync(path.dirname(releaseFile), { recursive: true });
-        fs.writeFileSync(releaseFile, '{"name":"v1"}\n');
+    it('[section:eu1rffp6] [section:m17reldiff] a merge commit with two parents (HEAD + the shadow tip) on the current branch, branch = current, no switched; the release file entering only in the merge commit makes it the marker', async () => {
+      const tip = await shadowWith({ 'pages/c.md': '# c\n' });
+      writeConfigJson(dir, { enabled: true });
+      const headBefore = await sha('HEAD');
+      expect((await svc.mergeIntoIndex(tip, abs('pages/c.md'))).status).toBe('merged');
+      const releaseFile = path.join(dir, '.claude4spec', 'releases', 'v1.json');
+      fs.mkdirSync(path.dirname(releaseFile), { recursive: true });
+      fs.writeFileSync(releaseFile, '{"name":"v1"}\n');
 
-        const result = await svc.commitOnRelease({ name: 'v1', description: 'accepts run-1' });
-        expect(result).toEqual({ status: 'committed', sha: expect.any(String), branch: 'main', switched: false });
-        const parents = (await git(['rev-list', '--parents', '-n', '1', 'HEAD'], dir)).trim().split(' ').slice(1);
-        expect(parents).toEqual([headBefore, tip]);
-        expect((await git(['log', '-1', '--format=%B'], dir)).trim()).toBe('v1\n\naccepts run-1');
-        expect(await mergeHead()).toBeNull();
-        expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('main');
-        // No temp-index commit elsewhere, no new branch.
-        expect(await sha('release-target')).toBe(targetBefore);
-        expect((await git(['branch', '--list', 'release/*'], dir)).trim()).toBe('');
-        // [section:eu1rffp6] the release file enters only in the merge commit — counted against
-        // the first parent, that commit is the marker.
-        expect(await svc.resolveReleaseCommit(releaseFile)).toBe(await sha('HEAD'));
-        // [section:m17reldiff] the release's state is this marker's tree (release.ts `resolveReleaseState`)
-        // — master after the acceptance; its first parent is master before it.
-        expect(await sha(`${await sha('HEAD')}~1`)).toBe(headBefore);
-      },
-    );
+      const result = await svc.commitOnRelease({ name: 'v1', description: 'accepts run-1' });
+      expect(result).toEqual({ status: 'committed', sha: expect.any(String), branch: 'main' });
+      const parents = (await git(['rev-list', '--parents', '-n', '1', 'HEAD'], dir)).trim().split(' ').slice(1);
+      expect(parents).toEqual([headBefore, tip]);
+      expect((await git(['log', '-1', '--format=%B'], dir)).trim()).toBe('v1\n\naccepts run-1');
+      expect(await mergeHead()).toBeNull();
+      expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('main');
+      // [section:eu1rffp6] the release file enters only in the merge commit — counted against
+      // the first parent, that commit is the marker.
+      expect(await svc.resolveReleaseCommit(releaseFile)).toBe(await sha('HEAD'));
+      // [section:m17reldiff] the release's state is this marker's tree (release.ts `resolveReleaseState`)
+      // — master after the acceptance; its first parent is master before it.
+      expect(await sha(`${await sha('HEAD')}~1`)).toBe(headBefore);
+    });
 
     it('[section:ezudoqef] called with the live lock handle the commit runs under the held lock instead of waiting (no hang); without it, it waits for the release', async () => {
       const tip = await shadowWith({ 'pages/c.md': '# c\n' });
@@ -556,8 +544,8 @@ describe('GitService — merge primitives of the shadow acceptance (2.1.47)', ()
         expect(merged.status).toBe('merged');
         fs.mkdirSync(path.join(dir, '.claude4spec', 'releases'), { recursive: true });
         fs.writeFileSync(path.join(dir, '.claude4spec', 'releases', 'v1.json'), '{"name":"v1"}\n');
-        // A sidebar operation meanwhile answers busy.
-        expect((await svc.checkout('main')).status).toBe('busy');
+        // Another taker meanwhile finds the lock held.
+        expect(await svc.tryWithRepoLock(async () => 'taken')).toBeNull();
         return svc.commitOnRelease({ name: 'v1', description: 'd' }, lock);
       });
       expect(result?.status).toBe('committed');

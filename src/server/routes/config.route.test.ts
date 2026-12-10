@@ -231,11 +231,10 @@ describe('GET/PATCH /config — agent.pathScopeStrength (0.1.103)', () => {
   });
 });
 
-// 0.1.125 — commit-target validation. `commitTarget`/`switchAfterRelease`
-// default to `{mode:'current', branch:null, template:null, base:null}`/
-// `false`; PATCH deep-merges `commitTarget` one level deeper (precedent:
-// the agent/git deep-merge) and rejects semantically-invalid `named`/`new` bodies.
-describe('PATCH /config — git.commitTarget (0.1.125)', () => {
+// M28 git keys. 2.1.131 (`fxcropku`): `commitTarget` / `switchAfterRelease`
+// are retired — the only git key is `syncPushOnRelease`; a retired key in a
+// body is dropped without an error and without a cross-field check.
+describe('PATCH /config — git keys (M28)', () => {
   let dir: string;
 
   beforeEach(() => {
@@ -253,119 +252,50 @@ describe('PATCH /config — git.commitTarget (0.1.125)', () => {
     return express().use(express.json()).use(router);
   };
 
-  it('GET /config defaults commitTarget to mode "current" and switchAfterRelease to false', async () => {
+  it('GET /config answers git as { syncPushOnRelease } — default false, no commit-target keys (2.1.131)', async () => {
     const res = await request(app()).get('/config');
     expect(res.status).toBe(200);
-    expect(res.body.git.commitTarget).toEqual({ mode: 'current', branch: null, template: null, base: null });
-    expect(res.body.git.switchAfterRelease).toBe(false);
+    expect(res.body.git).toEqual({ syncPushOnRelease: false });
   });
 
-  it('rejects an unknown commitTarget.mode with 400', async () => {
-    const res = await request(app())
-      .patch('/config')
-      .send({ git: { commitTarget: { mode: 'bogus' } } });
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('VALIDATION');
-  });
-
-  it('rejects mode "named" with no branch', async () => {
-    const res = await request(app())
-      .patch('/config')
-      .send({ git: { commitTarget: { mode: 'named' } } });
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('VALIDATION');
-  });
-
-  it('rejects mode "named" with an empty-string branch', async () => {
-    const res = await request(app())
-      .patch('/config')
-      .send({ git: { commitTarget: { mode: 'named', branch: '' } } });
-    expect(res.status).toBe(400);
-  });
-
-  it('accepts mode "named" with a branch', async () => {
-    const res = await request(app())
-      .patch('/config')
-      .send({ git: { commitTarget: { mode: 'named', branch: 'release' } } });
-    expect(res.status).toBe(200);
-    expect(res.body.git.commitTarget).toEqual({ mode: 'named', branch: 'release', template: null, base: null });
-  });
-
-  it('rejects mode "new" with no template', async () => {
-    const res = await request(app())
-      .patch('/config')
-      .send({ git: { commitTarget: { mode: 'new' } } });
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('VALIDATION');
-  });
-
-  it('rejects mode "new" whose rendered template is not a valid git ref name', async () => {
-    const res = await request(app())
-      .patch('/config')
-      .send({ git: { commitTarget: { mode: 'new', template: 'bad ref name' } } });
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('VALIDATION');
-  });
-
-  it('accepts mode "new" with a valid placeholder template and optional base', async () => {
-    const res = await request(app())
-      .patch('/config')
-      .send({ git: { commitTarget: { mode: 'new', template: 'release/{release_slug}', base: 'main' } } });
-    expect(res.status).toBe(200);
-    expect(res.body.git.commitTarget).toEqual({
-      mode: 'new',
-      branch: null,
-      template: 'release/{release_slug}',
-      base: 'main',
-    });
-  });
-
-  it('deep-merges commitTarget — patching only branch preserves a previously-set mode', async () => {
-    await request(app())
-      .patch('/config')
-      .send({ git: { commitTarget: { mode: 'named', branch: 'release' } } });
-
-    const res = await request(app())
-      .patch('/config')
-      .send({ git: { commitTarget: { branch: 'release-v2' } } });
-    expect(res.status).toBe(200);
-    expect(res.body.git.commitTarget).toEqual({
-      mode: 'named',
-      branch: 'release-v2',
-      template: null,
-      base: null,
-    });
-  });
-
-  it('[ac:ac-patch-pojedynczego-pola-git-w-tym-zagni] PATCH of a single git field — the nested commitTarget too — deep-merges onto the git object: syncPushOnRelease and switchAfterRelease survive', async () => {
+  it('[ac:ac-patch-pojedynczego-pola-git-w-tym-zagni] PATCH of a single git field deep-merges onto the git object, keeping the other fields', async () => {
     const seeded = await request(app())
       .patch('/config')
-      .send({ git: { syncPushOnRelease: true, switchAfterRelease: true } });
+      .send({ git: { syncPushOnRelease: true } });
     expect(seeded.status).toBe(200);
+    expect(seeded.body.git).toEqual({ syncPushOnRelease: true });
 
-    // One nested field alone.
-    const nested = await request(app())
+    // A body whose git object carries no field (a retired key alone) leaves the saved one as is.
+    const other = await request(app())
       .patch('/config')
-      .send({ git: { commitTarget: { mode: 'named', branch: 'release' } } });
-    expect(nested.status).toBe(200);
+      .send({ git: { switchAfterRelease: false } });
+    expect(other.status).toBe(200);
     // 2.1.111 (M28): the response carries no `enabled` — the switch is gone.
-    expect(nested.body.git).toEqual({
-      syncPushOnRelease: true,
-      commitTarget: { mode: 'named', branch: 'release', template: null, base: null },
-      switchAfterRelease: true,
-    });
+    expect(other.body.git).toEqual({ syncPushOnRelease: true });
 
-    // One top-level git field alone — the rest, the nested target included, stays.
     const single = await request(app()).patch('/config').send({ git: { syncPushOnRelease: false } });
     expect(single.status).toBe(200);
-    expect(single.body.git).toEqual({
-      syncPushOnRelease: false,
-      commitTarget: { mode: 'named', branch: 'release', template: null, base: null },
-      switchAfterRelease: true,
-    });
+    expect(single.body.git).toEqual({ syncPushOnRelease: false });
     const onDisk = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as { git: Record<string, unknown> };
-    expect(onDisk.git).toMatchObject({ syncPushOnRelease: false, switchAfterRelease: true });
+    expect(onDisk.git).toMatchObject({ syncPushOnRelease: false });
     expect('enabled' in onDisk.git).toBe(false);
+  });
+
+  it('2.1.131 (M28 `fxcropku`): `git.commitTarget` / `git.switchAfterRelease` are no fields — PATCH drops them without an error and without validation, and neither GET nor PATCH answers them', async () => {
+    for (const git of [
+      { commitTarget: { mode: 'bogus' } },
+      { commitTarget: { mode: 'named' } },
+      { commitTarget: { mode: 'new', template: 'bad ref name' } },
+      { switchAfterRelease: 'yes' },
+      { syncPushOnRelease: true, switchAfterRelease: true, commitTarget: { mode: 'named', branch: 'release' } },
+    ]) {
+      const res = await request(app()).patch('/config').send({ git });
+      expect(res.status, JSON.stringify(git)).toBe(200);
+      expect('commitTarget' in res.body.git).toBe(false);
+      expect('switchAfterRelease' in res.body.git).toBe(false);
+    }
+    const get = await request(app()).get('/config');
+    expect(get.body.git).toEqual({ syncPushOnRelease: true });
   });
 
   it('2.1.111 (M28 `vlxf9jw8`): `git.enabled` is no field — PATCH drops it without an error, writes nothing for it, and neither GET nor PATCH answers it', async () => {
@@ -403,16 +333,12 @@ describe('PATCH /config — git.commitTarget (0.1.125)', () => {
         );
     const res = await request(hot())
       .patch('/config')
-      .send({ git: { syncPushOnRelease: true, switchAfterRelease: true, commitTarget: { mode: 'named', branch: 'release' } } });
+      .send({ git: { syncPushOnRelease: true } });
     expect(res.status).toBe(200);
     expect(rebuilds).toBe(0);
     // Same router instance not required: GET reads the file per request.
     const get = await request(hot()).get('/config');
-    expect(get.body.git).toEqual({
-      syncPushOnRelease: true,
-      commitTarget: { mode: 'named', branch: 'release', template: null, base: null },
-      switchAfterRelease: true,
-    });
+    expect(get.body.git).toEqual({ syncPushOnRelease: true });
   });
 
   it('2.1.111 (M28 `2qwi21mw`): a settings save never touches `.gitignore` — no file is created, an existing one is left byte for byte', async () => {
@@ -425,48 +351,11 @@ describe('PATCH /config — git.commitTarget (0.1.125)', () => {
     fs.writeFileSync(gitignore, before);
     const second = await request(app())
       .patch('/config')
-      .send({ git: { syncPushOnRelease: false, commitTarget: { mode: 'named', branch: 'release' } }, description: 'x' });
+      .send({ git: { syncPushOnRelease: false }, description: 'x' });
     expect(second.status).toBe(200);
     expect(fs.readFileSync(gitignore, 'utf8')).toBe(before);
   });
 
-  it('accepts switchAfterRelease and rejects a non-boolean value', async () => {
-    const ok = await request(app()).patch('/config').send({ git: { switchAfterRelease: true } });
-    expect(ok.status).toBe(200);
-    expect(ok.body.git.switchAfterRelease).toBe(true);
-
-    const bad = await request(app()).patch('/config').send({ git: { switchAfterRelease: 'yes' } });
-    expect(bad.status).toBe(400);
-    expect(bad.body.error.code).toBe('VALIDATION');
-  });
-
-  it('rejects a partial PATCH that would null out `branch` while a saved mode:"named" survives (code review regression)', async () => {
-    const first = await request(app())
-      .patch('/config')
-      .send({ git: { commitTarget: { mode: 'named', branch: 'release' } } });
-    expect(first.status).toBe(200);
-
-    // `mode` omitted — validated against the EFFECTIVE (merged) commitTarget,
-    // not just this request's body, so this must still be rejected: the
-    // persisted mode stays 'named', which requires a non-empty branch.
-    const res = await request(app())
-      .patch('/config')
-      .send({ git: { commitTarget: { branch: null } } });
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('VALIDATION');
-
-    // And the original setting must be untouched by the rejected request.
-    const after = await request(app()).get('/config');
-    expect(after.body.git.commitTarget).toEqual({ mode: 'named', branch: 'release', template: null, base: null });
-  });
-
-  it('accepts a mode "new" template using the documented {release_name} placeholder (code review regression)', async () => {
-    const res = await request(app())
-      .patch('/config')
-      .send({ git: { commitTarget: { mode: 'new', template: 'release-{release_name}' } } });
-    expect(res.status).toBe(200);
-    expect(res.body.git.commitTarget.template).toBe('release-{release_name}');
-  });
 });
 
 // 2.1.8: the artifact directory keys (`plansDir`, `briefsDir`, `patchesDir`,
@@ -646,11 +535,7 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
       pathScopeStrength: 'none',
     });
     expect(body.remoteApiUrl).toBeNull();
-    expect(body.git).toEqual({
-      syncPushOnRelease: false,
-      commitTarget: { mode: 'current', branch: null, template: null, base: null },
-      switchAfterRelease: false,
-    });
+    expect(body.git).toEqual({ syncPushOnRelease: false });
     expect('syncPushOnPush' in (body.git as Record<string, unknown>)).toBe(false);
     expect(body.onboarding).toEqual({ completed: true });
     // 2.1.117: a v4 file with nothing left to move (`implementation.checks`) reads as v5.

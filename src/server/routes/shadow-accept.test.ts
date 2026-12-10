@@ -372,9 +372,10 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       description: 'Accept run 1',
       createdBy: 'user',
       acceptedShadow: { id: 'run-1/spec', tipSha: tip },
-      gitSync: { status: 'committed', branch: 'main', switched: false },
+      gitSync: { status: 'committed', branch: 'main' },
       gitPush: null,
     });
+    expect(Object.keys(res.body.gitSync).sort()).toEqual(['branch', 'sha', 'status']);
     expect(typeof res.body.id).toBe('number');
     // 2.1.121 (dto `shadow-accept-response`): `releases` (one per release project, the dto `release`
     // without the git results), the ONE merge commit's `gitSync` and the ONE push's `gitPush`.
@@ -801,16 +802,17 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     await expectUntouched(res, 'ACCEPT_NO_BRANCH', before, dbBefore);
   });
 
-  it('[ac:ac-committarget-mode-named-accept-target] commitTarget.mode = named → 409 ACCEPT_TARGET_NOT_CURRENT', async () => {
+  it('[section:aae2vgem] [section:rnwev4kg] a leftover commitTarget.mode = named in the configuration is no refusal — the merge commit lands on the current HEAD (no ACCEPT_TARGET_NOT_CURRENT)', async () => {
     await baseScenario();
     setConfig({ enabled: true, commitTarget: { mode: 'named', branch: 'release' } });
     await commitAll('named target');
     headSha = await head();
-    const before = await repoState();
-    const dbBefore = dbState();
     const res = await accept();
-    expect(res.status).toBe(409);
-    await expectUntouched(res, 'ACCEPT_TARGET_NOT_CURRENT', before, dbBefore);
+    expect(res.status).toBe(201);
+    expect(res.body.gitSync).toMatchObject({ status: 'committed', branch: 'main' });
+    expect(res.body.gitSync).not.toHaveProperty('switched');
+    const parents = (await git(['rev-list', '--parents', '-n', '1', 'HEAD'], dir)).trim().split(' ');
+    expect(parents.slice(1)).toEqual([headSha, tip]);
   });
 
   it('[ac:ac-expectedtipsha-rozny-od-biezacego-tip] expectedTipSha different from the current tip → 409 ACCEPT_STALE', async () => {
@@ -1205,7 +1207,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     ]);
   });
 
-  it('[section:ezudoqef] the acceptance holds the repository lock through its sequence: a sidebar checkout meanwhile answers busy; the suppression covers the shadow paths and is lifted at the end', async () => {
+  it('[section:ezudoqef] the acceptance holds the repository lock through its sequence: another taker meanwhile finds the lock held; the suppression covers the shadow paths and is lifted at the end', async () => {
     await baseScenario();
     let reached!: () => void;
     const atChain = new Promise<void>((resolve) => (reached = resolve));
@@ -1217,7 +1219,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     };
     const pending = accept().then((r) => r);
     await atChain;
-    expect((await gitService.checkout('main')).status).toBe('busy');
+    expect(await gitService.tryWithRepoLock(async () => 'taken')).toBeNull();
     expect(suppressions).toHaveLength(1);
     expect(suppressions[0]!.released).toBe(false);
     expect([...suppressions[0]!.paths].sort()).toEqual(

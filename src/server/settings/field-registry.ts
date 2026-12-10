@@ -85,7 +85,7 @@ export type FieldRule = (
 ) => FieldRuleResult | Promise<FieldRuleResult>;
 
 export interface FieldDeclaration {
-  /** Dotted path into `config.json` (`agent.allowedPaths`, `git.commitTarget.mode`). */
+  /** Dotted path into `config.json` (`agent.allowedPaths`, `git.syncPushOnRelease`). */
   key: string;
   /**
    * The key's segments, when a segment itself may contain a dot. Absent ⇒

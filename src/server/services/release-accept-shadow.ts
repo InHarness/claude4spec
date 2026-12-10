@@ -22,8 +22,8 @@
  *      (refuses `busy`), all held to the end of the sequence (`g4rsukyw`, M28
  *      `ezudoqef`);
  *   3. the guards under the lock, in the fixed order of `rnwev4kg`:
- *      `GIT_UNAVAILABLE`, `ACCEPT_NO_BRANCH`, `ACCEPT_TARGET_NOT_CURRENT`,
- *      `SHADOW_NOT_FOUND`, `ACCEPT_SUPERSEDED`, `ACCEPT_PROJECT_NOT_READY` (the
+ *      `GIT_UNAVAILABLE`, `ACCEPT_NO_BRANCH`, `SHADOW_NOT_FOUND`,
+ *      `ACCEPT_SUPERSEDED`, `ACCEPT_PROJECT_NOT_READY` (the
  *      context of a project the shadow changes is not ready — its capture
  *      needs it), `ACCEPT_NO_RELEASE_PROJECT` (empty `releaseProjects`),
  *      `ACCEPT_STALE`, `ACCEPT_DIRTY` (the strict pending-changes test: the set
@@ -79,7 +79,6 @@ import nodeFs from 'node:fs';
 import type Database from 'better-sqlite3';
 import type { AcceptedShadow, ShadowAcceptRequest } from '../../shared/entities.js';
 import type { GitCommitResult, GitConflictFile, GitErrorRecovery, GitPushResult } from '../../shared/git.js';
-import { readConfig } from '../config.js';
 import type { WatchEventKind } from '../fs/watcher.js';
 import type { SnapshotData } from '../serialization/types.js';
 import type { GitHeldRepo, GitLockHandle, GitService } from './git.js';
@@ -171,7 +170,7 @@ export interface AcceptedProjectRelease<R> {
 
 /** `R` — the release the acceptance variant returns per project. */
 export interface AcceptShadowDeps<R extends { name: string; description: string }> {
-  /** The directory of the project running the operation — its configuration gives the commit target. */
+  /** The directory of the project running the operation. */
   cwd: string;
   git: Pick<
     GitService,
@@ -443,12 +442,6 @@ async function sequence<R extends { name: string; description: string }>(
   // The gate was read under the held lock: root and branch cannot change until
   // the end of the sequence, so the primitives take it instead of re-reading it.
   const held: GitHeldRepo = { root: gate.root, lock };
-  if (readConfig(deps.cwd).git.commitTarget.mode !== 'current') {
-    throw refuse(
-      'ACCEPT_TARGET_NOT_CURRENT',
-      'The merge commit of an acceptance lands on the current branch only — set the release commit target to the current branch.',
-    );
-  }
   // 2.1.68: with the supersession (M28 `dadc3w49`) — only the end of a chain is accepted.
   const shadow = await git.resolveShadow(request.ref, repo, { supersession: true });
   if (!shadow) {

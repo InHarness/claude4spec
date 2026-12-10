@@ -20,7 +20,7 @@ export const GIT_SHADOWS_KEY = ['git-shadows'] as const;
  *   shadow leaves the list after the release commit, a shadow deleted on the
  *   remote after a Fetch;
  * - the same event with `headChanged: true`, caused by ANOTHER client's
- *   operation → reload the project route. When THIS client's own sync/checkout
+ *   operation → reload the project route. When THIS client's own sync
  *   moved HEAD, its response handler reloads instead; an own sync parks the
  *   "Updated from the remote" toast first, because the server's context reload
  *   (`project:disposed`) may reload this tab before the response arrives.
@@ -49,7 +49,7 @@ export function handleGitStatusChanged(
     setGitFlashToast({ ...SYNC_UPDATED_TOAST });
     return;
   }
-  // An own checkout reloads from its response; an own acceptance stays.
+  // An own acceptance stays (no reload); only another client's HEAD move reloads.
   if (own === null) reloadProjectRoute();
 }
 

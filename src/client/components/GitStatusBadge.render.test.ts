@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 /**
- * 2.1.10 (M28 846dmtbu, 8i5qf0xx) — the header branch switcher: Fetch action
+ * 2.1.10 (M28 846dmtbu, 8i5qf0xx) — the header branch entry: Fetch action
  * and `Sync ↓N` with their visibility rules, spinner and lock while an
  * operation runs, results as toasts and hints, the route reload after a sync
  * that moved HEAD (its toast carried across the reload), and "Last fetched …"
@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { GitStatusResponse } from '../../shared/git.js';
+import type { GitShadow, GitStatusResponse } from '../../shared/git.js';
 
 const reload = vi.hoisted(() => ({ calls: 0 }));
 vi.mock('../lib/project-reload.js', () => ({
@@ -87,7 +87,6 @@ beforeEach(() => {
   window.sessionStorage.clear();
   routes = {
     '/api/git/status': async () => status,
-    '/api/git/branches': async () => ({ current: 'main', branches: ['main', 'feature'] }),
     // 2.1.46: the open dropdown also reads the shadow list (its own tests: GitStatusBadge.shadows.render.test.ts).
     '/api/git/shadows': async () => ({ shadows: [] }),
   };
@@ -114,7 +113,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('header branch switcher — Fetch and Sync', () => {
+describe('header branch entry — Fetch and Sync', () => {
   it('shows the Fetch action with an upstream and `Sync ↓N` only when behind > 0', async () => {
     await mount();
     expect(q('[data-git-fetch]')).not.toBeNull();
@@ -164,22 +163,55 @@ describe('header branch switcher — Fetch and Sync', () => {
     expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: '3 new commits on the remote' }));
   });
 
-  it('while a sync runs the branch list is locked', async () => {
+  it('[section:846dmtbu] while a sync runs Fetch, Sync and the shadow list are locked; the list unlocks after it', async () => {
+    const shadow: GitShadow = {
+      id: 'run-1/spec',
+      tipSha: 'bbbbbbb2222222222222222222222222222222',
+      tipCommittedAt: '2026-10-09T11:55:00.000Z',
+      tipSubject: 'Spec run 1',
+    };
+    routes['/api/git/shadows'] = async () => ({ shadows: [shadow] });
     const pending = deferred<unknown>();
     routes['/api/git/sync'] = () => pending.promise;
     await mount();
     await click(q('[data-git-entry-toggle]'));
     await settle();
-    const feature = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent === 'feature',
-    );
-    expect(feature?.disabled).toBe(false);
+    const item = () => document.body.querySelector<HTMLButtonElement>(`[data-git-shadow="${shadow.id}"]`);
+    expect(item()?.disabled).toBe(false);
 
     await click(q('[data-git-sync]'));
-    expect(feature?.disabled).toBe(true);
+    expect((q('[data-git-fetch]') as HTMLButtonElement).disabled).toBe(true);
+    expect((q('[data-git-sync]') as HTMLButtonElement).disabled).toBe(true);
+    expect(item()).not.toBeNull();
+    expect(item()?.disabled).toBe(true);
     pending.resolve({ status: 'up-to-date', paths: null, reason: null, message: null });
     await settle();
     expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Already up to date' }));
+    expect(item()?.disabled).toBe(false);
+  });
+
+  it('[section:846dmtbu] while a fetch runs the shadow list is locked too', async () => {
+    const shadow: GitShadow = {
+      id: 'run-1/spec',
+      tipSha: 'bbbbbbb2222222222222222222222222222222',
+      tipCommittedAt: '2026-10-09T11:55:00.000Z',
+      tipSubject: 'Spec run 1',
+    };
+    routes['/api/git/shadows'] = async () => ({ shadows: [shadow] });
+    const pending = deferred<unknown>();
+    routes['/api/git/fetch'] = () => pending.promise;
+    await mount();
+    await click(q('[data-git-entry-toggle]'));
+    await settle();
+    const item = () => document.body.querySelector<HTMLButtonElement>(`[data-git-shadow="${shadow.id}"]`);
+    expect(item()?.disabled).toBe(false);
+
+    await click(q('[data-git-fetch]'));
+    expect(item()).not.toBeNull();
+    expect(item()?.disabled).toBe(true);
+    pending.resolve({ status: 'fetched', ahead: 1, behind: 3, message: null });
+    await settle();
+    expect(item()?.disabled).toBe(false);
   });
 
   it('a sync that fast-forwarded reloads the project route and carries "Updated from the remote" across it', async () => {
@@ -224,107 +256,43 @@ describe('header branch switcher — Fetch and Sync', () => {
 });
 
 /**
- * 2.1.49 (endpoints get-api-git-branches / post-api-git-checkout) — the
- * interactive branch switcher: the dropdown lists the local branches from
- * `GET /api/git/branches` with the current one marked, a checkout spins the
- * entry, and every non-`switched` outcome is an English inline hint or toast.
+ * 2.1.131 (M28 846dmtbu, 8i5qf0xx) — the branch name is read-only: the entry
+ * shows the current branch (or „detached HEAD”) and never switches branches.
+ * A click opens only the Shadows section and the `Git settings` link; no
+ * branch list is read and no checkout is sent.
  */
-describe('header branch switcher — branch list and checkout', () => {
-  const branchButton = (name: string) =>
-    [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === name) ?? null;
-  const checkoutBodies = () =>
+describe('header branch entry — read-only branch name', () => {
+  const requestedPaths = () =>
     vi
       .mocked(fetch)
-      .mock.calls.filter(([url]) => String(url).endsWith('/git/checkout'))
-      .map(([, init]) => JSON.parse(String((init as RequestInit | undefined)?.body ?? 'null')));
+      .mock.calls.map(([url]) => String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/\?.*$/, ''));
 
   async function openList() {
     await click(q('[data-git-entry-toggle]'));
     await settle();
   }
 
-  it('[ac:ac-interaktywny-gitstatusbadge-po-kliknie] a click opens the local branches with `current` marked; a checkout spins the entry; dirty-blocked / not-found / busy / error come back as English hints and toasts', async () => {
+  it('[section:846dmtbu] the entry shows the current branch; a click opens no branch list and sends no checkout', async () => {
     await mount();
-    expect(branchButton('main')).toBeNull(); // closed until clicked
+    expect(q('[data-git-entry-toggle]')?.textContent).toContain('main');
     await openList();
 
-    // The local branches, the current one marked (accent + bold) and not pickable.
-    const main = branchButton('main');
-    const feature = branchButton('feature');
-    expect(main).not.toBeNull();
-    expect(feature).not.toBeNull();
-    expect(main!.disabled).toBe(true);
-    expect(main!.style.fontWeight).toBe('600');
-    expect(feature!.disabled).toBe(false);
-    expect(feature!.style.fontWeight).toBe('400');
-
-    // Spinner while the checkout runs; the list is locked.
-    const pending = deferred<unknown>();
-    routes['/api/git/checkout'] = () => pending.promise;
-    expect(q('[data-git-spinner]')).toBeNull();
-    await click(feature);
-    expect(q('[data-git-spinner]')).not.toBeNull();
-    expect(branchButton('feature')!.disabled).toBe(true);
-    expect(checkoutBodies()).toEqual([{ branch: 'feature' }]);
-
-    // dirty-blocked → an inline hint in the open list.
-    pending.resolve({ status: 'dirty-blocked', branch: null, message: 'pages/a.md is modified' });
-    await settle();
-    expect(q('[data-git-spinner]')).toBeNull();
-    expect(q('[data-git-list-hint]')?.textContent).toBe('Commit or stash your changes before switching branches');
-    expect(reload.calls).toBe(0);
-
-    // not-found → a warning toast, the list closes.
-    routes['/api/git/checkout'] = async () => ({ status: 'not-found', branch: null, message: 'no such branch' });
-    await click(branchButton('feature'));
-    await settle();
-    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'warning', message: 'Branch no longer exists' }));
-    expect(branchButton('feature')).toBeNull();
-
-    // busy → an inline hint at the entry.
-    routes['/api/git/checkout'] = async () => ({ status: 'busy', branch: null, message: null });
-    await openList();
-    await click(branchButton('feature'));
-    await settle();
-    expect(q('[data-git-entry-hint]')?.textContent).toBe('A background task is running — try again in a moment');
-
-    // error → an error toast carrying git's message, the list closes (busy left it open).
-    routes['/api/git/checkout'] = async () => ({
-      status: 'error',
-      branch: null,
-      message: 'untracked working tree files would be overwritten by checkout',
-    });
-    expect(branchButton('feature')).not.toBeNull();
-    await click(branchButton('feature'));
-    await settle();
-    expect(toasts).toContainEqual(
-      expect.objectContaining({ variant: 'error', message: 'untracked working tree files would be overwritten by checkout' }),
-    );
-    expect(branchButton('feature')).toBeNull();
+    expect(document.body.textContent).not.toContain('Branches');
+    expect(document.body.textContent).not.toContain('feature');
+    expect(document.body.textContent).toContain('Git settings');
+    expect(requestedPaths()).not.toContain('/api/git/branches');
+    expect(requestedPaths()).not.toContain('/api/git/checkout');
     expect(reload.calls).toBe(0);
   });
 
-  it('[ac:ac-w-detached-head-gitstatusbadge-pokazuj] on a detached HEAD the badge still opens the branch list (current null, branches non-empty) and a pick checks the branch out', async () => {
+  it('[ac:ac-w-detached-head-gitstatusbadge-pokazuj] on a detached HEAD the entry shows „detached HEAD”', async () => {
     status = { ...baseStatus, branch: null, ahead: null, behind: null };
-    routes['/api/git/branches'] = async () => ({ current: null, branches: ['main', 'feature'] });
-    routes['/api/git/checkout'] = async () => ({ status: 'switched', branch: 'main', message: null });
     await mount();
 
     expect(q('[data-git-entry-toggle]')?.textContent).toContain('detached HEAD');
     await openList();
-
-    // Not a read-only fallback: every branch is listed and pickable, none is current.
-    const main = branchButton('main');
-    const feature = branchButton('feature');
-    expect(main).not.toBeNull();
-    expect(feature).not.toBeNull();
-    expect(main!.disabled).toBe(false);
-    expect(feature!.disabled).toBe(false);
-    expect(host.textContent).not.toContain('No local branches');
-
-    await click(main);
-    await settle();
-    expect(checkoutBodies()).toEqual([{ branch: 'main' }]);
-    expect(reload.calls).toBe(1); // switched → the project route reloads
+    expect(document.body.textContent).not.toContain('Branches');
+    expect(requestedPaths()).not.toContain('/api/git/branches');
+    expect(requestedPaths()).not.toContain('/api/git/checkout');
   });
 });

@@ -415,6 +415,59 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
   });
 
+  it('[ac:ac-plik-config-json-z-kluczem-git-commit] a config.json carrying git.commitTarget or git.switchAfterRelease loads without an error and the keys have no effect', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const legacy: Record<string, unknown>[] = [
+        // First: the once-per-directory warning names both keys.
+        { commitTarget: { mode: 'named', branch: 'release' }, switchAfterRelease: true },
+        { commitTarget: { mode: 'named', branch: 'release' } },
+        { commitTarget: { mode: 'bogus', template: 42 } },
+        { commitTarget: 'not-an-object' },
+        { switchAfterRelease: true },
+        { switchAfterRelease: 'yes' },
+        { commitTarget: { mode: 'new', template: 'r-{release_name}', base: null }, switchAfterRelease: true },
+      ];
+      for (const keys of legacy) {
+        writeRaw({ $schemaVersion: 5, name: 'X', roots: [builtinPagesRoot('pages')], git: { ...keys, syncPushOnRelease: true } });
+        const cfg = readConfig(dir);
+        expect(cfg.git).toEqual({ syncPushOnRelease: true });
+        expect(loadOrCreateConfig(dir).config.git).toEqual({ syncPushOnRelease: true });
+      }
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'git.commitTarget' and 'git.switchAfterRelease' are no longer read"));
+      expect(warn.mock.calls.filter(([m]) => String(m).includes('release commit always lands on the current HEAD'))).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[ac:ac-wczytanie-pliku-config-json-z-kluczem] reading and migrating a config.json carrying git.commitTarget or git.switchAfterRelease does not rewrite it', () => {
+    const text =
+      JSON.stringify(
+        {
+          $schemaVersion: 5,
+          name: 'X',
+          roots: [builtinPagesRoot('pages')],
+          git: { commitTarget: { mode: 'named', branch: 'release' }, switchAfterRelease: true },
+        },
+        null,
+        2,
+      ) + '\n';
+    fs.mkdirSync(path.dirname(configPath(dir)), { recursive: true });
+    fs.writeFileSync(configPath(dir), text);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      readConfig(dir);
+      loadOrCreateConfig(dir);
+      expect(migrateConfigToV4(dir).migrated).toBe(false);
+      expect(migrateConfigToV3(dir).migrated).toBe(false);
+      expect(migrateConfigToV5(dir).migrated).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
+  });
+
   it('readConfig synthesizes the pages root from a legacy pagesDir (in-memory forward-compat)', () => {
     writeRaw({ $schemaVersion: 3, name: 'X', pagesDir: '.' });
     const cfg = readConfig(dir);
@@ -697,28 +750,19 @@ describe('config — central default normalizer (C23, 0.2.8)', () => {
       disableDirectFilesystemAccess: true,
     });
     // 2.1.111: no `enabled` — the git layer has no master switch.
-    expect(cfg.git).toEqual({
-      syncPushOnRelease: false,
-      commitTarget: { mode: 'current', branch: null, template: null, base: null },
-      switchAfterRelease: false,
-    });
+    // 2.1.131: no commit-target keys — the release commit lands on the current HEAD.
+    expect(cfg.git).toEqual({ syncPushOnRelease: false });
     expect(cfg.consistency).toEqual({ requireAcCoverage: 'off', requireModuleAc: 'off', requireTagConsumer: 'off' });
     // 2.1.21: no plugins branch is defaulted.
     expect('plugins' in cfg).toBe(false);
   });
 
   it('merges a partial branch instead of replacing it', () => {
-    write({ git: { switchAfterRelease: true } });
+    write({ agent: { conversationalLanguage: 'Polski' } });
     const cfg = readConfig(dir);
-    expect(cfg.git.switchAfterRelease).toBe(true);
-    expect(cfg.git.syncPushOnRelease).toBe(false);
-    expect(cfg.git.commitTarget.mode).toBe('current');
-  });
-
-  it('merges one level deeper (git.commitTarget)', () => {
-    write({ git: { commitTarget: { mode: 'named', branch: 'spec' } } });
-    const { commitTarget } = readConfig(dir).git;
-    expect(commitTarget).toEqual({ mode: 'named', branch: 'spec', template: null, base: null });
+    expect(cfg.agent.conversationalLanguage).toBe('Polski');
+    expect(cfg.agent.claudeUsePreset).toBe(false);
+    expect(cfg.agent.disableDirectFilesystemAccess).toBe(true);
   });
 
   it('keeps an explicit null where null carries meaning (writingStyle, remoteApiUrl)', () => {
@@ -729,10 +773,9 @@ describe('config — central default normalizer (C23, 0.2.8)', () => {
   });
 
   it('keeps an explicit null inside a nested branch', () => {
-    write({ agent: { conversationalLanguage: null }, git: { commitTarget: { branch: null } } });
+    write({ agent: { conversationalLanguage: null } });
     const cfg = readConfig(dir);
     expect(cfg.agent.conversationalLanguage).toBeNull();
-    expect(cfg.git.commitTarget.branch).toBeNull();
   });
 
   it('replaces arrays wholesale — never element-wise', () => {
@@ -762,7 +805,7 @@ describe('config — central default normalizer (C23, 0.2.8)', () => {
     expect(onDisk.agent).toBeUndefined();
     expect(onDisk.consistency).toBeUndefined();
     // …while the read-back view still carries them.
-    expect(readConfig(dir).git.commitTarget.mode).toBe('current');
+    expect(readConfig(dir).git.syncPushOnRelease).toBe(false);
   });
 
   it('a fresh bootstrap writes only the historical key set', () => {
