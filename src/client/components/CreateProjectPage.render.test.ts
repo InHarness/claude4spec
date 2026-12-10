@@ -24,6 +24,9 @@ vi.mock('../lib/document-nav.js', () => ({
 }));
 
 import { CreateProjectPage } from './CreateProjectPage.js';
+import { DirectoryList } from './DirectoryList.js';
+import { toProjectRelative } from './DirectoryPickerModal.js';
+import { PathControl, startPathOf } from './settings/controls.js';
 import { BASE_ROUTE_CHILDREN } from '../router.js';
 import { needsOnboarding } from './onboarding/onboardingFlow.js';
 import { UI_EVENTS } from '../ui/events.js';
@@ -52,7 +55,7 @@ let root: Root;
 let requests: Array<{ url: string; method: string; body?: unknown }>;
 let toasts: unknown[];
 let typesAnswer: Answer | (() => Promise<Answer>);
-let fsAnswer: (url: string) => Answer;
+let fsAnswer: (url: string, method: string, body?: unknown) => Answer;
 let postAnswer: Answer | (() => Promise<Answer>);
 const onToast = (e: Event) => toasts.push((e as CustomEvent).detail);
 
@@ -90,6 +93,30 @@ async function click(el: HTMLElement | null) {
   await flush();
 }
 
+const upButton = () => host.querySelector<HTMLButtonElement>('[data-testid="directory-list-up"]');
+const newFolderErrors = () => Array.from(host.querySelectorAll('[data-testid="new-folder-error"]')).map((e) => e.textContent);
+
+/** Type into a React-controlled input. */
+async function typeInto(el: HTMLInputElement | null, value: string) {
+  expect(el).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value);
+    el!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await flush();
+}
+
+/** Open `New folder`, type the name and submit the form. */
+async function newFolder(name: string) {
+  await click(button('New folder'));
+  await typeInto(host.querySelector<HTMLInputElement>('[data-testid="new-folder-name"]'), name);
+  const form = host.querySelector('[data-testid="new-folder-form"]')!;
+  await act(async () => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  await flush();
+}
+
 /** Drill into a folder of the directory list (the selection is the browsed folder). */
 async function enter(name: string) {
   await click(buttons().find((b) => b.textContent?.trim() === name) ?? null);
@@ -113,10 +140,11 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
-      requests.push({ url: String(url), method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({ url: String(url), method, body });
       let a: Answer;
       if (String(url).startsWith('/api/workspace/project-types')) a = await resolveAnswer(typesAnswer);
-      else if (String(url).startsWith('/api/workspace/fs')) a = fsAnswer(String(url));
+      else if (String(url).startsWith('/api/workspace/fs')) a = fsAnswer(String(url), method, body);
       else a = await resolveAnswer(postAnswer);
       return new Response(JSON.stringify(a.body), { status: a.status });
     }),
@@ -254,6 +282,101 @@ describe('create-project-page (/create-project)', () => {
     expect(dirErrors()).toEqual(['no read/write permission for directory: /home/u/repo']);
     expect(toasts).toEqual([]);
     expect(card('Skill').getAttribute('aria-checked')).toBe('true');
+  });
+
+  describe('bounded directory list and `New folder` (2.1.134)', () => {
+    const atHome = { path: '/home/u', boundary: '/home/u', parent: null, entries: listing.entries };
+
+    it('[ac:m31-create-project-up-disabled-at-home] [entity:create-project-page] [section:j6b1z37u] at the workspace home the listing answers `parent: null` and going up is disabled; below it going up is enabled and follows `parent`', async () => {
+      fsAnswer = (url) => {
+        const m = url.match(/\?path=(.*)$/);
+        if (!m) return { status: 200, body: atHome };
+        const p = decodeURIComponent(m[1]!);
+        return { status: 200, body: p === '/home/u' ? atHome : { path: p, boundary: '/home/u', parent: '/home/u', entries: [] } };
+      };
+      await render();
+      expect(selectedDir()).toBe('/home/u');
+      expect(upButton()!.disabled).toBe(true);
+      // The page passes no boundary: the server decides it.
+      expect(requests.filter((r) => r.url.startsWith('/api/workspace/fs')).every((r) => !r.url.includes('boundary='))).toBe(true);
+
+      await enter('fresh');
+      expect(selectedDir()).toBe('/home/u/fresh');
+      expect(upButton()!.disabled).toBe(false);
+      await click(upButton());
+      expect(requests.at(-1)!.url).toBe(`/api/workspace/fs?path=${encodeURIComponent('/home/u')}`);
+      expect(selectedDir()).toBe('/home/u');
+      expect(upButton()!.disabled).toBe(true);
+    });
+
+    it('[entity:create-project-page] [section:j6b1z37u] state `directory-error`: the listing refusal FS_PATH_OUTSIDE_BOUNDARY stands inline under the list, not as a toast, and the type choice stays', async () => {
+      await render();
+      await click(card('Skill'));
+      fsAnswer = (url) =>
+        url.includes('?path=')
+          ? { status: 400, body: { error: { code: 'FS_PATH_OUTSIDE_BOUNDARY', message: '/home lies outside the boundary /home/u' } } }
+          : { status: 200, body: listing };
+      await click(upButton());
+      expect(dirErrors()).toEqual(['/home lies outside the boundary /home/u']);
+      expect(newFolderErrors()).toEqual([]);
+      expect(toasts).toEqual([]);
+      expect(card('Skill').getAttribute('aria-checked')).toBe('true');
+    });
+
+    it('[ac:m31-create-project-new-folder-selected] [entity:create-project-page] [section:j6b1z37u] `New folder` posts the name in the current directory; on success the list enters the new directory and it is the selection sent by `Create project`', async () => {
+      fsAnswer = (url, method, body) => {
+        if (method === 'POST') {
+          const b = body as { path: string; name: string };
+          return { status: 201, body: { path: `${b.path}/${b.name}` } };
+        }
+        const m = url.match(/\?path=(.*)$/);
+        return { status: 200, body: m ? listingOf(decodeURIComponent(m[1]!)) : atHome };
+      };
+      await render();
+      await click(card('Specification'));
+      await newFolder('billing');
+      expect(posts()[0]).toEqual({ url: '/api/workspace/fs', method: 'POST', body: { path: '/home/u', name: 'billing' } });
+      expect(selectedDir()).toBe('/home/u/billing');
+      expect(host.querySelector('[data-testid="new-folder-form"]')).toBeNull();
+      expect(newFolderErrors()).toEqual([]);
+
+      await click(button('Create project'));
+      expect(posts().at(-1)).toEqual({
+        url: '/api/workspace/projects',
+        method: 'POST',
+        body: { cwd: '/home/u/billing', projectType: 'spec' },
+      });
+    });
+
+    it('[entity:create-project-page] [section:j6b1z37u] a `New folder` refusal (FS_ENTRY_EXISTS, FS_NAME_INVALID) stands under the name field, not in `directory-error`, and the selection stays', async () => {
+      let refusal = { status: 409, code: 'FS_ENTRY_EXISTS', message: '/home/u/fresh already exists' };
+      fsAnswer = (url, method) =>
+        method === 'POST'
+          ? { status: refusal.status, body: { error: { code: refusal.code, message: refusal.message } } }
+          : { status: 200, body: url.includes('?path=') ? listingOf('/x') : atHome };
+      await render();
+      await newFolder('fresh');
+      expect(newFolderErrors()).toEqual(['/home/u/fresh already exists']);
+      expect(dirErrors()).toEqual([]);
+      expect(selectedDir()).toBe('/home/u');
+      // The error stands under the name field, inside the form's block.
+      const field = host.querySelector('[data-testid="new-folder-name"]')!;
+      const errorEl = host.querySelector('[data-testid="new-folder-error"]')!;
+      expect(field.compareDocumentPosition(errorEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      refusal = { status: 400, code: 'FS_NAME_INVALID', message: 'name must not start with a dot' };
+      await typeInto(host.querySelector<HTMLInputElement>('[data-testid="new-folder-name"]'), '.secret');
+      expect(newFolderErrors()).toEqual([]);
+      await act(async () => {
+        host
+          .querySelector('[data-testid="new-folder-form"]')!
+          .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      await flush();
+      expect(newFolderErrors()).toEqual(['name must not start with a dot']);
+      expect(dirErrors()).toEqual([]);
+      expect(toasts).toEqual([]);
+    });
   });
 
   it('[entity:create-project-page] state `directory-error`: the home-workspace refusals PROJECT_PATH_OUTSIDE_HOME / PROJECT_PATH_IS_HOME stand inline under the list', async () => {
@@ -510,5 +633,100 @@ describe('create-project-page (/create-project)', () => {
     await act(async () => release({ status: 201, body: { projectId: 'fresh' } }));
     await flush();
     expect(nav.hrefs).toEqual(['/p/fresh/']);
+  });
+});
+
+describe('directory-browse window (M26 `m26ui01`, 2.1.134): start, boundary and relative result', () => {
+  const project = '/work/proj';
+  const listed = (p: string) => ({
+    path: p,
+    boundary: project,
+    parent: p === project ? null : p.slice(0, p.lastIndexOf('/')),
+    entries: p === project ? [{ name: 'pages', path: `${project}/pages` }] : [],
+  });
+
+  async function renderList(props: Parameters<typeof DirectoryList>[0]) {
+    await act(async () => {
+      root.render(createElement(DirectoryList, props));
+    });
+    await flush();
+  }
+
+  it('[ac:m26-directory-browse-up-disabled-at-project] [section:m26ui01] the list of the window passes the project directory as `boundary` and going up is disabled in the project directory', async () => {
+    fsAnswer = (url) => {
+      const m = url.match(/\?path=([^&]*)/);
+      return { status: 200, body: listed(m ? decodeURIComponent(m[1]!) : project) };
+    };
+    await renderList({ initialPath: startPathOf(project, 'pages'), boundary: project });
+    expect(requests[0]!.url).toBe(
+      `/api/workspace/fs?path=${encodeURIComponent(`${project}/pages`)}&boundary=${encodeURIComponent(project)}`,
+    );
+    expect(selectedDir()).toBe(`${project}/pages`);
+    expect(upButton()!.disabled).toBe(false);
+    await click(upButton());
+    expect(selectedDir()).toBe(project);
+    expect(upButton()!.disabled).toBe(true);
+    expect(requests.every((r) => r.url.includes(`boundary=${encodeURIComponent(project)}`))).toBe(true);
+  });
+
+  it('[ac:m26-directory-browse-up-disabled-at-project] [section:m26ui01] a start directory that cannot be listed falls back to the project directory, the refusal kept under the list', async () => {
+    fsAnswer = (url) => {
+      const m = url.match(/\?path=([^&]*)/);
+      const p = m ? decodeURIComponent(m[1]!) : project;
+      return p === project
+        ? { status: 200, body: listed(project) }
+        : { status: 400, body: { error: { code: 'VALIDATION', message: `directory does not exist: ${p}` } } };
+    };
+    await renderList({ initialPath: `${project}/gone`, boundary: project });
+    expect(selectedDir()).toBe(project);
+    expect(dirErrors()).toEqual([`directory does not exist: ${project}/gone`]);
+    expect(upButton()!.disabled).toBe(true);
+  });
+
+  it('[ac:m26-directory-browse-returns-relative-dir] [section:m26ui01] the window starts in the row\'s `dir` resolved against the project directory (the project directory for an empty one) and returns the choice relative to it, `.` for the project directory', () => {
+    expect(startPathOf(project, '')).toBe(project);
+    expect(startPathOf(project, '.')).toBe(project);
+    expect(startPathOf(project, './pages/')).toBe(`${project}/pages`);
+    expect(startPathOf(project, 'docs/specs')).toBe(`${project}/docs/specs`);
+
+    expect(toProjectRelative(project, project)).toBe('.');
+    expect(toProjectRelative(project, `${project}/pages`)).toBe('pages');
+    expect(toProjectRelative(project, `${project}/docs/specs`)).toBe('docs/specs');
+    expect(toProjectRelative(project, '/work/project-two')).toBeNull();
+    expect(toProjectRelative(project, '/work')).toBeNull();
+  });
+
+  it('[section:m26ui01] a failed read of the project directory keeps the window closed with the error under the field, and the next Browse… asks again and opens it', async () => {
+    fsAnswer = (url) => {
+      const m = url.match(/\?path=([^&]*)/);
+      return { status: 200, body: listed(m ? decodeURIComponent(m[1]!) : project) };
+    };
+    let metaCalls = 0;
+    postAnswer = async () => {
+      metaCalls += 1;
+      return metaCalls === 1
+        ? { status: 500, body: { error: { code: 'INTERNAL', message: 'boom' } } }
+        : { status: 200, body: { cwd: project } };
+    };
+    await act(async () => {
+      root.render(createElement(PathControl, { value: '', set: () => {}, disabled: false, label: 'Directory' }));
+    });
+    await flush();
+    const metaRequests = () => requests.filter((r) => r.url.endsWith('/meta'));
+    const useThisFolder = () =>
+      Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Use this folder') ?? null;
+
+    await click(button('Browse…'));
+    expect(metaRequests()).toHaveLength(1);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not determine the project directory — try again.');
+    expect(useThisFolder()).toBeNull();
+
+    await click(button('Browse…'));
+    expect(metaRequests()).toHaveLength(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(useThisFolder()).not.toBeNull();
+    expect(
+      requests.some((r) => r.url.startsWith('/api/workspace/fs') && r.url.includes(`boundary=${encodeURIComponent(project)}`)),
+    ).toBe(true);
   });
 });

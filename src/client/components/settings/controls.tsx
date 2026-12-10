@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { DirectoryPickerModal } from '../DirectoryPickerModal.js';
+import { DirectoryPickerModal, toProjectRelative } from '../DirectoryPickerModal.js';
+import { normPath } from '../DirectoryList.js';
+import { apiFetch } from '../../lib/api-core.js';
 import { parseLines, type ElementContext, type SettingsElementDecl } from './registry.js';
 
 /**
@@ -229,8 +231,13 @@ function LinesControl({
 
 /**
  * `path`: a cwd-relative directory. Typing works; "Browse…" opens the shared
- * `directory-browse` picker in relative mode, which refuses a folder outside the
- * project.
+ * `directory-browse` window (M26 `m26ui01`).
+ *
+ * 2.1.134: the window starts in the field's current `dir` resolved against the
+ * project directory (the project directory itself for an empty value, e.g. a
+ * new row), its boundary is the project directory — going up stops there, the
+ * server refuses anything above — and its result is the chosen directory
+ * relative to the project directory (`.` for the project directory itself).
  */
 export function PathControl({
   value,
@@ -247,6 +254,42 @@ export function PathControl({
   readOnlyText?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [projectCwd, setProjectCwd] = useState<string | null>(null);
+  const [metaError, setMetaError] = useState<string | null>(null);
+  const [loadingMeta, setLoadingMeta] = useState(false);
+
+  // The project directory (project-scoped `GET /api/meta`), read on every
+  // "Browse…" click: a failure leaves the window closed with the error under
+  // the field, and the next click asks again.
+  async function browse(): Promise<void> {
+    setMetaError(null);
+    setLoadingMeta(true);
+    let cwd: string | null = null;
+    try {
+      const r = await apiFetch('/api/meta');
+      const body = r.ok ? ((await r.json().catch(() => null)) as { cwd?: string } | null) : null;
+      cwd = body?.cwd ?? null;
+    } catch {
+      cwd = null;
+    }
+    setLoadingMeta(false);
+    if (cwd) {
+      setProjectCwd(cwd);
+      setOpen(true);
+    } else {
+      setOpen(false);
+      setMetaError('Could not determine the project directory — try again.');
+    }
+  }
+
+  function select(absPath: string, boundary: string | null): string | null {
+    // Relative to the canonical project directory the server listed against.
+    const rel = toProjectRelative(boundary ?? projectCwd ?? '', absPath);
+    if (rel == null) return 'Selected folder is outside the project directory. Pick a folder inside it.';
+    set(rel);
+    return null;
+  }
+
   return (
     <>
       <div className="flex items-center gap-2">
@@ -254,7 +297,10 @@ export function PathControl({
           type="text"
           value={value}
           readOnly={readOnlyText}
-          onChange={(e) => set(e.target.value)}
+          onChange={(e) => {
+            setMetaError(null);
+            set(e.target.value);
+          }}
           disabled={disabled}
           className="w-full rounded-md px-3 py-1.5 text-[13px] font-mono"
           style={readOnlyText ? { ...inputStyle, opacity: 0.85 } : inputStyle}
@@ -262,23 +308,40 @@ export function PathControl({
         />
         <button
           type="button"
-          onClick={() => setOpen(true)}
-          disabled={disabled}
+          onClick={() => {
+            void browse();
+          }}
+          disabled={disabled || loadingMeta}
           className="shrink-0 rounded-md px-3 py-1.5 text-[12px] font-medium disabled:opacity-50"
           style={{ border: '1px solid var(--c-hair)', color: 'var(--c-ink)' }}
         >
           Browse…
         </button>
       </div>
-      <DirectoryPickerModal
-        open={open}
-        onClose={() => setOpen(false)}
-        mode="relative"
-        onSelect={set}
-        title={`Choose ${label.toLowerCase()}`}
-      />
+      {metaError ? (
+        <div role="alert" className="text-[12px]" style={{ color: '#dc2626' }}>
+          {metaError}
+        </div>
+      ) : null}
+      {open && projectCwd ? (
+        <DirectoryPickerModal
+          open={open}
+          onClose={() => setOpen(false)}
+          startPath={startPathOf(projectCwd, value)}
+          boundary={projectCwd}
+          onSelect={select}
+          title={`Choose ${label.toLowerCase()}`}
+        />
+      ) : null}
     </>
   );
+}
+
+/** The field's `dir` resolved against the project directory; empty or `.` → the project directory. */
+export function startPathOf(projectCwd: string, dir: string): string {
+  const rel = dir.trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/\/+$/, '');
+  if (rel === '' || rel === '.') return projectCwd;
+  return `${normPath(projectCwd)}/${rel}`;
 }
 
 function Counter({ value, max }: { value: unknown; max?: number }) {

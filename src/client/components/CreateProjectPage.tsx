@@ -33,9 +33,18 @@ import { useProjectTypes } from '../hooks/useProjectTypes.js';
  * returns to the cards); a slug outside the registry is ignored — the page acts
  * as without the parameter. Until the type list arrives, `types-loading` holds.
  *
+ * 2.1.134 — the list's boundary is the server's: the listing carries the
+ * boundary in force and `parent: null` on it, so going up is disabled there
+ * (at the workspace home in a workspace with one; no boundary in a registry
+ * workspace). The page computes no boundary and passes none. The list's
+ * `New folder` creates a directory in the current one and selects it; its
+ * errors stand under the name field, not in `directory-error`.
+ *
  * States: `types-loading`, `types-error` (New project shows an error with a
  * retry, Add existing directory keeps working), `directory-error` (inline under
- * the list, the type choice kept), `wrong-path` (the registration refused the
+ * the list, the type choice kept — ENOENT/EACCES, the listing refusal
+ * `FS_PATH_OUTSIDE_BOUNDARY`, the registration's `PROJECT_PATH_*` and
+ * `PROJECT_NESTED`), `wrong-path` (the registration refused the
  * directory for the chosen path — a switch to the other path, the directory
  * kept selected), `submitting`.
  */
