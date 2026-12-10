@@ -48,6 +48,8 @@ import { markBriefImplementedCommand } from './c4s/commands/mark-brief-implement
 import { createPlanCommand } from './c4s/commands/create-plan.js';
 import { runWorkflowCommand } from './c4s/commands/run-workflow.js';
 import { stopWorkflowCommand } from './c4s/commands/stop-workflow.js';
+import { runOverviewCommand } from './c4s/commands/run-overview.js';
+import { runDiffCommand } from './c4s/commands/run-diff.js';
 import { listSkillsCommand } from './c4s/commands/list-skills.js';
 import { loadSkillFileCommand } from './c4s/commands/load-skill-file.js';
 import { installSkillsCommand } from './c4s/commands/install-skills.js';
@@ -121,6 +123,9 @@ const COMMANDS: CliCommandContribution[] = [
   // workflow of the registry; the `cli` channel of `run_workflow` / `stop_workflow`.
   runWorkflowCommand,
   stopWorkflowCommand,
+  // 2.1.134 (M66) — the overview and the diff of a run, read from the terminal.
+  runOverviewCommand,
+  runDiffCommand,
   listSkillsCommand,
   loadSkillFileCommand,
   installSkillsCommand,
@@ -438,6 +443,27 @@ Workflow runs (M66 — server-delegating; the engine's start and stop, shared by
                                     reads interrupted; resume with run-workflow --resume). A run
                                     without a loop in process comes back unchanged. Prints
                                     { id, state } — the state at the moment of the answer
+  run-overview <id> [--scope <instance path>]... [--stat]
+                                    the overview of the run (GET /api/workflow-runs/:id?view=operation,
+                                    always the operation's projection, never the screen's view):
+                                    the header (with --scope only id, state, cursor) and nodes[] in
+                                    execution order with path, status, size and the content (result,
+                                    findings, items), always truncated. --stat: the instance rows
+                                    alone, with status and size, no result — read it before a scope.
+                                    --scope repeats, at most MAX_ANCHORS_PER_CALL prefixes; an empty
+                                    value or a longer list is INVALID_ARGUMENT, a prefix naming no
+                                    instance SCOPE_NOT_FOUND. A cut answer carries truncationHint, a
+                                    runnable c4s run-overview <id> --scope … call
+  run-diff <id> [--scope <instance path>] [--stat] [--from-path <file>]
+                                    the diff of the run, or of its instances in scope
+                                    (GET /api/workflow-runs/:id/diff): diff, files[] (path, status,
+                                    from, additions, deletions), truncated, nextPath. --stat: files[]
+                                    alone; --from-path continues a cut answer from its nextPath.
+                                    --scope is given once
+    The scope rule of both: an instance is in scope when its path equals the prefix or
+    continues it with / or [ — 'waves[0]' covers 'waves[0]/units[2]',
+    but 'stages[1]' does not cover 'stages[10]' and 'review' does not cover 'reviewOn'.
+    Quote the prefix in the shell: --scope 'waves[0]/units[2]'
 
 Skills registry (M37 — server-delegating; the project's skills, served from memory, never a disk path):
   list-skills [--context-type chat|brief|patch|ask]

@@ -217,6 +217,9 @@ export type CliErrorCode =
   | 'WORKFLOW_SETTING_INVALID'
   | 'WORKFLOW_RUN_UNSUPPORTED'
   | 'WORKFLOW_INPUT_NOT_FOUND'
+  // 2.1.134 (M66) — `c4s run-overview` / `c4s run-diff`: a `--scope` that names
+  // no instance of the run (HTTP 404 of the engine's routes), passed through 1:1.
+  | 'SCOPE_NOT_FOUND'
   // 2.1.114 M66 — `c4s run-workflow`. The command's own (argv: no Workflow
   // project without `--resume`; a project, an artifact, `--input-project`,
   // `--set`, `--draft`, `--release-sha` or `--new` with `--resume`; `--draft`

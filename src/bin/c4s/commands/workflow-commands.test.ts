@@ -27,6 +27,8 @@ import {
   writeRunWorkflowFailure,
 } from './run-workflow.js';
 import { runStopWorkflow, stopWorkflowCommand } from './stop-workflow.js';
+import { runOverviewCommand, runRunOverview, toCliOverviewHint } from './run-overview.js';
+import { runDiffCommand, runRunDiff } from './run-diff.js';
 
 const CONFIG = {
   name: 'spec-project',
@@ -54,6 +56,8 @@ describe('c4s run-workflow / stop-workflow', () => {
   let stopReply: { status: number; body: unknown };
   /** Called on every `GET /workflow-runs/:id`, before it is answered. */
   let onDetailRead: (() => void) | null;
+  /** The HTTP status of `GET /workflow-runs/:id` (an error body goes in `details`). */
+  let detailStatus: number;
 
   beforeEach(async () => {
     registryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-wf-registry-'));
@@ -67,6 +71,7 @@ describe('c4s run-workflow / stop-workflow', () => {
     details = [{ state: 'running', threadId: 'wf-thread-1' }];
     stopReply = { status: 200, body: { data: { id: 'silnik-workflow', state: 'running' } } };
     onDetailRead = null;
+    detailStatus = 200;
     server = http.createServer((req, res) => {
       const url = req.url ?? '';
       res.setHeader('content-type', 'application/json');
@@ -81,9 +86,9 @@ describe('c4s run-workflow / stop-workflow', () => {
         }
         if (req.method === 'GET' && /\/workflow-runs\/[^/]+$/.test(url)) {
           onDetailRead?.();
-          res.statusCode = 200;
+          res.statusCode = detailStatus;
           const next = details.length > 1 ? details.shift() : details[0];
-          return res.end(JSON.stringify({ data: next }));
+          return res.end(JSON.stringify(detailStatus === 200 ? { data: next } : next));
         }
         res.statusCode = status;
         res.end(JSON.stringify(reply));
@@ -501,6 +506,167 @@ describe('c4s run-workflow / stop-workflow', () => {
       expect(CATALOG.require('stop_workflow').channels.cli.kind).toBe('direct');
       expect(validateCommandContributions([stopWorkflowCommand], (n) => CATALOG.has(n))).toEqual([]);
       expect(stopWorkflowCommand.errorCodes).toContain('WORKFLOW_RUN_NOT_FOUND');
+    });
+  });
+
+  /**
+   * 2.1.134 — cli-commands `run-overview` and `run-diff`: the terminal's reads
+   * of a run, over the engine's routes `GET /api/workflow-runs/:id?view=operation`
+   * and `GET /api/workflow-runs/:id/diff`.
+   */
+  const overviewArgs = (...argv: string[]) => parseArgs(['run-overview', ...argv, '--project', projectId, '--workspace', 'default']);
+  const diffArgs = (...argv: string[]) => parseArgs(['run-diff', ...argv, '--project', projectId, '--workspace', 'default']);
+  const queryOf = (url: string) => new URL(url, 'http://x').searchParams;
+
+  describe('[entity:run-overview] c4s run-overview', () => {
+    it('[entity:run-overview] ONE GET /api/workflow-runs/:id, always with view=operation; it prints the projection as answered', async () => {
+      const overview = { id: 'silnik-workflow', state: 'waiting', cursor: 'gate', nodes: [{ path: 'planner', status: 'done', size: 12 }], truncated: false };
+      details = [overview];
+      await runRunOverview(overviewArgs('silnik-workflow'));
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.method).toBe('GET');
+      const url = new URL(seen[0]!.url, 'http://x');
+      expect(url.pathname).toBe(`${runsUrl()}/silnik-workflow`);
+      expect([...url.searchParams.entries()]).toEqual([['view', 'operation']]);
+      expect(printed()).toEqual(overview);
+    });
+
+    it('[ac:ac-c4s-run-overview-stat-zwraca-instancj] `c4s run-overview --stat` asks for stat=true and prints the instance rows without `result`', async () => {
+      details = [{ id: 'r', state: 'done', cursor: null, nodes: [{ path: 'planner', status: 'done', size: 120 }, { path: 'stages[0]', status: 'done', size: 40 }], truncated: false }];
+      await runRunOverview(overviewArgs('--stat', 'r'));
+      const q = queryOf(seen[0]!.url);
+      expect(q.get('view')).toBe('operation');
+      expect(q.get('stat')).toBe('true');
+      expect(q.getAll('scope')).toEqual([]);
+      const nodes = printed().nodes as Array<Record<string, unknown>>;
+      expect(nodes.map((n) => n.path)).toEqual(['planner', 'stages[0]']);
+      for (const n of nodes) {
+        expect(n).not.toHaveProperty('result');
+        expect(n).toHaveProperty('status');
+        expect(n).toHaveProperty('size');
+      }
+      // `--stat=false` leaves the parameter absent; another value is refused before the server.
+      seen = [];
+      await runRunOverview(overviewArgs('r', '--stat=false'));
+      expect(queryOf(seen[0]!.url).has('stat')).toBe(false);
+      seen = [];
+      const bad = await runRunOverview(overviewArgs('r', '--stat=maybe')).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect((bad as CliError).code).toBe('INVALID_ARGS');
+      expect(seen).toEqual([]);
+    });
+
+    it('[entity:run-overview] --scope repeats: every prefix travels as a repeated `scope`, in order and as written (an empty one included — the server judges it)', async () => {
+      details = [{ id: 'r', state: 'running', cursor: 'waves[0]/units[3]', nodes: [], truncated: false }];
+      await runRunOverview(overviewArgs('r', '--scope', 'waves[0]/units[2]', '--scope', 'waves[0]/units[3]'));
+      expect(queryOf(seen[0]!.url).getAll('scope')).toEqual(['waves[0]/units[2]', 'waves[0]/units[3]']);
+      seen = [];
+      await runRunOverview(overviewArgs('r', '--scope='));
+      expect(queryOf(seen[0]!.url).getAll('scope')).toEqual(['']);
+    });
+
+    it('[entity:run-overview] a cut answer carries truncationHint as a runnable `c4s run-overview <id> --scope …` call, not the REST call', async () => {
+      details = [
+        {
+          id: 'r',
+          state: 'done',
+          cursor: null,
+          nodes: [{ path: 'a', status: 'done', size: 9000, truncated: true }],
+          truncated: true,
+          truncationHint:
+            'The content of 2 instance(s) was left out over the response budget; their rows carry `truncated: true`. Read them on with `GET /api/workflow-runs/r?view=operation&scope=waves%5B0%5D%2Funits%5B2%5D&scope=b`.',
+        },
+      ];
+      await runRunOverview(overviewArgs('r'));
+      const out = printed();
+      expect(out.truncated).toBe(true);
+      expect(out.truncationHint).toBe(
+        "The content of 2 instance(s) was left out over the response budget; their rows carry `truncated: true`. Read them on with `c4s run-overview r --scope 'waves[0]/units[2]' --scope 'b'`.",
+      );
+      expect(toCliOverviewHint('Read them on with `GET /api/workflow-runs/r?view=operation&stat=true&scope=stages%5B10%5D`.')).toBe(
+        "Read them on with `c4s run-overview r --stat --scope 'stages[10]'`.",
+      );
+    });
+
+    it('[entity:run-overview] the server\'s refusals pass through 1:1; no id or two ids are INVALID_ARGS before the server', async () => {
+      for (const [code, httpStatus] of [['SCOPE_NOT_FOUND', 404], ['INVALID_ARGUMENT', 400], ['WORKFLOW_RUN_NOT_FOUND', 404]] as const) {
+        detailStatus = httpStatus;
+        details = [{ error: { code, message: `refused ${code}` } }];
+        const err = await runRunOverview(overviewArgs('r', '--scope', 'nope')).then(
+          () => null,
+          (e: unknown) => e,
+        );
+        expect((err as CliError).code, code).toBe(code);
+        expect(stdout, code).toBe('');
+      }
+      for (const argv of [[], ['a', 'b']]) {
+        const bad = await runRunOverview(overviewArgs(...argv)).then(
+          () => null,
+          (e: unknown) => e,
+        );
+        expect((bad as CliError).code, argv.join(' ')).toBe('INVALID_ARGS');
+      }
+    });
+
+    it('[entity:run-overview] takes --scope and --stat only; server-delegating; SCOPE_NOT_FOUND exits 1', () => {
+      expect(runOverviewCommand.flags).toEqual(['scope', 'stat']);
+      expect(() => assertKnownFlags(overviewArgs('r', '--from-path', 'x'), runOverviewCommand)).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
+      expect(runOverviewCommand.executionMode).toBe('server-delegating');
+      registerCoreOperations();
+      expect(validateCommandContributions([runOverviewCommand, runDiffCommand], (n) => CATALOG.has(n))).toEqual([]);
+      expect(runOverviewCommand.errorCodes).toEqual(expect.arrayContaining(['SCOPE_NOT_FOUND', 'INVALID_ARGUMENT', 'WORKFLOW_RUN_NOT_FOUND']));
+      expect(codeToExit('SCOPE_NOT_FOUND')).toBe(1);
+    });
+  });
+
+  describe('[entity:run-diff] c4s run-diff', () => {
+    it('[entity:run-diff] ONE GET /api/workflow-runs/:id/diff with scope, stat and fromPath; it prints the payload as answered', async () => {
+      status = 200;
+      reply = { data: { files: [{ path: 'src/a.ts', status: 'modified', additions: 3, deletions: 1 }], truncated: false } };
+      await runRunDiff(diffArgs('silnik-workflow', '--scope', 'waves[0]/units[2]', '--stat'));
+      expect(seen).toHaveLength(1);
+      const url = new URL(seen[0]!.url, 'http://x');
+      expect(url.pathname).toBe(`${runsUrl()}/silnik-workflow/diff`);
+      expect(Object.fromEntries(url.searchParams)).toEqual({ scope: 'waves[0]/units[2]', stat: 'true' });
+      expect(printed()).toEqual({ files: [{ path: 'src/a.ts', status: 'modified', additions: 3, deletions: 1 }], truncated: false });
+
+      seen = [];
+      await runRunDiff(diffArgs('silnik-workflow', '--from-path', 'src/b.ts'));
+      expect(Object.fromEntries(queryOf(seen[0]!.url))).toEqual({ fromPath: 'src/b.ts' });
+      seen = [];
+      await runRunDiff(diffArgs('silnik-workflow'));
+      expect([...queryOf(seen[0]!.url).keys()]).toEqual([]);
+    });
+
+    it('[entity:run-diff] --scope and --from-path are given once: a repetition is INVALID_ARGUMENT before the server; SCOPE_NOT_FOUND passes through', async () => {
+      for (const argv of [['--scope', 'a', '--scope', 'b'], ['--from-path', 'x', '--from-path', 'y']]) {
+        const err = await runRunDiff(diffArgs('r', ...argv)).then(
+          () => null,
+          (e: unknown) => e,
+        );
+        expect((err as CliError).code, argv.join(' ')).toBe('INVALID_ARGUMENT');
+      }
+      expect(seen).toEqual([]);
+      status = 404;
+      reply = { error: { code: 'SCOPE_NOT_FOUND', message: 'no instance' } };
+      const err = await runRunDiff(diffArgs('r', '--scope', 'stages[10]')).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect((err as CliError).code).toBe('SCOPE_NOT_FOUND');
+      expect(stdout).toBe('');
+    });
+
+    it('[entity:run-diff] takes --scope, --stat and --from-path; the help states the segment-boundary rule with examples', () => {
+      expect(runDiffCommand.flags).toEqual(['scope', 'stat', 'from-path']);
+      expect(() => assertKnownFlags(diffArgs('r', '--range', '1'), runDiffCommand)).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
+      const bin = fs.readFileSync(new URL('../../c4s.ts', import.meta.url), 'utf8');
+      expect(bin).toContain('run-overview <id> [--scope <instance path>]... [--stat]');
+      expect(bin).toContain('run-diff <id> [--scope <instance path>] [--stat] [--from-path <file>]');
+      expect(bin).toContain("'stages[1]' does not cover 'stages[10]'");
+      expect(bin).toContain("'review' does not cover 'reviewOn'");
     });
   });
 });
