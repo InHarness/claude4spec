@@ -52,6 +52,20 @@
  *
  * The run file carries no thread id and no commit SHA (M66 `h1ln6guh`). After
  * a server restart every `context-agent` instance starts in a fresh sub-thread.
+ *
+ * 2.1.134 (M66 `vhzwphy5`, `0xhb15qq`): the loop alone writes the run file,
+ * through the content-write primitive — the record store of the
+ * `workflow-runs` root, taken from the project's live context at each write
+ * ({@link persistWorkflowRunFile}), so every write is an
+ * atomic swap with no visible temp file and reaches the interface as
+ * `file:changed` with the origin `server`. The walk moves synchronously, so
+ * the writes are queued in order ({@link write}) and the queue is drained
+ * ({@link flushWrites}) before anything reads the file from the disk — a
+ * turn of a context agent, a commit, the end of the run and its report — and
+ * before every read of the tree (a snapshot, the files to commit, the node
+ * precondition): no read of the tree runs while a write is in flight, so the
+ * primitive's hidden temp file never enters a snapshot. A root without a
+ * store (fixtures) is written at once, without the primitive.
  */
 import type { ImplementationCheck } from '../../shared/implementations.js';
 import type { ChatContextType } from '../../shared/entities.js';
@@ -111,6 +125,7 @@ import {
   readWorkflowRunFile,
   restartCursorIteration,
   serializeWorkflowRunFile,
+  persistWorkflowRunFile,
   workflowRunRelPath,
   writeWorkflowRunFile,
   type WorkflowRunsRoot,
@@ -294,8 +309,11 @@ export async function startWorkflowRun(
     // clone, the next Remote Run) starts from the run's last commit.
     const freshTree = admitted.start !== 'new' && (await workingLayerIsCommitted(admitted));
     const ctx = prepare(admitted, description, deps, memory, threadId, handle, freshTree);
+    // The file of a new run, or of an answer, is on disk before the start returns.
+    await flushWrites(ctx);
     memory.failures.delete(memory.key(repoRoot, id));
-    const ended = runLoop(ctx).then(async (end) => {
+    const ended = runLoop(ctx).then(async (loopEnd) => {
+      const end = await settledWrites(ctx, loopEnd);
       if (end.state === 'interrupted' && !end.stopped) memory.failures.set(memory.key(repoRoot, id), end.error);
       return { end, report: await exitReport(ctx, end) };
     });
@@ -613,6 +631,10 @@ interface RunCtx {
   agentChanged: boolean | null;
   /** The result line of every check since the run's last commit, for the body of the next commit. */
   checkLines: string[];
+  /** 2.1.134: the queued writes of the run file through the record store, in order ({@link write}). */
+  writes: Promise<void>;
+  /** The first queued write that failed, until {@link flushWrites} throws it. */
+  writeFailure: { error: unknown } | null;
 }
 
 /** M66 `4933sord`: the checkpoint — the stop marker and the workflow thread. */
@@ -676,6 +698,8 @@ function prepare(
     waitAnswer: null,
     agentChanged: admitted.start === 'new' ? false : null,
     checkLines: [],
+    writes: Promise.resolve(),
+    writeFailure: null,
   };
   ctx.walk.onTransition = (f) => write(ctx, f);
   ctx.walk.beforeNode = () => checkpoint(ctx);
@@ -763,8 +787,48 @@ function log(ctx: RunCtx, message: string, err?: unknown): void {
   ctx.deps.log?.(`workflow run ${ctx.id}: ${message}`, err);
 }
 
+/**
+ * The loop's write of the run file (M66 `vhzwphy5`). In a project context, a
+ * copy of the file as it is now is queued behind the earlier writes and goes
+ * through the record store the project's live context holds at that write
+ * (M42 `544jcpq5`, origin `server`) — never one kept from the start, since
+ * the run outlives a rebuilt context; a failure is kept for
+ * {@link flushWrites}. Without a store resolver (fixtures) the file is
+ * written at once, without the primitive.
+ */
 function write(ctx: RunCtx, file: WorkflowRunFile): void {
-  writeWorkflowRunFile(ctx.runsRoot, file);
+  if (!ctx.runsRoot.storeOf) {
+    writeWorkflowRunFile(ctx.runsRoot, file);
+    return;
+  }
+  const copy = structuredClone(file);
+  ctx.writes = ctx.writes
+    .then(async () => {
+      await persistWorkflowRunFile(ctx.runsRoot, copy);
+    })
+    .catch((error: unknown) => {
+      ctx.writeFailure ??= { error };
+    });
+}
+
+/** Waits until every queued write of the run file has settled; throws the first that failed. */
+async function flushWrites(ctx: RunCtx): Promise<void> {
+  await ctx.writes;
+  const failure = ctx.writeFailure;
+  if (failure) {
+    ctx.writeFailure = null;
+    throw failure.error;
+  }
+}
+
+/** The end of the loop once its writes have settled; a write that failed makes it `interrupted`. */
+async function settledWrites(ctx: RunCtx, end: WorkflowRunEnd): Promise<WorkflowRunEnd> {
+  try {
+    await flushWrites(ctx);
+    return end;
+  } catch (err) {
+    return interrupted(ctx, err);
+  }
 }
 
 /**
@@ -878,7 +942,15 @@ async function commitWaiting(ctx: RunCtx, working: WorkflowRunFile): Promise<voi
 /** One commit of the run file's durable layer for its `waiting`; the error's text, or `null` when it went in. */
 async function tryCommitWaiting(ctx: RunCtx, working: WorkflowRunFile): Promise<string | null> {
   const w = working.waiting!;
+  // A failed write is no failed commit: it leaves the loop `interrupted` (`runLoop`), never `unclear-state`.
+  await flushWrites(ctx);
   write(ctx, durableLayer(working));
+  try {
+    await flushWrites(ctx);
+  } catch (err) {
+    write(ctx, working);
+    throw err;
+  }
   try {
     const result = await ctx.git.commitPaths(ctx.repoRoot, {
       paths: [scopeOf(ctx).runFile],
@@ -902,6 +974,8 @@ const NO_DECLARATION: Pick<WorkflowDeclaration, 'commitScope' | 'posture'> = {
 
 /** M66 `surkms5e`: the precondition of a node, or `waiting: unclear-state`; an answer to `unclear-state` skips it once. */
 async function nodePrecondition(ctx: RunCtx, at: WorkflowInstancePath): Promise<void> {
+  // No read of the tree while a write of the run file is in flight.
+  await flushWrites(ctx);
   if (ctx.acceptState) {
     ctx.acceptState = false;
     return;
@@ -918,6 +992,7 @@ async function nodePrecondition(ctx: RunCtx, at: WorkflowInstancePath): Promise<
 async function ensureTreeSnapshot(ctx: RunCtx, at: WorkflowInstancePath): Promise<void> {
   const file = ctx.walk.file;
   if (file.treeSnapshot) return;
+  await flushWrites(ctx);
   const taken = await takeTreeSnapshot(scopeOf(ctx), ctx.repoRoot, ctx.git);
   if (!taken.ok) throw new NodeWaiting('unclear-state', at, `The tree could not be read for its snapshot: ${taken.message}. Take the current tree and HEAD as expected?`);
   file.treeSnapshot = taken.snapshot;
@@ -926,6 +1001,7 @@ async function ensureTreeSnapshot(ctx: RunCtx, at: WorkflowInstancePath): Promis
 
 /** One node the walk stopped at, run to its next move. */
 async function runNode(ctx: RunCtx, step: Extract<WalkStep, { kind: 'node' }>): Promise<LoopStep> {
+  await flushWrites(ctx);
   const { at, nodeId, node } = step;
   if (node.type === 'wait') {
     // A `wait` node's answer kept over a repeated iteration (M66 `2cfcivj6`).
@@ -1019,10 +1095,14 @@ async function oneThread(
 ): Promise<{ result: WorkflowNodeResult | null } | { waiting: NodeWaiting }> {
   const pin: WorkflowStepPin = { runPath: ctx.runPath, node: nodeId, path: at };
   const scope = scopeOf(ctx);
-  // M66 `surkms5e`, `vhzwphy5`: the snapshot before every `context-agent` instance, in the working layer of the run file.
+  // M66 `surkms5e`, `vhzwphy5`: the snapshot before every `context-agent` instance, in the working layer of the run file;
+  // the writes queued before it (the instance's `attempt`) settle first, so no temp file of theirs is in it.
+  await flushWrites(ctx);
   const before = await scopeSnapshot(scope, ctx.repoRoot, ctx.git);
   ctx.walk.file.instanceSnapshot = { at, files: { ...before.files } };
   write(ctx, ctx.walk.file);
+  // The agent's tools read the run file: it is on disk before the turn.
+  await flushWrites(ctx);
   const key = workflowPinKey(ctx.repoRoot, pin);
   ctx.results.register(key, { pin, projectDir: ctx.wctx.projectDir, resultSchema: nodeResultSchema(ctx.walk.description, nodeId) });
   try {
@@ -1128,6 +1208,7 @@ export function agentThreadOpening(
  * node without plan mode belongs to its turn and enters the next commit.
  */
 async function postureAfterAgent(ctx: RunCtx, node: AgentNode, before: ScopeSnapshot): Promise<string | null> {
+  await flushWrites(ctx);
   const after = await scopeSnapshot(scopeOf(ctx), ctx.repoRoot, ctx.git);
   if (after.head !== before.head) return `A new commit appeared during the agent's turn: HEAD moved from ${before.head ?? 'unborn'} to ${after.head ?? 'unborn'}.`;
   const changes = snapshotChanges(before, after);
@@ -1227,6 +1308,7 @@ type CommitNode = Extract<WorkflowDescriptionNode, { type: 'commit' }>;
  * stay in the tree).
  */
 async function filesToCommit(ctx: RunCtx, at: WorkflowInstancePath, exceptKinds: readonly string[] = []): Promise<string[]> {
+  await flushWrites(ctx);
   const changed = await filesToCommitSince(ctx.walk.file.treeSnapshot ?? {}, scopeOf(ctx), ctx.wctx, exceptKinds, ctx.git);
   if (!changed.ok) throw new NodeWaiting('unclear-state', at, `The tree could not be read at ${at}: ${changed.message}. Take the current tree and HEAD as expected?`);
   return changed.paths;
@@ -1267,6 +1349,7 @@ async function runCommitNode(ctx: RunCtx, at: WorkflowInstancePath, node: Commit
   }
   ctx.agentChanged = false;
   ctx.checkLines = [];
+  await flushWrites(ctx);
   const taken = await takeTreeSnapshot(scope, ctx.repoRoot, ctx.git);
   if (taken.ok) {
     walk.file.treeSnapshot = taken.snapshot;
@@ -1284,6 +1367,8 @@ async function loopCommit(
   at: WorkflowInstancePath,
   opts: { paths: string[]; exclude?: string[]; subject: string; body: string; trailers: Record<string, string> },
 ): Promise<string | null> {
+  // The commit takes the run file from the disk: every queued write first.
+  await flushWrites(ctx);
   const result = await ctx.git.commitPaths(ctx.repoRoot, opts);
   if (result.status === 'committed') return result.sha;
   if (result.status === 'nothing-to-commit') {

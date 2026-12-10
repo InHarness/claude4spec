@@ -95,7 +95,11 @@ import { WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStar
  * The router decides nothing about a run: every refusal is the engine's
  * (`admitWorkflowStart`, M66 `1rjdg8u6`), thrown before the loop begins, with
  * its status — `409`, `422`, `404`, or a workflow's own status. The router
- * never writes the run file: the loop is its only writer.
+ * never writes the run file: the loop is its only writer, through the
+ * content-write primitive (M66 `vhzwphy5`, M42 `544jcpq5`) — every write an
+ * atomic swap, so a read here never sees a half-written file, and its change
+ * reaches the interface as `file:changed` with the origin `server`, which
+ * invalidates the run's queries keyed `(rootId, <id>.json)` (M66 `0xhb15qq`).
  */
 export interface WorkflowRunsRouterDeps {
   /** The root of the `workflow-runs` kind: where the run files are read. */
@@ -398,7 +402,8 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
         const file = readWorkflowRunFile(deps.runsRoot, started.id);
         if (file) state = stateOf(file, repoRootOf(await describer()(file)));
       } catch {
-        // The loop writes the file; a read racing its write says nothing about the order.
+        // The loop writes the file through the primitive (an atomic swap); a read racing its
+        // next write sees the file before or after it, and says nothing about the order.
       }
       // 2.1.114 (dto `workflow-run-started-response`): the workflow thread the start made sure of.
       const body: WorkflowRunStartResponse = { id: started.id, threadId: started.threadId, state };

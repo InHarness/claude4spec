@@ -476,6 +476,9 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       // for one call, without waiting — the code project's agent reads a declared
       // spec project's briefs and delta through it; no build, no activation.
       withReleasedContext: (id, call) => cache.withReleasedContext(id, call),
+      // 2.1.134 (M66 `vhzwphy5`): the READY context of a project now, without waiting — the
+      // workflow loop writes its run file through the record store of the current context.
+      liveContext: (id) => cache.getLive(id),
       onContextConfigChanged: (opts) => cache.invalidate(project.id, opts),
       // 2.1.9 (M52 `1v62dbhb`): a provider's context, on request, from this cache
       // — the `project-exposed` source of a consumer holds no handle of its own.

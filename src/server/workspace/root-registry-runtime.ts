@@ -28,6 +28,8 @@ import { RecordStore, RecordPathError } from '../fs/record-store.js';
 import { bytesAdapter, markdownAdapter, type MarkdownRecord } from '../fs/record-adapters.js';
 import { rootDirAbs, type RegistryRoot, type RootRegistry } from '../roots/registry.js';
 import { GITIGNORE_EXCLUSION, namespaceExclusions, type RootNamespace } from '../roots/namespace.js';
+import { WORKFLOW_RUNS_KIND } from '../../shared/workflow-runs.js';
+import { workflowRunFileAdapter, type WorkflowRunFileStore } from '../workflows/run-file.js';
 
 /**
  * 2.1.8 — the build hook of the L13 implementor (M02), run by M31 while a
@@ -101,6 +103,14 @@ export interface MountedRegistry {
    * of a `brief_implementation` thread write.
    */
   byteStoreByRootId: Map<string, ByteRecordMount>;
+  /**
+   * 2.1.134 — every root of kind `workflow-runs` → its M42 record store with
+   * the json format, bound to the context's registrar and the root's source
+   * (M66 `vhzwphy5`, `0funew1v`): the primitive through which the loop alone
+   * writes the run file, so its change reaches the interface as `file:changed`
+   * with the origin `server`.
+   */
+  runFileStoreByRootId: Map<string, WorkflowRunFileStore>;
 }
 
 /**
@@ -186,6 +196,7 @@ export async function mountRegistryRoots(opts: {
     serializerByRootId: new Map(),
     namespaceByRootId: new Map(),
     byteStoreByRootId: new Map(),
+    runFileStoreByRootId: new Map(),
   };
   for (const root of registry.list()) {
     // The acceptance requirements of the reactions the kind selects come first:
@@ -221,6 +232,15 @@ export async function mountRegistryRoots(opts: {
         store: byteRecordStore(w, source, abs),
         inNamespace: (relPath) => !namespace.excludes(relPath, false),
       });
+    }
+    // M66 `vhzwphy5`, `0funew1v`: the loop writes the run file through the
+    // primitive, bound to this context's registrar and the root's source — by
+    // the root's kind, never its id.
+    if (root.kind === WORKFLOW_RUNS_KIND) {
+      out.runFileStoreByRootId.set(
+        root.id,
+        new RecordStore({ registrar: w, source, dir: abs, adapter: workflowRunFileAdapter }),
+      );
     }
 
     // 2. the root's file store: the primitive for every kind with markdown

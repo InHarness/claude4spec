@@ -7,8 +7,16 @@
  * root registry BY KIND ({@link workflowRunsRoot}) — never from a directory
  * literal or the root's id (M66 `0funew1v`, no-hardcode assert).
  *
- * The loop is the file's only writer (`zapis: nie`): it writes it here,
- * outside every facade. The file never carries a thread id or a commit SHA
+ * The loop is the file's only writer (`zapis: nie`): no generic content
+ * operation writes it, and the loop writes it outside every facade, through
+ * the content-write primitive (M42 `544jcpq5`) — the record store of the
+ * `workflow-runs` root, built in the project context with the json format
+ * ({@link workflowRunFileAdapter}). Its commit point is the atomic swap, its
+ * temp file is hidden and gives no event, and its change reaches the
+ * interface as `file:changed` with the origin `server` (2.1.134, M66
+ * `vhzwphy5`, `0funew1v`, `0xhb15qq`; {@link persistWorkflowRunFile}).
+ * Fixtures without a project context write through
+ * {@link writeWorkflowRunFile}, the variant without the store. The file never carries a thread id or a commit SHA
  * beside `baseSha` and the description's marker (M66 `h1ln6guh`, `anmj4ion`):
  * the parser drops any key outside the shape, and the serializer writes only
  * the shape.
@@ -33,6 +41,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { rootDirAbs, type RootRegistry } from '../roots/registry.js';
+import { jsonAdapter, type RecordFormatAdapter } from '../fs/record-adapters.js';
+import type { RecordStore } from '../fs/record-store.js';
 import {
   WORKFLOW_NODE_INSTANCE_STATUSES,
   WORKFLOW_RUNS_KIND,
@@ -86,21 +96,65 @@ export class WorkflowRunUnsupportedError extends Error {
 
 // ── place and id ──────────────────────────────────────────────────────────────
 
-/** The root of the `workflow-runs` kind as the engine consumes it: its registry id and its absolute directory. */
+/**
+ * 2.1.134 (M42 `544jcpq5`): the record store of a `workflow-runs` root — the
+ * content-write primitive over the root's directory and source, bound to the
+ * project context's registrar.
+ */
+export type WorkflowRunFileStore = RecordStore<WorkflowRunFile>;
+
+/**
+ * The record store of a `workflow-runs` root by its id, resolved ON EVERY
+ * WRITE from the project's current, live context — never kept for a run's
+ * lifetime: a run outlives the context it started in, and a store bound to a
+ * disposed context's registrar would turn every later write into an external
+ * change. `undefined` when no live context holds one.
+ */
+export type WorkflowRunFileStoreResolver = (rootId: string) => WorkflowRunFileStore | undefined;
+
+/**
+ * The root of the `workflow-runs` kind as the engine consumes it: its registry
+ * id, its absolute directory and, in a project context, how its record store
+ * is found at the moment of a write (absent in fixtures — the file is then
+ * written without the primitive).
+ */
 export interface WorkflowRunsRoot {
   readonly rootId: string;
   readonly dir: string;
+  /** The root's record store as the live context holds it NOW; called per write. */
+  readonly storeOf?: () => WorkflowRunFileStore | undefined;
 }
 
 /**
  * The {@link WorkflowRunsRoot} of a project: the registry's single root of the
- * `workflow-runs` kind, its `dir` resolved against the project directory;
- * `null` when the registry holds none.
+ * `workflow-runs` kind, its `dir` resolved against the project directory, and,
+ * with `storeFor`, the resolver of its record store; `null` when the registry
+ * holds none.
  */
-export function workflowRunsRoot(projectDir: string, roots: Pick<RootRegistry, 'byKind'>): WorkflowRunsRoot | null {
+export function workflowRunsRoot(
+  projectDir: string,
+  roots: Pick<RootRegistry, 'byKind'>,
+  storeFor?: WorkflowRunFileStoreResolver,
+): WorkflowRunsRoot | null {
   const root = roots.byKind(WORKFLOW_RUNS_KIND)[0];
-  return root ? { rootId: root.id, dir: rootDirAbs(projectDir, root) } : null;
+  if (!root) return null;
+  const rootId = root.id;
+  return { rootId, dir: rootDirAbs(projectDir, root), ...(storeFor ? { storeOf: () => storeFor(rootId) } : {}) };
 }
+
+/**
+ * 2.1.134 (M42 `544jcpq5`): the format adapter of the run file's record store —
+ * the json format, with {@link jsonAdapter}'s hash and decoding, and the run
+ * file's own canonical serializer, so the file keeps the key order of the
+ * snippet `plik-przebiegu-workflow` instead of a sorted one.
+ */
+export const workflowRunFileAdapter: RecordFormatAdapter<WorkflowRunFile> = {
+  format: 'json',
+  serialize: (file) => serializeWorkflowRunFile(file),
+  deserialize: (text) => parseWorkflowRunFile(text),
+  hash: (text) => jsonAdapter.hash(text),
+  decode: (onDisk) => jsonAdapter.decode(onDisk),
+};
 
 /** The refusal of a run id that is not a plain file name. */
 export const WORKFLOW_RUN_ID_INVALID = 'WORKFLOW_RUN_ID_INVALID';
@@ -168,14 +222,46 @@ export function readWorkflowRunFile(root: WorkflowRunsRoot, id: string): Workflo
   return parseWorkflowRunFile(text);
 }
 
-/** Writes the file in its canonical form, atomically (tmp + rename); returns the absolute path. The loop's write only. */
+/**
+ * The variant WITHOUT the record store, for fixtures and tests that have no
+ * project context: writes the file in its canonical form, atomically — a
+ * hidden temp file `.<id>.json.tmp` and a rename, so no visible temp file is
+ * ever left beside the run file — and returns the absolute path. It runs no
+ * reaction chain: the change reaches the interface, if at all, as an external
+ * one. The loop writes through {@link persistWorkflowRunFile}.
+ */
 export function writeWorkflowRunFile(root: WorkflowRunsRoot, file: WorkflowRunFile): string {
   const abs = workflowRunAbsPath(root, file.id);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
-  const tmp = `${abs}.tmp`;
-  fs.writeFileSync(tmp, serializeWorkflowRunFile(file), 'utf8');
-  fs.renameSync(tmp, abs);
+  const tmp = path.join(path.dirname(abs), `.${path.basename(abs)}.tmp`);
+  try {
+    fs.writeFileSync(tmp, serializeWorkflowRunFile(file), 'utf8');
+    fs.renameSync(tmp, abs);
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
   return abs;
+}
+
+/**
+ * 2.1.134 (M66 `vhzwphy5`, M42 `544jcpq5`): the loop's write of the run file —
+ * through the root's record store, taken from the project's live context at
+ * this write ({@link WorkflowRunsRoot.storeOf}), so the swap is atomic with
+ * one commit point and the change reaches the interface as `file:changed`
+ * with the origin `server`; resolves once the reaction chain has settled. A
+ * root without a store (fixtures, or no live context at this moment) is
+ * written by {@link writeWorkflowRunFile}.
+ * Returns the absolute path.
+ */
+export async function persistWorkflowRunFile(root: WorkflowRunsRoot, file: WorkflowRunFile): Promise<string> {
+  // The store of the live context at this write; one over another directory
+  // (the root moved in the new context) is not this run's — written without it.
+  const store = root.storeOf?.();
+  if (!store || path.resolve(store.dir) !== path.resolve(root.dir)) return writeWorkflowRunFile(root, file);
+  const rel = workflowRunRelPath(file.id);
+  await store.write(rel, file, { origin: 'server' });
+  return workflowRunAbsPath(root, file.id);
 }
 
 // ── instance paths ────────────────────────────────────────────────────────────

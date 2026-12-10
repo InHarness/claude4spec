@@ -20,7 +20,11 @@
  * `get_run_overview` are the `internal` channel of the two catalog operations.
  * They read the run file from the working tree, from the root of the
  * `workflow-runs` kind resolved from the registry BY KIND (M66 `0funew1v`);
- * none writes it — the loop is its only writer. `submit_result` hands the
+ * none writes it — the loop is its only writer, through the content-write
+ * primitive (M66 `vhzwphy5`, M42 `544jcpq5`): every write is an atomic swap,
+ * so a tool never reads a half-written file, and the loop drains its queued
+ * writes before a turn begins, so the turn reads the file as the loop left
+ * it. `submit_result` hands the
  * result to the loop in the server's memory (`../workflows/role-results.ts`,
  * M66 L10 `stke4n4t`), validated only by the pinned node's JSON Schema with
  * the base `status`.

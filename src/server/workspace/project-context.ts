@@ -147,7 +147,7 @@ import { briefImplementationSpec } from '../implementations/brief-spec-reads.js'
 import { createPatch as createPatchOperation } from '../services/patch-write.js';
 import { workflowRunsRouter } from '../routes/workflow-runs.js';
 import { startWorkflowRun } from '../workflows/loop.js';
-import { workflowRunsRoot } from '../workflows/run-file.js';
+import { workflowRunsRoot, type WorkflowRunFileStoreResolver } from '../workflows/run-file.js';
 import { workflowInputKinds } from '../workflows/workflow-list.js';
 import type { WorkflowStartProject } from '../workflows/start.js';
 import { getPath } from '../settings/field-registry.js';
@@ -345,6 +345,14 @@ export interface ProjectContextDeps {
    */
   providerContext?: (projectId: string) => Promise<ProjectContext>;
   /**
+   * 2.1.134 (M66 `vhzwphy5`, M31 `m31ctx001`): the READY context of a project
+   * now, without waiting (`ProjectContextCache.getLive`), `null` while none is
+   * ready. The workflow loop outlives the context its run started in, so its
+   * write of the run file takes the record store of THIS project's current
+   * context through it. Absent — hand-built rigs: the context's own store.
+   */
+  liveContext?: (projectId: string) => ProjectContext | null;
+  /**
    * 2.1.64 (M55 `7bo43wak`): the process-level source of `run-tools` — the
    * runner hosts (the M54 supervisor's in-process read, with names), read per
    * call. 2.1.121 (M28 `dadc3w49`): `get_run` reads the repository's one
@@ -510,6 +518,14 @@ export interface ProjectContext {
    * contexts need not supply it.
    */
   markOrigin?: (absPaths: string[]) => void;
+  /**
+   * 2.1.134 (M66 `vhzwphy5`, M42 `544jcpq5`): the record store of a root of
+   * the `workflow-runs` kind of THIS context, by root id — `undefined` once the
+   * context is being disposed. A workflow run started in an earlier context of
+   * the project writes its run file through the store of the current one.
+   * Optional so hand-built test contexts need not supply it.
+   */
+  runFileStoreFor?: WorkflowRunFileStoreResolver;
   /**
    * 2.1.95 (M64 `ygpbjnpf`): what a code project's agent reads of THIS project
    * over its released context — its briefs and its release delta; 2.1.118 also
@@ -811,6 +827,7 @@ async function buildInner(
     serializerByRootId,
     namespaceByRootId,
     byteStoreByRootId,
+    runFileStoreByRootId,
   } = await mountRegistryRoots({ cwd, registry: rootRegistry, userRoots: effectiveRoots, w });
   deps.signal?.throwIfAborted();
   const rootById = new Map(rootRuntimes.map((rt) => [rt.root.id, rt]));
@@ -2391,7 +2408,18 @@ async function buildInner(
   // brief), so it is taken where the engine starts AND the project is a Codebase project.
   // 2.1.116 (M55 `7afo6tc0`, dto `remote-run-request`): one shape of the order for every workflow, so
   // the route takes it wherever the engine starts; the cancel of a brief Run stays in a Codebase project.
-  const workflowRunsRootOfProject = workflowRunsRoot(cwd, rootRegistry);
+  // 2.1.134 (M66 `vhzwphy5`): the run file's record store of THIS context, while it lives;
+  // the loop asks for the store of the project's CURRENT context at every write — a run
+  // outlives the context it started in, and the store of a disposed one would turn its
+  // writes into external changes. No ready context (a rebuild in flight): this one's, if alive.
+  let runFileStoresLive = true;
+  const ownRunFileStoreFor: WorkflowRunFileStoreResolver = (rootId) =>
+    runFileStoresLive ? runFileStoreByRootId.get(rootId) : undefined;
+  const liveRunFileStoreFor: WorkflowRunFileStoreResolver = (rootId) => {
+    const live = deps.liveContext?.(projectId);
+    return live ? live.runFileStoreFor?.(rootId) : ownRunFileStoreFor(rootId);
+  };
+  const workflowRunsRootOfProject = workflowRunsRoot(cwd, rootRegistry, liveRunFileStoreFor);
   if (workflowRunsRootOfProject !== null && runRemoteDeps) {
     router.use('/runs', runsRouter(runRemoteDeps, mounted('M64') ? runReadDeps : undefined));
   }
@@ -2404,6 +2432,10 @@ async function buildInner(
       projectDir: cwd,
       roots: rootRegistry,
       capabilities,
+      // 2.1.134 (M66 `vhzwphy5`): the loop writes the run file through the
+      // record store of the `workflow-runs` root (M42 `544jcpq5`) of the
+      // project's current context, resolved at every write.
+      runFileStoreFor: liveRunFileStoreFor,
       // `spec`: the repository of the project directory; `code`: the one of the
       // `sources` root. The loop lock is keyed by that repository's root.
       repoRootFor: (repository) =>
@@ -3000,6 +3032,8 @@ async function buildInner(
     releaseService,
     // 2.1.110 (M56 `spu71m1a`): the acceptance of another project's Run shadow labels its plan files here.
     markOrigin: headChangeOriginMarker(w, () => headChangeMounts, 'agent'),
+    // 2.1.134 (M66 `vhzwphy5`): the run file's record store of this context, for a run of an earlier one.
+    runFileStoreFor: ownRunFileStoreFor,
     // 2.1.121 (M64 `d6q5w2hz`): a project with `pages` is a specification another
     // project's agent may read at its releases; its briefs and the loop's writes
     // only with `briefs` (M65).
@@ -3045,6 +3079,8 @@ async function buildInner(
     // M31 dispose sequence: turn registries → this scope's mounts → MCP
     // factories → room → db handle.
     dispose: async (opts?: ContextInvalidation) => {
+      // 2.1.134 (M66 `vhzwphy5`): no run writes its file through this context's store any more.
+      runFileStoresLive = false;
       /**
        * The turn registries are context-lifetime state keyed by `threadId`, and
        * until now nothing released them: dispose closed the db and left every

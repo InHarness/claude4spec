@@ -79,6 +79,7 @@ import {
   readWorkflowRunFile,
   workflowRunsRoot,
   WorkflowRunUnsupportedError,
+  type WorkflowRunFileStoreResolver,
   type WorkflowRunsRoot,
 } from './run-file.js';
 import { headSha, lastRunCommit, repoRelative, runsDirIgnored, type WorkflowTreeReader } from './run-git.js';
@@ -149,6 +150,16 @@ export interface WorkflowStartProject {
   workflowSource?: WorkflowDescriptionSource;
   /** 2.1.129 (M66 `vhzwphy5`): the project's command registry (M68), copied into `settings.commands` at start. */
   readCommands?(): unknown[];
+  /**
+   * 2.1.134 (M66 `vhzwphy5`, M42 `544jcpq5`): the record store of a root of
+   * the `workflow-runs` kind, by root id, from the project's CURRENT live
+   * context — the content-write primitive the loop writes the run file
+   * through, so its change reaches the interface with the origin `server`.
+   * Called at every write: a run outlives the context it started in. Absent —
+   * fixtures: the run file is written without the primitive
+   * (`writeWorkflowRunFile`).
+   */
+  runFileStoreFor?: WorkflowRunFileStoreResolver;
 }
 
 /**
@@ -244,7 +255,7 @@ export async function admitWorkflowStart(
   request: WorkflowStartRequest,
   deps: WorkflowStartDeps = {},
 ): Promise<AdmittedWorkflowStart> {
-  const runsRoot = workflowRunsRoot(project.projectDir, project.roots);
+  const runsRoot = workflowRunsRoot(project.projectDir, project.roots, project.runFileStoreFor);
   if (!runsRoot) throw new Error(`workflow engine: the project ${project.projectId} has no root of kind 'workflow-runs'`);
 
   let existing: WorkflowRunFile | null = null;
