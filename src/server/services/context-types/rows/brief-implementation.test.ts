@@ -24,7 +24,7 @@ import { buildImplementationToolsServer, IMPLEMENTATION_TOOLS } from '../../../m
  * branches on the pin's role, and no role gets a path scope of its own.
  */
 describe('the brief_implementation row (M65 pj3hrslu)', () => {
-  it('[section:pj3hrslu] the row: M65 its sole owner; inherits code-write; entry —; + implementation-tools + code-tools + workflow-tools; overlay; posture unavailable; built-in groups — (core only); read, brief; no subagent; background tasks off; own composition; Wątek —', () => {
+  it('[section:pj3hrslu] the row: M65 its sole owner; inherits code-write; entry —; + implementation-tools + code-tools + workflow-tools; overlay; posture unavailable; built-in groups — (core only); read, write, brief; no subagent; background tasks off; own composition; Wątek —', () => {
     const row = CONTEXT_TYPE_REGISTRY.brief_implementation;
     expect(row).toBe(BRIEF_IMPLEMENTATION_ROW);
     expect(row.owner).toBe('M65');
@@ -38,8 +38,9 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     expect(row.servers).toEqual(['implementation-tools', 'code-tools', 'workflow-tools']);
     expect(row.uiChrome).toBe('overlay');
     expect(row.posture.kind).toBe('unavailable');
-    // 2.1.121 (M65 `pj3hrslu`): `brief` admits create_patch and mark_brief_implemented.
-    expect([...rowOperationClasses(row)]).toEqual(['read', 'brief']);
+    // 2.1.134 (M65 `pj3hrslu`): `write` admits the code writes by their records' class,
+    // `brief` admits create_patch and mark_brief_implemented.
+    expect([...rowOperationClasses(row)]).toEqual(['read', 'write', 'brief']);
     expect(row.subagent).toBeNull();
     expect(row.backgroundTasks).toBe('disabled');
     expect(row.builtinGroups).toBe('none');
@@ -63,7 +64,7 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     ).toBe(true);
   });
 
-  it('[section:pj3hrslu] [section:1zgve19j] the profile gate (`Klasy operacji: read, brief`) keeps the whole implementation-tools set of every brief_implementation node', () => {
+  it('[section:pj3hrslu] [section:1zgve19j] the profile gate (`Klasy operacji: read, write, brief`) keeps the whole implementation-tools set of every brief_implementation node', () => {
     // 2.1.122: one set for every node (M65 `1zgve19j`); `get_brief` is gone from this server.
     expect(IMPLEMENTATION_TOOLS as readonly string[]).not.toContain('get_brief');
     for (const node of ['builder', 'fixer', 'finalize']) {
@@ -85,8 +86,14 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     expect(rowKeptGroups(BRIEF_IMPLEMENTATION_ROW)).toEqual([]);
   });
 
-  it('[section:pj3hrslu] `Klasy operacji: read, brief` does not cut the builder\'s code-write tools: they have no operation record', () => {
+  it('[section:pj3hrslu] [section:g6kq8zug] `Klasy operacji: read, write, brief`: the code-write tools pass with the class `write` of their records, create_patch and mark_brief_implemented with `brief`, the command tools as tools without a record', () => {
     for (const name of ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file']) {
+      expect(effectiveToolClass(name, { server: 'implementation-tools' }), name).toBe('write');
+    }
+    for (const name of ['create_patch', 'mark_brief_implemented']) {
+      expect(effectiveToolClass(name, { server: 'implementation-tools' }), name).toBe('brief');
+    }
+    for (const name of ['list_commands', 'run_command', 'get_dependencies']) {
       expect(effectiveToolClass(name, { server: 'implementation-tools' }), name).toBeUndefined();
     }
   });

@@ -61,7 +61,10 @@ export class PagesService {
   /**
    * 2.1.89 (M02 `m02multidir`) — the facade of a root whose kind has
    * `zapis = nie`: it gives the tree and the file reads, and every write through
-   * it refuses `ROOT_NOT_WRITABLE` before it touches a file.
+   * it refuses `ROOT_NOT_WRITABLE` before it touches a file. 2.1.134 (M02
+   * `m02l13001`): the gate sits here, on the generic content operations, and
+   * not in the store's write primitive — a write outside them (the code writes
+   * of `brief_implementation`) goes to the primitive past this facade.
    */
   readonly readOnly: boolean;
 

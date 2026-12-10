@@ -410,6 +410,23 @@ describe('context profiles', () => {
     expect(profileAdmits('brief', CATALOG.require('create_entities'))).toBe(false);
   });
 
+  it('[section:pj3hrslu] [section:g6kq8zug] 2.1.134: the `brief_implementation` profile admits `read`, `write` and `brief` — the code writes by the class `write` of their records, `create_patch` and `mark_brief_implemented` by `brief`', () => {
+    expect([...PROFILES.brief_implementation.operationClasses].sort()).toEqual(['brief', 'read', 'write']);
+    for (const name of ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file']) {
+      expect(CATALOG.require(name).opClass, name).toBe('write');
+      expect(profileAdmits('brief_implementation', CATALOG.require(name)), name).toBe(true);
+    }
+    expect(profileAdmits('brief_implementation', CATALOG.require('create_patch'))).toBe(true);
+    expect(profileAdmits('brief_implementation', CATALOG.require('mark_brief_implemented'))).toBe(true);
+    expect(profileAdmits('brief_implementation', CATALOG.require('get_code_file'))).toBe(true);
+    // No `turn`, `plan` or `peer`: a node thread founds no turn and consults no peer.
+    expect(profileAdmits('brief_implementation', CATALOG.require('spawn_child_turn'))).toBe(false);
+    expect(profileAdmits('brief_implementation', CATALOG.require('ask'))).toBe(false);
+    expect(profileAdmits('brief_implementation', CATALOG.require('create_plan'))).toBe(false);
+    // The command tools have no record: they pass the gate as tools without one.
+    for (const name of ['list_commands', 'run_command', 'get_dependencies']) expect(CATALOG.has(name), name).toBe(false);
+  });
+
   it('the mounted server set is DERIVED from the admitted classes, not written beside them', () => {
     // These four reproduce the pre-0.2.13 hand-written registry rows exactly —
     // the derivation is behaviour-preserving, which is what makes it safe.
@@ -1866,6 +1883,8 @@ describe("the catalogue against the window's 80 records", () => {
     'spec-skill-tools': ['src/server/mcp/spec-skill-tools.ts'],
     'workspace-tools': ['src/server/mcp/workspace-tools.ts'],
     'run-tools': ['src/server/mcp/run-tools.ts'],
+    // 2.1.134 (M65 `g6kq8zug`): the code writes, `create_patch` and `mark_brief_implemented`.
+    'implementation-tools': ['src/server/mcp/implementation-tools.ts'],
     // The server name is a constant of the schema module (`CODE_TOOLS_SERVER`).
     'code-tools': ['src/server/mcp/code-tools.ts', 'src/server/code-root/code-tools-schema.ts'],
     // 2.1.129 (M70): the server name is a constant of the schema module.
@@ -1910,9 +1929,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 104 records has its row (2.1.129: list_workflow_templates, import_workflow_template; 2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs; 2.1.129: get_workflow_description, list_workflows, update_workflow_description), and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(104);
-    expect(byName.size).toBe(104);
+  it('every one of the 108 records has its row (2.1.129: list_workflow_templates, import_workflow_template; 2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs; 2.1.129: get_workflow_description, list_workflows, update_workflow_description; 2.1.134: write_code_file, smart_replace, move_code_file, delete_code_file), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(108);
+    expect(byName.size).toBe(108);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))

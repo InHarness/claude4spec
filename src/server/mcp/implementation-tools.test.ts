@@ -21,6 +21,14 @@
  * `…/units` `forEach` instance in the run file's `nodes`. The engine's
  * `submit_result` has no `NO_CHANGES` refusal any more (an empty `commit` node
  * waits with `no-changes`, M66), so its checks are gone from this file.
+ *
+ * 2.1.134 (M65 `g6kq8zug`, `pj3hrslu`): the code writes are catalog
+ * operations of class `write` whose core is M65 — their rows render in
+ * `internal` by this server and take the same input schema the tools take
+ * (`implementations/code-write-schema.ts`). The value's profile gate admits
+ * `read`, `write` and `brief`: the code writes pass it by their records,
+ * `create_patch` and `mark_brief_implemented` by `brief`, and the command tools
+ * (with `get_dependencies`) as tools without a record.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
@@ -39,6 +47,9 @@ import {
   type ImplementationSpecSources,
 } from './implementation-tools.js';
 import { RootRegistry } from '../roots/registry.js';
+import { CATALOG } from '../operations/catalog.js';
+import { registerCoreOperations } from '../operations/core-operations.js';
+import * as CODE_WRITE from '../implementations/code-write-schema.js';
 import { FileWatchRuntime, type WatchSubscriber } from '../fs/watcher.js';
 import { ReactionBinder } from '../fs/reactions.js';
 import { registerCoreReactions, type CoreReactionContext } from '../workspace/core-reactions.js';
@@ -1633,6 +1644,23 @@ describe('implementation-tools — the posture of the brief_implementation type 
     }
   });
 
+  it('[section:g6kq8zug] [section:pj3hrslu] 2.1.134: each code write tool is the `internal` rendering of its `write`-class catalog row, with the row\'s input schema; the command tools have no row', () => {
+    registerCoreOperations();
+    const schemas: Record<string, object> = {
+      write_code_file: CODE_WRITE.WRITE_CODE_FILE_INPUT_SCHEMA,
+      smart_replace: CODE_WRITE.SMART_REPLACE_INPUT_SCHEMA,
+      move_code_file: CODE_WRITE.MOVE_CODE_FILE_INPUT_SCHEMA,
+      delete_code_file: CODE_WRITE.DELETE_CODE_FILE_INPUT_SCHEMA,
+    };
+    for (const [name, schema] of Object.entries(schemas)) {
+      const op = CATALOG.require(name);
+      expect(op.opClass, name).toBe('write');
+      expect(op.renderings, name).toEqual({ internal: [`${IMPLEMENTATION_TOOLS_SERVER}.${name}`] });
+      expect(op.inputSchema, name).toBe(schema);
+    }
+    for (const name of ['list_commands', 'run_command', 'get_dependencies']) expect(CATALOG.has(name), name).toBe(false);
+  });
+
   it('[ac:ac-get-dependencies-zwraca-sha-commitu-k] get_dependencies returns the commit SHA of every committed unit it depends on, found by the engine\'s pair of trailers (`C4s-Workflow-Run` + `C4s-Step`) — not the commit of the same unit id of another run, nor the engine\'s own commits', async () => {
     const u1 = commitStepOf(w, RUN_ID, 'waves[0]/units[0]/unitCommit');
     // Another run's commit of a unit at the same instance path, made later.
@@ -1699,6 +1727,8 @@ describe('implementation-tools — the code writes go through the record store o
   let mount: ByteRecordMount;
   /** The M40 source of the `sources` root, for driving the `watcher` trigger by hand. */
   let sourcesSource: string;
+  /** The `sources` root's facade (`zapis = nie`): read-only for the generic content operations. */
+  let sourcesFacade: { readOnly: boolean; assertWritable(): void };
 
   beforeEach(async () => {
     // The repository's `.gitignore` ignores `dist/`: files there lie outside the root's namespace.
@@ -1712,6 +1742,7 @@ describe('implementation-tools — the code writes go through the record store o
     bindRegistryReactions(registry, mounted.sourceByRootId, new ReactionBinder(scoped, observedCtx(events)), mounted.namespaceByRootId);
     mount = mounted.byteStoreByRootId.get('sources')!;
     sourcesSource = mounted.sourceByRootId.get('sources')!;
+    sourcesFacade = mounted.rootRuntimes.find((rt) => rt.root.id === 'sources')!.pages;
   });
   afterEach(async () => {
     vi.restoreAllMocks();
@@ -1771,6 +1802,23 @@ describe('implementation-tools — the code writes go through the record store o
     const again = await call(client, 'smart_replace', { path: 'src/new.ts', textEdits: [{ find: 'n = 3', replaceWith: 'n = 3' }] });
     expect(again.body.status).toBe('unchanged');
     expect(changedOf('src/new.ts')).toHaveLength(3);
+  });
+
+  it('[section:m02l13001] [section:l13slice0] the `zapis` flag gates only the generic content operations: the `sources` facade refuses ROOT_NOT_WRITABLE, while the code writes (admitted by the brief_implementation row, named by their module) land in the same root through the primitive, which does not read the flag', async () => {
+    expect(sourcesFacade.readOnly).toBe(true);
+    expect(() => sourcesFacade.assertWritable()).toThrow(expect.objectContaining({ code: 'ROOT_NOT_WRITABLE' }));
+    const client = await observedBuilder();
+    const created = await call(client, 'write_code_file', { path: 'src/gated.ts', content: 'export const g = 1;\n' });
+    expect(created.isError).toBe(false);
+    expect(created.body.status).toBe('created');
+    const edited = await call(client, 'smart_replace', { path: 'src/gated.ts', textEdits: [{ find: 'g = 1', replaceWith: 'g = 2' }] });
+    expect(edited.body.status).toBe('edited');
+    const moved = await call(client, 'move_code_file', { from: 'src/gated.ts', to: 'src/moved.ts' });
+    expect(moved.body.status).toBe('moved');
+    expect(bytesOf(w, 'src/moved.ts').toString('utf8')).toBe('export const g = 2;\n');
+    const deleted = await call(client, 'delete_code_file', { path: 'src/moved.ts' });
+    expect(deleted.body.status).toBe('deleted');
+    expect(fs.existsSync(path.join(w.root, 'src', 'moved.ts'))).toBe(false);
   });
 
   it('[ac:ac-zdarzenie-file-changed-po-write-code] the file:changed after write_code_file carries `origin: server`', async () => {

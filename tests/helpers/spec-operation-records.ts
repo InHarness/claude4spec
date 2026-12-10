@@ -1,5 +1,5 @@
 /**
- * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`; 98 since 2.1.121 replaced `list-spec-project-briefs` and `get-spec-project-brief` with `get-spec-project-scope`; 99 since 2.1.124 added `list-runs`; 100 since 2.1.129 added `get-workflow-description`, 2.1.129 also `list-workflows` and `update-workflow-description`), as `release-diff --from
+ * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`; 98 since 2.1.121 replaced `list-spec-project-briefs` and `get-spec-project-brief` with `get-spec-project-scope`; 99 since 2.1.124 added `list-runs`; 100 since 2.1.129 added `get-workflow-description`, 2.1.129 also `list-workflows` and `update-workflow-description`; 108 since 2.1.134 added M65's `write-code-file`, `smart-replace`, `move-code-file` and `delete-code-file`), as `release-diff --from
  * initial --to 2.1.26` returns them, in the fields a catalog row answers for:
  * `nazwa`, scope, mediation, the four channel values with the channel entries of
  * `powody`, `efekty`, `idempotencja`, `opisTresci`, `reguly`, `kodyBledow` and
@@ -2085,6 +2085,106 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     kodyBledow: ['WORKFLOW_DESCRIPTION_EXISTS', 'WORKFLOW_TEMPLATE_NOT_FOUND', 'WORKFLOW_ROOT_MISSING', 'INVALID_ARGUMENT'],
     narzedzia: {},
   },
+  // 2.1.134 (M65 `g6kq8zug`) — the four code write operations of `implementation-tools`.
+  {
+    slug: 'write-code-file',
+    nazwa: 'write_code_file',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'CLI jest klientem REST, a REST kodu nie zapisuje',
+      mcp: 'zewnętrzny harness ma własny dostęp plikowy do kodu',
+      rest: 'interfejs nie zapisuje kodu, podgląd kodu jest tylko do odczytu',
+    },
+    efekty: ['plik'],
+    idempotencja: 'tak',
+    opisTresci: 'dosłowny',
+    reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }],
+    kodyBledow: ['CODE_PATH_EXCLUDED', 'HASH_REQUIRED', 'HASH_MISMATCH', 'CODE_FILE_BINARY'],
+    narzedzia: { internal: ['implementation-tools-write-code-file'] },
+  },
+  {
+    slug: 'smart-replace',
+    nazwa: 'smart_replace',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'CLI jest klientem REST, a REST kodu nie zapisuje',
+      mcp: 'zewnętrzny harness ma własny dostęp plikowy do kodu',
+      rest: 'interfejs nie zapisuje kodu, podgląd kodu jest tylko do odczytu',
+    },
+    efekty: ['plik'],
+    idempotencja: 'nie',
+    opisTresci: 'różnicowy',
+    reguly: [
+      { id: 'error-code-once' },
+      { id: 'diff-field-names' },
+      { id: 'match-count-declared', wykluczenie: 'częściowe: trafienie wskazuje numer linii zamiast kotwicy, bo pliki kodu nie mają kotwic' },
+      { id: 'edit-set-not-procedure' },
+      { id: 'replacements-returned' },
+      {
+        id: 'literal-match',
+        wykluczenie:
+          'agent bez powłoki poprawia nietrafiony `find` tylko ponownym odczytem, a w kodzie nietrafienie najczęściej wynika z wcięcia i białych znaków; weryfikowalność trzymają poziomy, krotność i `matchedText`',
+      },
+      {
+        id: 'echo-free',
+        wykluczenie: '`matchedText` jest jedynym echem treści, bo tylko z niego agent wyczyta, że dopasowanie tolerancyjne trafiło to, co miał na myśli',
+      },
+    ],
+    kodyBledow: ['CODE_PATH_EXCLUDED', 'CODE_PATH_NOT_FOUND', 'CODE_FILE_BINARY', 'HASH_MISMATCH', 'FIND_NOT_FOUND', 'MATCH_COUNT_MISMATCH', 'INVALID_ARGUMENT'],
+    narzedzia: { internal: ['implementation-tools-smart-replace'] },
+  },
+  {
+    slug: 'move-code-file',
+    nazwa: 'move_code_file',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'CLI jest klientem REST, a REST kodu nie zapisuje',
+      mcp: 'zewnętrzny harness ma własny dostęp plikowy do kodu',
+      rest: 'interfejs nie zapisuje kodu, podgląd kodu jest tylko do odczytu',
+    },
+    efekty: ['plik'],
+    idempotencja: 'nie',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'destructive-declared' }],
+    kodyBledow: ['CODE_PATH_EXCLUDED', 'CODE_PATH_NOT_FOUND', 'CODE_PATH_EXISTS'],
+    narzedzia: { internal: ['implementation-tools-move-code-file'] },
+  },
+  {
+    slug: 'delete-code-file',
+    nazwa: 'delete_code_file',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'CLI jest klientem REST, a REST kodu nie zapisuje',
+      mcp: 'zewnętrzny harness ma własny dostęp plikowy do kodu',
+      rest: 'interfejs nie zapisuje kodu, podgląd kodu jest tylko do odczytu',
+    },
+    efekty: ['plik'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'destructive-declared' }],
+    kodyBledow: ['CODE_PATH_EXCLUDED'],
+    narzedzia: { internal: ['implementation-tools-delete-code-file'] },
+  },
 ];
 
 /** mcp-tool slug → its record's `server` and `name`. */
@@ -2118,4 +2218,8 @@ export const CATALOGUE_TOOL_RECORDS: Readonly<Record<string, { server: string; n
   'code-tools-spec-project-release-show': { server: 'code-tools', name: 'spec_project_release_show' },
   'workflow-description-tools-get-workflow-description': { server: 'workflow-description-tools', name: 'get_workflow_description' },
   'workflow-description-tools-update-workflow-description': { server: 'workflow-description-tools', name: 'update_workflow_description' },
+  'implementation-tools-write-code-file': { server: 'implementation-tools', name: 'write_code_file' },
+  'implementation-tools-smart-replace': { server: 'implementation-tools', name: 'smart_replace' },
+  'implementation-tools-move-code-file': { server: 'implementation-tools', name: 'move_code_file' },
+  'implementation-tools-delete-code-file': { server: 'implementation-tools', name: 'delete_code_file' },
 };

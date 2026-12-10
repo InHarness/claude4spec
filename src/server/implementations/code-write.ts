@@ -24,11 +24,14 @@ import type { ByteRecordMount } from '../workspace/root-registry-runtime.js';
  * type, not to a role — M65 `1zgve19j`, M62 `dntcorie`).
  *
  * - **Outside the roots facade.** The `sources` root keeps `zapis = nie`: its
- *   facade stays read-only for every other write. These writes are the one
- *   exception M62 `dntcorie` names in its `Gated behavior` (M02 `m02l13001`:
- *   a write past the facade is declared by its consumer, there only). They run
- *   in the host process on the code root, with the same path resolution as the
- *   code reads.
+ *   facade stays read-only for every generic content operation (the page
+ *   writes). 2.1.134 (M02 `m02l13001`, L13 `l13slice0`): the flag gates only
+ *   those operations, in every channel; the M42 primitive does not read it.
+ *   These writes are not generic: the `brief_implementation` row admits them
+ *   by mounting their tools, and the module that contributes them names them
+ *   in its `Gated behavior`, with the reason (M62 `dntcorie`). They run in the
+ *   host process on the code root, with the same path resolution as the code
+ *   reads.
  * - **Write scope.** The code root minus the `sources` kind's exclusions, read
  *   from the kind's declaration (never a list here), WITHOUT the `.gitignore`
  *   value: the builder creates and changes files git ignores

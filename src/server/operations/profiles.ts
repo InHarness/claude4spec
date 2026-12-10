@@ -186,8 +186,12 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
   // 2.1.103 (M65 `pj3hrslu`): `Klasy operacji: read` — a node thread reads the
   // specification. 2.1.122 (M65 `zz8f1kjj`): the code is written by every node of
   // this type (builder, fixer), with the code-write tools; no rule names one role.
+  // 2.1.134 (M65 `pj3hrslu`, `g6kq8zug`): `read, write, brief` — `write` admits the
+  // code-write tools by the class of their records, `brief` admits `create_patch`
+  // and `mark_brief_implemented`; the command tools have no record and pass as
+  // tools without one (M44 `3f5ej79s`).
   brief_implementation: {
-    operationClasses: new Set<OperationClass>(['read']),
+    operationClasses: new Set<OperationClass>(['read', 'write', 'brief']),
     specSkillTools: false,
     transagentTools: false,
     runTools: false,

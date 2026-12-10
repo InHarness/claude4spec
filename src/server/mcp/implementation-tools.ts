@@ -36,11 +36,15 @@
  * `submit_result` (with its `NO_CHANGES` refusal and the nudges) and
  * `validate_plan`.
  *
- * The module is in the SECOND posture of L3: it owns no catalog operation.
- * 2.1.121 (M65 `g6kq8zug`, `pj3hrslu`): the value's profile gate admits the
- * classes `read` and `brief` — `create_patch` and `mark_brief_implemented`
- * have operation records; the
- * code-write tools pass the gate as tools without a record (M44 `3f5ej79s`). The run file is read from the working tree, from
+ * 2.1.134 (M65 `g6kq8zug`, `pj3hrslu`): the module is in the FIRST posture of
+ * L3 — the core of the four code write operations (`write_code_file`,
+ * `smart_replace`, `move_code_file`, `delete_code_file`, class `write`, their
+ * wire schemas shared with the catalog rows through
+ * `implementations/code-write-schema.ts`). The value's profile gate admits the
+ * classes `read`, `write` and `brief`: the code-write tools pass it with the
+ * class `write` of their records, `create_patch` and `mark_brief_implemented`
+ * with `brief`, and the command tools (and `get_dependencies`) have no record
+ * and pass it as tools without a record (M44 `3f5ej79s`). The run file is read from the working tree, from
  * the root of the `workflow-runs` kind resolved from the registry BY KIND;
  * nothing here writes it — the engine is its only writer.
  *
@@ -68,6 +72,7 @@ import { specProjectWrite, SpecProjectReadError, type SpecProjectReadsDeps } fro
 import { PATCH_KINDS } from '../../core/briefs/types.js';
 import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
+import * as CODE_WRITE from '../implementations/code-write-schema.js';
 import type { ByteRecordMount } from '../workspace/root-registry-runtime.js';
 import { RunCommandError, runCommandSet, runGrantedCommand } from '../implementations/run-commands.js';
 
@@ -399,16 +404,7 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
     write_code_file: mcpTool(
       'write_code_file',
       WRITE_CODE_FILE_DESCRIPTION,
-      {
-        path: z.string().describe('File path relative to the code root, or an absolute path inside it.'),
-        content: z.string().describe('The full new text of the file.'),
-        expectedHash: z
-          .string()
-          .optional()
-          .describe(
-            "The file's `hash` as you last read or wrote it. Required to overwrite an existing file; omit it only when creating a new one.",
-          ),
-      },
+      CODE_WRITE.WRITE_CODE_FILE_INPUT_SCHEMA,
       guarded('write_code_file', (args) =>
         writer.writeFile({ path: args.path, content: args.content, expectedHash: args.expectedHash }),
       ),
@@ -417,30 +413,7 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
     smart_replace: mcpTool(
       'smart_replace',
       SMART_REPLACE_DESCRIPTION,
-      {
-        path: z
-          .string()
-          .describe('File path relative to the code root, or an absolute path inside it. The file must exist.'),
-        textEdits: z
-          .array(
-            z.object({
-              find: z.string(),
-              replaceWith: z.string(),
-              expectedMatches: z.union([z.number().int().min(1), z.literal('all')]).optional(),
-            }),
-          )
-          .describe(
-            'Edits as `{ find, replaceWith, expectedMatches? }`. `find` is text copied from the file; `replaceWith` replaces every hit; `expectedMatches` is a number or "all" and defaults to 1. Edits must not overlap.',
-          ),
-        match: z
-          .enum(['smart', 'literal'])
-          .default('smart')
-          .describe('"smart" tries exact, then trailing-whitespace, then indentation matching; "literal" allows exact matching only.'),
-        expectedHash: z
-          .string()
-          .optional()
-          .describe("The file's `hash` as you last read or wrote it. Optional: `find` already checks the content."),
-      },
+      CODE_WRITE.SMART_REPLACE_INPUT_SCHEMA,
       guarded('smart_replace', (args) =>
         writer.smartReplace({ path: args.path, textEdits: args.textEdits, match: args.match, expectedHash: args.expectedHash }),
       ),
@@ -449,19 +422,14 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
     move_code_file: mcpTool(
       'move_code_file',
       MOVE_CODE_FILE_DESCRIPTION,
-      {
-        from: z.string().describe('Current file path relative to the code root, or an absolute path inside it.'),
-        to: z.string().describe('New file path relative to the code root, or an absolute path inside it.'),
-      },
+      CODE_WRITE.MOVE_CODE_FILE_INPUT_SCHEMA,
       guarded('move_code_file', (args) => writer.moveFile({ from: args.from, to: args.to })),
       MOVE_HINTS,
     ),
     delete_code_file: mcpTool(
       'delete_code_file',
       DELETE_CODE_FILE_DESCRIPTION,
-      {
-        path: z.string().describe('File path relative to the code root, or an absolute path inside it.'),
-      },
+      CODE_WRITE.DELETE_CODE_FILE_INPUT_SCHEMA,
       guarded('delete_code_file', (args) => writer.deleteFile({ path: args.path })),
       WRITE_HINTS,
     ),

@@ -55,20 +55,17 @@ export interface HostToolLocation {
  * M66 (`vk0kul02`): the tools of `workflow-tools` are outside the catalog too and
  * pass the turn's profile gate as tools without a record.
  *
- * 2.1.121: `implementation-tools.mark_brief_implemented` is the declared
- * internal rendering of M21's `mark_brief_implemented` (a `brief`-class row),
- * yet it stays outside the gate's classification here: 2.1.122 (M65
- * `1zgve19j`) the server mounts its whole set in every `brief_implementation`
- * thread, and which node sets the flag is said by the description's prompts
- * (a soft gate). The reading nodes (planner, verifier, reviewer, auditor) run in
- * `code_reader`, which has no such server; builder, fixer and `finalize` run in
- * `brief_implementation`, and the context agent of the `finalize` node — after
- * the auditor's verdict `complete` — is the one that sets the flag (M21
- * `mb8v7ra9`, `ac-uzytkownik-moze-przestawic-implemente`). The same
- * holds for `implementation-tools.create_patch` (M23 `m23mcp01`), the declared
- * internal rendering of `create_patch`: the builder files it (M65).
+ * 2.1.134 (M65 `g6kq8zug`, `pj3hrslu`): `implementation-tools` is NOT one of
+ * them any more. M65 is the core of the four code write operations, so
+ * `write_code_file`, `smart_replace`, `move_code_file` and `delete_code_file`
+ * resolve to their `write`-class rows; `create_patch` and
+ * `mark_brief_implemented` resolve to their `brief`-class rows; the command
+ * tools (`list_commands`, `run_command`) and `get_dependencies` have no row and
+ * pass the gate as tools without a record. Which node of a
+ * `brief_implementation` thread calls which tool is still said by the
+ * description's prompts (M65 `1zgve19j`).
  */
-export const CATALOG_FREE_HOST_SERVERS: ReadonlySet<string> = new Set(['implementation-tools', 'workflow-tools']);
+export const CATALOG_FREE_HOST_SERVERS: ReadonlySet<string> = new Set(['workflow-tools']);
 
 export function resolveHostToolRecord(
   tool: string | { readonly name: string },

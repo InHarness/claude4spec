@@ -67,6 +67,7 @@ import { GET_RUN_ERROR_CODES, RUN_READ_ERROR_CODES } from '../runs/run-read.js';
 import { CANCEL_RUN_SUMMARY, GET_RUN_SUMMARY, RUN_ID_INPUT_SCHEMA } from '../runs/run-read-schema.js';
 import { LIST_RUNS_ERROR_CODES } from '../runs/run-list.js';
 import * as CODE from '../code-root/code-tools-schema.js';
+import * as CODE_WRITE from '../implementations/code-write-schema.js';
 import * as WFD from '../workflow-description/workflow-description-tools-schema.js';
 import { LIST_WORKFLOWS_ERROR_CODES, LIST_WORKFLOWS_SUMMARY } from '../workflows/list-schema.js';
 import * as WFT from '../workflow-templates/templates-schema.js';
@@ -3549,6 +3550,7 @@ export function registerCoreOperations(): void {
   });
 
   registerCodeRootOperations();
+  registerCodeWriteOperations();
   registerCodeSpecProjectsOperations();
   registerWorkflowDescriptionOperations();
   registerWorkflowListOperation();
@@ -3884,4 +3886,84 @@ function registerCodeRootOperations(): void {
   // order, so blame stands before diff, as in `szablon-tooling-code-tools`.
   row('get_code_blame', CODE.GET_CODE_BLAME_SUMMARY, CODE.GET_CODE_BLAME_INPUT_SCHEMA, CODE.GET_CODE_BLAME_ERROR_CODES, na(UI_FILE_ONLY));
   row('get_code_diff', CODE.GET_CODE_DIFF_SUMMARY, CODE.GET_CODE_DIFF_INPUT_SCHEMA, CODE.GET_CODE_DIFF_ERROR_CODES, na(UI_FILE_ONLY));
+}
+
+/**
+ * 2.1.134 (M65 `g6kq8zug`, M43 `l3route0`) — the four code write operations
+ * of the brief implementation (spec-operations `write-code-file`,
+ * `smart-replace`, `move-code-file`, `delete-code-file`). M65 is their core
+ * (first posture of L3): they change files of the code root within the pin of
+ * the node instance, not the specification content. Class `write` — they
+ * write the project's content (M43 `l3route0`) — so the profile gate of
+ * `brief_implementation` (`read`, `write`, `brief`, M65 `pj3hrslu`) admits
+ * them by their records. All `project` scope, `direct` mediation, effect
+ * `file`, single-target. Rendered in `internal` alone, by the
+ * `implementation-tools` server; `cli`, `mcp` and `rest` are `n/a` with the
+ * records' `powody`, verbatim. Owning core: `CodeWriter`
+ * (`src/server/implementations/code-write.ts`). The rules are in
+ * `operation-rules.ts`.
+ */
+function registerCodeWriteOperations(): void {
+  const CLI = 'CLI jest klientem REST, a REST kodu nie zapisuje';
+  const MCP = 'zewnętrzny harness ma własny dostęp plikowy do kodu';
+  const REST = 'interfejs nie zapisuje kodu, podgląd kodu jest tylko do odczytu';
+  const row = (
+    name: string,
+    summary: string,
+    inputSchema: OperationDeclaration['inputSchema'],
+    errorCodes: readonly string[],
+    contentInput: ContentInputMode,
+    idempotent: boolean,
+  ) =>
+    registerRow({
+      name,
+      summary,
+      scope: 'project',
+      mediation: 'direct',
+      opClass: 'write',
+      inputSchema,
+      errorCodes: [...errorCodes],
+      sideEffects: ['file'],
+      contentInput,
+      idempotent,
+      channels: { internal: direct(), cli: na(CLI), mcp: na(MCP), rest: na(REST) },
+      renderings: { internal: [`implementation-tools.${name}`] },
+    });
+
+  // Guard required; content literal; idempotent (identical content is `unchanged`).
+  row(
+    'write_code_file',
+    CODE_WRITE.WRITE_CODE_FILE_SUMMARY,
+    CODE_WRITE.WRITE_CODE_FILE_INPUT_SCHEMA,
+    CODE_WRITE.WRITE_CODE_FILE_ERROR_CODES,
+    'literal',
+    true,
+  );
+  // Guard optional; content differential; not idempotent (a repeat misses its `find`).
+  row(
+    'smart_replace',
+    CODE_WRITE.SMART_REPLACE_SUMMARY,
+    CODE_WRITE.SMART_REPLACE_INPUT_SCHEMA,
+    CODE_WRITE.SMART_REPLACE_ERROR_CODES,
+    'diff',
+    false,
+  );
+  // Guard `n/d` (the tool hands the primitive the source's hash itself); content `n/d`; not idempotent.
+  row(
+    'move_code_file',
+    CODE_WRITE.MOVE_CODE_FILE_SUMMARY,
+    CODE_WRITE.MOVE_CODE_FILE_INPUT_SCHEMA,
+    CODE_WRITE.MOVE_CODE_FILE_ERROR_CODES,
+    'n/a',
+    false,
+  );
+  // Guard `n/d`; content `n/d`; idempotent (a missing file is `unchanged`).
+  row(
+    'delete_code_file',
+    CODE_WRITE.DELETE_CODE_FILE_SUMMARY,
+    CODE_WRITE.DELETE_CODE_FILE_INPUT_SCHEMA,
+    CODE_WRITE.DELETE_CODE_FILE_ERROR_CODES,
+    'n/a',
+    true,
+  );
 }

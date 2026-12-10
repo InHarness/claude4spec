@@ -124,7 +124,10 @@ describe('M44 — the profile gate classifies host tools by the shared record (2
  * — the input brief of a run is read by the engine's `get_run_input`, so
  * `get_brief` is rendered only by `brief-tools · get_brief`; the flag is set in
  * a run by the context agent of the `finalize` node through
- * `implementation-tools · mark_brief_implemented`, whose server owns no record.
+ * `implementation-tools · mark_brief_implemented`. 2.1.134 (M65 `g6kq8zug`):
+ * `implementation-tools` is no longer catalog-free — its tools resolve to their
+ * rows (the code writes `write`, `create_patch` and `mark_brief_implemented`
+ * `brief`), and a tool without a row (the command tools) resolves to none.
  */
 describe('2.1.122 — get_brief and mark_brief_implemented after the finalize node', () => {
   registerCoreOperations();
@@ -136,7 +139,6 @@ describe('2.1.122 — get_brief and mark_brief_implemented after the finalize no
       for (const rendering of op.renderings?.[channel] ?? []) expect(rendering.startsWith('implementation-tools.')).toBe(false);
     }
     expect(resolveHostToolRecord('get_brief', { server: 'brief-tools' })?.name).toBe('get_brief');
-    expect(resolveHostToolRecord('get_brief', { server: 'implementation-tools' })).toBeUndefined();
   });
 
   it('[entity:mark-brief-implemented] mark_brief_implemented keeps its codes and its implementation-tools rendering; the record names the run node, the terminal implementer and the UI as its callers', () => {
@@ -145,8 +147,22 @@ describe('2.1.122 — get_brief and mark_brief_implemented after the finalize no
     expect(op.renderings).toEqual({ internal: ['implementation-tools.mark_brief_implemented'] });
     expect(op.channels.mcp.kind).toBe('na');
     expect((op.channels.mcp as { reason: string }).reason).toContain('znacznik ustawia węzeł przebiegu');
-    // The server of the run's nodes owns no catalog record: which node calls the
-    // tool (`finalize`) is said by the description's prompts, not by the gate.
-    expect(resolveHostToolRecord('mark_brief_implemented', { server: 'implementation-tools' })).toBeUndefined();
+    // 2.1.134: the tool resolves to its `brief`-class row, which the profile of
+    // `brief_implementation` admits; which node calls it (`finalize`) is still
+    // said by the description's prompts, not by the gate.
+    expect(resolveHostToolRecord('mark_brief_implemented', { server: 'implementation-tools' })?.name).toBe('mark_brief_implemented');
+  });
+
+  it('[section:g6kq8zug] [section:pj3hrslu] 2.1.134: the code writes of implementation-tools resolve to their `write` rows; the command tools have no row', () => {
+    for (const name of ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file']) {
+      const op = resolveHostToolRecord(name, { server: 'implementation-tools' });
+      expect(op?.name, name).toBe(name);
+      expect(op?.opClass, name).toBe('write');
+      expect(op?.renderings, name).toEqual({ internal: [`implementation-tools.${name}`] });
+    }
+    expect(resolveHostToolRecord('create_patch', { server: 'implementation-tools' })?.opClass).toBe('brief');
+    for (const name of ['list_commands', 'run_command', 'get_dependencies']) {
+      expect(resolveHostToolRecord(name, { server: 'implementation-tools' }), name).toBeUndefined();
+    }
   });
 });

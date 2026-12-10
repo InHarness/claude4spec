@@ -142,12 +142,17 @@ export interface KindFlags {
   agentDirectFs: boolean;
   /**
    * 2.1.89 (L13 `zapis`, M02 `m02l13001`) — the root's files accept writes through
-   * the content operations. `false` makes the root's facade read-only: every
-   * page write (`create_page`, `update_page`, `delete_page`, `move_page`) refuses
-   * `ROOT_NOT_WRITABLE` before it touches a file, and the commit staging set
-   * covers only the roots of kinds with `zapis = true`. Named as the spec names
-   * it, like the other three flags. 2.1.111: the `gitignore` flag is gone — every
-   * root's files are subject to git unconditionally.
+   * the generic content operations of roots. `false` makes the root's facade
+   * read-only: every page write (`create_page`, `update_page`, `delete_page`,
+   * `move_page`) refuses `ROOT_NOT_WRITABLE` before it touches a file, in every
+   * channel, and the commit staging set covers only the roots of kinds with
+   * `zapis = true` (plus those with `release`). Named as the spec names it, like
+   * the other three flags. 2.1.111: the `gitignore` flag is gone — every root's
+   * files are subject to git unconditionally. 2.1.134 (L13 `l13slice0`): the flag
+   * gates the generic content operations only — the M42 write primitive does not
+   * read it, and a write outside them (the code writes of `brief_implementation`)
+   * is admitted by the context type row that mounts its tools and named, with
+   * its reason, in the `Gated behavior` of the module that contributes it.
    */
   zapis: boolean;
 }
@@ -632,8 +637,9 @@ export function kindHasFacade(kind: RootKind): boolean {
 }
 
 /**
- * 2.1.89 — does a root of this kind accept writes through the content
- * operations (the kind's `zapis` flag)? `false` = a read-only facade.
+ * 2.1.89 — does a root of this kind accept writes through the generic content
+ * operations (the kind's `zapis` flag)? `false` = a read-only facade. 2.1.134
+ * (M02 `m02l13001`): read by the facade only, never by the write primitive.
  */
 export function kindIsWritable(kind: RootKind): boolean {
   return KIND_DECLARATIONS[kind].flags.zapis;

@@ -172,9 +172,13 @@ export type SideEffect = 'none' | 'file' | 'db' | 'ui-notify';
  * class is not admitted never reaches `tools/list`.
  */
 export type OperationClass =
-  /** Reads specification content. Never mutates. */
+  /** Writes nothing: its effects change neither the specification content nor the project content. */
   | 'read'
-  /** Mutates specification content (entities, pages, sections, tags). */
+  /**
+   * Writes the specification content (entities, pages, sections, tags) or the
+   * project content (2.1.134, M43 `l3route0`: e.g. the code writes of M65) and
+   * belongs to none of the classes below.
+   */
   | 'write'
   /** Brief and patch artifacts. */
   | 'brief'
