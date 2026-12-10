@@ -460,6 +460,49 @@ export interface WorkflowRunDiffResponse {
 }
 
 /**
+ * 2.1.134 (dto `workflow-run-overview-response`): one node instance of the
+ * overview — its row (`path`, `status`, counters, `size`: characters of its
+ * own serialized content, without its children) and, unless `stat`, its
+ * content. `items` only with `scope` equal to the container's path;
+ * `truncated: true` on an instance that came back without its content.
+ */
+export interface WorkflowRunOverviewInstance {
+  path: WorkflowInstancePath;
+  status: WorkflowNodeInstanceStatus;
+  attempt?: number;
+  round?: number;
+  repeats?: number;
+  size: number;
+  truncated?: boolean;
+  result?: Record<string, unknown> | null;
+  findings?: WorkflowFinding[];
+  items?: unknown[];
+}
+
+/**
+ * 2.1.134 (dto `workflow-run-overview-response`, spec-operation
+ * `get-run-overview`): the projection of a run file. Without `scope` it also
+ * carries every other top-level field of the run file but `nodes`,
+ * `settings`, `description` and the tree snapshots; with `scope` the header
+ * is only `id`, `state` and `cursor`.
+ */
+export interface WorkflowRunOverviewResponse
+  extends Partial<Omit<WorkflowRunFile, 'id' | 'cursor' | 'nodes' | 'settings' | 'description' | 'treeSnapshot' | 'instanceSnapshot'>> {
+  id: string;
+  /** Derived at the moment of the answer. */
+  state: WorkflowRunState;
+  cursor: WorkflowInstancePath | null;
+  /** The run's report at a state other than `running`; only without `scope`. */
+  report?: WorkflowRunReportView;
+  /** The instances in scope, in execution order. */
+  nodes: WorkflowRunOverviewInstance[];
+  /** `true` when something was left out and can be read on. */
+  truncated: boolean;
+  /** How to read on; only with `truncated: true`. */
+  truncationHint?: string;
+}
+
+/**
  * The body's `data` of the `202` of `POST /api/workflow-runs` (dto
  * `workflow-run-started-response`): it comes back before the loop's first
  * step, with the run's workflow thread already made sure of by the start.

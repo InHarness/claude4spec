@@ -13,9 +13,11 @@ import { PendingWorkflowResults, workflowPinKey } from '../workflows/role-result
 import type { WorkflowRunFile, WorkflowStepPin } from '../../shared/workflow-runs.js';
 import * as workflowTools from './workflow-tools.js';
 import { inRunScope } from '../workflows/run-diff.js';
+import { MAX_ANCHORS_PER_CALL } from '../discovery/budget.js';
 import {
   buildWorkflowToolsServer,
   INPUT_NOT_FOUND,
+  INVALID_ARGUMENT,
   SCOPE_NOT_FOUND,
   WORKFLOW_TOOLS,
   WORKFLOW_TOOLS_SERVER,
@@ -185,13 +187,15 @@ describe('workflow-tools (M66)', () => {
     expect(res.body).toEqual({ path: 'builder', node: 'builder', items: {}, $index: null, $isLast: null, loop: null, result: null });
   });
 
-  it('[mcp-tool:workflow-tools-get-run-overview] answers the run without settings: cursor, node instances with lists and rounds, waiting, decisions, done', async () => {
+  it('[mcp-tool:workflow-tools-get-run-overview] answers the run header without settings and the node instances as a list in execution order', async () => {
+    // The report reads the run's commits: a repository without any.
+    git(dir, 'init', '-q');
     const ctx = runIn((f) => {
       f.cursor = BUILDER_PATH;
       f.nodes = {
         planner: { status: 'done', result: { status: 'finished', waves: [] }, attempt: 1 },
         waves: { status: 'running', items: [{ id: 'w1' }] },
-        'waves[0]/units[1]/review': { status: 'running', round: 2 },
+        'waves[0]/units[1]/review': { status: 'running', round: 2, repeats: 1 },
       };
       f.waiting = { at: 'gate', since: '2026-01-01T00:00:00.000Z', reason: 'gate', question: 'Go?' };
       f.decisions = [{ at: 'gate', question: 'Go?', answer: 'approve', answeredAt: '2026-01-01T00:00:00.000Z', answeredBy: 'user' }];
@@ -199,19 +203,272 @@ describe('workflow-tools (M66)', () => {
     const res = await call(ctx, 'get_run_overview');
     expect(res.isError).toBe(false);
     expect(res.body).not.toHaveProperty('settings');
-    expect(res.body).toEqual({
-      workflow: 'brief-implementation',
+    expect(res.body).toMatchObject({
+      id: 'r1',
+      workflowProject: 'brief-implementation',
       input: { kind: 'briefs', projectId: 'code', path: 'b.md' },
       cursor: BUILDER_PATH,
-      nodes: {
-        planner: { status: 'done', result: { status: 'finished', waves: [] } },
-        waves: { status: 'running', items: [{ id: 'w1' }] },
-        'waves[0]/units[1]/review': { status: 'running', round: 2 },
-      },
       waiting: { at: 'gate', since: '2026-01-01T00:00:00.000Z', reason: 'gate', question: 'Go?' },
-      decisions: [{ at: 'gate', question: 'Go?', answer: 'approve', answeredBy: 'user' }],
+      decisions: [{ at: 'gate', question: 'Go?', answer: 'approve', answeredAt: '2026-01-01T00:00:00.000Z', answeredBy: 'user' }],
       done: false,
+      state: 'waiting',
+      truncated: false,
     });
+    // No loop holds the run: its state is not `running`, so the report comes along.
+    expect(res.body.report).toMatchObject({ outcome: 'partial' });
+    const planner = { status: 'finished', waves: [] };
+    expect(res.body.nodes).toEqual([
+      { path: 'planner', status: 'done', attempt: 1, size: JSON.stringify({ result: planner }).length, result: planner },
+      // A container without `scope` equal to its path is a row without its list.
+      { path: 'waves', status: 'running', size: JSON.stringify({ items: [{ id: 'w1' }] }).length },
+      { path: 'waves[0]/units[1]/review', status: 'running', round: 2, repeats: 1, size: 0 },
+    ]);
+  });
+
+  /** A run with a `stages` container (forEach) of many iterations, for the `scope` rules. */
+  function stagesRun(extra: Partial<WorkflowToolsContext> = {}): WorkflowToolsContext {
+    return runIn((f) => {
+      f.cursor = 'stages[10]/executor';
+      f.nodes = {
+        planner: { status: 'done', result: { status: 'finished' } },
+        stages: { status: 'running', items: Array.from({ length: 11 }, (_, i) => ({ id: `s${i}` })) },
+        'stages[0]/executor': { status: 'done', result: { status: 'finished', note: 'zero' } },
+        'stages[1]/executor': { status: 'done', result: { status: 'finished', note: 'one' } },
+        'stages[1]/checks': { status: 'done', findings: [{ from: 'check', text: 'lint', id: 'lint', exit: 1 }] },
+        'stages[10]/executor': { status: 'running', attempt: 1 },
+        review: { status: 'done', result: { status: 'finished' } },
+        reviewOn: { status: 'done', result: { status: 'finished', on: true } },
+      };
+      f.description = { draft: 'copy' };
+      f.treeSnapshot = { 'a.ts': 'h1' };
+    }, extra);
+  }
+
+  it('[ac:ac-przeglad-przebiegu-z-get-run-overview] the overview carries no description', async () => {
+    const res = await call(stagesRun(), 'get_run_overview');
+    expect(res.isError).toBe(false);
+    expect(res.body).not.toHaveProperty('description');
+  });
+
+  it('[ac:ac-przeglad-przebiegu-z-get-run-overview-2] the overview carries no treeSnapshot', async () => {
+    const res = await call(stagesRun(), 'get_run_overview');
+    expect(res.isError).toBe(false);
+    expect(res.body).not.toHaveProperty('treeSnapshot');
+    expect(res.body).not.toHaveProperty('instanceSnapshot');
+  });
+
+  it('[ac:ac-get-run-overview-ze-stat-true-zwraca] with stat: true the instances come back without result', async () => {
+    const res = await call(stagesRun(), 'get_run_overview', { stat: true });
+    expect(res.isError).toBe(false);
+    expect(res.body.nodes.map((n: { path: string }) => n.path)).toEqual([
+      'planner',
+      'stages',
+      'stages[0]/executor',
+      'stages[1]/executor',
+      'stages[1]/checks',
+      'stages[10]/executor',
+      'review',
+      'reviewOn',
+    ]);
+    for (const n of res.body.nodes) {
+      expect(n).not.toHaveProperty('result');
+      expect(n).not.toHaveProperty('findings');
+      expect(n).not.toHaveProperty('items');
+    }
+    // Even a container read at its exact path: rows only.
+    const container = await call(stagesRun(), 'get_run_overview', { stat: true, scope: 'stages' });
+    expect(container.body.nodes[0]).toEqual({ path: 'stages', status: 'running', size: expect.any(Number) });
+  });
+
+  it('[ac:ac-kazda-instancja-w-odpowiedzi-get-run] every instance of the answer carries size', async () => {
+    for (const args of [{}, { stat: true }, { scope: 'stages' }, { scope: ['planner', 'stages[1]'] }]) {
+      const res = await call(stagesRun(), 'get_run_overview', args);
+      expect(res.isError).toBe(false);
+      expect(res.body.nodes.length).toBeGreaterThan(0);
+      for (const n of res.body.nodes) expect(typeof n.size, `${JSON.stringify(args)} ${n.path}`).toBe('number');
+    }
+    const findings = [{ from: 'check', text: 'lint', id: 'lint', exit: 1 }];
+    const res = await call(stagesRun(), 'get_run_overview', { scope: 'stages[1]/checks' });
+    expect(res.body.nodes).toEqual([{ path: 'stages[1]/checks', status: 'done', size: JSON.stringify({ findings }).length, findings }]);
+    // An instance without content has size 0.
+    const empty = await call(stagesRun(), 'get_run_overview', { scope: 'stages[10]' });
+    expect(empty.body.nodes).toEqual([{ path: 'stages[10]/executor', status: 'running', attempt: 1, size: 0 }]);
+  });
+
+  it('[ac:ac-get-run-overview-z-dwoma-prefiksami-w] with two prefixes in scope it returns the instances of both, with the header cut to id, state and cursor', async () => {
+    const res = await call(stagesRun(), 'get_run_overview', { scope: ['planner', 'stages[1]'] });
+    expect(res.isError).toBe(false);
+    expect(res.body.nodes.map((n: { path: string }) => n.path)).toEqual(['planner', 'stages[1]/executor', 'stages[1]/checks']);
+    expect(Object.keys(res.body).sort()).toEqual(['cursor', 'id', 'nodes', 'state', 'truncated']);
+    expect(res.body).toMatchObject({ id: 'r1', state: 'interrupted', cursor: 'stages[10]/executor', truncated: false });
+  });
+
+  it('[ac:ac-get-run-overview-ze-scope-stages-1-ni] scope "stages[1]" does not return instances of stages[10]; "review" does not cover "reviewOn"', async () => {
+    const res = await call(stagesRun(), 'get_run_overview', { scope: 'stages[1]' });
+    expect(res.isError).toBe(false);
+    expect(res.body.nodes.map((n: { path: string }) => n.path)).toEqual(['stages[1]/executor', 'stages[1]/checks']);
+    const review = await call(stagesRun(), 'get_run_overview', { scope: 'review' });
+    expect(review.body.nodes.map((n: { path: string }) => n.path)).toEqual(['review']);
+  });
+
+  it('[ac:ac-kontener-foreach-wraca-z-items-w-odpo] a forEach container comes back with items only when scope equals its path', async () => {
+    const items = Array.from({ length: 11 }, (_, i) => ({ id: `s${i}` }));
+    const exact = await call(stagesRun(), 'get_run_overview', { scope: 'stages' });
+    expect(exact.isError).toBe(false);
+    expect(exact.body.nodes[0]).toEqual({ path: 'stages', status: 'running', size: JSON.stringify({ items }).length, items });
+    // Its iterations are in scope too, without the container's list repeated.
+    expect(exact.body.nodes.slice(1).every((n: Record<string, unknown>) => !('items' in n))).toBe(true);
+    const inList = await call(stagesRun(), 'get_run_overview', { scope: ['planner', 'stages'] });
+    expect(inList.body.nodes.find((n: { path: string }) => n.path === 'stages')).toHaveProperty('items', items);
+
+    const whole = await call(stagesRun(), 'get_run_overview');
+    const row = whole.body.nodes.find((n: { path: string }) => n.path === 'stages');
+    expect(row).not.toHaveProperty('items');
+    expect(row.size).toBe(JSON.stringify({ items }).length);
+  });
+
+  it('[ac:ac-get-run-overview-ze-scope-bez-pasujac] a scope no instance matches refuses SCOPE_NOT_FOUND', async () => {
+    for (const scope of ['stages[2]', 'nope', ['planner', 'stages[11]'], '']) {
+      const res = await call(stagesRun(), 'get_run_overview', { scope });
+      expect(res.isError, JSON.stringify(scope)).toBe(true);
+      expect(res.body.code).toBe(SCOPE_NOT_FOUND);
+    }
+  });
+
+  it('[ac:ac-get-run-overview-z-pusta-lista-w-scop] an empty list in scope refuses INVALID_ARGUMENT', async () => {
+    const res = await call(stagesRun(), 'get_run_overview', { scope: [] });
+    expect(res.isError).toBe(true);
+    expect(res.body.code).toBe(INVALID_ARGUMENT);
+    expect(res.body.message).toContain(String(MAX_ANCHORS_PER_CALL));
+  });
+
+  it('[ac:ac-get-run-overview-ze-scope-dluzszym-ni] a scope longer than MAX_ANCHORS_PER_CALL prefixes refuses INVALID_ARGUMENT', async () => {
+    const scope = Array.from({ length: MAX_ANCHORS_PER_CALL + 1 }, () => 'planner');
+    const res = await call(stagesRun(), 'get_run_overview', { scope });
+    expect(res.isError).toBe(true);
+    expect(res.body.code).toBe(INVALID_ARGUMENT);
+    expect(res.body.message).toContain(String(MAX_ANCHORS_PER_CALL));
+    // At the limit the list is read.
+    const atLimit = await call(stagesRun(), 'get_run_overview', { scope: scope.slice(1) });
+    expect(atLimit.isError).toBe(false);
+    expect(atLimit.body.nodes.map((n: { path: string }) => n.path)).toEqual(['planner']);
+  });
+
+  /** A run whose first instance alone is over a 400-character budget, with two small ones after it. */
+  const BIG = { status: 'finished', note: 'a'.repeat(600) };
+  const SMALL_B = { status: 'finished', note: 'b'.repeat(60) };
+  const SMALL_C = { status: 'finished', note: 'c'.repeat(60) };
+  function budgetRun(budget: number): WorkflowToolsContext {
+    return runIn(
+      (f) => {
+        f.cursor = 'd';
+        f.nodes = {
+          a: { status: 'done', result: BIG },
+          b: { status: 'done', result: SMALL_B },
+          c: { status: 'done', result: SMALL_C },
+          d: { status: 'running', attempt: 1 },
+        };
+      },
+      { overviewBudgetChars: budget },
+    );
+  }
+
+  it('[ac:ac-get-run-overview-ponad-budzet-zwraca] over the budget the overview still returns every instance path of the run file', async () => {
+    git(dir, 'init', '-q');
+    const res = await call(budgetRun(50), 'get_run_overview');
+    expect(res.isError).toBe(false);
+    expect(res.body.truncated).toBe(true);
+    expect(res.body.nodes.map((n: { path: string }) => n.path)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('[ac:ac-instancja-ponad-budzet-get-run-overvi] an instance over the budget, other than the first in scope, comes back without result', async () => {
+    const res = await call(budgetRun(400), 'get_run_overview', { scope: ['a', 'b', 'c'] });
+    expect(res.isError).toBe(false);
+    const [, b, c] = res.body.nodes;
+    expect(b).not.toHaveProperty('result');
+    expect(c).not.toHaveProperty('result');
+    expect(b.size).toBe(JSON.stringify({ result: SMALL_B }).length);
+  });
+
+  it('[ac:ac-instancja-ponad-budzet-get-run-overvi-2] an instance over the budget, other than the first in scope, carries truncated: true', async () => {
+    const res = await call(budgetRun(400), 'get_run_overview', { scope: ['a', 'b', 'c'] });
+    expect(res.body.truncated).toBe(true);
+    expect(res.body.nodes).toEqual([
+      { path: 'a', status: 'done', size: JSON.stringify({ result: BIG }).length, result: BIG },
+      { path: 'b', status: 'done', size: JSON.stringify({ result: SMALL_B }).length, truncated: true },
+      { path: 'c', status: 'done', size: JSON.stringify({ result: SMALL_C }).length, truncated: true },
+    ]);
+  });
+
+  it('[ac:ac-truncationhint-odpowiedzi-get-run-ove] truncationHint names the paths of the truncated instances as the next scope, and that call fits', async () => {
+    const ctx = budgetRun(400);
+    const res = await call(ctx, 'get_run_overview', { scope: ['a', 'b', 'c'] });
+    expect(res.body.truncationHint).toContain('get_run_overview({"scope":["b","c"]})');
+    const next = await call(ctx, 'get_run_overview', { scope: ['b', 'c'] });
+    expect(next.body.truncated).toBe(false);
+    expect(next.body.nodes.map((n: { result?: unknown }) => n.result)).toEqual([SMALL_B, SMALL_C]);
+    // Packed by size: a budget that holds one of them proposes one, and says how many remain.
+    const tight = await call(budgetRun(220), 'get_run_overview', { scope: ['a', 'b', 'c'] });
+    expect(tight.body.truncationHint).toContain('get_run_overview({"scope":["b"]})');
+    expect(tight.body.truncationHint).toContain('remaining 1');
+  });
+
+  it('[ac:ac-naglowek-odpowiedzi-get-run-overview] without scope the header comes back whole even over the budget', async () => {
+    git(dir, 'init', '-q');
+    const whole = await call(budgetRun(1_000_000), 'get_run_overview');
+    const over = await call(budgetRun(10), 'get_run_overview');
+    expect(over.isError).toBe(false);
+    const headerOf = (body: Record<string, unknown>) => {
+      const { nodes: _n, truncated: _t, truncationHint: _h, ...header } = body;
+      return header;
+    };
+    expect(headerOf(over.body)).toEqual(headerOf(whole.body));
+    expect(headerOf(over.body)).toMatchObject({ id: 'r1', workflowProject: 'brief-implementation', cursor: 'd' });
+    // Without scope the first instance has no guarantee: every content is cut.
+    expect(over.body.nodes.every((n: Record<string, unknown>) => !('result' in n))).toBe(true);
+  });
+
+  it('[ac:ac-pierwsza-instancja-w-zakresie-scope-w] the first instance in scope comes back with result even over the budget', async () => {
+    const res = await call(budgetRun(10), 'get_run_overview', { scope: ['a', 'b'] });
+    expect(res.isError).toBe(false);
+    expect(res.body.nodes[0]).toEqual({ path: 'a', status: 'done', size: JSON.stringify({ result: BIG }).length, result: BIG });
+  });
+
+  it('[ac:ac-odpowiedz-get-run-overview-w-ktorej-t] an answer over the budget only through the first instance in scope has truncated: false and no hint', async () => {
+    for (const scope of ['a', ['a', 'd']]) {
+      const res = await call(budgetRun(100), 'get_run_overview', { scope });
+      expect(res.isError).toBe(false);
+      expect(JSON.stringify(res.body).length).toBeGreaterThan(100);
+      expect(res.body.truncated, JSON.stringify(scope)).toBe(false);
+      expect(res.body).not.toHaveProperty('truncationHint');
+      expect(res.body.nodes[0]).not.toHaveProperty('truncated');
+      expect(res.body.nodes[0].result).toEqual(BIG);
+    }
+    // Over the budget only through the header without scope: not truncated either.
+    git(dir, 'init', '-q');
+    const bare = await call(
+      runIn((f) => {
+        f.nodes = { d: { status: 'running' } };
+      }, { overviewBudgetChars: 10 }),
+      'get_run_overview',
+    );
+    expect(bare.body.truncated).toBe(false);
+    expect(bare.body).not.toHaveProperty('truncationHint');
+  });
+
+  it('[ac:ac-get-run-overview-ze-stat-true-ponad-b] with stat: true over the budget it returns a prefix of the rows with truncated: true', async () => {
+    const full = await call(stagesRun(), 'get_run_overview', { stat: true, scope: 'stages' });
+    expect(full.body.truncated).toBe(false);
+    const budget = JSON.stringify(full.body).length - 30;
+    const res = await call(stagesRun({ overviewBudgetChars: budget }), 'get_run_overview', { stat: true, scope: 'stages' });
+    expect(res.isError).toBe(false);
+    expect(res.body.truncated).toBe(true);
+    expect(res.body.nodes).toEqual(full.body.nodes.slice(0, res.body.nodes.length));
+    expect(res.body.nodes.length).toBeLessThan(full.body.nodes.length);
+    // The hint reads on in the omitted row's container; being the scope just read, its iteration.
+    expect(res.body.truncationHint).toContain('get_run_overview({"stat":true,"scope":["stages[10]"]})');
+    const next = await call(stagesRun({ overviewBudgetChars: budget }), 'get_run_overview', { stat: true, scope: 'stages[10]' });
+    expect(next.body).toMatchObject({ truncated: false, nodes: [{ path: 'stages[10]/executor' }] });
   });
 
   it('[mcp-tool:workflow-tools-submit-result] validate_result and submit_result check the pinned node schema with the base status; no confirmNoChanges', async () => {

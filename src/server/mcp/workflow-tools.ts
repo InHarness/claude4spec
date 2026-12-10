@@ -35,7 +35,13 @@ import { toolFailure, toolSuccess } from '../operations/envelope.js';
 import { DomainError } from '../services/tags.js';
 import { rootDirAbs, type RootRegistry } from '../roots/registry.js';
 import { SYSTEM_ROOT_KINDS, systemRootDir, type SystemRootKind } from '../../shared/root-kinds.js';
-import type { WorkflowRunFile, WorkflowRunInput, WorkflowStepPin } from '../../shared/workflow-runs.js';
+import type {
+  WorkflowRunFile,
+  WorkflowRunInput,
+  WorkflowRunReportView,
+  WorkflowRunState,
+  WorkflowStepPin,
+} from '../../shared/workflow-runs.js';
 import {
   describedNodes,
   parseInstancePath,
@@ -52,8 +58,12 @@ import {
 import { readWorkflowRunFile, workflowRunIdOfPath, workflowRunsRoot, type WorkflowRunsRoot } from '../workflows/run-file.js';
 import { commitScopePaths } from '../workflows/posture.js';
 import { runDiff } from '../workflows/run-diff.js';
+import { overviewScope, runOverview } from '../workflows/run-overview.js';
+import { workflowRunState } from '../workflows/run-state.js';
+import { workflowRunReportOf } from '../workflows/loop.js';
 
 export { SCOPE_NOT_FOUND } from '../workflows/run-diff.js';
+export { INVALID_ARGUMENT } from '../workflows/run-overview.js';
 
 export const WORKFLOW_TOOLS_SERVER = 'workflow-tools';
 
@@ -66,7 +76,10 @@ export const VALIDATE_RESULT_DESCRIPTION =
 export const SUBMIT_RESULT_DESCRIPTION =
   "Hand your node's result to the workflow engine. This is the only way your work is recorded. The result must match the JSON Schema given in your first message plus `status: finished|stopped-early`; on error you get every problem at once — fix the result and call again in the same turn. Use `stopped-early` only when you could not fit the work into this turn: the engine then repeats your node in a fresh thread. If you cannot do what you were asked, ask your question instead of submitting.";
 export const GET_RUN_OVERVIEW_DESCRIPTION =
-  'Read the whole run: every node instance with its status, the lists frozen by `forEach`, loop rounds, the decisions taken so far and the current `waiting`. Use it to see where your node sits in the run.';
+  "Read the run your node belongs to. Start with `stat: true`: every node instance in execution order with its `path`, `status` and `size` (characters of its own content), without results. Then read what you need with `scope` — one instance path or a list of them, for example `waves[0]/units[2]`. Without parameters you get the run header and all instances, with content filled in execution order until the response budget is spent; instances past the budget come back without content, marked `truncated: true`, and `truncationHint` gives the ready `scope` list to read them next. A container's frozen `items` list comes back only when `scope` is exactly the container's path.";
+/** The `scope` parameter's text, verbatim from the record. */
+export const GET_RUN_OVERVIEW_SCOPE_DESCRIPTION =
+  'Instance path prefix, or a list of them, e.g. `waves[0]/units[2]`. An instance is in scope when its path equals the prefix or continues it with `/` or `[`, so `stages[1]` does not cover `stages[10]` and `review` does not cover `reviewOn`. Returns the instances in scope of any prefix, with the run header cut down to `id`, `state` and `cursor`. The list holds at most `MAX_ANCHORS_PER_CALL` prefixes; an empty list or a longer one is refused with `INVALID_ARGUMENT`, whose message states the limit. Omit for the whole run.';
 export const GET_RUN_INPUT_DESCRIPTION =
   'Read the input artifact of the workflow run this thread belongs to (the plan, brief or other artifact the run was started on), as it stood when the run started. Use it instead of looking the artifact up by path.';
 export const GET_RUN_DIFF_DESCRIPTION =
@@ -95,7 +108,7 @@ export const INPUT_NOT_FOUND = 'INPUT_NOT_FOUND';
 // ── the server ────────────────────────────────────────────────────────────────
 
 /** The part of a description `get_my_step` reads: the inputs and the nodes (for the `as` of every `forEach`). */
-export type WorkflowToolsDescription = Pick<WorkflowDescription, 'inputs' | 'nodes'>;
+export type WorkflowToolsDescription = Pick<WorkflowDescription, 'inputs' | 'nodes'> & Partial<Pick<WorkflowDescription, 'outputs'>>;
 
 export interface WorkflowToolsContext {
   /** The sub-thread — the key of its pending result. */
@@ -119,6 +132,8 @@ export interface WorkflowToolsContext {
   projectDirOf?: (projectId: string) => string | null;
   /** `get_run_diff`'s response budget in characters (default: the discovery core's). */
   diffBudgetChars?: number;
+  /** `get_run_overview`'s response budget in characters (default: the discovery core's). */
+  overviewBudgetChars?: number;
 }
 
 function runsRootOf(ctx: WorkflowToolsContext): WorkflowRunsRoot {
@@ -220,39 +235,45 @@ export function myStepView(
 }
 
 /**
- * `get_run_overview`'s answer (mcp-tool `workflow-tools-get-run-overview`):
- * the run without `settings` — `workflow` (the Workflow project), `input`,
- * `cursor`, every node instance with its `status` and `result`, the lists
- * frozen by `forEach` (`items`) and the rounds of a `loop` (`round`),
- * `waiting`, `decisions[]` and `done`.
+ * The state and, at a state other than `running` and without `scope`, the
+ * report of the pinned run for `get_run_overview`: the state from the commit
+ * repository of the loop holding the thread; without a loop holding it the
+ * run cannot be `running`, and its report reads the project's repository.
  */
-export function runOverviewView(file: WorkflowRunFile): Record<string, unknown> {
-  const nodes: Record<string, Record<string, unknown>> = {};
-  for (const [p, state] of Object.entries(file.nodes)) {
-    nodes[p] = {
-      status: state.status,
-      ...(state.result !== undefined ? { result: state.result } : {}),
-      ...(state.items !== undefined ? { items: state.items } : {}),
-      ...(state.round !== undefined ? { round: state.round } : {}),
+async function overviewStateOf(
+  ctx: WorkflowToolsContext,
+  file: WorkflowRunFile,
+  scoped: boolean,
+): Promise<{ state: WorkflowRunState; report?: WorkflowRunReportView }> {
+  const reg = registered(ctx);
+  const repoRoot = reg ? repoRootOfKey(reg.key) : ctx.projectDir;
+  const state: WorkflowRunState = reg ? workflowRunState(file, repoRoot) : file.done ? 'done' : file.waiting ? 'waiting' : 'interrupted';
+  if (state === 'running' || scoped) return { state };
+  try {
+    const report = await workflowRunReportOf((await descriptionOf(ctx, file)) ?? null, file, state, repoRoot);
+    return {
+      state,
+      report: {
+        outcome: report.outcome,
+        summary: report.summary,
+        commits: report.commits,
+        decisions: report.decisions,
+        conflicts: report.conflicts,
+        ...(report.endReason ? { endReason: report.endReason } : {}),
+      },
+    };
+  } catch (err) {
+    return {
+      state,
+      report: {
+        outcome: 'failed',
+        summary: `The report of workflow run ${file.id} could not be composed (${err instanceof Error ? err.message : String(err)}).`,
+        commits: [],
+        decisions: [],
+        conflicts: [],
+      },
     };
   }
-  return {
-    workflow: file.workflowProject,
-    input: { ...file.input },
-    cursor: file.cursor,
-    nodes,
-    waiting: file.waiting
-      ? { at: file.waiting.at, since: file.waiting.since, reason: file.waiting.reason, question: file.waiting.question }
-      : null,
-    decisions: file.decisions.map((d) => ({
-      at: d.at,
-      ...(d.reason !== undefined ? { reason: d.reason } : {}),
-      question: d.question,
-      answer: d.answer,
-      answeredBy: d.answeredBy,
-    })),
-    done: file.done,
-  };
 }
 
 const execFileP = promisify(execFile);
@@ -398,8 +419,29 @@ export function buildWorkflowToolsServer(ctx: WorkflowToolsContext): CapturedMcp
     get_run_overview: mcpTool(
       'get_run_overview',
       GET_RUN_OVERVIEW_DESCRIPTION,
-      {},
-      guarded('get_run_overview', () => runOverviewView(readPinnedRun(ctx))),
+      {
+        scope: z.union([z.string(), z.array(z.string())]).optional().describe(GET_RUN_OVERVIEW_SCOPE_DESCRIPTION),
+        stat: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe('Return only the instance rows (`path`, `status`, `size`, counters) without their content.'),
+      },
+      guarded('get_run_overview', async (args) => {
+        const file = readPinnedRun(ctx);
+        const scope = typeof args.scope === 'string' || Array.isArray(args.scope) ? (args.scope as string | string[]) : undefined;
+        // The refusals of `scope` come before the state and the report are read.
+        overviewScope(file, scope);
+        const { state, report } = await overviewStateOf(ctx, file, scope !== undefined);
+        return runOverview(file, {
+          ...(scope !== undefined ? { scope } : {}),
+          stat: args.stat === true,
+          channel: 'internal',
+          state,
+          ...(report !== undefined ? { report } : {}),
+          ...(ctx.overviewBudgetChars !== undefined ? { budgetChars: ctx.overviewBudgetChars } : {}),
+        });
+      }),
       READ_HINTS,
     ),
     get_run_diff: mcpTool(
