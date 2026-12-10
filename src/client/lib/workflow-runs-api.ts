@@ -1,7 +1,9 @@
+import { useQuery } from '@tanstack/react-query';
 import { apiFetch, handle, unwrap } from './api-core.js';
 import {
   WORKFLOW_RUNS_KIND,
   type WorkflowRunDetail,
+  type WorkflowRunLockRow,
   type WorkflowRunDiffResponse,
   type WorkflowRunStartRequest,
   type WorkflowRunStartResponse,
@@ -38,6 +40,14 @@ export function workflowRunsListQueryKey(rootId: string = WORKFLOW_RUNS_ROOT_ID)
 /** The list's query key in the project's workflow runs root. */
 export const WORKFLOW_RUNS_QUERY_KEY = workflowRunsListQueryKey();
 
+/**
+ * 2.1.139 (M17 L5 m17ui001 „Stan”, endpoint `get-api-workflow-run-locks`) —
+ * the key of the read of the run that holds the loop lock in the current
+ * project's repository (zero or one row). The create-release window reads it
+ * afresh on every open and again after a `409 RELEASE_WORKFLOW_RUNNING`.
+ */
+export const WORKFLOW_RUN_LOCKS_KEY = ['workflow-run-locks'] as const;
+
 /** The path of a run's file in its root: `<id>.json`. */
 export function workflowRunFilePath(id: string): string {
   return `${id}.json`;
@@ -52,6 +62,14 @@ export const workflowRunsApi = {
   /** `GET /api/workflow-runs` (`get-api-workflow-runs`): one page — the layer's max window. */
   async list(): Promise<WorkflowRunsListResponse> {
     return handle<WorkflowRunsListResponse>(await apiFetch('/api/workflow-runs?limit=200'));
+  },
+  /**
+   * 2.1.139 — `GET /api/workflow-run-locks` (`get-api-workflow-run-locks`): the
+   * run holding the repository's loop lock, also one of a sibling project; an
+   * empty list when no run is `running`.
+   */
+  async locks(): Promise<WorkflowRunLockRow[]> {
+    return (await unwrap<WorkflowRunLockRow[] | undefined>(await apiFetch('/api/workflow-run-locks'))) ?? [];
   },
   /** `GET /api/workflow-runs/:id` (`get-api-workflow-runs-id`). */
   async get(id: string): Promise<WorkflowRunDetail> {
@@ -109,12 +127,31 @@ export function workflowRunRowOfThread<T extends { threadId?: string }>(
 }
 
 /**
+ * 2.1.139 (M17 L5 m17ui001) — the read of the running run of the repository,
+ * `['workflow-run-locks']`. Read afresh on every mount (`refetchOnMount:
+ * 'always'`): the create-release window mounts on each open. A failed read is
+ * not retried and blocks nothing — a creation without consent while a run is
+ * running is refused anyway, and the window re-reads after the refusal.
+ */
+export function useWorkflowRunLocks() {
+  return useQuery({
+    queryKey: WORKFLOW_RUN_LOCKS_KEY,
+    queryFn: () => workflowRunsApi.locks(),
+    refetchOnMount: 'always',
+    retry: false,
+  });
+}
+
+/**
  * M66 L5 `Stan` — the event map's one entry: a `file:changed` whose `rootId`
  * is, in the project's registry, a root of kind `workflow-runs` → the two broad
  * prefixes. Matched by the root's KIND, never by its id or a path prefix.
+ * 2.1.139 (M17 L5 m17ui001): and `['workflow-run-locks']` — only a speed-up of
+ * the create-release window's prompt; the transition `running → interrupted`
+ * writes no run file, so the refusal and its re-read keep the prompt right.
  */
 export function workflowRunInvalidationFor(event: { kind: string; rootId?: unknown }): ReadonlyArray<readonly string[]> {
   if (event.kind !== 'file:changed' || typeof event.rootId !== 'string') return [];
   if (rootKindOf(event.rootId) !== WORKFLOW_RUNS_KIND) return [];
-  return [WORKFLOW_RUN_DETAIL_PREFIX, WORKFLOW_RUNS_LIST_PREFIX];
+  return [WORKFLOW_RUN_DETAIL_PREFIX, WORKFLOW_RUNS_LIST_PREFIX, WORKFLOW_RUN_LOCKS_KEY];
 }

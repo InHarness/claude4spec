@@ -146,7 +146,7 @@ describe('[section:m06sqld7] workspace readiness (M31, 2.1.116)', () => {
     expect(h.cache.peekStates().get('docs')).toBe('ready');
   });
 
-  it('skips a project outside the home repository with a warning and does not wait for it', async () => {
+  it('[ac:ac-gotowosc-workspace-u-nie-aktywuje-pro] [ac:ac-wynik-gotowosci-workspace-u-niesie-os] skips a project outside the home repository with a warning and does not wait for it', async () => {
     const gate = deferred(); // never resolved: readiness must not wait for `ext`
     const h = harness({
       projects: [record('api'), record('ext', `${HOME}/vendor/ext`)],
@@ -162,6 +162,25 @@ describe('[section:m06sqld7] workspace readiness (M31, 2.1.116)', () => {
     expect(result.warnings[0]).toContain('vendor/ext');
     expect(h.backgroundBuilt).not.toContain('ext');
     gate.resolve();
+  });
+
+  it('[ac:ac-gotowosc-workspace-u-nie-aktywuje-pro] [ac:ac-wynik-gotowosci-workspace-u-niesie-os] does not activate a project in «needs activation» whose repository root differs from the home\'s, and warns about it', async () => {
+    const h = harness({
+      projects: [record('api'), record('ext', '/elsewhere/ext')],
+      outcomes: { ext: 'needs-activation' },
+    });
+    h.cache.start(h.workspace.projects);
+    while (h.cache.peekStates().get('ext') !== 'needs-activation') await flush();
+
+    const result = await h.readiness();
+
+    expect(h.activated).toEqual([]);
+    expect(h.cache.peekStates().get('ext')).toBe('needs-activation');
+    expect(result.ready).toBe(true);
+    expect(result.projects).toEqual([{ projectId: 'api', path: 'api', state: 'ready' }]);
+    expect(result.warnings).toEqual([
+      "project 'ext' (/elsewhere/ext) does not lie in the git repository of the workspace's home; readiness skipped it",
+    ]);
   });
 
   it('a failed build ends not ready, with the project, its state and the cause', async () => {

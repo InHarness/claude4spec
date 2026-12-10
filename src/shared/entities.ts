@@ -313,6 +313,21 @@ export interface ReleaseDetail extends Release {
 }
 
 /**
+ * 2.1.139 (dto `release-create-request`, M17 `1gm93tt7`) — body of
+ * `POST /api/releases`. `acknowledgedRunId` is a human's consent that the
+ * release absorbs the work of the `running` workflow run with that id: it
+ * lifts `409 RELEASE_WORKFLOW_RUNNING` only when exactly that run is running,
+ * and is ignored when no run is. A declaration of consent, not its proof — the
+ * server does not know the caller. Only the REST channel carries it; the MCP
+ * `release_create` tool has no such field.
+ */
+export interface CreateReleaseRequest {
+  name: string;
+  description: string;
+  acknowledgedRunId?: string;
+}
+
+/**
  * M28: body of `POST /api/releases` and the MCP `release_create` result.
  * `ReleaseDetail` plus the best-effort `git commit` outcome (dto `release`,
  * field `gitSync`). 2.1.14 (M17 hybasevj): `null` when the `commitOnRelease`
@@ -759,11 +774,17 @@ export interface ShadowDiffFile {
  * in roots without pages, entities and code (plans, patches) has a `spec`
  * group with empty lists. `kind: 'files'` — a project with a root of kind
  * `sources`: `files`, the list of the files with a difference.
+ *
+ * 2.1.139 (M56 `jssreefn`): every group carries `conflicts` — the paths of the
+ * top-level `conflicts` lying in the roots of the group's project (the
+ * project owning the path, as in `shadowPathOwner`); `[]` in `merge` mode.
  */
 export interface ShadowDiffProject {
   projectId: string;
   projectName: string;
   kind: 'spec' | 'files';
+  /** Repository-relative paths in conflict in the trial merge lying in this project's roots; `[]` in `merge` mode. */
+  conflicts: string[];
   entities?: RawDeltaEntityChange[];
   pages?: FileDiff[];
   before?: Record<string, Record<string, Record<string, unknown>>>;
@@ -827,21 +848,28 @@ export interface ShadowFileDiffHunk {
  * 2.1.106 (dto `shadow-file-diff-response`, M56 `pxj5amp1`) — `GET
  * /api/shadow-file-diff`: the preview of one file outside the specification
  * that a shadow changes, between the merge-base and the shadow's tip.
+ *
+ * 2.1.139 (M56 `pxj5amp1`): also a plan file or a file of a code root (a path
+ * of `projects[].files` of a group with a `sources` root); `left` names the
+ * left side of the diff — `head` only for a code group's path in `merge` mode
+ * (the right side is then the trial-merge result), `merge-base` otherwise.
  */
 export interface ShadowFileDiffResponse {
-  /** The file's path, as in the comparison's `outsideProjectFiles` or `planFiles`; for `renamed`, the target path. */
+  /** The file's path, as in the comparison's `outsideProjectFiles`, `planFiles` or `projects[].files` of a code group; for `renamed`, the target path. */
   path: string;
   /** The source path — only for `status: 'renamed'`. */
   oldPath?: string;
-  /** The kind of the file's change between the merge-base and the shadow's tip. */
+  /** The kind of the file's change between the sides of the diff. */
   status: 'added' | 'modified' | 'deleted' | 'renamed';
+  /** The left side of the diff: `head` only for a code group's path in `merge` mode (right side: the trial-merge result), `merge-base` otherwise. */
+  left: 'merge-base' | 'head';
   /** Whether the file is binary; `true` → `hunks` is empty. */
   binary: boolean;
   /** The id of the workspace project whose directory holds the path — only when there is one. */
   projectId?: string;
   /** The name of the workspace project whose directory holds the path — only when there is one. */
   projectName?: string;
-  /** The hunks of the diff (`base` = merge-base, `theirs` = shadow tip); `[]` for `binary: true`. */
+  /** The hunks of the diff (`base` = the left side, `theirs` = the right side: the shadow tip or, with `left: 'head'`, the trial-merge result); `[]` for `binary: true`. */
   hunks: ShadowFileDiffHunk[];
   /** The shadow id and the tip SHA the preview was computed on. */
   shadow: { id: string; tipSha: string };

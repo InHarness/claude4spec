@@ -56,8 +56,9 @@ import { projectStamp } from './system-stamp-projection.js';
 import { isPathWithin } from '../workspace/registry.js';
 import { slugify } from '../../shared/slug.js';
 import { acceptedShadowFromRow, toReleaseFileData, type ReleaseFileStore } from './release-store.js';
-import { mapBounded, projectlessGit, type GitService } from './git.js';
+import { mapBounded, type GitService } from './git.js';
 import { anyLoopLockHeld, loopLockHolder } from '../workflows/run-state.js';
+import { gitToplevelSync } from '../workspace/project-repo.js';
 import {
   classifyChangedFiles,
   computeTwoStateDelta,
@@ -681,18 +682,27 @@ export class ReleaseService {
    * `waiting` or `interrupted` run holds no lock and so does not refuse. The
    * same in every project type. The acceptance variant has no such refusal
    * (M56).
+   *
+   * 2.1.139 (M17 `1gm93tt7`, dto `release-create-request`): the repository
+   * root is resolved as the workflow start resolves it (`gitToplevelSync` of
+   * the project directory), so a run started from a sibling project of the
+   * same repository is seen. `acknowledgedRunId` — a human's consent, carried
+   * by the REST channel only — lifts the refusal when exactly that run holds
+   * the lock; another running run still refuses, and with no run the consent
+   * is ignored. The system channels (`internal`, `mcp`) pass none and always
+   * refuse.
    */
-  async assertNoWorkflowRunning(): Promise<void> {
+  async assertNoWorkflowRunning(acknowledgedRunId?: string): Promise<void> {
     // No loop in this process — no repository to resolve.
     if (!anyLoopLockHeld()) return;
-    const repo = await projectlessGit.repoRoot(this.cwd);
-    if (repo.status !== 'root') return;
-    const runId = loopLockHolder(repo.root);
-    if (runId) {
+    const repoRoot = gitToplevelSync(this.cwd);
+    if (repoRoot === null) return;
+    const runId = loopLockHolder(repoRoot);
+    if (runId !== null && runId !== acknowledgedRunId) {
       throw new DomainError(
         'RELEASE_WORKFLOW_RUNNING',
         `Workflow run ${runId} is running in this repository — a release now would absorb its work in progress.`,
-        'Create or update the release once the run is waiting, interrupted or done.',
+        'A human may consent to absorbing this run\'s work in the release dialog of the interface; otherwise create the release once the run is waiting, interrupted or done.',
       );
     }
   }
@@ -1938,6 +1948,8 @@ export class ReleaseService {
    * the comparison's scope and the workspace project whose directory holds a
    * path (`setWorkspaceProjectDirs`).
    * 2.1.110 (M56 `upfhq49v`): also one path of the comparison's `planFiles`.
+   * 2.1.139 (M56 `upfhq49v`, `pxj5amp1`): also one path of `projects[].files`
+   * of a group with a code root, on the sides of the comparison's delta.
    */
   async shadowFileDiff(ref: unknown, path: unknown): Promise<ShadowFileDiffResponse> {
     const gitService = this.gitService;

@@ -469,6 +469,24 @@ describe('M40 — self-writes', () => {
     expect(origins).toEqual(['external']);
   });
 
+  it('[ac:ac-drugie-zdarzenie-tej-samej-sciezki-po] one markOrigin labels only the first event of its path — the second event of the same path carries origin=external', async () => {
+    const r = runtime();
+    r.mountSource({ source: 'pages:pages', dir: tmp(), scope: CTX });
+    const origins: string[] = [];
+    r.subscribe(
+      'pages:pages',
+      { onChange: (_s, _src, _p, o) => void origins.push(o), onUnlink: () => {} },
+      { id: 'm02-notify', phase: 'notification', scope: CTX },
+    );
+
+    r.markOrigin(CTX, 'pages:pages', 'a.md', 'user');
+    await r.flush(CTX, 'pages:pages', 'a.md');
+    // Well inside the self-write window: the label is gone all the same.
+    await r.flush(CTX, 'pages:pages', 'a.md');
+    expect(origins).toEqual(['server', 'external']);
+    expect(r.peekActor(CTX, 'pages:pages', 'a.md')).toBeUndefined();
+  });
+
   it('[ac:ac-origin-token-ani-suppress-projektu-a-nie] project A’s token never masks project B', async () => {
     const r = runtime();
     const other: WatchScope = 'context:p2';

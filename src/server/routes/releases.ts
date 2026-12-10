@@ -2,7 +2,11 @@ import { Router, type Request } from 'express';
 import type { ReleaseService } from '../services/release.js';
 import type { GitService } from '../services/git.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
-import { CURRENT_RELEASE_NAME, type CreateReleaseResponse } from '../../shared/entities.js';
+import {
+  CURRENT_RELEASE_NAME,
+  type CreateReleaseRequest,
+  type CreateReleaseResponse,
+} from '../../shared/entities.js';
 import type { Root } from '../../shared/types.js';
 import { DomainError } from '../services/tags.js';
 import {
@@ -50,13 +54,21 @@ export function releasesRouter(
 
   router.post('/', async (req, res, next) => {
     try {
-      const body = (req.body ?? {}) as { name?: string; description?: string };
+      const body = (req.body ?? {}) as Partial<CreateReleaseRequest>;
+      // 2.1.139 (dto `release-create-request`): the optional human consent to
+      // absorb the work of the running workflow run with this id. A present
+      // non-string value is a malformed body.
+      const rawAcknowledgedRunId: unknown = body.acknowledgedRunId;
+      if (rawAcknowledgedRunId !== undefined && typeof rawAcknowledgedRunId !== 'string') {
+        throw new DomainError('VALIDATION', 'acknowledgedRunId must be a string');
+      }
+      const acknowledgedRunId = rawAcknowledgedRunId as string | undefined;
       // 2.1.47 (M17 g4rsukyw): the release mutex covers the transaction AND the
       // commit-on-release — a creation waits while a shadow acceptance (or
       // another creation) holds it. 2.1.121 (M17 1gm93tt7): a workflow run
       // `running` in the repository refuses 409 RELEASE_WORKFLOW_RUNNING first,
-      // before the mutex.
-      await releases.assertNoWorkflowRunning();
+      // before the mutex — 2.1.139: unless the body acknowledges exactly that run.
+      await releases.assertNoWorkflowRunning(acknowledgedRunId);
       const created = await releases.withReleaseMutex(async () => {
         const release = releases.createRelease(
           { name: body.name ?? '', description: body.description ?? '' },

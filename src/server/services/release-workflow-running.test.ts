@@ -119,6 +119,30 @@ describe('release refusal while a workflow run is running (M17 1gm93tt7)', () =>
     expect(fs.existsSync(path.join(projectDir, '.claude4spec', 'releases', 'v1.json'))).toBe(false);
   });
 
+  it('[section:1gm93tt7] [entity:release-tools-release-create] release_create has no consent field: an acknowledgedRunId naming exactly the running run is not a parameter and the tool still refuses; its description sends the human to the release dialog', async () => {
+    expect(tryTakeLoopLock(repo, RUN_ID)).toBe(true);
+
+    const res = await tool('release_create')({ name: 'v1', description: 'first', acknowledgedRunId: RUN_ID });
+
+    expect(res.isError).toBe(true);
+    expect(res.body.code).toBe('RELEASE_WORKFLOW_RUNNING');
+    expect(releaseCount()).toBe(0);
+    expect(unreleased()).toBe(1);
+    expect(commits).toEqual([]);
+
+    const server = createReleaseToolsServer({
+      releaseService: releases,
+      gitService,
+      ws: { broadcast: () => {} } as unknown as WsEmitter,
+      roots: () => [],
+    });
+    const create = server.tools.find((x) => x.name === 'release_create')! as unknown as { description: string };
+    expect(create.description).toContain(
+      'On RELEASE_WORKFLOW_RUNNING do not retry: a release over a running workflow run can only be created by a human from the release dialog in the UI, so tell the user that instead.',
+    );
+    expect(create.description).not.toContain('decyzja 9');
+  });
+
   it('[section:1gm93tt7] the refusal falls before the release mutex: it answers while another operation holds the mutex', async () => {
     expect(tryTakeLoopLock(repo, RUN_ID)).toBe(true);
     let open!: () => void;

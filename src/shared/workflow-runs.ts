@@ -531,3 +531,22 @@ export interface WorkflowRunStopResponse {
   /** The run's state at the moment of the answer. */
   state: WorkflowRunState;
 }
+
+/**
+ * 2.1.139 (dto `workflow-run-lock-row`, endpoint `get-api-workflow-run-locks`,
+ * M66 `wkck84tf`): a row of the read of the run that holds the loop lock in the
+ * current project's repository — also a run of a sibling project of that
+ * repository. The lock's value is the run id alone; the rest comes from the
+ * run file and the run's workflow thread pin. The route's `data` is a list of
+ * zero or one row: an empty list means no run is `running`, never a refusal.
+ */
+export interface WorkflowRunLockRow {
+  /** The id of the run that holds the loop lock. */
+  runId: string;
+  /** The Workflow project whose description the run executes. */
+  workflowProject: string;
+  /** The project the run runs in — the current one or a sibling of the same repository. */
+  projectId: string;
+  /** The run's workflow thread on this machine; absent when there is none. */
+  threadId?: string;
+}

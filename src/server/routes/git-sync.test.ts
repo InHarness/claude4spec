@@ -603,7 +603,7 @@ describe('POST /api/git/sync (2.1.10)', () => {
       }
     });
 
-    it('[ac:ac-trigger-rebuild-on-head-change-git-on] 2.1.111: a HEAD change from the app rebuilds the project whenever the repository is detected — a legacy git.enabled = false has no say', async () => {
+    it('[section:ic35jwy6] [section:fx7bhlre] 2.1.111: a HEAD change from the app (sync) rebuilds the project whenever the repository is detected — a legacy git.enabled = false has no say', async () => {
       await commitFiles(work, { [ENTITY]: '{"slug":"get-users","title":"List users"}\n' }, 'entity v1');
       await git(['push', 'origin', 'main'], work);
       await git(['pull', 'origin', 'main'], other);
@@ -620,6 +620,41 @@ describe('POST /api/git/sync (2.1.10)', () => {
         expect(t.builds()).toBe(2);
       } finally {
         warn.mockRestore();
+        await t.cache.disposeAll();
+      }
+    });
+
+    it('[ac:ac-zmiana-galezi-poza-aplikacja-nie-prze] [section:ek6ow539] [section:hp1z8pox] a branch switch outside the app does not rebuild the project context — nothing watches .git, and no HEAD-change event or reload follows', async () => {
+      await commitFiles(work, { [ENTITY]: '{"slug":"get-users","title":"List users"}\n' }, 'entity v1');
+      await git(['checkout', '-q', '-b', 'feature'], work);
+      await commitFiles(work, { [ENTITY]: '{"slug":"get-users","title":"List all users"}\n' }, 'entity on feature');
+      await git(['checkout', '-q', 'main'], work);
+
+      const t = reloadingApp(new GitService(work, [work]));
+      try {
+        expect(await t.entityTitle()).toBe('List users');
+        const before = t.cache.getLive('proj-1');
+        expect(before).not.toBeNull();
+        // `onHeadChanged` is wired to `cache.invalidate` (see `reloadingApp`):
+        // a HEAD-change event would show up as a call here.
+        const invalidate = vi.spyOn(t.cache, 'invalidate');
+
+        // The switch happens in a terminal, not through the application.
+        await git(['checkout', '-q', 'feature'], work);
+        expect(fs.readFileSync(path.join(work, ENTITY), 'utf8')).toContain('List all users');
+        // A status read after the switch (the focus-return refetch) rebuilds nothing either.
+        const status = await request(t.app).get('/api/git/status');
+        expect(status.status).toBe(200);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(invalidate).not.toHaveBeenCalled();
+        expect(t.builds()).toBe(1);
+        expect(t.cache.getLive('proj-1')).toBe(before);
+        // The context still holds what it was built with; the entity reaches the
+        // index through the per-file reactions, not through a rebuild.
+        expect(await t.entityTitle()).toBe('List users');
+        expect(t.builds()).toBe(1);
+      } finally {
         await t.cache.disposeAll();
       }
     });

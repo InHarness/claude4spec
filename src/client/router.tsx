@@ -114,9 +114,12 @@ const releasesSearch = z.object({
 // 2.1.121 (ui-view `workspace-shadows` → params): `/workspace/shadows?ref=<shadow id>&repoRoot=<abs>`.
 // `ref` presets the picker (percent-encoded by the router — the id may contain
 // `/`); `repoRoot` names the repository, absent = the workspace's repository.
+// 2.1.139: `scope` narrows the review — `project:<projectId>` or `outside`;
+// absent = All. Picking a filter entry replaces the history entry.
 const workspaceShadowsSearch = z.object({
   ref: z.string().min(1).optional().catch(undefined),
   repoRoot: z.string().min(1).optional().catch(undefined),
+  scope: z.string().min(1).optional().catch(undefined),
 });
 
 // 2.1.127 (ui-view `workspace-runs` → params): `/workspace/runs?show=active|finished`.
@@ -682,15 +685,30 @@ function ReleasesIndexRoute() {
 }
 
 function WorkspaceShadowsRoute() {
-  const { ref, repoRoot } = useSearch({ from: '/workspace/shadows' });
+  const { ref, repoRoot, scope } = useSearch({ from: '/workspace/shadows' });
   const navigate = useNavigate();
   return (
     <RoutePane>
       <WorkspaceShadowsPage
         requestedRef={ref}
         requestedRepoRoot={repoRoot}
+        requestedScope={scope}
+        // 2.1.139 (ui-view `workspace-shadows` → „Filtr”): a filter entry writes
+        // `scope`, `All` drops it — the history entry is replaced.
+        onScopeChange={(next) =>
+          void navigate({
+            to: '/workspace/shadows',
+            search: {
+              ...(ref ? { ref } : {}),
+              ...(repoRoot ? { repoRoot } : {}),
+              ...(next ? { scope: next } : {}),
+            },
+            replace: true,
+          })
+        }
         // 2.1.121 (M56 mom65nly): an accepted shadow, and a rejected one with
-        // `deleted` / `local-only`, leaves the URL (the entry is replaced).
+        // `deleted` / `local-only`, leaves the URL (the entry is replaced);
+        // 2.1.139: `scope` leaves with it. The picker keeps `scope`.
         onClearShadowRef={() =>
           void navigate({ to: '/workspace/shadows', search: repoRoot ? { repoRoot } : {}, replace: true })
         }

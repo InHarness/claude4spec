@@ -8,7 +8,9 @@
 import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useCreateRelease, useUnreleasedCount } from '../hooks/useReleases.js';
-import { ApiError } from '../lib/api-core.js';
+import { ApiError, PROJECT_ID } from '../lib/api-core.js';
+import { useWorkflowRunLocks } from '../lib/workflow-runs-api.js';
+import { useOpenWorkflowThread } from './workflow-runs/WorkflowRunPage.js';
 import { surfaceGitSync } from '../ui/events.js';
 import { MAX_RELEASE_DESCRIPTION_LENGTH, releaseDescriptionLength } from '../../shared/entities.js';
 
@@ -32,6 +34,19 @@ export function CreateReleaseDialog({ onClose }: Props) {
   // it, do not refetch it on open.
   const { data: unreleasedCount } = useUnreleasedCount({ refetchOnMount: false });
   const emptyRelease = unreleasedCount === 0;
+  // 2.1.139 (M17 m17ui001, `1gm93tt7`): the run holding the repository's loop
+  // lock, read afresh on every open. With a row the window prompts and the
+  // submit carries the human's consent to exactly that run. A failed read
+  // blocks nothing: a creation without consent is refused, then re-read.
+  const runLocks = useWorkflowRunLocks();
+  const runningRun = runLocks.data?.[0] ?? null;
+  const runInSibling = runningRun !== null && runningRun.projectId !== PROJECT_ID;
+  const openThread = useOpenWorkflowThread();
+
+  function openRunThread(threadId: string) {
+    onClose();
+    openThread(threadId);
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -52,6 +67,8 @@ export function CreateReleaseDialog({ onClose }: Props) {
       const release = await create.mutateAsync({
         name: name.trim(),
         description: description.trim(),
+        // Only with the prompt: the consent names the run the prompt shows.
+        ...(runningRun ? { acknowledgedRunId: runningRun.runId } : {}),
       });
       // M28: git commit-sync is best-effort — a failure never blocks creation.
       // 2.1.14: only `status: 'error'` reacts (the `git-sync-recover` window);
@@ -65,6 +82,11 @@ export function CreateReleaseDialog({ onClose }: Props) {
       navigate({ to: '/releases/$name', params: { name: release.name } });
     } catch (err) {
       if (err instanceof ApiError) {
+        // 2.1.139: no error bar — re-read the running run and prompt with it.
+        if (err.code === 'RELEASE_WORKFLOW_RUNNING') {
+          await runLocks.refetch();
+          return;
+        }
         if (err.code === 'RELEASE_NAME_CONFLICT') {
           setError(`Name '${name}' is already taken`);
           return;
@@ -126,6 +148,41 @@ export function CreateReleaseDialog({ onClose }: Props) {
               style={{ background: 'var(--c-accent-soft)', color: 'var(--c-accent-ink)' }}
             >
               No changes since last release
+            </div>
+          )}
+          {runningRun && (
+            <div
+              role="status"
+              data-testid="create-release-run-prompt"
+              data-run-id={runningRun.runId}
+              className="text-[12px] rounded-md px-2.5 py-1.5 space-y-1"
+              style={{ background: 'var(--c-accent-soft)', color: 'var(--c-accent-ink)' }}
+            >
+              <div data-testid="create-release-run-prompt-title" className="font-semibold">
+                {`Workflow run ${runningRun.runId} of ${runningRun.workflowProject} is in progress`}
+                {runInSibling ? ` in project ${runningRun.projectId}` : ''}
+              </div>
+              {runningRun.threadId &&
+                (runInSibling ? (
+                  <a
+                    data-testid="create-release-run-thread"
+                    href={`/p/${encodeURIComponent(runningRun.projectId)}/workflow-runs/${encodeURIComponent(runningRun.runId)}`}
+                    className="underline"
+                  >
+                    Open workflow thread
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="create-release-run-thread"
+                    onClick={() => openRunThread(runningRun.threadId!)}
+                    className="underline"
+                  >
+                    Open workflow thread
+                  </button>
+                ))}
+              <div>This release will include the changes the run has made so far to this project's files, committed or not.</div>
+              <div>Changes the run makes after the release will go into the next release.</div>
             </div>
           )}
           <label className="block">
@@ -209,7 +266,7 @@ export function CreateReleaseDialog({ onClose }: Props) {
               opacity: create.isPending ? 0.6 : 1,
             }}
           >
-            {create.isPending ? 'Creating…' : 'Create'}
+            {create.isPending ? 'Creating…' : runningRun ? 'Create release anyway' : 'Create'}
           </button>
         </div>
       </form>

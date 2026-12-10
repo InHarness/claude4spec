@@ -35,13 +35,30 @@
  * addressed by the repository (`repoRoot`, resolved by the process-level
  * route) and its id; the project of a path is read off the workspace's
  * project records (M31 `ox9sja1n`).
+ *
+ * 2.1.139 (M56 `upfhq49v`, `pxj5amp1`, dto `shadow-file-diff-response`): the
+ * path may also be one of the `projects[].files` of a group of a project with
+ * a root of kind `sources` (a code group of the comparison). Its sides are
+ * those of the delta the group is computed on (`0xvhubti`): in `merge` mode
+ * HEAD and the trial-merge tree (`left: 'head'`), in `shadow-only` mode the
+ * merge-base and the tip. The paths of `outsideProjectFiles` and `planFiles`
+ * keep `merge-base..tip` (`left: 'merge-base'`). Any other path — a page or
+ * an entity of a spec group included — is `SHADOW_FILE_NOT_FOUND`, refused
+ * before any content is read.
  */
 
 import nodePath from 'node:path';
 import type { ShadowFileDiffHunk, ShadowFileDiffResponse } from '../../shared/entities.js';
-import type { GitService } from './git.js';
+import type { GitRepoRoot, GitService } from './git.js';
 import { CONFLICT_CONTEXT_LINES, splitLines, twoWayRegions } from './release-shadow-conflict.js';
-import { gitUnavailable, requireShadowRef, shadowContentFlags, type ShadowDiffScope } from './release-shadow-diff.js';
+import {
+  filesOfDelta,
+  gitUnavailable,
+  requireShadowRef,
+  shadowContentFlags,
+  shadowPathOwner,
+  type ShadowDiffScope,
+} from './release-shadow-diff.js';
 import { DomainError } from './tags.js';
 
 export interface ShadowFileDiffDeps {
@@ -49,6 +66,7 @@ export interface ShadowFileDiffDeps {
     GitService,
     | 'probeRepo'
     | 'resolveShadow'
+    | 'mergeTree'
     | 'diffRefs'
     | 'showFile'
     | 'shadowFileChange'
@@ -70,7 +88,7 @@ export function requireOutsideSpecPath(path: unknown): asserts path is string {
   if (typeof path !== 'string' || path.length === 0) {
     throw new DomainError(
       'VALIDATION',
-      "Query parameter 'path' is required: the path of a file outside the roots of the repository's projects or of a plan file, as in the comparison's outsideProjectFiles or planFiles.",
+      "Query parameter 'path' is required: the path of a file outside the roots of the repository's projects, of a plan file or of a file of a code root, as in the comparison's outsideProjectFiles, planFiles or projects[].files.",
     );
   }
 }
@@ -78,8 +96,8 @@ export function requireOutsideSpecPath(path: unknown): asserts path is string {
 function fileNotFound(ref: string, path: string): DomainError {
   return new DomainError(
     'SHADOW_FILE_NOT_FOUND',
-    `'${path}' is not a file the shadow '${ref}' changes outside the roots of the repository's projects nor one of its plan files (it is in neither the comparison's outsideProjectFiles nor its planFiles).`,
-    'Read the current outsideProjectFiles and planFiles with GET /api/shadow-diff.',
+    `'${path}' is not a file the shadow '${ref}' changes outside the roots of the repository's projects, one of its plan files nor a file of a code root (it is in none of the comparison's outsideProjectFiles, planFiles and projects[].files of the groups with a code root). Pages and entities are viewed through the comparison, not the file preview.`,
+    'Read the current outsideProjectFiles, planFiles and projects[].files with GET /api/shadow-diff.',
   );
 }
 
@@ -115,8 +133,44 @@ export function fileDiffHunks(base: string | null, tip: string | null): ShadowFi
 }
 
 /**
+ * 2.1.139 (M56 `pxj5amp1`, `0xvhubti`): the sides of a code group's path —
+ * those of the comparison's delta: HEAD and the trial-merge tree when the
+ * trial merge is clean (`merge`), the merge-base and the tip otherwise
+ * (`shadow-only`, also without a git >= 2.38) — or `null` when `relPath` is
+ * not in the `files` of the group of the project with a code root holding it.
+ * Only a path inside a code root of a project the shadow changes reaches the
+ * trial merge. No file content is read here.
+ */
+async function codeGroupSides(
+  deps: ShadowFileDiffDeps,
+  shadow: { tipSha: string; baseSha: string; headSha: string },
+  scope: Pick<ShadowDiffScope, 'projects'>,
+  touchedProjectIds: readonly string[],
+  rootPath: string,
+  repo: GitRepoRoot,
+  relPath: string,
+): Promise<{ from: string; to: string; left: ShadowFileDiffResponse['left'] } | null> {
+  const owner = shadowPathOwner(scope.projects, nodePath.join(rootPath, ...relPath.split('/')));
+  if (!owner || owner.project.kind !== 'files' || !touchedProjectIds.includes(owner.project.projectId)) return null;
+
+  const merged = await deps.git.mergeTree(shadow.headSha, shadow.tipSha, repo);
+  if (!merged) throw gitUnavailable();
+  // As the comparison (ASSUMPTION:dev-4601): a failing trial merge on a supported git is a server fault.
+  if (merged.status === 'error') throw new Error('The file preview failed: the trial merge (git merge-tree) failed.');
+  const sides =
+    merged.status === 'clean'
+      ? { from: shadow.headSha, to: merged.tree, left: 'head' as const }
+      : { from: shadow.baseSha, to: shadow.tipSha, left: 'merge-base' as const };
+
+  const delta = await owner.project.delta(sides.from, sides.to, repo, {});
+  if (!delta) throw new Error(`The file preview failed: the file list of the delta of the project '${owner.project.projectId}' could not be read.`);
+  return filesOfDelta(owner.project, delta.files, rootPath).some((f) => f.path === relPath) ? sides : null;
+}
+
+/**
  * The preview of the file `path` (repository-relative, as in the comparison's
- * `outsideProjectFiles` or `planFiles`) of the shadow `ref`. Throws the refusals above as
+ * `outsideProjectFiles`, `planFiles` or — 2.1.139 — `projects[].files` of a
+ * code group) of the shadow `ref`. Throws the refusals above as
  * `DomainError`s; a git failure under a detected repository is a plain
  * `Error` (500).
  */
@@ -142,15 +196,25 @@ export async function computeShadowFileDiff(
   }
   const { tipSha, baseSha, headSha } = shadow;
 
-  // `outsideProjectFiles` and (2.1.110) `planFiles` of the comparison at the moment of the read —
-  // refused before any content is read.
-  const { outsideProjectFiles, planFiles } = await shadowContentFlags(deps.git, shadow, deps.scope(), rootPath);
-  if (!outsideProjectFiles.includes(path) && !planFiles.some((p) => p.path === path)) throw fileNotFound(ref, path);
+  // `outsideProjectFiles`, (2.1.110) `planFiles` and (2.1.139) `projects[].files` of the code groups
+  // of the comparison at the moment of the read — refused before any content is read.
+  const scope = deps.scope();
+  const { outsideProjectFiles, planFiles, touchedProjectIds } = await shadowContentFlags(deps.git, shadow, scope, rootPath);
+  let sides: { from: string; to: string; left: ShadowFileDiffResponse['left'] };
+  if (outsideProjectFiles.includes(path) || planFiles.some((p) => p.path === path)) {
+    // Those lists are functions of `merge-base..tip`: so are the sides of their preview.
+    sides = { from: baseSha, to: tipSha, left: 'merge-base' };
+  } else {
+    const code = await codeGroupSides(deps, shadow, scope, touchedProjectIds, rootPath, repo, path);
+    if (!code) throw fileNotFound(ref, path);
+    sides = code;
+  }
+  const { from, to, left } = sides;
 
-  const change = await deps.git.shadowFileChange(baseSha, tipSha, path, repo);
+  const change = await deps.git.shadowFileChange(from, to, path, repo);
   if (change === null) throw new Error('The file preview failed: the change of the file could not be read.');
-  // ASSUMPTION:dev-1061 — a path of outsideProjectFiles without a change of its own under rename detection cannot occur (the list is read off the same diff); answered as a server fault, never as an empty result.
-  if (change === 'unchanged') throw new Error(`The file preview failed: '${path}' does not change between the merge-base and the tip.`);
+  // ASSUMPTION:dev-1061 — a listed path without a change of its own under rename detection cannot occur (each list is read off the diff of the same sides); answered as a server fault, never as an empty result.
+  if (change === 'unchanged') throw new Error(`The file preview failed: '${path}' does not change between the sides of the preview.`);
 
   // ASSUMPTION:dev-1062 — `outsideProjectFiles` lists both sides of a rename (the comparison flattens a move into a deletion and an addition); either side previews the same rename, `path` being its target and `oldPath` its source.
   const basePath = change.status === 'renamed' ? change.oldPath! : change.path;
@@ -162,8 +226,8 @@ export async function computeShadowFileDiff(
       return text;
     };
     const [base, tip] = await Promise.all([
-      change.status === 'added' ? null : read(baseSha, basePath),
-      change.status === 'deleted' ? null : read(tipSha, change.path),
+      change.status === 'added' ? null : read(from, basePath),
+      change.status === 'deleted' ? null : read(to, change.path),
     ]);
     hunks = fileDiffHunks(base, tip);
   }
@@ -173,6 +237,7 @@ export async function computeShadowFileDiff(
     path: change.path,
     ...(change.status === 'renamed' ? { oldPath: change.oldPath! } : {}),
     status: change.status,
+    left,
     binary: change.binary,
     ...(project ? { projectId: project.id, projectName: project.name } : {}),
     hunks,

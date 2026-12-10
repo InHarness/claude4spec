@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, GitMerge, Loader2, X } from 'lucide-react';
 import type {
@@ -18,7 +18,7 @@ import { openModal, showGitErrorModal, toast } from '../../ui/events.js';
 import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
 import { DeltaSection } from '../release/DeltaSection.js';
 import { ShadowConflictEntry } from '../release/ShadowConflictEntry.js';
-import { ShadowFileDiffEntry } from '../release/ShadowFileDiffEntry.js';
+import { ShadowCodeFileEntry, ShadowFileDiffEntry } from '../release/ShadowFileDiffEntry.js';
 import { ShadowPlanFileGroups } from '../release/ShadowPlanFileGroups.js';
 import { ShadowRepoRootContext } from './shadow-repo-context.js';
 
@@ -175,6 +175,60 @@ function groupHasChanges(group: ShadowDiffProject): boolean {
 const shortSha = (sha: string) => sha.slice(0, 7);
 
 /**
+ * 2.1.139 (M56 mom65nly, ui-view `workspace-shadows` → „Filtr”, param `scope`):
+ * the scope of the screen's filter — `project:<projectId>` for a project of the
+ * comparison's groups, `outside` for the files outside the projects; absent = All.
+ */
+export const OUTSIDE_SCOPE = 'outside';
+export const ALL_FILTER_LABEL = 'All';
+export const OUTSIDE_FILTER_LABEL = 'Outside projects';
+export const projectScope = (projectId: string) => `project:${projectId}`;
+
+/** „No conflicts in this project ({N} in other projects)” — a project filter whose group has no conflict. */
+export function noProjectConflictsMessage(otherConflicts: number): string {
+  return `No conflicts in this project (${otherConflicts} in other projects)`;
+}
+
+/** One entry of the filter beside `All`: its `scope` value, its name and its count. */
+export interface ShadowFilterEntry {
+  scope: string;
+  label: string;
+  count: number;
+}
+
+/** The entities and pages of a `spec` group, or the files of a code group — the changes the group renders. */
+function groupChangeCount(group: ShadowDiffProject): number {
+  if (group.kind === 'files') return (group.files ?? []).length;
+  return (
+    (group.entities ?? []).filter((e) => e.op !== 'noop').length + (group.pages ?? []).filter((p) => p.op !== 'noop').length
+  );
+}
+
+/**
+ * The filter's entries beside `All`, in the order of the groups: one per
+ * project of `projects` whose count — its group's entities and pages (or
+ * files) plus its `planFiles` items — is above zero, then `Outside projects`
+ * at a non-empty `outsideProjectFiles` (its length). A project whose `spec`
+ * group has no pages, entities and plans (changed only in roots the screen
+ * does not show) gets no entry; its group stands at `All`.
+ */
+export function shadowFilterEntries(diff: ShadowDiffResponse): ShadowFilterEntry[] {
+  const planFiles = diff.planFiles ?? [];
+  const entries: ShadowFilterEntry[] = [];
+  for (const group of diff.projects ?? []) {
+    const count = groupChangeCount(group) + planFiles.filter((p) => p.projectId === group.projectId).length;
+    if (count > 0) entries.push({ scope: projectScope(group.projectId), label: group.projectName, count });
+  }
+  if (diff.outsideProjectFiles.length > 0) {
+    entries.push({ scope: OUTSIDE_SCOPE, label: OUTSIDE_FILTER_LABEL, count: diff.outsideProjectFiles.length });
+  }
+  return entries;
+}
+
+/** The label of an entry: „{name} (N)”. */
+export const filterEntryLabel = (entry: { label: string; count: number }) => `${entry.label} (${entry.count})`;
+
+/**
  * 2.1.121 (M56 L5 mom65nly, ui-view `workspace-shadows`) — the shadows of the
  * workspace's repository on one WORKSPACE screen, `/workspace/shadows`: what
  * accepting a shadow would change in the repository's projects, its
@@ -205,12 +259,18 @@ const shortSha = (sha: string) => sha.slice(0, 7);
 export function WorkspaceShadowsPage({
   requestedRef,
   requestedRepoRoot,
+  requestedScope,
   onClearShadowRef,
+  onScopeChange,
 }: {
   requestedRef?: string;
   requestedRepoRoot?: string;
-  /** Drops the screen's `ref` param — after an acceptance and a `deleted` / `local-only` rejection. */
+  /** The `scope` param: `project:<projectId>`, `outside`, absent = All. */
+  requestedScope?: string;
+  /** Drops the screen's `ref` and `scope` params — after an acceptance and a `deleted` / `local-only` rejection. */
   onClearShadowRef?: () => void;
+  /** Writes the `scope` param (replacing the history entry); `undefined` drops it (All). */
+  onScopeChange?: (scope: string | undefined) => void;
 }) {
   const { repoRoot, isLoading: repoLoading } = useWorkspaceRepoRoot(requestedRepoRoot);
   const { data: list, isLoading: listLoading, error: listError } = useWorkspaceShadowList(repoRoot);
@@ -232,17 +292,43 @@ export function WorkspaceShadowsPage({
     setReleasingRef(false);
     if (!echo) setDropped(new Set());
   }
+  // The filter's scope: the `scope` param, and the user's pick until the param echoes it.
+  const [scope, setScope] = useState(requestedScope);
+  const [seenScope, setSeenScope] = useState(requestedScope);
+  if (seenScope !== requestedScope) {
+    setSeenScope(requestedScope);
+    setScope(requestedScope);
+  }
+  function selectScope(next: string | undefined) {
+    setScope(next);
+    onScopeChange?.(next);
+  }
   const presetRef = requestedRef && !dropped.has(requestedRef) ? requestedRef : null;
   // ASSUMPTION:dev-4602 — without a `ref` the first listed shadow is preselected.
   const activeRef = picked ?? presetRef ?? shadows.find((s) => !dropped.has(s.id))?.id ?? null;
 
   const { data: diff, isLoading: diffLoading, error } = useShadowDiff(repoRoot, activeRef);
 
+  // 2.1.139 (ui-view `workspace-shadows` → param `scope`): a `scope` without an
+  // entry in the current shadow is dropped once its comparison arrives (the
+  // history entry is replaced) and the screen shows everything. The picker
+  // keeps `scope`: a new shadow only re-checks it against its own comparison.
+  const diffShadowId = diff?.shadow.id ?? null;
+  useEffect(() => {
+    if (!diff || scope === undefined || diffShadowId !== activeRef) return;
+    if (shadowFilterEntries(diff).some((e) => e.scope === scope)) return;
+    setScope(undefined);
+    onScopeChange?.(undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-check only when the comparison or the scope changes
+  }, [diff, scope, diffShadowId, activeRef]);
+
+  /** An accepted or a `deleted` / `local-only` rejected shadow: the selection lets go, `ref` and `scope` leave the URL. */
   function letGo(ids: Iterable<string>) {
     setDropped(new Set(ids));
     setPicked(null);
-    if (requestedRef && onClearShadowRef) {
-      setReleasingRef(true);
+    setScope(undefined);
+    if ((requestedRef || requestedScope) && onClearShadowRef) {
+      if (requestedRef) setReleasingRef(true);
       onClearShadowRef();
     }
   }
@@ -429,6 +515,8 @@ export function WorkspaceShadowsPage({
         {!busy && !diffLoading && !error && diff && (
           <ShadowDiffView
             diff={diff}
+            scope={scope}
+            onScope={selectScope}
             onAccept={() => void onAccept(repoRoot, diff)}
             onReject={() => void onReject(repoRoot, diff)}
           />
@@ -496,20 +584,48 @@ function ShadowDiffFailure({ error }: { error: Error }) {
 
 function ShadowDiffView({
   diff,
+  scope,
+  onScope,
   onAccept,
   onReject,
 }: {
   diff: ShadowDiffResponse;
+  scope?: string;
+  onScope: (scope: string | undefined) => void;
   onAccept: () => void;
   onReject: () => void;
 }) {
   const outside = diff.outsideProjectFiles.length;
-  const groups = diff.projects ?? [];
+  const allGroups = diff.projects ?? [];
   const releaseProjectIds = new Set((diff.releaseProjects ?? []).map((p) => p.projectId));
-  // A plan file of a project without a delta group still gets its plan group, after the groups.
-  const grouped = new Set(groups.map((g) => g.projectId));
-  const orphanPlanProjects = [...new Set((diff.planFiles ?? []).map((p) => p.projectId))].filter((id) => !grouped.has(id));
-  const noChanges = !groups.some(groupHasChanges);
+  const noChanges = !allGroups.some(groupHasChanges);
+
+  // The filter is a view only: it narrows what is shown, never the diff that
+  // Accept and Reject (and their windows and payloads) work on. A scope without
+  // an entry in this shadow narrows nothing.
+  const filterEntries = shadowFilterEntries(diff);
+  const activeScope = scope !== undefined && filterEntries.some((e) => e.scope === scope) ? scope : undefined;
+  const scopedProjectId = activeScope?.startsWith('project:') ? activeScope.slice('project:'.length) : null;
+  const outsideScope = activeScope === OUTSIDE_SCOPE;
+  const scopedGroup = scopedProjectId !== null ? allGroups.find((g) => g.projectId === scopedProjectId) : undefined;
+
+  const groups = outsideScope ? [] : scopedProjectId !== null ? allGroups.filter((g) => g.projectId === scopedProjectId) : allGroups;
+  // A plan file of a project without a delta group still gets its plan group, after the groups (at All only).
+  const grouped = new Set(allGroups.map((g) => g.projectId));
+  const orphanPlanProjects =
+    activeScope === undefined
+      ? [...new Set((diff.planFiles ?? []).map((p) => p.projectId))].filter((id) => !grouped.has(id))
+      : [];
+
+  // The conflict list: a project's own `conflicts`, the outside files' conflicts, or all of them.
+  const outsideFiles = new Set(diff.outsideProjectFiles);
+  const shownConflicts = scopedGroup
+    ? (scopedGroup.conflicts ?? [])
+    : outsideScope
+      ? diff.conflicts.filter((path) => outsideFiles.has(path))
+      : diff.conflicts;
+  const showConflictList = diff.mode === 'shadow-only' && diff.conflicts.length > 0 && (!outsideScope || shownConflicts.length > 0);
+
   const blocked = acceptBlockedReason(diff);
   const rejectBlocked = rejectBlockedReason(diff);
   const acceptHint = blocked ?? acceptActiveHint(diff);
@@ -587,18 +703,25 @@ function ShadowDiffView({
         </div>
       </div>
 
+      {filterEntries.length >= 2 && (
+        <ShadowFilter entries={filterEntries} active={activeScope} onSelect={onScope} />
+      )}
+
       {outside > 0 && (
         <Banner
           testId="outside-projects"
           title={diff.outsideProjectFiles.join('\n')}
           below={
             // Every path of `outsideProjectFiles`, each expanding into its preview
-            // (`GET /api/shadow-file-diff`) on the first expansion.
-            <ul className="space-y-0.5 text-[12px] font-mono" data-shadow-outside-files>
-              {diff.outsideProjectFiles.map((path) => (
-                <ShadowFileDiffEntry key={path} diff={diff} path={path} />
-              ))}
-            </ul>
+            // (`GET /api/shadow-file-diff`) on the first expansion. A project
+            // filter shortens the banner to its sentence.
+            scopedProjectId === null ? (
+              <ul className="space-y-0.5 text-[12px] font-mono" data-shadow-outside-files>
+                {diff.outsideProjectFiles.map((path) => (
+                  <ShadowFileDiffEntry key={path} diff={diff} path={path} />
+                ))}
+              </ul>
+            ) : undefined
           }
         >
           This shadow also changes {outside} {outside === 1 ? 'file' : 'files'} outside the workspace projects.
@@ -607,7 +730,7 @@ function ShadowDiffView({
       {diff.touchesReleases && <Banner testId="touches-releases">This shadow changes release files.</Banner>}
       {!diff.mergePreview && <Banner testId="no-merge-preview">Merge preview requires git 2.38 or newer</Banner>}
 
-      {diff.mode === 'shadow-only' && diff.conflicts.length > 0 && (
+      {showConflictList && (
         <section
           className="rounded-md px-3 py-2"
           style={{ background: 'var(--c-card)', border: '1px solid var(--c-hair)' }}
@@ -616,11 +739,17 @@ function ShadowDiffView({
           <h3 className="text-[12.5px] font-semibold mb-1" style={{ color: 'var(--c-ink)' }}>
             {SHADOW_CONFLICTS_HEADING}
           </h3>
-          <ul className="space-y-0.5 text-[12px] font-mono" style={{ color: 'var(--c-muted)' }}>
-            {diff.conflicts.map((path) => (
-              <ShadowConflictEntry key={path} diff={diff} path={path} />
-            ))}
-          </ul>
+          {shownConflicts.length > 0 ? (
+            <ul className="space-y-0.5 text-[12px] font-mono" style={{ color: 'var(--c-muted)' }}>
+              {shownConflicts.map((path) => (
+                <ShadowConflictEntry key={path} diff={diff} path={path} />
+              ))}
+            </ul>
+          ) : (
+            <div className="text-[12px]" style={{ color: 'var(--c-muted)' }} data-shadow-conflicts-none>
+              {noProjectConflictsMessage(diff.conflicts.length)}
+            </div>
+          )}
         </section>
       )}
 
@@ -688,34 +817,69 @@ function ProjectGroup({
           shadow={{ before: group.before, projectId: group.projectId }}
         />
       )}
-      {showDelta && hasChanges && group.kind === 'files' && <ProjectFileList files={group.files ?? []} />}
+      {showDelta && hasChanges && group.kind === 'files' && <ProjectFileList diff={diff} files={group.files ?? []} />}
       <ShadowPlanFileGroups diff={diff} projectId={group.projectId} />
     </section>
   );
 }
 
-/** The changed files of a project with a code root: the path and its label. */
-function ProjectFileList({ files }: { files: NonNullable<ShadowDiffProject['files']> }) {
+/**
+ * The filter switcher „All (N) | {project name} (N) | … | Outside projects (N)”:
+ * `All` carries the sum of the entries; picking an entry writes `scope`, `All`
+ * drops it.
+ */
+function ShadowFilter({
+  entries,
+  active,
+  onSelect,
+}: {
+  entries: ShadowFilterEntry[];
+  active: string | undefined;
+  onSelect: (scope: string | undefined) => void;
+}) {
+  const total = entries.reduce((sum, e) => sum + e.count, 0);
+  const items: Array<{ scope: string | undefined; label: string }> = [
+    { scope: undefined, label: filterEntryLabel({ label: ALL_FILTER_LABEL, count: total }) },
+    ...entries.map((e) => ({ scope: e.scope, label: filterEntryLabel(e) })),
+  ];
+  return (
+    <div className="flex flex-wrap items-center gap-1 text-[12.5px]" role="group" aria-label="Filter" data-shadow-filter>
+      {items.map((item) => {
+        const selected = item.scope === active;
+        return (
+          <button
+            key={item.scope ?? ''}
+            type="button"
+            onClick={() => {
+              if (!selected) onSelect(item.scope);
+            }}
+            aria-pressed={selected}
+            className="rounded-md px-2.5 py-1"
+            style={{
+              background: selected ? 'var(--c-accent)' : 'var(--c-card)',
+              border: '1px solid var(--c-hair)',
+              color: selected ? '#fff' : 'var(--c-ink)',
+            }}
+            data-shadow-filter-entry={item.scope ?? 'all'}
+            data-selected={selected ? '' : undefined}
+          >
+            {item.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * The changed files of a project with a code root: the path and its label;
+ * 2.1.139 (M56 `pxj5amp1`) each entry expands into the file preview.
+ */
+function ProjectFileList({ diff, files }: { diff: ShadowDiffResponse; files: NonNullable<ShadowDiffProject['files']> }) {
   return (
     <ul className="space-y-1" data-shadow-project-files>
       {files.map((f) => (
-        <li
-          key={f.path}
-          className="flex items-center gap-2 rounded-md px-3 py-1.5 text-[12.5px] font-mono"
-          style={{ background: 'var(--c-card)', border: '1px solid var(--c-hair)', color: 'var(--c-ink)' }}
-          data-shadow-project-file={f.path}
-        >
-          <span className="flex-1 min-w-0 truncate">
-            {f.status === 'renamed' && f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}
-          </span>
-          <span
-            className="rounded px-1.5 py-0.5 text-[11px]"
-            style={{ background: 'rgba(217,119,6,0.10)', color: '#a87033' }}
-            data-shadow-project-file-status={f.status}
-          >
-            {f.status}
-          </span>
-        </li>
+        <ShadowCodeFileEntry key={f.path} diff={diff} file={f} />
       ))}
     </ul>
   );

@@ -3198,18 +3198,28 @@ export function registerCoreOperations(): void {
    * 2.1.121 (`zasieg: workspace`, M56 `22u3o5bx`, `upfhq49v`): addressed by
    * `repoRoot` as well, outside the project prefix; the list is
    * `outsideProjectFiles` (outside the roots of the repository's projects).
+   * 2.1.139 (record `shadow-file-diff`, M56 `pxj5amp1`, `upfhq49v`): the path
+   * may also be one of `projects[].files` of a group of a project with a code
+   * root — diffed on the sides of the comparison's delta (HEAD and the
+   * trial-merge result in `merge` mode, the merge-base and the tip in
+   * `shadow-only`); the answer names its left side (`left`).
+   * `SHADOW_FILE_NOT_FOUND` is a path outside all three lists.
    */
   registerRow({
     name: 'shadow_file_diff',
     summary:
-      "The diff of one file outside the roots of the repository's projects, or of one plan file, that a shadow changes, between the merge-base and the shadow's tip — its status (added, modified, deleted, renamed with the source path), the hunks with context lines, or a binary-file mark, and the workspace project whose directory holds the path. Read-only, takes no lock and touches neither HEAD, the index nor the working tree. Addressed by the repository, the shadow id and a path of the comparison's outsideProjectFiles or planFiles; refuses before reading the content, never with an empty result; no budget, no truncation.",
+      "The diff of one file outside the roots of the repository's projects, of one plan file or of one file of a code root, that a shadow changes — between the merge-base and the shadow's tip, or, for a file of a code root, between the sides of the comparison (HEAD and the trial-merge result in merge mode) — its left side, its status (added, modified, deleted, renamed with the source path), the hunks with context lines, or a binary-file mark, and the workspace project whose directory holds the path. Read-only, takes no lock and touches neither HEAD, the index nor the working tree. Addressed by the repository, the shadow id and a path of the comparison's outsideProjectFiles, planFiles or projects[].files of a group with a code root; refuses before reading the content, never with an empty result; no budget, no truncation.",
     scope: 'workspace',
     mediation: 'direct',
     opClass: 'read',
     inputSchema: {
       repoRoot: z.string().describe('The absolute root of the repository holding the shadow — as the shadow list names it.'),
       ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
-      path: z.string().describe("The path of a file outside the roots of the repository's projects or of a plan file, as in the comparison's outsideProjectFiles or planFiles."),
+      path: z
+        .string()
+        .describe(
+          "The path of a file outside the roots of the repository's projects, of a plan file or of a file of a code root, as in the comparison's outsideProjectFiles, planFiles or projects[].files of a group with a code root.",
+        ),
     },
     errorCodes: ['SHADOW_NOT_FOUND', 'SHADOW_FILE_NOT_FOUND', 'GIT_UNAVAILABLE', 'VALIDATION'],
     sideEffects: ['none'],

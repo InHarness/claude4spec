@@ -859,8 +859,10 @@ async function runLoop(ctx: RunCtx): Promise<WorkflowRunEnd> {
     for (;;) {
       switch (step.kind) {
         case 'end': {
+          // M66 `surkms5e`: the closing step at the end of the top-level graph runs the node precondition too;
+          // an answer to `unclear-state` takes the tree and HEAD as expected and skips it once.
           const accepted = ctx.acceptState;
-          ctx.acceptState = false;
+          await nodePrecondition(ctx, ctx.walk.file.cursor ?? ctx.walk.description.entry);
           return await closeRun(ctx, null, null, accepted);
         }
         case 'waiting':

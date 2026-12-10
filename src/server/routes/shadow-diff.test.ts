@@ -353,7 +353,7 @@ describe('M56 shadow diff — GET /api/shadow-diff, addressed by the repository 
     expect(withRecord.outsideProjectFiles).toEqual([]);
     // The plan's project is changed only in its plans root: a spec group with empty lists.
     expect(withRecord.projects).toEqual([
-      { projectId: 'other-spec', projectName: 'Other spec', kind: 'spec', entities: [], pages: [], before: {} },
+      { projectId: 'other-spec', projectName: 'Other spec', kind: 'spec', conflicts: [], entities: [], pages: [], before: {} },
     ]);
 
     await shadow('misc/spec', c1, () => write('other/.claude4spec/plans/new.md', '---\ntitle: New\n---\n# New\n'));
@@ -422,6 +422,45 @@ describe('M56 shadow diff — GET /api/shadow-diff, addressed by the repository 
     expect(body.mergePreview).toBe(true);
     expect(body.projects.map((p) => p.projectId)).toEqual(['app-spec', 'other-spec']);
     expect(body.projects[0]!.pages!.map((p) => p.path)).toEqual(['a.md']);
+  });
+
+  it('[ac:ac-get-api-shadow-diff-w-trybie-shadow-o] [section:jssreefn] [entity:shadow-diff-response] in `shadow-only` mode each group carries the conflicted files lying in its project\'s roots — spec and files groups alike; a group without one has `[]`, and a conflicted file outside every project is only in the top-level list', async () => {
+    await shadow('run-1/spec', c1, () => {
+      write('pages/a.md', 'A shadow');
+      write('other/pages/x.md', 'X shadow');
+      write('code/src/a.ts', 'export const a = 2;\n');
+      write('README.md', '# shadow readme\n');
+    });
+    write('pages/a.md', 'A master');
+    write('code/src/a.ts', 'export const a = 3;\n');
+    write('README.md', '# master readme\n');
+    await commitAll('C2');
+    const body = (await getShadow('run-1/spec')).body as ShadowDiffResponse;
+    expect(body.mode).toBe('shadow-only');
+    expect([...body.conflicts].sort()).toEqual(['README.md', 'code/src/a.ts', 'pages/a.md']);
+    expect(body.projects.map((p) => [p.projectId, p.kind, p.conflicts])).toEqual([
+      ['app-code', 'files', ['code/src/a.ts']],
+      ['app-spec', 'spec', ['pages/a.md']],
+      ['other-spec', 'spec', []],
+    ]);
+  });
+
+  it('[ac:ac-get-api-shadow-diff-w-trybie-merge-zw] [section:jssreefn] [entity:shadow-diff-response] in `merge` mode every group — spec and files — carries an empty `conflicts` list', async () => {
+    await shadow('run-1/spec', c1, () => {
+      write('pages/a.md', 'A shadow');
+      write('other/pages/x.md', 'X shadow');
+      write('code/src/a.ts', 'export const a = 2;\n');
+    });
+    write('pages/b.md', 'B master');
+    await commitAll('C2');
+    const body = (await getShadow('run-1/spec')).body as ShadowDiffResponse;
+    expect(body.mode).toBe('merge');
+    expect(body.conflicts).toEqual([]);
+    expect(body.projects.map((p) => [p.projectId, p.kind, p.conflicts])).toEqual([
+      ['app-code', 'files', []],
+      ['app-spec', 'spec', []],
+      ['other-spec', 'spec', []],
+    ]);
   });
 
   it('[section:jssreefn] without a git ≥ 2.38 the trial merge is unavailable: `shadow-only` with `mergePreview: false`', async () => {

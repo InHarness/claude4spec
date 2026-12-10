@@ -624,8 +624,11 @@ function gitFailed(what: string): Error {
   return new Error(`The shadow comparison failed: ${what}.`);
 }
 
-/** The `files` group of a project with a code root: its delta's `files` dimension, repository-relative. */
-function filesOfDelta(project: ShadowScopeProject, files: readonly RawDeltaFileChange[], rootPath: string): ShadowDiffFile[] {
+/**
+ * The `files` group of a project with a code root: its delta's `files` dimension, repository-relative.
+ * 2.1.139 (M56 `pxj5amp1`): also read by the file preview, which accepts the paths of these groups.
+ */
+export function filesOfDelta(project: ShadowScopeProject, files: readonly RawDeltaFileChange[], rootPath: string): ShadowDiffFile[] {
   const out: ShadowDiffFile[] = [];
   for (const change of files) {
     const root = project.roots.find((r) => r.rootId === change.rootId);
@@ -682,6 +685,20 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
   ]);
   if (!commits) throw gitFailed('the commits of the shadow could not be read');
 
+  // The conflicted paths of the trial merge (repository-relative); `[]` in `merge` mode.
+  const conflicts = merged.status === 'conflicts' ? merged.files.map((f) => f.path) : [];
+  // 2.1.139 (M56 `jssreefn`): each conflicted path goes to the group of the
+  // project whose roots hold it (the deepest root, as for the groups); a path
+  // outside every project stays only in the top-level list.
+  const conflictsByProject = new Map<string, string[]>();
+  for (const rel of conflicts) {
+    const owner = shadowPathOwner(scope.projects, nodePath.join(rootPath, rel));
+    if (!owner) continue;
+    const list = conflictsByProject.get(owner.project.projectId) ?? [];
+    list.push(rel);
+    conflictsByProject.set(owner.project.projectId, list);
+  }
+
   // The groups: one per project of R the shadow changes, each over its own roots.
   const touched = new Set(flags.touchedProjectIds);
   const projects: ShadowDiffProject[] = [];
@@ -690,11 +707,13 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
     const before: DeletedEntityPayloads = {};
     const delta = await project.delta(left, right, repo, before);
     if (!delta) throw gitFailed(`the file list of the delta of the project '${project.projectId}' could not be read`);
+    const projectConflicts = conflictsByProject.get(project.projectId) ?? [];
     if (project.kind === 'files') {
       projects.push({
         projectId: project.projectId,
         projectName: project.projectName,
         kind: 'files',
+        conflicts: projectConflicts,
         files: filesOfDelta(project, delta.files, rootPath),
       });
     } else {
@@ -702,6 +721,7 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
         projectId: project.projectId,
         projectName: project.projectName,
         kind: 'spec',
+        conflicts: projectConflicts,
         entities: delta.entities,
         pages: delta.pages,
         before: before as NonNullable<ShadowDiffProject['before']>,
@@ -720,7 +740,7 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
     head: { sha: headSha },
     base: { sha: baseSha },
     masterAhead,
-    conflicts: merged.status === 'conflicts' ? merged.files.map((f) => f.path) : [],
+    conflicts,
     mergePreview: merged.status !== 'unsupported',
     outsideProjectFiles,
     releaseProjects,

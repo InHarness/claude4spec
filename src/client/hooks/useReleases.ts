@@ -3,6 +3,7 @@ import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient, ty
 import { releasesApi } from '../lib/releases-api.js';
 import {
   CURRENT_RELEASE_NAME,
+  type CreateReleaseRequest,
   type CreateReleaseResponse,
   type ShadowAcceptRequest,
   type ShadowAcceptResponse,
@@ -178,7 +179,8 @@ export function useShadowConflict(
  * <headSha>]` from `GET /api/shadow-file-diff`. `diff` is the CURRENT
  * comparison answer: the SHAs of the key come from it, and the query is
  * enabled only for a path of its `outsideProjectFiles` (2.1.121) — 2.1.110: or of its
- * `planFiles` (a card of a plan group) — and only once the entry
+ * `planFiles` (a card of a plan group) — 2.1.139: or of `projects[].files` of
+ * a code group (`kind: 'files'`) — and only once the entry
  * has been expanded (`enabled`). A refusal is an answer: no retry.
  */
 export function useShadowFileDiff(
@@ -188,14 +190,19 @@ export function useShadowFileDiff(
     head: { sha: string };
     outsideProjectFiles: string[];
     planFiles?: ReadonlyArray<{ path: string }>;
+    projects?: ReadonlyArray<{ kind: string; files?: ReadonlyArray<{ path: string }> }>;
   },
   path: string,
   enabled: boolean,
 ) {
+  const previewable =
+    diff.outsideProjectFiles.includes(path) ||
+    (diff.planFiles ?? []).some((p) => p.path === path) ||
+    (diff.projects ?? []).some((g) => g.kind === 'files' && (g.files ?? []).some((f) => f.path === path));
   return useQuery({
     queryKey: shadowFileDiffKey(repoRoot, diff.shadow.id, path, diff.shadow.tipSha, diff.head.sha),
     queryFn: () => releasesApi.shadowFileDiff(repoRoot, diff.shadow.id, path),
-    enabled: enabled && !!repoRoot && (diff.outsideProjectFiles.includes(path) || (diff.planFiles ?? []).some((p) => p.path === path)),
+    enabled: enabled && !!repoRoot && previewable,
     retry: false,
   });
 }
@@ -328,7 +335,8 @@ export function useReleaseSnapshot(name: string | undefined) {
 export function useCreateRelease() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { name: string; description: string }) => releasesApi.create(input),
+    // 2.1.139: `acknowledgedRunId` only with the window's running-run prompt.
+    mutationFn: (input: CreateReleaseRequest) => releasesApi.create(input),
     onMutate: beginOwnReleaseWrite,
     onError: (_err, _input, own) => {
       if (own?.failed()) qc.invalidateQueries({ queryKey: ['releases'] });

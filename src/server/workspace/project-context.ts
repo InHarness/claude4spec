@@ -113,7 +113,7 @@ import { RootRegistry, rootDirAbs } from '../roots/registry.js';
 import { headChangeOriginMarker } from '../fs/head-change-origin.js';
 import { isExcludedSubtree } from '../fs/watch-ignore.js';
 import { mountRelPaths } from '../fs/mount-paths.js';
-import { kindSelects, PAGES_KIND, type RegistryRoot, type RootKind } from '../../shared/root-kinds.js';
+import { kindSelects, PAGES_KIND, SYSTEM_ROOTS, type RegistryRoot, type RootKind } from '../../shared/root-kinds.js';
 import { FileVersionCapture } from '../services/file-version-capture.js';
 import { EntityStore } from '../services/entity-store.js';
 import { EntityIndexerService } from '../services/entity-indexer.js';
@@ -146,6 +146,7 @@ import { registerBriefImplementationSpec } from '../implementations/brief-spec.j
 import { briefImplementationSpec } from '../implementations/brief-spec-reads.js';
 import { createPatch as createPatchOperation } from '../services/patch-write.js';
 import { workflowRunsRouter } from '../routes/workflow-runs.js';
+import { workflowRunLocksRouter } from '../routes/workflow-run-locks.js';
 import { startWorkflowRun } from '../workflows/loop.js';
 import { workflowRunsRoot, type WorkflowRunFileStoreResolver } from '../workflows/run-file.js';
 import { workflowInputKinds } from '../workflows/workflow-list.js';
@@ -526,6 +527,13 @@ export interface ProjectContext {
    * Optional so hand-built test contexts need not supply it.
    */
   runFileStoreFor?: WorkflowRunFileStoreResolver;
+  /**
+   * 2.1.139 (endpoint `get-api-workflow-run-locks`): the workflow thread of a
+   * run of THIS project by its run file path (its run pin), or `null` — read by
+   * a sibling project of the repository for the run holding the loop lock.
+   * Optional so hand-built test contexts need not supply it.
+   */
+  workflowThreadOf?: (runPath: string) => string | null;
   /**
    * 2.1.95 (M64 `ygpbjnpf`): what a code project's agent reads of THIS project
    * over its released context — its briefs and its release delta; 2.1.118 also
@@ -2519,6 +2527,37 @@ async function buildInner(
           }),
       }),
     );
+    // 2.1.139 (M66 `zr4pu38c`, `wkck84tf`, endpoint `get-api-workflow-run-locks`):
+    // the run holding the loop lock in this project's repository — keyed as the
+    // lock is (`repoRootFor`), its file found in the `workflow-runs` root of this
+    // project first, then of the workspace's other projects of that repository
+    // (their system root, at its fixed directory), its thread in the context of
+    // the project it runs in.
+    router.use(
+      '/workflow-run-locks',
+      workflowRunLocksRouter({
+        repoRoots: () => [workflowProject.repoRootFor('spec'), workflowProject.repoRootFor('code')],
+        projects: () => [
+          {
+            projectId,
+            runsRoot: workflowRunsRootOfProject,
+            repoRoots: () => [workflowProject.repoRootFor('spec'), workflowProject.repoRootFor('code')],
+            workflowThreadOf: (runPath) => chatService.findWorkflowThreadByRunPath(runPath),
+          },
+          ...workspaceProjects()
+            .filter((p) => p.id !== projectId)
+            .map((p) => {
+              const workflowThreadOf = deps.liveContext?.(p.id)?.workflowThreadOf;
+              return {
+                projectId: p.id,
+                runsRoot: workflowRunsRoot(p.cwd, { byKind: (kind) => SYSTEM_ROOTS.filter((r) => r.kind === kind) }),
+                repoRoots: () => [gitToplevelSync(p.cwd)],
+                ...(workflowThreadOf ? { workflowThreadOf } : {}),
+              };
+            }),
+        ],
+      }),
+    );
   }
   // 2.1.121 (M36 `z89ez33c`): M36 exists in every type and requires nothing; each
   // registry entry is gated by its own capability (`ff7ootuy`) — `plan`/`patch`
@@ -3034,6 +3073,8 @@ async function buildInner(
     markOrigin: headChangeOriginMarker(w, () => headChangeMounts, 'agent'),
     // 2.1.134 (M66 `vhzwphy5`): the run file's record store of this context, for a run of an earlier one.
     runFileStoreFor: ownRunFileStoreFor,
+    // 2.1.139 (endpoint `get-api-workflow-run-locks`): a run's workflow thread in this project, for a sibling's read.
+    workflowThreadOf: (runPath: string) => chatService.findWorkflowThreadByRunPath(runPath),
     // 2.1.121 (M64 `d6q5w2hz`): a project with `pages` is a specification another
     // project's agent may read at its releases; its briefs and the loop's writes
     // only with `briefs` (M65).

@@ -28,7 +28,7 @@ export const CODEBASE_PROMPT_DESCRIPTION =
 
 /** M69 `z9pcgm2n` — code-snippet `opis-typu-workflow-do-promptu`, verbatim. */
 export const WORKFLOW_PROMPT_DESCRIPTION =
-  "This project is a Workflow: its content is one workflow description, a JSON graph of agent steps kept in a single file. It has no pages, no entities and no plans. Its agent edits the description on the author's request, and the author sees it as a read-only graph that lists the errors the workflow registry would reject. Other projects of this workspace run only the description from this project's latest release, never the working copy, and releases are cut by a person. Editing the description changes nothing that runs until the next release.";
+  "This project is a Workflow: its content is one workflow description, a JSON graph of agent steps kept in a single file. It has no pages, no entities and no plans. Its agent edits the description on the author's request, and the author sees it as a read-only graph that lists the errors the workflow registry would reject. Other projects of this workspace run only the description from this project's latest release, never the working copy, and a release is created only with a person's consent. Editing the description changes nothing that runs until the next release.";
 
 /**
  * M58 `14wn8bnf` — code-snippet `welcome-template-index` (`pages/index.md`),

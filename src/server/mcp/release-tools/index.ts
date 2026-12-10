@@ -112,7 +112,7 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
 
   const releaseCreate = mcpTool(
     'release_create',
-    'Create a named release (snapshot of current spec state). Assigns release_id to all unreleased entity_version + file_version rows in one transaction. Always manual — there are no auto-triggers (M17 decyzja 9). Both name (UNIQUE) and description (non-empty) are required.',
+    'Create a named release (snapshot of current spec state). Assigns release_id to all unreleased entity_version + file_version rows in one transaction. Always manual — there are no auto-triggers. Both name (UNIQUE) and description (non-empty) are required. On RELEASE_WORKFLOW_RUNNING do not retry: a release over a running workflow run can only be created by a human from the release dialog in the UI, so tell the user that instead.',
     {
       name: z
         .string()

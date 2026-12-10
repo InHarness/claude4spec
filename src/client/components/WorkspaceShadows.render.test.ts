@@ -92,6 +92,7 @@ const specGroup = (over: Record<string, unknown> = {}) => ({
   projectId: 'app-spec',
   projectName: 'App spec',
   kind: 'spec',
+  conflicts: [],
   entities: [
     { type: 'endpoint', slug: 'get-new', op: 'created', changes: [] },
     { type: 'endpoint', slug: 'get-changed', op: 'updated', changes: [] },
@@ -288,13 +289,14 @@ describe('/workspace/shadows (M56 workspace-shadows, 2.1.121)', () => {
             projectId: 'app',
             projectName: 'App code',
             kind: 'files',
+            conflicts: [],
             files: [
               { path: 'app/src/a.ts', status: 'modified' },
               { path: 'app/src/b.ts', status: 'added' },
               { path: 'app/src/c.ts', status: 'renamed', oldPath: 'app/src/old-c.ts' },
             ],
           },
-          { projectId: 'notes', projectName: 'Notes', kind: 'spec', entities: [], pages: [pageChange('n.md', 'modified')], before: {} },
+          { projectId: 'notes', projectName: 'Notes', kind: 'spec', conflicts: [], entities: [], pages: [pageChange('n.md', 'modified')], before: {} },
         ],
       }),
     };
@@ -329,7 +331,7 @@ describe('/workspace/shadows (M56 workspace-shadows, 2.1.121)', () => {
       body: shadowDiff({
         shadow: { id: SHADOW, tipSha: 'bbbbbbb2222222222222222222222222222222' },
         releaseProjects: [{ projectId: 'app', projectName: 'App code' }],
-        projects: [{ projectId: 'app', projectName: 'App code', kind: 'files', files: [{ path: 'src/server/x.ts', status: 'modified' }] }],
+        projects: [{ projectId: 'app', projectName: 'App code', kind: 'files', conflicts: [], files: [{ path: 'src/server/x.ts', status: 'modified' }] }],
       }),
     };
     await mount();

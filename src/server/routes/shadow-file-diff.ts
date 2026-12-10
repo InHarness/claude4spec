@@ -15,7 +15,8 @@ import type { ShadowRepoResolver } from './shadow-repo.js';
  *
  * 2.1.121 (M56 `2obw0p2u`, `22u3o5bx`): mounted once per process, OUTSIDE the
  * project prefix — the subject is the repository.
- * `GET /?repoRoot=<abs>&ref=<shadow id>&path=<file of outsideProjectFiles or planFiles>`
+ * `GET /?repoRoot=<abs>&ref=<shadow id>&path=<file of outsideProjectFiles, planFiles or a code group's projects[].files>`
+ * (2.1.139, M56 `upfhq49v`: the code groups too)
  * — all travel percent-encoded in the query, never in a path segment, because
  * all may contain `/`. The route is the only channel of the operation
  * `shadow_file_diff` and adds no semantics of its own: refusals

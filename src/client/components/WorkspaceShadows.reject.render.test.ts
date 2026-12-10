@@ -101,6 +101,7 @@ function shadowDiff(over: Record<string, unknown> = {}) {
         projectId: 'app-spec',
         projectName: 'App spec',
         kind: 'spec',
+        conflicts: [],
         entities: [{ type: 'endpoint', slug: 'get-orders', op: 'created', changes: [] }],
         pages: [],
         before: {},

@@ -96,8 +96,8 @@ function shadowDiff(over: Record<string, unknown> = {}) {
     commits: [{ sha: TIP, subject: 'Run', body: '' }],
     // Projects changed only in their plans: spec groups with empty lists.
     projects: [
-      { projectId: 'app', projectName: 'App', kind: 'spec', entities: [], pages: [], before: {} },
-      { projectId: 'other', projectName: 'Other project', kind: 'spec', entities: [], pages: [], before: {} },
+      { projectId: 'app', projectName: 'App', kind: 'spec', conflicts: [], entities: [], pages: [], before: {} },
+      { projectId: 'other', projectName: 'Other project', kind: 'spec', conflicts: [], entities: [], pages: [], before: {} },
     ],
     ...over,
   };

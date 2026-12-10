@@ -105,6 +105,7 @@ function shadowDiff(over: Record<string, unknown> = {}) {
         projectId: 'app-spec',
         projectName: 'App spec',
         kind: 'spec',
+        conflicts: [],
         entities: [{ type: 'endpoint', slug: 'get-orders', op: 'created', changes: [] }],
         pages: [],
         before: {},
@@ -377,7 +378,7 @@ describe('/workspace/shadows — accepting a shadow (M56 workspace-shadows, 2.1.
     qc.clear();
     diffBody = shadowDiff({
       releaseProjects: [{ projectId: 'app-spec', projectName: 'App spec', noContentChanges: true }],
-      projects: [{ projectId: 'app-spec', projectName: 'App spec', kind: 'spec', entities: [], pages: [], before: {} }],
+      projects: [{ projectId: 'app-spec', projectName: 'App spec', kind: 'spec', conflicts: [], entities: [], pages: [], before: {} }],
     });
     await mount();
     expect(host.textContent).toContain('Accepting this shadow would change nothing in the release content of any project.');

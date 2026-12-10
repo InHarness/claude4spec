@@ -1,4 +1,5 @@
 import type {
+  CreateReleaseRequest,
   CreateReleaseResponse,
   RawDelta,
   Release,
@@ -52,7 +53,12 @@ export const releasesApi = {
     );
     return data.data;
   },
-  async create(input: { name: string; description: string }): Promise<CreateReleaseResponse> {
+  /**
+   * 2.1.139 (dto `release-create-request`): `acknowledgedRunId` — a human's
+   * consent to the running run the window's prompt named; absent without the
+   * prompt (`JSON.stringify` drops an `undefined` field).
+   */
+  async create(input: CreateReleaseRequest): Promise<CreateReleaseResponse> {
     return handle<CreateReleaseResponse>(
       await apiFetch('/api/releases', {
         method: 'POST',
@@ -120,9 +126,10 @@ export const releasesApi = {
   },
   /**
    * 2.1.106 (M56, endpoint `get-api-shadow-file-diff`) — the preview of one
-   * file of the shadow `ref`'s `outsideProjectFiles` or `planFiles`. The id,
-   * the path and the repository root may contain `/`, so all travel
-   * percent-encoded in the query.
+   * file of the shadow `ref`'s `outsideProjectFiles` or `planFiles` — 2.1.139:
+   * or of `projects[].files` of a code group (the answer's `left` names the
+   * left side: `head` in `merge` mode). The id, the path and the repository
+   * root may contain `/`, so all travel percent-encoded in the query.
    */
   async shadowFileDiff(repoRoot: string, ref: string, path: string): Promise<ShadowFileDiffResponse> {
     return handle<ShadowFileDiffResponse>(

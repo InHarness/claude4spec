@@ -90,7 +90,7 @@ function shadowDiff(over: Record<string, unknown> = {}) {
     planFiles: [],
     touchesReleases: false,
     commits: [{ sha: TIP, subject: 'Spec run', body: '' }],
-    projects: [{ projectId: 'app-spec', projectName: 'App spec', kind: 'spec', entities: [], pages: [], before: {} }],
+    projects: [{ projectId: 'app-spec', projectName: 'App spec', kind: 'spec', conflicts: [], entities: [], pages: [], before: {} }],
     ...over,
   };
 }

@@ -89,7 +89,7 @@ function shadowDiff(over: Record<string, unknown> = {}) {
     planFiles: [],
     touchesReleases: false,
     commits: [{ sha: TIP, subject: 'Run', body: '' }],
-    projects: [{ projectId: 'app-spec', projectName: 'App spec', kind: 'spec', entities: [], pages: [], before: {} }],
+    projects: [{ projectId: 'app-spec', projectName: 'App spec', kind: 'spec', conflicts: [], entities: [], pages: [], before: {} }],
     ...over,
   };
 }
@@ -333,6 +333,128 @@ describe('/workspace/shadows — the outside-projects banner and the file previe
     await mount();
     await expand(APP);
     expect(qc.getQueryData(shadowFileDiffKey(REPO, SHADOW, APP, TIP, HEAD))).toBeDefined();
+  });
+});
+
+/**
+ * 2.1.139 (M56 L5 mom65nly, `pxj5amp1`; ui-view `workspace-shadows`) — a file
+ * entry of a code group (a project with a root of kind `sources`) expands into
+ * the same preview, without the „in {project name}” line; the query is enabled
+ * for a path of `projects[].files` of a code group; in `merge` mode the hunks
+ * compare HEAD with the trial-merge result.
+ */
+describe('/workspace/shadows — the file preview of a code group (M56 mom65nly, pxj5amp1, 2.1.139)', () => {
+  const CODE = 'code/src/server.ts';
+  const MOVED = 'code/src/moved.ts';
+  const IMG = 'code/assets/img.png';
+  const codeEntry = (path: string) => host.querySelector<HTMLElement>(`[data-shadow-project="code"] [data-shadow-project-file="${path}"]`);
+  async function expandCode(path: string) {
+    await act(async () => {
+      codeEntry(path)!.querySelector<HTMLButtonElement>('[data-shadow-project-file-toggle]')!.click();
+    });
+    await flush();
+  }
+
+  beforeEach(() => {
+    diff = shadowDiff({
+      outsideProjectFiles: [],
+      projects: [
+        {
+          projectId: 'code',
+          projectName: 'Code project',
+          kind: 'files',
+          conflicts: [],
+          files: [
+            { path: CODE, status: 'modified' },
+            { path: MOVED, status: 'renamed', oldPath: 'code/src/old.ts' },
+            { path: IMG, status: 'added' },
+          ],
+        },
+      ],
+      releaseProjects: [{ projectId: 'code', projectName: 'Code project' }],
+    });
+    files = {
+      [CODE]: { status: 200, body: fileDiff(CODE, { left: 'head', projectId: 'code', projectName: 'Code project' }) },
+      [MOVED]: {
+        status: 200,
+        body: fileDiff(MOVED, { left: 'head', status: 'renamed', oldPath: 'code/src/old.ts', projectId: 'code', projectName: 'Code project' }),
+      },
+      [IMG]: { status: 200, body: fileDiff(IMG, { left: 'head', status: 'added', binary: true, hunks: [], projectId: 'code', projectName: 'Code project' }) },
+    };
+  });
+
+  it('[ac:ac-rozwiniecie-pozycji-pliku-w-grupie-pr] [section:pxj5amp1] expanding a file entry of a code group shows the hunks of the file preview, without the „in {project name}” line; loaded on the first expansion only', async () => {
+    await mount();
+    expect(fileRequests()).toEqual([]);
+    await expandCode(CODE);
+    expect(fileRequests()).toEqual([fileUrl(CODE)]);
+
+    const preview = codeEntry(CODE)!.querySelector<HTMLElement>('[data-shadow-file-preview]')!;
+    const hunks = preview.querySelectorAll<HTMLElement>('[data-shadow-file-hunk]');
+    expect(hunks).toHaveLength(1);
+    const text = (kind: string) =>
+      Array.from(hunks[0]!.querySelectorAll(`[data-hunk-line="${kind}"] [data-hunk-text]`)).map((l) => l.textContent);
+    expect(text('base')).toEqual(['l5']);
+    expect(text('theirs')).toEqual(['l5 shadow']);
+    expect(preview.querySelector('[data-shadow-file-project]')).toBeNull();
+    expect(preview.textContent).not.toContain('in Code project');
+    // Other entries stay collapsed and ask nothing.
+    expect(codeEntry(IMG)!.querySelector('[data-shadow-file-state]')).toBeNull();
+
+    await expandCode(CODE);
+    await expandCode(CODE);
+    expect(fileRequests()).toEqual([fileUrl(CODE)]);
+    expect(qc.getQueryData(shadowFileDiffKey(REPO, SHADOW, CODE, TIP, HEAD))).toBeDefined();
+  });
+
+  it('[entity:workspace-shadows] in `merge` mode the preview of a code group\'s file compares HEAD with the trial-merge result', async () => {
+    await mount();
+    await expandCode(CODE);
+    const preview = codeEntry(CODE)!.querySelector<HTMLElement>('[data-shadow-file-preview]')!;
+    expect(preview.querySelector('[data-shadow-file-state="loaded"]')!.getAttribute('data-shadow-file-left')).toBe('head');
+    expect(preview.querySelector('[data-hunk-header]')!.textContent).toBe('HEAD @ line 5 → merge result @ line 5');
+  });
+
+  it('[ac:ac-rozwinieta-pozycja-pliku-grupy-kodu-n] an expanded file entry of a code group shows a spinner until the preview arrives', async () => {
+    files[CODE] = 'pending';
+    await mount();
+    await expandCode(CODE);
+    const loading = codeEntry(CODE)!.querySelector<HTMLElement>('[data-shadow-file-preview] [data-shadow-file-state="loading"]');
+    expect(loading).not.toBeNull();
+    expect(loading!.getAttribute('role')).toBe('status');
+    expect(loading!.querySelector('.animate-spin')).not.toBeNull();
+    expect(codeEntry(CODE)!.querySelector('[data-shadow-file-hunk]')).toBeNull();
+  });
+
+  it('[ac:ac-rozwinieta-pozycja-pliku-grupy-kodu-n-2] an expanded file entry of a code group shows the error message where the hunks would be after a failed preview', async () => {
+    files[CODE] = { status: 500, body: { error: { code: 'INTERNAL', message: 'git diff failed' } } };
+    await mount();
+    await expandCode(CODE);
+    const preview = codeEntry(CODE)!.querySelector<HTMLElement>('[data-shadow-file-preview]')!;
+    const failure = preview.querySelector<HTMLElement>('[data-shadow-file-state="error"]');
+    expect(failure).not.toBeNull();
+    expect(failure!.getAttribute('role')).toBe('alert');
+    expect(failure!.textContent).toContain('git diff failed');
+    expect(preview.querySelector('[data-shadow-file-hunk]')).toBeNull();
+    expect(host.querySelector('[data-shadow-state="error"]')).toBeNull();
+    expect(codeEntry(IMG)).not.toBeNull();
+  });
+
+  it('[ac:ac-rozwinieta-pozycja-pliku-binarnego-w] an expanded entry of a binary file of a code group shows the label „binary file”', async () => {
+    await mount();
+    await expandCode(IMG);
+    const preview = codeEntry(IMG)!.querySelector<HTMLElement>('[data-shadow-file-preview]')!;
+    expect(preview.querySelector('[data-shadow-file-binary]')!.textContent).toBe('binary file');
+    expect(preview.querySelector('[data-shadow-file-hunk]')).toBeNull();
+  });
+
+  it('[ac:ac-rozwinieta-pozycja-pliku-renamed-w-gr] an expanded entry of a `renamed` file of a code group shows the source path', async () => {
+    await mount();
+    await expandCode(MOVED);
+    const preview = codeEntry(MOVED)!.querySelector<HTMLElement>('[data-shadow-file-preview]')!;
+    expect(preview.querySelector('[data-shadow-file-old-path]')!.textContent).toBe('renamed from code/src/old.ts');
+    expect(preview.querySelector('[data-shadow-file-hunk]')).not.toBeNull();
+    expect(preview.querySelector('[data-shadow-file-project]')).toBeNull();
   });
 });
 

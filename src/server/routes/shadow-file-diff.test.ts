@@ -18,18 +18,19 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import express from 'express';
 import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../db/migrate.js';
 import { diffEntity } from '../serialization/snapshot.js';
 import type { SnapshotData } from '../serialization/types.js';
 import type { PluginHost } from '../core/plugin-host/types.js';
 import type { RawEntityReader } from '../discovery/raw-entity-reader.js';
 import type { SelfWriteSuppressor } from '../fs/sources.js';
+import { EntityStore } from '../services/entity-store.js';
 import { FileSerializer } from '../services/file-serializer.js';
 import type { FileVersionService } from '../services/file-version.js';
 import { GitService } from '../services/git.js';
 import type { PagesService } from '../services/pages.js';
-import { ReleaseService } from '../services/release.js';
+import { ReleaseService, type WorkspaceProjectDir } from '../services/release.js';
 import { ReleaseFileStore } from '../services/release-store.js';
 import { fileDiffHunks } from '../services/release-shadow-file-diff.js';
 import type { TagsService } from '../services/tags.js';
@@ -214,14 +215,15 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
     expect(fs.existsSync(path.join(dir, '.git', 'index.lock'))).toBe(false);
   });
 
-  it('[entity:shadow-file-diff-response] the payload has exactly path, status, binary, hunks, shadow, head — plus oldPath for a rename and projectId + projectName for a path in a project directory — each with its type; a hunk has exactly start {base, theirs}, contextBefore, base, theirs, contextAfter', async () => {
+  it('[entity:shadow-file-diff-response] the payload has exactly path, status, left, binary, hunks, shadow, head — plus oldPath for a rename and projectId + projectName for a path in a project directory — each with its type; a hunk has exactly start {base, theirs}, contextBefore, base, theirs, contextAfter', async () => {
     const { tip, head } = await scenario();
     projects = [];
     const plain = await get({ ref: 'run-1/work', path: 'src/app.ts' });
     expect(plain.status).toBe(200);
     const body = plain.body as ShadowFileDiffResponse;
-    expect(Object.keys(body).sort()).toEqual(['binary', 'head', 'hunks', 'path', 'shadow', 'status']);
+    expect(Object.keys(body).sort()).toEqual(['binary', 'head', 'hunks', 'left', 'path', 'shadow', 'status']);
     expect(typeof body.path).toBe('string');
+    expect(['merge-base', 'head']).toContain(body.left);
     expect(['added', 'modified', 'deleted', 'renamed']).toContain(body.status);
     expect(typeof body.binary).toBe('boolean');
     expect(body.shadow).toEqual({ id: 'run-1/work', tipSha: tip });
@@ -241,17 +243,17 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
 
     // The optional fields: `oldPath` only for a rename, `projectId` + `projectName` only with a project.
     const moved = await get({ ref: 'run-1/work', path: 'src/moved.ts' });
-    expect(Object.keys(moved.body).sort()).toEqual(['binary', 'head', 'hunks', 'oldPath', 'path', 'shadow', 'status']);
+    expect(Object.keys(moved.body).sort()).toEqual(['binary', 'head', 'hunks', 'left', 'oldPath', 'path', 'shadow', 'status']);
     expect(typeof moved.body.oldPath).toBe('string');
     projects = [{ id: 'other', name: 'Other project', dir: path.join(dir, 'apps', 'other') }];
     const inProject = await get({ ref: 'run-1/work', path: 'apps/other/x.ts' });
-    expect(Object.keys(inProject.body).sort()).toEqual(['binary', 'head', 'hunks', 'path', 'projectId', 'projectName', 'shadow', 'status']);
+    expect(Object.keys(inProject.body).sort()).toEqual(['binary', 'head', 'hunks', 'left', 'path', 'projectId', 'projectName', 'shadow', 'status']);
     expect([typeof inProject.body.projectId, typeof inProject.body.projectName]).toEqual(['string', 'string']);
   });
 
   // ── the diff (M56 pxj5amp1) ─────────────────────────────────────────────
 
-  it('[ac:ac-get-api-shadow-file-diff-dla-sciezki] GET /api/shadow-file-diff for a path of `outsideProjectFiles` answers the file\'s diff between the merge-base and the tip', async () => {
+  it('[ac:ac-get-api-shadow-file-diff-dla-sciezki] [ac:ac-get-api-shadow-file-diff-dla-sciezki-7] GET /api/shadow-file-diff for a path of `outsideProjectFiles` answers the file\'s diff between the merge-base and the tip, with `left: \'merge-base\'`', async () => {
     await scenario();
     // The master moves `src/app.ts` too, after the shadow branched: the preview still diffs merge-base..tip.
     await master(() => write('src/app.ts', lines(...nums(1, 19), 'l20 master')));
@@ -259,6 +261,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
     expect(res.status).toBe(200);
     const body = res.body as ShadowFileDiffResponse;
     expect(body.status).toBe('modified');
+    expect(body.left).toBe('merge-base');
     expect(body.binary).toBe(false);
     expect(body.hunks).toEqual([
       {
@@ -356,7 +359,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
 
   // ── refusals (M56 22u3o5bx, upfhq49v) ───────────────────────────────────
 
-  it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-2] GET /api/shadow-file-diff with a path outside `outsideProjectFiles` (and outside the empty `planFiles` of a shadow changing no plan) answers 404 SHADOW_FILE_NOT_FOUND', async () => {
+  it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-2] GET /api/shadow-file-diff with a path outside `outsideProjectFiles` (and outside the empty `planFiles` and the absent code groups of a repository without a code root) answers 404 SHADOW_FILE_NOT_FOUND', async () => {
     await scenario();
     // `pages/b.md` is changed by the shadow inside the specification; `src/untouched.ts` is not changed; `src/none.ts` does not exist.
     for (const p of ['pages/b.md', 'src/untouched.ts', 'src/none.ts']) {
@@ -496,6 +499,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
       const body = res.body as ShadowFileDiffResponse;
       expect(body.path).toBe('.claude4spec/plans/q.md');
       expect(body.status).toBe('modified');
+      expect(body.left).toBe('merge-base');
       expect(body.binary).toBe(false);
       expect(body.shadow).toEqual({ id: `${RUN}/work`, tipSha: tip });
       expect(body.hunks).toEqual([
@@ -523,7 +527,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
       expect((await get({ ref: `${RUN}/work`, path: 'src/app.ts' })).status).toBe(200);
     });
 
-    it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-2] GET /api/shadow-file-diff with a path outside both `outsideProjectFiles` and `planFiles` answers 404 SHADOW_FILE_NOT_FOUND', async () => {
+    it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-2] GET /api/shadow-file-diff with a path outside `outsideProjectFiles`, `planFiles` and the (absent) code groups answers 404 SHADOW_FILE_NOT_FOUND', async () => {
       await planScenario();
       // A page changed inside the specification, a plan the shadow does not change, a path that does not exist.
       for (const p of ['pages/b.md', '.claude4spec/plans/untouched.md', '.claude4spec/plans/none.md']) {
@@ -532,6 +536,234 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
         expect(res.body.error.code, p).toBe('SHADOW_FILE_NOT_FOUND');
       }
     });
+  });
+});
+
+/**
+ * 2.1.139 (M56 `upfhq49v`, `pxj5amp1`, dto `shadow-file-diff-response`) — a
+ * path of `projects[].files` of a group of a project with a code root. The
+ * repository holds two projects: `app-spec` at the root (pages + entities)
+ * and `app-code` in `code/` (a Codebase project: one code root of kind
+ * `sources` at `.`). The trial merge needs git ≥ 2.38; its version is
+ * INJECTED.
+ */
+describe('M56 preview of a file of a code group — GET /api/shadow-file-diff (2.1.139)', () => {
+  type GitVersionHolder = { gitVersion(): Promise<string | null> };
+  const noSuppress = { suppress: () => {} } as SelfWriteSuppressor;
+  let dir: string;
+  let codeDir: string;
+  const dbs: Database.Database[] = [];
+  let app: express.Express;
+  let n = 0;
+  let c1: string;
+
+  const write = (rel: string, content: string): void => {
+    const abs = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content);
+  };
+  const commitAll = async (message: string): Promise<string> => {
+    await git(['add', '-A'], dir);
+    await git(['commit', '-q', '-m', message], dir);
+    return (await git(['rev-parse', 'HEAD'], dir)).trim();
+  };
+  const shadow = async (id: string, from: string, edit: () => void): Promise<string> => {
+    const tmp = `tmp-shadow-${++n}`;
+    await git(['checkout', '-q', '-b', tmp, from], dir);
+    edit();
+    const tip = await commitAll(`shadow ${id}`);
+    await git(['update-ref', `refs/runs/${id}`, tip], dir);
+    await git(['checkout', '-q', 'main'], dir);
+    await git(['branch', '-q', '-D', tmp], dir);
+    return tip;
+  };
+  const master = async (edit: () => void): Promise<string> => {
+    edit();
+    return commitAll('master');
+  };
+  const get = (query: { ref: string; path: string }) => request(app).get('/api/shadow-file-diff').query({ repoRoot: dir, ...query });
+
+  const newService = (projectDir: string, pageRoots: string[]): ReleaseService => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    dbs.push(db);
+    const store = new ReleaseFileStore(projectDir, '.claude4spec/releases', noSuppress);
+    store.ensureRoot();
+    const svc = new ReleaseService(
+      db,
+      host,
+      {} as unknown as VersionService,
+      { assignToRelease: () => {} } as unknown as FileVersionService,
+      pageSerializer,
+      {} as unknown as RawEntityReader,
+      {} as unknown as TagsService,
+      {} as unknown as PagesService,
+      () => null,
+      projectDir,
+      pageRoots.length > 0 ? ['pages'] : [],
+      pageRoots,
+    );
+    svc.setReleaseStore(store);
+    return svc;
+  };
+
+  /** `code/src/a.ts` at the merge-base: ten lines. */
+  const BASE_A = lines(...nums(1, 10));
+
+  beforeEach(async () => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-shadow-file-diff-code-')));
+    codeDir = path.join(dir, 'code');
+    await git(['init', '-q', '-b', 'main'], dir);
+    await git(['config', 'user.email', 'test@example.com'], dir);
+    await git(['config', 'user.name', 'Test'], dir);
+    write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'App spec' }, null, 2));
+    write('code/.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'App code' }, null, 2));
+
+    const pages = path.join(dir, 'pages');
+    fs.mkdirSync(pages, { recursive: true });
+    const appSpec = newService(dir, [pages]);
+    appSpec.setGitService(new GitService(dir, [pages]));
+    appSpec.setReleaseFlagRootDirs([pages, path.join(dir, '.claude4spec', 'entities')]);
+    appSpec.setEntityStore(new EntityStore(dir, '.claude4spec/entities', noSuppress, {} as RawEntityReader, host));
+    appSpec.setProjectId('app-spec');
+
+    const appCode = newService(codeDir, []);
+    appCode.setGitService(new GitService(codeDir, [], undefined, null, null, { sourceRootDirs: [codeDir], hasPages: false }));
+    appCode.setReleaseFlagRootDirs([codeDir]);
+    appCode.setFileRoots([
+      { rootId: 'sources', dir: codeDir, excludes: (rel) => rel === '.claude4spec' || rel.startsWith('.claude4spec/') },
+    ]);
+    appCode.setEntitiesCapability(false);
+    appCode.setProjectId('app-code');
+
+    const all = [appSpec, appCode];
+    const projectDirs: WorkspaceProjectDir[] = [
+      { id: 'app-spec', name: 'App spec', dir },
+      { id: 'app-code', name: 'App code', dir: codeDir, projectType: 'codebase' },
+    ];
+    for (const svc of all) {
+      svc.setWorkspaceHome(() => dir);
+      svc.setWorkspaceProjects(() => projectDirs.map((p) => p.id));
+      svc.setWorkspaceProjectDirs(() => projectDirs);
+      svc.setRepoReleaseServices(() => all);
+    }
+
+    app = express();
+    app.use(express.json());
+    app.use(
+      '/api/shadow-file-diff',
+      shadowFileDiffRouter(
+        workspaceShadowRepos(() => [
+          { dir, releases: appSpec },
+          { dir: codeDir, releases: appCode },
+        ]),
+      ),
+    );
+    app.use(errorHandler);
+
+    vi.spyOn(GitService.prototype as unknown as GitVersionHolder, 'gitVersion').mockResolvedValue('git version 2.38.0');
+
+    write('pages/a.md', 'A one\n');
+    write('README.md', 'readme base\n');
+    write('code/src/a.ts', BASE_A);
+    write('code/src/untouched.ts', 'untouched\n');
+    c1 = await commitAll('C1');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    for (const db of dbs.splice(0)) db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  /**
+   * The shadow `run-1/work` changes line 1 of `code/src/a.ts`, adds
+   * `code/src/b.ts`, `tools/x.sh` (outside every project) and the page
+   * `pages/a.md`; the master then changes line 4 of `code/src/a.ts` on its own.
+   * `conflict` — both also change `README.md` differently, so the trial merge
+   * conflicts and the comparison is in `shadow-only` mode.
+   */
+  const scenario = async (conflict: boolean): Promise<{ tip: string; head: string }> => {
+    const tip = await shadow('run-1/work', c1, () => {
+      write('code/src/a.ts', lines('l1 shadow', ...nums(2, 10)));
+      write('code/src/b.ts', lines('export const b = 1;'));
+      write('tools/x.sh', lines('echo x'));
+      write('pages/a.md', 'A shadow\n');
+      if (conflict) write('README.md', 'readme shadow\n');
+    });
+    const head = await master(() => {
+      write('code/src/a.ts', lines(...nums(1, 3), 'l4 master', ...nums(5, 10)));
+      if (conflict) write('README.md', 'readme master\n');
+    });
+    return { tip, head };
+  };
+
+  it('[ac:ac-get-api-shadow-file-diff-dla-sciezki-4] [section:pxj5amp1] GET /api/shadow-file-diff for a path of `projects[].files` of the group of a project with a code root answers the diff of that file', async () => {
+    const { tip, head } = await scenario(false);
+    const added = await get({ ref: 'run-1/work', path: 'code/src/b.ts' });
+    expect(added.status).toBe(200);
+    const body = added.body as ShadowFileDiffResponse;
+    expect(body.path).toBe('code/src/b.ts');
+    expect(body.status).toBe('added');
+    expect(body.binary).toBe(false);
+    expect(body.hunks).toEqual([
+      { start: { base: null, theirs: 1 }, contextBefore: [], base: [], theirs: ['export const b = 1;'], contextAfter: [] },
+    ]);
+    expect([body.projectId, body.projectName]).toEqual(['app-code', 'App code']);
+    expect(body.shadow).toEqual({ id: 'run-1/work', tipSha: tip });
+    expect(body.head).toEqual({ sha: head });
+
+    const modified = await get({ ref: 'run-1/work', path: 'code/src/a.ts' });
+    expect(modified.status).toBe(200);
+    expect(modified.body.status).toBe('modified');
+  });
+
+  it('[ac:ac-get-api-shadow-file-diff-dla-sciezki-5] [entity:shadow-file-diff-response] GET /api/shadow-file-diff for a path of a code group in `merge` mode answers `left: \'head\'` — the diff of HEAD with the trial-merge result', async () => {
+    await scenario(false);
+    const res = await get({ ref: 'run-1/work', path: 'code/src/a.ts' });
+    expect(res.status).toBe(200);
+    const body = res.body as ShadowFileDiffResponse;
+    expect(body.left).toBe('head');
+    // The left side is HEAD (the master's line 4 is in the context); the right side — the merge result —
+    // keeps the master's change, so the only hunk is the shadow's own line 1.
+    expect(body.hunks).toEqual([
+      { start: { base: 1, theirs: 1 }, contextBefore: [], base: ['l1'], theirs: ['l1 shadow'], contextAfter: ['l2', 'l3', 'l4 master'] },
+    ]);
+  });
+
+  it('[ac:ac-get-api-shadow-file-diff-dla-sciezki-6] GET /api/shadow-file-diff for a path of a code group in `shadow-only` mode answers `left: \'merge-base\'` — the diff of the merge-base with the tip', async () => {
+    await scenario(true);
+    const res = await get({ ref: 'run-1/work', path: 'code/src/a.ts' });
+    expect(res.status).toBe(200);
+    const body = res.body as ShadowFileDiffResponse;
+    expect(body.left).toBe('merge-base');
+    expect(body.hunks).toEqual([
+      { start: { base: 1, theirs: 1 }, contextBefore: [], base: ['l1'], theirs: ['l1 shadow'], contextAfter: ['l2', 'l3', 'l4'] },
+    ]);
+  });
+
+  it('[ac:ac-get-api-shadow-file-diff-dla-sciezki-7] GET /api/shadow-file-diff for a path of `outsideProjectFiles` answers `left: \'merge-base\'` also when the trial merge is clean', async () => {
+    await scenario(false);
+    const res = await get({ ref: 'run-1/work', path: 'tools/x.sh' });
+    expect(res.status).toBe(200);
+    expect(res.body.left).toBe('merge-base');
+    expect(res.body.status).toBe('added');
+  });
+
+  it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-2] [section:upfhq49v] GET /api/shadow-file-diff with a path outside `outsideProjectFiles`, `planFiles` and `projects[].files` of the code groups answers 404 SHADOW_FILE_NOT_FOUND — a page of a spec group included', async () => {
+    await scenario(false);
+    // A page of the spec group, an unchanged file of the code root, a path that does not exist.
+    for (const p of ['pages/a.md', 'code/src/untouched.ts', 'code/src/none.ts']) {
+      const res = await get({ ref: 'run-1/work', path: p });
+      expect(res.status, p).toBe(404);
+      expect(res.body.error.code, p).toBe('SHADOW_FILE_NOT_FOUND');
+    }
+    // A file the shadow and the master add identically is in no group in `merge` mode (HEAD equals the merge result).
+    await shadow('run-2/work', c1, () => write('code/src/same.ts', 'same\n'));
+    await master(() => write('code/src/same.ts', 'same\n'));
+    const same = await get({ ref: 'run-2/work', path: 'code/src/same.ts' });
+    expect(same.status).toBe(404);
+    expect(same.body.error.code).toBe('SHADOW_FILE_NOT_FOUND');
   });
 });
 

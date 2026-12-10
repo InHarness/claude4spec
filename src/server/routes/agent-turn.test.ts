@@ -1483,6 +1483,41 @@ describe('runAgentTurn — one MCP server set per adapter.execute (0-2-23-to-nex
     expect(keys[1]).toEqual(keys[0]);
     expect(keys[0].length).toBeGreaterThan(0);
   });
+
+  it('[ac:ac-dwa-wywolania-adaptera-w-jednej-turze] two adapter calls of one turn (merged-queue drain) get disjoint MCP server instances, each rebuilt from the context\'s factories', async () => {
+    hoisted.events = [{ type: 'text_delta', text: 'ok' }, { type: 'result', sessionId: 's1' }];
+    const { deps } = makeDeps();
+    // The context owns FACTORIES, not instances: every host call runs them anew.
+    let factoryRuns = 0;
+    (deps.pluginHost as unknown as { buildMcpServers: () => unknown }).buildMcpServers = () => {
+      factoryRuns += 1;
+      return [
+        { name: 'entity-tools', server: { config: { type: 'sdk', name: 'entity-tools', instance: { run: factoryRuns } } } },
+        { name: 'endpoint-tools', server: { config: { type: 'sdk', name: 'endpoint-tools', instance: { run: factoryRuns } } } },
+      ];
+    };
+    queueOneFollowUp(deps);
+
+    await runAgentTurn(deps, makeInput());
+
+    expect(hoisted.executes).toHaveLength(2);
+    const instancesOf = (execute: Record<string, unknown> | undefined): unknown[] =>
+      Object.values((execute?.mcpServers ?? {}) as Record<string, { instance?: unknown }>)
+        .map((s) => s.instance)
+        .filter((i) => i !== undefined);
+    const first = instancesOf(hoisted.executes[0]);
+    const second = instancesOf(hoisted.executes[1]);
+    // Both calls mount host-owned and context-contributed servers…
+    expect(first.length).toBeGreaterThanOrEqual(3);
+    expect(second.length).toBe(first.length);
+    // …and no instance object of the first call reappears in the second.
+    for (const instance of second) expect(first).not.toContain(instance);
+    // Context ownership is unchanged: the instances come from the context's
+    // factories, invoked per adapter call (plus the `<tooling>` inventory build).
+    expect(factoryRuns).toBe(3);
+    expect(instanceOf(hoisted.executes[0], 'entity-tools')).toEqual({ run: 2 });
+    expect(instanceOf(hoisted.executes[1], 'entity-tools')).toEqual({ run: 3 });
+  });
 });
 
 describe('runAgentTurn — M37 per-context skill injection', () => {
@@ -5146,6 +5181,58 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     } finally {
       row.servers = original;
     }
+  });
+
+  /**
+   * 2.1.139 (M70 `spsrlmu3`, M05 `9nf8klq0`): the `workflow_editor` row names
+   * `release-tools` next to `workflow-description-tools` — by name, not through
+   * the pool position — and `release-tools` is not gated by `pages`, so a
+   * Workflow project (capability `workflow`, no `pages`) mounts it.
+   */
+  const RELEASE_TOOLS = ['release_list', 'release_show', 'release_diff', 'release_create', 'release_update'];
+  const workflowEditorTurn = async () => {
+    const built: string[] = [];
+    const result = await turnFor('workflow_editor', {
+      setup: (deps) => {
+        (deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(['workflow']);
+        (deps as { contextTypes?: string[] }).contextTypes = ['workflow_editor'];
+        (deps as unknown as { workflowDescriptionTools: { build: () => unknown } }).workflowDescriptionTools = {
+          build: () => fixture('workflow-description-tools', ['get_workflow_description', 'update_workflow_description']),
+        };
+        (deps.pluginHost as unknown as { buildMcpServers: (o?: HostBuildOpts) => unknown }).buildMcpServers = (o) =>
+          (
+            [
+              ['entity-tools', ['get_entities', 'create_entities']],
+              ['reference-tools', ['find_references', 'create_tag']],
+              ['release-tools', RELEASE_TOOLS],
+            ] as const
+          )
+            .filter(([name]) => !o?.include || o.include(name))
+            .map(([name, tools]) => {
+              built.push(name);
+              return { name, server: fixture(name, [...tools]) };
+            });
+      },
+    });
+    return { ...result, built };
+  };
+
+  it('[ac:ac-tura-workflow-editor-ma-zamontowany-s] [section:spsrlmu3] a workflow_editor turn has release-tools mounted, next to workflow-description-tools, with every release tool through the profile gate', async () => {
+    const { mounted, toolsOf } = await workflowEditorTurn();
+    expect(mounted).toContain('workflow-description-tools');
+    expect(mounted).toContain('release-tools');
+    // Named in the row, not the pool: nothing else the pool carries is mounted.
+    expect(mounted).not.toContain('entity-tools');
+    expect(mounted).not.toContain('reference-tools');
+    // release_create / release_update are `write`, the rest `read`: the row's `read, write` admits them all.
+    expect([...(toolsOf('release-tools') ?? [])].sort()).toEqual([...RELEASE_TOOLS].sort());
+  });
+
+  it('[ac:ac-w-projekcie-bez-mozliwosci-pages-pula] in a project without pages, the workflow_editor turn\'s server pool contains release-tools', async () => {
+    const { built, deps } = await workflowEditorTurn();
+    expect((deps as { capabilities?: ReadonlySet<string> }).capabilities?.has('pages')).toBe(false);
+    // The pool is narrowed by the row before any factory runs: only release-tools is built.
+    expect(new Set(built)).toEqual(new Set(['release-tools']));
   });
 
   it('[ac:ac-watek-context-type-brief-niesie-posta] a brief thread carries its tool posture (cwd, no filesystem writes, no plan/entity tools) inside <interaction_context type="brief">', async () => {

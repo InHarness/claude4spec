@@ -19,7 +19,7 @@ export const RELEASE_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: "release-tools",
     name: "release_create",
     description:
-      "Create a named release (snapshot of current spec state). Assigns release_id to all unreleased entity_version + file_version rows in one transaction. Always manual — there are no auto-triggers (M17 decyzja 9). Both name (UNIQUE) and description (non-empty) are required.",
+      "Create a named release (snapshot of current spec state). Assigns release_id to all unreleased entity_version + file_version rows in one transaction. Always manual — there are no auto-triggers. Both name (UNIQUE) and description (non-empty) are required. On RELEASE_WORKFLOW_RUNNING do not retry: a release over a running workflow run can only be created by a human from the release dialog in the UI, so tell the user that instead.",
     params: [
       { name: "name", type: "string", required: true, description:
           "Release name, must be unique. e.g. \"v1.0.0\", \"pre-launch\". The release is addressed by this name everywhere. `current`, `initial` and `null` are reserved (they name states, not releases) → 400 RELEASE_NAME_RESERVED." },
