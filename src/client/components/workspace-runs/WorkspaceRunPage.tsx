@@ -181,7 +181,7 @@ export function WorkspaceRunPage({ runId }: WorkspaceRunPageProps) {
   }
 
   return (
-    <div className="flex flex-col gap-4 px-8 py-6" data-testid="workspace-run-page" data-run-id={runId}>
+    <div className="flex-1 min-h-0 overflow-auto nice-scroll flex flex-col gap-4 px-8 py-6" data-testid="workspace-run-page" data-run-id={runId}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="font-mono text-[16px] font-semibold break-all" style={{ color: 'var(--c-ink)' }} data-testid="run-full-id">

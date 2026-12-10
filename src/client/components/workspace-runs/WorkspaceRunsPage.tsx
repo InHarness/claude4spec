@@ -205,7 +205,7 @@ export function WorkspaceRunsPage({ show, onShowChange }: WorkspaceRunsPageProps
   }
 
   return (
-    <div className="flex flex-col gap-4 px-8 py-6" data-testid="workspace-runs">
+    <div className="flex-1 min-h-0 overflow-auto nice-scroll flex flex-col gap-4 px-8 py-6" data-testid="workspace-runs">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-[18px] font-semibold" style={{ color: 'var(--c-ink)' }}>
           Remote runs
