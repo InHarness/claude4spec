@@ -1,10 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { globToRegExp, kindDeclaration } from '../../shared/root-kinds.js';
 import { GITIGNORE_EXCLUSION, namespaceExclusions, type RootNamespace } from '../roots/namespace.js';
 import { isBinaryContent } from '../code-root/code-root-reader.js';
 import { smartReplaceText, type MatchMode, type SmartEditReport, type SmartTextEdit } from './smart-replace.js';
+import {
+  RecordConflictError,
+  RecordMissingError,
+  RecordStore,
+  RecordTargetExistsError,
+  type RecordWriteOptions,
+} from '../fs/record-store.js';
+import { bytesAdapter } from '../fs/record-adapters.js';
+import { FileWatchRuntime } from '../fs/watcher.js';
+import type { ByteRecordMount } from '../workspace/root-registry-runtime.js';
 
 /**
  * 2.1.106 (M65 `qcaf58bk`–`bvtqn4qk`, `eyds5h71`–`y0vekwau`, M62 `dntcorie`) —
@@ -30,6 +40,16 @@ import { smartReplaceText, type MatchMode, type SmartEditReport, type SmartTextE
  *   through a symlink is refused `CODE_PATH_EXCLUDED` with the real path.
  * - **Conflicts.** Overwriting an existing file needs `expectedHash` (the
  *   sha256 of the raw bytes, as `get_code_file` computes it).
+ * - **Through the primitive** (M65 `gxaj90pk`, `vxbpjfo3`, `tu6rcgy4`). The
+ *   bytes are built here and land through the M42 record store of the
+ *   `sources` root (byte adapter), with the actor `agent`: one commit point,
+ *   the conflict checked under the path lock, and the change event of origin
+ *   `server`. The path handed over is spelled as the file lies on disk (the
+ *   store's mutex and suppression are keyed by the literal path). A new file
+ *   goes with `expectAbsent`, an existing one with the hash this tool read; a
+ *   file outside the root's namespace (matching its `.gitignore`) goes with
+ *   `chain: false`, membership asked on every write. `unchanged` is decided
+ *   here, before the primitive, so identical bytes give no event.
  * - **File fidelity.** A write keeps the line endings, BOM and final newline of
  *   the existing file.
  * - Nothing is committed and the git index is never touched. 2.1.115 (M62
@@ -184,17 +204,38 @@ export function fitToFile(existing: Buffer | null, content: string): Buffer {
   return hadBom ? Buffer.concat([BOM, body]) : body;
 }
 
-/** Write `bytes` to `abs` whole or not at all: a temporary sibling, then a rename. */
-async function writeAtomic(abs: string, bytes: Buffer, mode?: number): Promise<void> {
-  const tmp = path.join(path.dirname(abs), `.${path.basename(abs)}.c4s-${randomBytes(6).toString('hex')}.tmp`);
-  try {
-    await fs.promises.writeFile(tmp, bytes, mode === undefined ? undefined : { mode });
-    if (mode !== undefined) await fs.promises.chmod(tmp, mode);
-    await fs.promises.rename(tmp, abs);
-  } catch (err) {
-    await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
-    throw err;
-  }
+/**
+ * How many times `smart_replace` without `expectedHash` re-reads, re-matches
+ * and retries a write the primitive refused as a conflict (M65 `tu6rcgy4`).
+ */
+export const SMART_REPLACE_ATTEMPTS = 3;
+
+/** The root-relative parent directory of `rel` (`''` for the root). */
+function parentOf(rel: string): string {
+  const parent = path.posix.dirname(rel);
+  return parent === '.' ? '' : parent;
+}
+
+/** The process-wide runtime behind {@link detachedStore}: no source is ever mounted in it. */
+let detachedRuntime: FileWatchRuntime | null = null;
+
+/**
+ * A byte record store over `dir` for a writer built without a project
+ * context's mount (a caller with no registry, e.g. a test of the tool alone):
+ * the same primitive sequence, in a scope where nothing observes the source,
+ * so its chain runs no phase.
+ */
+function detachedStore(dir: string): ByteRecordMount {
+  detachedRuntime ??= new FileWatchRuntime({ fsEvents: false });
+  return {
+    store: new RecordStore<Buffer, Buffer>({
+      registrar: detachedRuntime.scoped('context:code-write-detached'),
+      source: 'sources',
+      dir,
+      adapter: bytesAdapter,
+    }),
+    inNamespace: () => true,
+  };
 }
 
 function levenshtein(a: string, b: string): number {
@@ -225,6 +266,12 @@ interface Resolved {
 export interface CodeWriterOptions {
   /** The code root: the directory of the registry root of kind `sources`. */
   codeRoot: string;
+  /**
+   * The byte record store of the `sources` root, bound to the project
+   * context's registrar (M65 `gxaj90pk`). Absent: a store over `codeRoot`
+   * that nothing observes.
+   */
+  store?: ByteRecordMount;
 }
 
 /**
@@ -274,9 +321,11 @@ export class CodeWriter {
   /** The `sources` kind's exclusions without the `.gitignore` value, compared case-insensitively. */
   private readonly exclusions: readonly string[];
   private readonly patterns: readonly RegExp[];
+  private readonly mount: ByteRecordMount;
 
   constructor(opts: CodeWriterOptions) {
     this.rootAbs = path.resolve(opts.codeRoot);
+    this.mount = opts.store ?? detachedStore(this.rootAbs);
     this.exclusions = writeScopeExclusions(kindDeclaration('sources').exclusions ?? []);
     this.patterns = this.exclusions.map((p) => {
       const re = globToRegExp(p);
@@ -412,6 +461,45 @@ export class CodeWriter {
     );
   }
 
+  /**
+   * `r.rel` spelled as the existing part of it lies on disk (M65 `vxbpjfo3`):
+   * the primitive's mutex and suppression are keyed by the literal path, so one
+   * file must not reach it under two spellings. Only the segments that exist
+   * are re-spelled — on a case-sensitive file system a new `Foo.ts` beside
+   * `foo.ts` is a file of its own and keeps its name.
+   */
+  private async onDisk(r: Resolved): Promise<string> {
+    if (r.deepest === '') return r.rel;
+    const parts = r.rel.split('/');
+    const existing = r.deepest.split('/').length;
+    const out: string[] = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      const seg = parts[i]!;
+      if (i >= existing) {
+        out.push(seg);
+        continue;
+      }
+      const names = await fs.promises.readdir(path.join(this.rootAbs, ...out)).catch(() => [] as string[]);
+      if (names.includes(seg)) {
+        out.push(seg);
+        continue;
+      }
+      const lower = seg.toLowerCase();
+      const hits = names.filter((n) => n.toLowerCase() === lower);
+      out.push(hits.length === 1 ? hits[0]! : seg);
+    }
+    return out.join('/');
+  }
+
+  /**
+   * The options of a primitive write: the actor `agent`, the caller's check,
+   * and no reaction chain for a file outside the root's namespace (M65
+   * `gxaj90pk`) — membership asked now, at this write.
+   */
+  private writeOptions(rel: string, check: Pick<RecordWriteOptions, 'expectedHash' | 'expectAbsent'>): RecordWriteOptions {
+    return { ...check, actor: 'agent', ...(this.mount.inNamespace(rel) ? {} : { chain: false }) };
+  }
+
   /** `write_code_file` — create or overwrite one text file. */
   async writeFile(args: { path: unknown; content: unknown; expectedHash?: unknown }): Promise<WriteCodeFileResult> {
     if (typeof args.content !== 'string') {
@@ -432,49 +520,79 @@ export class CodeWriter {
         );
       }
       const bytes = fitToFile(null, args.content);
-      await fs.promises.mkdir(path.dirname(r.abs), { recursive: true });
-      await writeAtomic(r.abs, bytes);
-      const text = bytes.toString('utf8');
-      return { path: r.rel, status: 'created', hash: sha256(bytes), totalLines: splitLines(text).length, changedRanges: changedRanges(null, text) };
+      const rel = await this.onDisk(r);
+      let written: { hash: string; content: Buffer };
+      try {
+        // A new file goes with `expectAbsent`: a file created between the look
+        // above and the write is a conflict under the path lock, not overwritten.
+        written = await this.mount.store.write(rel, bytes, this.writeOptions(rel, { expectAbsent: true }));
+      } catch (err) {
+        if (!(err instanceof RecordConflictError)) throw err;
+        throw new CodeWriteError(
+          'HASH_REQUIRED',
+          `file '${rel}' exists: overwriting it needs \`expectedHash\``,
+          're-read the file with get_code_file, then retry with its hash as `expectedHash` (`currentHash` is the hash now)',
+          { path: rel, currentHash: err.currentHash },
+        );
+      }
+      const text = written.content.toString('utf8');
+      return { path: rel, status: 'created', hash: written.hash, totalLines: splitLines(text).length, changedRanges: changedRanges(null, text) };
     }
-    const existing = await fs.promises.readFile(r.abs);
+    // Every refusal below names the path as it lies on disk, like the
+    // primitive's own conflict does (M65 `vxbpjfo3`).
+    const rel = await this.onDisk(r);
+    const existing = await fs.promises.readFile(path.join(this.rootAbs, rel));
     const currentHash = sha256(existing);
     if (isBinaryContent(existing)) {
       throw new CodeWriteError(
         'CODE_FILE_BINARY',
-        `file '${r.rel}' is binary`,
+        `file '${rel}' is binary`,
         'binary files cannot be written through this tool: report the file you need as a deviation',
-        { path: r.rel },
+        { path: rel },
       );
     }
     const bytes = fitToFile(existing, args.content);
     const oldText = existing.toString('utf8');
     // Identical content is checked before the hash: a repeated call changes nothing.
     if (bytes.equals(existing)) {
-      return { path: r.rel, status: 'unchanged', hash: currentHash, totalLines: splitLines(oldText).length, changedRanges: [] };
+      return { path: rel, status: 'unchanged', hash: currentHash, totalLines: splitLines(oldText).length, changedRanges: [] };
     }
     if (expectedHash === undefined) {
       throw new CodeWriteError(
         'HASH_REQUIRED',
-        `file '${r.rel}' exists: overwriting it needs \`expectedHash\``,
+        `file '${rel}' exists: overwriting it needs \`expectedHash\``,
         're-read the file with get_code_file, then retry with its hash as `expectedHash` (`currentHash` is the hash now)',
-        { path: r.rel, currentHash },
+        { path: rel, currentHash },
       );
     }
     if (expectedHash !== currentHash) {
       throw new CodeWriteError(
         'HASH_MISMATCH',
-        `file '${r.rel}' changed since \`expectedHash\` was read`,
+        `file '${rel}' changed since \`expectedHash\` was read`,
         're-read the file with get_code_file, re-apply your change, and retry with the new hash',
-        { path: r.rel, currentHash },
+        { path: rel, currentHash },
       );
     }
-    await writeAtomic(r.abs, bytes, r.stat.mode & 0o7777);
-    const text = bytes.toString('utf8');
+    let written: { hash: string; content: Buffer };
+    try {
+      // The hash is checked again by the primitive, under the path lock: a
+      // change between the read above and the write (a parallel call, a command
+      // of `run_command`) is a conflict, not a lost update.
+      written = await this.mount.store.write(rel, bytes, this.writeOptions(rel, { expectedHash }));
+    } catch (err) {
+      if (!(err instanceof RecordConflictError)) throw err;
+      throw new CodeWriteError(
+        'HASH_MISMATCH',
+        `file '${rel}' changed since \`expectedHash\` was read`,
+        're-read the file with get_code_file, re-apply your change, and retry with the new hash',
+        { path: rel, currentHash: err.currentHash },
+      );
+    }
+    const text = written.content.toString('utf8');
     return {
-      path: r.rel,
+      path: rel,
       status: 'replaced',
-      hash: sha256(bytes),
+      hash: written.hash,
       totalLines: splitLines(text).length,
       changedRanges: changedRanges(oldText, text),
     };
@@ -501,40 +619,78 @@ export class CodeWriter {
     if (!r.stat.isFile()) {
       throw new CodeWriteError('INVALID_ARGUMENT', `path '${r.rel}' is a directory, not a file`, 'pass the path of a file', { path: r.rel });
     }
-    const existing = await fs.promises.readFile(r.abs);
-    const currentHash = sha256(existing);
-    if (isBinaryContent(existing)) {
-      throw new CodeWriteError(
-        'CODE_FILE_BINARY',
-        `file '${r.rel}' is binary`,
-        'binary files cannot be edited through this tool: report the change you need as a deviation',
-        { path: r.rel },
-      );
-    }
-    const stale = (): CodeWriteError =>
+    const rel = await this.onDisk(r);
+    const stale = (currentHash: string | null): CodeWriteError =>
       new CodeWriteError(
         'HASH_MISMATCH',
-        `file '${r.rel}' changed since \`expectedHash\` was read`,
+        `file '${rel}' changed since \`expectedHash\` was read`,
         're-read the file with get_code_file, rebuild your edits on it, and retry with the new hash (or omit `expectedHash`)',
-        { path: r.rel, currentHash },
+        { path: rel, currentHash },
       );
-    const hadBom = existing.subarray(0, 3).equals(BOM);
-    const oldText = (hadBom ? existing.subarray(3) : existing).toString('utf8');
-    const outcome = smartReplaceText(oldText, edits, mode);
-    if (!outcome.ok) {
-      if (expectedHash !== undefined && expectedHash !== currentHash) throw stale();
-      throw new CodeWriteError(outcome.code, outcome.message, outcome.hint, { path: r.rel, ...outcome.data });
+    /**
+     * M65 `tu6rcgy4`: without `expectedHash` the edit hands the primitive the
+     * hash of the version it read; on a conflict it reads the file again,
+     * matches `find` again and retries, a bounded number of times — parallel
+     * calls in one node must not lose a change. With `expectedHash` the
+     * primitive's conflict is the agent's `HASH_MISMATCH`.
+     */
+    let lastHash: string | null = null;
+    for (let attempt = 0; attempt < SMART_REPLACE_ATTEMPTS; attempt += 1) {
+      const existing = await fs.promises.readFile(path.join(this.rootAbs, rel)).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === 'ENOENT') return null;
+        throw err;
+      });
+      // Deleted between the calls of a retry: the file the edit needs is gone.
+      if (existing === null) {
+        const parent = path.posix.dirname(rel);
+        throw await this.notFound({ ...r, rel, stat: null, deepest: parent === '.' ? '' : parent });
+      }
+      const currentHash = sha256(existing);
+      lastHash = currentHash;
+      if (isBinaryContent(existing)) {
+        throw new CodeWriteError(
+          'CODE_FILE_BINARY',
+          `file '${rel}' is binary`,
+          'binary files cannot be edited through this tool: report the change you need as a deviation',
+          { path: rel },
+        );
+      }
+      const hadBom = existing.subarray(0, 3).equals(BOM);
+      const oldText = (hadBom ? existing.subarray(3) : existing).toString('utf8');
+      const outcome = smartReplaceText(oldText, edits, mode);
+      if (!outcome.ok) {
+        if (expectedHash !== undefined && expectedHash !== currentHash) throw stale(currentHash);
+        throw new CodeWriteError(outcome.code, outcome.message, outcome.hint, { path: rel, ...outcome.data });
+      }
+      const body = Buffer.from(outcome.text, 'utf8');
+      const bytes = hadBom ? Buffer.concat([BOM, body]) : body;
+      const result = { replacements: outcome.replacements, edits: outcome.edits };
+      // Identical content is checked before the hash and before the primitive:
+      // a repeated call changes nothing and gives no change event.
+      if (bytes.equals(existing)) {
+        return { path: rel, status: 'unchanged', hash: currentHash, totalLines: splitLines(oldText).length, ...result };
+      }
+      if (expectedHash !== undefined && expectedHash !== currentHash) throw stale(currentHash);
+      try {
+        const written = await this.mount.store.write(rel, bytes, this.writeOptions(rel, { expectedHash: expectedHash ?? currentHash }));
+        // BOM checked on the bytes, like the rest of this file: a literal
+        // invisible character in the source is too easy to lose.
+        const settledBytes = written.content.subarray(0, 3).equals(BOM) ? written.content.subarray(3) : written.content;
+        const settled = settledBytes.toString('utf8');
+        return { path: rel, status: 'edited', hash: written.hash, totalLines: splitLines(settled).length, ...result };
+      } catch (err) {
+        if (!(err instanceof RecordConflictError)) throw err;
+        if (expectedHash !== undefined) throw stale(err.currentHash);
+        lastHash = err.currentHash;
+        // The file changed under the edit: read it again and match again.
+      }
     }
-    const body = Buffer.from(outcome.text, 'utf8');
-    const bytes = hadBom ? Buffer.concat([BOM, body]) : body;
-    const result = { replacements: outcome.replacements, edits: outcome.edits };
-    // Identical content is checked before the hash: a repeated call changes nothing.
-    if (bytes.equals(existing)) {
-      return { path: r.rel, status: 'unchanged', hash: currentHash, totalLines: splitLines(oldText).length, ...result };
-    }
-    if (expectedHash !== undefined && expectedHash !== currentHash) throw stale();
-    await writeAtomic(r.abs, bytes, r.stat.mode & 0o7777);
-    return { path: r.rel, status: 'edited', hash: sha256(bytes), totalLines: splitLines(outcome.text).length, ...result };
+    throw new CodeWriteError(
+      'HASH_MISMATCH',
+      `file '${rel}' kept changing while the edit was applied (${SMART_REPLACE_ATTEMPTS} attempts)`,
+      're-read the file with get_code_file and retry the edit',
+      { path: rel, currentHash: lastHash },
+    );
   }
 
   /** `move_code_file` — move or rename one file, text or binary. */
@@ -545,42 +701,14 @@ export class CodeWriter {
       throw new CodeWriteError('INVALID_ARGUMENT', `path '${from.rel}' is a directory: only files are moved`, 'move the files of the directory one by one', { path: from.rel });
     }
     const to = await this.resolve(args.to, 'to');
-    if (to.stat !== null) {
-      const sameFile = to.stat.ino === from.stat.ino && to.stat.dev === from.stat.dev;
-      const caseOnly = sameFile && from.rel !== to.rel && from.rel.toLowerCase() === to.rel.toLowerCase();
-      if (!caseOnly) {
-        const currentHash = to.stat.isFile() ? await hashFile(to.abs) : null;
-        throw new CodeWriteError(
-          'CODE_PATH_EXISTS',
-          `target '${to.rel}' already exists`,
-          'choose another target, or overwrite the target deliberately with write_code_file using `currentHash` as `expectedHash`',
-          { to: to.rel, currentHash },
-        );
-      }
-    }
-    await fs.promises.mkdir(path.dirname(to.abs), { recursive: true });
-    if (to.stat !== null) {
-      // A case-only rename of the same file: the target IS the source.
-      await fs.promises.rename(from.abs, to.abs);
-    } else {
-      await this.moveNoClobber(from.abs, to.abs, to.rel);
-    }
-    const hash = await hashFile(to.abs);
-    return { from: from.rel, to: to.rel, status: 'moved', hash, references: await this.references(from.rel) };
-  }
-
-  /**
-   * Move `fromAbs` to `toAbs` without ever replacing a file at `toAbs`: a hard
-   * link (which fails on an existing target) and then the source unlinked, so
-   * a target created after the existence check is refused `CODE_PATH_EXISTS`
-   * instead of being overwritten as `rename` would. Where hard links are not
-   * possible (another device, a file system without them), an exclusive copy
-   * (`COPYFILE_EXCL`, the same guarantee) replaces the link.
-   */
-  private async moveNoClobber(fromAbs: string, toAbs: string, toRel: string): Promise<void> {
+    // Both paths as they lie on disk (M65 `vxbpjfo3`); of the target only its
+    // directories — its file name is the one the agent asks for, which a
+    // case-only rename must keep.
+    const fromRel = await this.onDisk(from);
+    const toRel = await this.onDiskTarget(to);
     const exists = async (): Promise<CodeWriteError> => {
-      const st = await fs.promises.lstat(toAbs).catch(() => null);
-      const currentHash = st?.isFile() ? await hashFile(toAbs).catch(() => null) : null;
+      const st = await fs.promises.lstat(path.join(this.rootAbs, toRel)).catch(() => null);
+      const currentHash = st?.isFile() ? await hashFile(path.join(this.rootAbs, toRel)).catch(() => null) : null;
       return new CodeWriteError(
         'CODE_PATH_EXISTS',
         `target '${toRel}' already exists`,
@@ -588,19 +716,78 @@ export class CodeWriter {
         { to: toRel, currentHash },
       );
     };
-    try {
-      await fs.promises.link(fromAbs, toAbs);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'EEXIST') throw await exists();
+    if (to.stat !== null) {
+      const sameFile = to.stat.ino === from.stat.ino && to.stat.dev === from.stat.dev;
+      const caseOnly = sameFile && fromRel !== toRel && fromRel.toLowerCase() === toRel.toLowerCase();
+      // Taken by another file, by the same file under another name (a hard
+      // link), or by the source itself: only a case-only rename passes.
+      if (!caseOnly) throw await exists();
+    }
+    /**
+     * Spelled on disk, the target is the source itself (only the case of a
+     * directory differed): the target exists, so the call is refused
+     * `CODE_PATH_EXISTS`, as the mcp-tool `implementation-tools-move-code-file`
+     * (2.1.134) answers an existing target — it has no `unchanged` status.
+     */
+    if (fromRel === toRel) throw await exists();
+    /**
+     * M65 `vxbpjfo3`: the move goes through the primitive with the hash of the
+     * source this tool read — the move itself does not depend on the bytes, so a
+     * source changed meanwhile is read again and the move retried, a bounded
+     * number of times. An occupied target is refused under the path locks, never
+     * overwritten; a case-only rename of the same file is not occupied (M42).
+     */
+    let lastHash: string | null = null;
+    for (let attempt = 0; attempt < SMART_REPLACE_ATTEMPTS; attempt += 1) {
+      const fromHash = await hashFile(path.join(this.rootAbs, fromRel)).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === 'ENOENT') return null;
+        throw err;
+      });
+      if (fromHash === null) throw await this.notFound({ ...from, rel: fromRel, stat: null, deepest: parentOf(fromRel) });
+      lastHash = fromHash;
       try {
-        await fs.promises.copyFile(fromAbs, toAbs, fs.constants.COPYFILE_EXCL);
-      } catch (copyErr) {
-        if ((copyErr as NodeJS.ErrnoException).code === 'EEXIST') throw await exists();
-        throw copyErr;
+        const moved = await this.mount.store.move(fromRel, toRel, this.moveOptions(fromRel, toRel, fromHash));
+        return { from: fromRel, to: toRel, status: 'moved', hash: moved.hash, references: await this.references(fromRel) };
+      } catch (err) {
+        if (err instanceof RecordTargetExistsError) throw await exists();
+        if (err instanceof RecordMissingError) {
+          throw await this.notFound({ ...from, rel: fromRel, stat: null, deepest: parentOf(fromRel) });
+        }
+        if (!(err instanceof RecordConflictError)) throw err;
+        lastHash = err.currentHash;
       }
     }
-    await fs.promises.unlink(fromAbs);
+    throw new CodeWriteError(
+      'HASH_MISMATCH',
+      `file '${fromRel}' kept changing while it was moved (${SMART_REPLACE_ATTEMPTS} attempts)`,
+      're-read the file with get_code_file and retry the move',
+      { path: fromRel, currentHash: lastHash },
+    );
+  }
+
+  /**
+   * The options of a primitive move: the actor `agent`, the source's hash, and
+   * no reaction chain only when BOTH paths lie outside the root's namespace —
+   * the primitive runs one chain setting for both paths, and an event about a
+   * file the interface shows must not be lost.
+   */
+  private moveOptions(fromRel: string, toRel: string, expectedHash: string): RecordWriteOptions {
+    const outside = !this.mount.inNamespace(fromRel) && !this.mount.inNamespace(toRel);
+    return { expectedHash, actor: 'agent', ...(outside ? { chain: false } : {}) };
+  }
+
+  /**
+   * The target of a move spelled on disk in its directories only (M65
+   * `vxbpjfo3`): the file name stays as asked, so `readme.md` → `README.md`
+   * keeps the new case.
+   */
+  private async onDiskTarget(r: Resolved): Promise<string> {
+    const slash = r.rel.lastIndexOf('/');
+    if (slash < 0) return r.rel;
+    const dirRel = r.rel.slice(0, slash);
+    const deepest = r.deepest.length > dirRel.length ? dirRel : r.deepest;
+    const dir = await this.onDisk({ ...r, rel: dirRel, deepest });
+    return `${dir}/${r.rel.slice(slash + 1)}`;
   }
 
   /** `delete_code_file` — delete one file, text or binary; a missing file is `unchanged`. */
@@ -610,8 +797,12 @@ export class CodeWriter {
     if (!r.stat.isFile()) {
       throw new CodeWriteError('INVALID_ARGUMENT', `path '${r.rel}' is a directory: only files are deleted`, 'delete the files of the directory one by one', { path: r.rel });
     }
-    await fs.promises.unlink(r.abs);
-    return { path: r.rel, status: 'deleted', references: await this.references(r.rel) };
+    // M65 `vxbpjfo3`: through the primitive, spelled as the file lies on disk,
+    // with the actor `agent` — its event carries `origin: server` (M40
+    // `j37qjvvh`). A file gone meanwhile is the primitive's "no change".
+    const rel = await this.onDisk(r);
+    const removed = await this.mount.store.remove(rel, this.writeOptions(rel, {}));
+    return { path: rel, status: removed ? 'deleted' : 'unchanged', references: await this.references(rel) };
   }
 
   /**

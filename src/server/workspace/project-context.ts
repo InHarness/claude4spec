@@ -810,6 +810,7 @@ async function buildInner(
     writerByRootId,
     serializerByRootId,
     namespaceByRootId,
+    byteStoreByRootId,
   } = await mountRegistryRoots({ cwd, registry: rootRegistry, userRoots: effectiveRoots, w });
   deps.signal?.throwIfAborted();
   const rootById = new Map(rootRuntimes.map((rt) => [rt.root.id, rt]));
@@ -2052,6 +2053,9 @@ async function buildInner(
     mounted('M65') && sourcesRoot && specProjectReads
       ? (() => {
           const codeRoot = path.resolve(cwd, sourcesRoot.dir);
+          // M65 `gxaj90pk`: the code writes go through the primitive — the byte
+          // record store of the `sources` root, bound to this context's registrar.
+          const codeStore = byteStoreByRootId.get(sourcesRoot.id);
           // 2.1.122 (M65 `1zgve19j`): no brief read here (`get_run_input` of the engine); `create_patch` the declared specs.
           const sources = implementationSources({ specProjects: specProjectReads });
           return {
@@ -2063,6 +2067,7 @@ async function buildInner(
                 // 2.1.122: the turn's abort kills a running `run_command`'s process tree.
                 ...(signal ? { signal } : {}),
                 codeRoot,
+                ...(codeStore ? { codeStore } : {}),
                 projectDir: cwd,
                 roots: rootRegistry,
                 projectId,

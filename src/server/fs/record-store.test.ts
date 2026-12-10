@@ -1,10 +1,11 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { FileWatchRuntime, type WatchScope, type WatchSubscriber } from './watcher.js';
 import { RecordStore, RecordConflictError, RecordPathError, RecordTargetExistsError } from './record-store.js';
 import { markdownAdapter, jsonAdapter, bytesAdapter, type MarkdownRecord } from './record-adapters.js';
+import { runMultiFileOperation, MultiFileOperationError } from './multi-file-operation.js';
 import crypto from 'node:crypto';
 
 /**
@@ -700,6 +701,108 @@ describe('M42 — a write without the chain (2.1.14)', () => {
     );
     await runtime.flush(CTX, SOURCE, 'a.md');
     expect(seen).toEqual(['a.md']);
+  });
+});
+
+/** A subscriber in every phase, both callbacks: any phase that runs leaves a trace. */
+function anyPhase(runtime: FileWatchRuntime): string[] {
+  const ran: string[] = [];
+  for (const phase of ['write-back', 'projection', 'capture'] as const) {
+    runtime.subscribe(
+      SOURCE,
+      {
+        onChange: (_s, _src, p) => void ran.push(`${phase}:change:${p}`),
+        onUnlink: (_s, _src, p) => void ran.push(`${phase}:unlink:${p}`),
+      },
+      { id: `any-${phase}`, phase, scope: CTX },
+    );
+  }
+  return ran;
+}
+
+describe('M42 — the move and the delete without the chain', () => {
+  it('[section:544jcpq5] chain: false holds for the move: no phase runs on either path, and the issuer retires the token on both', async () => {
+    const { store, runtime, dir } = harness();
+    fs.writeFileSync(path.join(dir, 'a.md'), 'x\n', 'utf-8');
+    const ran = anyPhase(runtime);
+    const release = vi.spyOn(runtime, 'releaseSuppress');
+
+    const res = await store.move('a.md', 'b.md', { chain: false });
+    expect(res.path).toBe('b.md');
+    expect(res.staleProjections).toEqual([]);
+    expect(fs.existsSync(path.join(dir, 'a.md'))).toBe(false);
+    expect(fs.readFileSync(path.join(dir, 'b.md'), 'utf-8')).toBe('x\n');
+    expect(ran).toEqual([]);
+    expect(release.mock.calls).toEqual([
+      [CTX, SOURCE, 'a.md'],
+      [CTX, SOURCE, 'b.md'],
+    ]);
+
+    // The tokens are still up for the guard window: the provider's echo runs nothing.
+    await runtime.flush(CTX, SOURCE, 'a.md', 'unlink');
+    await runtime.flush(CTX, SOURCE, 'b.md', 'add');
+    expect(ran).toEqual([]);
+
+    // Contrast — the default runs the chain on both paths.
+    await store.move('b.md', 'c.md');
+    expect(ran).toEqual(expect.arrayContaining(['capture:unlink:b.md', 'capture:change:c.md']));
+    release.mockRestore();
+  });
+
+  it('[section:544jcpq5] chain: false holds for the delete: no phase runs, and the issuer retires the token', async () => {
+    const { store, runtime, dir } = harness();
+    fs.writeFileSync(path.join(dir, 'a.md'), 'x\n', 'utf-8');
+    const ran = anyPhase(runtime);
+    const release = vi.spyOn(runtime, 'releaseSuppress');
+
+    expect(await store.remove('a.md', { chain: false })).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'a.md'))).toBe(false);
+    expect(ran).toEqual([]);
+    expect(release.mock.calls).toEqual([[CTX, SOURCE, 'a.md']]);
+
+    await runtime.flush(CTX, SOURCE, 'a.md', 'unlink');
+    expect(ran).toEqual([]);
+    release.mockRestore();
+  });
+
+  it('[section:544jcpq5] the rollback of a multi-file operation removes a file a chain: false write created, without the chain', async () => {
+    const { store, runtime, dir } = harness();
+    const ran = anyPhase(runtime);
+    const remove = vi.spyOn(store, 'remove');
+
+    await expect(
+      runMultiFileOperation(async (op) => {
+        await op.write(store, 'made.md', { body: 'x\n' }, { chain: false, actor: 'agent' });
+        throw new Error('step two failed');
+      }),
+    ).rejects.toBeInstanceOf(MultiFileOperationError);
+
+    expect(fs.existsSync(path.join(dir, 'made.md'))).toBe(false);
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(remove.mock.calls[0]![0]).toBe('made.md');
+    expect(remove.mock.calls[0]![1]).toMatchObject({ chain: false, actor: 'agent' });
+    // Neither the write nor its undo ran a phase.
+    expect(ran).toEqual([]);
+    remove.mockRestore();
+  });
+});
+
+describe('M42 — the permission bits of a replaced file', () => {
+  it('a write over an existing file keeps its mode; a new file gets the default mode', async () => {
+    const { store, dir } = harness();
+    const abs = path.join(dir, 'run.md');
+    fs.writeFileSync(abs, 'one\n');
+    fs.chmodSync(abs, 0o755);
+
+    await store.write('run.md', { body: 'two\n' });
+    expect(fs.readFileSync(abs, 'utf-8')).toBe('two\n');
+    expect(fs.statSync(abs).mode & 0o7777).toBe(0o755);
+
+    // A file with no predecessor: the mode any plain write gives in that directory.
+    const reference = path.join(dir, 'reference.md');
+    fs.writeFileSync(reference, '');
+    await store.write('new.md', { body: 'n\n' });
+    expect(fs.statSync(path.join(dir, 'new.md')).mode & 0o7777).toBe(fs.statSync(reference).mode & 0o7777);
   });
 });
 

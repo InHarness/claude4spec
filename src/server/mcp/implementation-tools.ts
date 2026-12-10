@@ -68,6 +68,7 @@ import { specProjectWrite, SpecProjectReadError, type SpecProjectReadsDeps } fro
 import { PATCH_KINDS } from '../../core/briefs/types.js';
 import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
+import type { ByteRecordMount } from '../workspace/root-registry-runtime.js';
 import { RunCommandError, runCommandSet, runGrantedCommand } from '../implementations/run-commands.js';
 
 export const IMPLEMENTATION_TOOLS_SERVER = 'implementation-tools';
@@ -199,6 +200,13 @@ export interface ImplementationToolsContext {
   pin: WorkflowStepPin;
   /** The code root of the Codebase project — where git runs and the builder's code changes land. */
   codeRoot: string;
+  /**
+   * M65 `gxaj90pk`, `tu6rcgy4`: the byte record store of the `sources` root,
+   * bound to the project context's registrar — the primitive the code writes
+   * go through. Absent: a store over the code root without observation
+   * ({@link CodeWriter}).
+   */
+  codeStore?: ByteRecordMount;
   /** Absolute project directory — the base of the registry's root directories. */
   projectDir: string;
   /** The project's root registry: the run file is read from the root of the `workflow-runs` kind. */
@@ -345,7 +353,7 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
       }
     };
 
-  const writer = new CodeWriter({ codeRoot: ctx.codeRoot });
+  const writer = new CodeWriter({ codeRoot: ctx.codeRoot, ...(ctx.codeStore ? { store: ctx.codeStore } : {}) });
   const all: Record<ImplementationToolName, ReturnType<typeof mcpTool>> = {
     get_dependencies: mcpTool(
       'get_dependencies',

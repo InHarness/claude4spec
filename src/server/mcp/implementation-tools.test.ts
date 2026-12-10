@@ -38,7 +38,14 @@ import {
   implementationSources,
   type ImplementationSpecSources,
 } from './implementation-tools.js';
-import type { RootRegistry } from '../roots/registry.js';
+import { RootRegistry } from '../roots/registry.js';
+import { FileWatchRuntime, type WatchSubscriber } from '../fs/watcher.js';
+import { ReactionBinder } from '../fs/reactions.js';
+import { registerCoreReactions, type CoreReactionContext } from '../workspace/core-reactions.js';
+import { bindRegistryReactions, mountRegistryRoots, type ByteRecordMount } from '../workspace/root-registry-runtime.js';
+import { RecordStore } from '../fs/record-store.js';
+import { bytesAdapter } from '../fs/record-adapters.js';
+import type { Root, WsEvent } from '../../shared/types.js';
 import type { SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
 import { expectToolMatchesToolRecord, type WriteToolRecord } from '../../../tests/helpers/write-tool-records.js';
 import { PATCH_TOOL_RECORDS } from '../../../tests/helpers/patch-tool-records.js';
@@ -1260,14 +1267,18 @@ describe('implementation-tools — the builder\'s writes stay in scope (review u
     fs.mkdirSync(path.join(dir, 'src'));
     fs.writeFileSync(path.join(dir, 'src', 'a.ts'), 'mine\n');
     const target = path.join(dir, 'lib', 'a.ts');
-    const writer = new CodeWriter({ codeRoot: dir });
-    // The racing writer: the target appears between the check and the move (while the target directory is made).
-    const mkdir = fs.promises.mkdir.bind(fs.promises);
-    vi.spyOn(fs.promises, 'mkdir').mockImplementation((async (p: fs.PathLike, opts?: fs.MakeDirectoryOptions) => {
-      const out = await mkdir(p, { ...opts, recursive: true });
-      if (path.resolve(String(p)) === path.dirname(target)) fs.writeFileSync(target, 'theirs\n');
-      return out;
-    }) as typeof fs.promises.mkdir);
+    // M65 `vxbpjfo3`: the move goes through the record store, which checks the
+    // target again under the path locks of both paths.
+    const rt = new FileWatchRuntime({ fsEvents: false });
+    const store = new RecordStore<Buffer, Buffer>({ registrar: rt.scoped('context:rev-0003'), source: 'sources', dir, adapter: bytesAdapter });
+    const writer = new CodeWriter({ codeRoot: dir, store: { store, inNamespace: () => true } });
+    // The racing writer: the target appears between the tool's check and the primitive's move.
+    const original = store.move.bind(store);
+    vi.spyOn(store, 'move').mockImplementationOnce(async (from, to, opts) => {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, 'theirs\n');
+      return await original(from, to, opts);
+    });
     const err = await refusal(writer.moveFile({ from: 'src/a.ts', to: 'lib/a.ts' }));
     expect(err.code).toBe('CODE_PATH_EXISTS');
     expect(err.data).toEqual({ to: 'lib/a.ts', currentHash: createHash('sha256').update('theirs\n').digest('hex') });
@@ -1279,6 +1290,7 @@ describe('implementation-tools — the builder\'s writes stay in scope (review u
     expect(moved.status).toBe('moved');
     expect(fs.existsSync(path.join(dir, 'src', 'a.ts'))).toBe(false);
     expect(fs.readFileSync(path.join(dir, 'lib', 'b.ts'), 'utf8')).toBe('mine\n');
+    await rt.close();
   });
 });
 
@@ -1653,5 +1665,328 @@ describe('implementation-tools — the posture of the brief_implementation type 
     expect(r.diff).toContain('rename to src/lib/kept.ts');
     // `path` finds it by either name.
     expect((await unitDiff(w.root, w.runs, w.head, { path: 'src/gone.ts' })).files).toEqual(r.files);
+  });
+});
+
+// ── the code writes through the record store (M65 `gxaj90pk`, `vxbpjfo3`, `tu6rcgy4`) ──
+
+registerCoreReactions();
+
+const OBSERVED_NOOP: WatchSubscriber = { onChange: () => {}, onUnlink: () => {} };
+
+/** The core reactions with every projection a no-op and the WS events collected. */
+function observedCtx(events: WsEvent[]): CoreReactionContext {
+  return {
+    ws: { broadcast: (e: WsEvent) => void events.push(e) } as unknown as CoreReactionContext['ws'],
+    frontmatterIndexer: OBSERVED_NOOP,
+    anchorInjectionFor: () => OBSERVED_NOOP,
+    sectionIndexer: OBSERVED_NOOP,
+    todosIndexer: OBSERVED_NOOP,
+    linkIndexer: OBSERVED_NOOP,
+    versionCapture: OBSERVED_NOOP,
+    entityIndexer: OBSERVED_NOOP,
+    releaseIndexer: OBSERVED_NOOP,
+    sidebarReducer: OBSERVED_NOOP,
+  };
+}
+
+type FileChanged = Extract<WsEvent, { kind: 'file:changed' }>;
+
+describe('implementation-tools — the code writes go through the record store of the `sources` root (M65 gxaj90pk, vxbpjfo3, tu6rcgy4)', () => {
+  let w: World;
+  let runtime: FileWatchRuntime;
+  let events: WsEvent[];
+  let mount: ByteRecordMount;
+  /** The M40 source of the `sources` root, for driving the `watcher` trigger by hand. */
+  let sourcesSource: string;
+
+  beforeEach(async () => {
+    // The repository's `.gitignore` ignores `dist/`: files there lie outside the root's namespace.
+    w = world();
+    runtime = new FileWatchRuntime({ fsEvents: false });
+    const scoped = runtime.scoped('context:code-write#1');
+    const userRoots: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+    const registry = new RootRegistry(userRoots, { capabilities: new Set(['code-root']) });
+    const mounted = await mountRegistryRoots({ cwd: w.root, registry, userRoots, w: scoped });
+    events = [];
+    bindRegistryReactions(registry, mounted.sourceByRootId, new ReactionBinder(scoped, observedCtx(events)), mounted.namespaceByRootId);
+    mount = mounted.byteStoreByRootId.get('sources')!;
+    sourcesSource = mounted.sourceByRootId.get('sources')!;
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await runtime.close();
+  });
+
+  /** The builder's server over the context's byte store. */
+  async function observedBuilder() {
+    const server = buildImplementationToolsServer({
+      threadId: 't1',
+      pin: pinOf(BUILDER_PIN),
+      codeRoot: w.root,
+      codeStore: mount,
+      projectDir: w.root,
+      roots: w.roots,
+      projectId: 'code',
+      sources: w.sources,
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.server.connect(serverTransport);
+    await client.connect(clientTransport);
+    return client;
+  }
+
+  const changedOf = (rel: string): FileChanged[] =>
+    events.filter((e): e is FileChanged => e.kind === 'file:changed' && e.rootId === 'sources' && e.path === rel);
+
+  it('[section:gxaj90pk] the context builds a byte record store for the `sources` root, over its directory, and asks namespace membership per path', () => {
+    expect(mount.store.adapter.format).toBe('bytes');
+    expect(mount.store.dir).toBe(path.resolve(w.root, '.'));
+    expect(mount.inNamespace('src/a.ts')).toBe(true);
+    expect(mount.inNamespace('dist/out.js')).toBe(false);
+  });
+
+  it('[ac:ac-zapis-pliku-przez-write-code-file-daj] a write through write_code_file gives exactly one file:changed — for a created file and for a replaced one; an unchanged write gives none', async () => {
+    const client = await observedBuilder();
+    const created = await call(client, 'write_code_file', { path: 'src/new.ts', content: 'export const n = 1;\n' });
+    expect(created.body.status).toBe('created');
+    expect(changedOf('src/new.ts')).toHaveLength(1);
+    expect(changedOf('src/new.ts')[0]!.event).toBe('add');
+
+    const replaced = await call(client, 'write_code_file', { path: 'src/new.ts', content: 'export const n = 2;\n', expectedHash: created.body.hash });
+    expect(replaced.body.status).toBe('replaced');
+    expect(changedOf('src/new.ts')).toHaveLength(2);
+    expect(changedOf('src/new.ts')[1]!.event).toBe('change');
+
+    // `unchanged` is decided before the primitive: identical bytes, no event.
+    const same = await call(client, 'write_code_file', { path: 'src/new.ts', content: 'export const n = 2;\n' });
+    expect(same.body.status).toBe('unchanged');
+    expect(changedOf('src/new.ts')).toHaveLength(2);
+
+    // smart_replace writes through the same primitive: one event per edit, none for `unchanged`.
+    const edited = await call(client, 'smart_replace', { path: 'src/new.ts', textEdits: [{ find: 'n = 2', replaceWith: 'n = 3' }] });
+    expect(edited.body.status).toBe('edited');
+    expect(changedOf('src/new.ts')).toHaveLength(3);
+    const again = await call(client, 'smart_replace', { path: 'src/new.ts', textEdits: [{ find: 'n = 3', replaceWith: 'n = 3' }] });
+    expect(again.body.status).toBe('unchanged');
+    expect(changedOf('src/new.ts')).toHaveLength(3);
+  });
+
+  it('[ac:ac-zdarzenie-file-changed-po-write-code] the file:changed after write_code_file carries `origin: server`', async () => {
+    const client = await observedBuilder();
+    await call(client, 'write_code_file', { path: 'src/a.ts', content: 'export const a = 2;\n', expectedHash: sha(bytesOf(w, 'src/a.ts')) });
+    expect(changedOf('src/a.ts')).toEqual([{ kind: 'file:changed', event: 'change', path: 'src/a.ts', rootId: 'sources', origin: 'server' }]);
+  });
+
+  it('[ac:ac-hash-zwrocony-przez-write-code-file-r] the hash write_code_file returns equals the hash get_code_file returns for the file', async () => {
+    const client = await observedBuilder();
+    const created = await call(client, 'write_code_file', { path: 'src/h.ts', content: 'a\nb\n' });
+    expect(created.body.hash).toBe(await readHash(w, 'src/h.ts'));
+    // Also over the bytes the file's fidelity kept (CRLF + BOM).
+    const crlf = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('x\r\ny\r\n', 'utf8')]);
+    fs.writeFileSync(path.join(w.root, 'src', 'win.ts'), crlf);
+    const replaced = await call(client, 'write_code_file', { path: 'src/win.ts', content: 'x\nY\n', expectedHash: await readHash(w, 'src/win.ts') });
+    expect(replaced.body.status).toBe('replaced');
+    expect(replaced.body.hash).toBe(await readHash(w, 'src/win.ts'));
+    const edited = await call(client, 'smart_replace', { path: 'src/win.ts', textEdits: [{ find: 'Y', replaceWith: 'Z' }] });
+    expect(edited.body.hash).toBe(await readHash(w, 'src/win.ts'));
+  });
+
+  it('[ac:ac-write-code-file-pliku-ktory-pasuje-do] write_code_file of a file matching the root\'s .gitignore emits no file:changed — the file is written, without the reaction chain', async () => {
+    const client = await observedBuilder();
+    const spy = vi.spyOn(mount.store, 'write');
+    const r = await call(client, 'write_code_file', { path: 'dist/out.js', content: 'built\n' });
+    expect(r.isError).toBe(false);
+    expect(r.body.status).toBe('created');
+    expect(bytesOf(w, 'dist/out.js').toString('utf8')).toBe('built\n');
+    expect(spy.mock.calls[0]![2]).toMatchObject({ chain: false, actor: 'agent', expectAbsent: true });
+    expect(events.filter((e) => e.kind === 'file:changed')).toEqual([]);
+    // A file of the namespace still runs the chain.
+    await call(client, 'write_code_file', { path: 'src/in.ts', content: 'x\n' });
+    expect(spy.mock.calls[1]![2]).not.toHaveProperty('chain');
+    expect(changedOf('src/in.ts')).toHaveLength(1);
+  });
+
+  it('[section:tu6rcgy4] the primitive gets `expectAbsent` for a new file (a file created meanwhile is HASH_REQUIRED with its hash, not overwritten) and the read hash for an existing one, with the actor `agent`', async () => {
+    const writer = new CodeWriter({ codeRoot: w.root, store: mount });
+    const original = mount.store.write.bind(mount.store);
+    // The racing writer: the file appears between the tool's look and the primitive's lock.
+    vi.spyOn(mount.store, 'write').mockImplementationOnce(async (rel, record, opts) => {
+      fs.writeFileSync(path.join(w.root, 'src', 'race.ts'), 'theirs\n');
+      return await original(rel, record, opts);
+    });
+    const err = await writer.writeFile({ path: 'src/race.ts', content: 'mine\n' }).then(
+      () => null,
+      (e: unknown) => e as CodeWriteError,
+    );
+    expect(err).toBeInstanceOf(CodeWriteError);
+    expect(err!.code).toBe('HASH_REQUIRED');
+    expect(err!.data).toEqual({ path: 'src/race.ts', currentHash: sha('theirs\n') });
+    expect(bytesOf(w, 'src/race.ts').toString('utf8')).toBe('theirs\n');
+
+    // An existing file: the hash the tool read, and the actor `agent`.
+    const spy = vi.spyOn(mount.store, 'write');
+    const hash = sha(bytesOf(w, 'src/a.ts'));
+    await writer.writeFile({ path: 'src/a.ts', content: 'export const a = 5;\n', expectedHash: hash });
+    expect(spy.mock.calls.at(-1)![2]).toEqual({ expectedHash: hash, actor: 'agent' });
+
+    // A change between the tool's read and the primitive (a command of run_command) is HASH_MISMATCH with the hash now.
+    spy.mockImplementationOnce(async (rel, record, opts) => {
+      fs.writeFileSync(path.join(w.root, 'src', 'a.ts'), 'by a command\n');
+      return await original(rel, record, opts);
+    });
+    const stale = await writer
+      .writeFile({ path: 'src/a.ts', content: 'export const a = 6;\n', expectedHash: sha('export const a = 5;\n') })
+      .then(
+        () => null,
+        (e: unknown) => e as CodeWriteError,
+      );
+    expect(stale!.code).toBe('HASH_MISMATCH');
+    expect(stale!.data.currentHash).toBe(sha('by a command\n'));
+    expect(bytesOf(w, 'src/a.ts').toString('utf8')).toBe('by a command\n');
+  });
+
+  it('[section:tu6rcgy4] smart_replace without expectedHash hands the primitive the hash it read and, on a conflict, reads again, matches again and retries — no change is lost; with expectedHash the conflict is HASH_MISMATCH', async () => {
+    fs.writeFileSync(path.join(w.root, 'src', 'two.ts'), 'const a = 1;\nconst b = 1;\n');
+    const writer = new CodeWriter({ codeRoot: w.root, store: mount });
+    const original = mount.store.write.bind(mount.store);
+    const spy = vi.spyOn(mount.store, 'write').mockImplementationOnce(async (rel, record, opts) => {
+      // A parallel edit lands between this edit's read and its write.
+      fs.writeFileSync(path.join(w.root, 'src', 'two.ts'), 'const a = 1;\nconst b = 2;\n');
+      return await original(rel, record, opts);
+    });
+    const r = await writer.smartReplace({ path: 'src/two.ts', textEdits: [{ find: 'const a = 1;', replaceWith: 'const a = 2;' }] });
+    expect(r.status).toBe('edited');
+    expect(bytesOf(w, 'src/two.ts').toString('utf8')).toBe('const a = 2;\nconst b = 2;\n');
+    expect(r.hash).toBe(sha('const a = 2;\nconst b = 2;\n'));
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy.mock.calls[0]![2]).toEqual({ expectedHash: sha('const a = 1;\nconst b = 1;\n'), actor: 'agent' });
+    expect(spy.mock.calls[1]![2]).toEqual({ expectedHash: sha('const a = 1;\nconst b = 2;\n'), actor: 'agent' });
+    expect(changedOf('src/two.ts')).toHaveLength(1);
+
+    // With `expectedHash` the agent declared the version it read: no retry.
+    spy.mockImplementationOnce(async (rel, record, opts) => {
+      fs.writeFileSync(path.join(w.root, 'src', 'two.ts'), 'const a = 2;\nconst b = 3;\n');
+      return await original(rel, record, opts);
+    });
+    const err = await writer
+      .smartReplace({ path: 'src/two.ts', textEdits: [{ find: 'const a = 2;', replaceWith: 'const a = 3;' }], expectedHash: r.hash })
+      .then(
+        () => null,
+        (e: unknown) => e as CodeWriteError,
+      );
+    expect(err!.code).toBe('HASH_MISMATCH');
+    expect(err!.data.currentHash).toBe(sha('const a = 2;\nconst b = 3;\n'));
+    expect(bytesOf(w, 'src/two.ts').toString('utf8')).toBe('const a = 2;\nconst b = 3;\n');
+  });
+
+  it('[section:vxbpjfo3] the path handed to the primitive is spelled as the file lies on disk (on a case-insensitive file system); a new file keeps its name', async () => {
+    const writer = new CodeWriter({ codeRoot: w.root, store: mount });
+    const spy = vi.spyOn(mount.store, 'write');
+    const caseInsensitive = fs.existsSync(path.join(w.root, 'SRC', 'A.TS'));
+    if (caseInsensitive) {
+      const r = await writer.writeFile({ path: 'SRC/A.ts', content: 'export const a = 7;\n', expectedHash: sha(bytesOf(w, 'src/a.ts')) });
+      expect(r).toMatchObject({ path: 'src/a.ts', status: 'replaced' });
+      expect(spy.mock.calls[0]![0]).toBe('src/a.ts');
+      expect(changedOf('src/a.ts')).toHaveLength(1);
+      const e = await writer.smartReplace({ path: 'Src/a.TS', textEdits: [{ find: '7', replaceWith: '8' }] });
+      expect(e.path).toBe('src/a.ts');
+      expect(spy.mock.calls[1]![0]).toBe('src/a.ts');
+    } else {
+      // Case-sensitive: `SRC/A.ts` is another file, created under its own name.
+      const r = await writer.writeFile({ path: 'SRC/A.ts', content: 'x\n' });
+      expect(r).toMatchObject({ path: 'SRC/A.ts', status: 'created' });
+      expect(spy.mock.calls[0]![0]).toBe('SRC/A.ts');
+    }
+    // A new file in an existing directory keeps the name it was given.
+    const n = await writer.writeFile({ path: 'src/NewOne.ts', content: 'n\n' });
+    expect(n.path).toBe('src/NewOne.ts');
+  });
+
+  it('[ac:ac-zdarzenie-file-changed-po-delete-code] the file:changed after delete_code_file carries `origin: server`; deleting a missing file gives no event', async () => {
+    const client = await observedBuilder();
+    const spy = vi.spyOn(mount.store, 'remove');
+    const r = await call(client, 'delete_code_file', { path: 'src/a.ts' });
+    expect(r.body.status).toBe('deleted');
+    expect(spy.mock.calls[0]).toEqual(['src/a.ts', { actor: 'agent' }]);
+    expect(changedOf('src/a.ts')).toEqual([{ kind: 'file:changed', event: 'unlink', path: 'src/a.ts', rootId: 'sources', origin: 'server' }]);
+    const again = await call(client, 'delete_code_file', { path: 'src/a.ts' });
+    expect(again.body.status).toBe('unchanged');
+    expect(changedOf('src/a.ts')).toHaveLength(1);
+  });
+
+  it('[section:vxbpjfo3] move_code_file goes through the primitive with the source\'s hash and the actor `agent`: `unlink` on the old path and `add` on the new, both of origin `server`; a file outside the namespace moves without the chain', async () => {
+    const client = await observedBuilder();
+    const spy = vi.spyOn(mount.store, 'move');
+    const hash = sha(bytesOf(w, 'src/gone.ts'));
+    const r = await call(client, 'move_code_file', { from: 'src/gone.ts', to: 'src/lib/gone.ts' });
+    expect(r.body).toMatchObject({ from: 'src/gone.ts', to: 'src/lib/gone.ts', status: 'moved', hash });
+    expect(spy.mock.calls[0]).toEqual(['src/gone.ts', 'src/lib/gone.ts', { expectedHash: hash, actor: 'agent' }]);
+    expect(changedOf('src/gone.ts')).toEqual([{ kind: 'file:changed', event: 'unlink', path: 'src/gone.ts', rootId: 'sources', origin: 'server' }]);
+    expect(changedOf('src/lib/gone.ts')).toEqual([{ kind: 'file:changed', event: 'add', path: 'src/lib/gone.ts', rootId: 'sources', origin: 'server' }]);
+
+    fs.mkdirSync(path.join(w.root, 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(w.root, 'dist', 'a.js'), 'built\n');
+    const out = await call(client, 'move_code_file', { from: 'dist/a.js', to: 'dist/b.js' });
+    expect(out.body.status).toBe('moved');
+    expect(spy.mock.calls[1]![2]).toMatchObject({ chain: false, actor: 'agent' });
+    expect(events.filter((e) => e.kind === 'file:changed' && e.path.startsWith('dist/'))).toEqual([]);
+  });
+
+  it('[ac:ac-move-code-file-zmieniajace-tylko-wiel] move_code_file changing only the letter case of a file name succeeds, through the primitive', async () => {
+    const client = await observedBuilder();
+    const bytes = bytesOf(w, 'src/a.ts');
+    const r = await call(client, 'move_code_file', { from: 'src/a.ts', to: 'src/A.ts' });
+    expect(r.isError).toBe(false);
+    expect(r.body).toMatchObject({ from: 'src/a.ts', to: 'src/A.ts', status: 'moved', hash: sha(bytes) });
+    const names = fs.readdirSync(path.join(w.root, 'src'));
+    expect(names).toContain('A.ts');
+    expect(names).not.toContain('a.ts');
+    expect(changedOf('src/A.ts')).toEqual([{ kind: 'file:changed', event: 'add', path: 'src/A.ts', rootId: 'sources', origin: 'server' }]);
+  });
+
+  it('move_code_file onto the source itself is refused CODE_PATH_EXISTS with the file\'s hash, moves nothing and gives no event', async () => {
+    const client = await observedBuilder();
+    const spy = vi.spyOn(mount.store, 'move');
+    const bytes = bytesOf(w, 'src/a.ts');
+    const r = await call(client, 'move_code_file', { from: 'src/a.ts', to: 'src/a.ts' });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('CODE_PATH_EXISTS');
+    expect(r.body.currentHash).toBe(sha(bytes));
+    expect(spy).not.toHaveBeenCalled();
+    expect(bytesOf(w, 'src/a.ts').equals(bytes)).toBe(true);
+    expect(changedOf('src/a.ts')).toEqual([]);
+  });
+
+  it('[section:gxaj90pk] move_code_file between the namespace and a .gitignore\'d path runs the chain on both paths — the primitive has one chain setting for the two — so the ignored path gets its event too', async () => {
+    const client = await observedBuilder();
+    const spy = vi.spyOn(mount.store, 'move');
+    const bytes = bytesOf(w, 'src/a.ts');
+    const r = await call(client, 'move_code_file', { from: 'src/a.ts', to: 'dist/a.ts' });
+    expect(r.body).toMatchObject({ from: 'src/a.ts', to: 'dist/a.ts', status: 'moved', hash: sha(bytes) });
+    expect(spy.mock.calls[0]![2]).not.toHaveProperty('chain');
+    expect(changedOf('src/a.ts')).toEqual([{ kind: 'file:changed', event: 'unlink', path: 'src/a.ts', rootId: 'sources', origin: 'server' }]);
+    expect(changedOf('dist/a.ts')).toEqual([{ kind: 'file:changed', event: 'add', path: 'dist/a.ts', rootId: 'sources', origin: 'server' }]);
+  });
+
+  it('[ac:ac-plik-zmieniony-przez-komende-uruchomi] a file changed by a command run with run_command gives file:changed with `origin: external` — run_command marks no origin (M40 j37qjvvh, M68 wypp1r43)', async () => {
+    setRunSettings(w, { commands: [{ id: 'touch', kind: 'other', run: "printf 'by a command\\n' > src/a.ts", timeoutSeconds: 30 }] });
+    const client = await observedBuilder();
+    const r = await call(client, 'run_command', { id: 'touch' });
+    expect(r.body).toMatchObject({ exitCode: 0, passed: true });
+    expect(bytesOf(w, 'src/a.ts').toString('utf8')).toBe('by a command\n');
+    // The `watcher` trigger, driven by hand (no fs provider in this rig).
+    await runtime.flush('context:code-write#1', sourcesSource, 'src/a.ts', 'change');
+    expect(changedOf('src/a.ts')).toEqual([{ kind: 'file:changed', event: 'change', path: 'src/a.ts', rootId: 'sources', origin: 'external' }]);
+  });
+
+  it('keeps the permission bits of a replaced file', async () => {
+    const script = path.join(w.root, 'run.sh');
+    fs.writeFileSync(script, '#!/bin/sh\necho a\n');
+    fs.chmodSync(script, 0o755);
+    const writer = new CodeWriter({ codeRoot: w.root, store: mount });
+    await writer.writeFile({ path: 'run.sh', content: '#!/bin/sh\necho b\n', expectedHash: sha(fs.readFileSync(script)) });
+    expect(fs.statSync(script).mode & 0o777).toBe(0o755);
   });
 });

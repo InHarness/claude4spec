@@ -25,7 +25,7 @@ import { validateKindRequirements, type ReactionBinder } from '../fs/reactions.j
 import type { ScopedWatchRegistrar } from '../fs/watcher.js';
 import { isExcludedSubtree } from '../fs/watch-ignore.js';
 import { RecordStore, RecordPathError } from '../fs/record-store.js';
-import { markdownAdapter, type MarkdownRecord } from '../fs/record-adapters.js';
+import { bytesAdapter, markdownAdapter, type MarkdownRecord } from '../fs/record-adapters.js';
 import { rootDirAbs, type RegistryRoot, type RootRegistry } from '../roots/registry.js';
 import { GITIGNORE_EXCLUSION, namespaceExclusions, type RootNamespace } from '../roots/namespace.js';
 
@@ -94,6 +94,27 @@ export interface MountedRegistry {
    * whose kind's exclusions list `.gitignore` can re-compute it and re-mount.
    */
   namespaceByRootId: Map<string, RootNamespaceMount>;
+  /**
+   * Every root of kind `sources` → its M42 record store with the byte adapter,
+   * bound to the context's registrar, and the root's namespace membership
+   * (M65 `gxaj90pk`, `tu6rcgy4`): the store through which the code write tools
+   * of a `brief_implementation` thread write.
+   */
+  byteStoreByRootId: Map<string, ByteRecordMount>;
+}
+
+/**
+ * The record store of a root of kind `sources` (M65 `vxbpjfo3`, `gxaj90pk`):
+ * the byte adapter over the root's dir and source, plus the question a write
+ * asks on EVERY call — does this path belong to the root's namespace now? A
+ * file outside it (one matching the root's `.gitignore`) is written without
+ * the reaction chain: an event about a file the interface does not show has
+ * no receiver.
+ */
+export interface ByteRecordMount {
+  store: RecordStore<Buffer, Buffer>;
+  /** True when `relPath` (a file, root-relative, posix) lies in the root's current namespace. */
+  inNamespace(relPath: string): boolean;
 }
 
 /** A registry root's namespace and its M40 mount (see {@link MountedRegistry.namespaceByRootId}). */
@@ -136,6 +157,16 @@ function markdownRecordStore(
 }
 
 /**
+ * The byte record store of a `sources` root (M42 `m38c6f3u`): files of any
+ * format, hashed over their bytes as the code reads hash them. No path rule of
+ * its own — the code write tools check scope and exclusions before they hand a
+ * path over (M65 `vxbpjfo3`).
+ */
+function byteRecordStore(registrar: ScopedWatchRegistrar, source: string, dir: string): RecordStore<Buffer, Buffer> {
+  return new RecordStore<Buffer, Buffer>({ registrar, source, dir, adapter: bytesAdapter });
+}
+
+/**
  * Steps 1–3 of the loop. `userRoots` are the effective `config.roots[]` entries
  * (the facade keeps the full user-root record, extra properties included).
  */
@@ -154,6 +185,7 @@ export async function mountRegistryRoots(opts: {
     writerByRootId: new Map(),
     serializerByRootId: new Map(),
     namespaceByRootId: new Map(),
+    byteStoreByRootId: new Map(),
   };
   for (const root of registry.list()) {
     // The acceptance requirements of the reactions the kind selects come first:
@@ -180,6 +212,16 @@ export async function mountRegistryRoots(opts: {
     mount();
     out.sourceByRootId.set(root.id, source);
     out.namespaceByRootId.set(root.id, { namespace, w, mount });
+    // M65 `gxaj90pk`: the code write tools address the root of kind `sources`
+    // through the primitive, bound to this context's registrar and the root's
+    // source. Membership is asked of the namespace at write time, so a
+    // `.gitignore` re-mount is seen by the next write.
+    if (root.kind === 'sources') {
+      out.byteStoreByRootId.set(root.id, {
+        store: byteRecordStore(w, source, abs),
+        inNamespace: (relPath) => !namespace.excludes(relPath, false),
+      });
+    }
 
     // 2. the root's file store: the primitive for every kind with markdown
     //    entries; the facade on top of it for every kind whose `sidebar` is not

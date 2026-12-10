@@ -366,9 +366,17 @@ export class RecordStore<T, C extends RecordContent = string> {
      * guard window like any primitive token — whatever the mount excludes.
      */
     this.opts.registrar.suppress(this.opts.source, tmpRel, 'primitive');
+    /**
+     * The permission bits of the file being replaced are kept: the swap puts a
+     * NEW inode in place, and without them an executable script in a `sources`
+     * root would lose its `x` bit on every write.
+     */
+    const prev = lstatOrNull(abs);
+    const prevMode = prev?.isFile() ? prev.mode : undefined;
     // 3 — THE COMMIT POINT.
     try {
       fs.writeFileSync(tmp, bytes);
+      if (prevMode !== undefined) fs.chmodSync(tmp, prevMode & 0o7777);
       fs.renameSync(tmp, abs);
     } catch (err) {
       // The write never landed, so its token has no event of its own to swallow
@@ -448,13 +456,9 @@ export class RecordStore<T, C extends RecordContent = string> {
   ): Promise<RecordRestoreResult<C>> {
     const exists = this.readRaw(relPath) !== null;
     this.commit(relPath, produce, opts, 'primitive');
-    // 5 — unless the caller switched it off. Off: no phase runs, the token is
-    // still retired by its issuer after the guard window, exactly as after a
-    // chain.
-    const chain =
-      opts.chain === false
-        ? (this.opts.registrar.releaseSuppress(this.opts.source, relPath), { staleProjections: [] })
-        : await this.runChain(relPath, exists ? 'change' : 'add', opts);
+    // 5 — `runChain` holds the `chain: false` rule for the write, the move and
+    // the delete alike.
+    const chain = await this.runChain(relPath, exists ? 'change' : 'add', opts);
     // 6 — read the settled state, NOT what was handed in. The chain's
     // write-back phase may have rewritten the file after the commit. No version
     // number: that belongs to the owner of a source with a version track.
@@ -658,6 +662,15 @@ export class RecordStore<T, C extends RecordContent = string> {
 
   /** Step 5 — the chain, in-band, then the token retired after its guard window. */
   private async runChain(relPath: string, event: WatchEventKind, opts: RecordWriteOptions): Promise<ChainResult> {
+    /**
+     * `chain: false` holds for the move and the delete as for the write: no
+     * phase runs, the token is still retired by its issuer (M65 `gxaj90pk` — a
+     * code file outside the root's namespace gives no event).
+     */
+    if (opts.chain === false) {
+      this.opts.registrar.releaseSuppress(this.opts.source, relPath);
+      return { staleProjections: [] };
+    }
     try {
       return await this.opts.registrar.runChain(
         this.opts.source,
