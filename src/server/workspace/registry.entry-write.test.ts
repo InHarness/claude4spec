@@ -45,7 +45,7 @@ describe('WorkspaceRegistry — entry-write guarantee (M31 zovs1ohc)', () => {
     const project = registry.registerProject(ws, path.join(dir, 'proj-a'));
     writeForeignFields('default');
 
-    registry.touchLastOpened('default', project.id);
+    registry.touchLastOpened('default', project.id, 'spec');
     expectForeignFieldsKept('default');
 
     registry.setNetwork('default', { bindHost: '0.0.0.0' });
@@ -69,6 +69,7 @@ describe('WorkspaceRegistry — entry-write guarantee (M31 zovs1ohc)', () => {
     const entry = readDisk().workspaces[0];
     expect(entry.bindHost).toBe('0.0.0.0');
     expect(entry.lastOpenedProject).toBe(project.id);
+    expect(entry.lastOpenedProjectByType).toEqual({ spec: project.id });
     expect(entry.projects.map((p: { id: string }) => p.id)).toEqual([project.id]);
     expect(entry.projects[0].trustProjectPlugins).toBe(true);
   });
@@ -101,6 +102,28 @@ describe('WorkspaceRegistry — entry-write guarantee (M31 zovs1ohc)', () => {
     expect(stored.projects.map((p: { id: string }) => p.id)).toEqual([project.id]);
     // The registry lock is released after the write.
     expect(fs.existsSync(registryFile() + '.lock')).toBe(false);
+  });
+
+  it('[ac:ac-otwarcie-projektu-ustawia-wpis-jego-t] [section:yj7fa9ph] opening a project sets the key of its type in lastOpenedProjectByType to its id and leaves the keys of the other types', () => {
+    const registry = new WorkspaceRegistry(dir);
+    registry.selectOrCreate({ name: 'default' });
+    const entry = () => readDisk().workspaces[0];
+
+    // Never opened a project: the field is absent, not empty.
+    expect(entry()).not.toHaveProperty('lastOpenedProjectByType');
+    // A workspace open without a project, or a project open without a known type, writes no key.
+    registry.touchLastOpened('default');
+    registry.touchLastOpened('default', 'mystery');
+    expect(entry()).not.toHaveProperty('lastOpenedProjectByType');
+    expect(entry().lastOpenedProject).toBe('mystery');
+
+    registry.touchLastOpened('default', 'spec-a', 'spec');
+    expect(entry().lastOpenedProjectByType).toEqual({ spec: 'spec-a' });
+    registry.touchLastOpened('default', 'code-a', 'codebase');
+    expect(entry().lastOpenedProjectByType).toEqual({ spec: 'spec-a', codebase: 'code-a' });
+    registry.touchLastOpened('default', 'spec-b', 'spec');
+    expect(entry().lastOpenedProjectByType).toEqual({ spec: 'spec-b', codebase: 'code-a' });
+    expect(entry().lastOpenedProject).toBe('spec-b');
   });
 
   it('[section:zovs1ohc] updateEntry refuses an entry that is gone (by name and home) and writes nothing', () => {

@@ -16,6 +16,8 @@ const NO_PAGES: ProjectTypeEntry = {
   name: 'No Pages',
   description: 'd',
   position: 990,
+  icon: 'Circle',
+  railLabel: 'No Pages',
   promptDescription: 'p',
   capabilities: [],
   onboarding: null,

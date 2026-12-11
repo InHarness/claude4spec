@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronsUpDown, Check, Plus } from 'lucide-react';
-import { PROJECT_ID } from '../lib/api-core.js';
+import { PROJECT_ID, PROJECT_TYPE } from '../lib/api-core.js';
 
 import { Skeleton } from '../ui/Skeleton.js';
 import { useWorkspace } from '../hooks/useWorkspace.js';
-import { useProjectTypes } from '../hooks/useProjectTypes.js';
 import { toast } from '../ui/events.js';
 import { navigateDocument } from '../lib/document-nav.js';
-import { groupByType } from '../lib/group-by-type.js';
+import { compareProjectNames } from '../../shared/project-order.js';
 import type { WorkspaceProject } from '../lib/workspace.js';
 
 /**
@@ -23,12 +22,13 @@ import type { WorkspaceProject } from '../lib/workspace.js';
  * workspace route `/create-project` with a document reload, the same way as a
  * project switch.
  *
- * 2.1.86 (M31): the list is split into type groups, as on `/welcome`
- * ({@link groupByType}): the group from the type copy in the project record, the
- * order and the headers from `GET /api/workspace/project-types`, no empty group.
- * A project of a type the current version does not know is an unavailable
- * option, its slug written out as is, in a group of its own after the known
- * ones, headed by the slug — it cannot be picked.
+ * 2.1.150 (M31 `m31l5001` Sloty): the list holds only the projects of the
+ * current project's type (`PROJECT_TYPE`, the type copy in the project record),
+ * of a type the current version knows, alphabetically by name
+ * ({@link compareProjectNames}, M31 `so413fxj`) — no type groups, no headers.
+ * An option shows only the project name, without its directory; the current
+ * project is highlighted. "Add project to workspace" carries the current type:
+ * `/create-project?type=<slug>`.
  */
 export function ProjectSwitcher({
   projectName,
@@ -42,7 +42,6 @@ export function ProjectSwitcher({
   const [open, setOpen] = useState(false);
   // Fetched only while open; each open refetches the (stale) shared entry.
   const { data: workspace } = useWorkspace({ enabled: open });
-  const { data: types, isError: typesFailed } = useProjectTypes({ enabled: open });
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -70,35 +69,23 @@ export function ProjectSwitcher({
     };
   }, [open]);
 
-  const ready = !!workspace && (!!types || typesFailed);
-  // Until the type list is in, the skeleton; if it cannot be read, the options stay ungrouped.
-  const groups: Array<{ key: string; header: string | null; projects: WorkspaceProject[] }> = !types
-    ? [{ key: 'all', header: null, projects: workspace?.projects ?? [] }]
-    : (() => {
-        const g = groupByType(workspace?.projects ?? [], (p) => p.projectType, types);
-        return [
-          ...g.known.map((k) => ({ key: k.slug, header: k.name, projects: k.items })),
-          ...g.unknown.map((u) => ({ key: u.slug, header: u.slug, projects: u.items })),
-          ...(g.untyped.length > 0 ? [{ key: 'untyped', header: null, projects: g.untyped }] : []),
-        ];
-      })();
+  const ready = !!workspace;
+  // Only the current type's projects; a type the current version does not know
+  // (no `projectTypeName`) is left out altogether.
+  const options: WorkspaceProject[] = (workspace?.projects ?? [])
+    .filter((p) => p.projectType === PROJECT_TYPE && p.projectTypeName != null)
+    .sort(compareProjectNames);
 
   const renderOption = (p: WorkspaceProject) => {
     const current = p.id === PROJECT_ID;
-    // An unknown type never activates — the option cannot be picked.
-    const known = p.projectTypeName != null;
     return (
       <button
         key={p.id}
         type="button"
         role="option"
         aria-selected={current}
-        disabled={!known}
-        aria-disabled={!known}
-        data-project-type={p.projectType}
-        title={known ? undefined : `Unknown project type: ${p.projectType}`}
+        title={p.name}
         onClick={() => {
-          if (!known) return;
           if (current) {
             setOpen(false);
             return;
@@ -106,31 +93,13 @@ export function ProjectSwitcher({
           // Full reload — module-load constants must re-initialize.
           window.location.href = `/p/${p.id}/`;
         }}
-        className="w-full flex items-center gap-2 px-3 py-1.5 text-left disabled:cursor-not-allowed"
+        className="w-full flex items-center gap-2 px-3 py-1.5 text-left"
         style={{
-          color: known ? 'var(--c-ink)' : 'var(--c-subtle)',
+          color: 'var(--c-ink)',
           background: current ? 'var(--c-hair)' : 'transparent',
         }}
       >
-        <span className="flex-1 min-w-0">
-          <span className="block text-[12.5px] font-medium truncate">{p.name}</span>
-          <span
-            className="block text-[10.5px] font-mono truncate"
-            style={{ color: 'var(--c-subtle)', direction: 'rtl', textAlign: 'left' }}
-            title={p.cwd}
-          >
-            {p.cwd}
-          </span>
-        </span>
-        {known ? null : (
-          <span
-            data-testid="project-type"
-            className="shrink-0 text-[10.5px] font-mono px-1 rounded"
-            style={{ background: 'var(--c-panel)', color: 'var(--c-muted)' }}
-          >
-            {p.projectType}
-          </span>
-        )}
+        <span className="flex-1 min-w-0 block text-[12.5px] font-medium truncate">{p.name}</span>
         {current ? <Check size={12} style={{ color: 'var(--c-accent)', flexShrink: 0 }} /> : null}
       </button>
     );
@@ -217,34 +186,12 @@ export function ProjectSwitcher({
                   <div key={`sk-${i}`} className="flex items-center gap-2 px-3 py-1.5">
                     <span className="flex-1 min-w-0">
                       <Skeleton width="55%" height={11} />
-                      <Skeleton width="75%" height={9} className="mt-1.5" />
                     </span>
                   </div>
                 ))
               : null}
-            {ready
-              ? groups.map((group) => (
-                  <div
-                    key={group.key}
-                    role="group"
-                    aria-label={group.header ?? undefined}
-                    data-project-type-group={group.key}
-                  >
-                    {group.header !== null ? (
-                      <div
-                        role="presentation"
-                        data-testid="project-type-group-header"
-                        className="px-3 pt-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-wide"
-                        style={{ color: 'var(--c-subtle)' }}
-                      >
-                        {group.header}
-                      </div>
-                    ) : null}
-                    {group.projects.map(renderOption)}
-                  </div>
-                ))
-              : null}
-            {ready && workspace.projects.length === 0 ? (
+            {ready ? options.map(renderOption) : null}
+            {ready && options.length === 0 ? (
               <div className="px-3 py-1.5 text-[11.5px]" style={{ color: 'var(--c-subtle)' }}>
                 No projects registered.
               </div>
@@ -255,8 +202,9 @@ export function ProjectSwitcher({
             type="button"
             onClick={() => {
               setOpen(false);
-              // Workspace route, outside the project prefix — a document reload.
-              navigateDocument('/create-project');
+              // Workspace route, outside the project prefix — a document reload,
+              // with the current project's type preselected.
+              navigateDocument(`/create-project?type=${encodeURIComponent(PROJECT_TYPE)}`);
             }}
             className="shrink-0 w-full flex items-center gap-2 px-3 py-1.5 text-left text-[12.5px]"
             style={{ color: 'var(--c-muted)' }}

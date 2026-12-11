@@ -78,6 +78,8 @@ const HOST_CARDS: ProjectTypeCard[] = HOST_PROJECT_TYPE_ENTRIES.map((e) => ({
   slug: e.slug,
   name: e.name,
   description: e.description,
+  icon: e.icon,
+  railLabel: e.railLabel,
 }));
 
 /** The project's config as the server derives it from its type. */

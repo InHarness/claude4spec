@@ -63,7 +63,7 @@ describe('M31 — workspace with a home directory', () => {
     throw new Error('expected the start to be refused');
   };
 
-  it('[ac:ac-workspace-json-nie-zawiera-zadnego-at] workspace.json carries no machine-local attribute — mode, defaultPort, bindHost, publicUrl, lastOpened, lastOpenedProject, trust stay in the registry entry', () => {
+  it('[ac:ac-workspace-json-nie-zawiera-zadnego-at] workspace.json carries no machine-local attribute — mode, defaultPort, bindHost, publicUrl, lastOpened, lastOpenedProject, lastOpenedProjectByType, trust stay in the registry entry', () => {
     writeWorkspaceFile({ projects: [], plugins: ['@acme/c4s-plugin-x'] });
     const registry = new WorkspaceRegistry(registryHome);
     const ws = registry.openView('team');
@@ -71,7 +71,7 @@ describe('M31 — workspace with a home directory', () => {
     // Every server write that touches either file.
     const project = registry.registerProject(ws, path.join(home, 'specs', 'app'));
     registry.setNetwork('team', { bindHost: '0.0.0.0', publicUrl: 'https://specs.example.com' });
-    registry.touchLastOpened('team', project.id);
+    registry.touchLastOpened('team', project.id, 'spec');
     registry.setProjectTrust(ws, project.id, true);
     registry.setSpecSkillHooksTrust(ws, project.id, true);
     registry.selectOrCreate({ name: 'team' });
@@ -88,6 +88,7 @@ describe('M31 — workspace with a home directory', () => {
       'publicUrl',
       'lastOpened',
       'lastOpenedProject',
+      'lastOpenedProjectByType',
       'trustProjectPlugins',
       'trustSpecSkillHooks',
       'projectTrust',
@@ -107,6 +108,7 @@ describe('M31 — workspace with a home directory', () => {
     });
     expect(typeof entry.lastOpened).toBe('string');
     expect(entry.lastOpenedProject).toBe(project.id);
+    expect(entry.lastOpenedProjectByType).toEqual({ spec: project.id });
     // The registry entry of a home workspace holds no composition of its own.
     expect(entry.projects).toBeUndefined();
     expect(entry.plugins).toBeUndefined();

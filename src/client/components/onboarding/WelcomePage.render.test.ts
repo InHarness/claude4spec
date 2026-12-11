@@ -31,9 +31,9 @@ let requests: string[];
 let modals: Array<{ kind: string }>;
 /** `GET /api/workspace/project-types` — the registry in its order (2.1.86: by position). */
 const TYPES = [
-  { slug: 'spec', name: 'Specification', description: 'd' },
-  { slug: 'writing-style', name: 'Writing Style', description: 'd' },
-  { slug: 'skill', name: 'Skill', description: 'd' },
+  { slug: 'spec', name: 'Specification', description: 'd', icon: 'BookOpen', railLabel: 'Specs' },
+  { slug: 'writing-style', name: 'Writing Style', description: 'd', icon: 'PenLine', railLabel: 'Styles' },
+  { slug: 'skill', name: 'Skill', description: 'd', icon: 'Sparkles', railLabel: 'Skills' },
 ];
 const onModal = (e: Event) => modals.push((e as CustomEvent).detail);
 
@@ -157,7 +157,7 @@ describe('welcome-page (/welcome)', () => {
       expect(row.getAttribute('aria-current')).toBeNull();
       expect(row.getAttribute('aria-selected')).toBeNull();
     }
-    // In list order, as the registry answers — the start directory's project is not moved up.
+    // In the order of the projects of a type — the start directory's project is not moved up.
     expect(rows.map((b) => b.textContent)).toEqual(['Alpha/work/alphaSpecification', 'Beta/work/betaSpecification']);
   });
 
@@ -295,5 +295,37 @@ describe('welcome-page (/welcome)', () => {
     ]);
     const unknownRow = host.querySelector<HTMLButtonElement>('[data-project-type-group="novel-kind"] button')!;
     expect(unknownRow.disabled).toBe(true);
+  });
+
+  it('[ac:ac-projekty-w-grupie-typu-na-welcome-sto] projects inside a type group on /welcome stand alphabetically by name, case-insensitive — in known, unknown and untyped groups alike', async () => {
+    const named = (id: string, name: string, projectType: string | undefined, projectTypeName: string | null) => ({
+      id,
+      name,
+      cwd: `/work/${id}`,
+      live: true,
+      projectType,
+      projectTypeName,
+    });
+    workspace = {
+      name: 'default',
+      kind: 'registry',
+      lastOpenedProject: null,
+      // Registry order is deliberately not alphabetical.
+      projects: [
+        named('p3', 'zeta', 'spec', 'Specification'),
+        named('p1', 'Beta', 'spec', 'Specification'),
+        named('u2', 'Omega', 'novel-kind', null),
+        named('n2', 'yak', undefined, null),
+        named('p2', 'alpha', 'spec', 'Specification'),
+        named('u1', 'delta', 'novel-kind', null),
+        named('n1', 'Moose', undefined, null),
+      ],
+    };
+    await render();
+    expect(groups()).toEqual([
+      ['Specification', ['alpha', 'Beta', 'zeta']],
+      ['novel-kind', ['delta', 'Omega']],
+      [null, ['Moose', 'yak']],
+    ]);
   });
 });

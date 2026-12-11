@@ -23,6 +23,7 @@ import { useChatStore } from './state/chat.js';
 import { useBaseRootId, useConfig } from './hooks/useConfig.js';
 import { countFiles } from '../shared/page-files.js';
 import { WorkspaceFrame } from './components/shell/WorkspaceFrame.js';
+import { TypeRail } from './components/workspace/TypeRail.js';
 
 export function RootLayout() {
   // M50 `1bd92aq2`: the route's kind is declared by its owner
@@ -93,8 +94,8 @@ function ShellBody({
   redirectPending: boolean;
   projectName: string | null;
 }) {
-  // Minimalny shell trasy pelnoekranowej projektu (onboarding): bez sidebara,
-  // chatu i watchera. Trasy workspace'u (`/welcome`) maja wlasna rame
+  // Minimalny shell trasy pelnoekranowej projektu (onboarding): bez szyny,
+  // sidebara, chatu i watchera (M50 `4dsclic8`). Trasy workspace'u (`/welcome`) maja wlasna rame
   // (`WorkspaceFrame`) i tu nie trafiaja.
   if (isFullscreen) {
     return (
@@ -171,6 +172,10 @@ function MainShell({ projectName }: { projectName: string | null }) {
   useTheme();
   const [sidebarW, setSidebarW] = usePersistedWidth('sidebar', 300);
   const rootRef = useRef<HTMLDivElement>(null);
+  // The sidebar column's own box: the drag measures the width from its left
+  // edge, so the rail before it (M50 `8h2a734u`) never counts into the
+  // sidebar width (`c4s:shell:sidebar-width`).
+  const sidebarColRef = useRef<HTMLDivElement>(null);
 
   useFileWatcher();
 
@@ -189,7 +194,7 @@ function MainShell({ projectName }: { projectName: string | null }) {
 
   const onSidebarDrag = useCallback(
     (x: number) => {
-      const rect = rootRef.current?.getBoundingClientRect();
+      const rect = sidebarColRef.current?.getBoundingClientRect();
       if (!rect) return;
       const w = Math.max(220, Math.min(540, x - rect.left));
       setSidebarW(w);
@@ -238,7 +243,10 @@ function MainShell({ projectName }: { projectName: string | null }) {
       ref={rootRef}
       className="flex-1 min-h-0 w-full flex"
     >
-      <div style={{ width: sidebarW, flexShrink: 0 }} className="flex">
+      {/* M50 `8h2a734u` — Szyna | Sidebar | Outlet | ChatOverlay: the rail is
+        * the first column, fixed width, no resize handle. */}
+      <TypeRail route="project" />
+      <div ref={sidebarColRef} style={{ width: sidebarW, flexShrink: 0 }} className="flex" data-testid="shell-sidebar-column">
         <Sidebar
           width={sidebarW}
           cwdPath={cwdPath}

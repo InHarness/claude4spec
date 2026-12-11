@@ -2,7 +2,7 @@
  * 2.1.89 — M61 — Project Type: Codebase (unit `codebase-type`). The type entry
  * (`lirtv2ee` identity, `ed29txvc` the capabilities `code-root` and — 2.1.103 — `code-write`, `wxblih36`
  * no type steps, `04pej948` no starter content), its place in the registry
- * (position 40, right after Skill), its activation (no starter page), its
+ * (2.1.150: position 20, right after Specification), its activation (no starter page), its
  * context-type registry (`code_reader` alone, the `domyślny` value) and its
  * `<project_type>` prompt block (`opis-typu-codebase-do-promptu`).
  */
@@ -64,7 +64,7 @@ const SNIPPET =
 const codebaseCaps = () => new Set(CODEBASE_PROJECT_TYPE.capabilities);
 
 describe('M61 — the Codebase type entry (2.1.89)', () => {
-  it('[section:lirtv2ee] [section:ed29txvc] [section:wxblih36] [section:04pej948] the entry: slug, name, user description, position 40, capabilities [code-root, code-write, briefs] (2.1.103, 2.1.121), no type steps, no starter content', () => {
+  it('[section:lirtv2ee] [section:ed29txvc] [section:wxblih36] [section:04pej948] the entry: slug, name, user description, position 20, icon `Code`, rail label `Code` (2.1.150), capabilities [code-root, code-write, briefs] (2.1.103, 2.1.121), no type steps, no starter content', () => {
     const entry = hostProjectTypeRegistry().get('codebase')!;
     expect(entry).toBeDefined();
     expect(entry.slug).toBe('codebase');
@@ -72,7 +72,9 @@ describe('M61 — the Codebase type entry (2.1.89)', () => {
     expect(entry.description).toBe(
       'Browse a code directory, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
     );
-    expect(entry.position).toBe(40);
+    expect(entry.position).toBe(20);
+    expect(entry.icon).toBe('Code');
+    expect(entry.railLabel).toBe('Code');
     expect(entry.capabilities).toEqual(['code-root', 'code-write', 'briefs']);
     expect(entry.capabilities).not.toContain('pages');
     expect(entry.onboarding).toBeNull();
@@ -87,23 +89,25 @@ describe('M61 — the Codebase type entry (2.1.89)', () => {
     expect(() => hostCapabilityRegistry().assertTypeCapabilities('codebase', entry.capabilities)).not.toThrow();
   });
 
-  it('[ac:ac-typ-codebase-stoi-na-liscie-typow-pro] the `codebase` type stands on the project-type list directly after `skill` — in the registry and in GET /api/workspace/project-types', async () => {
+  it('[ac:ac-typ-codebase-stoi-na-liscie-typow-pro] the `codebase` type stands on the project-type list directly after `spec` — in the registry and in GET /api/workspace/project-types (2.1.150)', async () => {
     const slugs = hostProjectTypeRegistry()
       .cards()
       .map((c) => c.slug);
-    expect(slugs.indexOf('codebase')).toBe(slugs.indexOf('skill') + 1);
+    expect(slugs.indexOf('codebase')).toBe(slugs.indexOf('spec') + 1);
 
     const app = express().use('/api/workspace/project-types', projectTypesRouter({ types: hostProjectTypeRegistry() }));
     const res = await request(app).get('/api/workspace/project-types');
     expect(res.status).toBe(200);
     const listed = (res.body.types as Array<{ slug: string; name: string; description: string }>).map((t) => t.slug);
-    expect(listed.indexOf('skill')).toBeGreaterThanOrEqual(0);
-    expect(listed[listed.indexOf('skill') + 1]).toBe('codebase');
+    expect(listed.indexOf('spec')).toBeGreaterThanOrEqual(0);
+    expect(listed[listed.indexOf('spec') + 1]).toBe('codebase');
     expect(res.body.types[listed.indexOf('codebase')]).toEqual({
       slug: 'codebase',
       name: 'Codebase',
       description:
         'Browse a code directory, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
+      icon: 'Code',
+      railLabel: 'Code',
     });
   });
 });

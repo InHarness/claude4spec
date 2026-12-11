@@ -2,7 +2,7 @@ import type { ProjectTypeCard } from '../../shared/project-types.js';
 
 /**
  * 2.1.86 (M31, M52) — the one grouping rule of the project lists grouped by
- * type: `/welcome`, the project switcher and `Used skill projects`.
+ * type: `/welcome` and `Used skill projects`.
  *
  *  - `known`: one group per registry type that has an item, in the order of the
  *    `GET /api/workspace/project-types` array (never re-sorted here), headed by
@@ -12,7 +12,8 @@ import type { ProjectTypeCard } from '../../shared/project-types.js';
  *  - `untyped`: the items with no slug, last, with no header.
  *
  * No branch on a particular slug: the order comes from the registry alone. The
- * order of items inside a group is the order they come in.
+ * order of items inside a group is the order they come in: a caller that wants
+ * another order (e.g. `/welcome`, alphabetically by name) sorts the items first.
  */
 export interface KnownTypeGroup<T> {
   slug: string;

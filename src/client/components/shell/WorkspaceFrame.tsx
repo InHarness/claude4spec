@@ -6,6 +6,7 @@ import { WorkspaceHeaderEntry } from '../workspace/WorkspaceHeaderEntry.js';
 import { WorkspaceShadowsEntry } from '../shadows/WorkspaceShadowsEntry.js';
 import { RemoteRunsEntry } from '../workspace-runs/RemoteRunsEntry.js';
 import { useWorkspaceEventRooms } from '../../hooks/useWorkspaceEventRooms.js';
+import { TypeRail } from '../workspace/TypeRail.js';
 
 /**
  * M50 `1bd92aq2` — the frame of the WORKSPACE routes (a route declares its kind
@@ -21,7 +22,9 @@ import { useWorkspaceEventRooms } from '../../hooks/useWorkspaceEventRooms.js';
  * „Shadows (N)”; 2.1.124: M55's „Remote runs”). One frame serves
  * every workspace route. The bar's other shell element is the gear to the
  * workspace settings page (`/workspace/settings`, M26 `m26route`) — the way the
- * project route's gear leads to `/settings`.
+ * project route's gear leads to `/settings`. 2.1.150: the rail (M50 `8h2a734u`)
+ * assumes no project, so it stays: at the window's left edge, before the bar
+ * and the outlet, with `Home` highlighted.
  */
 export function WorkspaceFrame() {
   useWorkspaceEventRooms();
@@ -33,10 +36,12 @@ export function WorkspaceFrame() {
 
   return (
     <div
-      className="h-full w-full flex flex-col"
+      className="h-full w-full flex"
       style={{ background: 'var(--c-bg)', color: 'var(--c-ink)' }}
       data-testid="workspace-frame"
     >
+      <TypeRail route="workspace" />
+      <div className="flex-1 min-w-0 h-full flex flex-col" data-testid="workspace-frame-main">
       <header
         className="shrink-0 flex items-center gap-2 px-3.5 py-2"
         style={{ background: 'var(--c-panel)', borderBottom: '1px solid var(--c-hair)' }}
@@ -58,6 +63,7 @@ export function WorkspaceFrame() {
       </header>
       <div className="flex-1 min-h-0 w-full flex">
         <Outlet />
+      </div>
       </div>
     </div>
   );

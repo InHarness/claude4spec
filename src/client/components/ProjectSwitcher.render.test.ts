@@ -10,7 +10,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-vi.mock('../lib/api-core.js', () => ({ PROJECT_ID: 'p-25' }));
+vi.mock('../lib/api-core.js', () => ({ PROJECT_ID: 'p-25', PROJECT_TYPE: 'spec' }));
 vi.mock('../ui/events.js', () => ({ openModal: vi.fn(), toast: { error: vi.fn() } }));
 const nav = vi.hoisted(() => ({ hrefs: [] as string[] }));
 vi.mock('../lib/document-nav.js', () => ({
@@ -31,12 +31,6 @@ const projects = Array.from({ length: 30 }, (_, i) => ({
   projectType: 'spec',
   projectTypeName: 'Specification' as string | null,
 }));
-/** `GET /api/workspace/project-types` — the registry in its order (2.1.86: by position). */
-const TYPES = [
-  { slug: 'spec', name: 'Specification', description: 'd' },
-  { slug: 'writing-style', name: 'Writing Style', description: 'd' },
-  { slug: 'skill', name: 'Skill', description: 'd' },
-];
 let workspaceProjects: typeof projects;
 
 let host: HTMLDivElement;
@@ -48,10 +42,8 @@ beforeEach(() => {
   nav.hrefs = [];
   scrolled = [];
   workspaceProjects = projects;
-  fetchMock = vi.fn(async (url: string) =>
-    String(url) === '/api/workspace/project-types'
-      ? new Response(JSON.stringify({ types: TYPES }), { status: 200 })
-      : new Response(JSON.stringify({ name: 'default', projects: workspaceProjects }), { status: 200 }),
+  fetchMock = vi.fn(
+    async () => new Response(JSON.stringify({ name: 'default', projects: workspaceProjects }), { status: 200 }),
   );
   vi.stubGlobal('fetch', fetchMock);
   Element.prototype.scrollIntoView = function (this: Element) {
@@ -140,8 +132,8 @@ describe('ProjectSwitcher — large workspace', () => {
     const workspaceReads = () => fetchMock.mock.calls.filter(([url]) => url === '/api/workspace').length;
     await clickToggle();
     expect(workspaceReads()).toBe(1);
-    // 2.1.86: the type list, for the groups, is read with it.
-    expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual(['/api/workspace', '/api/workspace/project-types']);
+    // 2.1.150: no type list is read — the switcher has no type groups.
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/workspace']);
 
     await clickToggle(); // close
     await clickToggle(); // reopen → the stale shared entry is refetched
@@ -151,7 +143,7 @@ describe('ProjectSwitcher — large workspace', () => {
 });
 
 describe('ProjectSwitcher — Add project to workspace (M31 `m31l5001` Sloty)', () => {
-  it('[ac:m31-switcher-add-project-navigates-to-create-project] the switcher action "Add project to workspace" navigates from the project route to /create-project with a document reload', async () => {
+  it('[ac:m31-switcher-add-project-navigates-to-create-project] the switcher action "Add project to workspace" navigates from the project route to /create-project?type=<slug> of the current project type with a document reload', async () => {
     const events = await import('../ui/events.js');
     await openSwitcher();
     const add = Array.from(host.querySelectorAll('button')).find(
@@ -162,14 +154,14 @@ describe('ProjectSwitcher — Add project to workspace (M31 `m31l5001` Sloty)', 
       add!.click();
     });
     // A document load of the workspace route (outside /p/<id>/), not a window.
-    expect(nav.hrefs).toEqual(['/create-project']);
+    expect(nav.hrefs).toEqual(['/create-project?type=spec']);
     expect(events.openModal).not.toHaveBeenCalled();
     // The popover closes behind the navigation.
     expect(host.querySelector('[role="listbox"]')).toBeNull();
   });
 });
 
-describe('ProjectSwitcher — grouped by project type (M31, 2.1.86)', () => {
+describe('ProjectSwitcher — projects of the current type, alphabetically (M31 `m31l5001` Sloty, 2.1.150)', () => {
   const project = (id: string, projectType: string, projectTypeName: string | null) => ({
     id,
     name: id.toUpperCase(),
@@ -178,13 +170,10 @@ describe('ProjectSwitcher — grouped by project type (M31, 2.1.86)', () => {
     projectType,
     projectTypeName,
   });
-  const groups = () =>
-    Array.from(host.querySelectorAll<HTMLElement>('[role="listbox"] [data-project-type-group]')).map((g) => [
-      g.querySelector('[data-testid="project-type-group-header"]')?.textContent ?? null,
-      Array.from(g.querySelectorAll('[role="option"]')).map((o) => o.querySelector('.font-medium')?.textContent),
-    ]);
+  const optionNames = () =>
+    Array.from(host.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')).map((o) => o.textContent);
 
-  it('[ac:ac-lista-rozwijana-przelacznika-projektu] the dropdown is split into type groups in the order of GET /api/workspace/project-types, each headed by the type name', async () => {
+  it('[ac:ac-lista-rozwijana-przelacznika-projektu-2] the dropdown holds only the projects of the current project type, with no type groups or headers', async () => {
     workspaceProjects = [
       project('s1', 'skill', 'Skill'),
       project('p-25', 'spec', 'Specification'),
@@ -192,43 +181,51 @@ describe('ProjectSwitcher — grouped by project type (M31, 2.1.86)', () => {
       project('a2', 'spec', 'Specification'),
     ];
     await openSwitcher();
-    expect(groups()).toEqual([
-      ['Specification', ['P-25', 'A2']],
-      ['Writing Style', ['W1']],
-      ['Skill', ['S1']],
-    ]);
+    expect(optionNames()).toEqual(['A2', 'P-25']);
+    const listbox = host.querySelector<HTMLElement>('[role="listbox"]')!;
+    expect(listbox.querySelector('[role="group"]')).toBeNull();
+    expect(listbox.textContent).not.toContain('Skill');
+    expect(listbox.textContent).not.toContain('Writing Style');
+    expect(listbox.textContent).not.toContain('Specification');
   });
 
-  it('[ac:ac-typ-ktory-nie-ma-zadnego-projektu-w-w-2] a type with no project in the workspace has no group in the dropdown', async () => {
-    workspaceProjects = [project('p-25', 'spec', 'Specification'), project('s1', 'skill', 'Skill')];
-    await openSwitcher();
-    expect(groups().map(([header]) => header)).toEqual(['Specification', 'Skill']);
-    expect(host.querySelector('[role="listbox"]')!.textContent).not.toContain('Writing Style');
-  });
-
-  it('[ac:ac-projekt-o-typie-nieznanym-biezacej-we-2] a project of an unknown type stands in a group after the known ones, headed by its slug, and cannot be picked; several unknown slugs give several groups, alphabetically', async () => {
+  it('[ac:ac-projekt-typu-spoza-rejestru-typow-nie] a project of a type outside the type registry is not in the dropdown', async () => {
     workspaceProjects = [
       project('z1', 'zeta-kind', null),
       project('p-25', 'spec', 'Specification'),
-      project('n1', 'novel-kind', null),
+      // Same slug as the current type, but the current version does not know it.
+      project('u1', 'spec', null),
     ];
     await openSwitcher();
-    expect(groups()).toEqual([
-      ['Specification', ['P-25']],
-      ['novel-kind', ['N1']],
-      ['zeta-kind', ['Z1']],
-    ]);
-    const unknown = host.querySelector<HTMLButtonElement>('[data-project-type-group="novel-kind"] [role="option"]')!;
-    expect(unknown.disabled).toBe(true);
-    expect(unknown.getAttribute('aria-disabled')).toBe('true');
-    expect(unknown.textContent).toContain('novel-kind');
-    const before = window.location.href;
-    await act(async () => {
-      unknown.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-    expect(window.location.href).toBe(before);
-    // The popover stays open — nothing was picked.
-    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+    expect(optionNames()).toEqual(['P-25']);
+    const listbox = host.querySelector<HTMLElement>('[role="listbox"]')!;
+    expect(listbox.textContent).not.toContain('zeta-kind');
+    expect(listbox.textContent).not.toContain('Z1');
+    expect(listbox.querySelector('[disabled]')).toBeNull();
+  });
+
+  it('[ac:ac-projekty-w-liscie-przelacznika-projek] the projects stand alphabetically by name, case-insensitively', async () => {
+    workspaceProjects = [
+      { ...project('p-25', 'spec', 'Specification'), name: 'gamma' },
+      { ...project('b1', 'spec', 'Specification'), name: 'Beta' },
+      { ...project('a1', 'spec', 'Specification'), name: 'alpha' },
+      { ...project('d1', 'spec', 'Specification'), name: 'Delta' },
+    ];
+    await openSwitcher();
+    expect(optionNames()).toEqual(['alpha', 'Beta', 'Delta', 'gamma']);
+    // The current project stays highlighted.
+    expect(host.querySelector('[role="option"][aria-selected="true"]')!.textContent).toBe('gamma');
+  });
+
+  it('[ac:ac-pozycja-listy-przelacznika-projektu-n] an option shows only the project name, not its directory', async () => {
+    workspaceProjects = [project('p-25', 'spec', 'Specification'), project('a2', 'spec', 'Specification')];
+    await openSwitcher();
+    const options = Array.from(host.querySelectorAll<HTMLElement>('[role="option"]'));
+    expect(options).toHaveLength(2);
+    for (const o of options) {
+      expect(o.textContent).not.toContain('/work/');
+      expect(o.innerHTML).not.toContain('/work/');
+    }
   });
 });
 

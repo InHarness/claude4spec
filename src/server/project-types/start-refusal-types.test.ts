@@ -22,6 +22,8 @@ const base: ProjectTypeEntry = {
   name: 'Skill',
   description: 'd',
   position: 10,
+  icon: 'Sparkles',
+  railLabel: 'Skills',
   promptDescription: 'p',
   // 2.1.89: `skill-exposure` depends on `pages`, and a set with `pages` needs a template.
   capabilities: ['pages', 'skill-exposure'],
@@ -74,6 +76,24 @@ describe('M57 L20 — a faulty type entry stops the server start (2.1.77)', () =
     for (const position of [0, -1, 2.5]) {
       await expect(startWith([{ ...base, position }])).rejects.toMatchObject({ ...refusal, declaration: 'skill' });
     }
+  });
+
+  it('[ac:ac-wpis-typu-projektu-z-pusta-ikona-zatr] an entry with an empty icon makes startServer reject with PROJECT_TYPE_REGISTRY_INVALID naming the entry (2.1.150)', async () => {
+    const err = await startWith([{ ...base, icon: '' }]).catch((e: unknown) => e);
+    expect(err).toMatchObject({ ...refusal, declaration: 'skill' });
+    expect((err as Error).message).toContain('icon is empty');
+  });
+
+  it('[ac:ac-wpis-typu-projektu-z-pusta-etykieta-s] an entry with an empty rail label makes startServer reject with PROJECT_TYPE_REGISTRY_INVALID naming the entry (2.1.150)', async () => {
+    const err = await startWith([{ ...base, railLabel: '' }]).catch((e: unknown) => e);
+    expect(err).toMatchObject({ ...refusal, declaration: 'skill' });
+    expect((err as Error).message).toContain('rail label is empty');
+  });
+
+  it('[ac:ac-wpis-typu-projektu-z-etykieta-szyny-d] an entry with a rail label longer than 10 characters makes startServer reject with PROJECT_TYPE_REGISTRY_INVALID naming the entry (2.1.150)', async () => {
+    const err = await startWith([{ ...base, railLabel: 'Skill packs' }]).catch((e: unknown) => e);
+    expect(err).toMatchObject({ ...refusal, declaration: 'skill' });
+    expect((err as Error).message).toContain('longer than 10 characters');
   });
 
   it('[ac:ac-wpis-typu-projektu-nazywajacy-niezade] an entry naming an undeclared capability makes startServer reject with PROJECT_TYPE_REGISTRY_INVALID naming the entry', async () => {

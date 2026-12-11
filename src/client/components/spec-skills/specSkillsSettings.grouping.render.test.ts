@@ -12,9 +12,9 @@ import { UsedSkillProjectsList } from './specSkillsSettings.js';
 
 /** `GET /api/workspace/project-types` — the registry in its order (2.1.86: by position). */
 const TYPES = [
-  { slug: 'spec', name: 'Specification', description: 'd' },
-  { slug: 'writing-style', name: 'Writing Style', description: 'd' },
-  { slug: 'skill', name: 'Skill', description: 'd' },
+  { slug: 'spec', name: 'Specification', description: 'd', icon: 'BookOpen', railLabel: 'Specs' },
+  { slug: 'writing-style', name: 'Writing Style', description: 'd', icon: 'PenLine', railLabel: 'Styles' },
+  { slug: 'skill', name: 'Skill', description: 'd', icon: 'Sparkles', railLabel: 'Skills' },
 ];
 
 describe('#skills — Used skill projects grouped by the provider\'s type (M52, 2.1.86)', () => {

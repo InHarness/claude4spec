@@ -426,7 +426,9 @@ describe('create-project-page (/create-project)', () => {
     typesAnswer = {
       status: 200,
       body: {
-        // The registry order (GET /api/workspace/project-types): spec 10, writing-style 20, skill 30, codebase 40.
+        // The page renders the types in the order GET /api/workspace/project-types gives them; this fixture
+        // puts codebase last, after skill. (The host registry itself, since 2.1.150: spec 10, codebase 20,
+        // skill 30, writing-style 40, workflow 50.)
         types: [
           TYPES[0],
           TYPES[2],

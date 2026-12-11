@@ -117,6 +117,17 @@ export interface WorkspaceRecord {
    */
   lastOpenedProject?: string;
   /**
+   * 2.1.150 (M31 `yj7fa9ph`): project-type slug → id of the project of that
+   * type opened last in this workspace, both kinds. Set on the same project
+   * open as `lastOpenedProject`, only the key of the opened project's type and
+   * only for a type the project-type registry knows. Absent = no project
+   * opened yet; a missing key = no project of that type opened. An entry naming
+   * a project no longer in the workspace, or a project of another type, means
+   * the same as no entry. Machine-local: registry entry only, never in
+   * `workspace.json`.
+   */
+  lastOpenedProjectByType?: Record<string, string>;
+  /**
    * 2.1.62 (M31 `fjsgq19h`, `t97gncju`): runner-host records, both kinds, a
    * machine-local attribute — it lives in the registry entry, never in
    * `workspace.json`. The record shape, its writes and its supervision belong

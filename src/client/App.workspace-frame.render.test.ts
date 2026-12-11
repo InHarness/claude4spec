@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
+import { RouterProvider, createMemoryHistory, createRoute, createRouter } from '@tanstack/react-router';
 
 const spies = vi.hoisted(() => ({
   sidebar: vi.fn(() => null),
@@ -77,6 +77,37 @@ async function flush() {
       await new Promise((r) => setTimeout(r, 0));
     });
   }
+}
+
+/**
+ * 2.1.150: the project shell under the real `RootLayout`, on a probe route the
+ * test declares (`/probe`, full-screen or not), so the shell's branch is the
+ * only variable. The document has no injected project, so the config read is
+ * disabled and the main shell renders with its regions spied.
+ */
+async function openProjectShell(fullscreen: boolean) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const probe = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/probe',
+    component: () => createElement('div', { 'data-testid': 'probe-outlet' }, 'probe'),
+    staticData: fullscreen ? { fullscreen: true } : {},
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([probe]),
+    history: createMemoryHistory({ initialEntries: ['/probe'] }),
+    context: { queryClient },
+  });
+  await act(async () => {
+    await router.load();
+  });
+  await act(async () => {
+    root.render(
+      createElement(QueryClientProvider, { client: queryClient }, createElement(RouterProvider, { router } as never)),
+    );
+  });
+  await flush();
+  return router;
 }
 
 /** A document without `window.__C4S_PROJECT__`, opened at `path`. */
@@ -277,6 +308,59 @@ describe('the workspace route frame (M50 1bd92aq2)', () => {
     expect(requests.filter((u) => u === listUrl).length).toBe(before + 1);
     // The frame has no HEAD reload: the document stays where it was.
     expect(window.location.href).toBe(originalHref);
+  });
+});
+
+describe('the type rail at the window\'s left edge (M50 8h2a734u, 4dsclic8, 1bd92aq2; 2.1.150)', () => {
+  it('[ac:ac-na-trasie-workspace-u-przy-lewej-kraw] [ac:ac-na-trasie-workspace-u-wyrozniony-jest] [section:1bd92aq2] on the workspace route the rail stands at the left edge, before the bar and the outlet, with Home highlighted', async () => {
+    answers['/api/workspace/project-types'] = {
+      types: [{ slug: 'spec', name: 'Specification', description: 'd', icon: 'BookOpen', railLabel: 'Specs' }],
+    };
+    await openWorkspaceDocument('/welcome');
+    const frame = host.querySelector('[data-testid="workspace-frame"]')!;
+    const rail = frame.querySelector('[data-testid="type-rail"]');
+    expect(rail).not.toBeNull();
+    // First column of the frame; the bar and the outlet sit in the column after it.
+    expect(frame.firstElementChild).toBe(rail);
+    const main = rail!.nextElementSibling!;
+    expect(main.querySelector('[data-testid="workspace-frame-bar"]')).not.toBeNull();
+    expect(main.textContent).toContain('Welcome to claude4spec');
+    expect(rail!.contains(host.querySelector('[data-testid="workspace-frame-bar"]'))).toBe(false);
+
+    const home = rail!.querySelector('[data-testid="type-rail-home"]');
+    expect(home?.getAttribute('href')).toBe('/welcome');
+    expect(home?.getAttribute('aria-current')).toBe('page');
+    const spec = rail!.querySelector('[data-testid="type-rail-type"][data-type="spec"]');
+    expect(spec?.getAttribute('href')).toBe('/type/spec');
+    expect(spec?.getAttribute('aria-current')).toBeNull();
+  });
+
+  it('[ac:ac-na-trasie-projektu-przy-lewej-krawedz] [ac:ac-szerokosc-szyny-nie-zmienia-sie-przec] [section:8h2a734u] on a project route that is not full-screen the rail is the first column, before the sidebar column, fixed width and without a resize handle of its own', async () => {
+    await openProjectShell(false);
+    expect(host.querySelector('[data-testid="probe-outlet"]')).not.toBeNull();
+    const rail = host.querySelector<HTMLElement>('[data-testid="type-rail"]');
+    expect(rail).not.toBeNull();
+    const row = rail!.parentElement!;
+    expect(row.firstElementChild).toBe(rail);
+    // Rail | Sidebar: the sidebar column follows the rail directly; its width is the sidebar width only.
+    const sidebarCol = rail!.nextElementSibling as HTMLElement;
+    expect(sidebarCol.getAttribute('data-testid')).toBe('shell-sidebar-column');
+    expect(sidebarCol.style.width).toBe('300px');
+    expect(spies.sidebar).toHaveBeenCalled();
+    // Fixed width: min = max = width, no shrink, and no resize separator inside or right after it.
+    expect(rail!.style.width).toBe(rail!.style.minWidth);
+    expect(rail!.style.width).toBe(rail!.style.maxWidth);
+    expect(rail!.style.flexShrink).toBe('0');
+    expect(rail!.querySelector('[role="separator"]')).toBeNull();
+    // The only resize handle before the outlet sits after the sidebar column, not after the rail.
+    expect(sidebarCol.previousElementSibling).toBe(rail);
+  });
+
+  it('[ac:ac-trasa-pelnoekranowa-nie-ma-szyny] [section:4dsclic8] a full-screen route has no rail (nor sidebar)', async () => {
+    await openProjectShell(true);
+    expect(host.querySelector('[data-testid="probe-outlet"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="type-rail"]')).toBeNull();
+    expect(spies.sidebar).not.toHaveBeenCalled();
   });
 });
 

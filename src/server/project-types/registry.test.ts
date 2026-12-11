@@ -35,6 +35,8 @@ const entry = (over: Partial<ProjectTypeEntry> = {}): ProjectTypeEntry => ({
   name: 'X',
   description: 'd',
   position: 10,
+  icon: 'Circle',
+  railLabel: 'X',
   promptDescription: 'p',
   capabilities: [],
   onboarding: null,
@@ -54,37 +56,47 @@ function refusal(fn: () => unknown): ProjectTypeRegistryError {
 }
 
 describe('M57 L20 — the host project-type registry (2.1.77)', () => {
-  it('holds the entries of M58, M60, M59, M61 ascending by position with their identity and capability sets (2.1.86, 2.1.89)', () => {
+  it('holds the entries of M58, M61, M59, M60, M69 ascending by position with their identity and capability sets (2.1.86, 2.1.89, 2.1.150)', () => {
     const reg = hostProjectTypeRegistry();
-    expect(reg.list().map((e) => [e.slug, e.name, e.description, e.capabilities])).toEqual([
+    expect(reg.list().map((e) => [e.slug, e.name, e.description, e.icon, e.railLabel, e.capabilities])).toEqual([
       [
         'spec',
         'Specification',
         'Describe a system in pages and structured entities and release changes for codebase projects to implement.',
+        'BookOpen',
+        'Specs',
         ['pages', 'entities', 'multi-root'],
-      ],
-      [
-        'writing-style',
-        'Writing Style',
-        'Write a writing style that other projects of this workspace can select for their agent.',
-        ['pages', 'skill-exposure'],
-      ],
-      [
-        'skill',
-        'Skill',
-        'Write one package of instructions for agents and expose it to the other projects of this workspace.',
-        ['pages', 'skill-exposure'],
       ],
       [
         'codebase',
         'Codebase',
         'Browse a code directory, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
+        'Code',
+        'Code',
         ['code-root', 'code-write', 'briefs'],
+      ],
+      [
+        'skill',
+        'Skill',
+        'Write one package of instructions for agents and expose it to the other projects of this workspace.',
+        'Sparkles',
+        'Skills',
+        ['pages', 'skill-exposure'],
+      ],
+      [
+        'writing-style',
+        'Writing Style',
+        'Write a writing style that other projects of this workspace can select for their agent.',
+        'PenLine',
+        'Styles',
+        ['pages', 'skill-exposure'],
       ],
       [
         'workflow',
         'Workflow',
         'Author one workflow: a graph of agent steps that other projects in the workspace can run.',
+        'Workflow',
+        'Workflows',
         ['workflow'],
       ],
     ]);
@@ -109,9 +121,19 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     expect(hostCapabilityRegistry().get('briefs')!.dependsOn).toEqual([]);
   });
 
-  it('[ac:ac-typ-workflow-stoi-na-liscie-typow-pro] 2.1.129: `workflow` stands right after `codebase` on the type list', () => {
+  it('[ac:ac-typ-workflow-stoi-na-liscie-typow-pro] 2.1.150: `workflow` stands right after `writing-style` on the type list', () => {
     const slugs = hostProjectTypeRegistry().cards().map((c) => c.slug);
-    expect(slugs.indexOf('workflow')).toBe(slugs.indexOf('codebase') + 1);
+    expect(slugs.indexOf('workflow')).toBe(slugs.indexOf('writing-style') + 1);
+  });
+
+  it('[ac:ac-typ-skill-stoi-na-liscie-typow-projek] 2.1.150: `skill` stands right after `codebase` on the type list', () => {
+    const slugs = hostProjectTypeRegistry().cards().map((c) => c.slug);
+    expect(slugs.indexOf('skill')).toBe(slugs.indexOf('codebase') + 1);
+  });
+
+  it('[ac:ac-typ-writing-style-stoi-na-liscie-typo] 2.1.150: `writing-style` stands right after `skill` on the type list', () => {
+    const slugs = hostProjectTypeRegistry().cards().map((c) => c.slug);
+    expect(slugs.indexOf('writing-style')).toBe(slugs.indexOf('skill') + 1);
   });
 
   it('[ac:ac-blok-project-type-w-prompcie-projektu-workflow] [snippet:opis-typu-workflow-do-promptu] the Workflow entry carries the snippet verbatim as its prompt description (2.1.129)', () => {
@@ -187,7 +209,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     const forward = buildProjectTypeRegistry(HOST_PROJECT_TYPE_ENTRIES, deps());
     const reversed = buildProjectTypeRegistry([...HOST_PROJECT_TYPE_ENTRIES].reverse(), deps());
     expect(reversed.cards()).toEqual(forward.cards());
-    expect(forward.cards().map((c) => c.slug)).toEqual(['spec', 'writing-style', 'skill', 'codebase', 'workflow']);
+    expect(forward.cards().map((c) => c.slug)).toEqual(['spec', 'codebase', 'skill', 'writing-style', 'workflow']);
     const custom = buildProjectTypeRegistry(
       [entry({ slug: 'c', position: 30 }), entry({ slug: 'a', position: 10 }), entry({ slug: 'b', position: 15 })],
       deps(),
@@ -195,9 +217,9 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     expect(custom.list().map((e) => e.slug)).toEqual(['a', 'b', 'c']);
   });
 
-  it('cards() carries only slug, name and user description', () => {
+  it('cards() carries only slug, name, user description, icon and rail label (2.1.150)', () => {
     for (const card of hostProjectTypeRegistry().cards()) {
-      expect(Object.keys(card).sort()).toEqual(['description', 'name', 'slug']);
+      expect(Object.keys(card).sort()).toEqual(['description', 'icon', 'name', 'railLabel', 'slug']);
     }
   });
 });
@@ -225,6 +247,27 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
     for (const position of [0, -10, 1.5, Number.NaN]) {
       expect(refusal(() => buildProjectTypeRegistry([entry({ position })], deps())).declaration).toBe('x-type');
     }
+  });
+
+  it('[ac:ac-wpis-typu-projektu-z-pusta-ikona-zatr] a type entry with an empty icon stops the start with PROJECT_TYPE_REGISTRY_INVALID, naming the entry (2.1.150)', () => {
+    const err = refusal(() => buildProjectTypeRegistry([entry({ icon: '' })], deps()));
+    expect(err.declaration).toBe('x-type');
+    expect(err.message).toMatch(/^PROJECT_TYPE_REGISTRY_INVALID: x-type/);
+    // The icon name is never checked against lucide.
+    expect(() => buildProjectTypeRegistry([entry({ icon: 'NoSuchLucideIcon' })], deps())).not.toThrow();
+  });
+
+  it('[ac:ac-wpis-typu-projektu-z-pusta-etykieta-s] a type entry with an empty rail label stops the start with PROJECT_TYPE_REGISTRY_INVALID, naming the entry (2.1.150)', () => {
+    const err = refusal(() => buildProjectTypeRegistry([entry({ railLabel: '' })], deps()));
+    expect(err.declaration).toBe('x-type');
+    expect(err.message).toMatch(/^PROJECT_TYPE_REGISTRY_INVALID: x-type/);
+  });
+
+  it('[ac:ac-wpis-typu-projektu-z-etykieta-szyny-d] a type entry with a rail label longer than 10 characters stops the start with PROJECT_TYPE_REGISTRY_INVALID; 10 characters are accepted (2.1.150)', () => {
+    const err = refusal(() => buildProjectTypeRegistry([entry({ railLabel: 'Elevenchars' })], deps()));
+    expect(err.declaration).toBe('x-type');
+    expect(err.message).toMatch(/^PROJECT_TYPE_REGISTRY_INVALID: x-type/);
+    expect(() => buildProjectTypeRegistry([entry({ railLabel: 'Tenchars10' })], deps())).not.toThrow();
   });
 
   it('refuses two entries with the same position, naming the second (2.1.86)', () => {

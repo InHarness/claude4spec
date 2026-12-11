@@ -5,6 +5,9 @@ import path from 'node:path';
 import { WorkspaceRegistry } from './registry.js';
 import { resolveSpaRoute, spaDocument, WORKSPACE_ROUTE_PATHS, WORKSPACE_ROUTE_PREFIXES } from './spa-route.js';
 import { legacyHashId } from './project-id.js';
+import { hostProjectTypeRegistry } from '../project-types/registry.js';
+
+const types = hostProjectTypeRegistry();
 
 /**
  * 0.1.137: the root `/` is an UNCONDITIONAL 302 to `/welcome`. These tests pin
@@ -171,15 +174,107 @@ describe('resolveSpaRoute — root always lands on /welcome', () => {
   });
 });
 
+describe('resolveSpaRoute — /type/<slug> (M31 eb95ery1, so413fxj)', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-spa-type-'));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** Registers a project in a directory whose basename is its display name. */
+  function register(registry: WorkspaceRegistry, dirName: string, projectType?: string) {
+    const cwd = path.join(dir, 'repos', dirName);
+    fs.mkdirSync(cwd, { recursive: true });
+    return registry.registerProject(registry.getWorkspace('default')!, cwd, projectType);
+  }
+
+  it('[ac:ac-type-slug-z-zapamietanym-projektem-ty] with a remembered project of the type answers 302 to /p/<id>/ of that project, read from a fresh view', () => {
+    const registry = new WorkspaceRegistry(dir);
+    const ws = registry.selectOrCreate({ name: 'default' });
+    register(registry, 'alpha', 'spec');
+    const zulu = register(registry, 'zulu', 'spec');
+    // The view the server holds was taken before the open below.
+    const stale = registry.getWorkspace('default')!;
+    registry.touchLastOpened('default', zulu.id, 'spec');
+
+    expect(ws.lastOpenedProjectByType).toBeUndefined();
+    expect(resolveSpaRoute(registry, stale, '/type/spec', types)).toEqual({ kind: 'redirect', to: `/p/${zulu.id}/` });
+  });
+
+  it('[ac:ac-type-slug-bez-zapamietanego-projektu] without a remembered project answers 302 to the first project of the type alphabetically by name, case-insensitive', () => {
+    const registry = new WorkspaceRegistry(dir);
+    const ws = registry.selectOrCreate({ name: 'default' });
+    register(registry, 'Charlie', 'spec');
+    const bravo = register(registry, 'bravo', 'spec');
+    // A project of another type earlier in the alphabet does not count.
+    register(registry, 'aardvark', 'codebase');
+
+    expect(resolveSpaRoute(registry, ws, '/type/spec', types)).toEqual({ kind: 'redirect', to: `/p/${bravo.id}/` });
+  });
+
+  it('[ac:ac-type-slug-dla-typu-bez-projektow-w-wo] for a type with no project in the workspace answers 302 to /create-project?type=<slug>', () => {
+    const registry = new WorkspaceRegistry(dir);
+    const ws = registry.selectOrCreate({ name: 'default' });
+    register(registry, 'alpha', 'spec');
+
+    expect(types.has('codebase')).toBe(true);
+    expect(resolveSpaRoute(registry, ws, '/type/codebase', types)).toEqual({
+      kind: 'redirect',
+      to: '/create-project?type=codebase',
+    });
+  });
+
+  it('[ac:ac-type-slug-ze-slugiem-spoza-rejestru-t] with a slug outside the project-type registry answers 302 to /welcome', () => {
+    const registry = new WorkspaceRegistry(dir);
+    const ws = registry.selectOrCreate({ name: 'default' });
+    register(registry, 'odd', 'no-such-type');
+
+    expect(types.has('no-such-type')).toBe(false);
+    expect(resolveSpaRoute(registry, ws, '/type/no-such-type', types)).toEqual({ kind: 'redirect', to: '/welcome' });
+    // Not the type route: no slug, or more than one segment.
+    expect(resolveSpaRoute(registry, ws, '/type/', types)).toEqual({ kind: 'redirect', to: '/' });
+    expect(resolveSpaRoute(registry, ws, '/type/spec/x', types)).toEqual({ kind: 'redirect', to: '/' });
+  });
+
+  it('[ac:ac-wpis-lastopenedprojectbytype-wskazuja] an entry naming a removed project, or a project of another type, counts as no entry', () => {
+    const registry = new WorkspaceRegistry(dir);
+    const ws = registry.selectOrCreate({ name: 'default' });
+    const alpha = register(registry, 'alpha', 'spec');
+    const zulu = register(registry, 'zulu', 'spec');
+    const code = register(registry, 'aaa-code', 'codebase');
+
+    // Removed project.
+    registry.touchLastOpened('default', zulu.id, 'spec');
+    expect(registry.removeProject(registry.getWorkspace('default')!, zulu.id)).toBe(true);
+    expect(registry.getWorkspace('default')!.projects.map((p) => p.id)).not.toContain(zulu.id);
+    expect(resolveSpaRoute(registry, ws, '/type/spec', types)).toEqual({ kind: 'redirect', to: `/p/${alpha.id}/` });
+
+    // Project of another type under the `spec` key.
+    registry.touchLastOpened('default', code.id, 'spec');
+    expect(registry.getWorkspace('default')!.lastOpenedProjectByType).toEqual({ spec: code.id });
+    expect(resolveSpaRoute(registry, ws, '/type/spec', types)).toEqual({ kind: 'redirect', to: `/p/${alpha.id}/` });
+  });
+});
+
 describe('spaDocument — the application document (M50 k4fhsrkz)', () => {
   const html =
     '<!doctype html><html><head><meta charset="utf-8" /><script>/* theme */document.documentElement.dataset.t="1";</script></head><body><div id="root"></div></body></html>';
 
   it('[section:k4fhsrkz] a route with a project gets ONE identity global, first in <head>, before the inline theme script', () => {
-    const doc = spaDocument(html, { id: 'app-spec', name: 'App </script> spec' });
+    const doc = spaDocument(html, { id: 'app-spec', name: 'App </script> spec', type: 'spec' });
     expect(doc.match(/window\.__C4S_PROJECT__=/g)).toHaveLength(1);
-    expect(doc.startsWith('<!doctype html><html><head><script>window.__C4S_PROJECT__={"id":"app-spec","name":"App \\u003c/script> spec"};</script><meta')).toBe(true);
+    expect(doc.startsWith('<!doctype html><html><head><script>window.__C4S_PROJECT__={"id":"app-spec","name":"App \\u003c/script> spec","type":"spec"};</script><meta')).toBe(true);
     expect(doc.indexOf('__C4S_PROJECT__')).toBeLessThan(doc.indexOf('/* theme */'));
+  });
+
+  it('[ac:ac-obiekt-tozsamosci-projektu-window-c4s] the identity object carries the project type slug, an unknown slug written verbatim', () => {
+    const known = spaDocument(html, { id: 'code-app', name: 'code-app', type: 'codebase' });
+    expect(known).toContain('window.__C4S_PROJECT__={"id":"code-app","name":"code-app","type":"codebase"};');
+    const unknown = spaDocument(html, { id: 'odd', name: 'odd', type: 'no-such-type' });
+    expect(unknown).toContain('window.__C4S_PROJECT__={"id":"odd","name":"odd","type":"no-such-type"};');
   });
 
   it('[section:k4fhsrkz] a workspace route has no project: nothing is injected and the inline scripts stay as they are', () => {

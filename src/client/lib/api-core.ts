@@ -14,6 +14,14 @@
 export const PROJECT_ID: string =
   (typeof window !== 'undefined' && window.__C4S_PROJECT__?.id) || '';
 
+/**
+ * Project type slug injected by the server with the identity (M01 `c4sprjid`,
+ * M50 `k4fhsrkz`): the slug of the project record's type copy, verbatim. Empty
+ * in a document without `window.__C4S_PROJECT__` (a workspace route).
+ */
+export const PROJECT_TYPE: string =
+  (typeof window !== 'undefined' && window.__C4S_PROJECT__?.type) || '';
+
 /** Prefix for every project-scoped API call. */
 export const API_BASE = PROJECT_ID ? `/api/projects/${PROJECT_ID}` : '/api';
 

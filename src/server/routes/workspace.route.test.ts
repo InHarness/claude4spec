@@ -529,6 +529,46 @@ describe('M31 workspace routes — workspace with a home and registry workspace 
     expect(fs.readFileSync(workspaceFilePath(home), 'utf8')).toBe(before.workspaceJson);
   });
 
+  it('[ac:ac-odpowiedz-usuniecia-projektu-detach-i] [section:h23797ko] [section:7fgfpqzf] detach and purge answer redirectProjectId: the last opened project while it is still in the workspace, else the first remaining project alphabetically by its served name (case-insensitive, a project of an unknown type included), null when none is left', async () => {
+    const named = (dir: string, name: string) => {
+      const cwd = dirOf(tmp, dir);
+      dirOf(cwd, '.claude4spec');
+      fs.writeFileSync(configPath(cwd), JSON.stringify({ name }));
+      return cwd;
+    };
+    const view = registry.openView('solo');
+    const one = registry.registerProject(view, named('p-one', 'Charlie'));
+    const two = registry.registerProject(view, named('p-two', 'Delta'));
+    const banana = registry.registerProject(view, named('p-three', 'Banana'));
+    // A type this version does not know: still a project of the workspace.
+    const apple = registry.registerProject(view, named('p-four', 'apple'), 'mystery');
+    registry.touchLastOpened('solo', two.id);
+    const { app } = appFor('solo');
+
+    // The last opened project is still there: it wins over the alphabetical first.
+    const detach = await request(app).delete(`/api/workspace/projects/${one.id}`);
+    expect(detach.status).toBe(200);
+    expect(detach.body.redirectProjectId).toBe(two.id);
+
+    // The last opened project itself is removed: first remaining by name,
+    // case-insensitive (`apple` before `Banana`), the unknown-type project kept.
+    const purge = await request(app).delete(`/api/workspace/projects/${two.id}`).query({ purgeData: 'true' });
+    expect(purge.status).toBe(200);
+    expect(purge.body.redirectProjectId).toBe(apple.id);
+    const appleRow = (purge.body.projects as Array<{ id: string; name: string; projectTypeName: string | null }>).find(
+      (p) => p.id === apple.id,
+    );
+    expect(appleRow).toMatchObject({ name: 'apple', projectTypeName: null });
+
+    const next = await request(app).delete(`/api/workspace/projects/${apple.id}`);
+    expect(next.body.redirectProjectId).toBe(banana.id);
+
+    const last = await request(app).delete(`/api/workspace/projects/${banana.id}`).query({ purgeData: 'true' });
+    expect(last.status).toBe(200);
+    expect(last.body.projects).toEqual([]);
+    expect(last.body.redirectProjectId).toBeNull();
+  });
+
   it('[section:7fgfpqzf] rev-0021: a registry workspace whose stored entry is gone refuses detach with 409 WORKSPACE_NOT_REGISTERED instead of reporting it done, and refuses registration with it before the project directory is touched', async () => {
     const project = registry.registerProject(registry.openView('solo'), dirOf(tmp, 'solo-project'));
     // The process's view is taken while the entry still lists the project.

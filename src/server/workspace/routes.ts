@@ -24,6 +24,7 @@ import type { WorkspaceNotReadyError, WorkspaceReadinessResponse } from '../../s
 import { workspaceReadiness } from './readiness.js';
 import type { AddProjectResponse, ProjectTypeListResponse } from '../../shared/project-types.js';
 import { hostProjectTypeRegistry, type ProjectTypeRegistry } from '../project-types/registry.js';
+import { compareProjectNames } from '../../shared/project-order.js';
 
 const pexec = promisify(execFile);
 import type { ProjectContextCache } from './context-cache.js';
@@ -392,11 +393,17 @@ export function workspaceRouter(deps: WorkspaceRoutesDeps): Router {
         cache.remove(id);
       }
       const fresh = registry.getWorkspace(workspace.name) ?? workspace;
-      // Most-recently-opened of the remainder → first → null (empty workspace).
+      const projects = serializeProjects(fresh);
+      // M31 `h23797ko`: the workspace's last opened project when it is still in
+      // the workspace → else the first remaining project alphabetically by the
+      // served name (`compareProjectNames`, M31 `so413fxj`; projects of a type
+      // this version does not know stay in the pool) → `null` (empty workspace).
+      const lastOpened = fresh.lastOpenedProject;
       const redirectProjectId =
-        [...fresh.projects].sort((a, b) => (b.lastOpened ?? '').localeCompare(a.lastOpened ?? ''))[0]?.id ??
+        (lastOpened !== undefined && projects.some((p) => p.id === lastOpened) ? lastOpened : undefined) ??
+        [...projects].sort((a, b) => compareProjectNames(a, b))[0]?.id ??
         null;
-      res.json({ projects: serializeProjects(fresh), redirectProjectId });
+      res.json({ projects, redirectProjectId });
     } catch (err) {
       // rev-0021: the stored entry is gone — refused like the registration,
       // before the context is retired or the slot purged.
@@ -533,7 +540,9 @@ function unusableDirectoryReason(dir: string): string | null {
 /**
  * 2.1.77 (M57 L4, endpoint `get-api-workspace-project-types`): the project-type
  * registry for the create-project page — slug, name and user description of
- * every type, in registry order (DTO `project-type-list-response`). Own router,
+ * every type, in registry order (DTO `project-type-list-response`). 2.1.150:
+ * each type also carries its icon and rail label, and the list feeds the type
+ * rail too (icons, labels and button order). Own router,
  * mounted at `/api/workspace/project-types` OUTSIDE the project prefix: the
  * create-project page has no project yet, and the type registry belongs to none
  * (deviation from `Prefiks projektu`, precedent M31). Takes no parameters.

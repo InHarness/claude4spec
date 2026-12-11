@@ -117,6 +117,9 @@ export const SPEC_PROJECT_TYPE: ProjectTypeEntry = {
   description:
     'Describe a system in pages and structured entities and release changes for codebase projects to implement.',
   position: 10,
+  // 2.1.150 (M58 `fqvevpqo`).
+  icon: 'BookOpen',
+  railLabel: 'Specs',
   promptDescription: SPEC_PROMPT_DESCRIPTION,
   // M58 `5ylk3vu8` (2.1.89): `pages` (M02) first. 2.1.121: `briefs` moved to Codebase (M61).
   capabilities: ['pages', 'entities', 'multi-root'],
@@ -140,6 +143,9 @@ export const SKILL_PROJECT_TYPE: ProjectTypeEntry = {
   name: 'Skill',
   description: 'Write one package of instructions for agents and expose it to the other projects of this workspace.',
   position: 30,
+  // 2.1.150 (M59 `2zam82j1`).
+  icon: 'Sparkles',
+  railLabel: 'Skills',
   promptDescription: SKILL_PROMPT_DESCRIPTION,
   // M59 `fewej42u` / M60 `wygqnjx3` (2.1.89): `pages` (M02) first.
   capabilities: ['pages', 'skill-exposure'],
@@ -156,12 +162,15 @@ export const SKILL_PROJECT_TYPE: ProjectTypeEntry = {
  * M60 — Project Type: Writing Style. Onboarding (`usl75l6i`): the `Style details`
  * step after `Project name`, writing `skill.name` and `skill.description`.
  * Starter content (`zw3gpb7p`): the style's entry page; `skill.entry` points at it.
+ * 2.1.150 (`ycxv72ar`): position 40, right after Skill (30).
  */
 export const WRITING_STYLE_PROJECT_TYPE: ProjectTypeEntry = {
   slug: 'writing-style',
   name: 'Writing Style',
   description: 'Write a writing style that other projects of this workspace can select for their agent.',
-  position: 20,
+  position: 40,
+  icon: 'PenLine',
+  railLabel: 'Styles',
   promptDescription: WRITING_STYLE_PROMPT_DESCRIPTION,
   // M59 `fewej42u` / M60 `wygqnjx3` (2.1.89): `pages` (M02) first.
   capabilities: ['pages', 'skill-exposure'],
@@ -177,7 +186,8 @@ export const WRITING_STYLE_PROJECT_TYPE: ProjectTypeEntry = {
 /**
  * 2.1.89 — M61 — Project Type: Codebase (`lirtv2ee`): one code directory. No
  * `pages`, so the starter content is `— brak` (`04pej948`) and the onboarding
- * is the common steps only (`wxblih36`). Position 40: right after Skill (30).
+ * is the common steps only (`wxblih36`). 2.1.150: position 20, right after
+ * Specification (10).
  * 2.1.103 (`ed29txvc`): two capabilities — `code-root` (M62) and `code-write`
  * (M65, brief implementation), the latter depending on the former.
  * 2.1.121 (`ed29txvc`): `briefs` (M21) — briefs live in the Codebase project.
@@ -187,7 +197,9 @@ export const CODEBASE_PROJECT_TYPE: ProjectTypeEntry = {
   name: 'Codebase',
   description:
     'Browse a code directory, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
-  position: 40,
+  position: 20,
+  icon: 'Code',
+  railLabel: 'Code',
   promptDescription: CODEBASE_PROMPT_DESCRIPTION,
   capabilities: ['code-root', 'code-write', 'briefs'],
   onboarding: PROJECT_TYPE_ONBOARDING.codebase ?? null,
@@ -196,7 +208,7 @@ export const CODEBASE_PROJECT_TYPE: ProjectTypeEntry = {
 
 /**
  * 2.1.129 — M69 — Project Type: Workflow (`xpel2z6r`): one workflow
- * description. Position 50: right after Codebase (40). One capability,
+ * description. Position 50: right after Writing Style (40). One capability,
  * `workflow` (M70, `0pcdt4br`); no onboarding steps of its own (`pqt09yfa`)
  * and no starter content (`w79qzbm0`) — activation writes no page.
  */
@@ -205,6 +217,9 @@ export const WORKFLOW_PROJECT_TYPE: ProjectTypeEntry = {
   name: 'Workflow',
   description: 'Author one workflow: a graph of agent steps that other projects in the workspace can run.',
   position: 50,
+  // 2.1.150 (M69 `xpel2z6r`).
+  icon: 'Workflow',
+  railLabel: 'Workflows',
   promptDescription: WORKFLOW_PROMPT_DESCRIPTION,
   capabilities: ['workflow'],
   onboarding: PROJECT_TYPE_ONBOARDING.workflow ?? null,

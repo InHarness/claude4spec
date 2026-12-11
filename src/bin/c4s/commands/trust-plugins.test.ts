@@ -389,7 +389,8 @@ describe('c4s trust-plugins', () => {
     const opened = '2026-01-02T03:04:05.000Z';
     const { home, projectDir } = clonedTeamRepo();
     // A home workspace and a registry workspace (on the default 4500), both
-    // opened before by the server: `lastOpened` and `lastOpenedProject` set.
+    // opened before by the server: `lastOpened`, `lastOpenedProject` and
+    // `lastOpenedProjectByType` set (M31 `yj7fa9ph`, `m31cli01`).
     const solo = path.join(tmp, 'solo-spec');
     fs.mkdirSync(solo, { recursive: true });
     fs.mkdirSync(registryHome, { recursive: true });
@@ -398,13 +399,22 @@ describe('c4s trust-plugins', () => {
       JSON.stringify({
         $schemaVersion: 3,
         workspaces: [
-          { name: 'team-clone', mode: 'prod', defaultPort: 4777, home, lastOpened: opened, lastOpenedProject: 'app' },
+          {
+            name: 'team-clone',
+            mode: 'prod',
+            defaultPort: 4777,
+            home,
+            lastOpened: opened,
+            lastOpenedProject: 'app',
+            lastOpenedProjectByType: { spec: 'app' },
+          },
           {
             name: 'default',
             mode: 'prod',
             defaultPort: 4500,
             lastOpened: opened,
             lastOpenedProject: 'solo-spec',
+            lastOpenedProjectByType: { spec: 'solo-spec' },
             projects: [{ id: 'solo-spec', cwd: solo, addedAt: opened }],
           },
         ],
@@ -419,6 +429,7 @@ describe('c4s trust-plugins', () => {
         await runTrustPlugins(parseArgs(['trust-plugins', '--cwd', dir, 'true']));
         expect(registryEntry(name).lastOpened, `${name} run ${i + 1}`).toBe(opened);
         expect(registryEntry(name).lastOpenedProject, `${name} run ${i + 1}`).toBe(last);
+        expect(registryEntry(name).lastOpenedProjectByType, `${name} run ${i + 1}`).toEqual({ spec: last });
       }
     }
 
@@ -428,6 +439,7 @@ describe('c4s trust-plugins', () => {
     const created = allEntries().find((w) => w.name === 'fresh-ws')!;
     expect(created).not.toHaveProperty('lastOpened');
     expect(created).not.toHaveProperty('lastOpenedProject');
+    expect(created).not.toHaveProperty('lastOpenedProjectByType');
   });
   it('[section:t97gncju] rev-0001: trust-plugins registering a new directory stores the copy of the type its config.json holds, so the next activation finds no PROJECT_TYPE_MISMATCH; a directory without config.json gets no copy', async () => {
     const skill = path.join(tmp, 'my-skill');

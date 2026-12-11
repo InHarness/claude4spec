@@ -4,6 +4,7 @@ import { useWorkspace } from '../../hooks/useWorkspace.js';
 import { useProjectTypes } from '../../hooks/useProjectTypes.js';
 import { navigateDocument } from '../../lib/document-nav.js';
 import { groupByType } from '../../lib/group-by-type.js';
+import { compareProjectNames } from '../../../shared/project-order.js';
 import type { WorkspaceProject } from '../../lib/workspace.js';
 
 /**
@@ -30,12 +31,17 @@ import type { WorkspaceProject } from '../../lib/workspace.js';
  * group of its own after the known ones, headed by the slug. Until the type
  * list is in, the list shows its skeleton; if it cannot be read, the rows stay
  * ungrouped.
+ *
+ * 2.1.150 (M31 `so413fxj`): inside each group — known, unknown and untyped —
+ * the projects stand in the order of the projects of a type
+ * ({@link compareProjectNames}: alphabetically by name, case-insensitive). The
+ * list is sorted once before grouping; grouping keeps the order of its input.
  */
 export function WelcomePage() {
   const { data: workspace } = useWorkspace();
   const { data: types, isError: typesFailed } = useProjectTypes();
 
-  const projects = workspace?.projects ?? [];
+  const projects = [...(workspace?.projects ?? [])].sort(compareProjectNames);
   const ready = !!workspace && (!!types || typesFailed);
   const groups: Array<{ key: string; header: string | null; projects: WorkspaceProject[] }> = !types
     ? [{ key: 'all', header: null, projects }]

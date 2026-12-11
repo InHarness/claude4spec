@@ -8,6 +8,8 @@
  *
  *  - the slug is unique and kebab-case;
  *  - 2.1.86: the position is a positive integer, unique in the registry;
+ *  - 2.1.150: the icon is non-empty (its name is not checked against
+ *    `lucide-react`); the rail label is non-empty and at most 10 characters;
  *  - every capability of the set is declared in the capability registry (and the
  *    set is closed under dependencies — L19 `rgkqgr2b`);
  *  - every type key is declared in the project settings layer, and the
@@ -24,7 +26,8 @@
  * which step fed it).
  *
  * The entry is handed out (M57 `y7od19e7`) as: the type list (slug, name, user
- * description) for the create-project page; the capability set for activation
+ * description, 2.1.150: icon and rail label) for the create-project page, the
+ * type-grouped project lists and the type rail; the capability set for activation
  * and (2.1.93) for the code project's list of specification projects (M64),
  * which reads it for the type from the copy in the project record, without
  * opening the project ({@link ProjectTypeRegistry.capabilitiesOfCopy}); the
@@ -86,6 +89,16 @@ export interface ProjectTypeEntry {
    * between existing ones without renumbering.
    */
   position: number;
+  /**
+   * 2.1.150: the name of a `lucide-react` icon component, PascalCase; required,
+   * non-empty. The server does not check that the icon exists.
+   */
+  icon: string;
+  /**
+   * 2.1.150: a short English label under the icon on the type rail, usually
+   * plural; required, non-empty, at most 10 characters.
+   */
+  railLabel: string;
   /** The text the `<project_type>` prompt block gives the agent verbatim. */
   promptDescription: string;
   /** Capability names; an empty list is valid. */
@@ -139,12 +152,18 @@ export class ProjectTypeRegistry {
   }
 
   /**
-   * The type list (slug, name, user description) in registry order — for the
-   * type cards and the type-grouped project lists. The position stays inside:
-   * the array order is its only carrier.
+   * The type list (slug, name, user description, icon, rail label) in registry
+   * order — for the type cards, the type-grouped project lists and the type
+   * rail. The position stays inside: the array order is its only carrier.
    */
   cards(): ProjectTypeCard[] {
-    return this.entries.map((e) => ({ slug: e.slug, name: e.name, description: e.description }));
+    return this.entries.map((e) => ({
+      slug: e.slug,
+      name: e.name,
+      description: e.description,
+      icon: e.icon,
+      railLabel: e.railLabel,
+    }));
   }
 }
 
@@ -159,6 +178,10 @@ function validateEntry(
   if (!Number.isInteger(entry.position) || entry.position <= 0) {
     fail('project-type position is not a positive integer');
   }
+  // 2.1.150 (M57 `91ci7cqx`): the icon name itself is never checked against lucide.
+  if (!entry.icon) fail('project-type icon is empty');
+  if (!entry.railLabel) fail('project-type rail label is empty');
+  if (entry.railLabel.length > 10) fail('project-type rail label is longer than 10 characters');
 
   // Capabilities: declared and closed under dependencies (L19).
   deps.capabilities.assertTypeCapabilities(entry.slug, entry.capabilities);

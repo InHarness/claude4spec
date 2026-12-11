@@ -14,7 +14,7 @@ type PersistedKey = `c4s:${string}:${string}`;
 // kluczem localStorage — to pole rejestru workspace'u (`GET /api/workspace`).
 declare global {
   interface Window {
-    __C4S_PROJECT__?: { id: string; name?: string };
+    __C4S_PROJECT__?: { id: string; name?: string; type?: string };
   }
 }
 

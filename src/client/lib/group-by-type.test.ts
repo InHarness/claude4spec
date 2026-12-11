@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { groupByType } from './group-by-type.js';
 
 const TYPES = [
-  { slug: 'spec', name: 'Specification', description: 'd' },
-  { slug: 'writing-style', name: 'Writing Style', description: 'd' },
-  { slug: 'skill', name: 'Skill', description: 'd' },
+  { slug: 'spec', name: 'Specification', description: 'd', icon: 'BookOpen', railLabel: 'Specs' },
+  { slug: 'writing-style', name: 'Writing Style', description: 'd', icon: 'PenLine', railLabel: 'Styles' },
+  { slug: 'skill', name: 'Skill', description: 'd', icon: 'Sparkles', railLabel: 'Skills' },
 ];
 
 type Item = { id: string; type?: string };

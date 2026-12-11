@@ -23,7 +23,8 @@ import type { ProjectRecord, WorkspaceRecord } from './workspace/types.js';
 import { resolveSpaRoute, spaDocument, type SpaResolution } from './workspace/spa-route.js';
 import { PluginRegistryImpl } from './core/plugin-host/registry.js';
 import { hostCapabilityRegistry } from './project-types/capabilities.js';
-import { hostProjectTypeRegistry } from './project-types/registry.js';
+import { hostProjectTypeRegistry, type ProjectTypeRegistry } from './project-types/registry.js';
+import { DEFAULT_PROJECT_TYPE } from './config.js';
 import { validateContextTypeRegistry } from './services/context-types/registry.js';
 import { validateWorkflowNodeTypeRegistry } from './workflows/node-types.js';
 import { BUILTIN_SUBAGENTS } from './services/chat-context.js';
@@ -165,20 +166,30 @@ function injectImportMap(html: string): string {
 }
 
 /**
- * The project identity a served document carries: the project of a `/p/<id>/…`
- * route (opening it records the workspace's last opened project), `null` on a
- * workspace route, which has no project (M50 `1bd92aq2`).
+ * The project identity (`{ id, name, type }`) a served document carries: the project of a `/p/<id>/…`
+ * route (opening it records the workspace's last opened project and, for a
+ * type the project-type registry knows, the last opened project of that type —
+ * M31 `yj7fa9ph`), `null` on a workspace route, which has no project (M50
+ * `1bd92aq2`).
  */
 function documentIdentity(deps: SpaDeps, resolution: Exclude<SpaResolution, { kind: 'redirect' }>) {
   if (resolution.kind === 'workspace') return null;
   const { project } = resolution;
-  deps.registry.touchLastOpened(deps.workspace.name, project.id);
-  return { id: project.id, name: readPeerConfigSummary(project.cwd).name ?? project.id };
+  const type = project.projectType ?? DEFAULT_PROJECT_TYPE;
+  deps.registry.touchLastOpened(deps.workspace.name, project.id, deps.projectTypes.has(type) ? type : undefined);
+  // M01 `c4sprjid`: `type` is the slug of the record's type copy, written
+  // verbatim — an unknown slug too (M01 `u6mmds6k`).
+  return { id: project.id, name: readPeerConfigSummary(project.cwd).name ?? project.id, type };
 }
 
 interface SpaDeps {
   registry: WorkspaceRegistry;
   workspace: WorkspaceRecord;
+  /**
+   * The project-type registry: only a known type gets its last-opened key, and
+   * only a known slug has a `/type/<slug>` target (M31 `so413fxj`).
+   */
+  projectTypes: ProjectTypeRegistry;
   /** Only used to locate the repo root (vite config / dist assets). */
   startCwd: string;
 }
@@ -199,7 +210,7 @@ async function mountDevVite(app: Express, deps: SpaDeps) {
       // req.path inside app.use('*') is the stripped mount path ('/') — the
       // route lives in originalUrl.
       const urlPath = (req.originalUrl ?? '/').split('?')[0]!;
-      const resolution = resolveSpaRoute(deps.registry, deps.workspace, urlPath);
+      const resolution = resolveSpaRoute(deps.registry, deps.workspace, urlPath, deps.projectTypes);
       if (resolution.kind === 'redirect') return res.redirect(302, resolution.to);
       const htmlPath = path.join(repoRoot, 'src/client/index.html');
       let html = await fs.promises.readFile(htmlPath, 'utf-8');
@@ -226,7 +237,7 @@ function mountProd(app: Express, deps: SpaDeps) {
     if (req.originalUrl.startsWith('/api') || req.originalUrl.startsWith('/ws')) return next();
     try {
       const urlPath = (req.originalUrl ?? '/').split('?')[0]!;
-      const resolution = resolveSpaRoute(deps.registry, deps.workspace, urlPath);
+      const resolution = resolveSpaRoute(deps.registry, deps.workspace, urlPath, deps.projectTypes);
       if (resolution.kind === 'redirect') return res.redirect(302, resolution.to);
       const raw = injectImportMap(fs.readFileSync(path.join(clientDist, 'index.html'), 'utf-8'));
       res
@@ -697,7 +708,7 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // 2.1.58 (M31 `m31ctx001`): no project is built before listen — fail-fast of
   // a broken project config at process start is given up deliberately.
 
-  const spaDeps = { registry, workspace, startCwd: cwd };
+  const spaDeps: SpaDeps = { registry, workspace, projectTypes, startCwd: cwd };
   const closeAssets = mode === 'dev' ? await mountDevVite(app, spaDeps) : mountProd(app, spaDeps);
 
   runnerHosts.start();

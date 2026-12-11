@@ -887,13 +887,22 @@ export class WorkspaceRegistry {
     });
   }
 
-  touchLastOpened(wsName: string, projectId?: string): void {
+  /**
+   * Stamps an open of the workspace and, given `projectId`, of that project.
+   * `projectType` (M31 `yj7fa9ph`) sets only that type's key of
+   * `lastOpenedProjectByType`; other keys stay. The caller passes a type only
+   * when the project-type registry knows it.
+   */
+  touchLastOpened(wsName: string, projectId?: string, projectType?: string): void {
     this.withLock((data) => {
       const ws = data.workspaces.find((w) => w.name === wsName);
       if (!ws) return null;
       ws.lastOpened = nowIso();
       if (projectId) {
         ws.lastOpenedProject = projectId;
+        if (projectType) {
+          ws.lastOpenedProjectByType = { ...(ws.lastOpenedProjectByType ?? {}), [projectType]: projectId };
+        }
         const p = ws.projects?.find((x) => x.id === projectId);
         if (p) p.lastOpened = nowIso();
       }

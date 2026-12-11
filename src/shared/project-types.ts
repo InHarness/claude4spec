@@ -2,8 +2,9 @@
  * 2.1.77 (M57 L4, DTO `project-type-list-response`): the answer of
  * `GET /api/workspace/project-types` — the project-type registry in registry
  * order (2.1.86: ascending by each entry's position), for the type cards of the
- * create-project page and the type groups of the project lists (their headers
- * and their order). It carries descriptive data only: neither the prompt
+ * create-project page, the type groups of the project lists (their headers
+ * and their order) and (2.1.150) the type rail's buttons (icon, rail label and
+ * order). It carries descriptive data only: neither the prompt
  * description, nor the capability set, nor the position — the array order is
  * the only carrier of the order, and the client keeps it as it comes.
  */
@@ -14,6 +15,14 @@ export interface ProjectTypeCard {
   name: string;
   /** The description for the user, in English. */
   description: string;
+  /**
+   * 2.1.150: the name of a `lucide-react` icon component, PascalCase. The
+   * server does not validate it; the client draws an unknown name as a neutral
+   * icon.
+   */
+  icon: string;
+  /** 2.1.150: the rail label, a short English literal of at most 10 characters. */
+  railLabel: string;
 }
 
 export interface ProjectTypeListResponse {
