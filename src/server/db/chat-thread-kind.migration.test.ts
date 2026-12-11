@@ -140,12 +140,20 @@ describe('chat_thread thread kinds (067)', () => {
     expect(column(db, 'thread_kind')).toBeUndefined();
 
     // 2.1.115: 068 (drop of `implementation_pin`) follows 067 in the same batch; 069 (repair) is a no-op here.
-    expect(runMigrations(db)).toEqual(['067_chat_thread_kind', '068_chat_thread_drop_implementation_pin', '069_chat_thread_kind_repair']);
+    // 2.1.142: 070 drops `remote_session`; M05: 071 appends `last_settled_at`.
+    expect(runMigrations(db)).toEqual([
+      '067_chat_thread_kind',
+      '068_chat_thread_drop_implementation_pin',
+      '069_chat_thread_kind_repair',
+      '070_drop_remote_session',
+      '071_chat_thread_read_state',
+    ]);
 
     expect(columns(db).map((c) => c.name)).toEqual([
       ...before.filter((n) => n !== 'implementation_pin'),
       'thread_kind',
       'workflow_run_pin',
+      'last_settled_at',
     ]);
     expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
     expect(foreignKeys(db)).toEqual(fksBefore);

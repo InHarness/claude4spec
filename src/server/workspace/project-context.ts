@@ -152,6 +152,7 @@ import { getPath } from '../settings/field-registry.js';
 import { gitToplevelSync } from './project-repo.js';
 import {
   createWorkflowThread,
+  markWorkflowThreadSettled,
   openThreadAndRunTurn,
   type OpenThreadAndRunTurnInput,
   type OpenThreadAndRunTurnResult,
@@ -866,7 +867,25 @@ async function buildInner(
   // `/api/workspace/remote-account`, mounted once by the server, not here.
   // `activeAdapters` (wyzej w tym pliku) jest jedynym zrodlem prawdy dla trzech rzeczy:
   // istnienia bufora replay, kodu odpowiedzi live-join (200 vs 404) i pola `isLive` na DTO.
-  const chatService = new ChatService(db.handle, (threadId) => activeAdapters.has(threadId));
+  // M05 (`jipknzy0`): `awaitingInput` of a list row — a `pendingInputs` entry
+  // registered for the request of the thread's live turn (`PendingInput` carries
+  // the request id, not the thread id). No live turn ⇒ no pending question.
+  const isThreadAwaitingInput = (threadId: string): boolean => {
+    const requestId = activeAdapters.get(threadId)?.requestId;
+    if (requestId === undefined) return false;
+    for (const pending of pendingInputs.values()) {
+      if (pending.requestIdsForRequest === requestId) return true;
+    }
+    return false;
+  };
+  const chatService = new ChatService(
+    db.handle,
+    (threadId) => activeAdapters.has(threadId),
+    isThreadAwaitingInput,
+  );
+  // M05 (`h0bp59vl`), M49 (`7xmafzkd`): `thread:changed` of a top-level thread
+  // (created / updated / deleted) goes to this project's room.
+  chatService.setThreadAnnouncer((threadId, change) => ws.broadcast({ kind: 'thread:changed', threadId, change }));
   // M05 0.1.62: user's own ANTHROPIC API key (single-row, encrypted at-rest).
   const agentCredentialService = new AgentCredentialService(db.handle);
   // Orphan cleanup: rowsy chat_message.status='streaming' pozostale po crashu poprzedniego
@@ -2500,6 +2519,8 @@ async function buildInner(
               create: (input) => createWorkflowThread(chatService, input),
               // The checkpoint: a deleted workflow thread ends the loop.
               exists: (threadId) => chatService.getThreadMeta(threadId) !== null,
+              // M05 `64bwom2r`: the run left `running` — settle its thread and announce `turn-settled`.
+              markSettled: (threadId) => markWorkflowThreadSettled(chatService, threadId),
             },
             // `stop_workflow`: the turn in progress of the run's sub-thread is aborted.
             abortSubThreadTurns: (workflowThreadId) => abortChildTurns(activeAdapters, pendingInputs, workflowThreadId),

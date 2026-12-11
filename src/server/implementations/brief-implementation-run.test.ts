@@ -199,7 +199,7 @@ function deps(scripts: Record<string, AgentScript>, exits: number[] = [0]): Work
   return {
     results,
     memory: new WorkflowLoopMemory(),
-    workflowThreads: { findByRunPath: () => null, create: () => 'wf-thread' },
+    workflowThreads: { findByRunPath: () => null, create: () => 'wf-thread', markSettled: () => {} },
     log: (message) => logs.push(message),
     runCheck: stubRunner(exits),
     runTurn: async (input): Promise<OpenThreadAndRunTurnResult> => {
@@ -340,7 +340,7 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     expect(fixer).toContain('error TS2304');
     expect(verifier).toContain('`scope: waves[0]/units[0]`');
     expect(reviewer).toContain('`scope: waves[0]/units[0]`');
-    expect(auditor).toContain('Briefu nie oznaczasz.');
+    expect(auditor).toContain('Briefu nie oznaczasz; flaga to nie brak.');
     expect(finalize).toContain(`Wywołaj \`mark_brief_implemented\` dla briefu \`${BRIEF_PATH}\`.`);
     // Only finalize is told to call mark_brief_implemented.
     for (const p of [p1!, p2!, fixer!]) expect(p).toContain('Nie wołasz `mark_brief_implemented`.');

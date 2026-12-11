@@ -1,9 +1,9 @@
-import type { ChatPlanPosture } from '../../shared/entities.js';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react';
+import type { ChatPlanPosture, ChatThreadMeta } from '../../shared/entities.js';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, apiFetch } from '../lib/api-core.js';
 import { useMatches, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { Send, Square, X, Plus, MessageSquare, ChevronDown, FileText, FileWarning, Cpu, Trash2, ClipboardList, Clock, Loader2, CornerUpLeft } from 'lucide-react';
+import { Send, Square, X, Plus, MessageSquare, ChevronDown, FileText, FileWarning, Cpu, Trash2, ClipboardList, Clock, Loader2, CornerUpLeft, ArrowLeft } from 'lucide-react';
 import { batchToolBlocks } from '@inharness-ai/agent-chat';
 import { CHAT_MIN_WIDTH, useChatStore, configToThinking, type ChatModel, type ChatThinking } from '../state/chat.js';
 import { usePersistedState, projectKey } from '../state/persisted.js';
@@ -31,6 +31,8 @@ import { encodePatchPath } from '../lib/patches-api.js';
 import { StreamingBubble, streamingBubbleVisible } from './StreamingBubble.js';
 import { chatConfigApi, type ChatModelInfo, type SessionResumeConstraint } from '../lib/api.js';
 import { threadKindContribution } from './threadKindContributions.js';
+import { groupThreadsByDate } from './threadListGroups.js';
+import { THREAD_CHANGED_EVENT, type ThreadChangedDetail } from './useThreadList.js';
 
 const NEW_THREAD_DRAFT_KEY = '__new__';
 
@@ -72,12 +74,14 @@ export function ChatOverlay() {
   const chatOpen = useChatStore((s) => s.chatOpen);
   const chatWidth = useChatStore((s) => s.chatWidth);
   const chatThreadId = useChatStore((s) => s.chatThreadId);
+  const chatScreen = useChatStore((s) => s.chatScreen);
   const annotations = useChatStore((s) => s.annotations);
   const storeModel = useChatStore((s) => s.model);
   const storeThinking = useChatStore((s) => s.thinking);
   const setChatOpen = useChatStore((s) => s.setChatOpen);
   const setChatWidth = useChatStore((s) => s.setChatWidth);
   const setChatThreadId = useChatStore((s) => s.setChatThreadId);
+  const openThreadList = useChatStore((s) => s.openThreadList);
   const setModel = useChatStore((s) => s.setModel);
   const setThinking = useChatStore((s) => s.setThinking);
   const clearAnnotations = useChatStore((s) => s.clearAnnotations);
@@ -112,7 +116,6 @@ export function ChatOverlay() {
   const pendingPrefillRef = useRef<{ prompt: string; at: number } | null>(null);
 
   const [hasInput, setHasInput] = useState(false);
-  const [threadsOpen, setThreadsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [planMode, setPlanMode] = useState(false);
   const [systemPromptViewOpen, setSystemPromptViewOpen] = useState(false);
@@ -145,9 +148,12 @@ export function ChatOverlay() {
     [setChatThreadId],
   );
 
+  // M53 (`oo8qeekf`): a stale chatThreadId (detail read answers 404 — e.g. a reset
+  // database under the same project scope) heals itself: the thread is dropped and
+  // the overlay opens the thread list.
   const onThreadMissing = useCallback(() => {
-    setChatThreadId(null);
-  }, [setChatThreadId]);
+    useChatStore.setState({ chatThreadId: null, chatScreen: 'list' });
+  }, []);
 
   // M53 (D4): when the queue is cleared (Stop/abort/clear), restore the texts
   // into the composer. `@path.md` mentions re-parse via PageRefNode input rules.
@@ -323,10 +329,10 @@ export function ChatOverlay() {
 
   // Reset trybu podgladu i cache przy switchu watku — snapshot jest per-thread,
   // wiec po zmianie threadId stary cache jest niewazny i toggle musi sie zamknac.
-  // useThreadList trzyma local useState (nie React Query) — gdy ktos z zewnatrz
-  // (np. PlansListPage → /create-thread) zmieni chatThreadId na nowo utworzony watek,
-  // nasza kopia listy nie wie o nim. Refresh wyciaga swieze dane z /api/threads,
-  // co odblokowuje render naglowka (title, plan icon).
+  // Gdy ktos z zewnatrz (np. PlansListPage → /create-thread) zmieni chatThreadId
+  // na nowo utworzony watek, zanim `thread:changed` odswiezy liste, refresh
+  // (invalidacja ['threads']) wyciaga swieze dane z /api/threads, co odblokowuje
+  // render naglowka (title, plan icon).
   const refreshThreads = threadList.refresh;
   useEffect(() => {
     setSystemPromptViewOpen(false);
@@ -334,6 +340,38 @@ export function ChatOverlay() {
     setSystemPromptLoading(false);
     if (chatThreadId) void refreshThreads();
   }, [chatThreadId, refreshThreads]);
+
+  // M53 (`2xghiewo` „Przeczytanie”), M05 (`7jn1p21d`): the thread is read while it
+  // is visible — overlay open, thread screen, browser tab visible. Marked on
+  // entering the thread, on the tab coming back to visibility, and on a
+  // `thread:changed { change: 'turn-settled' }` of this thread, so a turn that
+  // settles in the watched thread lights no unread dot. A child thread has no
+  // list row (the route answers 404), so it is not marked — and the target waits
+  // until the thread is resolved (list row or GET /api/threads/:id meta), since a
+  // child arrives only through the async meta and would otherwise be marked once.
+  const markRead = threadList.markRead;
+  const readTargetId =
+    chatOpen && chatScreen === 'thread' && chatThreadId && activeThread && !isChildThread ? chatThreadId : null;
+  useEffect(() => {
+    if (!readTargetId) return;
+    const markIfVisible = () => {
+      // Best-effort: a failed mark is retried by the next trigger (enter, tab
+      // focus, turn-settled), so the rejection is swallowed here.
+      if (document.visibilityState === 'visible') markRead(readTargetId).catch(() => {});
+    };
+    markIfVisible();
+    const onVisibility = () => markIfVisible();
+    const onThreadChanged = (e: Event) => {
+      const detail = (e as CustomEvent<ThreadChangedDetail>).detail;
+      if (detail?.threadId === readTargetId && detail.change === 'turn-settled') markIfVisible();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener(THREAD_CHANGED_EVENT, onThreadChanged);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener(THREAD_CHANGED_EVENT, onThreadChanged);
+    };
+  }, [readTargetId, markRead]);
 
   // Restore draft wpisanego promptu z localStorage przy zmianie watku.
   // Klucz `__new__` dla `chatThreadId === null`. Anulujemy in-flight save z poprzedniego watku,
@@ -590,8 +628,17 @@ export function ChatOverlay() {
   const handleCreateThread = useCallback(async () => {
     const t = await threadList.createThread();
     if (t) setChatThreadId(t.id);
-    setThreadsOpen(false);
   }, [threadList, setChatThreadId]);
+
+  // M53 (`2xghiewo` „Usunięcie”): deleting a thread from the list leaves the list
+  // screen — the active thread's id is dropped without switching to the thread screen.
+  const handleDeleteThread = useCallback(
+    async (id: string) => {
+      await threadList.deleteThread(id);
+      if (useChatStore.getState().chatThreadId === id) useChatStore.setState({ chatThreadId: null });
+    },
+    [threadList],
+  );
 
   const onResizeDrag = useCallback(
     (x: number) => {
@@ -624,32 +671,47 @@ export function ChatOverlay() {
         {/* 2.1.28 (M53 rehyxchp): the chat-aware EditorBridge — chips in the
             message tree call the editorBridge singleton, which reaches it. */}
         <ChatEditorBridgeProvider>
+        {chatScreen === 'list' ? (
+          <ThreadListScreen
+            threads={threadList.threads}
+            activeId={chatThreadId}
+            loading={threadList.loading}
+            hasMore={threadList.hasMore}
+            loadingMore={threadList.loadingMore}
+            onSelect={(id) => setChatThreadId(id)}
+            onCreate={() => void handleCreateThread()}
+            onDelete={(id) => void handleDeleteThread(id)}
+            onLoadMore={() => void threadList.loadMore()}
+            onClose={() => setChatOpen(false)}
+          />
+        ) : (
+        <>
         {/* Header */}
         <div
           className="flex items-center gap-1 px-2.5 py-2 relative"
           style={{ borderBottom: '1px solid var(--c-hair)' }}
         >
-          {parentThreadId != null && (
+          {/* M53 (`wraq0g4h`): a top-level thread of any kind (and the new-thread
+              state) goes back to the thread list; a child thread back to its parent. */}
+          {parentThreadId != null ? (
             <IconBtn
               icon={CornerUpLeft}
               title="Back to parent"
-              onClick={() => {
-                setThreadsOpen(false);
-                setChatThreadId(parentThreadId);
-              }}
+              onClick={() => setChatThreadId(parentThreadId)}
             />
+          ) : (
+            <IconBtn icon={ArrowLeft} title="Back to thread list" onClick={openThreadList} />
           )}
-          <button
-            onClick={() => setThreadsOpen((o) => !o)}
-            className="flex-1 flex items-center gap-1.5 px-2 py-1 rounded-md text-left min-w-0 btn-ghost"
-            title="Switch thread"
+          <div
+            data-thread-title=""
+            className="flex-1 flex items-center gap-1.5 px-2 py-1 min-w-0"
+            title={activeTitle}
           >
             <MessageSquare size={12} />
             <span className="text-[12.5px] font-medium truncate flex-1" style={{ color: 'var(--c-ink)' }}>
               {activeTitle}
             </span>
-            <ChevronDown size={11} />
-          </button>
+          </div>
           <UsageBadge
             usage={usage}
             contextSize={contextSize}
@@ -683,25 +745,6 @@ export function ChatOverlay() {
           </span>
           <IconBtn icon={Plus} title="New conversation" onClick={handleCreateThread} />
           <IconBtn icon={X} title="Close chat" onClick={() => setChatOpen(false)} />
-          {threadsOpen && (
-            <ThreadDropdown
-              threads={threadList.threads}
-              activeId={chatThreadId}
-              hasMore={threadList.hasMore}
-              loadingMore={threadList.loadingMore}
-              onSelect={(id) => {
-                setChatThreadId(id);
-                setThreadsOpen(false);
-              }}
-              onCreate={handleCreateThread}
-              onDelete={async (id) => {
-                await threadList.deleteThread(id);
-                if (id === chatThreadId) setChatThreadId(null);
-              }}
-              onLoadMore={threadList.loadMore}
-              onClose={() => setThreadsOpen(false)}
-            />
-          )}
         </div>
 
         {/* M53 (`9fg6yjcp`): the composition below the header is the `agent` kind's;
@@ -1048,6 +1091,8 @@ export function ChatOverlay() {
         )}
         </>
         )}
+        </>
+        )}
         </ChatEditorBridgeProvider>
       </aside>
     </div>
@@ -1077,11 +1122,12 @@ function IconBtn({
   );
 }
 
-// --- Thread dropdown (absolute floating) ---
+// --- Thread list screen (fills the overlay) ---
 
-interface ThreadDropdownProps {
-  threads: import('../../shared/entities.js').ChatThreadMeta[];
+interface ThreadListScreenProps {
+  threads: ChatThreadMeta[];
   activeId: string | null;
+  loading: boolean;
   hasMore: boolean;
   loadingMore: boolean;
   onSelect(id: string): void;
@@ -1091,111 +1137,109 @@ interface ThreadDropdownProps {
   onClose(): void;
 }
 
-function ThreadDropdown({ threads, activeId, hasMore, loadingMore, onSelect, onCreate, onDelete, onLoadMore, onClose }: ThreadDropdownProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
-    };
-    window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
-  }, [onClose]);
+/** Distance from the list's bottom (px) at which the next page is pulled. */
+const LOAD_MORE_AT_PX = 120;
+
+/**
+ * M53 (`2xghiewo`): the thread list screen — fills the overlay; a header with the
+ * title and „New conversation”, rows of every loaded page under light date-group
+ * headers (one header per group, however many pages it spans), further pages
+ * pulled on scroll, and „No previous conversations” with „Start new” when empty.
+ */
+function ThreadListScreen({
+  threads,
+  activeId,
+  loading,
+  hasMore,
+  loadingMore,
+  onSelect,
+  onCreate,
+  onDelete,
+  onLoadMore,
+  onClose,
+}: ThreadListScreenProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   // Infinite scroll: fetch the next page when scrolled near the bottom. useThreadList
-  // serializes/guards loadMore, so firing on every qualifying scroll event is safe.
-  const onScroll = (e: UIEvent<HTMLDivElement>) => {
-    if (!hasMore) return;
-    const el = e.currentTarget;
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) onLoadMore();
-  };
+  // guards loadMore (one page at a time, never over a refetch), so firing on every
+  // qualifying scroll event is safe.
+  const maybeLoadMore = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || !hasMore || loadingMore) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < LOAD_MORE_AT_PX) onLoadMore();
+  }, [hasMore, loadingMore, onLoadMore]);
 
   // M53 (`wraq0g4h`): the list holds top-level threads of every kind — the list
   // route does not return child threads; a stray one is not shown either.
-  const rows = threads.filter((t) => t.parentThreadId == null);
+  const rows = useMemo(() => threads.filter((t) => t.parentThreadId == null), [threads]);
+  const groups = useMemo(() => groupThreadsByDate(rows), [rows]);
+
+  // A first page shorter than the viewport leaves nothing to scroll: keep pulling
+  // pages until the list overflows or there are none left.
+  useEffect(() => {
+    maybeLoadMore();
+  }, [rows.length, maybeLoadMore]);
 
   return (
-    <div
-      ref={ref}
-      className="absolute z-30 rounded-lg shadow-xl"
-      style={{
-        top: 40,
-        left: 12,
-        width: 320,
-        background: 'var(--c-card)',
-        border: '1px solid var(--c-hair-strong)',
-      }}
-    >
+    <div data-thread-list-screen="" className="flex-1 flex flex-col min-h-0">
       <div
-        className="p-2 flex items-center gap-2"
+        className="flex items-center gap-1 px-2.5 py-2"
         style={{ borderBottom: '1px solid var(--c-hair)' }}
       >
+        <span
+          className="flex-1 px-2 py-1 text-[12.5px] font-medium truncate"
+          style={{ color: 'var(--c-ink)' }}
+        >
+          Conversations
+        </span>
         <button
           onClick={onCreate}
-          className="flex-1 flex items-center gap-1.5 px-2 py-1 rounded-md text-[12px] font-medium"
+          title="New conversation"
+          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[12px] font-medium"
           style={{ background: 'var(--c-accent)', color: '#fff' }}
         >
           <Plus size={12} /> New conversation
         </button>
+        <IconBtn icon={X} title="Close chat" onClick={onClose} />
       </div>
-      <div className="max-h-80 overflow-auto nice-scroll py-1" onScroll={onScroll}>
-        {rows.length === 0 && (
-          <div className="px-3 py-3 text-[12px] flex items-center gap-2" style={{ color: 'var(--c-muted)' }}>
-            <span className="flex-1">No previous conversations</span>
+      <div
+        ref={scrollRef}
+        data-thread-list=""
+        className="flex-1 min-h-0 overflow-auto nice-scroll py-1"
+        onScroll={maybeLoadMore}
+      >
+        {rows.length === 0 && !loading && (
+          <div
+            data-thread-list-empty=""
+            className="px-3 py-6 text-[12.5px] flex flex-col items-center gap-2"
+            style={{ color: 'var(--c-muted)' }}
+          >
+            <span>No previous conversations</span>
             <button onClick={onCreate} className="hover:underline" style={{ color: 'var(--c-accent)' }}>
               Start new
             </button>
           </div>
         )}
-        {rows.map((t) => {
-          const active = t.id === activeId;
-          // A row of a kind other than `agent` gets the decoration its kind's module
-          // contributes next to the title; without one it looks like a conversation row.
-          const RowDecoration = threadKindContribution(t.kind ?? 'agent')?.RowDecoration ?? null;
-          return (
+        {groups.map((g) => (
+          <div key={g.label} data-thread-group={g.label}>
             <div
-              key={t.id}
-              data-thread-kind={t.kind ?? 'agent'}
-              className="w-full text-left px-3 py-2 flex items-start gap-2 transition"
-              style={{ background: active ? 'var(--c-accent-soft)' : 'transparent' }}
+              data-thread-group-header=""
+              className="px-3 pt-2.5 pb-1 text-[10.5px] font-mono uppercase tracking-wider"
+              style={{ color: 'var(--c-subtle)' }}
             >
-              <MessageSquare size={12} style={{ color: 'var(--c-muted)', marginTop: 2 }} />
-              <button onClick={() => onSelect(t.id)} className="flex-1 min-w-0 text-left">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <div
-                    className="text-[12.5px] truncate"
-                    style={{ fontWeight: active ? 600 : 500, color: 'var(--c-ink)' }}
-                  >
-                    {t.title ?? '(untitled)'}
-                  </div>
-                  {RowDecoration && <RowDecoration thread={t} />}
-                </div>
-                <div
-                  className="text-[10.5px] font-mono flex items-center gap-2"
-                  style={{ color: 'var(--c-subtle)' }}
-                >
-                  <span>{relative(t.updatedAt)}</span>
-                  <span>·</span>
-                  <span>{t.messageCount} msgs</span>
-                </div>
-              </button>
-              <button
-                onClick={async (e) => {
-                  e.stopPropagation();
-                  const ok = await confirmDestructive('thread-delete', {
-                    title: 'Delete conversation?',
-                    body: `Delete "${t.title ?? t.id}"? Message history cannot be recovered.`,
-                    confirmLabel: 'Delete',
-                  });
-                  if (ok) onDelete(t.id);
-                }}
-                className="p-0.5 opacity-60 hover:opacity-100"
-                title="Delete thread"
-              >
-                <Trash2 size={11} />
-              </button>
+              {g.label}
             </div>
-          );
-        })}
+            {g.threads.map((t) => (
+              <ThreadListRow
+                key={t.id}
+                thread={t}
+                active={t.id === activeId}
+                onSelect={onSelect}
+                onDelete={onDelete}
+              />
+            ))}
+          </div>
+        ))}
         {loadingMore && (
           <div
             className="flex items-center justify-center gap-2 px-3 py-2 text-[11px]"
@@ -1206,6 +1250,108 @@ function ThreadDropdown({ threads, activeId, hasMore, loadingMore, onSelect, onC
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function ThreadListRow({
+  thread: t,
+  active,
+  onSelect,
+  onDelete,
+}: {
+  thread: ChatThreadMeta;
+  active: boolean;
+  onSelect(id: string): void;
+  onDelete(id: string): void;
+}) {
+  // A row of a kind other than `agent` gets the decoration its kind's module
+  // contributes next to the title; without one it looks like a conversation row.
+  const RowDecoration = threadKindContribution(t.kind ?? 'agent')?.RowDecoration ?? null;
+  return (
+    <div
+      data-thread-kind={t.kind ?? 'agent'}
+      data-thread-row={t.id}
+      data-active={active ? 'true' : undefined}
+      className="w-full text-left px-3 py-2 flex items-start gap-2 transition"
+      style={{ background: active ? 'var(--c-accent-soft)' : 'transparent' }}
+    >
+      <MessageSquare size={12} style={{ color: 'var(--c-muted)', marginTop: 2 }} />
+      <button onClick={() => onSelect(t.id)} className="flex-1 min-w-0 text-left">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <div
+            className="text-[12.5px] truncate"
+            style={{ fontWeight: active ? 600 : 500, color: 'var(--c-ink)' }}
+          >
+            {t.title ?? '(untitled)'}
+          </div>
+          {RowDecoration && <RowDecoration thread={t} />}
+          {t.planMode && (
+            <span
+              data-thread-row-plan=""
+              className="shrink-0 px-1 rounded text-[9.5px] font-mono uppercase tracking-wider"
+              style={{ background: 'var(--c-accent-soft)', color: 'var(--c-accent)' }}
+            >
+              Plan
+            </span>
+          )}
+          {t.awaitingInput ? (
+            <span
+              data-thread-row-needs-input=""
+              className="shrink-0 px-1 rounded text-[9.5px] font-mono"
+              style={{ background: 'var(--c-yellow)', color: 'var(--c-yellow-ink)' }}
+            >
+              needs input
+            </span>
+          ) : (
+            t.isLive && (
+              <span data-thread-row-live="" className="shrink-0 inline-flex" title="Working">
+                <Loader2 size={10} className="animate-spin" style={{ color: 'var(--c-accent)' }} />
+              </span>
+            )
+          )}
+          {t.hasUnread && (
+            <span
+              data-thread-row-unread=""
+              className="shrink-0 ml-auto rounded-full"
+              title="Unread"
+              style={{ width: 6, height: 6, background: 'var(--c-accent)' }}
+            />
+          )}
+        </div>
+        <div
+          className="text-[10.5px] font-mono flex items-center gap-2 min-w-0"
+          style={{ color: 'var(--c-subtle)' }}
+        >
+          <span>{relative(t.updatedAt)}</span>
+          <span>·</span>
+          <span>{t.messageCount} msgs</span>
+          {t.planPath && (
+            <>
+              <span>·</span>
+              {/* The pointer has no FK — the file may be gone; the row shows just its name. */}
+              <span data-thread-row-plan-path="" className="truncate" title={t.planPath} style={{ color: 'var(--c-muted)' }}>
+                {planFileName(t.planPath)}
+              </span>
+            </>
+          )}
+        </div>
+      </button>
+      <button
+        onClick={async (e) => {
+          e.stopPropagation();
+          const ok = await confirmDestructive('thread-delete', {
+            title: 'Delete conversation?',
+            body: `Delete "${t.title ?? t.id}"? Message history cannot be recovered.`,
+            confirmLabel: 'Delete',
+          });
+          if (ok) onDelete(t.id);
+        }}
+        className="p-0.5 opacity-60 hover:opacity-100"
+        title="Delete thread"
+      >
+        <Trash2 size={11} />
+      </button>
     </div>
   );
 }
@@ -1476,6 +1622,12 @@ function ModelSettingsPopover({ models, defaultModel, model, setModel, thinking,
 }
 
 // --- Helpers ---
+
+/** The file name of a plan pointer (`plans`-root-relative path). */
+function planFileName(planPath: string): string {
+  const parts = planPath.split('/');
+  return parts[parts.length - 1] || planPath;
+}
 
 function relative(isoDate: string): string {
   const d = new Date(isoDate).getTime();

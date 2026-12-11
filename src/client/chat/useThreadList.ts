@@ -1,80 +1,107 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useMemo } from 'react';
+import { useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { apiFetch } from '../lib/api-core.js';
-import type { ChatThreadMeta } from '../../shared/entities.js';
+import type { ChatThreadMeta, ThreadReadState } from '../../shared/entities.js';
+import type { ThreadChange, WsEvent } from '../../shared/types.js';
 
 interface Envelope<T> {
   data: T;
 }
 
-const PAGE_SIZE = 20;
+/** M53 (`2xghiewo`): the list loads 20 rows first and pulls further pages on scroll. */
+export const THREAD_LIST_PAGE_SIZE = 20;
+
+/**
+ * M53 (`2xghiewo`) — the TanStack key of the thread list (`GET /api/threads`).
+ * Every writer that changes the list invalidates this prefix; the WS watcher
+ * does it on each `thread:changed` (M49 `7xmafzkd`).
+ */
+export const THREAD_LIST_KEY = ['threads'] as const;
+
+/**
+ * M49 (`7xmafzkd`), M53 (`2xghiewo` „Odświeżenie na żywo”): the keys a WS event
+ * invalidates for the thread list — `['threads']` on every `thread:changed`,
+ * whatever its `change`, nothing for any other event.
+ */
+export function threadListInvalidationFor(event: WsEvent): ReadonlyArray<readonly unknown[]> {
+  return event.kind === 'thread:changed' ? [THREAD_LIST_KEY] : [];
+}
+
+/**
+ * M53 (`2xghiewo` „Przeczytanie”): the window event the WS watcher re-dispatches
+ * for every `thread:changed`, so the overlay can mark the thread it shows read
+ * when that thread's turn settles. Detail: `{ threadId, change }`.
+ */
+export const THREAD_CHANGED_EVENT = 'c4s:thread-changed';
+
+export interface ThreadChangedDetail {
+  threadId: string;
+  change: ThreadChange;
+}
+
+/** Re-dispatch a `thread:changed` WS event as {@link THREAD_CHANGED_EVENT}; any other event is ignored. */
+export function announceThreadChanged(event: WsEvent): void {
+  if (event.kind !== 'thread:changed') return;
+  window.dispatchEvent(
+    new CustomEvent<ThreadChangedDetail>(THREAD_CHANGED_EVENT, { detail: { threadId: event.threadId, change: event.change } }),
+  );
+}
+
+/** Rows of every loaded page, in page order, each thread once (first occurrence wins). */
+export function flattenThreadPages(pages: ReadonlyArray<ReadonlyArray<ChatThreadMeta>>): ChatThreadMeta[] {
+  const seen = new Set<string>();
+  const rows: ChatThreadMeta[] = [];
+  for (const page of pages) {
+    for (const t of page) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      rows.push(t);
+    }
+  }
+  return rows;
+}
+
+/**
+ * Offset of the next page, or `undefined` once the last page came back short.
+ * The offset counts raw rows of the loaded pages (not the deduped list): a row
+ * shifted onto the next page by a newer thread is skipped by the dedupe, not
+ * re-fetched forever.
+ */
+export function nextThreadPageOffset(
+  lastPage: ReadonlyArray<ChatThreadMeta>,
+  allPages: ReadonlyArray<ReadonlyArray<ChatThreadMeta>>,
+): number | undefined {
+  if (lastPage.length < THREAD_LIST_PAGE_SIZE) return undefined;
+  return allPages.reduce((n, p) => n + p.length, 0);
+}
 
 export function useThreadList(serverUrl = '') {
-  const [threads, setThreads] = useState<ChatThreadMeta[]>([]);
-  const [loading, setLoading] = useState(false);
-  // "more pages exist" — inferred from the last page being full (data.length === PAGE_SIZE).
-  const [hasMore, setHasMore] = useState(true);
-  // Reactive flag for the dropdown's bottom spinner while a next page is fetching.
-  const [loadingMore, setLoadingMore] = useState(false);
-  // In-flight dedup: concurrent callers (a single shared instance still gets its
-  // mount effect double-invoked under StrictMode, plus overlapping refresh effects)
-  // share one request instead of each firing its own GET /api/threads.
-  const inFlight = useRef<Promise<void> | null>(null);
-  // Number of loaded rows == next offset. Kept in a ref so loadMore reads it
-  // without a stale closure and without re-creating the callback each render.
-  const countRef = useRef(0);
-  // Synchronous concurrency guard (the state above is for rendering only).
-  const loadingMoreRef = useRef(false);
+  const qc = useQueryClient();
 
-  const fetchPage = useCallback(
-    async (offset: number): Promise<ChatThreadMeta[]> => {
-      const res = await apiFetch(`${serverUrl}/api/threads?limit=${PAGE_SIZE}&offset=${offset}`);
+  const query = useInfiniteQuery({
+    queryKey: THREAD_LIST_KEY,
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }): Promise<ChatThreadMeta[]> => {
+      const res = await apiFetch(`${serverUrl}/api/threads?limit=${THREAD_LIST_PAGE_SIZE}&offset=${pageParam}`);
       if (!res.ok) return [];
       const body = (await res.json()) as Envelope<ChatThreadMeta[]>;
       return body.data ?? [];
     },
-    [serverUrl],
-  );
+    getNextPageParam: (lastPage, allPages) => nextThreadPageOffset(lastPage, allPages),
+  });
 
-  // Reload page 0 (replaces the list). Deduped: collapses the burst of mount/effect
-  // calls into one request. A real invalidation (create/delete/rename) is a fresh call.
-  const refresh = useCallback(() => {
-    if (inFlight.current) return inFlight.current;
-    setLoading(true);
-    const run = (async () => {
-      try {
-        const page = await fetchPage(0);
-        setThreads(page);
-        countRef.current = page.length;
-        setHasMore(page.length === PAGE_SIZE);
-      } finally {
-        setLoading(false);
-        inFlight.current = null;
-      }
-    })();
-    inFlight.current = run;
-    return run;
-  }, [fetchPage]);
+  const pages = query.data?.pages;
+  const threads = useMemo(() => flattenThreadPages(pages ?? []), [pages]);
 
-  // Append the next page (infinite scroll). Serialized via loadingMore; skipped
-  // while a page-0 refresh is in flight (it would reset the offset anyway).
+  // Re-read the list (every loaded page). Resolves once the refetch settled.
+  const refresh = useCallback(() => qc.invalidateQueries({ queryKey: THREAD_LIST_KEY }), [qc]);
+
+  const { hasNextPage, isFetching, isFetchingNextPage, fetchNextPage } = query;
+  // Infinite scroll: one next page at a time, never over a running refetch.
   const loadMore = useCallback(async () => {
-    if (loadingMoreRef.current || inFlight.current || !hasMore) return;
-    loadingMoreRef.current = true;
-    setLoadingMore(true);
-    try {
-      const page = await fetchPage(countRef.current);
-      setThreads((prev) => {
-        const seen = new Set(prev.map((t) => t.id));
-        const merged = [...prev, ...page.filter((t) => !seen.has(t.id))];
-        countRef.current = merged.length;
-        return merged;
-      });
-      setHasMore(page.length === PAGE_SIZE);
-    } finally {
-      loadingMoreRef.current = false;
-      setLoadingMore(false);
-    }
-  }, [fetchPage, hasMore]);
+    if (!hasNextPage || isFetching) return;
+    await fetchNextPage();
+  }, [hasNextPage, isFetching, fetchNextPage]);
 
   const createThread = useCallback(async (): Promise<ChatThreadMeta | null> => {
     const res = await apiFetch(`${serverUrl}/api/threads`, {
@@ -108,9 +135,36 @@ export function useThreadList(serverUrl = '') {
     [serverUrl, refresh],
   );
 
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  /**
+   * M53 (`2xghiewo` „Przeczytanie”): mark the thread read on the server
+   * (`POST /api/threads/:id/read`). The row's dot goes out at once in the cache;
+   * the `thread:changed { change: 'read' }` the server announces refetches the list.
+   */
+  const markRead = useCallback(
+    async (id: string): Promise<ThreadReadState | null> => {
+      const res = await apiFetch(`${serverUrl}/api/threads/${encodeURIComponent(id)}/read`, { method: 'POST' });
+      if (!res.ok) return null;
+      const body = (await res.json()) as Envelope<ThreadReadState>;
+      qc.setQueryData<InfiniteData<ChatThreadMeta[], number>>(THREAD_LIST_KEY, (prev) =>
+        prev
+          ? { ...prev, pages: prev.pages.map((p) => p.map((t) => (t.id === id && t.hasUnread ? { ...t, hasUnread: false } : t))) }
+          : prev,
+      );
+      return body.data;
+    },
+    [serverUrl, qc],
+  );
 
-  return { threads, loading, hasMore, loadingMore, refresh, loadMore, createThread, deleteThread, renameThread };
+  return {
+    threads,
+    loading: query.isFetching && !isFetchingNextPage,
+    hasMore: hasNextPage,
+    loadingMore: isFetchingNextPage,
+    refresh,
+    loadMore,
+    createThread,
+    deleteThread,
+    renameThread,
+    markRead,
+  };
 }

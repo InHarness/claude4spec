@@ -165,7 +165,7 @@ function deps(over: Partial<WorkflowLoopDeps> = {}): WorkflowLoopDeps {
     registry: new Map([[DECL.workflow.name, DECL]]),
     results: new PendingWorkflowResults(),
     memory: new WorkflowLoopMemory(),
-    workflowThreads: { findByRunPath: () => null, create: () => 'wf-thread' },
+    workflowThreads: { findByRunPath: () => null, create: () => 'wf-thread', markSettled: () => {} },
     runTurn: async () => {
       throw new Error('no turn is expected in this case');
     },

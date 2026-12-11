@@ -98,6 +98,7 @@ function deps(runTurn: WorkflowLoopDeps['runTurn']): WorkflowLoopDeps {
     workflowThreads: {
       findByRunPath: (runPath) => chat.findWorkflowThreadByRunPath(runPath),
       create: (input) => createWorkflowThread(chat, input),
+      markSettled: () => {},
       exists: (threadId) => chat.getThreadMeta(threadId) !== null,
     },
     abortSubThreadTurns: (workflowThreadId) => aborted.push(workflowThreadId),

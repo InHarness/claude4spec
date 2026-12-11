@@ -14,6 +14,7 @@ import { act, createElement, forwardRef, useImperativeHandle } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { ChatThreadMeta } from '../../shared/entities.js';
 import type { ChatConfigResponse } from '../lib/api.js';
+import type { ThreadChange } from '../../shared/types.js';
 
 const composer = vi.hoisted(() => ({
   text: '',
@@ -163,6 +164,7 @@ vi.mock('../ui/events.js', async (importOriginal) => ({
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ChatOverlay, HISTORY_WINDOW } from './ChatOverlay.js';
 import { CHAT_ENDPOINTS } from './useChat.js';
+import { THREAD_CHANGED_EVENT } from './useThreadList.js';
 import { useChatStore } from '../state/chat.js';
 import { contextTypeShellRowsFor } from '../../server/services/chat-context.js';
 
@@ -213,6 +215,8 @@ function thread(over: Partial<ChatThreadMeta> = {}): ChatThreadMeta {
     spawnedByToolUseId: null,
     createdAt: '2026-10-27T10:00:00.000Z',
     updatedAt: '2026-10-27T10:00:00.000Z',
+    awaitingInput: false,
+    hasUnread: false,
     messageCount: 2,
     ...over,
   };
@@ -264,6 +268,11 @@ function threadList(list: ChatThreadMeta[]) {
     }),
     deleteThread: vi.fn(async () => {}),
     renameThread: vi.fn(async () => {}),
+    // Like the real hook: the row's dot goes out in the list once the server took the read.
+    markRead: vi.fn(async (id: string) => {
+      value.threads = value.threads.map((t) => (t.id === id && t.hasUnread ? { ...t, hasUnread: false } : t));
+      return { threadId: id, lastReadAt: '2026-12-10T10:00:00.000Z' };
+    }),
   };
   return value;
 }
@@ -288,6 +297,7 @@ beforeEach(() => {
   api.calls = [];
   useChatStore.setState({
     chatOpen: true,
+    chatScreen: 'thread',
     chatThreadId: 't1',
     annotations: [],
     model: null,
@@ -338,7 +348,46 @@ const openSettings = () => click(byTitle('Model, thinking level, plan mode, cont
 const modelRows = () => buttons().filter((b) => /ctx|No longer offered/.test(b.textContent ?? ''));
 const settingsLabel = () => byTitle('Model, thinking level, plan mode, context settings')!.textContent ?? '';
 
-describe('header — thread list and system prompt preview', () => {
+/** M53 `2xghiewo` — the thread list screen of the overlay. */
+describe('thread list screen', () => {
+  const isoDaysAgo = (days: number, hour = 12) => {
+    const d = new Date();
+    d.setDate(d.getDate() - days);
+    d.setHours(hour, 0, 0, 0);
+    return d.toISOString();
+  };
+  const groupHeaders = () => [...host.querySelectorAll('[data-thread-group-header]')].map((h) => h.textContent);
+
+  it('[ac:ac-overlay-czatu-pokazuje-ekran-listy-wa] the list screen fills the overlay, with "New conversation" in its header, and no thread composition under it', async () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    const list = threads.value as ReturnType<typeof threadList>;
+    render();
+    const screen = host.querySelector('[data-thread-list-screen]');
+    expect(screen).not.toBeNull();
+    expect(screen!.parentElement!.tagName).toBe('ASIDE');
+    expect(host.querySelector('[data-composer]')).toBeNull();
+    expect(host.querySelector('[data-chat-message-list]')).toBeNull();
+    expect(byTitle('Switch thread')).toBeNull();
+    expect(host.textContent).toContain('First thread');
+    await click(byTitle('New conversation'));
+    expect(list.createThread).toHaveBeenCalledTimes(1);
+    // The new thread opens on the thread screen.
+    expect(useChatStore.getState().chatThreadId).toBe('t-new');
+    expect(useChatStore.getState().chatScreen).toBe('thread');
+    expect(host.querySelector('[data-thread-list-screen]')).toBeNull();
+    expect(host.querySelector('[data-composer]')).not.toBeNull();
+  });
+
+  it('[section:2xghiewo] picking a row opens that thread on the thread screen', async () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([thread(), thread({ id: 't2', title: 'Second thread' })]);
+    render();
+    await click(host.querySelector('[data-thread-row="t2"] button'));
+    expect(useChatStore.getState().chatThreadId).toBe('t2');
+    expect(useChatStore.getState().chatScreen).toBe('thread');
+    expect(chat.opts?.threadId).toBe('t2');
+  });
+
   it('[ac:ac-akcja-new-conversation-tworzy-nowy-wa] "New conversation" founds a new thread through createThread and the previous one stays on the list', async () => {
     const list = threads.value as ReturnType<typeof threadList>;
     render();
@@ -346,31 +395,125 @@ describe('header — thread list and system prompt preview', () => {
     expect(list.createThread).toHaveBeenCalledTimes(1);
     expect(list.deleteThread).not.toHaveBeenCalled();
     expect(useChatStore.getState().chatThreadId).toBe('t-new');
-    // The old thread is still listed in the dropdown.
-    rerender();
-    await click(byTitle('Switch thread'));
+    // The old thread is still on the list screen.
+    act(() => useChatStore.getState().openThreadList());
     expect(host.textContent).toContain('First thread');
   });
 
-  it('[ac:ac-custom-threadlistdropdown-w-overlayu] the thread dropdown in the header switches the active thread to the one picked from the list', async () => {
-    threads.value = threadList([thread(), thread({ id: 't2', title: 'Second thread' })]);
+  it('[ac:ac-wiersze-listy-watkow-sa-pogrupowane-p] rows stand under date headers of their last interaction: Today, Yesterday, Previous 7 days, Previous 30 days, then the month', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    const old = new Date(new Date().getFullYear() - 1, 2, 15, 12).toISOString();
+    threads.value = threadList([
+      thread({ id: 'a', title: 'today', updatedAt: isoDaysAgo(0) }),
+      thread({ id: 'b', title: 'yesterday', updatedAt: isoDaysAgo(1) }),
+      thread({ id: 'c', title: 'this week', updatedAt: isoDaysAgo(4) }),
+      thread({ id: 'd', title: 'this month', updatedAt: isoDaysAgo(20) }),
+      thread({ id: 'e', title: 'last year', updatedAt: old }),
+    ]);
     render();
-    await click(byTitle('Switch thread'));
-    await click(byText('Second thread'));
-    expect(useChatStore.getState().chatThreadId).toBe('t2');
-    expect(chat.opts?.threadId).toBe('t2');
+    expect(groupHeaders()).toEqual(['Today', 'Yesterday', 'Previous 7 days', 'Previous 30 days', `March ${new Date().getFullYear() - 1}`]);
+    expect(host.querySelector('[data-thread-group="Yesterday"] [data-thread-row="b"]')).not.toBeNull();
   });
 
-  it('[section:wraq0g4h] an empty thread list says "No previous conversations" and offers "Start new"', async () => {
+  it('[ac:ac-grupa-dat-rozciagnieta-na-dwie-dolado] a date group stretched over two loaded pages has one header', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    const page1 = Array.from({ length: 20 }, (_, i) => thread({ id: `p1-${i}`, title: `p1 ${i}`, updatedAt: isoDaysAgo(0, 20) }));
+    const page2 = Array.from({ length: 3 }, (_, i) => thread({ id: `p2-${i}`, title: `p2 ${i}`, updatedAt: isoDaysAgo(0, 1) }));
+    threads.value = threadList(page1);
+    render();
+    expect(groupHeaders()).toEqual(['Today']);
+    threads.value = threadList([...page1, ...page2]);
+    rerender();
+    expect(groupHeaders()).toEqual(['Today']);
+    expect(host.querySelectorAll('[data-thread-group="Today"] [data-thread-row]')).toHaveLength(23);
+  });
+
+  it('[section:2xghiewo] scrolling to the bottom of the list pulls the next page', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    const list = threadList([thread()]);
+    list.hasMore = true;
+    threads.value = list;
+    render();
+    list.loadMore.mockClear();
+    const scroller = host.querySelector('[data-thread-list]')!;
+    act(() => {
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    expect(list.loadMore).toHaveBeenCalled();
+  });
+
+  it('[section:2xghiewo] an empty thread list says "No previous conversations" and offers "Start new"', async () => {
     const list = threadList([]);
     threads.value = list;
-    useChatStore.setState({ chatThreadId: null });
+    useChatStore.setState({ chatThreadId: null, chatScreen: 'list' });
     render();
-    await click(byTitle('Switch thread'));
     expect(host.textContent).toContain('No previous conversations');
     await click(byText('Start new'));
     expect(list.createThread).toHaveBeenCalledTimes(1);
   });
+
+  it('[section:2xghiewo] deleting the active thread from the list leaves the list screen', async () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    const list = threads.value as ReturnType<typeof threadList>;
+    render();
+    await click(host.querySelector('[data-thread-row="t1"] button[title="Delete thread"]'));
+    expect(list.deleteThread).toHaveBeenCalledWith('t1');
+    expect(useChatStore.getState().chatThreadId).toBeNull();
+    expect(useChatStore.getState().chatScreen).toBe('list');
+  });
+
+  const row = (id: string) => host.querySelector(`[data-thread-row="${id}"]`)!;
+
+  it('[ac:ac-wiersz-watku-w-trybie-planu-pokazuje] a row of a thread in plan mode shows the "Plan" marker', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([thread(), thread({ id: 'p', title: 'Planning', planMode: true })]);
+    render();
+    expect(row('p').querySelector('[data-thread-row-plan]')?.textContent).toBe('Plan');
+    expect(row('t1').querySelector('[data-thread-row-plan]')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-watku-z-przypietym-planem-poka] a row of a thread with an attached plan shows the plan file name', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([thread(), thread({ id: 'p', title: 'With plan', planPath: 'feature/new-list.md' })]);
+    render();
+    expect(row('p').querySelector('[data-thread-row-plan-path]')?.textContent).toBe('new-list.md');
+    expect(row('t1').querySelector('[data-thread-row-plan-path]')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-watku-w-ktorym-trwa-tura-pokaz] a row of a thread with a live turn shows the work indicator', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([thread(), thread({ id: 'l', title: 'Working', isLive: true })]);
+    render();
+    expect(row('l').querySelector('[data-thread-row-live]')).not.toBeNull();
+    expect(row('t1').querySelector('[data-thread-row-live]')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-watku-w-ktorym-agent-czeka-na] a row of a thread whose agent waits for an answer shows "needs input" instead of the work indicator', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([thread(), thread({ id: 'q', title: 'Asking', isLive: true, awaitingInput: true })]);
+    render();
+    expect(row('q').querySelector('[data-thread-row-needs-input]')?.textContent).toBe('needs input');
+    expect(row('q').querySelector('[data-thread-row-live]')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-watku-ktorego-tura-spoczela-gd] a row of a thread whose turn settled unseen shows the unread dot', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([thread(), thread({ id: 'u', title: 'Settled', hasUnread: true })]);
+    render();
+    expect(row('u').querySelector('[data-thread-row-unread]')).not.toBeNull();
+    expect(row('t1').querySelector('[data-thread-row-unread]')).toBeNull();
+  });
+
+  it('[section:2xghiewo] the row of the thread remembered in the store is highlighted', () => {
+    useChatStore.setState({ chatScreen: 'list', chatThreadId: 't2' });
+    threads.value = threadList([thread(), thread({ id: 't2', title: 'Second thread' })]);
+    render();
+    expect(row('t2').getAttribute('data-active')).toBe('true');
+    expect(row('t1').getAttribute('data-active')).toBeNull();
+  });
+});
+
+describe('header — system prompt preview', () => {
 
   it('[ac:ac-ikona-filetext-w-headerze-chatoverlay] the FileText icon swaps the message list for the system prompt, fetched lazily once per thread', async () => {
     chat.value = chatValue({ messages: [{ id: 'm1', role: 'user', blocks: [{ type: 'text', text: 'hello there', isStreaming: false }], timestamp: '', isStreaming: false }] });
@@ -508,14 +651,17 @@ describe('composer', () => {
     expect((byTitle('Send (↵)') as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('[ac:ac-ten-sam-cwd-przy-zresetowanej-bazie-ten] a stale chatThreadId (the thread read answers 404) is self-healed: the store drops it and the overlay starts a new conversation', () => {
+  it('[ac:ac-ten-sam-cwd-przy-zresetowanej-bazie-ten] a stale chatThreadId (the thread read answers 404) is self-healed: the store drops it and the overlay opens the thread list', () => {
     useChatStore.setState({ chatThreadId: 'gone' });
     threads.value = threadList([]);
     render();
     act(() => chat.opts!.onThreadMissing!());
     expect(useChatStore.getState().chatThreadId).toBeNull();
+    expect(useChatStore.getState().chatScreen).toBe('list');
     expect(chat.opts!.threadId).toBeNull();
-    expect(host.textContent).toContain('New conversation');
+    expect(host.querySelector('[data-thread-list-screen]')).not.toBeNull();
+    expect(host.querySelector('[data-composer]')).toBeNull();
+    expect(host.textContent).toContain('No previous conversations');
   });
 });
 
@@ -1010,7 +1156,7 @@ describe('ChatOverlay — branching on the thread kind', () => {
     expect(byTitle('Stop')).toBeNull();
     expect(host.querySelector('[data-chat-message-list]')).toBeNull();
     // The header stays.
-    expect(byTitle('Switch thread')?.textContent).toContain('Run brief-implementation');
+    expect(host.querySelector('[data-thread-title]')?.textContent).toContain('Run brief-implementation');
     expect(byTitle('New conversation')).not.toBeNull();
     expect(byTitle('Close chat')).not.toBeNull();
     // Under it: the module's panel body, given the thread.
@@ -1063,8 +1209,8 @@ describe('ChatOverlay — branching on the thread kind', () => {
   it('[ac:ac-watek-rodzaju-workflow-stoi-na-liscie] a workflow thread stands on the thread list next to conversations, decorated by its kind\'s module', async () => {
     contributeWorkflow();
     threads.value = threadList([workflowThread(), thread({ id: 't1', title: 'First thread' })]);
+    useChatStore.setState({ chatScreen: 'list' });
     render();
-    await click(byTitle('Switch thread'));
     const rows = [...host.querySelectorAll('[data-thread-kind]')].filter((el) => el.tagName !== 'ASIDE');
     expect(rows.map((r) => r.getAttribute('data-thread-kind'))).toEqual(['workflow', 'agent']);
     expect(rows[0]!.textContent).toContain('Run brief-implementation');
@@ -1076,14 +1222,26 @@ describe('ChatOverlay — branching on the thread kind', () => {
     expect(useChatStore.getState().chatThreadId).toBe('w1');
   });
 
+  it('[ac:ac-strzalka-w-naglowku-otwartego-watku-w] the arrow in the header of an open workflow thread switches the overlay to the thread list', async () => {
+    contributeWorkflow();
+    openWorkflow();
+    expect(byTitle('Back to parent')).toBeNull();
+    await click(byTitle('Back to thread list'));
+    expect(useChatStore.getState().chatScreen).toBe('list');
+    expect(useChatStore.getState().chatThreadId).toBe('w1');
+    expect(host.querySelector('[data-thread-list-screen]')).not.toBeNull();
+    expect(host.querySelector('[data-thread-kind-body]')).toBeNull();
+    expect(host.querySelector('[data-thread-row="w1"]')?.getAttribute('data-active')).toBe('true');
+  });
+
   it('[ac:ac-watek-rodzaju-workflow-stoi-na-liscie] without a filled decoration the workflow row looks like a conversation row; child threads are not listed', async () => {
     threads.value = threadList([
       workflowThread(),
       thread({ id: 't1', title: 'First thread' }),
       thread({ id: 'c1', title: 'Builder sub-thread', parentThreadId: 'w1' }),
     ]);
+    useChatStore.setState({ chatScreen: 'list' });
     render();
-    await click(byTitle('Switch thread'));
     const rows = [...host.querySelectorAll('[data-thread-kind]')].filter((el) => el.tagName !== 'ASIDE');
     expect(rows.map((r) => r.getAttribute('data-thread-kind'))).toEqual(['workflow', 'agent']);
     expect(rows[0]!.textContent).toContain('Run brief-implementation');
@@ -1144,7 +1302,8 @@ describe('ChatOverlay — a child thread opened as a conversation', () => {
 
   it('[ac:ac-akcja-back-to-parent-w-naglowku-watku] "Back to parent" in the header opens the thread named by parentThreadId', async () => {
     openChild();
-    expect(byTitle('Switch thread')?.textContent).toContain('Builder sub-thread');
+    expect(host.querySelector('[data-thread-title]')?.textContent).toContain('Builder sub-thread');
+    expect(byTitle('Back to thread list')).toBeNull();
     await click(byTitle('Back to parent'));
     expect(useChatStore.getState().chatThreadId).toBe('t1');
   });
@@ -1153,5 +1312,146 @@ describe('ChatOverlay — a child thread opened as a conversation', () => {
     render();
     expect(byTitle('Back to parent')).toBeNull();
     expect(host.querySelector('[data-composer]')).not.toBeNull();
+  });
+
+  it('[ac:ac-strzalka-w-naglowku-otwartego-watku-t] the arrow in the header of an open top-level thread switches the overlay to the thread list', async () => {
+    render();
+    expect(host.querySelector('[data-thread-list-screen]')).toBeNull();
+    await click(byTitle('Back to thread list'));
+    expect(useChatStore.getState().chatScreen).toBe('list');
+    // The thread id stays — the list marks the active row by it.
+    expect(useChatStore.getState().chatThreadId).toBe('t1');
+    expect(host.querySelector('[data-thread-list-screen]')).not.toBeNull();
+    expect(host.querySelector('[data-composer]')).toBeNull();
+    expect(host.querySelector('[data-thread-row="t1"]')?.getAttribute('data-active')).toBe('true');
+  });
+});
+
+/** M53 `2xghiewo` „Przeczytanie”, M05 `7jn1p21d` — the client marks the visible thread read. */
+describe('marking the visible thread read', () => {
+  let visibility: DocumentVisibilityState = 'visible';
+  beforeEach(() => {
+    visibility = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  });
+  afterEach(() => {
+    delete (document as { visibilityState?: unknown }).visibilityState;
+  });
+
+  const list = () => threads.value as ReturnType<typeof threadList>;
+  const setVisibility = (v: DocumentVisibilityState) =>
+    act(() => {
+      visibility = v;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  const threadChanged = (threadId: string, change: ThreadChange) =>
+    act(() => {
+      window.dispatchEvent(new CustomEvent(THREAD_CHANGED_EVENT, { detail: { threadId, change } }));
+    });
+
+  it('[ac:ac-wejscie-z-listy-w-watek-z-kropka-niep] entering a thread with an unread dot from the list puts its dot out once back on the list', async () => {
+    useChatStore.setState({ chatScreen: 'list', chatThreadId: null });
+    threads.value = threadList([thread(), thread({ id: 'u', title: 'Settled', hasUnread: true })]);
+    render();
+    expect(host.querySelector('[data-thread-row="u"] [data-thread-row-unread]')).not.toBeNull();
+    // The list screen marks nothing read.
+    expect(list().markRead).not.toHaveBeenCalled();
+    await click(host.querySelector('[data-thread-row="u"] button'));
+    expect(list().markRead).toHaveBeenCalledWith('u');
+    await click(byTitle('Back to thread list'));
+    expect(useChatStore.getState().chatScreen).toBe('list');
+    expect(host.querySelector('[data-thread-row="u"] [data-thread-row-unread]')).toBeNull();
+  });
+
+  it('[ac:ac-tura-ktora-spoczywa-w-watku-ogladanym] a turn settling in the thread watched in a visible tab marks it read again', () => {
+    render();
+    expect(list().markRead).toHaveBeenCalledTimes(1);
+    threadChanged('t1', 'turn-settled');
+    expect(list().markRead).toHaveBeenCalledTimes(2);
+    expect(list().markRead).toHaveBeenLastCalledWith('t1');
+  });
+
+  it('[section:2xghiewo] another change of the thread, or a settle of another thread, marks nothing', () => {
+    render();
+    expect(list().markRead).toHaveBeenCalledTimes(1);
+    threadChanged('t1', 'turn-started');
+    threadChanged('t1', 'read');
+    threadChanged('t2', 'turn-settled');
+    expect(list().markRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('[section:2xghiewo] a hidden tab marks nothing — not on entering, not on a settle — and marks the thread when it comes back', () => {
+    visibility = 'hidden';
+    render();
+    threadChanged('t1', 'turn-settled');
+    expect(list().markRead).not.toHaveBeenCalled();
+    setVisibility('visible');
+    expect(list().markRead).toHaveBeenCalledTimes(1);
+    expect(list().markRead).toHaveBeenCalledWith('t1');
+  });
+
+  it('[section:2xghiewo] a closed overlay or the list screen marks nothing, whatever the tab or the turn does', () => {
+    useChatStore.setState({ chatOpen: false });
+    render();
+    setVisibility('hidden');
+    setVisibility('visible');
+    threadChanged('t1', 'turn-settled');
+    act(() => useChatStore.setState({ chatOpen: true, chatScreen: 'list' }));
+    setVisibility('hidden');
+    setVisibility('visible');
+    threadChanged('t1', 'turn-settled');
+    expect(list().markRead).not.toHaveBeenCalled();
+  });
+
+  it('[section:2xghiewo] opening the overlay on the thread screen marks the shown thread read', () => {
+    useChatStore.setState({ chatOpen: false });
+    render();
+    expect(list().markRead).not.toHaveBeenCalled();
+    act(() => useChatStore.setState({ chatOpen: true }));
+    expect(list().markRead).toHaveBeenCalledWith('t1');
+  });
+
+  it('[section:2xghiewo] a child thread opened in the overlay is not marked read', () => {
+    threads.value = threadList([thread(), thread({ id: 'c1', title: 'Builder sub-thread', parentThreadId: 't1' })]);
+    useChatStore.setState({ chatThreadId: 'c1' });
+    render();
+    threadChanged('c1', 'turn-settled');
+    expect(list().markRead).not.toHaveBeenCalled();
+  });
+
+  it('[section:2xghiewo] a child thread known only from its async meta is not marked read, before or after the meta arrives', () => {
+    // A child has no list row: it resolves only through GET /api/threads/:id (useChat's meta).
+    useChatStore.setState({ chatThreadId: 'c1' });
+    render();
+    expect(list().markRead).not.toHaveBeenCalled();
+    chat.value = chatValue({
+      activeThreadMeta: thread({ id: 'c1', title: 'Builder sub-thread', parentThreadId: 't1' }),
+    });
+    rerender();
+    threadChanged('c1', 'turn-settled');
+    setVisibility('hidden');
+    setVisibility('visible');
+    expect(list().markRead).not.toHaveBeenCalled();
+  });
+
+  it('[section:2xghiewo] a thread beyond the loaded list page is marked once its meta resolves', () => {
+    useChatStore.setState({ chatThreadId: 'far' });
+    render();
+    expect(list().markRead).not.toHaveBeenCalled();
+    chat.value = chatValue({ activeThreadMeta: thread({ id: 'far', title: 'Old thread' }) });
+    rerender();
+    expect(list().markRead).toHaveBeenCalledTimes(1);
+    expect(list().markRead).toHaveBeenCalledWith('far');
+  });
+
+  it('[section:2xghiewo] a failed mark is swallowed and the next trigger tries again', async () => {
+    list().markRead.mockRejectedValueOnce(new Error('offline'));
+    render();
+    await act(async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+    expect(list().markRead).toHaveBeenCalledTimes(1);
+    threadChanged('t1', 'turn-settled');
+    expect(list().markRead).toHaveBeenCalledTimes(2);
   });
 });

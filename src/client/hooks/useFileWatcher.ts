@@ -16,6 +16,7 @@ import { releaseDiffInvalidationFor, shadowDiffInvalidationFor } from '../lib/re
 import { absorbOwnEcho, absorbOwnReleaseEcho, resetOwnWrites } from '../lib/own-writes.js';
 import { workflowRunInvalidationFor } from '../lib/workflow-runs-api.js';
 import { workflowDescriptionInvalidationFor } from '../lib/workflow-description-api.js';
+import { announceThreadChanged, threadListInvalidationFor } from '../chat/useThreadList.js';
 
 /**
  * M33 phase 3: window event dispatched once a plugin reload has re-pinned the
@@ -74,6 +75,12 @@ export function useFileWatcher() {
           // 2.1.129 (M70 L5 `o9r2mtj1` „Stan”): the description file changed —
           // outside C4S or by the agent's write — the graph view refetches.
           for (const key of workflowDescriptionInvalidationFor(data)) batcher.queue([...key]);
+          // M53 (`2xghiewo` „Odświeżenie na żywo”), M49 (`7xmafzkd`): every
+          // `thread:changed` re-reads the thread list, without a page reload.
+          for (const key of threadListInvalidationFor(data)) batcher.queue([...key]);
+          // M53 (`2xghiewo` „Przeczytanie”): the overlay marks the shown thread
+          // read when its turn settles — it hears that through a window event.
+          announceThreadChanged(data);
           if (data.kind === 'file:changed' && systemKind) {
             // 2.1.8: the base `file:changed` fires for EVERY registry root. A
             // system root is routed by its KIND (asked of the registry), never

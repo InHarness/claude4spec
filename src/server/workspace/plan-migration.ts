@@ -151,6 +151,12 @@ export async function backfillPlansToFilesystem(params: {
   const fkWasOn = db.pragma('foreign_keys', { simple: true }) === 1;
   if (fkWasOn) db.pragma('foreign_keys = OFF');
   try {
+    // M05 (071): with foreign keys still ON (the pragma is a silent no-op inside
+    // an open transaction), `DROP TABLE chat_thread` would cascade-delete every
+    // `chat_thread_read` row (and every message). Refuse rather than lose them.
+    if (db.pragma('foreign_keys', { simple: true }) !== 0) {
+      throw new Error('[plan-migration] foreign keys are still ON; the chat_thread rebuild would cascade-delete child rows');
+    }
     const tx = db.transaction(() => {
       const backfillPlanPath = db.prepare(`UPDATE chat_thread SET plan_path = ? WHERE plan_id = ?`);
       for (const [planId, planPath] of slugById) {
@@ -171,6 +177,10 @@ export async function backfillPlansToFilesystem(params: {
       // project created after 067 (`no such column: t.thread_kind`); migration
       // 069 repairs the slots already hit. The SQL chain has always run before
       // this cutover, so every column selected below exists.
+      // M05 (071, „Stan wątku na liście”): `last_settled_at` is carried over.
+      // `chat_thread_read` references `chat_thread(id) ON DELETE CASCADE`: the
+      // DROP below runs with foreign keys OFF (asserted above), so it deletes
+      // no read-state row, and the FK re-binds by name after the RENAME.
       // plan-migration.test.ts pins this table to the baseline's definition.
       db.exec(`
         CREATE TABLE chat_thread_new (
@@ -194,7 +204,8 @@ export async function backfillPlansToFilesystem(params: {
           consultation                     INTEGER NOT NULL DEFAULT 0,
           workflow_step_pin                TEXT,
           thread_kind                      TEXT NOT NULL DEFAULT 'agent',
-          workflow_run_pin                 TEXT
+          workflow_run_pin                 TEXT,
+          last_settled_at                  TEXT
         );
 
         INSERT INTO chat_thread_new (
@@ -202,14 +213,14 @@ export async function backfillPlansToFilesystem(params: {
           plan_mode, initial_system_prompt, last_usage_json, last_context_size,
           context_type, brief_path, patch_path, plan_path,
           initial_architecture_config_json, parent_thread_id, spawned_by_tool_use_id,
-          consultation, workflow_step_pin, thread_kind, workflow_run_pin
+          consultation, workflow_step_pin, thread_kind, workflow_run_pin, last_settled_at
         )
         SELECT
           id, title, last_session_id, created_at, updated_at, current_todo_items,
           plan_mode, initial_system_prompt, last_usage_json, last_context_size,
           context_type, brief_path, patch_path, plan_path,
           initial_architecture_config_json, parent_thread_id, spawned_by_tool_use_id,
-          consultation, workflow_step_pin, thread_kind, workflow_run_pin
+          consultation, workflow_step_pin, thread_kind, workflow_run_pin, last_settled_at
         FROM chat_thread;
 
         DROP TABLE chat_thread;

@@ -129,7 +129,7 @@ function deps(script: TurnScript): WorkflowLoopDeps {
     registry: new Map([[DECL.workflow.name, DECL]]),
     results,
     memory: new WorkflowLoopMemory(),
-    workflowThreads: { findByRunPath: () => 'wf-thread', create: () => 'wf-thread' },
+    workflowThreads: { findByRunPath: () => 'wf-thread', create: () => 'wf-thread', markSettled: () => {} },
     runTurn: async (input) => {
       turns.push(input);
       const threadId = 'threadId' in input.thread ? input.thread.threadId : `sub-${++fresh}`;

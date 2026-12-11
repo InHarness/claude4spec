@@ -64,7 +64,7 @@ export function headlessDeclineResponse(): HeadlessUserInputResponse {
 }
 
 export function createHeadlessUserInputHandler(opts: {
-  chat: Pick<ChatService, 'addMessage'>;
+  chat: Pick<ChatService, 'addMessage' | 'settleTurn' | 'announceTurnStarted'>;
   threadId: string;
   activeAdapters?: Map<string, ActiveAdapter>;
 }): UserInputHandler {
@@ -76,6 +76,13 @@ export function createHeadlessUserInputHandler(opts: {
       null,
       request.requestId,
     );
+    // M05 (`1ia670sq`, `7jn1p21d`): writing the question settles the turn, as in
+    // chat — a headless turn nobody watches leaves the thread unread.
+    try {
+      opts.chat.settleTurn(opts.threadId);
+    } catch (settleErr) {
+      console.error('[ask] settleTurn on agent question failed', settleErr);
+    }
     const response = headlessDeclineResponse();
     opts.chat.addMessage(
       opts.threadId,
@@ -88,6 +95,12 @@ export function createHeadlessUserInputHandler(opts: {
     // interactive card for a question the route has already answered.
     if (opts.activeAdapters) {
       markUserInputResolvedInReplay(opts.activeAdapters, request.requestId, response);
+    }
+    // M05 (`h0bp59vl`): the route's answer resumes the turn.
+    try {
+      opts.chat.announceTurnStarted(opts.threadId);
+    } catch (announceErr) {
+      console.error('[ask] announceTurnStarted on answer failed', announceErr);
     }
     return response;
   };

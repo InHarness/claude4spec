@@ -1902,7 +1902,9 @@ export function registerCoreOperations(): void {
    * with the Run's shadow, and the user unsets it in the UI as always.
    * 2.1.113 (M10 `m10opappl`, M63 `hx4nlv5i`) — the third actor: the loop of
    * the workflow `plan-execution` sets the flag, on its input plan only — since
-   * 2.1.129 through its `finalize` node calling `mark_plan_applied`
+   * 2.1.129 through its `finalize` node calling `mark_plan_applied`, and since
+   * 2.1.145 through its `close` node, which replaces `finalize`, settles the
+   * out-of-scope reports and marks the input plan even when some remain
    * (`plan-execution/plan-execution.json`), locally and in a Run (where it
    * travels with the shadow).
    * The record's channels are structured (`internalTools`, `mcpTools`,

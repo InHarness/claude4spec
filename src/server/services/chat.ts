@@ -14,6 +14,7 @@ import type {
   ChatThread,
   ChatThreadMeta,
   QueuedMessage,
+  ThreadReadState,
   SubagentTaskStatus,
   TodoItem,
   TransagentChildRef,
@@ -22,6 +23,7 @@ import type {
 import { DomainError } from './tags.js';
 import { BRIEF_IMPLEMENTATION_CONTEXT_TYPE } from '../../shared/implementations.js';
 import type { WorkflowRunPin, WorkflowStepPin } from '../../shared/workflow-runs.js';
+import type { ThreadChange } from '../../shared/types.js';
 import {
   rowOfValue,
   assertPlanModeAvailable,
@@ -149,6 +151,15 @@ export function topLevelThreads(alias?: string): string {
   return `${alias ? `${alias}.` : ''}parent_thread_id IS NULL`;
 }
 
+/**
+ * An instant in the format SQLite's `datetime('now')` writes (`YYYY-MM-DD
+ * HH:MM:SS`, UTC) — the format of every `chat_thread.updated_at`, so a write
+ * stamped from the application clock sorts among the others.
+ */
+function sqliteDateTime(at: Date): string {
+  return at.toISOString().slice(0, 19).replace('T', ' ');
+}
+
 const THREAD_META_COLUMNS = `t.id, t.title, t.last_session_id,
         t.initial_architecture_config_json, t.current_todo_items, t.plan_mode,
         t.last_usage_json, t.last_context_size, t.plan_path,
@@ -164,11 +175,52 @@ export class ChatService {
    *   wypelnia nim `ChatThread.isLive`, przez co pole trafia zarowno do `GET /api/threads/:id`,
    *   jak i do listy `GET /api/threads` (`ChatThreadMeta extends ChatThread`).
    *   Domyslne `false` jest tez poprawna odpowiedzia po restarcie procesu.
+   * @param isThreadAwaitingInput M05 (`jipknzy0`): predykat „w watku czeka pytanie
+   *   agenta" — w produkcji odczyt `pendingInputs` wobec `requestId` wpisu watku w
+   *   `activeAdapters` (`ProjectContext`), wstrzykniety jak `isThreadLive`. Wypelnia
+   *   `ChatThreadMeta.awaitingInput` wiersza listy. Domyslne `false` po restarcie.
+   * @param now M05 (`7jn1p21d`): zegar aplikacji. `last_settled_at` i `last_read_at`
+   *   zapisuje ten sam zegar w tym samym formacie ISO (`toISOString()`), wiec
+   *   regula nieprzeczytania porownuje je jako napisy. Wstrzykiwany dla testow.
    */
   constructor(
     private db: Database.Database,
     private isThreadLive: (threadId: string) => boolean = () => false,
+    private isThreadAwaitingInput: (threadId: string) => boolean = () => false,
+    private now: () => Date = () => new Date(),
   ) {}
+
+  /**
+   * M05 (`h0bp59vl`), M49 (`7xmafzkd`): the announcer of `thread:changed` —
+   * in production `ProjectContext` wires it to the project room's emitter. The
+   * service announces the changes it writes itself: `created` (every founder of
+   * a top-level thread goes through {@link createThread} — `POST /api/threads`,
+   * a consultation, a terminal thread, an artifact thread, a workflow thread),
+   * `updated` (title, plan mode, attached plan, a new message) and `deleted`.
+   * A child thread (`parent_thread_id IS NOT NULL`) never announces.
+   * Absent (test rigs) ⇒ nothing is announced.
+   */
+  private threadAnnouncer: ((threadId: string, change: ThreadChange) => void) | null = null;
+
+  setThreadAnnouncer(announce: ((threadId: string, change: ThreadChange) => void) | null): void {
+    this.threadAnnouncer = announce;
+  }
+
+  /** Whether `threadId` names an existing top-level thread. */
+  private isTopLevelThread(threadId: string): boolean {
+    const row = this.db
+      .prepare(`SELECT parent_thread_id FROM chat_thread WHERE id = ?`)
+      .get(threadId) as { parent_thread_id: string | null } | undefined;
+    return !!row && row.parent_thread_id === null;
+  }
+
+  /** Announce `change` of a top-level thread; a child thread or no announcer is a no-op. */
+  private announceThread(threadId: string, change: ThreadChange, topLevel?: boolean): void {
+    const announce = this.threadAnnouncer;
+    if (!announce) return;
+    if (!(topLevel ?? this.isTopLevelThread(threadId))) return;
+    announce(threadId, change);
+  }
 
   createThread(
     title: string | null = null,
@@ -319,7 +371,9 @@ export class ChatService {
         workflowStepPin ? serializeWorkflowStepPin(workflowStepPin) : null,
         workflowRunPin ? serializeWorkflowRunPin(workflowRunPin) : null,
       );
-    return this.getThreadRow(id);
+    const created = this.getThreadRow(id);
+    this.announceThread(id, 'created', parentThreadId === null);
+    return created;
   }
 
   /**
@@ -433,6 +487,7 @@ export class ChatService {
       .prepare(`UPDATE chat_thread SET plan_path = ?, updated_at = datetime('now') WHERE id = ?`)
       .run(planPath, threadId);
     if (info.changes === 0) throw new DomainError('NOT_FOUND', `thread '${threadId}' not found`);
+    this.announceThread(threadId, 'updated');
   }
 
   threadCountForPlan(planPath: string): number {
@@ -683,20 +738,108 @@ export class ChatService {
    * by side (told apart by `kind`); child threads of both kinds never.
    */
   listThreads(limit = 20, offset = 0): ChatThreadMeta[] {
+    // M05 (`7jn1p21d`, `zn6f8ac3`): the read state enters through a 1:1 LEFT JOIN
+    // on the key of `chat_thread_read` — it adds no rows and no cost before
+    // LIMIT — and never through an aggregate over `chat_message`. Unread =
+    // settled at least once, and never read or read before the last settle.
+    // The list state filters and reorders nothing.
     const rows = this.db
       .prepare(
         `SELECT ${THREAD_META_COLUMNS},
-                (SELECT COUNT(*) FROM chat_message m WHERE m.thread_id = t.id) AS message_count
+                (SELECT COUNT(*) FROM chat_message m WHERE m.thread_id = t.id) AS message_count,
+                (t.last_settled_at IS NOT NULL
+                  AND (r.last_read_at IS NULL OR t.last_settled_at > r.last_read_at)) AS has_unread
            FROM chat_thread t
+           LEFT JOIN chat_thread_read r ON r.thread_id = t.id
           WHERE ${topLevelThreads('t')}
           ORDER BY t.updated_at DESC
           LIMIT ? OFFSET ?`
       )
-      .all(limit, offset) as Array<ChatThreadRow & { message_count: number }>;
-    return rows.map((r) => ({
-      ...this.hydrateThread(r),
-      messageCount: r.message_count,
-    }));
+      .all(limit, offset) as Array<ChatThreadRow & { message_count: number; has_unread: number }>;
+    return rows.map((r) => {
+      const thread = this.hydrateThread(r);
+      return {
+        ...thread,
+        // M05 (`jipknzy0`): read off the in-memory registries when the list is
+        // built; a `workflow` thread has no turns, so it never awaits input.
+        awaitingInput: thread.kind === 'workflow' ? false : this.isThreadAwaitingInput(r.id),
+        hasUnread: r.has_unread === 1,
+        messageCount: r.message_count,
+      };
+    });
+  }
+
+  /**
+   * M05 (`7jn1p21d`, `64bwom2r`): the settle of a thread — the shared write of a
+   * turn settle (the registry entry ends, an agent question is written) and of
+   * the server function "mark workflow thread as settled". Sets
+   * `last_settled_at` to the application clock's ISO now and bumps `updated_at`,
+   * so the thread goes to the top of the list. Starts no turn, writes no message.
+   *
+   * `updated_at` keeps the format every other writer of the column uses
+   * (`datetime('now')`'s `YYYY-MM-DD HH:MM:SS`, UTC) — taken from the same
+   * instant — so the list sort never compares two formats.
+   */
+  markThreadSettled(threadId: string): void {
+    const at = this.now();
+    const info = this.db
+      .prepare(`UPDATE chat_thread SET last_settled_at = ?, updated_at = ? WHERE id = ?`)
+      .run(at.toISOString(), sqliteDateTime(at), threadId);
+    if (info.changes === 0) throw new DomainError('NOT_FOUND', `thread '${threadId}' not found`);
+  }
+
+  /**
+   * M05 (`7jn1p21d`, `1ia670sq`, `h0bp59vl`): a turn settled — the thread's entry
+   * left the active-turn registry, or the turn wrote an agent question. Records
+   * the settle ({@link markThreadSettled}) and announces
+   * `thread:changed { change: 'turn-settled' }`. A child thread has no list
+   * state: nothing is written and nothing is announced. An unknown thread (e.g.
+   * deleted mid-turn) is a no-op.
+   */
+  settleTurn(threadId: string): void {
+    if (!this.isTopLevelThread(threadId)) return;
+    this.markThreadSettled(threadId);
+    this.announceThread(threadId, 'turn-settled', true);
+  }
+
+  /**
+   * M05 (`h0bp59vl`): a turn of the thread works — its entry was added to the
+   * active-turn registry, or the agent's question got the answer the turn goes
+   * on with. Announces `thread:changed { change: 'turn-started' }`; a child
+   * thread announces nothing. Writes nothing.
+   */
+  announceTurnStarted(threadId: string): void {
+    this.announceThread(threadId, 'turn-started');
+  }
+
+  /**
+   * M05 (`7jn1p21d`, `o4xar7b1`): mark a top-level thread as read — upsert its
+   * `chat_thread_read` row with `last_read_at` = the application clock's ISO
+   * now. Nothing is written to `chat_thread`, so its `updated_at`, list order
+   * and date group stay. A child thread has no read state: it is refused with
+   * NOT_FOUND, like an unknown id.
+   *
+   * M05 (`h0bp59vl`): after the write the read is announced as
+   * `thread:changed { change: 'read' }` (behind `POST /api/threads/:id/read`).
+   */
+  markThreadRead(threadId: string): ThreadReadState {
+    const row = this.db
+      .prepare(`SELECT parent_thread_id FROM chat_thread WHERE id = ?`)
+      .get(threadId) as { parent_thread_id: string | null } | undefined;
+    if (!row || row.parent_thread_id !== null) {
+      throw new DomainError('NOT_FOUND', `thread '${threadId}' not found`);
+    }
+    const lastReadAt = this.now().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO chat_thread_read (thread_id, last_read_at) VALUES (?, ?)
+         ON CONFLICT(thread_id) DO UPDATE SET
+           last_read_at = excluded.last_read_at,
+           updated_at   = datetime('now')`,
+      )
+      .run(threadId, lastReadAt);
+    this.announceThread(threadId, 'read', true);
+    return { threadId, lastReadAt };
   }
 
   getThread(
@@ -729,8 +872,11 @@ export class ChatService {
    * and patches named by path and files named by a pin stay on disk.
    */
   deleteThread(id: string): { deleted: true } {
+    // Read before the row is gone: only a top-level thread announces its deletion.
+    const topLevel = this.threadAnnouncer ? this.isTopLevelThread(id) : false;
     const info = this.db.prepare(`DELETE FROM chat_thread WHERE id = ?`).run(id);
     if (info.changes === 0) throw new DomainError('NOT_FOUND', `thread '${id}' not found`);
+    this.announceThread(id, 'deleted', topLevel);
     return { deleted: true };
   }
 
@@ -760,7 +906,10 @@ export class ChatService {
         .get(info.lastInsertRowid) as ChatMessageRow;
       return this.hydrateMessage(row);
     });
-    return tx();
+    const message = tx();
+    // M05 (`h0bp59vl`): a new message bumps `updated_at` — the row moves on the list.
+    this.announceThread(threadId, 'updated');
+    return message;
   }
 
   startSubagentTask(
@@ -948,6 +1097,7 @@ export class ChatService {
       .prepare(`UPDATE chat_thread SET title = ?, updated_at = datetime('now') WHERE id = ?`)
       .run(title, threadId);
     if (info.changes === 0) throw new DomainError('NOT_FOUND', `thread '${threadId}' not found`);
+    this.announceThread(threadId, 'updated');
   }
 
   setLastSessionId(threadId: string, sessionId: string): void {
@@ -1180,6 +1330,7 @@ export class ChatService {
         )
         .run(patch.planMode ? 1 : 0, threadId);
       if (info.changes === 0) throw new DomainError('NOT_FOUND', `thread '${threadId}' not found`);
+      this.announceThread(threadId, 'updated');
     }
     return this.getThreadRow(threadId);
   }

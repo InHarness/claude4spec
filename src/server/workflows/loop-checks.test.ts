@@ -201,7 +201,7 @@ function deps(runCheck?: WorkflowLoopDeps['runCheck']): WorkflowLoopDeps {
     registry: new Map([[DECL.workflow.name, DECL]]),
     results,
     memory: new WorkflowLoopMemory(),
-    workflowThreads: { findByRunPath: () => null, create: () => 'wf-thread' },
+    workflowThreads: { findByRunPath: () => null, create: () => 'wf-thread', markSettled: () => {} },
     runTurn: async (input) => {
       turns.push(input);
       const pin = (input.thread as unknown as { workflowStepPin: { node: string; path: string } }).workflowStepPin;

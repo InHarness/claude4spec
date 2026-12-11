@@ -134,6 +134,7 @@ function deps(): WorkflowLoopDeps {
     workflowThreads: {
       findByRunPath: (runPath) => chat.findWorkflowThreadByRunPath(runPath),
       create: (input) => createWorkflowThread(chat, input),
+      markSettled: () => {},
     },
     runTurn: async (input) => {
       const pin = 'workflowStepPin' in input.thread ? input.thread.workflowStepPin : null;

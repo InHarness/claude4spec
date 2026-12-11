@@ -389,13 +389,21 @@ export function chatRouter(deps: AgentTurnDeps): Router {
           null,
           uinput.requestId,
         );
-        return new Promise<UserInputResponse>((resolve, reject) => {
+        const pendingPromise = new Promise<UserInputResponse>((resolve, reject) => {
           pendingInputs.set(uinput.requestId, {
             resolve,
             reject,
             requestIdsForRequest: requestId,
           });
         });
+        // M05 (`1ia670sq`, `7jn1p21d`): writing the agent's question settles the
+        // turn, though it still lives — the thread watched from afar turns unread.
+        try {
+          deps.chatService.settleTurn(turnThread.id);
+        } catch (settleErr) {
+          console.error('[chat] settleTurn on agent question failed', settleErr);
+        }
+        return pendingPromise;
       };
 
       try {
@@ -683,6 +691,15 @@ export function chatRouter(deps: AgentTurnDeps): Router {
       return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'no pending input for that requestId' } });
     }
     pendingInputs.delete(inputRequestId);
+    // M05 (`h0bp59vl`): the thread whose turn goes on with this answer — the
+    // registry entry of the request the question was parked under.
+    let resumedThreadId: string | null = null;
+    for (const [tid, entry] of activeAdapters.entries()) {
+      if (entry.requestId === pending.requestIdsForRequest) {
+        resumedThreadId = tid;
+        break;
+      }
+    }
     if (threadId) {
       try {
         deps.chatService.addMessage(
@@ -701,6 +718,15 @@ export function chatRouter(deps: AgentTurnDeps): Router {
     // Annotate it now, or the next joiner (an F5, a thread switch back) gets the
     // interactive card again — over the composer, and dead on submit.
     markUserInputResolvedInReplay(activeAdapters, inputRequestId, response);
+    // M05 (`h0bp59vl`): the answer resumes the turn — `turn-started` (a child
+    // thread announces nothing).
+    if (resumedThreadId) {
+      try {
+        deps.chatService.announceTurnStarted(resumedThreadId);
+      } catch (announceErr) {
+        console.error('[chat] announceTurnStarted on answer failed', announceErr);
+      }
+    }
     res.json({ data: { ok: true } });
   });
 

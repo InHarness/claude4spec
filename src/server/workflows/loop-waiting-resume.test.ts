@@ -153,6 +153,7 @@ function deps(turn?: (input: OpenThreadAndRunTurnInput) => Promise<OpenThreadAnd
     workflowThreads: {
       findByRunPath: (runPath) => db.findWorkflowThreadByRunPath(runPath),
       create: (input) => createWorkflowThread(db, input),
+      markSettled: () => {},
     },
     runTurn: async (input) => {
       turns.push(input);

@@ -136,7 +136,7 @@ function deps(work: () => void | Promise<void>, afterSave: () => void = () => {}
     registry: new Map([[DECL.workflow.name, DECL]]),
     results,
     memory: new WorkflowLoopMemory(),
-    workflowThreads: { findByRunPath: () => null, create: () => 'wf-thread' },
+    workflowThreads: { findByRunPath: () => null, create: () => 'wf-thread', markSettled: () => {} },
     git: {
       changedPaths,
       commitPaths: async (root: string, opts: Parameters<typeof projectlessGit.commitPaths>[1]) => {

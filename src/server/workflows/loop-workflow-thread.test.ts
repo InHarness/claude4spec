@@ -17,7 +17,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { runMigrations } from '../db/migrate.js';
 import { ChatService } from '../services/chat.js';
-import { createWorkflowThread, type OpenThreadAndRunTurnInput } from '../services/server-turn.js';
+import { createWorkflowThread, markWorkflowThreadSettled, type OpenThreadAndRunTurnInput } from '../services/server-turn.js';
+import type { ThreadChange } from '../../shared/types.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import {
   ensureWorkflowThread,
@@ -66,6 +67,9 @@ let dir: string;
 let db: Database.Database;
 let chat: ChatService;
 let turns: OpenThreadAndRunTurnInput[];
+let announced: Array<{ threadId: string; change: ThreadChange }>;
+/** The application clock of the thread store: far ahead, so a settle's `updated_at` is told from a founding's. */
+const CLOCK = new Date('2099-01-01T00:00:00.000Z');
 
 function gitIn(...args: string[]): string {
   return execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
@@ -91,6 +95,7 @@ function project(): WorkflowStartProject {
 const threads = (): WorkflowThreadPort => ({
   findByRunPath: (runPath) => chat.findWorkflowThreadByRunPath(runPath),
   create: (input) => createWorkflowThread(chat, input),
+  markSettled: (threadId) => markWorkflowThreadSettled(chat, threadId),
 });
 
 function deps(): WorkflowLoopDeps {
@@ -130,8 +135,11 @@ beforeEach(() => {
   db = new Database(':memory:');
   db.pragma('foreign_keys = ON');
   runMigrations(db);
-  chat = new ChatService(db);
+  chat = new ChatService(db, undefined, undefined, () => CLOCK);
   turns = [];
+  announced = [];
+  // As `ProjectContext` wires it: the announcer broadcasts to the project room.
+  chat.setThreadAnnouncer((threadId, change) => announced.push({ threadId, change }));
 });
 
 afterEach(() => {
@@ -245,6 +253,69 @@ describe('a role question in the turn (M66 4wjznbrz, 2cfcivj6)', () => {
     expect(turn!.prompt).toContain('M05 first');
     const file = JSON.parse(runFileText()) as { decisions: Array<Record<string, unknown>> };
     expect(file.decisions).toEqual([expect.objectContaining({ reason: 'role-question', question: QUESTION, answer: 'M05 first' })]);
+  });
+});
+
+describe('the workflow thread settles when the run leaves running (M66 wkck84tf, M05 64bwom2r)', () => {
+  const askingTurn: WorkflowLoopDeps['runTurn'] = async (input) => {
+    turns.push(input);
+    return { threadId: 'sub-asking', outcome: { status: 'error', code: 'ABORTED', message: 'Aborted' }, question: 'Which first?' };
+  };
+  const settledAt = (threadId: string) =>
+    (db.prepare(`SELECT last_settled_at FROM chat_thread WHERE id = ?`).get(threadId) as { last_settled_at: string | null }).last_settled_at;
+
+  it('[ac:ac-watek-przebiegu-workflow-wystartowane] founding the workflow thread announces created in the project room', async () => {
+    const started = await startWorkflowRun(project(), { kind: 'new', workflowProject: 'demo-flow', input: INPUT }, deps());
+    expect(announced[0]).toEqual({ threadId: started.threadId, change: 'created' });
+    await started.run;
+  });
+
+  it('[ac:ac-przejscie-przebiegu-workflow-w-stan-w] a run going waiting leaves its thread row with hasUnread: true and announces turn-settled', async () => {
+    const started = await startWorkflowRun(project(), { kind: 'new', workflowProject: 'demo-flow', input: INPUT }, { ...deps(), runTurn: askingTurn });
+    await expect(started.run).resolves.toMatchObject({ state: 'waiting' });
+    expect(settledAt(started.threadId)).toBe(CLOCK.toISOString());
+    const row = chat.listThreads().find((t) => t.id === started.threadId);
+    expect(row).toMatchObject({ kind: 'workflow', hasUnread: true, isLive: false });
+    const changes = announced.filter((a) => a.threadId === started.threadId).map((a) => a.change);
+    expect(changes[0]).toBe('created');
+    expect(changes.at(-1)).toBe('turn-settled');
+    expect(changes.filter((c) => c === 'turn-settled')).toHaveLength(1);
+  });
+
+  it('[ac:ac-przejscie-przebiegu-workflow-w-stan-w-2] a run going waiting moves its thread to the top of the thread list', async () => {
+    const other = chat.createThread('later conversation', { contextType: 'chat' });
+    db.prepare(`UPDATE chat_thread SET updated_at = '2098-01-01 00:00:00' WHERE id = ?`).run(other.id);
+    const started = await startWorkflowRun(project(), { kind: 'new', workflowProject: 'demo-flow', input: INPUT }, { ...deps(), runTurn: askingTurn });
+    // Founded with the store's `now`, the workflow thread sorts below `other` until it settles.
+    expect(chat.getThreadMeta(started.threadId)!.updatedAt < '2098').toBe(true);
+    await started.run;
+    expect(chat.listThreads().map((t) => t.id)).toEqual([started.threadId, other.id]);
+  });
+
+  it('a run going interrupted settles its thread too', async () => {
+    const started = await startWorkflowRun(project(), { kind: 'new', workflowProject: 'demo-flow', input: INPUT }, deps());
+    await expect(started.run).resolves.toMatchObject({ state: 'interrupted' });
+    expect(settledAt(started.threadId)).toBe(CLOCK.toISOString());
+    expect(announced).toContainEqual({ threadId: started.threadId, change: 'turn-settled' });
+  });
+
+  it('a failing settle is logged and the run still resolves', async () => {
+    const logged: string[] = [];
+    const d: WorkflowLoopDeps = {
+      ...deps(),
+      workflowThreads: { ...threads(), markSettled: () => { throw new Error('boom'); } },
+      log: (message) => logged.push(message),
+    };
+    const started = await startWorkflowRun(project(), { kind: 'new', workflowProject: 'demo-flow', input: INPUT }, d);
+    await expect(started.run).resolves.toMatchObject({ state: 'interrupted' });
+    expect(logged.some((m) => m.includes('settled'))).toBe(true);
+  });
+
+  it('markWorkflowThreadSettled: a deleted thread is a no-op, an agent thread is refused', () => {
+    expect(() => markWorkflowThreadSettled(chat, 'ghost')).not.toThrow();
+    const agent = chat.createThread('conversation', { contextType: 'chat' });
+    expect(() => markWorkflowThreadSettled(chat, agent.id)).toThrow(/not a workflow thread/);
+    expect(announced.map((a) => a.change)).toEqual(['created']);
   });
 });
 

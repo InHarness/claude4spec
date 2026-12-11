@@ -1122,6 +1122,13 @@ export async function runAgentTurn(
       parentThreadId: thread.parentThreadId,
       sessionId: thread.lastSessionId,
     });
+    // M05 (`h0bp59vl`): the registry entry was added — the turn started. A child
+    // thread announces nothing (the service checks). Never fatal to the turn.
+    try {
+      deps.chatService.announceTurnStarted(thread.id);
+    } catch (announceErr) {
+      console.error('[chat] announceTurnStarted failed', announceErr);
+    }
     emit({ type: 'connected', requestId, threadId: thread.id });
 
     deps.chatService.addMessage(
@@ -2666,6 +2673,15 @@ export async function runAgentTurn(
     // every still-unanswered request of this turn un-annotated.
     cancelPendingForRequest(deps.pendingInputs, requestId, deps.activeAdapters);
     deps.activeAdapters.delete(thread.id);
+    // M05 (`7jn1p21d`, `h0bp59vl`): the entry left the registry — the turn
+    // settled. Every path of a turn ends here (chat, headless, consultation,
+    // queue delivery), so a turn nobody watches leaves the thread unread too.
+    // A child thread records and announces nothing.
+    try {
+      deps.chatService.settleTurn(thread.id);
+    } catch (settleErr) {
+      console.error('[chat] settleTurn failed', settleErr);
+    }
     // A command still running past the end of the turn dies with it.
     if (!turnAbort.signal.aborted) turnAbort.abort();
     try {

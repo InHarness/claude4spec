@@ -131,7 +131,7 @@ function deps(over: Partial<WorkflowLoopDeps> = {}): WorkflowLoopDeps {
     registry: new Map([[DECL.workflow.name, DECL]]),
     results: new PendingWorkflowResults(),
     memory: new WorkflowLoopMemory(),
-    workflowThreads: { findByRunPath: () => null, create: () => 'wf-thread' },
+    workflowThreads: { findByRunPath: () => null, create: () => 'wf-thread', markSettled: () => {} },
     log: (message) => logs.push(message),
     runTurn: async (input) => {
       turns.push(input);

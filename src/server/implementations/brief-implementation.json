@@ -48,7 +48,7 @@
  "waveStop":{"type":"end","reason":"stopped-at-gate"}},
  "edges":[{"from":"units","port":"next","to":"waveGateOn"},{"from":"waveGateOn","port":"true","to":"waveGate"},{"from":"waveGate","port":"reject","to":"waveStop"}]}},
  "auditor":{"type":"context-agent","contextType":"code_reader",
-  "prompt":"Audytujesz przebieg `{{run.id}}`. Niczego nie zapisujesz.\n\nPorównaj brief (`get_run_input`) z różnicą całego przebiegu (`get_run_diff` bez `scope`) i przeglądem (`get_run_overview`). `complete`, gdy brief jest zrealizowany w całości, z pustymi `findings`; inaczej `incomplete`, a `findings` mówią, czego brakuje. Briefu nie oznaczasz.",
+  "prompt":"Audytujesz przebieg `{{run.id}}`. Niczego nie zapisujesz.\n\nPorównaj brief (`get_run_input`) z różnicą całego przebiegu (`get_run_diff` bez `scope`) i przeglądem (`get_run_overview`). `complete`, gdy brief jest zrealizowany w całości, z pustymi `findings`; inaczej `incomplete`, a `findings` mówią, czego brakuje. Briefu nie oznaczasz; flaga to nie brak.",
   "result":{"type":"object","required":["verdict","findings"],"properties":{"verdict":{"enum":["complete","incomplete"]},"findings":{"type":"array","items":{"type":"string"}}}}},
  "auditCommit":{"type":"commit","subject":"Audit {{run.id}}"},
  "complete":{"type":"branch","predicate":{"path":"nodes.auditor.verdict","equals":"complete"}},

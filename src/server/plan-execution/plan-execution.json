@@ -1,6 +1,6 @@
 {
   "$schema": "c4s-workflow/1",
-  "description": "Wykonuje plan etapami, z commitem na etap i recenzją, i oznacza go jako zastosowany.",
+  "description": "Wykonuje plan etapami, z commitem na etap i recenzją, rozlicza zgłoszenia poza zakresem i oznacza plan jako zastosowany.",
   "settings": { "review": { "type": "boolean", "default": true }, "maxRounds": { "type": "integer", "default": 2, "minimum": 1, "maximum": 10 } },
   "inputs": { "plan": { "type": "artifact", "kind": "plans" } },
   "commitRepository": "spec",
@@ -24,7 +24,7 @@
         "nodes": {
           "executor": {
             "type": "context-agent", "contextType": "chat", "args": { "planPath": "{{input.plan}}" }, "planMode": false,
-            "prompt": "Jesteś wykonawcą etapu `{{stage.title}}` przypiętego planu `{{input.plan}}` (przebieg `{{run.id}}`).\nCel: {{stage.goal}}\nSekcje:\n{{stage.sections}}\nPlan czytaj jako kontekst, wykonuj tylko sekcje etapu. Gdy którejś kotwicy nie ma w planie, zadaj pytanie.\n\nZasady:\n- poza tym nie pytasz: decyzję podjętą za człowieka zapisujesz w `decisions`;\n- operacje decyzji człowieka (`release_create`, `release_update`, `release_restore`, `delete_thread`, `accept_shadow`, `reject_shadow`) i zapis w innym projekcie oddajesz w `outOfScope`, z projektem docelowym;\n- nie wołasz `mark_plan_applied` ani `run_remote`; punkt, który wymagałby zmiany `applied` któregoś planu, zapisu `.gitignore` albo `config.json`, usunięcia albo przeniesienia pliku planu, oddajesz w `outOfScope` zamiast go wykonać;\n- nie zapisujesz w korzeniu wydań; treść planu poprawiasz bez usuwania kotwic;\n- nie commitujesz.\n\nWynik oddaj przez `submit_result`; `changed: false` tylko, gdy etap niczego nie zmienił.",
+            "prompt": "Jesteś wykonawcą etapu `{{stage.title}}` przypiętego planu `{{input.plan}}` (przebieg `{{run.id}}`).\nCel: {{stage.goal}}\nSekcje:\n{{stage.sections}}\nPlan czytaj jako kontekst, wykonuj tylko sekcje etapu. Gdy którejś kotwicy nie ma w planie, zadaj pytanie.\n\nZasady:\n- poza tym nie pytasz: decyzję podjętą za człowieka zapisujesz w `decisions`;\n- operacje decyzji człowieka (`release_create`, `release_update`, `release_restore`, `delete_thread`, `accept_shadow`, `reject_shadow`) i zapis w innym projekcie oddajesz w `outOfScope`, z projektem docelowym;\n- nie wołasz `mark_plan_applied` ani `run_remote`; zamknięcia planu wejścia ani przeglądu całości nie zgłaszasz, robi je workflow; punkt, który wymagałby zmiany `applied` innego planu, zapisu `.gitignore` albo `config.json`, usunięcia albo przeniesienia pliku planu, oddajesz w `outOfScope` zamiast go wykonać;\n- nie zapisujesz w korzeniu wydań; treść planu poprawiasz bez usuwania kotwic;\n- nie commitujesz.\n\nWynik oddaj przez `submit_result`; `changed: false` tylko, gdy etap niczego nie zmienił.",
             "result": {"type":"object","required":["changed","decisions","outOfScope","summary"],"properties":{
               "changed":{"type":"boolean"},"summary":{"type":"string"},
               "decisions":{"type":"array","items":{"type":"object","required":["at","decision","why"]}},
@@ -50,7 +50,7 @@
           "firstPass": { "type": "branch", "predicate": { "path": "loop.round", "equals": 0 } },
           "fixer": {
             "type": "context-agent", "contextType": "chat", "args": { "planPath": "{{input.plan}}" }, "planMode": false,
-            "prompt": "Poprawiasz wykonanie przypiętego planu `{{input.plan}}` (przebieg `{{run.id}}`, przejście {{loop.round}}) według uwag recenzenta:\n{{previous.nodes.reviewer.findings}}\nPlan czytaj jako kontekst; zmianę przebiegu dają `get_run_diff` i `get_run_overview`.\n\nZasady:\n- nie pytasz: decyzję podjętą za człowieka zapisujesz w `decisions`;\n- operacje decyzji człowieka (`release_create`, `release_update`, `release_restore`, `delete_thread`, `accept_shadow`, `reject_shadow`) i zapis w innym projekcie oddajesz w `outOfScope`;\n- nie wołasz `mark_plan_applied` ani `run_remote`; punkt, który wymagałby zmiany `applied` któregoś planu, zapisu `.gitignore` albo `config.json`, usunięcia albo przeniesienia pliku planu, oddajesz w `outOfScope` zamiast go wykonać;\n- nie zapisujesz w korzeniu wydań; kotwic planu nie usuwasz;\n- nie commitujesz.\n\nWynik oddaj przez `submit_result`.",
+            "prompt": "Poprawiasz wykonanie przypiętego planu `{{input.plan}}` (przebieg `{{run.id}}`, przejście {{loop.round}}) według uwag recenzenta:\n{{previous.nodes.reviewer.findings}}\nPlan czytaj jako kontekst; zmianę przebiegu dają `get_run_diff` i `get_run_overview`.\n\nZasady:\n- nie pytasz: decyzję podjętą za człowieka zapisujesz w `decisions`;\n- operacje decyzji człowieka (`release_create`, `release_update`, `release_restore`, `delete_thread`, `accept_shadow`, `reject_shadow`) i zapis w innym projekcie oddajesz w `outOfScope`;\n- nie wołasz `mark_plan_applied` ani `run_remote`; zamknięcia planu wejścia ani przeglądu całości nie zgłaszasz, robi je workflow; punkt, który wymagałby zmiany `applied` innego planu, zapisu `.gitignore` albo `config.json`, usunięcia albo przeniesienia pliku planu, oddajesz w `outOfScope` zamiast go wykonać;\n- nie zapisujesz w korzeniu wydań; kotwic planu nie usuwasz;\n- nie commitujesz.\n\nWynik oddaj przez `submit_result`.",
             "result": {"type":"object","required":["decisions","outOfScope","summary"],"properties":{
               "summary":{"type":"string"},
               "decisions":{"type":"array","items":{"type":"object","required":["at","decision","why"]}},
@@ -77,16 +77,18 @@
         ]
       }
     },
-    "execClean": { "type": "branch", "predicate": { "path": "all.nodes.executor.outOfScope", "is": "empty" } },
-    "fixClean": { "type": "branch", "predicate": { "path": "all.nodes.fixer.outOfScope", "is": "empty" } },
-    "finalize": {
+    "close": {
       "type": "context-agent", "contextType": "chat", "args": { "planPath": "{{input.plan}}" }, "planMode": false,
-      "prompt": "Wywołaj `mark_plan_applied` dla przypiętego planu `{{input.plan}}`. Niczego poza tym nie zmieniaj. Wynik oddaj przez `submit_result`.",
-      "result": { "type": "object" }
+      "prompt": "Zamykasz plan `{{input.plan}}` (przebieg `{{run.id}}`). Zgłoszenia poza zakresem:\n{{all.nodes.executor.outOfScope}}\n{{all.nodes.fixer.outOfScope}}\n\n1. Każde oceń wobec stanu po całym przebiegu (`get_run_diff` bez `scope`, `get_run_overview`), nie wobec etapu, który je zgłosił. Do `resolved` (`at`, `decision`, `why`): zamknięcie planu i przegląd całości, bo robi je workflow; sprawę załatwioną później w przebiegu, ze wskazaniem gdzie; powtórzenie, z odesłaniem do pozycji scalonej. Do `remaining`: jedna pozycja na sprawę, z miejscem, treścią i projektem docelowym.\n2. Przy niepustym `remaining` wywołaj `create_plan` z tytułem zawierającym `{{run.id}}`, jedna sekcja na pozycję; ścieżkę oddaj w `followupPlan`, inaczej `null`.\n3. Wywołaj `mark_plan_applied` dla `{{input.plan}}`.\nPoza tym niczego nie zmieniaj. Wynik oddaj przez `submit_result`.",
+      "result": {"type":"object","required":["remaining","resolved","followupPlan"],"properties":{
+        "remaining":{"type":"array","items":{"required":["at","detail"]}},
+        "resolved":{"type":"array","items":{"required":["at","decision","why"]}},
+        "followupPlan":{"type":["string","null"]}}}
     },
     "closeCommit": { "type": "commit", "subject": "Plan {{input.plan}} applied", "exceptKinds": ["releases"] },
-    "done": { "type": "end" },
-    "leftOver": { "type": "end", "reason": "out-of-scope" }
+    "leftOver": { "type": "branch", "predicate": { "path": "nodes.close.remaining", "is": "nonEmpty" } },
+    "outOfScopeEnd": { "type": "end", "reason": "out-of-scope" },
+    "done": { "type": "end" }
   },
   "edges": [
     {"from":"planner","port":"next","to":"applied"},
@@ -94,17 +96,15 @@
     {"from":"applied","port":"false","to":"stages"},
     {"from":"stages","port":"next","to":"reviewOn"},
     {"from":"reviewOn","port":"true","to":"review"},
-    {"from":"reviewOn","port":"false","to":"execClean"},
-    {"from":"review","port":"next","to":"execClean"},
-    {"from":"execClean","port":"true","to":"fixClean"},
-    {"from":"execClean","port":"false","to":"leftOver"},
-    {"from":"fixClean","port":"true","to":"finalize"},
-    {"from":"fixClean","port":"false","to":"leftOver"},
-    {"from":"finalize","port":"next","to":"closeCommit"},
-    {"from":"closeCommit","port":"next","to":"done"}
+    {"from":"reviewOn","port":"false","to":"close"},
+    {"from":"review","port":"next","to":"close"},
+    {"from":"close","port":"next","to":"closeCommit"},
+    {"from":"closeCommit","port":"next","to":"leftOver"},
+    {"from":"leftOver","port":"true","to":"outOfScopeEnd"},
+    {"from":"leftOver","port":"false","to":"done"}
   ],
   "outputs": {
-    "decisions": ["all.nodes.executor.decisions", "all.nodes.fixer.decisions"],
-    "conflicts": ["all.nodes.executor.outOfScope", "all.nodes.fixer.outOfScope"]
+    "decisions": ["all.nodes.executor.decisions", "all.nodes.fixer.decisions", "all.nodes.close.resolved"],
+    "conflicts": ["all.nodes.close.remaining"]
   }
 }

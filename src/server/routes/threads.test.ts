@@ -52,6 +52,8 @@ function makeThread(overrides: Partial<ChatThreadMeta> = {}): ChatThreadMeta {
     spawnedByToolUseId: null,
     createdAt: new Date(0).toISOString(),
     updatedAt: new Date(0).toISOString(),
+    awaitingInput: false,
+    hasUnread: false,
     messageCount: 0,
     ...overrides,
   };
@@ -1318,5 +1320,207 @@ describe('POST /threads — values of the project registry and the consultation 
     expect(runAgentTurnMock.mock.calls.map((c) => (c[1] as unknown as { thread: { contextType: string } }).thread.contextType)).toEqual(
       CONTEXT_TYPE_ROWS.map((r) => r.value),
     );
+  });
+});
+
+/**
+ * M05 (`cux4nyp4`, "Stan wątku na liście") — every `GET /api/threads` row carries
+ * the thread's list state: plan mode and file, the work indicators `isLive` and
+ * `awaitingInput` read off the in-memory registries (injected predicates), and
+ * `hasUnread` from the 1:1 join with `chat_thread_read`.
+ */
+describe('GET /threads — list state of a row (M05 `cux4nyp4`)', () => {
+  const RUN_PIN = { runPath: 'runs/r1.json', workflow: 'plan-execution', input: { plan: 'p.md' } };
+  let db: Database.Database;
+  let chat: ChatService;
+  let dir: string;
+  let live: Set<string>;
+  let awaiting: Set<string>;
+  let clockMs: number;
+
+  const app = () => {
+    const deps = {
+      chatService: chat,
+      agentCredentialService: { getDecrypted: () => null },
+      activeAdapters: new Map(),
+      cwd: dir,
+      roots: [],
+    } as unknown as AgentTurnDeps;
+    return express().use(express.json()).use('/threads', threadsRouter(deps));
+  };
+  const listRow = async (id: string): Promise<ChatThreadMeta> => {
+    const res = await request(app()).get('/threads?limit=100');
+    expect(res.status).toBe(200);
+    const row = (res.body.data as ChatThreadMeta[]).find((r) => r.id === id);
+    expect(row, id).toBeDefined();
+    return row!;
+  };
+  const tick = (ms = 1000) => {
+    clockMs += ms;
+  };
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-threads-list-state-'));
+    db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db);
+    live = new Set();
+    awaiting = new Set();
+    clockMs = Date.parse('2026-12-10T18:00:00.000Z');
+    chat = new ChatService(
+      db,
+      (id) => live.has(id),
+      (id) => awaiting.has(id),
+      () => new Date(clockMs),
+    );
+  });
+  afterEach(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('[ac:ac-wiersz-get-api-threads-watku-w-ktorym] a thread with a turn in progress has isLive: true; the others false', async () => {
+    const working = chat.createThread('working');
+    const idle = chat.createThread('idle');
+    live.add(working.id);
+
+    expect((await listRow(working.id)).isLive).toBe(true);
+    expect((await listRow(idle.id)).isLive).toBe(false);
+    expect((await listRow(working.id)).awaitingInput).toBe(false);
+  });
+
+  it('[ac:ac-wiersz-get-api-threads-watku-w-ktorym-2] a thread where the agent waits for an answer has awaitingInput: true, and isLive with it', async () => {
+    const asking = chat.createThread('asking');
+    const other = chat.createThread('other');
+    live.add(asking.id);
+    awaiting.add(asking.id);
+    live.add(other.id);
+
+    const row = await listRow(asking.id);
+    expect(row.awaitingInput).toBe(true);
+    expect(row.isLive).toBe(true);
+    expect((await listRow(other.id)).awaitingInput).toBe(false);
+  });
+
+  it('[entity:chat-thread-meta] a workflow thread has isLive and awaitingInput false, planMode false, planPosture and planPath null', async () => {
+    const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
+    live.add(wf.id);
+    awaiting.add(wf.id);
+
+    const row = await listRow(wf.id);
+    expect(row).toMatchObject({
+      kind: 'workflow',
+      isLive: false,
+      awaitingInput: false,
+      planMode: false,
+      planPosture: null,
+      planPath: null,
+      messageCount: 0,
+    });
+  });
+
+  it('[ac:ac-wiersz-get-api-threads-watku-z-przypi] a thread with an attached plan has the plan file path in planPath; the row carries planMode, planPosture and usage', async () => {
+    const planned = chat.createThread('planned');
+    chat.attachPlanToThread(planned.id, 'feature/cleanup.md');
+    chat.updateThreadSettings(planned.id, { planMode: true });
+    chat.setLastUsage(planned.id, { inputTokens: 10, outputTokens: 5 } as Parameters<ChatService['setLastUsage']>[1]);
+    const bare = chat.createThread('bare');
+
+    const row = await listRow(planned.id);
+    expect(row.planPath).toBe('feature/cleanup.md');
+    expect(row.planMode).toBe(true);
+    expect(row.planPosture).toBe(chat.getThreadMeta(planned.id)!.planPosture);
+    expect(row.usage).toMatchObject({ inputTokens: 10, outputTokens: 5 });
+    const bareRow = await listRow(bare.id);
+    expect(bareRow).toMatchObject({ planPath: null, planMode: false, usage: null });
+    for (const key of ['planMode', 'planPosture', 'planPath', 'usage', 'isLive', 'awaitingInput', 'hasUnread']) {
+      expect(bareRow, key).toHaveProperty(key);
+    }
+  });
+
+  it('[ac:ac-watek-ktory-nigdy-nie-spoczal-ma-w-wi] a thread that never settled has hasUnread: false, without a read-state row', async () => {
+    const t = chat.createThread('fresh');
+    chat.addMessage(t.id, 'user', JSON.stringify({ text: 'hi' }));
+
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_thread_read`).get()).toEqual({ n: 0 });
+    expect((await listRow(t.id)).hasUnread).toBe(false);
+  });
+
+  it('[entity:chat-thread-meta] a thread whose turn settled after its last read has hasUnread: true; a read after the settle clears it', async () => {
+    const t = chat.createThread('t');
+    chat.markThreadSettled(t.id);
+    // Settled, never read — unread.
+    expect((await listRow(t.id)).hasUnread).toBe(true);
+
+    tick();
+    chat.markThreadRead(t.id);
+    expect((await listRow(t.id)).hasUnread).toBe(false);
+
+    tick();
+    chat.markThreadSettled(t.id);
+    expect((await listRow(t.id)).hasUnread).toBe(true);
+  });
+
+  it('markThreadSettled writes last_settled_at in ISO from the app clock, bumps updated_at and moves the thread to the top', async () => {
+    const older = chat.createThread('older');
+    const newer = chat.createThread('newer');
+    db.prepare(`UPDATE chat_thread SET updated_at = '2026-12-10 17:00:00' WHERE id = ?`).run(older.id);
+    db.prepare(`UPDATE chat_thread SET updated_at = '2026-12-10 17:30:00' WHERE id = ?`).run(newer.id);
+
+    chat.markThreadSettled(older.id);
+
+    expect(db.prepare(`SELECT last_settled_at, updated_at FROM chat_thread WHERE id = ?`).get(older.id)).toEqual({
+      last_settled_at: '2026-12-10T18:00:00.000Z',
+      updated_at: '2026-12-10 18:00:00',
+    });
+    const res = await request(app()).get('/threads');
+    expect(res.body.data.map((r: { id: string }) => r.id)).toEqual([older.id, newer.id]);
+    expect(() => chat.markThreadSettled('ghost')).toThrow(/not found/);
+  });
+
+  it('markThreadRead upserts chat_thread_read with an ISO last_read_at and leaves the thread row (updatedAt) untouched', async () => {
+    const t = chat.createThread('t');
+    chat.markThreadSettled(t.id);
+    const before = await listRow(t.id);
+
+    tick();
+    expect(chat.markThreadRead(t.id)).toEqual({ threadId: t.id, lastReadAt: '2026-12-10T18:00:01.000Z' });
+    tick();
+    expect(chat.markThreadRead(t.id)).toEqual({ threadId: t.id, lastReadAt: '2026-12-10T18:00:02.000Z' });
+
+    expect(db.prepare(`SELECT thread_id, last_read_at FROM chat_thread_read`).all()).toEqual([
+      { thread_id: t.id, last_read_at: '2026-12-10T18:00:02.000Z' },
+    ]);
+    expect((await listRow(t.id)).updatedAt).toBe(before.updatedAt);
+  });
+
+  it('markThreadRead refuses an unknown thread and a child thread with NOT_FOUND, writing no read row', () => {
+    const parent = chat.createThread('parent');
+    const banka = chat.createThread('banka', { parentThreadId: parent.id, spawnedByToolUseId: 'tu_1' });
+
+    const codeOf = (fn: () => unknown): string | undefined => {
+      try {
+        fn();
+      } catch (err) {
+        return (err as { code?: string }).code;
+      }
+      return undefined;
+    };
+    expect(codeOf(() => chat.markThreadRead('ghost'))).toBe('NOT_FOUND');
+    expect(codeOf(() => chat.markThreadRead(banka.id))).toBe('NOT_FOUND');
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_thread_read`).get()).toEqual({ n: 0 });
+  });
+
+  it('the read-state join adds no rows and keeps the list sort and pagination', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const t = chat.createThread(`t${i}`);
+      db.prepare(`UPDATE chat_thread SET updated_at = ? WHERE id = ?`).run(`2026-12-10 1${i}:00:00`, t.id);
+      chat.markThreadRead(t.id);
+      ids.unshift(t.id);
+    }
+    const page1 = await request(app()).get('/threads?limit=2&offset=0');
+    const page2 = await request(app()).get('/threads?limit=2&offset=2');
+    expect([...page1.body.data, ...page2.body.data].map((r: { id: string }) => r.id)).toEqual(ids);
   });
 });

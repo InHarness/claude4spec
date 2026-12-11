@@ -54,6 +54,8 @@ function makeThread(overrides: Partial<ChatThreadMeta> = {}): ChatThreadMeta {
     spawnedByToolUseId: null,
     createdAt: new Date(0).toISOString(),
     updatedAt: new Date(0).toISOString(),
+    awaitingInput: false,
+    hasUnread: false,
     messageCount: 0,
     ...overrides,
   };

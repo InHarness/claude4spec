@@ -31,7 +31,9 @@ function strippedDb(): Database.Database {
   const db = new Database(':memory:');
   db.pragma('foreign_keys = ON');
   runMigrations(db);
-  db.prepare(`DELETE FROM schema_migrations WHERE version >= '069'`).run();
+  // Only 069 is replayed: 071's ALTER/CREATE are not re-runnable, and the
+  // stripped table below keeps 071's `last_settled_at` the baseline gave it.
+  db.prepare(`DELETE FROM schema_migrations WHERE version = '069_chat_thread_kind_repair'`).run();
   db.pragma('foreign_keys = OFF');
   db.exec(`
     DROP INDEX ${RUN_PATH_INDEX};
@@ -54,7 +56,8 @@ function strippedDb(): Database.Database {
       parent_thread_id                 TEXT REFERENCES chat_thread(id) ON DELETE CASCADE,
       spawned_by_tool_use_id           TEXT,
       consultation                     INTEGER NOT NULL DEFAULT 0,
-      workflow_step_pin                TEXT
+      workflow_step_pin                TEXT,
+      last_settled_at                  TEXT
     );
     DROP TABLE chat_thread;
     ALTER TABLE chat_thread_new RENAME TO chat_thread;
@@ -100,7 +103,7 @@ describe('migration 069 — chat_thread thread-kind repair', () => {
   it('leaves a healthy database untouched', () => {
     const db = new Database(':memory:');
     runMigrations(db);
-    db.prepare(`DELETE FROM schema_migrations WHERE version >= '069'`).run();
+    db.prepare(`DELETE FROM schema_migrations WHERE version = '069_chat_thread_kind_repair'`).run();
     const before = db.prepare(`SELECT sql FROM sqlite_master WHERE tbl_name = 'chat_thread' ORDER BY name`).all();
     expect(runMigrations(db)).toEqual(['069_chat_thread_kind_repair']);
     expect(db.prepare(`SELECT sql FROM sqlite_master WHERE tbl_name = 'chat_thread' ORDER BY name`).all()).toEqual(before);

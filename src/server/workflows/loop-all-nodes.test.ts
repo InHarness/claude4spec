@@ -124,6 +124,7 @@ function deps(): WorkflowLoopDeps {
     workflowThreads: {
       findByRunPath: (runPath) => chat.findWorkflowThreadByRunPath(runPath),
       create: (input) => createWorkflowThread(chat, input),
+      markSettled: () => {},
     },
     runTurn: async (input) => {
       turns++;

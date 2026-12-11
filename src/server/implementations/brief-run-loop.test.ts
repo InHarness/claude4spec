@@ -233,7 +233,7 @@ function deps(scripts: Record<string, AgentScript>): WorkflowLoopDeps {
   return {
     results,
     memory: new WorkflowLoopMemory(),
-    workflowThreads: { findByRunPath: () => null, create: () => 'wf-thread' },
+    workflowThreads: { findByRunPath: () => null, create: () => 'wf-thread', markSettled: () => {} },
     log: () => undefined,
     runCheck: async (check: ImplementationCheck, _opts: RunCheckOptions): Promise<CheckRunResult> => {
       ran.push(check.name);
@@ -527,6 +527,7 @@ describe('the planner of brief-implementation on a host without a native sandbox
     d.workflowThreads = {
       findByRunPath: (runPath) => chat.findWorkflowThreadByRunPath(runPath),
       create: (input) => createWorkflowThread(chat, input),
+      markSettled: () => {},
     };
     // The planner, inside its turn, calls `submit_result` like any agent of a node.
     let submitted: unknown = null;

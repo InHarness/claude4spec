@@ -1068,8 +1068,49 @@ export interface ChatThread {
   updatedAt: string;
 }
 
+/**
+ * M05 (dto `chat-thread-meta`) — a row of `GET /api/threads` and the answer of
+ * `POST /api/threads`. The spec's full row shape is: `id`, `title`, `kind`,
+ * `parentThreadId`, `lastSessionId`, `initialArchitectureConfig`, `usage`,
+ * `planMode`, `planPosture`, `planPath`, `isLive`, `awaitingInput`, `hasUnread`,
+ * `createdAt`, `updatedAt`, `messageCount` — every one of them is declared here
+ * (the shared ones through {@link ChatThread}, built by the same `hydrateThread()`).
+ *
+ * Deviation from the spec, recorded as a patch: the row still extends the whole
+ * {@link ChatThread}, so it also carries `contextType`, `briefPath`,
+ * `hasSystemPrompt` (read by the list consumers — the overlay header, the
+ * system-prompt viewer, the artifact threads panel), and `patchPath`,
+ * `currentTodoItems`, `contextSize`, `spawnedByToolUseId`, which the shared
+ * `hydrateThread()` builds for both projections.
+ */
 export interface ChatThreadMeta extends ChatThread {
+  /**
+   * The thread has an agent question waiting for an answer in the pending-answer
+   * registry. Implies `isLive`. `false` after a server restart, always `false`
+   * in a `workflow` thread and in the `POST /api/threads` answer.
+   */
+  awaitingInput: boolean;
+  /**
+   * Unread: `chat_thread.last_settled_at` is set and later than
+   * `chat_thread_read.last_read_at` (no read row = never read). A thread that
+   * never settled is `false`; always `false` in the `POST /api/threads` answer.
+   * Joined 1:1 by thread key, never aggregated over messages.
+   */
+  hasUnread: boolean;
+  /** Number of messages; always 0 in a `workflow` thread. */
   messageCount: number;
+}
+
+/**
+ * M05 (dto `thread-read-state`) — the read state of a thread after it was read:
+ * the answer of `POST /api/threads/:id/read` (in `{ data }`), mirroring the
+ * `chat_thread_read` row after the write.
+ */
+export interface ThreadReadState {
+  /** nanoid of the read thread (`chat_thread_read.thread_id`). */
+  threadId: string;
+  /** ISO timestamp of the read written by this call (`chat_thread_read.last_read_at`). */
+  lastReadAt: string;
 }
 
 /**

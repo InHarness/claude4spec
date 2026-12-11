@@ -95,6 +95,8 @@ function makeDeps() {
     finalizeStreamingRows: () => {},
     popAllQueued: () => [],
     isConsultationThread: () => false,
+    settleTurn: () => {},
+    announceTurnStarted: () => {},
   };
   const deps = {
     pluginHost: { listEntities: () => [], buildMcpServers: () => [] },

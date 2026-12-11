@@ -193,6 +193,12 @@ export interface WorkflowThreadPort {
   create(input: CreateWorkflowThreadInput): string;
   /** The checkpoint (M66 `4933sord`): whether the thread still exists. Absent — it is taken as existing. */
   exists?(threadId: string): boolean;
+  /**
+   * M05 `64bwom2r`, M66 `wkck84tf`: the server function "mark workflow thread as
+   * settled" — called once the run leaves `running` (`waiting`, `done` or
+   * `interrupted`), after the loop lock is released.
+   */
+  markSettled(threadId: string): void;
 }
 
 export interface WorkflowLoopDeps extends WorkflowStartDeps {
@@ -296,7 +302,15 @@ export async function startWorkflowRun(
       if (end.state === 'interrupted' && !end.stopped) memory.failures.set(memory.key(repoRoot, id), end.error);
       return { end, report: await exitReport(ctx, end) };
     });
-    const run = ended.then((x) => x.end).finally(() => releaseLoopLock(repoRoot, id));
+    const run = ended
+      .then((x) => x.end)
+      .finally(() => releaseLoopLock(repoRoot, id))
+      .then((end) => {
+        // M66 `wkck84tf`: the run left `running` — its workflow thread is settled
+        // (M05 `64bwom2r`). After the lock release, so the state read then is not `running`.
+        settleWorkflowThread(deps, threadId);
+        return end;
+      });
     handedOver = true;
     return { id, path: workflowRunRelPath(id), rootId: admitted.runsRoot.rootId, threadId, run, report: ended.then((x) => x.report) };
   } finally {
@@ -317,6 +331,15 @@ export function ensureWorkflowThread(threads: WorkflowThreadPort, admitted: Pick
     title: workflowThreadTitle(admitted.file.workflowProject, admitted.file.id),
     workflowRunPin: { runPath, workflow: admitted.file.workflowProject, input: admitted.file.input },
   });
+}
+
+/** Marks the run's workflow thread as settled; a failure is logged, never thrown — the run never rejects. */
+function settleWorkflowThread(deps: Pick<WorkflowLoopDeps, 'workflowThreads' | 'log'>, threadId: string): void {
+  try {
+    deps.workflowThreads.markSettled(threadId);
+  } catch (err) {
+    deps.log?.(`marking workflow thread ${threadId} as settled failed`, err);
+  }
 }
 
 /** The title of a run's workflow thread. */

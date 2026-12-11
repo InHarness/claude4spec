@@ -19,6 +19,7 @@ export const BASELINE_TABLES: ReadonlySet<string> = new Set([
   'chat_queued_message',
   'chat_subagent_task',
   'chat_thread',
+  'chat_thread_read',
   'entity_tag',
   'entity_version',
   'file_version',

@@ -9,14 +9,25 @@
  *    stages: `executor` → `stageCommit`, an empty commit of an unchanged stage
  *    through `unchanged`, and `emptyStage` when the executor reported changes)
  *    → `reviewOn` → `review` (loop: `firstPass`, `reviewer`, `verdict`,
- *    `fixer` → `fixCommit` in the next pass) → `execClean` → `fixClean` →
- *    `finalize` → `closeCommit` → `done`;
- *  - `finalize` calls `mark_plan_applied` on the input plan (here: the stub
- *    turn writes `applied: true`), and `closeCommit` commits it (AC
- *    `ac-agent-kontekstowy-wezla-finalize-wywo`,
- *    `ac-flaga-applied-true-planu-wejscia-wcho`);
+ *    `fixer` → `fixCommit` in the next pass) → `close` → `closeCommit` →
+ *    `leftOver` → `done` (empty `remaining`) or `outOfScopeEnd` (non-empty);
+ *  - `close` settles the out-of-scope reports into `remaining`/`resolved`,
+ *    names the follow-up plan and calls `mark_plan_applied` on the input plan
+ *    (here: the stub turn writes `applied: true`), and `closeCommit` commits
+ *    it (AC `ac-agent-kontekstowy-wezla-finalize-wywo`,
+ *    `ac-flaga-applied-true-planu-wejscia-wcho`) — also when `remaining` is
+ *    not empty, which inverts the retired ACs
+ *    `ac-approve-z-niepustymi-outofscope-koncz` and
+ *    `ac-przebieg-plan-execution-z-niepustym-o` (2.1.145);
+ *  - a `close` that left the input plan unchanged is `waiting: no-changes`;
+ *  - exhausted review rounds wait at `review` and never reach `close`;
  *  - a plan with `applied: true` ends with `already-applied` and no stage;
- *  - `outputs` give the report's `decisions` and `conflicts`.
+ *  - `outputs` give the report's `decisions` (the stages' decisions and the
+ *    reports `close` resolved: rejected, done later in the run, merged
+ *    duplicates) and `conflicts` (`close`'s `remaining`, one per matter and
+ *    one per section of the follow-up plan, titled with the run id); a raw
+ *    `outOfScope` point no longer goes to `conflicts` by itself, which retires
+ *    `ac-punkt-outofscope-trafia-do-conflicts` (2.1.145).
  *
  * Real git over temporary repositories; the agent turns are stubs that hand
  * their results through `submit_result`'s validation against the template's
@@ -168,7 +179,7 @@ function deps(scripts: Record<string, AgentScript>): WorkflowLoopDeps {
   return {
     results,
     memory: new WorkflowLoopMemory(),
-    workflowThreads: { findByRunPath: () => null, create: () => 'wf-thread' },
+    workflowThreads: { findByRunPath: () => null, create: () => 'wf-thread', markSettled: () => {} },
     log: (message) => logs.push(message),
     runTurn: async (input): Promise<OpenThreadAndRunTurnResult> => {
       turns.push(input);
@@ -243,7 +254,7 @@ describe('the template plan-execution.json (M63 bvz0j1vx)', () => {
 });
 
 describe('a run of plan-execution from its imported, released Workflow project (M63, M66)', () => {
-  it('[ac:ac-agent-kontekstowy-wezla-finalize-wywo] [ac:ac-flaga-applied-true-planu-wejscia-wcho] goes planner → stages → review → finalize → closeCommit and ends with applied: true in the closeCommit commit', async () => {
+  it('[ac:ac-agent-kontekstowy-wezla-finalize-wywo] [ac:ac-flaga-applied-true-planu-wejscia-wcho] [ac:ac-po-approve-przy-pustych-outofscope-pe] goes planner → stages → review → close → closeCommit → done and ends with applied: true in the closeCommit commit', async () => {
     const started = await start(
       deps({
         planner: () => ({
@@ -270,10 +281,10 @@ describe('a run of plan-execution from its imported, released Workflow project (
           write(dir, 'pages/m10.md', '# M10\n\nchanged, named\n');
           return { summary: 'named the change', decisions: [{ at: 'pages/m10.md', decision: 'named it', why: 'review' }], outOfScope: [] };
         },
-        finalize: () => {
-          // `mark_plan_applied` on the input plan: the header only.
+        close: () => {
+          // `mark_plan_applied` on the input plan: the header only. Nothing reported, nothing remains.
           write(dir, PLAN_FILE, APPLIED_PLAN);
-          return {};
+          return { remaining: [], resolved: [], followupPlan: null };
         },
       }),
     );
@@ -288,14 +299,15 @@ describe('a run of plan-execution from its imported, released Workflow project (
       'review[0]/reviewer',
       'review[1]/fixer',
       'review[1]/reviewer',
-      'finalize',
+      'close',
     ]);
     for (const t of turns) expect(thread(t).planPath).toBe(PLAN_PATH);
     expect(turns.map((t) => thread(t).planMode === true)).toEqual([true, false, false, true, false, true, false]);
     expect(turns[1]!.prompt).toContain('Jesteś wykonawcą etapu `M10 changes`');
     expect(turns[1]!.prompt).toContain('- cccccccc');
     expect(turns[4]!.prompt).toContain('name the change');
-    expect(turns[6]!.prompt).toContain(`Wywołaj \`mark_plan_applied\` dla przypiętego planu \`${PLAN_PATH}\``);
+    expect(turns[6]!.prompt).toContain(`Zamykasz plan \`${PLAN_PATH}\` (przebieg \`${RUN_ID}\`)`);
+    expect(turns[6]!.prompt).toContain(`3. Wywołaj \`mark_plan_applied\` dla \`${PLAN_PATH}\`.`);
 
     // The commits: a stage commit, the fixes, the close of the plan, the close of the run — the empty stage made none.
     const commits = runCommits();
@@ -324,11 +336,10 @@ describe('a run of plan-execution from its imported, released Workflow project (
     expect(file.nodes['stages[1]/stageCommit']).toMatchObject({ status: 'done' });
     expect(file.nodes['stages[1]/unchanged']).toMatchObject({ status: 'done' });
     expect(file.nodes['stages[1]/emptyStage']).toBeUndefined();
-    expect(file.nodes.execClean).toMatchObject({ status: 'done' });
-    expect(file.nodes.fixClean).toMatchObject({ status: 'done' });
-    expect(file.nodes.leftOver).toBeUndefined();
+    expect(file.nodes.close).toMatchObject({ status: 'done' });
+    expect(file.nodes.leftOver).toMatchObject({ status: 'done' });
 
-    // `outputs`: decisions of the executor and the fixer, no conflicts.
+    // `outputs`: decisions of the executor and the fixer, nothing resolved by close, no conflicts.
     expect(report.outcome).toBe('done');
     expect(report.conflicts).toEqual([]);
     expect(report.decisions).toHaveLength(2);
@@ -348,7 +359,37 @@ describe('a run of plan-execution from its imported, released Workflow project (
     expect(file.nodes.stages).toBeUndefined();
   });
 
-  it('with review off and a point out of scope it ends at leftOver: finalize does not run and the plan stays unapplied', async () => {
+  it('[ac:ac-przy-planexecution-review-false-petla] with review off close runs after the last stage, marks the plan and the run ends done', async () => {
+    const started = await startWorkflowRun(
+      project(),
+      { kind: 'new', workflowProject: WORKFLOW_PROJECT, input: { kind: '', projectId: 'p', path: PLAN_PATH }, settings: { review: false } },
+      deps({
+        planner: () => ({ alreadyApplied: false, stages: [{ title: 'M10 changes', goal: 'g', sections: ['cccccccc'] }], context: [] }),
+        executor: () => {
+          write(dir, 'pages/m10.md', '# M10\n\nchanged\n');
+          return { changed: true, summary: 's', decisions: [], outOfScope: [] };
+        },
+        close: () => {
+          write(dir, PLAN_FILE, APPLIED_PLAN);
+          return { remaining: [], resolved: [], followupPlan: null };
+        },
+      }),
+    );
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    const report = await started.report;
+    expect(turns.map((t) => (thread(t).workflowStepPin as WorkflowStepPin).node)).toEqual(['planner', 'executor', 'close']);
+    const commits = runCommits();
+    expect(commits.map((c) => c.step)).toEqual(['stages[0]/stageCommit', 'closeCommit', STEP_CLOSE]);
+    expect(git(dir, 'show', `${commits[1]!.sha}:${PLAN_FILE}`)).toBe(APPLIED_PLAN);
+    const file = readWorkflowRunFile({ rootId: 'workflow-runs', dir: path.join(dir, RUNS_DIR) }, RUN_ID)!;
+    expect(file.endReason ?? null).toBeNull();
+    expect(file.nodes.review).toBeUndefined();
+    expect(report.outcome).toBe('done');
+    expect(report.conflicts).toEqual([]);
+  });
+
+  it('[ac:ac-przebieg-plan-execution-z-niepustym-r] with review off and a point out of scope close still runs and marks the plan; its non-empty remaining ends the run with out-of-scope', async () => {
+    const followup = `${PLANS_DIR}/rollout-followups.md`;
     const started = await startWorkflowRun(
       project(),
       { kind: 'new', workflowProject: WORKFLOW_PROJECT, input: { kind: '', projectId: 'p', path: PLAN_PATH }, settings: { review: false } },
@@ -358,19 +399,228 @@ describe('a run of plan-execution from its imported, released Workflow project (
           write(dir, 'pages/m10.md', '# M10\n\nchanged\n');
           return { changed: true, summary: 's', decisions: [], outOfScope: [{ at: 'cccccccc', detail: 'cut a release (release_create)' }] };
         },
+        close: () => {
+          write(dir, followup, `---\ntype: plan\ntitle: Follow-ups of ${RUN_ID}\n---\n# Follow-ups of ${RUN_ID}\n`);
+          write(dir, PLAN_FILE, APPLIED_PLAN);
+          return { remaining: [{ at: 'cccccccc', detail: 'cut a release (release_create)' }], resolved: [], followupPlan: 'rollout-followups.md' };
+        },
       }),
     );
     await expect(started.run).resolves.toEqual({ state: 'done' });
     const report = await started.report;
-    expect(turns.map((t) => (thread(t).workflowStepPin as WorkflowStepPin).node)).toEqual(['planner', 'executor']);
-    expect(runCommits().map((c) => c.step)).toEqual(['stages[0]/stageCommit', STEP_CLOSE]);
-    expect(fs.readFileSync(path.join(dir, PLAN_FILE), 'utf8')).toBe(PLAN);
+    expect(turns.map((t) => (thread(t).workflowStepPin as WorkflowStepPin).node)).toEqual(['planner', 'executor', 'close']);
+    expect(turns[2]!.prompt).toContain('cut a release (release_create)');
+    const commits = runCommits();
+    expect(commits.map((c) => c.step)).toEqual(['stages[0]/stageCommit', 'closeCommit', STEP_CLOSE]);
+    // The retired ACs said the plan stays unapplied here: now close marks it, the follow-ups carry what is left.
+    expect(git(dir, 'show', `${commits[1]!.sha}:${PLAN_FILE}`)).toBe(APPLIED_PLAN);
     const file = readWorkflowRunFile({ rootId: 'workflow-runs', dir: path.join(dir, RUNS_DIR) }, RUN_ID)!;
     expect(file.endReason).toBe('out-of-scope');
+    expect(file.nodes.close).toMatchObject({ status: 'done' });
     expect(file.nodes.review).toBeUndefined();
     expect(report.outcome).toBe('partial');
     expect(report.conflicts).toHaveLength(1);
     expect(report.conflicts[0]).toContain('cut a release');
+  });
+
+  it('[ac:ac-approve-przy-niepustym-remaining-wezl] approve with a non-empty remaining of close ends the run with applied: true of the input plan', async () => {
+    const started = await start(
+      deps({
+        planner: () => ({ alreadyApplied: false, stages: [{ title: 'M10 changes', goal: 'g', sections: ['cccccccc'] }], context: [] }),
+        executor: () => {
+          write(dir, 'pages/m10.md', '# M10\n\nchanged\n');
+          return { changed: true, summary: 's', decisions: [], outOfScope: [{ at: 'cccccccc', detail: 'write the sibling project' }] };
+        },
+        reviewer: () => ({ verdict: 'approve', findings: [] }),
+        close: () => {
+          write(dir, PLAN_FILE, APPLIED_PLAN);
+          return { remaining: [{ at: 'cccccccc', detail: 'write the sibling project' }], resolved: [], followupPlan: null };
+        },
+      }),
+    );
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    expect(turns.map((t) => (thread(t).workflowStepPin as WorkflowStepPin).path)).toEqual(['planner', 'stages[0]/executor', 'review[0]/reviewer', 'close']);
+    expect(fs.readFileSync(path.join(dir, PLAN_FILE), 'utf8')).toBe(APPLIED_PLAN);
+    expect(runCommits().map((c) => c.step)).toEqual(['stages[0]/stageCommit', 'closeCommit', STEP_CLOSE]);
+    const file = readWorkflowRunFile({ rootId: 'workflow-runs', dir: path.join(dir, RUNS_DIR) }, RUN_ID)!;
+    expect(file.endReason).toBe('out-of-scope');
+  });
+
+  it('[ac:ac-wezel-finalize-po-ktorym-plan-wejscia] a close that left the input plan unchanged waits with no-changes at closeCommit', async () => {
+    const started = await start(
+      deps({
+        planner: () => ({ alreadyApplied: false, stages: [{ title: 'M10 changes', goal: 'g', sections: ['cccccccc'] }], context: [] }),
+        executor: () => {
+          write(dir, 'pages/m10.md', '# M10\n\nchanged\n');
+          return { changed: true, summary: 's', decisions: [], outOfScope: [] };
+        },
+        reviewer: () => ({ verdict: 'approve', findings: [] }),
+        close: () => ({ remaining: [], resolved: [], followupPlan: null }),
+      }),
+    );
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'no-changes' });
+    const file = readWorkflowRunFile({ rootId: 'workflow-runs', dir: path.join(dir, RUNS_DIR) }, RUN_ID)!;
+    expect(file.waiting).toMatchObject({ at: 'closeCommit', reason: 'no-changes' });
+    expect(file.done ?? false).toBe(false);
+    expect(runCommits().map((c) => c.step)).not.toContain('closeCommit');
+    expect(fs.readFileSync(path.join(dir, PLAN_FILE), 'utf8')).toBe(PLAN);
+  });
+
+  it('[ac:ac-wyczerpany-limit-rund-recenzji-nie-ur] exhausted review rounds wait with max-rounds and never run close', async () => {
+    let fixes = 0;
+    const started = await startWorkflowRun(
+      project(),
+      { kind: 'new', workflowProject: WORKFLOW_PROJECT, input: { kind: '', projectId: 'p', path: PLAN_PATH }, settings: { maxRounds: 1 } },
+      deps({
+        planner: () => ({ alreadyApplied: false, stages: [{ title: 'M10 changes', goal: 'g', sections: ['cccccccc'] }], context: [] }),
+        executor: () => {
+          write(dir, 'pages/m10.md', '# M10\n\nchanged\n');
+          return { changed: true, summary: 's', decisions: [], outOfScope: [] };
+        },
+        reviewer: () => ({ verdict: 'changes', findings: [{ axis: 'coverage', at: 'pages/m10.md', text: 'not yet' }] }),
+        fixer: () => {
+          fixes += 1;
+          write(dir, 'pages/m10.md', `# M10\n\nfix ${fixes}\n`);
+          return { summary: 'fixed', decisions: [], outOfScope: [] };
+        },
+        close: () => {
+          throw new Error('close must not run after exhausted review rounds');
+        },
+      }),
+    );
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'max-rounds' });
+    const nodes = turns.map((t) => (thread(t).workflowStepPin as WorkflowStepPin).node);
+    expect(nodes).not.toContain('close');
+    expect(nodes).toEqual(['planner', 'executor', 'reviewer', 'fixer', 'reviewer']);
+    const file = readWorkflowRunFile({ rootId: 'workflow-runs', dir: path.join(dir, RUNS_DIR) }, RUN_ID)!;
+    expect(file.waiting).toMatchObject({ at: 'review', reason: 'max-rounds' });
+    expect(file.nodes.close).toBeUndefined();
+    expect(fs.readFileSync(path.join(dir, PLAN_FILE), 'utf8')).toBe(PLAN);
+  });
+
+  it('[ac:ac-pozycja-remaining-wezla-close-trafia] [ac:ac-zgloszenie-odrzucone-przez-wezel-clos] [ac:ac-zgloszenie-scalone-przez-wezel-close] [ac:ac-zgloszenie-outofscope-wczesniejszego] [ac:ac-zgloszenie-outofscope-wczesniejszego-2] [ac:ac-zgloszenie-outofscope-zmiany-applied] [ac:ac-kilka-zgloszen-tej-samej-sprawy-rozny] [ac:ac-kilka-zgloszen-tej-samej-sprawy-rozny-2] [ac:ac-liczba-pozycji-conflicts-raportu-rown] [ac:ac-wezel-close-przy-niepustym-remaining] [ac:ac-tytul-planu-follow-upow-zawiera-ident] close triages every report of the run: remaining goes to conflicts and to one follow-up section each, resolved goes to decisions', async () => {
+    const followupPath = 'rollout-followups.md';
+    const followupFile = `${PLANS_DIR}/${followupPath}`;
+    const reports = {
+      applied: { at: 'aaaaaaaa', detail: 'set applied: true on the input plan' },
+      release: { at: 'cccccccc', detail: 'cut a release (release_create) in project app-spec' },
+      link: { at: 'cccccccc', detail: 'add the M20 link (stage M20 changes)' },
+      releaseAgain: { at: 'ffffffff', detail: 'publish a new version through release_create, project app-spec' },
+    };
+    const remaining = [{ at: 'cccccccc', detail: 'cut a release of app-spec (release_create)', project: 'app-spec' }];
+    const resolved = [
+      { at: 'aaaaaaaa', decision: 'dropped: the workflow closes the input plan', why: 'close calls mark_plan_applied' },
+      { at: 'cccccccc', decision: 'dropped: the M20 link is in place', why: 'done by stages[1] (pages/m20.md)' },
+      { at: 'ffffffff', decision: 'merged into remaining[0]', why: 'the same release, other wording' },
+    ];
+    const sections = remaining.map((r, i) => `<!-- anchor: f0110${i}00 -->\n## ${r.detail}\n\n${r.at} (${r.project})\n`).join('\n');
+    const followup = `---\ntype: plan\ntitle: Follow-ups of ${RUN_ID}\ncreated_at: 2026-12-02T00:00:00.000Z\ncreated_by: agent\n---\n${sections}`;
+    const started = await start(
+      deps({
+        planner: () => ({
+          alreadyApplied: false,
+          stages: [
+            { title: 'M10 changes', goal: 'g', sections: ['cccccccc'] },
+            { title: 'M20 changes', goal: 'g', sections: ['ffffffff'] },
+          ],
+          context: ['aaaaaaaa', 'bbbbbbbb'],
+        }),
+        executor: (pin) => {
+          if (pin.path === 'stages[0]/executor') {
+            write(dir, 'pages/m10.md', '# M10\n\nchanged\n');
+            return { changed: true, summary: 's', decisions: [], outOfScope: [reports.applied, reports.release, reports.link] };
+          }
+          write(dir, 'pages/m20.md', '# M20\n\nlinked\n');
+          return { changed: true, summary: 's', decisions: [], outOfScope: [reports.releaseAgain] };
+        },
+        reviewer: () => ({ verdict: 'approve', findings: [] }),
+        close: () => {
+          write(dir, followupFile, followup);
+          write(dir, PLAN_FILE, APPLIED_PLAN);
+          return { remaining, resolved, followupPlan: followupPath };
+        },
+      }),
+    );
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    const report = await started.report;
+    expect(turns.map((t) => (thread(t).workflowStepPin as WorkflowStepPin).path)).toEqual([
+      'planner',
+      'stages[0]/executor',
+      'stages[1]/executor',
+      'review[0]/reviewer',
+      'close',
+    ]);
+
+    // The close prompt carries every report of every stage, and asks for a follow-up plan titled with the run id.
+    const prompt = turns[4]!.prompt;
+    for (const r of Object.values(reports)) expect(prompt).toContain(r.detail);
+    expect(prompt).toContain(`wywołaj \`create_plan\` z tytułem zawierającym \`${RUN_ID}\`, jedna sekcja na pozycję`);
+    expect(prompt).toContain('powtórzenie, z odesłaniem do pozycji scalonej');
+    expect(prompt).toContain('sprawę załatwioną później w przebiegu, ze wskazaniem gdzie');
+
+    // closeCommit carries the input plan's flag and the follow-up plan, nothing else.
+    const commits = runCommits();
+    expect(commits.map((c) => c.step)).toEqual(['stages[0]/stageCommit', 'stages[1]/stageCommit', 'closeCommit', STEP_CLOSE]);
+    const close = commits[2]!;
+    expect(close.files.sort()).toEqual([PLAN_FILE, followupFile, RUN_FILE].sort());
+    expect(git(dir, 'show', `${close.sha}:${PLAN_FILE}`)).toBe(APPLIED_PLAN);
+    const committedFollowup = git(dir, 'show', `${close.sha}:${followupFile}`);
+    expect(/^title: (.+)$/m.exec(committedFollowup)?.[1]).toContain(RUN_ID);
+
+    // `conflicts` = `remaining`: one per matter, as many as the follow-up plan has sections.
+    const followupSections = committedFollowup.split('\n').filter((l) => l.startsWith('## '));
+    expect(report.conflicts).toHaveLength(remaining.length);
+    expect(report.conflicts).toHaveLength(followupSections.length);
+    expect(report.conflicts[0]).toContain('cut a release of app-spec');
+    const conflicts = report.conflicts.join('\n');
+    expect(conflicts).not.toContain('applied: true');
+    expect(conflicts).not.toContain('M20 link');
+    expect(conflicts).not.toContain('publish a new version');
+    expect(followupSections.join('\n')).not.toContain('M20 link');
+
+    // `decisions` = the stages' decisions (none here) and close's `resolved`.
+    expect(report.decisions).toHaveLength(resolved.length);
+    expect(report.decisions[0]).toContain('the workflow closes the input plan');
+    expect(report.decisions[1]).toContain('the M20 link is in place');
+    expect(report.decisions[2]).toContain('merged into remaining[0]');
+
+    const file = readWorkflowRunFile({ rootId: 'workflow-runs', dir: path.join(dir, RUNS_DIR) }, RUN_ID)!;
+    expect(file.endReason).toBe('out-of-scope');
+    expect(file.nodes.close).toMatchObject({ status: 'done' });
+    expect(report.outcome).toBe('partial');
+  });
+
+  it('[ac:ac-wezel-close-przy-pustym-remaining-nie] [ac:ac-zgloszenie-outofscope-zmiany-applied] a close that resolved every report creates no plan: closeCommit holds only the input plan, conflicts are empty, the run ends done', async () => {
+    const started = await start(
+      deps({
+        planner: () => ({ alreadyApplied: false, stages: [{ title: 'M10 changes', goal: 'g', sections: ['cccccccc'] }], context: [] }),
+        executor: () => {
+          write(dir, 'pages/m10.md', '# M10\n\nchanged\n');
+          return { changed: true, summary: 's', decisions: [], outOfScope: [{ at: 'aaaaaaaa', detail: 'set applied: true on the input plan' }] };
+        },
+        reviewer: () => ({ verdict: 'approve', findings: [] }),
+        close: () => {
+          write(dir, PLAN_FILE, APPLIED_PLAN);
+          return {
+            remaining: [],
+            resolved: [{ at: 'aaaaaaaa', decision: 'dropped: the workflow closes the input plan', why: 'close calls mark_plan_applied' }],
+            followupPlan: null,
+          };
+        },
+      }),
+    );
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    const report = await started.report;
+    const commits = runCommits();
+    expect(commits.map((c) => c.step)).toEqual(['stages[0]/stageCommit', 'closeCommit', STEP_CLOSE]);
+    expect(commits[1]!.files.sort()).toEqual([PLAN_FILE, RUN_FILE].sort());
+    expect(fs.readdirSync(path.join(dir, PLANS_DIR))).toEqual([PLAN_PATH]);
+    const file = readWorkflowRunFile({ rootId: 'workflow-runs', dir: path.join(dir, RUNS_DIR) }, RUN_ID)!;
+    expect(file.endReason ?? null).toBeNull();
+    expect(report.outcome).toBe('done');
+    expect(report.conflicts).toEqual([]);
+    expect(report.decisions).toHaveLength(1);
+    expect(report.decisions[0]).toContain('the workflow closes the input plan');
   });
 
   it('a stage whose executor reported changes but whose commit is empty waits at emptyStage', async () => {

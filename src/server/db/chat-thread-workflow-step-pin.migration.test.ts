@@ -67,6 +67,8 @@ describe('chat_thread.workflow_step_pin (M66)', () => {
       '067_chat_thread_kind',
       '068_chat_thread_drop_implementation_pin',
       '069_chat_thread_kind_repair',
+      '070_drop_remote_session',
+      '071_chat_thread_read_state',
     ]);
     expect(db.prepare(`SELECT workflow_step_pin FROM chat_thread WHERE id = 't-old'`).get()).toEqual({ workflow_step_pin: null });
     const fresh = new Database(':memory:');

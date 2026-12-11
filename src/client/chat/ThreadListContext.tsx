@@ -6,11 +6,11 @@ type ThreadListValue = ReturnType<typeof useThreadList>;
 const ThreadListContext = createContext<ThreadListValue | null>(null);
 
 /**
- * Single shared instance of the thread list. Spec (L5-C-state) keeps chat
- * threads OUT of TanStack Query — they are owned by one hook with its own cache.
- * Mounting this provider once (over both ChatOverlay and PlanPage) collapses what
- * used to be one independent `useThreadList()` per consumer into a single fetch,
- * fixing the duplicate GET /api/threads on every reload.
+ * Single shared instance of `useThreadList()`, mounted once over ChatOverlay,
+ * PlanPage and the workflow panels. The list itself is the TanStack infinite
+ * query `THREAD_LIST_KEY` = `['threads']` (M53 `2xghiewo`): consumers share it
+ * through the query cache, and `useFileWatcher` refreshes it by invalidating
+ * that key on every `thread:changed` (M49 `7xmafzkd`).
  */
 export function ThreadListProvider({ children }: { children: ReactNode }) {
   const value = useThreadList();

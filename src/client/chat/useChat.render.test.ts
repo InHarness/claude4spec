@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ChatMessageType, UIContentBlock } from '@inharness-ai/agent-chat';
 import { useChat, CHAT_ENDPOINTS, WARNING_TOOL_NAME, type UseChatOptions } from './useChat.js';
 import { toast } from '../ui/events.js';
@@ -78,6 +79,8 @@ let host: HTMLDivElement;
 let root: Root;
 let hook: ReturnType<typeof useChat>;
 let list: ReturnType<typeof useThreadList>;
+// The thread list is a TanStack infinite query: one client per test.
+let queryClient: QueryClient;
 
 function Harness(props: UseChatOptions) {
   hook = useChat(props);
@@ -98,7 +101,7 @@ const flush = async () => {
 };
 async function mount(opts: UseChatOptions) {
   await act(async () => {
-    root.render(createElement(Harness, opts));
+    root.render(createElement(QueryClientProvider, { client: queryClient, children: createElement(Harness, opts) }));
     await flush();
   });
 }
@@ -122,10 +125,12 @@ beforeEach(() => {
   });
   host = document.createElement('div');
   root = createRoot(host);
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
 
 afterEach(() => {
   act(() => root.unmount());
+  queryClient.clear();
   vi.unstubAllGlobals();
 });
 
@@ -139,7 +144,7 @@ describe('the shell over the turn hook', () => {
   // ASSUMPTION:dev-0003 — `useAgentChat` in the criterion is read as the shell's turn
   // hook (`useChat` over the library's useEventStream + useMessageReducer) plus useThreadList.
   it('[ac:ac-hook-useagentchat-serverurl-dostarcza] the hook given a serverUrl hands the overlay shell messages, threads, sendMessage and abort', async () => {
-    const thread = { ...detail(), messageCount: 2 } as ChatThreadMeta;
+    const thread = { ...detail(), awaitingInput: false, hasUnread: false, messageCount: 2 } as ChatThreadMeta;
     routes['/api/threads?limit=20&offset=0'] = () => json({ data: [thread] });
     await mount(baseOpts({ serverUrl: '' }));
     expect(Array.isArray(hook.messages)).toBe(true);

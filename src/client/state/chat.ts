@@ -63,9 +63,18 @@ export function configToThinking(cfg: Record<string, unknown>): ChatThinking {
   return 'off';
 }
 
+/**
+ * 2.1.145 (M53 `9fg6yjcp`, `m7finw6e`): the overlay has two screens — the thread list
+ * and an open thread. The last one is persisted, so a reload restores it.
+ */
+export type ChatScreen = 'list' | 'thread';
+export const isChatScreen = (v: unknown): v is ChatScreen => v === 'list' || v === 'thread';
+
 interface ChatState {
   chatOpen: boolean;
   chatWidth: number;
+  /** Which overlay screen is shown; a fresh project starts on the thread list. */
+  chatScreen: ChatScreen;
   chatThreadId: string | null;
   annotations: Annotation[];
   /** Global model choice; `null` = the server's default (from `GET /api/chat/config`). */
@@ -82,7 +91,10 @@ interface ChatState {
   setChatOpen(open: boolean): void;
   toggleChat(): void;
   setChatWidth(px: number): void;
+  /** Opens a thread (`null` = a new conversation) — always on the thread screen. */
   setChatThreadId(id: string | null): void;
+  /** Shows the thread list; keeps `chatThreadId`, by which the list marks the active row. */
+  openThreadList(): void;
   /**
    * 0.2.110 M53/M50 — open the overlay on a fresh thread seeded with `prompt`
    * (auto-submitted when `autoSubmit`). See `chat/startSeededThread.ts`.
@@ -109,6 +121,7 @@ export const useChatStore = create<ChatState>()(
     (set) => ({
       chatOpen: false,
       chatWidth: 420,
+      chatScreen: 'list',
       chatThreadId: null,
       annotations: [],
       model: null,
@@ -125,9 +138,10 @@ export const useChatStore = create<ChatState>()(
             Math.min(typeof window === 'undefined' ? px : window.innerWidth * 0.5, px),
           ),
         }),
-      setChatThreadId: (id) => set({ chatThreadId: id }),
+      setChatThreadId: (id) => set({ chatThreadId: id, chatScreen: 'thread' }),
+      openThreadList: () => set({ chatScreen: 'list' }),
       startSeededThread: (prompt, opts = {}) => {
-        set({ chatThreadId: null, chatOpen: true });
+        set({ chatThreadId: null, chatScreen: 'thread', chatOpen: true });
         requestChatPrefill({ prompt, autoSend: opts.autoSubmit ?? false });
       },
       setSeedPrompt: (p) => set({ seedPrompt: p }),
@@ -155,7 +169,7 @@ export const useChatStore = create<ChatState>()(
     }),
     {
       name: projectKey('c4s:m05:chat-store'),
-      version: 5,
+      version: 6,
       // v2/v3: retired alias remaps. v4 (0.2.108): the client no longer holds a list
       // of models at all, so there is nothing to remap AGAINST here. A persisted alias
       // is kept as-is; `<ChatOverlay />` swaps an alias the server no longer lists for
@@ -163,15 +177,20 @@ export const useChatStore = create<ChatState>()(
       // `adaptive` class — both decided by the payload, not by a table in the store.
       // v5 (2.1.108): `thinking` may be `null` (no remembered choice → the server's
       // `defaultEffort`); anything that is not a level becomes `null`.
+      // v6 (2.1.145): `chatScreen` is persisted; an older value without it opens the
+      // thread screen when it has a `chatThreadId`, else the thread list.
       migrate: (persisted) => {
         const s = (persisted ?? {}) as Partial<ChatState>;
         if (typeof s.model !== 'string') s.model = null;
         if (!isChatThinking(s.thinking)) s.thinking = null;
+        if (typeof s.chatThreadId !== 'string') s.chatThreadId = null;
+        if (!isChatScreen(s.chatScreen)) s.chatScreen = s.chatThreadId ? 'thread' : 'list';
         return s as ChatState;
       },
       partialize: (s) => ({
         chatOpen: s.chatOpen,
         chatWidth: s.chatWidth,
+        chatScreen: s.chatScreen,
         chatThreadId: s.chatThreadId,
         model: s.model,
         thinking: s.thinking,

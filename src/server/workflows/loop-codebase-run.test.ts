@@ -128,6 +128,7 @@ function deps(runTurn?: WorkflowLoopDeps['runTurn']): WorkflowLoopDeps {
     workflowThreads: {
       findByRunPath: (runPath) => codebaseChat.findWorkflowThreadByRunPath(runPath),
       create: (input) => createWorkflowThread(codebaseChat, input),
+      markSettled: () => {},
     },
     runTurn:
       runTurn ??

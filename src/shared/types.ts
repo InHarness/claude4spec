@@ -120,6 +120,9 @@ export interface PageSearchHit {
   matchesPath: boolean;
 }
 
+/** M49 (`7xmafzkd`) — what happened to a thread, the `change` of `thread:changed`. */
+export type ThreadChange = 'created' | 'updated' | 'turn-started' | 'turn-settled' | 'read' | 'deleted';
+
 /** What a CRUD write did to its subject — the `action` of `entity:changed` / `tag:changed`. */
 export type WsChangeAction = 'create' | 'update' | 'delete';
 
@@ -222,6 +225,12 @@ export type WsEvent =
    * that thread does not reload under its own turn.
    */
   | { kind: 'git:status-changed'; headChanged: boolean; threadId?: string }
+  /**
+   * M49 (`7xmafzkd`), M05 — the state of a top-level thread visible on the thread
+   * list changed. Goes to the project room like the rest; child threads never
+   * emit it. When and with which `change` it is emitted is M05's to say.
+   */
+  | { kind: 'thread:changed'; threadId: string; change: ThreadChange }
   | { kind: 'release:created'; releaseId: number; name: string }
   | { kind: 'release:updated'; releaseId: number; name: string }
   // M21 Briefs / M02 frontmatter indexer

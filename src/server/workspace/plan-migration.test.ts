@@ -72,4 +72,33 @@ describe('backfillPlansToFilesystem — chat_thread rebuild on a fresh slot', ()
       close();
     }
   });
+
+  it('[entity:chat-thread-read] carries last_settled_at and keeps every chat_thread_read row through the rebuild; the cascade still works after it', async () => {
+    const { handle: db, close } = openDbAt(path.join(dir, 'db.sqlite'));
+    try {
+      db.pragma('foreign_keys = ON');
+      db.prepare(
+        `INSERT INTO chat_thread (id, context_type, last_settled_at) VALUES ('t-read', 'chat', '2026-12-10T18:00:00.000Z')`,
+      ).run();
+      db.prepare(`INSERT INTO chat_thread_read (thread_id, last_read_at) VALUES ('t-read', '2026-12-10T18:04:12.000Z')`).run();
+
+      const plansPages = new MarkdownFileStore({ cwd: dir, dir: 'plans', rootId: systemRootId('plans'), kind: 'plans' });
+      await backfillPlansToFilesystem({ db, plansPages, backupDb: () => {} });
+
+      expect(db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='plan'`).get()).toBeUndefined();
+      expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+      expect(db.prepare(`SELECT last_settled_at FROM chat_thread WHERE id = 't-read'`).get()).toEqual({
+        last_settled_at: '2026-12-10T18:00:00.000Z',
+      });
+      expect(db.prepare(`SELECT thread_id, last_read_at FROM chat_thread_read`).all()).toEqual([
+        { thread_id: 't-read', last_read_at: '2026-12-10T18:04:12.000Z' },
+      ]);
+      expect(db.pragma('foreign_key_check')).toEqual([]);
+
+      db.prepare(`DELETE FROM chat_thread WHERE id = 't-read'`).run();
+      expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_thread_read`).get()).toEqual({ n: 0 });
+    } finally {
+      close();
+    }
+  });
 });

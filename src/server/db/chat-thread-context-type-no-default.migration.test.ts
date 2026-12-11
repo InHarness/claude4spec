@@ -160,6 +160,7 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
     // M66: 066 (`workflow_step_pin`) follows 065.
     // M05: 067 (`thread_kind`, `workflow_run_pin`, nullable `context_type`) follows 066.
     // 2.1.115: 068 drops 065's `implementation_pin`.
+    // 2.1.142: 070 drops `remote_session`. M05: 071 adds `last_settled_at` and `chat_thread_read`.
     expect(runMigrations(db)).toEqual([
       '064_chat_thread_context_type_no_default',
       '065_chat_thread_implementation_pin',
@@ -167,6 +168,8 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
       '067_chat_thread_kind',
       '068_chat_thread_drop_implementation_pin',
       '069_chat_thread_kind_repair',
+      '070_drop_remote_session',
+      '071_chat_thread_read_state',
     ]);
 
     expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
@@ -199,12 +202,14 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
     // M66: 066 appends `workflow_step_pin` after it.
     // M05: 067 appends `thread_kind` and `workflow_run_pin`.
     // 2.1.115: 068 drops `implementation_pin` again.
+    // M05: 071 appends `last_settled_at`.
     expect(columns(db).map((c) => c.name)).toEqual([
       ...before,
       'consultation',
       'workflow_step_pin',
       'thread_kind',
       'workflow_run_pin',
+      'last_settled_at',
     ]);
     expect(column(db, 'context_type')?.dflt_value).toBeNull();
     expect(indexNames(db)).toEqual([

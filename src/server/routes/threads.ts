@@ -351,6 +351,22 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
     }
   });
 
+  /**
+   * M05 (`7jn1p21d`, `h0bp59vl`, `o4xar7b1`), endpoint `post-api-threads-id-read`:
+   * mark a top-level thread as read. No request body. Upserts its
+   * `chat_thread_read` row (`last_read_at` = now) without touching `chat_thread`
+   * (its `updated_at`, list order and date group stay), then announces
+   * `thread:changed { change: 'read' }`. `200 { data: ThreadReadState }`;
+   * `404 NOT_FOUND` for an unknown id or a child thread (no read state).
+   */
+  router.post('/:id/read', (req, res, next) => {
+    try {
+      res.json({ data: chat.markThreadRead(req.params.id) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.patch('/:id', (req, res, next) => {
     try {
       const { title, planMode } = req.body ?? {};

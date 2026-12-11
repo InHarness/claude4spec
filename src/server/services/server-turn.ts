@@ -267,6 +267,10 @@ export interface CreateWorkflowThreadInput {
  *     title and the run pin.
  *   - **No turn.** It starts no turn, writes no message and adds no entry to
  *     the active-turn registry.
+ *   - **Announcement.** The founding goes through `ChatService.createThread`,
+ *     which announces `thread:changed { change: 'created' }` in the project
+ *     room (M05 `h0bp59vl`) — so a run started from the terminal shows its
+ *     thread on an open thread list without a refresh.
  *   - **Result.** The thread id.
  *
  * Refusals are `DomainError('VALIDATION')` (a broken pin — the store's own
@@ -279,6 +283,26 @@ export function createWorkflowThread(chat: ChatService, input: CreateWorkflowThr
     workflowRunPin: input.workflowRunPin,
   });
   return thread.id;
+}
+
+/**
+ * M05 `64bwom2r` — the server function "mark workflow thread as settled".
+ * Called by the process that drives a workflow run when the run leaves
+ * `running` (`waiting`, `done` or `interrupted`), with no HTTP route and no
+ * client. Writes `last_settled_at` = now and bumps `updated_at`, and announces
+ * `thread:changed { change: 'turn-settled' }`, as a turn settle does. Starts no
+ * turn, writes no message and leaves the active-turn registry alone.
+ *
+ * A thread that no longer exists (deleted during the run) is a no-op; a thread
+ * that is not a `workflow` thread is refused with `DomainError('VALIDATION')`.
+ */
+export function markWorkflowThreadSettled(chat: ChatService, threadId: string): void {
+  const kind = chat.getThreadKind(threadId);
+  if (kind === null) return;
+  if (kind !== 'workflow') {
+    throw new DomainError('VALIDATION', `thread ${threadId} is not a workflow thread`);
+  }
+  chat.settleTurn(threadId);
 }
 
 export async function openThreadAndRunTurn(

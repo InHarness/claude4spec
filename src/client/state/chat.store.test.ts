@@ -29,19 +29,76 @@ describe('chat store', () => {
     // Same origin, another project: a new conversation.
     const b = await freshPage('proj-b');
     expect(b.useChatStore.getState().chatThreadId).toBeNull();
+    // …and its chat starts from the thread list screen.
+    expect(b.useChatStore.getState().chatScreen).toBe('list');
     expect(window.localStorage.getItem('c4s:m05:chat-store::proj-b') ?? '').not.toContain('thread-of-a');
 
     // Back on project A its own thread is still there.
     const again = await freshPage('proj-a');
     expect(again.useChatStore.getState().chatThreadId).toBe('thread-of-a');
+    expect(again.useChatStore.getState().chatScreen).toBe('thread');
   });
 
-  it('[section:m7finw6e] the persisted fields are chatOpen, chatWidth, chatThreadId, model and thinking — never the annotation buffer', async () => {
+  it('[ac:ac-po-f5-przy-otwartym-ekranie-listy-wat] after F5 with the thread list screen open, the overlay shows the list again', async () => {
+    const s = await freshPage('proj-e');
+    s.useChatStore.getState().setChatThreadId('t-1');
+    s.useChatStore.getState().openThreadList();
+    expect(s.useChatStore.getState().chatScreen).toBe('list');
+    // openThreadList keeps the thread id — the list marks the active row by it.
+    expect(s.useChatStore.getState().chatThreadId).toBe('t-1');
+
+    const reloaded = await freshPage('proj-e');
+    expect(reloaded.useChatStore.getState().chatScreen).toBe('list');
+    expect(reloaded.useChatStore.getState().chatThreadId).toBe('t-1');
+  });
+
+  it('[section:m7finw6e] every thread-opening action sets the thread screen', async () => {
+    const { useChatStore } = await freshPage('proj-f');
+    useChatStore.getState().openThreadList();
+    useChatStore.getState().setChatThreadId('t-2');
+    expect(useChatStore.getState().chatScreen).toBe('thread');
+
+    useChatStore.getState().openThreadList();
+    useChatStore.getState().setChatThreadId(null);
+    expect(useChatStore.getState().chatScreen).toBe('thread');
+  });
+
+  it('[section:m05seedthr] a seeded thread opens the overlay on the thread screen even when the list was shown last', async () => {
+    const { useChatStore } = await freshPage('proj-g');
+    useChatStore.getState().setChatThreadId('old');
+    useChatStore.getState().openThreadList();
+    useChatStore.getState().setChatOpen(false);
+    useChatStore.getState().startSeededThread('fix it');
+    const st = useChatStore.getState();
+    expect(st.chatOpen).toBe(true);
+    expect(st.chatScreen).toBe('thread');
+    expect(st.chatThreadId).toBeNull();
+  });
+
+  it('[section:m7finw6e] a version-5 value is read with chatScreen = thread when it has a chatThreadId, else list', async () => {
+    const key = 'c4s:m05:chat-store::proj-h';
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({ state: { chatOpen: true, chatWidth: 420, chatThreadId: 't-9', model: null, thinking: null }, version: 5 }),
+    );
+    const withThread = await freshPage('proj-h');
+    expect(withThread.useChatStore.getState().chatScreen).toBe('thread');
+    expect(withThread.useChatStore.getState().chatThreadId).toBe('t-9');
+
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({ state: { chatOpen: true, chatWidth: 420, chatThreadId: null, model: null, thinking: null }, version: 5 }),
+    );
+    const withoutThread = await freshPage('proj-h');
+    expect(withoutThread.useChatStore.getState().chatScreen).toBe('list');
+  });
+
+  it('[section:m7finw6e] the persisted fields are chatOpen, chatWidth, chatScreen, chatThreadId, model and thinking — never the annotation buffer', async () => {
     const s = await freshPage('proj-c');
     s.useChatStore.getState().addAnnotation({ id: 'a1', text: 'x', comment: '', page: 'p.md' });
     s.useChatStore.getState().setModel('opus-5.5', true);
     const saved = JSON.parse(window.localStorage.getItem('c4s:m05:chat-store::proj-c')!) as { state: Record<string, unknown> };
-    expect(Object.keys(saved.state).sort()).toEqual(['chatOpen', 'chatThreadId', 'chatWidth', 'model', 'thinking']);
+    expect(Object.keys(saved.state).sort()).toEqual(['chatOpen', 'chatScreen', 'chatThreadId', 'chatWidth', 'model', 'thinking']);
   });
 
   it('[ac:ac-utworzenie-adnotacji-przy-zamknietym] creating an annotation while the chat is closed opens the chat panel', async () => {

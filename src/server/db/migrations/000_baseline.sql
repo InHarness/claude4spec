@@ -110,7 +110,14 @@ CREATE TABLE chat_thread (
   consultation                     INTEGER NOT NULL DEFAULT 0, -- 064: 1 = consultation thread (origin, set once)
   workflow_step_pin                TEXT,                       -- 066: workflow sub-thread step pin (M66), JSON, set once
   thread_kind                      TEXT NOT NULL DEFAULT 'agent', -- 067: agent | workflow (M05), set once, app-validated
-  workflow_run_pin                 TEXT                        -- 067: workflow thread run pin (M66), JSON, set once; NOT NULL iff workflow
+  workflow_run_pin                 TEXT,                       -- 067: workflow thread run pin (M66), JSON, set once; NOT NULL iff workflow
+  last_settled_at                  TEXT                        -- 071: last settle (M05), ISO 8601 from the application clock; NULL = never settled
+);
+CREATE TABLE chat_thread_read (
+  thread_id    TEXT PRIMARY KEY NOT NULL REFERENCES chat_thread(id) ON DELETE CASCADE, -- 071: read state (M05), 1:1 with a top-level thread
+  last_read_at TEXT NOT NULL,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE entity_tag (
   entity_type TEXT NOT NULL,
