@@ -4,6 +4,7 @@ import { useReleaseList } from '../hooks/useReleases.js';
 import { usePatches } from '../hooks/usePatches.js';
 import { useConfig } from '../hooks/useConfig.js';
 import { hasPagesCapability } from '../lib/capabilities.js';
+import { formatServerDate } from '../lib/server-time.js';
 import { AcceptedShadowLine } from './release/AcceptedShadowLine.js';
 import { groupPatchesByRelease, ReleasePatchesBlock, ReleaseUnknownPatches } from './release/ReleasePatches.js';
 
@@ -80,7 +81,7 @@ export function ReleasesList({ onCreateClick }: Props) {
                       {r.name}
                     </span>
                     <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }}>
-                      by {r.createdBy} · {formatDate(r.createdAt)}
+                      by {r.createdBy} · {formatServerDate(r.createdAt, { time: true, fallback: r.createdAt })}
                     </span>
                   </div>
                   <div
@@ -104,11 +105,3 @@ export function ReleasesList({ onCreateClick }: Props) {
   );
 }
 
-function formatDate(iso: string): string {
-  // Display-only formatting; preserve UTC ISO interpretation.
-  try {
-    return new Date(iso.replace(' ', 'T') + 'Z').toLocaleString();
-  } catch {
-    return iso;
-  }
-}

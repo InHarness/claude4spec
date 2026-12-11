@@ -415,6 +415,29 @@ describe('thread list screen', () => {
     expect(host.querySelector('[data-thread-group="Yesterday"] [data-thread-row="b"]')).not.toBeNull();
   });
 
+  it('[section:2xghiewo] a row reads its SQLite-format updatedAt (UTC, no zone) as UTC: a fresh thread is "just now" in TZ=Europe/Warsaw', () => {
+    const previousTz = process.env.TZ;
+    process.env.TZ = 'Europe/Warsaw';
+    try {
+      // 2026-12-11 10:00:00 UTC; the thread was touched 30 s earlier, as SQLite's datetime('now') writes it.
+      vi.setSystemTime(Date.UTC(2026, 11, 11, 10, 0, 0));
+      useChatStore.setState({ chatScreen: 'list' });
+      threads.value = threadList([
+        thread({ id: 'sql', title: 'sqlite stamp', updatedAt: '2026-12-11 09:59:30' }),
+        thread({ id: 'iso', title: 'iso stamp', updatedAt: '2026-12-11T09:55:00.000Z' }),
+      ]);
+      render();
+      // Read as local time the SQLite stamp would sit an hour back ("1h ago").
+      const sqlRow = host.querySelector('[data-thread-row="sql"]')!.textContent ?? '';
+      expect(sqlRow).toContain('just now');
+      expect(sqlRow).not.toContain('h ago');
+      expect(host.querySelector('[data-thread-row="iso"]')!.textContent).toContain('5m ago');
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+    }
+  });
+
   it('[ac:ac-grupa-dat-rozciagnieta-na-dwie-dolado] a date group stretched over two loaded pages has one header', () => {
     useChatStore.setState({ chatScreen: 'list' });
     const page1 = Array.from({ length: 20 }, (_, i) => thread({ id: `p1-${i}`, title: `p1 ${i}`, updatedAt: isoDaysAgo(0, 20) }));

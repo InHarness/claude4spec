@@ -1,14 +1,18 @@
 import type { ChatThreadMeta } from '../../shared/entities.js';
+import { parseServerTime } from '../lib/server-time.js';
 
 /**
  * M53 (`2xghiewo` „Kolejność i grupy”): the light date headers of the thread
  * list, counted in the browser's time zone from the row's `updatedAt` —
  * „Today”, „Yesterday”, „Previous 7 days”, „Previous 30 days”, then the month
- * name, with the year for previous years.
+ * name, with the year for previous years. `updatedAt` is a server stamp
+ * (SQLite `datetime('now')` is UTC without a zone), so it is parsed with
+ * `parseServerTime`, never `new Date` directly.
  */
 export function threadDateGroup(updatedAt: string, now: Date = new Date()): string {
-  const at = new Date(updatedAt);
-  if (Number.isNaN(at.getTime())) return 'Older';
+  const ms = parseServerTime(updatedAt);
+  if (ms === null) return 'Older';
+  const at = new Date(ms);
   const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   // Calendar days between the two local dates (DST-safe: rounded, not floored).
   const days = Math.round((startOfDay(now) - startOfDay(at)) / 86_400_000);

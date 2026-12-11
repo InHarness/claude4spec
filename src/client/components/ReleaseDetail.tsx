@@ -12,6 +12,7 @@ import {
   forgetReleaseName,
 } from '../hooks/useReleases.js';
 import { isReleaseContentUnavailable } from '../lib/release-content.js';
+import { formatServerDate } from '../lib/server-time.js';
 import { DeltaSection } from './release/DeltaSection.js';
 import { ReleaseSelect } from './release/ReleaseSelect.js';
 import { AcceptedShadowLine } from './release/AcceptedShadowLine.js';
@@ -231,7 +232,7 @@ export function ReleaseDetail({ name }: Props) {
             </h2>
           )}
           <div className="text-[12px] mt-0.5 flex items-center gap-2" style={{ color: 'var(--c-subtle)' }}>
-            <span>by {release.createdBy} · {formatDate(release.createdAt)}</span>
+            <span>by {release.createdBy} · {formatServerDate(release.createdAt, { time: true, fallback: release.createdAt })}</span>
           </div>
           {isLatest ? (
             <textarea
@@ -395,13 +396,5 @@ export function ReleaseDetail({ name }: Props) {
 
     </div>
   );
-}
-
-function formatDate(iso: string): string {
-  try {
-    return new Date(iso.replace(' ', 'T') + 'Z').toLocaleString();
-  } catch {
-    return iso;
-  }
 }
 

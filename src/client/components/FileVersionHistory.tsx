@@ -12,6 +12,7 @@
 import { Clock } from 'lucide-react';
 import { useArtifactVersions } from '../hooks/useArtifactVersions.js';
 import type { ArtifactKind } from '../hooks/useArtifactThreads.js';
+import { formatRelative } from '../lib/server-time.js';
 
 interface Props {
   kind: ArtifactKind;
@@ -60,7 +61,12 @@ export function FileVersionHistory({ kind, path }: Props) {
                 style={{ color: 'var(--c-subtle)' }}
               >
                 <Clock size={10} />
-                {formatRelative(v.createdAt)}
+                {formatRelative(v.createdAt, Date.now(), {
+                  seconds: true,
+                  absoluteAfterDays: 1,
+                  absolute: 'datetime',
+                  fallback: 'unknown',
+                })}
               </span>
             </div>
             {v.changeSummary && (
@@ -117,19 +123,3 @@ function ReleaseIdBadge({ releaseId }: { releaseId: number }) {
   );
 }
 
-function formatRelative(iso: string): string {
-  if (!iso) return 'unknown';
-  try {
-    const ts = new Date(iso.replace(' ', 'T') + 'Z').getTime();
-    const diff = Date.now() - ts;
-    const sec = Math.round(diff / 1000);
-    if (sec < 60) return `${sec}s ago`;
-    const min = Math.round(sec / 60);
-    if (min < 60) return `${min}m ago`;
-    const hr = Math.round(min / 60);
-    if (hr < 24) return `${hr}h ago`;
-    return new Date(ts).toLocaleString();
-  } catch {
-    return iso;
-  }
-}

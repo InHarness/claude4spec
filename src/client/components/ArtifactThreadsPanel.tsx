@@ -9,6 +9,10 @@
  */
 import { History, MessageSquare, MessageSquarePlus } from 'lucide-react';
 import type { ArtifactThreadListItem } from '../../shared/entities.js';
+import { formatRelative, type FormatRelativeOptions } from '../lib/server-time.js';
+
+/** The panel's wording: "Xs ago" under a minute, and "Xd ago" however old — never an absolute date. */
+const LAST_ACTIVE: FormatRelativeOptions = { seconds: true, absoluteAfterDays: Infinity };
 
 interface Props {
   /** Panel heading — each kind names its threads differently ("Editorial", "Resolution", …). */
@@ -148,7 +152,7 @@ export function ArtifactThreadsPanel({
                   onClick={() => onOpen(t.id)}
                   className="w-full text-left px-3 py-2 rounded-md flex items-center gap-2"
                   style={{ background: 'var(--c-card)', border: '1px solid var(--c-hair)' }}
-                  title={`Last active ${formatRelative(t.updatedAt)}`}
+                  title={`Last active ${formatRelative(t.updatedAt, Date.now(), LAST_ACTIVE)}`}
                 >
                   <MessageSquare size={12} style={{ color: 'var(--c-muted)' }} />
                   <span className="flex-1 text-[12.5px] truncate" style={{ color: 'var(--c-ink)' }}>
@@ -179,7 +183,7 @@ export function ArtifactThreadsPanel({
                     className="text-[10.5px] whitespace-nowrap"
                     style={{ color: 'var(--c-subtle)', minWidth: 56, textAlign: 'right' }}
                   >
-                    {formatRelative(t.updatedAt)}
+                    {formatRelative(t.updatedAt, Date.now(), LAST_ACTIVE)}
                   </span>
                 </button>
               </li>
@@ -201,16 +205,3 @@ export function ArtifactThreadsPanel({
   );
 }
 
-/** SQLite `datetime('now')` renders `YYYY-MM-DD HH:MM:SS` in UTC without a zone marker. */
-function formatRelative(iso: string): string {
-  if (!iso) return '';
-  const ts = new Date(iso.includes('T') ? iso : `${iso.replace(' ', 'T')}Z`).getTime();
-  if (Number.isNaN(ts)) return iso;
-  const sec = Math.round((Date.now() - ts) / 1000);
-  if (sec < 60) return `${Math.max(sec, 0)}s ago`;
-  const min = Math.round(sec / 60);
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.round(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  return `${Math.round(hr / 24)}d ago`;
-}

@@ -23,6 +23,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { RUNNER_HOSTS_QUERY_KEY, runnerHostsApi } from '../../lib/runner-hosts.js';
+import { formatServerDate } from '../../lib/server-time.js';
 import { workspaceRunsApi, type RemoteRunRow, type WorkspaceRunsPage as RunsWindow } from '../../lib/workspace-runs-api.js';
 import { isPlanArtifactKind } from '../../../shared/runs.js';
 import { type WorkspaceRunsShow, shortRunId, workspaceRunHref } from '../../lib/workspace-shadows.js';
@@ -286,10 +287,15 @@ function RunsTableHeader() {
   );
 }
 
+/**
+ * A row time as local date and time. `createdAt` is the registry's
+ * `datetime('now')` (SQLite, UTC without a zone); the runner's times are ISO
+ * with a zone — `formatServerDate` reads both as the same instant. An
+ * unparseable value shows as is.
+ */
 function formatTime(iso: string | undefined): string {
   if (!iso) return '';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+  return formatServerDate(iso, { time: true, fallback: iso });
 }
 
 /** The current time, ticking every second while `active`. */

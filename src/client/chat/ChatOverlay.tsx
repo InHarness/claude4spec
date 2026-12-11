@@ -32,6 +32,7 @@ import { StreamingBubble, streamingBubbleVisible } from './StreamingBubble.js';
 import { chatConfigApi, type ChatModelInfo, type SessionResumeConstraint } from '../lib/api.js';
 import { threadKindContribution } from './threadKindContributions.js';
 import { groupThreadsByDate } from './threadListGroups.js';
+import { formatRelative } from '../lib/server-time.js';
 import { THREAD_CHANGED_EVENT, type ThreadChangedDetail } from './useThreadList.js';
 
 const NEW_THREAD_DRAFT_KEY = '__new__';
@@ -1323,7 +1324,7 @@ function ThreadListRow({
           className="text-[10.5px] font-mono flex items-center gap-2 min-w-0"
           style={{ color: 'var(--c-subtle)' }}
         >
-          <span>{relative(t.updatedAt)}</span>
+          <span>{formatRelative(t.updatedAt)}</span>
           <span>·</span>
           <span>{t.messageCount} msgs</span>
           {t.planPath && (
@@ -1627,19 +1628,6 @@ function ModelSettingsPopover({ models, defaultModel, model, setModel, thinking,
 function planFileName(planPath: string): string {
   const parts = planPath.split('/');
   return parts[parts.length - 1] || planPath;
-}
-
-function relative(isoDate: string): string {
-  const d = new Date(isoDate).getTime();
-  const diff = Date.now() - d;
-  const min = Math.floor(diff / 60_000);
-  if (min < 1) return 'just now';
-  if (min < 60) return `${min}m ago`;
-  const h = Math.floor(min / 60);
-  if (h < 24) return `${h}h ago`;
-  const days = Math.floor(h / 24);
-  if (days < 30) return `${days}d ago`;
-  return new Date(isoDate).toLocaleDateString();
 }
 
 /** The bar's icon, by artifact kind (a kind with no icon of its own gets the plain file one). */

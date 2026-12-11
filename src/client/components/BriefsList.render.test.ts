@@ -241,6 +241,21 @@ describe('BriefsList (/briefs)', () => {
     expect(server.calls.some((c) => /\/artifacts\/patch/.test(c.url))).toBe(false);
   });
 
+  it('the row reads "last modified" relative to now for an ISO `…Z` updatedAt — no NaN, no Invalid Date', async () => {
+    // The list route hands `updatedAt: 2026-10-01T10:00:00.000Z`; three hours later.
+    const now = Date.parse('2026-10-01T13:00:00.000Z');
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      await render();
+      expect(host.textContent).toContain(BRIEF);
+      expect(host.textContent).toContain('last modified 3h ago');
+      expect(host.textContent).not.toContain('NaN');
+      expect(host.textContent).not.toContain('Invalid Date');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('[entity:briefs-list] state `empty`: no briefs yet, with the "Generate brief" action', async () => {
     // The list route answers no brief at all.
     const realFetch = fakeFetch;

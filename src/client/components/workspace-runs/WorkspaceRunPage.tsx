@@ -24,6 +24,7 @@
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { RUNNER_HOSTS_QUERY_KEY, runnerHostsApi } from '../../lib/runner-hosts.js';
+import { formatServerDate } from '../../lib/server-time.js';
 import { workspaceRunsApi, type RemoteRunRow } from '../../lib/workspace-runs-api.js';
 import { isPlanArtifactKind } from '../../../shared/runs.js';
 import { shortRunId, workspaceRunHref, workspaceRunsHref } from '../../lib/workspace-shadows.js';
@@ -72,10 +73,15 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
+/**
+ * A run time as local date and time. `createdAt` is the registry's
+ * `datetime('now')` (SQLite, UTC without a zone); the runner's times are ISO
+ * with a zone — `formatServerDate` reads both as the same instant. An
+ * unparseable value shows as is.
+ */
 function formatTime(iso: string | undefined): string {
   if (!iso) return '';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+  return formatServerDate(iso, { time: true, fallback: iso });
 }
 
 /** Whether the row carries a `failed` report of its workflow run. */

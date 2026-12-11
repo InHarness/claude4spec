@@ -13,14 +13,7 @@ export function formatElapsed(ms: number): string {
 }
 
 /**
- * A server timestamp as epoch ms. SQLite's `datetime('now')` comes back raw —
- * `YYYY-MM-DD HH:MM:SS`, UTC with no `T` and no zone — and `Date.parse` would
- * read that as LOCAL time, so it is normalised to ISO UTC first. A value that
- * already carries `T` / a zone passes through as is. Unparseable → null.
+ * `parseServerTime` lives in the shared server-time module now; re-exported
+ * here so the chat's existing imports keep working.
  */
-export function parseServerTime(value: string | null | undefined): number | null {
-  if (!value) return null;
-  const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(value) ? `${value.replace(' ', 'T')}Z` : value;
-  const ms = Date.parse(iso);
-  return Number.isNaN(ms) ? null : ms;
-}
+export { parseServerTime } from '../lib/server-time';

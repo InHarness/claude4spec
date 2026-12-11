@@ -5,6 +5,7 @@ import { useChatStore } from '../state/chat.js';
 import { useCreateThreadFromPlan, usePlanLastThread, usePlans } from '../hooks/usePlan.js';
 import { SegmentedControl } from './SegmentedControl.js';
 import { AppliedBadge } from './AppliedBadge.js';
+import { formatRelative } from '../lib/server-time.js';
 
 /** 0.2.14: three states, `all` by default. `all` is the ABSENCE of the wire
  *  parameter, not a value of it — see `usePlans`. */
@@ -146,7 +147,7 @@ export function PlansListPage() {
                           className="text-[11px]"
                           style={{ color: 'var(--c-subtle)' }}
                         >
-                          updated {formatRelative(p.updatedAt)}
+                          updated {formatRelative(p.updatedAt, Date.now(), { seconds: true, fallback: 'unknown' })}
                         </span>
                       ) : null}
                     </div>
@@ -182,24 +183,6 @@ export function PlansListPage() {
       </div>
     </div>
   );
-}
-
-function formatRelative(iso: string): string {
-  try {
-    const ts = new Date(iso.replace(' ', 'T') + 'Z').getTime();
-    const diff = Date.now() - ts;
-    const sec = Math.round(diff / 1000);
-    if (sec < 60) return `${sec}s ago`;
-    const min = Math.round(sec / 60);
-    if (min < 60) return `${min}m ago`;
-    const hr = Math.round(min / 60);
-    if (hr < 24) return `${hr}h ago`;
-    const day = Math.round(hr / 24);
-    if (day < 30) return `${day}d ago`;
-    return new Date(ts).toLocaleDateString();
-  } catch {
-    return iso;
-  }
 }
 
 /**
