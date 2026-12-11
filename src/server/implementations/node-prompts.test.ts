@@ -51,14 +51,38 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
     expect(agent('planner').result).toMatchObject({ required: ['waves'] });
   });
 
-  it('[ac:ac-builder-przebiegu-brief-implementatio] [ac:ac-builder-przebiegu-brief-implementatio-2] [ac:ac-builder-przebiegu-brief-implementatio-3] [ac:ac-builder-przebiegu-brief-implementatio-4] the builder works in its portion, asks when it cannot read or build, runs checks in the last portion, reports a binary file as a deviation', () => {
+  it('[ac:ac-builder-przebiegu-brief-implementatio] [ac:ac-builder-przebiegu-brief-implementatio-2] [ac:ac-builder-przebiegu-brief-implementatio-4] the builder works in its portion, asks when it cannot read or build, runs checks in the last portion', () => {
     const p = agent('builder').prompt;
     expect(p).toMatch(/Kod zmieniasz tylko w zakresie porcji/);
     expect(p).toMatch(/Gdy lektury nie przeczytasz albo porcji nie zrealizujesz, pytasz/);
     expect(p).toMatch(/W ostatniej porcji przed końcem uruchom komendy rodzaju `check`/);
-    expect(p).toMatch(/jak każdy plik binarny do dodania/);
-    expect(p).toMatch(/Czego nie zrobisz narzędziami, nie obchodzisz w kodzie: to odchylenie albo, gdy unit bez tego nie przejdzie, pytanie/);
+    expect(p).toMatch(/Czego nie zrobisz narzędziami, nie obchodzisz w kodzie: gdy unit bez tego nie przejdzie, pytasz/);
     expect(p).toMatch(/Checka nie osłabiasz/);
+  });
+
+  it('[ac:ac-builder-przebiegu-brief-implementatio-5] the builder does not file a patch for work it did not do in its portion', () => {
+    const p = agent('builder').prompt;
+    expect(p).toMatch(/tylko gdy release jest niepoprawny/);
+    expect(p).toMatch(/Praca, której w porcji nie zrobisz, nie jest patchem/);
+    expect(p).toMatch(/gdy praca nie mieści się w turze, oddaj `status: stopped-early`/);
+  });
+
+  it('[ac:ac-builder-przebiegu-brief-implementatio-6] [ac:ac-builder-przebiegu-brief-implementatio-7] the builder asks about a lockfile without a refreshing command and about a binary file to add, instead of a deviation', () => {
+    const p = agent('builder').prompt;
+    expect(p).toMatch(/Lockfile i plik generowany odświeża tylko komenda z zestawu; bez niej taką zmianę, jak każdy plik binarny do dodania, zgłaszasz pytaniem/);
+    expect(p).not.toMatch(/zmiana jest odchyleniem/);
+  });
+
+  it('[ac:ac-builder-przebiegu-brief-implementatio-8] the builder asks when the unit goal needs a check change', () => {
+    expect(agent('builder').prompt).toMatch(/Checka nie osłabiasz; gdy cel unitu wymaga zmiany checka, pytasz/);
+  });
+
+  it('[ac:ac-fixer-przebiegu-brief-implementation] [ac:ac-fixer-przebiegu-brief-implementation-2] the fixer stops early with stopped-early and files no patch for a remark it did not fix', () => {
+    const p = agent('fixer').prompt;
+    expect(p).toMatch(/Gdy praca nie mieści się w turze, oddaj `status: stopped-early`/);
+    expect(p).toMatch(/zgłaszasz tylko, gdy release jest niepoprawny/);
+    expect(p).toMatch(/uwaga, której nie naprawisz, nie jest patchem/);
+    expect(p).toMatch(/gdy unit bez nich nie przejdzie, pytasz/);
   });
 
   it('[ac:ac-plik-trybu-buildera-skilla-brief-impl] the builder\'s prompt (and the fixer\'s, its round of fixes) names no built-in tool', () => {
@@ -73,7 +97,7 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
 
   it('[ac:ac-patch-zgloszony-przez-buildera-jest-w] [ac:ac-porazka-create-patch-nie-zatrzymuje-k] the builder files a deviation with create_patch and keeps it in `deviations` without a path when filing failed', () => {
     const p = agent('builder').prompt;
-    expect(p).toMatch(/Odchylenie od briefu zgłaszasz `create_patch` w tej turze, z projektem i wydaniem/);
+    expect(p).toMatch(/`create_patch` zgłaszasz w tej turze, z projektem i wydaniem/);
     expect(p).toMatch(/bez `patchPath`, gdy zgłoszenie zawiodło/);
     expect(p).toMatch(/Nie wołasz `mark_brief_implemented`/);
     expect(agent('builder').result).toEqual({
@@ -112,7 +136,7 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
     expect(fixer.prompt).toContain('{{previous.nodes.verifier.findings}}');
     expect(fixer.prompt).toContain('{{previous.nodes.reviewer.findings}}');
     expect(fixer.prompt).toMatch(/Uwaga `from: check` to wyjście komendy: błąd kodu naprawiasz, także zastany w bazie/);
-    expect(fixer.prompt).toMatch(/Odchylenie zgłaszasz `create_patch`/);
+    expect(fixer.prompt).toMatch(/`create_patch` z projektem i wydaniem, które czytałeś, zgłaszasz/);
     expect(fixer.prompt).toMatch(/Nie wołasz `mark_brief_implemented`/);
     expect(fixer.result).toEqual(agent('builder').result);
   });
@@ -125,6 +149,11 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
     expect(v.prompt).toContain('Czytasz zmianę unitu (`get_run_diff`, `scope: {{$path}}`)');
     expect(v.prompt).toMatch(/inaczej `gaps` z uwagami: czego brakuje i gdzie/);
     expect(v.prompt).toMatch(/Naprawa błędu checka spoza celu nie jest odchyleniem/);
+  });
+
+  it('[ac:ac-weryfikator-przebiegu-brief-implement-3] the verifier counts a code gap described by a run patch as a gap', () => {
+    const v = agent('verifier');
+    expect(v.prompt).toMatch(/Brak w kodzie jest luką także wtedy, gdy opisuje go patch przebiegu/);
     expect(v.result).toMatchObject({ required: ['verdict', 'findings'], properties: { verdict: { enum: ['covered', 'gaps'] } } });
   });
 
@@ -142,6 +171,8 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
     expect(a.prompt).toMatch(/`get_run_diff` bez `scope`/);
     expect(a.prompt).toMatch(/Briefu nie oznaczasz/);
     expect(a.prompt).not.toMatch(/wywołaj `mark_brief_implemented`/i);
+    // [ac:ac-audytor-przebiegu-brief-implementatio-3] a code gap described by a run patch gives `incomplete`.
+    expect(a.prompt).toMatch(/Brak w kodzie jest brakiem także wtedy, gdy opisuje go patch przebiegu/);
     expect(a.result).toMatchObject({ required: ['verdict', 'findings'], properties: { verdict: { enum: ['complete', 'incomplete'] } } });
   });
 

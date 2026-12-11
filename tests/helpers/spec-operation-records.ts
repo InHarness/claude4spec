@@ -1,5 +1,5 @@
 /**
- * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`; 98 since 2.1.121 replaced `list-spec-project-briefs` and `get-spec-project-brief` with `get-spec-project-scope`; 99 since 2.1.124 added `list-runs`; 100 since 2.1.129 added `get-workflow-description`, 2.1.129 also `list-workflows` and `update-workflow-description`; 108 since 2.1.134 added M65's `write-code-file`, `smart-replace`, `move-code-file` and `delete-code-file`), as `release-diff --from
+ * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`; 98 since 2.1.121 replaced `list-spec-project-briefs` and `get-spec-project-brief` with `get-spec-project-scope`; 99 since 2.1.124 added `list-runs`; 100 since 2.1.129 added `get-workflow-description`, 2.1.129 also `list-workflows` and `update-workflow-description`; 108 since 2.1.134 added M65's `write-code-file`, `smart-replace`, `move-code-file` and `delete-code-file`; 109 since 2.1.149 added M66's `list-workflow-node-types`), as `release-diff --from
  * initial --to 2.1.26` returns them, in the fields a catalog row answers for:
  * `nazwa`, scope, mediation, the four channel values with the channel entries of
  * `powody`, `efekty`, `idempotencja`, `opisTresci`, `reguly`, `kodyBledow` and
@@ -2059,6 +2059,28 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'echo-free', wykluczenie: 'nie mutuje' }],
+    kodyBledow: ['n/d'],
+    narzedzia: {},
+  },
+  // 2.1.149 (M66 `vk0kul02`) — the client projection of the node-type registry.
+  {
+    slug: 'list-workflow-node-types',
+    nazwa: 'list_workflow_node_types',
+    zasieg: 'workspace',
+    mediacja: 'direct',
+    internal: 'n/a',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'direct',
+    powody: {
+      internal: 'agent edytora pisze opis według formatu opisu, a błędy reguł dostaje w zwrotce zapisu, więc projekcja służy tylko rysowaniu grafu, panelu ustawień węzła i drzewa instancji',
+      cli: 'terminal nie rysuje grafu ani panelu ustawień węzła',
+      mcp: 'konsument zewnętrzny nie rysuje grafu opisu ani drzewa instancji',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'n/d' }],
     kodyBledow: ['n/d'],
     narzedzia: {},
   },

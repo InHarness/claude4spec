@@ -501,6 +501,14 @@ export interface ProjectContext {
    */
   releaseService?: ReleaseService;
   /**
+   * 2.1.149 (M55 `7afo6tc0`, endpoint `post-api-workspace-runs-run-id-continue`):
+   * the dependencies of `run_remote` over this context's repository — read by
+   * the process-level continuation route of the workspace, which takes the
+   * project of the continuation from the parent's `task`. Absent without the
+   * process's run sources; optional so hand-built test contexts need not supply it.
+   */
+  runRemoteDeps?: RunRemoteDeps;
+  /**
    * 2.1.110 (M56 `spu71m1a`, M40 `j37qjvvh` / `kmsqgpvd`): label ABSOLUTE
    * paths lying on THIS context instance's mounts (its registry roots) as
    * caused by the server, actor `agent`, so the late echo opens no "changed
@@ -3069,6 +3077,8 @@ async function buildInner(
     openThreadAndRunTurn: (input: OpenThreadAndRunTurnInput) => openThreadAndRunTurn(agentDeps, input),
     gitService,
     releaseService,
+    // 2.1.149 (M55 `7afo6tc0`): `run_remote` over this repository, for the workspace's continuation route.
+    ...(runRemoteDeps ? { runRemoteDeps } : {}),
     // 2.1.110 (M56 `spu71m1a`): the acceptance of another project's Run shadow labels its plan files here.
     markOrigin: headChangeOriginMarker(w, () => headChangeMounts, 'agent'),
     // 2.1.134 (M66 `vhzwphy5`): the run file's record store of this context, for a run of an earlier one.

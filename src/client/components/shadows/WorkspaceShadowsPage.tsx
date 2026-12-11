@@ -20,6 +20,7 @@ import { DeltaSection } from '../release/DeltaSection.js';
 import { ShadowConflictEntry } from '../release/ShadowConflictEntry.js';
 import { ShadowCodeFileEntry, ShadowFileDiffEntry } from '../release/ShadowFileDiffEntry.js';
 import { ShadowPlanFileGroups } from '../release/ShadowPlanFileGroups.js';
+import { ShadowArtifactFileGroups } from '../release/ShadowArtifactFileGroups.js';
 import { ShadowRepoRootContext } from './shadow-repo-context.js';
 
 /** The states of the screen (ui-view `workspace-shadows` → `states`). */
@@ -207,16 +208,21 @@ function groupChangeCount(group: ShadowDiffProject): number {
 /**
  * The filter's entries beside `All`, in the order of the groups: one per
  * project of `projects` whose count — its group's entities and pages (or
- * files) plus its `planFiles` items — is above zero, then `Outside projects`
- * at a non-empty `outsideProjectFiles` (its length). A project whose `spec`
- * group has no pages, entities and plans (changed only in roots the screen
- * does not show) gets no entry; its group stands at `All`.
+ * files) plus its `planFiles` and (2.1.149) `artifactFiles` items — is above
+ * zero, then `Outside projects` at a non-empty `outsideProjectFiles` (its
+ * length). A project whose `spec` group has no pages, entities, plans, patches
+ * and briefs (changed only in roots the screen does not show) gets no entry;
+ * its group stands at `All`.
  */
 export function shadowFilterEntries(diff: ShadowDiffResponse): ShadowFilterEntry[] {
   const planFiles = diff.planFiles ?? [];
+  const artifactFiles = diff.artifactFiles ?? [];
   const entries: ShadowFilterEntry[] = [];
   for (const group of diff.projects ?? []) {
-    const count = groupChangeCount(group) + planFiles.filter((p) => p.projectId === group.projectId).length;
+    const count =
+      groupChangeCount(group) +
+      planFiles.filter((p) => p.projectId === group.projectId).length +
+      artifactFiles.filter((p) => p.projectId === group.projectId).length;
     if (count > 0) entries.push({ scope: projectScope(group.projectId), label: group.projectName, count });
   }
   if (diff.outsideProjectFiles.length > 0) {
@@ -250,8 +256,8 @@ export const filterEntryLabel = (entry: { label: string; count: number }) => `${
  * - A group per project the shadow changes: „{project name}” with „new
  *   release” for a project of `releaseProjects`; a spec project renders its
  *   delta as Compare does (cards in their shadow form, links absolute in the
- *   group's project), a code project lists its files; the plan group of the
- *   project stands by it.
+ *   group's project), a code project lists its files; the plan group and
+ *   (2.1.149) the patch and brief groups of the project stand by it.
  * - States: `shadow-no-repo`, `shadow-none`, `shadow-gone`,
  *   `shadow-no-changes` (plan groups still shown, Accept stays active),
  *   `shadow-error`, `shadow-accepting`, `shadow-rejecting`.
@@ -610,11 +616,16 @@ function ShadowDiffView({
   const scopedGroup = scopedProjectId !== null ? allGroups.find((g) => g.projectId === scopedProjectId) : undefined;
 
   const groups = outsideScope ? [] : scopedProjectId !== null ? allGroups.filter((g) => g.projectId === scopedProjectId) : allGroups;
-  // A plan file of a project without a delta group still gets its plan group, after the groups (at All only).
+  // A plan, patch or brief file of a project without a delta group still gets
+  // its group, after the groups (at All only).
   const grouped = new Set(allGroups.map((g) => g.projectId));
   const orphanPlanProjects =
     activeScope === undefined
       ? [...new Set((diff.planFiles ?? []).map((p) => p.projectId))].filter((id) => !grouped.has(id))
+      : [];
+  const orphanArtifactProjects =
+    activeScope === undefined
+      ? [...new Set((diff.artifactFiles ?? []).map((p) => p.projectId))].filter((id) => !grouped.has(id))
       : [];
 
   // The conflict list: a project's own `conflicts`, the outside files' conflicts, or all of them.
@@ -776,6 +787,9 @@ function ShadowDiffView({
         {orphanPlanProjects.map((projectId) => (
           <ShadowPlanFileGroups key={projectId} diff={diff} projectId={projectId} />
         ))}
+        {orphanArtifactProjects.map((projectId) => (
+          <ShadowArtifactFileGroups key={`artifacts/${projectId}`} diff={diff} projectId={projectId} />
+        ))}
       </div>
     </div>
   );
@@ -785,7 +799,8 @@ function ShadowDiffView({
  * One project of the repository the shadow changes: the heading „{project
  * name}” (with „new release” for a project of `releaseProjects`), the delta —
  * pages and entities as in Compare, or the list of changed files for a project
- * with a code root — and the plan group of the project.
+ * with a code root — the plan group of the project and (2.1.149) its patch
+ * and brief groups.
  */
 function ProjectGroup({
   diff,
@@ -819,6 +834,7 @@ function ProjectGroup({
       )}
       {showDelta && hasChanges && group.kind === 'files' && <ProjectFileList diff={diff} files={group.files ?? []} />}
       <ShadowPlanFileGroups diff={diff} projectId={group.projectId} />
+      <ShadowArtifactFileGroups diff={diff} projectId={group.projectId} />
     </section>
   );
 }

@@ -6,7 +6,8 @@
  * `GET /api/workspace/runs?runId=` (spec-operation `list-runs`) and
  * `GET /api/workspace/runner-hosts`, and calls
  * `POST /api/workspace/runs/:runId/cancel` through the `remote-run-cancel`
- * window. It never reads the Run record in git itself.
+ * window and, 2.1.149, `POST /api/workspace/runs/:runId/continue` through the
+ * `remote-run-continue` window. It never reads the Run record in git itself.
  *
  * Queries (M55 L5 „Stan”):
  * - `['remote-runs', { runId }]` — the row of this Remote Run;
@@ -31,6 +32,7 @@ import { openModal } from '../../ui/events.js';
 import { CopyRunIdButton } from './CopyRunIdButton.js';
 import {
   CANCEL_RUN_LABEL,
+  CONTINUE_RUN_LABEL,
   GONE_LABEL,
   OPEN_SHADOW_LABEL,
   SHADOW_ACCEPTED_LABEL,
@@ -39,13 +41,18 @@ import {
   SHADOW_SUPERSEDED_LABEL,
   STATE_UNKNOWN_LABEL,
   hostLabelOf,
+  RESUME_FROM_LAST_COMMIT_NOTE,
   isCancellable,
+  isContinuable,
+  isInterruptedHandoff,
   isStateUnknown,
   isWaitingHandoff,
+  parentTimeoutMinutes,
   remoteRunKey,
   remoteRunPlanHref,
   remoteRunShadowHref,
   remoteRunsPollInterval,
+  stopLabelOf,
   waitingHint,
 } from './remote-runs-shared.js';
 
@@ -204,6 +211,18 @@ function RunDetails({ row, hostLabel }: { row: RemoteRunRow; hostLabel: string }
   const openCancel = () => {
     void openModal('remote-run-cancel', { runId: row.runId, state: row.state ?? '', hostLabel });
   };
+  // 2.1.149: the page does not know the continuations of this Remote Run, so it
+  // does not hide Continue while one is in progress, as the list does.
+  const continuable = isContinuable(row);
+  const openContinue = () => {
+    const timeoutMinutes = parentTimeoutMinutes(row);
+    void openModal('remote-run-continue', {
+      runId: row.runId,
+      ...(row.stopSignal ? { stopSignal: row.stopSignal } : {}),
+      hostLabel,
+      ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}),
+    });
+  };
   const handoff = row.handoff;
   const superseded = row.shadow?.status === 'superseded' ? (row.shadow.supersededBy ?? []) : [];
 
@@ -218,7 +237,7 @@ function RunDetails({ row, hostLabel }: { row: RemoteRunRow; hostLabel: string }
             {row.reasonHint}
           </div>
         )}
-        <Field label="Stop signal" testId="run-stop-signal">{row.stopSignal}</Field>
+        <Field label="Stop signal" testId="run-stop-signal">{stopLabelOf(row)}</Field>
         {cancellable && (
           <div>
             <button
@@ -229,6 +248,19 @@ function RunDetails({ row, hostLabel }: { row: RemoteRunRow; hostLabel: string }
               data-testid="run-cancel"
             >
               {CANCEL_RUN_LABEL}
+            </button>
+          </div>
+        )}
+        {continuable && (
+          <div>
+            <button
+              type="button"
+              className="text-[12px] underline"
+              style={{ color: 'var(--c-ink)' }}
+              onClick={openContinue}
+              data-testid="run-continue"
+            >
+              {CONTINUE_RUN_LABEL}
             </button>
           </div>
         )}
@@ -264,6 +296,11 @@ function RunDetails({ row, hostLabel }: { row: RemoteRunRow; hostLabel: string }
             <div className="flex flex-wrap items-center gap-2" style={MUTED_STYLE} data-testid="run-waiting">
               <span data-testid="run-waiting-hint">{waitingHint(row.runId)}</span>
               <CopyRunIdButton runId={row.runId} />
+            </div>
+          )}
+          {isInterruptedHandoff(row) && (
+            <div style={MUTED_STYLE} data-testid="run-interrupted-note">
+              {RESUME_FROM_LAST_COMMIT_NOTE}
             </div>
           )}
         </Section>

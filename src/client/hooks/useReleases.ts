@@ -180,7 +180,8 @@ export function useShadowConflict(
  * comparison answer: the SHAs of the key come from it, and the query is
  * enabled only for a path of its `outsideProjectFiles` (2.1.121) — 2.1.110: or of its
  * `planFiles` (a card of a plan group) — 2.1.139: or of `projects[].files` of
- * a code group (`kind: 'files'`) — and only once the entry
+ * a code group (`kind: 'files'`) — 2.1.149: or of `artifactFiles` (a card of
+ * a patch or brief group) — and only once the entry
  * has been expanded (`enabled`). A refusal is an answer: no retry.
  */
 export function useShadowFileDiff(
@@ -190,6 +191,7 @@ export function useShadowFileDiff(
     head: { sha: string };
     outsideProjectFiles: string[];
     planFiles?: ReadonlyArray<{ path: string }>;
+    artifactFiles?: ReadonlyArray<{ path: string }>;
     projects?: ReadonlyArray<{ kind: string; files?: ReadonlyArray<{ path: string }> }>;
   },
   path: string,
@@ -198,6 +200,7 @@ export function useShadowFileDiff(
   const previewable =
     diff.outsideProjectFiles.includes(path) ||
     (diff.planFiles ?? []).some((p) => p.path === path) ||
+    (diff.artifactFiles ?? []).some((p) => p.path === path) ||
     (diff.projects ?? []).some((g) => g.kind === 'files' && (g.files ?? []).some((f) => f.path === path));
   return useQuery({
     queryKey: shadowFileDiffKey(repoRoot, diff.shadow.id, path, diff.shadow.tipSha, diff.head.sha),

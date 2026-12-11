@@ -47,6 +47,7 @@ import { remoteRunRegistry } from './runs/remote-run-registry.js';
 import { openWorkspaceDb } from './db/workspace-db.js';
 import { gitShadowsRouter } from './routes/git.js';
 import { shadowDiffRouter } from './routes/shadow-diff.js';
+import { workflowNodeTypesRouter } from './routes/workflow-node-types.js';
 import { shadowConflictRouter } from './routes/shadow-conflict.js';
 import { shadowFileDiffRouter } from './routes/shadow-file-diff.js';
 import { shadowRejectRouter } from './routes/shadow-reject.js';
@@ -623,13 +624,25 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   const workspaceRunsRegistry = remoteRunRegistry(() => openWorkspaceDb(registry.getWorkspace(workspace.name) ?? workspace));
   app.use(
     '/api/workspace/runs',
-    workspaceRunsRouter(() => ({
-      workspace: () => registry.getWorkspace(workspace.name) ?? workspace,
-      git: liveGitServices()[0] ?? NO_REPOSITORY_RUN_GIT,
-      hosts: () => runSources.hosts(),
-      registry: () => workspaceRunsRegistry,
-      hostRecords: () => runnerHosts.list().map((view) => view.record),
-    })),
+    workspaceRunsRouter(
+      () => ({
+        workspace: () => registry.getWorkspace(workspace.name) ?? workspace,
+        git: liveGitServices()[0] ?? NO_REPOSITORY_RUN_GIT,
+        hosts: () => runSources.hosts(),
+        registry: () => workspaceRunsRegistry,
+        hostRecords: () => runnerHosts.list().map((view) => view.record),
+      }),
+      // 2.1.149 (M55 `7afo6tc0`): the continuation of an interrupted Remote Run runs
+      // `run_remote` over the first built project's repository (every project of the
+      // repository sees the same shadows); the child's project comes from the parent's `task`.
+      () => {
+        for (const p of (registry.getWorkspace(workspace.name) ?? workspace).projects) {
+          const remote = cache.getLive(p.id)?.runRemoteDeps;
+          if (remote) return remote;
+        }
+        return null;
+      },
+    ),
   );
   // M28 L4 `3buwjux7` (2.1.121): the shadow list of one repository — no project
   // prefix, mounted once per process; `?repoRoot=` names the repository. The
@@ -661,6 +674,10 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   app.use('/api/shadow-file-diff', shadowFileDiffRouter(shadowRepos));
   app.use('/api/shadow-accept', shadowAcceptRouter(shadowRepos));
   app.use('/api/shadow-reject', shadowRejectRouter(shadowRepos));
+  // M66 L4 `zr4pu38c` (2.1.149): the client projection of the registry of node
+  // types — no project prefix and no `workflow` capability gate, mounted once
+  // per process: the registry is constant for the process.
+  app.use('/api/workflow-node-types', workflowNodeTypesRouter());
   // M33: process-level plugin endpoints (runtime shims, BASE-tier frontend
   // assets, loader diagnostics) — before the project dispatch so they stay
   // prefix-free. 2.1.22: the frontend manifest and the overlay assets are the

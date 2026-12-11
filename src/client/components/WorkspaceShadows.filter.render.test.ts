@@ -3,8 +3,8 @@
  * 2.1.139 (M56 L5 mom65nly, ui-view `workspace-shadows` → „Filtr”) — the
  * per-project filter of the shadow screen: „All | {project name} (N) | … |
  * Outside projects (N)”. One entry per project of `projects` whose count (its
- * group's entities and pages, or files, plus its `planFiles` items) is above
- * zero; `Outside projects` only at a non-empty `outsideProjectFiles`; the
+ * group's entities and pages, or files, plus its `planFiles` and — 2.1.149 —
+ * `artifactFiles` items) is above zero; `Outside projects` only at a non-empty `outsideProjectFiles`; the
  * switcher only with at least two entries beside All. A project entry shows
  * only that project's group and its plan group, narrows the conflict list
  * („No conflicts in this project ({N} in other projects)” when its group has
@@ -116,7 +116,10 @@ const codeGroup = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-/** A project changed only in roots the screen does not show (patches): a `spec` group with empty lists. */
+/**
+ * A project changed only in roots the screen does not show: a `spec` group with
+ * empty lists and (2.1.149) no `planFiles` or `artifactFiles` item.
+ */
 const patchesOnlyGroup = () => ({
   projectId: 'patches-only',
   projectName: 'Patches only',
@@ -271,7 +274,7 @@ afterEach(() => {
 });
 
 describe('shadowFilterEntries (M56 workspace-shadows „Filtr”, 2.1.139)', () => {
-  it('[ac:ac-filtr-ekranu-cieni-ma-pozycje-na-kazd] [ac:ac-pozycja-projektu-w-filtrze-ekranu-cie] one entry per project with a non-zero count — its entities and pages (or files) plus its `planFiles`; noop changes do not count', () => {
+  it('[ac:ac-filtr-ekranu-cieni-ma-pozycje-na-kazd] [ac:ac-pozycja-projektu-w-filtrze-ekranu-cie-2] one entry per project with a non-zero count — its entities and pages (or files) plus its `planFiles`; noop changes do not count', () => {
     const entries = shadowFilterEntries(
       shadowDiff({
         projects: [
@@ -287,6 +290,39 @@ describe('shadowFilterEntries (M56 workspace-shadows „Filtr”, 2.1.139)', () 
     ]);
   });
 
+  it('[ac:ac-pozycja-projektu-w-filtrze-ekranu-cie-2] [section:mom65nly] 2.1.149: a project\'s count adds its `artifactFiles` items (patches and briefs) to its delta and its `planFiles`', () => {
+    const entries = shadowFilterEntries(
+      shadowDiff({
+        projects: [specGroup(), codeGroup()],
+        outsideProjectFiles: [],
+        artifactFiles: [
+          { projectId: 'app-spec', rootId: 'patches', rootKind: 'patches', path: '.claude4spec/patches/p-1.md', status: 'added' },
+          { projectId: 'app', rootId: 'briefs', rootKind: 'briefs', path: 'app/.claude4spec/briefs/b-1.md', status: 'modified' },
+          { projectId: 'app', rootId: 'patches', rootKind: 'patches', path: 'app/.claude4spec/patches/p-2.md', status: 'added' },
+        ],
+      }) as unknown as ShadowDiffResponse,
+    );
+    expect(entries).toEqual([
+      { scope: 'project:app-spec', label: 'App spec', count: 5 },
+      { scope: 'project:app', label: 'App code', count: 4 },
+    ]);
+  });
+
+  it('[ac:ac-projekt-z-grupa-spec-bez-stron-encji-2] 2.1.149: a `spec` group without pages and entities gets an entry once it has patches or briefs', () => {
+    const entries = shadowFilterEntries(
+      shadowDiff({
+        artifactFiles: [
+          { projectId: 'patches-only', rootId: 'patches', rootKind: 'patches', path: 'po/.claude4spec/patches/p.md', status: 'added' },
+        ],
+      }) as unknown as ShadowDiffResponse,
+    );
+    expect(entries.find((e) => e.scope === 'project:patches-only')).toEqual({
+      scope: 'project:patches-only',
+      label: 'Patches only',
+      count: 1,
+    });
+  });
+
   it('[ac:ac-pozycja-outside-projects-jest-w-filtr] `Outside projects` is an entry only at a non-empty `outsideProjectFiles`, counting its paths', () => {
     expect(shadowFilterEntries(shadowDiff() as unknown as ShadowDiffResponse).at(-1)).toEqual({
       scope: 'outside',
@@ -298,21 +334,21 @@ describe('shadowFilterEntries (M56 workspace-shadows „Filtr”, 2.1.139)', () 
     ).toBe(false);
   });
 
-  it('[ac:ac-projekt-z-grupa-spec-bez-stron-encji] a project whose `spec` group has no pages, entities and plans has no entry', () => {
+  it('[ac:ac-projekt-z-grupa-spec-bez-stron-encji-2] a project whose `spec` group has no pages, entities, plans, patches and briefs has no entry', () => {
     const entries = shadowFilterEntries(shadowDiff() as unknown as ShadowDiffResponse);
     expect(entries.map((e) => e.scope)).not.toContain('project:patches-only');
   });
 });
 
 describe('/workspace/shadows — the filter (M56 workspace-shadows „Filtr”, 2.1.139)', () => {
-  it('[ac:ac-filtr-ekranu-cieni-ma-pozycje-na-kazd] [ac:ac-pozycja-projektu-w-filtrze-ekranu-cie] [ac:ac-pozycja-outside-projects-jest-w-filtr] the switcher reads „All (N) | {project} (N) | … | Outside projects (N)”, All carrying the sum', async () => {
+  it('[ac:ac-filtr-ekranu-cieni-ma-pozycje-na-kazd] [ac:ac-pozycja-projektu-w-filtrze-ekranu-cie-2] [ac:ac-pozycja-outside-projects-jest-w-filtr] the switcher reads „All (N) | {project} (N) | … | Outside projects (N)”, All carrying the sum', async () => {
     await mount();
     expect(filter()).not.toBeNull();
     expect(entryLabels()).toEqual(['All (8)', 'App spec (4)', 'App code (2)', 'Outside projects (2)']);
     expect(entry('all')!.getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('[ac:ac-projekt-z-grupa-spec-bez-stron-encji] the group of a project without an entry still stands at All', async () => {
+  it('[ac:ac-projekt-z-grupa-spec-bez-stron-encji-2] the group of a project without an entry still stands at All', async () => {
     await mount();
     expect(entry('project:patches-only')).toBeNull();
     expect(groupIds()).toEqual(['app-spec', 'app', 'patches-only']);

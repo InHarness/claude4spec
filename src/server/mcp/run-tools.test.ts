@@ -54,7 +54,7 @@ const RUN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
         type: 'string',
         required: false,
         description:
-          "The human's answer to the question the parent's workflow run is waiting on; omit to resume without an answer. Only with `fromRunId`.",
+          "The human's answer to the question the parent's workflow run is waiting on. Only when the parent's `handoff.runState` is `waiting`; omit it for an interrupted run, which resumes without an answer. Only with `fromRunId`.",
       },
       {
         name: 'new',
@@ -750,6 +750,9 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
           'RUN_PARENT_SUPERSEDED',
           'RUN_PARENT_ARTIFACT_MISSING',
           'RUN_RECORD_UNREADABLE',
+          'ANSWER_REQUIRED',
+          'ANSWER_NOT_EXPECTED',
+          'WORKFLOW_DONE',
           'WORKFLOW_INPUT_INVALID',
           'WORKFLOW_NOT_RELEASED',
           'RELEASE_CONTENT_UNAVAILABLE',

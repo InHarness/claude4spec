@@ -407,6 +407,40 @@ describe('M56 shadow diff — GET /api/shadow-diff, addressed by the repository 
     expect(body.outsideProjectFiles).toEqual([]);
   });
 
+  // ── artifactFiles (2.1.149, M56 pd86miv4) ─────────────────────────────────
+
+  it('[ac:ac-get-api-shadow-diff-dla-cienia-dodaja] [section:pd86miv4] [entity:shadow-diff-response] a shadow adding a patch in the specification carries that patch in `artifactFiles`, not in `outsideProjectFiles` nor in a project group', async () => {
+    await shadow('run-patch/spec', c1, () => write('.claude4spec/patches/p-1.md', '---\napplied: false\n---\n# Patch\n'));
+    const body = (await getShadow('run-patch/spec')).body as ShadowDiffResponse;
+    expect(body.artifactFiles).toEqual([
+      { projectId: 'app-spec', rootId: 'patches', rootKind: 'patches', path: '.claude4spec/patches/p-1.md', status: 'added' },
+    ]);
+    expect(body.outsideProjectFiles).toEqual([]);
+    expect(body.planFiles).toEqual([]);
+    const group = body.projects.find((p) => p.projectId === 'app-spec');
+    expect(group?.pages ?? []).toEqual([]);
+    expect(group?.entities ?? []).toEqual([]);
+  });
+
+  it('[ac:ac-get-api-shadow-diff-dla-cienia-zmieni] [section:pd86miv4] a shadow changing only the `implemented` flag of a brief carries the brief in `artifactFiles` with the status `modified`', async () => {
+    write('code/.claude4spec/briefs/b-1.md', '---\ntype: brief\nimplemented: false\n---\n# Brief\n');
+    const c2 = await commitAll('C2 brief');
+    await shadow('run-brief/work', c2, () =>
+      write('code/.claude4spec/briefs/b-1.md', '---\ntype: brief\nimplemented: true\n---\n# Brief\n'),
+    );
+    const body = (await getShadow('run-brief/work')).body as ShadowDiffResponse;
+    expect(body.artifactFiles).toEqual([
+      { projectId: 'app-code', rootId: 'briefs', rootKind: 'briefs', path: 'code/.claude4spec/briefs/b-1.md', status: 'modified' },
+    ]);
+    expect(body.outsideProjectFiles).toEqual([]);
+  });
+
+  it('[section:pd86miv4] a shadow without changes in the patch and brief roots carries an empty `artifactFiles`', async () => {
+    await shadow('run-1/spec', c1, () => write('pages/a.md', 'A shadow'));
+    const body = (await getShadow('run-1/spec')).body as ShadowDiffResponse;
+    expect(body.artifactFiles).toEqual([]);
+  });
+
   // ── modes ─────────────────────────────────────────────────────────────────
 
   it('[section:jssreefn] a conflicting trial merge falls to `shadow-only` for the whole merge: the groups are read off merge-base..tip and the conflicted paths are listed', async () => {
@@ -474,11 +508,12 @@ describe('M56 shadow diff — GET /api/shadow-diff, addressed by the repository 
 
   // ── DTO ───────────────────────────────────────────────────────────────────
 
-  it('[entity:shadow-diff-response] the payload carries every required field — mode, shadow, planFiles, head, base, masterAhead, conflicts, mergePreview, outsideProjectFiles, releaseProjects, touchesReleases, commits, projects — plus the optional rejectSet, and no flat entities/pages/before or outsideSpecFiles', async () => {
+  it('[entity:shadow-diff-response] the payload carries every required field — mode, shadow, planFiles, artifactFiles, head, base, masterAhead, conflicts, mergePreview, outsideProjectFiles, releaseProjects, touchesReleases, commits, projects — plus the optional rejectSet, and no flat entities/pages/before or outsideSpecFiles', async () => {
     const tip = await shadow('run-1/spec', c1, () => write('pages/a.md', 'A shadow'), 'Shadow turn');
     const body = (await getShadow('run-1/spec')).body as Record<string, unknown>;
     expect(Object.keys(body).sort()).toEqual(
       [
+        'artifactFiles',
         'base',
         'commits',
         'conflicts',

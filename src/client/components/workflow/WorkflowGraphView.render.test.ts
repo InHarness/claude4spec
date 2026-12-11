@@ -25,6 +25,7 @@ import { useFileWatcher } from '../../hooks/useFileWatcher.js';
 import { setProjectRegistry } from '../../lib/root-kind.js';
 import { workflowDescriptionInvalidationFor } from '../../lib/workflow-description-api.js';
 import { layoutWorkflowDescription, nodesWithErrors } from './workflow-graph-layout.js';
+import { useWorkflowNodeExplorerStore } from '../../state/workflowNodeExplorer.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -99,6 +100,8 @@ beforeEach(() => {
   h.requests = [];
   h.sockets = [];
   h.reloads = 0;
+  // The selection lives in the store `workflowNodeExplorer`: no test inherits another's.
+  useWorkflowNodeExplorerStore.setState({ selectedNodeId: null });
   // A Workflow project: the registry mirror carries the capability `workflow`.
   setProjectRegistry([], ['workflow']);
   vi.stubGlobal('WebSocket', FakeSocket);
@@ -267,6 +270,34 @@ describe('ui-view workflow-graph (2.1.129, M70)', () => {
     const el = view();
     expect(el.querySelector('button, input, textarea, select, form, [contenteditable], [draggable="true"]')).toBeNull();
     expect(el.textContent).not.toMatch(/\b(Save|Edit|Delete|Add node|Connect)\b/);
+  });
+
+  it('[ac:ac-klik-w-wezel-grafu-wyroznia-go-na-gra] [section:mmago6es] a click on a node highlights it on the graph, also a node inside a container body, and only that node', async () => {
+    h.answer = { status: 200, body: described(NESTED) };
+    await render();
+    expect(host.querySelector('[data-node-selected]')).toBeNull();
+    act(() => node('finish')!.click());
+    expect(node('finish')!.dataset.nodeSelected).toBe('true');
+    // A node in the body of a body: it is selected, not its containers.
+    act(() => node('build')!.click());
+    expect(node('build')!.dataset.nodeSelected).toBe('true');
+    expect(node('rounds')!.dataset.nodeSelected).toBeUndefined();
+    expect(node('units')!.dataset.nodeSelected).toBeUndefined();
+    expect(node('finish')!.dataset.nodeSelected).toBeUndefined();
+    expect(host.querySelectorAll('[data-node-selected="true"]')).toHaveLength(1);
+    expect(node('build')!.style.outline).toContain('solid');
+    // The selection is not a place in the app: the URL does not change.
+    expect(window.location.search).toBe('');
+  });
+
+  it('[ac:ac-klik-w-tlo-grafu-usuwa-wyroznienie-za] [section:mmago6es] a click on the graph background clears the highlight of the selected node', async () => {
+    h.answer = { status: 200, body: described(LINEAR) };
+    await render();
+    act(() => node('plan')!.click());
+    expect(node('plan')!.dataset.nodeSelected).toBe('true');
+    act(() => host.querySelector<HTMLElement>('[data-testid="workflow-graph-canvas"]')!.click());
+    expect(node('plan')!.dataset.nodeSelected).toBeUndefined();
+    expect(host.querySelector('[data-node-selected]')).toBeNull();
   });
 
   it('[ac:ac-zmiana-pliku-opisu-poza-c4s-odswieza] a change of the description file outside C4S redraws the graph without a page reload', async () => {

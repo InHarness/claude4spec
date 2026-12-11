@@ -266,12 +266,41 @@ export function nodesWithErrors(layout: GraphContainerLayout, errors: ReadonlyAr
   const paths = graphNodePaths(layout);
   const hit = new Set<string>();
   for (const { path } of errors) {
-    let best: string | null = null;
-    for (const p of paths) {
-      const matches = path === p || path.startsWith(`${p}.`) || path.startsWith(`${p}[`);
-      if (matches && (best === null || p.length > best.length)) best = p;
-    }
+    const best = nodeOfErrorPath(paths, path);
     if (best !== null) hit.add(best);
   }
   return hit;
+}
+
+/** The deepest of these node paths that is the error's path or a prefix of it; `null` when none. */
+function nodeOfErrorPath(paths: readonly string[], path: string): string | null {
+  let best: string | null = null;
+  for (const p of paths) {
+    const matches = path === p || path.startsWith(`${p}.`) || path.startsWith(`${p}[`);
+    if (matches && (best === null || p.length > best.length)) best = p;
+  }
+  return best;
+}
+
+/** The path of the node with this id (ids are unique across the description, bodies included), or `null`. */
+export function graphNodePathOf(layout: GraphContainerLayout, id: string): string | null {
+  const walk = (c: GraphContainerLayout): string | null => {
+    for (const n of c.nodes) {
+      if (n.id === id) return n.path;
+      const inner = n.body ? walk(n.body) : null;
+      if (inner !== null) return inner;
+    }
+    return null;
+  };
+  return walk(layout);
+}
+
+/**
+ * M70 `elgzzldu`: the rule errors one node concerns — by the same assignment
+ * the graph and the overview use (`nodesWithErrors`, M70 `kwpewdkx`), never a
+ * second rule: an error whose deepest matching node is `nodePath`.
+ */
+export function errorsOfNode<E extends { path: string }>(layout: GraphContainerLayout, errors: readonly E[], nodePath: string): E[] {
+  const paths = graphNodePaths(layout);
+  return errors.filter((e) => nodeOfErrorPath(paths, e.path) === nodePath);
 }

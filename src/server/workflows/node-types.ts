@@ -414,7 +414,13 @@ export const ENGINE_PATH_ROOTS: readonly string[] = ['input', 'run', 'settings',
 
 const HOST: WorkflowNodeTypeSource = { package: 'host' };
 const ENDS: WorkflowNodePort['withoutEdge'] = { kind: 'ends-container' };
-const ref = (def: string) => ({ $ref: `#/$defs/${def}` });
+/**
+ * A `$ref` to a shared definition of the envelope, with the card's
+ * `description` of the field beside it (2.1.149: every field of a fragment
+ * carries its description, which the client projection hands to the settings
+ * panel of a node; a validator reads only the `$ref`).
+ */
+const ref = (def: string, description?: string) => (description === undefined ? { $ref: `#/$defs/${def}` } : { $ref: `#/$defs/${def}`, description });
 const NO_TRAITS: WorkflowNodeTraits = { opensSubthread: null, acceptsAnswer: false, repeatableOnNoChanges: false };
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const num = (v: unknown, fallback = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
@@ -712,16 +718,17 @@ const contextAgent: WorkflowNodeTypeEntry = {
       contextType: { type: 'string', description: 'Wartość z rejestru typów kontekstu.' },
       args: {
         type: 'object',
-        description: 'Argumenty otwarcia wątku z kolumny Wątek wiersza typu, np. planPath.',
+        description: 'Argumenty otwarcia wątku z kolumny Wątek wiersza wartości, np. planPath.',
         propertyNames: { pattern: '^[a-z][A-Za-z0-9]*$' },
         additionalProperties: ref('template'),
       },
-      planMode: { type: 'boolean' },
+      planMode: { type: 'boolean', description: 'true: podwątek biegnie w trybie planu i nie dotyka drzewa.' },
       model: { type: 'string', description: 'Alias modelu albo {{settings.<klucz>}}.' },
       effort: {
+        description: 'Poziom wysiłku agenta podwątku albo {{settings.<klucz>}}; brak daje poziom domyślny serwera.',
         anyOf: [{ enum: ['off', 'low', 'medium', 'high', 'max'] }, { type: 'string', pattern: '^\\{\\{settings\\.[^}]+\\}\\}$' }],
       },
-      prompt: ref('template'),
+      prompt: ref('template', 'Szablon pierwszej wiadomości podwątku.'),
       result: { type: 'object', description: 'JSON Schema argumentu submit_result, bez pola status.' },
     },
   },
@@ -805,7 +812,7 @@ const commit: WorkflowNodeTypeEntry = {
     required: ['subject'],
     additionalProperties: false,
     properties: {
-      subject: ref('template'),
+      subject: ref('template', 'Szablon tematu commitu.'),
       exceptKinds: { type: 'array', items: { type: 'string', minLength: 1 }, description: 'Rodzaje korzeni, których pliki commit pomija.' },
     },
   },
@@ -841,7 +848,12 @@ const commit: WorkflowNodeTypeEntry = {
 const branch: WorkflowNodeTypeEntry = {
   type: 'branch',
   source: HOST,
-  fragment: { type: 'object', required: ['predicate'], additionalProperties: false, properties: { predicate: ref('predicate') } },
+  fragment: {
+    type: 'object',
+    required: ['predicate'],
+    additionalProperties: false,
+    properties: { predicate: ref('predicate', 'Predykat, którego wynik wybiera port true albo false.') },
+  },
   ports: [
     { name: 'true', when: 'the predicate holds', withoutEdge: ENDS, answerEffect: null },
     { name: 'false', when: 'the predicate does not hold', withoutEdge: ENDS, answerEffect: null },
@@ -868,8 +880,8 @@ const wait: WorkflowNodeTypeEntry = {
     required: ['reason', 'question'],
     additionalProperties: false,
     properties: {
-      reason: ref('kebab'),
-      question: ref('template'),
+      reason: ref('kebab', 'Powód waiting, z którym przebieg się zatrzymuje, w kebab-case.'),
+      question: ref('template', 'Szablon pytania, które przy zatrzymaniu dostaje człowiek.'),
       gate: { type: 'boolean', description: 'true: porty approve i reject zamiast answer.' },
     },
   },
@@ -900,7 +912,12 @@ const forEach: WorkflowNodeTypeEntry = {
     type: 'object',
     required: ['items', 'as', 'body'],
     additionalProperties: false,
-    properties: { items: ref('path'), as: ref('id'), where: ref('predicate'), body: ref('body') },
+    properties: {
+      items: ref('path', 'Ścieżka do listy, której elementy wyznaczają iteracje ciała.'),
+      as: ref('id', 'Nazwa, pod którą ciało czyta bieżący element listy.'),
+      where: ref('predicate', 'Predykat liczony względem elementu as; element, który go nie spełnia, wypada z listy pracy.'),
+      body: ref('body', 'Graf węzłów przechodzony raz na każdy element listy.'),
+    },
   },
   ports: [{ name: 'next', when: 'every item passed the body', withoutEdge: ENDS, answerEffect: null }],
   kind: 'container',
@@ -956,7 +973,7 @@ const loop: WorkflowNodeTypeEntry = {
         description: 'Limit powtórzeń (@continue): liczba albo ścieżka settings.<klucz>.',
         anyOf: [{ type: 'integer', minimum: 0 }, { type: 'string', pattern: '^settings\\.' }],
       },
-      body: ref('body'),
+      body: ref('body', 'Graf węzłów przechodzony w każdym przejściu pętli.'),
     },
   },
   ports: [
@@ -1003,7 +1020,12 @@ const loop: WorkflowNodeTypeEntry = {
 const end: WorkflowNodeTypeEntry = {
   type: 'end',
   source: HOST,
-  fragment: { type: 'object', required: [], additionalProperties: false, properties: { reason: ref('kebab') } },
+  fragment: {
+    type: 'object',
+    required: [],
+    additionalProperties: false,
+    properties: { reason: ref('kebab', 'Powód zakończenia zapisywany w endReason przebiegu, w kebab-case.') },
+  },
   ports: [],
   kind: 'end',
   container: null,
@@ -1281,6 +1303,22 @@ const ENVELOPE = {
     },
   },
 } as const;
+
+/**
+ * The shared `$defs` of the envelope the fragments of the card field „Pola”
+ * point at (`path`, `template`, `predicate`, `body`, `kebab`, `id`) — the
+ * `defs` of the client projection of the registry (spec-operation
+ * `list-workflow-node-types`, dto `workflow-node-types-response`).
+ */
+export const WORKFLOW_NODE_FIELD_DEF_NAMES = ['path', 'template', 'predicate', 'body', 'kebab', 'id'] as const;
+
+/** The shared `$defs` of the envelope named by {@link WORKFLOW_NODE_FIELD_DEF_NAMES}. */
+export function workflowNodeFieldDefs(): Record<string, unknown> {
+  const defs = ENVELOPE.$defs as Readonly<Record<string, unknown>>;
+  const out: Record<string, unknown> = {};
+  for (const name of WORKFLOW_NODE_FIELD_DEF_NAMES) out[name] = defs[name];
+  return out;
+}
 
 /** The branch of `$defs/node` for one entry: the card's fragment with `type` added as a constant and required. */
 export function nodeTypeSchemaBranch(entry: WorkflowNodeTypeEntry): Record<string, unknown> {

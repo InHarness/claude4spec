@@ -1641,6 +1641,57 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(fx.registry.get(next.runId)?.parentRunId).toBe(CHILD);
   });
 
+  /** 2.1.149 (`yckf19t3`): a parent whose handoff carries `runState`. */
+  const parentInState = (runState: string, id = PARENT) =>
+    parentWithResult({ handoff: { id: RESUME, runState, summary: 'S.', decisions: [], conflicts: [], commits: [] } }, id);
+
+  it('[ac:ac-run-remote-z-rodzicem-done-odmawia-wo] run_remote with a `done` parent ends with WORKFLOW_DONE before the registry row — with or without instruction — no push, no PUT', async () => {
+    await parentInState('done');
+    const publishBranch = vi.spyOn(fx.git, 'publishBranch');
+    const before = fx.rowsWithParent();
+    for (const input of [{}, { instruction: 'go on' }]) {
+      const err = await refusal(run(fx.deps({ newRunId: () => '01jnewrun00000000000000000' }), { fromRunId: PARENT, ...input }));
+      expect(err.code, JSON.stringify(input)).toBe('WORKFLOW_DONE');
+    }
+    expect(publishBranch).not.toHaveBeenCalled();
+    expect(fx.rowsWithParent()).toEqual(before);
+    expect(fx.registry.get('01jnewrun00000000000000000')).toBeNull();
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[ac:ac-run-remote-z-rodzicem-waiting-bez-ins] run_remote with a `waiting` parent without instruction ends with ANSWER_REQUIRED before the registry row — also a blank instruction', async () => {
+    await parentInState('waiting');
+    const before = fx.rowsWithParent();
+    for (const input of [{}, { instruction: '' }, { instruction: '   ' }]) {
+      const err = await refusal(run(fx.deps({ newRunId: () => '01jnewrun00000000000000000' }), { fromRunId: PARENT, ...input }));
+      expect(err.code, JSON.stringify(input)).toBe('ANSWER_REQUIRED');
+    }
+    expect(fx.rowsWithParent()).toEqual(before);
+    expect(fx.registry.get('01jnewrun00000000000000000')).toBeNull();
+    expect(stub.requests).toHaveLength(0);
+    // With the answer the continuation goes through, carrying it as `--answer`.
+    await run(fx.deps(), { fromRunId: PARENT, instruction: 'Take B.' });
+    expect(put().body.command).toEqual(resumeCommand('Take B.'));
+  });
+
+  it('[ac:ac-run-remote-z-instruction-i-rodzicem-b] run_remote with instruction and a parent not `waiting` ends with ANSWER_NOT_EXPECTED before the registry row; without instruction it resumes', async () => {
+    await parentInState('interrupted');
+    const before = fx.rowsWithParent();
+    const err = await refusal(run(fx.deps({ newRunId: () => '01jnewrun00000000000000000' }), { fromRunId: PARENT, instruction: 'yes' }));
+    expect(err.code).toBe('ANSWER_NOT_EXPECTED');
+    expect(fx.rowsWithParent()).toEqual(before);
+    expect(fx.registry.get('01jnewrun00000000000000000')).toBeNull();
+    expect(stub.requests).toHaveLength(0);
+    await run(fx.deps(), { fromRunId: PARENT });
+    expect(put().body.command).toEqual(resumeCommand());
+  });
+
+  it('[section:yckf19t3] a handoff without `runState` gives no state refusal: the engine decides in the child', async () => {
+    await parentWithResult();
+    await run(fx.deps(), { fromRunId: PARENT, instruction: 'yes' });
+    expect(put().body.command).toEqual(resumeCommand('yes'));
+  });
+
   it('[ac:ac-odmowa-run-parent-nie-zostawia-wpisu] a RUN_PARENT_* refusal leaves no row in the registry', async () => {
     // Parents of every refusal, each already in the registry (or not, for NOT_FOUND).
     const running = '01jrunning0000000000000000';

@@ -45,6 +45,11 @@ export const RUN_REMOTE_REST_STATUS: Record<RunRemoteErrorCode, 400 | 404 | 409 
   RUN_PARENT_SUPERSEDED: 400,
   RUN_PARENT_ARTIFACT_MISSING: 400,
   RUN_RECORD_UNREADABLE: 400,
+  // 2.1.149 (`yckf19t3`): continuation-only codes — the project route refuses `fromRunId` with
+  // INVALID_ARGS first; the statuses follow the continuation route (`409`) and the engine (`422`).
+  ANSWER_REQUIRED: 409,
+  ANSWER_NOT_EXPECTED: 422,
+  WORKFLOW_DONE: 409,
   WORKFLOW_INPUT_INVALID: 400,
   WORKFLOW_NOT_RELEASED: 422,
   RELEASE_CONTENT_UNAVAILABLE: 409,

@@ -68,7 +68,7 @@ export function remoteRunsPollInterval(rows: readonly RemoteRunRow[] | undefined
  * 2.1.127 (ui-view `workspace-runs` → „Filtr”): whether a row passes the list
  * filter. `active` keeps the non-terminal rows and the „State unknown” ones;
  * `finished` keeps the rest („Gone”, and `finished` with `runState = waiting`
- * included); no filter (All) keeps every row.
+ * or 2.1.149 `interrupted` included); no filter (All) keeps every row.
  */
 export function matchesRunsShow(row: RemoteRunRow, show: WorkspaceRunsShow | undefined): boolean {
   if (!show) return true;
@@ -102,6 +102,77 @@ export const CANCEL_RUN_LABEL = 'Cancel';
 /** Whether a row carries Cancel: a known state `queued`, `preparing` or `running`. */
 export function isCancellable(row: RemoteRunRow): boolean {
   return isNonTerminal(row);
+}
+
+/** 2.1.149 — the action that opens the `remote-run-continue` window. */
+export const CONTINUE_RUN_LABEL = 'Continue';
+
+/** 2.1.149 — the stop labels of an interrupted Remote Run, by `stopSignal`. */
+export const STOPPED_AT_TIME_LIMIT_LABEL = 'Stopped at time limit';
+export const STOPPED_ON_CANCEL_LABEL = 'Stopped on cancel';
+export const INTERRUPTED_LABEL = 'Interrupted';
+
+/** The page's note on resuming an interrupted Remote Run (ui-view `workspace-run` → „Handoff”). */
+export const RESUME_FROM_LAST_COMMIT_NOTE = 'Continuing resumes the run from its last commit; work after that commit is redone.';
+
+/** Whether a row is a finished Remote Run whose workflow run was interrupted. */
+export function isInterruptedHandoff(row: RemoteRunRow): boolean {
+  return !row.readError && row.state === 'finished' && row.handoff?.runState === 'interrupted';
+}
+
+/**
+ * 2.1.149 (ui-view `workspace-runs` → „Kolumny wiersza”) — the stop label of a
+ * row: for an interrupted Remote Run „Stopped at time limit” (`deadline`),
+ * „Stopped on cancel” (`cancel`) or „Interrupted” (no signal); otherwise the
+ * `stopSignal` itself (empty without one, and with `readError`).
+ */
+export function stopLabelOf(row: RemoteRunRow): string {
+  if (row.readError) return '';
+  if (isInterruptedHandoff(row)) {
+    if (row.stopSignal === 'deadline') return STOPPED_AT_TIME_LIMIT_LABEL;
+    if (row.stopSignal === 'cancel') return STOPPED_ON_CANCEL_LABEL;
+    return INTERRUPTED_LABEL;
+  }
+  return row.stopSignal ?? '';
+}
+
+/** The shadow statuses a continuation may resume from. */
+const CONTINUABLE_SHADOW_STATUSES: ReadonlySet<string> = new Set(['visible', 'filtered', 'accepted']);
+
+/**
+ * 2.1.149 — whether a Remote Run, by itself, carries Continue: `finished`,
+ * `handoff.runState = interrupted`, a `resultSha`, and a shadow `visible`,
+ * `filtered` or `accepted`; never with `readError`. A run stopped on a
+ * question (`waiting`) or with a superseded shadow does not.
+ */
+export function isContinuable(row: RemoteRunRow): boolean {
+  return isInterruptedHandoff(row) && !!row.resultSha && !!row.shadow && CONTINUABLE_SHADOW_STATUSES.has(row.shadow.status);
+}
+
+/**
+ * 2.1.149 (ui-view `workspace-runs` → „Akcje i etykiety wiersza”) — the runIds
+ * whose continuation is in progress among the loaded rows: the `parentRunId` of
+ * each row in a non-terminal state or „State unknown”.
+ */
+export function parentsWithContinuationInProgress(rows: readonly RemoteRunRow[]): Set<string> {
+  const out = new Set<string>();
+  for (const row of rows) {
+    if (row.parentRunId && (isNonTerminal(row) || isStateUnknown(row))) out.add(row.parentRunId);
+  }
+  return out;
+}
+
+/**
+ * 2.1.149 (M55 `arzrwkiq`, L5 „Okna”) — the parent's time limit for the
+ * `remote-run-continue` window: `deadline − startedAt` rounded to whole
+ * minutes; `undefined` when either is missing or unreadable.
+ */
+export function parentTimeoutMinutes(row: RemoteRunRow): number | undefined {
+  if (!row.deadline || !row.startedAt) return undefined;
+  const ms = Date.parse(row.deadline) - Date.parse(row.startedAt);
+  if (!Number.isFinite(ms)) return undefined;
+  const minutes = Math.round(ms / 60_000);
+  return minutes > 0 ? minutes : undefined;
 }
 
 /** The hint of a Remote Run stopped on a question of its workflow run, with the FULL runId. */

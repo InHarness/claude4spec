@@ -79,15 +79,14 @@
     },
     "close": {
       "type": "context-agent", "contextType": "chat", "args": { "planPath": "{{input.plan}}" }, "planMode": false,
-      "prompt": "Zamykasz plan `{{input.plan}}` (przebieg `{{run.id}}`). Zgłoszenia poza zakresem:\n{{all.nodes.executor.outOfScope}}\n{{all.nodes.fixer.outOfScope}}\n\n1. Każde oceń wobec stanu po całym przebiegu (`get_run_diff` bez `scope`, `get_run_overview`), nie wobec etapu, który je zgłosił. Do `resolved` (`at`, `decision`, `why`): zamknięcie planu i przegląd całości, bo robi je workflow; sprawę załatwioną później w przebiegu, ze wskazaniem gdzie; powtórzenie, z odesłaniem do pozycji scalonej. Do `remaining`: jedna pozycja na sprawę, z miejscem, treścią i projektem docelowym.\n2. Przy niepustym `remaining` wywołaj `create_plan` z tytułem zawierającym `{{run.id}}`, jedna sekcja na pozycję; ścieżkę oddaj w `followupPlan`, inaczej `null`.\n3. Wywołaj `mark_plan_applied` dla `{{input.plan}}`.\nPoza tym niczego nie zmieniaj. Wynik oddaj przez `submit_result`.",
-      "result": {"type":"object","required":["remaining","resolved","followupPlan"],"properties":{
+      "prompt": "Zamykasz plan `{{input.plan}}` (przebieg `{{run.id}}`). Zgłoszenia poza zakresem:\n{{all.nodes.executor.outOfScope}}\n{{all.nodes.fixer.outOfScope}}\n\n1. Każde oceń wobec stanu po całym przebiegu (`get_run_diff` bez `scope`, `get_run_overview`), nie wobec etapu, który je zgłosił. Do `resolved` (`at`, `decision`, `why`): zamknięcie planu i przegląd całości, bo robi je workflow; sprawę załatwioną później w przebiegu, ze wskazaniem gdzie; powtórzenie, z odesłaniem do pozycji scalonej. Do `remaining`: jedna pozycja na sprawę, z miejscem, treścią i projektem docelowym.\n2. Przy niepustym `remaining` wywołaj `create_plan` z tytułem zawierającym `{{run.id}}`, jedna sekcja na pozycję; ścieżkę oddaj w `followupPlan`, a w `followupNote` jedną pozycję: `at` to ścieżka planu follow-upów, `decision` to zdanie, że pozostałe sprawy przeniesiono do planu follow-upów, z liczbą jego punktów, `why` to, że wykonuje go osobny przebieg. Przy pustym `remaining` oddaj `followupPlan: null` i pustą listę `followupNote`. Pozostałe zgłoszenia trafiają tylko do planu follow-upów.\n3. Wywołaj `mark_plan_applied` dla `{{input.plan}}`.\nPoza tym niczego nie zmieniaj. Wynik oddaj przez `submit_result`.",
+      "result": {"type":"object","required":["remaining","resolved","followupPlan","followupNote"],"properties":{
         "remaining":{"type":"array","items":{"required":["at","detail"]}},
         "resolved":{"type":"array","items":{"required":["at","decision","why"]}},
-        "followupPlan":{"type":["string","null"]}}}
+        "followupPlan":{"type":["string","null"]},
+        "followupNote":{"type":"array","maxItems":1,"items":{"type":"object","required":["at","decision","why"]}}}}
     },
     "closeCommit": { "type": "commit", "subject": "Plan {{input.plan}} applied", "exceptKinds": ["releases"] },
-    "leftOver": { "type": "branch", "predicate": { "path": "nodes.close.remaining", "is": "nonEmpty" } },
-    "outOfScopeEnd": { "type": "end", "reason": "out-of-scope" },
     "done": { "type": "end" }
   },
   "edges": [
@@ -99,12 +98,9 @@
     {"from":"reviewOn","port":"false","to":"close"},
     {"from":"review","port":"next","to":"close"},
     {"from":"close","port":"next","to":"closeCommit"},
-    {"from":"closeCommit","port":"next","to":"leftOver"},
-    {"from":"leftOver","port":"true","to":"outOfScopeEnd"},
-    {"from":"leftOver","port":"false","to":"done"}
+    {"from":"closeCommit","port":"next","to":"done"}
   ],
   "outputs": {
-    "decisions": ["all.nodes.executor.decisions", "all.nodes.fixer.decisions", "all.nodes.close.resolved"],
-    "conflicts": ["all.nodes.close.remaining"]
+    "decisions": ["all.nodes.executor.decisions", "all.nodes.fixer.decisions", "all.nodes.close.resolved", "all.nodes.close.followupNote"]
   }
 }

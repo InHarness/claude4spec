@@ -17,17 +17,18 @@ import type { WriteToolRecord } from './write-tool-records.js';
 
 export const PATCH_TOOL_RECORDS: Record<string, WriteToolRecord> = {
   // 2.1.121 (M23 `m23mcp01`) — the `internal` rendering of `create_patch`, on the run role's server.
+  // 2.1.149 (ac `ac-opis-narzedzia-create-patch-mowi-ze-p`): unfinished or out-of-scope work is not a patch.
   "implementation-tools-create-patch": {
     server: "implementation-tools",
     name: "create_patch",
     description:
-      "File a deviation you found while implementing against a release of a declared spec project: the code had to differ from what that release specifies, or the release is missing, wrong or unclear about something. One patch per call; it lands in the spec project for its author to apply. Name the spec project and the release you read, describe the deviation in one line, and put the details in the body.",
+      "File a patch when the release of a declared spec project you implemented against is wrong: silent on something the code needs, assuming an API or behaviour that does not exist, contradicting the code or itself, ambiguous, or infeasible. Never file work you did not finish or that was out of your scope — that is not a patch. One patch per call; it lands in the spec project for its author to apply. Name the spec project and the release you read, describe what is wrong in one line, and put the details in the body.",
     params: [
       { name: "specProject", type: "string", required: true, description: "The `id` of a spec project declared by this codebase." },
       { name: "release", type: "string", required: true, description: "Name of the release of that spec project you read while implementing." },
       { name: "desc", type: "string", required: true, description: "One-line description of the deviation; it also shapes the file name." },
       { name: "patchKind", type: "enum(drift, missing, incorrect, clarification)", required: false, description:
-          "Kind of deviation: drift (code differs from the spec), missing (spec lacks it), incorrect (spec is wrong), clarification (spec is ambiguous)." },
+          "How the release is wrong: drift (the spec says X, the code does Y and Y should stay), missing (the spec is silent on a detail you had to decide), incorrect (the spec states something untrue about existing code), clarification (the spec is ambiguous; you chose one reading)." },
       { name: "body", type: "string", required: true, description: "Markdown body of the patch: what the spec says, what the code does and why." },
     ],
     hints: { readOnlyHint: false, destructiveHint: null, idempotentHint: false, openWorldHint: null },

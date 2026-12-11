@@ -355,7 +355,7 @@ c4s release-diff --from <a> --to <b> --paths <page> --section-limit 20 ${identit
 
 ## Reporting a deviation
 
-If what you read in a release disagrees with reality — the code already does something else, a detail is missing, a statement is wrong or ambiguous — report it to the spec author as a patch pinned to the release you read:
+If what you read in a release is wrong — silent on something the code needs, contradicting the code or itself, ambiguous, or infeasible — report it to the spec author as a patch pinned to the release you read. Something the code simply has not done yet is not a patch:
 
 \`\`\`sh
 printf '%s\\n' "$PATCH_BODY" | c4s create-patch \\

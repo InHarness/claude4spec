@@ -287,8 +287,9 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   // M56 conflict preview (2.1.98, `u4sqkp7d`) — the path is not a conflicted file of the
   // trial merge computed at the read (every path when the merge is clean or unavailable).
   SHADOW_CONFLICT_NOT_FOUND: 404,
-  // M56 file preview (2.1.106, `upfhq49v`; 2.1.121) — the path is in neither the outsideProjectFiles
-  // nor the planFiles of the comparison computed at the read (every path when both lists are empty).
+  // M56 file preview (2.1.106, `upfhq49v`; 2.1.121; 2.1.139; 2.1.149) — the path is in none of the
+  // outsideProjectFiles, planFiles, artifactFiles and the code groups' projects[].files of the comparison
+  // computed at the read (every path when all four lists are empty).
   SHADOW_FILE_NOT_FOUND: 404,
   // M62 code root (2.1.89, `m62l3ops`) — a path outside the root answers as a
   // missing one; an excluded path, a binary file and an unknown ref have their own code.

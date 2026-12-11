@@ -15,6 +15,15 @@
  * above the graph and every node an error concerns is highlighted; the graph is
  * drawn with what can be drawn.
  *
+ * 2.1.149 (M70 `mmago6es`): a click on a node — also one inside a
+ * container's body — selects it and highlights it on the graph; a click on the
+ * graph's background clears the selection. The selection is the panel's
+ * state, not a place in the app: it is held in the store
+ * `workflowNodeExplorer` (by node id — unique across the description, bodies
+ * included), never in the URL or local storage, and it vanishes when the
+ * refreshed description no longer holds the node. The node explorer in the
+ * sidebar's `Panel trasy` (M70 `51rpkzym`) reads the same store.
+ *
  * States: `loading`; `empty` — no description file: the view leaves room for
  * the contribution of the Workflow project type's module (`emptyContent`) and
  * brings no action of its own; the mounts of the view hand it M69's template
@@ -26,7 +35,7 @@
  * (`workflowDescriptionInvalidationFor` in `useFileWatcher`) — a change of the
  * file outside C4S redraws the graph without a page reload.
  */
-import { useId, useMemo, type ReactNode } from 'react';
+import { useId, useMemo, type MouseEvent, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError } from '../../lib/api-core.js';
 import {
@@ -37,6 +46,7 @@ import {
 } from '../../lib/workflow-description-api.js';
 import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
+import { useWorkflowNodeExplorerStore } from '../../state/workflowNodeExplorer.js';
 import {
   GRAPH_LAYOUT,
   layoutWorkflowDescription,
@@ -132,6 +142,13 @@ function DescriptionGraph({ content, errors }: { content: string; errors: readon
     }
   }, [content]);
   const flagged = useMemo(() => (layout ? nodesWithErrors(layout, errors) : new Set<string>()), [layout, errors]);
+  // M70 `mmago6es`: the selected node, by its id (unique across bodies), from
+  // the store the node explorer reads. A selection whose node the refreshed
+  // description no longer holds is gone.
+  const selectedId = useWorkflowNodeExplorerStore((s) => s.selectedNodeId);
+  const select = useWorkflowNodeExplorerStore((s) => s.select);
+  const presentIds = useMemo(() => new Set(layout ? graphNodeIds(layout) : []), [layout]);
+  const selected = selectedId !== null && presentIds.has(selectedId) ? selectedId : null;
   // One arrow marker for the whole graph: `Container` renders recursively for
   // every container's body, so a marker defined there would repeat its id.
   const arrowId = `wf-arrow-${useId().replace(/:/g, '')}`;
@@ -140,7 +157,13 @@ function DescriptionGraph({ content, errors }: { content: string; errors: readon
     <>
       {errors.length > 0 && <ErrorList errors={errors} />}
       {layout && layout.nodes.length > 0 ? (
-        <div className="overflow-auto" data-testid="workflow-graph-canvas">
+        <div
+          className="overflow-auto"
+          data-testid="workflow-graph-canvas"
+          data-selected-node-id={selected ?? undefined}
+          // A click that no node took (see `GraphNode`) lands on the background: it clears the selection.
+          onClick={() => select(null)}
+        >
           <svg width={0} height={0} style={{ position: 'absolute' }} aria-hidden="true" data-testid="workflow-graph-defs">
             <defs>
               <marker
@@ -157,7 +180,7 @@ function DescriptionGraph({ content, errors }: { content: string; errors: readon
             </defs>
           </svg>
           <div style={{ padding: GRAPH_LAYOUT.margin, width: 'max-content' }}>
-            <Container layout={layout} flagged={flagged} arrowId={arrowId} />
+            <Container layout={layout} flagged={flagged} arrowId={arrowId} selected={selected} onSelect={select} />
           </div>
         </div>
       ) : (
@@ -165,6 +188,19 @@ function DescriptionGraph({ content, errors }: { content: string; errors: readon
       )}
     </>
   );
+}
+
+/** Every node id of a laid-out graph, bodies included. */
+function graphNodeIds(layout: GraphContainerLayout): string[] {
+  const out: string[] = [];
+  const walk = (c: GraphContainerLayout) => {
+    for (const n of c.nodes) {
+      out.push(n.id);
+      if (n.body) walk(n.body);
+    }
+  };
+  walk(layout);
+  return out;
 }
 
 function ErrorList({ errors }: { errors: readonly WorkflowDescriptionError[] }) {
@@ -196,9 +232,14 @@ interface GraphRenderProps {
   flagged: ReadonlySet<string>;
   /** Id of the single arrow marker defined by `DescriptionGraph`. */
   arrowId: string;
+  /** Id of the selected node, or `null`. */
+  selected: string | null;
+  /** Selects the node with this id. */
+  onSelect: (id: string) => void;
 }
 
-function Container({ layout, flagged, arrowId }: { layout: GraphContainerLayout } & GraphRenderProps) {
+function Container({ layout, ...render }: { layout: GraphContainerLayout } & GraphRenderProps) {
+  const { arrowId } = render;
   return (
     <div className="relative" style={{ width: layout.width, height: layout.height }}>
       <svg
@@ -230,17 +271,26 @@ function Container({ layout, flagged, arrowId }: { layout: GraphContainerLayout 
         ))}
       </svg>
       {layout.nodes.map((n) => (
-        <GraphNode key={n.id} node={n} flagged={flagged} arrowId={arrowId} />
+        <GraphNode key={n.id} node={n} {...render} />
       ))}
     </div>
   );
 }
 
-function GraphNode({ node, flagged, arrowId }: { node: GraphNodeLayout } & GraphRenderProps) {
+function GraphNode({ node, ...render }: { node: GraphNodeLayout } & GraphRenderProps) {
+  const { flagged, selected, onSelect } = render;
   const hasError = flagged.has(node.path);
+  const isSelected = selected === node.id;
+  const onClick = (e: MouseEvent) => {
+    // The innermost node takes the click: neither its container nor the background does.
+    e.stopPropagation();
+    onSelect(node.id);
+  };
   return (
     <div
-      className="absolute rounded-md"
+      className="absolute rounded-md cursor-pointer"
+      onClick={onClick}
+      data-node-selected={isSelected ? 'true' : undefined}
       data-node-id={node.id}
       data-node-path={node.path}
       data-node-type={node.type}
@@ -256,6 +306,8 @@ function GraphNode({ node, flagged, arrowId }: { node: GraphNodeLayout } & Graph
           ? '2px solid var(--c-danger, #d14343)'
           : `1px ${node.body ? 'dashed' : 'solid'} ${node.isEntry ? 'var(--c-accent)' : 'var(--c-hair-strong)'}`,
         boxShadow: hasError ? '0 0 0 3px rgba(209, 67, 67, 0.18)' : undefined,
+        outline: isSelected ? '2px solid var(--c-accent)' : undefined,
+        outlineOffset: isSelected ? 2 : undefined,
       }}
     >
       <div className="px-3 pt-2 min-w-0">
@@ -279,7 +331,7 @@ function GraphNode({ node, flagged, arrowId }: { node: GraphNodeLayout } & Graph
           data-node-body={node.id}
           style={{ left: (node.width - node.body.width) / 2, top: GRAPH_LAYOUT.headerHeight }}
         >
-          <Container layout={node.body} flagged={flagged} arrowId={arrowId} />
+          <Container layout={node.body} {...render} />
         </div>
       )}
     </div>

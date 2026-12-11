@@ -20,6 +20,10 @@ import { z } from 'zod';
  * resolves (so no parameter names it); `settings` carries the values of the
  * description's settings. `draft` and `releaseSha` are no parameters, and the
  * operation refuses them with `INVALID_ARGS`.
+ *
+ * 2.1.149 (M55 `yckf19t3`): `instruction` only for a parent whose handoff
+ * `runState` is `waiting`; the operation refuses the other cases before the
+ * registry row (`WORKFLOW_DONE`, `ANSWER_REQUIRED`, `ANSWER_NOT_EXPECTED`).
  */
 export const RUN_REMOTE_INPUT_SCHEMA = {
   workflow: z
@@ -50,7 +54,7 @@ export const RUN_REMOTE_INPUT_SCHEMA = {
     .string()
     .optional()
     .describe(
-      "The human's answer to the question the parent's workflow run is waiting on; omit to resume without an answer. Only with `fromRunId`.",
+      "The human's answer to the question the parent's workflow run is waiting on. Only when the parent's `handoff.runState` is `waiting`; omit it for an interrupted run, which resumes without an answer. Only with `fromRunId`.",
     ),
   new: z
     .boolean()

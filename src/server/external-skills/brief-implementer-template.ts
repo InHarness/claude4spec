@@ -28,7 +28,7 @@ import {
  */
 export const BRIEF_IMPLEMENTER_FRONTMATTER = `---
 name: c4s-brief-implementer
-description: Implement features described in claude4spec briefs. Briefs are markdown files that live in this code project on the claude4spec server and point at the specification releases they implement; you reach both through the c4s CLI (c4s list-briefs / get-brief in the code project, c4s release-diff in the specification, with --server and --project baked in). If you discover drift between the brief and reality (missing details, incorrect assumptions, edge cases not covered), file a patch via c4s create-patch against the specification release you read, as feedback for the specification author. Use when implementing a claude4spec brief in a code repository.
+description: Implement features described in claude4spec briefs. Briefs are markdown files that live in this code project on the claude4spec server and point at the specification releases they implement; you reach both through the c4s CLI (c4s list-briefs / get-brief in the code project, c4s release-diff in the specification, with --server and --project baked in). If the specification release you implement turns out to be wrong — silent on something the code needs, assuming what does not exist, contradictory, ambiguous or infeasible — file a patch via c4s create-patch against the specification release you read, as feedback for the specification author. Use when implementing a claude4spec brief in a code repository.
 ---
 `;
 
@@ -108,7 +108,7 @@ Standard code flow in your target repository: read existing code, plan, edit, te
 
 ### 4. Feedback loop (patches)
 
-When you discover that the brief or the specification releases it implements diverge from reality — a missing detail, an incorrect assumption, an edge case not covered, or anything else the spec-author should know — file a patch. Use \`c4s create-patch\`, which records the patch in the specification project for you, pinned to the specification release you were reading when you found the deviation:
+File a patch only when the specification is **wrong**: silent on something the code needs, assuming an API or behaviour that does not exist, contradicting the code or itself, ambiguous, or infeasible. Ask yourself: after this patch is applied, should the specification say something different? If the specification should stay and the code should catch up, it is not a patch. Use \`c4s create-patch\`, which records the patch in the specification project for you, pinned to the specification release you were reading when you found the problem:
 
 \`\`\`sh
 printf '%s\\n' "$PATCH_BODY" | c4s create-patch \\
@@ -116,14 +116,18 @@ printf '%s\\n' "$PATCH_BODY" | c4s create-patch \\
   ${identity}
 \`\`\`
 
+A patch is **not** for work outside the scope you were given, lack of time, unfinished work, or a design you prefer over a specification that is consistent. Unfinished work stays unfinished and is reported as such, never filed against the specification.
+- A patch: "session from the removed \`remote_session\` table does not carry over into the \`remoteSession\` record — the spec is silent" (\`missing\`).
+- Not a patch: "instance fields in the run file are read from a list, not from the type card — it was out of scope for this portion" (unfinished code).
+
 The body (from stdin, or \`--body-file <f>\`) goes below an auto-generated \`# Patch — <short-desc>\` heading. Structure the body as two sections: a \`## What I found\` section (the drift / missing detail / incorrect assumption) and a \`## Suggestion\` section (what the spec-author should consider in the specification). \`c4s create-patch\` records all the metadata for you (the release it is pinned to, the kind from \`--kind\`, defaulting to \`drift\`) — you only write the markdown body. A \`RELEASE_NOT_FOUND\` error means the release name is wrong — check it against the brief; do not guess another one.
 
 \`--kind\` values:
 
-- \`drift\` — the specification described behavior X, but the codebase already does Y.
-- \`missing\` — the brief and the specification are silent on a detail you had to decide yourself.
-- \`incorrect\` — the specification is factually wrong about existing code.
-- \`clarification\` — the specification is ambiguous; you guessed but it should be made explicit for next time.
+- \`drift\` — the specification describes X; the code does Y, and Y should stay: the code already worked that way, or X is infeasible or contradicts the rest of the specification.
+- \`missing\` — the brief and the specification are silent on a detail the code needs; you decided it yourself.
+- \`incorrect\` — the specification states something untrue about existing code, e.g. an API that does not exist.
+- \`clarification\` — the specification is ambiguous; you chose one reading and it should be made explicit.
 
 ### 5. Mark brief as implemented
 

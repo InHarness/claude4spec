@@ -92,8 +92,10 @@ function outputList(desc: WorkflowReportDescription, file: WorkflowRunFile, key:
 
 /**
  * `decisions` and `conflicts` of the report from the description's `outputs`
- * (M66 `6eai970x`); a description without `outputs`, or no description, gives
- * empty lists. Never the person's answers.
+ * (M66 `6eai970x`); a key the description's `outputs` does not declare — no
+ * `outputs`, or no description — gives an empty list (2.1.149: without
+ * `outputs.conflicts` the report's `conflicts` is empty). Never the person's
+ * answers.
  */
 export function reportOutputs(desc: WorkflowReportDescription | null, file: WorkflowRunFile): { decisions: string[]; conflicts: string[] } {
   if (!desc) return { decisions: [], conflicts: [] };

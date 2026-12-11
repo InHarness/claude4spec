@@ -47,6 +47,23 @@ export interface RemoteRunRequest {
 /** The fields `RemoteRunRequest` admits — anything else is `INVALID_ARGS`. */
 export const REMOTE_RUN_REQUEST_FIELDS = ['workflow', 'artifact', 'settings', 'host', 'timeoutMinutes', 'new'] as const;
 
+/**
+ * 2.1.149 (M55 `7afo6tc0`, dto `remote-run-continue-request`) — the body of a
+ * continuation of an interrupted Remote Run from the list of Remote Runs or the
+ * page of one (`POST /api/workspace/runs/:runId/continue`). The parent is the
+ * Remote Run of the route's parameter and the host is the parent's host, so
+ * neither is a field. Any other field — `instruction`, `host` and `fromRunId`
+ * included — is refused with `INVALID_ARGS`. No body resumes with the host's
+ * default deadline.
+ */
+export interface RemoteRunContinueRequest {
+  /** The Remote Run's time limit in minutes; omitted, the host's default. */
+  timeoutMinutes?: number;
+}
+
+/** The fields `RemoteRunContinueRequest` admits — anything else is `INVALID_ARGS`. */
+export const REMOTE_RUN_CONTINUE_REQUEST_FIELDS = ['timeoutMinutes'] as const;
+
 /** The version of the {@link RemoteRunTask} shape this master writes. */
 export const REMOTE_RUN_TASK_VERSION = 1;
 

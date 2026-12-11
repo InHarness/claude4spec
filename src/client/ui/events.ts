@@ -354,6 +354,19 @@ export type ModalMap = {
     result: RunCancelResponse;
   };
   /**
+   * 2.1.149 (M55 L5 `odxso9ah` „Okna”) — the continuation window of an
+   * interrupted Remote Run, opened by Continue on a row of `/workspace/runs` or
+   * on the page `/workspace/runs/:runId`. Payload `{ runId, stopSignal,
+   * hostLabel, timeoutMinutes }`, `timeoutMinutes` being the parent's limit
+   * (`deadline − startedAt` in whole minutes), absent when either is missing.
+   * „Continue run” sends `POST /api/workspace/runs/:runId/continue` itself; the
+   * result is the route's answer (the child), `null` when the user closed it.
+   */
+  'remote-run-continue': {
+    props: { runId: string; stopSignal?: 'deadline' | 'cancel'; hostLabel: string; timeoutMinutes?: number };
+    result: RunStartedResponse;
+  };
+  /**
    * 2.1.62 (M54 L5 `wzku2ck1`) — the runner-host windows of the `#runner-hosts`
    * card. Each sends its own request (payload `create-runner-host-request` /
    * `update-runner-host-request`) so a refusal stays under its field; the

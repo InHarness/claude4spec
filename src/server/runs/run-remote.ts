@@ -94,7 +94,9 @@ import { mapRunnerApiCode, putRunOverHttp, type PutRun } from './runner-runs-cli
  *  2. the parent (`RUN_PARENT_*`, `RUN_RECORD_UNREADABLE`, before any registry
  *     row): its record read at the tip of its result ref, its `task` by THE
  *     one reading rule (`j8svkkoq`, {@link readRemoteRunTask}) and the `id` of
- *     its workflow run from its handoff (M66 `6eai970x`);
+ *     its workflow run from its handoff (M66 `6eai970x`); 2.1.149 (`yckf19t3`):
+ *     last, the handoff's `runState` against `instruction` (`WORKFLOW_DONE`,
+ *     `ANSWER_REQUIRED`, `ANSWER_NOT_EXPECTED`);
  *  3. the base sha = the tip of the local `refs/runs/<parent>/work`;
  *  4. the host — the parent's by default, any explicit one allowed, each
  *     needing `run-continuation` (`hcdxxeja`);
@@ -132,6 +134,9 @@ export type RunRemoteErrorCode =
   | 'RUN_PARENT_SUPERSEDED'
   | 'RUN_PARENT_ARTIFACT_MISSING'
   | 'RUN_RECORD_UNREADABLE'
+  | 'ANSWER_REQUIRED'
+  | 'ANSWER_NOT_EXPECTED'
+  | 'WORKFLOW_DONE'
   | 'WORKFLOW_INPUT_INVALID'
   | 'WORKFLOW_NOT_RELEASED'
   | 'RELEASE_CONTENT_UNAVAILABLE'
@@ -167,6 +172,9 @@ export const RUN_REMOTE_ERROR_CODES: readonly RunRemoteErrorCode[] = [
   'RUN_PARENT_SUPERSEDED',
   'RUN_PARENT_ARTIFACT_MISSING',
   'RUN_RECORD_UNREADABLE',
+  'ANSWER_REQUIRED',
+  'ANSWER_NOT_EXPECTED',
+  'WORKFLOW_DONE',
   'WORKFLOW_INPUT_INVALID',
   'WORKFLOW_NOT_RELEASED',
   'RELEASE_CONTENT_UNAVAILABLE',
@@ -731,9 +739,9 @@ export function remoteRunTaskOf(projectId: string, workflow: string, artifact: R
  * <projectId> --handoff {{resultFile}}`, where `<id>` is the `id` of the
  * parent's workflow run from its handoff (M66 `6eai970x`). A non-empty
  * `instruction` goes as `--answer` and carries the human's answer; an empty
- * one gives the resume alone. A parent not `waiting` with an answer ends in
- * the child with the engine's `ANSWER_NOT_EXPECTED` — a `failed` report, not a
- * refusal here. 2.1.129: no `--release-sha` and no `--set` — `--resume` reads
+ * one gives the resume alone. 2.1.149: a non-empty `instruction` for a parent
+ * not `waiting` is the master's refusal in step 2 (`yckf19t3`), so no child
+ * exists to fail. 2.1.129: no `--release-sha` and no `--set` — `--resume` reads
  * the Workflow project, the marker and the settings from the run file, so the
  * child runs its parent's version of the description.
  */
@@ -789,14 +797,17 @@ const readParentRecordAt = (deps: RunRemoteDeps, rev: string, recordAbs: string,
  * `reason` `recipe-modified` →
  * `RUN_PARENT_RECIPE_MODIFIED`; the parent's shadow with `supersededBy` (M28
  * `dadc3w49`, computed on demand — `resolveShadow(…, { supersession: true })`)
- * → `RUN_PARENT_SUPERSEDED`. A parent already accepted (its tip an
- * ancestor of HEAD) is no refusal. Every refusal comes before the registry row.
+ * → `RUN_PARENT_SUPERSEDED`; 2.1.149 (`yckf19t3`): the `runState` of the
+ * parent's handoff that does not allow this resume ({@link parentStateRefusal}).
+ * A parent already accepted (its tip an ancestor of HEAD) is no refusal. Every
+ * refusal comes before the registry row.
  */
 async function recognizeParent(
   deps: RunRemoteDeps,
   repo: GitRepoRoot,
   homeAbs: string,
   parentRunId: string,
+  instruction: string | undefined,
 ): Promise<ContinuationParent> {
   const notFound = (): never =>
     fail(
@@ -878,6 +889,7 @@ async function recognizeParent(
       { supersededBy: children },
     );
   }
+  parentStateRefusal(parentRunId, fromRef.handoff, instruction);
   return {
     runId: parentRunId,
     tipSha,
@@ -885,6 +897,45 @@ async function recognizeParent(
     resumeId,
     task,
   };
+}
+
+/**
+ * 2.1.149 (`fdu51xri` step 2, last point; `yckf19t3`) — the `runState` of the
+ * parent's handoff, the same handoff the `id` came from, refuses in this order:
+ * `done` → `WORKFLOW_DONE`; `waiting` without a non-empty `instruction` →
+ * `ANSWER_REQUIRED` (the workspace route never carries one); a non-empty
+ * `instruction` for a parent not `waiting` → `ANSWER_NOT_EXPECTED`. The codes
+ * are the workflow engine's (M66 `35o2s4hr`). A handoff without `runState` is
+ * no refusal here: the engine decides in the child. Before the registry row,
+ * so no `failed` child supersedes the parent's shadow.
+ */
+export function parentStateRefusal(parentRunId: string, handoff: unknown, instruction: string | undefined): void {
+  const raw =
+    handoff !== null && typeof handoff === 'object' && !Array.isArray(handoff) ? (handoff as { runState?: unknown }).runState : undefined;
+  const runState = typeof raw === 'string' && raw !== '' ? raw : undefined;
+  if (runState === undefined) return;
+  const hasAnswer = instruction !== undefined && instruction.trim() !== '';
+  if (runState === 'done') {
+    fail(
+      'WORKFLOW_DONE',
+      `the workflow run of Remote Run '${parentRunId}' is done — there is nothing to resume`,
+      'order a new Remote Run with `workflow` and `artifact`',
+    );
+  }
+  if (runState === 'waiting' && !hasAnswer) {
+    fail(
+      'ANSWER_REQUIRED',
+      `the workflow run of Remote Run '${parentRunId}' is waiting on an answer — the continuation needs it as \`instruction\``,
+      'pass the answer to the question the run is waiting on as `instruction`',
+    );
+  }
+  if (runState !== 'waiting' && hasAnswer) {
+    fail(
+      'ANSWER_NOT_EXPECTED',
+      `the workflow run of Remote Run '${parentRunId}' is not waiting on an answer (runState ${runState}) — it resumes without \`instruction\``,
+      'continue it without `instruction`',
+    );
+  }
 }
 
 /** `hcdxxeja`, continuation: the parent's host by default, any explicit one; each needs `run-continuation`. */
@@ -1393,7 +1444,7 @@ async function prepareContinuation(
     fail('GIT_UNAVAILABLE', 'no git repository is detected for the project');
   }
   // 2–3. The parent and the base sha.
-  const parent = await recognizeParent(deps, repo, homeAbs, parentRunId);
+  const parent = await recognizeParent(deps, repo, homeAbs, parentRunId, input.instruction);
   // 4. The host.
   const host = selectContinuationHost(deps.hosts(), input.host, parent.hostId);
   // 2.1.109 (`0105vx9s`): the push of the current branch without a commit, mapped as step 3 of an

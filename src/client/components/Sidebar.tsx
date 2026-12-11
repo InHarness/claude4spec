@@ -42,6 +42,7 @@ import { clientPluginHost } from '../core/plugin-host/host.js';
 import { useRegistryVersion } from '../core/plugin-host/useRegistryVersion.js';
 import { Popover } from '../host-ui-kit/overlay-feedback/Popover.js';
 import { SidebarSideMenu } from './shell/SidebarSideMenu.js';
+import { RoutePanel, routePanelEntryFor } from './shell/RoutePanel.js';
 import { composeElementsSlot, type ElementsSlotEntry } from '../core/plugin-host/elements-menu.js';
 import type { ElementsMenuEntry } from '../../shared/elements-menu.js';
 
@@ -128,6 +129,10 @@ export function Sidebar({
   // the base root, whatever accordions are open (see `useNewPageAction`).
   const newPage = useNewPageAction();
   const newPageRef = useRef<HTMLButtonElement>(null);
+  // 2.1.149 (M50 `8h2a734u`): the `Panel trasy` region exists only on a route
+  // whose slot entry matches; then it takes the remaining column height and the
+  // regions above it keep their own height.
+  const hasRoutePanel = routePanelEntryFor(pathname) !== null;
 
   return (
     <aside
@@ -211,7 +216,9 @@ export function Sidebar({
           </div>
         </div>}
 
-        <div className="flex-1 min-h-0 overflow-auto nice-scroll px-1.5 pt-1 pb-2">
+        <div
+          className={`${hasRoutePanel ? 'flex-initial max-h-[50%]' : 'flex-1'} min-h-0 overflow-auto nice-scroll px-1.5 pt-1 pb-2`}
+        >
           {searching ? (
             <SearchResults
               hits={searchHits}
@@ -250,6 +257,10 @@ export function Sidebar({
             layoutPending={!elementsMenu.ready}
           />
         )}
+
+        {/* 2.1.149 (M50 `8h2a734u`): `Panel trasy` — between ELEMENTS and OTHERS,
+            directly under the page-tree slot when there is no ELEMENTS section. */}
+        <RoutePanel pathname={pathname} />
       </div>
 
       <OthersMenu

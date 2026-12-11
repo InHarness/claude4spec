@@ -70,6 +70,7 @@ import * as CODE from '../code-root/code-tools-schema.js';
 import * as CODE_WRITE from '../implementations/code-write-schema.js';
 import * as WFD from '../workflow-description/workflow-description-tools-schema.js';
 import { LIST_WORKFLOWS_ERROR_CODES, LIST_WORKFLOWS_SUMMARY } from '../workflows/list-schema.js';
+import { LIST_WORKFLOW_NODE_TYPES_ERROR_CODES, LIST_WORKFLOW_NODE_TYPES_SUMMARY } from '../workflows/node-types-projection-schema.js';
 import * as WFT from '../workflow-templates/templates-schema.js';
 import {
   RUN_WORKFLOW_ERROR_CODES,
@@ -3119,6 +3120,12 @@ export function registerCoreOperations(): void {
    * changes, with `releaseProjects` and `outsideProjectFiles`; `planFiles`
    * lists every plan file the shadow changes in the plans roots of the
    * repository's projects (no exemptions, no set E).
+   * 2.1.149 (record `zachowanie`, M56 `pd86miv4`): beside `planFiles` the
+   * answer carries `artifactFiles` — the patch and brief files the shadow
+   * changes in the roots of kinds `patches` and `briefs` of the repository's
+   * projects, computed the same way; plans, patches and briefs never enter a
+   * project group. Both lists describe the preview and gate nothing. The
+   * row's fields are unchanged by it.
    */
   const SHADOW_DIFF_UI_ONLY = 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)';
   registerRow({
@@ -3206,11 +3213,15 @@ export function registerCoreOperations(): void {
    * trial-merge result in `merge` mode, the merge-base and the tip in
    * `shadow-only`); the answer names its left side (`left`).
    * `SHADOW_FILE_NOT_FOUND` is a path outside all three lists.
+   * 2.1.149 (record `shadow-file-diff`, M56 `pxj5amp1`, `upfhq49v`): the path
+   * may also be one of the comparison's `artifactFiles` — a patch or brief
+   * file, diffed `merge-base..tip` like `outsideProjectFiles` and
+   * `planFiles`. `SHADOW_FILE_NOT_FOUND` is a path outside all four lists.
    */
   registerRow({
     name: 'shadow_file_diff',
     summary:
-      "The diff of one file outside the roots of the repository's projects, of one plan file or of one file of a code root, that a shadow changes — between the merge-base and the shadow's tip, or, for a file of a code root, between the sides of the comparison (HEAD and the trial-merge result in merge mode) — its left side, its status (added, modified, deleted, renamed with the source path), the hunks with context lines, or a binary-file mark, and the workspace project whose directory holds the path. Read-only, takes no lock and touches neither HEAD, the index nor the working tree. Addressed by the repository, the shadow id and a path of the comparison's outsideProjectFiles, planFiles or projects[].files of a group with a code root; refuses before reading the content, never with an empty result; no budget, no truncation.",
+      "The diff of one file outside the roots of the repository's projects, of one plan file, of one patch or brief file or of one file of a code root, that a shadow changes — between the merge-base and the shadow's tip, or, for a file of a code root, between the sides of the comparison (HEAD and the trial-merge result in merge mode) — its left side, its status (added, modified, deleted, renamed with the source path), the hunks with context lines, or a binary-file mark, and the workspace project whose directory holds the path. Read-only, takes no lock and touches neither HEAD, the index nor the working tree. Addressed by the repository, the shadow id and a path of the comparison's outsideProjectFiles, planFiles, artifactFiles or projects[].files of a group with a code root; refuses before reading the content, never with an empty result; no budget, no truncation.",
     scope: 'workspace',
     mediation: 'direct',
     opClass: 'read',
@@ -3220,7 +3231,7 @@ export function registerCoreOperations(): void {
       path: z
         .string()
         .describe(
-          "The path of a file outside the roots of the repository's projects, of a plan file or of a file of a code root, as in the comparison's outsideProjectFiles, planFiles or projects[].files of a group with a code root.",
+          "The path of a file outside the roots of the repository's projects, of a plan file, of a patch or brief file or of a file of a code root, as in the comparison's outsideProjectFiles, planFiles, artifactFiles or projects[].files of a group with a code root.",
         ),
     },
     errorCodes: ['SHADOW_NOT_FOUND', 'SHADOW_FILE_NOT_FOUND', 'GIT_UNAVAILABLE', 'VALIDATION'],
@@ -3565,7 +3576,42 @@ export function registerCoreOperations(): void {
   registerCodeSpecProjectsOperations();
   registerWorkflowDescriptionOperations();
   registerWorkflowListOperation();
+  registerWorkflowNodeTypesOperation();
   registerWorkflowTemplateOperations();
+}
+
+/**
+ * 2.1.149 (M66 `vk0kul02`, `t7abl151`, spec-operation
+ * `list-workflow-node-types`) — the client projection of the registry of node
+ * types: the kind, the body field and the fragment of the card field „Pola” of
+ * every type, and the shared `$defs` of the description envelope. Class
+ * `read`, workspace scope, direct, effect `none`, idempotent, single-target
+ * (the whole registry), no error code (`n/d`). Rendered on `rest` alone
+ * (`GET /api/workflow-node-types`, endpoint `get-api-workflow-node-types`);
+ * `internal`, `cli` and `mcp` are `n/a` with the record's `powody`, verbatim.
+ * Owning core: `listWorkflowNodeTypes`
+ * (`src/server/workflows/node-types-projection.ts`).
+ */
+function registerWorkflowNodeTypesOperation(): void {
+  registerRow({
+    name: 'list_workflow_node_types',
+    summary: LIST_WORKFLOW_NODE_TYPES_SUMMARY,
+    scope: 'workspace',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: {},
+    errorCodes: [...LIST_WORKFLOW_NODE_TYPES_ERROR_CODES],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: na(
+        'agent edytora pisze opis według formatu opisu, a błędy reguł dostaje w zwrotce zapisu, więc projekcja służy tylko rysowaniu grafu, panelu ustawień węzła i drzewa instancji',
+      ),
+      cli: na('terminal nie rysuje grafu ani panelu ustawień węzła'),
+      mcp: na('konsument zewnętrzny nie rysuje grafu opisu ani drzewa instancji'),
+      rest: direct(),
+    },
+  });
 }
 
 /**

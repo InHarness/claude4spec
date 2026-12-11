@@ -304,7 +304,8 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
       const status = RUN_REMOTE_REST_STATUS[code];
       if (code.endsWith('_NOT_FOUND')) expect(status, code).toBe(404);
       else if (['WORKFLOW_NOT_RELEASED', 'WORKFLOW_DESCRIPTION_INVALID', 'WORKFLOW_UNAVAILABLE'].includes(code)) expect(status, code).toBe(422);
-      else if (['RUN_GIT_BUSY', 'RUN_PUBLISH_FAILED', 'RELEASE_CONTENT_UNAVAILABLE', 'RUN_WORKFLOW_RELEASE_NOT_PUSHED'].includes(code)) expect(status, code).toBe(409);
+      else if (code === 'ANSWER_NOT_EXPECTED') expect(status, code).toBe(422);
+      else if (['RUN_GIT_BUSY', 'RUN_PUBLISH_FAILED', 'RELEASE_CONTENT_UNAVAILABLE', 'RUN_WORKFLOW_RELEASE_NOT_PUSHED', 'ANSWER_REQUIRED', 'WORKFLOW_DONE'].includes(code)) expect(status, code).toBe(409);
       else if (['RUN_INTERNAL', 'RUN_HOST_ERROR', 'RUN_HOST_UNREACHABLE', 'RUN_HOST_UNAUTHENTICATED'].includes(code)) expect(status, code).toBe(500);
       else expect(status, code).toBe(400);
     }

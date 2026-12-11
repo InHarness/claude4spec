@@ -18,6 +18,10 @@ import type { PromptBlock } from '../types.js';
  * version and settings. The line after ordering keeps the 2.1.127 wording (the
  * full runId and its page, M55 `cfkuz5ub`), which the 2.1.129 snippet lost in
  * its merge — see the patch filed with this change.
+ * 2.1.149: a continuation's instruction only for a parent whose handoff
+ * `runState` is `waiting`; an interrupted Remote Run resumes without one (also
+ * by the Continue button of the workspace Remote runs screen). The line after
+ * ordering still keeps the 2.1.127 wording.
  */
 export const REMOTE_RUNS_BLOCK = [
   '<remote_runs>',
@@ -30,7 +34,7 @@ export const REMOTE_RUNS_BLOCK = [
   "  - The plan attached to this thread is not a default. To execute it, start the plan-execution workflow whose Workflow project the user names, with that plan's path as the artifact.",
   "  - Pass settings only when the user asks for a value; the workflow's defaults apply otherwise.",
   '  - If the Workflow project has no release, say that it has to be released before it can run remotely; do not try another way.',
-  "  - Write a continuation's instruction so that the run completes on its own: answer what the run is waiting on, and leave out any step that waits for a human decision. The user reviews those decisions when accepting the result.",
+  '  - When continuing a Remote Run that is waiting on an answer, write the instruction so that the run completes on its own: answer what the run is waiting on, and leave out any step that waits for a human decision. The user reviews those decisions when accepting the result.',
   '  - Leave the host out unless the user names one. On RUN_HOST_REQUIRED, show the hosts and ask the user to choose; report any other refusal as returned.',
   '  - Then give the full runId, never a shortened one, the host and any warnings, and hand the conversation back. The user follows the Remote Run on its page, /workspace/runs/<runId>, with the full runId in the path. Do not wait, and do not poll get_run.',
   '  - If the answer is unconfirmed, say the order may not have reached the host, and do not order it again unasked: a new run_remote starts a second Remote Run.',
@@ -41,7 +45,8 @@ export const REMOTE_RUNS_BLOCK = [
   '  - resultSha decides whether there is a result: with it, say that the result can be reviewed on the workspace Shadows screen, or that it is already accepted or superseded; without it, say the Remote Run left no result.',
   '',
   'Continuing',
-  "  - Only a Remote Run with resultSha can be continued (fromRunId, the user's answer or additions as the instruction). A continuation runs the same workflow version and settings as its parent. For a Remote Run without a result, or when run_remote refuses the continuation, offer a new Remote Run instead.",
+  "  - Only a Remote Run with resultSha can be continued (fromRunId). Pass the user's answer or additions as the instruction only when the parent's handoff runState is waiting. An interrupted Remote Run, such as one stopped at its time limit, resumes without an instruction; the user can also continue it with the Continue button on the workspace Remote runs screen.",
+  '  - A continuation runs the same workflow version and settings as its parent. For a Remote Run without a result, or when run_remote refuses the continuation, offer a new Remote Run instead.',
   '',
   'Never',
   '  - accept a result, or mark the plan as applied because a Remote Run finished;',

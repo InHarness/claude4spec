@@ -32,6 +32,7 @@ import { openModal } from '../../ui/events.js';
 import { CopyRunIdButton } from './CopyRunIdButton.js';
 import {
   CANCEL_RUN_LABEL,
+  CONTINUE_RUN_LABEL,
   GONE_LABEL,
   OPEN_SHADOW_LABEL,
   SHADOW_ACCEPTED_LABEL,
@@ -42,14 +43,18 @@ import {
   formatDuration,
   hostLabelOf,
   isCancellable,
+  isContinuable,
   isNonTerminal,
   isStateUnknown,
   isWaitingHandoff,
   matchesRunsShow,
+  parentTimeoutMinutes,
+  parentsWithContinuationInProgress,
   remoteRunPlanHref,
   remoteRunShadowHref,
   remoteRunsPollInterval,
   remoteRunsWindowKey,
+  stopLabelOf,
   waitingHint,
 } from './remote-runs-shared.js';
 
@@ -120,6 +125,9 @@ export function WorkspaceRunsPage({ show, onShowChange }: WorkspaceRunsPageProps
     return out;
   }, [windows]);
   const shown = useMemo(() => rows.filter((row) => matchesRunsShow(row, filter)), [rows, filter]);
+  // 2.1.149: a continuation is always newer than its parent, so it lies in the
+  // windows loaded before the parent's; the filter does not narrow this check.
+  const continuing = useMemo(() => parentsWithContinuationInProgress(rows), [rows]);
   const total = first?.data?.total ?? 0;
   const lastWindow = windows[windows.length - 1];
   const loadingMore = cursors.length > 1 && !!lastWindow?.isLoading;
@@ -195,7 +203,12 @@ export function WorkspaceRunsPage({ show, onShowChange }: WorkspaceRunsPageProps
       <div className="flex flex-col gap-2" data-testid="remote-runs-list">
         <RunsTableHeader />
         {shown.map((row) => (
-          <RemoteRunRowView key={row.runId} row={row} hostLabel={hostLabelOf(row, hosts)} />
+          <RemoteRunRowView
+            key={row.runId}
+            row={row}
+            hostLabel={hostLabelOf(row, hosts)}
+            continuable={isContinuable(row) && !continuing.has(row.runId)}
+          />
         ))}
         {moreError}
         {loadingMore && <LoadingState lines={2} height={18} />}
@@ -446,13 +459,22 @@ function WaitingHandoff({ row }: { row: RemoteRunRow }) {
 }
 
 /** One row of the list. */
-function RemoteRunRowView({ row, hostLabel }: { row: RemoteRunRow; hostLabel: string }) {
+function RemoteRunRowView({ row, hostLabel, continuable }: { row: RemoteRunRow; hostLabel: string; continuable: boolean }) {
   const now = useNow(isNonTerminal(row));
   const waiting = isWaitingHandoff(row);
   const hasShadow = !!row.shadow && !row.readError;
   const cancellable = isCancellable(row);
   const openCancel = () => {
     void openModal('remote-run-cancel', { runId: row.runId, state: row.state ?? '', hostLabel });
+  };
+  const openContinue = () => {
+    const timeoutMinutes = parentTimeoutMinutes(row);
+    void openModal('remote-run-continue', {
+      runId: row.runId,
+      ...(row.stopSignal ? { stopSignal: row.stopSignal } : {}),
+      hostLabel,
+      ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}),
+    });
   };
   return (
     <div
@@ -470,9 +492,9 @@ function RemoteRunRowView({ row, hostLabel }: { row: RemoteRunRow; hostLabel: st
         <StateCell row={row} />
         <TimeCell row={row} now={now} />
         <ResultCell row={row} />
-        <div data-testid="run-stop-signal">{row.readError ? '' : (row.stopSignal ?? '')}</div>
+        <div data-testid="run-stop-signal">{stopLabelOf(row)}</div>
       </div>
-      {(hasShadow || waiting || cancellable) && (
+      {(hasShadow || waiting || cancellable || continuable) && (
         <div className="flex flex-col gap-1 border-t pt-2" style={{ borderColor: 'var(--c-hair)' }}>
           {cancellable && (
             <div>
@@ -484,6 +506,19 @@ function RemoteRunRowView({ row, hostLabel }: { row: RemoteRunRow; hostLabel: st
                 data-testid="run-cancel"
               >
                 {CANCEL_RUN_LABEL}
+              </button>
+            </div>
+          )}
+          {continuable && (
+            <div>
+              <button
+                type="button"
+                className="text-[12px] underline"
+                style={{ color: 'var(--c-ink)' }}
+                onClick={openContinue}
+                data-testid="run-continue"
+              >
+                {CONTINUE_RUN_LABEL}
               </button>
             </div>
           )}

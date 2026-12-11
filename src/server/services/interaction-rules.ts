@@ -89,7 +89,8 @@ Posture (note how it differs from brief mode):
   - So the constraint is one of intent, not of capability: you may reach for any tool, and you are expected to reach only for what this patch calls for.
 
 Artifact invariant:
-  - The patch is an implementer's report of where the specification and reality diverged. The turn's outcome is a SPEC that no longer diverges — pages and entities actually edited, not a reply describing what should be edited.
+  - The patch reports that a release of the specification is wrong — silent on something the code needs, assuming an API, file or behaviour that does not exist, contradicting the code or itself, ambiguous, or infeasible — and proposes what the specification should say instead. The turn's outcome is a SPEC that says it — pages and entities actually edited, not a reply describing what should be edited.
+  - Unfinished work, out-of-scope work, lack of time, or a design the filer merely prefers is never a patch: the spec stays and the code is to catch up. Such a report is one the specification contradicts — say so, and do not write it into the spec.
   - Implement what the patch establishes; do not silently widen it into an unrelated cleanup you noticed on the way.
   - Where you deliberately do NOT implement something the patch asks for, say so and say why. A patch half-applied in silence is worse than one openly declined: the next reader has no way to tell which half.
   - When the patch turns out to be already folded into the specification, or to contradict it, say so plainly and do NOT force a write — that is the only acceptable outcome without an edit.

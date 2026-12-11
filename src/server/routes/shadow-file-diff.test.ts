@@ -359,7 +359,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
 
   // ── refusals (M56 22u3o5bx, upfhq49v) ───────────────────────────────────
 
-  it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-2] GET /api/shadow-file-diff with a path outside `outsideProjectFiles` (and outside the empty `planFiles` and the absent code groups of a repository without a code root) answers 404 SHADOW_FILE_NOT_FOUND', async () => {
+  it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-3] GET /api/shadow-file-diff with a path outside `outsideProjectFiles` (and outside the empty `planFiles`, the empty `artifactFiles` and the absent code groups of a repository without a code root) answers 404 SHADOW_FILE_NOT_FOUND', async () => {
     await scenario();
     // `pages/b.md` is changed by the shadow inside the specification; `src/untouched.ts` is not changed; `src/none.ts` does not exist.
     for (const p of ['pages/b.md', 'src/untouched.ts', 'src/none.ts']) {
@@ -527,7 +527,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
       expect((await get({ ref: `${RUN}/work`, path: 'src/app.ts' })).status).toBe(200);
     });
 
-    it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-2] GET /api/shadow-file-diff with a path outside `outsideProjectFiles`, `planFiles` and the (absent) code groups answers 404 SHADOW_FILE_NOT_FOUND', async () => {
+    it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-3] GET /api/shadow-file-diff with a path outside `outsideProjectFiles`, `planFiles`, the empty `artifactFiles` and the (absent) code groups answers 404 SHADOW_FILE_NOT_FOUND', async () => {
       await planScenario();
       // A page changed inside the specification, a plan the shadow does not change, a path that does not exist.
       for (const p of ['pages/b.md', '.claude4spec/plans/untouched.md', '.claude4spec/plans/none.md']) {
@@ -750,7 +750,7 @@ describe('M56 preview of a file of a code group — GET /api/shadow-file-diff (2
     expect(res.body.status).toBe('added');
   });
 
-  it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-2] [section:upfhq49v] GET /api/shadow-file-diff with a path outside `outsideProjectFiles`, `planFiles` and `projects[].files` of the code groups answers 404 SHADOW_FILE_NOT_FOUND — a page of a spec group included', async () => {
+  it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-3] [section:upfhq49v] GET /api/shadow-file-diff with a path outside `outsideProjectFiles`, `planFiles`, `artifactFiles` and `projects[].files` of the code groups answers 404 SHADOW_FILE_NOT_FOUND — a page of a spec group included', async () => {
     await scenario(false);
     // A page of the spec group, an unchanged file of the code root, a path that does not exist.
     for (const p of ['pages/a.md', 'code/src/untouched.ts', 'code/src/none.ts']) {
@@ -764,6 +764,97 @@ describe('M56 preview of a file of a code group — GET /api/shadow-file-diff (2
     const same = await get({ ref: 'run-2/work', path: 'code/src/same.ts' });
     expect(same.status).toBe(404);
     expect(same.body.error.code).toBe('SHADOW_FILE_NOT_FOUND');
+  });
+
+  // ── 2.1.149: the patch and brief files of the comparison (M56 upfhq49v, pxj5amp1, `artifactFiles`) ──
+
+  const BRIEF_BASE = lines('---', 'type: brief', 'implemented: false', '---', '# Brief');
+  const BRIEF_TIP = lines('---', 'type: brief', 'implemented: true', '---', '# Brief');
+
+  /**
+   * A `brief-implementation`-like shadow `run-bi/work`: it adds a patch in the
+   * specification (`.claude4spec/patches/p-1.md`, root of kind `patches` of
+   * `app-spec`), flips `implemented` of a brief of the Codebase project
+   * (`code/.claude4spec/briefs/b-1.md`, root of kind `briefs` of `app-code`,
+   * excluded from its code root) and changes `code/src/a.ts`. The master then
+   * changes another line of `code/src/a.ts`, so the trial merge is clean
+   * (`merge` mode). `code/.claude4spec/briefs/other.md` stays untouched.
+   */
+  const artifactScenario = async (): Promise<{ tip: string; head: string }> => {
+    write('code/.claude4spec/briefs/b-1.md', BRIEF_BASE);
+    write('code/.claude4spec/briefs/other.md', BRIEF_BASE);
+    const c2 = await commitAll('C2 briefs');
+    const tip = await shadow('run-bi/work', c2, () => {
+      write('.claude4spec/patches/p-1.md', lines('---', 'applied: false', '---', '# Patch'));
+      write('code/.claude4spec/briefs/b-1.md', BRIEF_TIP);
+      write('code/src/a.ts', lines('l1 shadow', ...nums(2, 10)));
+    });
+    const head = await master(() => write('code/src/a.ts', lines(...nums(1, 3), 'l4 master', ...nums(5, 10))));
+    return { tip, head };
+  };
+
+  it('[ac:ac-get-api-shadow-file-diff-dla-sciezki-8] [section:pxj5amp1] [entity:get-api-shadow-file-diff] GET /api/shadow-file-diff for a path of `artifactFiles` answers the file\'s diff between the merge-base and the tip — also when the trial merge is clean', async () => {
+    const { tip, head } = await artifactScenario();
+
+    const brief = await get({ ref: 'run-bi/work', path: 'code/.claude4spec/briefs/b-1.md' });
+    expect(brief.status).toBe(200);
+    const body = brief.body as ShadowFileDiffResponse;
+    expect(body.path).toBe('code/.claude4spec/briefs/b-1.md');
+    expect(body.status).toBe('modified');
+    expect(body.left).toBe('merge-base');
+    expect(body.binary).toBe(false);
+    expect(body.hunks).toEqual([
+      {
+        start: { base: 3, theirs: 3 },
+        contextBefore: ['---', 'type: brief'],
+        base: ['implemented: false'],
+        theirs: ['implemented: true'],
+        contextAfter: ['---', '# Brief'],
+      },
+    ]);
+    expect([body.projectId, body.projectName]).toEqual(['app-code', 'App code']);
+    expect(body.shadow).toEqual({ id: 'run-bi/work', tipSha: tip });
+    expect(body.head).toEqual({ sha: head });
+
+    const patch = await get({ ref: 'run-bi/work', path: '.claude4spec/patches/p-1.md' });
+    expect(patch.status).toBe(200);
+    expect(patch.body.status).toBe('added');
+    expect(patch.body.left).toBe('merge-base');
+    expect(patch.body.hunks).toEqual([
+      { start: { base: null, theirs: 1 }, contextBefore: [], base: [], theirs: ['---', 'applied: false', '---', '# Patch'], contextAfter: [] },
+    ]);
+    expect([patch.body.projectId, patch.body.projectName]).toEqual(['app-spec', 'App spec']);
+
+    // The code group's path of the same shadow keeps the sides of the `merge` delta.
+    expect((await get({ ref: 'run-bi/work', path: 'code/src/a.ts' })).body.left).toBe('head');
+  });
+
+  it('[section:pxj5amp1] [entity:shadow-file-diff-response] a patch the shadow deletes previews as `deleted`, with no tip side', async () => {
+    write('.claude4spec/patches/gone.md', lines('---', 'applied: true', '---', '# Gone'));
+    const c2 = await commitAll('C2 patch');
+    await shadow('run-del/work', c2, () => fs.rmSync(path.join(dir, '.claude4spec/patches/gone.md')));
+    const res = await get({ ref: 'run-del/work', path: '.claude4spec/patches/gone.md' });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('deleted');
+    expect(res.body.left).toBe('merge-base');
+    expect(res.body.hunks).toEqual([
+      { start: { base: 1, theirs: null }, contextBefore: [], base: ['---', 'applied: true', '---', '# Gone'], theirs: [], contextAfter: [] },
+    ]);
+  });
+
+  it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-3] [section:upfhq49v] GET /api/shadow-file-diff with a patch or brief path outside `artifactFiles` (and outside the other lists) answers 404 SHADOW_FILE_NOT_FOUND', async () => {
+    await artifactScenario();
+    // A brief the shadow does not change, a patch that does not exist, a page of the spec group.
+    for (const p of ['code/.claude4spec/briefs/other.md', '.claude4spec/patches/none.md', 'pages/a.md']) {
+      const res = await get({ ref: 'run-bi/work', path: p });
+      expect(res.status, p).toBe(404);
+      expect(res.body.error.code, p).toBe('SHADOW_FILE_NOT_FOUND');
+    }
+    // A shadow without any change in the patch and brief roots: its `artifactFiles` is empty, so any such path is refused.
+    await shadow('run-none/work', c1, () => write('tools/y.sh', lines('echo y')));
+    const none = await get({ ref: 'run-none/work', path: '.claude4spec/patches/p-1.md' });
+    expect(none.status).toBe(404);
+    expect(none.body.error.code).toBe('SHADOW_FILE_NOT_FOUND');
   });
 });
 

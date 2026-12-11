@@ -28,6 +28,9 @@
  * stand-in without content changes), `touchesReleases`, `planFiles` (every
  * plan file the shadow changes in the plans roots of R — a description of the
  * preview, never a gate). The set E and the plan exemptions are gone.
+ * 2.1.149 (M56 `pd86miv4`, L13 set T): `artifactFiles` — every patch and
+ * brief file the shadow changes in the roots of kinds `patches` and `briefs`
+ * of R, computed like `planFiles`; a description of the preview, never a gate.
  *
  * The left side of the delta is the source of the "before" state of the deleted
  * entities (`0xvhubti`); the acceptance flags are computed on `merge-base..tip`
@@ -45,7 +48,14 @@
 
 import nodePath from 'node:path';
 import matter from 'gray-matter';
-import type { RawDeltaFileChange, ShadowDiffFile, ShadowDiffProject, ShadowDiffResponse, ShadowReleaseProject } from '../../shared/entities.js';
+import type {
+  RawDeltaFileChange,
+  ShadowArtifactFile,
+  ShadowDiffFile,
+  ShadowDiffProject,
+  ShadowDiffResponse,
+  ShadowReleaseProject,
+} from '../../shared/entities.js';
 import type { GitRefDiff } from '../../shared/git.js';
 import type { RootKind } from '../../shared/root-kinds.js';
 import type { GitRepoRoot, GitService } from './git.js';
@@ -521,11 +531,44 @@ async function shadowPlanFiles(
   return out;
 }
 
+/**
+ * 2.1.149 (M56 `pd86miv4`, L13 set T, dto `shadow-diff-response`
+ * `artifactFiles`): every patch and brief file the shadow adds, modifies,
+ * deletes or moves in a root of kind `patches` or `briefs` of a project of R
+ * (the deepest root holding the path, recognised by its KIND — never by an id
+ * or a dir). T ⊂ C, so none of them is in `outsideProjectFiles`. A move
+ * carries no source path (the file preview gives it). Sorted by `path`.
+ */
+function shadowArtifactFiles(
+  projects: ReadonlyArray<ShadowScopeProject>,
+  rootPath: string,
+  changed: GitRefDiff['files'],
+): ShadowArtifactFile[] {
+  const out: ShadowArtifactFile[] = [];
+  for (const file of changed) {
+    const owner = shadowPathOwner(projects, file.path);
+    if (!owner) continue;
+    const rootKind = owner.root.kind;
+    if (rootKind !== 'patches' && rootKind !== 'briefs') continue;
+    out.push({
+      projectId: owner.project.projectId,
+      rootId: owner.root.rootId,
+      rootKind,
+      path: repoRelative(rootPath, file.path),
+      status: FILE_STATUS[file.status],
+    });
+  }
+  out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return out;
+}
+
 /** What `shadowContentFlags` reads off `merge-base..tip`. */
 export interface ShadowContentFlags {
   outsideProjectFiles: string[];
   touchesReleases: boolean;
   planFiles: ShadowPlanFile[];
+  /** 2.1.149 (M56 `pd86miv4`): the patch and brief files the shadow changes. */
+  artifactFiles: ShadowArtifactFile[];
   releaseProjects: ShadowReleaseProject[];
   /** The ids of the projects of R the shadow changes, in the order of `scope.projects`. */
   touchedProjectIds: string[];
@@ -575,6 +618,7 @@ export async function shadowContentFlags(
   const record = await shadowRunRecord(git, shadow, scope.workspaceHome, repo);
   const plan = recordPlan(record, scope.workspaceProjectIds);
   const planFiles = await shadowPlanFiles(git, shadow, scope.projects, repo, shadowFiles.files, plan);
+  const artifactFiles = shadowArtifactFiles(scope.projects, rootPath, shadowFiles.files);
 
   let releaseProjects: ShadowReleaseProject[] = scope.projects
     .filter((p) => releasing.has(p.projectId))
@@ -594,6 +638,7 @@ export async function shadowContentFlags(
   return {
     ...flags,
     planFiles,
+    artifactFiles,
     releaseProjects,
     touchedProjectIds: scope.projects.filter((p) => touched.has(p.projectId)).map((p) => p.projectId),
     plan,
@@ -729,7 +774,7 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
     }
   }
 
-  const { outsideProjectFiles, touchesReleases, planFiles, releaseProjects, plan } = flags;
+  const { outsideProjectFiles, touchesReleases, planFiles, artifactFiles, releaseProjects, plan } = flags;
   return {
     mode,
     shadow: { id: shadow.id, tipSha },
@@ -737,6 +782,7 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
     ...(!shadow.supersededBy && shadow.rejectSet ? { rejectSet: shadow.rejectSet } : {}),
     ...(plan ? { plan } : {}),
     planFiles,
+    artifactFiles,
     head: { sha: headSha },
     base: { sha: baseSha },
     masterAhead,

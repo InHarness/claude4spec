@@ -45,6 +45,13 @@
  * keep `merge-base..tip` (`left: 'merge-base'`). Any other path — a page or
  * an entity of a spec group included — is `SHADOW_FILE_NOT_FOUND`, refused
  * before any content is read.
+ *
+ * 2.1.149 (M56 `upfhq49v`, `pxj5amp1`, dto `shadow-file-diff-response`): the
+ * path may also be one of the comparison's `artifactFiles` — a patch or brief
+ * file the shadow changes (`pd86miv4`). That list is a function of
+ * `merge-base..tip`, like `outsideProjectFiles` and `planFiles`, so its
+ * preview has the same sides (`left: 'merge-base'`). `SHADOW_FILE_NOT_FOUND`
+ * is a path outside all four lists (every path when all four are empty).
  */
 
 import nodePath from 'node:path';
@@ -88,7 +95,7 @@ export function requireOutsideSpecPath(path: unknown): asserts path is string {
   if (typeof path !== 'string' || path.length === 0) {
     throw new DomainError(
       'VALIDATION',
-      "Query parameter 'path' is required: the path of a file outside the roots of the repository's projects, of a plan file or of a file of a code root, as in the comparison's outsideProjectFiles, planFiles or projects[].files.",
+      "Query parameter 'path' is required: the path of a file outside the roots of the repository's projects, of a plan file, of a patch or brief file or of a file of a code root, as in the comparison's outsideProjectFiles, planFiles, artifactFiles or projects[].files.",
     );
   }
 }
@@ -96,8 +103,8 @@ export function requireOutsideSpecPath(path: unknown): asserts path is string {
 function fileNotFound(ref: string, path: string): DomainError {
   return new DomainError(
     'SHADOW_FILE_NOT_FOUND',
-    `'${path}' is not a file the shadow '${ref}' changes outside the roots of the repository's projects, one of its plan files nor a file of a code root (it is in none of the comparison's outsideProjectFiles, planFiles and projects[].files of the groups with a code root). Pages and entities are viewed through the comparison, not the file preview.`,
-    'Read the current outsideProjectFiles, planFiles and projects[].files with GET /api/shadow-diff.',
+    `'${path}' is not a file the shadow '${ref}' changes outside the roots of the repository's projects, one of its plan files, one of its patch or brief files nor a file of a code root (it is in none of the comparison's outsideProjectFiles, planFiles, artifactFiles and projects[].files of the groups with a code root). Pages and entities are viewed through the comparison, not the file preview.`,
+    'Read the current outsideProjectFiles, planFiles, artifactFiles and projects[].files with GET /api/shadow-diff.',
   );
 }
 
@@ -169,8 +176,8 @@ async function codeGroupSides(
 
 /**
  * The preview of the file `path` (repository-relative, as in the comparison's
- * `outsideProjectFiles`, `planFiles` or — 2.1.139 — `projects[].files` of a
- * code group) of the shadow `ref`. Throws the refusals above as
+ * `outsideProjectFiles`, `planFiles`, — 2.1.149 — `artifactFiles` or — 2.1.139 —
+ * `projects[].files` of a code group) of the shadow `ref`. Throws the refusals above as
  * `DomainError`s; a git failure under a detected repository is a plain
  * `Error` (500).
  */
@@ -196,12 +203,21 @@ export async function computeShadowFileDiff(
   }
   const { tipSha, baseSha, headSha } = shadow;
 
-  // `outsideProjectFiles`, (2.1.110) `planFiles` and (2.1.139) `projects[].files` of the code groups
-  // of the comparison at the moment of the read — refused before any content is read.
+  // `outsideProjectFiles`, (2.1.110) `planFiles`, (2.1.149) `artifactFiles` and (2.1.139) `projects[].files`
+  // of the code groups of the comparison at the moment of the read — refused before any content is read.
   const scope = deps.scope();
-  const { outsideProjectFiles, planFiles, touchedProjectIds } = await shadowContentFlags(deps.git, shadow, scope, rootPath);
+  const { outsideProjectFiles, planFiles, artifactFiles, touchedProjectIds } = await shadowContentFlags(
+    deps.git,
+    shadow,
+    scope,
+    rootPath,
+  );
   let sides: { from: string; to: string; left: ShadowFileDiffResponse['left'] };
-  if (outsideProjectFiles.includes(path) || planFiles.some((p) => p.path === path)) {
+  if (
+    outsideProjectFiles.includes(path) ||
+    planFiles.some((p) => p.path === path) ||
+    artifactFiles.some((a) => a.path === path)
+  ) {
     // Those lists are functions of `merge-base..tip`: so are the sides of their preview.
     sides = { from: baseSha, to: tipSha, left: 'merge-base' };
   } else {

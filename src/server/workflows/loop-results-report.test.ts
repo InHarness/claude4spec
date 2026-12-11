@@ -73,6 +73,18 @@ describe('report (M66 6eai970x)', () => {
     expect(reportOutputs({ ...DESC, outputs: undefined }, f)).toEqual({ decisions: [], conflicts: [] });
   });
 
+  it('[ac:ac-raport-przebiegu-ktorego-opis-nie-dek] a report whose description does not declare `outputs.conflicts` has empty `conflicts`', () => {
+    const f = file();
+    f.done = true;
+    f.nodes['units[0]/builder'] = { status: 'done', result: { deviations: ['b0'] } };
+    f.nodes.auditor = { status: 'done', result: { findings: ['gap'] } };
+    const desc: WorkflowReportDescription = { ...DESC, outputs: { decisions: 'all.nodes.builder.deviations' } };
+    expect(reportOutputs(desc, f)).toEqual({ decisions: ['b0'], conflicts: [] });
+    const report = workflowRunReport(desc, f, { state: 'done' }, []);
+    expect(report).toMatchObject({ outcome: 'done', decisions: ['b0'], conflicts: [] });
+    expect(report.conflicts).not.toContain('gap');
+  });
+
   it("a person's answers go to neither decisions nor conflicts", () => {
     const f = file();
     f.done = true;

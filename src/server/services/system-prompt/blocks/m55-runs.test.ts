@@ -79,6 +79,18 @@ describe('<remote_runs> (M55, 2.1.121)', () => {
     expect(REMOTE_RUNS_BLOCK).toContain('A continuation runs the same workflow version and settings as its parent.');
   });
 
+  it('[entity:szablon-remote-runs] 2.1.149: the instruction only for a parent whose handoff runState is waiting; an interrupted Remote Run resumes without one', () => {
+    const lines = REMOTE_RUNS_BLOCK.split('\n');
+    expect(lines).toContain(
+      '  - When continuing a Remote Run that is waiting on an answer, write the instruction so that the run completes on its own: answer what the run is waiting on, and leave out any step that waits for a human decision. The user reviews those decisions when accepting the result.',
+    );
+    const continuing = lines.indexOf('Continuing');
+    expect(lines.slice(continuing + 1, continuing + 3)).toEqual([
+      "  - Only a Remote Run with resultSha can be continued (fromRunId). Pass the user's answer or additions as the instruction only when the parent's handoff runState is waiting. An interrupted Remote Run, such as one stopped at its time limit, resumes without an instruction; the user can also continue it with the Continue button on the workspace Remote runs screen.",
+      '  - A continuation runs the same workflow version and settings as its parent. For a Remote Run without a result, or when run_remote refuses the continuation, offer a new Remote Run instead.',
+    ]);
+  });
+
   it('stands behind <workspace_projects> and before <agent_path_scope>', () => {
     const out = build({});
     const at = (tag: string) => out.indexOf(`<${tag}`);

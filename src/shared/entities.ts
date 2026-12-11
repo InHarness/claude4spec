@@ -711,6 +711,17 @@ export interface ShadowDiffResponse {
     entryPlan?: boolean;
     entryPlanFlag?: boolean;
   }>;
+  /**
+   * 2.1.149 (dto `shadow-diff-response`, M56 `pd86miv4`, L13 set T): the
+   * patch and brief files the shadow adds, modifies, deletes or moves in the
+   * roots of kinds `patches` and `briefs` of the repository's projects, on
+   * `merge-base..tip` in both modes. `projectId` / `rootId` / `rootKind` — the
+   * project and the root holding the file; `path` — repository-relative, the
+   * form of `outsideProjectFiles` (it also addresses the file preview). No
+   * title and no source path of a move. Describes the preview and never gates
+   * the acceptance. Always present: `[]` for a shadow without changes there.
+   */
+  artifactFiles: ShadowArtifactFile[];
   /** The HEAD SHA the result was computed on. */
   head: { sha: string };
   /** `merge-base(HEAD, tip)`. */
@@ -746,6 +757,15 @@ export interface ShadowDiffResponse {
    * the projects of the repository the shadow changes.
    */
   projects: ShadowDiffProject[];
+}
+
+/** 2.1.149 (dto `shadow-diff-response`, field `artifactFiles`): one patch or brief file the shadow changes. */
+export interface ShadowArtifactFile {
+  projectId: string;
+  rootId: string;
+  rootKind: 'patches' | 'briefs';
+  path: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed';
 }
 
 /** 2.1.121 (dto `shadow-diff-response`, field `releaseProjects`): one project the acceptance releases in. */
