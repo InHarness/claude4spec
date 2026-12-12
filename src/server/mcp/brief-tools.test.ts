@@ -924,6 +924,14 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(await fileBytes(newPath)).toBe(bytes);
   });
 
+  it('[section:m21srvct] createThreadForBrief({ path, name }) opens the brief\'s initial thread: top-level, codebase_chat, pinned to the brief', () => {
+    const { threadId: created } = service.createThreadForBrief({ path: briefPath, name: 'initial' });
+    const thread = chat.getThread(created)!.thread;
+    expect(thread.parentThreadId).toBeNull();
+    expect(thread.contextType).toBe('codebase_chat');
+    expect(thread.briefPath).toBe(briefPath);
+  });
+
   it('get_brief on brief-tools: `range` (object, optional) with the entity\'s description, readOnlyHint only, the entity\'s description verbatim; no `path` (M21 thread isolation) — and the logic: thread-resolved address, content + frontmatter + hash, a missing pinned file and a window past the file refused with the operation\'s codes', async () => {
     const int = await toolOf(internal, 'get_brief');
     // The thread mount has no `path` at all: M21 declares thread isolation (01ytpznn).
