@@ -56,8 +56,9 @@ export function addressingParamShape(channel: ChannelName, ownerDeclaresIsolatio
  */
 export const OWNER_THREAD_ISOLATION: Readonly<Partial<Record<ArtifactKind, string>>> = {
   /**
-   * 2.1.14 — M21 `01ytpznn`: "wątek `context_type='brief'` widzi wyłącznie brief,
-   * do którego jest przypięty". The internal brief tools (`brief-tools`' thread
+   * 2.1.14 — M21 `01ytpznn`: a brief thread (since 2.1.151 `context_type =
+   * 'codebase_chat'` with `brief_path` set, M74 `t6h0l0p3`) sees only the brief
+   * it is pinned to. The internal brief tools (`brief-tools`' thread
    * mount) carry NO `path`: the address is closed over from
    * `chat_thread.brief_path`, and the absence of the parameter is what isolates —
    * an optional one would be a default, and a default does not isolate. The

@@ -66,7 +66,7 @@ function project() {
   const source = registerProjectRootedSkills(registry, roots, cwd)!;
   const resolver = new SkillResolver(registry, cwd);
   // A thread's listing: what the resolver hands the FIRST turn of a new thread.
-  const nextThreadListing = (ct: 'chat' | 'brief' | 'patch' | 'ask' = 'chat') =>
+  const nextThreadListing = (ct: 'chat' | 'codebase_chat' | 'patch' | 'ask' = 'chat') =>
     resolver.resolveForContext(ct, { writingStyle: null }).listing;
   return { cwd, skillsDir, userProject, userGlobal, registry, source, resolver, nextThreadListing };
 }
@@ -187,7 +187,7 @@ describe('M52 — packages of the skills root in the registry', () => {
     put(path.join(skillsDir, 'chat-only', 'SKILL.md'), header({ ...VALID, scope: 'contextual', contextTypes: ['chat'] }) + '# C\n');
     put(path.join(skillsDir, 'everywhere', 'SKILL.md'), header({ ...VALID, scope: 'contextual' }) + '# E\n');
     expect(nextThreadListing('chat').map((e) => e.slug).sort()).toEqual(['chat-only', 'everywhere']);
-    expect(nextThreadListing('brief').map((e) => e.slug)).toEqual(['everywhere']);
+    expect(nextThreadListing('codebase_chat').map((e) => e.slug)).toEqual(['everywhere']);
   });
 
   it('[ac:ac-pakiet-project-rooted-ze-scope-contex] a project-rooted `scope: contextual` package without `compatVersion` in its header is in the result of list_skills called without contextType', () => {

@@ -54,8 +54,34 @@ export function snapshotPlans(plans: AskPlanSource | undefined): PlanSnapshot {
   return out;
 }
 
-/** Plans created or changed between the two snapshots, as paths relative to the `plans` root. */
-export function plansLeftByTurn(before: PlanSnapshot, after: PlanSnapshot): string[] {
+/** Briefs as they stood before the turn: path (relative to the `briefs` root) → content hash. */
+export type BriefSnapshot = Map<string, string>;
+
+/** The one `BriefService` read this needs — kept narrow so a test can hand a stub. */
+export interface AskBriefSource {
+  readonly rootDir: string;
+  listBriefs(): Array<{ path: string; hash: string }>;
+}
+
+/**
+ * 2.1.151 (M05 `zv1u4j7y`) — the briefs listing before/after the turn, by
+ * content hash, the same way plans are snapshotted. A project without a briefs
+ * root (or one that cannot be listed) yields an empty snapshot, so it brings no
+ * `Brief:` line.
+ */
+export function snapshotBriefs(briefs: AskBriefSource | undefined): BriefSnapshot {
+  const out: BriefSnapshot = new Map();
+  if (!briefs || typeof briefs.listBriefs !== 'function') return out;
+  try {
+    for (const b of briefs.listBriefs()) out.set(b.path, b.hash);
+  } catch {
+    // A briefs root that cannot be listed leaves nothing to report.
+  }
+  return out;
+}
+
+/** Artifacts (plans or briefs) created or changed between two snapshots, relative to their root. */
+export function artifactsLeftByTurn(before: Map<string, string>, after: Map<string, string>): string[] {
   const left: string[] = [];
   for (const [p, hash] of after) {
     if (before.get(p) !== hash) left.push(p);
@@ -63,10 +89,16 @@ export function plansLeftByTurn(before: PlanSnapshot, after: PlanSnapshot): stri
   return left.sort();
 }
 
-/** A plan path (relative to the `plans` root) as a path relative to the project, POSIX separators. */
-export function projectRelativePlanPath(projectDir: string, plansRootDir: string, planPath: string): string {
-  return path.relative(projectDir, path.join(plansRootDir, planPath)).split(path.sep).join('/');
+/** Plans created or changed between the two snapshots, as paths relative to the `plans` root. */
+export const plansLeftByTurn: (before: PlanSnapshot, after: PlanSnapshot) => string[] = artifactsLeftByTurn;
+
+/** An artifact path (relative to its root — `plans` or `briefs`) as a path relative to the project, POSIX separators. */
+export function projectRelativeArtifactPath(projectDir: string, rootDir: string, artifactPath: string): string {
+  return path.relative(projectDir, path.join(rootDir, artifactPath)).split(path.sep).join('/');
 }
+
+/** A plan path (relative to the `plans` root) as a path relative to the project — alias of `projectRelativeArtifactPath`. */
+export const projectRelativePlanPath = projectRelativeArtifactPath;
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -121,6 +153,10 @@ export interface FinalizeAskAnswerInput {
   plansRootDir?: string;
   /** Plans the turn left, relative to the `plans` root (`plansLeftByTurn`). */
   plansLeft: string[];
+  /** 2.1.151 — the `briefs` root directory. Absent → no brief reporting. */
+  briefsRootDir?: string;
+  /** Briefs the turn left, relative to the `briefs` root (`artifactsLeftByTurn`). */
+  briefsLeft?: string[];
 }
 
 /**
@@ -129,18 +165,42 @@ export interface FinalizeAskAnswerInput {
  * A plan the answer already names gets no second line.
  */
 export function appendPlanLines(answer: string, projectDir: string, plansRootDir: string, plansLeft: string[]): string {
-  const missing = plansLeft
-    .map((p) => projectRelativePlanPath(projectDir, plansRootDir, p))
+  return appendArtifactLines(answer, projectDir, plansRootDir, plansLeft, 'Plan');
+}
+
+/**
+ * 2.1.151 (M05 `zv1u4j7y`) — the brief line: for every brief the turn created
+ * or changed whose project-relative path (`.claude4spec/briefs/<slug>.md`) the
+ * answer does not contain, one closing line exactly ``Brief: `<path>` ``.
+ */
+export function appendBriefLines(answer: string, projectDir: string, briefsRootDir: string, briefsLeft: string[]): string {
+  return appendArtifactLines(answer, projectDir, briefsRootDir, briefsLeft, 'Brief');
+}
+
+function appendArtifactLines(
+  answer: string,
+  projectDir: string,
+  rootDir: string,
+  left: string[],
+  label: 'Plan' | 'Brief',
+): string {
+  const missing = left
+    .map((p) => projectRelativeArtifactPath(projectDir, rootDir, p))
     .filter((rel) => !answer.includes(rel));
   if (missing.length === 0) return answer;
-  const lines = missing.map((rel) => `Plan: \`${rel}\``).join('\n');
+  const lines = missing.map((rel) => `${label}: \`${rel}\``).join('\n');
   return answer.trim().length > 0 ? `${answer.replace(/\s+$/, '')}\n\n${lines}` : lines;
 }
 
 export function finalizeAskAnswer(input: FinalizeAskAnswerInput): string {
-  // Step 1, then step 2 — the order M05 `za3t91al` states.
+  // Step 1 (artifact lines: plans, then briefs), then step 2 — the order M05
+  // `za3t91al` states.
   const withPlans = input.plansRootDir
     ? appendPlanLines(input.answer, input.projectDir, input.plansRootDir, input.plansLeft)
     : input.answer;
-  return scrubProjectDir(withPlans, input.projectDir);
+  const withBriefs =
+    input.briefsRootDir && input.briefsLeft && input.briefsLeft.length > 0
+      ? appendBriefLines(withPlans, input.projectDir, input.briefsRootDir, input.briefsLeft)
+      : withPlans;
+  return scrubProjectDir(withBriefs, input.projectDir);
 }

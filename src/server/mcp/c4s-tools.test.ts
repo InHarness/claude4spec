@@ -70,8 +70,9 @@ describe('buildC4sToolsServer — ask workspace inheritance', () => {
     const { tools } = await client.listTools();
     const ask = tools.find((t) => t.name === 'ask')!;
     expect(ask.description).toContain(
-      "Address the peer with `project` — its `id` exactly as `<workspace_projects/>` lists it. Pass `workspace` only to reach a peer in another workspace; without it `project` is resolved in this server's workspace.",
+      "Peers are listed in `<workspace_projects/>`; address one with `project` — its `id` exactly as listed there. Pass `workspace` only to reach a peer in another workspace.",
     );
+    expect(ask.description).not.toContain("without it `project` is resolved in this server's workspace");
     expect(ask.description).not.toContain('belongs to more than one workspace');
     await client.callTool({ name: 'ask', arguments: { message: 'ping', project: 'peer' } });
     expect(hoisted.calls[0]).toMatchObject({ workspace: 'ws-5555', channel: 'mcp' });
@@ -227,7 +228,7 @@ describe('buildC4sToolsServer — ask description (0.2.97)', () => {
     const client = await connectClient('ws-5555');
     const { tools } = await client.listTools();
     const ask = tools.find((t) => t.name === 'ask');
-    expect(ask?.description).toContain('exactly as `<workspace_projects/>` lists it');
+    expect(ask?.description).toContain("Peers are listed in `<workspace_projects/>`; address one with `project` — its `id` exactly as listed there.");
   });
 });
 
@@ -244,8 +245,13 @@ describe('c4s-tools · ask — contract (2.1.9)', () => {
     // The entity's `description` goes into the tool definition word for word.
     expect(ask!.description).toBe(ASK_TOOL_DESCRIPTION);
     expect(ask!.description).toContain(
-      "The peer answers read-only: it never edits the peer's pages or entities. To get a change into the peer's specification — including a project you use as a skill — ask for it: if the peer's consultation can plan, it leaves a plan on its side and the answer names that plan's path; a peer that cannot plan, such as a code project, only answers. Nothing changes on the peer's side until the peer's author applies a plan.",
+      "The peer answers read-only: it never edits the peer's pages or entities. To get a change into the peer's specification — including a project you use as a skill — ask for it: if the peer's consultation can plan, it leaves a plan on its side and the answer names that plan's path.",
     );
+    // 2.1.151 (M11 `onjle434`): a code project names the bucket and leaves a brief only on request.
+    expect(ask!.description).toContain(
+      "A code project never plans: asked about a mismatch, it names the bucket (`code-fix`, `spec-fix` or `in-sync`) and leaves a brief only on `code-fix` when you explicitly ask for one, naming the brief's path; on `spec-fix` it leaves nothing — the plan is yours to make. Nothing changes on the peer's side until its author applies the plan or implements the brief.",
+    );
+    expect(ask!.description).not.toContain('a peer that cannot plan');
     // 2.1.8 told the caller not to ask the peer for any write; 2.1.9 sends a change request there.
     expect(ask!.description).not.toContain('do not reach for this tool to make the other side write');
 

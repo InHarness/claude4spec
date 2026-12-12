@@ -22,7 +22,7 @@ import {
  * divided among agents, the way the run divides it among its nodes.
  *
  * Two identities (`s5l2ulpz`, `k2neuedv`): the brief commands (`list-briefs`,
- * `get-brief`, `mark-brief-implemented`, `agent --ct brief`) carry
+ * `get-brief`, `mark-brief-implemented`, `agent --brief`) carry
  * `--project <codebase>`, the specification commands (`release-diff`, reads,
  * `ask`, `create-patch --release`) carry `--project <id>`. The skill is in the
  * set only when the context has `codebase` (`8tvwx2ry`), so the renderer asks
@@ -96,7 +96,7 @@ For every unit of a wave, in turn:
 
 Start the next wave only when every unit of the current one has passed its review.
 
-If the brief or the specification is unclear, ask: \`c4s agent "<question>" --ct brief --brief <brief-path> ${codebase}\` (a brief thread in the code project) or \`c4s ask "<question>" ${identity}\` (read-only peer-consult of the specification).
+If the brief or the specification is unclear, ask: \`c4s agent "<question>" --brief <brief-path> ${codebase}\` (a brief thread in the code project) or \`c4s ask "<question>" ${identity}\` (read-only peer-consult of the specification).
 
 ### 5. Report deviations
 

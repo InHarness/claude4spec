@@ -3,7 +3,6 @@ import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
 import {
   AgentError,
   encodeArtifactPath,
-  getJson,
   healthCheck,
   patchJson,
   postJson,
@@ -40,14 +39,14 @@ export type { AgentErrorCode } from './http.js';
  *   await runAgent({ message: '...', consultation: true })          // peer consult — the peer picks the value
  *   await runAgent({ message: '...', contextType: 'ask' })          // an `ask` thread opened directly, not a consultation
  *   await runAgent({ message: '...', server: 'http://other:4501', threadId: '...' })
- *   await runAgent({ message: '...', contextType: 'brief', briefPath: '...' })   // attach-mode
- *   await runAgent({ message: '...', contextType: 'brief' })                     // create-mode
+ *   await runAgent({ message: '...', briefPath: 'drift.md' })                    // attach briefu (codebase_chat)
  *   await runAgent({ message: '...', planPath: 'auth-refactor.md' })             // attach planu
  *   await runAgent({ message: '...', contextType: 'patch', patchPath: 'v1-to-v2-drift.md' }) // attach patcha
  *
- * Dla `contextType='brief'` tryb rozstrzyga `briefPath`: podany → attach, brak
- * → create. Plik briefu powstaje w kroku 3, PRZED tura: `runAgent` nie startuje
- * tury na nieistniejacym artefakcie i zaden tool wewnatrz tury go nie zaklada.
+ * 2.1.151 (M11 `903b3fff`, `s1wqnvkb`): `runAgent` nie zaklada artefaktu.
+ * Brief zaklada `c4s create-brief`; tu `briefPath` otwiera nowy watek wartosci
+ * domyslnej projektu kodu (`codebase_chat`) na istniejacym briefie. Wartosci
+ * `brief` nie ma w rejestrze zadnego projektu.
  */
 
 /**
@@ -103,8 +102,11 @@ export interface AgentParams {
   /** Kontynuacja istniejacego watku u peera; pomija create-thread. */
   threadId?: string;
   /**
-   * Attach-mode dla `contextType='brief'` — otwiera watek na istniejacym
-   * briefie; jego OBECNOSC rozstrzyga tryb (podany → attach, brak → create).
+   * 2.1.151 — attach briefu (`--brief`): nowy watek wartosci domyslnej projektu
+   * kodu (`codebase_chat`) przypiety do istniejacego briefu. Sciezka wzgledna w
+   * korzeniu `briefs` — ta sama co `briefPath` z `c4s create-brief`;
+   * przedrostek `.claude4spec/briefs/` jest zdejmowany. Wyklucza `threadId`,
+   * `planPath`, `patchPath` i `contextType` inny niz `codebase_chat`.
    */
   briefPath?: string;
   planPath?: string; // attach planu (`--plan`): nowy watek chat na istniejacym planie;
@@ -118,28 +120,6 @@ export interface AgentParams {
    * wyklucza `threadId`, `briefPath` i `planPath`.
    */
   patchPath?: string;
-
-  /**
-   * Create-payload — wylacznie dla `contextType='brief'`. W CALOSCI opcjonalny,
-   * symetrycznie do `effort`: trybu nie wlacza zadne z tych pol, tylko BRAK
-   * `briefPath`. `runAgent({ message, contextType: 'brief' })` bez niczego
-   * wiecej jest poprawnym wywolaniem — brief wobec stanu biezacego.
-   *
-   * 2.1.121 (M21 `evyvs198`): pochodzenie jest opcjonalne. `specProjectId`
-   * podane = brief z okna wydanych release'ow tej specyfikacji (`toReleaseName`
-   * wymagane); pominiete = brief z rozmowy, bez okna — patrz
-   * {@link buildBriefCreateBody}.
-   */
-
-  /** Specyfikacja pochodzenia (id z rejestru workspace'u). Pominiete = brief bez pochodzenia. */
-  specProjectId?: string;
-  /** Poczatek okna pochodzenia. Pominiete → `from: null` (od poczatku specyfikacji). Wymaga `specProjectId`. */
-  fromReleaseName?: string;
-  /** Koniec okna pochodzenia. Wymagany przy `specProjectId`, bez niego niedozwolony. */
-  toReleaseName?: string;
-  /** Korzenie stron specyfikacji w pochodzeniu. Wymaga `specProjectId`. */
-  roots?: string[];
-  suffix?: string;
   /**
    * Model tury — alias z listy wystawianej przez `GET /api/chat/config` peera
    * (kazdy projekt publikuje wlasna). Pominiety → pole `model` nie idzie w zadaniu,
@@ -176,8 +156,6 @@ export interface AgentMessage {
 export interface AgentResult {
   threadId: string;
   answer: string;
-  /** Populated only for `contextType='brief'` create-mode calls — the freshly minted brief's path. */
-  briefPath?: string;
   /** Populated only when `output === 'full'`. */
   messages?: AgentMessage[];
 }
@@ -193,8 +171,7 @@ export async function runAgent(params: AgentParams): Promise<AgentResult> {
   const output: 'final' | 'full' = params.output ?? 'final';
 
   // --- walidacja argumentow — PRZED discovery -----------------------------
-  // Blad argumentow musi wrocic jako blad argumentow. Gdy ta walidacja stala za
-  // `resolveServer`, `--ct brief --brief <p> --from <r>` konczyl sie
+  // Blad argumentow musi wrocic jako blad argumentow, a nie jako
   // `SERVER_NOT_RUNNING` przy zgaszonym serwerze — diagnoza nie tego problemu.
   // Cala ta czesc jest offline, wiec idzie przed odkryciem serwera.
   const ct: AgentContextType | undefined = params.contextType;
@@ -214,9 +191,8 @@ export async function runAgent(params: AgentParams): Promise<AgentResult> {
       );
     }
   }
-  /** Cialo `POST /api/briefs` policzone z gory — tu zyje walidacja okna. */
-  let briefCreateBody: Record<string, unknown> | undefined;
-  let briefAttach = false;
+  /** Trasa dowiazania watku briefu (bez `apiBase`), policzona z gory. */
+  let briefAttachPath: string | undefined;
   /** Trasa dowiazania watku planu (bez `apiBase`), policzona z gory. */
   let planAttachPath: string | undefined;
   /** Trasa dowiazania watku patcha (bez `apiBase`), policzona z gory. */
@@ -241,13 +217,6 @@ export async function runAgent(params: AgentParams): Promise<AgentResult> {
         `patchPath founds a patch thread; it requires contextType 'patch' (got '${params.contextType ?? 'chat'}')`,
       );
     }
-    const windowFlags = briefWindowFlagsPresent(params);
-    if (windowFlags.length > 0) {
-      throw new AgentError(
-        'INVALID_ARGS',
-        `patchPath does not go with the brief window arguments (${windowFlags.join('/')})`,
-      );
-    }
     patchAttachPath = attachRoute('patch', params.patchPath);
   }
   if (params.planPath !== undefined) {
@@ -266,14 +235,28 @@ export async function runAgent(params: AgentParams): Promise<AgentResult> {
         `planPath creates a chat thread; contextType '${params.contextType}' does not go with it`,
       );
     }
-    const windowFlags = briefWindowFlagsPresent(params);
-    if (windowFlags.length > 0) {
+    planAttachPath = attachRoute('plan', params.planPath);
+  }
+  if (params.briefPath !== undefined && patchAttachPath === undefined && planAttachPath === undefined) {
+    // 2.1.151 (cli-command `agent`): the brief thread is a NEW thread of the
+    // default value of a Codebase project (`codebase_chat`); a continuation or
+    // another value makes no sense with it. Checked before the `threadId`
+    // branch, which would silently win over the rest.
+    if (params.threadId) {
       throw new AgentError(
         'INVALID_ARGS',
-        `planPath does not go with the brief window arguments (${windowFlags.join('/')})`,
+        'briefPath does not go with threadId (a brief attach always creates a new thread)',
+        'continue a brief thread with c4s agent "<msg>" --thread <id> alone',
       );
     }
-    planAttachPath = attachRoute('plan', params.planPath);
+    if (params.contextType !== undefined && params.contextType !== BRIEF_THREAD_VALUE) {
+      throw new AgentError(
+        'INVALID_ARGS',
+        `briefPath opens a thread of the default value (${BRIEF_THREAD_VALUE}); contextType '${params.contextType}' does not go with it`,
+        'drop --ct; the brief thread runs in the default value',
+      );
+    }
+    briefAttachPath = attachRoute('brief', params.briefPath);
   }
   if (!params.threadId) {
     // 2.1.88: no closed enumeration here — the project's registry is the
@@ -290,23 +273,13 @@ export async function runAgent(params: AgentParams): Promise<AgentResult> {
       );
     }
     if (ct === 'brief') {
-      // Predykat trybu ma JEDEN warunek: `briefPath` podany → attach, brak →
-      // create. Zadne pole create-payloadu nie jest wymagane, wiec nie ma
-      // mutexu do pilnowania — `briefPath` razem z flaga okna to po prostu
-      // sprzecznosc argumentow. Walidacja mieszka TUTAJ, nie w CLI: `runAgent`
-      // jest wspolna biblioteka obu transportow.
-      if (params.briefPath) {
-        const windowFlags = briefWindowFlagsPresent(params);
-        if (windowFlags.length > 0) {
-          throw new AgentError(
-            'INVALID_ARGS',
-            `briefPath (attach) does not go with the window arguments (${windowFlags.join('/')})`,
-          );
-        }
-        briefAttach = true;
-      } else {
-        briefCreateBody = buildBriefCreateBody(params);
-      }
+      // 2.1.151 (M11 `903b3fff`): `brief` is a value of no project's registry —
+      // a constant fact, so refused here, before any server is addressed.
+      throw new AgentError(
+        'INVALID_ARGS',
+        "contextType 'brief' is not a value of any project's context-type registry",
+        'create the brief with c4s create-brief, then pass --brief <briefPath>',
+      );
     }
   }
 
@@ -321,28 +294,15 @@ export async function runAgent(params: AgentParams): Promise<AgentResult> {
 
   // --- create-thread (context-specific) — pomijany dla threadId ----------
   let threadId: string;
-  let mintedBriefPath: string | undefined;
-  /** Rodzaj artefaktu, na ktorym ten przebieg zalozyl watek (`--plan`/`--patch`). */
-  let attachedKind: 'plan' | 'patch' | undefined;
+  /** Rodzaj artefaktu, na ktorym ten przebieg zalozyl watek (`--brief`/`--plan`/`--patch`). */
+  let attachedKind: AttachKind | undefined;
   if (params.threadId) {
     threadId = params.threadId;
-  } else if (briefCreateBody) {
-    // Create-mode: mint a new brief (file + initial thread) in one call.
-    let created: Record<string, unknown>;
-    try {
-      created = await postJson(`${apiBase}/briefs`, briefCreateBody);
-    } catch (err) {
-      throw await briefOutsideRegistry(apiBase, err);
-    }
-    threadId = pickCreatedBriefThreadId(created);
-    mintedBriefPath = typeof created.path === 'string' ? created.path : undefined;
-  } else if (briefAttach) {
-    // M36: watki briefu zyja w generycznej rodzinie artefaktow. `encodeArtifactPath`
-    // zamiast recznego split/encode — samo `encodeURIComponent` przepuszcza `..`,
-    // ktore URL resolution sklada zanim request opusci proces (patrz http.ts).
-    const encoded = encodeArtifactPath(params.briefPath as string);
-    const created = await postJson(`${apiBase}/artifacts/brief/${encoded}/threads`, {});
-    threadId = pickThreadId(created);
+  } else if (briefAttachPath !== undefined) {
+    // M36: watki briefu zyja w generycznej rodzinie artefaktow; dla `kind=brief`
+    // serwer zaklada watek `codebase_chat` z `brief_path`.
+    threadId = await postAttach('brief', `${apiBase}${briefAttachPath}`);
+    attachedKind = 'brief';
   } else if (planAttachPath !== undefined) {
     // Ta sama generyczna trasa dowiazania co brief; dla `kind=plan` serwer
     // zaklada watek `chat` (plan_mode = 0) z `plan_path`. Plan `applied: true`
@@ -408,30 +368,31 @@ export async function runAgent(params: AgentParams): Promise<AgentResult> {
   const answer = typeof result.answer === 'string' ? result.answer : '';
   const outThreadId = typeof result.threadId === 'string' ? result.threadId : threadId;
   const out: AgentResult = { threadId: outThreadId, answer };
-  if (mintedBriefPath) {
-    out.briefPath = mintedBriefPath;
-  }
   if (output === 'full') {
     out.messages = Array.isArray(result.messages) ? (result.messages as AgentMessage[]) : [];
   }
   return out;
 }
 
+/** The value a brief thread runs in: the default value of a Codebase project. */
+const BRIEF_THREAD_VALUE = 'codebase_chat';
+
 /** The artifact kinds `c4s agent` attaches a new thread to by path. */
-type AttachKind = 'plan' | 'patch';
+type AttachKind = 'brief' | 'plan' | 'patch';
 
 /** Each kind's root prefix, stripped when given, and its not-found code. */
 const ATTACH_KINDS: Record<AttachKind, { prefix: RegExp; notFound: string }> = {
+  brief: { prefix: /^(\.\/)?\.claude4spec\/briefs\//, notFound: 'BRIEF_NOT_FOUND' },
   plan: { prefix: /^(\.\/)?\.claude4spec\/plans\//, notFound: 'PLAN_NOT_FOUND' },
   patch: { prefix: /^(\.\/)?\.claude4spec\/patches\//, notFound: 'PATCH_NOT_FOUND' },
 };
 
 /**
- * 2.1.74 — the attach route of a plan or patch thread, relative to the project's
- * API base: `/artifacts/<kind>/<path>/threads`. The path is relative to the
- * kind's root — exactly what the CLI's list/create commands print — and goes in
- * untransformed; only a leading `.claude4spec/plans/` (`.claude4spec/patches/`)
- * is stripped. An empty path is `INVALID_ARGS`, a traversing one too (via
+ * 2.1.74 — the attach route of a brief, plan or patch thread, relative to the
+ * project's API base: `/artifacts/<kind>/<path>/threads`. The path is relative
+ * to the kind's root — exactly what the CLI's list/create commands print — and
+ * goes in untransformed; only a leading `.claude4spec/briefs/`
+ * (`.claude4spec/plans/`, `.claude4spec/patches/`) is stripped. An empty path is `INVALID_ARGS`, a traversing one too (via
  * `encodeArtifactPath`).
  */
 function attachRoute(kind: AttachKind, artifactPath: string): string {
@@ -444,7 +405,7 @@ function attachRoute(kind: AttachKind, artifactPath: string): string {
 
 /**
  * POSTs the attach route and answers the new thread's id. A 404 from the route
- * (the server says `PLAN_NOT_FOUND` / `PATCH_NOT_FOUND`) becomes `NOT_FOUND`,
+ * (the server says `BRIEF_NOT_FOUND` / `PLAN_NOT_FOUND` / `PATCH_NOT_FOUND`) becomes `NOT_FOUND`,
  * the family's only code for an unknown address.
  */
 async function postAttach(kind: AttachKind, url: string): Promise<string> {
@@ -479,109 +440,4 @@ function pickThreadId(created: Record<string, unknown>): string {
     throw new AgentError('AGENT_ERROR', 'create-thread response had no thread id');
   }
   return id;
-}
-
-/**
- * `POST /api/briefs` odpowiada pelnym `BriefResponse`; watek zalozony razem z
- * plikiem jest top-level (`parent_thread_id IS NULL`), wiec siedzi w `threads[0]`.
- * Banki transagenta maja rodzica i do `threads[]` nie wchodza — dlatego akurat
- * ta droga `threads[0].id` jest kontraktem, a `run_transagent` nie.
- */
-function pickCreatedBriefThreadId(created: Record<string, unknown>): string {
-  const threads = created.threads;
-  const first = Array.isArray(threads) ? (threads[0] as { id?: unknown } | undefined) : undefined;
-  const id = first?.id;
-  if (typeof id !== 'string' || !id) {
-    throw new AgentError(
-      'AGENT_ERROR',
-      'POST /api/briefs response carried no initial thread (threads[0].id)',
-    );
-  }
-  return id;
-}
-
-/** Ktore argumenty okna podal wolajacy — nazwy do komunikatu bledu attach/create. */
-function briefWindowFlagsPresent(params: AgentParams): string[] {
-  const present: string[] = [];
-  if (params.specProjectId !== undefined) present.push('specProjectId');
-  if (params.fromReleaseName !== undefined) present.push('fromReleaseName');
-  if (params.toReleaseName !== undefined) present.push('toReleaseName');
-  if (params.roots !== undefined) present.push('roots');
-  if (params.suffix !== undefined) present.push('suffix');
-  return present;
-}
-
-/**
- * 2.1.121 (cli-command `agent`, M44 `1j39ajh8`): `brief` is a value of the
- * registry only in a project with the capability `briefs` (a Codebase project).
- * In any other project (a specification included) there is no brief route, so a
- * refused create is re-read against the project's capability set: without
- * `briefs` it is the caller's argument error, `INVALID_ARGS` — the value is
- * outside the project's context type registry. Any other failure is returned as
- * it came, and so is the original one when the config cannot be read.
- */
-async function briefOutsideRegistry(apiBase: string, err: unknown): Promise<unknown> {
-  if (!(err instanceof AgentError)) return err;
-  let capabilities: unknown;
-  try {
-    capabilities = ((await getJson(`${apiBase}/config`)) as { capabilities?: unknown } | null)?.capabilities;
-  } catch {
-    return err;
-  }
-  if (Array.isArray(capabilities) && !capabilities.includes('briefs')) {
-    return new AgentError(
-      'INVALID_ARGS',
-      "contextType 'brief' is not a value of this project's context-type registry (the project has no briefs)",
-      'brief threads live in a Codebase project; pass --ct with a value of this project',
-    );
-  }
-  return err;
-}
-
-/**
- * Create-payload → cialo `POST /api/briefs` (2.1.121, cli-command `agent`):
- *
- * | wywolanie                  | body                                                   |
- * |----------------------------|--------------------------------------------------------|
- * | `spec` + `from` + `to`     | `{ origin: { specProjectId, fromReleaseName, toReleaseName } }` |
- * | `spec` + `to`              | `{ origin: { specProjectId, fromReleaseName: null, toReleaseName } }` |
- * | brak `spec`                | `{}` — brief bez pochodzenia                           |
- *
- * `from`/`to`/`roots` bez `spec` i `spec` bez `to` — `INVALID_ARGS`, zanim
- * zaadresujemy serwer. Okna otwartego do stanu biezacego nie ma.
- */
-function buildBriefCreateBody(params: AgentParams): Record<string, unknown> {
-  const { specProjectId, fromReleaseName, toReleaseName, roots, suffix } = params;
-
-  if (specProjectId === undefined) {
-    const stray = [
-      fromReleaseName !== undefined ? 'fromReleaseName' : null,
-      toReleaseName !== undefined ? 'toReleaseName' : null,
-      roots !== undefined ? 'roots' : null,
-    ].filter((x): x is string => x !== null);
-    if (stray.length > 0) {
-      throw new AgentError(
-        'INVALID_ARGS',
-        `${stray.join(', ')} without specProjectId: the window and the roots belong to an origin in a specification`,
-        'pass --spec <projectId>',
-      );
-    }
-    return { ...(suffix !== undefined ? { suffix } : {}) };
-  }
-  if (toReleaseName === undefined) {
-    throw new AgentError(
-      'INVALID_ARGS',
-      'specProjectId without toReleaseName: the origin of a brief requires the end of its window',
-      'pass --to <release>',
-    );
-  }
-  return {
-    origin: {
-      specProjectId,
-      fromReleaseName: fromReleaseName ?? null,
-      toReleaseName,
-      ...(roots !== undefined && roots.length > 0 ? { roots } : {}),
-    },
-    ...(suffix !== undefined ? { suffix } : {}),
-  };
 }

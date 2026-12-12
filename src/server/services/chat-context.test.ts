@@ -26,7 +26,7 @@ import { acFixtureSystemPrompt as acSystemPrompt } from '../../../tests/helpers/
 import type { Root } from '../../shared/types.js';
 import { PROMPT_BLOCKS } from './system-prompt/registry.js';
 import { DEFAULT_COMPOSITION } from './system-prompt/compositions/default.js';
-import { BRIEF_COMPOSITION } from './system-prompt/compositions/brief.js';
+import { CODEBASE_CHAT_COMPOSITION } from './system-prompt/compositions/codebase-chat.js';
 import { CONTEXT_TYPE_ROWS, ContextTypeRegistryError, validateContextTypeRegistry } from './context-types/registry.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../project-types/entries.js';
 import { composeSystemPrompt } from './system-prompt/compose.js';
@@ -246,21 +246,26 @@ describe('buildSystemPrompt — <workspace_projects> (0.1.58)', () => {
     expect(out).toContain('<peer id="legacy"/>');
   });
 
-  it('never renders the block in a brief frame', () => {
-    const out = withC4s({ contextType: 'brief', workspaceProjects: PEERS, brief: null });
-    expect(out).not.toContain('<workspace_projects workspace=');
+  it('[ac:ac-prompt-tury-code-reader-poza-tura-pee] a codebase_chat turn outside a peer turn, with a peer, renders the block right behind the inventory', () => {
+    const out = withC4s({ contextType: 'codebase_chat', workspaceProjects: PEERS, brief: null });
+    expect(out).toContain('<workspace_projects workspace=');
+    expect(out.indexOf('<workspace_projects')).toBeGreaterThan(out.indexOf('</tooling>'));
+  });
+
+  it('[ac:ac-prompt-tury-peera-projektu-codebase-n] a codebase_chat peer turn (the gate cut c4s-tools) renders no block', () => {
+    const out = build({ contextType: 'codebase_chat', workspaceProjects: PEERS, brief: null, mcpInventory: [] });
+    expect(out).not.toContain('<workspace_projects');
   });
 });
 
 describe('buildSystemPrompt — M37 <binding_skill> is the binding-skill slot (2.1.121; before it <project_writing_skill>, 0.2.19)', () => {
-  it('brief frame: emits exactly one block, for the binding skill it is handed', () => {
+  it('[ac:ac-prompt-tury-codebase-chat-nie-zawiera] codebase_chat: the recipe has no <binding_skill> position, even when a binding skill is handed in', () => {
     const out = build({
-      contextType: 'brief',
+      contextType: 'codebase_chat',
       brief: null,
       bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style' },
     });
-    expect(out.match(/<binding_skill /g)?.length).toBe(1);
-    expect(out).toContain('<binding_skill slug="house-style" title="House Style">');
+    expect(out).not.toContain('<binding_skill');
     expect(out).not.toContain('<project_writing_skill');
   });
 
@@ -296,18 +301,19 @@ describe('buildSystemPrompt — M37 <binding_skill> is the binding-skill slot (2
     // Pre-0.2.19 this frame always carried `brief-author`, so the block count
     // never reached zero here. The genre rules that skill used to carry now
     // arrive in <interaction_context>, which is what makes an empty slot safe.
-    const out = build({ contextType: 'brief', brief: null, bindingSkill: null });
+    const out = build({ contextType: 'codebase_chat', brief: null, bindingSkill: null });
     expect(out).not.toContain('<binding_skill');
   });
 
-  it('brief frame: no longer points at the style\'s internal file layout', () => {
+  it('[ac:ac-prompt-tury-watku-brief-nie-zawiera-b-2] codebase_chat: no <binding_skill> pointing at a writing style, and no pointer into the style\'s file layout', () => {
     // The host does not know a style's directory structure; every package file
     // rides InlineSkill.files and the agent navigates its own style.
     const out = build({
-      contextType: 'brief',
+      contextType: 'codebase_chat',
       brief: null,
       bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style' },
     });
+    expect(out).not.toContain('<binding_skill');
     expect(out).not.toContain('<writing_style_brief_workflow');
   });
 
@@ -334,7 +340,7 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
     { slug: 'writing-style-author', description: 'authors styles' },
   ];
 
-  it.each(['chat', 'patch', 'ask', 'brief'] as const)(
+  it.each(['chat', 'patch', 'ask', 'codebase_chat'] as const)(
     'is emitted in the %s context, carrying every listed skill\'s description',
     (contextType) => {
       const out = build({ contextType, brief: null, availableSkills: LISTING });
@@ -343,7 +349,7 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
     },
   );
 
-  it.each(['chat', 'patch', 'ask', 'brief'] as const)(
+  it.each(['chat', 'patch', 'ask', 'codebase_chat'] as const)(
     'renders in the %s context even with an EMPTY listing — the concept is not conditional',
     (contextType) => {
       // An absent block is indistinguishable from a host that has no notion of
@@ -354,7 +360,7 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
     },
   );
 
-  it.each(['chat', 'patch', 'ask', 'brief'] as const)(
+  it.each(['chat', 'patch', 'ask', 'codebase_chat'] as const)(
     'forbids the native Skill() tool and Read in the %s context',
     (contextType) => {
       const out = build({ contextType, brief: null, availableSkills: LISTING });
@@ -364,7 +370,7 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
     },
   );
 
-  it.each(['chat', 'patch', 'ask', 'brief'] as const)(
+  it.each(['chat', 'patch', 'ask'] as const)(
     'lands immediately BEFORE <binding_skill> in the %s context',
     (contextType) => {
       // The order is load-bearing: <available_skills> carries the convention for
@@ -386,7 +392,7 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
     },
   );
 
-  it.each(['chat', 'patch', 'ask', 'brief'] as const)(
+  it.each(['chat', 'patch', 'ask', 'codebase_chat'] as const)(
     'advertises the skill-tools mount in the %s context\'s <tooling>',
     (contextType) => {
       // 0.2.50: `<tooling>` is derived from the mounted set, so the fixture has
@@ -420,7 +426,7 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
 
 describe('buildSystemPrompt — <binding_skill> points at load_skill_file (0.2.36, 2.1.121)', () => {
   it('never instructs the model to call the native Skill() tool', () => {
-    for (const contextType of ['chat', 'patch', 'ask', 'brief'] as const) {
+    for (const contextType of ['chat', 'patch', 'ask'] as const) {
       const out = build({
         contextType,
         brief: null,
@@ -456,7 +462,7 @@ describe('buildSystemPrompt — <binding_skill> points at load_skill_file (0.2.3
 
 describe('buildSystemPrompt — <interaction_context> (0.2.19)', () => {
   it('is emitted in every context type, carrying the type as an attribute', () => {
-    for (const contextType of ['chat', 'brief', 'patch', 'ask'] as const) {
+    for (const contextType of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
       const out = build({ contextType, brief: null, interactionRules: 'RULES FOR ' + contextType });
       expect(out).toContain(`<interaction_context type="${contextType}">`);
       expect(out).toContain('RULES FOR ' + contextType);
@@ -491,15 +497,21 @@ describe('buildSystemPrompt — <interaction_context> (0.2.19)', () => {
     expect(projectIdx).toBeGreaterThan(identityIdx);
   });
 
-  it('opens the brief frame, replacing the two blocks it absorbed', () => {
-    const out = build({ contextType: 'brief', brief: null, interactionRules: 'BRIEF RULES' });
-    expect(out.indexOf('<interaction_context type="brief">')).toBe(0);
+  it('[ac:ac-prompt-watku-codebase-chat-zaczyna-si] opens the codebase_chat frame, replacing the two blocks the brief frame absorbed', () => {
+    const out = build({ contextType: 'codebase_chat', brief: null, interactionRules: 'CODEBASE CHAT RULES' });
+    expect(out.indexOf('<interaction_context type="codebase_chat">')).toBe(0);
     expect(out).not.toContain('<claude4spec_brief_identity>');
     expect(out).not.toContain('<self_contained_invariant>');
   });
 
-  it('brief frame: still names the project and cwd, which were never genre rules', () => {
-    const out = build({ contextType: 'brief', brief: null });
+  it('[ac:ac-prompt-watku-codebase-chat-nie-zawier] [ac:ac-prompt-watku-codebase-chat-nie-zawier-2] codebase_chat: no <claude4spec_identity> and no <discovery_and_impact>', () => {
+    const out = build({ contextType: 'codebase_chat', brief: null });
+    expect(out).not.toContain('<claude4spec_identity');
+    expect(out).not.toContain('<discovery_and_impact');
+  });
+
+  it('[ac:m48-brief-project-carries-type-attribute] codebase_chat: still names the project, its cwd and its type, which were never genre rules', () => {
+    const out = build({ contextType: 'codebase_chat', brief: null });
     expect(out).toContain('<project name="My Spec" cwd="/tmp/my-spec" type="spec"/>');
   });
 });
@@ -595,7 +607,7 @@ describe('buildSystemPrompt — <tooling> is derived from the mount (0.2.50)', (
 describe('buildSystemPrompt — brief frame <tooling> (0.2.50)', () => {
   it('derives from the mount, and names no invented release tool', () => {
     const out = build({
-      contextType: 'brief',
+      contextType: 'codebase_chat',
       brief: null,
       mcpInventory: inv(
         ['brief-tools', ['get_brief', 'update_brief']],
@@ -636,7 +648,7 @@ const rogue: PluginSubagentContribution = {
   name: 'rogue',
   description: 'Tries to hold what it may not hold.',
   promptBody: 'Body.',
-  contextTypes: ['chat', 'brief', 'patch', 'ask'],
+  contextTypes: ['chat', 'codebase_chat', 'patch', 'ask'],
   tools: [
     'Agent',
     'Task',
@@ -649,7 +661,7 @@ const rogue: PluginSubagentContribution = {
 
 describe('subagentsFor (0.1.67)', () => {
   it('[ac:ac-subagent-diff-explore-nie-dostaje-nar] [ac:ac-watek-brief-moze-powolac-subagenta-di] brief → diff-explore: ONLY the M64 delta tools + load_skill_file — no entity graph, no code reads, no release-tools (2.1.121)', () => {
-    const subs = subagentsFor('brief', entityHost, true);
+    const subs = subagentsFor('codebase_chat', entityHost, true);
     expect(subs.map((s) => s.name)).toEqual(['diff-explore']);
     const tools = subs[0].tools ?? [];
     expect(tools).toEqual([
@@ -668,13 +680,13 @@ describe('subagentsFor (0.1.67)', () => {
 
   it('[ac:ac-subagent-diff-explore-ma-read-bez-ogr] diff-explore holds no Read, Grep or Glob, whatever disableDirectFilesystemAccess says', () => {
     for (const builtinsEnabled of [true, false]) {
-      const tools = subagentsFor('brief', entityHost, builtinsEnabled)[0]!.tools ?? [];
+      const tools = subagentsFor('codebase_chat', entityHost, builtinsEnabled)[0]!.tools ?? [];
       for (const builtin of ['Read', 'Grep', 'Glob']) expect(tools, `${builtinsEnabled}`).not.toContain(builtin);
     }
   });
 
   it('[ac:ac-subagent-diff-explore-ma-read-only-re] diff-explore cuts slices only with the delta tool\'s window parameters and has no disk fallback', () => {
-    const prompt = subagentsFor('brief', entityHost)[0]!.prompt;
+    const prompt = subagentsFor('codebase_chat', entityHost)[0]!.prompt;
     expect(prompt).toContain('spec_project_release_diff');
     expect(prompt).toContain('`limit`/`offset`');
     expect(prompt).toContain('`sectionOffset` / `sectionLimit`');
@@ -738,7 +750,7 @@ describe('subagentsFor (0.1.67)', () => {
   it('no subagent can nest (no Agent/Task in tools)', () => {
     // EVERY definition, not just [0] — this is what proves the sanitizer reaches
     // plugin contributions and not only the host's own two.
-    for (const ct of ['chat', 'brief', 'patch'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch'] as const) {
       for (const sub of subagentsFor(ct, hostWith([rogue]), true)) {
         expect(sub.tools).not.toContain('Agent');
         expect(sub.tools).not.toContain('Task');
@@ -753,7 +765,7 @@ describe('subagentsFor (0.1.67)', () => {
     // `runTransagent`: both are primitives for entering another context. A subagent
     // that needs a skill's content gets `mcp__skill-tools__load_skill_file`, the
     // same channel as its parent.
-    for (const ct of ['chat', 'brief', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
       for (const sub of subagentsFor(ct, hostWith([rogue]), true)) {
         expect(sub.tools).not.toContain('Skill');
       }
@@ -779,7 +791,7 @@ describe('subagentsFor (0.1.67)', () => {
       'domain-explore',
     ]);
     // The registry itself does not grow a row — `brief` still leads with its own built-in.
-    expect(subagentsFor('brief', hostWith([{ ...c, contextTypes: ['brief'] }]), true).map((s) => s.name)).toEqual([
+    expect(subagentsFor('codebase_chat', hostWith([{ ...c, contextTypes: ['codebase_chat'] }]), true).map((s) => s.name)).toEqual([
       'diff-explore',
       'domain-explore',
     ]);
@@ -809,7 +821,7 @@ describe('subagentsFor (0.1.67)', () => {
       { ...rogue, name: 'spec-explore' },
       { ...rogue, name: 'huge', maxTurns: 9999 },
     ];
-    for (const ct of ['chat', 'brief', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
       const subs = subagentsFor(ct, hostWith(messy), true);
       // `validateSubagents` throws BEFORE dispatch on a duplicate name, taking the whole
       // turn with it — so this is the assertion that the guards actually hold.
@@ -824,7 +836,7 @@ describe('subagentsFor (0.1.67)', () => {
    * runtime enforces. Both halves are asserted together for that reason.
    */
   it('both built-ins take the host default turn budget and are told the number', () => {
-    for (const ct of ['chat', 'brief'] as const) {
+    for (const ct of ['chat', 'codebase_chat'] as const) {
       const builtin = subagentsFor(ct, entityHost, true)[0];
       expect(builtin.maxTurns).toBe(DEFAULT_SUBAGENT_TURNS);
       expect(builtin.prompt).toContain(`${DEFAULT_SUBAGENT_TURNS} round-trips`);
@@ -832,7 +844,7 @@ describe('subagentsFor (0.1.67)', () => {
   });
 
   it('both built-ins carry the skill channel that replaces the native Skill tool', () => {
-    for (const ct of ['chat', 'brief'] as const) {
+    for (const ct of ['chat', 'codebase_chat'] as const) {
       expect(subagentsFor(ct, entityHost, true)[0].tools).toContain(
         'mcp__skill-tools__load_skill_file',
       );
@@ -847,7 +859,7 @@ describe('subagentsFor (0.1.67)', () => {
    * neither is rendered.
    */
   it('renders every subagent prompt — no unexpanded template expression survives', () => {
-    for (const ct of ['chat', 'brief', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
       for (const sub of subagentsFor(ct, entityHost, true)) {
         expect(sub.prompt).not.toMatch(/\$\{/);
       }
@@ -859,8 +871,8 @@ describe('subagentsFor (0.1.67)', () => {
     expect(specOn).toContain('Read/Grep/Glob are also available');
     // 2.1.5 — `diff-explore` holds no built-ins in any posture, so its prompt is the
     // same either way and promises neither `Read` nor an on-disk dump.
-    const diffOn = subagentsFor('brief', entityHost, true)[0].prompt;
-    expect(subagentsFor('brief', entityHost, false)[0].prompt).toBe(diffOn);
+    const diffOn = subagentsFor('codebase_chat', entityHost, true)[0].prompt;
+    expect(subagentsFor('codebase_chat', entityHost, false)[0].prompt).toBe(diffOn);
     expect(diffOn).not.toContain('LAST RESORT');
     expect(diffOn).toContain('no filesystem');
     expect(diffOn).toContain('no code reads');
@@ -868,7 +880,7 @@ describe('subagentsFor (0.1.67)', () => {
   });
 
   it('diff-explore cuts by the page window or the section window, sized from the map (2.1.5)', () => {
-    const prompt = subagentsFor('brief', entityHost)[0].prompt;
+    const prompt = subagentsFor('codebase_chat', entityHost)[0].prompt;
     expect(prompt).toContain('two levels');
     expect(prompt).toContain('`sectionOffset` / `sectionLimit`');
     expect(prompt).toContain('`size`');
@@ -886,9 +898,9 @@ describe('subagentsFor (0.1.67)', () => {
    * built-ins are NAMED: they are named here and dropped by the library downstream.
    */
   it('0.2.54: still mounts the explorer while the built-ins are denied — it works over MCP', () => {
-    for (const ct of ['chat', 'brief', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
       const denied = subagentsFor(ct, entityHost);
-      expect(denied.map((s) => s.name)).toEqual([ct === 'brief' ? 'diff-explore' : 'spec-explore']);
+      expect(denied.map((s) => s.name)).toEqual([ct === 'codebase_chat' ? 'diff-explore' : 'spec-explore']);
       // The MCP channel is what it actually works through, and it survives.
       expect((denied[0]!.tools ?? []).some((t) => t.startsWith('mcp__'))).toBe(true);
       expect(subagentsFor(ct, entityHost, false)).toEqual(denied);
@@ -935,7 +947,7 @@ describe('subagentsFor — the built-in comes from the row (2.1.88)', () => {
     expect(subagentsForRow({ ...CONTEXT_TYPE_REGISTRY.chat, subagent: 'diff-explore' }, entityHost, true).map((s) => s.name)).toEqual([
       'diff-explore',
     ]);
-    expect(subagentsForRow({ ...CONTEXT_TYPE_REGISTRY.brief, subagent: 'spec-explore' }, entityHost, true).map((s) => s.name)).toEqual([
+    expect(subagentsForRow({ ...CONTEXT_TYPE_REGISTRY.codebase_chat, subagent: 'spec-explore' }, entityHost, true).map((s) => s.name)).toEqual([
       'spec-explore',
     ]);
   });
@@ -1080,8 +1092,8 @@ describe('buildSystemPrompt — <agent_filesystem_access> (0.2.53)', () => {
   /** The brief frame states its posture in its own interaction-rules body. */
   it('[ac:ac-system-prompt-watku-brief-nie-zawiera] the system prompt of a brief thread carries no <agent_filesystem_access>, in both states of the flag', () => {
     for (const enabled of [true, false]) {
-      const out = build({ contextType: 'brief', brief: null, agentFilesystemAccess: { enabled } });
-      expect(out.startsWith('<interaction_context type="brief"')).toBe(true);
+      const out = build({ contextType: 'codebase_chat', brief: null, agentFilesystemAccess: { enabled } });
+      expect(out.startsWith('<interaction_context type="codebase_chat"')).toBe(true);
       expect(out).not.toContain('<agent_filesystem_access');
     }
   });
@@ -1297,7 +1309,7 @@ describe('buildSystemPrompt — no <task_tracking> block (2.1.56)', () => {
         expect(out, `${contextType}/${enabled}`).not.toContain('TASK LIST');
       }
     }
-    expect(build({ contextType: 'brief', brief: null, bindingSkill: null })).not.toContain('<task_tracking>');
+    expect(build({ contextType: 'codebase_chat', brief: null, bindingSkill: null })).not.toContain('<task_tracking>');
     expect(mainPromptBlockNames()).not.toContain('task_tracking');
     expect(DEFAULT_COMPOSITION.some((entry) => entry.block === 'task_tracking')).toBe(false);
   });
@@ -1421,8 +1433,8 @@ describe('buildSystemPrompt — <agent_path_scope> (0.1.90 / 0.1.130)', () => {
   });
 
   it('[ac:ac-system-prompt-watku-brief-nie-zawiera-2] the system prompt of a brief thread carries no <agent_path_scope>, whatever the scope', () => {
-    expect(build({ contextType: 'brief', brief: null })).not.toContain('<agent_path_scope');
-    const out = build({ contextType: 'brief', brief: null, agentPathScope: scope });
+    expect(build({ contextType: 'codebase_chat', brief: null })).not.toContain('<agent_path_scope');
+    const out = build({ contextType: 'codebase_chat', brief: null, agentPathScope: scope });
     expect(out).not.toContain('<agent_path_scope');
     expect(out).not.toContain('ALWAYS DISALLOWED — C4S artifact dirs');
   });
@@ -1515,7 +1527,7 @@ describe('buildSystemPrompt — <discovery_and_impact> (0.2.50)', () => {
   });
 
   it('emits no <available_subagents> roster, in any frame — the SDK owns the roster', () => {
-    for (const contextType of ['chat', 'patch', 'ask', 'brief'] as const) {
+    for (const contextType of ['chat', 'patch', 'ask', 'codebase_chat'] as const) {
       const out = build({
         contextType,
         interactionRules: CONTEXT_TYPE_REGISTRY[contextType].interactionRules,
@@ -1546,7 +1558,7 @@ describe('buildSystemPrompt — <discovery_and_impact> (0.2.50)', () => {
   });
 
   it('never renders in the brief frame', () => {
-    const out = build({ contextType: 'brief', brief: null });
+    const out = build({ contextType: 'codebase_chat', brief: null });
     expect(out).not.toContain('<discovery_and_impact');
   });
 });
@@ -1940,7 +1952,7 @@ describe('buildSystemPrompt — no project or phantom-tool leaks (0.2.50)', () =
     'removed in 0.2.15',
   ];
 
-  it.each(['chat', 'patch', 'ask', 'brief'] as const)('leaks nothing in the %s frame', (contextType) => {
+  it.each(['chat', 'patch', 'ask', 'codebase_chat'] as const)('leaks nothing in the %s frame', (contextType) => {
     const out = build({
       contextType,
       brief: null,
@@ -2034,7 +2046,7 @@ describe('buildSystemPrompt — the block table under frames it was not written 
       content: '---\ntype: brief\n---\nunique-brief-body',
       hash: 'brief-hash-123',
     } as unknown as SystemPromptInput['brief'];
-    const out = build({ contextType: 'brief', brief });
+    const out = build({ contextType: 'codebase_chat', brief });
     const block = out.slice(out.indexOf('<current_brief '), out.indexOf('</current_brief>') + '</current_brief>'.length);
     expect(block).toBe(
       '<current_brief path="0-1-0-to-0-2-0.md" origin_spec="spec-a" origin_from="0.1.0" origin_to="0.2.0" roots="adr">\n' +
@@ -2065,9 +2077,9 @@ describe('buildSystemPrompt — the block table under frames it was not written 
         content: '---\ntype: brief\n---\nbody',
         hash: 'h',
       }) as unknown as SystemPromptInput['brief'];
-    const done = build({ contextType: 'brief', brief: briefWith(true) });
-    const pending = build({ contextType: 'brief', brief: briefWith(false) });
-    const absent = build({ contextType: 'brief', brief: briefWith(undefined) });
+    const done = build({ contextType: 'codebase_chat', brief: briefWith(true) });
+    const pending = build({ contextType: 'codebase_chat', brief: briefWith(false) });
+    const absent = build({ contextType: 'codebase_chat', brief: briefWith(undefined) });
     // The pinned brief is in the prompt (its identity block) …
     expect(done).toContain('<current_brief path="0-1-0-to-0-2-0.md" origin_spec="spec-a" origin_from="0.1.0" origin_to="0.2.0">');
     // … but not its flag: no attribute, no `implemented: <value>` line, and the flag's value changes nothing.
@@ -2188,17 +2200,17 @@ describe('buildSystemPrompt — the block table under frames it was not written 
  * composition; the modules declare the blocks; the composer assembles them.
  */
 describe('prompt composition is declared by the context type (0.2.97)', () => {
-  it('chat, patch and ask use the default composition; brief brings its own', () => {
+  it('chat, patch and ask use the default composition; codebase_chat brings its own', () => {
     expect(CONTEXT_TYPE_REGISTRY.chat.promptComposition).toBe('default');
     expect(CONTEXT_TYPE_REGISTRY.patch.promptComposition).toBe('default');
     expect(CONTEXT_TYPE_REGISTRY.ask.promptComposition).toBe('default');
-    expect(CONTEXT_TYPE_REGISTRY.brief.promptComposition).toEqual({ own: BRIEF_COMPOSITION });
-    expect(promptCompositionFor('brief')).toBe(BRIEF_COMPOSITION);
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.promptComposition).toEqual({ own: CODEBASE_CHAT_COMPOSITION });
+    expect(promptCompositionFor('codebase_chat')).toBe(CODEBASE_CHAT_COMPOSITION);
     expect(promptCompositionFor('ask')).toBe(DEFAULT_COMPOSITION);
   });
 
   it('every position of every composition names a block some module declares', () => {
-    for (const composition of [DEFAULT_COMPOSITION, BRIEF_COMPOSITION]) {
+    for (const composition of [DEFAULT_COMPOSITION, CODEBASE_CHAT_COMPOSITION]) {
       for (const entry of composition) {
         expect({ block: entry.block, declared: PROMPT_BLOCKS.has(entry.block) }).toEqual({
           block: entry.block,
@@ -2208,16 +2220,16 @@ describe('prompt composition is declared by the context type (0.2.97)', () => {
     }
   });
 
-  it('the brief composition is the eleven positions of its own sequence (2.1.121, M48 dkw9n1cn)', () => {
-    expect(BRIEF_COMPOSITION.map((e) => e.block)).toEqual([
+  it('[section:dkw9n1cn] the codebase_chat composition is the eleven positions of its own sequence (2.1.151)', () => {
+    expect(CODEBASE_CHAT_COMPOSITION.map((e) => e.block)).toEqual([
       'interaction_context',
       'project',
       'project_type',
       'tooling',
+      'workspace_projects',
       'brief_tools_usage',
       'conversational_language',
       'available_skills',
-      'binding_skill',
       'brief_scope',
       'current_brief',
       'annotations',
@@ -2227,8 +2239,8 @@ describe('prompt composition is declared by the context type (0.2.97)', () => {
   it('a turn skips the reads only a block its composition lacks would need', () => {
     expect(compositionCarries('chat', 'current_page')).toBe(true);
     expect(compositionCarries('chat', 'current_plan')).toBe(true);
-    expect(compositionCarries('brief', 'current_page')).toBe(false);
-    expect(compositionCarries('brief', 'current_plan')).toBe(false);
+    expect(compositionCarries('codebase_chat', 'current_page')).toBe(false);
+    expect(compositionCarries('codebase_chat', 'current_plan')).toBe(false);
   });
 });
 
@@ -2273,7 +2285,7 @@ describe('M48 — composition by the row of the registry (2.1.88)', () => {
     // The branch is the column, not the value: a hypothetical new row with `domyślna`
     // gets the default composition, and one with its own recipe gets that recipe.
     expect(compositionOfRow({ promptComposition: 'default' })).toBe(DEFAULT_COMPOSITION);
-    expect(compositionOfRow({ promptComposition: { own: BRIEF_COMPOSITION } })).toBe(BRIEF_COMPOSITION);
+    expect(compositionOfRow({ promptComposition: { own: CODEBASE_CHAT_COMPOSITION } })).toBe(CODEBASE_CHAT_COMPOSITION);
     // A row with `własna` and no recipe never reaches the composer: the start-up check stops it.
     const broken = { ...CONTEXT_TYPE_REGISTRY.chat, promptComposition: { own: [] } };
     expect(() =>
@@ -2340,7 +2352,7 @@ describe('brief §9 acceptance (0.2.97)', () => {
     expect(block).toContain(sentence);
   });
 
-  it.each(['chat', 'patch', 'ask', 'brief'] as const)('an empty annotation list emits no <annotations> (%s)', (contextType) => {
+  it.each(['chat', 'patch', 'ask', 'codebase_chat'] as const)('an empty annotation list emits no <annotations> (%s)', (contextType) => {
     const out = build({ contextType, annotations: [] });
     expect(out).not.toContain('<annotations>');
     expect(out).not.toContain('<annotation_handling>');

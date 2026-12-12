@@ -105,9 +105,8 @@ const RUN_TOOLS = buildRunToolsServer({
 const TRANSAGENT_TOOLS = buildTransagentToolsServer({
   parentThreadId: 't-chat',
   dispatcher: {} as TransagentDispatcher,
-  // With the services, the server carries its reads too (`list_briefs` & co.).
+  // With the services, the server carries its reads too (`list_patches`, `list_plans`).
   patches: {} as Pick<PatchService, 'listPatches'>,
-  briefs: {} as Pick<BriefService, 'listBriefs'>,
   plans: {} as Pick<PlanService, 'listPlans'>,
 });
 const C4S_TOOLS = buildC4sToolsServer();
@@ -153,10 +152,21 @@ describe('M48 — <claude4spec_plan_mode> "Do not call" by class and effects (2.
     expect(doNotCall(build('chat', TOP_CHAT_INVENTORY))).not.toContain('get_run');
   });
 
-  it('[ac:ac-m48-do-not-call-list-briefs-poza-lista] top-level chat thread: `list_briefs` of `transagent-tools` (effects `none`) is not on the list', () => {
-    expect(TRANSAGENT_TOOLS.tools.map((t) => t.name)).toContain('list_briefs');
+  it('`list_briefs` of `brief-tools` (effects `none`) is not on the list (2.1.151: no longer on transagent-tools)', () => {
+    expect(TRANSAGENT_TOOLS.tools.map((t) => t.name)).not.toContain('list_briefs');
+    expect(BRIEF_TOOLS.tools.map((t) => t.name)).toContain('list_briefs');
     expect(row('list_briefs').sideEffects).toEqual(['none']);
-    expect(doNotCall(build('chat', TOP_CHAT_INVENTORY))).not.toContain('list_briefs');
+    expect(doNotCall(buildBlock(BRIEF_INVENTORY))).not.toContain('list_briefs');
+  });
+
+  it('[ac:ac-m48-do-not-call-list-briefs-poza-lista] a `codebase_chat` turn in plan mode: `list_briefs` of `brief-tools` (effects `none`) is not on the "Do not call" list — neither in the turn nor in the block handed that inventory', () => {
+    expect(row('list_briefs').sideEffects).toEqual(['none']);
+    const inventory: Inventory = [{ name: 'brief-tools', tools: BRIEF_TOOLS.tools.map((t) => t.name) }];
+    // 2.1.151 (M48 `n7gxj8yo`): the `codebase_chat` recipe has no plan-mode block (posture `niedostępna`).
+    const turn = build('codebase_chat', inventory);
+    expect(turn).not.toContain('<claude4spec_plan_mode>');
+    expect(turn).not.toMatch(/Do not call:[^\n]*\blist_briefs\b/);
+    expect(doNotCall(buildBlock(inventory))).not.toContain('list_briefs');
   });
 
   it('[ac:ac-m48-do-not-call-run-remote-na-liscie] top-level chat thread: `run_remote` (class `turn`, effects `db`) is on the list', () => {

@@ -2,7 +2,6 @@ import { attrs, selfClose } from '../glue.js';
 import type { PromptBlock, PromptContext } from '../types.js';
 import { M52_AVAILABLE_SKILLS_LINES } from './m52-spec-skills.js';
 import { M15_BINDING_SKILL_SCOPE } from './m15-writing-style.js';
-import { M21_BINDING_SKILL_SCOPE } from './m21-brief.js';
 import type { BindingSkill } from '../../skill-registry.js';
 
 /* M37 — Internal Skills Registry: the skill listing and its only channel. */
@@ -109,7 +108,9 @@ export const AVAILABLE_SKILLS_LINES: readonly AvailableSkillsLineContribution[] 
 /**
  * The scope sentence of `<binding_skill>` — what the binding skill binds. It is
  * the SOURCE module's contribution, not M37's (M37 `hobladq2`, `km3u513k`): the
- * writing style's comes from M15, the brief methodology's from M21. `matches`
+ * writing style's comes from M15; a host-package skill's from the module that
+ * registers it and names it in a row's `Wiążący skill` column (2.1.151: no row
+ * does, so no such contribution exists). `matches`
  * picks the contribution for the turn's binding skill (its `source`, and for a
  * host skill its slug); `lines` are the sentence, unindented.
  */
@@ -148,10 +149,12 @@ export function buildBindingSkill(skill: BindingSkill, scopes: readonly BindingS
 
 /**
  * The scope sentences of `<binding_skill>`, one per source module (2.1.121):
- * M15 for the project's writing style, M21 for the host's brief methodology.
- * Their wording and their conditions are the source module's.
+ * M15 for the project's writing style. 2.1.151 (M37 `hobladq2`, template
+ * `szablon-binding-skill`): M21's sentence for `skill hosta brief-authoring` is
+ * gone — no row names a host skill in its `Wiążący skill` column; the
+ * `codebase_chat` turn lists `brief-authoring` in `<available_skills>` instead.
  */
-export const BINDING_SKILL_SCOPES: readonly BindingSkillScopeContribution[] = [M15_BINDING_SKILL_SCOPE, M21_BINDING_SKILL_SCOPE];
+export const BINDING_SKILL_SCOPES: readonly BindingSkillScopeContribution[] = [M15_BINDING_SKILL_SCOPE];
 
 export const M37_PROMPT_BLOCKS: readonly PromptBlock[] = [
   {

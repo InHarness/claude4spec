@@ -216,17 +216,29 @@ describe('2.3.0 — code_reader in ContextType', () => {
     expect(HOST_API_RELEASES[HOST_API_RELEASES.length - 1]!.version).toBe('2.3.0');
   });
 
-  it('[section:tdap83ol] the 2.3.0 minor release has one item — code_reader in ContextType — and the set per version', () => {
+  it('[section:tdap83ol] [section:rr72s1tg] the 2.3.0 minor release has one item — code_reader and codebase_chat in ContextType — and the set per version', () => {
     const minor = HOST_API_MINOR_RELEASES.find((r) => r.version === '2.3.0')!;
     expect(minor.changes).toHaveLength(1);
     expect(minor.changes[0]).toMatchObject({ kind: 'slot-added' });
     expect(minor.changes[0]!.slot).toContain('code_reader');
+    expect(minor.changes[0]!.slot).toContain('codebase_chat');
     const release = HOST_API_RELEASES.find((r) => r.version === '2.3.0')!;
     expect(release.kind).toBe('minor');
     expect(release.migrations).toBeUndefined();
     const set = (v: string) => [...HOST_API_RELEASES.find((r) => r.version === v)!.contextTypes];
     expect(set('2.2.0')).toEqual(['chat', 'brief', 'patch', 'ask']);
-    expect(set('2.3.0')).toEqual(['chat', 'brief', 'patch', 'ask', 'code_reader']);
+    expect(set('2.3.0')).toEqual(['chat', 'patch', 'ask', 'code_reader', 'codebase_chat']);
+    expect(set('2.3.0')).not.toContain('brief');
+  });
+
+  it('[section:rr72s1tg] codebase_chat in place of brief is an in-baseline change: an unversioned record, HOST_API_VERSION stays 2.3.0', () => {
+    const record = HOST_API_UNVERSIONED_CHANGES.find((c) => c.release === '2.1.151' && c.slot.includes('codebase_chat'));
+    expect(record).toBeDefined();
+    expect(record!.slot).toContain('brief');
+    expect(record!.summary).toMatch(/deliberate exception/);
+    expect(record!.uiKitStable).toBeUndefined();
+    expect(HOST_API_VERSION).toBe('2.3.0');
+    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0']);
   });
 });
 

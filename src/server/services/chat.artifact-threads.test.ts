@@ -114,7 +114,7 @@ describe('ChatService.listThreadsByArtifact', () => {
   });
 
   it('resolves brief threads through the same query via brief_path', () => {
-    seedThread('b1', { contextType: 'brief', briefPath: 'v1-to-v2.md' });
+    seedThread('b1', { contextType: 'codebase_chat', briefPath: 'v1-to-v2.md' });
     seedThread('p1', { planPath: 'v1-to-v2.md' });
 
     const rows = chat.listThreadsByArtifact({ threadColumn: 'brief_path', path: 'v1-to-v2.md' });
@@ -179,13 +179,13 @@ describe('ChatService — transagent child threads (M05, M46)', () => {
 
   it('[ac:ac-watek-dziecko-transagenta-chat-thread-z] a child thread is excluded from EVERY thread list and counter: the user list, the brief Threads panel, the per-brief threadCount, the plan last thread and the patch threads', () => {
     const top = chat.createThread('top');
-    const brief = chat.createThread('brief', { contextType: 'brief', briefPath: 'b.md' });
+    const brief = chat.createThread('brief', { contextType: 'codebase_chat', briefPath: 'b.md' });
     const patch = chat.createThread('patch', { contextType: 'patch', patchPath: 'p.md' });
     chat.attachPlanToThread(top.id, 'plan.md');
     // One child per artifact, each spawned by a top-level thread, each the freshest row.
     const kids = [
       chat.createThread('kid-chat', { parentThreadId: top.id, spawnedByToolUseId: 'tu_1', planPath: 'plan.md' }),
-      chat.createThread('kid-brief', { contextType: 'brief', briefPath: 'b.md', parentThreadId: top.id, spawnedByToolUseId: 'tu_2' }),
+      chat.createThread('kid-brief', { contextType: 'codebase_chat', briefPath: 'b.md', parentThreadId: top.id, spawnedByToolUseId: 'tu_2' }),
       chat.createThread('kid-patch', { contextType: 'patch', patchPath: 'p.md', parentThreadId: top.id, spawnedByToolUseId: 'tu_3' }),
     ];
     db.prepare(`UPDATE chat_thread SET updated_at = datetime('now', '+1 hour') WHERE parent_thread_id IS NOT NULL`).run();
@@ -247,10 +247,10 @@ describe('ChatService — transagent child threads (M05, M46)', () => {
     }
 
     // Behaviour: the children go with the parent; threads that share its artifact paths stay.
-    const parent = chat.createThread('parent', { contextType: 'brief', briefPath: 'b.md' });
+    const parent = chat.createThread('parent', { contextType: 'codebase_chat', briefPath: 'b.md' });
     chat.attachPlanToThread(parent.id, 'plan.md');
-    const kid = chat.createThread('kid', { contextType: 'brief', briefPath: 'b.md', parentThreadId: parent.id, spawnedByToolUseId: 'tu_1' });
-    const sameBrief = chat.createThread('same-brief', { contextType: 'brief', briefPath: 'b.md' });
+    const kid = chat.createThread('kid', { contextType: 'codebase_chat', briefPath: 'b.md', parentThreadId: parent.id, spawnedByToolUseId: 'tu_1' });
+    const sameBrief = chat.createThread('same-brief', { contextType: 'codebase_chat', briefPath: 'b.md' });
     const samePlan = chat.createThread('same-plan');
     chat.attachPlanToThread(samePlan.id, 'plan.md');
     const samePatch = chat.createThread('same-patch', { contextType: 'patch', patchPath: 'p.md' });
@@ -260,5 +260,40 @@ describe('ChatService — transagent child threads (M05, M46)', () => {
     expect(chat.getThreadMeta(kid.id)).toBeNull();
     expect(threadIds()).toEqual([sameBrief.id, samePlan.id, samePatch.id].sort());
     expect(chat.getThreadMeta(samePlan.id)?.planPath).toBe('plan.md');
+  });
+
+  it('[ac:ac-threadcount-per-brief-i-panel-threads] [section:vxt6l2bs] threadCount per brief and the brief Threads panel count the same set: top-level threads with this brief pinned (brief_path = :path AND parent_thread_id IS NULL)', () => {
+    const a = chat.createThread('a', { contextType: 'codebase_chat', briefPath: 'b.md' });
+    const b = chat.createThread('b', { contextType: 'codebase_chat', briefPath: 'b.md' });
+    chat.createThread('no-brief', { contextType: 'codebase_chat' });
+    chat.createThread('other', { contextType: 'codebase_chat', briefPath: 'other.md' });
+    chat.createThread('kid', { contextType: 'codebase_chat', briefPath: 'b.md', parentThreadId: a.id, spawnedByToolUseId: 'tu_k' });
+    // A malformed row (manual DB edit, brief_path on a non-codebase_chat thread) is still pinned to the brief.
+    db.prepare(`INSERT INTO chat_thread (id, title, context_type, brief_path) VALUES (?, ?, ?, ?)`).run(
+      'malformed',
+      'malformed',
+      'chat',
+      'b.md',
+    );
+
+    const panel = chat.listThreadsByArtifact({ threadColumn: 'brief_path', path: 'b.md' }).map((r) => r.id);
+    expect(panel.sort()).toEqual([a.id, b.id, 'malformed'].sort());
+    expect(chat.threadCountForBrief('b.md')).toBe(panel.length);
+  });
+
+  it('[ac:ac-watek-z-brief-path-not-null-ale-conte] [section:gll5xhtr] brief_path is set only on a codebase_chat thread; clearing it repairs a malformed thread and touches no other column', () => {
+    expect(() => chat.createThread('x', { contextType: 'chat', briefPath: 'b.md' })).toThrow(DomainError);
+    expect(() => chat.createThread('y', { contextType: 'patch', patchPath: 'p.md', briefPath: 'b.md' })).toThrow(DomainError);
+    expect(chat.createThread('z', { contextType: 'codebase_chat' }).briefPath).toBeNull();
+
+    db.prepare(`INSERT INTO chat_thread (id, title, context_type, brief_path) VALUES (?, ?, ?, ?)`).run(
+      'malformed',
+      'keep me',
+      'chat',
+      'b.md',
+    );
+    chat.clearBriefPath('malformed');
+    expect(chat.getThreadMeta('malformed')).toMatchObject({ briefPath: null, contextType: 'chat', title: 'keep me' });
+    expect(() => chat.clearBriefPath('nope')).toThrow(DomainError);
   });
 });

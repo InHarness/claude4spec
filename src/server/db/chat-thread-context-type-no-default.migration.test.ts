@@ -161,6 +161,7 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
     // M05: 067 (`thread_kind`, `workflow_run_pin`, nullable `context_type`) follows 066.
     // 2.1.115: 068 drops 065's `implementation_pin`.
     // 2.1.142: 070 drops `remote_session`. M05: 071 adds `last_settled_at` and `chat_thread_read`.
+    // 2.1.151 (M74 `t6h0l0p3`): 072 moves threads of the retired value `brief` to `codebase_chat`.
     expect(runMigrations(db)).toEqual([
       '064_chat_thread_context_type_no_default',
       '065_chat_thread_implementation_pin',
@@ -170,6 +171,8 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
       '069_chat_thread_kind_repair',
       '070_drop_remote_session',
       '071_chat_thread_read_state',
+      '072_chat_thread_brief_to_codebase_chat',
+      '073_chat_thread_code_reader_to_codebase_chat',
     ]);
 
     expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
@@ -179,7 +182,7 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
     expect(
       db.prepare(`SELECT id, context_type, brief_path, parent_thread_id, consultation FROM chat_thread ORDER BY id`).all(),
     ).toEqual([
-      { id: 't-brief', context_type: 'brief', brief_path: 'v1.md', parent_thread_id: null, consultation: 0 },
+      { id: 't-brief', context_type: 'codebase_chat', brief_path: 'v1.md', parent_thread_id: null, consultation: 0 },
       { id: 't-child', context_type: 'chat', brief_path: null, parent_thread_id: 't-brief', consultation: 0 },
       { id: 't-default', context_type: 'chat', brief_path: null, parent_thread_id: null, consultation: 0 },
     ]);
@@ -227,12 +230,12 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
     runMigrations(db);
     const chat = new ChatService(db);
     const plain = chat.createThread('plain');
-    const brief = chat.createThread('brief', { contextType: 'brief', briefPath: 'v1.md' });
+    const brief = chat.createThread('brief', { contextType: 'codebase_chat', briefPath: 'v1.md' });
     const askDirect = chat.createThread(null, { contextType: 'ask' });
     const consult = chat.createThread(null, { contextType: 'ask', consultation: true });
     const col = (id: string) => db.prepare(`SELECT context_type, consultation FROM chat_thread WHERE id = ?`).get(id);
     expect(col(plain.id)).toEqual({ context_type: 'chat', consultation: 0 });
-    expect(col(brief.id)).toEqual({ context_type: 'brief', consultation: 0 });
+    expect(col(brief.id)).toEqual({ context_type: 'codebase_chat', consultation: 0 });
     // The same value opened directly is NOT a consultation thread — origin, not value.
     expect(col(askDirect.id)).toEqual({ context_type: 'ask', consultation: 0 });
     expect(col(consult.id)).toEqual({ context_type: 'ask', consultation: 1 });

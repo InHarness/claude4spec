@@ -5,7 +5,12 @@ import Database from 'better-sqlite3';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { runMigrations } from '../db/migrate.js';
 import { ChatService } from './chat.js';
-import { TRANSAGENT_CONTEXT_TYPES, TransagentDispatcher, type TransagentRunInput } from './transagent-dispatcher.js';
+import {
+  TRANSAGENT_CONTEXT_TYPES,
+  TRANSAGENT_REGISTRY_VALUE,
+  TransagentDispatcher,
+  type TransagentRunInput,
+} from './transagent-dispatcher.js';
 import { buildTransagentToolsServer } from '../mcp/transagent-tools.js';
 import { CONTEXT_TYPE_REGISTRY, CONTEXT_TYPE_ROWS } from './context-types/registry.js';
 import type { AgentTurnDeps, AgentTurnInput } from '../routes/agent-turn.js';
@@ -47,30 +52,8 @@ describe('TransagentDispatcher — planMode (0.2.30)', () => {
   };
 
   const makeDispatcher = (): TransagentDispatcher => {
-    // The brief branch goes through BriefService; only the two calls the
-    // dispatcher makes are stubbed, and `createThreadForBrief` forwards to the
-    // REAL ChatService so the row under assertion is the row that ships.
-    const briefService = {
-      createBrief: async () => ({ briefPath: 'briefs/0-0-1-to-next.md' }),
-      createThreadForBrief: (opts: {
-        path: string;
-        parentThreadId?: string | null;
-        spawnedByToolUseId?: string | null;
-        planMode?: boolean;
-      }) => {
-        const thread = chat.createThread(`Brief edit: ${opts.path}`, {
-          contextType: 'brief',
-          briefPath: opts.path,
-          parentThreadId: opts.parentThreadId ?? null,
-          spawnedByToolUseId: opts.spawnedByToolUseId ?? null,
-          planMode: opts.planMode ?? false,
-        });
-        return { threadId: thread.id };
-      },
-    };
     const deps = {
       chatService: chat,
-      briefService,
       activeAdapters: new Map(),
     } as unknown as AgentTurnDeps;
 
@@ -216,7 +199,8 @@ describe('TransagentDispatcher — planMode (0.2.30)', () => {
 
     // Every value the dispatcher branches on — its closed set, not a list
     // restated here.
-    expect([...TRANSAGENT_CONTEXT_TYPES]).toEqual(['brief', 'chat', 'patch']);
+    // 2.1.151 (M46 `exchr4q9`): closed to two — the `brief` branch is gone.
+    expect([...TRANSAGENT_CONTEXT_TYPES]).toEqual(['chat', 'patch']);
     for (const contextType of TRANSAGENT_CONTEXT_TYPES) {
       const { threadId } = await run({
         parentThreadId,
@@ -236,7 +220,7 @@ describe('TransagentDispatcher — planMode (0.2.30)', () => {
       // The whole generic step, on every binding: the two columns that were
       // always generic plus the one this release added.
       expect(row).toMatchObject({
-        context_type: contextType,
+        context_type: TRANSAGENT_REGISTRY_VALUE[contextType],
         parent_thread_id: parentThreadId,
         spawned_by_tool_use_id: 'tu_1',
         plan_mode: 1,
@@ -275,14 +259,14 @@ describe('TransagentDispatcher — planMode (0.2.30)', () => {
       const t = chat.createThread(`t-${row.value}`, {
         contextType: row.value,
         planMode: true,
-        ...(row.value === 'brief' ? { briefPath: 'b.md' } : {}),
+        ...(row.value === 'codebase_chat' ? { briefPath: 'b.md' } : {}),
         ...(row.value === 'patch' ? { patchPath: 'p.md' } : {}),
       });
       expect(planModeOf(t.id), row.value).toBe(1);
       expect(chat.getThreadMeta(t.id)?.planMode, row.value).toBe(true);
       const off = chat.createThread(`off-${row.value}`, {
         contextType: row.value,
-        ...(row.value === 'brief' ? { briefPath: 'b.md' } : {}),
+        ...(row.value === 'codebase_chat' ? { briefPath: 'b.md' } : {}),
         ...(row.value === 'patch' ? { patchPath: 'p.md' } : {}),
       });
       expect(planModeOf(off.id), row.value).toBe(0);
@@ -582,7 +566,7 @@ describe('ChatService — child column invariant (0.2.87)', () => {
  * as an out-of-set value, because a child with an empty patch_path would break
  * `context_type='patch' ⇒ patch_path IS NOT NULL`.
  */
-describe('TransagentDispatcher — patch payload.patchPath + brief payload (0.2.90)', () => {
+describe('TransagentDispatcher — patch payload.patchPath (0.2.90)', () => {
   let db: Database.Database;
   let chat: ChatService;
   let parentThreadId: string;
@@ -599,18 +583,6 @@ describe('TransagentDispatcher — patch payload.patchPath + brief payload (0.2.
         createBriefCalls.push(opts);
         return { briefPath: 'briefs/0-0-1-to-next.md' };
       },
-      createThreadForBrief: (opts: {
-        path: string;
-        parentThreadId?: string | null;
-        spawnedByToolUseId?: string | null;
-      }) => ({
-        threadId: chat.createThread(`Brief edit: ${opts.path}`, {
-          contextType: 'brief',
-          briefPath: opts.path,
-          parentThreadId: opts.parentThreadId ?? null,
-          spawnedByToolUseId: opts.spawnedByToolUseId ?? null,
-        }).id,
-      }),
     };
     const deps = { chatService: chat, briefService, activeAdapters: new Map() } as unknown as AgentTurnDeps;
     return new TransagentDispatcher(deps, {
@@ -652,9 +624,12 @@ describe('TransagentDispatcher — patch payload.patchPath + brief payload (0.2.
     expect(row).toEqual({ context_type: 'patch', patch_path: 'patches/p-1.md', parent_thread_id: parentThreadId });
   });
 
-  it('passes payload.content and payload.suffix straight into createBrief, with no origin — a brief from a conversation (2.1.121)', async () => {
-    await run('brief', { content: '# Body\n\nanalysis', suffix: 'tail', fromReleaseName: 'v1' });
-    expect(createBriefCalls).toEqual([{ content: '# Body\n\nanalysis', suffix: 'tail' }]);
+  it("[section:exchr4q9] refuses contextType='brief' (2.1.151: no such branch) before founding anything — no brief file, no child", async () => {
+    await expect(
+      run('brief' as unknown as TransagentRunInput['contextType'], { content: '# Body', suffix: 'tail' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(createBriefCalls).toEqual([]);
+    expect(childCount()).toBe(0);
   });
 });
 
@@ -775,7 +750,7 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
   const seedBanka = (
     parentThreadId: string,
     opts: {
-      contextType?: 'brief' | 'chat' | 'patch';
+      contextType?: 'chat' | 'patch';
       planMode?: boolean;
       sessionId?: string;
       snapshot?: Record<string, unknown>;
@@ -785,7 +760,6 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
     const contextType = opts.contextType ?? 'chat';
     const banka = chat.createThread('banka', {
       contextType,
-      ...(contextType === 'brief' ? { briefPath: 'briefs/0-0-1-to-next.md' } : {}),
       ...(contextType === 'patch' ? { patchPath: 'patches/p.md' } : {}),
       ...(contextType === 'chat' ? { planPath: 'plans/p.md' } : {}),
       parentThreadId,
@@ -812,7 +786,6 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
     };
     const deps = {
       chatService: chat,
-      briefService: { getBrief: artifact('brief') },
       patchService: { getPatch: artifact('patch') },
       activeAdapters,
       pendingInputs: new Map(),
@@ -893,15 +866,12 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
     const caller = seedCaller();
     const chatBanka = seedBanka(caller);
     const patchBanka = seedBanka(caller, { contextType: 'patch', sessionId: 'sess-p' });
-    const briefBanka = seedBanka(caller, { contextType: 'brief', sessionId: 'sess-b' });
 
     const c = await cont(caller, chatBanka, { payload: { planPath: 'plans/other.md' } });
     const p = await cont(caller, patchBanka, { contextType: 'patch', payload: { patchPath: 'patches/other.md' } });
-    const b = await cont(caller, briefBanka, { contextType: 'brief', payload: { fromReleaseName: 'x' } });
 
     expect(rowOf(c.threadId)).toMatchObject({ context_type: 'chat', plan_path: 'plans/p.md' });
     expect(rowOf(p.threadId)).toMatchObject({ context_type: 'patch', patch_path: 'patches/p.md' });
-    expect(rowOf(b.threadId)).toMatchObject({ context_type: 'brief', brief_path: 'briefs/0-0-1-to-next.md' });
   });
 
   it('[ac:ac-kontynuacja-banki-przez-runtransagent] takes plan_mode from the banka regardless of the call\'s planMode', async () => {
@@ -1116,14 +1086,13 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
       await expectRefusal(() => cont(caller, banka, { contextType: 'chat' }), 'VALIDATION');
     });
 
-    it('[ac:ac-kontynuacja-banki-ktorej-brief-albo-p] NOT_FOUND when the banka\'s brief or patch file is gone', async () => {
+    it('[ac:ac-kontynuacja-banki-ktorej-brief-albo-p] NOT_FOUND when the banka\'s patch file is gone', async () => {
       const caller = seedCaller();
-      const briefBanka = seedBanka(caller, { contextType: 'brief' });
       const patchBanka = seedBanka(caller, { contextType: 'patch', sessionId: 'sess-p' });
-      missingArtifacts.add('briefs/0-0-1-to-next.md');
       missingArtifacts.add('patches/p.md');
-      await expectRefusal(() => cont(caller, briefBanka, { contextType: 'brief' }), 'NOT_FOUND');
+      const before = threadCount();
       await expectRefusal(() => cont(caller, patchBanka, { contextType: 'patch' }), 'NOT_FOUND');
+      expect(threadCount()).toBe(before);
     });
 
     it('lets a dangling plan_path through — a plan degrades gracefully', async () => {

@@ -41,7 +41,7 @@ describe('thread lists and cascade over REST (M05)', () => {
       pendingInputs: new Map(),
       cwd: process.cwd(),
       roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
-      contextTypes: ['chat', 'brief', 'patch', 'ask'],
+      contextTypes: ['chat', 'patch', 'ask'],
     } as unknown as AgentTurnDeps;
     // `last-thread` is a pass-through to the chat service; the rest of PlanService is not reached.
     const plan = { findLastThreadIdForPlan: (p: string) => chat.findLastThreadIdForPlan(p) } as unknown as PlanService;

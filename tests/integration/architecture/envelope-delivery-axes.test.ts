@@ -524,6 +524,9 @@ describe('the single-slot envelope — c4s-plugin-writing-style-author', () => {
  * 2.1.96 (pkg `0n9pjl9k`): the narrowing gains `code_reader`, whose row now
  * mounts `spec-skill-tools` too; the envelope declares `^2.3.0`, so the loader
  * keeps the entry (M33 `tdap83ol`).
+ * 2.1.151 (pkg `0n9pjl9k`, `18g09snf`, `97365qir`; M33 `rr72s1tg`): the code chat
+ * is `codebase_chat` now and `code_reader` the light value of workflow nodes, so
+ * the narrowing names `codebase_chat` in place of `code_reader`; `brief` is gone.
  *
  * Driven through the real loader against the real `plugins/` tree, like every
  * envelope above: the claim is about discovery and the per-context listing, not
@@ -541,7 +544,7 @@ describe('the single-slot envelope — c4s-plugin-skill-author', () => {
 
   let registry: PluginRegistryImpl;
   let tmp: string;
-  const listingIn = (contextType: 'chat' | 'brief' | 'patch' | 'ask' | 'code_reader'): string[] =>
+  const listingIn = (contextType: 'chat' | 'patch' | 'ask' | 'code_reader' | 'codebase_chat'): string[] =>
     new SkillResolver(skillRegistryWith(registry, tmp), tmp)
       .resolveForContext(contextType)
       .listing.map((s) => s.slug);
@@ -564,18 +567,18 @@ describe('the single-slot envelope — c4s-plugin-skill-author', () => {
     const contributed = registry.listSkills().filter((s) => s.slug === SKILL);
     expect(contributed).toHaveLength(1);
     expect(contributed[0].scope).toBe('contextual');
-    expect(contributed[0]?.contextTypes).toEqual(['chat', 'patch', 'code_reader']);
+    expect(contributed[0]?.contextTypes).toEqual(['chat', 'patch', 'codebase_chat']);
     expect(contributed[0].content).toContain('update_skill_file');
   });
 
-  it('[ac:ac-skill-skill-author-jest-na-listingu-w] skill-author is on the listing of a code_reader turn', () => {
-    // The envelope names code_reader under a ^2.3.0 range, so the loader kept the entry
+  it('[ac:ac-skill-skill-author-jest-na-listingu-w] [section:0n9pjl9k] skill-author is on the listing of a codebase_chat turn, not of a code_reader one', () => {
+    // The envelope names codebase_chat under a ^2.3.0 range, so the loader kept the entry
     // (below 2.3.0 it would be skipped with a warning, M33 `tdap83ol`) and the
-    // resolver lists it in a code_reader turn.
+    // resolver lists it in a codebase_chat turn.
     expect(registry.listSkills().filter((s) => s.slug === SKILL)).toHaveLength(1);
-    expect(listingIn('code_reader')).toContain(SKILL);
-    // Still not in brief or ask: the narrowing is active, not a default.
-    expect(listingIn('brief')).not.toContain(SKILL);
+    expect(listingIn('codebase_chat')).toContain(SKILL);
+    // Not in code_reader (workflow nodes) or ask: the narrowing is active, not a default.
+    expect(listingIn('code_reader')).not.toContain(SKILL);
     expect(listingIn('ask')).not.toContain(SKILL);
   });
 
@@ -587,9 +590,8 @@ describe('the single-slot envelope — c4s-plugin-skill-author', () => {
     expect(listingIn('patch')).toContain(SKILL);
   });
 
-  it('[ac:pkg-skill-author-not-listed-in-brief] skill-author is not on the listing of a brief turn — and stays loadable there', () => {
-    expect(listingIn('brief')).not.toContain(SKILL);
-    // Same for `ask`: the narrowing is the envelope's, not brief's.
+  it('[section:97365qir] skill-author is not on the listing of an ask turn — and stays loadable there', () => {
+    // The narrowing is the envelope's, not ask's.
     expect(listingIn('ask')).not.toContain(SKILL);
     // The listing narrows discovery, not access (M37 `2ury2bsa`).
     const skills = skillRegistryWith(registry, tmp);

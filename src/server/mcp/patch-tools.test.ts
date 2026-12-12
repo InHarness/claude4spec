@@ -153,7 +153,7 @@ describe('patch-tools (thread-bound)', () => {
     const onServer = (await client.listTools()).tools.map((t) => t.name);
     for (const op of internalDirect) expect(onServer, op).toContain(op);
     // Only the patch row names the server.
-    for (const ct of ['chat', 'brief', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'ask'] as const) {
       expect(CONTEXT_TYPE_REGISTRY[ct].servers, ct).not.toContain('patch-tools');
     }
     expect(CONTEXT_TYPE_REGISTRY.patch.servers).toContain('patch-tools');

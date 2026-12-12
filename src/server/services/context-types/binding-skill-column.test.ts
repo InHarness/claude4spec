@@ -31,12 +31,13 @@ describe('the `Wiążący skill` column of the context-type registry (L15 6jkqb2
     expect(CONTEXT_TYPE_REGISTRY.patch.bindingSkill).toEqual({ kind: 'writing-style' });
   });
 
-  it('[section:m21ctxreg] [section:r3fozhs4] brief takes the host skill brief-authoring', () => {
-    expect(CONTEXT_TYPE_REGISTRY.brief.bindingSkill).toEqual({ kind: 'host-skill', slug: 'brief-authoring' });
+  it('[section:t6h0l0p3] the retired value brief is gone; codebase_chat declares `—` (brief-authoring is a catalog entry, not a binding skill)', () => {
+    expect(Object.keys(CONTEXT_TYPE_REGISTRY)).not.toContain('brief');
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.bindingSkill.kind).toBe('none');
   });
 
-  it('[section:m62ctxreg] [section:pj3hrslu] code_reader and brief_implementation declare `—` with a reason', () => {
-    for (const value of ['code_reader', 'brief_implementation'] as const) {
+  it('[section:m62ctxreg] [section:pj3hrslu] [section:t6h0l0p3] code_reader, brief_implementation and codebase_chat declare `—` with a reason', () => {
+    for (const value of ['code_reader', 'brief_implementation', 'codebase_chat'] as const) {
       const decl = CONTEXT_TYPE_REGISTRY[value].bindingSkill;
       expect(decl.kind, value).toBe('none');
       expect(decl.kind === 'none' && decl.reason.trim().length > 0, value).toBe(true);

@@ -560,10 +560,24 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       ).rejects.toMatchObject({ code: 'BRIEF_WINDOW_REVERSED' });
     });
 
-    it('refuses a missing or unreadable --body-file locally, quoting the resolved path', async () => {
-      await expect(runCreateBrief(args('create-brief'))).rejects.toMatchObject({
-        code: 'INVALID_ARGUMENT',
+    it('[ac:ac-c4s-create-brief-bez-body-file-zaklad] without --body-file sends no `content` (a brief with the heading only) and prints its briefPath', async () => {
+      reply = { data: { path: 'heading-only.md', hash: 'h0' } };
+      await runCreateBrief(args('create-brief'));
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.url).toMatch(/\/briefs$/);
+      expect(JSON.parse(seen[0]!.body)).toEqual({});
+      expect(printed()).toEqual({ briefPath: 'heading-only.md', hash: 'h0' });
+    });
+
+    it('[ac:ac-roots-w-create-mode-ct-brief-jest-op] `--spec <id> --to <r> --roots <r1,r2>` without --body-file sends the roots in origin.roots', async () => {
+      reply = { data: { path: 'b.md', hash: 'h' } };
+      await runCreateBrief(args('create-brief', '--spec', 'shop-spec', '--to', '0.2.91', '--roots', 'docs,skills'));
+      expect(JSON.parse(seen[0]!.body)).toEqual({
+        origin: { specProjectId: 'shop-spec', fromReleaseName: null, toReleaseName: '0.2.91', roots: ['docs', 'skills'] },
       });
+    });
+
+    it('refuses an unreadable --body-file locally, quoting the resolved path', async () => {
       const missing = path.join(projectDir, 'nope.md');
       await expect(
         runCreateBrief(args('create-brief', '--body-file', missing)),

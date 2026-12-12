@@ -13,7 +13,7 @@ import {
  *
  * 2.1.121 (M22 `m22dimpl`, `s5l2ulpz`, `k2neuedv`): the skill knows two
  * projects. Briefs live in the codebase project, so the brief commands
- * (`list-briefs`, `get-brief`, `mark-brief-implemented`, `agent --ct brief`)
+ * (`list-briefs`, `get-brief`, `mark-brief-implemented`, `agent --brief`)
  * carry `--project <codebase>`; the specification the brief points at is read
  * in the releases the brief names (`release-diff`) and deviations go to it as
  * patches pinned to the release read (`create-patch --release`), so those
@@ -21,6 +21,10 @@ import {
  * specification" rule and the self-contained brief are gone. The skill is in
  * the set only when the context has `codebase` (`8tvwx2ry`), so the renderer
  * asks for the codebase identity unconditionally.
+ *
+ * 2.1.151 (M22 `kfzc9s5p`): the preferred escalation is `c4s agent "…" --brief
+ * <brief-path>` without `--ct brief` — a `codebase_chat` thread with the brief
+ * attached, not a `brief` thread.
  *
  * The 2.1.99 "workflow brief is the exception" paragraph is gone too: a brief
  * is of one kind, and the choice between this skill and
@@ -41,7 +45,7 @@ export function briefImplementerBody(ctx: ExternalSkillContext): string {
 
 This skill describes how to implement a brief in **your code repository** (not the spec repo). A brief is a markdown file that captures the change you need to ship: the narrative of what changes, acceptance criteria, and the specification releases it implements. Briefs live in this code project on the claude4spec server (project \`${ctx.codebase}\`); the specification is a separate project (\`${ctx.id}\`). You never touch either project's files directly — the \`c4s\` CLI reaches everything for you.
 
-**Reaching the briefs and the specification.** This skill is **CLI-only**: it reaches the briefs, reads the specification and writes patches solely through the \`c4s\` CLI, with the server address and both project ids baked into this skill — \`${codebase}\` for brief commands (\`c4s list-briefs\` / \`c4s get-brief\` / \`c4s mark-brief-implemented\` / \`c4s agent --ct brief\`) and \`${identity}\` for specification commands (\`c4s release-diff\` / \`c4s ask\` / \`c4s create-patch\`). These commands work from any directory, and each of them delegates to the server (see below). If \`c4s\` is not installed, **stop** and ask the user to install it — do not read or write the projects' files by hand. There is no fallback **even when a \`c4s\` command fails**: a failed command ends the work and asks the user to intervene; it is never a reason to go read the specification's files instead. ${WORKSPACE_NOT_REGISTERED_STOP}
+**Reaching the briefs and the specification.** This skill is **CLI-only**: it reaches the briefs, reads the specification and writes patches solely through the \`c4s\` CLI, with the server address and both project ids baked into this skill — \`${codebase}\` for brief commands (\`c4s list-briefs\` / \`c4s get-brief\` / \`c4s mark-brief-implemented\` / \`c4s agent --brief\`) and \`${identity}\` for specification commands (\`c4s release-diff\` / \`c4s ask\` / \`c4s create-patch\`). These commands work from any directory, and each of them delegates to the server (see below). If \`c4s\` is not installed, **stop** and ask the user to install it — do not read or write the projects' files by hand. There is no fallback **even when a \`c4s\` command fails**: a failed command ends the work and asks the user to intervene; it is never a reason to go read the specification's files instead. ${WORKSPACE_NOT_REGISTERED_STOP}
 
 ${SERVER_REQUIRED_BLOCK}
 
@@ -84,10 +88,10 @@ If the brief is unclear — a missing detail, an ambiguous wording, a decision y
 
 **Ask (the normal path).** Ask an agent in the same terminal and continue once you have an answer. Two distinct commands, by what context you need.
 
-Preferred — a \`brief\` thread in the code project, with THIS brief as its context:
+Preferred — a thread in the code project with THIS brief attached as its context:
 
 \`\`\`bash
-c4s agent "Brief nie precyzuje X — czy chodzi o A czy B?" --ct brief --brief <brief-path> ${codebase}
+c4s agent "Brief nie precyzuje X — czy chodzi o A czy B?" --brief <brief-path> ${codebase}
 \`\`\`
 
 Alternative — read-only peer-consult of the CURRENT specification state (may be ahead of the releases of the brief you are implementing); no brief context, no \`--ct\`/\`--brief\`:

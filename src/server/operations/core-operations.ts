@@ -2090,8 +2090,9 @@ export function registerCoreOperations(): void {
     // M21 `47opytlw`), not part of `create_brief`.
     idempotent: false,
     channels: {
+      // 2.1.151 — the `create-brief` record's `powody.internal`, verbatim.
       internal: na(
-        'tura wątku `brief` jest zakotwiczona w jednym artefakcie i pisze jego treść; powołanie kolejnego briefu nie jest czynnością autora briefu',
+        'agent zakłada brief pierwszym zapisem briefu z tytułem w swoim wątku, który przypina brief do tego wątku; osobna operacja zakładania dałaby brief bez wątku albo z cudzym',
       ),
       cli: direct(),
       mcp: na(MCP_NA_BRIEF),
@@ -2137,6 +2138,10 @@ export function registerCoreOperations(): void {
    * only `transagent-tools` renders it, in a thread of a value whose row names
    * the orchestration server). The row has no `mcp` rendering, and the external
    * profile gate therefore never exposes it.
+   *
+   * 2.1.151 (M21 `01ytpznn`) — the `internal` rendering moves to `brief-tools`
+   * (`brief-tools-list-briefs`), mounted on every `codebase_chat` thread; it is
+   * no longer a position of `transagent-tools`. The class stays `read`.
    */
   registerRow({
     name: 'list_briefs',
@@ -2160,7 +2165,7 @@ export function registerCoreOperations(): void {
       mcp: na(MCP_NA_BRIEF),
       rest: direct(),
     },
-    renderings: { internal: ['transagent-tools.list_briefs'] },
+    renderings: { internal: ['brief-tools.list_briefs'] },
   });
 
   registerRow({
@@ -2209,21 +2214,27 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'update_brief',
     summary:
-      'Write a brief body through EXACTLY ONE of two input shapes — `action` + `content` (replace / append / insert_after_section) or `textEdits` (literal substitutions counted over the whole body) — guarded by a REQUIRED `expectedHash`. Answers `{ newHash, replacements?, warning? }` — `warning` when an `insert_after_section` target is missing (appended at the end) or ambiguous (after the first match).',
+      'Write a brief body through EXACTLY ONE of two input shapes — `action` + `content` (replace / append / insert_after_section) or `textEdits` (literal substitutions counted over the whole body) — guarded by a REQUIRED `expectedHash`. Answers `{ newHash, replacements?, warning?, briefPath? }` — `warning` when an `insert_after_section` target is missing (appended at the end) or ambiguous (after the first match). In a `codebase_chat` thread with no brief, the first call founds one: `title` + `action` + `content`, no `expectedHash`; the answer carries `briefPath`.',
     scope: 'project',
     mediation: 'direct',
     opClass: 'brief',
     inputSchema: {
       path: z.string().optional().describe('Brief path relative to the briefs root (.claude4spec/briefs). Required on every external channel; absent from the internal rendering (isolation).'),
+      // 2.1.151 (M21 `01ytpznn`) — internal only: the heading of the brief the
+      // first call founds in a `codebase_chat` thread without one.
+      title: z
+        .string()
+        .optional()
+        .describe('Founding only: required on the first call in a thread with no brief; refused once the thread has one.'),
       action: z.enum(['replace', 'append', 'insert_after_section']).optional(),
       content: z.string().optional(),
       anchor: z.string().optional(),
       heading: z.string().optional(),
       textEdits: textEdit.array().min(1).optional(),
-      // Required, not optional: a guard the caller may omit is not a guard. The
-      // catalog is what the channel listings read, so leaving it optional here
-      // would re-advertise the contract the renderings no longer honour.
-      expectedHash: z.string(),
+      // 2.1.151 — required on every edit of an existing brief, not on the
+      // founding call (which has nothing to be stale against). A zod shape cannot
+      // say "required unless": the renderings enforce it before any write.
+      expectedHash: z.string().optional().describe('REQUIRED on every edit of an existing brief; not needed for the founding call.'),
       changeSummary: z.string().optional(),
     },
     /**
@@ -2249,6 +2260,8 @@ export function registerCoreOperations(): void {
       'INVALID_ARGUMENT',
       'IMMUTABLE_FIELD',
       'MISSING_TARGET',
+      // 2.1.151 — the founding call without `title`.
+      'MISSING_TITLE',
       'FIND_NOT_FOUND',
       'MATCH_COUNT_MISMATCH',
       'BRIEF_INVALID_FRONTMATTER',
@@ -2600,7 +2613,7 @@ export function registerCoreOperations(): void {
     opClass: 'turn',
     inputSchema: {
       contextType: z
-        .enum(['brief', 'chat', 'patch'])
+        .enum(['chat', 'patch'])
         .describe("For a continuation it must equal the referenced banka's context type."),
       message: z.string(),
       payload: z
@@ -2662,8 +2675,8 @@ export function registerCoreOperations(): void {
    * banka whose session and binding the new row takes over (the referenced row is not
    * modified); without it the binding comes from `contextType` and the artifact address
    * from `payload` (2.1.18): `patch` requires `patchPath`, `chat` takes an optional
-   * `planPath` (without it the banka founds a new plan), `brief` always founds a new
-   * brief. No guard token: session exclusivity is enforced by the dispatcher's refusals
+   * `planPath` (without it the banka founds a new plan); 2.1.151 (M46 `exchr4q9`): there
+   * is no `brief` branch any more. No guard token: session exclusivity is enforced by the dispatcher's refusals
    * (`STREAM_IN_PROGRESS`, `RESUME_CONFIG_LOCKED`). Single-target: one child per call and
    * at most one child in flight at a time; further calls in the same parent turn are
    * allowed once the previous one has returned (2.1.18 — the dispatcher serializes
@@ -2681,12 +2694,12 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'spawn_child_turn',
     summary:
-      'Found a new hidden child thread of this specification on every call and run one turn in it: sets parent_thread_id and spawned_by_tool_use_id; a spawn binds the per-contextType artifact addressed by payload (patchPath required for patch, planPath optional for chat, a new brief for brief) and plan_mode, a continuation (threadId) copies the referenced banka\'s binding, plan_mode, config snapshot and session and resumes it. A contextType outside the closed branch set (brief, chat, patch), or of that set but absent from the project\'s context type registry, is INVALID_ARGS before anything is founded. At most one child in flight at a time; sequential calls in one parent turn are allowed. Returns only { threadId } of the new row and a summary.',
+      'Found a new hidden child thread of this specification on every call and run one turn in it: sets parent_thread_id and spawned_by_tool_use_id; a spawn binds the per-contextType artifact addressed by payload (patchPath required for patch, planPath optional for chat) and plan_mode, a continuation (threadId) copies the referenced banka\'s binding, plan_mode, config snapshot and session and resumes it. A contextType outside the closed branch set (chat, patch), or of that set but absent from the project\'s context type registry, is INVALID_ARGS before anything is founded. At most one child in flight at a time; sequential calls in one parent turn are allowed. Returns only { threadId } of the new row and a summary.',
     scope: 'project',
     mediation: 'agent-mediated',
     opClass: 'turn',
     inputSchema: {
-      contextType: z.enum(['brief', 'chat', 'patch']),
+      contextType: z.enum(['chat', 'patch']),
       message: z.string(),
       payload: z.record(z.string(), z.unknown()).optional(),
       planMode: z.boolean().optional(),

@@ -76,7 +76,7 @@ describe('turn routes refuse a workflow thread (M05)', () => {
       pendingInputs,
       cwd: dir,
       roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
-      contextTypes: ['chat', 'brief', 'patch', 'ask'],
+      contextTypes: ['chat', 'patch', 'ask'],
     } as unknown as AgentTurnDeps;
     app = express()
       .use(express.json())

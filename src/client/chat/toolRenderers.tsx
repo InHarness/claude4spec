@@ -645,7 +645,7 @@ const planRenderers: Record<string, ToolRenderer> = {
   },
 };
 
-// --- Brief tools (4) — analog Plan, used in context_type='brief' threads ---
+// --- Brief tools (4) — analog Plan, used in codebase_chat threads with a pinned brief ---
 
 const BRIEF_ACTION_LABEL: Record<string, string> = {
   replace: 'replace',

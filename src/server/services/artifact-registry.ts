@@ -59,8 +59,8 @@ export type ArtifactFrontmatterContract = Pick<HeaderContract, 'immutable' | 'mu
 export interface ArtifactBinding {
   /**
    * anchor = each thread is anchored in one artifact, the binding is required and
-   * set at create-time (brief, patch); attach = the binding is optional and
-   * mutable (plan). 2.1.74: in BOTH modes an artifact holds N threads — every
+   * set at create-time (patch); attach = the binding is optional (plan, and since
+   * 2.1.151 brief). 2.1.74: in BOTH modes an artifact holds N threads — every
    * founding adds a new thread and leaves the earlier ones untouched.
    */
   mode: 'anchor' | 'attach';
@@ -101,8 +101,12 @@ export interface ArtifactRegistryEntry {
 
 export const artifactRegistry: Readonly<Record<ArtifactRootKind, ArtifactRegistryEntry>> = {
   briefs: {
-    binding: { mode: 'anchor', contextType: 'brief', threadColumn: 'brief_path' },
-    danglingPolicy: 'invariant-banner',
+    // 2.1.151 (M36 `m36bind01`, M21 `m21art36`, M74 `t6h0l0p3`): a brief binds
+    // `attach` — a `codebase_chat` thread may carry `brief_path` (nullable) and gets
+    // one on its first brief write; a deleted/moved brief leaves the thread a
+    // `codebase_chat` conversation and the UI degrades gracefully.
+    binding: { mode: 'attach', contextType: 'codebase_chat', threadColumn: 'brief_path' },
+    danglingPolicy: 'graceful-degrade',
   },
   patches: {
     binding: { mode: 'anchor', contextType: 'patch', threadColumn: 'patch_path' },
@@ -180,7 +184,7 @@ export function bindingAddress(kind: ArtifactKind, thread: ThreadArtifactPointer
  */
 export const ARTIFACT_READ_FAMILY: Readonly<Record<ArtifactKind, ArtifactReadFamily>> = {
   brief: {
-    list: 'list_briefs (internal — transagent-tools, top-level chat only; release axis, M39 window) + c4s list-briefs (cli) + GET /api/artifacts/brief (rest), filtered by frontmatter.implemented',
+    list: 'list_briefs (internal — brief-tools, every codebase_chat thread; M39 window) + c4s list-briefs (cli) + GET /api/artifacts/brief (rest), filtered by frontmatter.implemented',
     getWithWindow: 'get_brief({ path?, range? }) — line window, always allowed (an artifact has no section index)',
     search:
       'n/a — no search operation exists for briefs in any channel; a named GAP, not a decision. ' +

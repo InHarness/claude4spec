@@ -403,11 +403,15 @@ describe('context profiles', () => {
     expect(profileAdmits('ask', CATALOG.require('abort_turn'))).toBe(false);
   });
 
-  it('the `brief` thread profile admits brief artifacts and reads, not spec writes (2.1.121: no longer a profile of the `mcp` channel)', () => {
-    expect(profileAdmits('brief', CATALOG.require('get_brief'))).toBe(true);
-    expect(profileAdmits('brief', CATALOG.require('create_patch'))).toBe(true);
-    expect(profileAdmits('brief', CATALOG.require('list_entities'))).toBe(true);
-    expect(profileAdmits('brief', CATALOG.require('create_entities'))).toBe(false);
+  it('[section:t6h0l0p3] the `codebase_chat` profile (2.1.151: replaces the retired `brief`) admits read, write, brief and peer — no plan, no turn', () => {
+    expect(Object.keys(PROFILES)).not.toContain('brief');
+    expect([...PROFILES.codebase_chat.operationClasses].sort()).toEqual(['brief', 'peer', 'read', 'write']);
+    expect(profileAdmits('codebase_chat', CATALOG.require('get_brief'))).toBe(true);
+    expect(profileAdmits('codebase_chat', CATALOG.require('create_patch'))).toBe(true);
+    expect(profileAdmits('codebase_chat', CATALOG.require('list_entities'))).toBe(true);
+    expect(profileAdmits('codebase_chat', CATALOG.require('ask'))).toBe(true);
+    expect(profileAdmits('codebase_chat', CATALOG.require('create_plan'))).toBe(false);
+    expect(profileAdmits('codebase_chat', CATALOG.require('spawn_child_turn'))).toBe(false);
   });
 
   it('[section:pj3hrslu] [section:g6kq8zug] 2.1.134: the `brief_implementation` profile admits `read`, `write` and `brief` — the code writes by the class `write` of their records, `create_patch` and `mark_brief_implemented` by `brief`', () => {
@@ -440,13 +444,13 @@ describe('context profiles', () => {
       runTools: true,
       specSkillTools: true,
     });
-    expect(mcpServerSetForProfile('brief')).toEqual({
+    expect(mcpServerSetForProfile('codebase_chat')).toEqual({
       planTools: false,
       briefTools: true,
-      c4sTools: false,
+      c4sTools: true,
       transagentTools: false,
       runTools: false,
-      specSkillTools: false,
+      specSkillTools: true,
     });
     // 2.1.18 (M44 `3f5ej79s`): `patch` is `chat`'s set WITHOUT transagent-tools —
     // declared per profile, so admitting the `turn` class does not mount it.
@@ -524,15 +528,15 @@ describe('the profile gate', () => {
     // "Undeclared" means no record at all — neither a row of the tool's name nor
     // a row whose declared renderings name it (2.1.83, M44): a fixture name.
     expect(CATALOG.has('zz_fixture_host_probe')).toBe(false);
-    expect(toolAdmittedByProfile('brief', 'zz_fixture_host_probe', { server: 'transagent-tools' })).toBe(true);
+    expect(toolAdmittedByProfile('codebase_chat', 'zz_fixture_host_probe', { server: 'transagent-tools' })).toBe(true);
 
     // `runTransagent` is the TOOL name, and stays without a row of its own name on
     // purpose: the OPERATION it renders is `spawn_child_turn` (2.1.26 — its
     // `renderings`). Since 2.1.83 that rendering IS its record in the gate, so it
-    // is no longer an undeclared pass-through: `turn`, which `brief` withholds
-    // (and `brief` never mounts `transagent-tools` anyway).
+    // is no longer an undeclared pass-through: `turn`, which `codebase_chat` withholds
+    // (and `codebase_chat` never mounts `transagent-tools` anyway).
     expect(CATALOG.has('runTransagent')).toBe(false);
-    expect(toolAdmittedByProfile('brief', 'runTransagent', { server: 'transagent-tools' })).toBe(false);
+    expect(toolAdmittedByProfile('codebase_chat', 'runTransagent', { server: 'transagent-tools' })).toBe(false);
     expect(toolAdmittedByProfile('chat', 'runTransagent', { server: 'transagent-tools' })).toBe(true);
   });
 
@@ -598,7 +602,8 @@ describe('the profile gate', () => {
       'release_update',
     ].map((name) => ({ name, description: '', inputSchema: {}, handler: async () => ({}) }));
 
-    for (const profile of ['ask', 'brief'] as const) {
+    // 2.1.151: `brief` is retired; its successor `codebase_chat` admits `write`, so `ask` is the read-only profile here.
+    for (const profile of ['ask'] as const) {
       expect(withheldTools(profile, releaseTools).sort(), profile).toEqual([
         'release_create',
         'release_update',
@@ -627,7 +632,7 @@ describe('the profile gate', () => {
       handler: async () => ({}),
     }));
 
-    for (const profile of ['ask', 'brief'] as const) {
+    for (const profile of ['ask'] as const) {
       expect(withheldTools(profile, pageTools).sort(), profile).toEqual([
         'create_page',
         'delete_page',
@@ -686,10 +691,11 @@ describe('the profile gate', () => {
     // tomorrow. Guessing "probably a read" is what made this a hole.
     const unknown = [{ name: 'obliterate_everything', description: '', inputSchema: {}, handler: async () => ({}) }];
     expect(withheldTools('ask', unknown, { plugin: true })).toEqual(['obliterate_everything']);
-    expect(withheldTools('brief', unknown, { plugin: true })).toEqual(['obliterate_everything']);
     // …but a write-admitting profile still gets it, and the same tool on a
     // host-owned server is still passed through.
     expect(withheldTools('chat', unknown, { plugin: true })).toEqual([]);
+    // 2.1.151: `codebase_chat` admits `write`, so it is a write-admitting profile too.
+    expect(withheldTools('codebase_chat', unknown, { plugin: true })).toEqual([]);
     expect(withheldTools('ask', unknown)).toEqual([]);
   });
 
@@ -2509,7 +2515,7 @@ describe('Run on a runner host — the third form of a turn (2.1.64)', () => {
   it('[section:3f5ej79s] run-tools is a declared registry column: chat only — patch, ask and brief never, whatever classes they admit', () => {
     expect(PROFILES.chat.runTools).toBe(true);
     expect(mcpServerSetForProfile('chat').runTools).toBe(true);
-    for (const p of ['patch', 'ask', 'brief'] as const) {
+    for (const p of ['patch', 'ask', 'codebase_chat'] as const) {
       expect(PROFILES[p].runTools).toBe(false);
       expect(mcpServerSetForProfile(p).runTools).toBe(false);
     }

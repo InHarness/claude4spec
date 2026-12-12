@@ -13,8 +13,9 @@ import { mcpChannelProfilesFor } from '../operations/profiles.js';
  * a REAL HTTP listener on the project mount `/api/projects/<id>/mcp`, against a
  * `spec` control. Without `entities` the `chat` catalog carries no entity
  * operation. 2.1.121 (M12 `ecawzsbr`): the channel table has three rows (`chat`,
- * `ask`, `patch`) — `brief` is in no project's table, so a handshake naming it is
- * refused at set-up everywhere.
+ * `ask`, `patch`) — a value outside it is refused at set-up everywhere. 2.1.151
+ * (M12 `ecawzsbr`): `codebase_chat` (the code chat, which lives only in a code
+ * project) is in no project's table, so a handshake naming it is refused.
  */
 describe('external MCP of a `skill` project (2.1.77)', () => {
   let skill: PluginTestApp;
@@ -69,20 +70,21 @@ describe('external MCP of a `skill` project (2.1.77)', () => {
       }),
     });
 
-  it('the project table (2.1.121): three profiles with `pages` (`chat`, `ask`, `patch`), two (`chat`, `ask`) without; never `brief`', () => {
+  it('the project table (2.1.121): three profiles with `pages` (`chat`, `ask`, `patch`), two (`chat`, `ask`) without; never `codebase_chat`', () => {
     expect(mcpChannelProfilesFor(new Set(['pages']))).toEqual(['chat', 'ask', 'patch']);
     expect(mcpChannelProfilesFor(new Set(['pages', 'briefs']))).toEqual(['chat', 'ask', 'patch']);
     expect(mcpChannelProfilesFor(new Set())).toEqual(['chat', 'ask']);
+    expect(mcpChannelProfilesFor(new Set(['pages', 'code-root', 'briefs']))).not.toContain('codebase_chat' as never);
   });
 
-  it('[ac:ac-polaczenie-zewnetrznego-mcp-z-profile] a connection of the external MCP with the profile `brief` is refused at set-up, before any catalog — in a `skill` and in a `spec` project alike', async () => {
+  it('[ac:ac-polaczenie-zewnetrznego-mcp-z-profile] a connection of the external MCP with the profile `codebase_chat` is refused at set-up, before any catalog — in a `skill` and in a `spec` project alike', async () => {
     for (const url of [skillUrl, specUrl]) {
       const before = activeMcpSessionCount();
-      const res = await initialize(`${url}?profile=brief`);
+      const res = await initialize(`${url}?profile=codebase_chat`);
       expect(res.status, url).toBe(400);
       const body = (await res.json()) as { error: { data: { code: string }; message: string } };
       expect(body.error.data.code).toBe('VALIDATION');
-      expect(body.error.message).toContain('brief');
+      expect(body.error.message).toContain('codebase_chat');
       // Refused before anything was set up: no session, no session id, no catalog.
       expect(res.headers.get('mcp-session-id')).toBeNull();
       expect(activeMcpSessionCount()).toBe(before);

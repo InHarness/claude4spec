@@ -984,8 +984,10 @@ export const isChatRole = (value: unknown): value is ChatRole =>
  * half — with `agent.disableDirectFilesystemAccess` on (the default) a chat
  * thread runs with no file or shell built-ins at all, and work outside the
  * specification requires unchecking that flag first.
- * 'brief' = brief editorial thread (whitelisted tools, brief-detail chrome,
- * brief_path points to a file in the `briefs` root).
+ * 2.1.151 'codebase_chat' = the conversation with the code of a Codebase project
+ * (M74 `t6h0l0p3`): its default and consultation value; replaces the retired
+ * value 'brief' — a thread with a brief is a `codebase_chat` thread with
+ * `brief_path` set (optional), pointing to a file in the `briefs` root.
  * M23 'patch' = patch resolution thread — applies a patch's findings to the
  * spec. Full spec-editing toolset; patch_path points to a file in the
  * `patches` root; the patch content is injected into the system prompt.
@@ -1000,7 +1002,14 @@ export const isChatRole = (value: unknown): value is ChatRole =>
  * description (M70 `spsrlmu3`): the default value of that project, exists only
  * with the capability `workflow`.
  */
-export type ChatContextType = 'chat' | 'brief' | 'patch' | 'ask' | 'code_reader' | 'brief_implementation' | 'workflow_editor';
+export type ChatContextType =
+  | 'chat'
+  | 'codebase_chat'
+  | 'patch'
+  | 'ask'
+  | 'code_reader'
+  | 'brief_implementation'
+  | 'workflow_editor';
 
 /**
  * M05 (`2wvhusb1`, database-table `chat-thread`, column `thread_kind`) — the
@@ -1356,6 +1365,7 @@ export interface PlanListItem {
 export interface ArtifactThreadListItem {
   id: string;
   title: string | null;
+  /** `chat_thread.context_type` — for a brief always `codebase_chat` (2.1.151), for a plan heterogeneous. */
   contextType: string;
   planMode: boolean;
   messageCount: number;

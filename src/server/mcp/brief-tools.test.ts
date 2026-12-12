@@ -584,10 +584,11 @@ describe('update_brief — entity shape and insert_after_section addressing', ()
     const thread = await connect(BODY);
     const int = (await thread.client.listTools()).tools.find((t) => t.name === 'update_brief')!;
     expect(int).toBeDefined();
-    const entityParams = ['action', 'content', 'textEdits', 'anchor', 'heading', 'expectedHash', 'changeSummary'];
+    const entityParams = ['title', 'action', 'content', 'textEdits', 'anchor', 'heading', 'expectedHash', 'changeSummary'];
     // Thread mount: exactly the entity's parameters — no `path` (M21 thread isolation).
     expect(Object.keys(int.inputSchema.properties!).sort()).toEqual([...entityParams].sort());
-    expect(int.inputSchema.required ?? []).toEqual(['expectedHash']);
+    // 2.1.151: `expectedHash` is required on every edit of an existing brief, not by the schema.
+    expect(int.inputSchema.required ?? []).toEqual([]);
     const p = int.inputSchema.properties as Record<string, { type?: string; enum?: string[]; description?: string }>;
     expect(p.action!.enum).toEqual(['replace', 'append', 'insert_after_section']);
     expect(p.content!.type).toBe('string');
@@ -603,12 +604,12 @@ describe('update_brief — entity shape and insert_after_section addressing', ()
     );
     expect(p.anchor!.description).toBe('Section anchor to address for `insert_after_section`. Unknown anchor degrades to append-at-end with a warning.');
     expect(p.heading!.description).toBe('Heading text to address for `insert_after_section`, as an alternative to `anchor`.');
-    expect(p.expectedHash!.description).toBe('sha256 of the brief as you last read it. Missing → VALIDATION; mismatch → BRIEF_CONFLICT carrying the current hash.');
-    expect(p.changeSummary!.description).toBe('One-line description of what this edit changes, recorded with the version.');
-    // The entity's description, verbatim, on the thread mount.
-    expect(int.description).toBe(
-      'Edit the brief of this thread — there is no `path` parameter and no way to reach another brief. TWO INPUT SHAPES, EXACTLY ONE PER CALL (both, or neither, is invalid):\n- by action — `action` + `content`: `replace` swaps the addressed range, `append` adds at the end, `insert_after_section` places new content after a section you address by `anchor` or by `heading`. You pass the full text of the range in `content`.\n- differential — `textEdits`: literal substitutions over the whole brief, without resending the untouched text. Use it for a few sentences anywhere; use `action` + `content` to write or genuinely rewrite a range.\n\n`find` matches BYTE FOR BYTE — no regex, no whitespace normalisation. `expectedMatches` OMITTED MEANS EXACTLY ONE match; pass a number, or `"all"` for every occurrence. All patterns are counted on the brief as it was BEFORE the write, so substitutions do not cascade.\n\n`expectedHash` is MANDATORY. Pass the hash you got from `get_brief`; omitting it is a validation error, not silent permission to overwrite. The brief is edited in parallel by this thread, by a human in the UI and by an implementer agent in the terminal, so last-write-wins would lose someone\'s work without a trace.\n\nAn `anchor` that no longer resolves does not fail the call — the content is appended at the end and the answer says so. A heading inside a code block is never a target, and a `heading` matching several headings lands after the first of them, with a warning in the answer.\n\nFrontmatter is not editable here; only `implemented` is mutable at all, and it has its own route.',
+    expect(p.expectedHash!.description).toBe(
+      'sha256 of the brief as you last read it. Required on every edit of an existing brief; not needed for the founding call. Missing → VALIDATION; mismatch → BRIEF_CONFLICT carrying the current hash.',
     );
+    expect(p.changeSummary!.description).toBe('One-line description of what this edit changes, recorded with the version.');
+    // The entity's description, verbatim, on the thread mount (2.1.151: with the founding call).
+    expect(int.description).toBe(BRIEF_TOOL_RECORDS['brief-tools-update-brief']!.description);
     // Hints: a write, not idempotent; the others unset.
     for (const t of [int]) {
       expect(t.annotations?.readOnlyHint).toBe(false);
@@ -703,8 +704,9 @@ describe('update_brief — entity shape and insert_after_section addressing', ()
  * exactly as many tools as there are `mcp-tool` entities recording it.
  */
 describe('brief-tools — one tool per internal brief operation', () => {
-  /** The four `mcp-tool` entities with `server: brief-tools` (M21). */
+  /** The five `mcp-tool` entities with `server: brief-tools` (M21, 2.1.151). */
   const BRIEF_TOOL_ENTITIES = [
+    'brief-tools-list-briefs',
     'brief-tools-get-brief',
     'brief-tools-update-brief',
     'brief-tools-list-brief-versions',
@@ -725,8 +727,11 @@ describe('brief-tools — one tool per internal brief operation', () => {
    * 2.1.26 — `mark_brief_implemented`'s record makes its `internal` cell `n/a`
    * (with its reason), so it is no longer an internal cell at all; `list_briefs`
    * is the one internal brief operation rendered outside a brief thread.
+   *
+   * 2.1.151 (M21 `01ytpznn`) — `list_briefs` moved to `brief-tools`: no
+   * exception is left.
    */
-  const DECLARED_NOT_RENDERED_INTERNALLY = ['list_briefs'];
+  const DECLARED_NOT_RENDERED_INTERNALLY: string[] = [];
 
   /**
    * 2.1.88 — the criterion is now about operations and entities only: every brief
@@ -734,10 +739,9 @@ describe('brief-tools — one tool per internal brief operation', () => {
    * `brief-tools`. The count against the tools a brief thread mounts is its own
    * criterion (`ac-liczba-encji-mcp-tool-serwera-brief-t`, agent-turn.test.ts).
    *
-   * ASSUMPTION:dev-brief-patch-threads-set-operations — `list_briefs` is
-   * `internal: direct` and its record names `transagent-tools-list-briefs`, not a
-   * brief-tools entity: it is read as an operation of the brief SET, rendered by
-   * the orchestrator, outside "operations of a brief".
+   * 2.1.151 (M21 `01ytpznn`) — `list_briefs` has its entity
+   * `brief-tools-list-briefs` and is rendered by brief-tools, so the former
+   * set-operation exception (rendered by the orchestrator) no longer exists.
    */
   it('[ac:ac-kazda-operacja-briefu-renderowana-w-k] every brief operation with `direct` in `internal` has an mcp-tool entity with server brief-tools', async () => {
     registerCoreOperations();
@@ -759,7 +763,7 @@ describe('brief-tools — one tool per internal brief operation', () => {
     const briefOps = internalDirectBriefOps.filter(
       (n) => !DECLARED_NOT_RENDERED_INTERNALLY.includes(n) && n !== 'mark_brief_implemented',
     );
-    expect(briefOps).toEqual(['get_brief', 'get_brief_version', 'list_brief_versions', 'update_brief']);
+    expect(briefOps).toEqual(['get_brief', 'get_brief_version', 'list_brief_versions', 'list_briefs', 'update_brief']);
 
     // Each of them has its entity — slug `brief-tools-<tool name>` — and that tool is on brief-tools.
     const entityTools = BRIEF_TOOL_ENTITIES.map((slug) => slug.replace(/^brief-tools-/, '').replace(/-/g, '_')).sort();
@@ -775,8 +779,8 @@ describe('brief-tools — one tool per internal brief operation', () => {
     await client.connect(clientTransport);
     const onServer = (await client.listTools()).tools.map((t) => t.name).sort();
     for (const op of briefOps) expect(onServer, op).toContain(op);
-    // The other context types do not name it; the brief row does.
-    expect(CONTEXT_TYPE_REGISTRY.brief.servers).toContain('brief-tools');
+    // The other context types do not name it; the codebase_chat row does (2.1.151: it replaces `brief`).
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).toContain('brief-tools');
     for (const ct of ['chat', 'patch', 'ask'] as const) {
       expect(CONTEXT_TYPE_REGISTRY[ct].servers, ct).not.toContain('brief-tools');
     }
@@ -885,6 +889,40 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
   }
 
   // ── mcp-tool entity ──────────────────────────────────────────────────────
+
+  it('[ac:ac-brief-zalozony-pierwszym-zapisem-w-ro] [ac:ac-pierwszy-update-brief-z-title-w-watku] [ac:ac-pierwszy-update-brief-z-title-w-watku-2] [ac:ac-po-pierwszym-update-brief-z-title-w-w] the founding update_brief over a REAL service: a brief without `origin`, headed by `title`, pinned to the current codebase_chat thread, no new thread', async () => {
+    const bare = chat.createThread('conversation', { contextType: 'codebase_chat' });
+    const threadsBefore = (db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n;
+    const founding = await connect({ threadId: bare.id, briefPath: null, briefService: service });
+
+    expect((await call(founding, 'get_brief', {})).body.code).toBe('BRIEF_NOT_FOUND');
+    const refused = await call(founding, 'update_brief', { action: 'replace', content: 'body' });
+    expect(refused.body.code).toBe('MISSING_TITLE');
+    expect(chat.getThread(bare.id)!.thread.briefPath).toBeNull();
+
+    const founded = await call(founding, 'update_brief', { title: 'Retry w kliencie', action: 'replace', content: 'Narrative.\n' });
+    expect(founded.isError).toBe(false);
+    const newPath = founded.body.briefPath as string;
+    const bytes = await fileBytes(newPath);
+    expect(founded.body.newHash).toBe(sha256(bytes));
+    const fm = matter(bytes).data as Record<string, unknown>;
+    expect(fm).not.toHaveProperty('origin');
+    expect(fm).toMatchObject({ type: 'brief', implemented: false });
+    expect(matter(bytes).content).toContain('# Retry w kliencie');
+    expect(matter(bytes).content).toContain('Narrative.');
+    // The founding write is the tool's: its `create` version carries the actor `agent`.
+    expect(service.listVersions(newPath).map((v) => ({ op: v.op, changedBy: v.changedBy }))).toEqual([
+      { op: 'create', changedBy: 'agent' },
+    ]);
+    // Pinned to THIS thread; no thread was created.
+    expect(chat.getThread(bare.id)!.thread.briefPath).toBe(newPath);
+    expect((db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n).toBe(threadsBefore);
+    // The next call of the turn edits that brief, and `title` is refused now.
+    expect((await call(founding, 'get_brief', {})).body.path).toBe(newPath);
+    const again = await call(founding, 'update_brief', { title: 'x', action: 'append', content: 'y', expectedHash: founded.body.newHash });
+    expect(again.body.code).toBe('VALIDATION');
+    expect(await fileBytes(newPath)).toBe(bytes);
+  });
 
   it('get_brief on brief-tools: `range` (object, optional) with the entity\'s description, readOnlyHint only, the entity\'s description verbatim; no `path` (M21 thread isolation) — and the logic: thread-resolved address, content + frontmatter + hash, a missing pinned file and a window past the file refused with the operation\'s codes', async () => {
     const int = await toolOf(internal, 'get_brief');
@@ -1251,8 +1289,9 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     // 2.1.121 (M21 `m21ctxreg`): a brief thread mounts code-tools (named by its row's
     // `Serwery` column, release-tools is gone) and its profile admits the delta read of
     // the attached specification; the diff-explore subagent reads it.
-    expect(CONTEXT_TYPE_REGISTRY.brief.servers).toEqual(['code-tools', 'brief-tools']);
-    expect(toolAdmittedByProfile('brief', 'spec_project_release_diff')).toBe(true);
+    // 2.1.151 (M74 `t6h0l0p3`): the row is `codebase_chat`, with spec-skill-tools and c4s-tools besides.
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).toEqual(['code-tools', 'brief-tools', 'spec-skill-tools', 'c4s-tools']);
+    expect(toolAdmittedByProfile('codebase_chat', 'spec_project_release_diff')).toBe(true);
     expect(CATALOG.require('spec_project_release_diff').opClass).toBe('read');
 
     // Incremental edits, each armed with the previous answer's hash.
@@ -1350,7 +1389,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
   it('[section:m21bauth] a brief thread\'s file, shell and web built-ins are denied by its row, whatever the project flag, delegation is kept, its subagent names none, and the brief content arrives through get_brief, in the tool result', async () => {
     // 2.1.128 (M21 `m21ctxreg`): the row's `Grupy wbudowane` column keeps only `delegation`:
     // the turn must still spawn diff-explore, and every other group is taken away.
-    expect(CONTEXT_TYPE_REGISTRY.brief.builtinGroups).toEqual(['delegation']);
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.builtinGroups).toEqual(['delegation']);
     const rowDenied = (row: ContextTypeRow) => ALL_TOOL_GROUPS.filter((g) => !(rowKeptGroups(row) as string[]).includes(g));
 
     // The denial holds whether the project's "Block direct file access" flag is on or off.
@@ -1360,7 +1399,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
         path.join(cwd, '.claude4spec', 'config.json'),
         JSON.stringify({ agent: { disableDirectFilesystemAccess: flag } }),
       );
-      const groups = resolveAgentToolGroups({ cwd, planMode: false, rowGroups: rowDenied(CONTEXT_TYPE_REGISTRY.brief) });
+      const groups = resolveAgentToolGroups({ cwd, planMode: false, rowGroups: rowDenied(CONTEXT_TYPE_REGISTRY.codebase_chat) });
       for (const g of DIRECT_FILESYSTEM_DENY_GROUPS) expect(groups, `flag=${flag}`).toContain(g);
       expect(groups, `flag=${flag}`).toContain('web');
       expect(groups, `flag=${flag}`).not.toContain('delegation');
@@ -1370,7 +1409,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     for (const g of [...DIRECT_FILESYSTEM_DENY_GROUPS, 'web', 'delegation'] as const) expect(chatGroups).not.toContain(g);
 
     // diff-explore, the brief's subagent, names no built-in at all.
-    const [diffExplore] = subagentsFor('brief', { listEntities: () => [] } as unknown as ProjectPluginHost, true);
+    const [diffExplore] = subagentsFor('codebase_chat', { listEntities: () => [] } as unknown as ProjectPluginHost, true);
     expect(diffExplore!.name).toBe('diff-explore');
     expect(diffExplore!.tools!.every((t) => t.startsWith('mcp__'))).toBe(true);
     expect(diffExplore!.tools).not.toContain('Read');
@@ -1473,7 +1512,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(cut.body.hash).toBe(sha256(whole));
   });
 
-  it('[entity:list-briefs] list_briefs as its record declares it: project, direct, mcp n/a with the record\'s reason, the rest direct, no effects, idempotent, filter `implemented` + paging `limit`/`offset`, code VALIDATION, rendered by transagent-tools · list_briefs in internal only (never by brief-tools) — the list on the release axis', async () => {
+  it('[entity:list-briefs] list_briefs as its record declares it: project, direct, mcp n/a with the record\'s reason, the rest direct, no effects, idempotent, filter `implemented` + paging `limit`/`offset`, code VALIDATION, rendered by brief-tools · list_briefs in internal (2.1.151)', async () => {
     const op = expectOperationRecord({
       nazwa: 'list_briefs',
       channels: {
@@ -1490,12 +1529,12 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       idempotencja: true,
       opisTresci: undefined,
       kodyBledow: ['VALIDATION'],
-      narzedzia: { internal: ['transagent-tools-list-briefs'] },
+      narzedzia: { internal: ['brief-tools-list-briefs'] },
     });
-    // A read: the class `chat` admits, where its rendering lives.
+    // A read, which the `codebase_chat` row admits.
     expect(op.opClass).toBe('read');
     expect(Object.keys(op.inputSchema).sort()).toEqual(['implemented', 'limit', 'offset']);
-    expect(await mountedNames(internal)).not.toContain('list_briefs');
+    expect(await mountedNames(internal)).toContain('list_briefs');
     expect(listBriefsCommand).toMatchObject({ operation: 'list_briefs', executionMode: 'server-delegating' });
 
     // The operation's function: the filter, then the list by generated_at (2.1.121).
@@ -1510,7 +1549,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(service.listBriefs({ implemented: false }).map((b) => b.path).sort()).toEqual([talk, 'v1-to-v2-big.md'].sort());
   });
 
-  it('[entity:update-brief] update_brief as its record declares it: project, direct, cli n/a with the record\'s reason, the rest direct, file+db+ui-notify, conditionally idempotent, content described both ways, required guard, codes BRIEF_NOT_FOUND, BRIEF_CONFLICT, VALIDATION, INVALID_ARGUMENT, IMMUTABLE_FIELD, MISSING_TARGET, FIND_NOT_FOUND, MATCH_COUNT_MISMATCH, BRIEF_INVALID_FRONTMATTER, rendered by brief-tools · update_brief (internal thread mount; 2.1.121: mcp n/a) — exactly one shape, a missing hash VALIDATION, `replace` idempotent by content while `append` is not, an immutable frontmatter field IMMUTABLE_FIELD, `implemented` immutable for the agent', async () => {
+  it('[entity:update-brief] update_brief as its record declares it: project, direct, cli n/a with the record\'s reason, the rest direct, file+db+ui-notify, conditionally idempotent, content described both ways, guard required on editing an existing brief, codes BRIEF_NOT_FOUND, BRIEF_CONFLICT, VALIDATION, INVALID_ARGUMENT, IMMUTABLE_FIELD, MISSING_TARGET, MISSING_TITLE, FIND_NOT_FOUND, MATCH_COUNT_MISMATCH, BRIEF_INVALID_FRONTMATTER, rendered by brief-tools · update_brief (internal thread mount; 2.1.121: mcp n/a) — exactly one shape, a missing hash VALIDATION, `replace` idempotent by content while `append` is not, an immutable frontmatter field IMMUTABLE_FIELD, `implemented` immutable for the agent', async () => {
     const op = expectOperationRecord({
       nazwa: 'update_brief',
       channels: {
@@ -1529,6 +1568,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
         'INVALID_ARGUMENT',
         'IMMUTABLE_FIELD',
         'MISSING_TARGET',
+        'MISSING_TITLE',
         'FIND_NOT_FOUND',
         'MATCH_COUNT_MISMATCH',
         'BRIEF_INVALID_FRONTMATTER',
@@ -1536,10 +1576,11 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       narzedzia: { internal: ['brief-tools-update-brief'] },
     });
     expect(Object.keys(op.inputSchema).sort()).toEqual(
-      ['action', 'anchor', 'changeSummary', 'content', 'expectedHash', 'heading', 'path', 'textEdits'],
+      ['action', 'anchor', 'changeSummary', 'content', 'expectedHash', 'heading', 'path', 'textEdits', 'title'],
     );
-    // `guard: wymagany`.
-    expect(op.inputSchema.expectedHash!.isOptional()).toBe(false);
+    // `guard: wymagany` on editing an existing brief (2.1.151): the schema field is
+    // optional only because the founding call carries none — on a pinned brief a
+    // missing or blank hash is VALIDATION, asserted behaviourally below.
     expect(props(await toolOf(internal, 'update_brief'))).not.toContain('path');
 
     // Exactly one input shape: both, neither, or half the action shape → VALIDATION, and the file is not touched.
@@ -1550,6 +1591,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect((await call(internal, 'update_brief', { expectedHash: h0 })).body.code).toBe('VALIDATION');
     expect((await call(internal, 'update_brief', { content: 'x', expectedHash: h0 })).body.code).toBe('VALIDATION');
     expect((await call(internal, 'update_brief', { action: 'append', content: 'x', expectedHash: ' ' })).body.code).toBe('VALIDATION');
+    expect((await call(internal, 'update_brief', { action: 'append', content: 'x' })).body.code).toBe('VALIDATION');
     expect(await fileBytes(briefPath)).toBe(untouched);
     expect(service.listVersions(briefPath)).toHaveLength(1);
 

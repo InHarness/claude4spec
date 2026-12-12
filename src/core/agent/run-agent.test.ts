@@ -242,117 +242,50 @@ function stubBriefFlow(opts: { threads?: Array<{ id: string }>; briefPath?: stri
 }
 
 /**
- * 0.2.64 — the mode predicate has ONE condition: `briefPath` present → attach,
- * absent → create. There is no mutex left to enforce, so `briefPath` next to a
- * window argument is just a contradiction in the arguments.
+ * 2.1.151 (M11 `903b3fff`) — `runAgent` founds no brief: `brief` is a value of
+ * no project's registry, so `contextType: 'brief'` is refused before any
+ * request, with the way to the brief named in the hint.
  */
-describe('runAgent — brief mode predicate', () => {
+describe('runAgent — no brief create-mode (2.1.151)', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('enters create-mode with no create argument at all — the common call', async () => {
+  it('[ac:ac-c4s-agent-msg-ct-brief-w-projekcie-sp] contextType brief → INVALID_ARGS before any request, in every project', async () => {
     const { calls } = stubBriefFlow();
-    await runAgent({ ...BASE, message: 'hi', contextType: 'brief' });
-
-    // 2.1.121: no create argument = a brief without origin.
-    expect(calls.find((c) => c.url.endsWith('/briefs'))?.body).toEqual({});
+    const err = await runAgent({ ...BASE, message: 'hi', contextType: 'brief' }).catch((e) => e);
+    expect(err).toBeInstanceOf(AgentError);
+    expect((err as AgentError).code).toBe('INVALID_ARGS');
+    expect((err as AgentError).hint).toMatch(/c4s create-brief/);
+    expect(calls).toEqual([]);
   });
 
-  /**
-   * Walidacja argumentow biegnie PRZED `resolveServer`/`healthCheck`. Inaczej
-   * sprzecznosc flag konczy sie przy zgaszonym serwerze jako
-   * `SERVER_NOT_RUNNING` — diagnoza zupelnie innego problemu. Dowod: ani jeden
-   * fetch nie wychodzi.
-   */
   it.each([
-    ['briefPath with a window end', { briefPath: 'a.md', toReleaseName: '0.2.0' }],
-    ['briefPath with roots', { briefPath: 'a.md', roots: ['app'] }],
-    ['briefPath with a suffix', { briefPath: 'a.md', suffix: 's' }],
-    ['briefPath with a specification', { briefPath: 'a.md', specProjectId: 'spec' }],
-    ['a window end with no specProjectId', { fromReleaseName: '0.1.0', toReleaseName: '0.2.0' }],
-    ['roots with no specProjectId', { roots: ['app'] }],
-    ['specProjectId with no toReleaseName', { specProjectId: 'spec', fromReleaseName: '0.1.0' }],
-  ])('[ac:ac-create-mode-ct-brief-source-spoza] rejects %s before any request reaches the server', async (_label, extra) => {
+    ['threadId', { threadId: 'T-old' }],
+    ['contextType brief', { contextType: 'brief' }],
+    ['contextType chat', { contextType: 'chat' }],
+    ['contextType code_reader', { contextType: 'code_reader' }],
+  ])('[ac:ac-c4s-agent-msg-brief-path-razem-z-ct-i] briefPath with %s → INVALID_ARGS, no request', async (_label, extra) => {
     const { calls } = stubBriefFlow();
-    const err = await runAgent({ ...BASE, message: 'hi', contextType: 'brief', ...extra }).catch(
-      (e) => e,
-    );
-
+    const err = await runAgent({ ...BASE, message: 'hi', briefPath: 'a.md', ...extra }).catch((e) => e);
     expect(err).toBeInstanceOf(AgentError);
     expect((err as AgentError).code).toBe('INVALID_ARGS');
     expect(calls).toEqual([]);
   });
 });
 
-/**
- * 2.1.121 — the whole mapping: `specProjectId` gives the brief an origin
- * (`toReleaseName` required, an omitted `fromReleaseName` is the beginning of
- * the specification); without it the brief has no origin.
- */
-describe('runAgent — brief create-mode origin mapping', () => {
+describe('runAgent — brief attach (briefPath)', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it.each([
-    [
-      'a closed window',
-      { specProjectId: 'spec', fromReleaseName: '0.1.0', toReleaseName: '0.2.0', roots: ['app'] },
-      { origin: { specProjectId: 'spec', fromReleaseName: '0.1.0', toReleaseName: '0.2.0', roots: ['app'] } },
-    ],
-    [
-      'a window from the beginning',
-      { specProjectId: 'spec', toReleaseName: '0.1.0' },
-      { origin: { specProjectId: 'spec', fromReleaseName: null, toReleaseName: '0.1.0' } },
-    ],
-    ['no origin at all', { suffix: 's' }, { suffix: 's' }],
-  ])('[ac:ac-c4s-agent-ct-brief-w-create-mode-flag] posts %s verbatim', async (_label, params, body) => {
-    const { calls } = stubBriefFlow();
-    await runAgent({ ...BASE, message: 'go', contextType: 'brief', ...params });
-
-    expect(calls.find((c) => c.url.endsWith('/briefs'))?.body).toEqual(body);
-  });
-});
-
-describe('runAgent — brief create-mode', () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it('takes threadId from BriefResponse.threads[0].id and surfaces the minted path', async () => {
-    const { calls } = stubBriefFlow({ threads: [{ id: 'T-initial' }], briefPath: 'analysis-brief.md' });
-
-    const result = await runAgent({
-      ...BASE,
-      message: 'Code drift on X',
-      contextType: 'brief',
-    });
-
-    expect(result.briefPath).toBe('analysis-brief.md');
-    // Tura leci na watku z threads[0], nie na czymkolwiek innym z odpowiedzi.
-    expect(calls.some((c) => c.url.endsWith('/threads/T-initial/ask'))).toBe(true);
-  });
-
-  /** Pusta `threads[]` znaczy, ze plik powstal bez watku — tury nie ma na czym postawic. */
-  it('fails with AGENT_ERROR when the response carries no initial thread', async () => {
-    stubBriefFlow({ threads: [] });
-
-    const err = await runAgent({
-      ...BASE,
-      message: 'go',
-      contextType: 'brief',
-    }).catch((e) => e);
-
-    expect(err).toBeInstanceOf(AgentError);
-    expect((err as AgentError).code).toBe('AGENT_ERROR');
-  });
-
-  it('omits briefPath for attach-mode (existing brief, no mint)', async () => {
+  it('attaches through the artifact route and never mints a brief', async () => {
     const { calls } = stubBriefFlow();
 
     const result = await runAgent({
       ...BASE,
       message: 'follow up',
-      contextType: 'brief',
       briefPath: 'existing-brief.md',
     });
 
-    expect(result.briefPath).toBeUndefined();
+    expect(result).not.toHaveProperty('briefPath');
+    expect(calls.some((c) => c.url.endsWith('/briefs'))).toBe(false);
     /**
      * Pelny URL, nie `endsWith('/threads')`: watki briefu przeniosly sie do
      * generycznej rodziny M36, a `runAgent` przez dwa wydania walil w martwe
@@ -362,8 +295,46 @@ describe('runAgent — brief create-mode', () => {
     expect(create?.url).toMatch(/\/artifacts\/brief\/existing-brief\.md\/threads$/);
   });
 
+  it('accepts contextType codebase_chat (the default value) together with briefPath', async () => {
+    const { calls } = stubBriefFlow();
+    await runAgent({ ...BASE, message: 'go', briefPath: 'a.md', contextType: 'codebase_chat' });
+    expect(calls.some((c) => /\/artifacts\/brief\/a\.md\/threads$/.test(c.url))).toBe(true);
+  });
+
+  it('[ac:ac-c4s-agent-msg-brief-claude4spec-brief] strips a leading .claude4spec/briefs/ — both spellings attach the same brief', async () => {
+    const urls: string[] = [];
+    for (const briefPath of ['drift.md', '.claude4spec/briefs/drift.md']) {
+      const { calls } = stubBriefFlow();
+      await runAgent({ ...BASE, message: 'go', briefPath });
+      urls.push(calls.find((c) => c.url.endsWith('/threads'))!.url);
+      vi.unstubAllGlobals();
+    }
+    expect(urls[0]).toMatch(/\/artifacts\/brief\/drift\.md\/threads$/);
+    expect(urls[1]).toBe(urls[0]);
+  });
+
+  it('a 404 BRIEF_NOT_FOUND from the attach route surfaces as NOT_FOUND, no turn', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        calls.push(url);
+        if (url.endsWith('/config')) return { status: 200, ok: true, json: async () => VALID_CONFIG };
+        return {
+          status: 404,
+          ok: false,
+          json: async () => ({ error: { code: 'BRIEF_NOT_FOUND', message: "brief 'nope.md' not found" } }),
+        };
+      }),
+    );
+    const err = await runAgent({ ...BASE, message: 'go', briefPath: 'nope.md' }).catch((e) => e);
+    expect(err).toBeInstanceOf(AgentError);
+    expect((err as AgentError).code).toBe('NOT_FOUND');
+    expect(calls.some((u) => u.endsWith('/ask'))).toBe(false);
+  });
+
   /**
-   * `c4s agent "<msg>" --ct brief --brief <path>` → runAgent({ contextType: 'brief', briefPath }).
+   * `c4s agent "<msg>" --brief <path>` → runAgent({ briefPath }).
    * Dwa wywolania, w tej kolejnosci: dowiazanie watku na ISTNIEJACYM briefie przez
    * generyczna rodzine M36, potem run-turn M05 na watku, ktory to dowiazanie zwrocilo.
    */
@@ -384,7 +355,6 @@ describe('runAgent — brief create-mode', () => {
     const result = await runAgent({
       ...BASE,
       message: 'follow up',
-      contextType: 'brief',
       briefPath: 'nested/existing-brief.md',
     });
 
@@ -409,7 +379,6 @@ describe('runAgent — brief create-mode', () => {
     const err = await runAgent({
       ...BASE,
       message: 'hi',
-      contextType: 'brief',
       briefPath: '../outside.md',
     }).catch((e) => e);
 

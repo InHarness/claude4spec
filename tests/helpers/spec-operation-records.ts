@@ -161,7 +161,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     cli: 'direct',
     mcp: 'n/a',
     rest: 'direct',
-    powody: { internal: 'tura wątku `brief` jest zakotwiczona w jednym artefakcie i pisze jego treść; powołanie kolejnego briefu nie jest czynnością autora briefu', mcp: 'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma' },
+    powody: { internal: 'agent zakłada brief pierwszym zapisem briefu z tytułem w swoim wątku, który przypina brief do tego wątku; osobna operacja zakładania dałaby brief bez wątku albo z cudzym', mcp: 'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma' },
     efekty: ['plik', 'db', 'ui-notify'],
     idempotencja: 'nie',
     opisTresci: 'dosłowny',
@@ -685,7 +685,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     opisTresci: 'n/d',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }],
     kodyBledow: ['VALIDATION'],
-    narzedzia: { internal: ['transagent-tools-list-briefs'] },
+    narzedzia: { internal: ['brief-tools-list-briefs'] },
   },
   {
     slug: 'list-entities',
@@ -1387,7 +1387,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'warunkowa',
     opisTresci: 'obydwa',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'destructive-declared' }, { id: 'operation-only-write' }],
-    kodyBledow: ['BRIEF_NOT_FOUND', 'BRIEF_CONFLICT', 'VALIDATION', 'INVALID_ARGUMENT', 'IMMUTABLE_FIELD', 'MISSING_TARGET', 'FIND_NOT_FOUND', 'MATCH_COUNT_MISMATCH', 'BRIEF_INVALID_FRONTMATTER'],
+    kodyBledow: ['BRIEF_NOT_FOUND', 'BRIEF_CONFLICT', 'VALIDATION', 'INVALID_ARGUMENT', 'IMMUTABLE_FIELD', 'MISSING_TARGET', 'MISSING_TITLE', 'FIND_NOT_FOUND', 'MATCH_COUNT_MISMATCH', 'BRIEF_INVALID_FRONTMATTER'],
     narzedzia: { internal: ['brief-tools-update-brief'] },
   },
   {

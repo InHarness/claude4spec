@@ -220,14 +220,14 @@ describe('the opening of the sub-thread (M66 4wjznbrz, 8icfbtzp)', () => {
       baseSha: 'a'.repeat(40),
       settings: {},
     });
-    const node: AgentNode = { type: 'context-agent', contextType: 'brief', args: { briefPath: 'b.md' }, prompt: 'Work.', result: RESULT_SCHEMA };
+    const node: AgentNode = { type: 'context-agent', contextType: 'codebase_chat', args: { briefPath: 'b.md' }, prompt: 'Work.', result: RESULT_SCHEMA };
     const openingOf = (n: AgentNode) => contextAgentSubthreadOpening(nodeFieldsAt({ description, file }, 'work', n));
     const { input, unsupportedArgs } = agentThreadOpening('wf-thread', RUN_ID, 'work', openingOf(node), { runPath: 'r1.json', node: 'work', path: 'work' }, 'P');
     expect(input).not.toHaveProperty('model');
     expect(input).not.toHaveProperty('effort');
     expect(input.thread).not.toHaveProperty('planMode');
     // M66 `8icfbtzp`: `args` keys map onto the `Wątek` column — `briefPath` ↔ `brief_path`.
-    expect(input.thread).toMatchObject({ contextType: 'brief', briefPath: 'b.md' });
+    expect(input.thread).toMatchObject({ contextType: 'codebase_chat', briefPath: 'b.md' });
     expect(unsupportedArgs).toEqual([]);
     const patchNode: AgentNode = {
       type: 'context-agent',

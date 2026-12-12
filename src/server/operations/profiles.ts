@@ -109,16 +109,16 @@ export interface ProfileDefinition {
    * 2.1.9 (M44 `3f5ej79s`) — whether the turn mounts `spec-skill-tools`. An
    * explicit column rather than a derivation from the admitted classes: the
    * read server (`skill-tools`) is inherited by every type unconditionally, the
-   * write server by none — `chat` and `patch` name it, `brief` (a release note,
-   * not agent instructions) and `ask` (a consultation answers, it does not
-   * write the project — M11 `6exnmup9`) do not.
+   * write server by none — `chat`, `patch` and `codebase_chat` name it (2.1.151:
+   * `code_reader` no longer does), `ask` (a consultation answers, it does not write the project — M11
+   * `6exnmup9`) does not.
    */
   readonly specSkillTools: boolean;
   /**
    * 2.1.18 (M44 `3f5ej79s`) — whether the turn mounts `transagent-tools`. Declared,
    * not derived from the `turn` class (see `McpServerSet.transagentTools`): `chat`
-   * and, 2.1.121 (M62 `m62ctxreg`), `code_reader`. Orchestration belongs to a
-   * top-level thread of those values alone.
+   * only (2.1.151, M62 `m62ctxreg`: `code_reader` lost it). Orchestration belongs
+   * to a top-level `chat` thread alone.
    */
   readonly transagentTools: boolean;
   /**
@@ -145,9 +145,14 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
     transagentTools: true,
     runTools: true,
   },
-  brief: {
-    operationClasses: new Set<OperationClass>(['read', 'brief']),
-    specSkillTools: false,
+  // 2.1.151 (M74 `t6h0l0p3`): `codebase_chat` replaces the retired value `brief`.
+  // `Klasy operacji: read, write, brief, peer` — `write` admits `update_skill_file`
+  // (`+ spec-skill-tools`), `brief` the brief operations, `peer` the consultation
+  // (`c4s-tools`). It founds no bankas (`transagent-tools` is not in the row) and
+  // orders no Runs. A peer turn narrows the classes to {`read`, `plan`, `brief`}.
+  codebase_chat: {
+    operationClasses: new Set<OperationClass>(['read', 'write', 'brief', 'peer']),
+    specSkillTools: true,
     transagentTools: false,
     runTools: false,
   },
@@ -177,10 +182,13 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
   // 2.1.121 (M62 `m62ctxreg`): `read, write, turn` and `+ transagent-tools` — a
   // change in the code only ends in a brief banka (`runTransagent`). A peer turn
   // loses `turn` through the same gate, so a consultation founds no banka.
+  // 2.1.151 (M62 `m62ctxreg`): `read` only — the light value of workflow nodes. No
+  // `spec-skill-tools`, no `transagent-tools`; skills, briefs and the code chat
+  // moved to `codebase_chat` (M74).
   code_reader: {
-    operationClasses: new Set<OperationClass>(['read', 'write', 'turn']),
-    specSkillTools: true,
-    transagentTools: true,
+    operationClasses: new Set<OperationClass>(['read']),
+    specSkillTools: false,
+    transagentTools: false,
     runTools: false,
   },
   // 2.1.103 (M65 `pj3hrslu`): `Klasy operacji: read` — a node thread reads the
@@ -255,7 +263,8 @@ export const KNOWN_PROFILES = Object.keys(PROFILES) as readonly ChatContextType[
 /**
  * 2.1.26 (M12 `ecawzsbr`) — the profile table of the `mcp` channel, CLOSED.
  *
- * Three rows (2.1.121: `brief` is not one of them — see the header), written out literally rather than derived from {@link PROFILES} or
+ * Three rows (2.1.151: `codebase_chat` is not one of them — the code chat lives
+ * only in a code project, and this module requires `pages`), written out literally rather than derived from {@link PROFILES} or
  * {@link KNOWN_PROFILES}: this table is not a mirror of the registry. A value the
  * registry knows and this table does not gets NO default branch — the external
  * mount refuses a connection naming it before exposing any catalog. Closing the
@@ -296,7 +305,8 @@ const MCP_CHANNEL_PROFILE_REQUIRES: Readonly<Record<McpChannelProfile, readonly 
 
 /**
  * 2.1.77 (M12 `ikg2bklu`) — the `mcp` table of ONE project. 2.1.121: three
- * profiles (`chat`, `ask`, `patch`); `brief` is never one of them. A connection
+ * profiles (`chat`, `ask`, `patch`); 2.1.151 (M12 `ecawzsbr`): `codebase_chat`
+ * is never one of them. A connection
  * naming a profile outside this list is refused at set-up, before any catalog
  * is exposed — the project's registry does not know the value.
  */

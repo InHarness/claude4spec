@@ -8,14 +8,22 @@ import { writeOutput } from '../output.js';
 import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registry.js';
 
 const USAGE =
-  'usage: c4s create-brief --body-file <path> [--spec <projectId> [--from <release>] --to <release> [--roots <ids>]] [--suffix <slug>] [--project <id>] [--workspace <name>]';
+  'usage: c4s create-brief [--body-file <path>] [--spec <projectId> [--from <release>] --to <release> [--roots <ids>]] [--suffix <slug>] [--project <id>] [--workspace <name>]';
 
 /**
- * `c4s create-brief` — mint a brief of a Codebase project whose body the
- * CALLER already wrote.
+ * `c4s create-brief` — mint a brief of a Codebase project, with the body the
+ * CALLER already wrote or with the heading only.
  *
  *   c4s create-brief --body-file <path> [--suffix <slug>]
  *   c4s create-brief --body-file <path> --spec <projectId> [--from <release>] --to <release> [--roots <ids>]
+ *   c4s create-brief [--spec <projectId> [--from <release>] --to <release> [--roots <ids>]]
+ *       && c4s agent "<msg>" --brief <briefPath>
+ *
+ * 2.1.151 (M11 `s1wqnvkb`): this is the ONLY way to found a brief from a
+ * terminal — `c4s agent` has no create-mode. Without `--body-file` the brief
+ * carries its heading only, and a C4S agent turn on it (`c4s agent "<msg>"
+ * --brief <briefPath>`) writes the content. Calling the command is the user's
+ * action and is itself the consent to the brief.
  *
  * 0.2.94. The command exists for one caller: an external coding agent that has
  * read the repository and the specification, knows what drifted, and needs a
@@ -36,7 +44,8 @@ const USAGE =
  * ## The body comes from a file, never from an argument
  *
  * Multi-line markdown full of backticks does not survive a shell, so
- * `--body-file` is the only source. Its readability is checked HERE, before the
+ * `--body-file` is the only source of a body; omitted, no `content` goes on the
+ * wire and the server writes the heading only. Its readability is checked HERE, before the
  * address is even resolved: a typo in a path should not cost a health-check and
  * should not be reported as though the server had an opinion about it.
  */
@@ -60,25 +69,29 @@ export async function runCreateBrief(args: ParsedArgs): Promise<void> {
   }
 
   const bodyFile = optionalString(args, 'body-file');
-  if (!bodyFile) {
+  if (args.flags.has('body-file') && !bodyFile) {
+    // Present but empty (`--body-file "$UNSET"`) is not "no body": a script
+    // meant to pass a file, so it is refused rather than silently ignored.
     throw new CliError(
       'INVALID_ARGUMENT',
-      '--body-file <path> is required: the brief body is read from a file, never from an argument',
+      '--body-file needs a path (got an empty value); omit the flag for a brief with the heading only',
       USAGE,
     );
   }
-  // Resolved before it is reported, so the message names the path that was
-  // actually looked for rather than the one that was typed.
-  const resolved = path.resolve(process.cwd(), bodyFile);
-  let content: string;
-  try {
-    content = fs.readFileSync(resolved, 'utf8');
-  } catch (err) {
-    throw new CliError(
-      'INVALID_ARGUMENT',
-      `--body-file is not readable: ${resolved} (${(err as NodeJS.ErrnoException).code ?? 'unknown error'})`,
-      'pass a path to a readable file holding the brief body',
-    );
+  let content: string | undefined;
+  if (bodyFile !== undefined) {
+    // Resolved before it is reported, so the message names the path that was
+    // actually looked for rather than the one that was typed.
+    const resolved = path.resolve(process.cwd(), bodyFile);
+    try {
+      content = fs.readFileSync(resolved, 'utf8');
+    } catch (err) {
+      throw new CliError(
+        'INVALID_ARGUMENT',
+        `--body-file is not readable: ${resolved} (${(err as NodeJS.ErrnoException).code ?? 'unknown error'})`,
+        'pass a path to a readable file holding the brief body',
+      );
+    }
   }
 
   const suffix = optionalString(args, 'suffix');
@@ -95,7 +108,8 @@ export async function runCreateBrief(args: ParsedArgs): Promise<void> {
         };
 
   const created = (await delegatePost(args, '/briefs', {
-    content,
+    // Omitted `--body-file` = no `content` at all: the server writes the heading only.
+    ...(content === undefined ? {} : { content }),
     ...(origin === undefined ? {} : { origin }),
     ...(suffix === undefined ? {} : { suffix }),
   })) as { path: string; hash: string };

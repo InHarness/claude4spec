@@ -186,11 +186,13 @@ describe('M61 / M44 — the context-type registry of a Codebase project (2.1.89)
   // ASSUMPTION:codebase-registry-two-values
   // 2.1.121 (M21 `m21ctxreg`): the Codebase type carries `briefs`, and the `brief` row
   // requires `code-root` — a brief thread lives in the code project (`Wejście: —`).
-  it('[section:k3gkrn09] [section:m21ctxreg] the registry of a Codebase project has `brief`, `code_reader` and the loop-only `brief_implementation`', () => {
-    expect(contextTypesFor(codebaseCaps())).toEqual(['brief', 'code_reader', 'brief_implementation']);
-    expect(projectContextTypeRows(codebaseCaps()).map((r) => r.value)).toEqual(['brief', 'code_reader', 'brief_implementation']);
-    // Only `code_reader` can be opened by a person: `brief_implementation` has no entry point.
-    expect(projectContextTypeRows(codebaseCaps()).filter((r) => r.entry.length > 0).map((r) => r.value)).toEqual(['code_reader']);
+  // 2.1.151 (M44 `3f5ej79s`, M74 `t6h0l0p3`): `codebase_chat` replaces `brief` and is the
+  // default and consultation value; `code_reader` is the light value of workflow nodes.
+  it('[ac:ac-rejestr-projektu-typu-codebase-ma-dok] [section:k3gkrn09] [section:t6h0l0p3] the registry of a Codebase project has `code_reader`, `codebase_chat` and `brief_implementation`', () => {
+    expect([...contextTypesFor(codebaseCaps())].sort()).toEqual(['brief_implementation', 'code_reader', 'codebase_chat']);
+    expect(contextTypesFor(codebaseCaps())).not.toContain('brief');
+    // Only `codebase_chat` can be opened by a person: the other two have no entry point.
+    expect(projectContextTypeRows(codebaseCaps()).filter((r) => r.entry.length > 0).map((r) => r.value)).toEqual(['codebase_chat']);
     // The start-up invariants hold for every host type, Codebase included.
     expect(() => validateContextTypeRegistry(HOST_PROJECT_TYPE_ENTRIES)).not.toThrow();
   });
@@ -229,21 +231,35 @@ describe('M61 / M44 — the context-type registry of a Codebase project (2.1.89)
       fs.rmSync(dir, { recursive: true, force: true });
     });
 
-    it('[ac:ac-watek-zalozony-bez-wskazania-typu-kon] a thread founded without a context type in a Codebase project gets `code_reader`', async () => {
-      expect(defaultContextType(codebaseCaps())).toBe('code_reader');
+    it('[ac:ac-watek-zalozony-bez-wskazania-typu-kon] a thread founded without a context type in a Codebase project gets `codebase_chat`', async () => {
+      expect(defaultContextType(codebaseCaps())).toBe('codebase_chat');
 
       // POST /api/threads without `context_type`.
       const created = await request(app()).post('/api/threads').send({ title: 'question' });
       expect(created.status).toBe(201);
-      expect(created.body.data.contextType).toBe('code_reader');
-      expect(chat.getThreadMeta(created.body.data.id)?.contextType).toBe('code_reader');
+      expect(created.body.data.contextType).toBe('codebase_chat');
+      expect(chat.getThreadMeta(created.body.data.id)?.contextType).toBe('codebase_chat');
 
       // POST /api/chat without `threadId` founds the thread on the same value.
       const turn = await request(app()).post('/api/chat').send({ prompt: 'where is main?' });
       expect(turn.status).toBe(200);
       expect(rig.turns).toBe(1);
       const rows = db.prepare('SELECT context_type FROM chat_thread ORDER BY rowid').all() as Array<{ context_type: string }>;
-      expect(rows.map((r) => r.context_type)).toEqual(['code_reader', 'code_reader']);
+      expect(rows.map((r) => r.context_type)).toEqual(['codebase_chat', 'codebase_chat']);
+    });
+
+    it('[ac:ac-post-api-threads-z-wartoscia-bez-wejscia] POST /api/threads with a value without `Wejście: nowy wątek` is 400 VALIDATION', async () => {
+      for (const value of ['code_reader', 'brief_implementation', 'brief']) {
+        const res = await request(app()).post('/api/threads').send({ title: 'x', context_type: value });
+        expect(res.status, value).toBe(400);
+        expect(res.body.error.code, value).toBe('VALIDATION');
+      }
+    });
+
+    it('[ac:ac-konsultacja-projektu-codebase-biegnie] a consultation of a Codebase project runs in `codebase_chat`', async () => {
+      const created = await request(app()).post('/api/threads').send({ title: 'peer', entry: 'consultation' });
+      expect(created.status).toBe(201);
+      expect(created.body.data.contextType).toBe('codebase_chat');
     });
   });
 });

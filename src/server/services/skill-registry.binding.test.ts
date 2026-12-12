@@ -55,7 +55,7 @@ describe('the turn binding skill (M37 m37attach, 2.1.121)', () => {
         source: 'writing-style',
       });
     }
-    for (const ct of ['brief', 'code_reader', 'brief_implementation'] as const) {
+    for (const ct of ['codebase_chat', 'code_reader', 'brief_implementation'] as const) {
       expect(CONTEXT_TYPE_REGISTRY[ct].bindingSkill.kind, ct).toBe('none');
       expect(resolver.resolveForContext(ct).bindingSkill, ct).toBeNull();
     }
@@ -74,37 +74,40 @@ describe('the turn binding skill (M37 m37attach, 2.1.121)', () => {
     writeStyle(stylesRoot, 'house-style');
     writeConfig(dir, 'house-style');
     const registry = SkillRegistry.load([{ dir: stylesRoot, source: 'user' }]);
-    // 2.1.122 (M37 `fgehgc8h`): the one host entry is M21's `brief-authoring`, bound by the `brief` row.
+    // 2.1.122 (M37 `fgehgc8h`): the one host entry is M21's `brief-authoring`. 2.1.151 (M74
+    // `t6h0l0p3`): no row of the registry binds it any more (`codebase_chat` declares `—`),
+    // so the host-skill source is exercised through a rig declaration.
     registerBriefAuthoringSkill(registry);
-    const declOf: BindingSkillDeclOf = (ct) => CONTEXT_TYPE_REGISTRY[ct]?.bindingSkill;
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.bindingSkill.kind).toBe('none');
+    const declOf: BindingSkillDeclOf = (ct) =>
+      ct === 'codebase_chat' ? { kind: 'host-skill', slug: BRIEF_AUTHORING_SKILL_SLUG } : CONTEXT_TYPE_REGISTRY[ct]?.bindingSkill;
     const resolver = new SkillResolver(registry, dir, undefined, declOf);
 
-    expect(CONTEXT_TYPE_REGISTRY.brief.bindingSkill).toEqual({ kind: 'host-skill', slug: BRIEF_AUTHORING_SKILL_SLUG });
-    expect(resolver.resolveForContext('brief').bindingSkill).toEqual({
+    expect(resolver.resolveForContext('codebase_chat').bindingSkill).toEqual({
       slug: BRIEF_AUTHORING_SKILL_SLUG,
       title: BRIEF_AUTHORING_SKILL.title,
       source: 'host-skill',
     });
     // Config null changes nothing for a host-skill row.
     writeConfig(dir, null);
-    expect(resolver.resolveForContext('brief').bindingSkill?.slug).toBe(BRIEF_AUTHORING_SKILL_SLUG);
+    expect(resolver.resolveForContext('codebase_chat').bindingSkill?.slug).toBe(BRIEF_AUTHORING_SKILL_SLUG);
   });
 
   it('[section:hobladq2] a host skill the registry does not hold does not resolve: no binding skill', () => {
     const registry = SkillRegistry.load([]);
     const resolver = new SkillResolver(registry, dir, undefined, () => ({ kind: 'host-skill', slug: 'brief-authoring' }));
-    expect(resolver.resolveForContext('brief').bindingSkill).toBeNull();
+    expect(resolver.resolveForContext('codebase_chat').bindingSkill).toBeNull();
   });
 
   it('[ac:ac-skill-wskazany-jako-wiazacy-w-bloku-b] the skill named as binding is not a row of the listing of the same turn', () => {
     const registry = SkillRegistry.load([]);
     registerBriefAuthoringSkill(registry);
-    const plain = new SkillResolver(registry, dir, undefined, () => ({ kind: 'none', reason: 'rig: no binding declaration' }));
-    // Without a binding declaration the host entry is an ordinary listing row …
-    expect(plain.resolveForContext('brief').listing.map((e) => e.slug)).toEqual([BRIEF_AUTHORING_SKILL_SLUG]);
-    // … and once the row names it as binding, it leaves the listing.
-    const bound = new SkillResolver(registry, dir);
-    const { listing, bindingSkill } = bound.resolveForContext('brief');
+    // The `codebase_chat` row declares no binding skill (2.1.151), so the host entry is an ordinary listing row …
+    const plain = new SkillResolver(registry, dir);
+    expect(plain.resolveForContext('codebase_chat').listing.map((e) => e.slug)).toEqual([BRIEF_AUTHORING_SKILL_SLUG]);
+    // … and once a row (rig) names it as binding, it leaves the listing.
+    const bound = new SkillResolver(registry, dir, undefined, () => ({ kind: 'host-skill', slug: BRIEF_AUTHORING_SKILL_SLUG }));
+    const { listing, bindingSkill } = bound.resolveForContext('codebase_chat');
     expect(bindingSkill?.slug).toBe(BRIEF_AUTHORING_SKILL_SLUG);
     expect(listing.map((e) => e.slug)).not.toContain(BRIEF_AUTHORING_SKILL_SLUG);
     // Discovery, not access: the whole-registry listing still names it.
@@ -118,7 +121,7 @@ describe('the turn binding skill (M37 m37attach, 2.1.121)', () => {
     const style = { slug: 'house-style', title: 'house-style title' };
     expect(listSkills(resolver)).toEqual({ listing: [], writingStyle: style });
     expect(listSkills(resolver, 'chat')).toEqual({ listing: [], writingStyle: style });
-    expect(listSkills(resolver, 'brief')).toEqual({ listing: [], writingStyle: style });
+    expect(listSkills(resolver, 'codebase_chat')).toEqual({ listing: [], writingStyle: style });
   });
 });
 

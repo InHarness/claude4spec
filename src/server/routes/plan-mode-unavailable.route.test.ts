@@ -138,7 +138,7 @@ describe('plan mode refused for posture `niedostępna` (2.1.89)', () => {
     const c = chat.createThread('chat', { contextType: 'chat' });
     const a = chat.createThread('ask', { contextType: 'ask' });
     const r = chat.createThread('reader', { contextType: 'code_reader' });
-    const list = await request(app(['chat', 'brief', 'patch', 'ask', 'code_reader'])).get('/api/threads');
+    const list = await request(app(['chat', 'patch', 'ask', 'code_reader'])).get('/api/threads');
     expect(list.status).toBe(200);
     const rows = (list.body.data.threads ?? list.body.data) as ChatThread[];
     const posture = (id: string) => rows.find((t) => t.id === id)?.planPosture;

@@ -154,8 +154,10 @@ describe('M36 artifactRegistry — keyed by root kind (2.1.8)', () => {
 
     // The binding matrix (m36bind01).
     expect(artifactRegistry.briefs).toEqual({
-      binding: { mode: 'anchor', contextType: 'brief', threadColumn: 'brief_path' },
-      danglingPolicy: 'invariant-banner',
+      // 2.1.151 (`m36bind01`, M74 `t6h0l0p3`): briefs bind `attach` to `codebase_chat` threads
+      // (brief_path nullable) and degrade gracefully when the file is gone.
+      binding: { mode: 'attach', contextType: 'codebase_chat', threadColumn: 'brief_path' },
+      danglingPolicy: 'graceful-degrade',
     });
     expect(artifactRegistry.patches).toEqual({
       binding: { mode: 'anchor', contextType: 'patch', threadColumn: 'patch_path' },
@@ -257,7 +259,7 @@ describe('M36 binding matrix supplies the address, M43 shapes the parameter (2.1
     }
     // The shape follows the OWNER's declaration, not the matrix's anchor /
     // attach mode: patch (anchor, no declaration) keeps the optional default;
-    // brief (anchor) and plan (attach) are absent only because their owners —
+    // brief and plan (both attach) are absent only because their owners —
     // M21 (2.1.14) and M10 — declare isolation.
     expect(Object.keys(OWNER_THREAD_ISOLATION).sort()).toEqual(['brief', 'plan']);
     expect(artifactAddressingShape('brief', 'internal')).toBe('absent');

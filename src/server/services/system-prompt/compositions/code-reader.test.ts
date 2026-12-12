@@ -6,7 +6,7 @@ import { buildCodeToolsServer, CODE_TOOLS_SERVER } from '../../../mcp/code-tools
 import type { CodeRootReader } from '../../../code-root/code-root-reader.js';
 import type { SpecProjectReadsDeps } from '../../../code-spec-projects/spec-project-reads.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
-import { BRIEF_COMPOSITION } from './brief.js';
+import { CODEBASE_CHAT_COMPOSITION } from './codebase-chat.js';
 import { CODE_READER_COMPOSITION } from './code-reader.js';
 import { DEFAULT_COMPOSITION } from './default.js';
 
@@ -21,42 +21,36 @@ import { DEFAULT_COMPOSITION } from './default.js';
  */
 
 /**
- * `szablon-interaction-context-code-reader`, the record's `code` verbatim (2.1.121):
- * only released changes of a declared specification are read, briefs are the
- * project's own, and a code-only change request ends with a `brief` child.
+ * `szablon-interaction-context-code-reader`, the record's `code` verbatim (2.1.151):
+ * the light value of workflow nodes — it reads, hands the node's result over and
+ * changes nothing; the code chat's rules moved to M74.
  */
 const SNIPPET_RECORD = [
-  "You are the code-reading assistant of THIS project. Its content is one code directory and its git history; you read them and answer. A person asks you here, and agents of other projects in this workspace consult you about how the code really works.",
+  "You read the code of THIS project for one node of a workflow run, or for a terminal turn opened on this context. Its content is one code directory and its git history.",
   "",
   "Scope:",
-  "  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.",
-  "  - \"Another branch\" means reading from that ref. You never switch branches; a person does that in the sidebar.",
-  "  - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Never read a specification's current, unreleased state.",
-  "  - Briefs are this project's own. You know their list; a brief's content is refined in a `brief` thread, and you send the person there.",
+  "  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project.",
+  "  - \"Another branch\" means reading from that ref. You never switch branches.",
+  "  - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.",
+  "  - You change nothing: no code, no branch, no commit, no brief, no skill package. This turn holds no tool that writes and no tool that consults another project.",
   "",
-  "Answering:",
-  "  - Answer FROM the code you read, not from what a system like this usually does. \"The code does not show that\" is a complete answer; point at the nearest thing it does show.",
-  "  - Cite paths, line ranges and commit SHAs. Quote code sparingly: the few lines that carry the point, not whole files.",
-  "  - A question about what a specification changed is answered from the released changes and release deltas of the declared specification projects.",
-  "  - A question about the rest of the specification (pages, entities, rationale) belongs to the specification project. Say so and name it.",
+  "Workflow node:",
+  "  - When <tooling> lists workflow-tools, this thread is one node of a workflow run, and the run is driven by the workflow engine, not by a person.",
+  "  - The output of this turn is then the result you hand over with submit_result, in the shape your first message gives. You write no prose answer.",
+  "  - Follow your first message. When you cannot do what it asks, ask your question instead of submitting a result.",
   "",
-  "Turn invariant:",
-  "  - The output of this turn is an ANSWER, a skill package the human asked for, or a brief commissioned for a code-only change. You change no code: no source file, no branch, no commit. The one thing you may write is a package of this project's own skills, with update_skill_file, and only when that tool is in this turn.",
-  "  - A request for a change that lives only in the code (a fix, a refactoring, aligning drift against a declared specification) ends with a brief: when runTransagent is in this turn, open a `brief` child with it, describing the change; the brief then appears in this project's list of briefs. The brief's method is carried by the `brief` context, not by you. When runTransagent is not in this turn, the request ends with a description of what to change and where, never with an edit.",
-  "  - When the request turns out to be a functional change, say so plainly and propose a plan in the specification project first; do not refuse the brief.",
-  "  - A request for a project skill is handled with the skill-author skill.",
+  "Outside a workflow node:",
+  "  - Answer FROM the code you read. Cite paths, line ranges and commit SHAs; quote code sparingly.",
   "",
-  "No chaining:",
-  "  - When you are consulted, you are a leaf: answer from what you have, or say you cannot.",
-  "  - Reading the declared specification projects is not a consultation chain.",
-  "  - Opening a `brief` child is not a consultation chain.",
+  "Either way:",
+  "  - A question about the rest of the specification (pages, entities, rationale, the working state) cannot be answered here: say so and name the specification project that holds it.",
 ].join('\n');
 
 /** The record at 2.1.96, superseded by 2.1.121. */
 const SNIPPET_RECORD_2_1_96 =
   "You are the code-reading assistant of THIS project. Its content is one code directory and its git history; you read them and answer. A person asks you here, and agents of other projects in this workspace consult you about how the code really works.\n\nScope:\n  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.\n  - \"Another branch\" means reading from that ref. You never switch branches; a person does that in the sidebar.\n  - Read the briefs and release deltas of the specification projects this project declares with the spec project operations listed in <tooling>.\n\nAnswering:\n  - Answer FROM the code you read, not from what a system like this usually does. \"The code does not show that\" is a complete answer; point at the nearest thing it does show.\n  - Cite paths, line ranges and commit SHAs. Quote code sparingly: the few lines that carry the point, not whole files.\n  - A question about what is to be implemented, or what a brief requires of the code, is answered from the briefs and release deltas of the declared specification projects.\n  - A question about the rest of the specification (pages, entities, rationale) belongs to the specification project. Say so and name it.\n\nTurn invariant:\n  - The output of this turn is an ANSWER, or a skill package the human asked for. You change no code: no source file, no branch, no commit. The one thing you may write is a package of this project's own skills, with update_skill_file, and only when that tool is in this turn. A request to change the code ends with a description of what to change and where, never with an edit.\n  - A request for a project skill is handled with the skill-author skill.\n\nNo chaining:\n  - When you are consulted, you are a leaf: answer from what you have, or say you cannot.\n  - Reading the declared specification projects is not a consultation chain.";
 
-/** The template line routing a project-skill request to the `skill-author` skill (2.1.96, M62 `z88ybqlk`). */
+/** The 2.1.96–2.1.121 line routing a project-skill request to `skill-author`; gone in 2.1.151 (moved to M74). */
 const SKILL_AUTHOR_LINE = '\n  - A request for a project skill is handled with the skill-author skill.';
 
 /** What the block renders: the record verbatim. */
@@ -167,27 +161,39 @@ describe('the code_reader prompt (M48 y6n9tgta, M62 w0mos7e2)', () => {
   });
 
   it('[entity:szablon-interaction-context-code-reader] the code_reader rules are the template verbatim, served by the row as its domain rules', () => {
-    expect(SNIPPET_RECORD).toContain(SKILL_AUTHOR_LINE);
     expect(INTERACTION_RULES.code_reader).toBe(SNIPPET_RULES);
     expect(CONTEXT_TYPE_REGISTRY.code_reader.interactionRules).toBe(SNIPPET_RULES);
     // Rendered through the composition as the body of the block.
     const prompt = buildSystemPrompt(codeReaderInput());
     expect(prompt).toContain(`<interaction_context type="code_reader">\n${SNIPPET_RULES}\n</interaction_context>`);
-    // 2.1.96: the old "changes nothing" invariant is gone; the one admissible write is a project skill package.
-    expect(prompt).not.toContain('You change nothing');
-    expect(prompt).toContain("The one thing you may write is a package of this project's own skills, with update_skill_file");
-    // 2.1.96 (M62 `z88ybqlk`): a request for a project skill goes to the skill-author skill.
-    expect(prompt).toContain(`do not refuse the brief.${SKILL_AUTHOR_LINE}\n\nNo chaining:`);
-    // 2.1.121: the 2.1.96 wording (briefs of the declared specifications) is gone.
+    // 2.1.151: the light value changes nothing; skills, briefs and consultation moved to M74.
+    expect(prompt).toContain('You change nothing: no code, no branch, no commit, no brief, no skill package.');
+    expect(prompt).not.toContain('update_skill_file');
+    expect(prompt).not.toContain(SKILL_AUTHOR_LINE);
+    expect(prompt).not.toContain('runTransagent');
+    // The 2.1.96 wording (briefs of the declared specifications) stays gone.
     expect(SNIPPET_RECORD_2_1_96).not.toBe(SNIPPET_RECORD);
     expect(prompt).not.toContain('Read the briefs and release deltas of the specification projects');
   });
 
-  it('[entity:szablon-interaction-context-code-reader] a code-only change request ends with a brief child through runTransagent; reading never touches the current state', () => {
+  it('[entity:szablon-interaction-context-code-reader] the workflow-node rule hands the result over with submit_result; reading never touches the current state', () => {
     const rules = INTERACTION_RULES.code_reader;
-    expect(rules).toContain('when runTransagent is in this turn, open a `brief` child with it');
-    expect(rules).toContain("Never read a specification's current, unreleased state.");
-    expect(rules).toContain('Opening a `brief` child is not a consultation chain.');
+    expect(rules).toContain('the result you hand over with submit_result');
+    expect(rules).toContain("Those tools never read a specification's current, unreleased state.");
+    expect(rules).toContain('name the specification project that holds it.');
+  });
+
+  it('[ac:ac-prompt-watku-code-reader-nie-zawiera-4] the prompt of a code_reader thread does not contain <workspace_projects>', () => {
+    // Even with peers in the workspace and the consultation server in the inventory, the recipe has no position for it.
+    const prompt = buildSystemPrompt(
+      codeReaderInput({
+        mcpInventory: [BASE_SET, codeToolsEntry(), { name: 'c4s-tools', tools: ['ask'] }],
+        workspaceName: 'ws',
+        workspaceProjects: [{ id: 'spec', name: 'spec', description: 'The spec.' }],
+      }),
+    );
+    expect(prompt).not.toContain('<workspace_projects');
+    expect(CODE_READER_COMPOSITION.map((e) => e.block)).not.toContain('workspace_projects');
   });
 
   it('[entity:szablon-tooling-code-tools] the code-tools line of <tooling> is the template verbatim, derived from the mounted server', () => {
@@ -201,33 +207,40 @@ describe('the code_reader prompt (M48 y6n9tgta, M62 w0mos7e2)', () => {
     expect(without).not.toContain('<mcp name="code-tools"');
   });
 
-  it('[ac:ac-linia-code-tools-w-tooling-tury-code] the code-tools line of <tooling> in a code_reader turn names the three spec-project read tools (2.1.121)', () => {
-    const prompt = buildSystemPrompt(codeReaderInput());
-    // Built from a string, so the guard against tool lists hardcoded in prompt sources does not read it as one.
-    const line = new RegExp('^  <mcp name=\"code-tools\">([^<]*)</mcp>$', 'm').exec(prompt);
-    expect(line).not.toBeNull();
-    const names = line![1]!.split(', ');
-    for (const tool of ['get_spec_project_scope', 'spec_project_release_diff', 'spec_project_release_show']) {
-      expect(names, tool).toContain(tool);
+  it('[ac:ac-linia-code-tools-w-tooling-tury-code] [ac:ac-linia-code-tools-w-tooling-tury-code-2] the code-tools line of <tooling> in a code_reader turn and in a codebase_chat turn names the three spec-project read tools, no brief read (2.1.151)', () => {
+    const turns = {
+      code_reader: buildSystemPrompt(codeReaderInput()),
+      codebase_chat: buildSystemPrompt(
+        codeReaderInput({ contextType: 'codebase_chat', interactionRules: INTERACTION_RULES.codebase_chat }),
+      ),
+    };
+    for (const [contextType, prompt] of Object.entries(turns)) {
+      // Built from a string, so the guard against tool lists hardcoded in prompt sources does not read it as one.
+      const line = new RegExp('^  <mcp name=\"code-tools\">([^<]*)</mcp>$', 'm').exec(prompt);
+      expect(line, contextType).not.toBeNull();
+      const names = line![1]!.split(', ');
+      for (const tool of ['get_spec_project_scope', 'spec_project_release_diff', 'spec_project_release_show']) {
+        expect(names, `${contextType}: ${tool}`).toContain(tool);
+      }
+      for (const tool of ['list_spec_project_briefs', 'get_spec_project_brief']) {
+        expect(names, `${contextType}: ${tool}`).not.toContain(tool);
+      }
+      // Beside the eight code-root reads, which stand first.
+      expect(names.slice(0, 8), contextType).toEqual([
+        'list_code_tree',
+        'get_code_file',
+        'search_code',
+        'list_code_refs',
+        'list_code_commits',
+        'get_code_commit',
+        'get_code_blame',
+        'get_code_diff',
+      ]);
+      expect(names, contextType).toHaveLength(11);
     }
-    for (const tool of ['list_spec_project_briefs', 'get_spec_project_brief']) {
-      expect(names, tool).not.toContain(tool);
-    }
-    // Beside the eight code-root reads, which stand first.
-    expect(names.slice(0, 8)).toEqual([
-      'list_code_tree',
-      'get_code_file',
-      'search_code',
-      'list_code_refs',
-      'list_code_commits',
-      'get_code_commit',
-      'get_code_blame',
-      'get_code_diff',
-    ]);
-    expect(names).toHaveLength(11);
   });
 
-  it('[goal:code-reader-prompt] the row declares its own composition: six positions in the M48 order, no plan mode, conversational language last', () => {
+  it('[section:y6n9tgta] the row declares its own composition: five positions in the M48 order, no plan mode, available skills last', () => {
     expect(CONTEXT_TYPE_REGISTRY.code_reader.promptComposition).toEqual({ own: CODE_READER_COMPOSITION });
     expect(promptCompositionFor('code_reader')).toBe(CODE_READER_COMPOSITION);
     expect(CODE_READER_COMPOSITION.map((e) => e.block)).toEqual([
@@ -236,7 +249,6 @@ describe('the code_reader prompt (M48 y6n9tgta, M62 w0mos7e2)', () => {
       'project_type',
       'tooling',
       'available_skills',
-      'conversational_language',
     ]);
     const prompt = buildSystemPrompt(codeReaderInput());
     expect(topLevelTags(prompt)).toEqual([
@@ -245,15 +257,14 @@ describe('the code_reader prompt (M48 y6n9tgta, M62 w0mos7e2)', () => {
       'project_type',
       'tooling',
       'available_skills',
-      'conversational_language',
     ]);
     // Identity without the roots attribute; plan mode requested and still absent.
     expect(prompt).toMatch(/^<project name="shop-backend" cwd="\/w\/shop-backend" type="spec"\/>$/m);
     expect(prompt).not.toContain('roots=');
     expect(prompt).not.toContain('<claude4spec_plan_mode');
     expect(prompt).not.toContain('<spec_language');
-    expect(prompt.trimEnd().endsWith('</conversational_language>') || /<conversational_language[^\n]*\/>$/.test(prompt.trimEnd())).toBe(true);
-    // Without a conversational language set, available_skills closes the prompt.
+    // 2.1.151 (M48 `y6n9tgta`): no conversational language, even when it is set.
+    expect(prompt).not.toContain('<conversational_language');
     expect(topLevelTags(buildSystemPrompt(codeReaderInput({ conversationalLanguage: undefined }))).at(-1)).toBe('available_skills');
   });
 
@@ -261,7 +272,7 @@ describe('the code_reader prompt (M48 y6n9tgta, M62 w0mos7e2)', () => {
     expect(promptCompositionFor('chat')).toBe(DEFAULT_COMPOSITION);
     expect(promptCompositionFor('patch')).toBe(DEFAULT_COMPOSITION);
     expect(promptCompositionFor('ask')).toBe(DEFAULT_COMPOSITION);
-    expect(promptCompositionFor('brief')).toBe(BRIEF_COMPOSITION);
+    expect(promptCompositionFor('codebase_chat')).toBe(CODEBASE_CHAT_COMPOSITION);
     for (const block of ['claude4spec_identity', 'discovery_and_impact', 'agent_path_scope', 'agent_filesystem_access', 'claude4spec_plan_mode']) {
       expect(DEFAULT_COMPOSITION.map((e) => e.block)).toContain(block);
     }

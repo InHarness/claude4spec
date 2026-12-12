@@ -86,8 +86,9 @@ Nothing else, in this order:
 ${composePart('parts/reading-sweep.md')}`,
   /**
    * Every context the parent can be asking a "where does this live" question
-   * in. `brief` is deliberately absent: a brief turn explores a historical
-   * release diff, not the current spec, and that is `diff-explore`'s job.
+   * in. The code contexts (`code_reader`, `codebase_chat`) are deliberately
+   * absent: they read a codebase and released spec changes, not the current
+   * spec's pages, so there is no "where does this live" sweep for the scout.
    */
   contextTypes: ['chat', 'patch', 'ask'],
   /**

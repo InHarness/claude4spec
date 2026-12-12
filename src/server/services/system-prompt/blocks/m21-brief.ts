@@ -1,24 +1,28 @@
 import type { Brief } from '../../../../shared/entities.js';
 import type { Root } from '../../../../shared/types.js';
-import { attrs } from '../glue.js';
+import { attrs, hasServer } from '../glue.js';
 import type { PromptBlock } from '../types.js';
-import type { BindingSkillScopeContribution } from './m37-skills.js';
 
 /* M21 — Briefs: the brief-tools surface, the brief's root scope and the brief
- * itself. Rendered only where a brief is pinned; which composition carries them
- * is the brief context type's own decision (see `compositions/brief.ts`). */
+ * itself. 2.1.151 (M21 `syy0wxra`): conditional positions of the `codebase_chat`
+ * composition (`compositions/codebase-chat.ts`, M48 `dkw9n1cn`) — the contract
+ * stands when `brief-tools` is registered, the scope and the current brief only in
+ * a thread with a pinned brief. */
 
 /**
  * M21: usage contract for the `brief-tools` MCP server.
- * Mounted only when this chat thread has `context_type='brief'`. The editorial
- * doctrine is split in two: the genre's domain rules arrive in
- * `<interaction_context type="brief">` (M21), the methodology (2.1.121) in the
- * host skill `brief-authoring`, named by `<binding_skill>`. This block is
+ * 2.1.151 (M21 `i0w83n73`): mounted on every `codebase_chat` thread, with a
+ * pinned brief or without one (M74 `t6h0l0p3`), so the block stands whenever
+ * the server is registered — it also says how a thread without a brief founds one. The editorial doctrine is split in two:
+ * the mode's rules arrive in `<interaction_context type="codebase_chat">` (M74), the methodology (2.1.121) in the
+ * host skill `brief-authoring`, listed in `<available_skills>` (2.1.151). This block is
  * neither — it describes the tool surface, so the agent knows what is callable
  * in this thread. Template `szablon-brief-tools-usage`.
  */
 const BRIEF_TOOLS_USAGE = `<brief_tools_usage>
-brief-tools is scoped automatically to this brief — there is no path parameter, and no way to reach another brief from this thread.
+brief-tools is scoped automatically to the brief of THIS thread — there is no path parameter, and no way to edit another brief from this thread.
+  - Thread with no brief yet: your first update_brief FOUNDS one. Pass \`title\` (the brief's heading) with \`action\` + \`content\`; the brief is created without \`origin\` and attached to this thread, and the answer carries its \`briefPath\`. Without \`title\` → MISSING_TITLE, nothing is created. get_brief in such a thread → BRIEF_NOT_FOUND.
+  - list_briefs — the briefs of this project, { path, title, origin?, implemented, generatedAt }, no content. Use it to turn a brief's name into its path; it does not attach a brief to this thread.
   - get_brief — the brief as { frontmatter, body, content, hash }.
   - update_brief — edits the body through EXACTLY ONE of two shapes:
       * \`textEdits\` — literal { find, replaceWith, expectedMatches? } substitutions over the whole body (omitted expectedMatches = exactly 1; overlapping matches refused). Prefer it for punctual changes.
@@ -26,7 +30,7 @@ brief-tools is scoped automatically to this brief — there is no path parameter
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a brief with \`origin\`, the narrative you built from the delta of its window and from the code.
       * the answer is { newHash, replacements?, warning? } — never your content back.
       * frontmatter is IMMUTABLE for you (type, origin, generated_at), and you never set \`implemented\` — that is a declaration made by whoever implemented the brief.
-      * expectedHash is REQUIRED: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION).
+      * expectedHash is REQUIRED on every edit of an existing brief: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION). Once the thread has a brief, \`title\` is refused.
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
 </brief_tools_usage>`;
@@ -99,24 +103,10 @@ function buildCurrentBrief(brief: Brief): string {
   ].join('\n');
 }
 
-/**
- * 2.1.121 (template `szablon-binding-skill`, M37 `hobladq2`) — M21's scope
- * sentence of `<binding_skill>`, for the source `skill hosta brief-authoring`:
- * what the brief methodology of the host binds. The frame is M37's; this is the
- * only line that differs from the other sources. The `brief` row names this
- * source in its `Wiążący skill` column; the package is registered by M21
- * (`services/brief-authoring-skill.ts`).
- */
-export const M21_BINDING_SKILL_SCOPE: BindingSkillScopeContribution = {
-  module: 'M21',
-  matches: (skill) => skill.source === 'host-skill' && skill.slug === 'brief-authoring',
-  lines: [
-    `This turn writes a brief, and the brief methodology of this application is BINDING on how you write it: how you partition the delta, how findings become a narrative, and which changes never become a unit of work. It is the same whatever writing style the specification uses.`,
-  ],
-};
-
 export const M21_PROMPT_BLOCKS: readonly PromptBlock[] = [
-  { name: 'brief_tools_usage', render: () => BRIEF_TOOLS_USAGE },
+  // Conditional (M21 `syy0wxra`, `i0w83n73`, M48 `dkw9n1cn` pos. 6): the contract
+  // stands whenever `brief-tools` is registered, a brief pinned or not.
+  { name: 'brief_tools_usage', render: (c) => (hasServer(c.mcpInventory, 'brief-tools') ? BRIEF_TOOLS_USAGE : null) },
   { name: 'brief_scope', render: (c) => (c.brief ? buildBriefScope(c.brief, c.roots) : null) },
   { name: 'current_brief', render: (c) => (c.brief ? buildCurrentBrief(c.brief) : null) },
 ];

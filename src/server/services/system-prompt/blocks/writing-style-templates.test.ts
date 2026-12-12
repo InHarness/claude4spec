@@ -51,12 +51,13 @@ const BINDING_SKILL_STYLE_TEMPLATE = (slug: string, title: string): string =>
     '</binding_skill>',
   ].join('\n');
 
-/** The same template, source `skill hosta brief-authoring`: M21's scope sentence in the slot. */
-const BINDING_SKILL_BRIEF_TEMPLATE = (slug: string, title: string): string =>
+/**
+ * The same template, source `skill hosta <slug>` (2.1.151): no row names that
+ * source today, so no scope sentence fills the slot — the frame alone.
+ */
+const BINDING_SKILL_HOST_TEMPLATE = (slug: string, title: string): string =>
   [
     `<binding_skill slug="${slug}" title="${title}">`,
-    'This turn writes a brief, and the brief methodology of this application is BINDING on how you write it: how you partition the delta, how findings become a narrative, and which changes never become a unit of work. It is the same whatever writing style the specification uses.',
-    '',
     'You do not know its content yet, and this block does not summarise it.',
     `  1. Before your first tool call in this thread, call load_skill_file("${slug}") and read it.`,
     '  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.',
@@ -85,19 +86,18 @@ const FS_ACCESS_ENABLED = [
   '</agent_filesystem_access>',
 ].join('\n');
 
-describe('<binding_skill> — template (M37 `hobladq2`, M15 / M21 scope sentences, 2.1.121)', () => {
+describe('<binding_skill> — template (M37 `hobladq2`, M15 scope sentence, 2.1.121, 2.1.151)', () => {
   it('[entity:szablon-binding-skill] the block renders the template verbatim for the writing-style source, slug and title filled in', () => {
     const out = build({ contextType: 'chat', bindingSkill: STYLE });
     expect(block(out, 'binding_skill')).toBe(BINDING_SKILL_STYLE_TEMPLATE('house-style', 'House Style'));
   });
 
-  it('[entity:szablon-binding-skill] the block renders the template verbatim for the host-skill source brief-authoring — only the scope sentence differs', () => {
+  it('[entity:szablon-binding-skill] a host-skill source has no scope sentence today — the frame alone (2.1.151: M21\'s brief-authoring sentence is gone)', () => {
     const out = build({
-      contextType: 'brief',
-      brief: null,
+      contextType: 'chat',
       bindingSkill: { slug: 'brief-authoring', title: 'Brief authoring', source: 'host-skill' },
     });
-    expect(block(out, 'binding_skill')).toBe(BINDING_SKILL_BRIEF_TEMPLATE('brief-authoring', 'Brief authoring'));
+    expect(block(out, 'binding_skill')).toBe(BINDING_SKILL_HOST_TEMPLATE('brief-authoring', 'Brief authoring'));
   });
 
   it('[ac:ac-blok-project-writing-skill-zawiera-zd] the block carries the sentence excluding from the binding convention the packages in THIS project\'s skills root, pointing at skill-author and, for a writing-style package, at writing-style-author — in every value whose row names the writing style', () => {
@@ -135,16 +135,18 @@ describe('<agent_filesystem_access> — template (M05 L16, 2.1.9)', () => {
   });
 });
 
-describe('config.writingStyle === null in a brief thread (M15 edge cases)', () => {
-  it('[ac:ac-przy-config-writingstyle-null-watek-b] the brief thread keeps the full domain rules of its type (identity, tool whitelist, self-containment invariant) but gets no genre methodology — no <binding_skill> block', () => {
-    const out = build({ contextType: 'brief', brief: null, bindingSkill: null, interactionRules: INTERACTION_RULES.brief });
+describe('config.writingStyle === null in a codebase_chat thread (M15 edge cases)', () => {
+  it('[ac:ac-przy-config-writingstyle-null-watek-b] the codebase_chat thread keeps the full rules of its type (role, tool posture, the brief-authoring load rule) but gets no genre methodology — no <binding_skill> block', () => {
+    // 2.1.151 (M74 `t6h0l0p3`): a thread with a brief is a `codebase_chat` thread.
+    const out = build({ contextType: 'codebase_chat', brief: null, bindingSkill: null, interactionRules: INTERACTION_RULES.codebase_chat });
     const rules = block(out, 'interaction_context');
-    expect(rules).toContain('<interaction_context type="brief">');
-    expect(rules).toContain(INTERACTION_RULES.brief);
-    // Identity, whitelist, self-containment.
-    expect(rules).toContain('You are operating in BRIEF mode');
+    expect(rules).toContain('<interaction_context type="codebase_chat">');
+    expect(rules).toContain(INTERACTION_RULES.codebase_chat);
+    // Role, posture and the rule naming the brief methodology (2.1.151: the
+    // self-containment invariant travels in brief-authoring, not in the prompt).
+    expect(rules).toContain('You are the code assistant of THIS project.');
     expect(rules).toContain('You have NO plan tools and NO entity tools.');
-    expect(rules).toContain('THE SELF-CONTAINMENT INVARIANT');
+    expect(rules).toContain('load the brief-authoring skill with load_skill_file');
     // No methodology: no style to open, so no order to read one.
     expect(out).not.toContain('<binding_skill');
     expect(out).not.toContain('<project_writing_skill');

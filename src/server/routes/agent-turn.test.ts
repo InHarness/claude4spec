@@ -152,6 +152,7 @@ import {
 import { KEEPABLE_GROUPS } from '../services/context-types/row.js';
 import { abortChildTurns, runAgentTurn, type ActiveAdapter, type AgentTurnDeps, type AgentTurnInput } from './agent-turn.js';
 import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
+import { PROFILES, mcpServerSetForProfile } from '../operations/profiles.js';
 import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
 import { REMOTE_RUNS_BLOCK } from '../services/system-prompt/blocks/m55-runs.js';
 import type { RunnerHostStatus } from '../../shared/runner-hosts.js';
@@ -159,7 +160,7 @@ import { buildC4sToolsServer } from '../mcp/c4s-tools.js';
 import { createMcpServer, mcpTool } from '../plugin-runtime/index.js';
 import { z } from 'zod';
 import { CONTEXT_TYPE_REGISTRY } from '../services/chat-context.js';
-import { consultationContextType, validateContextTypeRegistry } from '../services/context-types/registry.js';
+import { consultationContextType, turnOperationClasses, validateContextTypeRegistry } from '../services/context-types/registry.js';
 import { ChatService } from '../services/chat.js';
 import { runMigrations } from '../db/migrate.js';
 import { TransagentDispatcher } from '../services/transagent-dispatcher.js';
@@ -584,7 +585,7 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
       ['chat', true, false],
       ['chat', false, false],
       ['chat', false, true],
-      ['brief', false, false],
+      ['codebase_chat', false, false],
       ['patch', true, true],
       ['ask', true, false],
     ] as const) {
@@ -595,7 +596,7 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
       const t = input.thread as unknown as { contextType: string; briefPath: string | null; patchPath: string | null; planMode: boolean };
       t.contextType = ct;
       t.planMode = planMode;
-      if (ct === 'brief') t.briefPath = 'b.md';
+      if (ct === 'codebase_chat') t.briefPath = 'b.md';
       if (ct === 'patch') t.patchPath = 'p.md';
 
       await runAgentTurn(deps, input);
@@ -676,7 +677,7 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
       ['chat', {}],
       ['ask', {}],
       ['patch', { patchPath: 'p.md' }],
-      ['brief', { briefPath: 'b.md' }],
+      ['codebase_chat', { briefPath: 'b.md' }],
     ] as const) {
       expect(CONTEXT_TYPE_REGISTRY[ct].subagent, ct).not.toBeNull();
       for (const flag of [true, false]) {
@@ -715,12 +716,12 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
    * 0.2.87 (M44): a brief thread holds no built-ins whatever the project flag says —
    * its content arrives through `get_brief`, so there is no path-traversal surface.
    */
-  it('[ac:ac-grupa-z-grupy-wbudowane-wiersza-jest] a group in the row\'s Grupy wbudowane is denied also with the project setting unchecked — brief denies the file, shell and web groups', async () => {
+  it('[ac:ac-grupa-z-grupy-wbudowane-wiersza-jest] a group in the row\'s Grupy wbudowane is denied also with the project setting unchecked — codebase_chat denies the file, shell and web groups', async () => {
     settle();
     hoisted.agent = { disableDirectFilesystemAccess: false };
     const { deps } = makeDeps();
     const input = makeInput();
-    (input.thread as unknown as { contextType: string; briefPath: string }).contextType = 'brief';
+    (input.thread as unknown as { contextType: string; briefPath: string }).contextType = 'codebase_chat';
     (input.thread as unknown as { contextType: string; briefPath: string }).briefPath = 'b.md';
 
     await runAgentTurn(deps, input);
@@ -738,7 +739,7 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
    * cannot weaken the posture.
    */
   it('[section:tr4ndisp] a banka turn denies the project groups ∪ its row\'s built-in groups ∪ its plan-mode preset', async () => {
-    const banka = (ct: 'chat' | 'brief', planMode: boolean) => {
+    const banka = (ct: 'chat' | 'codebase_chat', planMode: boolean) => {
       const input = makeInput();
       const t = input.thread as unknown as {
         id: string;
@@ -751,7 +752,7 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
       t.contextType = ct;
       t.planMode = planMode;
       t.parentThreadId = 'parent-1';
-      if (ct === 'brief') t.briefPath = 'b.md';
+      if (ct === 'codebase_chat') t.briefPath = 'b.md';
       return input;
     };
     const groupsOf = async (flag: boolean, input: AgentTurnInput) => {
@@ -768,19 +769,19 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
     expect(await groupsOf(true, banka('chat', false))).toEqual(['file-read', 'file-write', 'shell', ...NEVER_KEPT_GROUPS].sort());
     // Project ∪ plan preset — a set, no duplicates.
     expect(await groupsOf(true, banka('chat', true))).toEqual(['file-read', 'file-write', 'shell', ...NEVER_KEPT_GROUPS].sort());
-    // The row's `Grupy wbudowane` (brief: keeps only delegation) with the flag off.
-    expect(await groupsOf(false, banka('brief', false))).toEqual([...BRIEF_DENIED_GROUPS].sort());
+    // The row's `Grupy wbudowane` (codebase_chat: keeps only delegation) with the flag off.
+    expect(await groupsOf(false, banka('codebase_chat', false))).toEqual([...BRIEF_DENIED_GROUPS].sort());
   });
 
   it('[ac:ac-grupa-narzedzi-wbudowanych-odebrana-u] a built-in group denied by the project setting is denied in every value of the registry', async () => {
-    for (const ct of ['chat', 'brief', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
       settle();
       hoisted.agent = { disableDirectFilesystemAccess: true };
       const { deps } = makeDeps();
       const input = makeInput();
       const t = input.thread as unknown as { contextType: string; briefPath: string | null; patchPath: string | null };
       t.contextType = ct;
-      if (ct === 'brief') t.briefPath = 'b.md';
+      if (ct === 'codebase_chat') t.briefPath = 'b.md';
       if (ct === 'patch') t.patchPath = 'p.md';
       await runAgentTurn(deps, input);
       expect(turnDeniedGroups(hoisted.lastExecute), ct).toEqual(
@@ -1165,7 +1166,7 @@ describe('runAgentTurn — exclusive spawn and the built-in subagents (M45)', ()
     for (const [ct, opts] of [
       ['chat', {}],
       ['patch', { patchPath: 'p.md' }],
-      ['brief', { briefPath: 'b.md' }],
+      ['codebase_chat', { briefPath: 'b.md' }],
     ] as const) {
       const row = CONTEXT_TYPE_REGISTRY[ct] as unknown as { subagent: string | null; builtinGroups: 'none' | string[] };
       const declared = row.subagent;
@@ -1229,7 +1230,7 @@ describe('runAgentTurn — exclusive spawn and the built-in subagents (M45)', ()
   it('[ac:ac-deny-grupy-biegu-sa-aplikowane-na-wbu] the groups taken away in a run are intersected into the built-in subagents, as a floor that leaves MCP to the allow-list', async () => {
     for (const [ct, opts] of [
       ['chat', {}],
-      ['brief', { briefPath: 'b.md' }],
+      ['codebase_chat', { briefPath: 'b.md' }],
     ] as const) {
       for (const flag of [true, false]) {
         for (const planMode of [false, true]) {
@@ -1369,7 +1370,7 @@ describe('runAgentTurn — entity-tools mcpServers wiring (M13, 0-1-112-to-0-1-1
     expect(mcpKeys).toContain('endpoint-tools');
   });
 
-  it('brief thread (row Serwery names no pool server since 2.1.121): entity-tools and release-tools are excluded, same as every other per-type plugin server', async () => {
+  it('codebase_chat thread (row Serwery names no pool server): entity-tools and release-tools are excluded, same as every other per-type plugin server', async () => {
     hoisted.events = [{ type: 'text_delta', text: 'ok' }, { type: 'result', sessionId: 's1' }];
     const { deps } = makeDeps();
     // Honours `include` like the real host: the name predicate runs before a factory.
@@ -1379,7 +1380,7 @@ describe('runAgentTurn — entity-tools mcpServers wiring (M13, 0-1-112-to-0-1-1
         { name: 'release-tools', server: { config: { type: 'sdk', name: 'release-tools', instance: {} } } },
       ].filter(({ name }) => !o?.include || o.include(name));
     const input = makeInput();
-    (input.thread as unknown as { contextType: string }).contextType = 'brief';
+    (input.thread as unknown as { contextType: string }).contextType = 'codebase_chat';
 
     await runAgentTurn(deps, input);
 
@@ -3316,11 +3317,11 @@ describe('runAgentTurn — the profile gate covers the inline servers too', () =
     );
   });
 
-  it('0.2.36: skill-tools mounts in ALL FOUR context types, `brief` included', async () => {
+  it('0.2.36: skill-tools mounts in ALL FOUR context types, `codebase_chat` included', async () => {
     // The one server with no `ctx.mcp.*` dimension behind it and no catalog row.
-    // `brief` is the case that matters: that frame runs with the FS built-ins off,
-    // so `load_skill_file` is its ONLY route to a style's `workflows/brief.md`.
-    for (const contextType of ['chat', 'brief', 'patch', 'ask']) {
+    // `codebase_chat` is the case that matters: that frame runs with the FS built-ins off,
+    // so `load_skill_file` is its ONLY route to the brief-authoring skill.
+    for (const contextType of ['chat', 'codebase_chat', 'patch', 'ask']) {
       expect(await mountedFor(contextType)).toContain('skill-tools');
     }
   });
@@ -3331,7 +3332,7 @@ describe('runAgentTurn — the profile gate covers the inline servers too', () =
     hoisted.agent = { disableDirectFilesystemAccess: false };
     const { deps } = makeDeps();
     const input = makeInput();
-    (input.thread as unknown as { contextType: string; briefPath: string }).contextType = 'brief';
+    (input.thread as unknown as { contextType: string; briefPath: string }).contextType = 'codebase_chat';
     (input.thread as unknown as { contextType: string; briefPath: string }).briefPath = 'b.md';
 
     await runAgentTurn(deps, input);
@@ -3346,7 +3347,7 @@ describe('runAgentTurn — the profile gate covers the inline servers too', () =
   it('[ac:ac-w-turze-wewnetrznej-list-skills-nie-j] [ac:ac-w-turze-wewnetrznej-load-skill-file-j] 0.2.99: the turn gets load_skill_file and never list_skills, in every context type', async () => {
     // Mounting is per-server: a `list_skills` on the turn's skill-tools would reach
     // all four types at once, and the turn already has `<available_skills>`.
-    for (const contextType of ['chat', 'brief', 'patch', 'ask']) {
+    for (const contextType of ['chat', 'codebase_chat', 'patch', 'ask']) {
       expect(await mountedFor(contextType)).toContain('skill-tools');
       const prompt = String(hoisted.lastExecute?.systemPrompt);
       expect(prompt).toContain('<mcp name="skill-tools">load_skill_file</mcp>');
@@ -3355,8 +3356,8 @@ describe('runAgentTurn — the profile gate covers the inline servers too', () =
     }
   });
 
-  it('workspace-tools survives the gate for every profile — list_projects is read-class; 2.1.57: brief included (M44 row)', async () => {
-    for (const contextType of ['chat', 'ask', 'patch', 'brief']) {
+  it('workspace-tools survives the gate for every profile — list_projects is read-class; 2.1.57: brief included (M44 row); 2.1.151: codebase_chat', async () => {
+    for (const contextType of ['chat', 'ask', 'patch', 'codebase_chat']) {
       expect(await mountedFor(contextType)).toContain('workspace-tools');
     }
   });
@@ -3370,8 +3371,8 @@ describe('runAgentTurn — the profile gate covers the inline servers too', () =
     );
   });
 
-  it('2.1.4: chat, brief and ask threads never mount patch-tools', async () => {
-    for (const contextType of ['chat', 'brief', 'ask']) {
+  it('2.1.4: chat, codebase_chat and ask threads never mount patch-tools', async () => {
+    for (const contextType of ['chat', 'codebase_chat', 'ask']) {
       expect(await mountedFor(contextType), contextType).not.toContain('patch-tools');
     }
   });
@@ -3444,7 +3445,7 @@ describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1
     for (const [contextType, opts] of [
       ['chat', {}],
       ['patch', { patchPath: 'p.md' }],
-      ['brief', { briefPath: 'b.md' }],
+      ['codebase_chat', { briefPath: 'b.md' }],
     ] as const) {
       const child = await turnFor(contextType, { ...opts, parentThreadId: 'parent-1' });
       expect(child.mounted, contextType).not.toContain('transagent-tools');
@@ -3519,43 +3520,23 @@ describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1
     expect(patch.prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\blist_plans\b/);
   });
 
-  it('[section:iatop5pj] a top-level chat thread has list_briefs on transagent-tools — not withheld by the profile gate; a child chat thread and a patch thread do not', async () => {
-    // 2.1.18 (M21 `01ytpznn`, M44 `3f5ej79s`, M05 `iatop5pj`) — the orchestrator's brief list.
+  it('[ac:ac-list-briefs-wywolane-w-watku-codebase] [section:01ytpznn] a codebase_chat thread — with a pinned brief or without one — has list_briefs on brief-tools, with the five brief operations; transagent-tools no longer carries it', async () => {
+    // 2.1.151 (M21 `01ytpznn`): list_briefs moved from transagent-tools to brief-tools.
+    for (const opts of [{ briefPath: 'b.md' }, {}]) {
+      const { servers, prompt } = await turnFor('codebase_chat', opts);
+      expect(Object.keys(servers), JSON.stringify(opts)).toContain('brief-tools');
+      const briefTools = prompt.match(/<mcp name="brief-tools">([^<]*)<\/mcp>/);
+      expect(briefTools, JSON.stringify(opts)).not.toBeNull();
+      expect(briefTools![1]!.split(',').map((t) => t.trim()).sort()).toEqual([
+        'get_brief',
+        'get_brief_version',
+        'list_brief_versions',
+        'list_briefs',
+        'update_brief',
+      ]);
+    }
     const top = await turnFor('chat', { parentThreadId: null });
-    expect(top.prompt).toMatch(/<mcp name="transagent-tools">[^<]*\blist_briefs\b[^<]*<\/mcp>/);
-
-    const child = await turnFor('chat', { parentThreadId: 'parent-1' });
-    expect(child.prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\blist_briefs\b/);
-
-    const patch = await turnFor('patch', { patchPath: 'p.md' });
-    expect(patch.prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\blist_briefs\b/);
-  });
-
-  it('[ac:ac-wywolanie-list-briefs-w-watku-context] in a context_type=\'brief\' thread list_briefs is not registered with the runtime, so a call to it ends in a tool error; brief-tools keeps its four tools', async () => {
-    // The orchestrator's side: list_briefs rides transagent-tools on a top-level chat thread.
-    const top = await turnFor('chat', { parentThreadId: null });
-    expect(top.prompt).toMatch(/<mcp name="transagent-tools">[^<]*\blist_briefs\b[^<]*<\/mcp>/);
-
-    // The brief thread: no transagent-tools, no mounted server lists list_briefs,
-    // and it is not in the allowed tools — the agent runtime has nothing to dispatch
-    // the call to and answers it with its own "tool not available" tool_result error
-    // (M44 `3f5ej79s`: servers outside the whitelist are not registered in the runtime).
-    // ASSUMPTION:dev-0006 — the error text is the agent runtime's answer to a call on an
-    // unregistered tool; the app guarantees the non-registration, not the wording.
-    const { servers, prompt } = await turnFor('brief', { briefPath: 'b.md' });
-    expect(Object.keys(servers)).not.toContain('transagent-tools');
-    expect(prompt).not.toMatch(/<mcp name="transagent-tools"/);
-    expect(prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\blist_briefs\b/);
-    expect(JSON.stringify(hoisted.lastExecute?.allowedTools ?? [])).not.toContain('list_briefs');
-    // brief-tools itself stays at the four thread operations (M21 `01ytpznn`).
-    const briefTools = prompt.match(/<mcp name="brief-tools">([^<]*)<\/mcp>/);
-    expect(briefTools).not.toBeNull();
-    expect(briefTools![1]!.split(',').map((t) => t.trim()).sort()).toEqual([
-      'get_brief',
-      'get_brief_version',
-      'list_brief_versions',
-      'update_brief',
-    ]);
+    expect(top.prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\blist_briefs\b/);
   });
 });
 
@@ -3666,16 +3647,16 @@ describe('runAgentTurn — spec-skill-tools mounting (M52, 2.1.9)', () => {
     expect(String(hoisted.lastExecute?.systemPrompt)).not.toContain('update_skill_file');
   });
 
-  it('a brief thread has no spec-skill-tools either — the brief bubble writes a release note, not agent instructions', async () => {
-    const mounted = await mountedWithSpecSkillTools('brief');
-    expect(mounted).not.toContain('spec-skill-tools');
+  it('[section:t6h0l0p3] a codebase_chat thread mounts spec-skill-tools (2.1.151: the row names it) next to skill-tools', async () => {
+    const mounted = await mountedWithSpecSkillTools('codebase_chat');
+    expect(mounted).toContain('spec-skill-tools');
     expect(mounted).toContain('skill-tools');
   });
 
-  it('the gate is a declared registry column, not inherited: chat and patch name it, brief and ask do not', () => {
+  it('the gate is a declared registry column, not inherited: chat, patch and codebase_chat name it, ask does not', () => {
     expect(CONTEXT_TYPE_REGISTRY.chat.servers).toContain('spec-skill-tools');
     expect(CONTEXT_TYPE_REGISTRY.patch.servers).toContain('spec-skill-tools');
-    expect(CONTEXT_TYPE_REGISTRY.brief.servers).not.toContain('spec-skill-tools');
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).toContain('spec-skill-tools');
     expect(CONTEXT_TYPE_REGISTRY.ask.servers).not.toContain('spec-skill-tools');
   });
 
@@ -4936,8 +4917,8 @@ describe('runAgentTurn — plan in the prompt (2.1.13)', () => {
     // Inside the tooling block, not elsewhere.
     const tooling = on.slice(on.indexOf('<tooling>'), on.indexOf('</tooling>'));
     expect(tooling).toContain(SIX_TOOL_LINE);
-    // A turn whose profile registers no plan server (brief) carries no plan-tools line.
-    const brief = await promptFor({ contextType: 'brief' });
+    // A turn whose profile registers no plan server (codebase_chat) carries no plan-tools line.
+    const brief = await promptFor({ contextType: 'codebase_chat' });
     expect(Object.keys((hoisted.lastExecute?.mcpServers ?? {}) as Record<string, unknown>)).not.toContain('plan-tools');
     expect(brief.prompt).not.toContain('<mcp name="plan-tools"');
   });
@@ -5112,12 +5093,20 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(toolsOf('reference-tools')).not.toContain('create_tag');
   });
 
-  it('[ac:ac-mcp-server-c4s-tools-jest-whitelistowa] c4s-tools is not mounted in a thread of the `Wejście: konsultacja` value', async () => {
+  it('[ac:ac-mcp-server-c4s-tools-jest-whitelistowa] in a peer turn the ask tool is cut, although the value\'s row names c4s-tools', async () => {
     const consultationValue = consultationContextType();
     expect(consultationValue).not.toBeNull();
-    expect((await turnFor(consultationValue!)).mounted).not.toContain('c4s-tools');
-    // The server itself exists: a value that names it (the default one) mounts it.
-    expect((await turnFor('chat')).mounted).toContain('c4s-tools');
+    // 2.1.151 (M74 `t6h0l0p3`): the consultation value of a code project names c4s-tools …
+    expect(CONTEXT_TYPE_REGISTRY[consultationValue!].servers).toContain('c4s-tools');
+    const asPeer = (deps: AgentTurnDeps) => {
+      (deps.chatService as unknown as { isConsultationThread: (id: string) => boolean }).isConsultationThread = () => true;
+    };
+    // … and in a peer turn the profile gate cuts `peer`, so the server is not mounted.
+    const peer = await turnFor(consultationValue!, { briefPath: 'b.md', setup: asPeer });
+    expect(peer.mounted).not.toContain('c4s-tools');
+    expect(peer.prompt).not.toContain('<mcp name="c4s-tools"');
+    // Outside a peer turn the same value mounts it.
+    expect((await turnFor(consultationValue!, { briefPath: 'b.md' })).mounted).toContain('c4s-tools');
   });
 
   it('[ac:ac-prompt-nie-niesie-osobnego-bloku-inst] the prompt carries no separate consultation-instruction block: c4s-tools appears as an inventory line, and the call contract only in the tool description', async () => {
@@ -5135,7 +5124,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
       ['chat', {}],
       ['patch', { patchPath: 'p.md' }],
       ['ask', {}],
-      ['brief', { briefPath: 'b.md' }],
+      ['codebase_chat', { briefPath: 'b.md' }],
     ] as const) {
       expect((await turnFor(contextType, opts)).mounted, contextType).toContain('skill-tools');
     }
@@ -5151,16 +5140,17 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     };
   };
 
-  it('[ac:ac-watek-context-type-brief-ma-zamontowa] [ac:ac-watek-brief-w-projekcie-codebase-ma-s] a brief thread mounts brief-tools, code-tools and skill-tools — no release-tools, no entity servers, no reference-tools, no plan-tools', async () => {
-    const { mounted } = await turnFor('brief', { briefPath: 'b.md', setup: withCodeTools });
-    for (const name of ['brief-tools', 'code-tools', 'skill-tools']) expect(mounted, name).toContain(name);
-    for (const name of ['release-tools', 'entity-tools', 'reference-tools', 'plan-tools']) expect(mounted, name).not.toContain(name);
-    // ASSUMPTION:dev-0014 — the M44 row adds workspace-tools to every type, brief included.
-    expect(mounted).toEqual(['brief-tools', 'code-tools', 'skill-tools', 'workspace-tools']);
+  it('[ac:ac-watek-brief-w-projekcie-codebase-ma-s] a codebase_chat thread with a brief mounts brief-tools, code-tools and skill-tools — no release-tools, no entity servers, no reference-tools, no plan-tools, no transagent-tools', async () => {
+    const { mounted } = await turnFor('codebase_chat', { briefPath: 'b.md', setup: withCodeTools });
+    // ASSUMPTION:dev-0014 — the M44 row adds workspace-tools to every type, codebase_chat included.
+    for (const name of ['brief-tools', 'code-tools', 'skill-tools', 'workspace-tools']) expect(mounted, name).toContain(name);
+    for (const name of ['release-tools', 'entity-tools', 'reference-tools', 'plan-tools', 'transagent-tools', 'workflow-tools']) {
+      expect(mounted, name).not.toContain(name);
+    }
   });
 
-  it('[ac:ac-watek-brief-nie-ma-serwera-release-to] [section:3f5ej79s] a brief turn builds no pool server — no release-tools, entity-tools or reference-tools factory runs, on any buildMcpEntries call', async () => {
-    const { built } = await turnFor('brief', { briefPath: 'b.md', setup: withCodeTools });
+  it('[ac:ac-watek-brief-nie-ma-serwera-release-to] [section:3f5ej79s] a codebase_chat turn builds no pool server — no release-tools, entity-tools or reference-tools factory runs, on any buildMcpEntries call', async () => {
+    const { built } = await turnFor('codebase_chat', { briefPath: 'b.md', setup: withCodeTools });
     // 2.1.121: the row names no pool server any more (code-tools is the project context's own).
     expect(built).toEqual([]);
     // A chat turn, by contrast, builds the whole pool.
@@ -5235,14 +5225,13 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(new Set(built)).toEqual(new Set(['release-tools']));
   });
 
-  it('[ac:ac-watek-context-type-brief-niesie-posta] a brief thread carries its tool posture (cwd, no filesystem writes, no plan/entity tools) inside <interaction_context type="brief">', async () => {
-    const { prompt } = await turnFor('brief', { briefPath: 'b.md' });
-    const block = /<interaction_context type="brief">([\s\S]*?)<\/interaction_context>/.exec(prompt)?.[1];
+  it('a codebase_chat thread with a brief carries its tool posture (no file built-ins, the brief saved through update_brief, no plan/entity tools) inside <interaction_context type="codebase_chat">', async () => {
+    const { prompt } = await turnFor('codebase_chat', { briefPath: 'b.md' });
+    const block = /<interaction_context type="codebase_chat">([\s\S]*?)<\/interaction_context>/.exec(prompt)?.[1];
     expect(block).toBeDefined();
-    expect(block).toContain('You work at the project cwd');
-    // 2.1.95: no file built-ins at all — so no filesystem writes; the brief is saved through update_brief.
-    expect(block).toContain('holds no file, shell or web built-in tools');
-    expect(block).toContain('the brief is not edited on disk');
+    // 2.1.151 (M74 `szablon-interaction-context-codebase-chat`): no file built-ins at all; the brief is saved through update_brief.
+    expect(block).toContain('You hold no file, shell or web built-in tools.');
+    expect(block).toContain('A brief is not edited on disk: you take its body from get_brief and save it through update_brief.');
     expect(block).toContain('You have NO plan tools and NO entity tools.');
   });
 
@@ -5375,16 +5364,21 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     }
   }
 
-  it('[ac:ac-reguly-domenowe-watku-brief-sa-cialem] the domain rules of a brief thread are the body of <interaction_context type="brief"> — with or without a writing style', async () => {
+  it('[ac:ac-reguly-domenowe-watku-brief-sa-cialem] the domain rules of a thread with a brief are the body of <interaction_context type="codebase_chat"> — with or without a writing style', async () => {
     const { INTERACTION_RULES } = await import('../services/interaction-rules.js');
-    expect(CONTEXT_TYPE_REGISTRY.brief.interactionRules).toBe(INTERACTION_RULES.brief);
+    // 2.1.151 (M74 `t6h0l0p3`): the value `brief` is retired.
+    expect(Object.keys(INTERACTION_RULES)).not.toContain('brief');
+    expect(Object.keys(CONTEXT_TYPE_REGISTRY)).not.toContain('brief');
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.interactionRules).toBe(INTERACTION_RULES.codebase_chat);
     for (const styleActive of [true, false]) {
-      const { prompt } = await turnFor('brief', { briefPath: 'b.md', setup: await styleRig({ styleActive }) });
-      // The whole body, verbatim — the composition renders the M21 rules, it does not rewrite them.
-      expect(interactionBody(prompt, 'brief'), `style=${styleActive}`).toBe(INTERACTION_RULES.brief.trim());
-      // It opens the brief composition, and the rules do not appear a second time elsewhere.
-      expect(prompt.indexOf('<interaction_context type="brief">')).toBe(0);
-      expect(prompt.split('THE SELF-CONTAINMENT INVARIANT').length - 1).toBe(1);
+      const { prompt } = await turnFor('codebase_chat', { briefPath: 'b.md', setup: await styleRig({ styleActive }) });
+      // The whole body, verbatim — the composition renders the rules, it does not rewrite them.
+      expect(interactionBody(prompt, 'codebase_chat'), `style=${styleActive}`).toBe(INTERACTION_RULES.codebase_chat.trim());
+      // It opens the composition, and the rules do not appear a second time elsewhere.
+      expect(prompt.indexOf('<interaction_context type="codebase_chat">')).toBe(0);
+      expect(prompt.split('Defect triage:').length - 1).toBe(1);
+      // 2.1.151: the self-containment invariant is content of brief-authoring, not of the prompt.
+      expect(prompt).not.toContain('THE SELF-CONTAINMENT INVARIANT');
     }
   });
 
@@ -5399,8 +5393,8 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     }
   });
 
-  it('[ac:ac-watek-context-type-brief-nie-dokleja] a brief thread attaches no brief skill — no skill body in the prompt, no skills handed to the adapter', async () => {
-    const { prompt } = await turnFor('brief', {
+  it('[ac:ac-watek-context-type-brief-nie-dokleja] a thread with a brief attaches no brief skill — no skill body in the prompt, no skills handed to the adapter', async () => {
+    const { prompt } = await turnFor('codebase_chat', {
       briefPath: 'b.md',
       setup: await styleRig({ styleActive: true, extraContextual: { slug: 'brief-author', content: 'BRIEF-AUTHOR SKILL BODY' } }),
     });
@@ -5409,8 +5403,8 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(prompt).not.toContain('BRIEF-AUTHOR SKILL BODY');
     // Neither the style's package nor its brief workflow is pasted in: the agent opens them itself.
     expect(prompt).not.toContain('BRIEF METHODOLOGY');
-    // The row attaches no skill body: its `Wiążący skill` only names the host skill the agent opens itself (2.1.121).
-    expect(CONTEXT_TYPE_REGISTRY.brief.bindingSkill).toEqual({ kind: 'host-skill', slug: 'brief-authoring' });
+    // The row attaches no skill body and binds no skill (2.1.151, M74 `t6h0l0p3`): brief-authoring is a catalog entry the agent opens itself.
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.bindingSkill.kind).toBe('none');
   });
 
   it('[ac:ac-watek-context-type-patch-nie-dokleja] a patch thread attaches no patch skill — no skill body in the prompt, no skills handed to the adapter', async () => {
@@ -5426,7 +5420,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(CONTEXT_TYPE_REGISTRY.patch.bindingSkill).toEqual({ kind: 'writing-style' });
   });
 
-  it('[ac:ac-agent-watku-brief-czyta-metodologie-b] the brief agent reads the brief methodology from the host skill brief-authoring, named by <binding_skill> whatever the writing style, through the mounted skill-tools', async () => {
+  it('[ac:ac-agent-watku-brief-czyta-metodologie-b] [ac:ac-blok-available-skills-w-turze-codebas-2] the brief agent reads the brief methodology from the host skill brief-authoring, an entry of the skill catalog whatever the writing style, through the mounted skill-tools', async () => {
     const { BRIEF_AUTHORING_SKILL } = await import('../services/brief-authoring-skill.js');
     for (const styleActive of [true, false]) {
       const rig = await briefAuthoringRig({ styleActive });
@@ -5434,13 +5428,14 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
       expect(rig.real.resolveForContext('patch', { writingStyle: rig.style }).bindingSkill?.slug ?? null, `style=${styleActive}`).toBe(
         rig.style,
       );
-      const { prompt, servers, toolsOf } = await turnFor('brief', { briefPath: 'b.md', setup: rig.setup });
-      // …yet the brief turn binds the host skill brief-authoring, never the style.
-      expect(prompt, `style=${styleActive}`).toContain(`<binding_skill slug="brief-authoring" title="${BRIEF_AUTHORING_SKILL.title}">`);
-      expect(prompt, `style=${styleActive}`).not.toContain('<binding_skill slug="house-style"');
-      // The rules point at the binding skill and route to no subfile of a style.
-      const rules = interactionBody(prompt, 'brief');
-      expect(rules, `style=${styleActive}`).toContain('named by the <binding_skill> block of this turn');
+      const { prompt, servers, toolsOf } = await turnFor('codebase_chat', { briefPath: 'b.md', setup: rig.setup });
+      // …yet the codebase_chat turn binds nothing: brief-authoring is a row of the skill catalog.
+      expect(prompt, `style=${styleActive}`).toContain(`<skill slug="brief-authoring" description="${BRIEF_AUTHORING_SKILL.description}"`);
+      expect(prompt, `style=${styleActive}`).not.toContain('<binding_skill');
+      // The rules point at the catalog entry and route to no subfile of a style.
+      const rules = interactionBody(prompt, 'codebase_chat');
+      expect(rules, `style=${styleActive}`).toContain('load the brief-authoring skill with load_skill_file');
+      expect(rules, `style=${styleActive}`).not.toContain('<binding_skill>');
       expect(rules, `style=${styleActive}`).not.toContain('workflows/brief.md');
       // The one road to it is skill-tools (the thread has no built-ins), and it serves the methodology.
       expect(toolsOf('skill-tools'), `style=${styleActive}`).toEqual(['load_skill_file']);
@@ -5466,18 +5461,18 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(interactionBody(bare.prompt, 'patch')).toBeDefined();
   });
 
-  it('[ac:ac-agent-czyta-metodologie-briefowania-z] the agent reads the briefing methodology from the host skill brief-authoring through the skill read operation — the prompt carries none of it', async () => {
+  it('[ac:ac-watek-context-type-brief-nie-dokleja] the codebase_chat agent reads the briefing methodology from the host skill brief-authoring through the skill read operation — the prompt carries none of it', async () => {
     const { BRIEF_AUTHORING_SKILL } = await import('../services/brief-authoring-skill.js');
     const rig = await briefAuthoringRig({ styleActive: true });
-    const { prompt, servers, toolsOf } = await turnFor('brief', { briefPath: 'b.md', setup: rig.setup });
+    const { prompt, servers, toolsOf } = await turnFor('codebase_chat', { briefPath: 'b.md', setup: rig.setup });
     // The prompt does not carry the methodology: no workflow block, no skill body, no style subfile.
     expect(prompt).not.toContain('<writing_style_brief_workflow');
     expect(prompt).not.toContain('Brief authoring — the methodology of a brief');
     expect(prompt).not.toContain('System substance enters the brief');
     expect(prompt).not.toContain('BRIEF METHODOLOGY');
-    // It names the host skill that holds the methodology…
-    expect(prompt).toContain(`<binding_skill slug="brief-authoring" title="${BRIEF_AUTHORING_SKILL.title}">`);
-    expect(prompt).not.toContain('<binding_skill slug="house-style"');
+    // It names the host skill that holds the methodology, as an entry of the skill catalog…
+    expect(prompt).toContain(`<skill slug="brief-authoring" description="${BRIEF_AUTHORING_SKILL.description}"`);
+    expect(prompt).not.toContain('<binding_skill');
     expect(prompt).toContain('load_skill_file');
     // …and the skill read operation is the road to it: no built-in can read files in this thread.
     expect(turnDeniedGroups(hoisted.lastExecute)).toEqual(expect.arrayContaining(['file-read', 'shell']));
@@ -5487,10 +5482,10 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(JSON.stringify(read.body)).toContain(JSON.stringify(BRIEF_AUTHORING_SKILL.content.trimStart()).slice(1, -1));
   });
 
-  it('[ac:ac-wpis-rejestru-kontekstow-dla-brief-ni] [section:m21ctxreg] a brief thread has no file, shell or web built-in tools whatever agent.disableDirectFilesystemAccess says — its row keeps only delegation', async () => {
+  it('[ac:ac-wpis-rejestru-kontekstow-dla-brief-ni] [section:m21ctxreg] a thread with a brief has no file, shell or web built-in tools whatever agent.disableDirectFilesystemAccess says — its row keeps only delegation', async () => {
     for (const flag of [true, false]) {
       hoisted.agent = { disableDirectFilesystemAccess: flag };
-      await turnFor('brief', { briefPath: 'b.md' });
+      await turnFor('codebase_chat', { briefPath: 'b.md' });
       const denied = turnDeniedGroups(hoisted.lastExecute);
       // The file, shell and web groups are taken away — under either flag value — and delegation is kept.
       expect(denied, `flag=${flag}`).toEqual(expect.arrayContaining(['file-read', 'file-write', 'shell', 'web']));
@@ -5502,14 +5497,14 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     const chatDenied = turnDeniedGroups(hoisted.lastExecute);
     for (const g of ['file-read', 'file-write', 'shell', 'web', 'delegation']) expect(chatDenied).not.toContain(g);
     // The brief's content still arrives through brief-tools' get_brief.
-    const { toolsOf } = await turnFor('brief', { briefPath: 'b.md' });
+    const { toolsOf } = await turnFor('codebase_chat', { briefPath: 'b.md' });
     expect(toolsOf('brief-tools')).toContain('get_brief');
   });
 
-  it('[ac:ac-watek-brief-moze-powolac-subagenta-di] a brief thread can spawn the diff-explore subagent: the turn carries its definition and keeps the delegation group', async () => {
+  it('[ac:ac-watek-brief-moze-powolac-subagenta-di] a thread with a brief can spawn the diff-explore subagent: the turn carries its definition and keeps the delegation group', async () => {
     for (const flag of [true, false]) {
       hoisted.agent = { disableDirectFilesystemAccess: flag };
-      await turnFor('brief', { briefPath: 'b.md' });
+      await turnFor('codebase_chat', { briefPath: 'b.md' });
       const subs = (hoisted.lastExecute?.subagents ?? []) as { name: string; tools?: string[] }[];
       // The row's subagent is in the turn…
       expect(subs.map((s) => s.name), `flag=${flag}`).toContain('diff-explore');
@@ -5527,21 +5522,32 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     // The registry refuses at start-up a row that injects a subagent and denies delegation.
     expect(() =>
       validateContextTypeRegistry(
-        [{ slug: 't', capabilities: ['pages', 'briefs'] }],
-        [CONTEXT_TYPE_REGISTRY.chat, { ...CONTEXT_TYPE_REGISTRY.brief, builtinGroups: 'none' }],
+        [{ slug: 't', capabilities: ['code-root', 'briefs'] }],
+        [{ ...CONTEXT_TYPE_REGISTRY.codebase_chat, builtinGroups: 'none' }],
       ),
     ).toThrow(/must keep the delegation group/);
   });
 
-  it('[ac:ac-liczba-encji-mcp-tool-serwera-brief-t] the number of brief-tools mcp-tool entities equals the number of tools mounted in a brief thread', async () => {
-    /** The `mcp-tool` entities whose server is `brief-tools` (M21). */
-    const BRIEF_TOOL_ENTITIES = ['brief-tools-get-brief', 'brief-tools-get-brief-version', 'brief-tools-list-brief-versions', 'brief-tools-update-brief'];
-    const { mounted, servers } = await turnFor('brief', { briefPath: 'b.md' });
-    expect(mounted).toContain('brief-tools');
-    // The surface the turn really mounted: listTools() on the brief-tools instance, not the <tooling> line.
-    const tools = await listMounted(servers, 'brief-tools');
-    expect(tools).toHaveLength(BRIEF_TOOL_ENTITIES.length);
-    expect(BRIEF_TOOL_ENTITIES.map((slug) => slug.replace(/^brief-tools-/, '').replace(/-/g, '_')).sort()).toEqual([...tools].sort());
+  it('[ac:ac-liczba-encji-mcp-tool-serwera-brief-t] the number of brief-tools mcp-tool entities equals the number of tools mounted in a codebase_chat thread — with a brief and without one', async () => {
+    /** The `mcp-tool` entities whose server is `brief-tools` (M21, 2.1.151). */
+    const BRIEF_TOOL_ENTITIES = [
+      'brief-tools-get-brief',
+      'brief-tools-get-brief-version',
+      'brief-tools-list-brief-versions',
+      'brief-tools-list-briefs',
+      'brief-tools-update-brief',
+    ];
+    for (const briefPath of ['b.md', null]) {
+      const { mounted, servers } = await turnFor('codebase_chat', { briefPath });
+      expect(mounted, `briefPath=${briefPath}`).toContain('brief-tools');
+      // The surface the turn really mounted: listTools() on the brief-tools instance, not the <tooling> line.
+      const tools = await listMounted(servers, 'brief-tools');
+      expect(tools, `briefPath=${briefPath}`).toHaveLength(BRIEF_TOOL_ENTITIES.length);
+      expect(
+        BRIEF_TOOL_ENTITIES.map((slug) => slug.replace(/^brief-tools-/, '').replace(/-/g, '_')).sort(),
+        `briefPath=${briefPath}`,
+      ).toEqual([...tools].sort());
+    }
   });
 
   it('[ac:ac-liczba-encji-mcp-tool-serwera-patch-t] the number of patch-tools mcp-tool entities equals the number of tools mounted in a patch thread — patch-tools only where a row names it', async () => {
@@ -5553,10 +5559,10 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(tools).toHaveLength(PATCH_TOOL_ENTITIES.length);
     expect(PATCH_TOOL_ENTITIES.map((slug) => slug.replace(/^patch-tools-/, '').replace(/-/g, '_')).sort()).toEqual([...tools].sort());
     // The server is mounted exactly where the row names it — the patch row, and no other.
-    for (const ct of ['chat', 'brief', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
       const names = CONTEXT_TYPE_REGISTRY[ct].servers.includes('patch-tools');
       expect(names, ct).toBe(ct === 'patch');
-      const turn = await turnFor(ct, { patchPath: 'p.md', briefPath: ct === 'brief' ? 'b.md' : null });
+      const turn = await turnFor(ct, { patchPath: 'p.md', briefPath: ct === 'codebase_chat' ? 'b.md' : null });
       expect(turn.mounted.includes('patch-tools'), ct).toBe(names);
     }
   });
@@ -5573,8 +5579,8 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
   });
 
   it('[ac:ac-wywolanie-narzedzia-spoza-whitelisty] a call to a tool outside the type\'s whitelist: its server is not registered in the runtime, and the runtime\'s answer reaches the model as a tool_result error', async () => {
-    // A brief thread calling an entity tool: entity-tools is in the pool, not in brief's set.
-    const { mounted, prompt, deps } = await turnFor('brief', {
+    // A codebase_chat thread calling an entity tool: entity-tools is in the pool, not in its set.
+    const { mounted, prompt, deps } = await turnFor('codebase_chat', {
       briefPath: 'b.md',
       events: [
         { type: 'tool_use', toolName: 'mcp__entity-tools__get_entities', toolUseId: 'u1', input: {} },
@@ -5600,7 +5606,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
       ['chat', {}],
       ['patch', { patchPath: 'p.md' }],
       ['ask', {}],
-      ['brief', { briefPath: 'b.md' }],
+      ['codebase_chat', { briefPath: 'b.md' }],
     ] as const) {
       const { mounted, prompt } = await turnFor(contextType, opts);
       // Anchored on the block's own lines: rule text (BRIEF_RULES) mentions `<tooling>` inline.
@@ -5912,7 +5918,7 @@ describe('runAgentTurn — run-tools only on a top-level chat thread (2.1.64)', 
     const cases: Array<[string, { patchPath?: string; briefPath?: string }]> = [
       ['patch', { patchPath: 'p.md' }],
       ['ask', {}],
-      ['brief', { briefPath: 'b.md' }],
+      ['codebase_chat', { briefPath: 'b.md' }],
     ];
     for (const [contextType, extra] of cases) {
       for (const planMode of [false, true]) {
@@ -5933,7 +5939,7 @@ describe('runAgentTurn — run-tools only on a top-level chat thread (2.1.64)', 
 
   it('[section:3f5ej79s] the run-tools gate is the registry column plus the per-thread rule: only the chat row declares it', () => {
     expect(CONTEXT_TYPE_REGISTRY.chat.servers).toContain('run-tools');
-    for (const t of ['patch', 'ask', 'brief'] as const) expect(CONTEXT_TYPE_REGISTRY[t].servers).not.toContain('run-tools');
+    for (const t of ['patch', 'ask', 'codebase_chat'] as const) expect(CONTEXT_TYPE_REGISTRY[t].servers).not.toContain('run-tools');
   });
 });
 
@@ -6191,7 +6197,7 @@ describe('runAgentTurn — profile tool inventory (2.1.83 snapshot)', () => {
     };
     thread.contextType = contextType;
     thread.patchPath = contextType === 'patch' ? 'p.md' : null;
-    thread.briefPath = contextType === 'brief' ? 'b.md' : null;
+    thread.briefPath = contextType === 'codebase_chat' ? 'b.md' : null;
     thread.parentThreadId = opts.parentThreadId ?? null;
     thread.planMode = opts.planMode ?? false;
     await runAgentTurn(deps, input);
@@ -6206,8 +6212,9 @@ describe('runAgentTurn — profile tool inventory (2.1.83 snapshot)', () => {
     ['chat (top level, plan mode)', 'chat', { planMode: true }],
     ['chat (child thread)', 'chat', { parentThreadId: 'parent-1' }],
     ['patch', 'patch', {}],
-    ['brief', 'brief', {}],
-    ['brief (plan mode)', 'brief', { planMode: true }],
+    // 2.1.151 (M74 `t6h0l0p3`): `codebase_chat` replaces the retired `brief` (posture unavailable: plan mode has no effect).
+    ['codebase_chat', 'codebase_chat', {}],
+    ['codebase_chat (plan mode)', 'codebase_chat', { planMode: true }],
     ['ask', 'ask', {}],
   ];
 
@@ -6400,20 +6407,20 @@ describe('runAgentTurn — base on the deny-list requires the hard sandbox (2.1.
    * adapter's in-stream degradation warning (the in-turn gate). The base is on
    * the deny-list in every case, so only the row decides.
    */
-  const turnOfRow = (contextType: 'code_reader' | 'brief_implementation' | 'workflow_editor' | 'brief') => {
+  const turnOfRow = (contextType: 'code_reader' | 'brief_implementation' | 'workflow_editor' | 'codebase_chat') => {
     const made = makeDeps();
     const setup: Record<typeof contextType, { capabilities: string[]; contextTypes: string[] }> = {
       code_reader: { capabilities: ['code-root'], contextTypes: ['ask', 'code_reader'] },
       brief_implementation: { capabilities: ['code-root', 'code-write'], contextTypes: ['code_reader', 'brief_implementation'] },
       workflow_editor: { capabilities: ['workflow'], contextTypes: ['workflow_editor'] },
-      brief: { capabilities: ['code-root', 'briefs'], contextTypes: ['ask', 'code_reader', 'brief'] },
+      codebase_chat: { capabilities: ['code-root', 'briefs'], contextTypes: ['ask', 'code_reader', 'codebase_chat'] },
     };
     (made.deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(setup[contextType].capabilities);
     (made.deps as { contextTypes?: string[] }).contextTypes = setup[contextType].contextTypes;
     const input = makeInput();
     const thread = input.thread as unknown as { contextType: string; briefPath: string | null };
     thread.contextType = contextType;
-    if (contextType === 'brief') thread.briefPath = 'b.md';
+    if (contextType === 'codebase_chat') thread.briefPath = 'b.md';
     const emitted: Array<Record<string, unknown>> = [];
     input.onEvent = (e) => emitted.push(e as Record<string, unknown>);
     return { ...made, input, emitted };
@@ -6449,7 +6456,7 @@ describe('runAgentTurn — base on the deny-list requires the hard sandbox (2.1.
     expect(emitted.some((e) => e.type === 'result')).toBe(true);
   };
 
-  it('[ac:ac-tura-code-reader-w-projekcie-codebase] a code_reader turn in a Codebase project on a host without bubblewrap or seatbelt ends without SANDBOX_REQUIRED', async () => {
+  it('[ac:ac-tura-code-reader-w-projekcie-codebase] a code_reader turn (the value of workflow node sub-threads) in a Codebase project on a host without bubblewrap or seatbelt ends without SANDBOX_REQUIRED', async () => {
     await expectExemptTurnRuns('code_reader');
   });
 
@@ -6487,13 +6494,13 @@ describe('runAgentTurn — base on the deny-list requires the hard sandbox (2.1.
     for (const tool of CLAUDE_CODE_TASK_TRACKING_TOOLS) expect(approved).toContain(tool);
   });
 
-  it('[ac:ac-tura-brief-w-projekcie-codebase-na-ho] a brief turn in a Codebase project on a host without bubblewrap or seatbelt ends with SANDBOX_REQUIRED', async () => {
+  it('[ac:ac-tura-brief-w-projekcie-codebase-na-ho] a codebase_chat turn in a Codebase project on a host without bubblewrap or seatbelt ends with SANDBOX_REQUIRED', async () => {
     // The row keeps `delegation` (it brings `diff-explore`), so the turn stays under the requirement.
-    expect(CONTEXT_TYPE_REGISTRY.brief.builtinGroups).toContain('delegation');
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.builtinGroups).toContain('delegation');
 
     // An architecture without a native sandbox: refused before dispatch.
     onHostWithoutSandbox();
-    const before = turnOfRow('brief');
+    const before = turnOfRow('codebase_chat');
     await expect(runAgentTurn(before.deps, before.input)).rejects.toMatchObject({ code: 'SANDBOX_REQUIRED' });
     expect(hoisted.executes).toHaveLength(0);
     expect(before.emitted.map((e) => e.type).filter((t) => t !== 'connected')).toEqual(['error', 'done']);
@@ -6502,7 +6509,7 @@ describe('runAgentTurn — base on the deny-list requires the hard sandbox (2.1.
     // A native sandbox the host cannot provide (the in-stream degradation warning): the turn ends with the error.
     onHostWithoutSandbox();
     hoisted.pathScopeCapability = true;
-    const during = turnOfRow('brief');
+    const during = turnOfRow('codebase_chat');
     await expect(runAgentTurn(during.deps, during.input)).rejects.toMatchObject({ code: 'SANDBOX_REQUIRED' });
     expect(hoisted.executes).toHaveLength(1);
     expect(hoisted.aborts).toBe(1);
@@ -6516,7 +6523,7 @@ describe('runAgentTurn — base on the deny-list requires the hard sandbox (2.1.
 /**
  * 2.1.89 (unit code-reader-context) — the `code_reader` turn: the probe counts the
  * row's `Grupy wbudowane` (M05 `yazwev1g`), and a native subagent of such a turn
- * cannot write into the project (M62 `m62ctxreg`, m62-requires-m05).
+ * cannot write into the project (M62 `m62ctxreg`/`hi30kf0r`).
  */
 describe('runAgentTurn — code_reader (2.1.89)', () => {
   const codeReaderInput = () => {
@@ -6693,7 +6700,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
    * `code-tools` built from the catalog, the three spec-project reads on it, and
    * the profile gate (class `read`) lets them through.
    */
-  it('[ac:ac-w-turze-konsultacji-projektu-kodu-age] in a consultation turn of a code project the agent has the spec-project read tools', async () => {
+  it('a code_reader turn whose thread is marked a consultation still has the spec-project read tools', async () => {
     const { buildCodeToolsServer, CODE_TOOLS_SERVER } = await import('../mcp/code-tools.js');
     const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
     const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
@@ -6739,12 +6746,11 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
   });
 
   /**
-   * 2.1.96 (M62 `m62ctxreg`, M52 `hdkx97wq`, M44 `3f5ej79s`) — the `code_reader`
-   * row names `spec-skill-tools` and admits `read, write`: outside a peer turn
-   * the turn mounts the write channel of the project's own skill packages and
-   * the M52 line of `<available_skills>` names it; in a peer turn (a thread
-   * founded as a consultation thread) the profile gate narrows the classes to
-   * {read, plan}, `update_skill_file` is cut and the server is not mounted.
+   * 2.1.151 (M62 `m62ctxreg`, `k5oiyjgd`) — the `code_reader` row is the light
+   * value of workflow nodes: `+ code-tools + workflow-tools`, class `read` only.
+   * It names neither `spec-skill-tools` nor `transagent-tools` nor `brief-tools`,
+   * so no turn of it — peer or not — mounts `update_skill_file`, `runTransagent`
+   * or a brief operation (2.1.96–2.1.121 it had the first two; moved to M74).
    */
   async function codeReaderSkillTurn(peer: boolean) {
     hoisted.events = [{ type: 'result', sessionId: peer ? 's-peer' : 's-own' }];
@@ -6779,6 +6785,50 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     return { servers, prompt, availableSkills, built: () => built };
   }
 
+  /**
+   * 2.1.151 (M74 `t6h0l0p3`, M52 `hdkx97wq`) — the write channel of the project's
+   * own skill packages moved from `code_reader` to the `codebase_chat` row: outside
+   * a peer turn it mounts `spec-skill-tools` and the M52 line names it; in a peer
+   * turn (a thread founded as a consultation thread) the profile gate cuts it.
+   */
+  async function codebaseChatSkillTurn(peer: boolean) {
+    hoisted.events = [{ type: 'result', sessionId: peer ? 's-cc-peer' : 's-cc-own' }];
+    hoisted.executes = [];
+    hoisted.pathScopeCapability = true;
+    const { deps } = codeRootDeps();
+    (deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(['code-root', 'briefs']);
+    (deps as { contextTypes?: string[] }).contextTypes = ['ask', 'code_reader', 'codebase_chat'];
+    let built = null as ReturnType<SpecSkillTools['build']>;
+    const element = new SpecSkillTools({ skillsRoot: () => undefined }, 'p1');
+    (deps as unknown as { specSkillTools: Pick<SpecSkillTools, 'build'> }).specSkillTools = {
+      build: () => (built = element.build()),
+    };
+    const { buildCodeToolsServer } = await import('../mcp/code-tools.js');
+    const specProjects = {
+      currentProjectId: 'p1',
+      readSpecProjects: () => [],
+      workspaceProjects: () => [],
+      states: () => new Map(),
+      readyName: () => null,
+      capabilitiesOfCopy: () => null,
+      withReleasedSource: async () => ({ state: null }),
+    };
+    (deps as { codeTools?: AgentTurnDeps['codeTools'] }).codeTools = {
+      build: () => buildCodeToolsServer({ reader: {} as never, projectId: 'p1', specProjects }),
+    };
+    (deps.chatService as unknown as { isConsultationThread: (id: string) => boolean }).isConsultationThread = () => peer;
+    const input = makeInput();
+    const thread = input.thread as unknown as { contextType: string; briefPath: string | null };
+    thread.contextType = 'codebase_chat';
+    thread.briefPath = 'b.md';
+    await runAgentTurn(deps, input);
+    const opts = hoisted.executes.at(-1)!;
+    const servers = (opts.mcpServers ?? {}) as Record<string, { instance?: { connect: (t: unknown) => Promise<void> } }>;
+    const prompt = String(opts.systemPrompt);
+    const availableSkills = /^<available_skills>\n[\s\S]*?\n<\/available_skills>$/m.exec(prompt)?.[0] ?? null;
+    return { servers, prompt, availableSkills, built: () => built };
+  }
+
   /** The tool names a mounted server really exposes over MCP. */
   async function listedTools(instance: { connect: (t: unknown) => Promise<void> }): Promise<string[]> {
     const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
@@ -6796,21 +6846,61 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
 
   const M52_UPDATE_LINE = "Write the files of this project's own skills with update_skill_file.";
 
-  it('[ac:ac-w-turze-code-reader-poza-tura-peera-n] in a code_reader turn outside a peer turn the update_skill_file tool is available', async () => {
-    const { servers, prompt, built } = await codeReaderSkillTurn(false);
+  it('[ac:ac-tura-code-reader-nie-ma-narzedzia-upd] a code_reader turn has no update_skill_file tool', async () => {
+    for (const peer of [false, true]) {
+      const { servers, prompt, availableSkills, built } = await codeReaderSkillTurn(peer);
+      // The row names no skill-write server and admits no `write` class …
+      expect(CONTEXT_TYPE_REGISTRY.code_reader.servers).not.toContain('spec-skill-tools');
+      expect(CONTEXT_TYPE_REGISTRY.code_reader.operationClasses).toEqual(['read']);
+      expect(PROFILES.code_reader.specSkillTools).toBe(false);
+      // … so the turn never builds nor mounts it, and no line names the tool.
+      expect(built(), `peer=${peer}`).toBeNull();
+      expect(Object.keys(servers), `peer=${peer}`).not.toContain('spec-skill-tools');
+      for (const name of Object.keys(servers)) {
+        const instance = servers[name]!.instance;
+        if (instance) expect(await listedTools(instance), `${name} peer=${peer}`).not.toContain('update_skill_file');
+      }
+      expect(prompt, `peer=${peer}`).not.toContain('update_skill_file');
+      expect(availableSkills ?? '', `peer=${peer}`).not.toContain(M52_UPDATE_LINE);
+      // The code reads stay.
+      expect(prompt).toMatch(/<mcp name="code-tools">/);
+    }
+  });
+
+  it('[ac:ac-tura-code-reader-nie-ma-zadnego-narze] a code_reader turn has no tool of the brief-tools server', async () => {
+    const { servers, prompt } = await codeReaderSkillTurn(false);
+    // No `brief` class in the row, so the derived server set has no brief-tools …
+    expect(CONTEXT_TYPE_REGISTRY.code_reader.operationClasses).not.toContain('brief');
+    expect(mcpServerSetForProfile('code_reader').briefTools).toBe(false);
+    // … and the turn mounts and announces none — nor runTransagent.
+    expect(Object.keys(servers)).not.toContain('brief-tools');
+    expect(Object.keys(servers)).not.toContain('transagent-tools');
+    expect(prompt).not.toContain('<mcp name="brief-tools"');
+    expect(prompt).not.toContain('runTransagent');
+    expect(PROFILES.code_reader.transagentTools).toBe(false);
+  });
+
+  it('[ac:ac-w-turze-code-reader-poza-tura-peera-n] in a codebase_chat turn outside a peer turn the update_skill_file tool is available', async () => {
+    const { servers, prompt, built } = await codebaseChatSkillTurn(false);
     // The row names the server and admits its class …
-    expect(CONTEXT_TYPE_REGISTRY.code_reader.servers).toContain('spec-skill-tools');
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).toContain('spec-skill-tools');
     // … so the turn mounts it, and the mounted server really exposes the tool.
     expect(Object.keys(servers)).toContain('spec-skill-tools');
     expect(built()).not.toBeNull();
     expect(await listedTools(servers['spec-skill-tools']!.instance!)).toEqual(['update_skill_file']);
-    // The inventory announces it beside code-tools.
+    // The inventory announces it.
     expect(prompt).toContain('<mcp name="spec-skill-tools">update_skill_file</mcp>');
-    expect(prompt).toMatch(/<mcp name="code-tools">/);
+  });
+
+  it('[ac:ac-blok-available-skills-w-turze-code-re] the <available_skills> block of a codebase_chat turn outside a peer turn contains the update_skill_file line', async () => {
+    const { availableSkills } = await codebaseChatSkillTurn(false);
+    expect(availableSkills).not.toBeNull();
+    // Body lines stand indented by two spaces inside the frame.
+    expect(availableSkills!.split('\n')).toContain(`  ${M52_UPDATE_LINE}`);
   });
 
   it('[ac:ac-w-turze-peera-projektu-codebase-narze] in a peer turn of a Codebase project the update_skill_file tool is unavailable', async () => {
-    const { servers, prompt } = await codeReaderSkillTurn(true);
+    const { servers, prompt } = await codebaseChatSkillTurn(true);
     // The gate leaves the server no tool, so it is not mounted at all …
     expect(Object.keys(servers)).not.toContain('spec-skill-tools');
     // … and the inventory — derived from the same gated set — names it on no server,
@@ -6821,18 +6911,99 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     expect(prompt).not.toContain('<mcp name="spec-skill-tools"');
     expect(Object.keys(servers)).toContain('code-tools');
     // Outside the peer turn the same deps do mount it (the cut is the peer gate's).
-    expect(Object.keys((await codeReaderSkillTurn(false)).servers)).toContain('spec-skill-tools');
+    expect(Object.keys((await codebaseChatSkillTurn(false)).servers)).toContain('spec-skill-tools');
   });
 
-  it('[ac:ac-blok-available-skills-w-turze-code-re] the <available_skills> block of a code_reader turn outside a peer turn contains the update_skill_file line', async () => {
-    const { availableSkills } = await codeReaderSkillTurn(false);
-    expect(availableSkills).not.toBeNull();
-    // Body lines stand indented by two spaces inside the frame.
-    expect(availableSkills!.split('\n')).toContain(`  ${M52_UPDATE_LINE}`);
+  /**
+   * 2.1.151 (M74 `t6h0l0p3`, M44 `3f5ej79s`) — the tool posture of `codebase_chat`:
+   * the row names `code-tools`, `brief-tools`, `spec-skill-tools` and `c4s-tools`,
+   * never `transagent-tools` nor `implementation-tools`. A peer turn narrows the
+   * classes to {`read`, `plan`, `brief`} ∩ row: `ask` and `update_skill_file` go,
+   * the brief tools and the spec-project reads stay.
+   */
+  const SPEC_PROJECT_READS = ['get_spec_project_scope', 'spec_project_release_diff', 'spec_project_release_show'];
+  const toolingOf = (prompt: string, server: string): string[] | null => {
+    const m = new RegExp(`<mcp name="${server}">([^<]*)</mcp>`).exec(prompt);
+    return m ? m[1]!.split(',').map((t) => t.trim()) : null;
+  };
+
+  it('[ac:ac-w-turze-konsultacji-projektu-kodu-age] in a peer codebase_chat turn the agent has the spec-project read tools', async () => {
+    const { servers, prompt } = await codebaseChatSkillTurn(true);
+    expect(Object.keys(servers)).toContain('code-tools');
+    const listed = await listedTools(servers['code-tools']!.instance!);
+    for (const tool of SPEC_PROJECT_READS) expect(listed, tool).toContain(tool);
+    const line = toolingOf(prompt, 'code-tools');
+    expect(line).not.toBeNull();
+    for (const tool of SPEC_PROJECT_READS) expect(line!, tool).toContain(tool);
   });
 
-  it('[ac:ac-blok-available-skills-w-turze-peera-c] the <available_skills> block of a peer code_reader turn does not contain the update_skill_file line', async () => {
-    const { availableSkills, prompt } = await codeReaderSkillTurn(true);
+  it('[ac:ac-w-turze-code-reader-poza-tura-peera-n-3] in a codebase_chat turn outside a peer turn the ask tool is available', async () => {
+    const { servers, prompt } = await codebaseChatSkillTurn(false);
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).toContain('c4s-tools');
+    expect(Object.keys(servers)).toContain('c4s-tools');
+    expect(await listedTools(servers['c4s-tools']!.instance!)).toEqual(['ask']);
+    expect(prompt).toContain('<mcp name="c4s-tools">ask</mcp>');
+  });
+
+  it('[ac:ac-w-turze-peera-projektu-codebase-narze-3] in a peer codebase_chat turn the ask tool is unavailable', async () => {
+    const { servers, prompt } = await codebaseChatSkillTurn(true);
+    // The peer-turn gate cuts the `peer` class, so the server keeps no tool and is not mounted.
+    expect(Object.keys(servers)).not.toContain('c4s-tools');
+    expect(prompt).not.toContain('<mcp name="c4s-tools"');
+    for (const name of Object.keys(servers)) {
+      const instance = servers[name]!.instance;
+      if (instance) expect(await listedTools(instance), name).not.toContain('ask');
+    }
+  });
+
+  it('[ac:ac-w-turze-peera-projektu-codebase-narze-4] in a peer turn of a Codebase project a brief-class tool is available in codebase_chat', async () => {
+    expect([...turnOperationClasses(CONTEXT_TYPE_REGISTRY.codebase_chat, { peerTurn: true })].sort()).toEqual(['brief', 'read']);
+    const { servers, prompt } = await codebaseChatSkillTurn(true);
+    expect(Object.keys(servers)).toContain('brief-tools');
+    const line = toolingOf(prompt, 'brief-tools');
+    expect(line).not.toBeNull();
+    expect(line!).toEqual(expect.arrayContaining(['get_brief', 'update_brief']));
+  });
+
+  it('[ac:ac-tura-codebase-chat-nie-ma-narzedzia-r] a codebase_chat turn has no runTransagent tool', async () => {
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).not.toContain('transagent-tools');
+    expect(PROFILES.codebase_chat.transagentTools).toBe(false);
+    for (const peer of [false, true]) {
+      const { servers, prompt } = await codebaseChatSkillTurn(peer);
+      expect(Object.keys(servers), `peer=${peer}`).not.toContain('transagent-tools');
+      expect(prompt, `peer=${peer}`).not.toContain('<mcp name="transagent-tools"');
+      for (const name of Object.keys(servers)) {
+        const instance = servers[name]!.instance;
+        if (instance) expect(await listedTools(instance), `${name} peer=${peer}`).not.toContain('runTransagent');
+      }
+    }
+  });
+
+  it('[ac:ac-watek-brief-nie-ma-narzedzi-zapisu-ko] [ac:ac-watek-brief-nie-ma-narzedzia-mark-bri] a codebase_chat thread has no code-write tools and no mark_brief_implemented', async () => {
+    const CODE_WRITES = ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file'];
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).not.toContain('implementation-tools');
+    for (const peer of [false, true]) {
+      const { servers, prompt } = await codebaseChatSkillTurn(peer);
+      expect(Object.keys(servers), `peer=${peer}`).not.toContain('implementation-tools');
+      expect(prompt, `peer=${peer}`).not.toContain('<mcp name="implementation-tools"');
+      for (const name of Object.keys(servers)) {
+        const instance = servers[name]!.instance;
+        if (!instance) continue;
+        const listed = await listedTools(instance);
+        for (const tool of [...CODE_WRITES, 'mark_brief_implemented']) {
+          expect(listed, `${name}/${tool} peer=${peer}`).not.toContain(tool);
+        }
+      }
+      for (const tool of [...CODE_WRITES, 'mark_brief_implemented']) {
+        for (const server of ['code-tools', 'brief-tools']) {
+          expect(toolingOf(prompt, server) ?? [], `${server}/${tool} peer=${peer}`).not.toContain(tool);
+        }
+      }
+    }
+  });
+
+  it('[ac:ac-blok-available-skills-w-turze-peera-c] the <available_skills> block of a peer codebase_chat turn does not contain the update_skill_file line', async () => {
+    const { availableSkills, prompt } = await codebaseChatSkillTurn(true);
     // The block stands (the skill_ref line is unconditional) …
     expect(availableSkills).not.toBeNull();
     expect(availableSkills).toContain('<skill_ref slug="x"/>');

@@ -578,7 +578,7 @@ describe('POST /api/external-skills/local on a Codebase project (2.1.99)', () =>
     expect(unknown.body.error.code).toBe('INVALID_ARGUMENT');
   });
 
-  it('[section:ix972143] a package saved by the local save in a Codebase project declares `contextTypes: [chat]`, so it is not on the `<available_skills>` list of a `code_reader` turn (no shell to run `c4s`)', async () => {
+  it('[section:ix972143] a package saved by the local save in a Codebase project declares `contextTypes: [chat]`, so it is not on the `<available_skills>` list of a `codebase_chat` or `code_reader` turn (no shell to run `c4s`)', async () => {
     // Arrange on its own: a source project with `briefs`, and a local save of `c4s-refactor`
     // and `c4s-spec-reader` (no state taken from another test).
     await assignSourceProject();
@@ -598,6 +598,10 @@ describe('POST /api/external-skills/local on a Codebase project (2.1.99)', () =>
     const { listing } = new SkillResolver(skillRegistry, code.cwd).resolveForContext('code_reader', { writingStyle: null });
     expect(listing.map((e) => e.slug)).not.toContain('c4s-refactor');
     expect(listing.map((e) => e.slug)).not.toContain('c4s-spec-reader');
+    // 2.1.151 (`ix972143`): nor of a `codebase_chat` turn — it has no shell either.
+    const codebaseChat = new SkillResolver(skillRegistry, code.cwd).resolveForContext('codebase_chat', { writingStyle: null });
+    expect(codebaseChat.listing.map((e) => e.slug)).not.toContain('c4s-refactor');
+    expect(codebaseChat.listing.map((e) => e.slug)).not.toContain('c4s-spec-reader');
     // The package is a valid registry entry: the same registry resolves it for a `chat` turn.
     const chat = new SkillResolver(skillRegistry, code.cwd).resolveForContext('chat', { writingStyle: null });
     expect(chat.listing.map((e) => e.slug)).toEqual(expect.arrayContaining(['c4s-refactor', 'c4s-spec-reader']));

@@ -14,6 +14,7 @@ import { ChatService } from '../services/chat.js';
 import { CONTEXT_TYPE_ROWS, defaultContextType } from '../services/context-types/registry.js';
 import { normalizeResumePathScope, resolveAgentExecutionScope } from '../services/agent-execution-scope.js';
 import { reasoningToArchitectureConfig } from './reasoning.js';
+import { errorHandler } from './errors.js';
 
 // 0.1.107: threads.ts's `POST /:id/ask` now branches on model adaptivity (mirrors
 // the client's `thinkingToConfig`) instead of only setting `claude_effort`.
@@ -825,12 +826,16 @@ describe('POST /:id/ask — the answer names the plan by its project-relative pa
   let thread: ChatThreadMeta;
   let consultation: boolean;
   let plans: Array<{ path: string; hash: string }>;
+  let briefs: Array<{ path: string; hash: string }>;
+  let briefListings: number;
 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-threads-ask-answer-'));
     thread = makeThread({ contextType: 'ask' });
     consultation = true;
     plans = [{ path: 'older-plan.md', hash: 'h-old' }];
+    briefs = [{ path: 'older-brief.md', hash: 'b-old' }];
+    briefListings = 0;
     runAgentTurnMock.mockClear();
   });
   afterEach(() => {
@@ -851,6 +856,13 @@ describe('POST /:id/ask — the answer names the plan by its project-relative pa
       planService: {
         rootDir: path.join(dir, '.claude4spec', 'plans'),
         listPlans: () => plans.map((p) => ({ ...p })),
+      },
+      briefService: {
+        rootDir: path.join(dir, '.claude4spec', 'briefs'),
+        listBriefs: () => {
+          briefListings += 1;
+          return briefs.map((b) => ({ ...b }));
+        },
       },
     } as unknown as AgentTurnDeps;
     return express().use(express.json()).use('/threads', threadsRouter(deps));
@@ -1017,6 +1029,66 @@ describe('POST /:id/ask — the answer names the plan by its project-relative pa
 
     expect(res.body.answer).toBe('See pages/api.md.\n\nPlan: `.claude4spec/plans/rename-the-endpoint.md`');
   });
+
+  it('[ac:ac-answer-tury-konsultacji-projektu-code] a consultation turn of a codebase project that created a brief and did not name it ends with the line Brief: `.claude4spec/briefs/<slug>.md`', async () => {
+    thread = makeThread({ contextType: 'codebase_chat' });
+    runAgentTurnMock.mockImplementationOnce(async (_deps, input) => {
+      briefs.push({ path: 'brief-2026-12-12-fix-404.md', hash: 'b-new' });
+      return { threadId: input.thread.id, answer: 'code-fix: the route ignores the id. I left a brief.', messages: [] };
+    });
+
+    const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'Please write a brief for it.' });
+
+    expect(res.status).toBe(200);
+    const lines = (res.body.answer as string).split('\n');
+    expect(lines[lines.length - 1]).toBe('Brief: `.claude4spec/briefs/brief-2026-12-12-fix-404.md`');
+    // No plan line in a codebase consultation, and the untouched brief gets no line.
+    expect(res.body.answer).not.toContain('Plan: `');
+    expect(res.body.answer).not.toContain('older-brief.md');
+  });
+
+  it('[ac:ac-answer-tury-konsultacji-projektu-code] a CHANGED brief gets its line too; a brief the answer already names gets none', async () => {
+    thread = makeThread({ contextType: 'codebase_chat' });
+    runAgentTurnMock.mockImplementationOnce(async (_deps, input) => {
+      briefs[0] = { path: 'older-brief.md', hash: 'b-old-edited' };
+      briefs.push({ path: 'named.md', hash: 'b-named' });
+      return { threadId: input.thread.id, answer: 'See `.claude4spec/briefs/named.md`.', messages: [] };
+    });
+
+    const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'Refine it.' });
+
+    expect(res.body.answer).toBe('See `.claude4spec/briefs/named.md`.\n\nBrief: `.claude4spec/briefs/older-brief.md`');
+  });
+
+  it('[ac:ac-answer-tury-konsultacji-projektu-code] a consultation turn of a spec project (`ask`) gets no Brief: line even when the briefs listing changes during the turn — and does not list the briefs', async () => {
+    thread = makeThread({ contextType: 'ask' });
+    runAgentTurnMock.mockImplementationOnce(async (_deps, input) => {
+      // Another thread of the same project writes a brief while this turn runs.
+      briefs.push({ path: 'from-another-thread.md', hash: 'b-other' });
+      return { threadId: input.thread.id, answer: 'The endpoint returns 404.', messages: [] };
+    });
+
+    const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'What does it return?' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.answer).toBe('The endpoint returns 404.');
+    expect(res.body.answer).not.toContain('Brief: `');
+    // A value without the `brief` class does not pay for listing the briefs.
+    expect(briefListings).toBe(0);
+  });
+
+  it('a turn outside consultation gets no Brief: line even when it wrote a brief', async () => {
+    consultation = false;
+    thread = makeThread({ contextType: 'codebase_chat' });
+    runAgentTurnMock.mockImplementationOnce(async (_deps, input) => {
+      briefs.push({ path: 'from-ui.md', hash: 'b-ui' });
+      return { threadId: input.thread.id, answer: 'Saved.', messages: [] };
+    });
+
+    const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'Yes, write it.' });
+
+    expect(res.body.answer).toBe('Saved.');
+  });
 });
 
 /**
@@ -1145,8 +1217,13 @@ describe('POST /threads — create_thread refuses brief / patch contexts (2.1.74
 
   const rowCount = () => (db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n;
 
-  it('[entity:create-thread] a brief or patch context is 400 VALIDATION naming the existing artifact file and its founders (the kind\'s owner route, the bubble dispatcher); no row is inserted', async () => {
-    for (const contextType of ['brief', 'patch']) {
+  it('[entity:create-thread] a patch context is 400 VALIDATION naming the existing artifact file and its founders (the kind\'s owner route, the bubble dispatcher); the retired brief is 400 VALIDATION as a value outside the registry; no row is inserted', async () => {
+    // 2.1.151 (M44 `3f5ej79s`, M74 `t6h0l0p3`): `brief` is no value of the registry any more.
+    const retired = await request(app()).post('/threads').send({ title: 't', context_type: 'brief' });
+    expect(retired.status).toBe(400);
+    expect(retired.body.error.code).toBe('VALIDATION');
+    expect(retired.body.error.message).toMatch(/is not a value of this project's context-type registry/);
+    for (const contextType of ['patch']) {
       const res = await request(app()).post('/threads').send({ title: 't', context_type: contextType });
       expect(res.status, contextType).toBe(400);
       expect(res.body.error.code, contextType).toBe('VALIDATION');
@@ -1237,7 +1314,7 @@ describe('POST /threads — values of the project registry and the consultation 
     expect(rows()).toEqual([{ id: res.body.data.id, context_type: defaultValue, consultation: 0 }]);
   });
 
-  it('[ac:ac-post-api-threads-z-context-type-brief] a value without `Wejście: nowy wątek` is 400 VALIDATION, and no row is founded', async () => {
+  it('[ac:ac-post-api-threads-z-wartoscia-bez-wejscia] a value without `Wejście: nowy wątek` is 400 VALIDATION, and no row is founded', async () => {
     expect(withoutNewThread.length).toBeGreaterThan(0);
     for (const value of withoutNewThread) {
       const res = await request(app()).post('/threads').send({ context_type: value });
@@ -1245,7 +1322,7 @@ describe('POST /threads — values of the project registry and the consultation 
       expect(res.body.error.code, value).toBe('VALIDATION');
     }
     // A value outside the project's registry is refused the same way.
-    const outside = await request(app(['chat', 'brief', 'patch'])).post('/threads').send({ context_type: 'ask' });
+    const outside = await request(app(['chat', 'patch'])).post('/threads').send({ context_type: 'ask' });
     expect(outside.status).toBe(400);
     expect(outside.body.error.code).toBe('VALIDATION');
     const bogus = await request(app()).post('/threads').send({ context_type: 'bogus' });
@@ -1296,7 +1373,7 @@ describe('POST /threads — values of the project registry and the consultation 
   });
 
   it('[ac:ac-konsultacja-projektu-bez-wartosci-z-w] a registry without a `Wejście: konsultacja` value answers 422 PROJECT_WITHOUT_CONSULTATION, and no thread is founded', async () => {
-    const res = await request(app(['chat', 'brief', 'patch'])).post('/threads').send({ entry: 'consultation' });
+    const res = await request(app(['chat', 'patch'])).post('/threads').send({ entry: 'consultation' });
     expect(res.status).toBe(422);
     expect(res.body.error.code).toBe('PROJECT_WITHOUT_CONSULTATION');
     expect(rows()).toHaveLength(0);
@@ -1306,7 +1383,7 @@ describe('POST /threads — values of the project registry and the consultation 
     const threads = CONTEXT_TYPE_ROWS.map((r) =>
       chat.createThread(null, {
         contextType: r.value,
-        ...(r.value === 'brief' ? { briefPath: 'v1.md' } : {}),
+        ...(r.value === 'codebase_chat' ? { briefPath: 'v1.md' } : {}),
         ...(r.value === 'patch' ? { patchPath: 'p.md' } : {}),
         // 2.1.115: a role thread is founded with its workflow step pin (the store's invariant).
         ...(r.value === 'brief_implementation' ? { workflowStepPin: { runPath: 'v1-to-v2.json', node: 'planner', path: 'planner' } } : {}),
@@ -1522,5 +1599,94 @@ describe('GET /threads — list state of a row (M05 `cux4nyp4`)', () => {
     const page1 = await request(app()).get('/threads?limit=2&offset=0');
     const page2 = await request(app()).get('/threads?limit=2&offset=2');
     expect([...page1.body.data, ...page2.body.data].map((r: { id: string }) => r.id)).toEqual(ids);
+  });
+});
+
+/**
+ * 2.1.151 (M21 `gll5xhtr`, invariant L2) — `PATCH /threads/:id` with
+ * `briefPath: null` is the repair behind the "Malformed thread context" banner:
+ * it clears `brief_path` and nothing else. Any other `briefPath` value is refused.
+ */
+describe('PATCH /threads/:id — briefPath: null clears a malformed brief pin (2.1.151)', () => {
+  let db: Database.Database;
+  let chat: ChatService;
+  let dir: string;
+
+  const app = () => {
+    const deps = {
+      chatService: chat,
+      agentCredentialService: { getDecrypted: () => null },
+      activeAdapters: new Map(),
+      cwd: dir,
+      roots: [],
+    } as unknown as AgentTurnDeps;
+    return express().use(express.json()).use('/threads', threadsRouter(deps)).use(errorHandler);
+  };
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-threads-brief-path-'));
+    db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db);
+    chat = new ChatService(db);
+  });
+  afterEach(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** A `chat` thread with `brief_path` set by hand — the L2 break the banner reports. */
+  const malformedThread = (): string => {
+    const t = chat.createThread('malformed');
+    db.prepare(`UPDATE chat_thread SET brief_path = ? WHERE id = ?`).run('v1.md', t.id);
+    return t.id;
+  };
+  const rowOf = (id: string) => db.prepare('SELECT * FROM chat_thread WHERE id = ?').get(id) as Record<string, unknown>;
+  const withoutRepairColumns = (row: Record<string, unknown>) => {
+    const { brief_path: _b, updated_at: _u, ...rest } = row;
+    return rest;
+  };
+
+  it('[ac:ac-watek-z-brief-path-not-null-ale-conte] briefPath: null answers 200 with briefPath null and leaves every other column as it was', async () => {
+    const id = malformedThread();
+    const before = rowOf(id);
+    expect(before.brief_path).toBe('v1.md');
+
+    const res = await request(app()).patch(`/threads/${id}`).send({ briefPath: null });
+    expect(res.status).toBe(200);
+    expect(res.body.data.id).toBe(id);
+    expect(res.body.data.briefPath).toBeNull();
+
+    const after = rowOf(id);
+    expect(after.brief_path).toBeNull();
+    expect(withoutRepairColumns(after)).toEqual(withoutRepairColumns(before));
+  });
+
+  it('[ac:ac-watek-z-brief-path-not-null-ale-conte] any briefPath other than null is 400 VALIDATION, and the row is untouched', async () => {
+    const id = malformedThread();
+    const before = rowOf(id);
+
+    const res = await request(app()).patch(`/threads/${id}`).send({ briefPath: 'x.md' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION');
+    expect(res.body.error.message).toBe('briefPath accepts only null');
+    expect(rowOf(id)).toEqual(before);
+  });
+
+  it('[ac:ac-watek-z-brief-path-not-null-ale-conte] an empty body is 400 VALIDATION naming title, planMode or briefPath', async () => {
+    const id = malformedThread();
+    const before = rowOf(id);
+
+    const res = await request(app()).patch(`/threads/${id}`).send({});
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION');
+    expect(res.body.error.message).toBe('title, planMode or briefPath required');
+    expect(rowOf(id)).toEqual(before);
+  });
+
+  it('[ac:ac-watek-z-brief-path-not-null-ale-conte] briefPath: null on an unknown thread is 404 NOT_FOUND', async () => {
+    const res = await request(app()).patch('/threads/ghost').send({ briefPath: null });
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
   });
 });

@@ -35,7 +35,7 @@ export async function runAsk_cli(args: ParsedArgs): Promise<void> {
     );
   }
   if (args.flags.has('brief')) {
-    throw new CliError('INVALID_ARGS', '`c4s ask` does not take --brief; use `c4s agent --ct brief`');
+    throw new CliError('INVALID_ARGS', '`c4s ask` does not take --brief; use `c4s agent "<msg>" --brief <path>`');
   }
   if (args.flags.has('plan')) {
     throw new CliError('INVALID_ARGS', '`c4s ask` does not take --plan; use `c4s agent --plan <planPath>`');

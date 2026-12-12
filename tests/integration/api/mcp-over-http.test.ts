@@ -150,8 +150,8 @@ describe('MCP over HTTP', () => {
       expect((missing.content as Array<{ text: string }>)[0]!.text).toContain('SKILL_NOT_FOUND');
     });
 
-    it('[ac:ac-polaczenie-zewnetrznego-mcp-z-profile] refuses a `brief` connection at set-up, before any catalog (2.1.121)', async () => {
-      const res = await fetch(`${baseUrl}?profile=brief`, {
+    it('[ac:ac-polaczenie-zewnetrznego-mcp-z-profile] refuses a `codebase_chat` connection at set-up, before any catalog (2.1.151)', async () => {
+      const res = await fetch(`${baseUrl}?profile=codebase_chat`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
@@ -159,7 +159,7 @@ describe('MCP over HTTP', () => {
       expect(res.status).toBe(400);
       const body = (await res.json()) as { error: { data: { code: string }; message: string } };
       expect(body.error.data.code).toBe('VALIDATION');
-      expect(body.error.message).toContain('brief');
+      expect(body.error.message).toContain('codebase_chat');
       expect(res.headers.get('mcp-session-id')).toBeNull();
     });
 

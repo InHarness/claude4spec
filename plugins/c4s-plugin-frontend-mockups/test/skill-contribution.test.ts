@@ -187,9 +187,8 @@ describe('the body states the write contract', () => {
 });
 
 describe('the body handles the contexts that cannot write', () => {
-  it('names ask (plan mode) and brief (no entity-tools) and tells the agent to describe instead', () => {
+  it('names ask (plan mode) as the context that cannot write and tells the agent to describe instead', () => {
     expect(body).toMatch(/`ask`[\s\S]{0,80}plan mode/i);
-    expect(body).toMatch(/`brief`[\s\S]{0,140}entity-tools/i);
     expect(body).toMatch(/\*\*describe\*\* the mockup you would write/i);
   });
 });
@@ -382,12 +381,13 @@ describe('the body carries what belongs to saving, not to research', () => {
     expect(body).toMatch(/Nothing on the screen lacks a named source/);
   });
 
-  it('says a brief thread cannot do the research at all, and why', () => {
-    // `brief` gets `diff-explore`, which has release-tools and no entity graph:
-    // an agent told to "describe the mockup" there would otherwise go hunting
-    // for entities that its toolset cannot reach.
-    expect(body).toMatch(/`diff-explore` subagent, which sees NEITHER the entity graph NOR/);
-    expect(body).toMatch(/`research.md` cannot be carried out there/);
-    expect(body).toMatch(/In `ask` it is the reverse/);
+  it('names `ask` as the only context without a write path, and no longer `brief`', () => {
+    // Host API 2.3.0 has no `brief` context type (M33 `rr72s1tg`); pkg `p7vdcifn`
+    // leaves `ask` (plan mode) as the one case where the skill only describes.
+    expect(body).toMatch(/One context reaches this skill without a write path/);
+    expect(body).toMatch(/\*\*`ask`\*\*, pinned to plan mode/);
+    expect(body).toMatch(/`spec-explore` is present in `ask`/);
+    expect(body).not.toMatch(/`brief`/);
+    expect(body).not.toMatch(/diff-explore/);
   });
 });

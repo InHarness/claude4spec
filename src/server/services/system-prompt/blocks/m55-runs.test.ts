@@ -114,6 +114,6 @@ describe('<remote_runs> (M55, 2.1.121)', () => {
   });
 
   it('is not part of the brief composition', () => {
-    expect(build({ contextType: 'brief', brief: null })).not.toContain('<remote_runs>');
+    expect(build({ contextType: 'codebase_chat', brief: null })).not.toContain('<remote_runs>');
   });
 });

@@ -118,8 +118,15 @@ so you REPORT it in your answer. Neither one gets patched over quietly in the fr
  * The FIRST thing this file is evidence of: an envelope contributes more than
  * entity types. The loader fans this into the M37 `SkillRegistry` with
  * `source: 'plugin'`, and it is that marker alone — not an entry in any
- * `attachInternalSkills` table — that makes `resolveForContext` pick it up, in
- * every one of the four context types. It rides `inlineSkills` only; a
+ * `attachInternalSkills` table — that makes `resolveForContext` pick it up. The
+ * envelope declares no `contextTypes` (pkg `p7vdcifn`), so the skill lands in
+ * every value of the 2.0.0 set (its declared `^2.0.0` lower bound, M33
+ * `tdap83ol`) that the project registry has a row for — `chat`, `patch`, `ask`;
+ * never `code_reader` / `codebase_chat`, and `brief` is skipped as absent from
+ * the registry. Section 4 of the body (`ask` as the only context without a write
+ * path) holds only while that is so: raising `hostApiVersion` to `^2.3.0` puts
+ * the skill into `codebase_chat` and `code_reader` too, and section 4 must then
+ * be updated with it. It rides `inlineSkills` only; a
  * `<project_skill/>` block belongs to the writing-style slot and this is not
  * one. The model opens it itself, off `description`, via `load_skill_file(<slug>)`.
  *
@@ -332,22 +339,16 @@ the only store; the document is generated from it on request.
 
 ## 4. When you cannot save
 
-Two contexts reach this skill without a write path, and both are normal rather than
-an error to work around:
+One context reaches this skill without a write path, and that is normal rather than
+an error to work around: **\`ask\`**, pinned to plan mode. Nothing is written there,
+by design.
 
-- **\`ask\`** — pinned to plan mode. Nothing is written, by design.
-- **\`brief\`** — the MCP whitelist does not carry \`entity-tools\` at all, so
-  \`update_entities\` is not merely refused, it is absent.
-
-In either case: **describe** the mockup you would write — its structure, the tokens it
+In that case: **describe** the mockup you would write — its structure, the tokens it
 would consume, the modes it would carry — and stop. Do not attempt the write, and do
 not hunt for another channel to smuggle it through; there is not one.
 
-They differ in one further way, and it decides how much you can say. A \`brief\` thread
-gets the \`diff-explore\` subagent, which sees NEITHER the entity graph NOR the pages at
-HEAD — the research in \`research.md\` cannot be carried out there at all, and your
-description rests on the brief's own content. In \`ask\` it is the reverse: \`spec-explore\`
-is present, the research proceeds exactly as described, and only the write is closed.
+Only the write is closed: \`spec-explore\` is present in \`ask\`, so the research in
+\`research.md\` proceeds exactly as described.
 `,
   files: {
     'research.md': RESEARCH_MD,

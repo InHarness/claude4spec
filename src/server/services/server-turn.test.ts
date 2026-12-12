@@ -89,8 +89,9 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     await expect(
       openThreadAndRunTurn(deps(), { thread: { contextType: 'chat' }, prompt: 'x' }, ok),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
-    const withBriefs = { ...deps(), contextTypes: ['chat', 'brief', 'patch', 'ask'] } as unknown as AgentTurnDeps;
-    await expect(openThreadAndRunTurn(withBriefs, { thread: { contextType: 'brief' }, prompt: 'x' }, ok)).rejects.toMatchObject({
+    // 2.1.151: `brief` is retired; `patch` is the artifact-founded value of this registry.
+    const withBriefs = { ...deps(), contextTypes: ['chat', 'patch', 'ask'] } as unknown as AgentTurnDeps;
+    await expect(openThreadAndRunTurn(withBriefs, { thread: { contextType: 'patch' }, prompt: 'x' }, ok)).rejects.toMatchObject({
       code: 'VALIDATION',
     });
     // The store's invariant: `brief_implementation` without a step pin.
@@ -151,13 +152,13 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
   });
 
   it('[section:8icfbtzp] a sub-thread is founded with the brief or patch its value pins (`brief_path`, `patch_path`); a path the value does not carry is refused and founds nothing', async () => {
-    const withArtifacts = { ...deps(), contextTypes: ['code_reader', 'brief', 'patch'] } as unknown as AgentTurnDeps;
+    const withArtifacts = { ...deps(), contextTypes: ['code_reader', 'codebase_chat', 'patch'] } as unknown as AgentTurnDeps;
     const brief = await openThreadAndRunTurn(
       withArtifacts,
-      { thread: { contextType: 'brief', workflowStepPin: pin, briefPath: 'v1-to-v2.md' }, prompt: 'go' },
+      { thread: { contextType: 'codebase_chat', workflowStepPin: pin, briefPath: 'v1-to-v2.md' }, prompt: 'go' },
       ok,
     );
-    expect(chat.getThreadMeta(brief.threadId)).toMatchObject({ contextType: 'brief', briefPath: 'v1-to-v2.md', patchPath: null });
+    expect(chat.getThreadMeta(brief.threadId)).toMatchObject({ contextType: 'codebase_chat', briefPath: 'v1-to-v2.md', patchPath: null });
     const patch = await openThreadAndRunTurn(
       withArtifacts,
       { thread: { contextType: 'patch', workflowStepPin: { ...pin, path: 'units[1]/builder' }, patchPath: 'p.md' }, prompt: 'go' },
@@ -167,7 +168,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     const rows = () => (db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n;
     const before = rows();
     await expect(
-      openThreadAndRunTurn(withArtifacts, { thread: { contextType: 'brief', workflowStepPin: pin, patchPath: 'p.md' }, prompt: 'go' }, ok),
+      openThreadAndRunTurn(withArtifacts, { thread: { contextType: 'codebase_chat', workflowStepPin: pin, patchPath: 'p.md' }, prompt: 'go' }, ok),
     ).rejects.toThrow(/carries no patch_path/);
     await expect(
       openThreadAndRunTurn(withArtifacts, { thread: { contextType: 'code_reader', workflowStepPin: pin, briefPath: 'b.md' }, prompt: 'go' }, ok),

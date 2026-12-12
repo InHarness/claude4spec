@@ -107,12 +107,13 @@ export type CliErrorCode =
   | 'IMMUTABLE_FIELD'
   // 0.1.104 M22 — `c4s install-skills`.
   | 'SKILLS_WRITE_FAILED'
-  // 0.1.104 — `c4s agent --ct brief` create-mode error propagation.
+  // `c4s create-brief` (--spec / window) error propagation, passed through 1:1
+  // from the server.
   | 'VALIDATION'
   | 'BRIEF_SAME_RELEASE'
   | 'RELEASE_NOT_FOUND'
-  // 2.1.121 (M21 `m21srvct`) — `c4s create-brief --spec` / `c4s agent --ct brief
-  // --spec`: the origin's validation against the attached specification, passed
+  // 2.1.121 (M21 `m21srvct`) — `c4s create-brief --spec`: the origin's
+  // validation against the attached specification, passed
   // through 1:1 from the server; no exit code of their own.
   | 'BRIEF_WINDOW_REVERSED'
   | 'SPEC_PROJECT_NOT_DECLARED'

@@ -266,21 +266,21 @@ describe('resolvePluginSubagents — context-type selector', () => {
   it('omitting contextTypes means chat only, never "everywhere"', () => {
     const c = [contrib()];
     expect(resolve(c, { contextType: 'chat' }).out).toHaveLength(1);
-    for (const ct of ['brief', 'patch', 'ask'] as const) {
+    for (const ct of ['codebase_chat', 'patch', 'ask'] as const) {
       expect(resolve(c, { contextType: ct }).out).toHaveLength(0);
     }
   });
 
   it('an explicit list is honoured exactly', () => {
-    const c = [contrib({ contextTypes: ['brief', 'ask'] })];
-    expect(resolve(c, { contextType: 'brief' }).out).toHaveLength(1);
+    const c = [contrib({ contextTypes: ['codebase_chat', 'ask'] })];
+    expect(resolve(c, { contextType: 'codebase_chat' }).out).toHaveLength(1);
     expect(resolve(c, { contextType: 'ask' }).out).toHaveLength(1);
     expect(resolve(c, { contextType: 'chat' }).out).toHaveLength(0);
     expect(resolve(c, { contextType: 'patch' }).out).toHaveLength(0);
   });
 
   it('a filtered-out contribution is silent — the selector is not an error', () => {
-    expect(resolve([contrib()], { contextType: 'brief' }).messages).toEqual([]);
+    expect(resolve([contrib()], { contextType: 'codebase_chat' }).messages).toEqual([]);
   });
 });
 
@@ -391,7 +391,7 @@ describe('resolvePluginSubagents — host prompt frame', () => {
   });
 
   it('renders every context type with no unexpanded template expression', () => {
-    for (const ct of ['chat', 'brief', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
       expect(hostFrame(ct, DEFAULT_SUBAGENT_TURNS)).not.toMatch(/\$\{/);
       expect(hostFrame(ct, DEFAULT_SUBAGENT_TURNS)).toContain(ct);
     }

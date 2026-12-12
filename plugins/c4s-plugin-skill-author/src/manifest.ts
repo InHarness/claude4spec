@@ -26,7 +26,8 @@ import { skillAuthorSkill } from './skills/skill-author.js';
  * (`skills[]` with `contextTypes`); no `backend`, no MCP server, no UI.
  *
  * `hostApiVersion: '^2.3.0'` (2.1.96, pkg `0n9pjl9k`, M33 `tdap83ol`): the skill
- * names `code_reader` in `contextTypes`, a value Host API 2.3.0 added. The loader
+ * names `codebase_chat` in `contextTypes`, a value of the Host API 2.3.0 set
+ * (M33 `rr72s1tg`; it named `code_reader` before 2.1.151). The loader
  * checks every named value against the set of the DECLARED version — the range's
  * lower bound — so under `^2.0.0` the whole entry would be skipped with a
  * warning. No

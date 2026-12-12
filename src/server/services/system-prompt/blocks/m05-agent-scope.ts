@@ -26,8 +26,8 @@ import { M05_TURN_BLOCKS } from './m05-chat-turn.js';
  * release-tools instead, and page-tools for the pages", which is true of a chat
  * thread and false of a brief one: the `brief` profile mounts `release-tools`
  * alone out of the plugin pool and no plan-tools, so four of the five named
- * servers are absent from its `tools/list`. (The brief composition does not
- * carry this block today — see `compositions/brief.ts` — but a block must not
+ * servers are absent from its `tools/list`. (The `codebase_chat` composition
+ * does not carry this block — see `compositions/codebase-chat.ts` — but a block must not
  * be true only of the compositions that happen to use it.) Pointing at
  * `<tooling>`, which is itself derived from the mount, cannot be wrong in any
  * frame; the page paragraph is emitted only
@@ -92,8 +92,9 @@ function buildAgentPathScope(
  * appears only when something is switched off teaches the model to read its
  * absence as permission, and the `enabled="true"` body has its own thing to say.
  *
- * The `brief` frame does not carry it — that frame states its posture inside its
- * own `<interaction_context type="brief">` block instead.
+ * The `codebase_chat` and `code_reader` frames do not carry it (M74 `w0mos7e2`,
+ * M62 `9wwk2bto`) — they state their posture inside their own
+ * `<interaction_context>` block instead.
  *
  * `enabled` is the NEGATION of `agent.disableDirectFilesystemAccess`: the config
  * field names what is taken away, the prompt names what the model has.

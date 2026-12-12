@@ -248,10 +248,10 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     return { server, tool: server.tools.find((x) => x.name === 'runTransagent') };
   };
 
-  it('[entity:transagent-tools-runtransagent] registers runTransagent on transagent-tools with its seven params, mounted only by the chat and code_reader rows of the registry', async () => {
+  it('[entity:transagent-tools-runtransagent] registers runTransagent on transagent-tools with its seven params, mounted only by the chat row of the registry', async () => {
     const { server, tool: t } = tool();
     // A rig without the patch set mounts runTransagent alone; the turn handler
-    // also passes `patches`, `briefs` and `plans`, adding `list_patches` / `list_briefs` / `list_plans` (asserted in their own files).
+    // also passes `patches` and `plans`, adding `list_patches` / `list_plans` (asserted in their own files).
     expect(server.tools.map((x) => x.name)).toEqual(['runTransagent']);
     expect(t).toBeDefined();
 
@@ -270,7 +270,8 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     expect([...(shape.effort!.options ?? [])].sort()).toEqual(['high', 'low', 'max', 'medium', 'off']);
     const required = Object.keys(shape).filter((k) => !shape[k]!.isOptional()).sort();
     expect(required).toEqual(['contextType', 'message']);
-    expect([...(shape.contextType!.options ?? [])].sort()).toEqual(['brief', 'chat', 'patch']);
+    // 2.1.151 (M46 `exchr4q9`): `enum(chat, patch)` — the `brief` branch is gone.
+    expect([...(shape.contextType!.options ?? [])].sort()).toEqual(['chat', 'patch']);
     // The entity declares no hints (readOnly/destructive/idempotent/openWorld all null).
     expect(t!.annotations).toBeUndefined();
 
@@ -283,26 +284,27 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     expect(JSON.parse(res.content[0]!.text)).toEqual({ threadId: 'c', summary: 's' });
 
     // Logic: "tool only top-level, in a value with transagent-tools" — the registry
-    // mounts the server for `chat` and, 2.1.121 (M62 `m62ctxreg`), `code_reader`;
-    // `patch` lost it in 2.1.18, `brief`/`ask` never had it.
+    // mounts the server for `chat` only; `patch` lost it in 2.1.18, `code_reader`
+    // in 2.1.151 (M62 `m62ctxreg`: the light value of workflow nodes), `ask` never had it.
     expect(CONTEXT_TYPE_REGISTRY.chat.servers).toContain('transagent-tools');
-    expect(CONTEXT_TYPE_REGISTRY.code_reader.servers).toContain('transagent-tools');
-    expect(PROFILES.code_reader.operationClasses.has('turn')).toBe(true);
-    expect(PROFILES.code_reader.transagentTools).toBe(true);
-    for (const ct of ['patch', 'brief', 'ask', 'brief_implementation'] as const) {
+    expect(PROFILES.code_reader.operationClasses.has('turn')).toBe(false);
+    expect(PROFILES.code_reader.transagentTools).toBe(false);
+    for (const ct of ['patch', 'codebase_chat', 'ask', 'code_reader', 'brief_implementation'] as const) {
       expect(CONTEXT_TYPE_REGISTRY[ct].servers, ct).not.toContain('transagent-tools');
     }
     // 2.1.88 logic: "only top-level, in a value whose row names transagent-tools;
     // never in a child thread" — the second half is the server's own condition.
     expect(transagentToolsMountCondition({ parentThreadId: null })).toBe(true);
     expect(transagentToolsMountCondition({ parentThreadId: 'parent_1' })).toBe(false);
-    // 2.1.121 (M46 `tu1lzvra` removed): the module requires no capability, so a
-    // Codebase project (no `pages`) mounts the server in a top-level thread too.
+    // 2.1.121 (M46 `tu1lzvra` removed): the module requires no capability, so the
+    // condition reads none; 2.1.151 (`exchr4q9`): in a Codebase project no row names
+    // the server, so it is mounted on no turn there all the same.
     const codebase = new Set(['code-root', 'code-write', 'briefs']);
     expect(transagentToolsMountCondition({ parentThreadId: null, capabilities: codebase })).toBe(true);
     expect(transagentToolsMountCondition({ parentThreadId: 'parent_1', capabilities: codebase })).toBe(false);
     // Refusal: a contextType outside the set is stopped by the input schema.
     expect(() => (t!.inputSchema as Record<string, { parse(v: unknown): unknown }>).contextType!.parse('ask')).toThrow();
+    expect(() => (t!.inputSchema as Record<string, { parse(v: unknown): unknown }>).contextType!.parse('brief')).toThrow();
     // Declared, not derived: `patch` admits the `turn` class and still does not mount it.
     expect(PROFILES.patch.operationClasses.has('turn')).toBe(true);
     expect(PROFILES.patch.transagentTools).toBe(false);
@@ -375,7 +377,7 @@ describe('runTransagent — one banka in flight at a time, a series in one turn 
   const childRows = () =>
     db
       .prepare(
-        `SELECT id, context_type, patch_path, plan_path, brief_path, spawned_by_tool_use_id
+        `SELECT id, context_type, patch_path, plan_path, spawned_by_tool_use_id
            FROM chat_thread WHERE parent_thread_id = ? ORDER BY rowid`,
       )
       .all(parentThreadId) as Array<{
@@ -383,25 +385,13 @@ describe('runTransagent — one banka in flight at a time, a series in one turn 
       context_type: string;
       patch_path: string | null;
       plan_path: string | null;
-      brief_path: string | null;
       spawned_by_tool_use_id: string;
     }>;
 
   /** One parent turn: one dispatcher, one transagent-tools server. */
   const parentTurn = () => {
-    const briefService = {
-      createBrief: async () => ({ briefPath: `briefs/0-0-1-to-next-${toolUseSeq}.md` }),
-      createThreadForBrief: (opts: { path: string; parentThreadId?: string | null; spawnedByToolUseId?: string | null }) => ({
-        threadId: chat.createThread(`Brief edit: ${opts.path}`, {
-          contextType: 'brief',
-          briefPath: opts.path,
-          parentThreadId: opts.parentThreadId ?? null,
-          spawnedByToolUseId: opts.spawnedByToolUseId ?? null,
-        }).id,
-      }),
-    };
     const planService = { assertPlanExists: async () => undefined };
-    const deps = { chatService: chat, briefService, planService, activeAdapters: new Map() } as unknown as AgentTurnDeps;
+    const deps = { chatService: chat, planService, activeAdapters: new Map() } as unknown as AgentTurnDeps;
     const dispatcher = new TransagentDispatcher(deps, {
       model: 'claude-opus-5' as never,
       architectureConfig: {},
@@ -498,7 +488,6 @@ describe('runTransagent — one banka in flight at a time, a series in one turn 
       { contextType: 'patch', message: 'apply p-2', payload: { patchPath: 'patches/p-2.md' } },
       { contextType: 'chat', message: 'continue plan', payload: { planPath: 'plans/a.md' } },
       { contextType: 'chat', message: 'new plan' },
-      { contextType: 'brief', message: 'findings' },
     ];
     for (const input of series) {
       const pending = call(input);
@@ -515,13 +504,12 @@ describe('runTransagent — one banka in flight at a time, a series in one turn 
     expect(new Set(rows.map((r) => r.spawned_by_tool_use_id)).size).toBe(series.length);
 
     // Addressing: the artifact address comes from `payload` — patchPath for patch,
-    // planPath (optional; without it no plan is bound) for chat, a new brief for brief.
-    expect(rows.map((r) => [r.context_type, r.patch_path ?? r.plan_path ?? r.brief_path])).toEqual([
+    // planPath (optional; without it no plan is bound) for chat.
+    expect(rows.map((r) => [r.context_type, r.patch_path ?? r.plan_path])).toEqual([
       ['patch', 'patches/p-1.md'],
       ['patch', 'patches/p-2.md'],
       ['chat', 'plans/a.md'],
       ['chat', null],
-      ['brief', 'briefs/0-0-1-to-next-5.md'],
     ]);
 
     // A fresh patch banka without its address is refused before any row exists.

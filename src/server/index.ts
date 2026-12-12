@@ -280,8 +280,9 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   const projectTypes = hostProjectTypeRegistry();
   // 2.1.88 (M44 `8rnqx0vu`): then the context-type registry, against the capability
   // set of every project type — exactly one `default` value, at most one
-  // `consultation` value (read/plan only, no consultation server, pinned or
-  // unavailable posture), every own composition naming a recipe; 2.1.128 (M45
+  // `consultation` value (pinned or unavailable posture; 2.1.151, M74 `t6h0l0p3`:
+  // it may name the consultation server — the peer-turn gate of M44 `3f5ej79s`
+  // blocks the chain), every own composition naming a recipe; 2.1.128 (M45
   // `uomqh1pu`): every row's `Subagent` naming a built-in definition of the host.
   // A violation throws `CONTEXT_TYPE_REGISTRY_INVALID` and the server does not start.
   validateContextTypeRegistry(projectTypes.list(), undefined, Object.keys(BUILTIN_SUBAGENTS));

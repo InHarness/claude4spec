@@ -100,11 +100,18 @@ export interface BriefCreateOpts {
    * the specification writes the brief itself and no agent turn is run at all.
    *
    * It is ORTHOGONAL to the origin. Absent ⇒ the generated stub body, whose
-   * text a `context_type='brief'` turn fills in later. Empty after trim ⇒
+   * text a `context_type='codebase_chat'` turn with `brief_path` set (M74
+   * `t6h0l0p3`) fills in later. Empty after trim ⇒
    * `VALIDATION`, raised before the file is allocated.
    */
   content?: string;
   suffix?: string;
+  /**
+   * 2.1.151 (`brief-tools-update-brief`: "Zapis z aktorem `agent`") — the actor
+   * of the brief's first `create` version. Default `user` (POST /api/briefs, the
+   * window); the founding `update_brief` (`attachNewBrief`) passes `agent`.
+   */
+  changedBy?: BriefChangedBy;
 }
 
 /** 0.1.69: extended createThreadForBrief signature — supports child banki. */
@@ -465,7 +472,7 @@ export class BriefService {
     await this.deps.pageVersions.recordVersion(
       briefPath,
       'create',
-      'user',
+      opts.changedBy ?? 'user',
       undefined,
       this.deps.briefsSerializer,
       this.rootId,
@@ -660,9 +667,73 @@ export class BriefService {
     return this.getBrief(opts.path);
   }
 
+  /**
+   * 2.1.151 (M21 `m21srvct`, `01ytpznn`, `47opytlw`) — the founding variant of a
+   * brief write in a conversation: the first `update_brief` in a `codebase_chat`
+   * thread with no brief. `createBrief` WITHOUT `origin`, whose body is a heading
+   * from `title` plus the write's content, then `brief_path` of the CURRENT thread
+   * is set — no new thread is created.
+   *
+   * Every refusal falls before the file is written, so a refused call leaves
+   * neither a file nor a pin: a blank `title` is `MISSING_TITLE`, blank content
+   * `VALIDATION`, a thread that is not a `codebase_chat` thread without a brief
+   * `VALIDATION`.
+   */
+  async attachNewBrief(opts: {
+    threadId: string;
+    title: string | undefined;
+    action: 'replace' | 'append' | 'insert_after_section';
+    content: string;
+    anchor?: string;
+    heading?: string;
+  }): Promise<{ briefPath: string; hash: string; warning?: string }> {
+    const title = typeof opts.title === 'string' ? opts.title.trim() : '';
+    if (title === '') {
+      throw new DomainError(
+        'MISSING_TITLE',
+        'this thread has no brief yet: the first update_brief founds one and requires `title`',
+        'pass `title` (the heading of the brief) together with `action` + `content`',
+      );
+    }
+    if (opts.content.trim() === '') {
+      throw new DomainError('VALIDATION', 'content must be non-empty when founding a brief');
+    }
+    if (!this.deps.chatService.canAttachBrief(opts.threadId)) {
+      throw new DomainError(
+        'VALIDATION',
+        `thread '${opts.threadId}' is not a codebase_chat thread without a brief — nothing to found`,
+      );
+    }
+    const headed = `# ${title.replace(/\s+/g, ' ')}\n`;
+    const composed =
+      opts.action === 'insert_after_section'
+        ? composeBriefBody(headed, opts.action, opts.content, opts.anchor, opts.heading)
+        : { body: appendAtEnd(headed, opts.content) };
+    const created = await this.createBrief({ content: composed.body, changedBy: 'agent' });
+    // ACCEPTED RACE WINDOW (drift patch "attachNewBrief: race window between
+    // canAttachBrief and attachBriefToThread"): `canAttachBrief` above is read
+    // before the write, so every ordinary refusal leaves neither a file nor a pin.
+    // Only if the thread gains a brief or is deleted BETWEEN that read and the
+    // conditional UPDATE below does `attachBriefToThread` throw VALIDATION after
+    // the file and its `create` version exist. The brief service has no deletion
+    // path (no brief delete, no version removal) to roll that back with, so the
+    // orphan brief is left in place — it is listed by `list_briefs` and can be
+    // opened from the window like any brief without a thread.
+    this.deps.chatService.attachBriefToThread(opts.threadId, created.briefPath);
+    return {
+      briefPath: created.briefPath,
+      hash: created.hash,
+      ...(composed.warning !== undefined ? { warning: composed.warning } : {}),
+    };
+  }
+
+  /**
+   * 2.1.151 (M21 `m21srvct`, `47opytlw`) — the initial thread of the window and
+   * command route: a top-level `codebase_chat` thread with `brief_path` set.
+   */
   createThreadForBrief(opts: BriefThreadForBriefOpts): { threadId: string } {
     const thread = this.deps.chatService.createThread(opts.name ?? `Brief edit: ${opts.path}`, {
-      contextType: 'brief',
+      contextType: 'codebase_chat',
       briefPath: opts.path,
       parentThreadId: opts.parentThreadId ?? null,
       spawnedByToolUseId: opts.spawnedByToolUseId ?? null,

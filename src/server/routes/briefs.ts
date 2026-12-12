@@ -79,8 +79,9 @@ export function briefsRouter(briefs: BriefService, chat: ChatService): Router {
         // 0.2.94: the initial thread is opened in BOTH variants, `content` or not
         // — it is the anchor the `brief-detail` shell renders around, not a
         // request to write anything. No turn is started here in either case.
-        // Top-level: no `parentThreadId`, so it is listed in the brief's threads
-        // and counters (a transagent banka is the other, parented shape).
+        // 2.1.151 (M21 `47opytlw`): a top-level `codebase_chat` thread with
+        // `brief_path` set — no `parentThreadId`, so it is listed in the brief's
+        // threads and counters.
         const { threadId: initialThreadId } = briefs.createThreadForBrief({
           path: briefPath,
           name: threadTitle,

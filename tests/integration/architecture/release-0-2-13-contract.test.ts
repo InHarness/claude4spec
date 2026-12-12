@@ -90,16 +90,31 @@ describe('spreadsheet declares all eight operations', () => {
   });
 });
 
-describe('c4s agent --ct brief can mint a brief', () => {
-  it('parses the create flags and posts them to /briefs', () => {
+describe('c4s agent founds no brief — create-brief owns the window', () => {
+  /**
+   * 2.1.151 (M11 `903b3fff`): `c4s agent` lost its create mode. A brief is
+   * founded only by `c4s create-brief`; the agent attaches to an existing one
+   * (`--brief <path>`) and refuses every origin flag before reaching the server.
+   */
+  it('runAgent never posts to /briefs', () => {
+    const src = read('src/core/agent/run-agent.ts');
+    expect(src).not.toMatch(/apiBase\}\/briefs/);
+    expect(src).not.toMatch(/['`]\/briefs['`]/);
+  });
+
+  it('the agent command refuses the origin flags instead of forwarding them', () => {
     const cli = read('src/bin/c4s/commands/agent.ts');
-    for (const flag of ['from', 'to', 'roots', 'suffix']) {
+    expect(cli).toMatch(/\['spec', 'from', 'to', 'roots', 'suffix'\]\.filter\(/);
+    expect(cli).toContain('c4s agent founds no brief');
+    expect(cli).not.toMatch(/'source'/);
+  });
+
+  it('create-brief carries the window flags and posts them to /briefs', () => {
+    const cli = read('src/bin/c4s/commands/create-brief.ts');
+    for (const flag of ['spec', 'from', 'to', 'roots', 'suffix']) {
       expect(cli, flag).toMatch(new RegExp(`'${flag}'`));
     }
-    // 0.2.64: no provenance selector — the window's two ends are the whole
-    // create surface, and the mapping onto the request body lives in runAgent.
-    expect(cli).not.toMatch(/'source'/);
-    expect(read('src/core/agent/run-agent.ts')).toMatch(/\/briefs/);
+    expect(cli).toMatch(/delegatePost\(args, '\/briefs'/);
   });
 });
 

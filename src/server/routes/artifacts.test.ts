@@ -645,7 +645,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
 
     /**
      * Wiersz `chat_thread` powstaje z samej sciezki, wiec bez tego sprawdzenia
-     * literowka w `c4s agent --ct brief --brief <path>` mintowala sierotę i
+     * literowka w `c4s agent "<msg>" --brief <path>` mintowala sierotę i
      * odpalala pelna, platna ture bez snapshotu briefu (`agent-turn` polyka
      * pozniejszy NOT_FOUND w `console.warn`).
      */
@@ -666,7 +666,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       expect(res.body.data[0]).toEqual({
         id: expect.any(String),
         title: 'first',
-        contextType: 'brief',
+        contextType: 'codebase_chat',
         planMode: false,
         messageCount: 0,
         hasSystemPrompt: false,
@@ -1107,7 +1107,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       const modes = Object.values(artifactRegistry).map((e) => e.binding.mode);
       expect(modes).toHaveLength(3);
       for (const mode of modes) expect(['anchor', 'attach']).toContain(mode);
-      expect(artifactRegistry.briefs.binding).toEqual({ mode: 'anchor', contextType: 'brief', threadColumn: 'brief_path' });
+      expect(artifactRegistry.briefs.binding).toEqual({ mode: 'attach', contextType: 'codebase_chat', threadColumn: 'brief_path' });
       expect(artifactRegistry.patches.binding).toEqual({ mode: 'anchor', contextType: 'patch', threadColumn: 'patch_path' });
       expect(artifactRegistry.plans.binding).toEqual({ mode: 'attach', threadColumn: 'plan_path' });
     });
@@ -1115,7 +1115,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     it('[ac:ac-w-obu-trybach-wiazania-wiele-watkow-m] in both binding modes many threads point at the same artifact: two foundings on one brief, one patch (anchor) and one plan (attach) each add a thread, and the artifact lists all of them', async () => {
       const planPath = (await plans.create({ title: 'Many', content: '## Step\n\nx\n', changedBy: 'agent' })).planPath;
       for (const [kind, p, column] of [['brief', BRIEF, 'brief_path'], ['patch', PATCH, 'patch_path'], ['plan', planPath, 'plan_path']] as const) {
-        expect(artifactEntry(kind).binding.mode, kind).toBe(kind === 'plan' ? 'attach' : 'anchor');
+        expect(artifactEntry(kind).binding.mode, kind).toBe(kind === 'patch' ? 'anchor' : 'attach');
         const before = ((await request(app).get(`/api/artifacts/${kind}/${p}/threads`)).body.data as Array<{ id: string }>).map((t) => t.id);
         const a = (await request(app).post(`/api/artifacts/${kind}/${p}/threads`).send({})).body.data.threadId as string;
         const b = (await request(app).post(`/api/artifacts/${kind}/${p}/threads`).send({})).body.data.threadId as string;
@@ -1130,10 +1130,10 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     it('[ac:ac-jeden-watek-moze-miec-jednoczesnie-ar] one chat_thread row carries an anchored artifact (brief_path) and an attached plan (plan_path) at once, and both artifacts list that thread', async () => {
       const planPath = (await plans.create({ title: 'Coexist', content: '## Step\n\nx\n', changedBy: 'agent' })).planPath;
       const anchored = (await request(app).post(`/api/artifacts/brief/${BRIEF}/threads`).send({})).body.data.threadId as string;
-      expect(row(anchored)).toMatchObject({ brief_path: BRIEF, plan_path: null, context_type: 'brief' });
+      expect(row(anchored)).toMatchObject({ brief_path: BRIEF, plan_path: null, context_type: 'codebase_chat' });
       new ChatService(db).attachPlanToThread(anchored, planPath);
       // Both per-kind columns on the same row — the attach left the anchor alone.
-      expect(row(anchored)).toMatchObject({ brief_path: BRIEF, plan_path: planPath, context_type: 'brief' });
+      expect(row(anchored)).toMatchObject({ brief_path: BRIEF, plan_path: planPath, context_type: 'codebase_chat' });
       const briefIds = ((await request(app).get(`/api/artifacts/brief/${BRIEF}/threads`)).body.data as Array<{ id: string }>).map((t) => t.id);
       const planIds = ((await request(app).get(`/api/artifacts/plan/${planPath}/threads`)).body.data as Array<{ id: string }>).map((t) => t.id);
       expect(briefIds).toContain(anchored);

@@ -12,41 +12,48 @@ import { CONTEXT_TYPE_REGISTRY } from './chat-context.js';
 
 describe('INTERACTION_RULES', () => {
   it('covers every context type, and only `chat` is empty', () => {
+    // 2.1.151 (M74 `t6h0l0p3`): `codebase_chat` replaces the retired value `brief`.
     expect(Object.keys(INTERACTION_RULES).sort()).toEqual([
       'ask',
-      'brief',
       'brief_implementation',
       'chat',
       'code_reader',
+      'codebase_chat',
       'patch',
       'workflow_editor',
     ]);
+    expect(Object.keys(INTERACTION_RULES)).not.toContain('brief');
     expect(INTERACTION_RULES.chat).toBe('');
-    for (const ct of ['brief', 'patch', 'ask', 'code_reader', 'brief_implementation', 'workflow_editor'] as const) {
+    for (const ct of ['codebase_chat', 'patch', 'ask', 'code_reader', 'brief_implementation', 'workflow_editor'] as const) {
       expect(INTERACTION_RULES[ct].length).toBeGreaterThan(0);
     }
   });
 
   it('is what the context-type registry serves as dim 6', () => {
-    for (const ct of ['chat', 'brief', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
       expect(CONTEXT_TYPE_REGISTRY[ct].interactionRules).toBe(INTERACTION_RULES[ct]);
     }
   });
 
-  it('brief: carries the self-containment invariant, independent of any writing style', () => {
-    // The whole point of the move. It used to be emitted by the prompt builder
-    // beside genre rules that came from a skill; the two could drift, and a
-    // project with no style got one without the other.
-    const rules = INTERACTION_RULES.brief;
-    expect(rules).toContain('TWO audiences');
-    expect(rules).toContain('self-contained');
-    expect(rules).toContain('Describe the SYSTEM, not the spec edits');
+  it('codebase_chat (2.1.151): the self-containment invariant is not in the body — it travels in brief-authoring, which the body orders loaded before the first brief write', () => {
+    const rules = INTERACTION_RULES.codebase_chat;
+    expect(rules).not.toContain('TWO audiences');
+    expect(rules).toContain('BEFORE the first brief write in this thread');
+    expect(rules).toContain('It carries the brief methodology and the self-containment invariant.');
   });
 
-  it('brief: states the code-reading toolset, the release delta and diff-explore, without release-tools', () => {
-    const rules = INTERACTION_RULES.brief;
-    expect(rules).toContain('`code-tools`');
-    expect(rules).toContain('`spec_project_release_diff`');
+  it('[ac:ac-agent-watku-codebase-chat-wczytuje-sk] [ac:ac-pierwszy-zapis-briefu-w-watku-codebas] [ac:ac-pytanie-bez-zgloszenia-bledu-w-turze] codebase_chat orders brief-authoring loaded before the first brief write, and not for a question without a reported defect', () => {
+    const rules = INTERACTION_RULES.codebase_chat;
+    expect(rules).toContain(
+      'BEFORE the first brief write in this thread — refining an attached brief included — load the brief-authoring skill with load_skill_file.',
+    );
+    expect(rules).toContain('A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.');
+  });
+
+  it('codebase_chat: states the code operations, the released changes of the declared specifications and diff-explore, without release-tools', () => {
+    const rules = INTERACTION_RULES.codebase_chat;
+    expect(rules).toContain('Read the code with the code operations listed in <tooling>');
+    expect(rules).toContain('Those tools never read a specification\'s current, unreleased state.');
     expect(rules).toContain('diff-explore');
     expect(rules).not.toContain('release-tools');
   });
@@ -62,7 +69,7 @@ describe('INTERACTION_RULES', () => {
    * built-ins uncut, the brief edited through get_brief/update_brief.
    */
   it('brief: neither bans the filesystem nor points at a block its frame omits', () => {
-    const rules = INTERACTION_RULES.brief;
+    const rules = INTERACTION_RULES.codebase_chat;
     expect(rules).not.toContain('NO filesystem access');
     expect(rules).not.toContain('no Read/Write/Edit/Glob/Grep/Bash');
     expect(rules).not.toContain('agent_path_scope');
@@ -79,16 +86,12 @@ describe('INTERACTION_RULES', () => {
    * of the project's file-access setting instead of pointing at `<builtin>`.
    * 2.1.128: delegation reaches `diff-explore` only — any other subagent type is refused.
    */
-  it('[section:m21bauth] brief: states that no file, shell or web built-ins are held, whatever the file-access setting, and delegation is kept for diff-explore only', () => {
-    const rules = INTERACTION_RULES.brief;
-    expect(rules).toContain('whatever the project\'s "Block direct file access" setting says');
-    expect(rules).toContain('holds no file, shell or web built-in tools');
-    expect(rules).toContain('The one built-in group it keeps is delegation');
-    expect(rules).toContain('delegation reaches `diff-explore` only: a call for any other subagent type is refused');
-    expect(rules).toContain('Use it solely to hand slices of the delta to `diff-explore`');
-    expect(rules).not.toContain('The one built-in it keeps is delegation');
-    expect(rules).not.toContain('holds no built-in tools at all');
-    expect(rules).toContain('You do NOT write code or files');
+  it('[section:z88ybqlk] codebase_chat: states that no file, shell or web built-ins are held, and delegation is kept for diff-explore only', () => {
+    const rules = INTERACTION_RULES.codebase_chat;
+    expect(rules).toContain('You hold no file, shell or web built-in tools.');
+    expect(rules).toContain('The one built-in group you keep is delegation, and it reaches diff-explore only');
+    expect(rules).toContain('use it solely to hand slices of a release delta to diff-explore');
+    expect(rules).toContain('You change no code: no source file, no branch, no commit.');
   });
 
   /**
@@ -97,18 +100,16 @@ describe('INTERACTION_RULES', () => {
    * attached specification only as a release delta; `release-tools` is no longer
    * mounted. Patch takes no built-in group away.
    */
-  it('[section:m21bauth] [section:m23pctx1] brief reads code through code-tools and the spec only as a release delta, without release-tools; patch leaves built-ins to the project setting', () => {
-    expect(INTERACTION_RULES.brief).toContain('You work in a CODE project');
-    expect(INTERACTION_RULES.brief).toContain('code-reading tools of `code-tools`');
-    expect(INTERACTION_RULES.brief).toContain('You never read the CURRENT state of a specification');
-    expect(INTERACTION_RULES.brief).not.toContain("only `release-tools` is mounted");
-    expect(INTERACTION_RULES.brief).toContain('DO NOT embed specification entities');
+  it('[section:l5dqx2ql] [section:m23pctx1] codebase_chat checks conformance on the released state and reads the rest through ask; patch leaves built-ins to the project setting', () => {
+    expect(INTERACTION_RULES.codebase_chat).toContain('Whether the code conforms to a specification is checked against its RELEASED state.');
+    expect(INTERACTION_RULES.codebase_chat).toContain('present it as such');
+    expect(INTERACTION_RULES.codebase_chat).not.toContain("only `release-tools` is mounted");
     expect(INTERACTION_RULES.patch).toContain("Your built-in tools are whatever the project's file-access setting leaves you");
     expect(INTERACTION_RULES.patch).toContain('spec-skill-tools');
     expect(INTERACTION_RULES.patch).not.toContain('FULL chat toolset');
   });
 
-  it('patch: says explicitly that it is NOT read-only, unlike brief', () => {
+  it('patch: says explicitly that it is NOT read-only', () => {
     const rules = INTERACTION_RULES.patch;
     expect(rules).toContain('NOT read-only');
     expect(rules).toContain('entity mutations');
@@ -149,16 +150,29 @@ describe('INTERACTION_RULES', () => {
     // Mechanisms are ENFORCED by M05 (`builtinPosture`, `mcpServerSetForProfile`).
     // Restating them here as prose would create a second, unenforced description
     // that drifts the first time a profile changes.
-    for (const ct of ['brief', 'patch', 'ask'] as const) {
+    for (const ct of ['codebase_chat', 'patch', 'ask'] as const) {
       expect(INTERACTION_RULES[ct]).not.toContain('planMode');
       expect(INTERACTION_RULES[ct]).not.toContain('mcpServerSet');
     }
   });
 
-  it('points the brief methodology at <binding_skill> and leaves patch methodology to the writing style', () => {
-    expect(INTERACTION_RULES.brief).toContain('<binding_skill>');
-    expect(INTERACTION_RULES.brief).not.toContain('workflows/brief.md');
-    expect(INTERACTION_RULES.brief).not.toContain('active writing style');
+  it('[section:qqzolgue] [section:zh85tli2] codebase_chat triages a reported defect into one of three buckets and checks the windows the code lacks for code-fix', () => {
+    const rules = INTERACTION_RULES.codebase_chat;
+    expect(rules).toContain('Triage only a REPORTED DEFECT.');
+    expect(rules).toContain('code-fix: the specification is right, the code deviates;');
+    expect(rules).toContain('spec-fix: the code matches the released specification');
+    expect(rules).toContain('in-sync: code and released specification agree.');
+    expect(rules).toContain('the origin windows of briefs not implemented yet');
+    expect(rules).toContain('advise "generate a brief from the window"');
+    expect(rules).toContain('the answer gives `Plan: <path>`');
+    expect(rules).toContain('Never create a plan in a peer turn');
+  });
+
+  it('[section:t6h0l0p3] points the brief methodology at the brief-authoring skill (no binding skill in codebase_chat) and leaves patch methodology to the writing style', () => {
+    expect(INTERACTION_RULES.codebase_chat).toContain('load the brief-authoring skill with load_skill_file');
+    expect(INTERACTION_RULES.codebase_chat).not.toContain('<binding_skill>');
+    expect(INTERACTION_RULES.codebase_chat).not.toContain('workflows/brief.md');
+    expect(INTERACTION_RULES.codebase_chat).not.toContain('active writing style');
     expect(INTERACTION_RULES.patch).toContain('workflows/patch.md');
   });
 });

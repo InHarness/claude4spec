@@ -190,8 +190,8 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
     expect(binder.isBound('m06-section-indexer', source)).toBe(false);
     // M36 keeps only the thread binding for the kind.
     expect(artifactRegistry.briefs).toEqual({
-      binding: { mode: 'anchor', contextType: 'brief', threadColumn: 'brief_path' },
-      danglingPolicy: 'invariant-banner',
+      binding: { mode: 'attach', contextType: 'codebase_chat', threadColumn: 'brief_path' },
+      danglingPolicy: 'graceful-degrade',
     });
   });
 
@@ -356,7 +356,7 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
   it('[ac:ac-w-initial-generation-pierwsza-tura-wa] initial generation: the brief turn is told to write the release_diff narrative with ONE update_brief({ action: \'replace\', content }), and that call replaces the heading-only body', async () => {
     // The tool-usage block every brief turn carries names the first write.
     const usage = M21_PROMPT_BLOCKS.find((b) => b.name === 'brief_tools_usage')!.render(
-      {} as Parameters<(typeof M21_PROMPT_BLOCKS)[number]['render']>[0],
+      { mcpInventory: [{ name: 'brief-tools', tools: ['get_brief', 'update_brief'] }] } as unknown as Parameters<(typeof M21_PROMPT_BLOCKS)[number]['render']>[0],
     )!;
     expect(usage).toContain("initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content })");
     expect(usage).toContain('the narrative you built from release_diff');

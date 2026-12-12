@@ -21,22 +21,22 @@ describe('c4s-plugin-skill-author — the envelope', () => {
     expect('settings' in manifest.contributes).toBe(false);
   });
 
-  it('declares a host API range it can be gated against — lower bound 2.3.0, since its skill names code_reader', () => {
-    // M33 `tdap83ol`: naming `code_reader` needs a declared lower bound of at least 2.3.0.
+  it('declares a host API range it can be gated against — lower bound 2.3.0, since its skill names codebase_chat', () => {
+    // M33 `tdap83ol` / `rr72s1tg`: naming `codebase_chat` needs a declared lower bound of at least 2.3.0.
     expect(manifest.hostApiVersion).toBe('^2.3.0');
     expect(manifest.engines).toEqual({ node: '>=20' });
   });
 });
 
 describe('c4s-plugin-skill-author — the skill it contributes', () => {
-  it('is skill-author, contextual, narrowed to chat, patch and code_reader', () => {
+  it('[section:0n9pjl9k] is skill-author, contextual, narrowed to chat, patch and codebase_chat', () => {
     expect(skill.slug).toBe('skill-author');
     expect(skill.title).toBe('Skill Author');
     expect('version' in skill).toBe(false);
     expect(skill.language).toBe('en');
     expect(skill.scope).toBe('contextual');
     // Present-and-equal: omitting the field would mean every value of the registry.
-    expect(skill.contextTypes).toEqual(['chat', 'patch', 'code_reader']);
+    expect(skill.contextTypes).toEqual(['chat', 'patch', 'codebase_chat']);
     expect(skill.description).toContain('update_skill_file');
   });
 

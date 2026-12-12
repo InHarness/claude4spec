@@ -12,7 +12,8 @@
  * and `spec_project_release_show`, over released states only; the two brief
  * reads are gone). Removed: the server built from the code-root records alone. It
  * is registered OUTSIDE the pool — no value whose row takes `pula` gets it; it
- * is a position of the `code_reader` row (M44 `7q3ny9bb`). The registration
+ * is a position of the `code_reader` row here and of the `codebase_chat` row
+ * in M74 (M44 `7q3ny9bb`, 2.1.151 M62 `hi30kf0r`). The registration
  * exists only in a project with the `code-root` capability
  * ({@link codeToolsMountCondition}; the project context builds the factory
  * only when the registry has a `sources` root).

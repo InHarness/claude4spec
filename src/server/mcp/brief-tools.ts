@@ -1,16 +1,21 @@
 /**
  * M21 brief-tools MCP server.
  *
- * Four tools (get_brief, update_brief, list_brief_versions, get_brief_version)
- * — no `create_brief`/`list_briefs`/`brief_generate` (UI/user surface, not
- * agent loop). 2.1.18: the one agent list of briefs is `list_briefs` on
- * `transagent-tools` (top-level `chat` only) — never a position of this server.
+ * 2.1.151 (M21 `01ytpznn`) — five tools (list_briefs, get_brief, update_brief,
+ * list_brief_versions, get_brief_version) — no `create_brief`/`brief_generate`
+ * (the window and terminal surface). `list_briefs` moved here from
+ * `transagent-tools`: it is the agent list of briefs of the `codebase_chat`
+ * thread, which turns a brief's name into its path. It attaches nothing.
  *
  * ## How the brief gets addressed
  *
- * `briefPath` is captured from `chat_thread.brief_path` at thread creation and
- * closed over here; the tools take no brief argument. Mounted only for threads
- * with `context_type='brief'`. 2.1.14 — that absence is M21's declared thread
+ * `briefPath` is captured from `chat_thread.brief_path` at turn start and
+ * closed over here; the tools take no brief argument. Mounted for every
+ * `codebase_chat` thread, with a brief or without one (M74 `t6h0l0p3`). In a
+ * thread without a brief, `get_brief` and the version reads are
+ * `BRIEF_NOT_FOUND`, and the first `update_brief` with `title` FOUNDS a brief
+ * without `origin` and pins it to this thread (`BriefService.attachNewBrief`);
+ * from then on the server addresses that brief. 2.1.14 — that absence is M21's declared thread
  * isolation (`01ytpznn`, `OWNER_THREAD_ISOLATION.brief`): the parameter's shape
  * per channel comes from M43's `explicit-addressing` rule (`addressing.ts`),
  * not from a decision taken here.
@@ -29,10 +34,12 @@ import { DomainError } from '../services/tags.js';
 import { applyTextEdits, type MatchPosition, type PositionResolver, type TextEdit } from '../services/text-edits.js';
 import { bodyPositionResolver } from '../services/section-text.js';
 import { addressingParam, artifactAddressingShape } from '../operations/addressing.js';
+import { DEFAULT_LIMITS, paginate } from '../discovery/pagination.js';
 
 export interface BriefToolsContext {
   threadId: string;
-  briefPath: string;
+  /** The thread's pinned brief; `null` = a `codebase_chat` thread without a brief. */
+  briefPath: string | null;
   briefService: BriefService;
 }
 
@@ -72,19 +79,40 @@ const BRIEF_RANGE_ARG = {
  * verbatim. Each says there is no `path`: M21 declares thread isolation
  * (`01ytpznn`), so the internal schema carries no address at all.
  */
+/** `brief-tools-list-briefs`' description, verbatim. */
+const LIST_BRIEFS_DESCRIPTION = [
+  "List the briefs of this codebase project — use it to turn a brief's name into its `path`",
+  'and to orient yourself in the set. It does not attach a brief to this thread: the brief of this',
+  'thread is the one it was opened on, or the one your first `update_brief` with a `title` founds.',
+  'Ordered by `generatedAt`, newest first; equal timestamps by `path`, compared numerically by segment.',
+  'Filter with `implemented` (`false` = not yet implemented).',
+  'Each row: { path, title, origin?, implemented, generatedAt } — no brief content. `origin` is',
+  '{ spec, from, to, roots? } for a brief generated from a release window; a brief written from a',
+  'conversation has none.',
+  'Paged: `limit` / `offset`, answered with `total` (counted after the filter) and `hasMore`.',
+].join('\n');
+
 const THREAD_GET_BRIEF_DESCRIPTION =
   "Read the brief this thread is anchored in — content, frontmatter and hash. This is the ONLY way to the brief's content: the system prompt carries the brief's path and frontmatter, never its body and never its hash. There is no `path` parameter: the tool is scoped to the brief of this thread and cannot reach another one. For a long brief, or when a response comes back truncated, read it in windows with `range`. The returned `hash` is what arms `expectedHash` on the next `update_brief`, so this read is the entry point of every write. Call it before editing, and again after a system reminder says the file changed underneath you.";
 
-/**
- * `update_brief`'s description minus its first sentence, which is the only part
- * that differs between the mounts (where the brief's address comes from).
- */
-const UPDATE_BRIEF_DESCRIPTION_BODY =
-  'TWO INPUT SHAPES, EXACTLY ONE PER CALL (both, or neither, is invalid):\n- by action — `action` + `content`: `replace` swaps the addressed range, `append` adds at the end, `insert_after_section` places new content after a section you address by `anchor` or by `heading`. You pass the full text of the range in `content`.\n- differential — `textEdits`: literal substitutions over the whole brief, without resending the untouched text. Use it for a few sentences anywhere; use `action` + `content` to write or genuinely rewrite a range.\n\n`find` matches BYTE FOR BYTE — no regex, no whitespace normalisation. `expectedMatches` OMITTED MEANS EXACTLY ONE match; pass a number, or `"all"` for every occurrence. All patterns are counted on the brief as it was BEFORE the write, so substitutions do not cascade.\n\n`expectedHash` is MANDATORY. Pass the hash you got from `get_brief`; omitting it is a validation error, not silent permission to overwrite. The brief is edited in parallel by this thread, by a human in the UI and by an implementer agent in the terminal, so last-write-wins would lose someone\'s work without a trace.\n\nAn `anchor` that no longer resolves does not fail the call — the content is appended at the end and the answer says so. A heading inside a code block is never a target, and a `heading` matching several headings lands after the first of them, with a warning in the answer.\n\nFrontmatter is not editable here; only `implemented` is mutable at all, and it has its own route.';
-
-/** `brief-tools-update-brief`'s description, verbatim (thread mount). */
-const THREAD_UPDATE_BRIEF_DESCRIPTION =
-  'Edit the brief of this thread — there is no `path` parameter and no way to reach another brief. ' + UPDATE_BRIEF_DESCRIPTION_BODY;
+/** `brief-tools-update-brief`'s description, verbatim (2.1.151 — with the founding call). */
+const THREAD_UPDATE_BRIEF_DESCRIPTION = [
+  'Edit the brief of this thread — no `path` parameter, no way to reach another brief.',
+  '',
+  'FOUNDING: in a thread with no brief yet, the first call founds one. It REQUIRES `title` (the brief\'s heading) and `action` + `content`; the brief has no `origin` and is attached to THIS thread. No `title` → MISSING_TITLE, nothing created. No `expectedHash` needed for it. Once the thread has a brief, `title` is refused.',
+  '',
+  'TWO INPUT SHAPES, EXACTLY ONE PER CALL:',
+  '- `action` + `content`: `replace` swaps the brief body, `append` adds at the end, `insert_after_section` places content after a section addressed by `anchor` or `heading`.',
+  '- `textEdits`: literal substitutions over the whole brief, without resending untouched text. Use it for a few sentences; use `action` + `content` to write or rewrite.',
+  '',
+  '`find` matches BYTE FOR BYTE. `expectedMatches` OMITTED MEANS EXACTLY ONE; pass a number or `"all"`. Patterns are counted on the brief BEFORE the write.',
+  '',
+  '`expectedHash` is MANDATORY on every edit of an existing brief: pass the hash from `get_brief`. The brief is edited in parallel by this thread, a human in the UI and an implementer in the terminal.',
+  '',
+  'An `anchor` that no longer resolves appends at the end with a warning. A heading inside a code block is never a target; a `heading` matching several lands after the first, with a warning.',
+  '',
+  'Frontmatter is not editable here; only `implemented` is mutable, through its own route.',
+].join('\n');
 
 /** `brief-tools-list-brief-versions`' description, verbatim (thread mount). */
 const THREAD_LIST_BRIEF_VERSIONS_DESCRIPTION =
@@ -100,7 +128,13 @@ export function buildBriefToolsServer(
   ctx: BriefToolsContext,
   projectId: string | null = null,
 ): CapturedMcpServer {
-  const { briefService, briefPath: threadBriefPath } = ctx;
+  const { briefService, threadId } = ctx;
+  /**
+   * 2.1.151 — the thread's brief, `null` until one is pinned. Mutable: the
+   * founding `update_brief` pins a brief mid-turn, and the next call of this
+   * turn must address it rather than found a second one.
+   */
+  let threadBriefPath: string | null = ctx.briefPath;
   /**
    * 2.1.14 — the brief's addressing parameter, shaped by M43's
    * `explicit-addressing` rule and NOT decided here. The mount is `internal`,
@@ -127,8 +161,72 @@ export function buildBriefToolsServer(
       ? toolError(err.code, err.message, undefined, { currentHash: err.currentHash, currentContent: err.currentContent })
       : toolFailure(err);
 
-  /** The thread's brief — the only one this mount can reach. */
-  const resolveBrief = (_args: Record<string, unknown>): string => threadBriefPath;
+  /**
+   * The thread's brief — the only one this mount can reach. A thread without a
+   * brief has none to read: `BRIEF_NOT_FOUND` (M21 `01ytpznn`).
+   */
+  const resolveBrief = (_args: Record<string, unknown>): string => {
+    if (threadBriefPath === null) {
+      throw new DomainError(
+        'BRIEF_NOT_FOUND',
+        'this thread has no brief yet',
+        'found one with update_brief({ title, action, content }); list_briefs shows the briefs of this project',
+      );
+    }
+    return threadBriefPath;
+  };
+
+  /**
+   * 2.1.151 (M21 `01ytpznn`) — `brief-tools-list-briefs`, the `internal`
+   * rendering of the catalog row `list_briefs` (moved from `transagent-tools`).
+   * Its input is the row's (`implemented?`, `limit?`, `offset?`). The ORDER is
+   * the operation's own, that of `briefService.listBriefs` (M21 `0kz2u8g7`); the
+   * WINDOW follows M39's implicit matrix (`total` counted after the filter and
+   * before the slice, `hasMore`). `echo-free`: rows carry the address, the
+   * origin and the flag, never the brief's content. It attaches nothing.
+   */
+  const listBriefs = mcpTool(
+    'list_briefs',
+    LIST_BRIEFS_DESCRIPTION,
+    {
+      implemented: z.boolean().optional().describe('Narrow to implemented (true) or pending (false). Omit for all.'),
+      limit: z.number().int().positive().optional(),
+      offset: z.number().int().nonnegative().optional(),
+    },
+    async (args) => {
+      try {
+        const rows = briefService
+          .listBriefs(typeof args.implemented === 'boolean' ? { implemented: args.implemented } : {})
+          .map((b) => ({
+            path: b.path,
+            title: b.title,
+            ...(b.origin !== null ? { origin: b.origin } : {}),
+            implemented: b.implemented,
+            generatedAt: b.generatedAt === '' ? null : b.generatedAt,
+          }));
+        const page = paginate(
+          rows,
+          {
+            limit: typeof args.limit === 'number' ? args.limit : undefined,
+            offset: typeof args.offset === 'number' ? args.offset : undefined,
+          },
+          DEFAULT_LIMITS.listBriefs,
+        );
+        return toolSuccess(
+          {
+            briefs: page.items,
+            total: page.total,
+            hasMore: page.hasMore,
+            ...(page.truncated ? { truncated: true } : {}),
+          },
+          { operation: 'list_briefs', channel: 'internal', project: projectId },
+        );
+      } catch (err) {
+        return toolFailure(err);
+      }
+    },
+    { readOnlyHint: true },
+  );
 
   /**
    * 2.1.13 — `brief-tools-get-brief`: `range` + the budget contract (a brief over
@@ -193,6 +291,12 @@ export function buildBriefToolsServer(
     THREAD_UPDATE_BRIEF_DESCRIPTION,
     {
       ...pathParam,
+      title: z
+        .string()
+        .optional()
+        .describe(
+          'FOUNDING ONLY: the heading of the brief this call founds, in a thread that has no brief yet. Required then; refused once the thread has a brief.',
+        ),
       action: AGENT_ACTIONS.optional().describe(
         'ACTION SHAPE: what to do with `content` — swap the addressed range, add at the end, or insert after an addressed section. Required together with `content`; forbidden with `textEdits`.',
       ),
@@ -217,7 +321,10 @@ export function buildBriefToolsServer(
         .describe('Heading text to address for `insert_after_section`, as an alternative to `anchor`.'),
       expectedHash: z
         .string()
-        .describe('sha256 of the brief as you last read it. Missing → VALIDATION; mismatch → BRIEF_CONFLICT carrying the current hash.'),
+        .optional()
+        .describe(
+          'sha256 of the brief as you last read it. Required on every edit of an existing brief; not needed for the founding call. Missing → VALIDATION; mismatch → BRIEF_CONFLICT carrying the current hash.',
+        ),
       changeSummary: z
         .string()
         .optional()
@@ -225,6 +332,18 @@ export function buildBriefToolsServer(
     },
     async (args) => {
       try {
+        if (threadBriefPath === null) return await foundBrief(args);
+        /*
+         * 2.1.151 — `title` founds a brief and only in a thread without one; with
+         * a pinned brief it is `VALIDATION`, and the pinned brief is not touched.
+         */
+        if (args.title !== undefined) {
+          throw new DomainError(
+            'VALIDATION',
+            '`title` founds a brief, and this thread already has one',
+            'drop `title` to edit the brief of this thread',
+          );
+        }
         const briefPath = resolveBrief(args);
         /**
          * The guard is the operation's, not the caller's discipline.
@@ -353,6 +472,54 @@ export function buildBriefToolsServer(
     { readOnlyHint: false, idempotentHint: false },
   );
 
+  /**
+   * 2.1.151 (M21 `01ytpznn`, `m21srvct` `attachNewBrief`) — the founding call of
+   * `update_brief` in a thread without a brief. `title` is checked first
+   * (`MISSING_TITLE`), then the shape: only `action` + `content` founds —
+   * `textEdits` has nothing to substitute in (`VALIDATION`). Every refusal falls
+   * before the file is written, so it leaves neither a file nor a pin.
+   */
+  async function foundBrief(args: Record<string, unknown>) {
+    if (typeof args.title !== 'string' || args.title.trim() === '') {
+      throw new DomainError(
+        'MISSING_TITLE',
+        'this thread has no brief yet: the first update_brief founds one and requires `title`',
+        'pass `title` (the heading of the brief) together with `action` + `content`',
+      );
+    }
+    if (args.textEdits !== undefined) {
+      throw new DomainError(
+        'VALIDATION',
+        'a brief is founded with `action` + `content`, not `textEdits` — there is no body to substitute in yet',
+        'pass `title` with `action` + `content`',
+      );
+    }
+    if (args.action === undefined || typeof args.content !== 'string') {
+      throw new DomainError(
+        'VALIDATION',
+        '`action` and `content` go together, and the founding call needs both',
+        'pass `title` with `action` + `content`',
+      );
+    }
+    const founded = await briefService.attachNewBrief({
+      threadId,
+      title: args.title,
+      action: args.action as 'replace' | 'append' | 'insert_after_section',
+      content: args.content,
+      anchor: typeof args.anchor === 'string' ? args.anchor : undefined,
+      heading: typeof args.heading === 'string' ? args.heading : undefined,
+    });
+    threadBriefPath = founded.briefPath;
+    return ok(
+      {
+        newHash: founded.hash,
+        briefPath: founded.briefPath,
+        ...(founded.warning !== undefined ? { warning: founded.warning } : {}),
+      },
+      'update_brief',
+    );
+  }
+
   const listBriefVersions = mcpTool(
     'list_brief_versions',
     THREAD_LIST_BRIEF_VERSIONS_DESCRIPTION,
@@ -407,7 +574,7 @@ export function buildBriefToolsServer(
 
   return createMcpServer({
     name: 'brief-tools',
-    tools: [getBrief, updateBrief, listBriefVersions, getBriefVersion],
+    tools: [listBriefs, getBrief, updateBrief, listBriefVersions, getBriefVersion],
   });
 }
 

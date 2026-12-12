@@ -41,7 +41,7 @@ export interface ExternalSkillContext {
    * has the `briefs` capability; absent otherwise (and always absent in the
    * context `c4s install-skills` builds). Briefs live only in the codebase
    * project, so the brief commands (`list-briefs`, `get-brief`,
-   * `mark-brief-implemented`, `create-brief`, `agent --ct brief`) carry
+   * `mark-brief-implemented`, `create-brief`, `agent --brief`) carry
    * `--project <codebase>`, while the specification commands keep
    * `--project <id>`. Its presence decides the skill set (the two implementers)
    * and Path 2 of `c4s-refactor` (`8tvwx2ry`).

@@ -879,7 +879,8 @@ describe('c4s-workflow-implementer: every brief, two projects (2.1.121)', () => 
     expect(out).toContain(`c4s list-briefs --status pending --limit 10 ${code}`);
     expect(out).toContain(`c4s get-brief <brief-path> ${code}`);
     expect(out).toContain(`c4s mark-brief-implemented <brief-path> ${code}`);
-    expect(out).toContain(`--ct brief --brief <brief-path> ${code}`);
+    expect(out).toContain(`c4s agent "<question>" --brief <brief-path> ${code}`);
+    expect(out).not.toContain('--ct brief');
     expect(out).toContain(`c4s release-diff --from <from-release> --to <to-release> --summary-only ${spec}`);
     expect(out).toContain(`c4s ask "<question>" ${spec}`);
     for (const line of out.split('\n')) {
@@ -938,11 +939,13 @@ describe('c4s-brief-implementer: the brief\'s releases, two projects (2.1.121)',
     expect(desc).toContain('against the specification release you read');
   });
 
-  it('[ac:ac-body-c4s-brief-implementer-skill-md-za-2] an unclear brief goes to `c4s agent --ct brief --brief <brief-path>` in the codebase project (preferred) or to `c4s ask` in the specification', () => {
-    expect(out).toContain(`c4s agent "Brief nie precyzuje X — czy chodzi o A czy B?" --ct brief --brief <brief-path> ${code}`);
+  it('[ac:ac-body-c4s-brief-implementer-skill-md-za-2] an unclear brief goes to `c4s agent --brief <brief-path>` in the codebase project (preferred) or to `c4s ask` in the specification', () => {
+    expect(out).toContain(`c4s agent "Brief nie precyzuje X — czy chodzi o A czy B?" --brief <brief-path> ${code}`);
+    expect(out).not.toContain('--ct brief');
     expect(out).toContain(`c4s ask "Jak dziala Y w aktualnej specce?" ${spec}`);
     expect(out).toContain(`--thread <threadId> ${code}`);
-    expect(out).toContain('Preferred — a `brief` thread in the code project, with THIS brief as its context');
+    expect(out).toContain('Preferred — a thread in the code project with THIS brief attached as its context');
+    expect(out).not.toContain('a `brief` thread');
     // fallback to a patch when the agent cannot answer
     expect(out).toMatch(/proceed with your best judgement and file a patch afterwards \(step 4\)/);
   });
@@ -1005,22 +1008,80 @@ describe('c4s-refactor: Path 2 in the codebase project, `both` via Path 1 only (
     for (const line of withCodebase.split('\n')) {
       if (/^c4s (catalog|list-tags|list-entities|single_element|resolve|ask) /.test(line)) expect(line, line).toContain(spec);
     }
-    expect(withCodebase).toContain(`(\`${code}\`) for \`c4s create-brief\``);
+    expect(withCodebase).toContain(`(\`${code}\`) for\n\`c4s list-briefs\` and \`c4s create-brief\``);
     expect(withCodebase).toMatch(/^description: [^\n]*a brief in the code project via `c4s create-brief`/m);
     expect(withCodebase).toContain(staleAddressBlock(ctx));
   });
 
-  it('[ac:ac-rozbieznosc-both-w-c4s-refactor-uruch] a `both` divergence runs Path 1 only and the report sends the code brief to the release with the spec change — with and without `codebase`', () => {
+  it('[ac:ac-rozbieznosc-both-w-c4s-refactor-uruch] a `spec-fix` where the code is wrong too runs Path 1 only and the report sends the code brief to the release with the spec change — with and without `codebase`', () => {
     for (const out of [withCodebase, without]) {
-      expect(out).toContain('- **both** — spec and code are each partly wrong → run **Path 1 only**, for the\n  spec side.');
-      expect(out).toContain('from the release that carries the spec change ("Generate brief" in the code\n  project)');
-      expect(out).toMatch(/- for \*\*both\*\*: the `threadId` of the plan for the spec side, plus a note that/);
+      expect(out).toContain('This includes a divergence where spec and code are each partly wrong: run\n  **Path 1 only**, for the spec side, and do not route the code side now.');
+      expect(out).toContain('from the release that carries the spec change\n  ("Generate brief" in the code project)');
+      expect(out).toMatch(/- for each \*\*spec-fix\*\*: the `threadId` of the plan \(Path 1\); when the code is\n  wrong too, a note that/);
       expect(out).not.toContain('run both paths');
-      expect(out).not.toContain('code side of **both**');
       expect(out).not.toContain('Path 2 for the code side');
     }
-    expect(withCodebase).toContain('a **both** divergence never reaches it');
-    expect(withCodebase).toContain('- **`both` routes the spec side only.**');
+    expect(withCodebase).toContain('a\n**spec-fix**, even one where the code is wrong too, never reaches it');
+    expect(withCodebase).toContain('- **A spec-fix routes the spec side only.**');
+  });
+
+  it('[ac:ac-body-c4s-refactor-klasyfikuje-drift-w] classifies drift in three buckets — spec-fix / code-fix / in-sync, no `both` — and `in-sync` reports "in sync" and stops', () => {
+    for (const out of [withCodebase, without]) {
+      expect(out).toContain('exactly one of three buckets');
+      expect(out).toContain('- **spec-fix** —');
+      expect(out).toContain('- **code-fix** —');
+      expect(out).toContain('- **in-sync** — spec and code agree → report "in sync" and **STOP**.');
+      expect(out).toContain('(spec-fix / code-fix / in-sync)');
+      expect(out).not.toMatch(/- \*\*both\*\* —/);
+      expect(out).not.toMatch(/- \*\*none\*\* —/);
+      expect(out).not.toContain('`both`');
+      expect(out).not.toContain('both / none');
+    }
+  });
+
+  describe('Path 2 step 0 — the change already on its way', () => {
+    const path2 = withCodebase.slice(withCodebase.indexOf('### 6. Path 2'), withCodebase.indexOf('### 7.'));
+    const step0 = path2.slice(path2.indexOf('**Step 0'), path2.indexOf('**Step 1'));
+    const report = withCodebase.slice(withCodebase.indexOf('### 7. Report + STOP'));
+
+    it('[ac:ac-c4s-refactor-przy-code-fix-ktorego-mi] checks the `origin` window of every pending brief of this specification before `c4s create-brief`, and a hit writes no brief', () => {
+      expect(path2.indexOf('**Step 0')).toBeGreaterThan(-1);
+      expect(path2.indexOf('**Step 0')).toBeLessThan(path2.indexOf('c4s create-brief --body-file'));
+      expect(step0).toContain(`  c4s list-briefs --status pending ${code}`);
+      expect(step0).toContain(`whose \`origin.spec\` is \`${LEAK_CTX.id}\``);
+      expect(step0).toContain(`  c4s release-diff --from <origin.from> --to <origin.to> --summary-only --paths <page> ${spec}`);
+      expect(step0).toContain('A hit → do **not** write a brief: the report names that brief\'s path');
+      expect(step0).toContain('No hit → continue with step 1.');
+    });
+
+    it('[ac:ac-c4s-refactor-przy-code-fix-ktorego-mi-2] checks the tail from the newest `origin.to` to `current`, ordered by `c4s release-list`, and a hit writes no brief', () => {
+      expect(step0).toContain(`c4s release-list ${spec}`);
+      expect(step0).toContain(`  c4s release-diff --from <newest-origin-to> --to current --summary-only --entity-types <type> --slugs <slug> ${spec}`);
+      expect(step0).toContain('the\n  tail covers unreleased changes too');
+      expect(step0).toMatch(/- \*\*The tail\.\*\*[\s\S]*A hit → do \*\*not\*\* write a brief/);
+    });
+
+    it('[ac:ac-raport-c4s-refactor-przy-code-fix-tra] the report of a code-fix hitting a pending brief\'s window names that brief\'s path', () => {
+      expect(report).toContain('the path of the pending brief that carries it');
+    });
+
+    it('[ac:ac-raport-c4s-refactor-przy-code-fix-tra-2] the report of a code-fix hitting the tail advises releasing the change and running "Generate brief"', () => {
+      expect(step0).toContain('advises releasing it, if it is not released yet, and running\n  "Generate brief" in the code project');
+      expect(report).toContain('or the advice to release the change and run "Generate brief"');
+    });
+
+    it('[ac:ac-raport-c4s-refactor-przy-code-fix-w-p] with no brief of this specification carrying `origin`, the report says the tail could not be checked', () => {
+      expect(step0).toContain('the tail cannot be checked: say so in the report');
+      expect(report).toContain('when the tail could not be checked');
+    });
+
+    it('[section:8tvwx2ry] without `entities` the tail is narrowed by page; without `codebase` there is no step 0', () => {
+      const noEntities = renderRefactorSkill({ ...ctx, capabilities: new Set(['pages', 'multi-root']) });
+      expect(noEntities).toContain(`c4s release-diff --from <newest-origin-to> --to current --summary-only --paths <page> ${spec}`);
+      expect(noEntities).not.toContain('--slugs');
+      expect(without).not.toContain('list-briefs');
+      expect(without).not.toContain('Step 0');
+    });
   });
 
   it('[section:8tvwx2ry] without `codebase` the text has no Path 2 and no `c4s create-brief`, whatever the source project\'s capabilities', () => {

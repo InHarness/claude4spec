@@ -30,8 +30,8 @@ function body(raw: string): string {
  * skill of its own at all.
  *
  * `contextTypes: ['chat']` is an ACTIVE narrowing, not a default: omitting the field
- * would put this skill on the listing of all four context types. Chat is where a
- * user asks for a new style; a `brief` or `patch` turn is mid-genre and has no
+ * would put this skill on the listing of every context type. Chat is where a
+ * user asks for a new style; a `patch` or `ask` turn is mid-genre and has no
  * business being offered a scaffold. Note what the narrowing does NOT do — a model
  * that knows the slug can still `load_skill_file('writing-style-author')` in any
  * turn, because the filter shapes the listing and not the reader.
@@ -43,7 +43,7 @@ function body(raw: string): string {
  *
  * 2.1.9 (M15 `m15wsauth`): the scaffold writes through `update_skill_file` into the
  * project's skills root (`.claude4spec/skills/<slug>/`), so it works with direct file
- * access blocked; it does not write in `brief`/`ask` (no `spec-skill-tools` there),
+ * access blocked; it does not write in `ask` (no `spec-skill-tools` there),
  * and a request for a non-style package is sent to `skill-author`.
  *
  * 2.1.77 (M15 `m15wsauth`, `e5635uwn`, `lyygimdd`, `m15edg001`; pkg `vt1nmnwx`,

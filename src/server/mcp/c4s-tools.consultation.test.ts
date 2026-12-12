@@ -100,7 +100,9 @@ describe('c4s-tools.ask and c4s ask — one engine, the consultation entry (2.1.
 
   it('[entity:c4s-tools-ask] a peer without a `Wejście: konsultacja` value refuses with PROJECT_WITHOUT_CONSULTATION, as the logic states', async () => {
     await peer.close();
-    peer = await startConsultationPeer({ projectId: 'peer', contextTypes: ['chat', 'brief', 'patch'] });
+    // No value of this registry carries `Wejście: konsultacja` (not `ask`, nor — since
+    // 2.1.151, M74 — `codebase_chat`; the retired `brief` is no registry value at all).
+    peer = await startConsultationPeer({ projectId: 'peer', contextTypes: ['chat', 'patch'] });
     const registry = new WorkspaceRegistry(home);
     // Re-point the workspace at the new server.
     registry.registerProject(

@@ -7,7 +7,7 @@ import { SkillRegistry, SkillResolver } from '../../skill-registry.js';
 import { CONTEXT_TYPE_ROWS } from '../../context-types/registry.js';
 import { PROMPT_BLOCKS } from '../registry.js';
 import { DEFAULT_COMPOSITION } from '../compositions/default.js';
-import { BRIEF_COMPOSITION } from '../compositions/brief.js';
+import { CODEBASE_CHAT_COMPOSITION } from '../compositions/codebase-chat.js';
 import { BINDING_SKILL_SCOPES } from './m37-skills.js';
 import { BRIEF_AUTHORING_SKILL, BRIEF_AUTHORING_SKILL_SLUG, registerBriefAuthoringSkill } from '../../brief-authoring-skill.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
@@ -16,7 +16,8 @@ import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
  * 2.1.121 — unit `wiazacy-skill-tury`, part `blok-prompt`: `<binding_skill>`
  * replaces `<project_writing_skill>` in the prompt composition (M48), its
  * frame owned by M37 and its scope sentence by the source module (M15 for the
- * writing style, M21 for the host's brief methodology).
+ * writing style). 2.1.151: M21's sentence for `brief-authoring` is gone, and the
+ * `codebase_chat` recipe has no `<binding_skill>` position (M74 `w0mos7e2`).
  */
 
 const host = { listEntities: () => [] } as unknown as ProjectPluginHost;
@@ -39,17 +40,25 @@ describe('<binding_skill> in the prompt composition (M48, 2.1.121)', () => {
   it('[section:wpgmam5d] no module declares <project_writing_skill> any more; <binding_skill> is declared once, by M37', () => {
     expect(PROMPT_BLOCKS.has('project_writing_skill')).toBe(false);
     expect(PROMPT_BLOCKS.has('binding_skill')).toBe(true);
-    for (const composition of [DEFAULT_COMPOSITION, BRIEF_COMPOSITION]) {
+    for (const composition of [DEFAULT_COMPOSITION, CODEBASE_CHAT_COMPOSITION]) {
       expect(composition.some((e) => e.block === 'project_writing_skill')).toBe(false);
-      expect(composition.filter((e) => e.block === 'binding_skill')).toHaveLength(1);
     }
+    expect(DEFAULT_COMPOSITION.filter((e) => e.block === 'binding_skill')).toHaveLength(1);
   });
 
-  it('[section:mn7vdy4a] [section:dkw9n1cn] the skill catalogue stands immediately before the binding skill, in the default and the brief composition', () => {
-    for (const composition of [DEFAULT_COMPOSITION, BRIEF_COMPOSITION]) {
-      const blocks = composition.map((e) => e.block);
-      expect(blocks.indexOf('binding_skill')).toBe(blocks.indexOf('available_skills') + 1);
-    }
+  it('[section:mn7vdy4a] the skill catalogue stands immediately before the binding skill in the default composition', () => {
+    const blocks = DEFAULT_COMPOSITION.map((e) => e.block);
+    expect(blocks.indexOf('binding_skill')).toBe(blocks.indexOf('available_skills') + 1);
+  });
+
+  it('[section:w0mos7e2] [section:dkw9n1cn] [ac:ac-prompt-tury-codebase-chat-nie-zawiera] the codebase_chat composition has no <binding_skill> position', () => {
+    expect(CODEBASE_CHAT_COMPOSITION.some((e) => e.block === 'binding_skill')).toBe(false);
+    const out = build({
+      contextType: 'codebase_chat',
+      brief: null,
+      bindingSkill: { slug: 'brief-authoring', title: 'Brief authoring', source: 'host-skill' },
+    });
+    expect(out).not.toContain('<binding_skill');
   });
 
   it('[ac:ac-system-prompt-zawiera-co-najwyzej-jed] a prompt carries at most one <binding_skill> and never a <project_writing_skill>', () => {
@@ -61,18 +70,16 @@ describe('<binding_skill> in the prompt composition (M48, 2.1.121)', () => {
     }
   });
 
-  it('[section:km3u513k] the scope sentence comes from the source module: M15 for the writing style, M21 for brief-authoring', () => {
-    expect(BINDING_SKILL_SCOPES.map((s) => s.module)).toEqual(['M15', 'M21']);
+  it('[section:km3u513k] [entity:szablon-binding-skill] the scope sentence comes from the source module: M15 for the writing style; no host-skill sentence today', () => {
+    expect(BINDING_SKILL_SCOPES.map((s) => s.module)).toEqual(['M15']);
     const style = build({ contextType: 'chat', bindingSkill: STYLE });
     expect(style).toContain('This project has an active writing style, and it is BINDING');
     expect(style).not.toContain('This turn writes a brief');
-    const brief = build({
-      contextType: 'brief',
-      brief: null,
-      bindingSkill: { slug: 'brief-authoring', title: 'Brief authoring', source: 'host-skill' },
-    });
-    expect(brief).toContain('This turn writes a brief, and the brief methodology of this application is BINDING');
-    expect(brief).not.toContain('This project has an active writing style');
+    // A host skill named as binding (rig) gets the frame alone, without a scope sentence.
+    const hostSkill = build({ contextType: 'chat', bindingSkill: { slug: 'brief-authoring', title: 'Brief authoring', source: 'host-skill' } });
+    expect(hostSkill).toContain('<binding_skill slug="brief-authoring"');
+    expect(hostSkill).not.toContain('This turn writes a brief');
+    expect(hostSkill).not.toContain('This project has an active writing style');
   });
 
   it('[entity:szablon-claude4spec-plan-mode] plan mode points at the skill named in <binding_skill/>, not at a writing style', () => {
@@ -101,13 +108,17 @@ describe('the binding skill is no row of the listing of the same turn (M37, 2.1.
     // 2.1.122 (M37 `fgehgc8h`): the one host entry is M21's `brief-authoring`.
     const registry = SkillRegistry.load([]);
     registerBriefAuthoringSkill(registry);
-    const resolver = new SkillResolver(registry, dir);
-    // Without the binding declaration the host entry IS a listing row of this value …
-    const plain = new SkillResolver(registry, dir, undefined, () => ({ kind: 'none', reason: 'rig: no binding declaration' })).resolveForContext('brief');
+    // 2.1.151 (M74 `t6h0l0p3`): the `codebase_chat` row declares no binding skill, so the
+    // host entry IS a listing row of that value …
+    const plain = new SkillResolver(registry, dir).resolveForContext('codebase_chat');
+    expect(plain.bindingSkill).toBeNull();
     expect(plain.listing.map((e) => e.slug)).toContain(BRIEF_AUTHORING_SKILL_SLUG);
-    // … and once the row names it as binding, the prompt points at it and does not list it.
-    const { listing, bindingSkill } = resolver.resolveForContext('brief');
-    const out = build({ contextType: 'brief', brief: null, availableSkills: listing, bindingSkill });
+    // … and once a row names it as binding (rig), a prompt carrying the binding
+    // block (the default composition — `codebase_chat` has no such position) points
+    // at it and does not list it.
+    const resolver = new SkillResolver(registry, dir, undefined, () => ({ kind: 'host-skill', slug: BRIEF_AUTHORING_SKILL_SLUG }));
+    const { listing, bindingSkill } = resolver.resolveForContext('codebase_chat');
+    const out = build({ contextType: 'chat', availableSkills: listing, bindingSkill });
     expect(out).toContain(`<binding_skill slug="${BRIEF_AUTHORING_SKILL_SLUG}"`);
     expect(out).toContain(`title="${BRIEF_AUTHORING_SKILL.title}"`);
     const listingBlock = /<available_skills>[\s\S]*?<\/available_skills>/.exec(out)?.[0] ?? '';

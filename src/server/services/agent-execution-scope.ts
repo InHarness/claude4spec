@@ -99,7 +99,7 @@ export interface ResolveAgentExecutionScopeInput {
    */
   roots: Root[];
   /**
-   * 2.1.89 (M62 `m62ctxreg`, m62-requires-m05): the project's capability set. The
+   * 2.1.89 (M62 `m62ctxreg`/`hi30kf0r`; 2.1.151 M74 via m74-requires-m05): the project's capability set. The
    * capability-gated system roots (`sources` with `code-root`, dir `.`,
    * `agentDirectFs: nie`) join the registry only with it, so the project base lands
    * on the deny-list and the turn needs the hard sandbox. Absent = the ungated

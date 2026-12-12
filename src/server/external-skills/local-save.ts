@@ -17,7 +17,8 @@
  *  2. add the skill registry's header fields (M37 `2k3yrou1`) to every
  *     `SKILL.md`: `title`, `language: en`, `scope: contextual`
  *     and `contextTypes: [chat]` — the content tells the agent to call `c4s`,
- *     which a turn without a shell (`code_reader`, `brief_implementation`)
+ *     which a turn without a shell (`codebase_chat`, `code_reader`,
+ *     `brief_implementation` — 2.1.151)
  *     cannot run (`description` is already in the render, `name` the registry
  *     ignores);
  *  3. write through the `skills` root facade;

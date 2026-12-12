@@ -241,9 +241,9 @@ export function ChatOverlay() {
    * confirmed that every withheld group is enforceable, never on an assumption.
    */
   const planModeEnforceable = chatConfig?.planModeEnforceable;
-  // M21: dla brief context naglowek pokazuje "Brief: <filename>" zamiast title.
-  // Pozwala na szybka identyfikacje ze rozmowa ma whitelisted toolset (brief-tools).
-  const activeTitle = activeThread?.contextType === 'brief' && activeThread.briefPath
+  // M21: w wątku z przypiętym briefem (2.1.151: wartość `codebase_chat` z
+  // ustawionym `brief_path`, M74) nagłówek pokazuje "Brief: <filename>" zamiast title.
+  const activeTitle = activeThread?.contextType === 'codebase_chat' && activeThread.briefPath
     ? `Brief: ${activeThread.briefPath.replace(/\.md$/, '')}`
     : activeThread?.title ?? 'New conversation';
   // 2.1.88 (M53 `64xb1u7b`): the shell branches on the thread value's ROW of the
@@ -276,6 +276,24 @@ export function ChatOverlay() {
             : null;
     return typeof t === 'string' ? t : null;
   })();
+  // 2.1.151 (M21 `gll5xhtr`, invariant L2): a set `brief_path` belongs only to a
+  // `codebase_chat` thread. Anything else (a manual DB edit) is a malformed thread
+  // context — a banner offers to clear the thread's `brief_path`.
+  const malformedBriefContext =
+    isAgentThread && !!activeThread?.briefPath && activeThread.contextType !== 'codebase_chat';
+  const clearMalformedBrief = async () => {
+    if (!chatThreadId) return;
+    try {
+      await apiFetch(`/api/threads/${chatThreadId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ briefPath: null }),
+      });
+      await threadList.refresh();
+    } catch {
+      // best-effort; the banner stays while the thread still carries brief_path.
+    }
+  };
   const openContextLink = () => {
     if (!contextLink) return;
     if (contextLink.kind === 'plan') navigate({ to: '/plans/$planPath', params: { planPath: contextLink.path } });
@@ -895,6 +913,24 @@ export function ChatOverlay() {
           {/* 2.1.88 (M53 `64xb1u7b`): one bar, from the row's `Wątek` column — none for
               `Wątek: —` (e.g. `ask`), for a value the shell does not know, or a thread
               without the artifact. */}
+          {malformedBriefContext && (
+            <div
+              role="alert"
+              data-malformed-thread-context
+              className="mb-2 flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[11px]"
+              style={{ background: 'var(--c-panel)', color: 'var(--c-muted)', border: '1px solid var(--c-hair-strong)' }}
+            >
+              <span>Malformed thread context</span>
+              <button
+                type="button"
+                className="rounded px-1.5 py-0.5 font-mono"
+                style={{ border: '1px solid var(--c-hair-strong)' }}
+                onClick={() => void clearMalformedBrief()}
+              >
+                Clear brief link
+              </button>
+            </div>
+          )}
           {contextLink && (
             <ContextLinkBar
               icon={<ContextLinkIcon kind={contextLink.kind} />}
@@ -1333,6 +1369,15 @@ function ThreadListRow({
               {/* The pointer has no FK — the file may be gone; the row shows just its name. */}
               <span data-thread-row-plan-path="" className="truncate" title={t.planPath} style={{ color: 'var(--c-muted)' }}>
                 {planFileName(t.planPath)}
+              </span>
+            </>
+          )}
+          {t.briefPath && (
+            <>
+              <span>·</span>
+              {/* M53 (`2xghiewo`): a pinned brief shows its file name, muted like the plan's. */}
+              <span data-thread-row-brief-path="" className="truncate" title={t.briefPath} style={{ color: 'var(--c-muted)' }}>
+                {planFileName(t.briefPath)}
               </span>
             </>
           )}

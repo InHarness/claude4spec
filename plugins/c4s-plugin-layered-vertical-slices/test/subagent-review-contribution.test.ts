@@ -122,7 +122,7 @@ describe('c4s-plugin-layered-vertical-slices — the reviewer it contributes', (
   });
 
   it('is absent from every context but chat', () => {
-    for (const contextType of ['brief', 'patch', 'ask'] as const) {
+    for (const contextType of ['patch', 'ask', 'code_reader', 'codebase_chat'] as const) {
       const definitions = resolvePluginSubagents({
         contextType,
         contributions: [sub],

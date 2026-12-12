@@ -144,8 +144,8 @@ export interface AgentTurnDeps {
   /** 2.1.77 (M19 `wjjr1oc0`, M18 `rxlzqki1`): the project has the capability `entities`. Absent = yes. */
   hasEntities?: boolean;
   /**
-   * 2.1.77 (M46 `qq84x14h`): the project has the capability `briefs`. Without it
-   * `transagent-tools` carries no `list_briefs`. Absent = yes.
+   * 2.1.77 (M46 `qq84x14h`): the project has the capability `briefs`. Read by the
+   * mount gate of capability-bound servers. Absent = yes.
    */
   hasBriefs?: boolean;
   /**
@@ -1474,8 +1474,8 @@ export async function runAgentTurn(
       // absolute artifact deny-set for the unconditional ALWAYS-DISALLOWED line.
       //
       // Passed for every context type, and rendered only where the thread's composition
-      // has a position for the block: the brief type's own composition deliberately does
-      // not (see `system-prompt/compositions/brief.ts` for why).
+      // has a position for the block: the `codebase_chat` composition deliberately does
+      // not (see `system-prompt/compositions/codebase-chat.ts` for why).
       agentPathScope: {
         allowedPaths: resolvedPathScope.userAllowedPaths,
         disallowedPaths: resolvedPathScope.userDisallowedPaths,
@@ -1764,14 +1764,14 @@ export async function runAgentTurn(
             planService: deps.planService,
             pageVersions: deps.pageVersions,
           }, deps.projectId ?? null),
+        // 2.1.151 (M21 `01ytpznn`, M74 `t6h0l0p3`): every `codebase_chat` thread, with a
+        // brief or without one — without one, the first `update_brief` with `title` founds it.
         'brief-tools': () =>
-          thread.briefPath
-            ? buildBriefToolsServer({
-                threadId: thread.id,
-                briefPath: thread.briefPath,
-                briefService: deps.briefService,
-              }, deps.projectId ?? null)
-            : null,
+          buildBriefToolsServer({
+            threadId: thread.id,
+            briefPath: thread.briefPath ?? null,
+            briefService: deps.briefService,
+          }, deps.projectId ?? null),
         // M23 `patch-tools`: `get_patch` + `mark_patch_applied`, closed over the thread's `patch_path`.
         'patch-tools': () =>
           thread.patchPath
@@ -1796,11 +1796,8 @@ export async function runAgentTurn(
                 dispatcher: transagentDispatcher,
                 // 2.1.18 (M23/M44) — the orchestrator's `list_patches` rides this server.
                 patches: deps.patchService,
-                // 2.1.18 (M21/M44) — M21's `list_briefs`, on the release axis.
-                briefs: deps.briefService,
-                // 2.1.121 (M46 `qq84x14h`): without `briefs` the server leaves `list_briefs`
-                // out; without `pages` it leaves `list_patches` and `list_plans` out.
-                hasBriefs: deps.hasBriefs !== false,
+                // 2.1.121 (M46 `qq84x14h`): without `pages` the server leaves `list_patches`
+                // and `list_plans` out. 2.1.151: `list_briefs` rides `brief-tools`.
                 hasPages: deps.capabilities ? deps.capabilities.has('pages') : true,
                 // 2.1.18 (M10/M44) — and M10's `list_plans`, the plan set a banka's `planPath` comes from.
                 plans: deps.planService,

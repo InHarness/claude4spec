@@ -454,7 +454,7 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
     registry.addPluginSkill(contextual('from-plugin'));
     const resolver = new SkillResolver(registry, tmp);
 
-    for (const ct of ['chat', 'brief', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
       expect(resolver.resolveForContext(ct, { writingStyle: null }).listing.map((s) => s.slug)).toEqual(['from-plugin']);
     }
     expect(resolver.resolveAll().listing.map((s) => s.slug)).toEqual(['from-plugin']);

@@ -259,7 +259,8 @@ export interface SystemPromptInput {
   /** M21 m05ctxreg: one of the four interaction types — `chat` (default), `brief`, `patch`,
    *  `ask`. Drives the frame, and is echoed verbatim as `<interaction_context type="…">`. */
   contextType?: ChatContextType;
-  /** M21: snapshot of the brief attached to this thread (only when contextType='brief'). */
+  /** M21: snapshot of the brief attached to this thread (only when contextType='codebase_chat'
+   *  with `brief_path` set — M74 `t6h0l0p3`). */
   brief?: Brief | null;
   /** M23: snapshot of the patch attached to this thread (only when contextType='patch'). */
   patch?: PatchDetail | null;

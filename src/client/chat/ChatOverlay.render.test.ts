@@ -503,6 +503,14 @@ describe('thread list screen', () => {
     expect(row('t1').querySelector('[data-thread-row-plan-path]')).toBeNull();
   });
 
+  it('[section:2xghiewo] a row of a thread with a pinned brief shows the brief file name, muted like the plan', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([thread(), thread({ id: 'b', title: 'With brief', contextType: 'codebase_chat', briefPath: 'v1-to-v2.md' })]);
+    render();
+    expect(row('b').querySelector('[data-thread-row-brief-path]')?.textContent).toBe('v1-to-v2.md');
+    expect(row('t1').querySelector('[data-thread-row-brief-path]')).toBeNull();
+  });
+
   it('[ac:ac-wiersz-watku-w-ktorym-trwa-tura-pokaz] a row of a thread with a live turn shows the work indicator', () => {
     useChatStore.setState({ chatScreen: 'list' });
     threads.value = threadList([thread(), thread({ id: 'l', title: 'Working', isLive: true })]);
@@ -752,9 +760,9 @@ describe('model settings popover', () => {
     }
   });
 
-  it('[ac:ac-w-watku-wartosci-code-reader-popover] in a code_reader thread (planPosture unavailable) the popover has no plan-mode toggle — absent, not greyed out', async () => {
+  it('[ac:ac-w-watku-wartosci-code-reader-popover] in a codebase_chat thread (planPosture unavailable) the popover has no plan-mode toggle — absent, not greyed out', async () => {
     useChatStore.setState({ chatThreadId: 't1' });
-    threads.value = threadList([thread({ id: 't1', contextType: 'code_reader', planPosture: 'unavailable' })]);
+    threads.value = threadList([thread({ id: 't1', contextType: 'codebase_chat', planPosture: 'unavailable' })]);
     render();
     await openSettings();
     expect(host.textContent).toContain('Model');
@@ -767,7 +775,7 @@ describe('model settings popover', () => {
       .filter(Boolean);
     expect(sections).toEqual(['Model', 'Thinking level']);
     // The posture is read from the field, not the slug: the same value with posture `tracks` shows it.
-    threads.value = threadList([thread({ id: 't1', contextType: 'code_reader', planPosture: 'tracks' })]);
+    threads.value = threadList([thread({ id: 't1', contextType: 'codebase_chat', planPosture: 'tracks' })]);
     rerender();
     expect(byText('Plan mode OFF')).not.toBeNull();
   });
@@ -1078,7 +1086,7 @@ describe('ChatOverlay — the artifact bar above the composer, by registry row (
     act(() => root.unmount());
     root = createRoot(host);
 
-    show({ contextType: 'brief', briefPath: 'v1-to-v2.md' });
+    show({ contextType: 'codebase_chat', briefPath: 'v1-to-v2.md' });
     expect(bars()).toEqual(['Brief: Release notes']);
     act(() => root.unmount());
     root = createRoot(host);

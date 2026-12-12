@@ -125,7 +125,7 @@ describe('skill-tools — load_skill_file', () => {
       });
       await mount(registry);
       const resolver = new SkillResolver(registry, tmp);
-      expect(resolver.resolveForContext('brief').listing).toEqual([]);
+      expect(resolver.resolveForContext('codebase_chat').listing).toEqual([]);
       expect(resolver.resolveForContext('chat').listing.map((s) => s.slug)).toEqual(['unattached']);
       const opened = await call({ slug: 'unattached' });
       expect(opened.isError).toBe(false);
@@ -432,7 +432,7 @@ describe('skill-tools — load_skill_file', () => {
     expect(refused.isError).toBe(true);
     const refusal = JSON.parse((refused.content as Array<{ text: string }>)[0]!.text);
     expect(refusal.code).toBe('INVALID_ARGUMENT');
-    for (const legal of ['chat', 'brief', 'patch', 'ask']) expect(refusal.error).toContain(legal);
+    for (const legal of ['chat', 'codebase_chat', 'patch', 'ask']) expect(refusal.error).toContain(legal);
 
     // 2.1.88 — "spoza rejestru typów kontekstu projektu": in a project whose registry
     // is chat + ask, `brief` (a Host API value) is refused naming that registry, `ask` answers.
@@ -500,7 +500,7 @@ describe('skill-tools — load_skill_file', () => {
     };
     const refusal = refusalOf(resolver, 'breif');
     expect(refusal?.code).toBe('INVALID_ARGUMENT');
-    for (const legal of ['chat', 'brief', 'patch', 'ask']) expect(refusal?.message).toContain(legal);
+    for (const legal of ['chat', 'codebase_chat', 'patch', 'ask']) expect(refusal?.message).toContain(legal);
 
     // 2.1.88: the legal values are the rows of THIS project's context-type
     // registry. A project without `briefs` registers chat and ask only, so a

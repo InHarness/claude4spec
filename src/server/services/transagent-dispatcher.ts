@@ -59,22 +59,40 @@ import { checkSelectableModel } from '../routes/models.js';
 import { resolveTurnModel, resolveTurnReasoning, stripClientReasoningFields } from '../routes/reasoning.js';
 import type { ReasoningLevel } from '../../core/agent/models.js';
 
-/** The `contextType` values `runTransagent` knows (mcp-tool `transagent-tools-runtransagent`). */
-export const TRANSAGENT_CONTEXT_TYPES = ['brief', 'chat', 'patch'] as const;
+/**
+ * The `contextType` values `runTransagent` knows (mcp-tool
+ * `transagent-tools-runtransagent`). 2.1.151 (M46 `exchr4q9`): closed to two —
+ * `chat`, `patch`. The `brief` branch is gone: a brief is founded by the
+ * `codebase_chat` thread's own first `update_brief` (M21), never by a banka.
+ */
+export const TRANSAGENT_CONTEXT_TYPES = ['chat', 'patch'] as const;
 
 export type TransagentContextType = (typeof TRANSAGENT_CONTEXT_TYPES)[number];
 
 /**
+ * The registry value each transagent branch founds its banka in — the branch's
+ * own name, for both branches of the closed set.
+ */
+export const TRANSAGENT_REGISTRY_VALUE: Readonly<Record<TransagentContextType, string>> = {
+  chat: 'chat',
+  patch: 'patch',
+};
+
+/**
  * 2.1.88 (M46 `exchr4q9`) — the values the dispatcher accepts in ONE project:
- * its own closed branch set (`brief`, `chat`, `patch` — not a mirror of the
- * registry; the consultation value is left out on purpose) intersected with the
- * project's context type registry. `registry` absent (rigs) = every row, so the
- * whole closed set.
+ * its own closed branch set (`chat`, `patch` — not a mirror of the registry;
+ * the consultation value is left out on purpose) intersected with the
+ * project's context type registry. In a Codebase project the registry knows no
+ * value of the set, so nothing is admitted (and `transagent-tools` is mounted
+ * on no turn there). `registry` absent (rigs) = every row, so the whole closed
+ * set.
  */
 export function admittedTransagentContextTypes(
   registry: readonly string[] | undefined,
 ): TransagentContextType[] {
-  return TRANSAGENT_CONTEXT_TYPES.filter((t) => !registry || registry.includes(t));
+  return TRANSAGENT_CONTEXT_TYPES.filter(
+    (t) => !registry || registry.includes(TRANSAGENT_REGISTRY_VALUE[t]),
+  );
 }
 
 /**
@@ -97,7 +115,7 @@ export interface TransagentRunInput {
   parentThreadId: string;
   contextType: TransagentContextType;
   message: string;
-  /** Per-contextType binding hints (e.g. `{ content, suffix, patchPath, planPath }`). */
+  /** Per-contextType binding hints (`{ patchPath }` / `{ planPath }`). */
   payload?: Record<string, unknown>;
   /**
    * 0.2.30: open the child banka in plan mode. TOP-LEVEL on purpose, never a
@@ -276,8 +294,8 @@ export class TransagentDispatcher {
     // outside the closed set — any future registry value included — and a value
     // of the set whose row the project registry lacks (its row requires a
     // capability the project has not) are refused in ONE validation step
-    // (`VALIDATION` → `INVALID_ARGS`) before anything is founded: no brief file,
-    // no child row, no child turn, and never a silent fall into a default branch.
+    // (`VALIDATION` → `INVALID_ARGS`) before anything is founded: no child row,
+    // no child turn, and never a silent fall into a default branch.
     // The dispatcher reads no capability itself — only the registry
     // (`AgentTurnDeps.contextTypes`; absent in rigs = every row).
     const admitted = admittedTransagentContextTypes(this.deps.contextTypes);
@@ -321,7 +339,7 @@ export class TransagentDispatcher {
       // `plan_mode` comes from the call ONLY here, on a spawn.
       // 2.1.89 (M46 `20ik4oi7`, M05 `yazwev1g`): for a value with posture
       // `niedostępna`, `planMode: true` is `PLAN_MODE_UNAVAILABLE` — refused here,
-      // before the per-context branching founds anything (no brief file, no row).
+      // before the per-context branching founds anything (no row).
       assertPlanModeAvailable(contextType, input.planMode);
       // 2.1.108: model and level of a fresh banka — the call's, or the server's
       // defaults; never the parent's. Refused here (`VALIDATION` → `INVALID_ARGS`),
@@ -439,8 +457,9 @@ export class TransagentDispatcher {
    *      a workflow sub-thread is refused the same way (`VALIDATION`).
    *   2. `contextType` equals the banka's (`VALIDATION`) — a continuation cannot
    *      switch the binding.
-   *   3. the banka's brief / patch file still exists (`NOT_FOUND`). A dangling
-   *      `plan_path` passes: a plan degrades gracefully.
+   *   3. the banka's patch file still exists (`NOT_FOUND`, 2.1.151: patch only —
+   *      no banka is bound to a brief). A dangling `plan_path` passes: a plan
+   *      degrades gracefully.
    *   4. no row in flight is resuming this banka's session (`STREAM_IN_PROGRESS`),
    *      read from the live-adapter registry. Not queued: a queue would eat the
    *      parent's idle-clock margin.
@@ -476,20 +495,15 @@ export class TransagentDispatcher {
       );
     }
 
-    if (banka.contextType !== contextType) {
+    if (banka.contextType !== TRANSAGENT_REGISTRY_VALUE[contextType]) {
       throw new DomainError(
         'VALIDATION',
         `contextType '${contextType}' does not match banka '${threadId}' (context type '${banka.contextType}') — a continuation cannot switch the binding`,
       );
     }
 
-    if (banka.contextType === 'brief' && banka.briefPath) {
-      await this.assertArtifactExists('brief', banka.briefPath, () =>
-        this.deps.briefService.getBrief(banka.briefPath as string),
-      );
-    }
     if (banka.contextType === 'patch' && banka.patchPath) {
-      await this.assertArtifactExists('patch', banka.patchPath, () =>
+      await this.assertArtifactExists(banka.patchPath, () =>
         this.deps.patchService.getPatch(banka.patchPath as string),
       );
     }
@@ -572,28 +586,21 @@ export class TransagentDispatcher {
    * turn it into an undocumented refusal code.
    */
   private async assertArtifactExists(
-    kind: 'brief' | 'patch',
     path: string,
     read: () => Promise<unknown>,
   ): Promise<void> {
     try {
       await read();
     } catch (err) {
-      // 2.1.13: a brief read answers `BRIEF_NOT_FOUND` (its catalog rows' code);
-      // a patch read still answers the generic `NOT_FOUND`.
-      const missing =
-        err instanceof DomainError ? err.code === 'NOT_FOUND' || err.code === 'BRIEF_NOT_FOUND' : isFileNotFound(err);
+      const missing = err instanceof DomainError ? err.code === 'NOT_FOUND' : isFileNotFound(err);
       if (missing) {
-        throw new DomainError('NOT_FOUND', `the banka's ${kind} '${path}' no longer exists`);
+        throw new DomainError('NOT_FOUND', `the banka's patch '${path}' no longer exists`);
       }
     }
   }
 
   /**
    * Context-type registry: how to materialize a child thread per `contextType`.
-   *   - brief → create a brief from a conversation (2.1.121: no `origin` — the
-   *     grounding comes from the parent's message and the code) then a child
-   *     brief thread.
    *   - patch → child patch thread (requires payload.patchPath).
    *   - chat  → plain child chat thread, optionally already attached to an
    *     EXISTING plan (payload.planPath); omitted ⇒ plan_path NULL and the
@@ -601,7 +608,7 @@ export class TransagentDispatcher {
    *
    * Each branch spreads `generic` (parent_thread_id, spawned_by_tool_use_id,
    * plan_mode) and adds ONLY its own binding fields — the generic columns are
-   * decided by the caller, once, for all three.
+   * decided by the caller, once, for both.
    */
   private async createChild(
     contextType: TransagentContextType,
@@ -609,21 +616,6 @@ export class TransagentDispatcher {
     payload: Record<string, unknown>,
     generic: GenericThreadColumns,
   ): Promise<ChatThread> {
-    if (contextType === 'brief') {
-      // 2.1.121 (M21 `idycwxul`): a brief from a conversation carries no
-      // `origin` — there is no window open to the current state any more.
-      const suffix = typeof payload.suffix === 'string' ? payload.suffix : undefined;
-      const content = typeof payload.content === 'string' ? payload.content : undefined;
-      const { briefPath } = await this.deps.briefService.createBrief({ content, suffix });
-      const { threadId } = this.deps.briefService.createThreadForBrief({
-        path: briefPath,
-        ...generic,
-      });
-      const child = this.deps.chatService.getThreadMeta(threadId);
-      if (!child) throw new DomainError('INTERNAL', 'child brief thread disappeared after create');
-      return child;
-    }
-
     if (contextType === 'patch') {
       const patchPath = typeof payload.patchPath === 'string' ? payload.patchPath : null;
       if (!patchPath) {

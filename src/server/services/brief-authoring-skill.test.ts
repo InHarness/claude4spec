@@ -9,36 +9,48 @@ import { CONTEXT_TYPE_REGISTRY, projectContextTypeRows, rowOperationClasses } fr
 import { rowRequiredCapabilities } from './context-types/row.js';
 
 /**
- * 2.1.121 — unit `watek-brief-w-codebase`, part `rejestr-i-skill-hosta`: the
- * `brief` row of the context-type registry (M21 `m21ctxreg`) and the host skill
- * `brief-authoring` that carries the one brief methodology (M21 `r3fozhs4`,
- * `um2xnt25`; M37 `fgehgc8h`).
+ * 2.1.121 — unit `watek-brief-w-codebase`, part `rejestr-i-skill-hosta`; 2.1.151
+ * (M74 `t6h0l0p3`, M21 `m21ctxreg`): the value `brief` is retired, a thread with a
+ * brief is a `codebase_chat` thread with `brief_path` set. The host skill
+ * `brief-authoring` carries the one brief methodology (M21 `r3fozhs4`,
+ * `um2xnt25`; M37 `fgehgc8h`) and is an entry of the skill catalog of a
+ * `codebase_chat` turn, loaded by a rule of the mode — not a binding skill.
  */
-describe('the brief row of the context-type registry (M21 m21ctxreg, 2.1.121)', () => {
-  const row = CONTEXT_TYPE_REGISTRY.brief;
+describe('the codebase_chat row of the context-type registry (M74 t6h0l0p3, 2.1.151)', () => {
+  const row = CONTEXT_TYPE_REGISTRY.codebase_chat;
 
-  it('[section:m21ctxreg] servers code-tools + brief-tools, no release-tools', () => {
-    expect(row.servers).toEqual(['code-tools', 'brief-tools']);
+  it('[section:t6h0l0p3] the retired value brief is not a key of the registry', () => {
+    expect(Object.keys(CONTEXT_TYPE_REGISTRY)).not.toContain('brief');
+  });
+
+  it('[section:t6h0l0p3] servers code-tools + brief-tools + spec-skill-tools + c4s-tools, no release-tools', () => {
+    expect(row.servers).toEqual(['code-tools', 'brief-tools', 'spec-skill-tools', 'c4s-tools']);
     expect(row.servers).not.toContain('release-tools');
   });
 
-  it('[section:m21ctxreg] operation classes read and brief only', () => {
-    expect([...rowOperationClasses(row)].sort()).toEqual(['brief', 'read']);
+  it('[section:t6h0l0p3] operation classes read, write, brief and peer', () => {
+    expect([...rowOperationClasses(row)].sort()).toEqual(['brief', 'peer', 'read', 'write']);
   });
 
-  it('[section:m21ctxreg] requires code-root on top of briefs: the value exists only in a code project with briefs', () => {
+  it('[section:b5gyjl4w] requires code-root and briefs: the value exists only in a code project with briefs', () => {
     expect(rowRequiredCapabilities(row)).toEqual(expect.arrayContaining(['briefs', 'code-root']));
     const values = (caps: string[]) => projectContextTypeRows(new Set(caps)).map((r) => r.value);
-    expect(values(['code-root', 'briefs'])).toContain('brief');
-    expect(values(['pages', 'entities', 'briefs'])).not.toContain('brief');
-    expect(values(['code-root'])).not.toContain('brief');
+    expect(values(['code-root', 'briefs'])).toContain('codebase_chat');
+    expect(values(['code-root', 'briefs'])).not.toContain('brief');
+    expect(values(['pages', 'entities', 'briefs'])).not.toContain('codebase_chat');
+    expect(values(['code-root'])).not.toContain('codebase_chat');
   });
 
-  it('[section:m21ctxreg] binding skill: the host skill brief-authoring; subagent diff-explore kept with delegation', () => {
-    expect(row.bindingSkill).toEqual({ kind: 'host-skill', slug: BRIEF_AUTHORING_SKILL_SLUG });
+  it('[section:t6h0l0p3] no binding skill; subagent diff-explore kept with delegation', () => {
+    expect(row.bindingSkill.kind).toBe('none');
     expect(row.subagent).toBe('diff-explore');
-    // 2.1.128: the row keeps only `delegation`.
     expect(row.builtinGroups).toEqual(['delegation']);
+  });
+
+  it('[section:t6h0l0p3] the rules of the mode send the agent to brief-authoring in the skill catalog, not to <binding_skill>', () => {
+    expect(row.interactionRules).toContain('brief-authoring');
+    expect(row.interactionRules).toContain('load_skill_file');
+    expect(row.interactionRules).not.toContain('<binding_skill>');
   });
 });
 
@@ -86,21 +98,28 @@ describe('the host skill brief-authoring (M21 r3fozhs4, M37 fgehgc8h)', () => {
     expect(() => registerBriefAuthoringSkill(registry)).toThrow(/already registered/);
   });
 
-  it('[section:7do85jgj] is the binding skill of a brief turn, whatever the writing style, and is not listed there', () => {
+  it('[section:t6h0l0p3] is declared for codebase_chat, never for the retired value brief', () => {
+    expect(BRIEF_AUTHORING_SKILL.contextTypes).toEqual(['codebase_chat']);
+  });
+
+  it('[section:t6h0l0p3] is an entry of the skill catalog of a codebase_chat turn, whatever the writing style, and is no binding skill', () => {
     registerBriefAuthoringSkill(registry);
     const resolver = new SkillResolver(registry, dir);
     for (const style of [null, 'house-style']) {
-      const { bindingSkill, listing } = resolver.resolveForContext('brief', { writingStyle: style });
-      expect(bindingSkill).toEqual({ slug: BRIEF_AUTHORING_SKILL_SLUG, title: BRIEF_AUTHORING_SKILL.title, source: 'host-skill' });
-      expect(listing.map((e) => e.slug)).not.toContain(BRIEF_AUTHORING_SKILL_SLUG);
+      const { bindingSkill, listing } = resolver.resolveForContext('codebase_chat', { writingStyle: style });
+      expect(bindingSkill).toBeNull();
+      expect(listing.map((e) => e.slug)).toContain(BRIEF_AUTHORING_SKILL_SLUG);
     }
-    // Not the binding skill of any other value.
+    // Not listed in a value it is not declared for.
+    expect(resolver.resolveForContext('chat', { writingStyle: null }).listing.map((e) => e.slug)).not.toContain(BRIEF_AUTHORING_SKILL_SLUG);
     expect(resolver.resolveForContext('chat', { writingStyle: null }).bindingSkill).toBeNull();
   });
 
-  it('[section:7do85jgj] without the package registered, a brief turn has no binding skill', () => {
+  it('[section:t6h0l0p3] without the package registered, a codebase_chat turn has no binding skill and no brief-authoring entry', () => {
     const resolver = new SkillResolver(registry, dir);
-    expect(resolver.resolveForContext('brief', { writingStyle: null }).bindingSkill).toBeNull();
+    const resolved = resolver.resolveForContext('codebase_chat', { writingStyle: null });
+    expect(resolved.bindingSkill).toBeNull();
+    expect(resolved.listing.map((e) => e.slug)).not.toContain(BRIEF_AUTHORING_SKILL_SLUG);
   });
 
   it('[section:um2xnt25] [section:r3fozhs4] carries the substance-versus-format rule and the completeness rule, with no style names and no branches by genre', () => {
@@ -112,10 +131,70 @@ describe('the host skill brief-authoring (M21 r3fozhs4, M37 fgehgc8h)', () => {
     expect(body).toContain('specification housekeeping only, no change of system behaviour');
     expect(body).toContain('Every acceptance criterion and every entity that changes in the window');
     expect(body).toContain('implementation planner');
+    expect(body).toContain('<interaction_context type="codebase_chat">');
     // One kind of brief: no workflow brief genre, no style's layout.
     expect(body).not.toMatch(/workflow brief|brief-workflow|layered-vertical-slices|c4s-workflow-implementer/);
     expect(body).not.toMatch(/\bL\d+\b|modules\//);
     // Entities are written in, never embedded.
     expect(body).toContain('Entities are never embedded');
+  });
+
+  it('[ac:ac-regula-self-containment-briefu-jest-o] [section:p0k5nej7] the self-containment invariant is content of the skill, the same whatever the writing style', () => {
+    const body = BRIEF_AUTHORING_SKILL.content;
+    expect(body).toContain('The self-containment invariant (binding on every brief write)');
+    expect(body).toContain('EXISTS in this repository');
+    expect(body).toContain('Do not embed specification entities');
+    expect(body).toContain('Describe the SYSTEM, not the edits of the specification');
+    expect(body).toContain('It is not a ban on delegation');
+    // No style is named: the skill is the same with any style or none.
+    expect(body).not.toMatch(/layered-vertical-slices|writingStyle/);
+  });
+
+  it('[section:qiy6lsmf] [section:r3fozhs4] discourages the current state for a brief with an origin and orders it marked', () => {
+    const body = BRIEF_AUTHORING_SKILL.content;
+    expect(body).toContain('The current state of the specification is discouraged for a brief with an `origin`.');
+    expect(body).toContain('Mark in the brief, explicitly, every piece of content taken from the current state');
+  });
+
+  it('[ac:ac-brief-z-origin-ktory-uzyl-tresci-ze-s] [section:qiy6lsmf] content of a brief with an origin taken from the current state is marked as such', () => {
+    const body = BRIEF_AUTHORING_SKILL.content;
+    expect(body).toContain('only by asking the specification project with `ask`');
+    expect(body).toContain('Mark in the brief, explicitly, every piece of content taken from the current state rather than from the window');
+  });
+
+  it('[ac:ac-mapa-diffu-w-watku-context-type-brief] [ac:ac-watek-brief-dla-briefu-z-origin-nie-w] [section:qiy6lsmf] the map comes from spec_project_release_diff with summaryOnly, never from spec_project_release_show', () => {
+    const body = BRIEF_AUTHORING_SKILL.content;
+    expect(body).toContain('Your source of the specification is the delta tool `spec_project_release_diff`');
+    expect(body).toContain('To compose the brief you never call `spec_project_release_show`');
+    expect(body).toContain('the map comes from a delta read with `summaryOnly`, never from that state, which knows no `from` and loses deletions');
+  });
+
+  it('[ac:ac-rodzic-w-watku-context-type-brief-ope] [section:b1ocwro0] [section:1tgi2fnw] the bulk goes to diff-explore slices covering the whole map, with open degradation', () => {
+    const body = BRIEF_AUTHORING_SKILL.content;
+    expect(body).toContain('is read by the `diff-explore` subagents, not by you');
+    expect(body).toContain('never the current state of the specification');
+    expect(body).toContain('up to `total.sections`');
+    expect(body).toContain('it never justifies skipping a page');
+    expect(body).toContain('`truncated: true`');
+    expect(body).toContain('`truncationHint`');
+  });
+
+  it('[ac:ac-watek-context-type-brief-konsumuje-mc] [section:e9xhznyp] reads the delta in the projection of the operation: section content with inline markers and entity snapshots', () => {
+    const body = BRIEF_AUTHORING_SKILL.content;
+    expect(body).toContain('<before_change>old</before_change>');
+    expect(body).toContain('<after_change>new</after_change>');
+    expect(body).toContain('not a structural `line_diff`');
+    expect(body).toContain('`moved: true` and no `content`');
+    expect(body).toContain('between its `before` and `after` snapshots');
+    expect(body).toContain('(fragment — unchanged fields omitted)');
+  });
+
+  it('[ac:ac-w-initial-generation-pierwsza-tura-wa] [ac:ac-w-trybie-editorial-nowy-watek-przeciw] initial generation is one update_brief replace; editorial mode reads get_brief, the delta and the history and edits incrementally', () => {
+    const body = BRIEF_AUTHORING_SKILL.content;
+    expect(body).toContain("ONE `update_brief({ action: 'replace', content })`");
+    expect(body).toContain('(`get_brief`)');
+    expect(body).toContain('(`spec_project_release_diff`, when the brief has an `origin`)');
+    expect(body).toContain('(`list_brief_versions` / `get_brief_version`)');
+    expect(body).toContain('(`replace` / `append` / `insert_after_section`, or `textEdits`)');
   });
 });

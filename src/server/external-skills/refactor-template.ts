@@ -36,10 +36,18 @@ export function refactorFrontmatter(ctx: ExternalSkillContext): string {
  *    `briefPath` for `c4s-brief-implementer`). Without it `code-fix` goes to
  *    Report + STOP as a description for a human (what the spec says, what the
  *    code does, what to change) — nothing saved, no `briefPath`.
- *    2.1.121 (`2a8tgd5w`, `z2pc6w74`): in both variants `both` runs Path 1
- *    only — the code brief comes later, generated from the release that
- *    carries the spec change — and the report says so. Path 1 and the `none`
- *    bucket unchanged.
+ *    2.1.151 (`2a8tgd5w`, `z2pc6w74`): three buckets named like the code
+ *    conversation's triage — `spec-fix` / `code-fix` / `in-sync`, no `both`. A
+ *    divergence where spec and code are each partly wrong is `spec-fix` and
+ *    runs Path 1 only — the code brief comes later, generated from the release
+ *    that carries the spec change — and the report says so. With `codebase`,
+ *    Path 2 first checks that the change is not already on its way (`r428qll1`
+ *    step 0): the `origin` windows of the pending briefs of this specification
+ *    and the tail from the newest `origin.to` to `current`, each a
+ *    `release-diff --summary-only` narrowed to the place of the divergence; a
+ *    hit ends in the report (the pending brief's path, or "release it and run
+ *    Generate brief"), no second brief; with no brief carrying `origin` the
+ *    report says the tail could not be checked.
  *    ASSUMPTION:refactor-names-brief-implementer (dev-0006) — the text names
  *    `c4s-brief-implementer` as the brief's consumer, as M22 at 2.1.103 says,
  *    also in a copy saved into a `code-write` project, where the local save
@@ -71,18 +79,20 @@ and hands off:
 ${
     briefs
       ? `2. drift that needs a **code** change → describe it in a **brief in this code
-   project** (\`c4s create-brief\`).
+   project** (\`c4s create-brief\`), unless the change is already on its way.
 
-Drift on **both** sides goes to the spec plan only: the code brief comes later,
-from the release that carries the spec change.
+When the spec and the code are **both** wrong, it is a spec fix: only the spec
+plan is opened, and the code brief comes later, from the release that carries
+the spec change.
 
 Execution is downstream: a human continues the spec plan thread, and the
 \`c4s-brief-implementer\` skill implements the brief.`
       : `2. drift that needs a **code** change → describe it in the **report** for a
    human: what the specification says, what the code does, what to change.
 
-Drift on **both** sides goes to the spec plan only: the code side waits for the
-release that carries the spec change.
+When the spec and the code are **both** wrong, it is a spec fix: only the spec
+plan is opened, and the code side waits for the release that carries the spec
+change.
 
 Execution is downstream: a human continues the spec plan thread and makes the
 code change the report describes.`
@@ -94,8 +104,9 @@ ${
     briefs
       ? `This skill is bound to one specification project and one code project — every
 \`c4s\` command below carries an identity: the specification's
-(\`${identity}\`) for reading the spec and \`c4s ask\`, this code project's
-(\`${codebase}\`) for \`c4s create-brief\` — so it works from any cwd. Do NOT
+(\`${identity}\`) for reading the spec, \`c4s ask\`, \`c4s release-list\` and
+\`c4s release-diff\`, this code project's (\`${codebase}\`) for
+\`c4s list-briefs\` and \`c4s create-brief\` — so it works from any cwd. Do NOT
 \`cd\` into the spec repo; the identity is baked in, not derived from cwd.`
       : `This skill is bound to one specification project — every \`c4s\` command below
 carries its identity (\`${identity}\`), so it works from any cwd. Do NOT \`cd\`
@@ -169,24 +180,25 @@ what the code **actually does** — the implementation side of the comparison.
 
 ### 4. Detect & classify drift
 
-Compare the spec (contract) against the code (behavior) and put each difference in
-exactly one bucket:
+Compare the spec (contract) against the code (behavior) and put each finding in
+exactly one of three buckets:
 
-- **spec-fix** — the code is the intended/current behavior; the spec is missing it
-  or describes it incorrectly → **Path 1**.
+- **spec-fix** — the spec is stale or wrong: the code is the intended/current
+  behavior, and the spec is missing it or describes it incorrectly → **Path 1**.
+  This includes a divergence where spec and code are each partly wrong: run
+  **Path 1 only**, for the spec side, and do not route the code side now. The
+  code brief is generated later from the release that carries the spec change
+  ("Generate brief" in the code project); a brief written before that release
+  would implement a state the spec does not have yet.
 ${
     briefs
       ? `- **code-fix** — the spec is the intended contract; the code doesn't meet it →
-  **Path 2**.`
+  **Path 2**, which first checks that the change is not already on its way.`
       : `- **code-fix** — the spec is the intended contract; the code doesn't meet it →
   **Report + STOP**, described for a human (step 6).`
   }
-- **both** — spec and code are each partly wrong → run **Path 1 only**, for the
-  spec side. Do not route the code side now: the code brief is generated later
-  from the release that carries the spec change ("Generate brief" in the code
-  project). A brief written before that release would implement a state the
-  spec does not have yet.
-- **none** — report "in sync" and **STOP**.
+- **in-sync** — spec and code agree → report "in sync" and **STOP**. Do not
+  invent work.
 
 ### 5. Path 1 — spec-fix → read-only plan (\`c4s ask\`)
 
@@ -209,7 +221,49 @@ ${
 Route a code fix into a **brief in this code project** that the
 \`c4s-brief-implementer\` skill implements later. You write the body yourself;
 no agent turn is involved at any point. This path is for **code-fix** only — a
-**both** divergence never reaches it.
+**spec-fix**, even one where the code is wrong too, never reaches it.
+
+**Step 0 — check that the change is not already on its way.** The code may lag
+the spec only because a brief carrying the change has not been implemented yet,
+or because the change was released and no brief was generated for it. Such a
+change gets no second brief. Run every check lightweight (\`--summary-only\`),
+narrowed to the place of the divergence — ${entities ? 'one page with `--paths <page>`, or one\nentity with `--entity-types <type> --slugs <slug>`' : 'one page with `--paths <page>`'}:
+
+- **Pending briefs.** List the briefs not implemented yet; each brief generated
+  from the spec carries \`origin\` — the specification and the release window it
+  implements:
+
+  \`\`\`sh
+  c4s list-briefs --status pending ${codebase}
+  \`\`\`
+
+  For each one whose \`origin.spec\` is \`${ctx.id}\`, check its window
+  (\`origin.from\` = \`null\` means "from the beginning" — pass \`null\`):
+
+  \`\`\`sh
+  c4s release-diff --from <origin.from> --to <origin.to> --summary-only --paths <page> ${identity}
+  \`\`\`
+
+  A hit → do **not** write a brief: the report names that brief's path, to be
+  implemented by \`c4s-brief-implementer\`.
+- **The tail.** Take the newest \`origin.to\` among all briefs of \`${ctx.id}\`
+  (\`c4s list-briefs\` without \`--status\`). Release names do not sort by
+  themselves: \`c4s release-list ${identity}\` lists them newest first. Check from
+  there to the current state — you read the spec in its current state, so the
+  tail covers unreleased changes too:
+
+  \`\`\`sh
+  ${entities ? `c4s release-diff --from <newest-origin-to> --to current --summary-only --entity-types <type> --slugs <slug> ${identity}` : `c4s release-diff --from <newest-origin-to> --to current --summary-only --paths <page> ${identity}`}
+  \`\`\`
+
+  A hit → do **not** write a brief: the report says the change is already in the
+  spec and advises releasing it, if it is not released yet, and running
+  "Generate brief" in the code project for that window.
+- Briefs without \`origin\` do not move the tail. With no brief of \`${ctx.id}\`
+  carrying \`origin\`, the tail cannot be checked: say so in the report and go
+  on.
+
+No hit → continue with step 1.
 
 **Step 1 — write the body to a file.** The implementer starts in a fresh
 terminal with none of your findings, so the body must be **self-contained**.
@@ -238,9 +292,9 @@ Hard rules for this path:
 
 - **\`--body-file\`, never an inline body.** Multi-line markdown full of
   backticks does not survive a shell.
-- **Path 2 calls \`c4s agent\` in no mode** — not create, not attach. A turn in a
-  \`brief\` thread sees neither your code nor what you read in the
-  specification, so it may legitimately refuse to write anything,
+- **Path 2 calls \`c4s agent\` in no mode** — not create, not attach. An agent
+  turn in the code project does not see what you read in the specification,
+  so it may legitimately refuse to write anything,
   and the caller is handed exit 0 and a brief containing only a heading. Feeding
   it the context you already hold does not improve the result, it only adds a
   point of failure. \`c4s create-patch\` is the precedent for the shape: it, too,
@@ -248,6 +302,8 @@ Hard rules for this path:
 - **\`VALIDATION\` from \`c4s create-brief\` means the body file:** it was
   empty, or whitespace only — the server refuses to create a brief with no
   content, so no half-written artifact is left behind.
+- **A change already on its way gets no second brief.** Run step 0 before every
+  \`c4s create-brief\`; a hit ends in the report, not in a write.
 
 `
       : ''
@@ -257,25 +313,31 @@ Hard rules for this path:
 
 Print and **finish** (no execution):
 
-- the topic and the drift classification (spec-fix / code-fix / both / none),
-- the created \`threadId\` (Path 1) and/or the \`briefPath\` returned by
-  \`c4s create-brief\` (Path 2),
-- for **both**: the \`threadId\` of the plan for the spec side, plus a note that
-  the code brief comes later, generated from the release that carries the spec
-  change,
+- the topic and, per finding, its bucket (spec-fix / code-fix / in-sync),
+- for each **spec-fix**: the \`threadId\` of the plan (Path 1); when the code is
+  wrong too, a note that the code brief comes later, generated from the release
+  that carries the spec change,
+- for each **code-fix**: the \`briefPath\` returned by \`c4s create-brief\`
+  (Path 2), plus a note to hand it to \`c4s-brief-implementer\` — or, when the
+  change is already on its way, the path of the pending brief that carries it,
+  or the advice to release the change and run "Generate brief" in the code
+  project; and, when the tail could not be checked (no brief of \`${ctx.id}\`
+  carries \`origin\`), a note saying so,
+- "in sync" when nothing diverged,
 - next step: a human continues the spec plan thread;
   \`c4s-brief-implementer\` implements the brief.`
       : `### 6. Report + STOP
 
 Print and **finish** (no execution, nothing saved):
 
-- the topic and the drift classification (spec-fix / code-fix / both / none),
-- the created \`threadId\` (Path 1),
-- for **both**: the \`threadId\` of the plan for the spec side, plus a note that
-  the code side waits for the release that carries the spec change,
+- the topic and, per finding, its bucket (spec-fix / code-fix / in-sync),
+- for each **spec-fix**: the \`threadId\` of the plan (Path 1); when the code is
+  wrong too, a note that the code side waits for the release that carries the
+  spec change,
 - for **code-fix** — the drift described for a
   human: what the specification says (${entities ? 'the quote and the slugs that carry it' : 'the quote, the page and the section anchor'}), what
   the code does (files with line numbers), and what to change, file by file,
+- "in sync" when nothing diverged,
 - next step: a human continues the spec plan thread and makes the code change.`
   }
 
@@ -296,7 +358,8 @@ ${
 ${
     briefs
       ? `- **The identity is baked in — never \`cd\`.** \`${identity}\` is injected into
-  every spec read and \`c4s ask\`, \`${codebase}\` into \`c4s create-brief\` — ids,
+  every spec read, \`c4s ask\`, \`c4s release-list\` and \`c4s release-diff\`,
+  \`${codebase}\` into \`c4s list-briefs\` and \`c4s create-brief\` — ids,
   not filesystem paths; \`cd\`-ing into the spec repo is unnecessary and, if it's
   reached through a symlink, can even break resolution.`
       : `- **The identity is baked in — never \`cd\`.** \`${identity}\` is injected into every
@@ -309,13 +372,17 @@ ${
     briefs
       ? `- **Path 2 mints the brief itself; it starts no turn.** \`c4s create-brief\`
   writes the body you hand it and nothing else. The older route, which minted
-  the file and then asked a brief-scoped turn to fill it, is not an alternative
-  here: such a turn sees neither your repository nor what you read in the spec,
-  so it can legitimately decline and leave you a heading.`
+  the file and then asked an agent turn to fill it, is not an alternative
+  here: such a turn does not see what you read in the spec, so it can
+  legitimately decline and leave you a heading.
+- **A change already on its way gets no second brief.** Before every
+  \`c4s create-brief\`, run step 0 of Path 2 — the pending briefs' windows and
+  the tail; a hit ends in the report, not in a write.`
       : '- **A code-side drift is reported, never saved.** This project has no briefs, so\n  the report is the whole hand-off.'
   }
-- **\`both\` routes the spec side only.** Never write a code brief for a \`both\`
-  divergence: it waits for the release that carries the spec change.
+- **A spec-fix routes the spec side only.** Never write a code brief for a
+  spec-fix, even when the code is wrong too: it waits for the release that
+  carries the spec change.
 
 ## Notes
 

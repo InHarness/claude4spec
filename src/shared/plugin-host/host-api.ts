@@ -21,7 +21,7 @@
  * holds — only a change to the facade shape itself qualifies as a major.
  */
 
-import { HOST_API_VERSION, parseMajor, type ContextType } from './manifest.js';
+import { HOST_API_VERSION, parseMajor } from './manifest.js';
 import { UI_KIT_STABLE_COMPONENTS } from './ui-kit-surface.js';
 
 /**
@@ -220,6 +220,21 @@ export interface UiKitStableDelta {
  * their whole point is that no migration is required.
  */
 export const HOST_API_UNVERSIONED_CHANGES: readonly HostApiUnversionedChange[] = [
+  {
+    release: '2.1.151',
+    slot: 'ContextType: codebase_chat in place of brief (2.3.0 set)',
+    kind: 'behaviour-changed',
+    summary:
+      'The `ContextType` set of 2.3.0 gains `codebase_chat` (brought by the codebase chat module, M74) and ' +
+      'loses `brief`; `code_reader` changes meaning and is from now on the light value of workflow nodes ' +
+      '(M62 `m62ctxreg`). By rule (2) the addition would bump the minor and by rule (1) the change of ' +
+      'meaning would need a major with `migrations[]`; recorded instead as a deliberate exception, because ' +
+      'first-party plugins change the contract and their manifests together with the host. Cost accepted ' +
+      'openly: a plugin skill naming `code_reader` in `contextTypes` reaches workflow nodes, not the code ' +
+      'chat — the chat is reached by naming `codebase_chat`; the host does not rewrite declarations. A ' +
+      '`^2.2.0` plugin naming `brief` still passes the gate (the 2.2.0 set has it) and the value, absent ' +
+      'from the project registry, is skipped without error. `HOST_API_VERSION` stays `2.3.0` (M33 `rr72s1tg`).',
+  },
   {
     release: '2.1.127',
     slot: 'contributes.skills / contributes.writingStyles: version → compatVersion?',
@@ -962,15 +977,17 @@ export interface HostApiMinorRelease {
    * The `ContextType` set this bump announces, when it changes it; omitted, the
    * bump announces the same set as the release before it.
    */
-  contextTypes?: readonly ContextType[];
+  contextTypes?: readonly string[];
 }
 
 /**
  * The `ContextType` set announced at 2.0.0, the first real major — the four
  * turn kinds the host has had since the field was introduced (0.2.66). It held
- * through 2.2.0; 2.3.0 adds `code_reader`.
+ * through 2.2.0; 2.3.0 adds `code_reader` and `codebase_chat` and drops `brief`.
+ * Typed as plain strings: `brief` is no longer a value of the running
+ * `ContextType` union (`manifest.ts`), yet it stays in the sets of the older versions.
  */
-const CONTEXT_TYPES_AT_2_0_0: readonly ContextType[] = ['chat', 'brief', 'patch', 'ask'];
+const CONTEXT_TYPES_AT_2_0_0: readonly string[] = ['chat', 'brief', 'patch', 'ask'];
 
 /**
  * Minor bumps of the Host API, newest last. A minor never cuts a package off:
@@ -1026,26 +1043,33 @@ export const HOST_API_MINOR_RELEASES: readonly HostApiMinorRelease[] = [
     ],
   },
   /*
-   * 2.1.89 (M33 `tdap83ol`) — one item: `code_reader` joins the `ContextType`
-   * set (brought by the code root module, M62). A new value in the set a plugin
-   * may name in `contextTypes` is additive, so rule (2) bumps the minor. The set
-   * per version below is what the loader reads the declared version's set from:
-   * a `^2.2.0` skill omitting `contextTypes` keeps the 2.2.0 set on a 2.3.0 host.
+   * 2.1.89 (M33 `tdap83ol`) — originally one item: `code_reader` joins the
+   * `ContextType` set (brought by the code root module, M62). A new value in the
+   * set a plugin may name in `contextTypes` is additive, so rule (2) bumps the
+   * minor. The set per version below is what the loader reads the declared
+   * version's set from: a `^2.2.0` skill omitting `contextTypes` keeps the 2.2.0
+   * set on a 2.3.0 host.
+   *
+   * 2.1.151 (M33 `rr72s1tg`) — inside the baseline, the 2.3.0 set gains
+   * `codebase_chat` (M74) and loses `brief`; `code_reader` becomes the light
+   * value of workflow nodes. Recorded in `HOST_API_UNVERSIONED_CHANGES`.
    */
   {
     version: '2.3.0',
-    title: '`code_reader` in `ContextType`',
+    title: '`code_reader` and `codebase_chat` in `ContextType`',
     changes: [
       {
-        slot: 'ContextType: code_reader',
+        slot: 'ContextType: code_reader, codebase_chat',
         kind: 'slot-added',
         summary:
-          'The `ContextType` set gains `code_reader`. A plugin whose `hostApiVersion` lower bound is at least ' +
-          '2.3.0 may name it in `contextTypes`; below it the value is outside the declared set and the entry is ' +
-          'skipped with a warning, and a skill omitting `contextTypes` does not reach it.',
+          'The `ContextType` set is `chat`, `patch`, `ask`, `code_reader`, `codebase_chat` (no `brief`). A plugin ' +
+          'whose `hostApiVersion` lower bound is at least 2.3.0 may name `code_reader` and `codebase_chat` in ' +
+          '`contextTypes`; below it those values are outside the declared set and the entry is skipped with a ' +
+          'warning, and a skill omitting `contextTypes` does not reach them. A plugin with a lower bound of at ' +
+          'least 2.3.0 naming `brief` has the entry skipped with a warning.',
       },
     ],
-    contextTypes: [...CONTEXT_TYPES_AT_2_0_0, 'code_reader'],
+    contextTypes: ['chat', 'patch', 'ask', 'code_reader', 'codebase_chat'],
   },
 ];
 
@@ -1071,7 +1095,7 @@ export const HOST_API_RELEASES: readonly HostApiRelease[] = [
 /** Lower the minor bumps to releases, each inheriting the `ContextType` set of the one before unless it announces its own. */
 function withInheritedContextTypes(
   minors: readonly HostApiMinorRelease[],
-  base: readonly ContextType[],
+  base: readonly string[],
 ): HostApiRelease[] {
   let current: readonly string[] = base;
   return minors.map((r): HostApiRelease => {

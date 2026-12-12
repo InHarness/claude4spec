@@ -196,7 +196,7 @@ function full(contextType: SystemPromptInput['contextType'], over: Partial<Syste
     planMode: true,
     currentPlan: plan(),
     mcpInventory:
-      contextType === 'brief' ? BRIEF_INVENTORY : contextType === 'patch' ? PATCH_INVENTORY : FULL_INVENTORY,
+      contextType === 'codebase_chat' ? BRIEF_INVENTORY : contextType === 'patch' ? PATCH_INVENTORY : FULL_INVENTORY,
     workspaceProjects: PEERS_UNIQUE,
     workspaceName: 'default',
     bindingSkill: { slug: 'layered-vertical-slices', title: 'Layered "vertical" slices', source: 'writing-style' },
@@ -208,16 +208,16 @@ function full(contextType: SystemPromptInput['contextType'], over: Partial<Syste
     conversationalLanguage: 'Deutsch',
     agentPathScope: PATH_SCOPE,
     agentFilesystemAccess: { enabled: false },
-    brief: contextType === 'brief' ? brief(['pages', 'adr']) : null,
+    brief: contextType === 'codebase_chat' ? brief(['pages', 'adr']) : null,
     patch: contextType === 'patch' ? patch('drift') : null,
-    ...(contextType === 'brief' ? BRIEF_PROJECT : {}),
+    ...(contextType === 'codebase_chat' ? BRIEF_PROJECT : {}),
     ...over,
   });
 }
 
 /** Everything off — the leanest prompt each frame can produce. */
 function lean(contextType: SystemPromptInput['contextType']): SystemPromptInput {
-  return base({ contextType, ...(contextType === 'brief' ? { projectType: 'codebase' } : {}) });
+  return base({ contextType, ...(contextType === 'codebase_chat' ? { projectType: 'codebase' } : {}) });
 }
 
 const SCENARIOS: Record<string, SystemPromptInput> = {
@@ -228,8 +228,8 @@ const SCENARIOS: Record<string, SystemPromptInput> = {
   'patch lean': lean('patch'),
   'ask full': full('ask'),
   'ask lean': lean('ask'),
-  'brief full': full('brief'),
-  'brief lean': lean('brief'),
+  'brief full': full('codebase_chat'),
+  'brief lean': lean('codebase_chat'),
 
   // ── plan mode / plan ─────────────────────────────────────────────────────
   'chat plan mode off, plan pinned': full('chat', { planMode: false }),
@@ -255,13 +255,13 @@ const SCENARIOS: Record<string, SystemPromptInput> = {
   // ── languages ────────────────────────────────────────────────────────────
   'chat spec language only': full('chat', { conversationalLanguage: undefined }),
   'chat conversational language only': full('chat', { specLanguage: undefined }),
-  'brief both languages': full('brief'),
-  'brief no languages': full('brief', { specLanguage: undefined, conversationalLanguage: undefined }),
+  'brief both languages': full('codebase_chat'),
+  'brief no languages': full('codebase_chat', { specLanguage: undefined, conversationalLanguage: undefined }),
 
   // ── access ───────────────────────────────────────────────────────────────
   'chat builtins enabled': full('chat', { agentFilesystemAccess: { enabled: true } }),
   'chat no fs access given': full('chat', { agentFilesystemAccess: undefined }),
-  'brief builtins enabled': full('brief', { agentFilesystemAccess: { enabled: true } }),
+  'brief builtins enabled': full('codebase_chat', { agentFilesystemAccess: { enabled: true } }),
   'chat no page-tools': full('chat', {
     mcpInventory: FULL_INVENTORY.filter((s) => s.name !== 'page-tools'),
   }),
@@ -281,7 +281,7 @@ const SCENARIOS: Record<string, SystemPromptInput> = {
   // ── skills ───────────────────────────────────────────────────────────────
   'chat no writing style, no skills': full('chat', { bindingSkill: null, availableSkills: [] }),
   // 2.1.121: the brief's binding skill is brief-authoring with or without a style.
-  'brief no writing style, no skills': full('brief', { availableSkills: [] }),
+  'brief no writing style, no skills': full('codebase_chat', { availableSkills: [] }),
 
   // ── entity types ─────────────────────────────────────────────────────────
   'chat endpoint-only': full('chat', { host: endpointOnlyHost }),
@@ -290,16 +290,16 @@ const SCENARIOS: Record<string, SystemPromptInput> = {
   // ── annotations ──────────────────────────────────────────────────────────
   'chat no annotations': full('chat', { annotations: [] }),
   'chat annotations, no current page': full('chat', { currentPagePath: null }),
-  'brief no annotations': full('brief', { annotations: [] }),
+  'brief no annotations': full('codebase_chat', { annotations: [] }),
 
   // ── artifacts ────────────────────────────────────────────────────────────
   'patch without kind': full('patch', { patch: patch() }),
   'patch without artifact': full('patch', { patch: null }),
   'chat with a patch in input': full('chat', { patch: patch('drift') }),
-  'brief roots without pages': full('brief', { brief: brief(['adr']) }),
-  'brief whole release': full('brief', { brief: brief() }),
-  'brief no artifact': full('brief', { brief: null }),
-  'brief released window': full('brief', {
+  'brief roots without pages': full('codebase_chat', { brief: brief(['adr']) }),
+  'brief whole release': full('codebase_chat', { brief: brief() }),
+  'brief no artifact': full('codebase_chat', { brief: null }),
+  'brief released window': full('codebase_chat', {
     brief: {
       ...brief(),
       frontmatter: { ...brief().frontmatter, origin: { spec: 'my-spec', from: null, to: '0.2.0' }, implemented: true },

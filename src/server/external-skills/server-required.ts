@@ -71,7 +71,7 @@ export function skillIdentity(ctx: ExternalSkillContext): string {
  * 2.1.121 (M22 `k2neuedv`, `s5l2ulpz`): the second form of the identity string —
  * the codebase project's, `--server '<publicUrl>' --project '<codebase>'`,
  * appended to every brief command (`list-briefs`, `get-brief`,
- * `mark-brief-implemented`, `create-brief`, `agent --ct brief`). Only skills
+ * `mark-brief-implemented`, `create-brief`, `agent --brief`). Only skills
  * whose context has `codebase` carry it; asking for it without one is a bug of
  * the renderer, not a text to emit.
  */

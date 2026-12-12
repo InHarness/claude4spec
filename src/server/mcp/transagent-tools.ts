@@ -15,9 +15,9 @@
  *
  * Per-request instance (like `plan-tools` / `brief-tools`): `parentThreadId` and
  * the `dispatcher` are captured from the parent turn. Mounted ONLY for a value
- * whose registry row names `transagent-tools` in its `Serwery` (`chat` and,
- * 2.1.121 M62 `m62ctxreg`, `code_reader`, which orders a brief banka)
- * and only with `parent_thread_id IS NULL` — never inside a child banka
+ * whose registry row names `transagent-tools` in its `Serwery` (`chat`; 2.1.151
+ * M46 `exchr4q9`: no value of a Codebase project names it — the `brief` branch
+ * is gone) and only with `parent_thread_id IS NULL` — never inside a child banka
  * (recursion depth 1). 2.1.88 (M46 `exchr4q9`): that second condition stands at
  * this server (`transagentToolsMountCondition` below), not in the row.
  *
@@ -32,12 +32,8 @@
  * set of plans the orchestrator picks a `planPath` for a banka from. `plan-tools`
  * still carries no list on a thread — the agent editing a plan sees only its own.
  *
- * 2.1.18 (M21 `01ytpznn`, M44 `3f5ej79s`, M05 `iatop5pj`) — and `list_briefs`,
- * owned by M21: the orchestrator turns a brief's name into its path (the
- * `brief` filter of `list_patches`) and orients itself in the set. It is not a
- * banka address — a brief banka always founds a new brief. `brief-tools` stays
- * at its four tools, and a `brief` thread has no `transagent-tools`, so the
- * brief thread's isolation is untouched.
+ * 2.1.151 (M21 `01ytpznn`) — `list_briefs` is no longer a position of this
+ * server: it moved to `brief-tools`, mounted on every `codebase_chat` thread.
  *
  * Read-only cross-spec counterpart: `c4s-tools` (consults a DIFFERENT spec).
  */
@@ -47,7 +43,6 @@ import { z } from 'zod';
 import { toolError, toolFailure, toolSuccess } from '../operations/envelope.js';
 import { DEFAULT_LIMITS, paginate } from '../discovery/pagination.js';
 import { toIso } from '../services/artifact-content.js';
-import type { BriefService } from '../services/brief.js';
 import type { PatchService } from '../services/patch.js';
 import type { PlanService } from '../services/plan.js';
 import { ResumeConfigLockedError, TRANSAGENT_CONTEXT_TYPES, type TransagentContextType, type TransagentDispatcher } from '../services/transagent-dispatcher.js';
@@ -69,24 +64,12 @@ export interface TransagentToolsContext {
    */
   patches?: Pick<PatchService, 'listPatches'>;
   /**
-   * 2.1.18 — the brief set behind `list_briefs`. Optional only for rigs that
-   * exercise `runTransagent` alone; the turn handler always passes it.
-   */
-  briefs?: Pick<BriefService, 'listBriefs'>;
-  /**
    * 2.1.18 — the plan set behind `list_plans`. Optional only for rigs that
    * exercise `runTransagent` alone; the turn handler always passes it.
    */
   plans?: Pick<PlanService, 'listPlans'>;
-  /** The project `list_patches` / `list_briefs` / `list_plans` answer for — the response-size ring's key. */
+  /** The project `list_patches` / `list_plans` answer for — the response-size ring's key. */
   projectId?: string | null;
-  /**
-   * 2.1.121 (M46 `qq84x14h`, the one capability read left there: the server's
-   * composition) — the project has the capability `briefs`. Without it the
-   * server carries no `list_briefs` — even when a rig hands the service in.
-   * Absent = yes.
-   */
-  hasBriefs?: boolean;
   /**
    * 2.1.121 (M46 `qq84x14h`) — the project has the capability `pages`. Without it
    * the server carries neither `list_patches` nor `list_plans`: the `patch` and
@@ -97,24 +80,19 @@ export interface TransagentToolsContext {
 }
 
 /** Tool names this server can carry, in registration order. */
-export const TRANSAGENT_TOOL_NAMES = ['runTransagent', 'list_patches', 'list_briefs', 'list_plans'] as const;
+export const TRANSAGENT_TOOL_NAMES = ['runTransagent', 'list_patches', 'list_plans'] as const;
 
 export function buildTransagentToolsServer(ctx: TransagentToolsContext): CapturedMcpServer {
   const runTransagent = mcpTool(
     'runTransagent',
     [
       'Delegate a unit of work to a hidden CHILD thread ("banka") of THIS project.',
-      'The child runs a full turn in the chosen `contextType` (brief | chat | patch), may produce',
+      'The child runs a full turn in the chosen `contextType` (chat | patch), may produce',
       'side-effecting artifacts, streams live into your panel, and returns ONLY a concise `summary`',
       'to your context — its full transcript stays hidden, keeping your context budget small.',
-      'Use it to hand off self-contained work: "turn this analysis into a brief", "split this plan",',
-      '"draft the patch for X". Returns { threadId, summary }.',
-      "  - contextType='brief': creates a brief from a conversation — a brief file with no `origin`",
-      '    (no release window of any specification) — grounded in the `message` you pass (your',
-      '    analysis), then runs a brief-editorial child.',
-      '    Optional payload: { content? (initial body of the brief file, passed straight through when',
-      '    the file is created — without it the file starts with only its heading), suffix? (appended',
-      '    to the generated brief file slug) }.',
+      'Use it to hand off self-contained work: "split this plan", "apply the patch X".',
+      'The `message` is the instruction for the child — what it is to do, and what this conversation',
+      'has established that it needs to know. Returns { threadId, summary }.',
       "  - contextType='patch': resolves a patch — REQUIRED payload.patchPath; a call without it is",
       '    refused before any child thread is created. `payload` itself stays optional, because the',
       '    requirement is conditional on `contextType`.',
@@ -128,8 +106,8 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       "continuation inherits the referenced banka's binding and resumes its session, leaving the",
       'referenced thread untouched. To keep working with a banka, pass the `threadId` returned most',
       'recently.',
-      '    `payload` and `planMode` are IGNORED on that path — the binding (planPath, patchPath, the',
-      '    brief window), plan mode and locked session config come from the referenced banka.',
+      '    `payload` and `planMode` are IGNORED on that path — the binding (planPath, patchPath),',
+      '    plan mode and locked session config come from the referenced banka.',
       'Only one banka is in flight at a time, because the call blocks until the child finishes;',
       'further calls in the same turn are allowed once the previous one has returned. A series —',
       'for example every unapplied patch of one release — is that loop on your side, not a separate',
@@ -150,13 +128,13 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       '    that way. ABORTED means a human stopped it; IDLE_TIMEOUT means the child went silent past',
       '    its own idle clock and was stopped — YOUR turn continues; AGENT_UNAVAILABLE',
       '    means it never started (retryable).',
-      "  - NOT_FOUND — `threadId` names no thread, or the banka's brief / patch file no longer exists.",
+      "  - NOT_FOUND — `threadId` names no thread, or the banka's patch file no longer exists.",
       '  - INVALID_ARGS — the arguments do not describe a runnable child: contextType=\'patch\'',
       "    without payload.patchPath (when spawning), a contextType='chat' payload.planPath that names",
       '    no existing plan (or is not a string), a `threadId` of a top-level thread or of a workflow',
       '    sub-thread (not a banka), or',
       "    a contextType that differs from the banka's, or a contextType this project's context type",
-      '    registry does not have (brief without briefs; chat / patch without pages), a `model` outside',
+      '    registry does not have (chat / patch without pages), a `model` outside',
       "    the server's selectable list, or `effort: 'off'` for an adaptive-only model — refused before",
       '    anything is created.',
       '  - STREAM_IN_PROGRESS — a turn is already resuming that banka\'s session; the call is not',
@@ -245,11 +223,9 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
   const tools: McpToolDefinition[] = [runTransagent];
   // 2.1.121 (M46 `qq84x14h`): `runTransagent` is always there when the server is
   // mounted; each list follows the capability of its dispatcher branch —
-  // patches and plans `pages`, briefs `briefs`.
-  const hasBriefs = ctx.hasBriefs !== false;
+  // patches and plans `pages`. 2.1.151: the brief list is `brief-tools`'.
   const hasPages = ctx.hasPages !== false;
   if (hasPages && ctx.patches) tools.push(buildListPatchesTool(ctx.patches, ctx.projectId ?? null));
-  if (hasBriefs && ctx.briefs) tools.push(buildListBriefsTool(ctx.briefs, ctx.projectId ?? null));
   if (hasPages && ctx.plans) tools.push(buildListPlansTool(ctx.plans, ctx.projectId ?? null));
 
   return createMcpServer({
@@ -327,75 +303,6 @@ function buildListPatchesTool(patches: Pick<PatchService, 'listPatches'>, projec
             ...(page.truncated ? { truncated: true } : {}),
           },
           { operation: 'list_patches', channel: 'internal', project: projectId },
-        );
-      } catch (err) {
-        return toolFailure(err);
-      }
-    },
-    { readOnlyHint: true },
-  );
-}
-
-/**
- * 2.1.18 (M21 `01ytpznn`, M44 `3f5ej79s`) — `list_briefs`, the `internal`
- * rendering of the catalog row `list_briefs` (`internal: direct`), mounted only
- * where `transagent-tools` is: a top-level `chat` thread. Its input is the row's
- * (`implemented?`, `limit?`, `offset?`). The ORDER is the operation's own, that
- * of `briefService.listBriefs` (M21 `0kz2u8g7`, 2.1.121: `generated_at`
- * descending, ties by `path` in numeric segments), computed before the `implemented` filter's
- * survivors are windowed; the WINDOW follows M39's implicit matrix (`total`
- * counted after the filter and before the slice, `hasMore`). `echo-free`: rows
- * carry the address, the window and the flag, never the brief's content.
- *
- * ASSUMPTION:dev-0007 — the default page size (50) is ours (M39 names none for
- * this list), and so is the row shape; the catalog class is `read`, not `brief`.
- */
-function buildListBriefsTool(briefs: Pick<BriefService, 'listBriefs'>, projectId: string | null) {
-  return mcpTool(
-    'list_briefs',
-    [
-      'List the briefs of this codebase project — use it to turn a brief\'s name into its `path`',
-      'and to orient yourself in the set. It is not an address for a banka:',
-      "runTransagent({ contextType: 'brief' }) always founds a new brief.",
-      'Ordered by `generatedAt`, newest first; equal timestamps by `path`, compared numerically by segment.',
-      'Filter with `implemented` (`false` = not yet implemented).',
-      'Each row: { path, title, origin?, implemented, generatedAt } — no brief content. `origin` is',
-      '{ spec, from, to, roots? } for a brief generated from a release window; a brief written from a',
-      'conversation has none.',
-      'Paged: `limit` / `offset`, answered with `total` (counted after the filter) and `hasMore`.',
-    ].join('\n'),
-    {
-      implemented: z.boolean().optional().describe('Narrow to implemented (true) or pending (false). Omit for all.'),
-      limit: z.number().int().positive().optional(),
-      offset: z.number().int().nonnegative().optional(),
-    },
-    async (args) => {
-      try {
-        const rows = briefs
-          .listBriefs(typeof args.implemented === 'boolean' ? { implemented: args.implemented } : {})
-          .map((b) => ({
-            path: b.path,
-            title: b.title,
-            ...(b.origin !== null ? { origin: b.origin } : {}),
-            implemented: b.implemented,
-            generatedAt: b.generatedAt === '' ? null : b.generatedAt,
-          }));
-        const page = paginate(
-          rows,
-          {
-            limit: typeof args.limit === 'number' ? args.limit : undefined,
-            offset: typeof args.offset === 'number' ? args.offset : undefined,
-          },
-          DEFAULT_LIMITS.listBriefs,
-        );
-        return toolSuccess(
-          {
-            briefs: page.items,
-            total: page.total,
-            hasMore: page.hasMore,
-            ...(page.truncated ? { truncated: true } : {}),
-          },
-          { operation: 'list_briefs', channel: 'internal', project: projectId },
         );
       } catch (err) {
         return toolFailure(err);
@@ -497,7 +404,7 @@ function buildListPlansTool(plans: Pick<PlanService, 'listPlans'>, projectId: st
  * what THIS tool's contract documents. Renaming it in the service would
  * change a vocabulary shared by callers that have nothing to do with bankas.
  *
- * `contextType` outside `brief|chat|patch` deliberately stays a zod rejection
+ * `contextType` outside `chat|patch` deliberately stays a zod rejection
  * rather than `INVALID_ARGS`: the schema is a `z.enum`, and loosening it to
  * `z.string()` so this function could reject it by hand would trade a
  * protocol-level guarantee for a spelling.

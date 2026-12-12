@@ -219,9 +219,9 @@ describe('briefsRouter — POST /api/briefs', () => {
       .all(data.path) as Array<{ id: string; context_type: string; parent_thread_id: string | null }>;
     expect(rows).toHaveLength(1);
     const initial = rows[0]!;
-    expect(initial).toMatchObject({ context_type: 'brief', parent_thread_id: null });
+    expect(initial).toMatchObject({ context_type: 'codebase_chat', parent_thread_id: null });
     expect(data.threads.map((t) => t.id)).toEqual([initial.id]);
-    expect(data.threads[0]?.contextType).toBe('brief');
+    expect(data.threads[0]?.contextType).toBe('codebase_chat');
     expect(
       (db.prepare('SELECT COUNT(*) AS n FROM chat_message WHERE thread_id = ?').get(initial.id) as { n: number }).n,
     ).toBe(0);

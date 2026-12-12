@@ -124,12 +124,12 @@ describe('workspace-bound MCP mount: profile gate across project types (dev-0805
     expect((await skillDefault.listTools()).tools.length).toBeGreaterThan(0);
   });
 
-  it('[ac:ac-polaczenie-zewnetrznego-mcp-z-profile] refuses `brief` at set-up even where a project has `pages` (2.1.121) — no brief tool is reachable', async () => {
-    const res = await initialize('/mixed/mcp?profile=brief');
+  it('[ac:ac-polaczenie-zewnetrznego-mcp-z-profile] refuses `codebase_chat` at set-up even where a project has `pages` (2.1.151) — no brief tool is reachable', async () => {
+    const res = await initialize('/mixed/mcp?profile=codebase_chat');
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error: { data: { code: string }; message: string } };
     expect(body.error.data.code).toBe('VALIDATION');
-    expect(body.error.message).toContain('brief');
+    expect(body.error.message).toContain('codebase_chat');
     expect(res.headers.get('mcp-session-id')).toBeNull();
     const chat = await connect('/mixed/mcp?profile=chat');
     const result = await chat.callTool({ name: 'get_brief', arguments: { project: 'spec-1', path: 'x.md' } });

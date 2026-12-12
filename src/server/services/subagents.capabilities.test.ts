@@ -69,7 +69,7 @@ describe('M45 subagents in a `skill` project (2.1.77)', () => {
     const caps = capsOf('skill');
     expect(caps.has('briefs')).toBe(false);
     // Every turn the project can run is one of its registered context types…
-    expect(skill.contextTypes).not.toContain('brief');
+    expect(skill.contextTypes).not.toContain('codebase_chat');
     for (const ct of skill.contextTypes as ChatContextType[]) {
       const names = subagentsFor(ct, skill.host, false, () => true, undefined, caps).map((s) => s.name);
       expect(names, ct).not.toContain('diff-explore');
@@ -81,8 +81,8 @@ describe('M45 subagents in a `skill` project (2.1.77)', () => {
         'diff-explore',
       );
     }
-    // Control: a `spec` project's `brief` turn carries it.
-    expect(subagentsFor('brief', spec.host, false, () => true, undefined, capsOf('spec')).map((s) => s.name)).toContain(
+    // Control: a `spec` project's brief turn (`codebase_chat`, M74) carries it.
+    expect(subagentsFor('codebase_chat', spec.host, false, () => true, undefined, capsOf('spec')).map((s) => s.name)).toContain(
       'diff-explore',
     );
   });

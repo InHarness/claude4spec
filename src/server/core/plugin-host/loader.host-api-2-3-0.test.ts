@@ -14,12 +14,18 @@ import type { ChatContextType } from '../../../shared/entities.js';
  * `ContextType` set gains `code_reader`. A skill omitting `contextTypes` gets the
  * set of the DECLARED version — the lower bound of its `hostApiVersion` range —
  * not of the host it loads on. Through the real loader, the fan-out into the
- * SkillRegistry and the M37 resolver, in a project registry that has a
- * `code_reader` row (the row itself is M62's; here it is passed to the resolver).
+ * SkillRegistry and the M37 resolver.
+ *
+ * 2.1.151 (M33 `rr72s1tg`) — inside the baseline the 2.3.0 set is `chat`,
+ * `patch`, `ask`, `code_reader`, `codebase_chat`: `codebase_chat` (the code chat,
+ * M74) joins it and `brief` leaves it. The project registry passed to the
+ * resolver here has the rows of both a spec project and a Codebase project, so
+ * every value of both sets is a turn that exists.
  */
 
+const CODEBASE_CHAT = 'codebase_chat' as ChatContextType;
 const CODE_READER = 'code_reader' as ChatContextType;
-const PROJECT_REGISTRY = ['chat', 'brief', 'patch', 'ask', CODE_READER] as ChatContextType[];
+const PROJECT_REGISTRY = ['chat', 'patch', 'ask', CODE_READER, CODEBASE_CHAT] as ChatContextType[];
 
 const contextual = (slug: string, contextTypes?: string[]) => ({
   slug,
@@ -64,35 +70,56 @@ async function load(modules: Record<string, { manifest: PluginManifest }>) {
   return { records, plugins, skills, listedIn };
 }
 
-describe('M33 — Host API 2.3.0: code_reader and the declared version', () => {
-  it('[ac:ac-skill-pluginu-z-hostapiversion-2-2-0] a ^2.2.0 plugin skill with no contextTypes is not listed in code_reader on a 2.3.0 host', async () => {
+describe('M33 — Host API 2.3.0: code_reader, codebase_chat and the declared version', () => {
+  it('[ac:ac-skill-pluginu-z-hostapiversion-2-2-0] a ^2.2.0 plugin skill with no contextTypes is not listed in the codebase_chat conversation on a 2.3.0 host', async () => {
     expect(HOST_API_VERSION).toBe('2.3.0');
     const { records, skills, listedIn } = await load({ 'pkg-22': pkg('@acme/p22', '^2.2.0', [contextual('open-22')]) });
     expect(records.map((r) => r.status)).toEqual(['loaded']);
     // The entry carries the 2.2.0 set — not the running host's.
     expect(skills.list().find((m) => m.slug === 'open-22')!.contextTypes).toEqual(['chat', 'brief', 'patch', 'ask']);
+    expect(listedIn(CODEBASE_CHAT)).not.toContain('open-22');
     expect(listedIn(CODE_READER)).not.toContain('open-22');
-    // …while it is listed in every value of its own set.
-    for (const ct of ['chat', 'brief', 'patch', 'ask'] as const) expect(listedIn(ct), ct).toContain('open-22');
+    // …while it is listed in every value of its own set the project has a row for.
+    for (const ct of ['chat', 'patch', 'ask'] as const) expect(listedIn(ct), ct).toContain('open-22');
   });
 
-  it('[ac:ac-skill-pluginu-z-hostapiversion-2-3-0] a ^2.3.0 plugin skill with no contextTypes is listed in code_reader', async () => {
+  it('[ac:ac-skill-pluginu-z-hostapiversion-2-3-0] a ^2.3.0 plugin skill with no contextTypes is listed in the codebase_chat conversation', async () => {
     const { records, skills, listedIn } = await load({ 'pkg-23': pkg('@acme/p23', '^2.3.0', [contextual('open-23')]) });
     expect(records.map((r) => r.status)).toEqual(['loaded']);
-    expect(skills.list().find((m) => m.slug === 'open-23')!.contextTypes).toEqual(['chat', 'brief', 'patch', 'ask', 'code_reader']);
-    expect(listedIn(CODE_READER)).toContain('open-23');
+    expect(skills.list().find((m) => m.slug === 'open-23')!.contextTypes).toEqual(['chat', 'patch', 'ask', 'code_reader', 'codebase_chat']);
+    expect(listedIn(CODEBASE_CHAT)).toContain('open-23');
   });
 
-  it('[section:9734yj2e] naming code_reader needs a declared lower bound of at least 2.3.0; below it the entry is skipped with a warning', async () => {
+  it('[section:9734yj2e] [section:tdap83ol] naming code_reader or codebase_chat needs a declared lower bound of at least 2.3.0; below it the entry is skipped with a warning', async () => {
     const { records, plugins, listedIn } = await load({
-      'pkg-22': pkg('@acme/p22', '^2.2.0', [contextual('cr-22', ['code_reader']), contextual('chat-22', ['chat'])]),
-      'pkg-23': pkg('@acme/p23', '^2.3.0', [contextual('cr-23', ['code_reader'])]),
+      'pkg-22': pkg('@acme/p22', '^2.2.0', [
+        contextual('cr-22', ['code_reader']),
+        contextual('cc-22', ['codebase_chat']),
+        contextual('chat-22', ['chat']),
+      ]),
+      'pkg-23': pkg('@acme/p23', '^2.3.0', [contextual('cr-23', ['code_reader']), contextual('cc-23', ['codebase_chat'])]),
     });
     expect(records.map((r) => r.status)).toEqual(['loaded', 'loaded']);
-    expect(warn.mock.calls.flat().join(' ')).toMatch(/@acme\/p22: skill "cr-22".*"code_reader".*declared Host API 2\.2\.0/);
-    expect(plugins.listUnloadedSkills().map((u) => u.slug)).toEqual(['cr-22']);
+    const warned = warn.mock.calls.flat().join(' ');
+    expect(warned).toMatch(/@acme\/p22: skill "cr-22".*"code_reader".*declared Host API 2\.2\.0/);
+    expect(warned).toMatch(/@acme\/p22: skill "cc-22".*"codebase_chat".*declared Host API 2\.2\.0/);
+    expect(plugins.listUnloadedSkills().map((u) => u.slug).sort()).toEqual(['cc-22', 'cr-22']);
     expect(listedIn('chat')).toContain('chat-22');
     expect(listedIn(CODE_READER)).toEqual(['cr-23']);
+    expect(listedIn(CODEBASE_CHAT)).toEqual(['cc-23']);
+  });
+
+  it('[section:tdap83ol] brief: a ^2.2.0 plugin naming it passes the gate and the value, absent from the project registry, is skipped without error; with a 2.3.0 lower bound the entry is skipped with a warning', async () => {
+    const { records, plugins, skills, listedIn } = await load({
+      'pkg-22': pkg('@acme/p22', '^2.2.0', [contextual('brief-22', ['brief', 'chat'])]),
+      'pkg-23': pkg('@acme/p23', '^2.3.0', [contextual('brief-23', ['brief'])]),
+    });
+    expect(records.map((r) => r.status)).toEqual(['loaded', 'loaded']);
+    expect(skills.list().some((m) => m.slug === 'brief-22')).toBe(true);
+    expect(listedIn('chat')).toContain('brief-22');
+    expect(warn.mock.calls.flat().join(' ')).not.toMatch(/brief-22/);
+    expect(warn.mock.calls.flat().join(' ')).toMatch(/@acme\/p23: skill "brief-23".*"brief".*declared Host API 2\.3\.0/);
+    expect(plugins.listUnloadedSkills().map((u) => u.slug)).toEqual(['brief-23']);
   });
 
   it('[section:tdap83ol] caret ranges ^2.0.0 / ^2.1.0 / ^2.2.0 / ^2.3.0 load on 2.3.0; tilde / exact 2.2.x ranges are skipped with PLUGIN_HOST_API_MISMATCH', () => {

@@ -71,7 +71,9 @@ describe('chat_thread read state (071)', () => {
       .readdirSync(MIGRATIONS_DIR)
       .filter((f) => f.endsWith('.sql') && f !== '000_baseline.sql')
       .sort();
-    expect(chain.slice(-2)).toEqual(['070_drop_remote_session.sql', `${VERSION}.sql`]);
+    const at = chain.indexOf(`${VERSION}.sql`);
+    expect(at).toBeGreaterThan(0);
+    expect(chain[at - 1]).toBe('070_drop_remote_session.sql');
     expect(BASELINE_TABLES.has('chat_thread_read')).toBe(true);
   });
 
@@ -148,7 +150,13 @@ describe('chat_thread read state (071)', () => {
     const indexesBefore = indexNames(db, 'chat_thread').sort();
     expect(before).not.toContain('last_settled_at');
 
-    expect(runMigrations(db)).toEqual([VERSION]);
+    // 2.1.151: 072 (`brief` → `codebase_chat`) and 073 (unpinned `code_reader` →
+    // `codebase_chat`) follow 071 in the same batch.
+    expect(runMigrations(db)).toEqual([
+      VERSION,
+      '072_chat_thread_brief_to_codebase_chat',
+      '073_chat_thread_code_reader_to_codebase_chat',
+    ]);
 
     expect(columns(db, 'chat_thread').map((c) => c.name)).toEqual([...before, 'last_settled_at']);
     expect(foreignKeys(db, 'chat_thread')).toEqual(fksBefore);

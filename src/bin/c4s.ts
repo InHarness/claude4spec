@@ -159,8 +159,12 @@ Utility:
   resolve <file.md> [--format inline|json]
 
 Agent:
-  agent "<msg>" --ct <chat|brief|patch|ask>   generic turn; verbose (all messages + reasoning)
-  agent "<msg>" --ct brief --brief <path>     attach a turn to an existing brief
+  agent "<msg>" --ct <value>                 generic turn in any value of the project registry;
+                                              verbose (all messages + reasoning). 'brief' is in no registry
+  agent "<msg>" --brief <path>                new codebase_chat thread on an existing brief, then turn on it
+                                              (<path> = briefPath of create-brief, a leading
+                                              .claude4spec/briefs/ is stripped; only the default --ct,
+                                              no --thread; unknown brief is NOT_FOUND)
   agent "<msg>" --plan <planPath>             new executor thread on an existing plan, then turn on it
                                               (<planPath> relative to the plans dir, a leading
                                               .claude4spec/plans/ is stripped; --ct not needed,
@@ -169,14 +173,8 @@ Agent:
                                               (<path> as create-patch / list-patches print it, a leading
                                               .claude4spec/patches/ is stripped; no --thread/--brief/--plan;
                                               unknown patch is NOT_FOUND)
-  agent "<msg>" --ct brief [--spec <id> [--from <r>] --to <r> [--roots <a,b>]] [--suffix <s>]
-                                              create the brief first, then turn on it
-                                              (no create flag goes with --brief)
-                                                without --spec: a brief without origin
-                                                --spec: origin in a window of released
-                                                releases of that specification; --to
-                                                required, no --from = from the beginning
-                                                --from/--to/--roots need --spec
+                                              agent founds no brief: --spec/--from/--to/--roots/--suffix
+                                              are INVALID_ARGS — use create-brief, then agent --brief
   agent "<msg>" --thread <id>                 continue any thread (--ct not needed)
   ask "<msg>"                                 read-only peer-consult shorthand (--ct=ask, terse)
   ask "<msg>" --thread <id>                   continue an existing ask thread
@@ -362,12 +360,14 @@ Plugins (M33 — server-delegating: reports the SERVER host's loader, not a seco
                                     confirmed skill uses and spec projects of the project.
 
 Brief/patch (M11 — server-delegating, like every read above):
-  create-brief --body-file <f> [--spec <projectId> [--from <release>] --to <release> [--roots <ids>]]
-             [--suffix <slug>]      mints a brief of this Codebase project whose body you already
-                                    wrote; no agent turn runs. Without --spec the brief has no
-                                    origin (--from/--to/--roots refused); with --spec, --to is
-                                    required and no --from = from the beginning. Prints
-                                    briefPath + hash
+  create-brief [--body-file <f>] [--spec <projectId> [--from <release>] --to <release> [--roots <ids>]]
+             [--suffix <slug>]      mints a brief of this Codebase project; no agent turn runs.
+                                    With --body-file the body you already wrote; without it a
+                                    brief with the heading only, written later by
+                                    agent "<msg>" --brief <briefPath>. Without --spec the brief
+                                    has no origin (--from/--to/--roots refused); with --spec, --to
+                                    is required, no --from = from the beginning, --roots go to
+                                    origin.roots. Prints briefPath + hash
   list-briefs [--limit N] [--offset M] [--status implemented|pending]
                                     newest generated_at first, ties by path
   get-brief <brief-path> [--range <start>-<end>]

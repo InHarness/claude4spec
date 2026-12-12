@@ -3,7 +3,7 @@ title: Skill Author
 description: "Writes the project's local skills — procedures, checklists and conventions for the agent — as packages in the project's skills root, in a project of any type. Open it via load_skill_file('skill-author') when the user asks to create, define or change a project skill (instructions for the agent, not a writing style). Writes only with update_skill_file, so it works with direct file access blocked, and never writes project pages. A skill for the other projects of the workspace is a separate project of type Skill, which the author creates and attaches in the #skills settings tab by hand."
 language: en
 scope: contextual
-contextTypes: [chat, patch, code_reader]
+contextTypes: [chat, patch, codebase_chat]
 ---
 
 # Skill Author
@@ -54,7 +54,7 @@ title: <Human-readable name>
 description: "<One or two sentences: WHEN the agent should open this skill, and what it gets>"
 language: en          # or pl — the language the instruction is written in
 scope: contextual     # REQUIRED for an agent skill; omitting it makes the package a writing style
-contextTypes: [chat]  # optional; values of this project's context registry (e.g. chat, brief, patch, ask, code_reader); omitted = every value of it
+contextTypes: [chat]  # optional; values of this project's context registry (e.g. chat, patch, ask, codebase_chat); omitted = every value of it
 ---
 ```
 

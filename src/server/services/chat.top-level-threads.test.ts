@@ -97,10 +97,10 @@ describe('top-level threads of both kinds (M05)', () => {
   });
 
   it('[ac:ac-watek-dziecko-transagenta-chat-thread-z] brief and patch counters and listings skip children of both kinds', () => {
-    const brief = chat.createThread('brief', { contextType: 'brief', briefPath: 'v1.md' }).id;
-    chat.createThread('brief banka', { contextType: 'brief', briefPath: 'v1.md', parentThreadId: agent, spawnedByToolUseId: 'tu_2' });
+    const brief = chat.createThread('brief', { contextType: 'codebase_chat', briefPath: 'v1.md' }).id;
+    chat.createThread('brief banka', { contextType: 'codebase_chat', briefPath: 'v1.md', parentThreadId: agent, spawnedByToolUseId: 'tu_2' });
     chat.createThread('brief step', {
-      contextType: 'brief',
+      contextType: 'codebase_chat',
       briefPath: 'v1.md',
       parentThreadId: wf,
       workflowStepPin: { ...STEP_PIN, node: 'brief', path: 'brief' },

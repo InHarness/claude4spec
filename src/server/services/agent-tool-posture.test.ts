@@ -81,8 +81,8 @@ describe('resolveAgentToolPolicy', () => {
       for (const g of DIRECT_FILESYSTEM_DENY_GROUPS) expect(keep).not.toContain(g);
 
       writeConfig({ agent: { disableDirectFilesystemAccess: false, allowedPaths: [extra] } });
-      // `brief` keeps only `delegation`; a path scope does not widen it.
-      expect(policyFor(CONTEXT_TYPE_REGISTRY.brief).keepToolGroups).toEqual(['delegation']);
+      // `codebase_chat` keeps only `delegation`; a path scope does not widen it.
+      expect(policyFor(CONTEXT_TYPE_REGISTRY.codebase_chat).keepToolGroups).toEqual(['delegation']);
     } finally {
       fs.rmSync(extra, { recursive: true, force: true });
     }

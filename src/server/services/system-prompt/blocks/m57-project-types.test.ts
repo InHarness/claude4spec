@@ -147,8 +147,8 @@ describe('M48 — the type on <project> (`7yqp77g8`)', () => {
 
   it('[ac:m48-brief-project-carries-type-attribute] <project> in the brief composition carries `type` with the current project\'s type slug', () => {
     for (const type of ['spec', 'skill', 'writing-style']) {
-      const out = promptFor(type, { contextType: 'brief', brief: null });
-      expect(out).toContain('<interaction_context type="brief"');
+      const out = promptFor(type, { contextType: 'codebase_chat', brief: null });
+      expect(out).toContain('<interaction_context type="codebase_chat"');
       expect(block(out, 'project')).toBe(`<project name="Alpha" cwd="/tmp/alpha" type="${type}"/>`);
     }
   });

@@ -37,7 +37,7 @@ function writeConfig(cwd: string, writingStyle: string | null): void {
 function pushContextual(
   registry: SkillRegistry,
   slug: string,
-  opts: { description?: string; contextTypes?: ('chat' | 'brief' | 'patch' | 'ask')[] } = {},
+  opts: { description?: string; contextTypes?: ('chat' | 'codebase_chat' | 'patch' | 'ask')[] } = {},
 ): void {
   registry.addPluginSkill({
     slug,
@@ -161,7 +161,7 @@ describe('SkillResolver.resolveForContext', () => {
   it('returns an empty listing and no binding skill for a context type with neither', () => {
     const registry = SkillRegistry.load([]);
     const resolver = new SkillResolver(registry, tmp);
-    expect(resolver.resolveForContext('brief')).toEqual({ listing: [], bindingSkill: null });
+    expect(resolver.resolveForContext('codebase_chat')).toEqual({ listing: [], bindingSkill: null });
   });
 
   it('0.2.36: resolves METADATA ONLY — no skill body is loaded on the turn path', () => {
@@ -193,9 +193,10 @@ describe('SkillResolver.resolveForContext', () => {
       listing: [],
       bindingSkill: { slug: 'house-style', title: 'house-style', source: 'writing-style' },
     });
-    // 2.1.121: the `brief` row's `Wiążący skill` is `—` — the style no longer
+    // 2.1.121: the brief row's `Wiążący skill` is `—` — the style no longer
     // carries the brief methodology, so the brief turn binds to nothing yet.
-    expect(resolver.resolveForContext('brief')).toEqual({ listing: [], bindingSkill: null });
+    // 2.1.151 (M74): that row is `codebase_chat`.
+    expect(resolver.resolveForContext('codebase_chat')).toEqual({ listing: [], bindingSkill: null });
   });
 
   it('lists the contextual contributions, and the active writing style in its own field', () => {
@@ -240,7 +241,7 @@ describe('SkillResolver.resolveForContext', () => {
    * map of where to pin it.
    */
   describe('contextTypes — the package declares its own reach', () => {
-    const ALL = ['chat', 'brief', 'patch', 'ask'] as const;
+    const ALL = ['chat', 'codebase_chat', 'patch', 'ask'] as const;
 
     it('omitting the field means ALL FOUR, not none — the default leans wide', () => {
       const registry = SkillRegistry.load([]);
@@ -260,18 +261,18 @@ describe('SkillResolver.resolveForContext', () => {
       expect(resolver.resolveForContext('chat').listing.map((x) => x.slug)).toEqual([
         'writing-style-author',
       ]);
-      for (const ct of ['brief', 'patch', 'ask'] as const) {
+      for (const ct of ['codebase_chat', 'patch', 'ask'] as const) {
         expect(resolver.resolveForContext(ct).listing).toEqual([]);
       }
     });
 
     it('honours a proper subset of more than one type', () => {
       const registry = SkillRegistry.load([]);
-      pushContextual(registry, 'two-of-four', { contextTypes: ['brief', 'ask'] });
+      pushContextual(registry, 'two-of-four', { contextTypes: ['codebase_chat', 'ask'] });
       const resolver = new SkillResolver(registry, tmp);
 
       const listed = ALL.filter((ct) => resolver.resolveForContext(ct).listing.length === 1);
-      expect(listed).toEqual(['brief', 'ask']);
+      expect(listed).toEqual(['codebase_chat', 'ask']);
     });
 
     /**
@@ -284,7 +285,7 @@ describe('SkillResolver.resolveForContext', () => {
       const registry = SkillRegistry.load([]);
       pushContextual(registry, 'writing-style-author', { contextTypes: ['chat'] });
 
-      expect(new SkillResolver(registry, tmp).resolveForContext('brief').listing).toEqual([]);
+      expect(new SkillResolver(registry, tmp).resolveForContext('codebase_chat').listing).toEqual([]);
       expect(registry.has('writing-style-author')).toBe(true);
       expect(registry.resolve('writing-style-author').content).toContain('writing-style-author');
     });
@@ -330,7 +331,7 @@ describe('SkillResolver.resolveForContext', () => {
       });
       const resolver = new SkillResolver(registry, tmp); // no config.writingStyle
 
-      for (const ct of ['chat', 'brief', 'patch', 'ask'] as const) {
+      for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
         expect(resolver.resolveForContext(ct).listing).toEqual([
           { slug: 'house-rules', description: 'always on', origin: 'plugin' },
         ]);
@@ -384,7 +385,7 @@ describe('SkillResolver.resolveForContext', () => {
       // The listing is what the model decides from, and `load_skill_file` resolves
       // the same chain: the row and the body come from ONE entry — here the
       // contextual contribution, which beats the same-slug user style.
-      const { listing } = new SkillResolver(registry, tmp).resolveForContext('brief');
+      const { listing } = new SkillResolver(registry, tmp).resolveForContext('codebase_chat');
       expect(listing).toEqual([{ slug: 'house-rules', description: 'from the plugin', origin: 'plugin' }]);
       expect(registry.resolve('house-rules').content).toBe('PLUGIN BODY');
     });

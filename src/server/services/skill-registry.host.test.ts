@@ -82,7 +82,7 @@ describe('the host skill source (M37)', () => {
     const entry = registry.list().find((m) => m.slug === BRIEF_AUTHORING_SKILL_SLUG)!;
     expect(entry.source).toBe('host');
     expect(entry.scope).toBe('contextual');
-    expect(entry.contextTypes).toEqual(['brief']);
+    expect(entry.contextTypes).toEqual(['codebase_chat']);
     expect(entry.contextTypes).toEqual([...BRIEF_AUTHORING_SKILL.contextTypes]);
   });
 
@@ -111,10 +111,10 @@ describe('the host skill source (M37)', () => {
         description: 'mine',
         language: 'en',
         scope: 'contextual',
-        contextTypes: ['brief'],
+        contextTypes: ['codebase_chat'],
         content: 'mine',
       } as never,
-      ['brief'],
+      ['codebase_chat'],
     );
     registerBriefAuthoringSkill(registry);
     expect(registry.winnerOf(BRIEF_AUTHORING_SKILL_SLUG)?.source).toBe('host');

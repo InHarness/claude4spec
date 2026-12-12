@@ -1,7 +1,7 @@
 /**
  * 2.1.26 — the `mcp-tool` records of the M21 brief tools, as the specification
- * states them: the four `brief-tools` tools of the thread mount (`internal`) and
- * `transagent-tools · list_briefs`. Name, server, the description the model
+ * states them: the `brief-tools` tools of the thread mount (`internal`) —
+ * 2.1.151: five, `list_briefs` moved here from `transagent-tools`. Name, server, the description the model
  * reads, the declared parameters and the annotation hints. Copied from the
  * records, not from the code — the tests that read this file hold the
  * registered tools against it, through the shared `expectToolMatchesToolRecord`
@@ -30,8 +30,10 @@ export const BRIEF_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: "brief-tools",
     name: "update_brief",
     description:
-      "Edit the brief of this thread — there is no `path` parameter and no way to reach another brief. TWO INPUT SHAPES, EXACTLY ONE PER CALL (both, or neither, is invalid):\n- by action — `action` + `content`: `replace` swaps the addressed range, `append` adds at the end, `insert_after_section` places new content after a section you address by `anchor` or by `heading`. You pass the full text of the range in `content`.\n- differential — `textEdits`: literal substitutions over the whole brief, without resending the untouched text. Use it for a few sentences anywhere; use `action` + `content` to write or genuinely rewrite a range.\n\n`find` matches BYTE FOR BYTE — no regex, no whitespace normalisation. `expectedMatches` OMITTED MEANS EXACTLY ONE match; pass a number, or `\"all\"` for every occurrence. All patterns are counted on the brief as it was BEFORE the write, so substitutions do not cascade.\n\n`expectedHash` is MANDATORY. Pass the hash you got from `get_brief`; omitting it is a validation error, not silent permission to overwrite. The brief is edited in parallel by this thread, by a human in the UI and by an implementer agent in the terminal, so last-write-wins would lose someone's work without a trace.\n\nAn `anchor` that no longer resolves does not fail the call — the content is appended at the end and the answer says so. A heading inside a code block is never a target, and a `heading` matching several headings lands after the first of them, with a warning in the answer.\n\nFrontmatter is not editable here; only `implemented` is mutable at all, and it has its own route.",
+      "Edit the brief of this thread — no `path` parameter, no way to reach another brief.\n\nFOUNDING: in a thread with no brief yet, the first call founds one. It REQUIRES `title` (the brief's heading) and `action` + `content`; the brief has no `origin` and is attached to THIS thread. No `title` → MISSING_TITLE, nothing created. No `expectedHash` needed for it. Once the thread has a brief, `title` is refused.\n\nTWO INPUT SHAPES, EXACTLY ONE PER CALL:\n- `action` + `content`: `replace` swaps the brief body, `append` adds at the end, `insert_after_section` places content after a section addressed by `anchor` or `heading`.\n- `textEdits`: literal substitutions over the whole brief, without resending untouched text. Use it for a few sentences; use `action` + `content` to write or rewrite.\n\n`find` matches BYTE FOR BYTE. `expectedMatches` OMITTED MEANS EXACTLY ONE; pass a number or `\"all\"`. Patterns are counted on the brief BEFORE the write.\n\n`expectedHash` is MANDATORY on every edit of an existing brief: pass the hash from `get_brief`. The brief is edited in parallel by this thread, a human in the UI and an implementer in the terminal.\n\nAn `anchor` that no longer resolves appends at the end with a warning. A heading inside a code block is never a target; a `heading` matching several lands after the first, with a warning.\n\nFrontmatter is not editable here; only `implemented` is mutable, through its own route.",
     params: [
+      { name: "title", type: "string", required: false, description:
+          "FOUNDING ONLY: the heading of the brief this call founds, in a thread that has no brief yet. Required then; refused once the thread has a brief." },
       { name: "action", type: "enum(replace, append, insert_after_section)", required: false, description:
           "ACTION SHAPE: what to do with `content` — swap the addressed range, add at the end, or insert after an addressed section. Required together with `content`; forbidden with `textEdits`." },
       { name: "content", type: "string", required: false, description:
@@ -42,8 +44,8 @@ export const BRIEF_TOOL_RECORDS: Record<string, WriteToolRecord> = {
           "Section anchor to address for `insert_after_section`. Unknown anchor degrades to append-at-end with a warning." },
       { name: "heading", type: "string", required: false, description:
           "Heading text to address for `insert_after_section`, as an alternative to `anchor`." },
-      { name: "expectedHash", type: "string", required: true, description:
-          "sha256 of the brief as you last read it. Missing → VALIDATION; mismatch → BRIEF_CONFLICT carrying the current hash." },
+      { name: "expectedHash", type: "string", required: false, description:
+          "sha256 of the brief as you last read it. Required on every edit of an existing brief; not needed for the founding call. Missing → VALIDATION; mismatch → BRIEF_CONFLICT carrying the current hash." },
       { name: "changeSummary", type: "string", required: false, description:
           "One-line description of what this edit changes, recorded with the version." },
     ],
@@ -71,11 +73,11 @@ export const BRIEF_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     ],
     hints: { readOnlyHint: true, destructiveHint: null, idempotentHint: null, openWorldHint: null },
   },
-  "transagent-tools-list-briefs": {
-    server: "transagent-tools",
+  "brief-tools-list-briefs": {
+    server: "brief-tools",
     name: "list_briefs",
     description:
-      "List the briefs of this codebase project — use it to turn a brief's name into its `path`\nand to orient yourself in the set. It is not an address for a banka:\nrunTransagent({ contextType: 'brief' }) always founds a new brief.\nOrdered by `generatedAt`, newest first; equal timestamps by `path`, compared numerically by segment.\nFilter with `implemented` (`false` = not yet implemented).\nEach row: { path, title, origin?, implemented, generatedAt } — no brief content. `origin` is\n{ spec, from, to, roots? } for a brief generated from a release window; a brief written from a\nconversation has none.\nPaged: `limit` / `offset`, answered with `total` (counted after the filter) and `hasMore`.",
+      "List the briefs of this codebase project — use it to turn a brief's name into its `path`\nand to orient yourself in the set. It does not attach a brief to this thread: the brief of this\nthread is the one it was opened on, or the one your first `update_brief` with a `title` founds.\nOrdered by `generatedAt`, newest first; equal timestamps by `path`, compared numerically by segment.\nFilter with `implemented` (`false` = not yet implemented).\nEach row: { path, title, origin?, implemented, generatedAt } — no brief content. `origin` is\n{ spec, from, to, roots? } for a brief generated from a release window; a brief written from a\nconversation has none.\nPaged: `limit` / `offset`, answered with `total` (counted after the filter) and `hasMore`.",
     params: [
       { name: "implemented", type: "boolean", required: false, description:
           "Narrow to implemented (true) or pending (false). Omit for all." },

@@ -32,6 +32,9 @@ import {
   planPostureOf,
 } from './context-types/registry.js';
 
+/** M74 (`t6h0l0p3`): the only context type whose threads may carry `brief_path` (M21 invariant L2). */
+export const CODEBASE_CHAT_CONTEXT_TYPE = 'codebase_chat';
+
 interface ChatThreadRow {
   id: string;
   title: string | null;
@@ -333,9 +336,11 @@ export class ChatService {
     // 2.1.89 (M05 `yazwev1g`): a value with posture `niedostępna` is never founded
     // with plan mode on — refused before the INSERT, so no row is left behind.
     if (contextType !== null) assertPlanModeAvailable(contextType, planMode);
-    // Invariant L2: context_type='brief' ⇒ brief_path IS NOT NULL.
-    if (contextType === 'brief' && !briefPath) {
-      throw new DomainError('VALIDATION', "context_type='brief' requires brief_path");
+    // 2.1.151 (M74 `t6h0l0p3`): the retired value `brief` required brief_path; its
+    // successor `codebase_chat` carries `brief_path` OPTIONALLY (`Wątek: opcjonalny`).
+    // Invariant L2 (M21 `gll5xhtr`): a set brief_path ⇒ context_type='codebase_chat'.
+    if (briefPath && contextType !== CODEBASE_CHAT_CONTEXT_TYPE) {
+      throw new DomainError('VALIDATION', `brief_path is set only on a context_type='${CODEBASE_CHAT_CONTEXT_TYPE}' thread`);
     }
     // M23: context_type='patch' ⇒ patch_path IS NOT NULL.
     if (contextType === 'patch' && !patchPath) {
@@ -403,8 +408,8 @@ export class ChatService {
    *
    * Filters on the reference column alone. The brief/patch queries this
    * replaced also pinned `context_type`, which was redundant: `createThread`
-   * enforces `context_type='brief' ⇒ brief_path` (L2) and `'patch' ⇒
-   * patch_path` (M23), so those sets are homogeneous anyway — while a plan's
+   * enforces `'patch' ⇒ patch_path` (M23), and a brief's threads are
+   * `codebase_chat` threads carrying `brief_path` (2.1.151, M74), so those sets are homogeneous anyway — while a plan's
    * threads are deliberately heterogeneous (`binding.mode: 'attach'`, any
    * thread kind can carry a `plan_path`), which is why the DTO carries
    * `contextType`/`planMode` per row.
@@ -464,14 +469,67 @@ export class ChatService {
     return row.n;
   }
 
-  /** 0.1.69 B4: count top-level (non-banka) threads for a brief (list UI). */
+  /**
+   * 0.1.69 B4 / 2.1.151 (M05 `vxt6l2bs`, ac `threadcount-per-brief-i-panel-threads`):
+   * count the top-level threads with this brief pinned — `brief_path = :path AND
+   * parent_thread_id IS NULL`, the same set the brief's "Threads" panel lists
+   * ({@link listThreadsByArtifact}), with no `context_type` filter.
+   */
   threadCountForBrief(briefPath: string): number {
     const row = this.db
       .prepare(
-        `SELECT COUNT(*) AS n FROM chat_thread WHERE brief_path = ? AND context_type = 'brief' AND ${topLevelThreads()}`,
+        `SELECT COUNT(*) AS n FROM chat_thread WHERE brief_path = ? AND ${topLevelThreads()}`,
       )
       .get(briefPath) as { n: number };
     return row.n;
+  }
+
+  /**
+   * 2.1.151 (M21 `gll5xhtr`, ac `watek-z-brief-path-not-null-ale-conte`): the repair
+   * behind the "Malformed thread context" banner — a thread whose `brief_path` is
+   * set while its `context_type` is not `codebase_chat` (manual DB edit) breaks the
+   * L2 invariant; clearing `brief_path` restores it. Touches no other column.
+   */
+  clearBriefPath(threadId: string): void {
+    const info = this.db
+      .prepare(`UPDATE chat_thread SET brief_path = NULL, updated_at = datetime('now') WHERE id = ?`)
+      .run(threadId);
+    if (info.changes === 0) throw new DomainError('NOT_FOUND', `thread '${threadId}' not found`);
+    this.announceThread(threadId, 'updated');
+  }
+
+  /**
+   * 2.1.151 (M21 `m21srvct` `attachNewBrief`, `47opytlw`) — pins a freshly founded
+   * brief to the CURRENT thread: the founding write of a brief in a `codebase_chat`
+   * thread without one. No new thread is created. The update is conditional on the
+   * L2 invariant (`context_type='codebase_chat'`) and on the thread having no brief
+   * yet, so a pinned brief is never re-pointed by this path.
+   */
+  attachBriefToThread(threadId: string, briefPath: string): void {
+    const info = this.db
+      .prepare(
+        `UPDATE chat_thread SET brief_path = ?, updated_at = datetime('now')
+          WHERE id = ? AND context_type = ? AND brief_path IS NULL`,
+      )
+      .run(briefPath, threadId, CODEBASE_CHAT_CONTEXT_TYPE);
+    if (info.changes === 0) {
+      throw new DomainError(
+        'VALIDATION',
+        `thread '${threadId}' is not a codebase_chat thread without a brief`,
+      );
+    }
+    this.announceThread(threadId, 'updated');
+  }
+
+  /**
+   * Whether {@link attachBriefToThread} would pin a brief to this thread — read
+   * BEFORE the brief file is written, so a refusal leaves neither a file nor a pin.
+   */
+  canAttachBrief(threadId: string): boolean {
+    const row = this.db
+      .prepare(`SELECT context_type, brief_path FROM chat_thread WHERE id = ?`)
+      .get(threadId) as { context_type: string; brief_path: string | null } | undefined;
+    return row !== undefined && row.context_type === CODEBASE_CHAT_CONTEXT_TYPE && row.brief_path === null;
   }
 
   /**

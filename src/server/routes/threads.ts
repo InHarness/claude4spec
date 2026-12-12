@@ -26,7 +26,13 @@ import {
   rowsOfRegistry,
 } from '../services/context-types/registry.js';
 import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
-import { finalizeAskAnswer, plansLeftByTurn, snapshotPlans } from '../services/ask-answer.js';
+import {
+  artifactsLeftByTurn,
+  finalizeAskAnswer,
+  plansLeftByTurn,
+  snapshotBriefs,
+  snapshotPlans,
+} from '../services/ask-answer.js';
 import { createHeadlessUserInputHandler, HEADLESS_TURN_PROMPT_NOTE } from './headless-user-input.js';
 import type { ChatContextType, ChatThreadDetail } from '../../shared/entities.js';
 
@@ -288,11 +294,19 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
       const isConsultation = chat.isConsultationThread(thread.id);
       // 2.1.89 (M11 `6exnmup9`, MCP `c4s-tools-ask`): only a consultation whose
       // value can plan (`Klasy operacji` ∋ `plan`) reports a plan. A value that
-      // cannot — `code_reader`, the consultation of a Codebase project — only
+      // cannot — `codebase_chat` (2.1.151), the consultation of a Codebase project — only
       // answers: no plan line, whatever the plans directory holds.
       const threadRow = CONTEXT_TYPE_REGISTRY[thread.contextType as ChatContextType];
       const consultationPlans = isConsultation && !!threadRow && rowOperationClasses(threadRow).has('plan');
       const plansBefore = isConsultation ? snapshotPlans(consultationPlans ? deps.planService : undefined) : undefined;
+      // 2.1.151 (M05 `zv1u4j7y`): the briefs directory is compared the same way — a
+      // brief created or changed in a consultation turn (a codebase project's peer
+      // turn, on explicit request for a code-fix) is named by a `Brief:` line.
+      // Only a value that can write briefs (`Klasy operacji` ∋ `brief`) is
+      // snapshotted and reports one — a spec project's `ask` never does, and
+      // its turns do not pay for listing the briefs.
+      const consultationBriefs = isConsultation && !!threadRow && rowOperationClasses(threadRow).has('brief');
+      const briefsBefore = consultationBriefs ? snapshotBriefs(deps.briefService) : undefined;
 
       const result = await runAgentTurn(deps, {
         thread,
@@ -320,11 +334,15 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
         // One flag for both snapshots and the reporting: a value that cannot
         // plan lists no plans after the turn and reports none.
         const plansAfter = snapshotPlans(consultationPlans ? deps.planService : undefined);
+        const briefsLeft =
+          consultationBriefs && briefsBefore ? artifactsLeftByTurn(briefsBefore, snapshotBriefs(deps.briefService)) : [];
         result.answer = finalizeAskAnswer({
           answer: result.answer,
           projectDir: deps.cwd,
           plansRootDir: consultationPlans ? deps.planService?.rootDir : undefined,
           plansLeft: consultationPlans ? plansLeftByTurn(plansBefore, plansAfter) : [],
+          briefsRootDir: consultationBriefs ? deps.briefService?.rootDir : undefined,
+          briefsLeft,
         });
       }
 
@@ -369,11 +387,19 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
 
   router.patch('/:id', (req, res, next) => {
     try {
-      const { title, planMode } = req.body ?? {};
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const { title, planMode } = body;
       const hasTitle = typeof title === 'string';
       const hasPlanMode = typeof planMode === 'boolean';
-      if (!hasTitle && !hasPlanMode) {
-        return res.status(400).json({ error: { code: 'VALIDATION', message: 'title or planMode required' } });
+      // 2.1.151 (M21 `gll5xhtr`): `briefPath: null` clears the thread's brief — the
+      // "Malformed thread context" repair. Only clearing is accepted here; a brief is
+      // pinned by its first write in a `codebase_chat` thread, never by this route.
+      const clearsBrief = 'briefPath' in body && body.briefPath === null;
+      if ('briefPath' in body && !clearsBrief) {
+        return res.status(400).json({ error: { code: 'VALIDATION', message: 'briefPath accepts only null' } });
+      }
+      if (!hasTitle && !hasPlanMode && !clearsBrief) {
+        return res.status(400).json({ error: { code: 'VALIDATION', message: 'title, planMode or briefPath required' } });
       }
       // 2.1.89 (M05 `yazwev1g`, dto `patch-thread-request`): `planMode: true` on a thread
       // whose value has posture `niedostępna` is `400 PLAN_MODE_UNAVAILABLE`, checked
@@ -387,8 +413,9 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
         }
         if (current) assertPlanModeAvailable(current.contextType, planMode);
       }
-      if (hasTitle) chat.updateTitle(req.params.id, title);
-      if (hasPlanMode) chat.updateThreadSettings(req.params.id, { planMode });
+      if (hasTitle) chat.updateTitle(req.params.id, title as string);
+      if (hasPlanMode) chat.updateThreadSettings(req.params.id, { planMode: planMode as boolean });
+      if (clearsBrief) chat.clearBriefPath(req.params.id);
       const thread = chat.getThreadMeta(req.params.id);
       if (!thread) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'thread not found' } });
       res.json({ data: thread });

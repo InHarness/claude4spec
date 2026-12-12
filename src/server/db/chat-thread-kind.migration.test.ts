@@ -147,6 +147,8 @@ describe('chat_thread thread kinds (067)', () => {
       '069_chat_thread_kind_repair',
       '070_drop_remote_session',
       '071_chat_thread_read_state',
+      '072_chat_thread_brief_to_codebase_chat',
+      '073_chat_thread_code_reader_to_codebase_chat',
     ]);
 
     expect(columns(db).map((c) => c.name)).toEqual([
@@ -167,7 +169,7 @@ describe('chat_thread thread kinds (067)', () => {
         )
         .all(),
     ).toEqual([
-      { id: 't-brief', thread_kind: 'agent', workflow_run_pin: null, context_type: 'brief', brief_path: 'v1.md', parent_thread_id: null, spawned_by_tool_use_id: null, workflow_step_pin: null },
+      { id: 't-brief', thread_kind: 'agent', workflow_run_pin: null, context_type: 'codebase_chat', brief_path: 'v1.md', parent_thread_id: null, spawned_by_tool_use_id: null, workflow_step_pin: null },
       { id: 't-chat', thread_kind: 'agent', workflow_run_pin: null, context_type: 'chat', brief_path: null, parent_thread_id: null, spawned_by_tool_use_id: null, workflow_step_pin: null },
       { id: 't-child', thread_kind: 'agent', workflow_run_pin: null, context_type: 'chat', brief_path: null, parent_thread_id: 't-brief', spawned_by_tool_use_id: 'tu-1', workflow_step_pin: null },
       { id: 't-step', thread_kind: 'agent', workflow_run_pin: null, context_type: 'chat', brief_path: null, parent_thread_id: 't-chat', spawned_by_tool_use_id: null, workflow_step_pin: '{"runPath":"r0.json","role":"builder"}' },

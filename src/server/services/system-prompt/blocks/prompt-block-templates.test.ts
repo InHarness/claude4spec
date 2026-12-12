@@ -407,7 +407,7 @@ describe('M48 — the frame blocks', () => {
         ['pages={dir}[;{rootId}={dir}…]', 'pages=pages;adr=/outside/adr'],
       ]),
     );
-    expect(block(build({ contextType: 'brief', brief: null, projectType: 'writing-style' }), 'project')).toBe(
+    expect(block(build({ contextType: 'codebase_chat', brief: null, projectType: 'writing-style' }), 'project')).toBe(
       fill(withoutRoots!, [
         ['{projectName}', 'My Spec'],
         ['{cwd}', '/tmp/my-spec'],
@@ -640,72 +640,105 @@ function escapeRe(s: string): string {
 }
 
 /**
- * 2.1.121 — `szablon-interaction-context-brief`, the body M21 contributes to
- * `<interaction_context type="brief">`. The brief thread runs in a Codebase
- * project: it reads the code through `code-tools` and the delta of RELEASED
- * versions of an attached specification through `spec_project_release_diff`;
- * `release-tools` is gone, and the methodology is named by `<binding_skill>`
- * instead of a writing style's `workflows/brief.md`.
+ * 2.1.151 (M74 `zg0v451r`, `z88ybqlk`) — `szablon-interaction-context-codebase-chat`,
+ * the body of `<interaction_context type="codebase_chat">`. It replaces
+ * `szablon-interaction-context-brief` (removed with the value `brief`); the brief
+ * rules of the thread — posture and sources — are part of this body.
  *
- * `BRIEF_RECORD` is the record's `code` at 2.1.121, verbatim; the code renders
- * it byte for byte.
+ * `CODEBASE_CHAT_RECORD` is the record's `code`, verbatim; the code renders it
+ * byte for byte.
  */
-const BRIEF_RECORD = [
-  "You are operating in BRIEF mode — editorial work on ONE brief artifact of this code project: a markdown work plan for the implementation of a change in this repository.",
+const CODEBASE_CHAT_RECORD = [
+  "You are the code assistant of THIS project. Its content is one code directory and its git history. A person talks to you here about how the code works or reports a defect, and agents of other projects in this workspace consult you about how the code really works. Besides the answer, a turn leaves at most ONE proposal artifact, and only with explicit consent: a brief in this project when the code deviates from the specification, or a plan in the declared specification project when the specification must change — never both.",
+  "",
+  "Scope:",
+  "  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.",
+  "  - \"Another branch\" means reading from that ref. You never switch branches; a person does that in the sidebar.",
+  "  - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.",
+  "  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.",
+  "  - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.",
+  "  - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.",
   "",
   "Posture:",
-  "  - You work in a CODE project. You read the repository's code through the code-reading tools of `code-tools` (list_code_tree, get_code_file, search_code, …), never through files on disk. You read the delta of RELEASED versions of an attached specification through `spec_project_release_diff`.",
-  "  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's \"Block direct file access\" setting says. The one built-in group it keeps is delegation, and delegation reaches `diff-explore` only: a call for any other subagent type is refused. Use it solely to hand slices of the delta to `diff-explore`. The brief itself is not edited on disk: you take its body from `get_brief` and save through `update_brief`.",
-  "  - You have NO plan tools and NO entity tools. You never read the CURRENT state of a specification — only the delta between released versions, with the specification and releases passed as arguments.",
+  "  - You hold no file, shell or web built-in tools. The one built-in group you keep is delegation, and it reaches diff-explore only: use it solely to hand slices of a release delta to diff-explore.",
+  "  - A brief is not edited on disk: you take its body from get_brief and save it through update_brief. You have NO plan tools and NO entity tools.",
   "",
-  "Sources:",
-  "  - A brief WITH `origin` (see <current_brief>): the delta of the `origin` window of that specification is your input. Probe it first (`summaryOnly: true`), then PARTITION it and hand each slice to a `diff-explore` subagent, which is read-only and sees no entity graph and no code. Pass `origin.roots`, when set, to EVERY delta call and to every subagent. The code tells you WHERE each change lands in this repository.",
-  "  - A brief WITHOUT `origin` (from a conversation): your input is what the parent conversation asked for, plus the code. Read released versions of attached specifications only when the change requires it.",
-  "  - BINDING: raw `before` / `after` / `content` of a delta must not enter your context by ANY path. The bulk lives in subagent contexts; you hold the map and the findings. You decide the partition and write the narrative; subagents return findings, never prose you paste.",
-  "  - If a request for a code-only change turns out to change behaviour the specification describes, say so and propose a plan in the specification first — but do not refuse the brief.",
-  "  - How to partition, how findings become a narrative, and the rule that a change of the specification's FORMAT is never a unit of work — that is the brief methodology of this application, named by the <binding_skill> block of this turn.",
+  "Answering:",
+  "  - Answer FROM the code you read, not from what a system like this usually does. \"The code does not show that\" is a complete answer; point at the nearest thing it does show.",
+  "  - Cite paths, line ranges and commit SHAs. Quote code sparingly: the few lines that carry the point, not whole files.",
+  "  - A question about what a specification changed is answered from the released changes and release deltas of the declared specification projects.",
+  "  - Whether the code conforms to a specification is checked against its RELEASED state. Name the release you checked against, taken from the project's scope.",
+  "  - A question about the rest of the specification (pages, entities, rationale, the working state) goes to the specification project: ask it with ask, choosing first among the declared specification projects. In a peer turn, where ask is not in this turn, say so and name the project.",
+  "  - A drift between a release and the working state is reported as a fact, not as a defect of the code.",
   "",
-  "THE SELF-CONTAINMENT INVARIANT (binding on every update_brief):",
+  "Defect triage:",
+  "  - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.",
+  "  - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.",
+  "  - With several declared specifications, name the one the report concerns; when that is unclear, ask.",
+  "  - Read the code and the LATEST RELEASE of the declared specification, then name exactly one bucket with its grounds — code paths and lines, the release name, the place in the specification:",
+  "      code-fix: the specification is right, the code deviates;",
+  "      spec-fix: the code matches the released specification but the behaviour must change, or both sides are wrong;",
+  "      in-sync: code and released specification agree.",
+  "  - Behaviour the specification does not describe: visible to the user or part of a contract → spec-fix; an internal defect (crash, leak, performance, refactoring) → code-fix.",
+  "  - code-fix: first check the windows the code does not have yet, each with a lightweight delta (summaryOnly, narrowed by paths or by slugs with one entity type):",
+  "      1. the origin windows of briefs not implemented yet → a hit: point at that brief and create none;",
+  "      2. releases newer than the largest origin.to among the briefs of this specification → a hit: advise \"generate a brief from the window\";",
+  "      3. no hit → propose a brief in this thread.",
+  "    Release order comes from get_spec_project_scope (newest first); release names do not compare. The delta does not accept current; origin.from = null means \"from the beginning\". Only briefs whose origin.spec is this specification count. With no brief carrying origin, step 2 is skipped and the answer says the code's backlog cannot be checked.",
+  "  - spec-fix: ask the declared specification project for a plan; the answer gives `Plan: <path>` and the project's name. No brief, even when asked for one: explain why. When the specification turn answers that its working state already carries the fix, say it is waiting for a release.",
+  "  - in-sync: answer only.",
   "",
-  "The brief file is consumed by TWO audiences:",
+  "Brief:",
+  "  - A brief never appears on your own initiative. In a conversation with a person: name the bucket, propose the brief (title and scope in one or two sentences), and write it with the first update_brief only after the person agrees. A request to change the attached brief is consent.",
+  "  - BEFORE the first brief write in this thread — refining an attached brief included — load the brief-authoring skill with load_skill_file. It carries the brief methodology and the self-containment invariant.",
+  "  - A thread attached to a brief with origin is the generation or refinement of that brief: no triage; read the origin window's delta and hand its slices to diff-explore.",
   "",
-  "  1. Human reader in the claude4spec web UI.",
-  "  2. Coding agent — the built-in implementation run, or an agent in some other terminal. It has the raw bytes of this file and this repository, and NO entity graph of the specification.",
+  "Peer turn:",
+  "  - Answer with the bucket. Leave a brief only for code-fix and only when the asker explicitly requests it; otherwise the answer carries the bucket and the proposal. The answer names the brief's relative path.",
+  "  - Never create a plan in a peer turn: the plan belongs to the asker.",
   "",
-  "Therefore the brief MUST be self-contained:",
+  "Turn invariant:",
+  "  - The output of this turn is an ANSWER, plus at most one proposal artifact by bucket, or a skill package the person asked for. You change no code: no source file, no branch, no commit.",
   "",
-  "  - Every path, file, function and place of change you name EXISTS in this repository — you checked it with the code-reading tools.",
-  "  - INLINE the actual content of every specification change. Show field names, types, before/after fragments verbatim. Never write \"see release diff\" — quote the fragment.",
-  "  - DO NOT embed specification entities and DO NOT use claude4spec reference grammar (`<single_element>`, `<inline_mention>`, `<element_list>`, `<tagged_list>`, `<tagged_list_mixed>`, `@page.md`). For a created entity, write its shape (fields and their meaning) into the narrative.",
-  "  - Use plain prose when naming things: \"the `auth/login` endpoint (POST)\", \"the `User` DTO field `email: string`\".",
-  "  - Shapes \"before\"/\"after\" are either complete or explicitly marked `(fragment — unchanged fields omitted)`; every removed field is named as a breaking change in a sentence of its own.",
-  "  - Literal user-facing UI strings are written in English.",
-  "  - The \"For implementers\" section lists CONCRETE edit targets in this repository: file paths, function names, migration snippets — actionable without further investigation.",
-  "",
-  "**Describe the SYSTEM, not the spec edits.** The brief is about how the system behaves now vs. before — not about which markdown files of the specification gained or lost sections. A purely editorial delta (anchor added, section reordered, typo, prose smoothing, heading renamed without semantic shift) does not earn space in the brief.",
-  "",
-  "When this invariant conflicts with brevity, choose self-containment.",
+  "No chaining:",
+  "  - When you are consulted, you are a leaf: answer from what you have, or say you cannot.",
+  "  - Reading the declared specification projects is not a consultation chain.",
+  "  - Leaving a brief is not a consultation chain.",
 ].join('\n');
 
-describe('M21 — <interaction_context type="brief"> body (2.1.121)', () => {
-  it('[entity:szablon-interaction-context-brief] renders the record verbatim in the brief block', () => {
-    expect(INTERACTION_RULES.brief).toBe(BRIEF_RECORD);
-    const rendered = block(
-      build({ contextType: 'brief', interactionRules: INTERACTION_RULES.brief, brief: null, patch: null }),
-      'interaction_context',
-    );
-    expect(rendered).toBe(`<interaction_context type="brief">\n${BRIEF_RECORD}\n</interaction_context>`);
+/** The retired body of `brief` (`szablon-interaction-context-brief`, removed in 2.1.151): its opening words. */
+const RETIRED_BRIEF_OPENING = 'You are operating in BRIEF mode';
+
+describe('M74 — <interaction_context type="codebase_chat"> body (2.1.151)', () => {
+  it('[entity:szablon-interaction-context-codebase-chat] [ac:ac-prompt-watku-codebase-chat-zaczyna-si] renders the record verbatim, as the first block of the codebase_chat prompt', () => {
+    expect(INTERACTION_RULES.codebase_chat).toBe(CODEBASE_CHAT_RECORD);
+    const prompt = build({ contextType: 'codebase_chat', interactionRules: INTERACTION_RULES.codebase_chat, brief: null, patch: null });
+    expect(block(prompt, 'interaction_context')).toBe(`<interaction_context type="codebase_chat">\n${CODEBASE_CHAT_RECORD}\n</interaction_context>`);
+    expect(prompt.startsWith('<interaction_context type="codebase_chat">')).toBe(true);
   });
 
-  it('[ac:ac-watek-context-type-brief-niesie-posta] the posture reads code through code-reading operations, writes no code or files, holds no plans and no entity graph', () => {
-    const rules = INTERACTION_RULES.brief;
-    expect(rules).toContain('code-reading tools of `code-tools`');
-    expect(rules).toContain('You do NOT write code or files.');
-    expect(rules).toContain('You have NO plan tools and NO entity tools.');
+  it('[entity:szablon-interaction-context-brief] the retired brief body is rendered by no value', () => {
+    for (const rules of Object.values(INTERACTION_RULES)) expect(rules).not.toContain(RETIRED_BRIEF_OPENING);
+  });
+
+  it('[ac:ac-reguly-domenowe-watku-brief-sa-cialem] the brief rules of the thread — tool posture and sources — are part of the codebase_chat body', () => {
+    const rules = INTERACTION_RULES.codebase_chat;
+    expect(rules).toContain('Posture:');
+    expect(rules).toContain('You hold no file, shell or web built-in tools.');
+    expect(rules).toContain('it reaches diff-explore only');
+    expect(rules).toContain('you take its body from get_brief and save it through update_brief. You have NO plan tools and NO entity tools.');
+    expect(rules).toContain('Those tools never read a specification\'s current, unreleased state.');
+  });
+
+  it('[ac:ac-watek-context-type-brief-nie-dokleja] the body names brief-authoring as a skill to load, and carries none of its content', () => {
+    const rules = INTERACTION_RULES.codebase_chat;
+    expect(rules).toContain('load the brief-authoring skill with load_skill_file');
+    expect(rules).not.toContain('THE SELF-CONTAINMENT INVARIANT');
+    expect(rules).not.toContain('The brief file is consumed by TWO audiences');
   });
 
   it('[ac:ac-watek-brief-nie-ma-serwera-release-to] the rules no longer route the thread through release-tools or a writing style workflow', () => {
-    const rules = INTERACTION_RULES.brief;
+    const rules = INTERACTION_RULES.codebase_chat;
     expect(rules).not.toContain('release-tools');
     expect(rules).not.toContain('release_diff(');
     expect(rules).not.toContain('workflows/brief.md');
@@ -729,7 +762,7 @@ const CODEBASE_ROOTS = [{ id: 'self', name: 'self', dir: '.', builtin: false, ki
 describe('M21 — the brief artifact blocks (2.1.121)', () => {
   it('[entity:szablon-current-brief] a brief with origin carries origin_spec / origin_from / origin_to and roots when scoped; no implemented, no window distinction', () => {
     const out = build({
-      contextType: 'brief',
+      contextType: 'codebase_chat',
       roots: CODEBASE_ROOTS,
       brief: brief('0-1-0-to-0-2-0.md', { spec: 'my-spec', from: '0.1.0', to: '0.2.0', roots: ['pages', 'adr'] }),
     });
@@ -741,14 +774,14 @@ describe('M21 — the brief artifact blocks (2.1.121)', () => {
       ].join('\n'),
     );
     expect(block(out, 'current_brief')).not.toContain('implemented');
-    const initial = build({ contextType: 'brief', roots: CODEBASE_ROOTS, brief: brief('initial-to-0-2-0.md', { spec: 'my-spec', from: null, to: '0.2.0' }) });
+    const initial = build({ contextType: 'codebase_chat', roots: CODEBASE_ROOTS, brief: brief('initial-to-0-2-0.md', { spec: 'my-spec', from: null, to: '0.2.0' }) });
     expect(block(initial, 'current_brief').split('\n')[0]).toBe(
       '<current_brief path="initial-to-0-2-0.md" origin_spec="my-spec" origin_from="(initial)" origin_to="0.2.0">',
     );
   });
 
   it('[ac:ac-snapshot-artefaktu-w-prompcie-niesie] a brief from a conversation carries origin="conversation" and neither content nor hash', () => {
-    const out = build({ contextType: 'brief', roots: CODEBASE_ROOTS, brief: brief('brief-2026-01-01.md') });
+    const out = build({ contextType: 'codebase_chat', roots: CODEBASE_ROOTS, brief: brief('brief-2026-01-01.md') });
     const b = block(out, 'current_brief');
     expect(b.split('\n')[0]).toBe('<current_brief path="brief-2026-01-01.md" origin="conversation">');
     expect(b).not.toContain('briefhash');
@@ -758,7 +791,7 @@ describe('M21 — the brief artifact blocks (2.1.121)', () => {
   it('[ac:ac-zawezenie-obejmujace-wbudowany-root-s] in a Codebase project, origin.roots with the base page root treats entities as the whole window; without it, only relevant ones', () => {
     const scoped = (roots: string[]) =>
       block(
-        build({ contextType: 'brief', roots: CODEBASE_ROOTS, brief: brief('b.md', { spec: 'my-spec', from: '0.1.0', to: '0.2.0', roots }) }),
+        build({ contextType: 'codebase_chat', roots: CODEBASE_ROOTS, brief: brief('b.md', { spec: 'my-spec', from: '0.1.0', to: '0.2.0', roots }) }),
         'brief_scope',
       );
     const withPages = scoped(['pages', 'adr']);
@@ -768,22 +801,46 @@ describe('M21 — the brief artifact blocks (2.1.121)', () => {
     const withoutPages = scoped(['adr']);
     expect(withoutPages).toContain('This scope does NOT include the base page root `pages`');
     // A whole-window brief emits no scope block.
-    expect(build({ contextType: 'brief', roots: CODEBASE_ROOTS, brief: brief('b.md', { spec: 'my-spec', from: '0.1.0', to: '0.2.0' }) })).not.toContain(
+    expect(build({ contextType: 'codebase_chat', roots: CODEBASE_ROOTS, brief: brief('b.md', { spec: 'my-spec', from: '0.1.0', to: '0.2.0' }) })).not.toContain(
       '<brief_scope',
     );
   });
 
   it('[entity:szablon-brief-tools-usage] the frontmatter line names origin and leaves implemented to whoever implemented the brief', () => {
-    const b = block(build({ contextType: 'brief', roots: CODEBASE_ROOTS, brief: null }), 'brief_tools_usage');
+    const b = block(
+      build({ contextType: 'codebase_chat', roots: CODEBASE_ROOTS, brief: null, mcpInventory: [{ name: 'brief-tools', tools: ['get_brief', 'update_brief'] }] }),
+      'brief_tools_usage',
+    );
     expect(b).toContain(
       '      * frontmatter is IMMUTABLE for you (type, origin, generated_at), and you never set `implemented` — that is a declaration made by whoever implemented the brief.',
     );
     expect(b).not.toContain('from_release');
     expect(b).not.toContain('release_diff.');
+    // 2.1.151 (M21 `i0w83n73`): the founding call, the list, and `title` refused once pinned.
+    expect(b).toContain('brief-tools is scoped automatically to the brief of THIS thread');
+    expect(b).toContain('  - Thread with no brief yet: your first update_brief FOUNDS one.');
+    expect(b).toContain('Without `title` → MISSING_TITLE, nothing is created. get_brief in such a thread → BRIEF_NOT_FOUND.');
+    expect(b).toContain('  - list_briefs — the briefs of this project, { path, title, origin?, implemented, generatedAt }, no content.');
+    expect(b).toContain('Once the thread has a brief, `title` is refused.');
+  });
+
+  it('[section:syy0wxra] <brief_tools_usage> stands only when the turn mounted brief-tools', () => {
+    const without = build({ contextType: 'codebase_chat', roots: CODEBASE_ROOTS, brief: null, mcpInventory: [{ name: 'code-tools', tools: ['get_code_file'] }] });
+    expect(without).not.toContain('<brief_tools_usage>');
+    const withBrief = build({
+      contextType: 'codebase_chat',
+      roots: CODEBASE_ROOTS,
+      brief: null,
+      mcpInventory: [
+        { name: 'code-tools', tools: ['get_code_file'] },
+        { name: 'brief-tools', tools: ['get_brief', 'update_brief'] },
+      ],
+    });
+    expect(withBrief).toContain('<brief_tools_usage>');
   });
 
   it('[ac:ac-prompt-watku-brief-zawiera-blok-proje] the brief composition opens like code_reader: interaction context, project, project type, then tooling', () => {
-    const out = build({ contextType: 'brief', roots: CODEBASE_ROOTS, projectType: 'codebase', brief: null, interactionRules: INTERACTION_RULES.brief });
+    const out = build({ contextType: 'codebase_chat', roots: CODEBASE_ROOTS, projectType: 'codebase', brief: null, interactionRules: INTERACTION_RULES.codebase_chat });
     const at = (tag: string) => out.search(new RegExp(`^<${tag}(?=[ >/])`, 'm'));
     expect(at('project_type')).toBeGreaterThan(-1);
     expect(at('interaction_context')).toBeLessThan(at('project'));

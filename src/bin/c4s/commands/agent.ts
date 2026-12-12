@@ -1,5 +1,5 @@
 import type { ParsedArgs } from '../args.js';
-import { optionalString, optionalStringList } from '../args.js';
+import { optionalString } from '../args.js';
 import { CliError, type CliErrorCode } from '../errors.js';
 import {
   AgentError,
@@ -23,11 +23,13 @@ import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registr
  *   c4s agent "<msg>" --ct patch --patch <path>  # new patch thread on an existing patch (2.1.74)
  *   c4s agent "<msg>" --ct ask                 # an `ask` thread opened directly (not a consultation)
  *   c4s agent "<msg>" --ct <value>             # any value of the project's context-type registry
- *   c4s agent "<msg>" --ct brief --brief <path>       # attach-mode
- *   c4s agent "<msg>" --ct brief                      # create-mode, a brief without origin
- *   c4s agent "<msg>" --ct brief --spec <id> [--from <r>] --to <r> [--roots <r1,r2>]
- *                                                     # create-mode, origin in a window of that specification
+ *   c4s agent "<msg>" --brief <path>           # new codebase_chat thread on an existing brief (—ct not needed)
  *   c4s agent "<msg>" --thread <id>            # continue (—ct not needed)
+ *
+ * 2.1.151 (M11 `903b3fff`, `s1wqnvkb`): the command founds no artifact. A brief
+ * is founded by `c4s create-brief` (also with the heading only); `--ct brief` is
+ * a value of no registry, and the brief origin flags (`--spec`, `--from`,
+ * `--to`, `--roots`, `--suffix`) are refused here, before any server is addressed.
  *
  * The terse peer-consult shorthand lives in `ask.ts` (no `--ct`: the peer picks
  * its consultation value; output: 'final').
@@ -43,11 +45,20 @@ export async function runAgentCmd(args: ParsedArgs): Promise<void> {
   if (args.flags.has('ct') && ct === undefined) {
     throw new CliError('INVALID_ARGS', '--ct needs a value of the project registry (got an empty value)');
   }
+  // 2.1.151 — the brief origin flags belong to `c4s create-brief` only. They
+  // stay declared so the refusal can name the fix, rather than the generic
+  // unknown-flag listing.
+  const originFlags = ['spec', 'from', 'to', 'roots', 'suffix'].filter((f) => args.flags.has(f));
+  if (originFlags.length > 0) {
+    throw new CliError(
+      'INVALID_ARGS',
+      `${originFlags.map((f) => `--${f}`).join(', ')}: c4s agent founds no brief`,
+      'create the brief with c4s create-brief, then pass --brief <briefPath>',
+    );
+  }
   const briefPath = optionalString(args, 'brief');
-  // The mode predicate is now a single condition (`--brief` present → attach),
-  // so an EMPTY `--brief` would silently fall through to create-mode and mint a
-  // brief nobody asked for — exactly what `--brief "$UNSET_VAR"` produces in a
-  // script. Presence with no value is an argument error, not a create request.
+  // `--brief "$UNSET_VAR"` in a script: presence with no value is an argument
+  // error, never a fresh thread of the default value.
   if (args.flags.has('brief') && briefPath === undefined) {
     throw new CliError('INVALID_ARGS', '--brief needs a path (got an empty value)');
   }
@@ -65,15 +76,6 @@ export async function runAgentCmd(args: ParsedArgs): Promise<void> {
   const model = parseModelFlag(args);
   const project = args.project;
   const workspace = args.workspace;
-
-  // Create-mode flags (only meaningful for --ct brief); forwarded verbatim.
-  // 2.1.121: `--spec` gives the brief an origin; `--from`/`--to`/`--roots`
-  // belong to it (runAgent refuses them without `--spec`, and `--spec` without `--to`).
-  const specFlag = optionalString(args, 'spec');
-  const fromFlag = optionalString(args, 'from');
-  const toFlag = optionalString(args, 'to');
-  const rootsFlag = optionalStringList(args, 'roots');
-  const suffixFlag = optionalString(args, 'suffix');
 
   if (patchPath !== undefined) {
     // 2.1.74 — `--patch` founds a NEW patch thread on an existing patch: it is
@@ -124,6 +126,24 @@ export async function runAgentCmd(args: ParsedArgs): Promise<void> {
         `--plan opens a thread of the default value (chat); --ct ${ct} does not go with it`,
       );
     }
+  } else if (briefPath !== undefined) {
+    // 2.1.151 (cli-command `agent`): `--brief` works only in a project with
+    // briefs, whose default value is `codebase_chat` — the only `--ct` that goes
+    // with it. The CLI reads no project type: elsewhere the attach has no route
+    // and ends `NOT_FOUND`. `runAgent` re-checks.
+    if (threadId) {
+      throw new CliError(
+        'INVALID_ARGS',
+        '--brief does not go with --thread; continue a brief thread with c4s agent "<msg>" --thread <id>',
+      );
+    }
+    if (ct !== undefined && ct !== 'codebase_chat') {
+      throw new CliError(
+        'INVALID_ARGS',
+        `--brief opens a thread of the default value (codebase_chat); --ct ${ct} does not go with it`,
+        'drop --ct; the brief thread runs in the default value',
+      );
+    }
   } else if (!threadId) {
     // Early CLI-level validation (livelier hints) ograniczona do samego `--ct`.
     // Predykat trybu (attach vs create) ORAZ mapowanie flag okna na cialo
@@ -140,9 +160,16 @@ export async function runAgentCmd(args: ParsedArgs): Promise<void> {
         'pass --patch <path>',
       );
     }
+    if (ct === 'brief') {
+      throw new CliError(
+        'INVALID_ARGS',
+        "--ct brief is not a value of any project's registry",
+        'create the brief with c4s create-brief, then pass --brief <briefPath>',
+      );
+    }
   }
 
-  let result: { threadId: string; answer: string; briefPath?: string; messages?: AgentMessage[] };
+  let result: { threadId: string; answer: string; messages?: AgentMessage[] };
   try {
     result = await runAgent({
       message,
@@ -154,12 +181,6 @@ export async function runAgentCmd(args: ParsedArgs): Promise<void> {
       briefPath,
       planPath,
       patchPath,
-      // Create-payload przekazywany plasko, dokladnie tak jak `effort`.
-      specProjectId: specFlag,
-      fromReleaseName: fromFlag,
-      toReleaseName: toFlag,
-      roots: rootsFlag,
-      suffix: suffixFlag,
       effort,
       model,
       output: 'full',
@@ -179,9 +200,6 @@ export async function runAgentCmd(args: ParsedArgs): Promise<void> {
       process.stdout.write(formatMessage(m) + '\n');
     }
     process.stdout.write('\n' + result.answer + '\n');
-    if (result.briefPath) {
-      process.stdout.write(`brief: ${result.briefPath}\n`);
-    }
     process.stderr.write(
       `thread: ${result.threadId} (continue: c4s agent "..." --thread ${result.threadId})\n`,
     );
@@ -191,7 +209,6 @@ export async function runAgentCmd(args: ParsedArgs): Promise<void> {
         {
           threadId: result.threadId,
           answer: result.answer,
-          briefPath: result.briefPath,
           messages: result.messages ?? [],
         },
         null,
@@ -235,13 +252,7 @@ export const agentCommand: CliCommandContribution = {
     'RESUME_CONFIG_LOCKED',
     'INVALID_ARGS',
     'VALIDATION',
-    'BRIEF_NOT_FOUND',
-    'BRIEF_SAME_RELEASE',
-    'BRIEF_WINDOW_REVERSED',
-    'SPEC_PROJECT_NOT_DECLARED',
-    'SPEC_PROJECT_UNAVAILABLE',
-    'RELEASE_NOT_FOUND',
-    // 2.1.74 — `--plan` / `--patch` on an artifact that does not exist.
+    // `--brief` / `--plan` / `--patch` on an artifact that does not exist.
     'NOT_FOUND',
   ],
   handler: runAgentCmd,

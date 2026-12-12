@@ -73,7 +73,7 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
     ]);
 
     // Empty listing: the frame stands, with the literal example slug.
-    const empty = block(build({ contextType: 'brief', brief: null, availableSkills: [] }));
+    const empty = block(build({ contextType: 'codebase_chat', brief: null, availableSkills: [] }));
     expect(empty).not.toContain('<skill ');
     expect(empty).toContain('load_skill_file("some-skill", "workflows/patch.md")');
   });
@@ -174,12 +174,13 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
         description: 'attached to brief threads',
         language: 'en',
         scope: 'contextual',
-        contextTypes: ['brief'],
+        contextTypes: ['codebase_chat'],
         content: 'body',
       });
       const resolver = new SkillResolver(registry, tmp);
 
-      expect([...KNOWN_CONTEXT_TYPES].sort()).toEqual(['ask', 'brief', 'brief_implementation', 'chat', 'code_reader', 'patch', 'workflow_editor']);
+      // 2.1.151 (M74 `t6h0l0p3`): `codebase_chat` replaces the retired `brief`.
+      expect([...KNOWN_CONTEXT_TYPES].sort()).toEqual(['ask', 'brief_implementation', 'chat', 'code_reader', 'codebase_chat', 'patch', 'workflow_editor']);
       for (const contextType of KNOWN_CONTEXT_TYPES) {
         const { listing } = resolver.resolveForContext(contextType);
         if (!pluginReached(contextType)) {
@@ -193,7 +194,7 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
           expect(out, contextType).toContain(`<skill slug="${entry.slug}" description="${entry.description}"`);
         }
         expect(out, contextType).toContain('description="attached to all four"');
-        if (contextType === 'brief') expect(out).toContain('description="attached to brief threads"');
+        if (contextType === 'codebase_chat') expect(out).toContain('description="attached to brief threads"');
         else expect(out, contextType).not.toContain('brief-only');
         // …and the channel rule: never Skill(), never Read.
         expect(out, contextType).toContain(

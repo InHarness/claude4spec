@@ -182,11 +182,12 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
   describe('reach of a contribution', () => {
     it('[ac:ac-plugin-wnoszacy-contributes-skills-ze] a plugin skill with scope contextual and no contextTypes is an <available_skills> row in every value of the project registry that belongs to the ContextType set of the plugin\'s declared Host API version', () => {
       const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
-      // Declared set narrower than the full registry: chat + brief.
-      fanned(registry, [{ skill: contextual('scoped-by-version'), declaredContextTypes: ['chat', 'brief'] }]);
+      // Declared set narrower than the full registry: chat + ask (2.1.151: `brief` is retired, and
+      // its successor `codebase_chat` needs `code-root`, which neither registry has).
+      fanned(registry, [{ skill: contextual('scoped-by-version'), declaredContextTypes: ['chat', 'ask'] }]);
       const expected: Record<string, ChatContextType[]> = {
-        'spec project (every capability but code-root)': ['chat', 'brief'],
-        'project without briefs': ['chat'],
+        'spec project (every capability but code-root)': ['chat', 'ask'],
+        'project without briefs': ['chat', 'ask'],
       };
       for (const { name, values } of REGISTRIES) {
         const resolver = new SkillResolver(registry, tmp, values);
@@ -200,7 +201,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
 
     it('[ac:ac-plugin-wnoszacy-trzy-pozycje-ze-scope-2] a plugin without contextTypes adds all three rows in every value of the project registry that belongs to its declared Host API set', () => {
       const registry = SkillRegistry.load([userRoot], { rescanTtlMs: 0 });
-      const declared: ChatContextType[] = ['chat', 'brief', 'ask'];
+      const declared: ChatContextType[] = ['chat', 'codebase_chat', 'ask'];
       fanned(
         registry,
         ['one', 'two', 'three'].map((slug) => ({ skill: contextual(slug), declaredContextTypes: declared })),
@@ -221,13 +222,13 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
     it('[ac:ac-wklad-contributes-skills-z-contexttyp] a contributes.skills[] entry with a non-empty contextTypes is an <available_skills> row only in threads of the values it names', () => {
       const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
       fanned(registry, [
-        { skill: contextual('named', { contextTypes: ['brief', 'ask'] }), declaredContextTypes: ['chat', 'brief', 'patch', 'ask'] },
+        { skill: contextual('named', { contextTypes: ['codebase_chat', 'ask'] }), declaredContextTypes: ['chat', 'codebase_chat', 'patch', 'ask'] },
       ]);
       for (const { name, values } of REGISTRIES) {
         const resolver = new SkillResolver(registry, tmp, values);
         for (const contextType of resolver.contextTypes) {
           const listed = availableSkills(turnPrompt(resolver, tmp, contextType)).includes('<skill slug="named"');
-          expect(listed, `${name}/${contextType}`).toBe(contextType === 'brief' || contextType === 'ask');
+          expect(listed, `${name}/${contextType}`).toBe(contextType === 'codebase_chat' || contextType === 'ask');
         }
         // A named value the project registry lacks (`brief` without `briefs`) gives no row and no error.
         expect(() => resolver.resolveForContext('chat')).not.toThrow();
@@ -249,6 +250,20 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
           expect(block.includes('local-chat-only'), `${name}/${contextType}`).toBe(contextType === 'chat');
         }
       }
+    });
+
+    it('[ac:ac-blok-available-skills-w-turze-codebas] the <available_skills> block of a codebase_chat turn lists a project skill without contextTypes', () => {
+      const skillsRoot = path.join(tmp, '.claude4spec', 'skills');
+      writePackage(skillsRoot, 'local-procedure', 'scope: contextual\n');
+      writePackage(skillsRoot, 'local-chat-only', 'scope: contextual\ncontextTypes: [chat]\n');
+      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      registry.registerSource(new ProjectRootedSkillSource(skillsRoot));
+      // The rows of a Codebase project's registry (2.1.151, M74).
+      const codebase: ChatContextType[] = ['codebase_chat', 'code_reader', 'brief_implementation'];
+      const resolver = new SkillResolver(registry, tmp, codebase);
+      const block = availableSkills(turnPrompt(resolver, tmp, 'codebase_chat'));
+      expect(block).toContain('<skill slug="local-procedure" description="about local-procedure" origin="project-rooted"/>');
+      expect(block).not.toContain('local-chat-only');
     });
   });
 

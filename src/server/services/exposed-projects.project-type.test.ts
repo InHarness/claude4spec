@@ -298,8 +298,8 @@ describe('skill.contextTypes against the project registry (M52 wqvq1esb, 1osy2o5
     expect(got.body.skill.contextTypes).toBeUndefined();
     expect(STATIC_FIELD_REGISTRY.get('skill.contextTypes')?.default).toBe('all values of the project context type registry');
 
-    // `brief` is a Host API value, but not one of this project's registry.
-    const outside = await request(app).patch('/config').send({ skill: { contextTypes: ['chat', 'brief'] } });
+    // `codebase_chat` is a registry value (of a Codebase project), but not one of this project's registry.
+    const outside = await request(app).patch('/config').send({ skill: { contextTypes: ['chat', 'codebase_chat'] } });
     expect(outside.status).toBe(400);
     expect(JSON.stringify(outside.body)).toContain('expected one of chat, ask');
     expect(normalizeSkillConfig(readConfig(cwd)).contextTypes).toBeUndefined();

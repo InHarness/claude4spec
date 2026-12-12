@@ -46,7 +46,7 @@ describe('M37 core — list_skills / load_skill_file', () => {
     return dir;
   }
 
-  function addPluginContextual(registry: SkillRegistry, slug: string, contextTypes?: Array<'chat' | 'brief' | 'patch' | 'ask'>) {
+  function addPluginContextual(registry: SkillRegistry, slug: string, contextTypes?: Array<'chat' | 'patch' | 'ask' | 'codebase_chat'>) {
     registry.addPluginSkill({
       slug,
       title: slug,
@@ -87,7 +87,7 @@ describe('M37 core — list_skills / load_skill_file', () => {
     it('[ac:ac-list-skills-wywolane-bez-contexttype] without contextType returns the whole registry — every contextual skill, whatever its reach', () => {
       const registry = SkillRegistry.load([userRoot], { rescanTtlMs: 0 });
       addPluginContextual(registry, 'everywhere');
-      addPluginContextual(registry, 'brief-only', ['brief']);
+      addPluginContextual(registry, 'brief-only', ['codebase_chat']);
       addPluginContextual(registry, 'chat-only', ['chat']);
       const resolver = new SkillResolver(registry, tmp);
 
@@ -97,8 +97,8 @@ describe('M37 core — list_skills / load_skill_file', () => {
 
       // A context type narrows it to the resolver's set — the same answer the turn's
       // `<available_skills>` block is built from.
-      expect(listSkills(resolver, 'brief').listing.map((s) => s.slug)).toEqual(['everywhere', 'brief-only']);
-      expect(listSkills(resolver, 'brief').listing).toEqual(resolver.resolveForContext('brief').listing);
+      expect(listSkills(resolver, 'codebase_chat').listing.map((s) => s.slug)).toEqual(['everywhere', 'brief-only']);
+      expect(listSkills(resolver, 'codebase_chat').listing).toEqual(resolver.resolveForContext('codebase_chat').listing);
     });
 
     it('[ac:ac-list-skills-z-contexttype-spoza-enume] refuses a contextType outside the enumeration with INVALID_ARGUMENT', () => {
@@ -111,7 +111,7 @@ describe('M37 core — list_skills / load_skill_file', () => {
     it('[ac:ac-komunikat-odmowy-list-skills-przy-con] names every legal value in the refusal', () => {
       const resolver = new SkillResolver(SkillRegistry.load([]), tmp);
       const err = refusal(() => listSkills(resolver, 'breif'));
-      expect(KNOWN_CONTEXT_TYPES).toEqual(['chat', 'brief', 'patch', 'ask', 'code_reader', 'brief_implementation', 'workflow_editor']);
+      expect(KNOWN_CONTEXT_TYPES).toEqual(['chat', 'codebase_chat', 'patch', 'ask', 'code_reader', 'brief_implementation', 'workflow_editor']);
       for (const legal of KNOWN_CONTEXT_TYPES) expect(err.message).toContain(legal);
     });
 

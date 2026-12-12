@@ -8,9 +8,9 @@ import type { ChatContextType, ChatPlanPosture } from '../../../shared/entities.
 import { DomainError } from '../tags.js';
 import type { OperationClass } from '../../operations/catalog.js';
 import { ASK_ROW } from './rows/ask.js';
-import { BRIEF_ROW } from './rows/brief.js';
 import { CHAT_ROW } from './rows/chat.js';
 import { CODE_READER_ROW } from './rows/code-reader.js';
+import { CODEBASE_CHAT_ROW } from './rows/codebase-chat.js';
 import { BRIEF_IMPLEMENTATION_ROW } from './rows/brief-implementation.js';
 import { PATCH_ROW } from './rows/patch.js';
 import { WORKFLOW_EDITOR_ROW } from './rows/workflow-editor.js';
@@ -19,13 +19,18 @@ import { rowRequiredCapabilities, type ContextTypeRow, type KeepableGroup } from
 /** All operation classes the host catalog knows (M43 `l3route0`) — what `Klasy operacji: wszystkie` stands for. */
 const ALL_OPERATION_CLASSES: readonly OperationClass[] = ['read', 'write', 'brief', 'plan', 'turn', 'peer'];
 
-/** The consultation server (M11): a value with `Wejście: konsultacja` must not name it. */
+/**
+ * The consultation server (M11). 2.1.151 (M74 `t6h0l0p3`, M44 `3f5ej79s`): a value
+ * with `Wejście: konsultacja` may name it (`codebase_chat` does); a consultation
+ * chain is blocked by the peer-turn profile gate, which cuts the `peer` class.
+ */
 export const CONSULTATION_SERVER = 'c4s-tools';
 
 /** The contributed rows, in registry order. */
 export const CONTEXT_TYPE_ROWS: readonly ContextTypeRow[] = [
   CHAT_ROW,
-  BRIEF_ROW,
+  // 2.1.151 (M44 `3f5ej79s`, M74 `t6h0l0p3`): `codebase_chat` replaces the retired `brief`.
+  CODEBASE_CHAT_ROW,
   PATCH_ROW,
   ASK_ROW,
   CODE_READER_ROW,
@@ -111,16 +116,22 @@ export function rowOperationClasses(row: ContextTypeRow): ReadonlySet<OperationC
   return new Set(row.operationClasses === 'all' ? ALL_OPERATION_CLASSES : row.operationClasses);
 }
 
-/** 2.1.96 (M44 `3f5ej79s`) — what a peer turn's `Klasy operacji` are narrowed to: a consultation answers, it does not write. */
-export const PEER_TURN_OPERATION_CLASSES: readonly OperationClass[] = ['read', 'plan'];
+/**
+ * 2.1.96 (M44 `3f5ej79s`) — what a peer turn's `Klasy operacji` are narrowed to: a
+ * consultation answers, it does not write the project. 2.1.151: + `brief` — an
+ * artifact-proposal (plan, brief) is not a write of the project, nobody applies it
+ * without the user.
+ */
+export const PEER_TURN_OPERATION_CLASSES: readonly OperationClass[] = ['read', 'plan', 'brief'];
 
 /**
  * 2.1.96 (M44 `3f5ej79s`, `uovohiu4`) — the classes the profile gate admits in ONE
  * turn. Outside a peer turn: the row's `Klasy operacji`. In a peer turn (a turn of
  * a thread founded as a consultation thread, M05 `6vum1iqz` — the registry reads
  * the thread's origin, not its value) the row's classes are narrowed, beyond the
- * row's declaration, to their intersection with {`read`, `plan`}. The narrowing
- * adds nothing: a row without `plan` does not get it in a peer turn.
+ * row's declaration, to their intersection with {`read`, `plan`, `brief`}. The
+ * narrowing adds nothing: a row without `plan` or `brief` does not get it in a peer
+ * turn, and it cuts `peer`, so a peer turn consults no further peer.
  */
 export function turnOperationClasses(
   row: ContextTypeRow,
@@ -251,8 +262,8 @@ export class ContextTypeRegistryError extends Error {
 /**
  * M44 `8rnqx0vu` — the start-up check. For the capability set of every project
  * type: exactly one value with `default`; at most one with `consultation`; that
- * one does not name the consultation server and has a pinned or unavailable
- * posture (2.1.96: its `Klasy operacji` are no longer checked here — the peer-turn
+ * one has a pinned or unavailable posture (2.1.151: it may name the consultation
+ * server — the peer-turn profile gate cuts `peer`) (2.1.96: its `Klasy operacji` are no longer checked here — the peer-turn
  * profile gate narrows them at run time); every `own` composition names an existing
  * recipe; a value whose `Subagent` is not `—` keeps the `delegation` group in
  * its `Grupy wbudowane`, and a value with `Subagent: —` does not keep it
@@ -293,13 +304,11 @@ export function validateContextTypeRegistry(
     }
     // 2.1.96: no check of the consultation value's `Klasy operacji` — a peer turn's
     // classes are narrowed at run time by the profile gate (`turnOperationClasses`).
+    // 2.1.151 (M74 `t6h0l0p3`): a consultation value MAY name the consultation
+    // server (`codebase_chat` does, for its turns outside a peer turn) — the peer-turn
+    // profile gate cuts `peer`, which is the one blocking mechanism of a consultation
+    // chain (M44 `3f5ej79s`). What the check keeps is the posture.
     for (const row of consultations) {
-      if (row.servers.includes(CONSULTATION_SERVER)) {
-        throw new ContextTypeRegistryError(
-          type.slug,
-          `consultation value "${row.value}" names the consultation server ${CONSULTATION_SERVER}`,
-        );
-      }
       if (row.posture.kind === 'follow-thread') {
         throw new ContextTypeRegistryError(
           type.slug,

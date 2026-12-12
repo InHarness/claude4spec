@@ -3,23 +3,20 @@ import { parseArgs } from '../args.js';
 import { runAgentCmd } from './agent.js';
 
 /**
- * 0.2.64 — the create/attach predicate is a single condition (`--brief` present
- * → attach). That makes an EMPTY `--brief` dangerous in a way it never was
- * before: it used to land on the "neither attach nor create" error, and would
- * now fall through to create-mode and mint a brief. `--brief "$UNSET_VAR"` is
- * exactly the shape the skills use to pass a path between steps.
+ * `--brief "$UNSET_VAR"` is exactly the shape the skills use to pass a path
+ * between steps: an EMPTY `--brief` is an argument error, never a fresh thread.
  */
-describe('c4s agent — an empty --brief is an argument error, not a create request', () => {
+describe('c4s agent — an empty --brief is an argument error', () => {
   const run = (argv: string[]) => runAgentCmd(parseArgs(argv));
 
   it('rejects --brief with an empty value before any server discovery', async () => {
-    await expect(run(['agent', 'msg', '--ct', 'brief', '--brief', ''])).rejects.toThrow(
+    await expect(run(['agent', 'msg', '--brief', ''])).rejects.toThrow(
       /--brief needs a path/,
     );
   });
 
   it('rejects a valueless --brief (parsed as a boolean flag) — INVALID_ARGS by the argv rule (2.1.23)', async () => {
-    await expect(run(['agent', 'msg', '--ct', 'brief', '--brief'])).rejects.toMatchObject({
+    await expect(run(['agent', 'msg', '--brief'])).rejects.toMatchObject({
       code: 'INVALID_ARGS',
       message: expect.stringMatching(/--brief requires a value/),
     });
@@ -197,8 +194,9 @@ describe('c4s agent --ct patch --patch — the command surface', () => {
  * 2.1.88 (M11 `m11dcore`) — `--ct` takes any value of the project's registry:
  * the command holds no closed enumeration, the server's create-thread route
  * decides, and a refused value comes back as INVALID_ARGS. A value with
- * `Wejście: —` needs its artifact route: `--ct brief` without `--brief` creates a
- * brief, `--ct patch` needs `--patch`.
+ * `Wejście: —` needs its artifact route: `--ct patch` needs `--patch`. 2.1.151:
+ * `brief` is in no registry; `--brief <path>` opens a `codebase_chat` thread on
+ * an existing brief, and the brief origin flags belong to `c4s create-brief`.
  */
 describe('c4s agent --ct — any value of the project registry (2.1.88)', () => {
   const run = (argv: string[]) => runAgentCmd(parseArgs(argv));
@@ -218,8 +216,8 @@ describe('c4s agent --ct — any value of the project registry (2.1.88)', () => 
         calls.push({ url: String(url), body });
         const reply = (status: number, b: unknown) => ({ status, ok: status < 300, json: async () => b });
         if (String(url).endsWith('/config')) return reply(200, { name: 'peer', $schemaVersion: 4, configHash: 'sha256:test', roots: [], writingStyle: null, onboarding: {} });
-        if (String(url).endsWith('/briefs')) {
-          return reply(201, { data: { path: 'current-brief.md', threads: [{ id: 'T-brief' }] } });
+        if (String(url).endsWith('/threads') && String(url).includes('/artifacts/brief/')) {
+          return reply(201, { data: { threadId: 'T-brief' } });
         }
         if (String(url).endsWith('/threads')) {
           const ct = body?.context_type;
@@ -235,70 +233,73 @@ describe('c4s agent --ct — any value of the project registry (2.1.88)', () => 
     return calls;
   }
 
-  it('[ac:ac-predykat-trybu-create-dla-ct-brief-cr] `c4s agent "<msg>" --ct brief` with neither --brief nor --spec creates a new brief without origin', async () => {
-    const calls = stubPeer(['chat', 'ask']);
-    await run(['agent', 'msg', '--ct', 'brief', ...SERVER]);
-    const create = calls.find((c) => c.url.endsWith('/briefs'));
-    // 2.1.121: no `--spec` = a brief from a conversation, no origin on the wire.
-    expect(create?.body).toEqual({});
-    // The turn runs in the new brief's thread; no attach, no generic thread.
-    expect(calls.some((c) => c.url.endsWith('/threads/T-brief/ask'))).toBe(true);
-    expect(calls.some((c) => c.url.endsWith('/threads'))).toBe(false);
-  });
-
-  it('[entity:cli-command/agent] `--ct brief --spec <id> --to <r>` sends the origin; `--from`/`--to`/`--roots` without `--spec` and `--spec` without `--to` are INVALID_ARGS before any request', async () => {
-    const calls = stubPeer(['chat', 'ask']);
-    await run(['agent', 'msg', '--ct', 'brief', '--spec', 'shop-spec', '--to', 'r2', '--roots', 'docs', ...SERVER]);
-    expect(calls.find((c) => c.url.endsWith('/briefs'))?.body).toEqual({
-      origin: { specProjectId: 'shop-spec', fromReleaseName: null, toReleaseName: 'r2', roots: ['docs'] },
+  it('[ac:ac-c4s-agent-msg-ct-brief-w-projekcie-sp] `c4s agent "<msg>" --ct brief` ends with INVALID_ARGS in every project — `brief` is in no registry; no request', async () => {
+    const calls = stubPeer(['chat', 'ask', 'codebase_chat']);
+    await expect(run(['agent', 'msg', '--ct', 'brief', ...SERVER])).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+      hint: expect.stringMatching(/c4s create-brief/),
     });
-    const before = calls.length;
-    for (const argv of [
-      ['agent', 'msg', '--ct', 'brief', '--from', 'r1', ...SERVER],
-      ['agent', 'msg', '--ct', 'brief', '--to', 'r2', ...SERVER],
-      ['agent', 'msg', '--ct', 'brief', '--roots', 'docs', ...SERVER],
-      ['agent', 'msg', '--ct', 'brief', '--spec', 'shop-spec', ...SERVER],
-    ]) {
-      await expect(run(argv), argv.join(' ')).rejects.toMatchObject({ code: 'INVALID_ARGS' });
-    }
-    expect(calls).toHaveLength(before);
+    expect(calls).toHaveLength(0);
   });
 
-  it('[ac:ac-c4s-agent-msg-ct-brief-from-release-b] `c4s agent "<msg>" --ct brief --from <release>` without `--spec` ends with INVALID_ARGS, before any request', async () => {
-    const calls = stubPeer(['chat', 'ask']);
-    await expect(run(['agent', 'msg', '--ct', 'brief', '--from', 'r1', ...SERVER])).rejects.toMatchObject({
+  it.each([
+    [['--spec', 'shop-spec', '--to', 'r2']],
+    [['--from', 'r1']],
+    [['--to', 'r2']],
+    [['--roots', 'docs']],
+    [['--suffix', 's']],
+    [['--ct', 'brief', '--spec', 'shop-spec', '--to', 'r2', '--roots', 'docs']],
+    [['--brief', 'b.md', '--suffix', 's']],
+  ])('[ac:ac-create-mode-ct-brief-source-spoza] `c4s agent` with the brief origin flags %o → INVALID_ARGS before any request', async (extra) => {
+    const calls = stubPeer(['chat', 'ask', 'codebase_chat']);
+    await expect(run(['agent', 'msg', ...extra, ...SERVER])).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+      hint: 'create the brief with c4s create-brief, then pass --brief <briefPath>',
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('[ac:ac-attach-mode-c4s-agent-msg-ct-bri] `c4s agent "<msg>" --brief <path>` without --ct attaches a thread on the brief, then runs the turn on it', async () => {
+    const calls = stubPeer(['codebase_chat']);
+    await run(['agent', 'msg', '--brief', 'drift.md', ...SERVER]);
+    const attachIdx = calls.findIndex((c) => /\/api\/projects\/peer\/artifacts\/brief\/drift\.md\/threads$/.test(c.url));
+    const askIdx = calls.findIndex((c) => c.url.endsWith('/threads/T-brief/ask'));
+    expect(attachIdx).toBeGreaterThan(0);
+    expect(askIdx).toBeGreaterThan(attachIdx);
+    // No brief is minted and no generic thread is founded.
+    expect(calls.some((c) => c.url.endsWith('/briefs'))).toBe(false);
+    expect(calls.some((c) => /\/api\/projects\/peer\/threads$/.test(c.url))).toBe(false);
+  });
+
+  it('[ac:ac-c4s-agent-msg-brief-claude4spec-brief] `--brief .claude4spec/briefs/<slug>.md` attaches the same brief as `--brief <slug>.md`', async () => {
+    const calls = stubPeer(['codebase_chat']);
+    await run(['agent', 'msg', '--brief', '.claude4spec/briefs/drift.md', ...SERVER]);
+    expect(calls.some((c) => /\/api\/projects\/peer\/artifacts\/brief\/drift\.md\/threads$/.test(c.url))).toBe(true);
+  });
+
+  it.each([['brief'], ['chat'], ['ask'], ['code_reader']])(
+    '[ac:ac-c4s-agent-msg-brief-path-razem-z-ct-i] `--brief <path>` with `--ct %s` (not the default value) → INVALID_ARGS, no request',
+    async (ct) => {
+      const calls = stubPeer(['codebase_chat']);
+      await expect(run(['agent', 'msg', '--brief', 'drift.md', '--ct', ct, ...SERVER])).rejects.toMatchObject({
+        code: 'INVALID_ARGS',
+      });
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  it('[entity:cli-command/agent] `--brief <path>` with `--thread` → INVALID_ARGS, no request', async () => {
+    const calls = stubPeer(['codebase_chat']);
+    await expect(run(['agent', 'msg', '--brief', 'drift.md', '--thread', 'T1', ...SERVER])).rejects.toMatchObject({
       code: 'INVALID_ARGS',
     });
     expect(calls).toHaveLength(0);
   });
 
-  it('[ac:ac-c4s-agent-msg-ct-brief-w-projekcie-sp] `c4s agent "<msg>" --ct brief` in a specification project ends with INVALID_ARGS — `brief` is outside its registry', async () => {
-    const calls: string[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        calls.push(String(url));
-        const reply = (status: number, b: unknown) => ({ status, ok: status < 300, json: async () => b });
-        if (String(url).endsWith('/config')) {
-          // A specification project: no `briefs` capability, so no brief route.
-          return reply(200, {
-            name: 'peer',
-            $schemaVersion: 4,
-            configHash: 'sha256:test',
-            roots: [],
-            writingStyle: null,
-            onboarding: {},
-            capabilities: ['pages', 'entities', 'multi-root'],
-          });
-        }
-        if (String(url).endsWith('/briefs')) return reply(404, { error: { code: 'NOT_FOUND', message: 'no such route' } });
-        return reply(200, { threadId: 'T', answer: 'done', messages: [] });
-      }),
-    );
-    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    await expect(run(['agent', 'msg', '--ct', 'brief', ...SERVER])).rejects.toMatchObject({ code: 'INVALID_ARGS' });
-    // No turn ran.
-    expect(calls.some((u) => u.endsWith('/ask'))).toBe(false);
+  it('[entity:cli-command/agent] `--brief <path>` with `--ct codebase_chat` (the default value) is accepted', async () => {
+    const calls = stubPeer(['codebase_chat']);
+    await run(['agent', 'msg', '--brief', 'drift.md', '--ct', 'codebase_chat', ...SERVER]);
+    expect(calls.some((c) => c.url.endsWith('/threads/T-brief/ask'))).toBe(true);
   });
 
   it('[entity:cli-command/agent] `--ct <value>` reaches the create-thread route with that value — no closed list in the command', async () => {
