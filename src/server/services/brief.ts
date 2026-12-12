@@ -114,15 +114,10 @@ export interface BriefCreateOpts {
   changedBy?: BriefChangedBy;
 }
 
-/** 0.1.69: extended createThreadForBrief signature — supports child banki. */
+/** 2.1.151 (M21 m21srvct, 47opytlw): the initial thread of a brief — top-level codebase_chat, no parent. */
 export interface BriefThreadForBriefOpts {
   path: string;
   name?: string | null;
-  /** 0.1.69 Transagents: mark the created thread as a hidden child banka. */
-  parentThreadId?: string | null;
-  spawnedByToolUseId?: string | null;
-  /** 0.2.30: generic thread posture, forwarded verbatim to `createThread`. */
-  planMode?: boolean;
 }
 
 export interface BriefUpdateContentOpts {
@@ -735,9 +730,6 @@ export class BriefService {
     const thread = this.deps.chatService.createThread(opts.name ?? `Brief edit: ${opts.path}`, {
       contextType: 'codebase_chat',
       briefPath: opts.path,
-      parentThreadId: opts.parentThreadId ?? null,
-      spawnedByToolUseId: opts.spawnedByToolUseId ?? null,
-      planMode: opts.planMode ?? false,
     });
     return { threadId: thread.id };
   }
