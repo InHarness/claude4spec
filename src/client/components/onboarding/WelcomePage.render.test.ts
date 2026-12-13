@@ -100,8 +100,8 @@ describe('welcome-page (/welcome)', () => {
     expect([...requests].sort()).toEqual(['/api/workspace', '/api/workspace/project-types']);
     expect(host.textContent).toContain('Welcome to claude4spec');
     expect(host.textContent).toContain('default');
-    const projectButtons = buttons().filter((b) => b.textContent?.includes('/work/'));
-    expect(projectButtons.map((b) => b.textContent)).toEqual(['Alpha/work/alphaSpecification', 'Beta/work/betaSpecification']);
+    const projectButtons = buttons().filter((b) => b.hasAttribute('data-project-type'));
+    expect(projectButtons.map((b) => b.textContent)).toEqual(['AlphaSpecification', 'BetaSpecification']);
     // Neutral: no project is marked (no check mark, no accent difference by cwd).
     expect(projectButtons[0]!.outerHTML.replace(/alpha|Alpha/g, 'x')).toBe(
       projectButtons[1]!.outerHTML.replace(/beta|Beta/g, 'x'),
@@ -148,7 +148,7 @@ describe('welcome-page (/welcome)', () => {
     };
     await render();
 
-    const rows = buttons().filter((b) => b.textContent?.includes('/work/'));
+    const rows = buttons().filter((b) => b.hasAttribute('data-project-type'));
     expect(rows).toHaveLength(2);
     // Same markup for both rows once name and directory are masked: no mark,
     // no accent, no selection state.
@@ -158,7 +158,27 @@ describe('welcome-page (/welcome)', () => {
       expect(row.getAttribute('aria-selected')).toBeNull();
     }
     // In the order of the projects of a type — the start directory's project is not moved up.
-    expect(rows.map((b) => b.textContent)).toEqual(['Alpha/work/alphaSpecification', 'Beta/work/betaSpecification']);
+    expect(rows.map((b) => b.textContent)).toEqual(['AlphaSpecification', 'BetaSpecification']);
+  });
+
+  it('[ac:ac-wiersz-projektu-na-liscie-welcome-nie] a project row on /welcome does not show the project directory', async () => {
+    workspace = {
+      name: 'default',
+      kind: 'registry',
+      lastOpenedProject: null,
+      projects: [
+        { id: 'alpha', name: 'Alpha', cwd: '/work/alpha', live: true, projectType: 'spec', projectTypeName: 'Specification' },
+        { id: 'future', name: 'Future', cwd: '/work/future', live: false, projectType: 'novel-kind', projectTypeName: null },
+      ],
+    };
+    await render();
+    const rows = buttons().filter((b) => b.hasAttribute('data-project-type'));
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.textContent).not.toContain('/work/');
+      expect(row.outerHTML).not.toContain('/work/');
+    }
+    expect(host.innerHTML).not.toContain('/work/');
   });
 
   it('[ac:ac-przycisk-add-project-to-workspace-na] the "Add project to workspace" button on /welcome navigates to /create-project', async () => {

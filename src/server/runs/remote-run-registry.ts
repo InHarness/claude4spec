@@ -100,6 +100,53 @@ export interface RemoteRunRegistry {
   listWindow(query: RemoteRunWindowQuery): RemoteRunRow[];
   /** 2.1.124: the number of rows in the registry, over all projects — the list's `total`. */
   count(): number;
+  /**
+   * 2.1.158 (M55 `1da8v4m7`, `fmkwqu3h`): the remembered final state of a
+   * Remote Run (`remote_run_outcome`), raw — the reader decides whether it can
+   * read it; `null` when none is stored.
+   */
+  getOutcome(runId: string): RemoteRunOutcomeRow | null;
+  /**
+   * 2.1.158 (`mvlrtwrl`): store a final state ONCE — never overwrites an
+   * existing row (two concurrent reads give one row), and never writes a row
+   * without a registry row. Returns whether a row was written.
+   */
+  insertOutcome(entry: RemoteRunOutcomeEntry): boolean;
+  /** 2.1.158 (`mvlrtwrl`): drop a stored final state the master cannot read. */
+  deleteOutcome(runId: string): void;
+}
+
+/** One stored final state as `remote_run_outcome` holds it — `handoff` is the report JSON, verbatim. */
+export interface RemoteRunOutcomeRow {
+  runId: string;
+  state: string;
+  outcome: string | null;
+  reason: string | null;
+  stopSignal: string | null;
+  handoff: string | null;
+  resultSha: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  deadline: string | null;
+  source: string;
+  createdAt: string;
+}
+
+/** What one outcome INSERT writes; an omitted or empty value is NULL. */
+export interface RemoteRunOutcomeEntry {
+  runId: string;
+  state: string;
+  outcome?: string | null;
+  reason?: string | null;
+  /** `deadline` or `cancel`; any other value is NULL. */
+  stopSignal?: string | null;
+  /** The handoff report JSON, verbatim. */
+  handoff?: string | null;
+  resultSha?: string | null;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  deadline?: string | null;
+  source: 'host' | 'record';
 }
 
 /** The window of {@link RemoteRunRegistry.listWindow}. */
@@ -197,6 +244,21 @@ interface DbRow {
   created_at: string;
 }
 
+interface OutcomeDbRow {
+  run_id: string;
+  state: string;
+  outcome: string | null;
+  reason: string | null;
+  stop_signal: string | null;
+  handoff: string | null;
+  result_sha: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  deadline: string | null;
+  source: string;
+  created_at: string;
+}
+
 function rowOf(row: DbRow): RemoteRunRow {
   return {
     runId: row.run_id,
@@ -288,6 +350,60 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
     count() {
       const row = db().prepare('SELECT COUNT(*) AS n FROM remote_run').get() as { n: number };
       return row.n;
+    },
+    getOutcome(runId) {
+      const row = db()
+        .prepare(
+          `SELECT run_id, state, outcome, reason, stop_signal, handoff, result_sha, started_at, finished_at, deadline, source, created_at
+           FROM remote_run_outcome WHERE run_id = ?`,
+        )
+        .get(runId) as OutcomeDbRow | undefined;
+      if (!row) return null;
+      return {
+        runId: row.run_id,
+        state: row.state,
+        outcome: row.outcome,
+        reason: row.reason,
+        stopSignal: row.stop_signal,
+        handoff: row.handoff,
+        resultSha: row.result_sha,
+        startedAt: row.started_at,
+        finishedAt: row.finished_at,
+        deadline: row.deadline,
+        source: row.source,
+        createdAt: row.created_at,
+      };
+    },
+    insertOutcome(entry) {
+      const stopSignal = entry.stopSignal === 'deadline' || entry.stopSignal === 'cancel' ? entry.stopSignal : null;
+      // INSERT only next to a registry row, never over an existing row (`mvlrtwrl`): no UPDATE, no upsert.
+      const info = db()
+        .prepare(
+          `INSERT INTO remote_run_outcome (run_id, state, outcome, reason, stop_signal, handoff, result_sha,
+             started_at, finished_at, deadline, source)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           WHERE EXISTS (SELECT 1 FROM remote_run WHERE run_id = ?)
+             AND NOT EXISTS (SELECT 1 FROM remote_run_outcome WHERE run_id = ?)`,
+        )
+        .run(
+          entry.runId,
+          entry.state,
+          orNull(entry.outcome),
+          orNull(entry.reason),
+          stopSignal,
+          orNull(entry.handoff),
+          orNull(entry.resultSha),
+          orNull(entry.startedAt),
+          orNull(entry.finishedAt),
+          orNull(entry.deadline),
+          entry.source,
+          entry.runId,
+          entry.runId,
+        );
+      return info.changes > 0;
+    },
+    deleteOutcome(runId) {
+      db().prepare('DELETE FROM remote_run_outcome WHERE run_id = ?').run(runId);
     },
   };
 }

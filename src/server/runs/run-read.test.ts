@@ -111,6 +111,8 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
   });
 
   const register = () => fx.registry.insert({ runId: RUN, hostId: HOST_ID });
+  /** 2.1.158: drop the stored final state, so the next read asks the source again (`1da8v4m7`). */
+  const forget = () => fx.registry.deleteOutcome(RUN);
 
   describe('the host answers', () => {
     it('[ac:ac-get-run-nie-zwraca-logow] get_run carries state, outcome, reason, handoff and resultRef from the host — no logs and no other runner field', async () => {
@@ -208,6 +210,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       const result = await getRun(deps, { runId: RUN });
       expect(result.outcome).toBe('failed');
       expect(result).not.toHaveProperty('reason');
+      forget();
       stub.reply = () => ({ status: 200, body: runBody({ outcome: 'aborted', reason: 'timeout', handoff: undefined }) });
       expect((await getRun(deps, { runId: RUN })).reason).toBe('timeout');
     });
@@ -223,6 +226,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect(result.reasonHint).toMatch(/new runId/);
 
       // The same from the Run record in git (the runner no longer knows the Run).
+      forget();
       stub.reply = () => apiError(404, 'run_not_found');
       await fx.pushRunRecord(RUN, record({ outcome: 'failed', reason: 'prepare-failed', handoff: undefined }));
       const fromRecord = await getRun(deps, { runId: RUN });
@@ -262,6 +266,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
         message: 'the plan p1.md is not in the plans root',
       });
 
+      forget();
       stub.reply = () => apiError(404, 'run_not_found');
       await fx.pushRunRecord(RUN, record({ outcome: 'failed', reason: 'handoff-failed', handoff: failedReport }));
       const fromRecord = await getRun(deps, { runId: RUN });
@@ -289,9 +294,11 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
         runState: 'waiting',
       });
 
+      forget();
       stub.reply = () => ({ status: 200, body: runBody({ handoff: { summary: 'S.', decisions: [], conflicts: [], commits: [], runState: '' } }) });
       expect((await getRun(deps, { runId: RUN })).handoff).not.toHaveProperty('runState');
 
+      forget();
       stub.reply = () => apiError(404, 'run_not_found');
       await fx.pushRunRecord(RUN, record({ outcome: 'partial', handoff: { ...report, runState: 'interrupted' } }));
       expect((await getRun(deps, { runId: RUN })).handoff).toMatchObject({ runState: 'interrupted' });
@@ -303,12 +310,15 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       const result = await getRun(deps, { runId: RUN });
       expect(result).toMatchObject({ source: 'host', outcome: 'partial', stopSignal: 'cancel' });
 
+      forget();
       stub.reply = () => ({ status: 200, body: runBody({ outcome: 'aborted', reason: 'timeout', stopSignal: 'deadline', handoff: undefined }) });
       expect((await getRun(deps, { runId: RUN })).stopSignal).toBe('deadline');
 
+      forget();
       stub.reply = () => ({ status: 200, body: runBody() });
       expect(await getRun(deps, { runId: RUN })).not.toHaveProperty('stopSignal');
 
+      forget();
       stub.reply = () => apiError(404, 'run_not_found');
       await fx.pushRunRecord(RUN, record({ outcome: 'partial', stopSignal: 'cancel' }));
       expect(await getRun(deps, { runId: RUN })).toMatchObject({ source: 'record', outcome: 'partial', stopSignal: 'cancel' });
@@ -332,11 +342,13 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect(prepare.reason).toBe('prepare-failed');
       expect(prepare.reasonHint).toBe(RUN_REASON_HINTS['prepare-failed']);
 
+      forget();
       stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason: 'agent-failed', handoff: undefined }) });
       const other = await getRun(deps, { runId: RUN });
       expect(other.reason).toBe('agent-failed');
       expect(other).not.toHaveProperty('reasonHint');
 
+      forget();
       stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason: 'quantum-flux', handoff: undefined }) });
       const unknown = await getRun(deps, { runId: RUN });
       expect(unknown).not.toHaveProperty('reason');
@@ -641,6 +653,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect(result.resultSha).toBe(sha);
       expect(result.shadow?.id).toBe(`${RUN}/work`);
 
+      forget();
       stub.reply = () => ({ status: 200, body: runBody({ state: 'running', outcome: undefined, handoff: undefined }) });
       expect(await getRun(deps, { runId: RUN })).not.toHaveProperty('resultSha');
     });
@@ -714,6 +727,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
     it('[entity:get-run] the other parent reasons go verbatim with their hints: parent-mismatch (again, with a new runId) and parent-recipe-modified (a new Run from the upstream)', async () => {
       register();
       for (const reason of ['parent-mismatch', 'parent-recipe-modified']) {
+        forget();
         stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason, handoff: undefined }) });
         const result = await getRun(deps, { runId: RUN });
         expect(result.reason).toBe(reason);
@@ -726,6 +740,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
     it('[entity:get-run] 2.1.116 (`361n2mqb`): `no-handoff`, `handoff-invalid` and `reserved-subject` go verbatim with the master\'s hint — `run-workflow` writes the result file', async () => {
       register();
       for (const reason of ['no-handoff', 'handoff-invalid', 'reserved-subject']) {
+        forget();
         stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason, handoff: undefined }) });
         const result = await getRun(deps, { runId: RUN });
         expect(result.reason).toBe(reason);
@@ -874,4 +889,117 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
     });
   });
 
+  describe('the stored final state (2.1.158, M55 1da8v4m7, remote_run_outcome)', () => {
+    const FORGOTTEN_SHA = 'f'.repeat(40);
+
+    it('[ac:ac-wiersz-remote-run-outcome-nie-zmienia] the first `finished` read stores the state once; a later read answers from it, asks no host and never changes the row', async () => {
+      register();
+      stub.reply = () => ({ status: 200, body: runBody() });
+      await getRun(deps, { runId: RUN });
+      const first = fx.registry.getOutcome(RUN);
+      expect(first).toMatchObject({
+        runId: RUN,
+        state: 'finished',
+        outcome: 'done',
+        reason: null,
+        stopSignal: null,
+        resultSha: null,
+        startedAt: '2026-10-30T10:00:02Z',
+        finishedAt: '2026-10-30T10:41:05Z',
+        deadline: '2026-10-30T11:30:02Z',
+        source: 'host',
+      });
+      expect(JSON.parse(first!.handoff!)).toEqual({ summary: 'Done.', decisions: ['d1'], conflicts: [], commits: ['abc'] });
+
+      stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason: 'agent-failed' }) });
+      const again = await getRun(deps, { runId: RUN });
+      expect(again).toMatchObject({ source: 'host', state: 'finished', outcome: 'done' });
+      expect(again).not.toHaveProperty('reason');
+      expect(stub.requests).toHaveLength(1);
+      expect(fx.registry.getOutcome(RUN)).toEqual(first);
+      // INSERT never overwrites an existing row.
+      expect(fx.registry.insertOutcome({ runId: RUN, state: 'finished', outcome: 'failed', source: 'record' })).toBe(false);
+      expect(fx.registry.getOutcome(RUN)).toEqual(first);
+    });
+
+    it('[entity:remote-run-outcome] a non-final state is not stored; a row is never written without a registry row', async () => {
+      register();
+      stub.reply = () => ({ status: 200, body: runBody({ state: 'running', outcome: undefined, handoff: undefined }) });
+      await getRun(deps, { runId: RUN });
+      expect(fx.registry.getOutcome(RUN)).toBeNull();
+      const OTHER = '01jb3k9x7q2m4n5p6r8s0t1v2x';
+      expect(fx.registry.insertOutcome({ runId: OTHER, state: 'finished', source: 'host' })).toBe(false);
+      expect(fx.registry.getOutcome(OTHER)).toBeNull();
+    });
+
+    it('[ac:ac-get-run-zwraca-zapamietany-stan-remot] get_run gives the stored state of a Remote Run the host and git no longer know; its shadow is a missing ref', async () => {
+      register();
+      fx.registry.insertOutcome({ runId: RUN, state: 'finished', outcome: 'done', resultSha: FORGOTTEN_SHA, source: 'host' });
+      stub.reply = () => apiError(404, 'run_not_found');
+      const result = await getRun(deps, { runId: RUN });
+      expect(result).toMatchObject({ runId: RUN, source: 'host', state: 'finished', outcome: 'done', resultSha: FORGOTTEN_SHA });
+      expect(result.shadow).toEqual({ id: `${RUN}/work`, visible: false, accepted: false, refMissing: true });
+      expect(stub.requests).toHaveLength(0);
+    });
+
+    it('[entity:get-run] get_run keeps the blocking fetch() before reading the shadow, even from the stored state', async () => {
+      register();
+      const sha = await fx.pushRunRecord(RUN, record(), { 'ws/app/pages/run.md': '# by the Run\n' });
+      fx.registry.insertOutcome({ runId: RUN, state: 'finished', outcome: 'done', resultSha: sha, source: 'host' });
+      const fetchSpy = vi.spyOn(fx.git, 'fetch');
+      const result = await getRun(deps, { runId: RUN });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(result.shadow).toEqual({ id: `${RUN}/work`, visible: true, accepted: false });
+      expect(stub.requests).toHaveLength(0);
+    });
+
+    it('[entity:get-run] a record found on the record path also stores the state, with source `record`', async () => {
+      register();
+      await fx.pushRunRecord(RUN, record(), { 'ws/app/pages/run.md': '# by the Run\n' });
+      stub.reply = () => apiError(404, 'run_not_found');
+      await getRun(deps, { runId: RUN });
+      expect(fx.registry.getOutcome(RUN)).toMatchObject({ state: 'finished', outcome: 'partial', source: 'record', deadline: null });
+      const again = await getRun(deps, { runId: RUN });
+      expect(again).toMatchObject({ source: 'record', outcome: 'partial' });
+      expect(again.shadow).toEqual({ id: `${RUN}/work`, visible: true, accepted: false });
+      expect(stub.requests).toHaveLength(1);
+    });
+
+    it('[entity:remote-run-outcome] a refused read stores nothing (RUN_RECORD_UNREADABLE on a record without a readable task)', async () => {
+      register();
+      await fx.pushRunRecord(RUN, record({ task: undefined }));
+      stub.reply = () => apiError(404, 'run_not_found');
+      expect((await refusal(getRun(deps, { runId: RUN }))).code).toBe('RUN_RECORD_UNREADABLE');
+      expect(fx.registry.getOutcome(RUN)).toBeNull();
+    });
+
+    it('[ac:ac-po-usunieciu-wiersza-remote-run-outco] an unreadable stored row is deleted and the read goes to the source as if nothing were stored', async () => {
+      register();
+      fx.registry.insertOutcome({ runId: RUN, state: 'finished', outcome: 'failed', handoff: '{not json', source: 'host' });
+      stub.reply = () => ({ status: 200, body: runBody() });
+      const result = await getRun(deps, { runId: RUN });
+      expect(result).toMatchObject({ source: 'host', outcome: 'done' });
+      expect(stub.requests).toHaveLength(1);
+      // The read that went to the source stored its answer afresh.
+      expect(fx.registry.getOutcome(RUN)).toMatchObject({ outcome: 'done', source: 'host' });
+      fx.registry.deleteOutcome(RUN);
+      expect(await getRun(deps, { runId: RUN })).toMatchObject({ source: 'host', state: 'finished', outcome: 'done' });
+    });
+
+    it('[ac:ac-get-run-przy-run-not-found-bez-rekord] without a stored state, run_not_found without a record refuses RUN_UNTRACEABLE with the 2.1.158 wording', async () => {
+      register();
+      stub.reply = () => apiError(404, 'run_not_found');
+      const err = await refusal(getRun(deps, { runId: RUN }));
+      expect(err.code).toBe('RUN_UNTRACEABLE');
+      expect(err.message).toContain('a master nie zapamiętał jego stanu końcowego');
+    });
+
+    it('[ac:ac-get-run-przy-404-not-found-bez-rekord] without a stored state, 404 not_found without a record refuses RUN_HOST_WITHOUT_RUNS; with one it answers from it', async () => {
+      register();
+      stub.reply = () => apiError(404, 'not_found');
+      expect((await refusal(getRun(deps, { runId: RUN }))).code).toBe('RUN_HOST_WITHOUT_RUNS');
+      fx.registry.insertOutcome({ runId: RUN, state: 'finished', outcome: 'cancelled', stopSignal: 'cancel', source: 'host' });
+      expect(await getRun(deps, { runId: RUN })).toMatchObject({ source: 'host', outcome: 'cancelled', stopSignal: 'cancel', shadow: null });
+    });
+  });
 });

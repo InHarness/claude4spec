@@ -230,7 +230,8 @@ describe('M17 multi-project shadow acceptance (2.1.121)', () => {
       expect(r.release).not.toHaveProperty('gitSync');
     }
     expect(body.gitSync).toMatchObject({ status: 'committed' });
-    expect(body.gitPush).toBeNull();
+    // 2.1.158 (M28 sw1u84nn): the push follows the committed merge commit; the branch has no upstream.
+    expect(body.gitPush).toEqual({ status: 'no-upstream' });
     // Each project suppressed and labelled its OWN shadow path, on its own runtime, once.
     expect(a.suppressed).toEqual([[path.join(a.pagesDir, 'x.md')]]);
     expect(b.suppressed).toEqual([[path.join(b.pagesDir, 'y.md')]]);

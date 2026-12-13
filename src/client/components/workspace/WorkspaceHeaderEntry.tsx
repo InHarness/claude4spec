@@ -10,6 +10,8 @@ import { useWorkspace } from '../../hooks/useWorkspace.js';
  * the last opened project belongs to the workspace: the server answers
  * `lastOpenedProject: null` otherwise, and an id missing from the listing is
  * not offered either. The project route keeps the switcher (ASSUMPTION:dev-0701).
+ * 2.1.158: the entry shows the project's name and never its directory, not
+ * even in a tooltip.
  */
 export function WorkspaceHeaderEntry() {
   const { data: workspace } = useWorkspace();
@@ -40,7 +42,6 @@ export function WorkspaceHeaderEntry() {
           href={`/p/${lastOpened.id}/`}
           className="min-w-0 inline-flex items-center gap-1 text-[12px] truncate hover:underline"
           style={{ color: 'var(--c-muted)' }}
-          title={lastOpened.cwd}
         >
           <span className="truncate">Last opened: {lastOpened.name}</span>
           <ArrowRight size={12} style={{ flexShrink: 0 }} />

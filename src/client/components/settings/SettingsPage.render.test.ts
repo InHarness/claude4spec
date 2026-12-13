@@ -46,10 +46,6 @@ const CONFIG = {
     disableDirectFilesystemAccess: true,
     pathScopeStrength: 'none',
   },
-  // 2.1.131 (M28 4cp5vqa6): the `#git` card binds only `git.syncPushOnRelease`.
-  git: {
-    syncPushOnRelease: false,
-  },
   $schemaVersion: 4,
   configHash: 'h',
 } as unknown as ConfigResponse;

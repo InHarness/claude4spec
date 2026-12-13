@@ -78,6 +78,16 @@ describe('workspace route header entry (M31 m31l5001)', () => {
     expect(link!.getAttribute('target')).toBeNull();
   });
 
+  it('[ac:ac-wejscie-ostatnio-otwarty-projekt-w-pa] the "last opened project" entry does not show the project directory, not even in a tooltip', async () => {
+    workspace = { name: 'team-ws', kind: 'home', lastOpenedProject: 'beta', projects };
+    await render();
+
+    const link = projectLink();
+    expect(link).not.toBeNull();
+    expect(link!.getAttribute('title')).toBeNull();
+    expect(entry()!.outerHTML).not.toContain('/work/');
+  });
+
   it('[section:m31l5001] without a last opened project the entry shows only the workspace name', async () => {
     workspace = { name: 'team-ws', kind: 'registry', lastOpenedProject: null, projects };
     await render();

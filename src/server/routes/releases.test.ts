@@ -825,8 +825,11 @@ describe('PATCH /api/releases/:name — edit of the latest release, no pull (M17
     initRepo();
     writeProjectConfig({});
     mount();
+    // 2.1.158 (M28 `3buwjux7`): the process's git router; the repository is named explicitly.
+    const statusSvc = new GitService(cwd, [path.join(cwd, 'pages')]);
+    const repoRoot = (await statusSvc.probeRepo())?.rootPath ?? cwd;
     const status = express()
-      .use('/api/git', gitRouter(new GitService(cwd, [path.join(cwd, 'pages')])))
+      .use('/api/git', gitRouter({ services: () => [statusSvc], workspaceRepoRoot: async () => repoRoot }))
       .use(errorHandler);
     const first = await request(app).post('/api/releases').send({ name: 'v1', description: 'first cut' });
     expect(first.status).toBe(201);
@@ -967,7 +970,7 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
     git('config', 'user.email', 'test@example.com');
     git('config', 'user.name', 'Test');
     fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
-    setGitConfig({ syncPushOnRelease: true });
+    setGitConfig({});
     fs.mkdirSync(path.join(cwd, 'pages'), { recursive: true });
     fs.writeFileSync(path.join(cwd, 'pages', 'a.md'), '# a');
     git('add', '-A');
@@ -1028,7 +1031,7 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
     expect('gitPush' in updated.body).toBe(false);
   });
 
-  it('[ac:ac-przy-w-czonym-config-git-syncpushonpush] with config.git.syncPushOnRelease on and a committed release commit, createRelease best-effort pushes the branch the commit landed on', async () => {
+  it('[ac:ac-przy-w-czonym-config-git-syncpushonpush] [ac:ac-utworzenie-wydania-z-commitem-committ] with a committed release commit on a branch with an upstream, createRelease best-effort pushes the branch the commit landed on and answers gitPush.status pushed', async () => {
     work();
     const res = await createRelease();
     expect(res.status).toBe(201);
@@ -1039,20 +1042,31 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
     expect(remoteSha('main')).toBe(res.body.gitSync.sha);
   });
 
-  it('[ac:ac-przy-config-git-syncpushonpush-false] with config.git.syncPushOnRelease=false createRelease answers gitPush: null — the commit lands, nothing is pushed', async () => {
+  it('[ac:ac-przy-git-syncpushonrelease-false-w-pl] a git.syncPushOnRelease: false left in config.json does not stop the push after the release', async () => {
+    // 2.1.158 (M28 bd8ffw6w): no switch — the push follows every committed release commit.
     setGitConfig({ syncPushOnRelease: false });
-    const remoteBefore = remoteSha('main');
     work();
     const res = await createRelease();
     expect(res.status).toBe(201);
     expect(res.body.gitSync.status).toBe('committed');
-    expect(res.body).toHaveProperty('gitPush', null);
-    expect(remoteSha('main')).toBe(remoteBefore);
+    expect(res.body.gitPush).toEqual({ status: 'pushed', branch: 'main' });
+    expect(remoteSha('main')).toBe(res.body.gitSync.sha);
   });
 
-  it('[ac:ac-przy-config-git-enabled-false-creater] a legacy git.enabled=false is ignored — with a detected repository and syncPushOnRelease on, createRelease commits and pushes; the push toggle and the repository are the only gates', async () => {
+  it('[ac:ac-push-po-wydaniu-na-galezi-bez-upstrea] a release committed on a branch without an upstream answers gitPush.status no-upstream — silent, no recovery, nothing pushed, the release stands', async () => {
+    git('checkout', '-q', '-b', 'lonely');
+    work();
+    const res = await createRelease();
+    expect(res.status).toBe(201);
+    expect(res.body.gitSync).toMatchObject({ status: 'committed', branch: 'lonely' });
+    expect(res.body.gitPush).toEqual({ status: 'no-upstream' });
+    expect(remoteSha('lonely')).toBeNull();
+    expect((await request(app).get('/api/releases/v1')).status).toBe(200);
+  });
+
+  it('[ac:ac-przy-config-git-enabled-false-creater] a legacy git.enabled=false is ignored — with a detected repository, createRelease commits and pushes; the repository is the only gate', async () => {
     // 2.1.111 (M28): no switch — a legacy `enabled: false` loads and has no effect.
-    setGitConfig({ enabled: false, syncPushOnRelease: true });
+    setGitConfig({ enabled: false });
     work();
     const res = await createRelease();
     expect(res.status).toBe(201);
@@ -1116,7 +1130,7 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
     expect(res.body.gitSync).not.toHaveProperty('switched');
   });
 
-  it('[ac:ac-push-bez-upstream-przy-bledzie-sie] push with no upstream, on a network error and on a non-fast-forward answers gitPush { status: error, message } — best-effort: the release stands untouched each time', async () => {
+  it('[ac:ac-push-bez-upstream-przy-bledzie-sie] push on a network error and on a non-fast-forward answers gitPush { status: error, message } — best-effort: the release stands untouched each time', async () => {
     const expectReleaseStands = async (name: string, res: Awaited<ReturnType<typeof createRelease>>): Promise<void> => {
       expect(res.status).toBe(201);
       expect(res.body.name).toBe(name);
@@ -1129,22 +1143,16 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
       expect(persisted.body.name).toBe(name);
     };
 
-    // No upstream: the branch tracks nothing.
-    git('branch', '--unset-upstream');
+    // A network error: the remote is unreachable.
+    git('remote', 'set-url', 'origin', path.join(base, 'does-not-exist.git'));
     work('b.md');
     await expectReleaseStands('v1', await createRelease('v1'));
-
-    // A network error: the remote is unreachable.
-    git('branch', '--set-upstream-to=origin/main');
-    git('remote', 'set-url', 'origin', path.join(base, 'does-not-exist.git'));
-    work('c.md');
-    await expectReleaseStands('v2', await createRelease('v2'));
 
     // A non-fast-forward rejection.
     git('remote', 'set-url', 'origin', bare);
     remoteMovesAhead();
-    work('d.md');
-    await expectReleaseStands('v3', await createRelease('v3'));
+    work('c.md');
+    await expectReleaseStands('v2', await createRelease('v2'));
   });
 
   it('[ac:ac-konflikt-odrzucenie-push-przez-remote] a conflicting push rejected by the remote (non-fast-forward) answers gitPush { status: error, message }, and creating the release still succeeds', async () => {

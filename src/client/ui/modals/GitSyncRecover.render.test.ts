@@ -341,8 +341,8 @@ describe('git-sync-recover window (M28 u5vl07ch)', () => {
   });
 
   describe('the closed set of recovery.operation values (2.1.49, M28 u5vl07ch)', () => {
-    it('[section:u5vl07ch] recovery.operation is exactly commit-on-release or push — sync is not one of them, and there is no pull operation', () => {
-      expectTypeOf<GitErrorRecovery['operation']>().toEqualTypeOf<'commit-on-release' | 'push'>();
+    it('[section:u5vl07ch] recovery.operation is exactly commit-on-release, push or publish — sync is not one of them, and there is no pull operation', () => {
+      expectTypeOf<GitErrorRecovery['operation']>().toEqualTypeOf<'commit-on-release' | 'push' | 'publish'>();
       // @ts-expect-error — `sync` results are toasts, never a recovery operation.
       const sync: GitErrorRecovery['operation'] = 'sync';
       expect(sync).toBe('sync');
@@ -363,6 +363,49 @@ describe('git-sync-recover window (M28 u5vl07ch)', () => {
       expect(host.textContent).toContain(`${label} failed: git failed`);
       await click(q('[data-git-recover-details-toggle]'));
       expect(q('[data-git-recover-details]')?.textContent).toContain(`operation: ${operation}`);
+    });
+
+    it('[ac:ac-okno-git-sync-recover-otwarte-po-bled] [section:u5vl07ch] operation publish (Push ↑N of the GIT page) is headed "Push to the remote hit a problem" and never mentions a release', async () => {
+      const recovery: GitErrorRecovery = {
+        operation: 'publish',
+        reason: 'git push failed',
+        gitStderr: 'fatal: unable to access the remote',
+        intentPrompt: 'Repair the push safely.',
+      };
+      await render(recovery);
+      expect(host.textContent).toContain('Push to the remote hit a problem');
+      expect(host.textContent).toContain('Pushing to the remote failed: git push failed');
+      expect(host.textContent).not.toMatch(/release/i);
+      expect(q('[data-git-recover-agent]')?.textContent).toBe('Fix it with Agent');
+      expect(q('[data-git-recover-dismiss]')?.textContent).toBe('Dismiss');
+      expect(q('[data-git-recover-sync]')).toBeNull();
+      await click(q('[data-git-recover-details-toggle]'));
+      expect(q('[data-git-recover-details]')?.textContent).toContain('operation: publish');
+      expect(host.textContent).not.toMatch(/release/i);
+    });
+
+    it('[section:u5vl07ch] non-fast-forward on publish offers [Sync] + [Dismiss], with no release mention', async () => {
+      await render({ ...nonFastForward, operation: 'publish' });
+      expect(host.textContent).toContain('Push to the remote hit a problem');
+      expect(host.textContent).not.toMatch(/release/i);
+      expect(q('[data-git-recover-kind-hint]')?.textContent).toBe("The remote has commits you don't have yet.");
+      expect(q('[data-git-recover-sync]')?.textContent).toBe('Sync');
+      expect(q('[data-git-recover-dismiss]')?.textContent).toBe('Dismiss');
+      expect(q('[data-git-recover-agent]')).toBeNull();
+
+      await click(q('[data-git-recover-sync]'));
+      expect(requests).toContainEqual({ path: '/api/git/sync', method: 'POST' });
+    });
+
+    it('[ac:ac-po-sync-z-trasy-workspace-u-zmieniaja] on publish (the GIT page, a workspace route) a Sync that moved HEAD shows "Updated from the remote" at once and reloads nothing', async () => {
+      syncResult = { status: 'fast-forwarded', paths: null, reason: null, message: null };
+      await render({ ...nonFastForward, operation: 'publish' });
+      await click(q('[data-git-recover-sync]'));
+      expect(reload.calls).toBe(0);
+      expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Updated from the remote' }));
+      expect(closed).toEqual([null]);
+      // No own-op mark is left behind: the workspace frame never attributes HEAD events.
+      expect(useGitOpsStore.getState().ops).toEqual([]);
     });
 
     it('[section:u5vl07ch] a failed abort of the shadow-acceptance merge rides on the commit-on-release operation', async () => {

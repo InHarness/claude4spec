@@ -14,8 +14,9 @@
  * - `['runner-hosts']` — the host label.
  *
  * Polling as the list: every 5 s while the row is in a known non-terminal
- * state, every 30 s while it is „State unknown”, and not at all once the
- * Remote Run is terminal.
+ * state, every 30 s while it is „State unknown” or (2.1.158) its shadow is
+ * `pending`, and not at all once the Remote Run is terminal with a settled
+ * shadow.
  *
  * States: `run-loading`, `run-error` (the route refused, e.g. `400
  * INVALID_ARGS` for a bad runId), `run-unreadable` (the row has `readError`),
@@ -39,6 +40,7 @@ import {
   SHADOW_ACCEPTED_LABEL,
   SHADOW_FILTERED_LABEL,
   SHADOW_MISSING_LABEL,
+  SHADOW_PENDING_LABEL,
   SHADOW_SUPERSEDED_LABEL,
   STATE_UNKNOWN_LABEL,
   hostLabelOf,
@@ -416,6 +418,8 @@ function ShadowLine({ row }: { row: RemoteRunRow }) {
       return <span data-testid="run-shadow-label">{SHADOW_FILTERED_LABEL}</span>;
     case 'missing':
       return <span data-testid="run-shadow-label">{SHADOW_MISSING_LABEL}</span>;
+    case 'pending':
+      return <span data-testid="run-shadow-label">{SHADOW_PENDING_LABEL}</span>;
     default:
       return null;
   }

@@ -1,7 +1,6 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { stripBase } from '../lib/api-core.js';
 import { ProjectSwitcher } from './ProjectSwitcher.js';
-import { AppBranding } from './shell/AppBranding.js';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { RUNNER_HOSTS_QUERY_KEY, runnerHostsApi } from '../lib/runner-hosts.js';
@@ -37,7 +36,6 @@ import { useConfig, useElementsMenuLayout, useHasEntities, useRoots } from '../h
 import { hasPagesCapability } from '../lib/capabilities.js';
 import { useNewPageAction } from '../hooks/useNewPage.js';
 import { usePersistedState, projectKey } from '../state/persisted.js';
-import { GitStatusBadge } from './GitStatusBadge.js';
 import { clientPluginHost } from '../core/plugin-host/host.js';
 import { useRegistryVersion } from '../core/plugin-host/useRegistryVersion.js';
 import { Popover } from '../host-ui-kit/overlay-feedback/Popover.js';
@@ -143,12 +141,14 @@ export function Sidebar({
         className="flex items-center gap-2 px-3.5 pt-3 pb-2"
         style={{ borderBottom: '1px solid var(--c-hair)' }}
       >
-        <AppBranding />
         {/*
-          * 2.1.127 (M50 `8h2a734u`, M31 `m31l5001`): on the project route the
-          * Branding bar carries no other `Nagłówek` entry — the project name takes
-          * the rest of the bar (`flex-1 min-w-0`), truncates with an ellipsis and
-          * shows the full name in its tooltip. „Remote runs” lives in OTHERS.
+          * 2.1.158 (M50 `8h2a734u`): the header is one bar, Projekt — the
+          * settings gear (a shell element) and the `Nagłówek` entry with the
+          * project name and switcher; the application branding stands on the
+          * rail. 2.1.127 (M31 `m31l5001`): the bar carries no other `Nagłówek`
+          * entry — the project name takes the rest of the bar (`flex-1 min-w-0`),
+          * truncates with an ellipsis and shows the full name in its tooltip.
+          * „Remote runs” lives in OTHERS.
           */}
         <ProjectSwitcher projectName={projectName} cwdPath={cwdPath} loading={headerLoading} />
         <button
@@ -161,10 +161,6 @@ export function Sidebar({
           <SettingsIcon size={13} />
         </button>
       </div>
-
-      {/* 2.1.142 (M50 `8h2a734u`): two bars — Branding and Git; the remote-account
-          login lives only on the User card of `/workspace/settings` (M24 `m26usec`). */}
-      <GitStatusBadge />
 
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
         {/* Without `pages` there is no Pages section: no label, no New page, no search. */}

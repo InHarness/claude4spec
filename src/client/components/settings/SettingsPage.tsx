@@ -7,7 +7,6 @@ import { REMOTE_ACCOUNT_SETTINGS } from '../account/UserCardElement.js';
 import { APPEARANCE_SETTINGS } from '../shell/AppearanceElement.js';
 import { PROJECT_SETTINGS } from '../project/projectSettings.js';
 import { WRITING_STYLE_SETTINGS } from '../writing-styles/writingStyleSettings.js';
-import { GIT_SETTINGS } from '../git/gitSettings.js';
 import { EXTERNAL_MCP_SETTINGS, EXTERNAL_SKILLS_SETTINGS } from '../external-integrations/ExternalIntegrationsElements.js';
 import { WORKSPACE_SETTINGS } from '../workspace/DangerZoneElement.js';
 import { AGENT_SETTINGS } from '../../chat/settings/agentSettings.js';
@@ -38,7 +37,6 @@ export function staticSettingsContributions(): SettingsContribution[] {
     APPEARANCE_SETTINGS,
     PROJECT_SETTINGS,
     WRITING_STYLE_SETTINGS,
-    GIT_SETTINGS,
     PLUGIN_HOST_SETTINGS,
     // 2.1.99: the old External Integrations card split — M12 `#external-mcp`, M22 `#external-skills`.
     EXTERNAL_MCP_SETTINGS,

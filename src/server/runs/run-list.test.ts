@@ -54,7 +54,7 @@ describe('list_runs (spec-operation list-runs)', () => {
     stub = new RunsApiStub();
     fx.hosts.push(host('a', await stub.listen()));
     records = [{ label: 'Build box', binding: { hostId: 'h_a', hostName: 'box-a' } }];
-    deps = { ...fx.readDeps(), hostRecords: () => records };
+    deps = { ...fx.readDeps(), git: fx.git, hostRecords: () => records };
   });
 
   afterEach(async () => {
@@ -142,12 +142,14 @@ describe('list_runs (spec-operation list-runs)', () => {
     expect(result.runs[1]).not.toHaveProperty('state');
   });
 
-  it('[entity:list-runs] one fetch and one shadow list per call, shared by every row with resultSha; rows without resultSha have no shadow', async () => {
+  it('[entity:list-runs] one non-blocking fetch and one shadow list per call, shared by every row with resultSha; rows without resultSha have no shadow', async () => {
     register(OLD);
     register(MID);
     register(NEW);
     const shaOld = await fx.pushRunRecord(OLD, record(OLD), { 'ws/app/pages/old.md': '# old\n' });
     const shaMid = await fx.pushRunRecord(MID, record(MID), { 'ws/app/pages/mid.md': '# mid\n' });
+    // The refs reach the local repository by an earlier fetch; the list reads the local refs.
+    expect((await fx.git.fetch()).status).toBe('fetched');
     const shas: Record<string, string> = { [OLD]: shaOld, [MID]: shaMid };
     stub.reply = (req) => {
       const id = runIdOf(req.url);
@@ -155,10 +157,12 @@ describe('list_runs (spec-operation list-runs)', () => {
     };
     const probe = vi.spyOn(fx.git, 'probeRepo');
     const fetch = vi.spyOn(fx.git, 'fetch');
+    const nonBlocking = vi.spyOn(fx.git, 'fetchNonBlocking');
     const list = vi.spyOn(fx.git, 'listShadows');
     const result = await listRuns(deps, { limit: 10 });
     expect(probe).toHaveBeenCalledTimes(1);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(nonBlocking).toHaveBeenCalledTimes(1);
     expect(list).toHaveBeenCalledTimes(1);
     const byId = Object.fromEntries(result.runs.map((r) => [r.runId, r]));
     expect(byId[OLD]!.shadow).toEqual({ status: 'visible' });
@@ -171,8 +175,10 @@ describe('list_runs (spec-operation list-runs)', () => {
     register(NEW);
     stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url)) });
     const fetch = vi.spyOn(fx.git, 'fetch');
+    const nonBlocking = vi.spyOn(fx.git, 'fetchNonBlocking');
     await listRuns(deps, { limit: 10 });
     expect(fetch).not.toHaveBeenCalled();
+    expect(nonBlocking).not.toHaveBeenCalled();
   });
 
   it('[entity:list-runs] an accepted shadow has the status accepted', async () => {
@@ -184,10 +190,10 @@ describe('list_runs (spec-operation list-runs)', () => {
     expect(row!.shadow).toEqual({ status: 'accepted' });
   });
 
-  it('[entity:list-runs] a fetch skipped (no detected repository) gives rows without shadow, not a refusal', async () => {
+  it('[ac:ac-wiersz-listy-remote-runow-przy-niewyk] a non-blocking fetch skipped (no detected repository) gives rows without shadow — never pending, not a refusal', async () => {
     register(NEW);
     const sha = await fx.pushRunRecord(NEW, record(NEW), { 'ws/app/pages/run.md': '# run\n' });
-    vi.spyOn(fx.git, 'fetch').mockResolvedValue({ status: 'skipped' } as never);
+    vi.spyOn(fx.git, 'fetchNonBlocking').mockResolvedValue({ status: 'skipped' });
     const list = vi.spyOn(fx.git, 'listShadows');
     stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url), { state: 'finished', outcome: 'done', resultSha: sha }) });
     const [row] = (await listRuns(deps, { limit: 10 })).runs;
@@ -213,8 +219,164 @@ describe('list_runs (spec-operation list-runs)', () => {
     });
   });
 
+  it('[ac:ac-remote-run-zapomniany-przez-hosta-i-b] a Remote Run the host forgot and without a record in git shows its stored final state (2.1.158)', async () => {
+    register(NEW);
+    fx.registry.insertOutcome({
+      runId: NEW,
+      state: 'finished',
+      outcome: 'failed',
+      reason: 'agent-failed',
+      finishedAt: '2026-12-07T10:40:00Z',
+      handoff: JSON.stringify({ summary: 'Stopped.', decisions: [], conflicts: [], commits: [], runState: 'interrupted' }),
+      source: 'host',
+    });
+    stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
+    const [row] = (await listRuns(deps, { limit: 10 })).runs;
+    expect(stub.requests).toHaveLength(0);
+    expect(row).toMatchObject({
+      state: 'finished',
+      outcome: 'failed',
+      reason: 'agent-failed',
+      finishedAt: '2026-12-07T10:40:00Z',
+      handoff: { summary: 'Stopped.', runState: 'interrupted' },
+    });
+    expect(row).not.toHaveProperty('readError');
+  });
+
+  it('[ac:ac-wiersz-remote-run-outcome-nie-zmienia] the first `finished` row read stores the state once; the next call answers from it without asking the host (2.1.158)', async () => {
+    register(NEW);
+    stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url), { state: 'finished', outcome: 'done', finishedAt: '2026-12-07T10:40:00Z' }) });
+    await listRuns(deps, { limit: 10 });
+    const stored = fx.registry.getOutcome(NEW);
+    expect(stored).toMatchObject({ state: 'finished', outcome: 'done', source: 'host', finishedAt: '2026-12-07T10:40:00Z' });
+    stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url), { state: 'finished', outcome: 'failed' }) });
+    const [row] = (await listRuns(deps, { limit: 10 })).runs;
+    expect(row).toMatchObject({ state: 'finished', outcome: 'done' });
+    expect(stub.requests).toHaveLength(1);
+    expect(fx.registry.getOutcome(NEW)).toEqual(stored);
+  });
+
+  it('[ac:ac-wiersz-listy-z-readerror-nie-trafia-d] a row with readError is not stored in remote_run_outcome (2.1.158)', async () => {
+    register(OLD);
+    register(NEW);
+    await fx.pushRunRecord(NEW, record(NEW, { task: undefined }), { 'ws/app/pages/run.md': '# run\n' });
+    // NEW: a record without a readable task; OLD: neither the host nor git knows it.
+    stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
+    const result = await listRuns(deps, { limit: 10 });
+    expect(result.runs.map((r) => r.readError?.code)).toEqual(['RUN_RECORD_UNREADABLE', 'RUN_UNTRACEABLE']);
+    expect(fx.registry.getOutcome(NEW)).toBeNull();
+    expect(fx.registry.getOutcome(OLD)).toBeNull();
+  });
+
+  it('[ac:ac-po-usunieciu-wiersza-remote-run-outco] after its stored row is deleted, a Run the record still knows has the same state as before (2.1.158)', async () => {
+    register(NEW);
+    await fx.pushRunRecord(NEW, record(NEW), { 'ws/app/pages/run.md': '# run\n' });
+    stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
+    const [before] = (await listRuns(deps, { limit: 10 })).runs;
+    expect(fx.registry.getOutcome(NEW)).toMatchObject({ source: 'record', outcome: 'done' });
+    fx.registry.deleteOutcome(NEW);
+    const [after] = (await listRuns(deps, { limit: 10 })).runs;
+    expect(after).toEqual(before);
+  });
+
+  describe('the shadow without waiting for the network (2.1.158, M28 awf7h6j1)', () => {
+    const UNKNOWN_SHA = 'e'.repeat(40);
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+    /** Wait until a fetch that ended `fetched` after `after` (ISO) is on the markers. */
+    const fetchedAfter = (after: string | null) =>
+      vi.waitFor(
+        async () => {
+          const { lastFetchedAt } = await fx.git.fetchMarkers();
+          expect(lastFetchedAt).not.toBeNull();
+          if (after !== null) expect(Date.parse(lastFetchedAt!)).toBeGreaterThan(Date.parse(after));
+        },
+        { timeout: 10_000, interval: 20 },
+      );
+
+    it('[ac:ac-lista-remote-runow-odpowiada-bez-czek] [ac:ac-wiersz-z-resultsha-bez-lokalnego-refa] the list answers from the local refs without a blocking fetch: a result ref not fetched yet is pending, then visible after the background fetch', async () => {
+      register(NEW);
+      const sha = await fx.pushRunRecord(NEW, record(NEW), { 'ws/app/pages/run.md': '# run\n' });
+      stub.reply = (req) => ({
+        status: 200,
+        body: runBody(runIdOf(req.url), { state: 'finished', outcome: 'done', resultSha: sha, finishedAt: '2026-12-07T10:40:00Z' }),
+      });
+      const fetch = vi.spyOn(fx.git, 'fetch');
+      // The call's own non-blocking fetch starts nothing (as within the freshness threshold): no fetch since the
+      // end of the Remote Run, so the call forces one — after the row's status is settled, in the background.
+      const nonBlocking = vi.spyOn(fx.git, 'fetchNonBlocking').mockResolvedValueOnce({ status: 'fresh' });
+      const [row] = (await listRuns(deps, { limit: 10 })).runs;
+      expect(fetch).not.toHaveBeenCalled();
+      expect(row).toMatchObject({ resultSha: sha, shadow: { status: 'pending' } });
+      expect(nonBlocking).toHaveBeenLastCalledWith({ force: true });
+      // Once the background fetch ended `fetched`, the next read (from the stored state) shows the shadow.
+      await fetchedAfter(null);
+      const [after] = (await listRuns(deps, { limit: 10 })).runs;
+      expect(after!.shadow).toEqual({ status: 'visible' });
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('[ac:ac-wiersz-z-resultsha-bez-lokalnego-refa-2] a row with resultSha without a local result ref, after a fetch that ended after the Remote Run, is missing', async () => {
+      register(NEW);
+      expect((await fx.git.fetch()).status).toBe('fetched');
+      stub.reply = (req) => ({
+        status: 200,
+        body: runBody(runIdOf(req.url), { state: 'finished', outcome: 'done', resultSha: UNKNOWN_SHA, finishedAt: '2026-12-07T10:40:00Z' }),
+      });
+      const nonBlocking = vi.spyOn(fx.git, 'fetchNonBlocking');
+      const [row] = (await listRuns(deps, { limit: 10 })).runs;
+      expect(row!.shadow).toEqual({ status: 'missing' });
+      // No pending row: nothing is forced.
+      expect(nonBlocking.mock.calls.filter(([opts]) => opts?.force === true)).toHaveLength(0);
+    });
+
+    it('[ac:ac-jeden-odczyt-listy-remote-runow-z-kil] one read with several pending rows forces at most one fetch; the read after it forces none', async () => {
+      register(OLD);
+      register(MID);
+      register(NEW);
+      expect((await fx.git.fetch()).status).toBe('fetched');
+      const before = (await fx.git.fetchMarkers()).lastFetchedAt;
+      await tick();
+      // The Remote Runs ended after the last fetch started: within the freshness threshold, so only a forced fetch runs.
+      const finishedAt = new Date().toISOString();
+      await tick();
+      stub.reply = (req) => ({
+        status: 200,
+        body: runBody(runIdOf(req.url), { state: 'running', resultSha: UNKNOWN_SHA, finishedAt }),
+      });
+      const nonBlocking = vi.spyOn(fx.git, 'fetchNonBlocking');
+      const forced = () => nonBlocking.mock.calls.filter(([opts]) => opts?.force === true).length;
+      const result = await listRuns(deps, { limit: 10 });
+      expect(result.runs.map((r) => r.shadow?.status)).toEqual(['pending', 'pending', 'pending']);
+      expect(forced()).toBe(1);
+      await fetchedAfter(before);
+      const again = await listRuns(deps, { limit: 10 });
+      expect(again.runs.map((r) => r.shadow?.status)).toEqual(['missing', 'missing', 'missing']);
+      expect(forced()).toBe(1);
+    });
+
+    it('[entity:list-runs] no-upstream gives the status from the local refs: a missing ref is missing, never pending', async () => {
+      register(NEW);
+      stub.reply = (req) => ({
+        status: 200,
+        body: runBody(runIdOf(req.url), { state: 'finished', outcome: 'done', resultSha: UNKNOWN_SHA, finishedAt: '2026-12-07T10:40:00Z' }),
+      });
+      vi.spyOn(fx.git, 'fetchNonBlocking').mockResolvedValue({ status: 'no-upstream' });
+      const [row] = (await listRuns(deps, { limit: 10 })).runs;
+      expect(row!.shadow).toEqual({ status: 'missing' });
+    });
+
+    it('[ac:ac-lista-remote-runow-nie-pyta-hosta-o-r] a row with a stored final state does not ask its host', async () => {
+      register(NEW);
+      fx.registry.insertOutcome({ runId: NEW, state: 'finished', outcome: 'done', finishedAt: '2026-12-07T10:40:00Z', source: 'host' });
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url)) });
+      const [row] = (await listRuns(deps, { limit: 10 })).runs;
+      expect(stub.requests).toHaveLength(0);
+      expect(row).toMatchObject({ state: 'finished', outcome: 'done' });
+    });
+  });
+
   it('[entity:list-runs] a workspace without a home lists no Runs', async () => {
-    const homeless: RunListDeps = { ...fx.readDeps({ homeless: true }), hostRecords: () => records };
+    const homeless: RunListDeps = { ...fx.readDeps({ homeless: true }), git: fx.git, hostRecords: () => records };
     expect(await listRuns(homeless, { limit: 10 })).toEqual({ runs: [], total: 0 });
   });
 

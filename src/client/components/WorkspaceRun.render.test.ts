@@ -25,6 +25,7 @@ import {
   OPEN_SHADOW_LABEL,
   REMOTE_RUNS_ACTIVE_POLL_MS,
   REMOTE_RUNS_UNKNOWN_POLL_MS,
+  SHADOW_PENDING_LABEL,
   STATE_UNKNOWN_LABEL,
   remoteRunKey,
   waitingHint,
@@ -233,6 +234,20 @@ describe('/workspace/runs/:runId — reading the row (ui-view workspace-run, 2.1
     expect(link.getAttribute('href')).toBe(workspaceShadowsHref(`${FULL}/work`));
   });
 
+  it('[ac:ac-strona-remote-runu-ze-statusem-cienia] a pending shadow: „Checking shadow…”, no „Open shadow” and no Continue', async () => {
+    answer = one(
+      run(FULL, {
+        resultSha: 'abc123',
+        shadow: { status: 'pending' },
+        handoff: { summary: 'Stopped.', decisions: [], conflicts: [], commits: [], runState: 'interrupted' },
+      }),
+    );
+    await mount();
+    expect(q('run-shadow')!.textContent).toContain(SHADOW_PENDING_LABEL);
+    expect(q('run-open-shadow')).toBeNull();
+    expect(q('run-continue')).toBeNull();
+  });
+
   it('[entity:workspace-run] the permanent link „All remote runs”', async () => {
     answer = one(run(FULL));
     await mount();
@@ -306,6 +321,18 @@ describe('/workspace/runs/:runId — polling (ui-view workspace-run, 2.1.127)', 
     });
     await flush();
     expect(q('run-state')!.textContent).toContain('finished');
+    expect(pollIntervalOf(FULL)).toBe(false);
+  });
+
+  it('[ac:ac-strona-remote-runu-przestaje-ponawiac] a terminal Remote Run keeps polling every 30 s while its shadow is `pending`, then stops', async () => {
+    answer = one(run(FULL, { shadow: { status: 'pending' } }));
+    await mount();
+    expect(pollIntervalOf(FULL)).toBe(REMOTE_RUNS_UNKNOWN_POLL_MS);
+    answer = one(run(FULL, { shadow: { status: 'visible' } }));
+    await act(async () => {
+      await qc.refetchQueries({ queryKey: remoteRunKey(FULL) });
+    });
+    await flush();
     expect(pollIntervalOf(FULL)).toBe(false);
   });
 });

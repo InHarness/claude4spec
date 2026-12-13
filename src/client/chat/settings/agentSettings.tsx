@@ -5,6 +5,9 @@ import {
   useAgentCredentials,
   useSetAgentCredential,
   useRemoveAgentCredential,
+  useProjectAgentCredentials,
+  useAdoptProjectAgentCredential,
+  useDiscardProjectAgentCredential,
 } from '../../hooks/useAgentCredentials.js';
 import { ApiError } from '../../lib/api.js';
 import { confirmDestructive, toast } from '../../ui/events.js';
@@ -35,6 +38,19 @@ export const BLOCK_DIRECT_FILE_ACCESS_HELPER =
 export const FILE_ACCESS_REGRESSION_NOTE =
   'Unavailable while checked: git recovery (“Fix it with Agent” in the git error dialog) and the c4s CLI the agent runs from a shell.';
 
+/** 2.1.158 (M05 L17 `m26agsec`, Teksty pomocnicze) — the strings of the two key elements, verbatim. */
+export const ANTHROPIC_API_KEY_TOOLTIP =
+  'The API key is passed to the agent on every turn, in every project of this workspace. Leave it empty to have the agent use your local claude login.';
+export const ANTHROPIC_API_KEY_HELPER =
+  "If you set a key, the agent always uses it instead of your local Claude Code login, in every project of this workspace. The key is encrypted and stored in this machine's workspace registry (not in config.json, not in the repo).";
+export const ANTHROPIC_API_KEY_EFFECT =
+  'Applies from the next agent turn in every project of this workspace, also in resumed conversations.';
+export const WORKSPACE_API_KEY_LINK_TEXT = 'Manage in Workspace settings';
+export const WORKSPACE_API_KEY_PROJECT_KEY_HELPER =
+  'This project still has its own API key, different from the workspace key. Use it as the workspace key or discard it.';
+/** The workspace page's card of the key — a workspace route, loaded as its own document. */
+export const ANTHROPIC_API_KEY_HREF = '/workspace/settings#anthropic-api-key';
+
 /**
  * 0.2.113 — the chat-agent module's card. The agent's tool posture has NO control
  * in the chat UI (not by the composer, not in `ModelSettingsPopover`): this card
@@ -51,6 +67,16 @@ export const AGENT_SETTINGS: SettingsContribution = {
       weight: 10,
       owner: 'agent-chat',
       scope: 'project',
+    },
+    {
+      // 2.1.158 (M05 `m26agsec`, `i7e1bell`): the workspace's own key, one for every
+      // project — a workspace card on `/workspace/settings`.
+      anchor: 'anthropic-api-key',
+      title: 'Anthropic API key',
+      group: 'Agent',
+      weight: 10,
+      owner: 'agent-chat',
+      scope: 'workspace',
     },
   ],
   elements: [
@@ -168,12 +194,27 @@ export const AGENT_SETTINGS: SettingsContribution = {
       visible: (ctx) => !blockDirectFs(ctx),
     },
     {
-      id: 'anthropic-api-key',
+      // 2.1.158 (M05 `vb68d7ge`): a read-only view of the workspace key.
+      id: 'workspace-api-key',
       card: 'agent',
       weight: 80,
       kind: 'custom',
       owner: 'agent-chat',
+      label: 'Workspace API key',
+      help: WORKSPACE_API_KEY_LINK_TEXT,
+      component: WorkspaceApiKeyElement,
+    },
+    {
+      // 2.1.158 (M05 `i7e1bell`): the editable key, outside the config file.
+      id: 'anthropic-api-key',
+      card: 'anthropic-api-key',
+      weight: 80,
+      kind: 'custom',
+      owner: 'agent-chat',
       label: 'Anthropic API key',
+      tooltip: ANTHROPIC_API_KEY_TOOLTIP,
+      help: ANTHROPIC_API_KEY_HELPER,
+      effectMessage: ANTHROPIC_API_KEY_EFFECT,
       component: ApiKeyElement,
     },
   ],
@@ -273,9 +314,11 @@ function AlwaysExcluded({ config }: ElementContext) {
 }
 
 /**
- * The Anthropic API key — outside `config.json` (`agent_credential`, behind
- * `/api/agent/credentials`), so it saves on its own route, not with the card.
- * Not set: a password field and [Save]. Set: the mask, [Replace] and [Remove].
+ * 2.1.158 (M05 `i7e1bell`) — the workspace's Anthropic API key, on the
+ * workspace settings page. Outside `config.json` (the record in the workspace
+ * entry, behind `/api/workspace/agent-credentials`), so it saves on its own
+ * route, not with a card. Not set: a password field and [Save]. Set: the mask,
+ * [Replace] and [Remove] (`agent-credential-remove`).
  */
 function ApiKeyElement() {
   const { data: credential } = useAgentCredentials();
@@ -294,7 +337,7 @@ function ApiKeyElement() {
       await setKey.mutateAsync(value);
       setValue('');
       setEditing(false);
-      toast.success(`Anthropic API key saved. ${EFFECT.perTurnResumed}`);
+      toast.success(`Anthropic API key saved. ${ANTHROPIC_API_KEY_EFFECT}`);
     } catch (err) {
       // 400 VALIDATION (empty / missing sk-ant- prefix) is shown under the field.
       setError(err instanceof ApiError ? err.message : 'Failed to save the key');
@@ -304,7 +347,7 @@ function ApiKeyElement() {
   async function handleRemove() {
     const ok = await confirmDestructive('agent-credential-remove', {
       title: 'Remove Anthropic API key?',
-      body: 'The stored key will be deleted and the agent will fall back to your local Claude Code login.',
+      body: 'The stored key will be deleted and the agent will fall back to your local Claude Code login in every project of this workspace.',
       confirmLabel: 'Remove',
     });
     if (!ok) return;
@@ -313,7 +356,7 @@ function ApiKeyElement() {
       await removeKey.mutateAsync();
       setEditing(false);
       setValue('');
-      toast.success('Anthropic API key removed — the local login is used again.');
+      toast.success(`Anthropic API key removed — the local login is used again. ${ANTHROPIC_API_KEY_EFFECT}`);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Failed to remove the key');
     }
@@ -322,8 +365,12 @@ function ApiKeyElement() {
   const showInput = !isSet || editing;
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-[11.5px] font-medium uppercase tracking-wide" style={{ color: 'var(--c-muted)' }}>
+    <div className="flex flex-col gap-1.5" data-testid="anthropic-api-key">
+      <span
+        className="text-[11.5px] font-medium uppercase tracking-wide"
+        style={{ color: 'var(--c-muted)' }}
+        title={ANTHROPIC_API_KEY_TOOLTIP}
+      >
         Anthropic API key
       </span>
 
@@ -402,10 +449,102 @@ function ApiKeyElement() {
         </span>
       ) : (
         <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }}>
-          With a key set, the agent always uses it instead of the local Claude Code login. The key is encrypted and
-          stored locally (not in <code>config.json</code>, not in the repo).
+          {ANTHROPIC_API_KEY_HELPER}
         </span>
       )}
+    </div>
+  );
+}
+
+/**
+ * 2.1.158 (M05 `vb68d7ge`) — the workspace key as the project settings page
+ * sees it: no edit field. Set: `Set …••••<last4>`; not set: the local login
+ * line; in every state a link to the workspace card. When this project's slot
+ * database still holds a key the adoption step did not move (it differs from
+ * the workspace key), the masked project key stands next to it with
+ * [Use as workspace key] and [Discard], plus the second helper.
+ */
+function WorkspaceApiKeyElement() {
+  const { data: credential } = useAgentCredentials();
+  const { data: projectKey } = useProjectAgentCredentials();
+  const adopt = useAdoptProjectAgentCredential();
+  const discard = useDiscardProjectAgentCredential();
+  const busy = adopt.isPending || discard.isPending;
+
+  async function handleAdopt() {
+    try {
+      await adopt.mutateAsync();
+      toast.success(`This project's key is now the workspace key. ${ANTHROPIC_API_KEY_EFFECT}`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Failed to use the key as the workspace key');
+    }
+  }
+
+  async function handleDiscard() {
+    try {
+      await discard.mutateAsync();
+      toast.success("This project's own API key was discarded.");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Failed to discard the key');
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5" data-testid="workspace-api-key">
+      <span className="text-[11.5px] font-medium uppercase tracking-wide" style={{ color: 'var(--c-muted)' }}>
+        Workspace API key
+      </span>
+      <span className="text-[13px]" style={{ color: 'var(--c-ink)' }} data-testid="workspace-api-key-state">
+        {credential === undefined ? (
+          ' '
+        ) : credential.isSet ? (
+          <code>Set …••••{credential.last4}</code>
+        ) : (
+          'Not set — the agent uses your local Claude login'
+        )}
+      </span>
+      {projectKey?.isSet ? (
+        <div className="flex flex-col gap-1.5" data-testid="workspace-api-key-project-key">
+          <div className="flex items-center gap-2">
+            <code className="text-[13px]" style={{ color: 'var(--c-ink)' }}>
+              sk-ant-…••••{projectKey.last4}
+            </code>
+            <button
+              type="button"
+              onClick={() => void handleAdopt()}
+              disabled={busy}
+              className="rounded-md px-2.5 py-1 text-[12px] font-medium disabled:opacity-50"
+              style={{ border: '1px solid var(--c-hair)', color: 'var(--c-ink)' }}
+            >
+              Use as workspace key
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDiscard()}
+              disabled={busy}
+              className="rounded-md px-2.5 py-1 text-[12px] font-medium disabled:opacity-50"
+              style={{ border: '1px solid var(--c-hair)', color: 'var(--c-red, #c45a3b)' }}
+            >
+              Discard
+            </button>
+          </div>
+          <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }}>
+            {WORKSPACE_API_KEY_PROJECT_KEY_HELPER}
+          </span>
+        </div>
+      ) : null}
+      {/*
+        * A plain anchor, not a router `<Link>`: the workspace route is not
+        * mounted in a project document, so the browser loads it as its own.
+        */}
+      <a
+        href={ANTHROPIC_API_KEY_HREF}
+        className="self-start text-[12px]"
+        style={{ color: 'var(--c-accent)' }}
+        data-testid="workspace-api-key-link"
+      >
+        {WORKSPACE_API_KEY_LINK_TEXT}
+      </a>
     </div>
   );
 }

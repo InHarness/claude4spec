@@ -229,6 +229,23 @@ const withoutNewTables = (schema: Record<string, TableShape>): Record<string, Ta
   Object.fromEntries(Object.entries(schema).filter(([table]) => !NEW_SINCE_LEGACY.has(table)));
 
 /**
+ * Tables that exist ONLY in the legacy database: the historical chain creates
+ * them, a fresh database never gets them, and no migration drops them.
+ *
+ * 2.1.158 — `agent_credential` (M05 agcrdtbl), the transitional store of the
+ * project API key from before the key moved to the workspace entry. The
+ * baseline no longer creates it and the fresh path records
+ * `039_agent_credential` as applied without running it. A legacy database keeps
+ * its copy because the chain runs before the key-adoption step: a drop would
+ * destroy the key before it reaches the workspace. Its absence from a fresh
+ * database is asserted separately below.
+ */
+const LEGACY_ONLY = new Set(['agent_credential']);
+
+const withoutLegacyOnlyTables = (schema: Record<string, TableShape>): Record<string, TableShape> =>
+  Object.fromEntries(Object.entries(schema).filter(([table]) => !LEGACY_ONLY.has(table)));
+
+/**
  * Columns a type declared AFTER the historical chain was frozen, appended to the
  * legacy side so the rest of the table still compares strictly.
  *
@@ -328,7 +345,7 @@ describe('000_baseline.sql', () => {
     const fresh = await baselineDb();
     try {
       expect(withoutForeignTables(withoutNewTables(snapshotSchema(fresh)))).toEqual(
-        applyExpectedDeltas(withoutForeignTables(snapshotSchema(legacy))),
+        applyExpectedDeltas(withoutForeignTables(withoutLegacyOnlyTables(snapshotSchema(legacy)))),
       );
     } finally {
       legacy.close();
@@ -369,6 +386,45 @@ describe('000_baseline.sql', () => {
       expect(tables).toEqual(expect.arrayContaining(['tag', 'entity_tag', 'entity_version', 'file_version', 'spec_release', 'section_index']));
     } finally {
       db.close();
+    }
+  });
+
+  it('gives a fresh slot database no agent_credential table, not even via 039_agent_credential.sql (M05 agcrdtbl)', () => {
+    const db = new Database(':memory:');
+    try {
+      runMigrations(db);
+      // A reopen replays nothing: the historical 039 is on the ledger, not pending.
+      expect(runMigrations(db)).toEqual([]);
+
+      const hasTable = (name: string) =>
+        db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+      const hasIndex = (name: string) =>
+        db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?").get(name) !== undefined;
+
+      expect(hasTable('agent_credential')).toBe(false);
+      expect(hasIndex('uq_agent_credential_provider')).toBe(false);
+      expect(
+        db.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get('039_agent_credential'),
+      ).toBeDefined();
+
+      // The chat tables stay where they were.
+      for (const table of ['chat_thread', 'chat_message', 'chat_thread_read', 'chat_background_task', 'chat_queued_message']) {
+        expect(hasTable(table)).toBe(true);
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('keeps agent_credential on a legacy database — no migration drops it', () => {
+    const legacy = legacyDb();
+    try {
+      expect(Object.keys(snapshotSchema(legacy))).toContain('agent_credential');
+      for (const file of fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'))) {
+        expect(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf-8')).not.toMatch(/DROP\s+TABLE\s+(IF\s+EXISTS\s+)?agent_credential/i);
+      }
+    } finally {
+      legacy.close();
     }
   });
 });

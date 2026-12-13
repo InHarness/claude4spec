@@ -349,13 +349,10 @@ function baseConfigResponse(
        */
       toolGating: agentToolGating,
     },
-    // 2.1.111 (M28 `vlxf9jw8`): no `enabled` — git sync has no switch; a
-    // detected repository is the gate, so the response carries no master toggle.
-    // 2.1.131 (M28 `fxcropku`): no `commitTarget` / `switchAfterRelease` — the
-    // release commit always lands on the current HEAD.
-    git: {
-      syncPushOnRelease: c.git.syncPushOnRelease,
-    },
+    // 2.1.158 (M28, dto `app-config-response`): no `git` — git sync has no
+    // settings; a push follows every committed release unconditionally. A
+    // legacy `git.*` in the file is a key without a registry row: it loads with
+    // a warning and stays in the file untouched.
     // 2.1.142 (M24): no `remoteApiUrl` — the remote address is not a project key.
     $schemaVersion: c.$schemaVersion,
     /** 0.2.113: the running app's version, for the About card beside `$schemaVersion`. */

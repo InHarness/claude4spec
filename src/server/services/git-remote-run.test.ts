@@ -52,8 +52,8 @@ describe('GitService contract (git-service-contract, 2.1.64 additions)', () => {
     expectTypeOf<GitService['checkPathOnUpstream']>().returns.resolves.toEqualTypeOf<GitUpstreamPathResult>();
     // 2.1.121: `publishFile` is no part of the contract any more.
     expect('publishFile' in GitService.prototype).toBe(false);
-    // 2.1.109 (M28 qq85qs6g): publishBranch() — no arguments.
-    expectTypeOf<GitService['publishBranch']>().parameters.toEqualTypeOf<[]>();
+    // 2.1.158 (M28 qq85qs6g): publishBranch(repoRoot) — the GIT page's form; omitted, the quiet form of a Remote Run turn.
+    expectTypeOf<GitService['publishBranch']>().parameters.toEqualTypeOf<[repoRoot?: string]>();
     expectTypeOf<GitService['publishBranch']>().returns.resolves.toEqualTypeOf<GitPublishResult>();
     expectTypeOf<GitService['workspaceHomePath']>().parameters.toEqualTypeOf<[string]>();
     expectTypeOf<GitService['workspaceHomePath']>().returns.resolves.toEqualTypeOf<string | null>();
@@ -294,7 +294,7 @@ describe('GitService — remote-run primitives (2.1.64)', () => {
       if (result.status !== 'error') throw new Error('unreachable');
       expect(result.message).toBeTruthy();
       expect(result.recovery.kind).toBe('non-fast-forward');
-      expect(result.recovery.operation).toBe('push');
+      expect(result.recovery.operation).toBe('publish');
       // No synchronization: local commits stay ahead, the remote tip is not merged in.
       expect(syncSpy).not.toHaveBeenCalled();
       expect((await git(['rev-parse', 'HEAD'], dir)).trim()).toBe(headBefore);
@@ -344,7 +344,24 @@ describe('GitService — remote-run primitives (2.1.64)', () => {
 
       expect(result.status).toBe('error');
       if (result.status !== 'error') throw new Error('unreachable');
-      expect(result.recovery.operation).toBe('push');
+      expect(result.recovery.operation).toBe('publish');
+    });
+
+    it('a plain push failure builds the recovery as publish: the prompt describes the current branch, not a release push', async () => {
+      write(dir, 'pages/other.md', '# other local\n');
+      await git(['commit', '-am', 'local unpushed'], dir);
+      // A remote URL that does not exist: an ordinary git failure, no `kind`.
+      await git(['remote', 'set-url', 'origin', path.join(tmp, 'does-not-exist.git')], dir);
+      const svc = new GitService(dir, [dir]);
+
+      const result = await svc.publishBranch();
+
+      expect(result.status).toBe('error');
+      if (result.status !== 'error') throw new Error('unreachable');
+      expect(result.recovery.operation).toBe('publish');
+      expect(result.recovery.kind).toBeUndefined();
+      expect(result.recovery.intentPrompt).toContain('current branch');
+      expect(result.recovery.intentPrompt).not.toContain('release branch');
     });
   });
 

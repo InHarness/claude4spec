@@ -159,8 +159,12 @@ export interface RunCancelResponse {
   reason?: string;
 }
 
-/** 2.1.124 (dto `remote-run-row`): the status of the shadow `<runId>/work`, collapsed from the flags of `get_run`'s shadow. */
-export type RemoteRunShadowStatus = 'visible' | 'filtered' | 'accepted' | 'superseded' | 'missing';
+/**
+ * 2.1.124 (dto `remote-run-row`): the status of the shadow `<runId>/work`, collapsed from the flags of `get_run`'s shadow.
+ * 2.1.158: `pending` — the result is known and no fetch of the remote refs has finished since the Remote Run ended;
+ * a missing repository never gives `pending`.
+ */
+export type RemoteRunShadowStatus = 'visible' | 'filtered' | 'accepted' | 'superseded' | 'missing' | 'pending';
 
 /** 2.1.124 (dto `remote-run-row`, field `handoff`): the report of the workflow run, as `get_run` gives it. */
 export interface RemoteRunHandoff {

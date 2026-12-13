@@ -22,6 +22,14 @@
 -- Also absent: `schema_migrations` (the runner creates it) and
 -- `plugin_schema_migrations` (created lazily by the plugin runner).
 --
+-- Also absent since 2.1.158: `agent_credential` (M05 agcrdtbl). It is the
+-- transitional store of the project API key from before the key moved to the
+-- workspace entry; only slot databases from before that move have it. A fresh
+-- slot database never gets it: not from here, and not from the historical
+-- `039_agent_credential.sql`, which the fresh path records as applied without
+-- running. No migration drops it — the chain runs before the key-adoption step,
+-- so a drop would destroy the key before it reaches the workspace.
+--
 -- Statements are plain CREATE TABLE, not IF NOT EXISTS, deliberately: if the
 -- fresh-path detection is ever wrong this must fail loudly rather than bind
 -- itself to a schema it did not create.
@@ -32,14 +40,6 @@
 
 CREATE TABLE _init_marker (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE TABLE agent_credential (
-  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
-  provider           TEXT NOT NULL DEFAULT 'anthropic',
-  api_key_ciphertext TEXT NOT NULL,   -- AES-256-GCM, base64 "iv|authTag|ciphertext"
-  key_last4          TEXT NOT NULL,   -- last 4 chars of plaintext, for masked preview only
-  created_at         TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at         TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE chat_background_task (
   thread_id TEXT NOT NULL REFERENCES chat_thread(id) ON DELETE CASCADE,
@@ -234,7 +234,6 @@ CREATE TABLE tag (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-CREATE UNIQUE INDEX uq_agent_credential_provider ON agent_credential (provider);
 CREATE INDEX idx_cbt_thread ON chat_background_task(thread_id);
 CREATE INDEX idx_cm_subagent_task ON chat_message(subagent_task_id);
 CREATE INDEX idx_cm_streaming ON chat_message(status) WHERE status = 'streaming';

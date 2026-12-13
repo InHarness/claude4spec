@@ -14,6 +14,7 @@ import {
   normalizeCommandsConfig,
   normalizeImplementationConfig,
   setInactiveConfigPaths,
+  setRegisteredConfigPaths,
   validateRootDirs,
   parseRootsArray,
   builtinPagesRoot,
@@ -342,7 +343,7 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     fs.writeFileSync(configPath(dir), text);
     expect(migrateConfigToV4(dir).migrated).toBe(false);
     expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
-    expect(readConfig(dir).git).not.toHaveProperty('enabled');
+    expect('git' in readConfig(dir)).toBe(false);
   });
 
   it('2.1.111: the v4 migration of a pre-v4 file never writes git.enabled', () => {
@@ -352,17 +353,111 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     expect(raw.git).not.toHaveProperty('enabled');
   });
 
+  // 2.1.158 (M26 `hozcm4w5`): the rows the unregistered-key warning checks against.
+  const ROWS = [['name'], ['roots'], ['writingStyle'], ['language'], ['agent', 'claudeUsePreset']];
+
   it('[ac:ac-m28-config-git-enabled-wczytuje-sie] a config.json carrying git.enabled loads without an error and the key has no effect', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setRegisteredConfigPaths(ROWS);
     try {
       for (const value of [true, false, 'yes']) {
         writeRaw({ $schemaVersion: 4, name: 'X', roots: [builtinPagesRoot('pages')], git: { enabled: value, syncPushOnRelease: true } });
         const cfg = readConfig(dir);
-        expect(cfg.git).not.toHaveProperty('enabled');
-        expect(cfg.git.syncPushOnRelease).toBe(true);
+        expect('git' in cfg).toBe(false);
       }
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'git.enabled' is no longer read"));
+      // 2.1.158: the whole `git` branch has no registry row, so the warning names `git`.
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'git' has no row in the settings registry"));
     } finally {
+      setRegisteredConfigPaths(null);
+      warn.mockRestore();
+    }
+  });
+
+  it('[ac:ac-plik-config-json-z-kluczem-git-syncpu] a config.json carrying git.syncPushOnRelease loads without an error, whatever its value, and the key is not read', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const value of [true, false, 'yes', null, { x: 1 }]) {
+        writeRaw({ $schemaVersion: 5, name: 'X', roots: [builtinPagesRoot('pages')], git: { syncPushOnRelease: value } });
+        expect('git' in readConfig(dir), JSON.stringify(value)).toBe(false);
+        expect('git' in loadOrCreateConfig(dir).config, JSON.stringify(value)).toBe(false);
+      }
+      // A `git` of the wrong shape is no load error either.
+      writeRaw({ $schemaVersion: 5, name: 'X', roots: [builtinPagesRoot('pages')], git: 'on' });
+      expect(() => readConfig(dir)).not.toThrow();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[ac:ac-wczytanie-pliku-config-json-z-kluczem-2] reading and migrating a config.json carrying git.syncPushOnRelease does not rewrite it', () => {
+    const text =
+      JSON.stringify({ $schemaVersion: 5, name: 'X', roots: [builtinPagesRoot('pages')], git: { syncPushOnRelease: true } }, null, 2) + '\n';
+    fs.mkdirSync(path.dirname(configPath(dir)), { recursive: true });
+    fs.writeFileSync(configPath(dir), text);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setRegisteredConfigPaths(ROWS);
+    try {
+      readConfig(dir);
+      loadOrCreateConfig(dir);
+      expect(configMigrationPending(dir)).toBe(false);
+      expect(migrateConfigToV4(dir).migrated).toBe(false);
+      expect(migrateConfigToV3(dir).migrated).toBe(false);
+      expect(migrateConfigToV5(dir).migrated).toBe(false);
+    } finally {
+      setRegisteredConfigPaths(null);
+      warn.mockRestore();
+    }
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
+  });
+
+  it('[ac:ac-wczytanie-pliku-config-json-z-kluczem-3] loading a config.json with a key that has no registry row logs a warning, once per key, and leaves the file untouched', () => {
+    const text =
+      JSON.stringify(
+        {
+          $schemaVersion: 5,
+          name: 'X',
+          roots: [builtinPagesRoot('pages')],
+          agent: { claudeUsePreset: true, legacyFlag: 1 },
+          git: { syncPushOnRelease: true },
+          somethingNew: { a: 1 },
+        },
+        null,
+        2,
+      ) + '\n';
+    fs.mkdirSync(path.dirname(configPath(dir)), { recursive: true });
+    fs.writeFileSync(configPath(dir), text);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setRegisteredConfigPaths(ROWS);
+    try {
+      readConfig(dir);
+      readConfig(dir);
+      const messages = warn.mock.calls.map(([m]) => String(m));
+      for (const key of ['git', 'somethingNew', 'agent.legacyFlag']) {
+        expect(messages.filter((m) => m.includes(`'${key}' has no row in the settings registry`)), key).toHaveLength(1);
+      }
+      // Registered rows, containers on the way to them, entries inside a row
+      // and the file's own version give no warning.
+      for (const key of ['name', 'roots', 'agent', 'agent.claudeUsePreset', '$schemaVersion']) {
+        expect(messages.some((m) => m.includes(`'${key}' has no row`)), key).toBe(false);
+      }
+    } finally {
+      setRegisteredConfigPaths(null);
+      warn.mockRestore();
+    }
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
+  });
+
+  it('[section:hozcm4w5] a key of an inactive capability has its row, so it gives no unregistered-key warning', () => {
+    writeRaw({ $schemaVersion: 5, name: 'X', roots: [builtinPagesRoot('pages')], language: 'English' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setRegisteredConfigPaths(ROWS);
+    setInactiveConfigPaths(() => [['language']]);
+    try {
+      expect(readConfig(dir).language).toBeNull();
+      expect(warn.mock.calls.some(([m]) => String(m).includes("'language' has no row"))).toBe(false);
+    } finally {
+      setInactiveConfigPaths(() => []);
+      setRegisteredConfigPaths(null);
       warn.mockRestore();
     }
   });
@@ -386,6 +481,7 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
 
   it('[ac:ac-plik-config-json-z-kluczem-git-commit] a config.json carrying git.commitTarget or git.switchAfterRelease loads without an error and the keys have no effect', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setRegisteredConfigPaths(ROWS);
     try {
       const legacy: Record<string, unknown>[] = [
         // First: the once-per-directory warning names both keys.
@@ -399,13 +495,13 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
       ];
       for (const keys of legacy) {
         writeRaw({ $schemaVersion: 5, name: 'X', roots: [builtinPagesRoot('pages')], git: { ...keys, syncPushOnRelease: true } });
-        const cfg = readConfig(dir);
-        expect(cfg.git).toEqual({ syncPushOnRelease: true });
-        expect(loadOrCreateConfig(dir).config.git).toEqual({ syncPushOnRelease: true });
+        expect('git' in readConfig(dir)).toBe(false);
+        expect('git' in loadOrCreateConfig(dir).config).toBe(false);
       }
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'git.commitTarget' and 'git.switchAfterRelease' are no longer read"));
-      expect(warn.mock.calls.filter(([m]) => String(m).includes('release commit always lands on the current HEAD'))).toHaveLength(1);
+      // 2.1.158: `git` has no registry row at all — one unregistered-key warning per project directory.
+      expect(warn.mock.calls.filter(([m]) => String(m).includes("'git' has no row in the settings registry"))).toHaveLength(1);
     } finally {
+      setRegisteredConfigPaths(null);
       warn.mockRestore();
     }
   });
@@ -718,9 +814,8 @@ describe('config — central default normalizer (C23, 0.2.8)', () => {
       disallowedPaths: [],
       disableDirectFilesystemAccess: true,
     });
-    // 2.1.111: no `enabled` — the git layer has no master switch.
-    // 2.1.131: no commit-target keys — the release commit lands on the current HEAD.
-    expect(cfg.git).toEqual({ syncPushOnRelease: false });
+    // 2.1.158 (M28): no `git` branch — git sync has no settings.
+    expect('git' in cfg).toBe(false);
     expect(cfg.consistency).toEqual({ requireAcCoverage: 'off', requireModuleAc: 'off', requireTagConsumer: 'off' });
     // 2.1.21: no plugins branch is defaulted.
     expect('plugins' in cfg).toBe(false);
@@ -773,7 +868,7 @@ describe('config — central default normalizer (C23, 0.2.8)', () => {
     expect(onDisk.agent).toBeUndefined();
     expect(onDisk.consistency).toBeUndefined();
     // …while the read-back view still carries them.
-    expect(readConfig(dir).git.syncPushOnRelease).toBe(false);
+    expect(readConfig(dir).agent.claudeUsePreset).toBe(false);
   });
 
   it('a fresh bootstrap writes only the historical key set', () => {
@@ -782,8 +877,7 @@ describe('config — central default normalizer (C23, 0.2.8)', () => {
       const { config, created } = loadOrCreateConfig(fresh);
       expect(created).toBe(true);
       // Normalized in memory…
-      expect(config.git.syncPushOnRelease).toBe(false);
-      expect(config.git).not.toHaveProperty('enabled');
+      expect('git' in config).toBe(false);
       expect(config.agent.claudeUsePreset).toBe(false);
       // …absent on disk.
       const onDisk = JSON.parse(fs.readFileSync(configPath(fresh), 'utf8')) as Record<string, unknown>;

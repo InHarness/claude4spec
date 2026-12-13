@@ -35,6 +35,7 @@ import {
   SHADOW_ACCEPTED_LABEL,
   SHADOW_FILTERED_LABEL,
   SHADOW_MISSING_LABEL,
+  SHADOW_PENDING_LABEL,
   SHADOW_SUPERSEDED_LABEL,
   STATE_UNKNOWN_LABEL,
   hostLabelOf,
@@ -425,6 +426,28 @@ describe('/workspace/runs — row labels and actions (2.1.124)', () => {
     expect(shadowOf('r-m')!.querySelector('[data-testid="run-open-shadow"]')).toBeNull();
   });
 
+  it('[ac:ac-wiersz-ze-statusem-cienia-pending-ma] a pending shadow: „Checking shadow…”, no „Open shadow”', async () => {
+    windows[''] = { status: 200, body: { data: [run('r-pe', { shadow: { status: 'pending' } })], total: 1 } };
+    await mount();
+    expect(SHADOW_PENDING_LABEL).toBe('Checking shadow…');
+    expect(shadowOf('r-pe')!.textContent).toBe(SHADOW_PENDING_LABEL);
+    expect(shadowOf('r-pe')!.querySelector('[data-testid="run-open-shadow"]')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-ze-statusem-cienia-pending-nie] [ac:ac-wiersz-remote-runu-z-runstate-interru] an interrupted run with a result: Continue with a settled shadow, none with a pending one', async () => {
+    const interrupted = (runId: string, status: 'visible' | 'pending') =>
+      run(runId, {
+        resultSha: 'abc123',
+        shadow: { status },
+        handoff: { summary: 'Stopped.', decisions: [], conflicts: [], commits: [], runState: 'interrupted' },
+      });
+    windows[''] = { status: 200, body: { data: [interrupted('r-ok', 'visible'), interrupted('r-pend', 'pending')], total: 2 } };
+    await mount();
+    expect(rowOf('r-ok')!.querySelector('[data-testid="run-continue"]')).not.toBeNull();
+    expect(rowOf('r-pend')!.querySelector('[data-testid="run-continue"]')).toBeNull();
+    expect(rowOf('r-pend')!.querySelector('[data-testid="run-open-shadow"]')).toBeNull();
+  });
+
   it('[ac:ac-wiersz-remote-runu-zatrzymanego-na-py] [ac:ac-wiersz-remote-runu-zatrzymanego-na-py-2] a finished run whose workflow run waits: the summary, the hint and a copy of the runId', async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
@@ -542,8 +565,18 @@ describe('remoteRunsPollInterval (ac-widok-przestaje-ponawiac-odczyt-gdy-z)', ()
     expect(remoteRunsPollInterval([run('a'), unknown])).toBe(REMOTE_RUNS_UNKNOWN_POLL_MS);
     expect(REMOTE_RUNS_UNKNOWN_POLL_MS).toBe(30_000);
     expect(remoteRunsPollInterval([run('a'), gone])).toBe(false);
+    expect(remoteRunsPollInterval([run('a', { shadow: { status: 'visible' } })])).toBe(false);
     expect(remoteRunsPollInterval([])).toBe(false);
     expect(remoteRunsPollInterval(undefined)).toBe(false);
+  });
+});
+
+describe('remoteRunsPollInterval — pending shadow (2.1.158)', () => {
+  it('[ac:ac-okno-listy-z-wierszem-o-statusie-cien] a window with a row whose shadow is `pending` is read again every 30 s', () => {
+    expect(remoteRunsPollInterval([run('a'), run('b', { shadow: { status: 'pending' } })])).toBe(REMOTE_RUNS_UNKNOWN_POLL_MS);
+    expect(remoteRunsPollInterval([run('a', { state: 'running' }), run('b', { shadow: { status: 'pending' } })])).toBe(
+      REMOTE_RUNS_ACTIVE_POLL_MS,
+    );
   });
 });
 

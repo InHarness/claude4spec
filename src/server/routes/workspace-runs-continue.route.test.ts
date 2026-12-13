@@ -36,7 +36,7 @@ describe('POST /api/workspace/runs/:runId/continue (endpoint post-api-workspace-
     fx.dispose();
   });
 
-  const listDeps = (): RunListDeps => ({ ...fx.readDeps(), hostRecords: () => [] });
+  const listDeps = (): RunListDeps => ({ ...fx.readDeps(), git: fx.git, hostRecords: () => [] });
   const app = () =>
     express().use(
       BASE,

@@ -22,9 +22,9 @@ const field = (key: string, owner: string): FieldDeclaration => ({
 
 describe('field registry — one declarant per key (0.2.113)', () => {
   it('a key declared by two modules is a registration error naming both', () => {
-    const registry = new FieldRegistry().register(field('git.syncPushOnRelease', 'git-sync'));
-    expect(() => registry.register(field('git.syncPushOnRelease', 'someone-else'))).toThrow(FieldRegistrationError);
-    expect(() => registry.register(field('git.syncPushOnRelease', 'someone-else'))).toThrow(/git-sync.*someone-else/);
+    const registry = new FieldRegistry().register(field('agent.claudeUsePreset', 'agent'));
+    expect(() => registry.register(field('agent.claudeUsePreset', 'someone-else'))).toThrow(FieldRegistrationError);
+    expect(() => registry.register(field('agent.claudeUsePreset', 'someone-else'))).toThrow(/agent.*someone-else/);
   });
 
   it('2.1.111 (M28 `vlxf9jw8`): the assembled registry declares no `git.enabled` — git sync has no switch', () => {
@@ -36,9 +36,9 @@ describe('field registry — one declarant per key (0.2.113)', () => {
     expect(() => registry.register(field('consistency', 'other'))).toThrow(FieldRegistrationError);
   });
 
-  it('2.1.131 (M28 `fxcropku`): the assembled registry declares no `git.commitTarget.*` nor `git.switchAfterRelease` — `git.syncPushOnRelease` is the only git key', () => {
+  it('2.1.158 (M28): the assembled registry declares no git key at all — git sync has no settings', () => {
     const keys = buildFieldRegistry().list().map((d) => d.key);
-    expect(keys.filter((k) => k === 'git' || k.startsWith('git.'))).toEqual(['git.syncPushOnRelease']);
+    expect(keys.filter((k) => k === 'git' || k.startsWith('git.'))).toEqual([]);
   });
 
   it('the assembled registry builds — no core field has two declarants', () => {

@@ -29,7 +29,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { configPath, readConfig } from '../config.js';
+import { configPath } from '../config.js';
 import type {
   GitAbortMergeResult,
   GitShadowDeleteResult,
@@ -192,6 +192,49 @@ function lockForKey(key: string): GitRepoLock {
   }
   return lock;
 }
+
+/**
+ * 2.1.158 (M28 `awf7h6j1`): the freshness threshold of the non-blocking
+ * fetch — within it since the start of the last fetch, a non-blocking call
+ * does not fetch (unless the caller forces it).
+ */
+export const FETCH_FRESHNESS_MS = 60_000;
+
+/**
+ * 2.1.158 (M28 `awf7h6j1`): the result of `GitService.fetchNonBlocking` —
+ * returned at once, it never carries the fetch's own result (that reaches the
+ * callers by `git:status-changed` after `fetched`). `joined` — a fetch of the
+ * repository was already in flight; `fresh` — within the freshness threshold;
+ * `started` — a fetch started in the background.
+ */
+export type GitNonBlockingFetchResult =
+  | { status: 'skipped' }
+  | { status: 'no-upstream' }
+  | { status: 'joined' }
+  | { status: 'fresh' }
+  | { status: 'busy' }
+  | { status: 'started' };
+
+/**
+ * 2.1.158 (M28 `awf7h6j1`): the fetch markers of a repository — ISO times of
+ * the start of the last fetch that began and of the end of the last fetch
+ * that ended `fetched`; `null` when none in this process.
+ */
+export interface GitFetchMarkers {
+  lastStartedAt: string | null;
+  lastFetchedAt: string | null;
+}
+
+/** 2.1.158 (M28 `awf7h6j1`): the key of a repository in the process maps below — its realpath'd root. */
+function repoKey(root: string): string {
+  return realpathOfNearestAncestor(root) ?? path.resolve(root);
+}
+
+/** 2.1.158 (M28 `awf7h6j1`): fetches in flight, keyed by repository root — a non-blocking call joins one. */
+const fetchesInFlight = new Map<string, Promise<GitFetchResponse>>();
+
+/** 2.1.158 (M28 `awf7h6j1`): fetch markers (epoch ms), keyed by repository root; process memory only. */
+const fetchMarkerStore = new Map<string, { startedAt: number | null; fetchedAt: number | null }>();
 
 /**
  * 2.1.64 (M28 xp56ebqc, "Oczyszczony remote"): a remote address without
@@ -783,6 +826,14 @@ export const projectlessGit: GitServiceProjectless = {
 export type GitRepoRoot = Pick<GitRepoInfo, 'detected' | 'rootPath'>;
 
 /**
+ * 2.1.158 (M28 `ux3u0yhz`, code-snippet `git-service-contract`, type
+ * `GitStatus`): the status of a repository named by its root — ahead/behind
+ * against the upstream and the time of the last fetch (`null` when the
+ * repository never fetched).
+ */
+export type GitRepoStatus = GitAheadBehindStatus & { lastFetchedAt: string | null };
+
+/**
  * 2.1.121 (M28 `svbcdiz8`): one member of the staging set — the realpath'd dir
  * of a root (or `config.json`) and the `:(exclude,glob)` pathspecs of its
  * kind's exclusions, relative to the repository root.
@@ -879,6 +930,20 @@ export class GitService {
   private repoProjectRoots: () => ReadonlyArray<{ dir: string; kind: RootKind }> = () => [];
   setRepoProjectRoots(roots: () => ReadonlyArray<{ dir: string; kind: RootKind }>): void {
     this.repoProjectRoots = roots;
+  }
+
+  /**
+   * 2.1.158 (M28 `bd8ffw6w`, `qq85qs6g`, `ux3u0yhz`): the git services of the
+   * workspace's built projects — read per call. The operations of the GIT page
+   * concern a repository, not a project: `git:status-changed` goes to the room
+   * of every project lying in the repository (`fanOutStatusChanged`), and the
+   * turn guard of the GIT page covers an agent turn of any of them
+   * (`repoTurnActive`). Wired by the process (`setRepoPeers`); unwired: this
+   * project alone.
+   */
+  private repoPeers: () => readonly GitService[] = () => [];
+  setRepoPeers(peers: () => readonly GitService[]): void {
+    this.repoPeers = peers;
   }
 
   /**
@@ -1047,6 +1112,70 @@ export class GitService {
       this.ws?.broadcast({ kind: 'git:status-changed', headChanged, ...(threadId ? { threadId } : {}) });
     } catch (err) {
       console.warn('[git] git:status-changed broadcast failed:', errMessage(err));
+    }
+  }
+
+  /**
+   * 2.1.158 (M28 `bd8ffw6w`, `ux3u0yhz`, M49 `7xmafzkd`): the services of the
+   * built projects lying in the repository at `root` (compared by realpath) —
+   * this one first, each once. Never throws: a peer whose probe fails is left out.
+   */
+  private async peersInRepo(root: string): Promise<GitService[]> {
+    const others = [...new Set(this.repoPeers())].filter((peer) => peer !== this);
+    const roots = await Promise.all(others.map((peer) => peer.probeRoot().catch(() => null)));
+    return [this, ...others.filter((_, i) => roots[i] !== null && sameRealDir(roots[i]!, root))];
+  }
+
+  /**
+   * 2.1.158 (M28 `bd8ffw6w`, `ux3u0yhz`, M49 `7xmafzkd`): `git:status-changed`
+   * to the room of EVERY project lying in the repository at `root` — the
+   * operations of the GIT page change the state of the repository, which all
+   * of its projects share. `exceptSelf`: this project's room already got the
+   * event (e.g. from `push()`). Never throws.
+   */
+  private async fanOutStatusChanged(root: string, headChanged: boolean, opts: { exceptSelf?: boolean } = {}): Promise<void> {
+    try {
+      for (const peer of await this.peersInRepo(root)) {
+        if (opts.exceptSelf && peer === this) continue;
+        peer.emitStatusChanged(headChanged);
+      }
+    } catch (err) {
+      console.warn('[git] git:status-changed fan-out failed:', errMessage(err));
+    }
+  }
+
+  /**
+   * 2.1.158 (M28 `qq85qs6g`, `e5l1zqxa`): is an agent turn mutating the disk in
+   * any built project lying in the repository at `root` — this one included?
+   * Never throws (a failed read counts as no turn of that peer).
+   */
+  private async repoTurnActive(root: string): Promise<boolean> {
+    try {
+      return (await this.peersInRepo(root)).some((peer) => {
+        try {
+          return peer.hasInFlightTurn();
+        } catch {
+          return false;
+        }
+      });
+    } catch {
+      return this.hasInFlightTurn();
+    }
+  }
+
+  /**
+   * 2.1.158 (M28 `bd8ffw6w`, `mm4bidri`): the gate of the GIT page — the same
+   * as the shadow list's (`listShadows`): `repoRoot` is the root of the
+   * detected repository this project lies in (compared by realpath). Returns
+   * the worktree root, or `null` when the gate is not met. Never throws.
+   */
+  private async gitPageRoot(repoRoot: string): Promise<string | null> {
+    try {
+      const root = await this.shadowLayerRoot();
+      if (!root) return null;
+      return sameRealDir(repoRoot, root) ? root : null;
+    } catch {
+      return null;
     }
   }
 
@@ -1462,20 +1591,38 @@ export class GitService {
    * (2.1.55, M28 sw1u84nn). Waits for the repository lock. Never throws:
    * `'nothing-to-push'` when git reports "Everything up-to-date", `'skipped'`
    * with no repository or on detached HEAD without an explicit `branch`,
-   * `'error'` (with `recovery`, operation `push`) on a missing upstream, a
-   * network failure or a rejection — `recovery.kind: 'non-fast-forward'` when
-   * the remote has commits the branch lacks.
+   * `'no-upstream'` — silent, without `recovery`, nothing pushed — when the
+   * branch has no upstream (2.1.158, M28 sw1u84nn), `'error'` (with
+   * `recovery`, operation `push`) on a network failure or a rejection —
+   * `recovery.kind: 'non-fast-forward'` when the remote has commits the
+   * branch lacks.
    */
-  async push(branch?: string): Promise<GitPushResult> {
+  async push(
+    branch?: string,
+    opts?: { recoveryOperation?: GitErrorRecovery['operation'] },
+  ): Promise<GitPushResult> {
     // 2.1.10 (M28 ezudoqef): a push driven by a release WAITS for the lock.
-    const lock = await this.repoLock();
-    const result = await lock.run(() => this.pushUnlocked(branch));
+    // `recoveryOperation` (internal, default `'push'`): the operation a failed
+    // push's recovery reports — `publishBranch()` passes `'publish'` so the
+    // recovery's prompt describes the publication (M28 qq85qs6g).
+    const recoveryOperation = opts?.recoveryOperation ?? 'push';
+    let result: GitPushResult;
+    try {
+      const lock = await this.repoLock();
+      result = await lock.run(() => this.pushUnlocked(branch, recoveryOperation));
+    } catch (err) {
+      // Never throws (M28 sw1u84nn): an unexpected failure is an `'error'` result.
+      return { status: 'error', ...(branch ? { branch } : {}), message: errMessage(err) };
+    }
     // A push moves only remote-tracking refs — never HEAD.
     if (result.status === 'pushed') this.emitStatusChanged(false);
     return result;
   }
 
-  private async pushUnlocked(branch: string | undefined): Promise<GitPushResult> {
+  private async pushUnlocked(
+    branch: string | undefined,
+    recoveryOperation: GitErrorRecovery['operation'] = 'push',
+  ): Promise<GitPushResult> {
     // The root and (without an explicit branch) the current branch only — not
     // `detect()`'s remote probe and working-tree scan, which a push never reads.
     const root = await this.probeRoot();
@@ -1483,15 +1630,12 @@ export class GitService {
     const target = branch ?? (await this.currentBranch(root));
     if (!target) return { status: 'skipped', message: 'detached HEAD' };
 
-    let args: string[];
-    const upstream = await this.branchUpstream(root, target);
-    if (upstream) {
-      args = ['push', upstream.remote, `refs/heads/${target}:${upstream.merge}`];
-    } else {
-      return this.pushRefused(root, target, `fatal: The branch '${target}' has no upstream branch.`);
-    }
-
     try {
+      const upstream = await this.branchUpstream(root, target);
+      // 2.1.158 (M28 sw1u84nn): a branch without an upstream ends the push
+      // with the silent `no-upstream` result — no recovery, no window.
+      if (!upstream) return { status: 'no-upstream' };
+      const args = ['push', upstream.remote, `refs/heads/${target}:${upstream.merge}`];
       // 2.1.10 (M28 h8tvjbdd): non-interactive, time-limited.
       const { stdout, stderr } = await this.gitNetwork(args, root);
       if (/Everything up-to-date/i.test(`${stdout}\n${stderr}`)) {
@@ -1506,34 +1650,26 @@ export class GitService {
         status: 'error',
         branch: target,
         message: errMessage(err),
-        recovery: this.buildRecovery('push', err, root, kind),
+        recovery: this.buildRecovery(recoveryOperation, err, root, kind),
       };
     }
   }
 
-  /** A push that cannot start — no upstream to push to: an `'error'` in git's own words, nothing pushed. */
-  private pushRefused(root: string, branch: string, stderr: string): GitPushResult {
-    const err = Object.assign(new Error(stderr), { stderr });
-    return { status: 'error', branch, message: stderr, recovery: this.buildRecovery('push', err, root) };
-  }
-
   /**
    * Gated push ENTRY (2.1.55, M28 sw1u84nn). `null` — never `'skipped'` — when
-   * `git.syncPushOnRelease` is off, or the
-   * release commit `commit` is not `committed` (`nothing-to-commit`,
+   * the release commit `commit` is not `committed` (`nothing-to-commit`,
    * `skipped`, `error`, or `null` — no commit ran); createRelease passes it on
    * verbatim as `gitPush`. A named HEAD is not a condition: the branch comes
    * from the commit (`commit.branch`), never from HEAD. Otherwise the `push()`
-   * result for `commit.branch`. Reads config per call (hot-reload) for the gate only. Called by the release channel after
+   * result for `commit.branch`. 2.1.158 (M28): no config switch — the push
+   * follows every committed release commit. Called by the release channel after
    * the release commit has released the repository lock — never under it.
    * 2.1.91 (M28 ezudoqef): also for the merge commit of the shadow
    * acceptance — after the acceptance's sequence, not as part of it: the push
    * takes the lock anew and waits for it like any release-driven operation.
    */
   async pushOnRelease(commit: GitCommitResult | null): Promise<GitPushResult | null> {
-    const config = readConfig(this.cwd);
-    if (!config.git.syncPushOnRelease) return null;
-    if (commit?.status !== 'committed' || !commit.branch) return null;
+    if (commit?.status !== 'committed') return null;
     return this.push(commit.branch);
   }
 
@@ -1845,7 +1981,7 @@ export class GitService {
    * (`held`, M28 ezudoqef) — there is no variant taking its own lock, so no
    * `busy`. The input is the (shadow id, expected tip SHA) pairs; the
    * rejection set and its guards are the caller's. Independent of
-   * `syncPushOnRelease`. Gate and guards in this order (first match wins):
+   * the push after a release. Gate and guards in this order (first match wins):
    *
    *   1. gate — a detected repository, else `skipped`;
    *   2. HEAD without a named branch → `no-branch`;
@@ -2109,7 +2245,9 @@ export class GitService {
     const opLabel =
       operation === 'commit-on-release'
         ? 'committing the spec on release'
-        : 'pushing the release branch to its remote';
+        : operation === 'publish'
+          ? 'pushing the current branch to its upstream'
+          : 'pushing the release branch to its remote';
     const intentPrompt = [
       `claude4spec's git sync failed while ${opLabel}, in the repository at ${rootPath}.`,
       '',
@@ -2533,11 +2671,19 @@ export class GitService {
    * `precomputedStatus` (0.1.119): pass an already-fetched `detect()` result
    * (e.g. from the `/api/git/status` route, which now merges this in) so a
    * single request doesn't pay for two full `detect()` probe rounds.
+   *
+   * 2.1.158 (M28 `bd8ffw6w`, `ux3u0yhz`): with a repository root (a string)
+   * the read concerns that repository behind the GIT page's gate (the shadow
+   * list's) and carries `lastFetchedAt` (`repoStatusAt`). Without it — the
+   * quiet form — the project's own repository, as before.
    */
-  async statusAheadBehind(precomputedStatus?: GitRepoInfo): Promise<GitAheadBehindStatus | null> {
+  statusAheadBehind(repoRoot: string): Promise<GitRepoStatus | null>;
+  statusAheadBehind(precomputedStatus?: GitRepoInfo): Promise<GitAheadBehindStatus | null>;
+  async statusAheadBehind(arg?: string | GitRepoInfo): Promise<GitRepoStatus | GitAheadBehindStatus | null> {
+    if (typeof arg === 'string') return this.repoStatusAt(arg);
     // Class-wide contract (see file header): never throw to the caller — a
     // malformed config.json mid-run degrades to "can't tell" (`null`).
-    const status = precomputedStatus ?? (await this.detect());
+    const status = arg ?? (await this.detect());
     if (!status.detected || !status.rootPath) return null;
     if (!status.branch) return { branch: null, isDirty: status.isDirty, ahead: null, behind: null };
     const { ahead, behind } = await this.aheadBehindAt(status.rootPath, status.branch);
@@ -2581,10 +2727,42 @@ export class GitService {
   async lastFetchedAt(precomputedStatus?: GitRepoInfo): Promise<string | null> {
     const status = precomputedStatus ?? (await this.detect());
     if (!status.detected || !status.rootPath) return null;
+    return this.lastFetchedAtIn(status.rootPath);
+  }
+
+  /** The mtime of `FETCH_HEAD` in the repository at `root` (see `lastFetchedAt`); `null` when it never fetched. Never throws. */
+  private async lastFetchedAtIn(root: string): Promise<string | null> {
     try {
-      const { stdout } = await this.git(['rev-parse', '--git-path', 'FETCH_HEAD'], status.rootPath);
-      const fetchHead = path.resolve(status.rootPath, stdout.trim());
+      const { stdout } = await this.git(['rev-parse', '--git-path', 'FETCH_HEAD'], root);
+      const fetchHead = path.resolve(root, stdout.trim());
       return fs.statSync(fetchHead).mtime.toISOString();
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 2.1.158 (M28 `bd8ffw6w`, `ux3u0yhz`, code-snippet `git-service-contract`):
+   * the status of the repository at `repoRoot` — behind the GIT page's gate
+   * (`gitPageRoot`, the shadow list's), else `null`. Always carries
+   * ahead/behind (`null` without an upstream or a named branch) and the time
+   * of the last fetch (`null` when the repository never fetched). A local
+   * read: no repository lock, no optional git lock. Never throws.
+   */
+  private async repoStatusAt(repoRoot: string): Promise<GitRepoStatus | null> {
+    try {
+      const root = await this.gitPageRoot(repoRoot);
+      if (!root) return null;
+      const [branch, isDirty, lastFetchedAt] = await Promise.all([
+        this.currentBranch(root),
+        this.git(['--no-optional-locks', 'status', '--porcelain'], root)
+          .then((r) => r.stdout.trim().length > 0)
+          .catch(() => false),
+        this.lastFetchedAtIn(root),
+      ]);
+      if (!branch) return { branch: null, isDirty, ahead: null, behind: null, lastFetchedAt };
+      const { ahead, behind } = await this.aheadBehindAt(root, branch);
+      return { branch, isDirty, ahead, behind, lastFetchedAt };
     } catch {
       return null;
     }
@@ -2604,32 +2782,152 @@ export class GitService {
    * An agent turn or modified files do NOT block it: a fetch changes neither
    * HEAD nor the working tree, so it never triggers the reload contract. After
    * `fetched`, `git:status-changed { headChanged: false }`. Never throws.
+   *
+   * 2.1.158 (M28 `5eyq89gb`, `bd8ffw6w`, code-snippet `git-service-contract`):
+   * with `repoRoot` — the GIT page's form — the gate is the GIT page's (the
+   * shadow list's, `gitPageRoot`) and a named branch; omitted — the quiet
+   * form of the server's own readers — the project's repository. After
+   * `fetched` the event reaches the room of every project lying in the
+   * repository. The fetch is registered in flight (a non-blocking call joins
+   * it, `fetchNonBlocking`) and sets the fetch markers (`fetchMarkers`).
    */
-  async fetch(): Promise<GitFetchResponse> {
+  async fetch(repoRoot?: string): Promise<GitFetchResponse> {
     const skipped: GitFetchResponse = { status: 'skipped', ahead: null, behind: null, message: null };
-    const root = await this.probeRoot();
-    if (!root) return skipped;
+    try {
+      const gate = await this.fetchGate(repoRoot);
+      if ('refusal' in gate) {
+        return gate.refusal === 'skipped' ? skipped : { status: 'no-upstream', ahead: null, behind: null, message: null };
+      }
+      const run = this.startFetch(gate.root, gate.branch, gate.remote);
+      // dto git-fetch-response: `message` carries git's text on `error` only — `busy` is `null`.
+      if (!run) return { status: 'busy', ahead: null, behind: null, message: null };
+      return await run;
+    } catch (err) {
+      return { status: 'error', ahead: null, behind: null, message: errMessage(err) };
+    }
+  }
+
+  /**
+   * 2.1.158 (M28 `awf7h6j1`): the non-blocking variant of `fetch()`, for reads
+   * that cannot wait for the network — it returns at once and a fetch, if one
+   * starts, runs in the background. Guards, first match wins:
+   *   1. gate and `no-upstream` — the same as `fetch()`, local reads only;
+   *   2. `joined` — a fetch of this repository is in flight (this variant's or
+   *      a blocking `fetch()`'s): no second one starts. Before `busy`, because
+   *      the fetch in flight holds the repository lock itself;
+   *   3. `fresh` — less than `FETCH_FRESHNESS_MS` since the start of the last
+   *      fetch; `force` skips this guard;
+   *   4. `busy` — the repository lock is taken; no retry;
+   *   5. `started` — the sequence of `fetch()` step 4 in the background (the
+   *      shadow namespace only after a successful upstream fetch).
+   * `joined`, `fresh` and `started` carry no fetch result: it reaches the
+   * callers by the event `fetch()` emits after `fetched`. Never throws.
+   */
+  async fetchNonBlocking(opts: { repoRoot?: string; force?: boolean } = {}): Promise<GitNonBlockingFetchResult> {
+    try {
+      const gate = await this.fetchGate(opts.repoRoot);
+      if ('refusal' in gate) return { status: gate.refusal };
+      const key = repoKey(gate.root);
+      if (fetchesInFlight.has(key)) return { status: 'joined' };
+      const startedAt = fetchMarkerStore.get(key)?.startedAt ?? null;
+      if (!opts.force && startedAt !== null && Date.now() - startedAt < FETCH_FRESHNESS_MS) {
+        return { status: 'fresh' };
+      }
+      const run = this.startFetch(gate.root, gate.branch, gate.remote);
+      if (!run) return { status: 'busy' };
+      run.catch(() => undefined);
+      return { status: 'started' };
+    } catch {
+      return { status: 'skipped' };
+    }
+  }
+
+  /**
+   * 2.1.158 (M28 `awf7h6j1`): the fetch markers of a repository — the start of
+   * the last fetch that began (`busy` does not set it, `error` does) and the
+   * end of the last fetch that ended `fetched`; ISO times, `null` when none
+   * happened in this process. Set by every fetch, the blocking `fetch()` and
+   * `sync()`'s included. With `repoRoot` that repository (the GIT page's
+   * gate is not applied — a read of process state); omitted, the project's.
+   * Never throws.
+   */
+  async fetchMarkers(repoRoot?: string): Promise<GitFetchMarkers> {
+    try {
+      const root = repoRoot !== undefined ? repoRoot : await this.probeRoot();
+      if (!root) return { lastStartedAt: null, lastFetchedAt: null };
+      const marks = fetchMarkerStore.get(repoKey(root));
+      return {
+        lastStartedAt: marks?.startedAt != null ? new Date(marks.startedAt).toISOString() : null,
+        lastFetchedAt: marks?.fetchedAt != null ? new Date(marks.fetchedAt).toISOString() : null,
+      };
+    } catch {
+      return { lastStartedAt: null, lastFetchedAt: null };
+    }
+  }
+
+  /**
+   * The gate of `fetch()`, `sync()` and `fetchNonBlocking`: the repository
+   * (with `repoRoot` the GIT page's gate, else the project's), a named branch
+   * (else `skipped`), then the branch's upstream remote (else `no-upstream`).
+   */
+  private async fetchGate(
+    repoRoot: string | undefined,
+  ): Promise<{ root: string; branch: string; remote: string } | { refusal: 'skipped' | 'no-upstream' }> {
+    const root = repoRoot !== undefined ? await this.gitPageRoot(repoRoot) : await this.probeRoot();
+    if (!root) return { refusal: 'skipped' };
     const branch = await this.currentBranch(root);
-    if (!branch) return skipped;
-
+    if (!branch) return { refusal: 'skipped' };
     const remote = await this.upstreamRemote(root, branch);
-    if (!remote) return { status: 'no-upstream', ahead: null, behind: null, message: null };
+    if (!remote) return { refusal: 'no-upstream' };
+    return { root, branch, remote };
+  }
 
+  /**
+   * Start the fetch of `fetch()` step 4 under the repository lock — `null`
+   * (nothing started) when the lock is taken. The fetch is registered in
+   * flight until it ends, sets the fetch markers and, after `fetched`, sends
+   * `git:status-changed { headChanged: false }` to every project room of the
+   * repository. The returned promise never rejects.
+   */
+  private startFetch(root: string, branch: string, remote: string): Promise<GitFetchResponse> | null {
+    const key = repoKey(root);
     const run = lockForKey(root).tryRun(async (): Promise<GitFetchResponse> => {
       try {
-        await this.gitNetwork(['fetch', remote], root);
-        await this.fetchShadows(root, remote);
+        await this.fetchUpstreamAndShadows(root, remote);
       } catch (err) {
         return { status: 'error', ahead: null, behind: null, message: errMessage(err) };
       }
       const { ahead, behind } = await this.aheadBehindAt(root, branch);
       return { status: 'fetched', ahead, behind, message: null };
     });
-    // dto git-fetch-response: `message` carries git's text on `error` only — `busy` is `null`.
-    if (!run) return { status: 'busy', ahead: null, behind: null, message: null };
-    const result = await run;
-    if (result.status === 'fetched') this.emitStatusChanged(false);
-    return result;
+    if (!run) return null;
+    const tracked: Promise<GitFetchResponse> = run
+      .catch((err): GitFetchResponse => ({ status: 'error', ahead: null, behind: null, message: errMessage(err) }))
+      .then(async (result) => {
+        if (result.status === 'fetched') await this.fanOutStatusChanged(root, false);
+        return result;
+      })
+      .finally(() => {
+        if (fetchesInFlight.get(key) === tracked) fetchesInFlight.delete(key);
+      });
+    fetchesInFlight.set(key, tracked);
+    return tracked;
+  }
+
+  /**
+   * The network part of a fetch, under the repository lock the caller holds:
+   * the upstream's remote, then — only after it succeeded — the shadow
+   * namespace. Sets the fetch markers: the start before the network, the end
+   * after both succeeded. Throws on failure (callers map it to `error`).
+   */
+  private async fetchUpstreamAndShadows(root: string, remote: string): Promise<void> {
+    const key = repoKey(root);
+    const marks = fetchMarkerStore.get(key) ?? { startedAt: null, fetchedAt: null };
+    marks.startedAt = Date.now();
+    fetchMarkerStore.set(key, marks);
+    await this.gitNetwork(['fetch', remote], root);
+    await this.fetchShadows(root, remote);
+    marks.fetchedAt = Date.now();
   }
 
   /**
@@ -2685,6 +2983,14 @@ export class GitService {
   > {
     const root = await this.probeRoot();
     if (!root) return { refusal: 'skipped' };
+    return this.upstreamGateAt(root);
+  }
+
+  /** `upstreamGate` past the repository probe: a named branch at `root`, then its upstream. Never throws. */
+  private async upstreamGateAt(root: string): Promise<
+    | { root: string; branch: string; upstream: { remote: string; merge: string } }
+    | { refusal: 'skipped' | 'no-upstream' }
+  > {
     const branch = await this.currentBranch(root);
     if (!branch) return { refusal: 'skipped' };
     const upstream = await this.branchUpstream(root, branch);
@@ -2827,12 +3133,37 @@ export class GitService {
    * non-fast-forward rejection (`recovery.kind: 'non-fast-forward'`), missing
    * credentials, network — is `error`; no `sync()` follows, the local commits
    * stay ahead of the upstream. Never throws.
+   *
+   * 2.1.158 (M28 `qq85qs6g`, `bd8ffw6w`, `mm4bidri`): with `repoRoot` — the
+   * `Push ↑N` action of the GIT page — the gate is the GIT page's (the shadow
+   * list's, `gitPageRoot`) and a named branch; an agent turn mutating the disk
+   * in ANY built project lying in that repository refuses `busy`; after
+   * `published`, `git:status-changed { headChanged: false }` reaches the room
+   * of every project of the repository. Without it — the quiet form, called
+   * by a Remote Run turn — the project's repository, and a turn does not
+   * refuse (the turn itself calls it). Every `error` reports
+   * `recovery.operation: 'publish'`.
    */
-  async publishBranch(): Promise<GitPublishResult> {
+  async publishBranch(repoRoot?: string): Promise<GitPublishResult> {
+    const fromGitPage = repoRoot !== undefined;
+    let recoveryRoot = this.cwd;
     try {
-      const gate = await this.upstreamGate();
+      let gate:
+        | { root: string; branch: string; upstream: { remote: string; merge: string } }
+        | { refusal: 'skipped' | 'no-upstream' };
+      if (fromGitPage) {
+        const pageRoot = await this.gitPageRoot(repoRoot);
+        if (!pageRoot) return { status: 'skipped' };
+        recoveryRoot = pageRoot;
+        gate = await this.upstreamGateAt(pageRoot);
+      } else {
+        gate = await this.upstreamGate();
+      }
       if ('refusal' in gate) return { status: gate.refusal };
       const { root } = gate;
+      recoveryRoot = root;
+      // The GIT page's call refuses on a disk-mutating turn of any project of the repository.
+      if (fromGitPage && (await this.repoTurnActive(root))) return { status: 'busy' };
 
       type ReadStep =
         | { branch: string; sha: string; ahead: number | null }
@@ -2862,7 +3193,9 @@ export class GitService {
 
       // After the lock is released — `push()` takes it again, waiting like the
       // push after a release commit. Never followed by `sync()`.
-      const pushed = await this.push(branch);
+      // The push builds its recovery as `'publish'` from the start, so the
+      // recovery's prompt describes the publication, not a release push.
+      const pushed = await this.push(branch, { recoveryOperation: 'publish' });
       if (pushed.status === 'error') {
         return {
           status: 'error',
@@ -2871,26 +3204,25 @@ export class GitService {
         };
       }
       if (pushed.status === 'skipped') return { status: 'skipped' };
+      if (pushed.status === 'no-upstream') return { status: 'no-upstream' };
       if (pushed.status === 'nothing-to-push') return { status: 'nothing-to-publish' };
       // The pushed HEAD: the branch tip `git push` sent (it may have moved
       // between the read and the push; the push sends the tip at that moment).
       const sha = await this.git(['rev-parse', '--verify', `refs/heads/${branch}`], root)
         .then((r) => r.stdout.trim() || readSha)
         .catch(() => readSha);
+      // `push()` already told this project's room; the GIT page's call tells every project of the repository.
+      if (fromGitPage) await this.fanOutStatusChanged(root, false, { exceptSelf: true });
       return { status: 'published', sha, branch };
     } catch (err) {
       const message = errMessage(err);
-      return { status: 'error', message, recovery: this.publishRecovery(err, this.cwd) };
+      return { status: 'error', message, recovery: this.publishRecovery(err, recoveryRoot) };
     }
   }
 
-  /**
-   * ASSUMPTION:dev-0002 — `GitErrorRecovery.operation` has no value for a
-   * publication; a failed read of `publishBranch` reports `operation: 'push'`,
-   * the operation the primitive exists for.
-   */
+  /** 2.1.158 (M28 `qq85qs6g`): a failed publication reports `operation: 'publish'`. */
   private publishRecovery(err: unknown, root: string): GitErrorRecovery {
-    return this.buildRecovery('push', err, root);
+    return this.buildRecovery('publish', err, root);
   }
 
   /**
@@ -2935,20 +3267,28 @@ export class GitService {
    * `git:status-changed { headChanged: true }`; the caller then runs the M31
    * reload contract. Every other result except `skipped` and `no-upstream`
    * emits `headChanged: false` (the fetch moved remote refs). Never throws.
+   *
+   * 2.1.158 (M28 `9j5dmxyp`, `e5l1zqxa`, `wyfi1e4o`, code-snippet
+   * `git-service-contract`): with `repoRoot` — the GIT page's form — the gate
+   * is the GIT page's (the shadow list's); omitted, the project's repository.
+   * The turn guard (step 6) covers a disk-mutating turn of ANY built project
+   * lying in the repository, the M40 labelling labels every such project, and
+   * the event goes to the room of each of them. The fetch of step 4 sets the
+   * fetch markers.
    */
-  async sync(): Promise<GitSyncResponse> {
-    const skipped = syncResult('skipped');
-    const root = await this.probeRoot();
-    if (!root) return skipped;
-    const branch = await this.currentBranch(root);
-    if (!branch) return skipped;
-
-    const remote = await this.upstreamRemote(root, branch);
-    if (!remote) return syncResult('no-upstream');
+  async sync(repoRoot?: string): Promise<GitSyncResponse> {
+    let gate: { root: string; branch: string; remote: string } | { refusal: 'skipped' | 'no-upstream' };
+    try {
+      gate = await this.fetchGate(repoRoot);
+    } catch (err) {
+      return syncResult('error', { message: errMessage(err) });
+    }
+    if ('refusal' in gate) return syncResult(gate.refusal);
+    const { root, branch, remote } = gate;
 
     const run = lockForKey(root).tryRun(() => this.syncLocked(root, branch, remote));
     if (!run) {
-      this.emitStatusChanged(false);
+      await this.fanOutStatusChanged(root, false);
       return syncResult('busy');
     }
     let outcome: { response: GitSyncResponse; headChanged: boolean };
@@ -2957,7 +3297,7 @@ export class GitService {
     } catch (err) {
       outcome = { response: syncResult('error', { message: errMessage(err) }), headChanged: false };
     }
-    this.emitStatusChanged(outcome.headChanged);
+    await this.fanOutStatusChanged(root, outcome.headChanged);
     return outcome.response;
   }
 
@@ -2969,8 +3309,7 @@ export class GitService {
   ): Promise<{ response: GitSyncResponse; headChanged: boolean }> {
     const unchanged = (response: GitSyncResponse) => ({ response, headChanged: false });
     try {
-      await this.gitNetwork(['fetch', remote], root);
-      await this.fetchShadows(root, remote);
+      await this.fetchUpstreamAndShadows(root, remote);
     } catch (err) {
       return unchanged(syncResult('error', { message: errMessage(err) }));
     }
@@ -2992,7 +3331,8 @@ export class GitService {
     }
     if (behind === 0) return unchanged(syncResult('up-to-date'));
 
-    if (this.hasInFlightTurn()) return unchanged(syncResult('busy'));
+    // 2.1.158 (M28 `e5l1zqxa`): a disk-mutating turn in any project of the repository.
+    if (await this.repoTurnActive(root)) return unchanged(syncResult('busy'));
 
     if (ahead === 0) return this.syncFastForward(root, headSha, upstreamSha);
     return this.syncMerge(root, branch, headSha, upstreamSha, upstreamName);
@@ -3092,7 +3432,12 @@ export class GitService {
     changed: string[],
     okStatus: 'fast-forwarded' | 'merged',
   ): Promise<{ response: GitSyncResponse; headChanged: boolean }> {
-    this.labelHeadChange(root, changed);
+    // 2.1.158 (M28 `wyfi1e4o`): every built project of the repository gets the labels.
+    const peers = await this.peersInRepo(root).catch((): GitService[] => [this]);
+    const label = () => {
+      for (const peer of peers) peer.labelHeadChange(root, changed);
+    };
+    label();
     try {
       await this.git(['merge', '--ff-only', '--no-edit', target], root);
     } catch (err) {
@@ -3102,7 +3447,7 @@ export class GitService {
       }
       return { response: syncResult('error', { message: errMessage(err) }), headChanged: false };
     }
-    this.labelHeadChange(root, changed);
+    label();
     return { response: syncResult(okStatus), headChanged: true };
   }
 
@@ -3737,9 +4082,12 @@ export class GitService {
   /**
    * Commits from the newest; `range` `null` = the history of HEAD, `path`
    * `null` = the whole repository. `hasMore` — older commits exist past `limit`.
+   * 2.1.158 (M28 `bd8ffw6w`, code-snippet `git-service-contract`): with
+   * `repoRoot` the history of that repository, behind the GIT page's gate (the
+   * shadow list's) — `null` outside it; omitted, the project's repository.
    */
-  async log(range: string | null, relPath: string | null, limit: number): Promise<GitLogResult | null> {
-    const root = await this.probeRoot();
+  async log(range: string | null, relPath: string | null, limit: number, repoRoot?: string): Promise<GitLogResult | null> {
+    const root = repoRoot !== undefined ? await this.gitPageRoot(repoRoot) : await this.probeRoot();
     if (!root) return null;
     try {
       if (range !== null) {

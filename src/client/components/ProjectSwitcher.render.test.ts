@@ -229,6 +229,31 @@ describe('ProjectSwitcher — projects of the current type, alphabetically (M31 
   });
 });
 
+describe('ProjectSwitcher — no project directory in the entry (M31 `m31l5001` Sloty, 2.1.158)', () => {
+  it('[ac:ac-wpis-slotu-naglowek-z-nazwa-biezacego] the `Nagłówek` entry with the current project name does not show that project\'s directory', async () => {
+    await renderSwitcher();
+    expect(host.textContent).toContain('Project 25');
+    expect(host.textContent).not.toContain('/work/');
+    expect(host.innerHTML).not.toContain('/work/');
+  });
+
+  it('[ac:ac-naglowek-sidebara-projektu-nie-ma-akc] the project sidebar header has no action opening the project directory in the file manager', async () => {
+    await renderSwitcher();
+    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('button'));
+    // Only the name toggle and the "Switch project" chevron.
+    expect(buttons).toHaveLength(2);
+    for (const b of buttons) {
+      expect(b.getAttribute('title') ?? '').not.toContain('file manager');
+      await act(async () => {
+        b.click();
+      });
+    }
+    await flush();
+    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(urls.some((u) => u.includes('/reveal'))).toBe(false);
+  });
+});
+
 describe('ProjectSwitcher — a long project name (M31 `m31l5001` Sloty, 2.1.127)', () => {
   const LONG = 'A very long project name that does not fit in the Branding bar of the sidebar header';
 

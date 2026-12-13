@@ -29,6 +29,7 @@ import { PageLinksList } from './components/PageLinksList.js';
 import { PlanPage } from './components/PlanPage.js';
 import { RELEASES_TABS, ReleasesPage } from './components/ReleasesPage.js';
 import { WorkspaceShadowsPage } from './components/shadows/WorkspaceShadowsPage.js';
+import { WorkspaceGitPage } from './components/git/WorkspaceGitPage.js';
 import { WorkspaceRunsPage } from './components/workspace-runs/WorkspaceRunsPage.js';
 import { WorkspaceRunPage } from './components/workspace-runs/WorkspaceRunPage.js';
 import { WORKSPACE_RUNS_SHOW } from './lib/workspace-shadows.js';
@@ -248,6 +249,16 @@ const workspaceShadowsRoute = createRoute({
   staticData: { routeKind: 'workspace' },
 });
 
+// M28 ui-view `workspace-git` (2.1.158): a WORKSPACE route — the GIT page of
+// the workspace's repository (state, Fetch / Sync ↓N / Push ↑N, History),
+// outside the project prefix, in the workspace route frame (M50 `1bd92aq2`).
+const workspaceGitRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workspace/git',
+  component: WorkspaceGitRoute,
+  staticData: { routeKind: 'workspace' },
+});
+
 // M55 ui-view `workspace-runs` (2.1.124): a WORKSPACE route — the Remote Runs
 // of the workspace, outside the project prefix, in the workspace route frame.
 const workspaceRunsRoute = createRoute({
@@ -359,6 +370,7 @@ export const BASE_ROUTE_CHILDREN = Object.freeze([
   createProjectRoute,
   workspaceSettingsRoute,
   workspaceShadowsRoute,
+  workspaceGitRoute,
   workspaceRunsRoute,
   workspaceRunRoute,
   settingsRoute,
@@ -713,6 +725,14 @@ function WorkspaceShadowsRoute() {
           void navigate({ to: '/workspace/shadows', search: repoRoot ? { repoRoot } : {}, replace: true })
         }
       />
+    </RoutePane>
+  );
+}
+
+function WorkspaceGitRoute() {
+  return (
+    <RoutePane>
+      <WorkspaceGitPage />
     </RoutePane>
   );
 }

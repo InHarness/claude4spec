@@ -256,12 +256,11 @@ describe('/workspace/shadows (M56 workspace-shadows, 2.1.121)', () => {
     expect(host.querySelector('[data-shadow-header]')!.textContent).toContain(OTHER);
   });
 
-  it('[entity:workspace-shadows] without `repoRoot` the screen takes the workspace\'s repository — the `rootPath` of the git status of a project with a ready context', async () => {
+  it('[entity:workspace-shadows] without `repoRoot` the screen takes the workspace\'s repository — the `rootPath` of `GET /api/git/status` outside the project prefix', async () => {
     await mount({ requestedRef: SHADOW });
-    expect(raw()).toContain('/api/workspace');
-    expect(raw()).toContain('/api/projects/app-spec/git/status');
-    // A project without a ready context is not asked.
-    expect(raw()).not.toContain('/api/projects/cold/git/status');
+    expect(raw()).toContain('/api/git/status');
+    // No project-prefixed git status is asked.
+    expect(raw().some((u) => /^\/api\/projects\/[^/]+\/git\//.test(u))).toBe(false);
     expect(raw()).toContain(`/api/shadow-diff?ref=run-1%2Fspec&repoRoot=${encodeURIComponent(REPO)}`);
     expect(host.querySelector('[data-shadow-header]')).not.toBeNull();
   });
@@ -536,8 +535,14 @@ describe('/workspace/shadows (M56 workspace-shadows, 2.1.121)', () => {
     });
   });
 
-  it('[section:mom65nly] the workspace route\'s map: `git:status-changed` → `[\'shadow-diff\']` (M56) and the shadow list `[\'git-shadows\']`; other events invalidate nothing', () => {
-    expect(workspaceRouteInvalidationsFor('git:status-changed')).toEqual([[...shadowDiffInvalidationFor('git:status-changed')!], ['git-shadows']]);
+  it('[section:mom65nly] [ac:ac-zdarzenie-git-status-changed-odswieza] the workspace route\'s map: `git:status-changed` → `[\'shadow-diff\']` (M56), the status, the log and the shadow list `[\'git-status\']`, `[\'git-log\']`, `[\'git-shadows\']` (M28) and (M55) `[\'remote-runs\']`; other events invalidate nothing', () => {
+    expect(workspaceRouteInvalidationsFor('git:status-changed')).toEqual([
+      [...shadowDiffInvalidationFor('git:status-changed')!],
+      ['git-status'],
+      ['git-log'],
+      ['git-shadows'],
+      ['remote-runs'],
+    ]);
     expect(workspaceRouteInvalidationsFor('entity:changed')).toEqual([]);
     expect(workspaceRouteInvalidationsFor('file:changed')).toEqual([]);
   });

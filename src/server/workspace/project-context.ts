@@ -43,7 +43,8 @@ import { TagsService } from '../services/tags.js';
 import { VersionService } from '../services/versions.js';
 import { ReferencesService } from '../services/references.js';
 import { ChatService } from '../services/chat.js';
-import { AgentCredentialService } from '../services/agent-credential.js';
+import { WorkspaceAgentCredentialStore } from '../services/workspace-agent-credential.js';
+import { adoptProjectAgentCredential } from '../services/agent-credential-adoption.js';
 import { SectionsService } from '../services/sections.js';
 // M51 — the host modules' XML tags (M19 entity tags, M06 `section_ref`, M08
 // `todo`) are registered once per process, before any project context parses.
@@ -68,7 +69,7 @@ import { listProjects } from './list-projects.js';
 import { readPeerConfigSummary, workspacePeers } from './peer-config.js';
 import { PatchService } from '../services/patch.js';
 import { artifactsRouter } from '../routes/artifacts.js';
-import { agentRouter } from '../routes/agent-credential.js';
+import { projectAgentCredentialRouter } from '../routes/agent-credential.js';
 import { PagesFrontmatterIndexer } from '../services/pages-frontmatter-indexer.js';
 import { SectionIndexerService } from '../services/section-indexer.js';
 import { TodosIndexerService } from '../services/todos-indexer.js';
@@ -93,7 +94,6 @@ import { ReleaseService } from '../services/release.js';
 import { releasesRouter } from '../routes/releases.js';
 import { createReleaseToolsServer } from '../mcp/release-tools/index.js';
 import { GitService } from '../services/git.js';
-import { gitRouter } from '../routes/git.js';
 import type { WsGateway } from '../ws/gateway.js';
 import type { WatchScope, WatchSubscriber, FileWatchRuntime } from '../fs/watcher.js';
 import {
@@ -356,6 +356,14 @@ export interface ProjectContextDeps {
    */
   runs?: { hosts(): RunRemoteHost[]; gitServiceOf?(projectId: string): GitService | null };
   /**
+   * 2.1.158 (M05 `lvstwefd`, L10 `m05l10001`): the process's store of the
+   * workspace's own Anthropic API key (`agentCredential` of the registry
+   * entry) — one for every project of the workspace; the turns of this context
+   * read their key through it. Absent — hand-built rigs: a store over this
+   * context's registry and workspace view.
+   */
+  agentCredentials?: WorkspaceAgentCredentialStore;
+  /**
    * 2.1.121 (M28 `88mvpxhp`, `m28l13rt`): the registry roots (absolute dirs,
    * each with its kind) of the workspace's projects whose context is built —
    * the shadow list reads the release-flag roots of every project of its
@@ -363,6 +371,14 @@ export interface ProjectContextDeps {
    * per call. Absent ⇒ this project's own roots only (hand-built rigs).
    */
   repoProjectRoots?: () => ReadonlyArray<{ dir: string; kind: RootKind }>;
+  /**
+   * 2.1.158 (M28 `bd8ffw6w`, `qq85qs6g`, `ux3u0yhz`): the git services of the
+   * workspace's projects whose context is built — an operation of the GIT page
+   * tells the room of every project of its repository (`git:status-changed`)
+   * and refuses on a disk-mutating turn of any of them. Read per call.
+   * Absent ⇒ this project alone (hand-built rigs).
+   */
+  repoGitServices?: () => readonly GitService[];
   /**
    * 2.1.121 (M17 `wh8x023p`, `g4rsukyw`): the release services of the
    * workspace's projects whose context is built — the projects a shadow
@@ -789,6 +805,24 @@ async function buildInner(
   const dbSlotDir = registry.prepareSlot(workspace, projectId, cwd);
   const db: Db = openDb(dbSlotDir);
   cleanup.push(() => db.close());
+  // 2.1.158 (M05 `lvstwefd`): the user's own Anthropic API key is the workspace's
+  // `agentCredential` record — one store per process, shared by every project of
+  // the workspace; the slot database's `agent_credential` table is no longer read
+  // for turns.
+  const agentCredentialService =
+    deps.agentCredentials ?? new WorkspaceAgentCredentialStore(registry, workspace, workspace.agentCredential);
+  // 2.1.158 (M05 `mq4qiekq`, M31 `m31boot01`): migration D of the per-project
+  // hook — adopt the slot database's transitional `agent_credential` row into the
+  // workspace entry. After migration A (the database move, run by the
+  // activation before this build) and in the background build too: it writes
+  // only the registry entry and the slot database, never the project directory.
+  // A failure leaves the row for the next build and does not fail this one.
+  try {
+    const adopted = adoptProjectAgentCredential(db.handle, agentCredentialService);
+    if (adopted !== 'none') console.log(`[agent-credential] project ${projectId}: project API key ${adopted}`);
+  } catch (err) {
+    console.warn(`[agent-credential] project ${projectId}: adoption of the project API key failed:`, (err as Error).message);
+  }
 
   // ── M40 phase A: MOUNTS ────────────────────────────────────────────────────
   // Mount → bind is a contract per source, not a preference: binding a reaction
@@ -894,8 +928,6 @@ async function buildInner(
   // M05 (`h0bp59vl`), M49 (`7xmafzkd`): `thread:changed` of a top-level thread
   // (created / updated / deleted) goes to this project's room.
   chatService.setThreadAnnouncer((threadId, change) => ws.broadcast({ kind: 'thread:changed', threadId, change }));
-  // M05 0.1.62: user's own ANTHROPIC API key (single-row, encrypted at-rest).
-  const agentCredentialService = new AgentCredentialService(db.handle);
   // Orphan cleanup: rowsy chat_message.status='streaming' pozostale po crashu poprzedniego
   // procesu (SIGKILL/OOM) — brak aktywnego adaptera po starcie, flipujemy wszystkie na 'complete'.
   chatService.finalizeAllStreamingRows();
@@ -1609,6 +1641,11 @@ async function buildInner(
   if (deps.repoProjectRoots) {
     const repoProjectRoots = deps.repoProjectRoots;
     gitService.setRepoProjectRoots(() => repoProjectRoots());
+  }
+  // 2.1.158 (M28 `bd8ffw6w`): the git services of every built project — the GIT page's room fan-out and turn guard.
+  if (deps.repoGitServices) {
+    const repoGitServices = deps.repoGitServices;
+    gitService.setRepoPeers(() => repoGitServices());
   }
   // 2.1.121 (M17 `wh8x023p`): the release services of the workspace's built projects —
   // an acceptance releases in each project whose release-flag roots the shadow changes.
@@ -2351,11 +2388,9 @@ async function buildInner(
   // 2.1.121 (M56 `2obw0p2u`): the comparison, the acceptance, the rejection, the
   // conflict preview and the file preview are not here any more — the process mounts them outside the
   // project prefix, addressed by `repoRoot` (`src/server/index.ts`).
-  // 0.1.123: on a successful checkout, reuse the same invalidate path as a
-  // context-defining config change — no new M31 reload machinery needed.
-  // 2.1.10 (M31 ic35jwy6): the same reload after a sync that moved HEAD
-  // (`fast-forwarded`/`merged`); the rebuild re-reads config.json from disk.
-  router.use('/git', gitRouter(gitService, { onHeadChanged: onContextConfigChanged }));
+  // 2.1.158 (M28 `3buwjux7`, `qdgstq7n`): `/api/git/*` is not here any more — the
+  // process mounts it once, outside the project prefix, addressed by `repoRoot`;
+  // its sync reload invalidates every project of the repository (`src/server/index.ts`).
   // 2.1.89 (M62 `o8822o99`): `/api/code` — the code preview's file window, only
   // with a root of kind `sources` (the `code-root` capability).
   if (codeReader) router.use('/code', codeRouter(codeReader));
@@ -2583,7 +2618,10 @@ async function buildInner(
       chat: chatService,
     }),
   );
-  router.use('/agent', agentRouter(agentCredentialService));
+  // 2.1.158 (M05 `vazt6j8g`): the project's key from the transitional slot-DB
+  // store — read, discard, adopt. The workspace key's own routes are mounted
+  // once per process, outside the project prefix (`/api/workspace/agent-credentials`).
+  router.use('/agent-credentials', projectAgentCredentialRouter({ db: db.handle, workspace: agentCredentialService }));
   router.use('/chat', chatRouter(agentDeps));
   router.use(errorHandler);
 

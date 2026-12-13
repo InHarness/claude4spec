@@ -333,7 +333,11 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     app.use('/api/releases', releasesRouter(releaseService, ws, gitService));
     // 2.1.121 (M56 `2obw0p2u`): the process's route, outside the project prefix, addressed by `repoRoot`.
     app.use('/api/shadow-accept', shadowAcceptRouter(workspaceShadowRepos(() => [{ dir, releases: releaseService }])));
-    app.use('/api/git', gitRouter(gitService, {}));
+    // 2.1.158 (M28 `3buwjux7`): the git router is the process's too; an omitted `repoRoot` is this repository.
+    app.use(
+      '/api/git',
+      gitRouter({ services: () => [gitService], workspaceRepoRoot: async () => (await gitService.probeRepo())?.rootPath ?? null }),
+    );
     // 2.1.121 (M28 `3buwjux7`): the shadow list is the process's route, outside the project prefix.
     app.use('/api/git', gitShadowsRouter({ listShadows: (repoRoot) => gitService.listShadows(repoRoot) }));
     app.use(errorHandler);
@@ -373,7 +377,8 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       createdBy: 'user',
       acceptedShadow: { id: 'run-1/spec', tipSha: tip },
       gitSync: { status: 'committed', branch: 'main' },
-      gitPush: null,
+      // 2.1.158 (M28 sw1u84nn): the push follows the committed merge commit; no upstream here.
+      gitPush: { status: 'no-upstream' },
     });
     expect(Object.keys(res.body.gitSync).sort()).toEqual(['branch', 'sha', 'status']);
     expect(typeof res.body.id).toBe('number');
@@ -392,12 +397,12 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     expect(broadcasts).toContainEqual({ kind: 'release:created', releaseId: res.body.id, name: 'v1' });
   });
 
-  it('[goal:push-wydania-scalajacego] accepting a shadow with push on release switched on pushes the merge commit after the sequence — outside the release mutex, the lock taken anew — and the answer carries its result in gitPush', async () => {
+  it('[goal:push-wydania-scalajacego] accepting a shadow pushes the merge commit after the sequence — outside the release mutex, the lock taken anew — and the answer carries its result in gitPush', async () => {
     const bare = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-shadow-accept-remote-')));
     try {
       await git(['init', '-q', '--bare', '-b', 'main', bare], bare);
-      // Push on release switched on, committed on the master before the shadow scenario.
-      setConfig({ enabled: true, syncPushOnRelease: true });
+      // Git config committed on the master before the shadow scenario.
+      setConfig({ enabled: true });
       await commitAll('push on release');
       await baseScenario();
       await git(['remote', 'add', 'origin', bare], dir);
@@ -436,16 +441,16 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     }
   });
 
-  it('[goal:push-wydania-scalajacego] a failed push after the acceptance never fails it — 201 with the release, gitSync committed and gitPush an error with recovery (operation push)', async () => {
-    // Push on release on, but the branch has no upstream: the push fails.
-    setConfig({ enabled: true, syncPushOnRelease: true });
+  it('[ac:ac-przyjecie-cienia-na-galezi-bez-upstre] accepting on a branch without an upstream — 201 with the release, gitSync committed and gitPush the silent no-upstream (no recovery)', async () => {
+    // 2.1.158 (M28 sw1u84nn): the branch has no upstream — the push is skipped silently.
+    setConfig({ enabled: true });
     await commitAll('push on release');
     await baseScenario();
     const res = await accept();
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ name: 'v1', acceptedShadow: { id: 'run-1/spec', tipSha: tip } });
     expect(res.body.gitSync).toMatchObject({ status: 'committed', branch: 'main' });
-    expect(res.body.gitPush).toMatchObject({ status: 'error', recovery: expect.objectContaining({ operation: 'push' }) });
+    expect(res.body.gitPush).toEqual({ status: 'no-upstream' });
     const list = await request(app).get('/api/releases');
     expect(list.body.releases.map((r: { name: string }) => r.name)).toEqual(['v1', 'v0']);
   });
@@ -479,8 +484,8 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     return ahead;
   };
 
-  it('[ac:ac-przyjecie-cienia-przy-wlaczonym-git-s] with git.syncPushOnRelease switched on, the answer of POST /api/shadow-accept carries gitPush.status pushed — the merge commit is on the remote', async () => {
-    await withOrigin({ enabled: true, syncPushOnRelease: true }, async (bare) => {
+  it('[ac:ac-przyjecie-cienia-przy-wlaczonym-git-s] after a committed merge commit, the answer of POST /api/shadow-accept carries gitPush.status pushed — the merge commit is on the remote', async () => {
+    await withOrigin({ enabled: true }, async (bare) => {
       const res = await accept();
       expect(res.status).toBe(201);
       expect(res.body.gitSync).toMatchObject({ status: 'committed', branch: 'main' });
@@ -489,18 +494,8 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     });
   });
 
-  it('[ac:ac-przyjecie-cienia-przy-wylaczonym-git] with git.syncPushOnRelease switched off, the answer of POST /api/shadow-accept carries gitPush: null — nothing reaches the remote', async () => {
-    await withOrigin({ enabled: true, syncPushOnRelease: false }, async (bare) => {
-      const res = await accept();
-      expect(res.status).toBe(201);
-      expect(res.body.gitSync).toMatchObject({ status: 'committed', branch: 'main' });
-      expect(res.body).toHaveProperty('gitPush', null);
-      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(headSha);
-    });
-  });
-
-  it('[ac:ac-przy-gitsync-recovery-kind-merge-open] when the merge commit fails (gitSync.recovery.kind merge-open), the answer of POST /api/shadow-accept carries gitPush: null even with push on release switched on', async () => {
-    await withOrigin({ enabled: true, syncPushOnRelease: true }, async (bare) => {
+  it('[ac:ac-przy-gitsync-recovery-kind-merge-open] when the merge commit fails (gitSync.recovery.kind merge-open), the answer of POST /api/shadow-accept carries gitPush: null', async () => {
+    await withOrigin({ enabled: true }, async (bare) => {
       const hook = path.join(dir, '.git', 'hooks', 'pre-commit');
       fs.mkdirSync(path.dirname(hook), { recursive: true });
       fs.writeFileSync(hook, '#!/bin/sh\necho "refused by hook" >&2\nexit 1\n', { mode: 0o755 });
@@ -513,7 +508,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
   });
 
   it('[ac:ac-odrzucony-push-po-przyjeciu-cienia-po] a push the remote rejects after the acceptance → POST /api/shadow-accept still answers 201 — the release exists and the merge commit stays local', async () => {
-    await withOrigin({ enabled: true, syncPushOnRelease: true }, async (bare) => {
+    await withOrigin({ enabled: true }, async (bare) => {
       const ahead = await advanceOrigin(bare);
       const res = await accept();
       expect(res.status).toBe(201);
@@ -525,7 +520,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
   });
 
   it('[ac:ac-odrzucony-push-po-przyjeciu-cienia-od] a push the remote rejects after the acceptance → the answer of POST /api/shadow-accept carries gitPush.status error (non-fast-forward recovery)', async () => {
-    await withOrigin({ enabled: true, syncPushOnRelease: true }, async (bare) => {
+    await withOrigin({ enabled: true }, async (bare) => {
       await advanceOrigin(bare);
       const res = await accept();
       expect(res.status).toBe(201);
@@ -539,7 +534,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
   });
 
   it('[entity:post-api-shadow-accept] the acceptance announces release:created before the push of its merge commit starts — a slow remote never delays it', async () => {
-    setConfig({ enabled: true, syncPushOnRelease: true });
+    setConfig({ enabled: true });
     await commitAll('push on release');
     await baseScenario();
     const announcedAtPush: boolean[] = [];

@@ -297,15 +297,7 @@ export interface ConfigResponse {
       escapeSurfaces: string[];
     };
   };
-  /**
-   * M28: hot-reload git-sync toggle (always resolved; default false).
-   * 2.1.111: no `enabled` — git sync has no switch, a detected repository is
-   * the gate. 2.1.131: no `commitTarget` / `switchAfterRelease` — the release
-   * commit always lands on the current HEAD.
-   */
-  git: {
-    syncPushOnRelease: boolean;
-  };
+  // 2.1.158 (M28, dto `app-config-response`): no `git` — git sync has no settings.
   /** M01: config schema version (0.1.96 bumped to 4 — pagesDir → roots[]). */
   $schemaVersion: number;
   /** 0.2.113: the running app's version (About card). */
@@ -378,14 +370,8 @@ export interface ConfigPatch {
     disallowedPaths?: string[];
     disableDirectFilesystemAccess?: boolean;
   };
-  /**
-   * M28: hot-reload — deep-merged server-side. 2.1.111: no `enabled`;
-   * 2.1.131: no `commitTarget` / `switchAfterRelease` — the server drops a
-   * retired key from a body without an error.
-   */
-  git?: {
-    syncPushOnRelease?: boolean;
-  };
+  // 2.1.158 (M28, dto `patch-config-request`): no `git` — git sync has no
+  // settings; the server drops a legacy `git` from a body without an error.
 }
 
 export interface RenameRootRequest {
@@ -471,17 +457,21 @@ export const configApi = {
 };
 
 /**
- * M05 0.1.62 — the agent's own ANTHROPIC API key. Write-only: GET/PUT/DELETE all
- * return only `{ isSet, last4 }`; the raw key is never echoed. TanStack query key
- * `["agent-credentials"]`.
+ * 2.1.158 (M05 `1fhu2eb8`, `i7e1bell`) — the workspace's own ANTHROPIC API key,
+ * one for every project of the workspace. A workspace route outside the project
+ * prefix (`/api/workspace/agent-credentials`), so plain `fetch`, never
+ * `apiFetch`. Write-only: GET/PUT/DELETE all return only `{ isSet, last4 }`;
+ * the raw key is never echoed. TanStack query key `["agent-credentials"]`.
  */
+const WORKSPACE_AGENT_CREDENTIALS = '/api/workspace/agent-credentials';
+
 export const agentCredentialsApi = {
   async get(): Promise<AgentCredentialResponse> {
-    return handle<AgentCredentialResponse>(await apiFetch('/api/agent/credentials'));
+    return handle<AgentCredentialResponse>(await fetch(WORKSPACE_AGENT_CREDENTIALS));
   },
   async set(body: SetAgentCredentialRequest): Promise<AgentCredentialResponse> {
     return handle<AgentCredentialResponse>(
-      await apiFetch('/api/agent/credentials', {
+      await fetch(WORKSPACE_AGENT_CREDENTIALS, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -489,9 +479,30 @@ export const agentCredentialsApi = {
     );
   },
   async remove(): Promise<AgentCredentialResponse> {
-    return handle<AgentCredentialResponse>(
-      await apiFetch('/api/agent/credentials', { method: 'DELETE' }),
-    );
+    return handle<AgentCredentialResponse>(await fetch(WORKSPACE_AGENT_CREDENTIALS, { method: 'DELETE' }));
+  },
+};
+
+/**
+ * 2.1.158 (M05 `1fhu2eb8`, `vb68d7ge`, `mq4qiekq`) — the key left in the slot
+ * database of the current project (the transitional table), under the project
+ * prefix (`/api/agent-credentials`). TanStack query key
+ * `["agent-credentials", "project"]`.
+ *
+ *  - `get` → `{ isSet, last4 }` of the project key;
+ *  - `adopt` → the project key becomes the workspace key; answers the workspace
+ *    key state (`404` without a project key);
+ *  - `discard` → the project key is dropped, the workspace key untouched.
+ */
+export const projectAgentCredentialsApi = {
+  async get(): Promise<AgentCredentialResponse> {
+    return handle<AgentCredentialResponse>(await apiFetch('/api/agent-credentials'));
+  },
+  async adopt(): Promise<AgentCredentialResponse> {
+    return handle<AgentCredentialResponse>(await apiFetch('/api/agent-credentials/adopt', { method: 'POST' }));
+  },
+  async discard(): Promise<AgentCredentialResponse> {
+    return handle<AgentCredentialResponse>(await apiFetch('/api/agent-credentials', { method: 'DELETE' }));
   },
 };
 

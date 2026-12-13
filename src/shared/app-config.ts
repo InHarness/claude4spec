@@ -41,13 +41,7 @@ export interface AppConfigResponse {
     /** Response-only: probed sandbox strength. */
     pathScopeStrength: 'none' | 'hard' | 'soft';
   };
-  /**
-   * 2.1.111 (M28): no `enabled` — git sync has no switch, a detected repository is the gate.
-   * 2.1.131: no `commitTarget` / `switchAfterRelease` — the release commit lands on the current HEAD.
-   */
-  git?: {
-    syncPushOnRelease: boolean;
-  };
+  // 2.1.158 (M28): no `git` — git sync has no settings.
   /** Derived from `config.onboardingCompleted`. */
   onboarding: { completed: boolean };
   /** Current config file version (`4`). */
@@ -69,7 +63,6 @@ export const APP_CONFIG_RESPONSE_FIELDS = [
   'entities',
   'elementsMenu',
   'agent',
-  'git',
   'onboarding',
   '$schemaVersion',
 ] as const satisfies readonly (keyof AppConfigResponse)[];

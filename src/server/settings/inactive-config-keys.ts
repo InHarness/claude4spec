@@ -1,4 +1,4 @@
-import { setInactiveConfigPaths } from '../config.js';
+import { setInactiveConfigPaths, setRegisteredConfigPaths } from '../config.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
 import { fieldPath } from './field-registry.js';
@@ -14,9 +14,14 @@ import { STATIC_FIELD_REGISTRY } from './registry.js';
  * `requires`. A type the registry does not know makes no key inactive: the
  * activation refuses such a project anyway (`PROJECT_TYPE_UNKNOWN`).
  *
+ * 2.1.158 (M26 `hozcm4w5`): also installs the paths of every registry row, so
+ * that loading a file with a key no row covers logs a warning (the key stays
+ * in the file untouched).
+ *
  * Called at process start, right after the project-type registry is built.
  */
 export function installInactiveConfigKeys(): void {
+  setRegisteredConfigPaths(STATIC_FIELD_REGISTRY.list().map((d) => fieldPath(d)));
   const cache = new Map<string, readonly (readonly string[])[]>();
   setInactiveConfigPaths((projectType) => {
     const hit = cache.get(projectType);

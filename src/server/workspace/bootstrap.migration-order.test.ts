@@ -66,7 +66,7 @@ describe('bootstrapProject — config migrations run before the validating load'
     const result = boot();
 
     expect(fs.readFileSync(configPath(cwd), 'utf8')).toBe(before);
-    expect(result.config.git).not.toHaveProperty('enabled');
+    expect('git' in result.config).toBe(false);
   });
 
   it('still bootstraps a fresh project (no config.json) unchanged', () => {

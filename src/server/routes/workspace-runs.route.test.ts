@@ -40,7 +40,7 @@ describe('M55 workspace Remote Runs routes — /api/workspace/runs', () => {
     fx.dispose();
   });
 
-  const deps = (over: { homeless?: boolean } = {}): RunListDeps => ({ ...fx.readDeps(over), hostRecords: () => records });
+  const deps = (over: { homeless?: boolean } = {}): RunListDeps => ({ ...fx.readDeps(over), git: fx.git, hostRecords: () => records });
   const app = (d: RunListDeps = deps()) => express().use(BASE, workspaceRunsRouter(d));
   const register = (runId: string, projectId = 'app') =>
     fx.registry.insert({ runId, hostId: 'h_a', projectId, workflow: 'plan-execution', artifactKind: 'plan', artifactProjectId: projectId, artifactPath: 'p1.md' });

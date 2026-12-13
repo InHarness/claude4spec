@@ -231,10 +231,11 @@ describe('GET/PATCH /config — agent.pathScopeStrength (0.1.103)', () => {
   });
 });
 
-// M28 git keys. 2.1.131 (`fxcropku`): `commitTarget` / `switchAfterRelease`
-// are retired — the only git key is `syncPushOnRelease`; a retired key in a
-// body is dropped without an error and without a cross-field check.
-describe('PATCH /config — git keys (M28)', () => {
+// 2.1.158 (M28, dto `app-config-response` / `patch-config-request`): `git` is
+// no setting any more — neither GET nor PATCH answers it, and a `git` in a PATCH
+// body is dropped without an error. The deprecated deep-merge and hot-apply
+// tests of the `git` keys are gone with it.
+describe('GET/PATCH /config — no git keys (M28, 2.1.158)', () => {
   let dir: string;
 
   beforeEach(() => {
@@ -252,106 +253,44 @@ describe('PATCH /config — git keys (M28)', () => {
     return express().use(express.json()).use(router);
   };
 
-  it('GET /config answers git as { syncPushOnRelease } — default false, no commit-target keys (2.1.131)', async () => {
+  it('GET /config answers no git key (dto `app-config-response`)', async () => {
     const res = await request(app()).get('/config');
     expect(res.status).toBe(200);
-    expect(res.body.git).toEqual({ syncPushOnRelease: false });
+    expect('git' in res.body).toBe(false);
   });
 
-  it('[ac:ac-patch-pojedynczego-pola-git-w-tym-zagni] PATCH of a single git field deep-merges onto the git object, keeping the other fields', async () => {
-    const seeded = await request(app())
-      .patch('/config')
-      .send({ git: { syncPushOnRelease: true } });
-    expect(seeded.status).toBe(200);
-    expect(seeded.body.git).toEqual({ syncPushOnRelease: true });
-
-    // A body whose git object carries no field (a retired key alone) leaves the saved one as is.
-    const other = await request(app())
-      .patch('/config')
-      .send({ git: { switchAfterRelease: false } });
-    expect(other.status).toBe(200);
-    // 2.1.111 (M28): the response carries no `enabled` — the switch is gone.
-    expect(other.body.git).toEqual({ syncPushOnRelease: true });
-
-    const single = await request(app()).patch('/config').send({ git: { syncPushOnRelease: false } });
-    expect(single.status).toBe(200);
-    expect(single.body.git).toEqual({ syncPushOnRelease: false });
-    const onDisk = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as { git: Record<string, unknown> };
-    expect(onDisk.git).toMatchObject({ syncPushOnRelease: false });
-    expect('enabled' in onDisk.git).toBe(false);
+  it('GET /config of a file still carrying git.syncPushOnRelease answers 200 without a git key', async () => {
+    fs.writeFileSync(configPath(dir), JSON.stringify({ $schemaVersion: 4, name: 'test', git: { syncPushOnRelease: true } }));
+    const res = await request(app()).get('/config');
+    expect(res.status).toBe(200);
+    expect('git' in res.body).toBe(false);
   });
 
-  it('2.1.131 (M28 `fxcropku`): `git.commitTarget` / `git.switchAfterRelease` are no fields — PATCH drops them without an error and without validation, and neither GET nor PATCH answers them', async () => {
+  it('PATCH /config drops a git body key without an error, whatever it carries (dto `patch-config-request`)', async () => {
     for (const git of [
+      { syncPushOnRelease: true },
+      { enabled: true },
       { commitTarget: { mode: 'bogus' } },
-      { commitTarget: { mode: 'named' } },
-      { commitTarget: { mode: 'new', template: 'bad ref name' } },
       { switchAfterRelease: 'yes' },
-      { syncPushOnRelease: true, switchAfterRelease: true, commitTarget: { mode: 'named', branch: 'release' } },
+      'on',
     ]) {
-      const res = await request(app()).patch('/config').send({ git });
+      const res = await request(app()).patch('/config').send({ git, name: 'renamed' });
       expect(res.status, JSON.stringify(git)).toBe(200);
-      expect('commitTarget' in res.body.git).toBe(false);
-      expect('switchAfterRelease' in res.body.git).toBe(false);
+      expect('git' in res.body, JSON.stringify(git)).toBe(false);
+      const onDisk = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as Record<string, unknown>;
+      expect('git' in onDisk, JSON.stringify(git)).toBe(false);
     }
-    const get = await request(app()).get('/config');
-    expect(get.body.git).toEqual({ syncPushOnRelease: true });
-  });
-
-  it('2.1.111 (M28 `vlxf9jw8`): `git.enabled` is no field — PATCH drops it without an error, writes nothing for it, and neither GET nor PATCH answers it', async () => {
-    const res = await request(app())
-      .patch('/config')
-      .send({ git: { enabled: true, syncPushOnRelease: true } });
-    expect(res.status).toBe(200);
-    expect('enabled' in res.body.git).toBe(false);
-    expect(res.body.git.syncPushOnRelease).toBe(true);
-    const onDisk = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as { git: Record<string, unknown> };
-    expect('enabled' in onDisk.git).toBe(false);
-
-    // An `enabled`-only body carries no field at all: 200, the file's git keys untouched.
-    const only = await request(app()).patch('/config').send({ git: { enabled: false } });
-    expect(only.status).toBe(200);
-    expect(only.body.git.syncPushOnRelease).toBe(true);
-
-    const get = await request(app()).get('/config');
-    expect('enabled' in get.body.git).toBe(false);
-  });
-
-  it('[ac:ac-toggle-git-w-sekcji-git-aplikuje-si-hot] a save of git keys applies at once, without a restart or a context rebuild — the next read sees it', async () => {
-    let rebuilds = 0;
-    const hot = () =>
-      express()
-        .use(express.json())
-        .use(
-          configRouter({
-            cwd: dir,
-            skillRegistry: {} as unknown as SkillRegistry,
-            onContextConfigChanged: () => {
-              rebuilds++;
-            },
-          }),
-        );
-    const res = await request(hot())
-      .patch('/config')
-      .send({ git: { syncPushOnRelease: true } });
-    expect(res.status).toBe(200);
-    expect(rebuilds).toBe(0);
-    // Same router instance not required: GET reads the file per request.
-    const get = await request(hot()).get('/config');
-    expect(get.body.git).toEqual({ syncPushOnRelease: true });
   });
 
   it('2.1.111 (M28 `2qwi21mw`): a settings save never touches `.gitignore` — no file is created, an existing one is left byte for byte', async () => {
     const gitignore = path.join(dir, '.gitignore');
-    const first = await request(app()).patch('/config').send({ git: { syncPushOnRelease: true }, name: 'renamed' });
+    const first = await request(app()).patch('/config').send({ name: 'renamed' });
     expect(first.status).toBe(200);
     expect(fs.existsSync(gitignore)).toBe(false);
 
     const before = 'node_modules/\n# user line\n';
     fs.writeFileSync(gitignore, before);
-    const second = await request(app())
-      .patch('/config')
-      .send({ git: { syncPushOnRelease: false }, description: 'x' });
+    const second = await request(app()).patch('/config').send({ description: 'x' });
     expect(second.status).toBe(200);
     expect(fs.readFileSync(gitignore, 'utf8')).toBe(before);
   });
@@ -496,9 +435,9 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
 
   it('[entity:app-config-response] GET /config carries the AppConfigResponse fields — and no system-root keys, no consistency, no per-plugin settings', async () => {
     writeFile({
-      // 2.1.55: the push toggle is `git.syncPushOnRelease`; a legacy
-      // `syncPushOnPush` is NOT migrated — it reads as an unknown key.
-      git: { syncPushOnPush: true },
+      // 2.1.158 (M28): `git` is no key of the response — a legacy one in the
+      // file reads as an unknown key.
+      git: { syncPushOnRelease: true, syncPushOnPush: true },
       $schemaVersion: 4,
       name: 'demo',
       description: 'pitch',
@@ -534,14 +473,12 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
       disableDirectFilesystemAccess: true,
       pathScopeStrength: 'none',
     });
-    expect(body.git).toEqual({ syncPushOnRelease: false });
-    expect('syncPushOnPush' in (body.git as Record<string, unknown>)).toBe(false);
     expect(body.onboarding).toEqual({ completed: true });
     // 2.1.117: a v4 file with nothing left to move (`implementation.checks`) reads as v5.
     expect(body.$schemaVersion).toBe(5);
     // 2.1.55: `remoteProjectId` left the response with M25 (release push removed).
     // 2.1.142 (M24): so did `remoteApiUrl` — the remote address is not a project key.
-    for (const k of ['plansDir', 'briefsDir', 'patchesDir', 'entitiesDir', 'releasesDir', 'consistency', 'plugins', 'remoteProjectId', 'remoteApiUrl']) {
+    for (const k of ['plansDir', 'briefsDir', 'patchesDir', 'entitiesDir', 'releasesDir', 'consistency', 'plugins', 'remoteProjectId', 'remoteApiUrl', 'git']) {
       expect(k in body, k).toBe(false);
     }
   });
@@ -559,8 +496,7 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
         writingStyle: null,
         language: 'English',
         agent: { claudeUsePreset: true, conversationalLanguage: 'Polski', allowedPaths: ['/opt/x'], disallowedPaths: ['/opt/y'], disableDirectFilesystemAccess: false },
-        // 2.1.55: the renamed push toggle is writable; the old name is not a field any more.
-        // 2.1.111 (M28): neither is the retired `enabled` switch.
+        // 2.1.158 (M28): `git` is no field any more — dropped silently.
         git: { enabled: true, syncPushOnRelease: true, syncPushOnPush: true },
         onboardingCompleted: true,
         // Not writable here: fixed system roots, response-only fields, the removed per-plugin namespace,
@@ -583,14 +519,10 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
       writingStyle: null,
       language: 'English',
       agent: { claudeUsePreset: true, conversationalLanguage: 'Polski', allowedPaths: ['/opt/x'], disallowedPaths: ['/opt/y'], disableDirectFilesystemAccess: false },
-      git: { syncPushOnRelease: true },
       onboardingCompleted: true,
     });
-    expect('syncPushOnPush' in (file.git as Record<string, unknown>)).toBe(false);
-    expect('enabled' in (file.git as Record<string, unknown>)).toBe(false);
-    expect('enabled' in res.body.git).toBe(false);
-    expect(res.body.git.syncPushOnRelease).toBe(true);
-    expect('syncPushOnPush' in res.body.git).toBe(false);
+    expect('git' in file).toBe(false);
+    expect('git' in res.body).toBe(false);
     expect(res.body.elementsMenu).toEqual(file.elementsMenu);
     for (const k of ['plansDir', 'releasesDir', 'configHash', 'writingStyleUnavailable', 'plugins', 'remoteProjectId']) expect(k in file, k).toBe(false);
     expect('plugins' in res.body).toBe(false);

@@ -15,7 +15,7 @@ export const PROJECT_ROUTE_RE = /^\/p\/([a-z0-9][a-z0-9-]{0,47})(\/|$)/;
  * `create-project-page`) and, 2.1.121, the workspace shadows screen (M56
  * ui-view `workspace-shadows`).
  */
-export const WORKSPACE_ROUTE_PATHS: readonly string[] = ['/welcome', '/workspace/settings', '/create-project', '/workspace/shadows', '/workspace/runs'];
+export const WORKSPACE_ROUTE_PATHS: readonly string[] = ['/welcome', '/workspace/settings', '/create-project', '/workspace/shadows', '/workspace/runs', '/workspace/git'];
 
 /**
  * 2.1.127 (M55 `cfkuz5ub`): the prefixes of the WORKSPACE routes with one path

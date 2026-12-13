@@ -564,7 +564,7 @@ describe('GitService — 0.1.118 read-only methods', () => {
       expect(result?.recovery?.intentPrompt.toLowerCase()).toContain('--force');
     });
 
-    it('push failure (no upstream) populates recovery with operation "push"', async () => {
+    it('[section:sw1u84nn] push without an upstream is the silent no-upstream result — no recovery, never a throw', async () => {
       await initRepo(dir);
       writeConfigJson(dir, { enabled: true });
       fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
@@ -573,9 +573,7 @@ describe('GitService — 0.1.118 read-only methods', () => {
 
       const svc = new GitService(dir, [dir]);
       const result = await svc.push();
-      expect(result.status).toBe('error');
-      expect(result.recovery?.operation).toBe('push');
-      expect(result.recovery?.gitStderr).toBeTruthy();
+      expect(result).toEqual({ status: 'no-upstream' });
     });
   });
 
@@ -703,7 +701,7 @@ describe('GitService — 0.1.118 read-only methods', () => {
       }
     });
 
-    it('[section:sw1u84nn] push(branch) of a branch without an upstream is an error — nothing is pushed to any remote', async () => {
+    it('[section:sw1u84nn] push(branch) of a branch without an upstream is the silent no-upstream — nothing is pushed to any remote', async () => {
       const bareDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-bare-'));
       await pexec('git', ['init', '--bare', '-b', 'main', bareDir], {});
       try {
@@ -717,9 +715,7 @@ describe('GitService — 0.1.118 read-only methods', () => {
 
         writeConfigJson(dir, { enabled: true });
         const result = await new GitService(dir, [dir]).push('other');
-        expect(result.status).toBe('error');
-        expect(result.message).toContain("'other' has no upstream");
-        expect(result.recovery?.operation).toBe('push');
+        expect(result).toEqual({ status: 'no-upstream' });
         const remoteBranches = (await pexec('git', ['branch', '--format=%(refname:short)'], { cwd: bareDir })).stdout;
         expect(remoteBranches).not.toContain('other');
       } finally {
@@ -1694,8 +1690,9 @@ describe('GitService — 2.1.46 shadow layer', () => {
  * 2.1.55 (M28 sw1u84nn / dj6r1sam / 43k2laa1) — push on release: the gated
  * entry `pushOnRelease(commit)` takes the release commit's result and pushes
  * `commit.branch` — the current branch the commit landed on, never HEAD at push
- * time; a branch without an upstream is the ordinary push error (no `push -u`
- * setup). The old HEAD-resolving entry and its branch lookup are gone.
+ * time; 2.1.158: a branch without an upstream ends the push in the silent
+ * `no-upstream` (no `push -u` setup). The old HEAD-resolving entry and its
+ * branch lookup are gone.
  */
 describe('GitService — push on release (2.1.55)', () => {
   let base: string;
@@ -1770,8 +1767,8 @@ describe('GitService — push on release (2.1.55)', () => {
     const commit = await svc.commitOnRelease({ name: 'v1', description: 'd' });
     expect(commit).toEqual({ status: 'committed', sha: await localSha('HEAD'), branch: 'main' });
     expect(Object.keys(JSON.parse(JSON.stringify(commit))).sort()).toEqual(['branch', 'sha', 'status']);
-    // Gate not met → null from the entry, never `skipped`.
-    expect(await svc.pushOnRelease(commit)).toBeNull();
+    // 2.1.158 (M28): no config switch — a committed release commit is pushed.
+    expect(await svc.pushOnRelease(commit)).toEqual({ status: 'pushed', branch: 'main' });
   });
 
   it('[ac:ac-gitservice-push-branch-pushuje-branch] pushOnRelease(commit) pushes commit.branch — the current branch the release commit landed on — even after HEAD has moved elsewhere', async () => {
@@ -1784,7 +1781,6 @@ describe('GitService — push on release (2.1.55)', () => {
     const remoteMainBefore = await remoteSha('main');
     // The release is cut on the checked-out release-target.
     await git(['checkout', '-q', 'release-target'], dir);
-    writeConfigJson(dir, { enabled: true, syncPushOnRelease: true });
     fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
 
     const svc = new GitService(dir, [dir]);
@@ -1792,7 +1788,6 @@ describe('GitService — push on release (2.1.55)', () => {
     expect(commit).toEqual({ status: 'committed', sha: await localSha('HEAD'), branch: 'release-target' });
     // HEAD moves back to main (outside the app) before the push.
     await git(['checkout', '-q', 'main'], dir);
-    writeConfigJson(dir, { enabled: true, syncPushOnRelease: true });
     expect(await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).toBe('main\n');
 
     const pushed = await svc.pushOnRelease(commit);
@@ -1802,22 +1797,29 @@ describe('GitService — push on release (2.1.55)', () => {
     expect(await remoteSha('main')).toBe(remoteMainBefore);
   });
 
-  it('[section:sw1u84nn] a release committed on a branch without an upstream ends the push in { status: error, message, recovery } — nothing is pushed', async () => {
+  it('[ac:ac-push-po-wydaniu-na-galezi-bez-upstrea] a release committed on a branch without an upstream ends the push in { status: no-upstream } — no recovery, nothing is pushed', async () => {
     await git(['checkout', '-q', '-b', 'lonely'], dir); // a branch without an upstream
-    writeConfigJson(dir, { enabled: true, syncPushOnRelease: true });
     fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
     const svc = new GitService(dir, [dir]);
     const commit = await svc.commitOnRelease({ name: 'v1', description: 'd' });
     expect(commit).toMatchObject({ status: 'committed', branch: 'lonely' });
 
     const refused = await svc.pushOnRelease(commit);
-    expect(refused?.status).toBe('error');
-    expect(refused?.message).toContain("'lonely' has no upstream");
-    expect(refused?.recovery).toMatchObject({ operation: 'push' });
+    expect(refused).toEqual({ status: 'no-upstream' });
     expect(await remoteSha('lonely')).toBeNull();
   });
 
-  it('[section:sw1u84nn] the gate: push-on-release off, or a commit other than committed (nothing-to-commit, skipped, error, null) → null, nothing pushed; a named HEAD is not a condition', async () => {
+  it('[ac:ac-przy-git-syncpushonrelease-false-w-pl] git.syncPushOnRelease: false in config.json does not stop the push after a committed release', async () => {
+    writeConfigJson(dir, { syncPushOnRelease: false });
+    fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
+    const svc = new GitService(dir, [dir]);
+    const commit = await svc.commitOnRelease({ name: 'v1', description: 'd' });
+    expect(commit?.status).toBe('committed');
+    expect(await svc.pushOnRelease(commit)).toEqual({ status: 'pushed', branch: 'main' });
+    expect(await remoteSha('main')).toBe(commit?.sha);
+  });
+
+  it('[section:sw1u84nn] the gate: a commit other than committed (nothing-to-commit, skipped, error, null) → null, nothing pushed; a named HEAD is not a condition', async () => {
     fs.writeFileSync(path.join(dir, 'ahead.txt'), 'x');
     await git(['add', 'ahead.txt'], dir);
     await git(['commit', '-m', 'ahead'], dir);
@@ -1826,10 +1828,6 @@ describe('GitService — push on release (2.1.55)', () => {
     const committed = { status: 'committed' as const, sha: head, branch: 'main' };
     const svc = new GitService(dir, [dir]);
 
-    writeConfigJson(dir, { syncPushOnRelease: false });
-    expect(await svc.pushOnRelease(committed)).toBeNull();
-
-    writeConfigJson(dir, { syncPushOnRelease: true });
     for (const notCommitted of [
       null,
       { status: 'nothing-to-commit' as const },
@@ -1847,7 +1845,7 @@ describe('GitService — push on release (2.1.55)', () => {
   });
 
   it('[ac:ac-m28-config-git-enabled-wczytuje-sie] 2.1.111: a legacy git.enabled = false loads and is ignored — with a detected repository the release commit and the push run', async () => {
-    writeConfigJson(dir, { enabled: false, syncPushOnRelease: true });
+    writeConfigJson(dir, { enabled: false });
     fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
     const svc = new GitService(dir, [dir]);
     const commit = await svc.commitOnRelease({ name: 'v1', description: 'd' });

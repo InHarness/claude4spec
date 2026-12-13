@@ -11,12 +11,24 @@ export const GIT_STATUS_KEY = ['git-status'] as const;
 /** 2.1.46 — React Query key of `GET /api/git/shadows` (M28 8i5qf0xx "Stan → Zapytania"). */
 export const GIT_SHADOWS_KEY = ['git-shadows'] as const;
 
+/** 2.1.158 — React Query key of `GET /api/git/log`, the History of the GIT page (M28 8i5qf0xx "Stan → Zapytania"). */
+export const GIT_LOG_KEY = ['git-log'] as const;
+
+/**
+ * 2.1.158 (M28 8i5qf0xx "Stan") — the keys `git:status-changed` invalidates:
+ * `["git-status"]`, `["git-log"]` and `["git-shadows"]`. The same on a project
+ * route and on a workspace route; only a project route reloads after
+ * `headChanged` (M50 `1bd92aq2`).
+ */
+export const GIT_STATUS_CHANGED_KEYS: readonly (readonly string[])[] = [GIT_STATUS_KEY, GIT_LOG_KEY, GIT_SHADOWS_KEY];
+
 /**
  * 2.1.10 (M28 8i5qf0xx "Stan", M31 ic35jwy6) — the module's map
  * "WS event → query key":
  *
  * - `git:status-changed` → invalidate `["git-status"]`, so the client reads
- *   `GET /api/git/status` again, and (2.1.46) `["git-shadows"]` — an accepted
+ *   `GET /api/git/status` again, (2.1.158) `["git-log"]` and (2.1.46)
+ *   `["git-shadows"]` — an accepted
  *   shadow leaves the list after the release commit, a shadow deleted on the
  *   remote after a Fetch;
  * - the same event with `headChanged: true`, caused by ANOTHER client's
@@ -40,8 +52,7 @@ export function handleGitStatusChanged(
   event: { headChanged: boolean; threadId?: string },
   deps: { queue(queryKey: QueryKey): void },
 ): void {
-  deps.queue([...GIT_STATUS_KEY]);
-  deps.queue([...GIT_SHADOWS_KEY]);
+  for (const key of GIT_STATUS_CHANGED_KEYS) deps.queue([...key]);
   if (!event.headChanged) return;
   if (event.threadId !== undefined && event.threadId === useChatStore.getState().chatThreadId) return;
   const own = useGitOpsStore.getState().claimHeadChange();

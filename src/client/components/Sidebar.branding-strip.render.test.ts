@@ -9,6 +9,9 @@
  * 2.1.127: on the project route the strip carries no `Nagłówek` entry besides
  * the project name — no „Remote runs” even when the workspace has a runner
  * host record (that item moved to OTHERS).
+ *
+ * 2.1.158: the header is one bar — the gear and the `Nagłówek` entry; the
+ * application branding moved onto the rail and is not in the sidebar.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
@@ -46,10 +49,6 @@ vi.mock('../hooks/usePages.js', () => ({
   usePagesSearch: () => ({ data: [], isFetching: false }),
 }));
 
-// The later strip, as a marker: the Branding strip must come before it.
-vi.mock('./GitStatusBadge.js', () => ({
-  GitStatusBadge: () => createElement('div', { 'data-testid': 'strip-git' }),
-}));
 // The switcher's own behaviour has its own test; here it is the slot entry the
 // strip carries, with the project name it was handed.
 vi.mock('./ProjectSwitcher.js', () => ({
@@ -123,36 +122,31 @@ function render() {
   });
 }
 
-describe('M50 project-route header — the Branding strip', () => {
-  it('[ac:ac-naglowek-sidebara-projektu-nie-ma-pas] [section:8h2a734u] the project sidebar header has no remote-account login bar — two strips, Branding then Git', async () => {
+describe('M50 project-route header — one bar', () => {
+  it('[ac:ac-naglowek-sidebara-projektu-nie-ma-pas] [section:8h2a734u] the project sidebar header has no remote-account login bar', async () => {
     render();
     await flush();
     const aside = host.querySelector('aside')!;
-    const strip = aside.firstElementChild as HTMLElement;
-    const git = aside.querySelector('[data-testid="strip-git"]')!;
-    expect(strip.nextElementSibling).toBe(git);
     // No Log in, no device-flow code, no account link in the header.
     expect([...aside.querySelectorAll('button')].some((b) => /log in|log out/i.test(b.textContent ?? ''))).toBe(false);
     expect(aside.querySelector('a[href*="user-section"]')).toBeNull();
     expect(aside.querySelector('[data-deactivated-badge]')).toBeNull();
   });
 
-  it('[section:8h2a734u] the first strip holds the app branding, the gear and the Nagłówek entry with the project name and switcher; the gear navigates to the project settings page', async () => {
+  it('[ac:ac-naglowek-sidebara-projektu-ma-jeden-p] [ac:ac-pierwszy-pasek-naglowka-sidebara-proj] [section:8h2a734u] the header is one bar: the gear and the Nagłówek entry with the project name and switcher, no app branding; the gear navigates to the project settings page', async () => {
     render();
+    await flush();
 
     const aside = host.querySelector('aside')!;
     expect(aside).not.toBeNull();
-    // The Branding strip is the first strip of the header, above Git (2.1.142: two strips).
+    // The bar is the first child of the sidebar; the next one is the page-tree column, not a second bar.
     const strip = aside.firstElementChild as HTMLElement;
-    const git = aside.querySelector('[data-testid="strip-git"]')!;
-    expect(git).not.toBeNull();
-    expect(strip.contains(git)).toBe(false);
-    expect(strip.nextElementSibling).toBe(git);
+    expect(strip.nextElementSibling!.querySelector('[data-testid="project-switcher"]')).toBeNull();
+    expect(strip.nextElementSibling!.querySelector('button[aria-label="Open settings"]')).toBeNull();
 
-    // Application branding — a shell element of the strip.
-    const branding = strip.querySelector<HTMLAnchorElement>('a[href="https://claude4spec.inharness.ai"]');
-    expect(branding).not.toBeNull();
-    // Beside it: the `Nagłówek` slot entry with the project name and the switcher.
+    // No application branding anywhere in the sidebar — it stands on the rail.
+    expect(aside.querySelector('a[href="https://claude4spec.inharness.ai"]')).toBeNull();
+    // The `Nagłówek` slot entry with the project name and the switcher.
     const switcher = strip.querySelector<HTMLElement>('[data-testid="project-switcher"]');
     expect(switcher).not.toBeNull();
     expect(switcher!.textContent).toBe('App spec');
@@ -160,10 +154,8 @@ describe('M50 project-route header — the Branding strip', () => {
     // The settings gear — also in the strip.
     const gear = strip.querySelector<HTMLButtonElement>('button[aria-label="Open settings"]');
     expect(gear).not.toBeNull();
-    // Order within the strip: branding, then the slot entry, then the gear.
-    const kids = Array.from(strip.children);
-    expect(kids.indexOf(branding!)).toBeLessThan(kids.indexOf(switcher!));
-    expect(kids.indexOf(switcher!)).toBeLessThan(kids.indexOf(gear!));
+    // The bar holds exactly the slot entry and the gear.
+    expect(Array.from(strip.children)).toEqual([switcher, gear]);
 
     // On a project route the gear leads to the project settings page: the
     // router's `/settings`, resolved under the project basepath `/p/<id>`.
@@ -201,15 +193,14 @@ describe('M50 project-route header — the Branding strip', () => {
     expect(APPEARANCE_SETTINGS.cards).toEqual([expect.objectContaining({ anchor: 'appearance', scope: 'workspace' })]);
   });
 
-  it('[ac:ac-na-trasie-projektu-pasek-1-naglowka-s] [section:8h2a734u] on the project route the Branding strip carries no Nagłówek entry besides the project name, which takes the rest of the strip', async () => {
+  it('[ac:ac-na-trasie-projektu-pasek-1-naglowka-s] [section:8h2a734u] on the project route the header bar carries no Nagłówek entry besides the project name, which takes the rest of the bar', async () => {
     render();
     await flush();
     const strip = host.querySelector('aside')!.firstElementChild as HTMLElement;
-    const branding = strip.querySelector('a[href="https://claude4spec.inharness.ai"]')!;
     const switcher = strip.querySelector('[data-testid="project-switcher"]')!;
     const gear = strip.querySelector('button[aria-label="Open settings"]')!;
-    // Exactly the two shell elements and the one slot entry — nothing else.
-    expect(Array.from(strip.children)).toEqual([branding, switcher, gear]);
+    // Exactly the gear (shell element) and the one slot entry — nothing else.
+    expect(Array.from(strip.children)).toEqual([switcher, gear]);
     expect(strip.querySelector('[data-remote-runs-entry]')).toBeNull();
     expect(strip.querySelector('[data-workspace-shadows-entry]')).toBeNull();
     // The shell elements keep their size; the name gets the rest of the bar.
@@ -223,8 +214,5 @@ describe('M50 project-route header — the Branding strip', () => {
     const strip = aside.firstElementChild as HTMLElement;
     expect(strip.textContent).not.toContain('Remote runs');
     expect(aside.querySelector('[data-remote-runs-entry]')).toBeNull();
-    // Nowhere in the header strips (Branding, Git) either.
-    const git = aside.querySelector('[data-testid="strip-git"]')!;
-    expect(git.textContent).not.toContain('Remote runs');
   });
 });

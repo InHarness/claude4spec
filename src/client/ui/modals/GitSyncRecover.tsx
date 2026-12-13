@@ -13,6 +13,8 @@ import type { ModalFormProps } from '../ModalHost.js';
 const OPERATION_LABEL: Record<GitErrorRecovery['operation'], string> = {
   'commit-on-release': 'Committing the release',
   push: 'Pushing to the remote',
+  // 2.1.158 (M28 u5vl07ch): `Push ↑N` of the GIT page — no release involved.
+  publish: 'Pushing to the remote',
 };
 
 /**
@@ -41,6 +43,9 @@ const KIND_HINT: Record<NonNullable<GitErrorRecovery['kind']>, string> = {
  * "Fix it with Agent".
  * 2.1.55: the push runs after the release commit (`gitPush` of createRelease);
  * `operation: 'push'` gets its own release-created framing.
+ * 2.1.158: `operation: 'publish'` (`Push ↑N` of the GIT page) — no release
+ * involved, so the header does not mention one; `non-fast-forward` offers
+ * `Sync` for both `push` and `publish`. `no-upstream` never opens the window.
  * 2.1.47: the shadow acceptance opens it too — `merge-open` (from a success
  * whose `gitSync.status === 'error'`) and `merge-abort-failed` (from the
  * refusal `ACCEPT_ABORT_FAILED`); both go through "Fix it with Agent".
@@ -65,7 +70,9 @@ export function GitSyncRecover({ request, onClose }: ModalFormProps<'git-sync-re
     ? 'The shadow was not accepted — its merge is still open'
     : recovery.operation === 'push'
       ? 'Release created — but git push hit a problem'
-      : 'Done — but git sync hit a problem';
+      : recovery.operation === 'publish'
+        ? 'Push to the remote hit a problem'
+        : 'Done — but git sync hit a problem';
 
   /**
    * `Sync` calls `POST /api/git/sync`; its result is handled by the sync toasts
@@ -82,10 +89,14 @@ export function GitSyncRecover({ request, onClose }: ModalFormProps<'git-sync-re
    * ASSUMPTION:dev-0002 `busy` (a hint at the header entry, not a toast) is
    * shown inside this window, which stays open so Sync can be retried.
    */
+  // 2.1.158 (M28 8i5qf0xx „Stan”, M50 `1bd92aq2`): `publish` comes only from
+  // the GIT page, a WORKSPACE route — a Sync that moved HEAD there reloads no
+  // document: "Updated from the remote" shows at once and the keys refresh.
+  const workspaceRoute = recovery.operation === 'publish';
   const syncOp = useGitSync({
     onSuccess: (result) => {
       const outcome = syncOutcome(result);
-      if (outcome.reload) {
+      if (outcome.reload && !workspaceRoute) {
         if (outcome.toast) setGitFlashToast(outcome.toast);
         onClose(null);
         reloadProjectRoute();
@@ -102,7 +113,7 @@ export function GitSyncRecover({ request, onClose }: ModalFormProps<'git-sync-re
       toast.error('Sync failed.');
       onClose(null);
     },
-  });
+  }, { workspaceRoute });
   const syncing = syncOp.isPending;
 
   function onSync() {

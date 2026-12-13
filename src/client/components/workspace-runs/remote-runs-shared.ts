@@ -53,14 +53,20 @@ export function isNonTerminal(row: RemoteRunRow): boolean {
   return !row.readError && !!row.state && NON_TERMINAL_STATES.has(row.state);
 }
 
+/** 2.1.158 — whether a row's shadow is still being checked (`shadow.status = pending`). */
+export function isShadowPending(row: RemoteRunRow): boolean {
+  return !row.readError && row.shadow?.status === 'pending';
+}
+
 /**
  * The poll interval of a set of rows: 5 s while a row is non-terminal, else
- * 30 s while a row is „State unknown”, else no polling (`false`).
+ * 30 s while a row is „State unknown” or (2.1.158) its shadow is `pending`,
+ * else no polling (`false`).
  */
 export function remoteRunsPollInterval(rows: readonly RemoteRunRow[] | undefined): number | false {
   if (!rows || rows.length === 0) return false;
   if (rows.some(isNonTerminal)) return REMOTE_RUNS_ACTIVE_POLL_MS;
-  if (rows.some(isStateUnknown)) return REMOTE_RUNS_UNKNOWN_POLL_MS;
+  if (rows.some((row) => isStateUnknown(row) || isShadowPending(row))) return REMOTE_RUNS_UNKNOWN_POLL_MS;
   return false;
 }
 
@@ -93,6 +99,8 @@ export const SHADOW_ACCEPTED_LABEL = 'Accepted';
 export const SHADOW_SUPERSEDED_LABEL = 'Superseded by';
 export const SHADOW_FILTERED_LABEL = 'Shadow not listed';
 export const SHADOW_MISSING_LABEL = 'No shadow (rejected or removed)';
+/** 2.1.158 — `shadow.status = pending`: no Open shadow and no Continue. */
+export const SHADOW_PENDING_LABEL = 'Checking shadow…';
 export const GONE_LABEL = 'Gone';
 export const STATE_UNKNOWN_LABEL = 'State unknown';
 
@@ -143,7 +151,8 @@ const CONTINUABLE_SHADOW_STATUSES: ReadonlySet<string> = new Set(['visible', 'fi
  * 2.1.149 — whether a Remote Run, by itself, carries Continue: `finished`,
  * `handoff.runState = interrupted`, a `resultSha`, and a shadow `visible`,
  * `filtered` or `accepted`; never with `readError`. A run stopped on a
- * question (`waiting`) or with a superseded shadow does not.
+ * question (`waiting`), with a superseded shadow or (2.1.158) with a shadow
+ * still `pending` does not.
  */
 export function isContinuable(row: RemoteRunRow): boolean {
   return isInterruptedHandoff(row) && !!row.resultSha && !!row.shadow && CONTINUABLE_SHADOW_STATUSES.has(row.shadow.status);

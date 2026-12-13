@@ -13,7 +13,6 @@
  */
 export const BASELINE_TABLES: ReadonlySet<string> = new Set([
   '_init_marker',
-  'agent_credential',
   'chat_background_task',
   'chat_message',
   'chat_queued_message',

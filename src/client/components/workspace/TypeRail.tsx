@@ -1,8 +1,10 @@
-import type { MouseEvent } from 'react';
+import type { ComponentType, MouseEvent } from 'react';
 import { Circle, House, icons, type LucideIcon } from 'lucide-react';
 import { useProjectTypes } from '../../hooks/useProjectTypes.js';
 import { useWorkspace } from '../../hooks/useWorkspace.js';
 import { PROJECT_TYPE } from '../../lib/api-core.js';
+import { AppBranding } from '../shell/AppBranding.js';
+import { GitRailButton, WORKSPACE_GIT_PATH } from '../git/GitRailButton.js';
 
 /** Fixed rail width in px — the rail has no drag handle (M50 `Szyna`). */
 export const TYPE_RAIL_WIDTH = 64;
@@ -30,11 +32,33 @@ function isPlainClick(e: MouseEvent): boolean {
   return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 }
 
+/**
+ * 2.1.158 (M50 `8h2a734u`) — an entry of the `Stopka szyny` slot: the module's
+ * component and the one ui-view route it claims. On that route the entry is
+ * highlighted (`active`) and `Home` is not.
+ */
+export interface RailFooterEntry {
+  id: string;
+  /** The `url` of the ui-view the entry leads to and is highlighted on. */
+  route: string;
+  Component: ComponentType<{ active: boolean }>;
+}
+
+/** The entries of the `Stopka szyny` slot: M28's GIT button (M28 8i5qf0xx „Sloty”). */
+export const RAIL_FOOTER_ENTRIES: readonly RailFooterEntry[] = [
+  { id: 'git', route: WORKSPACE_GIT_PATH, Component: GitRailButton },
+];
+
 export interface TypeRailProps {
   /** Which kind of route the rail stands on: it decides what is highlighted. */
   route: 'project' | 'workspace';
   /** The current project's type slug; defaults to the one injected with the identity. */
   currentType?: string;
+  /**
+   * The current route path (workspace routes: unprefixed). A footer entry whose
+   * claimed route equals it is highlighted instead of `Home`.
+   */
+  path?: string;
 }
 
 /**
@@ -48,27 +72,45 @@ export interface TypeRailProps {
  * the current project's type is highlighted, and a plain click on it does
  * not navigate; on a workspace route `Home` is highlighted. Fixed width, no
  * drag handle.
+ *
+ * 2.1.158 (M50 `8h2a734u`): the shell owns the rail's top and its background —
+ * the application branding (a shell element, a link to the product page in a
+ * new tab) stands above `Home`, and the rail has the sidebar's background,
+ * the panel surface `var(--c-panel)`, on every route it stands on.
+ *
+ * 2.1.158 (M50 `8h2a734u`): at the bottom the region of the `Stopka szyny`
+ * slot, stuck to the rail's bottom edge and separated from the `Szyna` entry,
+ * on project and workspace routes; it does not change the rail's width. Its
+ * entries (`RAIL_FOOTER_ENTRIES`) each claim one ui-view route: on a workspace
+ * route claimed by an entry, that entry is highlighted and `Home` is not.
  */
-export function TypeRail({ route, currentType = PROJECT_TYPE }: TypeRailProps) {
+export function TypeRail({ route, currentType = PROJECT_TYPE, path }: TypeRailProps) {
   const { data: types } = useProjectTypes();
   const { data: workspace } = useWorkspace();
 
   const typesWithProjects = workspace ? new Set(workspace.projects.map((p) => p.projectType)) : null;
-  const homeActive = route === 'workspace';
+  const claimedBy =
+    route === 'workspace' && path !== undefined ? RAIL_FOOTER_ENTRIES.find((e) => e.route === path) : undefined;
+  const homeActive = route === 'workspace' && claimedBy === undefined;
 
   return (
     <nav
       aria-label="Project types"
       data-testid="type-rail"
-      className="flex flex-col items-stretch gap-1 py-2 overflow-y-auto overflow-x-hidden"
+      className="flex flex-col items-stretch overflow-hidden"
       style={{
         width: TYPE_RAIL_WIDTH,
         minWidth: TYPE_RAIL_WIDTH,
         maxWidth: TYPE_RAIL_WIDTH,
         flexShrink: 0,
+        background: 'var(--c-panel)',
         borderRight: '1px solid var(--c-hair)',
       }}
     >
+      <div className="flex-1 min-h-0 flex flex-col items-stretch gap-1 pt-2 pb-1 overflow-y-auto overflow-x-hidden">
+      <div className="flex items-center justify-center pt-1 pb-2" data-testid="type-rail-branding">
+        <AppBranding />
+      </div>
       <RailLink
         href="/welcome"
         label="Home"
@@ -96,6 +138,17 @@ export function TypeRail({ route, currentType = PROJECT_TYPE }: TypeRailProps) {
           />
         );
       })}
+      </div>
+      <div
+        className="shrink-0 flex flex-col items-stretch gap-1 pt-1 pb-2 empty:hidden"
+        style={{ borderTop: '1px solid var(--c-hair)' }}
+        data-testid="type-rail-footer"
+        data-slot="Stopka szyny"
+      >
+        {RAIL_FOOTER_ENTRIES.map(({ id, route: entryRoute, Component }) => (
+          <Component key={id} active={claimedBy?.route === entryRoute} />
+        ))}
+      </div>
     </nav>
   );
 }

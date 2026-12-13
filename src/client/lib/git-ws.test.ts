@@ -9,7 +9,7 @@ vi.mock('./project-reload.js', () => ({
 
 import { useChatStore } from '../state/chat.js';
 import { useGitOpsStore } from '../state/gitOps.js';
-import { GIT_SHADOWS_KEY, GIT_STATUS_KEY, handleGitStatusChanged } from './git-ws.js';
+import { GIT_LOG_KEY, GIT_SHADOWS_KEY, GIT_STATUS_KEY, handleGitStatusChanged } from './git-ws.js';
 
 /**
  * 2.1.64 (ASSUMPTION:dev-0008) — `git:status-changed { headChanged: true }`
@@ -31,7 +31,7 @@ describe('handleGitStatusChanged — the publishing thread', () => {
 
   it('the tab showing the publishing thread refetches the git status and does not reload', () => {
     const keys = fire({ headChanged: true, threadId: 'thread-7' });
-    expect(keys).toEqual([[...GIT_STATUS_KEY], [...GIT_SHADOWS_KEY]]);
+    expect(keys).toEqual([[...GIT_STATUS_KEY], [...GIT_LOG_KEY], [...GIT_SHADOWS_KEY]]);
     expect(reload.calls).toBe(0);
   });
 

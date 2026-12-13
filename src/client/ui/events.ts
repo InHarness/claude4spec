@@ -151,7 +151,8 @@ export function showGitErrorModal(recovery: GitErrorRecovery): void {
  * (`POST /api/shadow-accept`) on the Shadows tab of the releases screen.
  * Only `status: 'error'` gives a signal — it opens the `git-sync-recover`
  * window. Every other result (`committed`, `nothing-to-commit`, `pushed`,
- * `nothing-to-push`, `skipped`) and `null` give NO signal in the UI:
+ * `nothing-to-push`, `skipped`, and (2.1.158, M28 u5vl07ch) `no-upstream`,
+ * which the push returns silently) and `null` give NO signal in the UI:
  * no toast, no window.
  */
 export function surfaceGitSync(

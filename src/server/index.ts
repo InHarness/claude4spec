@@ -46,7 +46,7 @@ import { runnerHostsRouter } from './routes/runner-hosts.js';
 import { NO_REPOSITORY_RUN_GIT, workspaceRunsRouter } from './routes/workspace-runs.js';
 import { remoteRunRegistry } from './runs/remote-run-registry.js';
 import { openWorkspaceDb } from './db/workspace-db.js';
-import { gitShadowsRouter } from './routes/git.js';
+import { gitRouter, gitShadowsRouter, reloadProjectsOfRepo, workspaceRepoRootOf } from './routes/git.js';
 import { shadowDiffRouter } from './routes/shadow-diff.js';
 import { workflowNodeTypesRouter } from './routes/workflow-node-types.js';
 import { shadowConflictRouter } from './routes/shadow-conflict.js';
@@ -58,7 +58,9 @@ import type { GitService } from './services/git.js';
 import { runHostsFromSupervisor } from './runs/run-remote.js';
 import { RemoteAuthService } from './services/remote-auth.js';
 import { remoteAccountRouter } from './routes/remote-account.js';
+import { workspaceAgentCredentialRouter } from './routes/agent-credential.js';
 import { RemoteSessionStore } from './services/remote-session-store.js';
+import { WorkspaceAgentCredentialStore } from './services/workspace-agent-credential.js';
 import { RemoteHttpClient, effectiveRemoteUrl } from './services/remote-http-client.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -445,6 +447,12 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
     new RemoteSessionStore(registry, workspace, workspace.remoteSession),
     new RemoteHttpClient(effectiveRemoteUrl(opts.remoteApiUrl)),
   );
+  // 2.1.158 (M05 `lvstwefd`, L10 `m05l10001`): the agent's own Anthropic API
+  // key — one store per process, one key for every project of the workspace:
+  // the `agentCredential` record of the workspace's registry entry, read from
+  // the VIEW this process started with and written under the entry-write
+  // guarantee. Every project context reads its turns' key through it.
+  const agentCredentials = new WorkspaceAgentCredentialStore(registry, workspace, workspace.agentCredential);
   // 2.1.64 (M55 `7bo43wak`): the process-level source of `run-tools` — the
   // hosts with their names. 2.1.121 (M28 `dadc3w49`): `get_run` reads the
   // repository's one shadow list through the project's own git service, and
@@ -480,7 +488,11 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       signal,
       onTurnFinished: () => cache.reapIdle(),
       runs: runSources,
+      agentCredentials,
       repoProjectRoots: () => liveGitServices().flatMap((git) => git.projectRegistryRoots()),
+      // 2.1.158 (M28 `bd8ffw6w`): the GIT page's `git:status-changed` reaches every project room of
+      // the repository, and its turn guard covers every project of the repository.
+      repoGitServices: () => liveGitServices(),
       // 2.1.121 (M17 `wh8x023p`): the release services of the built projects — a shadow
       // acceptance releases in every project whose release-flag roots the shadow changes.
       repoReleaseServices: () =>
@@ -627,6 +639,9 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // M24 L4 `vzzlu2qz` (2.1.142): the workspace's remote account — no project
   // prefix, mounted once per process on the process's one service (`o65ffoym`).
   app.use('/api/workspace/remote-account', remoteAccountRouter(remoteAuth));
+  // M05 L4 `vazt6j8g` (2.1.158): the workspace's own Anthropic API key — no
+  // project prefix, mounted once per process on the process's one store.
+  app.use('/api/workspace/agent-credentials', workspaceAgentCredentialRouter(agentCredentials));
   // M54 L4 `pyxt16pa` (2.1.62): the workspace's runner hosts — no project prefix.
   app.use('/api/workspace/runner-hosts', runnerHostsRouter({ supervisor: runnerHosts }));
   // M55 L4 `eqw9gsqt` (2.1.124): the workspace's Remote Runs — the list and the
@@ -668,6 +683,27 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
           if (listed !== null) return listed;
         }
         return null;
+      },
+    }),
+  );
+  // M28 L4 `3buwjux7`, L10 `qdgstq7n` (2.1.158): status, fetch, sync, push and
+  // log of one repository — no project prefix, mounted once per process beside
+  // the shadow list. `repoRoot` (query or body) names the repository; omitted,
+  // the workspace's repository (the repository root of its home directory). A
+  // built project lying in the repository runs the operation.
+  app.use(
+    '/api/git',
+    gitRouter({
+      services: () => liveGitServices(),
+      workspaceRepoRoot: () => workspaceRepoRootOf((registry.getWorkspace(workspace.name) ?? workspace).home),
+      // M31 `ic35jwy6` / `fx7bhlre`, M28 `wyfi1e4o`: after sync `fast-forwarded`/`merged`
+      // the reload contract for EVERY project of the workspace lying in the synced
+      // repository — one invalidation per context (each rebuild runs one awaited
+      // `indexAll()`); a context with a turn in flight ends the turn on itself.
+      onHeadChanged: async (repoRoot) => {
+        await reloadProjectsOfRepo(repoRoot, (registry.getWorkspace(workspace.name) ?? workspace).projects, (id) =>
+          cache.invalidate(id),
+        );
       },
     }),
   );

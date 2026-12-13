@@ -79,12 +79,11 @@ export interface Config {
   // 2.1.55 (code-snippet `config-json-shape`): `remoteProjectId` left the file with
   // M25 (release push removed). A legacy key in an existing file is an unknown key
   // now — neither validated nor copied, so the next write drops it.
-  /**
-   * M28: optional Git Sync toggles. Absent/missing ⇒ both `false` (opt-in,
-   * forward-compatible with configs written before M28). Additive — no
-   * `$schemaVersion` bump. Read per-action (hot-reload).
-   */
-  git?: GitSyncConfig;
+  // 2.1.158 (M28, M26 `hozcm4w5`): `git` left the file — git sync has no
+  // settings (a push follows every committed release). A legacy `git.*` key
+  // (`syncPushOnRelease`, `enabled`, `commitTarget`, `switchAfterRelease`) is a
+  // key without a registry row: it loads without an error, a warning is logged
+  // and the file is not rewritten.
   /**
    * 2.1.9 (M52 `wqvq1esb`): the project as a skill of its workspace — the
    * exposure fields (`name`, `description`, `entry`, `contextTypes`; 2.1.77:
@@ -225,31 +224,6 @@ export function normalizeSkillConfig(c: Pick<Config, 'skill'>): NormalizedSkillC
   };
 }
 
-export interface GitSyncConfig {
-  /**
-   * @deprecated 2.1.111 (M28 `vlxf9jw8`): the retired master switch. A
-   * `config.json` carrying `git.enabled` loads without an error (whatever its
-   * value), the key has no effect, a warning is logged and the file is not
-   * rewritten. `readConfig` NEVER populates this field — the gate of every git
-   * operation is the detected repository (`GitService.detect()`), not a switch.
-   * Kept on the type only so consumers not yet migrated off it still compile;
-   * it always reads `undefined`.
-   */
-  enabled?: boolean;
-  /**
-   * 2.1.55 (M28 dj6r1sam): when on (and a repository is detected), creating a release
-   * best-effort `git push`es the branch its release commit landed on. Renamed
-   * from `syncPushOnPush` WITHOUT a migration: a legacy `syncPushOnPush` in
-   * `config.json` is an unknown key — ignored on read, dropped by the next write.
-   */
-  syncPushOnRelease?: boolean;
-  // 2.1.131 (M28 `vlxf9jw8`): `commitTarget` and `switchAfterRelease` are
-  // retired — the release commit always lands on the current HEAD. A file that
-  // still carries either key loads without an error, the keys have no effect,
-  // a warning is logged once per project directory and the file is not
-  // rewritten. They are not fields of this type: `validate` never copies them.
-}
-
 export type ConsistencySeverity = 'off' | 'warn' | 'error';
 
 export interface ConsistencyConfig {
@@ -313,10 +287,6 @@ export interface AgentConfig {
   disableDirectFilesystemAccess?: boolean;
 }
 
-export interface NormalizedGitSyncConfig {
-  syncPushOnRelease: boolean;
-}
-
 export interface NormalizedConsistencyConfig {
   requireAcCoverage: ConsistencySeverity;
   requireModuleAc: ConsistencySeverity;
@@ -334,7 +304,7 @@ export interface NormalizedAgentConfig {
 /**
  * 0.2.8 (C23): the shape `readConfig` GUARANTEES. Every nested branch that
  * `defaults()` covers is present with a real value, so consumers read
- * `config.git.syncPushOnRelease` / `config.agent.claudeUsePreset` directly — never
+ * `config.agent.claudeUsePreset` / `config.consistency.requireAcCoverage` directly — never
  * `?? false` / `?? true` at the point of use. Applying those defaults is the
  * job of exactly one function ({@link normalizeConfig}); `defaults()` remains
  * the only source of the VALUES.
@@ -352,7 +322,6 @@ export interface NormalizedAgentConfig {
 export type NormalizedConfig = Config & {
   projectType: string;
   agent: NormalizedAgentConfig;
-  git: NormalizedGitSyncConfig;
   consistency: NormalizedConsistencyConfig;
   description: string | null;
 };
@@ -422,7 +391,7 @@ export function builtinPagesRoot(dir: string = 'pages'): Root {
 
 /**
  * The single source of DEFAULT VALUES — including the nested branches
- * (`agent`/`git`/`consistency`), which before 0.2.8 had no defaults
+ * (`agent`/`consistency`), which before 0.2.8 had no defaults
  * anywhere and were re-invented with `??` at every point of use.
  * {@link normalizeConfig} is the single MECHANISM that applies them; adding a
  * new nested field means editing this function and nothing else.
@@ -450,12 +419,7 @@ export function defaults(cwd: string): NormalizedConfig {
       // wprost, bez `?? true` rozsianego po call-siteach.
       disableDirectFilesystemAccess: true,
     },
-    // M28: release commits land on the current HEAD (2.1.131: no commit-target
-    // keys). 2.1.111: no master switch — the gate of the git layer is the
-    // detected repository.
-    git: {
-      syncPushOnRelease: false,
-    },
+    // 2.1.158 (M28): no `git` branch — git sync has no settings.
     // Consistency gates report only when explicitly turned on.
     consistency: { requireAcCoverage: 'off', requireModuleAc: 'off', requireTagConsumer: 'off' },
   };
@@ -498,8 +462,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
  *   substituting a default there would erase a deliberate choice;
  * - array in `loaded` → **replaces** the base array wholesale (`roots`,
  *   `agent.allowedPaths`, `agent.disallowedPaths`) — never element-wise;
- * - plain object in `loaded` → recursive merge (`agent`, `git`,
- *   `consistency`).
+ * - plain object in `loaded` → recursive merge (`agent`, `consistency`).
  */
 export function normalizeConfig(loaded: Partial<Config>, base: NormalizedConfig): NormalizedConfig {
   const out = deepMerge(base as unknown as Record<string, unknown>, loaded as Record<string, unknown>, 0) as unknown as NormalizedConfig;
@@ -533,7 +496,7 @@ function withChecksFromCommands(loaded: Partial<Config>, out: NormalizedConfig):
 
 /**
  * Recursion is bounded: objects are merged at the top level, at branch level
- * (`git`, `agent`) and one level below it. Deeper than that, values replace
+ * (`agent`, `consistency`) and one level below it. Deeper than that, values replace
  * wholesale.
  */
 function deepMerge(
@@ -960,32 +923,11 @@ function validate(raw: unknown): Partial<Config> {
   }
   // 2.1.142 (M24): a legacy `remoteApiUrl` key is ignored whatever its value —
   // never validated, never copied, never an error.
-  if ('git' in r) {
-    const g = r.git;
-    if (g === null || typeof g !== 'object' || Array.isArray(g)) {
-      throw typeError('git', 'object', g);
-    }
-    const git: GitSyncConfig = {};
-    const gr = g as Record<string, unknown>;
-    // 2.1.111 (M28 `vlxf9jw8`): `enabled` — the retired master switch — is
-    // ignored whatever its value: never an error, never copied into `git`
-    // (`readValidatedFile` logs the warning; the file is not rewritten).
-    // 0.1.124: `syncCommitOnRelease` is no longer a field — it is not copied
-    // into `git` here, and not an error either.
-    // 2.1.55: `syncPushOnPush` was renamed to `syncPushOnRelease` with no
-    // migration — the old key is not copied, so it is an unknown key.
-    if ('syncPushOnRelease' in gr) {
-      if (typeof gr.syncPushOnRelease !== 'boolean') {
-        throw typeError('git.syncPushOnRelease', 'boolean', gr.syncPushOnRelease);
-      }
-      git.syncPushOnRelease = gr.syncPushOnRelease;
-    }
-    // 2.1.131 (M28 `vlxf9jw8`): `commitTarget` and `switchAfterRelease` — the
-    // retired commit-target keys — are ignored whatever their value: never an
-    // error, never copied into `git` (`readValidatedFile` logs the warning; the
-    // file is not rewritten).
-    out.git = git;
-  }
+  // 2.1.158 (M28, M26 `hozcm4w5`): `git` is no key of the file any more — a
+  // legacy `git` (`syncPushOnRelease`, `enabled`, `commitTarget`, …) is ignored
+  // whatever its value or shape: never validated, never copied, never an error
+  // (`readValidatedFile` logs the unregistered-key warning; the file is not
+  // rewritten).
   // 2.1.21 (M26 `vm9rajvn`): `plugins` is no longer a key of the file — plugins
   // have no reserved settings namespace. A legacy `plugins` key is an unknown key
   // now: neither validated nor copied (forward compat — ignored, not an error).
@@ -1131,45 +1073,68 @@ function warnLegacyDirKeys(cwd: string, raw: Record<string, unknown>): void {
   }
 }
 
-/** `cwd`s already warned about a legacy `git.enabled` — `readConfig` runs per agent turn. */
-const WARNED_LEGACY_GIT_ENABLED = new Set<string>();
-
 /**
- * 2.1.111 (M28 `vlxf9jw8`): the only trace a legacy `git.enabled` leaves — a
- * log warning, once per project directory. The key has no effect and the file
- * is not rewritten.
+ * 2.1.158 (M26 `hozcm4w5`): the file paths of every row of the settings
+ * registry (active or not — a key of an inactive capability has its row).
+ * Installed at process start by the settings layer
+ * (`installInactiveConfigKeys`), because the declarants live there and import
+ * this module; until then (`null`) no key is reported as unregistered.
  */
-function warnLegacyGitEnabled(cwd: string, raw: Record<string, unknown>): void {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return;
-  const git = raw.git;
-  if (git === null || typeof git !== 'object' || Array.isArray(git) || !('enabled' in git)) return;
-  if (WARNED_LEGACY_GIT_ENABLED.has(cwd)) return;
-  WARNED_LEGACY_GIT_ENABLED.add(cwd);
-  console.warn(
-    `[config] ${cwd}: 'git.enabled' is no longer read — git sync has no switch; every git operation runs when a repository is detected`,
-  );
+let registeredConfigPaths: readonly (readonly string[])[] | null = null;
+export function setRegisteredConfigPaths(paths: readonly (readonly string[])[] | null): void {
+  registeredConfigPaths = paths;
 }
 
-/** `cwd`s already warned about a retired commit-target key — `readConfig` runs per agent turn. */
-const WARNED_LEGACY_GIT_COMMIT_TARGET = new Set<string>();
+/** Envelope keys that are no settings rows: the file's own version. */
+const ENVELOPE_ONLY_KEYS = new Set(['$schemaVersion']);
+
+/** `cwd|key` already warned about — `readConfig` runs per agent turn. */
+const WARNED_UNREGISTERED_KEYS = new Set<string>();
 
 /**
- * 2.1.131 (M28 `vlxf9jw8`): the only trace a legacy `git.commitTarget` or
- * `git.switchAfterRelease` leaves — a log warning, once per project directory.
- * The keys have no effect (the release commit always lands on the current
- * HEAD) and the file is not rewritten.
+ * The dotted paths of the keys of `raw` that no registry row covers. A key is
+ * covered when it IS a row's path or lies inside one (an array entry of
+ * `roots`, …); a container on the way to a row (`agent`, `skill`) is walked
+ * into. A container holding a non-object is left to the type validation.
  */
-function warnLegacyGitCommitTarget(cwd: string, raw: Record<string, unknown>): void {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return;
-  const git = raw.git;
-  if (git === null || typeof git !== 'object' || Array.isArray(git)) return;
-  const keys = (['commitTarget', 'switchAfterRelease'] as const).filter((k) => k in git);
-  if (keys.length === 0) return;
-  if (WARNED_LEGACY_GIT_COMMIT_TARGET.has(cwd)) return;
-  WARNED_LEGACY_GIT_COMMIT_TARGET.add(cwd);
-  console.warn(
-    `[config] ${cwd}: ${keys.map((k) => `'git.${k}'`).join(' and ')} ${keys.length > 1 ? 'are' : 'is'} no longer read — the release commit always lands on the current HEAD`,
-  );
+function unregisteredKeys(raw: Record<string, unknown>, rows: readonly (readonly string[])[]): string[] {
+  const out: string[] = [];
+  const walk = (obj: Record<string, unknown>, prefix: readonly string[]): void => {
+    for (const [key, value] of Object.entries(obj)) {
+      if (prefix.length === 0 && ENVELOPE_ONLY_KEYS.has(key)) continue;
+      const p = [...prefix, key];
+      const isRow = rows.some((row) => row.length <= p.length && row.every((seg, i) => seg === p[i]));
+      if (isRow) continue;
+      const isContainer = rows.some((row) => row.length > p.length && p.every((seg, i) => seg === row[i]));
+      if (isContainer) {
+        if (isPlainObject(value)) walk(value, p);
+        continue;
+      }
+      out.push(p.join('.'));
+    }
+  };
+  walk(raw, []);
+  return out;
+}
+
+/**
+ * 2.1.158 (M26 `hozcm4w5`): a key without a row in the settings registry is
+ * ignored on read (forward compat) and leaves one trace — a log warning, once
+ * per key per project directory. Loading never rewrites the file, so the key
+ * stays in it untouched. A key of an inactive capability has its row, so it
+ * gives no warning. Covers the retired `git.*` keys (`syncPushOnRelease`,
+ * `enabled`, `commitTarget`, `switchAfterRelease`).
+ */
+function warnUnregisteredKeys(cwd: string, raw: unknown): void {
+  if (registeredConfigPaths === null || !isPlainObject(raw)) return;
+  for (const key of unregisteredKeys(raw, registeredConfigPaths)) {
+    const token = `${cwd}|${key}`;
+    if (WARNED_UNREGISTERED_KEYS.has(token)) continue;
+    WARNED_UNREGISTERED_KEYS.add(token);
+    console.warn(
+      `[config] ${cwd}: '${key}' has no row in the settings registry — it is not read and stays in config.json untouched`,
+    );
+  }
 }
 
 /**
@@ -1266,8 +1231,7 @@ function readValidatedFile(cwd: string): Partial<Config> | null {
   // validated, never in the normalized view); the file keeps it.
   const loaded = validate(withoutInactiveKeys(parsed));
   warnLegacyDirKeys(cwd, parsed as Record<string, unknown>);
-  warnLegacyGitEnabled(cwd, parsed as Record<string, unknown>);
-  warnLegacyGitCommitTarget(cwd, parsed as Record<string, unknown>);
+  warnUnregisteredKeys(cwd, parsed);
   // Auto-bump older schemas in memory (v1→v2: `entities` undefined = all
   // plugins active; v2→v3: stale port/mode ignored; v3→v4: legacy pagesDir →
   // pages root; v4→5: `implementation.checks` → `commands`). Physical rewrite
@@ -1609,12 +1573,7 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
   // validate() zignoruje brakujace pola — dlatego najpierw merge, potem walidacja.
   const validated = validate(partial);
   const merged: Partial<Config> = { ...current, ...validated };
-  // M28: deep-merge the `git` object so toggling one flag preserves the other
-  // (shallow spread would replace the whole object and drop the untouched flag).
-  if (validated.git) {
-    merged.git = { ...current.git, ...validated.git };
-  }
-  // 0.1.51: same deep-merge precedent for `agent` — patching `conversationalLanguage`
+  // 0.1.51: deep-merge `agent` — patching `conversationalLanguage`
   // alone must preserve `claudeUsePreset` (and vice versa).
   if (validated.agent) {
     merged.agent = { ...current.agent, ...validated.agent };
@@ -1655,7 +1614,7 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
   }
   atomicWrite(file, JSON.stringify(merged, null, 2) + '\n');
   // Return the NORMALIZED view of what was just persisted — callers read
-  // `updated.git.syncPushOnRelease` & co. directly (no `??` at the point of use).
+  // `updated.agent.claudeUsePreset` & co. directly (no `??` at the point of use).
   return normalizeConfig(merged, defaults(cwd));
 }
 

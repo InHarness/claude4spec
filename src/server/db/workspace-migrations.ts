@@ -107,6 +107,34 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
       ALTER TABLE remote_run DROP COLUMN brief_path;
     `,
   },
+  {
+    // 2.1.158 (M55 `fmkwqu3h`, `1da8v4m7`, database-table `remote-run-outcome`):
+    // the remembered final state of a Remote Run, so a read of a finished Run
+    // asks neither the host nor the git record. A read trail, not a source of
+    // truth. PK `run_id` TEXT (1:1 with the registry row), FK → `remote_run`
+    // ON DELETE CASCADE (the state means nothing without the registry row), no
+    // other index. Append-only log: `created_at` is the only audit column — the
+    // write-API is INSERT without overwriting and DELETE, never UPDATE. A
+    // missing value in a nullable column is NULL, never ''. Runs finished
+    // before this migration land here on their first read.
+    version: '006_remote_run_outcome',
+    sql: `
+      CREATE TABLE IF NOT EXISTS remote_run_outcome (
+        run_id      TEXT NOT NULL PRIMARY KEY REFERENCES remote_run(run_id) ON DELETE CASCADE,
+        state       TEXT NOT NULL,
+        outcome     TEXT,
+        reason      TEXT,
+        stop_signal TEXT CHECK (stop_signal IN ('deadline', 'cancel')),
+        handoff     TEXT,
+        result_sha  TEXT,
+        started_at  TEXT,
+        finished_at TEXT,
+        deadline    TEXT,
+        source      TEXT NOT NULL CHECK (source IN ('host', 'record')),
+        created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `,
+  },
 ];
 
 /**

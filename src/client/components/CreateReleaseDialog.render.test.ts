@@ -307,11 +307,11 @@ describe('create-release dialog — gitPush outcome of the push on release (2.1.
     gitStderr: ' ! [rejected]        main -> main (fetch first)',
     intentPrompt: 'Bring the remote commits in, then push again.',
   };
-  const noUpstream: GitErrorRecovery = {
+  const plainFailure: GitErrorRecovery = {
     operation: 'push',
-    reason: "branch 'main' has no upstream",
-    gitStderr: 'fatal: The current branch main has no upstream branch.',
-    intentPrompt: 'Set an upstream for main, then push it.',
+    reason: "fatal: 'origin' does not appear to be a git repository",
+    gitStderr: "fatal: 'origin' does not appear to be a git repository",
+    intentPrompt: 'Repair the push safely, then push again.',
   };
 
   it('[ac:ac-gdy-gitsync-status-error-operacje] a gitPush error after createRelease opens git-sync-recover (not a toast) with the recovery of gitPush — the release stays created; non-fast-forward offers [Sync] + [Dismiss]', async () => {
@@ -341,12 +341,12 @@ describe('create-release dialog — gitPush outcome of the push on release (2.1.
   });
 
   it('[ac:ac-gdy-gitsync-status-error-operacje] a plain gitPush error (no kind) opens the window with [Fix it with Agent] + [Dismiss]', async () => {
-    createResponse = releaseWith(committed, { status: 'error', branch: 'main', recovery: noUpstream });
+    createResponse = releaseWith(committed, { status: 'error', branch: 'main', recovery: plainFailure });
     await createRelease();
 
     expect(toasts).toEqual([]);
     expect(modals).toHaveLength(1);
-    expect(modals[0]!.props.recovery).toEqual(noUpstream);
+    expect(modals[0]!.props.recovery).toEqual(plainFailure);
 
     await renderRecoverWindow(modals[0]!);
     expect(host.querySelector('[data-git-recover-agent]')?.textContent).toBe('Fix it with Agent');
@@ -360,6 +360,16 @@ describe('create-release dialog — gitPush outcome of the push on release (2.1.
     ['skipped', { status: 'skipped' }],
     ['null', null],
   ];
+
+  it('[ac:ac-odpowiedz-createrelease-z-gitpush-sta] [ac:ac-gitpush-status-no-upstream-nie-otwier] a gitPush of no-upstream after a committed release opens no git-sync-recover window and gives no toast', async () => {
+    createResponse = releaseWith(committed, { status: 'no-upstream', branch: 'main' });
+    await createRelease();
+
+    expect(closed).toBe(1);
+    expect(nav.calls).toEqual([{ to: '/releases/$name', params: { name: 'v2.1.14' } }]);
+    expect(toasts).toEqual([]);
+    expect(modals).toEqual([]);
+  });
 
   it.each(nonErrorPush)(
     '[section:fxcropku] a gitPush of %s after a committed release gives no toast and no window',

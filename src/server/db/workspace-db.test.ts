@@ -101,7 +101,7 @@ describe('M41 openWorkspaceDb — the workspace-scope database', () => {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
       .all() as Array<{ name: string }>).map((r) => r.name);
     // Only workspace-scope authored tables — no slot host tables, no entity tables.
-    expect(tables).toEqual(['remote_run', 'schema_migrations']);
+    expect(tables).toEqual(['remote_run', 'remote_run_outcome', 'schema_migrations']);
 
     // A project slot in the same local/ directory runs the host chain and gets no remote_run.
     const slot = openDb(path.join(homeLocalDir(home), 'web'));
@@ -110,6 +110,7 @@ describe('M41 openWorkspaceDb — the workspace-scope database', () => {
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all() as Array<{ name: string }>).map((r) => r.name);
       expect(slotTables).not.toContain('remote_run');
+      expect(slotTables).not.toContain('remote_run_outcome');
       const slotVersions = (slot.handle.prepare('SELECT version FROM schema_migrations').all() as Array<{
         version: string;
       }>).map((r) => r.version);
@@ -277,8 +278,8 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
       db.prepare(
         'INSERT INTO remote_run (run_id, host_id, parent_run_id, thread_id, thread_project_id, project_id, plan_path, brief_project_id, brief_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       ).run('01jold00000000000000000000', 'host-a', '01jparent00000000000000000', 't1', 'app', 'docs', 'p1.md', null, null);
-      expect(runWorkspaceMigrations(db)).toEqual(['005_remote_run_task']);
-      expect(runWorkspaceMigrations(db)).toEqual([]);
+      expect(runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 5))).toEqual(['005_remote_run_task']);
+      expect(runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 5))).toEqual([]);
       expect(db.prepare('SELECT * FROM remote_run').get()).toEqual({
         run_id: '01jold00000000000000000000',
         host_id: 'host-a',
@@ -314,10 +315,12 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
       '003_remote_run_thread_plan',
       '004_remote_run_brief',
       '005_remote_run_task',
+      '006_remote_run_outcome',
     ]);
     expect(WORKSPACE_MIGRATIONS[2]!.sql).toContain('ADD COLUMN plan_path');
     expect(WORKSPACE_MIGRATIONS[3]!.sql).toContain('ADD COLUMN brief_project_id');
     const last = WORKSPACE_MIGRATIONS[4]!.sql;
+    expect(WORKSPACE_MIGRATIONS[5]!.sql).toContain('CREATE TABLE IF NOT EXISTS remote_run_outcome');
     for (const col of ['workflow', 'artifact_kind', 'artifact_project_id', 'artifact_path', 'resume_id', 'task_version']) {
       expect(last).toContain(`ADD COLUMN ${col} `);
     }
@@ -498,5 +501,108 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
     expect(() => db.prepare('INSERT INTO remote_run (run_id) VALUES (?)').run('01jzzz')).toThrow(/NOT NULL/);
     db.prepare('DELETE FROM remote_run WHERE run_id = ?').run('01jabcdefghjkmnpqrstvwxyz0');
     expect((db.prepare('SELECT COUNT(*) AS n FROM remote_run').get() as { n: number }).n).toBe(0);
+  });
+});
+
+describe('M55 remote_run_outcome — the remembered final state (database-table remote-run-outcome)', () => {
+  let tmp: string;
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-remote-run-outcome-'));
+  });
+  afterEach(() => {
+    closeWorkspaceDbs();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  const insertRun = (db: Database.Database, runId: string): void => {
+    db.prepare('INSERT INTO remote_run (run_id, host_id) VALUES (?, ?)').run(runId, 'host-a');
+  };
+
+  it('[entity:remote-run-outcome] PRAGMA table_info matches the entity: run_id TEXT NOT NULL PK, the state columns, source TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT datetime(\'now\')', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const cols = db.pragma('table_info(remote_run_outcome)') as Array<{
+      name: string;
+      type: string;
+      notnull: number;
+      dflt_value: string | null;
+      pk: number;
+    }>;
+    expect(cols.map((c) => ({ name: c.name, type: c.type, notnull: c.notnull, dflt: c.dflt_value, pk: c.pk }))).toEqual([
+      { name: 'run_id', type: 'TEXT', notnull: 1, dflt: null, pk: 1 },
+      { name: 'state', type: 'TEXT', notnull: 1, dflt: null, pk: 0 },
+      { name: 'outcome', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'reason', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'stop_signal', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'handoff', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'result_sha', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'started_at', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'finished_at', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'deadline', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'source', type: 'TEXT', notnull: 1, dflt: null, pk: 0 },
+      { name: 'created_at', type: 'TEXT', notnull: 1, dflt: "datetime('now')", pk: 0 },
+    ]);
+  });
+
+  it('[section:fmkwqu3h] [entity:remote-run-outcome] only the primary key, and one FK run_id → remote_run.run_id ON DELETE CASCADE', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const indexes = db.pragma('index_list(remote_run_outcome)') as Array<{ origin: string; unique: number }>;
+    expect(indexes).toHaveLength(1);
+    expect(indexes[0]!.origin).toBe('pk');
+    const fks = db.pragma('foreign_key_list(remote_run_outcome)') as Array<{ table: string; from: string; to: string; on_delete: string }>;
+    expect(fks.map((f) => ({ table: f.table, from: f.from, to: f.to, on_delete: f.on_delete }))).toEqual([
+      { table: 'remote_run', from: 'run_id', to: 'run_id', on_delete: 'CASCADE' },
+    ]);
+  });
+
+  it('[section:fmkwqu3h] [section:389bd554] a row exists only next to a registry row, a second row for the same run is refused, and deleting the registry row cascades', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const insert = db.prepare('INSERT INTO remote_run_outcome (run_id, state, outcome, source) VALUES (?, ?, ?, ?)');
+    expect(() => insert.run('01jnoreg000000000000000000', 'finished', 'succeeded', 'host')).toThrow(/FOREIGN KEY/);
+    insertRun(db, '01jout0000000000000000000a');
+    insert.run('01jout0000000000000000000a', 'finished', 'failed', 'record');
+    const row = db.prepare('SELECT * FROM remote_run_outcome').get() as { created_at: string; reason: string | null; source: string };
+    expect(row.created_at).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    expect(row.reason).toBeNull();
+    expect(row.source).toBe('record');
+    expect(() => insert.run('01jout0000000000000000000a', 'finished', 'succeeded', 'host')).toThrow(/UNIQUE|PRIMARY KEY/);
+    db.prepare('DELETE FROM remote_run WHERE run_id = ?').run('01jout0000000000000000000a');
+    expect((db.prepare('SELECT COUNT(*) AS n FROM remote_run_outcome').get() as { n: number }).n).toBe(0);
+  });
+
+  it('[entity:remote-run-outcome] stop_signal and source hold only their enum values; state and source are required', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    insertRun(db, '01jenum000000000000000000a');
+    const insert = db.prepare('INSERT INTO remote_run_outcome (run_id, state, stop_signal, source) VALUES (?, ?, ?, ?)');
+    expect(() => insert.run('01jenum000000000000000000a', 'finished', 'timeout', 'host')).toThrow(/CHECK/);
+    expect(() => insert.run('01jenum000000000000000000a', 'finished', null, 'cache')).toThrow(/CHECK/);
+    expect(() => insert.run('01jenum000000000000000000a', 'finished', null, null)).toThrow(/NOT NULL/);
+    expect(() => insert.run('01jenum000000000000000000a', null, null, 'host')).toThrow(/NOT NULL/);
+    insert.run('01jenum000000000000000000a', 'finished', 'deadline', 'host');
+    expect(db.prepare('SELECT stop_signal FROM remote_run_outcome').get()).toEqual({ stop_signal: 'deadline' });
+  });
+
+  it('[section:8eat4b2c] [entity:remote-run-outcome] 2.1.158: a workspace DB from before (001–005) gets the table from ONE new entry 006; existing registry rows stay, and the ledger records 006 once', () => {
+    const file = path.join(tmp, 'pre-2158.sqlite');
+    const db = new Database(file);
+    try {
+      runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 5));
+      insertRun(db, '01jold00000000000000000000');
+      expect(runWorkspaceMigrations(db)).toEqual(['006_remote_run_outcome']);
+      expect(runWorkspaceMigrations(db)).toEqual([]);
+      expect(db.prepare('SELECT run_id FROM remote_run').all()).toEqual([{ run_id: '01jold00000000000000000000' }]);
+      expect((db.prepare('SELECT COUNT(*) AS n FROM remote_run_outcome').get() as { n: number }).n).toBe(0);
+      const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: string }>).map((r) => r.version);
+      expect(versions).toEqual([
+        '001_remote_run',
+        '002_remote_run_parent_run_id',
+        '003_remote_run_thread_plan',
+        '004_remote_run_brief',
+        '005_remote_run_task',
+        '006_remote_run_outcome',
+      ]);
+    } finally {
+      db.close();
+    }
   });
 });

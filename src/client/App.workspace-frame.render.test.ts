@@ -187,6 +187,7 @@ describe('workspace routes are mounted outside the project prefix (M31 eb95ery1)
       '/create-project',
       '/workspace/settings',
       '/workspace/shadows',
+      '/workspace/git',
       '/workspace/runs',
       '/workspace/runs/$runId',
     ]);
@@ -195,17 +196,18 @@ describe('workspace routes are mounted outside the project prefix (M31 eb95ery1)
     expect(projectPaths).not.toContain('/welcome');
     expect(projectPaths).not.toContain('/workspace/settings');
     expect(projectPaths).not.toContain('/workspace/shadows');
+    expect(projectPaths).not.toContain('/workspace/git');
     expect(projectPaths).not.toContain('/workspace/runs');
     expect(projectPaths).not.toContain('/workspace/runs/$runId');
     expect(projectPaths).not.toContain('/create-project');
     expect(projectPaths).toEqual(expect.arrayContaining(['/', '/space/$rootId/$', '/settings', '/onboarding']));
     // Every base route is mounted by exactly one of the two documents.
-    expect(projectPaths.length + 6).toBe(BASE_ROUTE_CHILDREN.length);
+    expect(projectPaths.length + 7).toBe(BASE_ROUTE_CHILDREN.length);
   });
 });
 
 describe('the workspace route frame (M50 1bd92aq2)', () => {
-  it('[section:1bd92aq2] [entity:welcome-page] /welcome renders in the workspace frame: one bar with the branding and the Nagłówek entries above the outlet; no project sidebar, chat overlay, chat handle or staleness bar', async () => {
+  it('[ac:ac-pasek-nad-outletem-na-trasie-workspac] [section:1bd92aq2] [entity:welcome-page] /welcome renders in the workspace frame: one bar with the Nagłówek entries above the outlet and no app branding; no project sidebar, chat overlay, chat handle or staleness bar', async () => {
     const router = await openWorkspaceDocument('/welcome');
     expect(router.state.location.pathname).toBe('/welcome');
 
@@ -213,8 +215,9 @@ describe('the workspace route frame (M50 1bd92aq2)', () => {
     expect(frame).not.toBeNull();
     const bar = frame!.querySelector('[data-testid="workspace-frame-bar"]');
     expect(bar).not.toBeNull();
-    // The bar: application branding (shell element) + the workspace route's header entry (M31).
-    expect(bar!.querySelector('a[href="https://claude4spec.inharness.ai"] svg')).not.toBeNull();
+    // The bar: the workspace route's header entry (M31); no application branding (it is on the rail).
+    expect(bar!.querySelector('a[href="https://claude4spec.inharness.ai"]')).toBeNull();
+    expect(frame!.querySelector('[data-testid="type-rail"] a[href="https://claude4spec.inharness.ai"] svg')).not.toBeNull();
     const entry = bar!.querySelector('[data-testid="workspace-header-entry"]');
     expect(entry?.textContent).toContain('team-ws');
     expect(entry?.querySelector('a')?.getAttribute('href')).toBe('/p/alpha/');
@@ -236,7 +239,7 @@ describe('the workspace route frame (M50 1bd92aq2)', () => {
     const gear = bar.querySelector<HTMLAnchorElement>('a[aria-label="Open workspace settings"]');
     expect(gear).not.toBeNull();
     expect(gear!.getAttribute('href')).toBe('/workspace/settings');
-    // The gear sits after the branding and the header entry.
+    // The gear sits after the header entries.
     const kids = Array.from(bar.children);
     expect(kids.indexOf(gear!)).toBe(kids.length - 1);
 
@@ -261,12 +264,13 @@ describe('the workspace route frame (M50 1bd92aq2)', () => {
     expect(sockets).toBe(1);
     expect(socketList.map((s) => s.url)).toEqual([expect.stringMatching(/\/ws\?project=alpha$/)]);
     // The header entry and the Welcome screen share ONE `GET /api/workspace`;
-    // next to it the type list for the Welcome groups (2.1.86) and (2.1.121)
-    // the git status of a ready project, read for the repository of the
+    // next to it the type list for the Welcome groups (2.1.86), the git status
+    // of the workspace's repository from the process route `/api/git/status`
+    // (2.1.158 — no ready project needed), read for the repository of the
     // „Shadows (N)” entry and (2.1.124) the runner host records of the
     // „Remote runs” entry; no `/api/config` nor `/api/_meta/…`.
     expect([...requests].sort()).toEqual([
-      '/api/projects/alpha/git/status',
+      '/api/git/status',
       '/api/workspace',
       '/api/workspace/project-types',
       RUNNER_HOSTS_URL,
@@ -276,7 +280,7 @@ describe('the workspace route frame (M50 1bd92aq2)', () => {
   });
 
   it('[ac:ac-wpis-shadows-n-w-slocie-naglowek-tras] [entity:workspace-shadows] the „Shadows (N)” entry of the workspace route counts the end shadows of the repository and leads to /workspace/shadows', async () => {
-    answers['/api/projects/alpha/git/status'] = { detected: true, rootPath: '/work' };
+    answers['/api/git/status'] = { detected: true, rootPath: '/work' };
     answers[`/api/git/shadows?repoRoot=${encodeURIComponent('/work')}`] = {
       shadows: [
         { id: 'run-1/work', tipSha: 'a', tipCommittedAt: '2026-12-01T00:00:00Z', tipSubject: 's', supersededBy: ['run-2/work'] },
@@ -292,7 +296,7 @@ describe('the workspace route frame (M50 1bd92aq2)', () => {
   });
 
   it('[ac:ac-na-trasie-workspace-u-zdarzenie-git-s] [section:1bd92aq2] on the workspace route a `git:status-changed` of a project of the workspace invalidates the key the route declares (the shadow list), and never reloads the document', async () => {
-    answers['/api/projects/alpha/git/status'] = { detected: true, rootPath: '/work' };
+    answers['/api/git/status'] = { detected: true, rootPath: '/work' };
     const listUrl = `/api/git/shadows?repoRoot=${encodeURIComponent('/work')}`;
     answers[listUrl] = { shadows: [{ id: 'run-1/work', tipSha: 'a', tipCommittedAt: '2026-12-01T00:00:00Z', tipSubject: 's' }] };
     const originalHref = window.location.href;
@@ -406,7 +410,7 @@ describe('the document of a workspace route has no project (M50 k4fhsrkz, l5stlo
     // The last opened project comes from the workspace registry read, not from local storage.
     expect(host.querySelector('[data-testid="workspace-header-entry"] a')?.getAttribute('href')).toBe('/p/alpha/');
     expect([...requests].sort()).toEqual([
-      '/api/projects/alpha/git/status',
+      '/api/git/status',
       '/api/workspace',
       '/api/workspace/project-types',
       RUNNER_HOSTS_URL,

@@ -4,7 +4,6 @@ import { PROJECT_ID, PROJECT_TYPE } from '../lib/api-core.js';
 
 import { Skeleton } from '../ui/Skeleton.js';
 import { useWorkspace } from '../hooks/useWorkspace.js';
-import { toast } from '../ui/events.js';
 import { navigateDocument } from '../lib/document-nav.js';
 import { compareProjectNames } from '../../shared/project-order.js';
 import type { WorkspaceProject } from '../lib/workspace.js';
@@ -29,6 +28,10 @@ import type { WorkspaceProject } from '../lib/workspace.js';
  * An option shows only the project name, without its directory; the current
  * project is highlighted. "Add project to workspace" carries the current type:
  * `/create-project?type=<slug>`.
+ *
+ * 2.1.158 (M31 `m31l5001` Sloty): the entry shows neither the current
+ * project's directory nor an action opening it in the file manager; `cwdPath`
+ * only feeds the name fallback when the config carries no name.
  */
 export function ProjectSwitcher({
   projectName,
@@ -108,29 +111,12 @@ export function ProjectSwitcher({
   const displayName = projectName ?? (cwdPath.split('/').filter(Boolean).pop() ?? cwdPath);
   const toggle = () => setOpen((v) => !v);
 
-  async function revealFolder() {
-    try {
-      const res = await fetch('/api/workspace/reveal', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cwd: cwdPath }),
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-        toast.error(body?.error?.message ?? `Could not open folder (HTTP ${res.status})`);
-      }
-    } catch {
-      toast.error('Could not open folder — is the server still running?');
-    }
-  }
-
   return (
     <div ref={rootRef} className="relative flex-1 min-w-0">
       {loading ? (
         <div className="w-full flex items-center gap-1">
           <span className="flex-1 min-w-0 py-0.5">
             <Skeleton width="60%" height={11} />
-            <Skeleton width="40%" height={9} className="mt-1.5" />
           </span>
           <ChevronsUpDown size={12} style={{ color: 'var(--c-subtle)', flexShrink: 0 }} />
         </div>
@@ -146,15 +132,6 @@ export function ProjectSwitcher({
               aria-expanded={open}
             >
               {displayName}
-            </button>
-            <button
-              type="button"
-              onClick={revealFolder}
-              className="block w-full text-left text-[10.5px] -mt-0.5 truncate hover:underline"
-              style={{ color: 'var(--c-subtle)', direction: 'rtl', textAlign: 'left' }}
-              title={`${cwdPath} — open in file manager`}
-            >
-              {cwdPath}
             </button>
           </span>
           <button type="button" onClick={toggle} aria-label="Switch project">

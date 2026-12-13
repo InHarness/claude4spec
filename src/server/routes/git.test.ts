@@ -33,6 +33,15 @@ function shadowsRouterOf(svc: GitService): express.Router {
   return gitShadowsRouter({ listShadows: (repoRoot) => svc.listShadows(repoRoot) });
 }
 
+/**
+ * 2.1.158 (M28 `3buwjux7`, `qdgstq7n`): the git router is the process's too,
+ * answered here by one project's git service; an omitted `repoRoot` names that
+ * project's repository, standing in for the workspace's.
+ */
+function gitRouterOf(svc: GitService): express.Router {
+  return gitRouter({ services: () => [svc], workspaceRepoRoot: async () => (await svc.probeRepo())?.rootPath ?? null });
+}
+
 /** `GET /api/git/shadows?repoRoot=<the repository root of dir>` — the root as git reports it (realpath'd). */
 function shadowsUrl(dir: string): string {
   let root = dir;
@@ -110,7 +119,7 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
   let other: string;
 
   function appFor(svc: GitService): express.Express {
-    return express().use(express.json()).use('/api/git', gitRouter(svc)).use('/api/git', shadowsRouterOf(svc)).use(errorHandler);
+    return express().use(express.json()).use('/api/git', gitRouterOf(svc)).use('/api/git', shadowsRouterOf(svc)).use(errorHandler);
   }
 
   beforeEach(async () => {
@@ -505,7 +514,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
   let n = 0;
 
   function appFor(svc: GitService): express.Express {
-    return express().use(express.json()).use('/api/git', gitRouter(svc)).use('/api/git', shadowsRouterOf(svc)).use(errorHandler);
+    return express().use(express.json()).use('/api/git', gitRouterOf(svc)).use('/api/git', shadowsRouterOf(svc)).use(errorHandler);
   }
 
   function writeConfig(): void {
@@ -845,7 +854,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     const app = express()
       .use(express.json())
       .use('/api/git', shadowsRouterOf(svc))
-      .use('/api/projects/:id/git', gitRouter(svc))
+      .use('/api/projects/:id/git', gitRouterOf(svc))
       .use(errorHandler);
     const res = await request(app).get(shadowsUrl(work));
     expect(res.status).toBe(200);
@@ -959,18 +968,18 @@ describe('GET /api/git/shadows (2.1.46)', () => {
 
 /**
  * 2.1.49 (endpoint get-api-git-status, dto git-status-response) — the read
- * the `#git` settings card and the header `GitStatusBadge` consume: method +
- * path, the documented 200 and the exact DTO shape (every required field,
+ * `useGitShadows` consumes (2.1.158: the `#git` card and the header badge are
+ * gone): method + path, the documented 200 and the exact DTO shape (every required field,
  * typed, nothing else). 2.1.131 (M28 dj6r1sam): no branch list and no checkout
  * route any more.
  */
-describe('GET /api/git/status — the settings card and header read (2.1.49)', () => {
+describe('GET /api/git/status (2.1.49)', () => {
   let base: string;
   let work: string;
   let bare: string;
 
   function appFor(svc: GitService): express.Express {
-    return express().use(express.json()).use('/api/git', gitRouter(svc)).use('/api/git', shadowsRouterOf(svc)).use(errorHandler);
+    return express().use(express.json()).use('/api/git', gitRouterOf(svc)).use('/api/git', shadowsRouterOf(svc)).use(errorHandler);
   }
 
   beforeEach(async () => {
@@ -1048,7 +1057,7 @@ describe('GET /api/git/status — detection edge cases (2.1.49)', () => {
   let work: string;
 
   function appFor(svc: GitService): express.Express {
-    return express().use(express.json()).use('/api/git', gitRouter(svc)).use('/api/git', shadowsRouterOf(svc)).use(errorHandler);
+    return express().use(express.json()).use('/api/git', gitRouterOf(svc)).use('/api/git', shadowsRouterOf(svc)).use(errorHandler);
   }
 
   beforeEach(async () => {

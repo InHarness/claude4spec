@@ -25,7 +25,7 @@ import {
 } from '@inharness-ai/agent-adapters/claude-code';
 import { redactSecrets } from '../services/redact-secrets.js';
 import type { ChatService } from '../services/chat.js';
-import type { AgentCredentialService } from '../services/agent-credential.js';
+import type { AgentCredentialSource } from '../services/workspace-agent-credential.js';
 import type { PagesService } from '../services/pages.js';
 import type { TagsService } from '../services/tags.js';
 import type { SectionsService } from '../services/sections.js';
@@ -117,8 +117,12 @@ export interface AgentTurnDeps {
    */
   onTurnFinished?: () => void;
   chatService: ChatService;
-  /** M05 0.1.62: user's own ANTHROPIC API key, injected per-turn into custom_env. */
-  agentCredentialService: AgentCredentialService;
+  /**
+   * M05 0.1.62 / 2.1.158 (`agcrdinj`, `lvstwefd`): the user's own Anthropic API
+   * key, injected per-turn into custom_env — read from the workspace entry's
+   * `agentCredential` (the process's `WorkspaceAgentCredentialStore`).
+   */
+  agentCredentialService: AgentCredentialSource;
   /** The base root's service; `null` in a project without `pages` (2.1.89, M61). */
   pagesService: PagesService | null;
   /** Resolve a page-root's service by id (for root-aware current-page reads). */

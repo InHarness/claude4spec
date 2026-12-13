@@ -18,6 +18,9 @@ function registryWith(rows: RemoteRunArtifactRow[]): RemoteRunRegistry {
       rows.filter((r) => r.projectId === projectId).sort((a, b) => (a.createdAt === b.createdAt ? 0 : a.createdAt < b.createdAt ? 1 : -1)),
     listWindow: () => [],
     count: () => rows.length,
+    getOutcome: () => null,
+    insertOutcome: () => false,
+    deleteOutcome: () => {},
   };
 }
 

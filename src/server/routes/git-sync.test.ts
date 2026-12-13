@@ -122,8 +122,15 @@ describe('POST /api/git/sync (2.1.10)', () => {
   let bare: string;
   let other: string;
 
-  function appFor(svc: GitService, onHeadChanged?: () => void): express.Express {
-    return express().use(express.json()).use('/api/git', gitRouter(svc, { onHeadChanged })).use(errorHandler);
+  // 2.1.158 (M28 `3buwjux7`): the process's git router answered by one project's
+  // service; an omitted `repoRoot` names that project's repository (the workspace's).
+  function appFor(svc: GitService, onHeadChanged?: (repoRoot: string) => void): express.Express {
+    const router = gitRouter({
+      services: () => [svc],
+      workspaceRepoRoot: async () => (await svc.probeRepo())?.rootPath ?? null,
+      onHeadChanged,
+    });
+    return express().use(express.json()).use('/api/git', router).use(errorHandler);
   }
 
   beforeEach(async () => {
@@ -823,18 +830,17 @@ describe('POST /api/git/sync (2.1.10)', () => {
       expect(t.builds()).toBe(1);
     });
 
-    it('production wires the reload to the cache invalidation (onHeadChanged → onContextConfigChanged → cache.invalidate)', () => {
+    it('[section:qdgstq7n] [section:ic35jwy6] production mounts the git router once per process and wires the reload to the invalidation of every project of the repository', () => {
       const build = fs.readFileSync(path.join(import.meta.dirname, '../workspace/project-context.ts'), 'utf8');
-      expect(build).toContain("router.use('/git', gitRouter(gitService, { onHeadChanged: onContextConfigChanged }));");
+      // 2.1.158: no per-project mount any more.
+      expect(build).not.toContain("router.use('/git'");
       expect(build).toContain('headChangeOriginMarker(w, () => headChangeMounts)');
       const index = fs.readFileSync(path.join(import.meta.dirname, '../index.ts'), 'utf8');
-      // 2.1.16: the hook forwards an optional invalidation reason to the cache…
-      expect(index).toContain('onContextConfigChanged: (opts) => cache.invalidate(project.id, opts)');
-      // …and the git HEAD-change path calls it with none, so it still reloads (M31).
-      const git = fs.readFileSync(path.join(import.meta.dirname, 'git.ts'), 'utf8');
-      expect(git).toContain('onHeadChanged?: () => void;');
+      expect(index).toContain('gitRouter({');
+      expect(index).toMatch(/onHeadChanged: async \(repoRoot\) => \{\s*await reloadProjectsOfRepo\(repoRoot,[\s\S]*?cache\.invalidate\(id\)/);
       // 2.1.131: sync is the only caller — there is no checkout route.
-      expect(git.match(/opts\.onHeadChanged\?\.\(([^)]*)\)/g)).toEqual(['opts.onHeadChanged?.()']);
+      const git = fs.readFileSync(path.join(import.meta.dirname, 'git.ts'), 'utf8');
+      expect(git.match(/deps\.onHeadChanged\?\.\(([^)]*)\)/g)).toEqual(['deps.onHeadChanged?.(root)']);
     });
   });
 });

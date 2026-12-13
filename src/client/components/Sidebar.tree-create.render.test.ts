@@ -84,7 +84,6 @@ vi.mock('../ui/events.js', async (importOriginal) => {
   };
 });
 
-vi.mock('./GitStatusBadge.js', () => ({ GitStatusBadge: () => null }));
 vi.mock('./ProjectSwitcher.js', () => ({ ProjectSwitcher: () => null }));
 
 import { Sidebar } from './Sidebar.js';

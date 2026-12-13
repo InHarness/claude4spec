@@ -16,15 +16,10 @@ import type { FieldDeclaration } from '../settings/field-registry.js';
  * `git.switchAfterRelease` — the release commit always lands on the current
  * HEAD. Like `git.enabled`, the retired keys are no fields: PATCH drops them
  * without an error and without a cross-field check.
+ *
+ * 2.1.158 (M28): no `git.syncPushOnRelease` either — a push follows every
+ * committed release, so the module declares no config keys. A legacy key in
+ * `config.json` has no registry row: loading it logs a warning and leaves the
+ * file untouched; PATCH drops it without an error.
  */
-const gitField = (key: string, type: FieldDeclaration['type'], def: unknown): FieldDeclaration => ({
-  key,
-  owner: 'git-sync',
-  type,
-  default: def,
-  effect: 'per-operation',
-  resumeLock: false,
-  apiWritable: true,
-});
-
-export const GIT_SETTINGS_FIELDS: FieldDeclaration[] = [gitField('git.syncPushOnRelease', 'boolean', false)];
+export const GIT_SETTINGS_FIELDS: FieldDeclaration[] = [];

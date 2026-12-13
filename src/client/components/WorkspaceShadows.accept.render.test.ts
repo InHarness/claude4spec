@@ -651,6 +651,22 @@ describe('/workspace/shadows — accepting a shadow (M56 workspace-shadows, 2.1.
     expect(clearedRef).toBe(1);
   });
 
+  it('[ac:ac-sukces-przyjecia-cienia-z-gitpush-sta-3] [ac:ac-gitpush-status-no-upstream-nie-otwier] [section:mom65nly] a success whose gitPush.status is "no-upstream" (gitSync committed) opens no git-sync-recover window: the success toast and `ref` dropped', async () => {
+    acceptAnswer = {
+      status: 201,
+      body: {
+        ...accepted(),
+        gitSync: { status: 'committed', sha: 'f'.repeat(40) },
+        gitPush: { status: 'no-upstream', branch: 'main' },
+      },
+    };
+    await mount();
+    await acceptWith({ name: 'v2', description: 'Accepted run 1' });
+    expect(modals.filter((m) => m.kind === 'git-sync-recover')).toEqual([]);
+    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Shadow accepted as release v2 in 1 project' }));
+    expect(clearedRef).toBe(1);
+  });
+
   it('[section:m17ui001] [section:8i5qf0xx] the refusal ACCEPT_ABORT_FAILED opens git-sync-recover with the recovery of the answer (kind merge-abort-failed), no toast', async () => {
     const recovery = {
       operation: 'commit-on-release',

@@ -1,15 +1,15 @@
-import type { GitFetchResponse, GitStatusResponse, GitSyncResponse } from '../../shared/git.js';
+import type { GitSyncResponse } from '../../shared/git.js';
 import type { ToastVariant } from '../ui/events.js';
 
 /**
- * 2.1.10 (M28 8i5qf0xx "Okna", 846dmtbu "Stany") — what the header branch
- * entry shows for each result of fetch and sync. Pure: the component only
- * executes the outcome (toast / hint / reload), so the table of the spec lives
- * in one place and is tested without rendering.
+ * 2.1.10 (M28 8i5qf0xx "Okna", 846dmtbu "Stany") — what each sync result
+ * turns into. Pure: the caller (`git-sync-recover`) only executes the outcome
+ * (toast / hint / reload), so the table of the spec lives in one place and is
+ * tested without rendering.
  *
- * `busy` is a hint at the entry for fetch and sync, never a window;
- * `dirty-blocked` on sync is a toast. 2.1.131: the entry no longer switches
- * branches, so there is no checkout outcome.
+ * `busy` is a hint, never a window; `dirty-blocked` is a toast. 2.1.158 (M28
+ * rqw08s3l): the header git badge is gone, and with it the fetch outcome and
+ * the entry helpers (Sync count, tooltip, "Last fetched …").
  */
 
 export const BUSY_HINT = 'A background task is running — try again in a moment';
@@ -17,36 +17,13 @@ export const SYNC_UPDATED_TOAST = { variant: 'success', message: 'Updated from t
 
 export interface GitUiOutcome {
   toast?: { variant: ToastVariant; message: string };
-  /** Hint next to the header entry. */
+  /** Hint shown next to the control that started the operation. */
   entryHint?: string;
   /** HEAD changed — the initiating client reloads the project route (M31 ic35jwy6). */
   reload?: boolean;
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-export function fetchOutcome(r: GitFetchResponse): GitUiOutcome {
-  switch (r.status) {
-    case 'fetched': {
-      const behind = r.behind ?? 0;
-      return {
-        toast:
-          behind > 0
-            ? { variant: 'success', message: `${plural(behind, 'new commit')} on the remote` }
-            : { variant: 'success', message: 'Already up to date' },
-      };
-    }
-    case 'busy':
-      return { entryHint: BUSY_HINT };
-    case 'error':
-      return { toast: { variant: 'error', message: r.message ?? 'Fetch failed.' } };
-    case 'skipped':
-    case 'no-upstream':
-      // ASSUMPTION:dev-0001 no toast for no-upstream/skipped (the spec's table
-      // has none): the refreshed status hides the actions.
-      return {};
-  }
-}
 
 export function syncOutcome(r: GitSyncResponse): GitUiOutcome {
   switch (r.status) {
@@ -81,46 +58,4 @@ export function syncOutcome(r: GitSyncResponse): GitUiOutcome {
     case 'no-upstream':
       return {};
   }
-}
-
-/** Fetch is offered only when the current branch has an upstream. */
-export function hasUpstream(s: Pick<GitStatusResponse, 'ahead' | 'behind'>): boolean {
-  return s.ahead !== null || s.behind !== null;
-}
-
-/** `Sync ↓N` is offered with an upstream and `behind > 0`. */
-export function syncCount(s: Pick<GitStatusResponse, 'ahead' | 'behind'>): number | null {
-  return hasUpstream(s) && (s.behind ?? 0) > 0 ? (s.behind as number) : null;
-}
-
-/** An ISO time as "just now" / "5 minutes ago" / "3 days ago"; `null` when unparseable. */
-export function timeAgo(iso: string, now: number = Date.now()): string | null {
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return null;
-  const sec = Math.max(0, Math.round((now - at) / 1000));
-  if (sec < 60) return 'just now';
-  if (sec < 3600) return `${plural(Math.floor(sec / 60), 'minute')} ago`;
-  if (sec < 86_400) return `${plural(Math.floor(sec / 3600), 'hour')} ago`;
-  return `${plural(Math.floor(sec / 86_400), 'day')} ago`;
-}
-
-/** "Last fetched …" line of the entry tooltip; `null` when the repo never fetched. */
-export function lastFetchedLine(lastFetchedAt: string | null, now: number = Date.now()): string | null {
-  if (!lastFetchedAt) return null;
-  const rel = timeAgo(lastFetchedAt, now);
-  return rel === null ? null : `Last fetched ${rel}`;
-}
-
-/** Tooltip of the header entry: root, full ahead/behind counts, last fetch time. */
-export function entryTooltip(s: GitStatusResponse, now: number = Date.now()): string {
-  const lines: string[] = [];
-  if (s.rootPath) lines.push(s.rootPath);
-  if (hasUpstream(s)) {
-    const ahead = s.ahead ?? 0;
-    const behind = s.behind ?? 0;
-    lines.push(`${plural(ahead, 'commit')} ahead / ${plural(behind, 'commit')} behind upstream`);
-  }
-  const fetched = lastFetchedLine(s.lastFetchedAt, now);
-  if (fetched) lines.push(fetched);
-  return lines.join('\n');
 }

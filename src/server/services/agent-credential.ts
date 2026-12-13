@@ -45,6 +45,14 @@ export class AgentCredentialService {
     if (!key.startsWith('sk-ant-')) {
       throw new DomainError('VALIDATION', 'API key should start with "sk-ant-"');
     }
+    if (!this.hasTable()) {
+      // 2.1.158 (M05 agcrdtbl): a fresh slot database never gets `agent_credential`,
+      // and this transitional reader must not bring it back by creating it here.
+      throw new DomainError(
+        'AGENT_UNAVAILABLE',
+        'This project database has no agent_credential store; the API key cannot be saved here.',
+      );
+    }
     const ciphertext = encrypt(key);
     const last4 = key.slice(-4);
     const tx = this.db.transaction(() => {
@@ -62,7 +70,8 @@ export class AgentCredentialService {
 
   /** Delete the credential → back to the local Claude Code login. Idempotent. */
   clear(): AgentCredentialResponse {
-    this.db.prepare('DELETE FROM agent_credential').run();
+    // Idempotent, including when there is no table (fresh slot DB, 2.1.158).
+    if (this.hasTable()) this.db.prepare('DELETE FROM agent_credential').run();
     return { isSet: false, last4: null };
   }
 
@@ -89,9 +98,34 @@ export class AgentCredentialService {
     }
   }
 
+  /**
+   * 2.1.158 (M05 `agcrdtbl`, `mq4qiekq`): the transitional row as the adoption
+   * step reads it — the ciphertext as stored (same primitive and keyring as the
+   * workspace record), never decrypted here. `null` without a row or a table.
+   */
+  readRecord(): { apiKeyCiphertext: string; last4: string; updatedAt: string } | null {
+    const row = this.read();
+    if (!row) return null;
+    return { apiKeyCiphertext: row.api_key_ciphertext, last4: row.key_last4, updatedAt: row.updated_at };
+  }
+
   // --- internals ----------------------------------------------------------
 
+  /**
+   * 2.1.158 (M05 agcrdtbl): `agent_credential` exists only in slot databases
+   * created before 2.1.158 — a fresh one records `039_agent_credential` without
+   * running it. No table reads as no credential.
+   */
+  private hasTable(): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_credential'")
+        .get() !== undefined
+    );
+  }
+
   private read(): AgentCredentialRow | null {
+    if (!this.hasTable()) return null;
     return (
       (this.db.prepare('SELECT * FROM agent_credential LIMIT 1').get() as
         | AgentCredentialRow

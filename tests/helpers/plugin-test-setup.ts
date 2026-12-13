@@ -53,11 +53,13 @@ import { PluginRegistryImpl } from '../../src/server/core/plugin-host/registry.j
 import { loadBuiltinEnvelopes, type PluginLoadRecord } from '../../src/server/core/plugin-host/loader.js';
 import { installPluginRuntimeResolver } from '../../src/server/core/plugin-host/plugin-runtime-resolver.js';
 import type { CrudFacade, ProjectPluginHost } from '../../src/server/core/plugin-host/types.js';
+import type { GitService } from '../../src/server/services/git.js';
 import { FileWatchRuntime, type ScopedWatchRegistrar, type WatchOrigin, type WatchScope } from '../../src/server/fs/watcher.js';
 import { errorHandler } from '../../src/server/routes/errors.js';
 import { bootstrapProject } from '../../src/server/workspace/bootstrap.js';
 import { buildProjectContext } from '../../src/server/workspace/project-context.js';
 import { WorkspaceRegistry } from '../../src/server/workspace/registry.js';
+import type { WorkspaceRecord } from '../../src/server/workspace/types.js';
 import type { WsGateway } from '../../src/server/ws/gateway.js';
 
 // Same resolver, same latch as the loader (`loadWorkspacePlugins`). At module
@@ -96,6 +98,12 @@ export interface PluginTestApp {
   cwd: string;
   /** The project database — for test assertions only; never on a plugin's `MountContext`. */
   db: Database.Database;
+  /**
+   * 2.1.158 (M28 `3buwjux7`): the context's git service. The git routes are
+   * process-level (`/api/git/*`, mounted once per process, not under
+   * `baseUrl`), so a suite that needs them mounts `gitRouter` over this service.
+   */
+  gitService: GitService | undefined;
   /** Every WS event the project broadcast, in order. Clear it with `broadcasts.length = 0`. */
   broadcasts: WsEvent[];
   /**
@@ -131,9 +139,21 @@ export async function createPluginTestApp(
    * `projectType` — 2.1.77: the type of the harness project, given on the
    * new-project path (absent = `spec`), so a suite can build the context of a
    * type without some capability. `beforeBuild` — 2.1.89: runs on the bootstrapped
-   * project directory before the context is built (e.g. a hand edit of `config.json`).
+   * project directory before the context is built (e.g. a hand edit of `config.json`);
+   * 2.1.158: it also gets the harness registry, the workspace view and the
+   * project id (e.g. to seed the project's slot database). `projectWrites` —
+   * 2.1.158: `'none'` builds the context as the background build does (M31
+   * `m31ctx001`); absent = the build that follows an activation.
    */
-  opts: { fsEvents?: boolean; projectType?: string; beforeBuild?: (cwd: string) => void } = {},
+  opts: {
+    fsEvents?: boolean;
+    projectType?: string;
+    projectWrites?: 'allowed' | 'none';
+    beforeBuild?: (
+      cwd: string,
+      setup: { registry: WorkspaceRegistry; workspace: WorkspaceRecord; projectId: string },
+    ) => void;
+  } = {},
 ): Promise<PluginTestApp> {
   installPluginRuntimeResolver();
 
@@ -175,7 +195,7 @@ export async function createPluginTestApp(
     const cwd = path.join(tmp, 'project');
     const { project } = bootstrapProject(registry, workspace, cwd, undefined, opts.projectType ?? 'spec');
     workspace = registry.getWorkspace(HARNESS_WORKSPACE) ?? workspace;
-    opts.beforeBuild?.(project.cwd);
+    opts.beforeBuild?.(project.cwd, { registry, workspace, projectId: project.id });
 
     // Captured broadcasts: the project's room (services, routes, the crud door)
     // and the file-watch runtime's events, in arrival order.
@@ -201,6 +221,7 @@ export async function createPluginTestApp(
       gateway,
       watchRuntime,
       mode: 'prod',
+      ...(opts.projectWrites ? { projectWrites: opts.projectWrites } : {}),
     });
 
     // The context's boot passes (section/todos/link indexers, file-version and
@@ -238,6 +259,7 @@ export async function createPluginTestApp(
       contextTypes: ctx.contextTypes,
       cwd: project.cwd,
       db: ctx.db.handle,
+      gitService: ctx.gitService,
       broadcasts,
       runWatchChain: async (source, relPath, origin) => {
         await watchRuntime.runChain(watchScope, source, relPath, 'change', origin);

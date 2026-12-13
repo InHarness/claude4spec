@@ -17,8 +17,8 @@
  * with the page of one Remote Run live in `remote-runs-shared.ts`.
  *
  * Polling: a window is read again every 5 s while one of its rows is in a
- * non-terminal state, every 30 s while one has a `readError` „State unknown”,
- * and not at all otherwise.
+ * non-terminal state, every 30 s while one has a `readError` „State unknown”
+ * or (2.1.158) a shadow `pending`, and not at all otherwise.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
@@ -39,6 +39,7 @@ import {
   SHADOW_ACCEPTED_LABEL,
   SHADOW_FILTERED_LABEL,
   SHADOW_MISSING_LABEL,
+  SHADOW_PENDING_LABEL,
   SHADOW_SUPERSEDED_LABEL,
   STATE_UNKNOWN_LABEL,
   formatDuration,
@@ -442,6 +443,8 @@ function ShadowLine({ row }: { row: RemoteRunRow }) {
       return <span data-testid="run-shadow-label">{SHADOW_FILTERED_LABEL}</span>;
     case 'missing':
       return <span data-testid="run-shadow-label">{SHADOW_MISSING_LABEL}</span>;
+    case 'pending':
+      return <span data-testid="run-shadow-label">{SHADOW_PENDING_LABEL}</span>;
     default:
       return null;
   }

@@ -43,7 +43,6 @@ vi.mock('../hooks/usePages.js', () => ({
   useSidebarAccordions: () => ({ data: [], isSuccess: true }),
   usePagesSearch: () => ({ data: [], isFetching: false }),
 }));
-vi.mock('./GitStatusBadge.js', () => ({ GitStatusBadge: () => null }));
 vi.mock('./ProjectSwitcher.js', () => ({ ProjectSwitcher: () => null }));
 
 import { Sidebar } from './Sidebar.js';

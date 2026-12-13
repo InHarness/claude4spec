@@ -157,15 +157,13 @@ describe('ui-view workspace-settings-page', () => {
     expect(host.querySelector('[data-testid="workspace-settings-name"]')?.textContent).toBe('team-ws');
     expect(cardAnchors()).toEqual(WORKSPACE_CARDS);
     expect(host.textContent).not.toContain('Could not load this project');
-    // It asks only the workspace-scope reads, no project config. 2.1.121: the
+    // It asks only the workspace-scope reads, no project config. 2.1.158: the
     // frame's „Shadows (N)” entry (M56) finds the workspace's repository through
-    // the git status of a ready project — the one project-prefixed read.
+    // the process route `GET /api/git/status` — no project-prefixed read at all.
     expect(new Set(requests)).toEqual(
-      new Set(['/api/workspace', '/api/_meta/plugins', RUNNER_HOSTS_URL, REMOTE_ACCOUNT_URL, '/api/projects/alpha/git/status']),
+      new Set(['/api/workspace', '/api/_meta/plugins', RUNNER_HOSTS_URL, REMOTE_ACCOUNT_URL, '/api/git/status']),
     );
-    expect(
-      requests.some((u) => (u.startsWith('/api/projects/') && u !== '/api/projects/alpha/git/status') || u === '/api/config'),
-    ).toBe(false);
+    expect(requests.some((u) => u.startsWith('/api/projects/') || u === '/api/config')).toBe(false);
   });
 
   it('[section:7f76eszm] [section:m26route] only the cards of scope workspace render here — no project card', async () => {

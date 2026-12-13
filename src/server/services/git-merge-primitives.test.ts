@@ -642,7 +642,7 @@ describe('GitService — merge primitives of the shadow acceptance (2.1.47)', ()
     }
 
     it('[section:sw1u84nn] a push started while the acceptance still holds the lock waits (never busy) and runs after the sequence released it, taking the lock anew; it pushes the merge commit to commit.branch', async () => {
-      writeConfigJson(dir, { enabled: true, syncPushOnRelease: true });
+      writeConfigJson(dir, { enabled: true });
       const tip = await shadowWith({ 'pages/c.md': '# c\n' });
       const remoteBefore = await remoteSha('main');
       const order: string[] = [];
@@ -674,16 +674,9 @@ describe('GitService — merge primitives of the shadow acceptance (2.1.47)', ()
       expect(await svc.tryWithRepoLock(async () => 'free')).toBe('free');
     });
 
-    it('[section:sw1u84nn] the push after the merge commit keeps the pushOnRelease gate: push on release off → null and nothing pushed; a merge commit that failed (merge-open) → null', async () => {
-      writeConfigJson(dir, { enabled: true, syncPushOnRelease: false });
-      const tip = await shadowWith({ 'pages/c.md': '# c\n' });
+    it('[section:sw1u84nn] the push after the merge commit keeps the pushOnRelease gate: a merge commit that failed (merge-open) → null', async () => {
+      writeConfigJson(dir, { enabled: true });
       const remoteBefore = await remoteSha('main');
-      const committed = await svc.tryWithRepoLock((lock) => acceptUnderLock(lock, tip));
-      expect(committed?.status).toBe('committed');
-      expect(await svc.pushOnRelease(committed ?? null)).toBeNull();
-      expect(await remoteSha('main')).toBe(remoteBefore);
-
-      writeConfigJson(dir, { enabled: true, syncPushOnRelease: true });
       expect(
         await svc.pushOnRelease({
           status: 'error',

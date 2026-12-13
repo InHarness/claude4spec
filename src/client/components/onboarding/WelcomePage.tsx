@@ -10,7 +10,7 @@ import type { WorkspaceProject } from '../../lib/workspace.js';
 /**
  * M31 ui-view `welcome-page` (`/welcome`) — a WORKSPACE ROUTE (2.1.58): mounted
  * outside the project prefix, in the workspace route frame (M50 `1bd92aq2`),
- * which also carries the bar with the branding and the workspace header entry;
+ * which also carries the rail and the bar with the workspace header entry;
  * the screen itself is only the registry listing. Its document has no
  * `window.__C4S_PROJECT__` by construction.
  *
@@ -146,7 +146,10 @@ export function WelcomePage() {
   );
 }
 
-/** One project row of the registry: a known type loads the project's route, an unknown one is unavailable. */
+/**
+ * One project row of the registry: a known type loads the project's route, an unknown one is unavailable.
+ * The row shows the project's name and never its directory (2.1.158).
+ */
 function WelcomeProjectRow({ project: p }: { project: WorkspaceProject }) {
   const known = p.projectTypeName != null;
   return (
@@ -170,13 +173,6 @@ function WelcomeProjectRow({ project: p }: { project: WorkspaceProject }) {
       <Folder size={15} style={{ color: known ? 'var(--c-accent)' : 'var(--c-subtle)', flexShrink: 0 }} />
       <span className="flex-1 min-w-0">
         <span className="block text-[13px] font-medium truncate">{p.name}</span>
-        <span
-          className="block text-[10.5px] font-mono truncate"
-          style={{ color: 'var(--c-subtle)', direction: 'rtl', textAlign: 'left' }}
-          title={p.cwd}
-        >
-          {p.cwd}
-        </span>
       </span>
       <span
         data-testid="project-type"

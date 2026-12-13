@@ -20,6 +20,8 @@ let host: HTMLDivElement;
 let root: Root;
 let types: unknown[];
 let workspace: unknown;
+/** `GET /api/git/status` of the workspace's repository (M28 rhj0h9rl). */
+let gitStatus: unknown;
 /** `defaultPrevented` of every click, read after React handled it. */
 let clicks: boolean[];
 
@@ -73,11 +75,17 @@ const projects = [
 beforeEach(() => {
   types = registry;
   workspace = { name: 'ws', kind: 'registry', lastOpenedProject: null, projects };
+  gitStatus = { detected: false, rootPath: null, remoteUrl: null, branch: null, isDirty: false, ahead: null, behind: null, lastFetchedAt: null };
   clicks = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
-      const body = String(url) === '/api/workspace/project-types' ? { types } : workspace;
+      const body =
+        String(url) === '/api/workspace/project-types'
+          ? { types }
+          : String(url) === '/api/git/status'
+            ? gitStatus
+            : workspace;
       return new Response(JSON.stringify(body), { status: 200 });
     }),
   );
@@ -158,7 +166,8 @@ describe('type rail (M31 m31l5001 Szyna)', () => {
 
   it('[ac:ac-przycisk-home-na-szynie-nawiguje-na-w] Home sits on top, with the House icon, and links to /welcome', async () => {
     await render({ route: 'project', currentType: 'spec' });
-    const links = Array.from(rail()!.querySelectorAll('a'));
+    // The first rail link after the shell's branding.
+    const links = Array.from(rail()!.querySelectorAll('a')).filter((a) => !a.closest('[data-testid="type-rail-branding"]'));
     expect(links[0]).toBe(home());
     expect(home()!.getAttribute('href')).toBe('/welcome');
     expect(home()!.textContent).toBe('Home');
@@ -193,6 +202,72 @@ describe('type rail (M31 m31l5001 Szyna)', () => {
     expect(host.querySelectorAll('[aria-current]')).toHaveLength(1);
     // No type is "current" there, so every type click navigates.
     expect(click(typeButton('spec')!)).toBe(false);
+  });
+
+  it('[ac:ac-branding-aplikacji-stoi-na-szynie-nad] [section:8h2a734u] the application branding stands at the top of the rail, above Home', async () => {
+    for (const route of ['project', 'workspace'] as const) {
+      await render({ route, currentType: route === 'project' ? 'spec' : '' });
+      const branding = rail()!.querySelector<HTMLAnchorElement>('a[href="https://claude4spec.inharness.ai"]');
+      expect(branding).not.toBeNull();
+      expect(branding!.querySelector('svg')).not.toBeNull();
+      const links = Array.from(rail()!.querySelectorAll('a'));
+      expect(links[0]).toBe(branding);
+      expect(links.indexOf(branding!)).toBeLessThan(links.indexOf(home()!));
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
+  });
+
+  it('[ac:ac-klik-w-branding-aplikacji-na-szynie-o] a click on the rail branding opens the product page in a new tab, not a route of the app', async () => {
+    await render({ route: 'project', currentType: 'spec' });
+    const branding = rail()!.querySelector<HTMLAnchorElement>('a[href="https://claude4spec.inharness.ai"]')!;
+    expect(branding.getAttribute('target')).toBe('_blank');
+    expect(branding.getAttribute('rel')).toContain('noopener');
+    expect(click(branding)).toBe(false);
+  });
+
+  it('[ac:ac-na-trasie-projektu-szyna-ma-to-samo-t] [ac:ac-na-trasie-workspace-u-szyna-ma-to-sam] the rail has the panel surface background (the sidebar\'s) on both route kinds', async () => {
+    await render({ route: 'project', currentType: 'spec' });
+    const projectBg = (rail() as HTMLElement).style.background;
+    expect(projectBg).toBe('var(--c-panel)');
+    act(() => root.unmount());
+    root = createRoot(host);
+    await render({ route: 'workspace', currentType: '' });
+    expect((rail() as HTMLElement).style.background).toBe(projectBg);
+  });
+
+  it('[ac:ac-na-trasie-projektu-u-dolu-szyny-stoi] [ac:ac-na-trasie-workspace-u-u-dolu-szyny-st] [section:8h2a734u] the Stopka szyny region stands at the bottom of the rail on both route kinds, below the Szyna entry', async () => {
+    gitStatus = { ...(gitStatus as object), detected: true, rootPath: '/w', branch: 'main', ahead: 0, behind: 0 };
+    for (const route of ['project', 'workspace'] as const) {
+      await render({ route, currentType: route === 'project' ? 'spec' : '', path: route === 'workspace' ? '/welcome' : undefined });
+      const footer = rail()!.querySelector('[data-testid="type-rail-footer"]')!;
+      expect(footer).not.toBeNull();
+      expect(footer.getAttribute('data-slot')).toBe('Stopka szyny');
+      // The region is the rail's last child, outside the scrolled Szyna entry.
+      expect(rail()!.lastElementChild).toBe(footer);
+      expect(footer.contains(home())).toBe(false);
+      expect(footer.querySelector('[data-testid="type-rail-git"]')).not.toBeNull();
+      // The region does not change the rail's width.
+      expect((rail() as HTMLElement).style.width).toBe('64px');
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
+  });
+
+  it('[ac:ac-na-workspace-git-przycisk-git-jest-wy] [ac:ac-na-workspace-git-przycisk-home-szyny] on /workspace/git the GIT button is highlighted and Home is not', async () => {
+    gitStatus = { ...(gitStatus as object), detected: true, rootPath: '/w', branch: 'main', ahead: 0, behind: 0 };
+    await render({ route: 'workspace', currentType: '', path: '/workspace/git' });
+    const git = host.querySelector('[data-testid="type-rail-git"]')!;
+    expect(git.getAttribute('aria-current')).toBe('page');
+    expect(home()!.getAttribute('aria-current')).toBeNull();
+    expect(host.querySelectorAll('[aria-current]')).toHaveLength(1);
+  });
+
+  it('[ac:ac-na-trasie-workspace-u-wyrozniony-jest] on a workspace route no footer entry claims, Home is highlighted and the GIT button is not', async () => {
+    gitStatus = { ...(gitStatus as object), detected: true, rootPath: '/w', branch: 'main', ahead: 0, behind: 0 };
+    await render({ route: 'workspace', currentType: '', path: '/workspace/shadows' });
+    expect(home()!.getAttribute('aria-current')).toBe('page');
+    expect(host.querySelector('[data-testid="type-rail-git"]')!.getAttribute('aria-current')).toBeNull();
   });
 
   it('[ac:ac-szerokosc-szyny-nie-zmienia-sie-przec] the rail has a fixed width and no drag handle', async () => {

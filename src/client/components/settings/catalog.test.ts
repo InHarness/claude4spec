@@ -30,7 +30,7 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
       'project',
       // 2.1.93 (M64 `sgayj9tv`): Project group, weight 20 — no capability set here, nothing filtered.
       'spec-projects',
-      'git',
+      // 2.1.158 (M28 `rqw08s3l`): no `#git` card — the module contributes nothing to settings.
       'directories',
       'entities',
       // 2.1.99: the old External Integrations card split — M12 `#external-mcp` (10), M22 `#external-skills` (20).
@@ -57,9 +57,10 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     ['cx6b7xjn', 'runner-hosts', 'workspace'],
     // 2.1.142 (M24 `va7hqsxc`): the User card moved to the workspace settings page.
     ['va7hqsxc', 'user-section', 'workspace'],
+    // 2.1.158 (M05 `m26agsec`): the workspace's Anthropic API key card.
+    ['m26agsec', 'anthropic-api-key', 'workspace'],
     ['m26psec', 'project', 'project'],
     ['m26psec', 'directories', 'project'],
-    ['4cp5vqa6', 'git', 'project'],
     ['4ckqwi8t', 'entities', 'project'],
     ['9xlpfbip', 'external-mcp', 'project'],
     ['f9j5likb', 'external-skills', 'project'],
@@ -79,13 +80,20 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     expect((scope === 'workspace' ? page : workspacePage).some((c) => c.decl.anchor === anchor)).toBe(false);
   });
 
-  it('[section:6tn2yf92] [section:df0ri1ao] [section:cx6b7xjn] [section:va7hqsxc] the workspace settings page is User, Appearance (Account), Runner hosts (Integrations) then Plugin pool, none with a file-backed element', () => {
-    expect(workspacePage.map((c) => c.decl.anchor)).toEqual(['user-section', 'appearance', 'runner-hosts', 'plugin-pool']);
+  it('[section:6tn2yf92] [section:df0ri1ao] [section:cx6b7xjn] [section:va7hqsxc] [section:m26agsec] the workspace settings page is User, Appearance (Account), Runner hosts (Integrations), Plugin pool then Anthropic API key (Agent), none with a file-backed element', () => {
+    expect(workspacePage.map((c) => c.decl.anchor)).toEqual([
+      'user-section',
+      'appearance',
+      'runner-hosts',
+      'plugin-pool',
+      'anthropic-api-key',
+    ]);
     expect(workspacePage.flatMap((c) => c.elements).map((e) => [e.id, e.kind])).toEqual([
       ['remote-account', 'custom'],
       ['theme', 'custom'],
       ['runner-host-list', 'custom'],
       ['plugin-pool', 'custom'],
+      ['anthropic-api-key', 'custom'],
     ]);
     expect(workspacePage.flatMap((c) => c.elements).some((e) => e.configKey !== undefined || (e.keys?.length ?? 0) > 0)).toBe(
       false,
@@ -115,8 +123,20 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
       'allowed-paths',
       'always-excluded',
       'disallowed-paths',
-      'anthropic-api-key',
+      // 2.1.158 (M05 `vb68d7ge`): the read-only view; the editable key is the workspace card's.
+      'workspace-api-key',
     ]);
+    // 2.1.158 (M05 `m26agsec`, `i7e1bell`): Agent group, card weight 10, element weight 80.
+    const keyCard = byAnchor.get('anthropic-api-key')!;
+    expect([keyCard.decl.group, keyCard.decl.weight]).toEqual(['Agent', 10]);
+    expect(keyCard.elements.map((e) => [e.id, e.weight, e.effectMessage])).toEqual([
+      [
+        'anthropic-api-key',
+        80,
+        'Applies from the next agent turn in every project of this workspace, also in resumed conversations.',
+      ],
+    ]);
+    expect(byAnchor.get('agent')!.elements.find((e) => e.id === 'workspace-api-key')!.weight).toBe(80);
     expect(byAnchor.get('external-mcp')!.elements.map((e) => [e.id, e.weight])).toEqual([['mcp-connection', 20]]);
     expect(byAnchor.get('external-skills')!.elements.map((e) => [e.id, e.weight])).toEqual([['agent-skills', 10]]);
     // 2.1.99: the old single card is gone.
@@ -141,9 +161,9 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
   it('only file-backed cards get a [Save] — External MCP and External Skills never do', () => {
     const fileBacked = (anchor: string) =>
       byAnchor.get(anchor)!.elements.some((e) => e.configKey !== undefined || (e.keys?.length ?? 0) > 0);
-    expect(['project', 'spec-projects', 'directories', 'git', 'entities', 'agent', 'skills'].every(fileBacked)).toBe(true);
+    expect(['project', 'spec-projects', 'directories', 'entities', 'agent', 'skills'].every(fileBacked)).toBe(true);
     expect(
-      ['user-section', 'appearance', 'external-mcp', 'external-skills', 'plugin-pool', 'runner-hosts', 'about', 'index-status', 'danger-zone'].some(
+      ['user-section', 'appearance', 'external-mcp', 'external-skills', 'plugin-pool', 'runner-hosts', 'anthropic-api-key', 'about', 'index-status', 'danger-zone'].some(
         fileBacked,
       ),
     ).toBe(false);

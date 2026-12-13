@@ -7,6 +7,7 @@ import { homeRunsDir } from '../workspace/home-workspace.js';
 import {
   EMPTY_REMOTE_RUN_TASK_COLUMNS,
   readRemoteRunTask,
+  type RemoteRunOutcomeRow,
   type RemoteRunRegistry,
   type RemoteRunTaskColumns,
 } from './remote-run-registry.js';
@@ -139,8 +140,9 @@ export class RunReadError extends Error {
 }
 
 /** The refusal wordings of `get-run` (`zachowanie`), shared by `cancel-run`. */
+/** 2.1.158 (`get-run` `zachowanie`): the refusal also says the master stored no final state. */
 export const RUN_UNTRACEABLE_MESSAGE =
-  'Runner już nie zna tego Runu, a Run nie zostawił wyniku w gicie. Mógł zostać anulowany, przerwany albo odrzucony w przygotowaniu. Mógł też skończyć się awarią środowiska albo odrzuconym pushem. Host mógł go również usunąć po okresie retencji.';
+  'Runner już nie zna tego Remote Runu, Remote Run nie zostawił wyniku w gicie, a master nie zapamiętał jego stanu końcowego. Mógł zostać anulowany, przerwany albo odrzucony w przygotowaniu. Mógł też skończyć się awarią środowiska albo odrzuconym pushem. Host mógł go również usunąć po okresie retencji.';
 export const RUN_UNKNOWN_MESSAGE = 'Master nie zna hosta tego Runu, a w gicie nie ma jego rekordu.';
 /** 2.1.116 (`j8svkkoq`, `get-run` `zachowanie`): the refusal of a record or a `run` answer the master cannot read. */
 export const RUN_RECORD_UNREADABLE_MESSAGE =
@@ -548,6 +550,123 @@ export async function recordPath(deps: RunReadDeps, runId: string, trigger: Reco
   return found;
 }
 
+/**
+ * 2.1.158 (M55 `1da8v4m7`, `mvlrtwrl`): a final state remembered in
+ * `remote_run_outcome`, as a read takes it — `fields` carries `outcome`,
+ * `reason`, `stopSignal`, `handoff` (the report object), `resultSha` and the
+ * times, each only when stored.
+ */
+export interface StoredOutcome {
+  source: RunView['source'];
+  state: string;
+  fields: Record<string, unknown>;
+}
+
+const OUTCOME_TEXT_FIELDS = ['outcome', 'reason', 'stopSignal', 'resultSha', 'startedAt', 'finishedAt', 'deadline'] as const;
+
+/** A stored row the master can read, else `null` (unreadable). Only `finished` is ever stored. */
+function parseOutcomeRow(row: RemoteRunOutcomeRow): StoredOutcome | null {
+  if (row.state !== 'finished') return null;
+  const source = row.source === 'host' || row.source === 'record' ? row.source : null;
+  if (source === null) return null;
+  const fields: Record<string, unknown> = {};
+  if (row.handoff !== null) {
+    let handoff: unknown;
+    try {
+      handoff = JSON.parse(row.handoff);
+    } catch {
+      return null;
+    }
+    if (!isObject(handoff)) return null;
+    fields.handoff = handoff;
+  }
+  for (const key of OUTCOME_TEXT_FIELDS) {
+    const v = row[key];
+    if (typeof v === 'string' && v !== '') fields[key] = v;
+  }
+  return { source, state: row.state, fields };
+}
+
+/**
+ * 2.1.158 (`1da8v4m7`): the stored final state of a Remote Run, read BEFORE the
+ * host and the record. A row the master cannot read is deleted and the read
+ * goes to the source as if nothing were stored (`mvlrtwrl`).
+ */
+export function readStoredOutcome(deps: RunReadDeps, runId: string): StoredOutcome | null {
+  if (!recordAddressable(deps, runId)) return null;
+  const registry = deps.registry();
+  const row = registry.getOutcome(runId);
+  if (row === null) return null;
+  const parsed = parseOutcomeRow(row);
+  if (parsed === null) registry.deleteOutcome(runId);
+  return parsed;
+}
+
+/**
+ * 2.1.158 (`1da8v4m7`, `mvlrtwrl`): a read that got `finished` from the source
+ * stores it, once — an existing row is never overwritten, a row is written only
+ * next to a registry row. Called only on a read that succeeded: a row with
+ * `readError` is never stored.
+ */
+export function storeOutcome(
+  deps: RunReadDeps,
+  runId: string,
+  source: RunView['source'],
+  state: string,
+  fields: Record<string, unknown>,
+): void {
+  if (state !== 'finished' || !recordAddressable(deps, runId)) return;
+  const text = (key: string): string | null => {
+    const v = fields[key];
+    return typeof v === 'string' && v !== '' ? v : null;
+  };
+  try {
+    deps.registry().insertOutcome({
+      runId,
+      state,
+      outcome: text('outcome'),
+      reason: text('reason'),
+      stopSignal: text('stopSignal'),
+      handoff: isObject(fields.handoff) ? JSON.stringify(fields.handoff) : null,
+      resultSha: text('resultSha'),
+      startedAt: text('startedAt'),
+      finishedAt: text('finishedAt'),
+      deadline: text('deadline'),
+      source,
+    });
+  } catch {
+    // ASSUMPTION:dev-0007 — the stored state is a read trail, not the truth: a failed write does not fail the read.
+  }
+}
+
+/**
+ * 2.1.158 (`get-run` `zachowanie`): the shadow of a Remote Run answered from
+ * its stored state, in a repository the caller already probed (and fetched).
+ * With `resultSha` the shadow is read at it — a Run the host and git forgot
+ * then gives a missing ref. A state stored from a record without `resultSha`
+ * is read as the record path reads it: the result ref, else (accepted) HEAD,
+ * else a missing ref. `null` when there is nothing to read the shadow at.
+ */
+export async function storedShadowView(
+  deps: RunReadDeps,
+  runId: string,
+  stored: StoredOutcome,
+  repo: GitRepoRoot,
+  listShadows: () => Promise<GitShadow[] | null>,
+): Promise<{ shadow: RunShadowView; tip: string } | null> {
+  const id = `${runId}/work`;
+  const recordAbs = await recordFilePath(deps, repo.rootPath, runId);
+  const sha = stored.fields.resultSha;
+  if (typeof sha === 'string' && sha !== '') return { shadow: await readShadowFrom(deps, runId, sha, recordAbs, listShadows), tip: sha };
+  if (stored.source !== 'record' || recordAbs === null) return null;
+  const ref = `refs/runs/${runId}/work`;
+  if ((await deps.git.showFile(ref, recordAbs, repo)) !== null) {
+    return { shadow: await readShadowFrom(deps, runId, ref, null, listShadows), tip: ref };
+  }
+  if ((await deps.git.showFile('HEAD', recordAbs, repo)) !== null) return { shadow: { id, visible: false, accepted: true }, tip: 'HEAD' };
+  return { shadow: { id, visible: false, accepted: false, refMissing: true }, tip: ref };
+}
+
 /** The record's `parentRunId` when it is a runId-shaped string; `null` otherwise. */
 function parentOf(fields: { parentRunId?: unknown }): string | null {
   return typeof fields.parentRunId === 'string' && fields.parentRunId !== '' ? fields.parentRunId : null;
@@ -726,13 +845,39 @@ function hostAnswerArtifact(deps: RunReadDeps, runId: string, body: Record<strin
   return deps.registry().get(runId);
 }
 
+/**
+ * 2.1.158 (`get-run` `zachowanie`): `get_run` from the stored final state —
+ * neither the host nor the record is asked; `source` is the stored one. The
+ * shadow is not stored, so the blocking `fetch()` still runs before it is read.
+ */
+async function getRunFromStored(deps: RunReadDeps, runId: string, stored: StoredOutcome): Promise<GetRunResult> {
+  const view = viewOf(runId, stored.source, stored.fields, stored.state);
+  const row = deps.registry().get(runId);
+  const lineageFields = row?.parentRunId ? { ...stored.fields, parentRunId: row.parentRunId } : stored.fields;
+  let read: { shadow: RunShadowView; tip: string } | null = null;
+  const repo = await deps.git.probeRepo();
+  if (repo && (typeof stored.fields.resultSha === 'string' || stored.source === 'record')) {
+    await deps.git.fetch();
+    read = await storedShadowView(deps, runId, stored, repo, () => deps.git.listShadows());
+  }
+  // ASSUMPTION:dev-0007 — git unavailable: the stored state is still reported, with `shadow: null`.
+  const shadow = read?.shadow ?? null;
+  const hint = read ? await planHint(deps, view, shadow, row, undefined, read.tip) : null;
+  return { ...view, ...lineageOf(lineageFields), shadow, hint };
+}
+
 export async function getRun(deps: RunReadDeps, input: { runId: string }): Promise<GetRunResult> {
   const { runId } = input;
+  // 2.1.158 (`1da8v4m7`): a stored final state answers first — the host and the record are not asked.
+  const stored = readStoredOutcome(deps, runId);
+  if (stored) return getRunFromStored(deps, runId, stored);
   const answer = await askHost(deps, runId, deps.getRun ?? getRunOverHttp);
   // 2.1.116 (`d8r8kkrd`): a `run` answer the master cannot read.
   if (answer.kind === 'unreadable') return fail('RUN_RECORD_UNREADABLE', RUN_RECORD_UNREADABLE_MESSAGE, answer.message);
   if (answer.kind === 'run') {
     const view = viewOf(runId, 'host', answer.body, answer.body.state as string);
+    // 2.1.158 (`1da8v4m7`): the first `finished` from the host is stored.
+    storeOutcome(deps, runId, 'host', view.state, answer.body);
     let shadow: RunShadowView | null = null;
     if (typeof answer.body.resultSha === 'string' && answer.body.resultSha !== '') {
       if (await deps.git.probeRepo()) {
@@ -750,6 +895,8 @@ export async function getRun(deps: RunReadDeps, input: { runId: string }): Promi
   const task = readRemoteRunTask(found.record.task);
   if (task === null) return fail('RUN_RECORD_UNREADABLE', RUN_RECORD_UNREADABLE_MESSAGE);
   const view = recordView(runId, found.record);
+  // 2.1.158 (`g9939pj0`, `1da8v4m7`): a found record also stores the final state (the row was restored above).
+  storeOutcome(deps, runId, 'record', view.state, found.record as unknown as Record<string, unknown>);
   const shadow =
     found.from === 'head'
       ? { id: `${runId}/work`, visible: false, accepted: true }

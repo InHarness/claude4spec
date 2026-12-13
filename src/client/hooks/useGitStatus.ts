@@ -4,12 +4,11 @@ import { gitApi } from '../lib/git-api.js';
 import { GIT_STATUS_KEY } from '../lib/git-ws.js';
 
 /**
- * M28 — git repo detection (`GET /api/git/status`). 2.1.49 (M28 rhj0h9rl):
- * consumers — the `#git` settings card, the header's `GitStatusBadge` and the
- * `/releases` Shadows tab. No config switch gates the git entry nor the
- * shadows: they exist with every detected repository, so callers gate the
- * query only on what they need loaded first (e.g. the config, which decides
- * the entry's shape).
+ * M28 — git repo detection (`GET /api/git/status`). 2.1.158 (M28 rqw08s3l):
+ * the `#git` settings card and the header's git badge are gone; the status is
+ * read by `useGitShadows`. No config switch gates the shadows: they exist with
+ * every detected repository, so callers gate the query only on what they need
+ * loaded first.
  *
  * 2.1.10 (M28 8i5qf0xx "Stan"): besides the WS map (`git:status-changed` →
  * invalidate, `lib/git-ws.ts`), `["git-status"]` is read again when the window

@@ -61,7 +61,6 @@ vi.mock('../hooks/usePages.js', async (importOriginal) => {
     usePagesSearch: () => ({ data: [], isFetching: false }),
   };
 });
-vi.mock('./GitStatusBadge.js', () => ({ GitStatusBadge: () => null }));
 vi.mock('./ProjectSwitcher.js', () => ({ ProjectSwitcher: () => null }));
 vi.mock('../lib/project-reload.js', () => ({ reloadProjectRoute: () => void (h.reloads += 1) }));
 

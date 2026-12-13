@@ -60,7 +60,6 @@ vi.mock('../hooks/usePages.js', () => ({
   useSidebarAccordions: () => ({ data: [], isSuccess: true }),
   usePagesSearch: () => ({ data: [], isFetching: false }),
 }));
-vi.mock('./GitStatusBadge.js', () => ({ GitStatusBadge: () => null }));
 vi.mock('./ProjectSwitcher.js', () => ({
   ProjectSwitcher: () => createElement('div', { 'data-testid': 'project-switcher' }),
 }));
@@ -298,8 +297,8 @@ describe('M50 shell by project type — the Branding strip carries no type (2.1.
       h.typeListCalls = 0;
       await renderSidebar();
       const strip = host.querySelector('aside')!.firstElementChild as HTMLElement;
-      // Branding, the Nagłówek entry and the settings cog — nothing else.
-      expect(strip.querySelector('a[href="https://claude4spec.inharness.ai"]')).not.toBeNull();
+      // The Nagłówek entry and the settings cog — nothing else (2.1.158: the branding is on the rail).
+      expect(strip.querySelector('a[href="https://claude4spec.inharness.ai"]')).toBeNull();
       expect(strip.querySelector('[data-testid="project-switcher"]')).not.toBeNull();
       expect(strip.querySelector('button[aria-label="Open settings"]')).not.toBeNull();
       expect(host.querySelector('[data-project-type-label]')).toBeNull();

@@ -2,8 +2,9 @@ import { useEffect } from 'react';
 import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import type { WsEvent } from '../../shared/types.js';
 import { createInvalidationBatcher } from '../lib/wsBatcher.js';
-import { GIT_SHADOWS_KEY } from '../lib/git-ws.js';
+import { GIT_STATUS_CHANGED_KEYS } from '../lib/git-ws.js';
 import { shadowDiffInvalidationFor } from '../lib/release-diff-invalidation.js';
+import { REMOTE_RUNS_QUERY_KEY } from '../components/workspace-runs/remote-runs-shared.js';
 import { useWorkspace } from './useWorkspace.js';
 
 /**
@@ -11,7 +12,13 @@ import { useWorkspace } from './useWorkspace.js';
  * WORKSPACE route, declared by the modules that bring its content: M56's
  * `git:status-changed` → `['shadow-diff']`, and the shadow list
  * `['git-shadows']` of the „Shadows (N)” entry and the picker (M28's map for
- * that key). Nothing else is invalidated on a workspace route, and the frame
+ * that key). 2.1.158 (M55 L5 `odxso9ah` „Stan”): `git:status-changed` →
+ * `['remote-runs']`, the prefix of the list windows and of the page of one
+ * Remote Run, because accepting, rejecting and fetching refs change a row's
+ * shadow status. 2.1.158 (M28 8i5qf0xx „Stan”, ui-view `workspace-git`): M28's
+ * whole map — `['git-status']`, `['git-log']` and `['git-shadows']` — so the GIT
+ * page refreshes after a Fetch, Sync or Push of any client. Nothing else is
+ * invalidated on a workspace route, and the frame
  * never reloads after `headChanged` — the HEAD reload (M31 `ic35jwy6`) is a
  * project route's.
  */
@@ -19,7 +26,10 @@ export function workspaceRouteInvalidationsFor(kind: WsEvent['kind']): QueryKey[
   const keys: QueryKey[] = [];
   const shadowDiff = shadowDiffInvalidationFor(kind);
   if (shadowDiff) keys.push([...shadowDiff]);
-  if (kind === 'git:status-changed') keys.push([...GIT_SHADOWS_KEY]);
+  if (kind === 'git:status-changed') {
+    for (const key of GIT_STATUS_CHANGED_KEYS) keys.push([...key]);
+    keys.push([...REMOTE_RUNS_QUERY_KEY]);
+  }
   return keys;
 }
 

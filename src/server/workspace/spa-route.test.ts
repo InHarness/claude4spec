@@ -84,8 +84,10 @@ describe('resolveSpaRoute — root always lands on /welcome', () => {
     const project = registry.registerProject(ws, path.join(dir, 'repo-a'));
     const fresh = registry.getWorkspace('default')!;
 
-    expect(WORKSPACE_ROUTE_PATHS).toEqual(['/welcome', '/workspace/settings', '/create-project', '/workspace/shadows', '/workspace/runs']);
+    expect(WORKSPACE_ROUTE_PATHS).toEqual(['/welcome', '/workspace/settings', '/create-project', '/workspace/shadows', '/workspace/runs', '/workspace/git']);
     expect(resolveSpaRoute(registry, fresh, '/workspace/settings')).toEqual({ kind: 'workspace' });
+    // 2.1.158 (M31 `eb95ery1`): the GIT page is a workspace route too.
+    expect(resolveSpaRoute(registry, fresh, '/workspace/git')).toEqual({ kind: 'workspace' });
     // The document of a workspace route carries no project global.
     expect(spaDocument('<html><head></head></html>', null)).not.toContain('__C4S_PROJECT__');
     // Under a project prefix the path is the project's document (whose client

@@ -5,8 +5,8 @@ import {
   type RunCancelResponse,
   type RunStartedResponse,
 } from '../../shared/runs.js';
-import { listRuns, RunListError, type RunListDeps } from '../runs/run-list.js';
-import { cancelRun, RUN_UNKNOWN_MESSAGE, RunReadError, type RunReadGit, type RunReadErrorCode } from '../runs/run-read.js';
+import { listRuns, RunListError, type RunListDeps, type RunListGit } from '../runs/run-list.js';
+import { cancelRun, RUN_UNKNOWN_MESSAGE, RunReadError, type RunReadErrorCode } from '../runs/run-read.js';
 import { RunRemoteError, runRemote, type RunRemoteDeps, type RunRemoteErrorCode } from '../runs/run-remote.js';
 import { RUN_ID_PATTERN } from '../runs/run-id.js';
 import { errorHandler } from './errors.js';
@@ -19,11 +19,14 @@ export const WORKSPACE_RUNS_MAX_LIMIT = 200;
 /**
  * The git of a process with no built project: no repository. Rows read from
  * the host keep their state and carry no `shadow`; the record path refuses
- * with `GIT_UNAVAILABLE`, as `get_run` does without a repository.
+ * with `GIT_UNAVAILABLE`, as `get_run` does without a repository. 2.1.158:
+ * the non-blocking fetch is `skipped` and no fetch ever happened.
  */
-export const NO_REPOSITORY_RUN_GIT: RunReadGit = {
+export const NO_REPOSITORY_RUN_GIT: RunListGit = {
   probeRepo: async () => null,
   fetch: async () => ({ status: 'skipped' }),
+  fetchNonBlocking: async () => ({ status: 'skipped' }),
+  fetchMarkers: async () => ({ lastStartedAt: null, lastFetchedAt: null }),
   workspaceHomePath: async () => null,
   showFile: async () => null,
   isAncestorOfHead: async () => false,

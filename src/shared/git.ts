@@ -112,7 +112,8 @@ export interface GitSyncResponse {
  *  `'error'` = attempted and failed. */
 export type GitCommitStatus = 'committed' | 'nothing-to-commit' | 'skipped' | 'error';
 
-export type GitPushStatus = 'pushed' | 'nothing-to-push' | 'skipped' | 'error';
+/** `'no-upstream'` (2.1.158): the current branch has no upstream — the push did not run. */
+export type GitPushStatus = 'pushed' | 'nothing-to-push' | 'skipped' | 'no-upstream' | 'error';
 
 /**
  * 0.1.124: additive payload of a `status: 'error'` `GitCommitResult`/
@@ -123,8 +124,9 @@ export type GitPushStatus = 'pushed' | 'nothing-to-push' | 'skipped' | 'error';
  * it verbatim to `startSeededThread`.
  */
 export interface GitErrorRecovery {
-  /** 2.1.125 (M28): there is no pull commit any more — only the release commit and the push. */
-  operation: 'commit-on-release' | 'push';
+  /** 2.1.125 (M28): there is no pull commit any more — only the release commit and the push.
+   *  2.1.158: `'publish'` — `Push ↑N` of the GIT page (`POST /api/git/push`, `publishBranch`). */
+  operation: 'commit-on-release' | 'push' | 'publish';
   /** Short human-readable summary of what went wrong (for the modal's collapsed state). */
   reason: string;
   /** Raw stderr from the failed git invocation (for the modal's expandable detail block). */
@@ -212,6 +214,47 @@ export type GitPublishResult =
   | { status: 'error'; message: string; recovery: GitErrorRecovery };
 
 /**
+ * 2.1.158 (M28 3buwjux7, dtos `git-fetch-request`, `git-sync-request`,
+ * `git-push-request`): the optional bodies of `POST /api/git/fetch`, `/sync`
+ * and `/push`. An empty body or an omitted `repoRoot` means the workspace's
+ * repository (the repository root of the home directory); a root outside the
+ * GIT-page repository gate answers `skipped`.
+ */
+export interface GitFetchRequest {
+  /** Absolute repository root, the same as the git status's `rootPath`. */
+  repoRoot?: string;
+}
+
+export interface GitSyncRequest {
+  /** Absolute repository root, the same as the git status's `rootPath`. */
+  repoRoot?: string;
+}
+
+export interface GitPushRequest {
+  /** Absolute repository root, the same as the git status's `rootPath`. */
+  repoRoot?: string;
+}
+
+/**
+ * 2.1.158 (dto `git-push-response`) — `POST /api/git/push`: the result of
+ * `gitService.publishBranch(repoRoot)` as a DTO. Never throws; always a 200
+ * body. `published` carries `sha` and `branch`; `error` carries `message` and
+ * `recovery` (operation `publish`; `kind: 'non-fast-forward'` when the remote
+ * rejected it), which opens the `git-sync-recover` window.
+ */
+export interface GitPushResponse {
+  status: 'published' | 'nothing-to-publish' | 'skipped' | 'no-upstream' | 'busy' | 'error';
+  /** The pushed HEAD on `published`; `null` otherwise. */
+  sha: string | null;
+  /** The pushed branch on `published`; `null` otherwise. */
+  branch: string | null;
+  /** Git's message on `error`; `null` otherwise. */
+  message: string | null;
+  /** Only on `error`: the `git-sync-recover` payload with `operation: 'publish'`. */
+  recovery?: GitErrorRecovery;
+}
+
+/**
  * 0.1.124: shared shape for the `gitSync` field riding the synchronous
  * create/update-release responses — `CreateReleaseResponse`,
  * `UpdateReleaseResponse`. 2.1.14: on create `null` means the gated entry
@@ -232,9 +275,11 @@ export type GitSyncField<TStatus extends string> =
  * best-effort `git push` after the release commit — `pushOnRelease(gitSync)`.
  * Only on the createRelease response, 2.1.91 also in its shadow-acceptance
  * variant (the push of the merge commit, after the acceptance's sequence);
- * `null` when the push gate did not let it through (
- * `git.syncPushOnRelease` off, or `gitSync` other than `committed`). The
+ * `null` only when `gitSync` is other than `committed` (2.1.158: no config
+ * switch — every committed release commit is pushed). The
  * release page reacts only to `status: 'error'`, as for `gitSync`.
+ * 2.1.158: `status: 'no-upstream'` — the branch has no upstream, the push did
+ * not run; it opens no `git-sync-recover` window and is not an error.
  */
 export type GitPushField =
   | { status: GitPushStatus; branch?: string; message?: string; recovery?: GitErrorRecovery }
@@ -263,6 +308,15 @@ export interface GitRefDiff {
 export type GitRefNotFound = { status: 'ref-not-found'; ref: string };
 
 export type GitCommitSummary = { sha: string; authorName: string; authoredAt: string; subject: string };
+
+/**
+ * 2.1.158 (dto `git-log-response`) — `GET /api/git/log`: the current branch's
+ * commits, newest first, at most `limit` (default and maximum 50). A root
+ * outside the repository gate or an unborn branch → an empty list. No paging.
+ */
+export interface GitLogResponse {
+  commits: GitCommitSummary[];
+}
 
 /** One changed file of a history read (`R` keeps the new path). */
 export type GitHistoryFile = { path: string; status: 'A' | 'M' | 'D' | 'R' };
