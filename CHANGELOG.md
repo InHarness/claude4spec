@@ -5,6 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.158] - 2026-12-13
+
+Covers 2.1.131–2.1.158: the intermediate versions were never published to npm.
+
+### Added
+
+- **Workspace git page.** A GIT button at the bottom of the type rail opens `/workspace/git`: repository state, Fetch, Sync, a new Push and a short history. Every committed release is pushed to the current branch; a branch without an upstream stays silent.
+- **Type rail.** A narrow strip at the window's left edge with Home and one button per project type (Specs, Code, Skills, Styles, Workflows); each space reopens its last project. Project lists and the switcher sort alphabetically.
+- **`codebase_chat` (M05).** A Codebase project has one conversation mode: ask how the code works or report a defect, answered from the code and the released specification, with a triage bucket (`code-fix` / `spec-fix` / `in-sync`) and, only with consent, a brief or patch. `code_reader` consults other projects through `ask`.
+- **Chat thread list.** A full-overlay list of threads with live state (working, needs input, unread result), pushed by the new `thread:changed` WebSocket event; threads are marked read on enter, focus and turn settle.
+- **Workflow node types (M66, M71–M73).** A node type registry drives the engine, the run file and the graph views: `forEach`, `branch`, `loop`, `wait`, `end`, `context-agent`, `checks` and `commit` nodes; a read-only node explorer; `GET /api/workflow-node-types`.
+- **Large runs are readable.** `get_run_overview` returns an instance index with sizes, `scope` and explicit truncation; also `?view=operation` on `GET /api/workflow-runs/:id` and `c4s run-overview` / `c4s run-diff`.
+- **Release over a running workflow run.** A person sees the running run in the create-release dialog and can release anyway; agents still get `RELEASE_WORKFLOW_RUNNING`. The `workflow_editor` agent can release after explicit consent.
+- **Shadows screen:** per-project filter, file diff previews for code-root projects, and the patches and briefs a shadow changes.
+- Continue an interrupted Remote Run from the workspace UI (`POST /api/workspace/runs/:runId/continue`).
+- Bounded host directory listing with a `New folder` action (`POST /api/workspace/fs`).
+- `--remote-url` flag overriding the production remote API address.
+
+### Changed
+
+- **The app no longer manages branches.** Release and shadow-accept commits always land on the current HEAD; branch listing, checkout, `git.commitTarget`, `git.switchAfterRelease` and `git.syncPushOnRelease` are gone. The header branch badge and the `#git` settings card are removed.
+- **Remote account and Anthropic API key live in the workspace.** Login is done once on `/workspace/settings`; the session and the key are encrypted records in the workspace entry of `~/.claude4spec/workspaces.json`. Existing per-project keys are adopted automatically.
+- **Remote Runs list does not block on the network.** Final states are cached (`remote_run_outcome`), shadows are read from local refs and refreshed by a non-blocking fetch; unknown rows show a `pending` shadow status.
+- Every app write (code write tools, the workflow run file) goes through the record store, so the UI gets `file:changed` and files are never half-written.
+- `plan-execution` ends with a `close` node: it always marks the input plan applied and moves leftovers into a follow-up plan instead of ending `partial`.
+- Agents and skills get a precise definition of a patch: unfinished or out-of-scope work is not one.
+- Shell: branding sits on the rail, the sidebar header is one bar, and the project directory is no longer shown in the header or welcome list.
+- Plugin Host API 2.3.0 (`codebase_chat` in `ContextType`).
+
+### Fixed
+
+- Server timestamps are parsed as UTC: fresh threads show `just now` instead of `1h ago`, and lists no longer show `Invalid Date`.
+- Scrolling to a section anchor lands on the heading after XML tag content loads.
+- The `brief-implementation` auditor no longer reports the unset `implemented` flag as a gap.
+
 ## [2.1.130] - 2026-12-09
 
 Covers 2.1.126–2.1.130: the intermediate versions were never published to npm.
@@ -655,3 +690,4 @@ Initial public release.
 [2.1.111]: https://github.com/InHarness/claude4spec/compare/v2.1.88...v2.1.111
 [2.1.125]: https://github.com/InHarness/claude4spec/compare/v2.1.111...v2.1.125
 [2.1.130]: https://github.com/InHarness/claude4spec/compare/v2.1.125...v2.1.130
+[2.1.158]: https://github.com/InHarness/claude4spec/compare/v2.1.130...v2.1.158
