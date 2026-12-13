@@ -1357,7 +1357,7 @@ function ThreadListRow({
           )}
         </div>
         <div
-          className="text-[10.5px] font-mono flex items-center gap-2 min-w-0"
+          className="text-[10.5px] font-mono flex items-center gap-2 min-w-0 whitespace-nowrap" 
           style={{ color: 'var(--c-subtle)' }}
         >
           <span>{formatRelative(t.updatedAt)}</span>
