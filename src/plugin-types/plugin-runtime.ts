@@ -272,8 +272,8 @@ export interface AgentTurnScope {
   /** Opaque group names from the adapter library; pass through verbatim. */
   disallowedToolGroups: string[];
   architectureConfig: {
+    /** Never `enabled` (2.1.167, M05 `gb3hn349`): the file scope always runs soft. */
     claude_sandbox: {
-      enabled: true;
       filesystem: { denyRead: string[]; denyWrite: string[]; allowWrite: string[] };
     };
   };

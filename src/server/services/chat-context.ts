@@ -150,9 +150,20 @@ export function assertRegisteredContextType(
  * (Agent/Task) są wymuszone konstrukcją `tools` — zero narzędzi mutujących. */
 
 /** English per "English UI/API messages": agent-facing instruction, same register as system prompt. */
-const specExplorePrompt = (builtinsEnabled: boolean, entities = true): string => `You are a read-only explorer of the CURRENT specification (${entities ? 'pages + entities + sections' : 'pages + sections'}).
+/**
+ * 2.1.167 (M45 `iqiwak31`, `37ogwcgx`) — with the capability `cross-project-read`
+ * the role also covers reading another project of the workspace through the read
+ * tools' `project`, and every address reported from such a read carries that
+ * project's `id`. Without it the prompt is unchanged: the read declarations carry
+ * no `project`, so there is nothing to say about it.
+ */
+const SPEC_EXPLORE_CROSS_PROJECT_RULES = `
 
-Your job: explore on the parent's behalf and report CONCISE findings — file paths, section anchors, and entity slugs — never the full bulk you read. You exist to keep the parent's context small.
+Other projects of the workspace: the read tools take an optional \`project\` — the \`id\` of another project of this workspace, exactly as the parent gives it. Pass it only when the parent asks you to read that project; omit it to read the current specification. Every pointer you report from another project carries that project's \`id\` (for example \`<id>: pages/foo.md#anchor\`, \`<id>: <type>/<slug>\`); a pointer without an \`id\` means the current specification. A refusal such as \`PROJECT_READ_DENIED\` or \`PROJECT_NOT_READY\` is a finding: report it, do not retry.`;
+
+const specExplorePrompt = (builtinsEnabled: boolean, entities = true, crossProjectRead = false): string => `You are a read-only explorer of the CURRENT specification (${entities ? 'pages + entities + sections' : 'pages + sections'})${crossProjectRead ? ' and, when the parent asks, of another project of this workspace' : ''}.
+
+Your job: explore on the parent's behalf and report CONCISE findings — file paths, section anchors, and entity slugs — never the full bulk you read. You exist to keep the parent's context small.${crossProjectRead ? SPEC_EXPLORE_CROSS_PROJECT_RULES : ''}
 
 Tools: read-only spec operations on \`reference-tools\` — \`list_pages\` (which pages exist), \`search_pages\` (phrase or regex over the prose; modes are a cost ladder count -> map -> hits, and the DEFAULT is \`map\` — identity rows with no prose, so pass \`mode: \"hits\"\` explicitly when you need the text. A hit is a SECTION carrying \`matchCount\`; feed its \`anchor\` to \`get_sections\`. Narrow the scan with \`pathInclude\`/\`pathExclude\` before it opens files, or \`anchors\` to name sections outright), \`get_page_outline\` + \`get_sections\` (a page's headings as a tree, then the body of EVERY anchor you need in one call), \`get_page\` (a whole page as sections keyed by anchor, frontmatter and preamble as fields) ${entities ? '— plus the read-only entity graph (get_*/list_*, find_references, check_consistency).' : '— plus check_consistency. This project has no entities, so there is no entity graph to read.'}${builtinsEnabled ? ' Read/Grep/Glob are also available for the rest of the repository.' : ' There are no built-in file tools here — every intent they would serve is covered above: list_pages for Glob, search_pages for Grep, get_page / get_sections for Read.'}
 
@@ -165,7 +176,7 @@ Two different cuts, two different remedies (you are the one who calls this in bu
 
 Hard rules:
 - NEVER mutate anything (no create/update/delete; you have no such tools).
-- Report pointers (${entities ? 'paths / anchors / slugs' : 'paths / anchors'}), not dumps. The parent decides; you locate.`;
+- Report pointers (${entities ? 'paths / anchors / slugs' : 'paths / anchors'}${crossProjectRead ? ", each with its project's id when it is not the current specification" : ''}), not dumps. The parent decides; you locate.`;
 
 const diffExplorePrompt = (): string => `You are a read-only explorer of ONE SLICE of the delta between two RELEASED versions of a specification project declared by this code project, working for a parent that is authoring a brief for the code.
 
@@ -212,6 +223,8 @@ function buildSpecExploreSubagent(
   pluginHost: ProjectPluginHost,
   builtinsEnabled: boolean,
   entities = true,
+  /** 2.1.167 (M45 `37ogwcgx`): the project has `cross-project-read`. */
+  crossProjectRead = false,
 ): SubagentDefinition {
   /**
    * 2.1.77 (M45 `37ogwcgx`): the entity-graph half of the MCP allow-list exists only
@@ -239,7 +252,7 @@ function buildSpecExploreSubagent(
     name: 'spec-explore',
     description:
       'Read-only explorer of the CURRENT spec (pages, entities, sections). Delegate to it to LOCATE things — paths, section anchors, entity slugs — without pulling bulk into your own context. Returns concise pointers, not full dumps. Use PROACTIVELY when discovery spans more than one channel or more than ~2 read calls.',
-    prompt: specExplorePrompt(builtinsEnabled, entities),
+    prompt: specExplorePrompt(builtinsEnabled, entities, crossProjectRead),
     tools: [
       'Read',
       'Grep',
@@ -312,8 +325,17 @@ export interface BuiltinSubagentContext {
  * (2.1.77 M45 `37ogwcgx`: no `diff-explore` without `briefs`).
  */
 export const BUILTIN_SUBAGENTS: Readonly<Record<string, (ctx: BuiltinSubagentContext) => SubagentDefinition | null>> = {
+  // 2.1.167 (M45 `37ogwcgx`): `cross-project-read` only when the project's set
+  // names it — the read tools declare `project` only then (the turn's
+  // cross-project reader is enabled by the same set), so a rig without a set
+  // gets no promise of a parameter its tools do not carry.
   'spec-explore': ({ pluginHost, builtinsEnabled, capabilities }) =>
-    buildSpecExploreSubagent(pluginHost, builtinsEnabled, capabilities ? capabilities.has('entities') : true),
+    buildSpecExploreSubagent(
+      pluginHost,
+      builtinsEnabled,
+      capabilities ? capabilities.has('entities') : true,
+      capabilities ? capabilities.has('cross-project-read') : false,
+    ),
   'diff-explore': ({ capabilities }) => (!capabilities || capabilities.has('briefs') ? buildDiffExploreSubagent() : null),
 };
 

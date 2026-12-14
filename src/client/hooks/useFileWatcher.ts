@@ -93,7 +93,7 @@ export function useFileWatcher() {
               if (data.origin === 'external') useFileEventsStore.getState().notifyBriefExternalChange(data.path);
               else batcher.queue(['briefs', 'detail', data.path]);
             } else if (systemKind === 'plans') {
-              batcher.queue(['plans-list']);
+              batcher.queue(['plans']);
               batcher.queue(['plan', 'detail', data.path]);
               batcher.queue(artifactVersionsKey('plan', data.path));
             } else if (systemKind === 'patches') {
@@ -178,7 +178,7 @@ export function useFileWatcher() {
             if (!ownEcho) {
               batcher.queue(['plan', 'detail', data.planPath]);
               batcher.queue(artifactVersionsKey('plan', data.planPath));
-              batcher.queue(['plans-list']);
+              batcher.queue(['plans']);
               batcher.queue(['threads']);
             }
             if (data.threadId) batcher.queue(['plan', 'by-thread', data.threadId]);
@@ -246,7 +246,7 @@ export function useFileWatcher() {
             // the plans list or that plan's detail/versions queries in any
             // OTHER open tab. Mirrors `briefs:changed`, minus the
             // reload-or-confirm dialog flow (plans don't have one).
-            batcher.queue(['plans-list']);
+            batcher.queue(['plans']);
             if (data.path) {
               batcher.queue(['plan', 'detail', data.path]);
               batcher.queue(artifactVersionsKey('plan', data.path));

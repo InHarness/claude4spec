@@ -30,27 +30,17 @@ import type { ContextInvalidation, Root } from '../../shared/types.js';
 import type { AppConfigResponse } from '../../shared/app-config.js';
 import { readPackageVersion } from '../../bin/c4s/package-version.js';
 import type { SkillRegistry } from '../services/skill-registry.js';
-import { resolveAgentPathScope } from '../services/agent-path-scope.js';
-import { baseOnDenyList, resolveAgentExecutionScope, TURN_ARCHITECTURE } from '../services/agent-execution-scope.js';
-import { RootRegistry } from '../roots/registry.js';
 import {
   architectureCapabilities,
-  probePathScope,
   probeToolGating,
-  type PathScopeStrength,
   type ToolGatingStrength,
   type ToolGroup,
 } from '@inharness-ai/agent-adapters';
 import { DIRECT_FILESYSTEM_DENY_GROUPS } from '../services/agent-tool-posture.js';
+import { TURN_ARCHITECTURE } from '../services/agent-execution-scope.js';
 import { hostCapabilityRegistry, projectCapabilitySet, type ProjectCapabilities } from '../project-types/capabilities.js';
 import { contextTypesFor, contextTypeShellRowsFor } from '../services/chat-context.js';
-import { rowKeptGroups, rowsOfRegistry } from '../services/context-types/registry.js';
-import { multiRootViolation, userRootsFor } from '../project-types/resolve.js';
-
-/** 2.1.89 (M61): the user roots the scopes see — none in a project without `pages`. */
-function scopeRoots(c: NormalizedConfig, capabilities?: ProjectCapabilities): Root[] {
-  return capabilities ? userRootsFor(c.roots, capabilities) : c.roots;
-}
+import { multiRootViolation } from '../project-types/resolve.js';
 
 export interface ConfigRouterDeps {
   cwd: string;
@@ -112,14 +102,8 @@ function configResponse(
   inactiveKeys: readonly string[] = [],
   registry?: FieldRegistry,
   capabilities?: ProjectCapabilities,
-  /**
-   * The capability set the path-scope posture (badge, `hardSandbox`) is read
-   * with: the context's own set, or none — never the host's full set, so a
-   * mount without a set reports the ungated roots only, as the turn does.
-   */
-  scopeCapabilities?: ProjectCapabilities,
 ) {
-  const body = baseConfigResponse(c, cwd, skillRegistry, scopeCapabilities);
+  const body = baseConfigResponse(c, cwd, skillRegistry);
   // 2.1.77 (M26 `ournm78e`): the read answers ACTIVE keys only — a key of a
   // capability the project lacks is not returned, even though it lies in the file.
   stripInactiveKeys(body as unknown as Record<string, unknown>, inactiveKeys, registry);
@@ -185,39 +169,6 @@ export function stripInactiveKeys(
 }
 
 /**
- * 2.1.130 (M05 `gb3hn349`, dto `app-config-response`): the project needs the
- * hard sandbox when its turns' base (`cwd`) stands on the deny-list AND at least
- * one row of its context-type registry keeps a built-in group (`rowKeptGroups`,
- * the `Grupy wbudowane` column). A project whose every row keeps none is exempt:
- * its turns switch the sandbox on, but its absence is only a warning. The rule
- * reads the rows' field, never the project's file-access setting or plan mode.
- * Without a capability set the registry is every row, as the turn's is.
- *
- * `refused`: the architecture (static capability) or host (probe) has no hard
- * sandbox, so the turns that need it are refused with SANDBOX_REQUIRED.
- */
-function hardSandboxState(
-  c: NormalizedConfig,
-  cwd: string,
-  capabilities?: ProjectCapabilities,
-): { required: boolean; refused: boolean } {
-  const scope = resolveAgentExecutionScope({ cwd, roots: scopeRoots(c, capabilities), capabilities });
-  const required =
-    baseOnDenyList(scope.disallowedPaths, cwd) &&
-    rowsOfRegistry(capabilities ? contextTypesFor(capabilities) : undefined).some((row) => rowKeptGroups(row).length > 0);
-  if (!required) return { required: false, refused: false };
-  const refused =
-    !architectureCapabilities(TURN_ARCHITECTURE).pathScope ||
-    probePathScope(TURN_ARCHITECTURE, {
-      cwd,
-      allowedPaths: scope.allowedPaths,
-      disallowedPaths: scope.disallowedPaths,
-      architectureConfig: { claude_sandbox: { enabled: true } },
-    }).strength !== 'hard';
-  return { required: true, refused };
-}
-
-/**
  * 2.1.90 (M26 `ournm78e`, dto `app-config-response`): the base body is checked
  * against the response contract — its required fields (`name`, `onboarding`,
  * `$schemaVersion`, `configHash`) are answered in every project type, since no
@@ -231,33 +182,15 @@ function baseConfigResponse(
   c: NormalizedConfig,
   cwd: string,
   skillRegistry: SkillRegistry,
-  capabilities?: ProjectCapabilities,
 ) {
   // 0.2.8 (C23): `readConfig` normalizes every branch below — no `??` here.
   const agentAllowedPaths = c.agent.allowedPaths;
   const agentDisallowedPaths = c.agent.disallowedPaths;
-  // 0.1.103: mirrors agent-turn.ts's exact pathScopeRequested gate — a pure
-  // host-capability + current-config probe (what a turn run right now WOULD
-  // get), not a specific past turn's actual adapter_ready event.
-  const pathScopeRequested = agentAllowedPaths.length > 0 || agentDisallowedPaths.length > 0;
-  // 0.1.130: the resolver also folds in the implicit artifact deny-set (2.1.8: derived from
-  // the root registry). The strength badge deliberately still reflects only the USER's configured
-  // scope (`pathScopeRequested`) — the always-on artifact deny is a separate, unshowable
-  // hard-lock, so 'none' here means "no user scope", not "no enforcement".
-  const pathScopeStrength: PathScopeStrength = pathScopeRequested
-    ? probePathScope('claude-code', {
-        cwd,
-        ...resolveAgentPathScope({
-          cwd,
-          roots: new RootRegistry(scopeRoots(c, capabilities), capabilities ? { capabilities } : {}).list(),
-          allowedPaths: agentAllowedPaths,
-          disallowedPaths: agentDisallowedPaths,
-        }),
-        architectureConfig: { claude_sandbox: { enabled: true } },
-      }).strength
-    : 'none';
-
-  const hardSandbox = hardSandboxState(c, cwd, capabilities);
+  // 2.1.167 (M05 `5xehv8t2`, dto `app-config-response`): no path-scope strength
+  // and no hard-sandbox requirement in the response — nothing enforces the file
+  // scope on system calls, and the #agent card reads the static architecture
+  // capability (`agent.toolGating.pathScope`) instead of a probe.
+  const pathScopeNative = architectureCapabilities(TURN_ARCHITECTURE).pathScope;
 
   /**
    * 0.2.53: one report for the whole project-constant posture. The groups are
@@ -291,6 +224,12 @@ function baseConfigResponse(
           ? 'soft'
           : 'hard') as ToolGatingStrength,
     escapeSurfaces: [...new Set(gatingReports.flatMap((r) => r.escapeSurfaces))],
+    /**
+     * 2.1.167 (M05 `5xehv8t2`, `lr7b5blv`): whether the turn architecture has a
+     * native file scope (permission rules) — the static capability, not a probe.
+     * Feeds the soft-only file-scope badge of the #agent card.
+     */
+    pathScope: pathScopeNative,
   };
 
   return asAppConfigResponse({
@@ -318,26 +257,10 @@ function baseConfigResponse(
       conversationalLanguage: c.agent.conversationalLanguage,
       allowedPaths: agentAllowedPaths,
       disallowedPaths: agentDisallowedPaths,
-      // 0.1.103: real probed runtime enforcement strength for the current
-      // config + host. 'none' when no scope is configured.
-      pathScopeStrength,
-      /**
-       * 2.1.130 (M05 `gb3hn349`, `5xehv8t2`, dto `app-config-response`):
-       * response-only — `true` when the project needs a hard file sandbox for
-       * the agent turns that keep built-in tools (see `hardSandboxState`). Not
-       * accepted by PATCH, like `pathScopeStrength`.
-       */
-      hardSandboxRequired: hardSandbox.required,
-      /**
-       * 2.1.89 (M05 `5xehv8t2`): `required` is `hardSandboxRequired`;
-       * `refused`: this architecture (static capability) or host (probe) has
-       * none, so the turns that need it are refused with SANDBOX_REQUIRED.
-       */
-      hardSandbox,
       disableDirectFilesystemAccess: c.agent.disableDirectFilesystemAccess,
       /**
        * 0.2.53: what the deny-groups will ACTUALLY buy on this host, probed here
-       * for the same reason `pathScopeStrength` is — the package's main entry
+       * because the package's main entry
        * pulls the agent runtime and is not browser-safe, so the client cannot ask
        * for itself.
        *
@@ -404,7 +327,7 @@ export function configRouter(deps: ConfigRouterDeps): Router {
     // Spojne z istniejacym wzorcem SkillResolver (per-query disk read).
     const c = readConfig(cwd);
     const all = fullRegistry();
-    res.json(configResponse(c, cwd, skillRegistry, all.inactiveKeys(capabilities), all, capabilities, deps.capabilities));
+    res.json(configResponse(c, cwd, skillRegistry, all.inactiveKeys(capabilities), all, capabilities));
   });
 
   router.patch('/config', async (req, res, next) => {
@@ -550,7 +473,7 @@ export function configRouter(deps: ConfigRouterDeps): Router {
         deps.onContextConfigChanged?.(activationOnly ? { reason: 'activation-changed' } : undefined);
       }
       res.json({
-        ...configResponse(updated, cwd, skillRegistry, inactive, all, capabilities, deps.capabilities),
+        ...configResponse(updated, cwd, skillRegistry, inactive, all, capabilities),
         ...(warnings.length > 0 ? { warnings } : {}),
       });
     } catch (err) {

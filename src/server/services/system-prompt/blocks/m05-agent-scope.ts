@@ -9,13 +9,16 @@ import { M05_TURN_BLOCKS } from './m05-chat-turn.js';
 
 /**
  * 0.1.90: soft filesystem-scope directive (config.agent.allowedPaths/disallowedPaths).
- * The HARD boundary is enforced natively by the agent-adapters sandbox; this block is the
- * directional guide and the only layer for adapters without a sandbox. ALLOWED lists `cwd`,
+ * (Historical, before 2.1.167: the HARD boundary was enforced natively by the agent-adapters
+ * sandbox and this block was only the directional guide.)
+ * 2.1.167: the sandbox is no longer enabled. This block, together with the permission (deny)
+ * rules derived from it, IS the boundary; nothing enforces it at the system level. ALLOWED lists `cwd`,
  * every root dir (only when outside `cwd`), then the configured `allowedPaths`; DISALLOWED
  * lists the configured `disallowedPaths` (precedence). Empty allowed/disallowed lists are
  * omitted from their line.
  * 0.1.130: `artifactDenyDirs` (always non-empty) adds an unconditional ALWAYS-DISALLOWED
- * line for the C4S artifact dirs — hard-locked at the sandbox level, editable only via the
+ * line for the C4S artifact dirs — blocked by the permission (deny) rules derived from the
+ * scope (not by a sandbox, since 2.1.167), editable only via the
  * MCP tools (plan-tools/brief-tools/entity-tools/release-tools). This makes the block always
  * present; the caller now gates only on `agentPathScope` being set (still non-brief only).
  */
@@ -54,14 +57,15 @@ function buildAgentPathScope(
   const allowed = [cwd, ...rootExtras, ...scope.allowedPaths];
   const lines = [
     `<agent_path_scope>`,
-    `You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.`,
+    `You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.`,
     `  ALLOWED (you may read/write here): ${allowed.join(', ')}`,
   ];
   if (scope.disallowedPaths.length) {
     lines.push(`  DISALLOWED (never read/write here, takes precedence): ${scope.disallowedPaths.join(', ')}`);
   }
   // 0.1.130: unconditional hard-lock on the C4S artifact dirs. Absolute paths; edit ONLY
-  // via the dedicated MCP tools — the built-in FS tools are blocked at the sandbox level.
+  // via the dedicated MCP tools — the built-in FS tools are blocked by the permission (deny)
+  // rules derived from the scope, not by a sandbox (2.1.167).
   lines.push(
     `  ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): ${scope.artifactDenyDirs.join(', ')}`,
   );

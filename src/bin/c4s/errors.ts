@@ -26,9 +26,6 @@ export type CliErrorCode =
   | 'WORKFLOW_THREAD_NO_TURN'
   | 'AGENT_UNAVAILABLE'
   | 'AGENT_ERROR'
-  // 2.1.89 (M05 `lr7b5blv`) — the peer's turn ended with SANDBOX_REQUIRED;
-  // `c4s ask` / `c4s agent` end with that code instead of an answer.
-  | 'SANDBOX_REQUIRED'
   | 'TIMEOUT'
   | 'ABORTED'
   // M31 workspace model — registry-based resolution + per-project URL prefix.

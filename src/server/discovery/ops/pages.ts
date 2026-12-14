@@ -18,6 +18,7 @@ import { DEFAULT_LIMITS, paginate } from '../pagination.js';
 import type { RootSet } from '../roots.js';
 import type {
   GetPageInput,
+  GetPageOptions,
   GetPageResult,
   ListPagesInput,
   ListPagesResult,
@@ -79,8 +80,12 @@ export async function getPage(
   roots: RootSet,
   input: GetPageInput,
   budgetChars = DEFAULT_BUDGET_CHARS,
+  options: GetPageOptions = {},
 ): Promise<GetPageResult> {
   const root = roots.require(input.rootId, 'get_page');
+  const foreign = options.foreignProject;
+  /** 2.1.167 — on a read of another project every proposed call carries its `project`. */
+  const projectArg = foreign === undefined ? '' : `, project: ${JSON.stringify(foreign)}`;
   if (!input.path) {
     throw invalidArgument(
       'get_page requires path',
@@ -95,7 +100,7 @@ export async function getPage(
   if (input.range !== undefined) {
     throw invalidArgument(
       'get_page has no line window (range was removed in 2.1.8): read the page structure with get_page_outline, then fetch the sections you need with get_sections',
-      `get_page_outline({ rootId: "${root.id}", path: "${input.path}" }), then get_sections({ anchors: [...] })`,
+      `get_page_outline({ rootId: "${root.id}", path: "${input.path}"${projectArg} }), then get_sections({ anchors: [...]${projectArg} })`,
     );
   }
 
@@ -195,7 +200,7 @@ export async function getPage(
       `The preamble was cut by the response budget: ${preambleCut.kept} of its ${preambleCut.total} characters came back.`,
     );
   }
-  if (cut.length) messages.push(indexedCutMessage(cut));
+  if (cut.length) messages.push(indexedCutMessage(cut, foreign));
 
   return {
     rootId: root.id,
@@ -244,8 +249,12 @@ function plural(n: number): string {
  * and `get_page` has no line window). The message names every cut anchor; the
  * call it proposes carries at most one batch of them, the most `get_sections`
  * accepts. The write it names closes the loop: `hash` arms `expectedHash`.
+ *
+ * 2.1.167 — on a read of another project (`foreignProject`) the proposed call
+ * carries `project: "<id>"`, and no write is named: that answer has no `hash`
+ * and the caller cannot write there.
  */
-function indexedCutMessage(cut: readonly PageSectionItem[]): string {
+function indexedCutMessage(cut: readonly PageSectionItem[], foreignProject?: string): string {
   const anchors = cut.flatMap((i) => (i.anchor ? [i.anchor] : []));
   const untagged = cut.length - anchors.length;
   const parts: string[] = [];
@@ -253,9 +262,11 @@ function indexedCutMessage(cut: readonly PageSectionItem[]): string {
     const batch = anchors.slice(0, MAX_ANCHORS_PER_CALL).map((a) => `"${a}"`).join(', ');
     parts.push(
       `${plural(anchors.length)} cut by the response budget: ${anchors.join(', ')}. ` +
-        `Fetch ${anchors.length === 1 ? 'it' : 'them'} with get_sections({ anchors: [${batch}] })` +
+        `Fetch ${anchors.length === 1 ? 'it' : 'them'} with get_sections({ anchors: [${batch}]` +
+        (foreignProject === undefined ? '' : `, project: ${JSON.stringify(foreignProject)}`) +
+        ' })' +
         (anchors.length > MAX_ANCHORS_PER_CALL ? ` (at most ${MAX_ANCHORS_PER_CALL} per call)` : '') +
-        '; write with update_sections using this hash as expectedHash.',
+        (foreignProject === undefined ? '; write with update_sections using this hash as expectedHash.' : '.'),
     );
   }
   if (untagged) {

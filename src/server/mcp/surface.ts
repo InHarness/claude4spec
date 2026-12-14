@@ -70,6 +70,7 @@ import {
 import { CONTEXT_TYPE_REGISTRY } from '../services/context-types/registry.js';
 import { poolSelector } from '../services/turn-mcp-servers.js';
 import { createC4sReaderServer, type C4sReaderDeps } from './c4s-reader.js';
+import { EXTERNAL_PROJECT_PARAM_DESCRIPTION } from './tool-contract-text.js';
 import { buildPlanToolsServer } from './plan-tools.js';
 import { buildC4sToolsServer } from './c4s-tools.js';
 import { buildWorkspaceToolsServer } from './workspace-tools.js';
@@ -490,8 +491,10 @@ export type ProjectCallTarget =
   | { ok: false; code: 'PROJECT_NOT_IN_WORKSPACE' | 'PROJECT_BUILD_FAILED'; message: string };
 
 /**
- * The `project` argument every project-scoped tool takes on the workspace-bound
- * mount (M12 `np1dkobs`: there the parameter has NO default).
+ * The `project` argument every project-scoped tool takes on BOTH mount points
+ * (2.1.167, M12 `np1dkobs`): on the project-bound mount it defaults to the
+ * project in the URL, on the workspace-bound one it has NO default. Its text is
+ * the `c4s-reader-*` records' own (`EXTERNAL_PROJECT_PARAM_DESCRIPTION`).
  *
  * Optional at the zod level on purpose: a zod-required argument is refused by
  * the SDK before the handler runs, with its own generic validation error — and
@@ -504,14 +507,8 @@ export type ProjectCallTarget =
  * a plugin's tools may be declared with its own zod 3 — a v4 field injected into
  * such a shape threw out of `registerTool` on the first request.
  */
-const PROJECT_CALL_ARGUMENT = z
-  .string()
-  .optional()
-  .describe('Required on this connection: registry `id` of the project this call addresses, exactly as `list_projects` returns it. Not a name, not a path.');
-const PROJECT_CALL_ARGUMENT_V3 = z3
-  .string()
-  .optional()
-  .describe('Required on this connection: registry `id` of the project this call addresses, exactly as `list_projects` returns it. Not a name, not a path.');
+const PROJECT_CALL_ARGUMENT = z.string().optional().describe(EXTERNAL_PROJECT_PARAM_DESCRIPTION);
+const PROJECT_CALL_ARGUMENT_V3 = z3.string().optional().describe(EXTERNAL_PROJECT_PARAM_DESCRIPTION);
 
 export function projectCallArgumentFor(shape: Record<string, unknown>): unknown {
   const values = Object.values(shape);
@@ -537,10 +534,14 @@ function rawShapeOf(input: Record<string, unknown>): Record<string, unknown> | n
 }
 
 /**
- * Re-render a surface for the workspace-bound mount: every project-scoped tool
- * gets a `project` argument and resolves it PER CALL, so one session can address
+ * Re-render a surface for either mount: every project-scoped tool gets a
+ * `project` argument and resolves it PER CALL, so one session can address
  * different projects on different calls; workspace-scoped tools pass through
- * unchanged and need no project.
+ * unchanged and need no project. The project-bound mount's `resolveTarget`
+ * fills an absent `project` with its URL `:id`; the workspace-bound one has no
+ * default (M12 `np1dkobs`). No admissibility step runs here: the external
+ * channel takes `project` whatever the pinned project's type (M31 `bblc0pf2`
+ * belongs to channel `internal`).
  *
  * The wrapping handler closes over `resolveTarget` only — never over the
  * template's declaration or context — and dispatches to the TARGET project's own
@@ -564,12 +565,21 @@ export function bindProjectPerCall(
     tools.push(bound);
     byName.set(bound.name, bound);
   }
-  return { tools, byName, toolNames: surface.toolNames, scopeByName: surface.scopeByName };
+  // The profile set travels with the surface: the mount refuses a handshake on
+  // it (M12 `ikg2bklu`), and the project-bound mount binds before that check.
+  return {
+    tools,
+    byName,
+    toolNames: surface.toolNames,
+    scopeByName: surface.scopeByName,
+    ...(surface.profiles ? { profiles: surface.profiles } : {}),
+  };
 }
 
 /**
  * The declaration's input with `project` added, in the FORM it was declared in.
- * A raw shape becomes `{ project, ...shape }`. A whole `z.object(...)` is
+ * A raw shape becomes `{ ...shape, project }` — `project` LAST, as the records
+ * list it. A whole `z.object(...)` is
  * EXTENDED rather than flattened to its raw shape: flattening drops the object's
  * own settings — a `.loose()` catchall above all — and the SDK then strips the
  * unknown keys a tool reads on purpose (`release_update` refuses an
@@ -579,9 +589,16 @@ export function bindProjectPerCall(
  * `project` field is built in the schema's own flavour.
  */
 function withProjectArgument(input: Record<string, unknown>, shape: Record<string, unknown>): Record<string, unknown> {
+  // A declaration that already lists THIS `project` — the external one, by its
+  // records' text (the `c4s-reader` read tools, which place it LAST) — keeps its
+  // own schema, order and text as declared. A `project` field of any other
+  // meaning is not taken for it: it is overridden below, visibly in the schema,
+  // since the handler takes `project` off every call either way.
+  const own = shape.project as { description?: unknown } | undefined;
+  if (own && own.description === EXTERNAL_PROJECT_PARAM_DESCRIPTION) return input;
   const v4 = (input as { _zod?: unknown })._zod !== undefined;
   const isSchema = v4 || (input as { _def?: unknown })._def !== undefined;
-  if (!isSchema) return { project: projectCallArgumentFor(shape), ...shape };
+  if (!isSchema) return { ...shape, project: projectCallArgumentFor(shape) };
   const schema = input as {
     extend?: (s: Record<string, unknown>) => unknown;
     safeExtend?: (s: Record<string, unknown>) => unknown;
@@ -589,7 +606,7 @@ function withProjectArgument(input: Record<string, unknown>, shape: Record<strin
   const project = v4 ? PROJECT_CALL_ARGUMENT : PROJECT_CALL_ARGUMENT_V3;
   // v4 `extend` refuses an object carrying refinements; `safeExtend` does not.
   const extend = schema.safeExtend ?? schema.extend;
-  if (typeof extend !== 'function') return { project: projectCallArgumentFor(shape), ...shape };
+  if (typeof extend !== 'function') return { ...shape, project: projectCallArgumentFor(shape) };
   return extend.call(input, { project }) as Record<string, unknown>;
 }
 

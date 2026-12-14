@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CapturedMcpServer } from '../plugin-runtime/index.js';
 import { createC4sReaderServer } from './c4s-reader.js';
-import { GET_PAGE_OUTLINE_RETURN } from './tool-contract-text.js';
+import { EXTERNAL_PROJECT_PARAM_DESCRIPTION, GET_PAGE_OUTLINE_RETURN } from './tool-contract-text.js';
 import { getPage } from '../discovery/ops/pages.js';
 import { PageSource } from '../discovery/page-source.js';
 import { RootSet } from '../discovery/roots.js';
@@ -56,6 +56,18 @@ function find(tools: ListedTool[], name: string): ListedTool {
   return tool!;
 }
 
+/**
+ * 2.1.167 (M12 `np1dkobs`): every `c4s-reader` tool lists `project` LAST, with
+ * the records' own text, optional (its default is the connection's project).
+ */
+function expectProjectLast(tool: ListedTool): void {
+  const keys = Object.keys(tool.inputSchema.properties ?? {});
+  expect(keys[keys.length - 1], tool.name).toBe('project');
+  const project = tool.inputSchema.properties!.project as { type?: string; description?: string };
+  expect(project).toMatchObject({ type: 'string', description: EXTERNAL_PROJECT_PARAM_DESCRIPTION });
+  expect(tool.inputSchema.required ?? []).not.toContain('project');
+}
+
 describe('c4s-reader — the page tools as declared (2.1.8)', () => {
   let tools: ListedTool[];
 
@@ -63,9 +75,10 @@ describe('c4s-reader — the page tools as declared (2.1.8)', () => {
     tools = await listTools(readerServer());
   });
 
-  it('[entity:c4s-reader-overview] overview takes no parameters and lists page roots as { id, name, dir, builtin, pageCount }', () => {
+  it('[entity:c4s-reader-overview] overview takes only project and lists page roots as { id, name, dir, builtin, pageCount }', () => {
     const tool = find(tools, 'overview');
-    expect(params(tool)).toEqual([]);
+    expect(params(tool)).toEqual(['project']);
+    expectProjectLast(tool);
     expect(tool.description).toContain('`{ id, name, dir, builtin, pageCount }`');
     expect(tool.description).toContain('only roots of kind `pages` are addressable');
     expect(tool.description).not.toMatch(/sectionIndexed|referenceValidated/);
@@ -73,7 +86,8 @@ describe('c4s-reader — the page tools as declared (2.1.8)', () => {
 
   it('[entity:c4s-reader-get-page-outline] get_page_outline takes the page key alone, both parts required', () => {
     const tool = find(tools, 'get_page_outline');
-    expect(params(tool)).toEqual(['path', 'rootId']);
+    expect(params(tool)).toEqual(['path', 'project', 'rootId']);
+    expectProjectLast(tool);
     expect(tool.inputSchema.required ?? []).toEqual(expect.arrayContaining(['rootId', 'path']));
     // The refusal is for a root that is unknown or not a page root — no
     // "root without a section index" case is advertised any more.
@@ -84,16 +98,18 @@ describe('c4s-reader — the page tools as declared (2.1.8)', () => {
 
   it('[entity:c4s-reader-get-sections] get_sections takes anchors and includeSubtree, and has only the unknown-anchor item error', () => {
     const tool = find(tools, 'get_sections');
-    expect(params(tool)).toEqual(['anchors', 'includeSubtree']);
+    expect(params(tool)).toEqual(['anchors', 'includeSubtree', 'project']);
+    expectProjectLast(tool);
     expect(tool.inputSchema.required ?? []).toContain('anchors');
     expect(tool.description).toContain('SECTION_NOT_FOUND');
     expect(tool.description).toContain('in its own slot rather than failing the batch');
     expect(tool.description).not.toMatch(/no section index|root without/i);
   });
 
-  it('[entity:c4s-reader-get-page] get_page takes rootId and path — no range', () => {
+  it('[entity:c4s-reader-get-page] get_page takes rootId, path and project — no range', () => {
     const tool = find(tools, 'get_page');
-    expect(params(tool)).toEqual(['path', 'rootId']);
+    expect(params(tool)).toEqual(['path', 'project', 'rootId']);
+    expectProjectLast(tool);
     expect(params(tool)).not.toContain('range');
     expect(tool.description).not.toContain('`range`');
     expect(tool.description).toContain('There is no line window');
@@ -103,8 +119,9 @@ describe('c4s-reader — the page tools as declared (2.1.8)', () => {
   it('[entity:c4s-reader-search-pages] search_pages takes query|regex, the three valves, the mode ladder and paging', () => {
     const tool = find(tools, 'search_pages');
     expect(params(tool)).toEqual(
-      ['anchors', 'context', 'limit', 'mode', 'offset', 'pathExclude', 'pathInclude', 'query', 'regex', 'rootId'].sort(),
+      ['anchors', 'context', 'limit', 'mode', 'offset', 'pathExclude', 'pathInclude', 'project', 'query', 'regex', 'rootId'].sort(),
     );
+    expectProjectLast(tool);
     expect(tool.inputSchema.required ?? []).toEqual([]);
     expect((tool.inputSchema.properties!.mode as { enum?: string[] }).enum).toEqual(['count', 'map', 'hits']);
     // An anchorless hit means a match outside every section — never "a root without an index".
@@ -206,8 +223,9 @@ describe('[entity:c4s-reader-get-field-content] c4s-reader — get_field_content
     expect(tool.description).toBe(
       'The content of ONE content-bearing field of one entity, addressed by (type, slug, field). A content-bearing field is carried by NO generic read — get_entities answers with `has<Field>`, `<field>Bytes` and this operation\'s name — so this is the only way to read one. `describe_types` lists each type\'s `contentFields` with the operation that issues them. A field that is not content-bearing is INVALID_ARGUMENT with the covered fields attached; an unknown slug is ENTITY_NOT_FOUND.',
     );
-    expect(params(tool)).toEqual(['field', 'slug', 'type']);
+    expect(params(tool)).toEqual(['field', 'project', 'slug', 'type']);
     expect([...(tool.inputSchema.required ?? [])].sort()).toEqual(['field', 'slug', 'type']);
+    expectProjectLast(tool);
     const props = tool.inputSchema.properties as Record<string, { type?: string; description?: string }>;
     expect(props.type).toMatchObject({ type: 'string', description: 'Entity type' });
     expect(props.slug).toMatchObject({ type: 'string', description: 'Entity slug' });

@@ -44,7 +44,6 @@ const CONFIG = {
     allowedPaths: [],
     disallowedPaths: [],
     disableDirectFilesystemAccess: true,
-    pathScopeStrength: 'none',
   },
   $schemaVersion: 4,
   configHash: 'h',

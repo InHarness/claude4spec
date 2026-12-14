@@ -38,8 +38,7 @@ export interface AppConfigResponse {
     allowedPaths: string[];
     disallowedPaths: string[];
     disableDirectFilesystemAccess: boolean;
-    /** Response-only: probed sandbox strength. */
-    pathScopeStrength: 'none' | 'hard' | 'soft';
+    // 2.1.167 (M05 `5xehv8t2`): no `pathScopeStrength`, no `hardSandboxRequired`.
   };
   // 2.1.158 (M28): no `git` — git sync has no settings.
   /** Derived from `config.onboardingCompleted`. */

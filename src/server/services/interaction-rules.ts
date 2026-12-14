@@ -45,7 +45,7 @@ Scope:
   - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.
   - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.
   - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.
-  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.
+  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.
   - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.
   - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.
 
@@ -138,6 +138,18 @@ Turn invariant:
 
 No chaining:
   - You are a leaf. A peer answering a consultation does NOT consult a further peer — answer from what you have, or say you cannot.`;
+
+/**
+ * 2.1.167 (M11 `onjle434`, `yc1hokya`) — added to the `ask` body only in a
+ * project whose type has `cross-project-read`: the consultation may read another
+ * project of the workspace with the read tools' `project`, and an answer built on
+ * such a read names that project next to what it took from it. Reading is not a
+ * consultation of a further peer, so the no-chaining rule does not cover it.
+ * Without the capability the body is the template, unchanged.
+ */
+export const ASK_CROSS_PROJECT_READ_RULES = `Reading other projects:
+  - You may READ another project of this workspace with the read tools, passing its \`id\` as \`project\`. This is a read, not a consultation of a further peer: the no-chaining rule does not cover it.
+  - An answer built on such a read names that project next to what it took from it, so the asker can tell the contract of THIS specification from the content of another project.`;
 
 /**
  * 2.1.89 — M62 `z88ybqlk` / `m62l16ic`: the code-reading assistant. The body of
@@ -255,8 +267,16 @@ Turn invariant:
  * `brief_implementation` thread has one body for every node, so nothing is
  * filled from the thread's pin.
  */
-export function interactionRulesForTurn(contextType: ChatContextType): string {
-  return INTERACTION_RULES[contextType];
+export function interactionRulesForTurn(
+  contextType: ChatContextType,
+  /** 2.1.167 (M11 `yc1hokya`): the project's capability set; only `cross-project-read` is read. */
+  capabilities?: { has(name: string): boolean },
+): string {
+  const rules = INTERACTION_RULES[contextType];
+  if (contextType === 'ask' && capabilities?.has('cross-project-read')) {
+    return `${rules}\n\n${ASK_CROSS_PROJECT_READ_RULES}`;
+  }
+  return rules;
 }
 
 /**

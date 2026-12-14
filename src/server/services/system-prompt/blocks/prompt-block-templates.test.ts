@@ -655,7 +655,7 @@ const CODEBASE_CHAT_RECORD = [
   "  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.",
   "  - \"Another branch\" means reading from that ref. You never switch branches; a person does that in the sidebar.",
   "  - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.",
-  "  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.",
+  "  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.",
   "  - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.",
   "  - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.",
   "",

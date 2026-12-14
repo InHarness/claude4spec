@@ -1104,9 +1104,28 @@ export function declaredParams(tool: DeclaredTool): ReadToolRecord['params'] {
 }
 
 /**
+ * 2.1.167 (M12 `np1dkobs`) — the parameter every `c4s-reader-*` record lists
+ * LAST, worded as the records word it. Copied from the records, like the rest
+ * of this file.
+ */
+export const C4S_READER_PROJECT_PARAM: ReadToolRecord['params'][number] = {
+  name: 'project',
+  type: 'string',
+  required: false,
+  description:
+    'Id of a workspace project, as list_projects returns it; defaults to the project in the connection address and is required on the workspace connection. Naming another project reads that project.',
+};
+
+/** The record's parameters as of the latest release: a `c4s-reader` record gains `project`, last. */
+export function recordParams(record: ReadToolRecord): ReadToolRecord['params'] {
+  return record.server === 'c4s-reader' ? [...record.params, C4S_READER_PROJECT_PARAM] : record.params;
+}
+
+/**
  * The registered tool matches its record: name, description verbatim, the
  * parameter set with each one's type, requiredness and description, and no
- * declared hint (every hint of these records is empty).
+ * declared hint (every hint of these records is empty). A `c4s-reader` tool
+ * also declares `project` as its LAST parameter (2.1.167).
  */
 export function expectToolMatchesRecord(tool: DeclaredTool | undefined, slug: string): void {
   const record = READ_TOOL_RECORDS[slug];
@@ -1115,7 +1134,9 @@ export function expectToolMatchesRecord(tool: DeclaredTool | undefined, slug: st
   expect(tool!.name).toBe(record!.name);
   expect(tool!.description).toBe(record!.description);
   const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
-  expect([...declaredParams(tool!)].sort(byName)).toEqual([...record!.params].sort(byName));
+  const declared = declaredParams(tool!);
+  expect([...declared].sort(byName)).toEqual([...recordParams(record!)].sort(byName));
+  if (record!.server === 'c4s-reader') expect(declared[declared.length - 1]?.name).toBe('project');
   for (const hint of Object.values(record!.hints)) expect(hint).toBeNull();
   expect(tool!.annotations ?? {}).toEqual({});
 }

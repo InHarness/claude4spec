@@ -88,7 +88,7 @@ describe('resolveAgentToolPolicy', () => {
     }
   });
 
-  it('[ac:ac-przy-aktywnym-agent-disabledirectfile] with the flag on, the hard sandbox still carries the scope from agent.allowedPaths', () => {
+  it('2.1.167 (M05 `qf9ef1jb`): with the flag on, the scope from agent.allowedPaths still rides to the adapter, and no hard sandbox is switched on', () => {
     const extra = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-tool-policy-extra-')));
     try {
       writeConfig({ agent: { disableDirectFilesystemAccess: true, allowedPaths: [extra] } });
@@ -96,7 +96,7 @@ describe('resolveAgentToolPolicy', () => {
       for (const g of DIRECT_FILESYSTEM_DENY_GROUPS) expect(policy.keepToolGroups).not.toContain(g);
 
       const scope = resolveAgentExecutionScope({ cwd, roots: [], capabilities: undefined });
-      expect(scope.claudeSandbox.enabled).toBe(true);
+      expect((scope.claudeSandbox as { enabled?: unknown }).enabled).toBeUndefined();
       expect(scope.allowedPaths).toContain(extra);
       expect(scope.claudeSandbox.filesystem.allowWrite).toContain(extra);
       expect(scope.claudeSandbox.filesystem.denyRead).toEqual(scope.disallowedPaths);

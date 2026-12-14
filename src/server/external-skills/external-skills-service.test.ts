@@ -166,9 +166,21 @@ describe('c4s-brief-implementer loop (0.2.96 verbs)', () => {
  * specification release is wrong; unfinished or out-of-scope work, and what
  * the code has not done yet, is not a patch.
  */
-describe('what is not a patch (2.1.149)', () => {
-  it('[ac:ac-tresc-skilla-c4s-brief-implementer-mo] the c4s-brief-implementer body says unfinished or out-of-scope work is not a patch', () => {
-    const body = renderBriefImplementerSkill(CODEBASE_CTX);
+describe('what is not a patch (2.1.149, checked on the rendered SKILL.md files since 2.1.167)', () => {
+  // 2.1.167 (M22 `m22krit0`): the AC are checked on what reaches the user — the
+  // SKILL.md files the bundle writes to disk — not on the renderer's template.
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-skills-ac-'));
+    writeFileSet(dir, buildExternalSkillsBundle(CODEBASE_CTX));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const renderedSkill = (dirName: string): string => fs.readFileSync(path.join(dir, dirName, 'SKILL.md'), 'utf8');
+
+  it('[ac:ac-tresc-skilla-c4s-brief-implementer-mo] the rendered c4s-brief-implementer/SKILL.md says unfinished or out-of-scope work is not a patch', () => {
+    const body = renderedSkill('c4s-brief-implementer');
     const start = body.indexOf('### 4. Feedback loop (patches)');
     const end = body.indexOf('### 5.', start);
     expect(start).toBeGreaterThan(-1);
@@ -181,9 +193,10 @@ describe('what is not a patch (2.1.149)', () => {
     expect(body).not.toContain('diverge from reality');
   });
 
-  it('[ac:ac-tresc-skilla-c4s-spec-reader-mowi-ze] the c4s-spec-reader body says what the code has not done yet is not a patch', () => {
-    const section = renderedSections(renderSpecReaderSkill(FIXTURE_CTX)).get('## Reporting a deviation') ?? '';
+  it('[ac:ac-tresc-skilla-c4s-spec-reader-mowi-ze] the rendered c4s-spec-reader/SKILL.md says a divergence where the code has not caught up with the specification is not a patch', () => {
+    const section = renderedSections(renderedSkill('c4s-spec-reader')).get('## Reporting a deviation') ?? '';
     expect(section).toContain('Something the code simply has not done yet is not a patch:');
+    expect(section).toContain('c4s create-patch');
     expect(section).not.toContain('disagrees with reality');
   });
 });

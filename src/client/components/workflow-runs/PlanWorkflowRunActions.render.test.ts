@@ -24,7 +24,7 @@ import type { WorkflowInputRunRow, WorkflowRunListRow, WorkflowRunsListResponse 
 import { useChatStore } from '../../state/chat.js';
 import { workspaceNavigation, workspaceRunHref } from '../../lib/workspace-shadows.js';
 import { PlanWorkflowRunBadges, planWorkflowInput } from './PlanWorkflowRunActions.js';
-import { useRunWorkflow } from './RunWorkflowAction.js';
+import { pickArtifactRun, runIdOrderedAt, useRunWorkflow } from './RunWorkflowAction.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -56,18 +56,18 @@ const wfRow = (id: string, state: WorkflowRunListRow['state'], threadId?: string
   id,
   workflowProject: 'wf-plans',
   input: PLAN_INPUT(path),
+  createdAt: '2026-11-30T10:00:00.000Z',
   state,
   commitCount: 1,
   ...(threadId ? { threadId } : {}),
 });
 
-const runRow = (runId: string, state: string, createdAt: string, outcome?: string, path = 'rollout.md'): WorkflowInputRunRow => ({
+const runRow = (runId: string, state: string, outcome?: string, path = 'rollout.md'): WorkflowInputRunRow => ({
   runId,
   input: PLAN_INPUT(path),
   host: { hostId: 'h_a', id: 'a', name: 'name-a' },
   state,
   ...(outcome ? { outcome } : {}),
-  createdAt,
 });
 
 beforeEach(() => {
@@ -211,10 +211,11 @@ describe('plan page — the badge of the plan\'s last run and `Cancel` (M66 k4f5
     const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
     list = {
       ...list,
+      // The list gives the Runs newest first.
       runs: [
-        runRow('01jrunold', 'finished', '2026-11-30T09:00:00Z', 'failed'),
-        runRow('01jrunnew', 'finished', '2026-11-30T10:00:00Z', 'done'),
-        runRow('01jrunother', 'queued', '2026-11-30T11:00:00Z', undefined, 'other.md'),
+        runRow('01jrunother', 'queued', undefined, 'other.md'),
+        runRow('01jrunnew', 'finished', 'done'),
+        runRow('01jrunold', 'finished', 'failed'),
       ],
     };
     await render();
@@ -226,7 +227,7 @@ describe('plan page — the badge of the plan\'s last run and `Cancel` (M66 k4f5
   });
 
   it('[ac:ac-ekran-planu-ma-akcje-cancel-gdy-remot] a Remote Run that is not final has `Cancel`, which posts the cancel route and re-reads the list', async () => {
-    list = { ...list, runs: [runRow('01jrunnew', 'running', '2026-11-30T10:00:00Z')] };
+    list = { ...list, runs: [runRow('01jrunnew', 'running')] };
     await render();
     expect(cancelButton()!.textContent?.trim()).toBe('Cancel');
     const before = listReads;
@@ -240,16 +241,82 @@ describe('plan page — the badge of the plan\'s last run and `Cancel` (M66 k4f5
   });
 
   it('[section:k4f5501k] a Remote Run in the unknown state has no `Cancel`; a refused `Cancel` is a toast with the route\'s message', async () => {
-    list = { ...list, runs: [runRow('01jrunu', 'unknown', '2026-11-30T10:00:00Z')] };
+    list = { ...list, runs: [runRow('01jrunu', 'unknown')] };
     await render();
     expect(cancelButton()).toBeNull();
 
     act(() => root.unmount());
     root = createRoot(host);
-    list = { ...list, runs: [runRow('01jrunnew', 'running', '2026-11-30T10:00:00Z')] };
+    list = { ...list, runs: [runRow('01jrunnew', 'running')] };
     cancelAnswer = { status: 500, body: { error: { code: 'RUN_HOST_UNREACHABLE', message: 'the runner host does not answer' } } };
     await render();
     await click(cancelButton());
     expect(toasts).toEqual([expect.objectContaining({ variant: 'error', message: 'the runner host does not answer' })]);
+  });
+});
+
+/** A runId as the master mints it: a lower-case ULID whose first 10 characters encode `iso`. */
+function ulidAt(iso: string): string {
+  const crockford = '0123456789abcdefghjkmnpqrstvwxyz';
+  let t = Date.parse(iso);
+  let time = '';
+  for (let i = 0; i < 10; i++) {
+    time = crockford[t % 32] + time;
+    t = Math.floor(t / 32);
+  }
+  return `${time}0000000000000000`;
+}
+
+describe('plan page — one badge, the run with the latest start (M66 nw105qb4)', () => {
+  it('[section:nw105qb4] the runId of a Remote Run encodes the moment it was ordered', () => {
+    expect(runIdOrderedAt(ulidAt('2026-11-30T10:00:00.000Z'))).toBe(Date.parse('2026-11-30T10:00:00.000Z'));
+    expect(runIdOrderedAt('01jrunnew')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-artefaktu-z-przebiegiem-lokaln] [ac:ac-badge-pokazuje-przebieg-artefaktu-o-n] with a local run and a Remote Run, one badge shows — the Remote Run ordered later', async () => {
+    list = {
+      ...list,
+      data: [wfRow('rollout', 'done', 'wf-1')],
+      runs: [runRow(ulidAt('2026-11-30T11:00:00.000Z'), 'running')],
+      total: 1,
+    };
+    await render();
+    expect(remoteBadge()).toBeTruthy();
+    expect(localBadge()).toBeNull();
+  });
+
+  it('[ac:ac-badge-pokazuje-przebieg-artefaktu-o-n] the local run started later shows instead of the Remote Run', async () => {
+    list = {
+      ...list,
+      data: [wfRow('rollout', 'waiting', 'wf-1')],
+      runs: [runRow(ulidAt('2026-11-30T09:00:00.000Z'), 'finished', 'done')],
+      total: 1,
+    };
+    await render();
+    expect(localBadge()!.getAttribute('data-plan-workflow-run-badge')).toBe('waiting');
+    expect(remoteBadge()).toBeNull();
+  });
+
+  it('[section:nw105qb4] a tie goes to the Remote Run', () => {
+    const local = wfRow('rollout', 'done');
+    const remote = runRow(ulidAt(local.createdAt), 'finished', 'done');
+    expect(pickArtifactRun(local, remote)).toEqual({ kind: 'remote', run: remote });
+  });
+
+  it('[ac:ac-badge-wiersza-artefaktu-ktorego-najpo] [ac:ac-klikniecie-badge-a-przebiegu-lokalneg] the local run an accepted Remote Run brought shows its own state; without a workflow thread a click opens nothing', async () => {
+    const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
+    list = {
+      ...list,
+      data: [{ ...wfRow('rollout', 'done'), createdAt: '2026-11-30T10:00:05.000Z' }],
+      runs: [runRow(ulidAt('2026-11-30T10:00:00.000Z'), 'finished', 'done')],
+      total: 1,
+    };
+    await render();
+    expect(remoteBadge()).toBeNull();
+    expect(localBadge()!.getAttribute('data-plan-workflow-run-badge')).toBe('done');
+    await click(localBadge());
+    expect(assign).not.toHaveBeenCalled();
+    expect(useChatStore.getState().chatThreadId).toBeNull();
+    expect(useChatStore.getState().chatOpen).toBe(false);
   });
 });

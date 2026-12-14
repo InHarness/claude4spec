@@ -783,12 +783,13 @@ describe('M31 — the release of another project\'s context for one call (2.1.95
     // The last queued projects released first, again and again: a request to them would move them to the front.
     const calls: string[] = [];
     for (const id of ['d', 'c', 'd']) {
-      expect(h.cache.releaseContext(id)).toEqual({ state: 'queued' });
+      // 2.1.167: a queued project is refused with `building` — the queue and the build are one refusal state.
+      expect(h.cache.releaseContext(id)).toEqual({ state: 'building' });
       const out = await h.cache.withReleasedContext(id, async (ctx) => {
         calls.push(ctx.projectId);
         return 1;
       });
-      expect(out).toEqual({ state: 'queued' });
+      expect(out).toEqual({ state: 'building' });
     }
     expect(h.cache.releaseContext('a')).toEqual({ state: 'building' });
     await flush();
@@ -798,7 +799,8 @@ describe('M31 — the release of another project\'s context for one call (2.1.95
     // A ready context is handed out at once.
     expect(h.cache.releaseContext('a')).toEqual({ state: 'ready', context: a });
     expect(await h.cache.withReleasedContext('a', async (ctx) => ctx.projectId)).toEqual({ state: 'ready', value: 'a' });
-    expect(h.cache.releaseContext('d')).toEqual({ state: 'queued' });
+    expect(h.cache.releaseContext('d')).toEqual({ state: 'building' });
+    expect(h.cache.peekStates().get('d')).toBe('queued');
     await h.finish('b');
     await h.finish('c');
     expect(h.started).toEqual(['a', 'b', 'c', 'd']);
@@ -860,6 +862,8 @@ describe('M31 — the release of another project\'s context for one call (2.1.95
     // The call is told: its signal is aborted with the same error.
     expect(signal?.aborted).toBe(true);
     expect(signal?.reason).toBeInstanceOf(ProjectContextReleasedError);
+    // 2.1.167: the error stands for the release's refusal state `disposed`.
+    await expect(call).rejects.toMatchObject({ state: 'disposed', projectId: 's' });
     await expect(call).rejects.toThrow(/project 's' was released during the call/);
     expect(s.dispose).toHaveBeenCalledTimes(1);
     // A result arriving after the release is dropped — the caller already has its error.
@@ -876,5 +880,18 @@ describe('M31 — the release of another project\'s context for one call (2.1.95
     // A call whose context stays in service ends normally.
     const s2 = await h.finish('s');
     expect(await h.cache.withReleasedContext('s', async (ctx) => (ctx === s2 ? 'ok' : 'stale'))).toEqual({ state: 'ready', value: 'ok' });
+  });
+
+  it('[ac:ac-wydanie-kontekstu-innego-projektu-poz] [section:bblc0pf2] a release outside the `project-addressing` path runs no admissibility step: a ready project is handed out whatever its type and capabilities', async () => {
+    const h = harness();
+    // Records of a type without `pages` or `entities`, and of no known type at all — the release reads neither.
+    const codebase: ProjectRecord = { ...record('c'), projectType: 'codebase' } as ProjectRecord;
+    const unknown: ProjectRecord = { ...record('u'), projectType: 'no-such-type' } as ProjectRecord;
+    h.cache.start([codebase, unknown]);
+    await flush();
+    const c = await h.finish('c');
+    const u = await h.finish('u');
+    expect(h.cache.releaseContext('c')).toEqual({ state: 'ready', context: c });
+    expect(await h.cache.withReleasedContext('u', async (ctx) => ctx === u)).toEqual({ state: 'ready', value: true });
   });
 });

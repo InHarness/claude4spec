@@ -64,6 +64,7 @@ import { bindingAddress } from './artifact-registry.js';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
 import { ConflictError } from './brief.js';
 import { hashContent, toIso } from './artifact-content.js';
+import { toIsoMs } from '../serialization/system-fields.js';
 import { anchorDelta, sectionDigests, sectionRanges } from './section-text.js';
 import { attributeDropped, type BatchElementOutcome } from './section-batch.js';
 import {
@@ -469,16 +470,35 @@ export class PlanService {
    * run on every list call — 2N wasted queries for N plans on every page load
    * / search keystroke. Pass `true` for a caller that actually needs them.
    *
-   * 2.1.18 (M10 `ww4lujgo` / `m10mcp00`) — `order` picks one of the two orders
-   * this function serves. `'updated'` (default) is the `/plans` page's: the most
-   * recently changed plan first (`ac-planservice-listplans-search-limit`), so the
-   * page and its REST stay as they were. `'created'` is the `list_plans`
-   * operation's: `created_at` ascending — immutable in the plan's frontmatter
-   * (`q1txzrf0`), so a window over it is stable — tie by `path`, see
-   * {@link comparePlanCreationOrder}.
+   * 2.1.167 (M10 `1907ew84`) — `order` picks one of the two orders this
+   * function serves, both declared outright:
+   *   - `'created'` (DEFAULT): `created_at` ascending — immutable in the plan's
+   *     frontmatter (`q1txzrf0`), so a window over it is stable — tie by
+   *     `path`, see {@link comparePlanCreationOrder};
+   *   - `'updated'`: `updatedAt` descending, tie by `path`, see
+   *     {@link comparePlanUpdateOrder}. It compares INSTANTS, not strings: the
+   *     version axis and the frontmatter write `updatedAt` differently.
+   * Which one a caller uses is its channel's declaration.
+   *
+   * `search` matches a case-insensitive substring of the title or the path;
+   * `applied` filters on the flag the row carries (a plan with no key counts
+   * as `false`). `updatedAt` is the time of the plan file's last version, or
+   * the frontmatter's `created_at` when there is none — a header-only change
+   * (`applied`, `title`) adds no version and so does not move the plan.
+   *
+   * `limit` / `offset` cut a window over the ordered, filtered list; omitted,
+   * the whole list is returned (callers that answer with `total` window it
+   * themselves).
    */
   listPlans(
-    opts: { search?: string; applied?: boolean; includeThreadInfo?: boolean; order?: 'updated' | 'created' } = {},
+    opts: {
+      search?: string;
+      applied?: boolean;
+      includeThreadInfo?: boolean;
+      order?: 'updated' | 'created';
+      limit?: number;
+      offset?: number;
+    } = {},
   ): PlanListItem[] {
     const records = this.deps.frontmatterIndexer.findByFrontmatterType('plan', { rootId: this.rootId });
     const search = opts.search?.trim().toLowerCase();
@@ -491,21 +511,26 @@ export class PlanService {
       }
       // A plan with no `applied` key counts as `false` — the filter reads the
       // indexer's frontmatter, so no file is opened per row.
-      if (opts.applied !== undefined && opts.applied !== (fm.applied === true)) continue;
+      const applied = fm.applied === true;
+      if (opts.applied !== undefined && opts.applied !== applied) continue;
       const lastVersion = this.deps.pageVersions.getLatestForPath(rec.path, undefined, this.rootId);
       out.push({
         path: rec.path,
         title,
+        applied,
         threadCount: opts.includeThreadInfo ? this.deps.chatService.threadCountForPlan(rec.path) : 0,
         lastThreadId: opts.includeThreadInfo ? this.deps.chatService.findLastThreadIdForPlan(rec.path) : null,
-        updatedAt: lastVersion?.createdAt ?? toIso(fm.created_at),
+        // Normalized to one ISO shape: `file_version.created_at` is SQLite's
+        // zone-less `YYYY-MM-DD HH:MM:SS` (UTC), the frontmatter is ISO `…Z`.
+        updatedAt: toIsoMs(lastVersion?.createdAt) ?? toIsoMs(toIso(fm.created_at)) ?? toIso(fm.created_at),
         frontmatter: fm,
         hash: lastVersion ? hashContent(lastVersion.data.content) : '',
       });
     }
-    if (opts.order === 'created') return out.sort(comparePlanCreationOrder);
-    out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    return out;
+    out.sort(opts.order === 'updated' ? comparePlanUpdateOrder : comparePlanCreationOrder);
+    if (opts.limit === undefined && opts.offset === undefined) return out;
+    const offset = Math.max(0, opts.offset ?? 0);
+    return opts.limit === undefined ? out.slice(offset) : out.slice(offset, offset + Math.max(0, opts.limit));
   }
 
   findLastThreadIdForPlan(planPath: string): string | null {
@@ -1131,6 +1156,35 @@ export function comparePlanCreationOrder(
   if (aDated !== bDated) return aDated ? -1 : 1;
   if (aDated && bDated && ta !== tb) return ta - tb;
   return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+}
+
+/**
+ * 2.1.167 (M10 `1907ew84`) — the `updated` order: `updatedAt` descending,
+ * ties by `path`. Compares instants, not the text: a `file_version` timestamp
+ * and a frontmatter `created_at` are written differently, so a string compare
+ * would misorder them. A row with no parseable `updatedAt` sorts last.
+ */
+export function comparePlanUpdateOrder(
+  a: { path: string; updatedAt: string },
+  b: { path: string; updatedAt: string },
+): number {
+  const ta = instantTime(a.updatedAt);
+  const tb = instantTime(b.updatedAt);
+  const aDated = !Number.isNaN(ta);
+  const bDated = !Number.isNaN(tb);
+  if (aDated !== bDated) return aDated ? -1 : 1;
+  if (aDated && bDated && ta !== tb) return tb - ta;
+  return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+}
+
+/**
+ * A timestamp as epoch ms, read as UTC whatever its shape: SQLite's zone-less
+ * `YYYY-MM-DD HH:MM:SS` (the version axis) gets its `Z` before parsing, so it
+ * is never read as host-local time. NaN when unparseable.
+ */
+function instantTime(v: unknown): number {
+  const iso = toIsoMs(toIso(v));
+  return iso === null ? Number.NaN : Date.parse(iso);
 }
 
 /** `created_at` as epoch ms — gray-matter hands an unquoted timestamp over as a `Date`. */

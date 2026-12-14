@@ -380,11 +380,12 @@ describe('thread load (F5 / switch)', () => {
 });
 
 /**
- * 2.1.89 (M53 `ie5g78h8`): a turn closed with `SANDBOX_REQUIRED` hands the
- * composer its own message, not a generic turn error; the next send clears it.
+ * 2.1.167 (M53 `ie5g78h8`, M05 `lr7b5blv`): `SANDBOX_REQUIRED` is gone. A
+ * sandbox-degradation warning stays a warning in the transcript, the turn goes
+ * on, and the composer has no hard-sandbox message to show.
  */
-describe('the composer message of a SANDBOX_REQUIRED turn (2.1.89)', () => {
-  it('[ac:ac-tura-zakonczona-bledem-sandbox-requir] a turn the host ended with SANDBOX_REQUIRED gives the composer "This conversation needs a hard file sandbox (seatbelt or bubblewrap) to run its agent."', async () => {
+describe('no SANDBOX_REQUIRED composer message (2.1.167)', () => {
+  it('a sandbox-degradation warning renders in the stream, raises no error toast and leaves no composer message', async () => {
     const toastSpy = vi.spyOn(toast, 'error');
     const turn = sse();
     routes[CHAT_ENDPOINTS.chat] = () => stream(turn);
@@ -396,73 +397,31 @@ describe('the composer message of a SANDBOX_REQUIRED turn (2.1.89)', () => {
     await emit(turn, 'connected', { requestId: 'r1', threadId: 't1' });
     await emit(turn, 'turn_start', turnStart);
     await emit(turn, 'warning', { message: 'claude-code: … filesystem path scope degraded hard→soft.' });
-    await emit(turn, 'error', { code: 'SANDBOX_REQUIRED', error: 'This conversation needs a hard file sandbox (seatbelt or bubblewrap) to run its agent. The sandbox degraded during the turn.' });
+    await emit(turn, 'text_delta', { text: 'answer', isSubagent: false });
+    await emit(turn, 'result', { output: 'answer', usage: { inputTokens: 10, outputTokens: 5 }, contextSize: 15 });
     await emit(turn, 'done', {});
 
-    expect(hook.composerNotice).toBe('This conversation needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.');
-    // Its own message instead of the generic turn-error toast.
+    const last = hook.messages[hook.messages.length - 1]!;
+    const warning = last.blocks.find(
+      (b): b is Extract<UIContentBlock, { type: 'toolUse' }> => b.type === 'toolUse' && b.toolName === WARNING_TOOL_NAME,
+    );
+    expect(warning).toBeDefined();
     expect(toastSpy).not.toHaveBeenCalled();
-    toastSpy.mockRestore();
-
-    // Another turn retires it.
-    const next = sse();
-    routes[CHAT_ENDPOINTS.chat] = () => stream(next);
-    await act(async () => {
-      void hook.sendMessage('again');
-      await flush();
-    });
-    expect(hook.composerNotice).toBeNull();
-  });
-
-  it('[ac:ac-tura-zakonczona-bledem-sandbox-requir] a turn refused BEFORE its stream opened (400 SANDBOX_REQUIRED) gives the composer the sandbox message, not the generic turn-error toast', async () => {
-    const toastSpy = vi.spyOn(toast, 'error');
-    const refusalBody = {
-      error: { code: 'SANDBOX_REQUIRED', message: 'This conversation needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.' },
-    };
-    // The host's answer to POST /api/chat as `restError` shapes it, before any SSE.
-    const refused = () => ({ ...json(refusalBody, 400), clone: () => json(refusalBody, 400) });
-    routes[CHAT_ENDPOINTS.chat] = refused;
-    const stubbedFetch = globalThis.fetch;
-    await mount(baseOpts());
-    await act(async () => {
-      await hook.sendMessage('hello');
-      await flush();
-    });
-
-    expect(calls.some((c) => c.url === CHAT_ENDPOINTS.chat && c.init?.method === 'POST')).toBe(true);
-    expect(hook.composerNotice).toBe('This conversation needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.');
-    // Not the generic "Chat stream disconnected: [object Object]" toast.
-    expect(toastSpy).not.toHaveBeenCalled();
-    expect(hook.isStreaming).toBe(false);
-    // The fetch the hook wrapped for that call is back in place.
-    expect(globalThis.fetch).toBe(stubbedFetch);
+    expect('composerNotice' in hook).toBe(false);
     toastSpy.mockRestore();
   });
 
-  it('[ac:ac-tura-zakonczona-bledem-sandbox-requir] a pre-stream refusal with another code keeps the generic error toast and no sandbox message', async () => {
+  it('a pre-stream refusal keeps the generic error toast', async () => {
     const toastSpy = vi.spyOn(toast, 'error');
     const body = { error: { code: 'VALIDATION', message: 'prompt or annotations required' } };
-    routes[CHAT_ENDPOINTS.chat] = () => ({ ...json(body, 400), clone: () => json(body, 400) });
+    routes[CHAT_ENDPOINTS.chat] = () => json(body, 400);
     await mount(baseOpts());
     await act(async () => {
       await hook.sendMessage('hello');
       await flush();
     });
-    expect(hook.composerNotice).toBeNull();
     expect(toastSpy).toHaveBeenCalledTimes(1);
+    expect('composerNotice' in hook).toBe(false);
     toastSpy.mockRestore();
-  });
-
-  it('[ac:ac-tura-zakonczona-bledem-sandbox-requir] another terminal error leaves the composer without the sandbox message', async () => {
-    const turn = sse();
-    routes[CHAT_ENDPOINTS.chat] = () => stream(turn);
-    await mount(baseOpts());
-    await act(async () => {
-      void hook.sendMessage('hello');
-      await flush();
-    });
-    await emit(turn, 'connected', { requestId: 'r1', threadId: 't1' });
-    await emit(turn, 'error', { code: 'AGENT_ERROR', error: 'boom' });
-    expect(hook.composerNotice).toBeNull();
   });
 });

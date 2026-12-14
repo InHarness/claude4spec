@@ -21,6 +21,7 @@ import { createReferenceToolsServer, type ReferenceToolsDeps } from './reference
 import { DiscoveryError } from '../discovery/errors.js';
 import { READ_TOOL_RECORDS } from '../../../tests/helpers/read-tool-records.js';
 import { MCP_CONFIG_SERVER_KEY } from './mcp-config.js';
+import { EXTERNAL_PROJECT_PARAM_DESCRIPTION } from './tool-contract-text.js';
 import { profileFromRequest } from './http-mount.js';
 import type { McpServerFactory } from '../../shared/plugin-host/mcp.js';
 import { z } from 'zod';
@@ -792,7 +793,8 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
       // The c4s-reader declaration — the record's description — not the
       // entity-tools one composed after it.
       expect(decl!.description, profile).toMatch(/^The content of ONE content-bearing field of one entity, addressed by \(type, slug, field\)\./);
-      expect(Object.keys(decl!.inputSchema).sort()).toEqual(['field', 'slug', 'type']);
+      // 2.1.167 (M12 `np1dkobs`): `project` is the record's LAST parameter.
+      expect(Object.keys(decl!.inputSchema)).toEqual(['type', 'slug', 'field', 'project']);
       // No tool generated per type for content: every content tool on the surface
       // is the one generic name.
       expect(surface.toolNames.filter((n) => /content/.test(n)), profile).toEqual(['get_field_content']);
@@ -1080,6 +1082,27 @@ describe('bindProjectPerCall — every input form the SDK accepts', () => {
     ['v3 z.object', z3.object({ slug: z3.string() }) as unknown as Record<string, unknown>],
     ['empty shape', {}],
   ];
+  /**
+   * 2.1.167 (M12 `np1dkobs`): `project` joins a declaration LAST — the order the
+   * `c4s-reader-*` records list it in — with the records' own text.
+   */
+  for (const [label, input] of forms) {
+    it(`[entity:c4s-reader-overview] ${label}: \`project\` is the LAST field, with the records' text`, () => {
+      const bound = bindProjectPerCall(surfaceOf(input), async () => ({ ok: false, code: 'PROJECT_NOT_IN_WORKSPACE', message: '' }));
+      const schema = bound.byName.get('probe')!.inputSchema;
+      const fields = fieldsOf(schema);
+      expect(fields[fields.length - 1]).toBe('project');
+      const shape = rawShapeForTest(schema);
+      expect((shape.project as { description?: string }).description).toBe(EXTERNAL_PROJECT_PARAM_DESCRIPTION);
+    });
+  }
+
+  it('a declaration that already lists the external `project` keeps its own schema, order and text', () => {
+    const own = { slug: z.string(), project: z.string().optional().describe(EXTERNAL_PROJECT_PARAM_DESCRIPTION) };
+    const bound = bindProjectPerCall(surfaceOf(own), async () => ({ ok: false, code: 'PROJECT_NOT_IN_WORKSPACE', message: '' }));
+    expect(bound.byName.get('probe')!.inputSchema).toBe(own);
+  });
+
   for (const [label, input] of forms) {
     it(`${label}: registers on a real McpServer with \`project\` added`, () => {
       const bound = bindProjectPerCall(surfaceOf(input), async () => ({ ok: false, code: 'PROJECT_NOT_IN_WORKSPACE', message: '' }));
@@ -1132,6 +1155,14 @@ describe('bindProjectPerCall — every input form the SDK accepts', () => {
     });
   }
 });
+
+/** The raw shape of an input, whichever form it is in (raw shape, v4 or v3 object). */
+function rawShapeForTest(input: Record<string, unknown>): Record<string, unknown> {
+  const v4 = (input as { _zod?: { def: { shape: Record<string, unknown> } } })._zod;
+  if (v4) return v4.def.shape;
+  if ((input as { _def?: unknown })._def) return (input as unknown as { shape: Record<string, unknown> }).shape;
+  return input;
+}
 
 /** The field names of an input, whichever form it is in (raw shape, v4 or v3 object). */
 function fieldsOf(input: Record<string, unknown>): string[] {

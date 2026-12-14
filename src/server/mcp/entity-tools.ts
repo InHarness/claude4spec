@@ -27,7 +27,9 @@ import type { WsEmitter } from '../ws/project-emitter.js';
 import type { RawEntityReader, RawEntityType } from '../discovery/raw-entity-reader.js';
 import type { EntityCrudService } from '../core/plugin-host/entity-crud-service.js';
 import type { BackendModule, ProjectPluginHost } from '../core/plugin-host/types.js';
-import { getEntitiesAll, type DiscoveryCore } from '../discovery/index.js';
+import { getEntitiesAll, isDiscoveryError, type DiscoveryCore } from '../discovery/index.js';
+import { ProjectAddressingError, type CrossProjectReader } from '../workspace/project-addressing.js';
+import { foreignIndexStale, PROJECT_PARAM_DESCRIPTION } from './reference-tools.js';
 import { resolveSearchFields } from '../discovery/search/fields.js';
 import { buildCreateShape, buildUpdateShape } from '../core/plugin-host/crud-schema-gen.js';
 import {
@@ -65,9 +67,38 @@ export interface EntityToolsDeps {
   tagsService?: TagsService;
   entityStore?: EntityStore;
   versionService?: VersionService;
+  /**
+   * 2.1.167 (M13 `gpp6cy0t`, `pmm7cm4c`; M43 `r7tzdg5b` rule `project-addressing`):
+   * the executor the read tools of this project's turns share. The six reads
+   * (`get_entities`, `list_entities`, `search_entities`, `get_field_content`,
+   * `describe_entity_type`, `resolve_identity`) declare `project` only when it
+   * is `enabled` (the project's type has `cross-project-read`); the mutations
+   * never. Absent ⇒ no `project` anywhere and every read is the current
+   * project's.
+   */
+  crossProjectReader?: CrossProjectReader;
+}
+
+/**
+ * 2.1.167 — what a read of `entity-tools` needs of a project: its plugin host
+ * (which types are known and active THERE) and its discovery core (its entity
+ * projection). A project context with `entities` exposes it as
+ * `ProjectContext.entityReads`, so a read with a foreign `project` runs on the
+ * target's own host and core.
+ */
+export interface EntityReadSide {
+  host: ProjectPluginHost;
+  discovery: DiscoveryCore;
 }
 
 type FailResponse = { content: [{ type: 'text'; text: string }]; isError: true };
+
+/** 2.1.167 — a record read from another project, without any `hash` (it would arm a write there). */
+function withoutHash(entity: Record<string, unknown>): Record<string, unknown> {
+  if (!('hash' in entity)) return entity;
+  const { hash: _hash, ...rest } = entity;
+  return rest;
+}
 type ItemResult<T extends Record<string, unknown>> = (T & { error?: never; code?: never }) | { error: string; code: string };
 
 /**
@@ -85,6 +116,71 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
   // the nested shape while `page-tools` and `reference-tools`, on the same
   // connection, emitted the flat one.
   const fail = (code: string, message: string): FailResponse => toolError(code, message) as FailResponse;
+
+  const reader = deps.crossProjectReader;
+  /** `project` is declared on the six reads only in a project whose type has `cross-project-read`. */
+  const projectShape: { project?: z.ZodOptional<z.ZodString> } =
+    reader?.enabled === true ? { project: z.string().optional().describe(PROJECT_PARAM_DESCRIPTION) } : {};
+  /**
+   * The input schema of a read that may take `project` — the same decision as
+   * `reference-tools`: with `cross-project-read` the bare shape declares it;
+   * without it the declaration has no `project`, but a LOOSE object lets a
+   * `project` passed anyway reach the handler (the SDK would strip it from a
+   * bare shape and the call would silently read the CURRENT project), where
+   * the admissibility step refuses it (`PROJECT_READ_DENIED`). With no reader
+   * at all (a rig outside a project context) the bare shape stays.
+   */
+  const readSchema = (shape: Record<string, unknown>): Record<string, unknown> =>
+    reader && reader.enabled !== true
+      ? (z.object(shape as z.ZodRawShape).loose() as unknown as Record<string, unknown>)
+      : shape;
+
+  /** The read side of the current project — the one this server was built for. */
+  const ownSide: EntityReadSide = { host: deps.host, discovery: deps.discovery };
+  type Side = EntityReadSide & { foreign?: string };
+  /**
+   * Runs one read on the project `project` names: the current project's host
+   * and core when absent or equal to it, else — through the admissibility step
+   * (M31 `bblc0pf2`) — the TARGET's host and core inside its released context.
+   * The type check runs inside `call`, so a type's existence and activity are
+   * the target's (`INVALID_TYPE` / `INACTIVE_TYPE` there). A refusal of the
+   * addressing path answers with its envelope, its remedy (`projects`,
+   * `state`) included; `INDEX_STALE` of the target's projection names the
+   * target and offers no rebuild path. Other core errors pass through uncaught,
+   * as on the current project.
+   */
+  const readIn = async <R>(project: unknown, call: (side: Side) => R | Promise<R>): Promise<R | FailResponse> => {
+    const named = project === undefined || project === null ? undefined : String(project);
+    if (!reader || named === undefined) return call(ownSide);
+    try {
+      return await reader.read(named, 'entities', async (target) => {
+        if (!target.foreign) return call(ownSide);
+        const side = target.context.entityReads;
+        if (!side) {
+          throw new DomainError('INTERNAL', `project '${target.projectId}' exposes no entity read side`);
+        }
+        try {
+          return await call({ host: side.host, discovery: side.discovery, foreign: target.projectId });
+        } catch (err) {
+          if (isDiscoveryError(err) && err.code === 'INDEX_STALE') throw foreignIndexStale(err, target.projectId);
+          throw err;
+        }
+      });
+    } catch (err) {
+      if (err instanceof ProjectAddressingError) {
+        return toolError(err.code, err.message, err.hint, err.extra ? { ...err.extra } : undefined) as FailResponse;
+      }
+      throw err;
+    }
+  };
+  /** `project` echoed on a foreign read's envelope; nothing on the current project's. */
+  const projectEcho = (side: Side): { project?: string } =>
+    side.foreign === undefined ? {} : { project: side.foreign };
+  /** The activity message names the project whose set of active types answered. */
+  const inactiveIn = (side: Side, type: string): string =>
+    side.foreign === undefined
+      ? `entity type '${type}' is not active in this project`
+      : `entity type '${type}' is not active in project '${side.foreign}'`;
 
   /** Per-item error envelope. `VALIDATION` (bare DomainError code) normalizes to the brief's `VALIDATION_ERROR`. */
   const itemError = (err: unknown): { error: string; code: string } => {
@@ -110,25 +206,27 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
    */
   const resolveType = (
     type: string,
+    side: Side = ownSide,
   ): { ok: true; module: BackendModule } | { ok: false; response: FailResponse } => {
-    const available = deps.host.getAvailable(type);
+    const available = side.host.getAvailable(type);
     if (!available) return { ok: false, response: fail('INVALID_TYPE', `unknown entity type '${type}'`) };
-    if (!deps.host.isActive(type)) {
-      return { ok: false, response: fail('INACTIVE_TYPE', `entity type '${type}' is not active in this project`) };
+    if (!side.host.isActive(type)) {
+      return { ok: false, response: fail('INACTIVE_TYPE', inactiveIn(side, type)) };
     }
-    return { ok: true, module: deps.host.getEntity(type)! };
+    return { ok: true, module: side.host.getEntity(type)! };
   };
 
   /** Light resolution for describe_entity_type: any active type, CRUD or not. */
   const resolveActiveType = (
     type: string,
+    side: Side = ownSide,
   ): { ok: true; module: BackendModule } | { ok: false; response: FailResponse } => {
-    const available = deps.host.getAvailable(type);
+    const available = side.host.getAvailable(type);
     if (!available) return { ok: false, response: fail('INVALID_TYPE', `unknown entity type '${type}'`) };
-    if (!deps.host.isActive(type)) {
-      return { ok: false, response: fail('INACTIVE_TYPE', `entity type '${type}' is not active in this project`) };
+    if (!side.host.isActive(type)) {
+      return { ok: false, response: fail('INACTIVE_TYPE', inactiveIn(side, type)) };
     }
-    return { ok: true, module: deps.host.getEntity(type)! };
+    return { ok: true, module: side.host.getEntity(type)! };
   };
 
   /**
@@ -186,6 +284,7 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
 
   /** The M39 core's enumeration — the only one, since tier K. */
   const coreList = (
+    discovery: DiscoveryCore,
     type: string,
     tags: string[] | undefined,
     tagFilter: 'and' | 'or',
@@ -193,7 +292,7 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
     offset: number,
     filters?: Record<string, unknown>,
   ): { items: Array<{ slug: string; title: string }>; total: number } => {
-    const page = deps.discovery.listEntities({
+    const page = discovery.listEntities({
       type,
       ...(tags?.length ? { tags, tagFilter } : {}),
       ...(filters ? { filters } : {}),
@@ -251,7 +350,7 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
   const getEntities = mcpTool(
     'get_entities',
     'Fetch multiple entities of the same type by slug. Missing slugs come back as { slug, entity: null } WITHOUT `truncated`, not an error. The response has a size budget: nothing you named is dropped, but an item past the budget comes back with `entity: null` AND `truncated: true` — which is what keeps "no such entity" distinguishable from "cut for size" — while the envelope\'s `message` says how to retry. The FIRST item is never degraded that way; a one-slug call is already the smallest retry, so it is emitted whole. Record width is yours to choose with `select`; the envelope echoes `selectedFields`, so a narrow record is distinguishable from an entity holding little data. Content-bearing fields never travel here — fetch them with get_field_content. Does NOT expand embedded mentions and does NOT take a view.',
-    {
+    readSchema({
       type: z.string().describe('Entity type, e.g. "endpoint"'),
       slugs: z.array(z.string()),
       select: z
@@ -264,42 +363,54 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
             'Naming a content-bearing field is allowed and answers with its descriptor plus the ' +
             'operation that issues the content. Call describe_entity_type for selectableFields.',
         ),
-    },
+      ...projectShape,
+    }),
     async (args) => {
       const type = String(args.type);
-      const resolved = resolveType(type);
-      if (!resolved.ok) return resolved.response;
       const slugs = (args.slugs as string[]).map(String);
       const select = args.select === undefined ? undefined : (args.select as string[]).map(String);
+      return readIn(args.project, (side) => {
+        // The type is checked in the project read — the target's, with a foreign `project`.
+        const resolved = resolveType(type, side);
+        if (!resolved.ok) return resolved.response;
 
-      // M39: the read goes through the discovery core, which owns the slug-list
-      // limit and the response budget. A missing slug still comes back as
-      // `{ slug, entity: null }` rather than an error — absence is an answer.
-      const { results, selectedFields } = getEntitiesAll(deps.discovery, {
-        type,
-        slugs,
-        ...(select ? { select } : {}),
-      });
-      /**
-       * 2.1.111 — every record carries `hash`, the hash of the entity FILE on
-       * disk, whatever `select` asked for: it is what arms `expectedHash` in
-       * `update_entities`, and a narrow read is exactly the read that precedes a
-       * targeted write. Added here rather than in the core because the core
-       * projects the index, and the hash is a property of the file.
-       */
-      return ok({
-        type,
-        selectedFields,
-        results: results.map((r) => ({
-          slug: r.slug,
-          entity:
-            r.entity && typeof r.entity === 'object'
-              ? {
-                  ...(r.entity as Record<string, unknown>),
-                  hash: deps.entityStore ? entityFileHash(deps.entityStore, type, r.slug) : null,
-                }
-              : r.entity,
-        })),
+        // M39: the read goes through the discovery core, which owns the slug-list
+        // limit and the response budget. A missing slug still comes back as
+        // `{ slug, entity: null }` rather than an error — absence is an answer.
+        const { results, selectedFields } = getEntitiesAll(side.discovery, {
+          type,
+          slugs,
+          ...(select ? { select } : {}),
+        });
+        /**
+         * 2.1.111 — every record carries `hash`, the hash of the entity FILE on
+         * disk, whatever `select` asked for: it is what arms `expectedHash` in
+         * `update_entities`, and a narrow read is exactly the read that precedes a
+         * targeted write. Added here rather than in the core because the core
+         * projects the index, and the hash is a property of the file.
+         *
+         * 2.1.167 — a record read from ANOTHER project carries no `hash`: it would
+         * arm a write the caller cannot make there. Its content-field descriptors
+         * (`has<Field>`, `<field>Bytes`, `<field>Operation`) stay as the core
+         * built them; the envelope echoes `project`.
+         */
+        return ok({
+          type,
+          ...projectEcho(side),
+          selectedFields,
+          results: results.map((r) => ({
+            slug: r.slug,
+            entity:
+              r.entity && typeof r.entity === 'object'
+                ? side.foreign === undefined
+                  ? {
+                      ...(r.entity as Record<string, unknown>),
+                      hash: deps.entityStore ? entityFileHash(deps.entityStore, type, r.slug) : null,
+                    }
+                  : withoutHash(r.entity as Record<string, unknown>)
+                : r.entity,
+          })),
+        });
       });
     },
   );
@@ -308,22 +419,25 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
   const getFieldContent = mcpTool(
     'get_field_content',
     'Fetch the content of ONE content-bearing field of one entity. Such a field never travels in get_entities or list_entities — you get `has<Field>`/`<field>Bytes` and this operation\'s name instead — so this is how you read a diagram body or any other field measured in kilobytes. Call describe_entity_type for the type\'s `contentFields`. A field that is not content-bearing is INVALID_ARGUMENT with the covered fields listed; an unknown slug is NOT_FOUND. No side effects; write the field with update_entities as usual.',
-    {
+    readSchema({
       type: z.string().describe('Entity type, e.g. "diagram"'),
       slug: z.string(),
       field: z.string().describe('A content-bearing field of that type, e.g. "source"'),
-    },
+      ...projectShape,
+    }),
     async (args) => {
       const type = String(args.type);
-      const resolved = resolveType(type);
-      if (!resolved.ok) return resolved.response;
-      return ok(
-        deps.discovery.getFieldContent({
+      return readIn(args.project, (side) => {
+        const resolved = resolveType(type, side);
+        if (!resolved.ok) return resolved.response;
+        const content = side.discovery.getFieldContent({
           type,
           slug: String(args.slug),
           field: String(args.field),
-        }),
-      );
+        });
+        // A foreign read echoes `project` among the coordinates of the query.
+        return ok(side.foreign === undefined ? content : { ...content, project: side.foreign });
+      });
     },
   );
 
@@ -447,7 +561,7 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
   const listEntities = mcpTool(
     'list_entities',
     'List entities of a type with optional tag filtering and pagination. Returns { items, total, hasMore } where each item is the frozen row { slug, title } — this operation takes no `select` and has no width to ask for; call get_entities with an explicit `select` when you need fields. Or { total } with mode: "count" — which answers "how many entities match" without walking them. `filters` matches on the type\'s own declared scalar fields: { field: value } or { field: [v1, v2] } for set membership, ANDed together and with the tag filter (e.g. ac: { status: "active", kind: "edge-case" }). See describe_entity_type\'s createSchema for the fields a type declares; a key naming no declared field is ignored. NOTE: a type may declare a DEFAULT filter that applies when you name no value for that field — `ac` lists only active ACs unless you ask for { status: ["active", "deprecated"] }.',
-    {
+    readSchema({
       type: z.string(),
       tags: z.array(z.string()).optional(),
       tagFilter: z.enum(['and', 'or']).optional(),
@@ -455,10 +569,11 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
       mode: z.enum(['items', 'count']).optional(),
       limit: z.number().optional(),
       offset: z.number().optional(),
-    },
-    async (args) => {
+      ...projectShape,
+    }),
+    async (args) => readIn(args.project, (side) => {
       const type = String(args.type);
-      const resolved = resolveType(type);
+      const resolved = resolveType(type, side);
       if (!resolved.ok) return resolved.response;
       const offset = (args.offset as number | undefined) ?? 0;
       const opts = {
@@ -478,8 +593,8 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
        * the same query and every type supports it — including the ones that
        * never shipped a service to implement it with.
        */
-      const page = coreList(type, opts.tags, opts.tagFilter, opts.limit, offset, opts.filters);
-      if (args.mode === 'count') return ok({ type, mode: 'count', total: page.total });
+      const page = coreList(side.discovery, type, opts.tags, opts.tagFilter, opts.limit, offset, opts.filters);
+      if (args.mode === 'count') return ok({ type, ...projectEcho(side), mode: 'count', total: page.total });
       /**
        * The frozen row, `{ slug, title }` — the same one `c4s-reader`'s
        * `list_entities` and `GET /:type/list` answer with.
@@ -492,19 +607,20 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
        */
       return ok({
         type,
+        ...projectEcho(side),
         mode: 'items',
         items: page.items,
         total: page.total,
         hasMore: offset + page.items.length < page.total,
       });
-    },
+    }),
   );
 
   // ─── search_entities ──────────────────────────────────────────────────────
   const searchEntities = mcpTool(
     'search_entities',
     'Search within exactly ONE entity type — `type` is required; to find an entity across types by name or slug, use resolve_identity. TWO INPUTS, exactly one of them: `query` is a case-insensitive substring (a multi-word value matches only as an exact PHRASE — no tokenization, so build flexibility into `regex`, e.g. "kaucj\\w*"), `regex` is a JavaScript pattern body. Both, or neither, is INVALID_ARGUMENT. THREE MODES, a ladder of cost: "count" returns only the totals (`total` entities, `matches` occurrences); "map" (DEFAULT) returns `{ slug, title, matchCount }` and not one character of entity content; "hits" adds `hunks[]` (`{ field, text, matches }`) and `omittedChars`. A HIT IS AN ENTITY, a MATCH is an occurrence: an entity matched twice is ONE row with `matchCount: 2`, never two rows sharing a slug. There is NO `score` in any mode — the ORDER is the contract: with `query` exact > prefix > substring position > slug ascending, with `regex` slug ascending, both fully tie-broken so `limit`/`offset` return every hit exactly once. A hunk\'s `field` is a legal `select` value for get_entities and never a `contentBearing` field, so "hits" never issues content a plain get_entities would withhold. The window is fixed and measured in CHARACTERS; there is no `context` parameter. Unlike search_pages, a pattern crossing a line (`\\n`, `[\\s\\S]`) is LEGAL — it matches the full field VALUE, not a line. The scope is `fields` if you pass it, else every text path derived from the type\'s declared data schema; the response always carries `searchedFields` — the paths actually consulted. `filters` narrows by the type\'s own declared scalar fields, exactly as in list_entities, default predicate included (`ac` searches only active ACs unless you ask for { status: ["active","deprecated"] }). An over-long `regex` is refused with INVALID_ARGUMENT naming the ceiling; a run that exhausts the core time budget answers SEARCH_BUDGET_EXCEEDED, whose message names the valves (`type`, `fields`).',
-    {
+    readSchema({
       type: z.string(),
       /**
        * 0.2.95 — no longer `required`, and the exclusion with `regex` is
@@ -523,8 +639,9 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
       limit: z.number().optional(),
       offset: z.number().optional(),
       filters: z.record(z.string(), z.unknown()).optional(),
-    },
-    async (args) => {
+      ...projectShape,
+    }),
+    async (args) => readIn(args.project, (side) => {
       const type = String(args.type);
       const query = args.query as string | undefined;
       const regex = args.regex as string | undefined;
@@ -551,9 +668,8 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
        * would keep excluding types from search for a reason that has nothing to
        * do with reading them — the same class of exclusion this release removed.
        */
-      const resolved = resolveActiveType(type);
+      const resolved = resolveActiveType(type, side);
       if (!resolved.ok) return resolved.response;
-      const { module } = resolved;
 
       /*
        * 0.2.4 — the per-type `search` escape hatch is GONE, along with the
@@ -562,7 +678,7 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
        * the host cannot see could only ever keep that promise by echoing a
        * second declaration back. One derivation, one ranking, one answer.
        */
-      const page = deps.discovery.searchEntities({
+      const page = side.discovery.searchEntities({
         type,
         // Forwarded only when PRESENT: passing `query: undefined` alongside a
         // `regex` would read as two inputs to the core's exclusion check.
@@ -578,6 +694,7 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
       if (page.mode === 'count') {
         return ok({
           type,
+          ...projectEcho(side),
           mode: 'count',
           total: page.total,
           // 0.2.95 — both numbers, because they answer different questions:
@@ -594,13 +711,14 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
        */
       return ok({
         type,
+        ...projectEcho(side),
         mode: page.mode,
         items: page.items,
         total: page.total,
         hasMore: page.hasMore,
         searchedFields: page.searchedFields,
       });
-    },
+    }),
   );
 
   // ─── overview — NOT rendered here ──────────────────────────────────────────
@@ -623,20 +741,23 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
   const resolveIdentity = mcpTool(
     'resolve_identity',
     'The one cross-type operation: given a fragment of a name or a slug, which entities could you have meant? It matches IDENTITY fields (slug, name, label) across types and returns ranked candidates — it will not find a phrase buried in a description. Use it when you do not know the type; once you know the type and slug, go to get_entities.',
-    {
+    readSchema({
       query: z.string().describe('Name or slug fragment'),
       types: z.array(z.string()).optional().describe('Restrict to these types; omit for all active types'),
       limit: z.number().int().positive().optional().describe('Max candidates'),
-    },
+      ...projectShape,
+    }),
     async (args) => {
       try {
-        return ok(
-          deps.discovery.resolveIdentity({
+        // With a foreign `project` the core of the TARGET ranks, over its active types.
+        return await readIn(args.project, (side) => {
+          const found = side.discovery.resolveIdentity({
             query: String(args.query),
             ...(args.types ? { types: (args.types as string[]).map(String) } : {}),
             ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
-          }),
-        );
+          });
+          return ok(side.foreign === undefined ? found : { ...found, project: side.foreign });
+        });
       } catch (err) {
         return toolFailure(err);
       }
@@ -647,11 +768,15 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
   const describeEntityType = mcpTool(
     'describe_entity_type',
     'Introspect one or all active entity types. Call it before a WRITE to learn createSchema/updateSchema and the value `constraints` a write must satisfy — and before a READ to learn `selectableFields` (the names get_entities `select` accepts), `contentFields` (fields no generic read carries, each with the operation that issues its content) and `searchableFields` (the dotted paths search consults). All four are DERIVED from the type\'s declared data schema rather than declared by the type, so what a type advertises and what the host enforces cannot drift. Omit `type` for all active types.',
-    {
+    readSchema({
       type: z.string().optional(),
-    },
-    async (args) => {
-      const modules = args.type ? [resolveActiveType(String(args.type))] : deps.host.listEntities().map((m) => ({ ok: true as const, module: m }));
+      ...projectShape,
+    }),
+    async (args) => readIn(args.project, (side) => {
+      // With a foreign `project` the set of active types is the TARGET's.
+      const modules = args.type
+        ? [resolveActiveType(String(args.type), side)]
+        : side.host.listEntities().map((m) => ({ ok: true as const, module: m }));
       for (const m of modules) {
         if (!m.ok) return m.response;
       }
@@ -673,7 +798,7 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
       const describedByType = new Map<string, Described>();
       let batched = true;
       try {
-        for (const d of deps.discovery.describeTypes({}).types as Described[]) describedByType.set(d.type, d);
+        for (const d of side.discovery.describeTypes({}).types as Described[]) describedByType.set(d.type, d);
       } catch {
         /**
          * One bad type must not cost every other type its answer. The batch is
@@ -706,12 +831,23 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
           // call had been spelled `registry`.
           const described = batched
             ? describedByType.get(module.type)
-            : (deps.discovery.describeTypes({ types: [module.type] }).types[0] as Described | undefined);
+            : (side.discovery.describeTypes({ types: [module.type] }).types[0] as Described | undefined);
+          /**
+           * 2.1.167 — a type described from ANOTHER project carries no
+           * `createSchema`, `updateSchema` or `customToolsLine`: they describe a
+           * write, and the caller writes only its own project.
+           */
+          const writeSide =
+            side.foreign === undefined
+              ? {
+                  createSchema: safeToJsonSchema(module.type, () => createSchemaOf(module)),
+                  updateSchema: safeToJsonSchema(module.type, () => updateSchemaOf(module)),
+                }
+              : {};
           return {
             type: module.type,
             label: module.label,
-            createSchema: safeToJsonSchema(module.type, () => createSchemaOf(module)),
-            updateSchema: safeToJsonSchema(module.type, () => updateSchemaOf(module)),
+            ...writeSide,
             /**
              * 0.2.4 — `searchSupported` was REMOVED from this output. With a
              * non-empty scope mandatory for every active type it was always
@@ -733,14 +869,14 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
             constraints: described?.constraints ?? [],
             contentFields: described?.contentFields ?? [],
             selectableFields: described?.selectableFields ?? [],
-            customToolsLine: module.systemPrompt.mcpToolsLine,
+            ...(side.foreign === undefined ? { customToolsLine: module.systemPrompt.mcpToolsLine } : {}),
           };
         } catch (err) {
           return { type: module.type, label: module.label, __error: `${module.type}: ${errMessage(err)}` };
         }
       });
-      return ok({ types: described });
-    },
+      return ok({ ...projectEcho(side), types: described });
+    }),
   );
 
   /**

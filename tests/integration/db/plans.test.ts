@@ -4,7 +4,7 @@ import path from 'node:path';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import type Database from 'better-sqlite3';
 import { createTestDb } from '../../helpers/test-db.js';
-import { PlanService } from '../../../src/server/services/plan.js';
+import { PlanService, comparePlanUpdateOrder } from '../../../src/server/services/plan.js';
 import { injectArtifactAnchors as injectAnchors } from '../../../src/server/services/anchor-injection.js';
 import { ChatService } from '../../../src/server/services/chat.js';
 import { MarkdownFileStore } from '../../../src/server/services/pages.js';
@@ -431,13 +431,88 @@ describe('PlanService.listPlans', () => {
       .run(freshPlan.path);
     h.db.prepare(`UPDATE chat_thread SET updated_at = datetime('now', '-1 hour') WHERE id = 'thread-1'`).run();
 
-    const list = h.service.listPlans({ includeThreadInfo: true });
+    const list = h.service.listPlans({ includeThreadInfo: true, order: 'updated' });
     expect(list.map((p) => p.path)).toEqual([freshPlan.path, oldPlan.path]);
     const fresh = list[0]!;
     expect(fresh.threadCount).toBe(2);
     expect(fresh.lastThreadId).toBe('thread-2');
     expect(list[1]!.threadCount).toBe(1);
     expect(list[1]!.lastThreadId).toBe('seed-old');
+  });
+
+  it('[ac:ac-zmiana-samego-applied-nie-zmienia-poz] flipping only `applied` moves no plan in either order', async () => {
+    seedThread(h.db, 'th-a');
+    await h.service.update({ threadId: 'th-a', title: 'Alpha plan', content: 'a', changedBy: 'agent' });
+    seedThread(h.db, 'th-b');
+    await h.service.update({ threadId: 'th-b', title: 'Beta plan', content: 'b', changedBy: 'agent' });
+    const alpha = (await h.service.getByThread('th-a'))!;
+
+    const before = {
+      created: h.service.listPlans().map((p) => p.path),
+      updated: h.service.listPlans({ order: 'updated' }).map((p) => p.path),
+    };
+    await h.service.updateFrontmatter({ path: alpha.path, patch: { applied: true }, changedBy: 'user', threadId: null });
+
+    expect(h.service.listPlans().map((p) => p.path)).toEqual(before.created);
+    expect(h.service.listPlans({ order: 'updated' }).map((p) => p.path)).toEqual(before.updated);
+    const row = h.service.listPlans({ applied: true });
+    expect(row.map((p) => p.path)).toEqual([alpha.path]);
+    expect(row[0]!.applied).toBe(true);
+  });
+
+  it('row `updatedAt` from a SQLite `file_version` timestamp is normalized to ISO UTC', async () => {
+    seedThread(h.db, 'th-n');
+    await h.service.update({ threadId: 'th-n', title: 'Norm plan', content: 'n', changedBy: 'agent' });
+    const plan = (await h.service.getByThread('th-n'))!;
+    h.db
+      .prepare(`UPDATE file_version SET created_at = '2026-10-12 00:30:00' WHERE path = ? AND rootId = 'plan'`)
+      .run(plan.path);
+    const row = h.service.listPlans({ order: 'updated' }).find((p) => p.path === plan.path)!;
+    expect(row.updatedAt).toBe('2026-10-12T00:30:00.000Z');
+  });
+});
+
+// 2.1.167 (M10 `1907ew84`) — the `updated` order compares instants: a
+// `file_version` timestamp (SQLite, zone-less UTC) against a frontmatter ISO
+// `…Z`, independent of the host's time zone.
+describe('comparePlanUpdateOrder — instants across formats', () => {
+  const prevTz = process.env.TZ;
+
+  beforeEach(() => {
+    // A zone with a positive offset: read as local, the SQLite value would
+    // shift 9 hours back and sort after the ISO one.
+    process.env.TZ = 'Asia/Tokyo';
+  });
+
+  afterEach(() => {
+    if (prevTz === undefined) delete process.env.TZ;
+    else process.env.TZ = prevTz;
+  });
+
+  it('orders a SQLite-format timestamp against an ISO one as instants, newest first', () => {
+    const versioned = { path: 'z-versioned.md', updatedAt: '2026-10-12 00:30:00' };
+    const unversioned = { path: 'a-unversioned.md', updatedAt: '2026-10-12T00:15:00.000Z' };
+    expect([unversioned, versioned].sort(comparePlanUpdateOrder).map((r) => r.path)).toEqual([
+      'z-versioned.md',
+      'a-unversioned.md',
+    ]);
+    expect([versioned, unversioned].sort(comparePlanUpdateOrder).map((r) => r.path)).toEqual([
+      'z-versioned.md',
+      'a-unversioned.md',
+    ]);
+  });
+
+  it('breaks a tie of equal instants written in different formats by path', () => {
+    const sqlite = { path: 'b-plan.md', updatedAt: '2026-10-12 00:15:00' };
+    const iso = { path: 'a-plan.md', updatedAt: '2026-10-12T00:15:00.000Z' };
+    expect([sqlite, iso].sort(comparePlanUpdateOrder).map((r) => r.path)).toEqual(['a-plan.md', 'b-plan.md']);
+    expect([iso, sqlite].sort(comparePlanUpdateOrder).map((r) => r.path)).toEqual(['a-plan.md', 'b-plan.md']);
+  });
+
+  it('sorts a row with no parseable `updatedAt` last', () => {
+    const dated = { path: 'z.md', updatedAt: '2026-10-12 00:15:00' };
+    const undated = { path: 'a.md', updatedAt: '' };
+    expect([undated, dated].sort(comparePlanUpdateOrder).map((r) => r.path)).toEqual(['z.md', 'a.md']);
   });
 });
 

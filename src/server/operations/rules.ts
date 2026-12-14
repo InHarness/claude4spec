@@ -23,6 +23,9 @@ export const RULE_IDS = [
   'error-code-once',
   'explicit-addressing',
   'operation-only-write',
+  // 2.1.166 (M43 `r7tzdg5b`, "Adresowanie projektu") — the optional `project`
+  // of the project-scoped reads in the `internal` and `mcp` channels.
+  'project-addressing',
   'diff-mode-declared',
   'literal-match',
   'match-count-declared',

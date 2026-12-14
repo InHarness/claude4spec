@@ -56,19 +56,19 @@ const onModal = (e: Event) => {
   else req.onCancel();
 };
 
-const runRow = (runId: string, path: string, state: string, createdAt: string, outcome?: string): WorkflowInputRunRow => ({
+const runRow = (runId: string, path: string, state: string, outcome?: string): WorkflowInputRunRow => ({
   runId,
   input: BRIEF_INPUT(path),
   host: { hostId: 'h_a', id: 'a', name: 'name-a' },
   state,
   ...(outcome ? { outcome } : {}),
-  createdAt,
 });
 
 const wfRow = (id: string, path: string, state: WorkflowRunListRow['state'], threadId?: string): WorkflowRunListRow => ({
   id,
   workflowProject: 'wf-briefs',
   input: BRIEF_INPUT(path),
+  createdAt: '2026-11-30T10:00:00.000Z',
   state,
   commitCount: 3,
   ...(threadId ? { threadId } : {}),
@@ -298,10 +298,11 @@ describe('/briefs — the badge of the brief\'s last run and `Cancel` (M66 k4f55
   });
 
   it('[ac:ac-lista-briefow-pokazuje-przy-briefie-b] the Remote Run badge shows the state of the brief\'s newest Remote Run', async () => {
+    // The list gives the Runs newest first.
     withRuns([
-      runRow('01jrunold', 'b-01.md', 'finished', '2026-11-30T09:00:00Z', 'failed'),
-      runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z'),
-      runRow('01jrunother', 'b-99.md', 'queued', '2026-11-30T11:00:00Z'),
+      runRow('01jrunother', 'b-99.md', 'queued'),
+      runRow('01jrunnew', 'b-01.md', 'running'),
+      runRow('01jrunold', 'b-01.md', 'finished', 'failed'),
     ]);
     await renderView();
     expect(fragment('b-00.md')!.querySelector('[data-brief-run-badge]')).toBeNull();
@@ -313,7 +314,7 @@ describe('/briefs — the badge of the brief\'s last run and `Cancel` (M66 k4f55
 
   it('[ac:ac-klikniecie-badge-remote-runu-bez-watk-2] a click on the Remote Run badge with no workflow thread on this machine opens the page of this Remote Run', async () => {
     const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
-    withRuns([runRow('01jrunnew', 'b-01.md', 'finished', '2026-11-30T10:00:00Z', 'done')]);
+    withRuns([runRow('01jrunnew', 'b-01.md', 'finished', 'done')]);
     workflowRuns = { ...workflowRuns, data: [wfRow('b-01', 'b-01.md', 'done')], total: 1 };
     await renderView();
     await click(fragment('b-01.md')!.querySelector('[data-brief-run-badge]') as HTMLElement);
@@ -323,7 +324,7 @@ describe('/briefs — the badge of the brief\'s last run and `Cancel` (M66 k4f55
 
   it('[section:k4f5501k] a click on the Remote Run badge with a workflow thread on this machine opens the thread', async () => {
     const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
-    withRuns([runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z')]);
+    withRuns([runRow('01jrunnew', 'b-01.md', 'running')]);
     workflowRuns = { ...workflowRuns, data: [wfRow('b-01', 'b-01.md', 'running', 'wf-9')], total: 1 };
     await renderView();
     await click(fragment('b-01.md')!.querySelector('[data-brief-run-badge]') as HTMLElement);
@@ -333,20 +334,20 @@ describe('/briefs — the badge of the brief\'s last run and `Cancel` (M66 k4f55
 
   it('[ac:ac-lista-briefow-ma-przy-briefie-akcje-c] a Remote Run in a state that is not final shows `Cancel`; a finished one and one in the unknown state do not', async () => {
     withRuns([
-      runRow('01jrunb0', 'b-00.md', 'finished', '2026-11-30T10:00:00Z', 'done'),
-      runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z'),
+      runRow('01jrunb0', 'b-00.md', 'finished', 'done'),
+      runRow('01jrunnew', 'b-01.md', 'running'),
     ]);
     await renderView();
     expect(cancelButton('b-00.md')).toBeFalsy();
     expect(cancelButton('b-01.md')?.textContent?.trim()).toBe('Cancel');
 
-    withRuns([runRow('01jrunb1', 'b-01.md', 'unknown', '2026-11-30T10:00:00Z')]);
+    withRuns([runRow('01jrunb1', 'b-01.md', 'unknown')]);
     await rerenderView();
     expect(cancelButton('b-01.md')).toBeFalsy();
   });
 
   it('[ac:ac-lista-briefow-ma-przy-briefie-akcje-c] `Cancel` posts to `POST /api/runs/:runId/cancel` and re-reads the workflow runs list', async () => {
-    withRuns([runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z')]);
+    withRuns([runRow('01jrunnew', 'b-01.md', 'running')]);
     await renderView();
     const readsBefore = workflowRunsReads;
     await click(cancelButton('b-01.md'));
@@ -356,7 +357,7 @@ describe('/briefs — the badge of the brief\'s last run and `Cancel` (M66 k4f55
   });
 
   it('[section:k4f5501k] a refused `Cancel` is a toast with the route\'s English message', async () => {
-    withRuns([runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z')]);
+    withRuns([runRow('01jrunnew', 'b-01.md', 'running')]);
     cancelAnswer = { status: 500, body: { error: { code: 'RUN_HOST_UNREACHABLE', message: 'the runner host does not answer' } } };
     await renderView();
     await click(cancelButton('b-01.md'));

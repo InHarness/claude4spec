@@ -3,8 +3,19 @@
  *
  * | path | posture | where the project comes from |
  * |---|---|---|
- * | `/api/projects/:id/mcp` | `project-bound` | the URL — the parameter has a default |
+ * | `/api/projects/:id/mcp` | `project-bound` | the `project` argument of each call, defaulting to the URL `:id` |
  * | `/api/workspace/mcp` | `workspace-bound` | the `project` argument of EACH call — no default |
+ *
+ * 2.1.167 (M12 `np1dkobs`): BOTH mounts render every `project`-scoped tool with
+ * the same optional `project` parameter (`bindProjectPerCall`). On the
+ * project-bound mount it defaults to the URL `:id`, and naming another project
+ * of the workspace reads that project: the call waits for its build and
+ * activates it like a request under the project prefix, with no admissibility
+ * step (that is channel `internal`'s, M31 `bblc0pf2`) and whatever the pinned
+ * project's type — `cross-project-read` or not. Refusals are tool-level and
+ * only mapped here (M12 `olc5ibpt`): `PROJECT_NOT_IN_WORKSPACE` (an id outside
+ * the workspace, with the list of ids), `PROJECT_BUILD_FAILED`, and `NOT_FOUND`
+ * for a tool the target project's surface lacks.
  *
  * On the workspace-bound mount the connection itself carries no project (M12
  * `np1dkobs`, `y23ztuxm`): one session addresses different projects on
@@ -51,7 +62,68 @@ import { listProjects } from '../workspace/list-projects.js';
 import { moduleMounted } from '../project-types/module-requirements.js';
 import { ProjectRemovedError, type ProjectContextCache } from '../workspace/context-cache.js';
 import type { WorkspaceRegistry } from '../workspace/registry.js';
-import type { WorkspaceRecord } from '../workspace/types.js';
+import type { ProjectRecord, WorkspaceRecord } from '../workspace/types.js';
+
+/** What a call's target needs of a project's context: its capabilities and its surface. */
+export interface McpTargetContext {
+  capabilities?: ReadonlySet<string>;
+  mcpSurfaceDeps(profile: ChatContextType): ExternalSurfaceDeps;
+}
+
+/**
+ * Where a mount finds the project a call's `project` names: the workspace's
+ * projects (read per call) and that project's context — through the M31 cache,
+ * which waits for the build and activates the project, the semantics of a
+ * request under the project prefix (M12 `np1dkobs`).
+ */
+export interface McpProjectTargets {
+  workspaceName(): string;
+  projects(): readonly ProjectRecord[];
+  contextOf(project: ProjectRecord): Promise<McpTargetContext>;
+}
+
+/** Ids only, never directories — the same message at handshake and per call. */
+function notFoundMessageIn(workspaceName: string, projects: readonly ProjectRecord[], selector: string): string {
+  const ids = projects.map((p) => p.id).join(', ') || '(none)';
+  return selector === ''
+    ? `pass \`project\` (a project id) on this call; available ids in workspace '${workspaceName}': ${ids}`
+    : `project '${selector}' is not registered in workspace '${workspaceName}' (pass the project id, not its name); available ids: ${ids}`;
+}
+
+/**
+ * One call's target, by registry `id` ONLY (M31 `2eyrx9es`). Every failure is
+ * TOOL-level — the session stays usable for the next call to a different
+ * project. Shared by both mounts.
+ */
+async function resolveProjectTarget(
+  targets: McpProjectTargets,
+  id: string,
+  profile: ChatContextType,
+): Promise<ProjectCallTarget> {
+  const notFound = () => notFoundMessageIn(targets.workspaceName(), targets.projects(), id);
+  const project = id === '' ? null : (targets.projects().find((p) => p.id === id) ?? null);
+  if (!project) return { ok: false, code: 'PROJECT_NOT_IN_WORKSPACE', message: notFound() };
+  try {
+    const ctx = await targets.contextOf(project);
+    // ASSUMPTION:dev-0895 — a project without M12 answers as one outside the
+    // workspace's MCP reach: the same refusal code, its own message.
+    if (!externalMcpMounted(ctx)) {
+      return {
+        ok: false,
+        code: 'PROJECT_NOT_IN_WORKSPACE',
+        message: `project '${project.id}' has no External MCP: its type lacks the capability 'pages'`,
+      };
+    }
+    return { ok: true, projectId: project.id, surface: composeExternalSurface(ctx.mcpSurfaceDeps(profile)) };
+  } catch (err) {
+    // Detached while this call waited for its build (M31 `xocjjal4`): the
+    // refusal of a project outside the workspace, not a failed build.
+    if (err instanceof ProjectRemovedError) {
+      return { ok: false, code: 'PROJECT_NOT_IN_WORKSPACE', message: notFound() };
+    }
+    return { ok: false, code: 'PROJECT_BUILD_FAILED', message: err instanceof Error ? err.message : String(err) };
+  }
+}
 
 /** The binding a project-bound session is pinned to. */
 const projectBinding = (projectId: string) => `project:${projectId}`;
@@ -66,13 +138,38 @@ const projectBinding = (projectId: string) => `project:${projectId}`;
  */
 export type ProjectMcpRouter = Router & { releaseSurfaces(): void };
 
-/** `/api/projects/:id/mcp` — mounted on the per-project router. */
+/**
+ * `/api/projects/:id/mcp` — mounted on the per-project router.
+ *
+ * `targets` reaches the OTHER projects of the workspace a call's `project` may
+ * name; absent (hand-built rigs) = only this project is reachable, and any
+ * other id answers `PROJECT_NOT_IN_WORKSPACE`.
+ */
 export function projectMcpRouter(
   packageVersion: string,
   projectId: string,
   surfaceDeps: (profile: ChatContextType) => ExternalSurfaceDeps,
+  targets?: McpProjectTargets,
 ): ProjectMcpRouter {
   const router = Router();
+  /**
+   * A call's target: its own `project`, else the URL `:id` (the parameter's
+   * default on this mount). This project resolves to its own surface without a
+   * round trip through the cache — the dispatch middleware already did that
+   * for this request.
+   */
+  const resolveTarget = async (selector: string | undefined, profile: ChatContextType): Promise<ProjectCallTarget> => {
+    const id = selector ?? projectId;
+    if (id === projectId) return { ok: true, projectId, surface: composeExternalSurface(surfaceDeps(profile)) };
+    if (!targets) {
+      return {
+        ok: false,
+        code: 'PROJECT_NOT_IN_WORKSPACE',
+        message: `project '${id}' is not reachable from this connection; available ids: ${projectId}`,
+      };
+    }
+    return resolveProjectTarget(targets, id, profile);
+  };
   // One token per context (this router is built once per build): what a session
   // remembers about the surface it holds, without holding the context.
   const owner = Symbol(`mcp-surface:${projectId}`);
@@ -82,7 +179,10 @@ export function projectMcpRouter(
     // The project is already resolved — this router only exists inside a built
     // context. Re-reading it per request is the middleware's job, and it has
     // done it before this line runs.
-    surface: async (_req, profile) => composeExternalSurface(surfaceDeps(profile)),
+    // The project's own surface, re-rendered with the per-call `project`
+    // (2.1.167, M12 `np1dkobs`) — defaulting to this project.
+    surface: async (_req, profile) =>
+      bindProjectPerCall(composeExternalSurface(surfaceDeps(profile)), (selector) => resolveTarget(selector, profile)),
     /**
      * The PROJECT ID, not a constant.
      *
@@ -128,10 +228,7 @@ function findProject(deps: WorkspaceMcpDeps, selector: string) {
 /** Ids only, never directories — the same message at handshake and per call. */
 function notFoundMessage(deps: WorkspaceMcpDeps, selector: string): string {
   const fresh = freshWorkspace(deps);
-  const ids = fresh.projects.map((p) => p.id).join(', ') || '(none)';
-  return selector === ''
-    ? `pass \`project\` (a project id) on this call; available ids in workspace '${fresh.name}': ${ids}`
-    : `project '${selector}' is not registered in workspace '${fresh.name}' (pass the project id, not its name); available ids: ${ids}`;
+  return notFoundMessageIn(fresh.name, fresh.projects, selector);
 }
 
 /**
@@ -153,6 +250,12 @@ function urlDefault(req: Request): string {
 export function workspaceMcpRouter(deps: WorkspaceMcpDeps): Router {
   const router = Router();
 
+  const targets: McpProjectTargets = {
+    workspaceName: () => freshWorkspace(deps).name,
+    projects: () => freshWorkspace(deps).projects,
+    contextOf: (project) => deps.cache.get(project),
+  };
+
   /**
    * One call's target: the call's own `project`, else the URL compat default.
    * Every failure is TOOL-level — the session stays usable for the next call
@@ -162,31 +265,7 @@ export function workspaceMcpRouter(deps: WorkspaceMcpDeps): Router {
     selector: string | undefined,
     fallback: string,
     profile: ChatContextType,
-  ): Promise<ProjectCallTarget> => {
-    const id = selector ?? fallback;
-    const project = id === '' ? null : findProject(deps, id);
-    if (!project) return { ok: false, code: 'PROJECT_NOT_IN_WORKSPACE', message: notFoundMessage(deps, id) };
-    try {
-      const ctx = await deps.cache.get(project);
-      // ASSUMPTION:dev-0895 — a project without M12 answers as one outside the
-      // workspace's MCP reach: the same refusal code, its own message.
-      if (!externalMcpMounted(ctx)) {
-        return {
-          ok: false,
-          code: 'PROJECT_NOT_IN_WORKSPACE',
-          message: `project '${project.id}' has no External MCP: its type lacks the capability 'pages'`,
-        };
-      }
-      return { ok: true, projectId: project.id, surface: composeExternalSurface(ctx.mcpSurfaceDeps(profile)) };
-    } catch (err) {
-      // Detached while this call waited for its build (M31 `xocjjal4`): the
-      // refusal of a project outside the workspace, not a failed build.
-      if (err instanceof ProjectRemovedError) {
-        return { ok: false, code: 'PROJECT_NOT_IN_WORKSPACE', message: notFoundMessage(deps, id) };
-      }
-      return { ok: false, code: 'PROJECT_BUILD_FAILED', message: err instanceof Error ? err.message : String(err) };
-    }
-  };
+  ): Promise<ProjectCallTarget> => resolveProjectTarget(targets, selector ?? fallback, profile);
 
   const handler = mcpRequestHandler({
     packageVersion: deps.packageVersion,

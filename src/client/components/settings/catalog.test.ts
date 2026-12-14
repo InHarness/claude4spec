@@ -226,39 +226,41 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
   };
 
   /**
-   * 2.1.130 (M05 `5xehv8t2`, `gb3hn349`): when `agent.hardSandboxRequired` is
-   * true, File access enforcement says — whatever the toggle — that the project
-   * needs a hard file sandbox for agent turns that keep built-in tools, and
-   * `Those turns are refused (SANDBOX_REQUIRED)` where there is none.
+   * 2.1.167 (M05 `5xehv8t2`, `lr7b5blv`): with Block direct file access
+   * unchecked, the file-scope badge follows the static capability of the turn
+   * architecture (`agent.toolGating.pathScope`) and is soft in both states; the
+   * element shows no hard-sandbox requirement.
    */
-  const overSandbox = (hardSandboxRequired: boolean, refused: boolean) =>
+  const withPathScope = (pathScope: boolean) =>
     ({
       ...configWithRoots,
-      agent: { hardSandboxRequired, hardSandbox: { required: hardSandboxRequired, refused } },
+      agent: { toolGating: { enforceable: true, strength: 'none', escapeSurfaces: [], pathScope } },
     }) as unknown as ConfigResponse;
 
-  it('[section:5xehv8t2] File access enforcement says the project needs a hard file sandbox for turns that keep built-in tools, and that those turns are refused where there is none', () => {
-    for (const block of [true, false] as const) {
-      const refused = overSandbox(true, true);
-      const html = renderElement('agent', 'file-access-enforcement', { config: refused, draft: draftOver(refused, block) });
-      expect(html).toContain('data-testid="hard-sandbox-required"');
-      expect(html).toContain('This project needs a hard file sandbox (seatbelt or bubblewrap) for agent turns that keep built-in tools.');
-      expect(html).toContain('Those turns are refused (SANDBOX_REQUIRED)');
-      const ok = overSandbox(true, false);
-      const okHtml = renderElement('agent', 'file-access-enforcement', { config: ok, draft: draftOver(ok, block) });
-      expect(okHtml).toContain('This project needs a hard file sandbox');
-      expect(okHtml).not.toContain('turns are refused');
-    }
+  it('[ac:ac-element-file-access-enforcement-przy] unchecked, on an architecture with a native file scope, the badge says Enforced softly — permission rules and a model hint', () => {
+    const cfg = withPathScope(true);
+    const html = renderElement('agent', 'file-access-enforcement', { config: cfg, draft: draftOver(cfg, false) });
+    expect(html).toContain('Enforced softly — permission rules and a model hint');
+    expect(html).not.toContain('Enforced by the sandbox');
+    expect(html).not.toContain('model hint only');
   });
 
-  it('[ac:ac-element-file-access-enforcement-w-pro] File access enforcement in a project where no registry row keeps a built-in group shows no hard-sandbox requirement', () => {
+  it('[ac:ac-element-file-access-enforcement-przy-2] unchecked, on an architecture without a native file scope, the badge says Enforced softly (model hint only)', () => {
+    const cfg = withPathScope(false);
+    const html = renderElement('agent', 'file-access-enforcement', { config: cfg, draft: draftOver(cfg, false) });
+    expect(html).toContain('Enforced softly (model hint only)');
+    expect(html).not.toContain('Enforced by the sandbox');
+    expect(html).not.toContain('permission rules');
+  });
+
+  it('2.1.167: File access enforcement never says hard and shows no hard-sandbox requirement', () => {
     for (const block of [true, false] as const) {
-      for (const refused of [false, true] as const) {
-        const none = overSandbox(false, refused);
-        const html = renderElement('agent', 'file-access-enforcement', { config: none, draft: draftOver(none, block) });
+      for (const pathScope of [true, false] as const) {
+        const cfg = withPathScope(pathScope);
+        const html = renderElement('agent', 'file-access-enforcement', { config: cfg, draft: draftOver(cfg, block) });
         expect(html).toContain('data-testid="file-access-enforcement"');
-        expect(html).not.toContain('data-testid="hard-sandbox-required"');
-        expect(html).not.toContain('This project needs a hard file sandbox');
+        expect(html).not.toContain('Enforced by the sandbox');
+        expect(html).not.toContain('needs a hard file sandbox');
         expect(html).not.toContain('SANDBOX_REQUIRED');
       }
     }

@@ -72,16 +72,16 @@ describe('listWorkflowInputRuns (get-api-workflow-runs `runs`)', () => {
         host: { hostId: 'h_a', id: 'a', name: 'name-a' },
         state: 'finished',
         outcome: 'done',
-        createdAt: '2026-12-01T00:00:00.000Z',
       },
       {
         runId: RUN_B,
         input: { kind: 'plan', projectId: 'spec', path: 'p.md' },
         host: { hostId: 'h_b', id: null, name: null },
         state: WORKFLOW_INPUT_RUN_STATE_UNKNOWN,
-        createdAt: '2026-12-01T00:00:00.000Z',
       },
     ]);
+    // 2.1.167: a Run element carries no time field of its own — the `runId` encodes it.
+    for (const r of runs) expect(r).not.toHaveProperty('createdAt');
   });
 
   it('[section:x3t8r0bg] [section:92k7635u] [entity:get-run] 2.1.115: a Run implementing a brief of this Codebase project is listed with the brief as its workflow input (the spec project and the brief path), newest first among the plan Runs', async () => {

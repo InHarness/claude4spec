@@ -891,8 +891,11 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       const noSuchRelease = await request(app).get('/api/artifacts/patch?release=9.9.9');
       expect(noSuchRelease.status).toBe(200);
       expect(noSuchRelease.body.data).toEqual([]);
-      // No `?brief=` filter any more: the parameter is ignored.
-      expect((await request(app).get('/api/artifacts/patch?brief=v1-to-v2.md')).body.data).toHaveLength(7);
+      // No `?brief=` filter any more: the patch list does not declare it, so it
+      // is a 400 (2.1.167, M36 `9p8nltkf`) — never a silently ignored filter.
+      const legacyBrief = await request(app).get('/api/artifacts/patch?brief=v1-to-v2.md');
+      expect(legacyBrief.status).toBe(400);
+      expect(legacyBrief.body.error.code).toBe('VALIDATION');
 
       const bogus = await request(app).get('/api/artifacts/patch?applied=maybe');
       expect(bogus.status).toBe(400);
@@ -977,6 +980,70 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
 
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('IMMUTABLE_FIELD');
+    });
+  });
+
+  /**
+   * 2.1.167 (M36 `9p8nltkf`, `GET /api/artifacts/:kind`) — the list route takes
+   * only the parameters the kind's owner declares: plan `?search=` / `?order=`,
+   * `total` next to `data`; anything undeclared, an `order` outside the
+   * declaration and the literal `all` are a 400.
+   */
+  describe('declared list parameters (2.1.167)', () => {
+    it('[ac:ac-trasa-listy-artefaktow-odrzuca-kodem] rejects with 400 an `order` value outside the kind\'s declaration, the literal `all` included', async () => {
+      await plans.create({ title: 'Ordered', content: '## Step\n\nx\n', changedBy: 'agent' });
+      for (const order of ['created', 'updated']) {
+        const ok = await request(app).get(`/api/artifacts/plan?order=${order}`);
+        expect(ok.status, order).toBe(200);
+        expect(ok.body.data, order).toHaveLength(1);
+      }
+      for (const order of ['newest', 'all', '']) {
+        const res = await request(app).get(`/api/artifacts/plan?order=${order}`);
+        expect(res.status, order).toBe(400);
+        expect(res.body.error.code, order).toBe('VALIDATION');
+      }
+      // `order` is declared only by plan.
+      for (const kind of ['brief', 'patch']) {
+        const res = await request(app).get(`/api/artifacts/${kind}?order=created`);
+        expect(res.status, kind).toBe(400);
+        expect(res.body.error.code, kind).toBe('VALIDATION');
+      }
+      // The literal `all` of a flag toggle is a validation error, not "all".
+      expect((await request(app).get('/api/artifacts/plan?applied=all')).status).toBe(400);
+      expect((await request(app).get('/api/artifacts/brief?implemented=all')).status).toBe(400);
+    });
+
+    it('[ac:ac-trasa-listy-artefaktow-odrzuca-kodem-2] rejects with 400 `search` for a kind that does not declare it', async () => {
+      for (const kind of ['brief', 'patch']) {
+        const res = await request(app).get(`/api/artifacts/${kind}?search=x`);
+        expect(res.status, kind).toBe(400);
+        expect(res.body.error.code, kind).toBe('VALIDATION');
+        expect(res.body.error.message, kind).toContain('?search');
+      }
+      expect((await request(app).get('/api/artifacts/plan?search=x')).status).toBe(200);
+      // Any undeclared parameter, on any kind.
+      expect((await request(app).get('/api/artifacts/plan?bogus=1')).status).toBe(400);
+      // A declared parameter given twice is not a single value.
+      expect((await request(app).get('/api/artifacts/plan?order=created&order=updated')).status).toBe(400);
+    });
+
+    it('[ac:ac-wyszukiwanie-na-liscie-planow-znajduj] search on the plan list finds a plan by its file name; `total` counts the filtered rows next to `data`', async () => {
+      const renamed = (await plans.create({ title: 'Migration Steps', content: '## Step\n\nx\n', changedBy: 'agent' })).planPath;
+      await plans.create({ title: 'Other Work', content: '## Step\n\nx\n', changedBy: 'agent' });
+      // The title no longer carries the file name's words.
+      await plans.updateFrontmatter({ path: renamed, patch: { title: 'Renamed' }, changedBy: 'user', threadId: null });
+      const needle = path.basename(renamed, '.md');
+
+      const found = await request(app).get(`/api/artifacts/plan?search=${encodeURIComponent(needle)}`);
+      expect(found.status).toBe(200);
+      expect((found.body.data as ArtifactListItem[]).map((r) => r.path)).toEqual([renamed]);
+      expect(found.body.total).toBe(1);
+
+      const all = await request(app).get('/api/artifacts/plan');
+      expect(all.body.total).toBe(2);
+      const page = await request(app).get('/api/artifacts/plan?limit=1');
+      expect(page.body.data).toHaveLength(1);
+      expect(page.body.total).toBe(2);
     });
   });
 

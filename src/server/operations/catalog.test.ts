@@ -1854,6 +1854,8 @@ describe("the catalogue against the window's 80 records", () => {
     'error-code-once',
     'explicit-addressing',
     'operation-only-write',
+    // 2.1.166 — "Adresowanie projektu" (`r7tzdg5b`), the last subsection of the reachability rules.
+    'project-addressing',
     'diff-mode-declared',
     'literal-match',
     'match-count-declared',
@@ -2014,6 +2016,54 @@ describe("the catalogue against the window's 80 records", () => {
     expect(() => new OperationCatalog().register(decl({ rules: [{ id: 'made-up-rule' as RuleId }] }))).toThrow(
       /not an identifier of the M43 rules vocabulary/,
     );
+  });
+
+  it('[ac:ac-sekcja-domenowa-m43-definiuje-regule] the M43 rules vocabulary defines `project-addressing`, and a row may cite it', () => {
+    expect(RULE_IDS).toContain('project-addressing');
+    expect(
+      new OperationCatalog().register(decl({ name: 'get_addressed', rules: [{ id: 'project-addressing' }] })).rules,
+    ).toEqual([{ id: 'project-addressing' }]);
+  });
+
+  it('[ac:ac-kazdy-rekord-spec-operation-odczytu-o] every project-scoped read rendered in `internal` or `mcp` by the reader cites `project-addressing` — bound, or `check_consistency` excluded with its reason; `list_plans` does not cite it', () => {
+    const PROJECT_ADDRESSED_READS = [
+      'describe_types',
+      'find_references',
+      'get_entities',
+      'get_field_content',
+      'get_page_outline',
+      'get_page',
+      'get_sections',
+      'list_entities',
+      'list_pages',
+      'list_tags',
+      'overview',
+      'resolve_identity',
+      'search_entities',
+      'search_pages',
+    ];
+    for (const name of PROJECT_ADDRESSED_READS) {
+      const record = byName.get(name)!;
+      expect(record.zasieg, name).toBe('project');
+      expect(record.internal === 'direct' || record.mcp === 'direct', name).toBe(true);
+      const citation = CATALOG.require(name).rules?.find((e) => e.id === 'project-addressing');
+      expect(citation, name).toEqual({ id: 'project-addressing' });
+    }
+    expect(CATALOG.require('check_consistency').rules?.find((e) => e.id === 'project-addressing')).toEqual({
+      id: 'project-addressing',
+      exclusion:
+        'Kanał `internal` nie przyjmuje `project`: to diagnostyka własnego projektu, a naprawa naruszeń innego projektu należy do jego autora.',
+    });
+    // The fifteen are exactly the project-scoped reads the reader (`c4s-reader`) renders
+    // outside the skill package reads.
+    const readerReads = SPEC_OPERATION_RECORDS.filter(
+      (r) =>
+        r.zasieg === 'project' &&
+        (r.narzedzia.mcp ?? []).some((t) => t.startsWith('c4s-reader-')) &&
+        !(r.narzedzia.mcp ?? []).some((t) => /^c4s-reader-(list-skills|load-skill-file)$/.test(t)),
+    ).map((r) => r.nazwa);
+    expect([...readerReads].sort()).toEqual([...PROJECT_ADDRESSED_READS, 'check_consistency'].sort());
+    expect((CATALOG.require('list_plans').rules ?? []).map((e) => e.id)).not.toContain('project-addressing');
   });
 
   it('[ac:ac-kazdy-wiersz-katalogu-operacji-ma-nie] every row with a record has a non-empty `rules` list — identifiers, elements with an exclusion, or one `n/d`', () => {

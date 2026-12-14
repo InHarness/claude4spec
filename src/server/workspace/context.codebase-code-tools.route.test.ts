@@ -123,9 +123,8 @@ describe('a Codebase project context mounts code-tools for its code_reader threa
   // 2.1.89 (rev-0001, round 3; M05 `nn4361ab`, `lr7b5blv`): the chat path resolves its
   // scope with the project's capability set at both points — the turn handed to
   // `execute`, and the pre-dispatch gate of `POST /chat`.
-  // 2.1.130 (M05 `gb3hn349`): the requirement is a field of the row — `code_reader`
-  // keeps no built-in group, so its turn is exempt: on a host without a native
-  // sandbox POST /chat opens the stream and the turn runs, sandbox still switched on.
+  // 2.1.167 (M05 `gb3hn349`): no turn switches the hard sandbox on or requires it:
+  // on a host without a native sandbox POST /chat opens the stream and the turn runs.
   it('[ac:ac-tura-code-reader-w-projekcie-codebase] [goal:codebase-type] the chat turn of a Codebase project runs with the sources root (the base) on its deny-list, and POST /chat of its code_reader thread runs without SANDBOX_REQUIRED on a host without a native sandbox', async () => {
     const cwd = fs.realpathSync(app.cwd);
     const real = (p: string) => (fs.existsSync(p) ? fs.realpathSync(p) : p);
@@ -145,7 +144,7 @@ describe('a Codebase project context mounts code-tools for its code_reader threa
       const exempt = rig.executes[before]!;
       expect((exempt.disallowedPaths as string[]).map(real)).toContain(cwd);
       const exemptSandbox = (exempt.architectureConfig as { claude_sandbox: { enabled?: boolean } }).claude_sandbox;
-      expect(exemptSandbox.enabled).toBe(true);
+      expect(exemptSandbox.enabled).not.toBe(true);
     } finally {
       rig.pathScope = true;
     }

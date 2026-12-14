@@ -52,7 +52,6 @@ import Database from 'better-sqlite3';
 import { runMigrations } from '../db/migrate.js';
 import { ChatService } from '../services/chat.js';
 import { CONTEXT_TYPE_REGISTRY } from '../services/chat-context.js';
-import { hardSandboxRequired } from '../services/agent-execution-scope.js';
 import { createWorkflowThread, openThreadAndRunTurn } from '../services/server-turn.js';
 import type { AgentTurnDeps } from '../routes/agent-turn.js';
 import BRIEF_IMPLEMENTATION_TEMPLATE from './brief-implementation.json' with { type: 'json' };
@@ -446,12 +445,10 @@ describe('the gates of brief-implementation (M65, M66 84y3pgo2)', () => {
 });
 
 /**
- * 2.1.130 (M05 `gb3hn349`, `lr7b5blv`, `nue74ncb`) — the node `planner` on a
- * host without bubblewrap or seatbelt. Its row (`code_reader`) keeps no built-in
- * group, so with the base on the deny-list the turn is exempt from the hard
- * sandbox: the pre-dispatch gate lets it through and the in-stream degradation
- * warning is only a warning. The turn ordered by the server process reads the
- * same requirement value as the gates of the HTTP routes — the row's field.
+ * 2.1.167 (M05 `gb3hn349`, `lr7b5blv`, `nue74ncb`) — the node `planner` on a
+ * host without bubblewrap or seatbelt. No turn switches the hard sandbox on and
+ * none requires it, so with the base on the deny-list the turn is dispatched and
+ * the in-stream degradation warning is only a warning — whatever the row keeps.
  */
 describe('the planner of brief-implementation on a host without a native sandbox (M05 gb3hn349)', () => {
   const CLAUDE_CODE_DEGRADED =
@@ -559,12 +556,9 @@ describe('the planner of brief-implementation on a host without a native sandbox
     expect(hoisted.aborts).toBe(0);
     expect(paths().filter((p) => p === 'planner')).toHaveLength(1);
     const exec = hoisted.executes[0]!;
-    // The base is on the turn's deny-list and the sandbox is still switched on.
+    // The base is on the turn's deny-list and the hard sandbox is not switched on.
     expect(exec.disallowedPaths as string[]).toContain(base());
-    expect((exec.architectureConfig as Record<string, { enabled?: boolean }>).claude_sandbox!.enabled).toBe(true);
-    // The value the gates read for this turn: not required — the row's field, not the deny-list alone.
-    expect(hardSandboxRequired(CONTEXT_TYPE_REGISTRY.code_reader, exec.disallowedPaths as string[], base())).toBe(false);
-    expect(hardSandboxRequired(CONTEXT_TYPE_REGISTRY.chat, exec.disallowedPaths as string[], base())).toBe(true);
+    expect((exec.architectureConfig as Record<string, { enabled?: boolean }>).claude_sandbox!.enabled).not.toBe(true);
     // The degradation is only a warning, written to the planner's thread.
     const plannerThread = plannerOutcomes[0]!.threadId;
     expect(chat.getMessages(plannerThread).filter((m) => m.role === 'warning')).toHaveLength(1);
@@ -578,7 +572,7 @@ describe('the planner of brief-implementation on a host without a native sandbox
     expect(runSteps()).toContain('waves[0]/units[0]/unitCommit');
   });
 
-  it('[ac:ac-wezel-planner-przebiegu-brief-impleme] a server-ordered turn of a row that keeps a built-in group, on the same host, is refused SANDBOX_REQUIRED before dispatch — the same requirement value as the gates', async () => {
+  it('2.1.167 (M05 `gb3hn349`): a server-ordered turn of a row that keeps a built-in group, on the same host, is dispatched — no SANDBOX_REQUIRED refusal any more', async () => {
     expect(CONTEXT_TYPE_REGISTRY.chat.builtinGroups).not.toBe('none');
     onHostWithoutSandbox();
     const parent = createWorkflowThread(chat, { workflowRunPin: { runPath: `${RUN_ID}.json`, workflow: WORKFLOW_PROJECT, input: { brief: BRIEF_PATH } } });
@@ -587,7 +581,8 @@ describe('the planner of brief-implementation on a host without a native sandbox
       prompt: 'plan',
       endTurnOnQuestion: true,
     });
-    expect(out.outcome).toMatchObject({ status: 'error', code: 'SANDBOX_REQUIRED' });
-    expect(hoisted.executes).toHaveLength(0);
+    expect(out.outcome).not.toMatchObject({ code: 'SANDBOX_REQUIRED' });
+    expect(hoisted.executes).toHaveLength(1);
+    expect(hoisted.aborts).toBe(0);
   });
 });

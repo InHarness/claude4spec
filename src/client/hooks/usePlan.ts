@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, apiFetch, handle } from '../lib/api-core.js';
 import { encodeArtifactPath } from '../lib/artifact-path.js';
 import { bodyOf } from '../lib/artifact-frontmatter.js';
@@ -31,8 +31,29 @@ interface PlanArtifactResponse {
 
 export type { FileVersionListItem };
 
+/** The filters of the `/plans` list (ui-view `plans-list`); `applied` absent means "all". */
+export interface PlanListOptions {
+  search?: string;
+  applied?: boolean;
+}
+
+/** Rows per window of the `/plans` list (M10 `m10ui000` „Stan”). */
+export const PLANS_PAGE_SIZE = 50;
+
+/**
+ * The prefix of every plans list query. `plan:updated`, the plans root's file
+ * events and the plan mutations invalidate this prefix: every loaded window of
+ * every list refetches (M10 `m10ui000`).
+ */
+export const PLANS_LIST_PREFIX = ['plans'] as const;
+
 const keys = {
-  list: (opts: { search?: string; applied?: boolean } | undefined) => ['plans-list', opts ?? {}] as const,
+  /**
+   * 2.1.167 (M10 `m10ui000`): `['plans', { search, applied, order: "updated" }]`.
+   * `limit` / `offset` are the window's parameter, not part of the key.
+   */
+  list: (opts: PlanListOptions | undefined) =>
+    ['plans', { search: opts?.search, applied: opts?.applied, order: 'updated' as const }] as const,
   byThread: (threadId: string) => ['plan', 'by-thread', threadId] as const,
   threads: (planPath: string) => artifactThreadsKey('plan', planPath),
   lastThread: (planPath: string) => ['plan', 'last-thread', planPath] as const,
@@ -56,53 +77,88 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   return handle<T>(await apiFetch(url, init));
 }
 
-/** 0.1.127: plan listing moved to the generic M36 family (`GET /api/plans` is gone). */
-export function usePlans(opts: { search?: string; applied?: boolean } = {}) {
-  return useQuery({
-    queryKey: keys.list(opts),
-    queryFn: () => fetchPlanList(opts),
-  });
+/** One offset window of the plans list. */
+export interface PlanListPage {
+  offset: number;
+  data: PlanListEntry[];
+  /** Rows after the filters, over every window; absent when the route did not send it. */
+  total?: number;
 }
 
 /**
- * The `/plans` page's list: the generic artifact-family list
- * `GET /api/artifacts/plan` (M10 `m10api00`), arranged for the page by
- * {@link orderPlansForPage}.
+ * 2.1.167 (M10 `m10ui000` „Stan”, ui-view `plans-list`) — the `/plans` list:
+ * an infinite query of offset windows of {@link PLANS_PAGE_SIZE} rows, in the
+ * route's `order=updated` (the last change first — the server orders, the
+ * page does not re-sort). A further window is needed while
+ * `offset + data.length < total`. A change of `search` or `applied` is another
+ * key, so the list loads again from the first window.
+ *
+ * After a refetch of the loaded windows a plan changed meanwhile may stand in
+ * two of them (it moved to the top); {@link plansOfPages} keeps it once, by `path`.
  */
-export async function fetchPlanList(opts: { search?: string; applied?: boolean } = {}): Promise<PlanListEntry[]> {
+export function usePlans(opts: PlanListOptions = {}, options: { enabled?: boolean } = {}) {
+  const query = useInfiniteQuery({
+    queryKey: keys.list(opts),
+    initialPageParam: 0,
+    enabled: options.enabled ?? true,
+    queryFn: ({ pageParam }) => fetchPlanListPage(opts, pageParam),
+    getNextPageParam: nextPlansOffset,
+  });
+  const plans = useMemo(() => plansOfPages(query.data?.pages), [query.data]);
+  const total = query.data?.pages[0]?.total;
+  return { ...query, plans, total };
+}
+
+/** The offset of the next window, or `undefined` when the last one is loaded. */
+export function nextPlansOffset(lastPage: PlanListPage): number | undefined {
+  const loaded = lastPage.offset + lastPage.data.length;
+  if (lastPage.total === undefined) {
+    return lastPage.data.length < PLANS_PAGE_SIZE ? undefined : loaded;
+  }
+  return loaded < lastPage.total ? loaded : undefined;
+}
+
+/** The rows of the loaded windows in order, each `path` once (its first occurrence). */
+export function plansOfPages(pages: readonly PlanListPage[] | undefined): PlanListEntry[] {
+  if (!pages) return [];
+  const seen = new Set<string>();
+  const rows: PlanListEntry[] = [];
+  for (const page of pages) {
+    for (const row of page.data) {
+      if (seen.has(row.path)) continue;
+      seen.add(row.path);
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
+/**
+ * One window of the `/plans` list: the generic artifact-family list
+ * `GET /api/artifacts/plan` (M10 `m10api00`) with `order=updated`, the filters
+ * and the window as query parameters.
+ */
+export async function fetchPlanListPage(opts: PlanListOptions = {}, offset = 0): Promise<PlanListPage> {
   const params = new URLSearchParams();
   if (opts.search) params.set('search', opts.search);
   // Omitting the parameter means "all" — there is no `any`/`all` literal.
   if (opts.applied !== undefined) params.set('applied', String(opts.applied));
-  const qs = params.toString();
-  const url = qs ? `/api/artifacts/plan?${qs}` : `/api/artifacts/plan`;
-  const body = await fetchJson<Envelope<ArtifactListItem[]>>(url);
-  return orderPlansForPage(
-    body.data.map((item) => ({
+  params.set('order', 'updated');
+  params.set('limit', String(PLANS_PAGE_SIZE));
+  params.set('offset', String(offset));
+  const body = await fetchJson<{ data: ArtifactListItem[]; total?: number }>(
+    `/api/artifacts/plan?${params.toString()}`,
+  );
+  return {
+    offset,
+    data: body.data.map((item) => ({
       path: item.path,
       title: typeof item.frontmatter.title === 'string' ? item.frontmatter.title : null,
       updatedAt: item.updatedAt,
       applied: item.frontmatter.applied === true,
     })),
-  );
-}
-
-/**
- * 2.1.27 (M10 `m10api00`) — the list behind `/plans` comes from the generic
- * `GET /api/artifacts/plan`, which answers in the `list_plans` order
- * (`created_at` ascending, ties by `path`). The page opens with the most
- * recently changed plan first (`ac-planservice-listplans-search-limit`), so the
- * page arranges the rows itself: `updatedAt` descending, a row with no date
- * last, the server's order kept between equal dates (stable sort).
- * ASSUMPTION:dev-2701 — the page order is a UI concern over the list_plans order.
- */
-export function orderPlansForPage(rows: PlanListEntry[]): PlanListEntry[] {
-  return [...rows].sort((a, b) => {
-    if (a.updatedAt === b.updatedAt) return 0;
-    if (a.updatedAt === null) return 1;
-    if (b.updatedAt === null) return -1;
-    return b.updatedAt.localeCompare(a.updatedAt);
-  });
+    ...(typeof body.total === 'number' ? { total: body.total } : {}),
+  };
 }
 
 /** 0.1.127: identity is now the file path (slug), not a numeric id — mirrors briefs/patches. */
@@ -213,7 +269,7 @@ export function useSavePlan() {
       if (own?.failed()) {
         qc.invalidateQueries({ queryKey: keys.detail(input.planPath) });
         qc.invalidateQueries({ queryKey: keys.versions(input.planPath) });
-        qc.invalidateQueries({ queryKey: ['plans-list'] });
+        qc.invalidateQueries({ queryKey: PLANS_LIST_PREFIX });
         qc.invalidateQueries({ queryKey: ['threads'] });
       }
     },
@@ -232,7 +288,7 @@ export function useSavePlan() {
       );
       qc.invalidateQueries({ queryKey: keys.versions(input.planPath) });
       qc.invalidateQueries({ queryKey: ['plan', 'by-thread'] });
-      qc.invalidateQueries({ queryKey: ['plans-list'] });
+      qc.invalidateQueries({ queryKey: PLANS_LIST_PREFIX });
     },
   });
 }
@@ -253,7 +309,7 @@ export function useUpdatePlanTitle() {
     },
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: keys.detail(data.path) });
-      qc.invalidateQueries({ queryKey: ['plans-list'] });
+      qc.invalidateQueries({ queryKey: PLANS_LIST_PREFIX });
     },
   });
 }
@@ -285,7 +341,7 @@ export function useSetPlanApplied() {
     },
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: keys.detail(data.path) });
-      qc.invalidateQueries({ queryKey: ['plans-list'] });
+      qc.invalidateQueries({ queryKey: PLANS_LIST_PREFIX });
     },
   });
 }

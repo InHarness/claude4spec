@@ -16,6 +16,17 @@
 import { MAX_ANCHORS_PER_CALL, MAX_SECTION_ITEMS_PER_RESPONSE } from '../discovery/budget.js';
 
 /**
+ * 2.1.167 (M12 `np1dkobs`, M43 `r7tzdg5b` `project-addressing`) — the `project`
+ * parameter every `project`-scoped tool of the external channel takes, on BOTH
+ * mount points, worded exactly as the `c4s-reader-*` `mcp-tool` records state
+ * it. The default is the project in the connection address (project-bound);
+ * the workspace-bound connection has none and requires it. The declaration
+ * lists it LAST, as the records do.
+ */
+export const EXTERNAL_PROJECT_PARAM_DESCRIPTION =
+  'Id of a workspace project, as list_projects returns it; defaults to the project in the connection address and is required on the workspace connection. Naming another project reads that project.';
+
+/**
  * `get_page_outline` — the tree, the envelope's `hash`, and what a node does NOT carry.
  *
  * 2.1.26 — re-rendered from the two `mcp-tool` records (`reference-tools-get-page-outline`,

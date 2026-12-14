@@ -116,6 +116,18 @@ export const WORKFLOW_CAPABILITY_DECLARATION: CapabilityDeclaration = {
   dependsOn: [],
 };
 
+/**
+ * 2.1.167 — M31 (`Wnoszone możliwości`, `z7kiyf02`): reading other projects of
+ * the workspace from an agent turn — the `project` parameter of the read tools
+ * and the step of admissibility of reading another project (`bblc0pf2`).
+ * `Zależy od: —`. No project-type entry carries it yet.
+ */
+export const CROSS_PROJECT_READ_CAPABILITY_DECLARATION: CapabilityDeclaration = {
+  name: 'cross-project-read',
+  owner: 'M31',
+  dependsOn: [],
+};
+
 /** The host's declarations, in registration order. */
 export const HOST_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   PAGES_CAPABILITY,
@@ -126,6 +138,7 @@ export const HOST_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   CODE_ROOT_CAPABILITY_DECLARATION,
   CODE_WRITE_CAPABILITY_DECLARATION,
   WORKFLOW_CAPABILITY_DECLARATION,
+  CROSS_PROJECT_READ_CAPABILITY_DECLARATION,
 ];
 
 /** The validated capability registry. Immutable after construction. */

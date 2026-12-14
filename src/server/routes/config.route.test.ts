@@ -15,21 +15,6 @@ import { CODEBASE_PROJECT_TYPE, SPEC_PROJECT_TYPE } from '../project-types/entri
 import { projectCapabilitySet, type ProjectCapabilities } from '../project-types/capabilities.js';
 import { APP_CONFIG_RESPONSE_FIELDS, APP_CONFIG_RESPONSE_REQUIRED } from '../../shared/app-config.js';
 
-// 0.1.103: deterministic stand-in for probePathScope so agent.pathScopeStrength
-// assertions don't depend on whether the CI/dev host actually has an OS sandbox
-// (sandbox-exec/bwrap) available.
-const hoisted = vi.hoisted(() => ({ strength: 'soft' as 'hard' | 'soft' | 'none' }));
-vi.mock('@inharness-ai/agent-adapters', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@inharness-ai/agent-adapters')>();
-  return {
-    ...actual,
-    probePathScope: (...args: Parameters<typeof actual.probePathScope>) => ({
-      ...actual.probePathScope(...args),
-      strength: hoisted.strength,
-    }),
-  };
-});
-
 // 0.1.91 — the project `name` is display-only (folder identity is sha1(cwd), not the
 // name), so the PATCH /config DTO accepts full Unicode and rejects only control chars.
 describe('PATCH /config — name accepts full Unicode, rejects control chars (0.1.91)', () => {
@@ -85,12 +70,10 @@ describe('PATCH /config — name accepts full Unicode, rejects control chars (0.
   });
 });
 
-// 0.1.103 — `agent.pathScopeStrength` mirrors agent-turn.ts's exact
-// pathScopeRequested gate (empty ⇒ 'none'), then reflects the real probed
-// runtime strength. probePathScope itself is mocked so the assertions don't
-// depend on whether the test host actually has an OS sandbox (sandbox-exec/
-// bwrap) available — that logic is agent-adapters' own, already covered there.
-describe('GET/PATCH /config — agent.pathScopeStrength (0.1.103)', () => {
+// 2.1.167 (M05 `5xehv8t2`, dto `app-config-response`): the response carries no
+// path-scope strength and no hard-sandbox requirement; the #agent badge reads the
+// static architecture capability `agent.toolGating.pathScope` instead.
+describe('GET/PATCH /config — agent posture (2.1.167)', () => {
   let dir: string;
 
   beforeEach(() => {
@@ -108,42 +91,32 @@ describe('GET/PATCH /config — agent.pathScopeStrength (0.1.103)', () => {
     return express().use(express.json()).use(router);
   };
 
-  it("returns 'none' when no paths are configured, regardless of host sandbox support", async () => {
+  it('[ac:ac-odpowiedz-get-api-config-nie-zawiera] GET /config carries no agent.pathScopeStrength, with or without a configured scope', async () => {
+    const before = await request(app()).get('/config');
+    expect(before.status).toBe(200);
+    expect('pathScopeStrength' in before.body.agent).toBe(false);
+    const after = await request(app())
+      .patch('/config')
+      .send({ agent: { allowedPaths: ['/allowed/dir'], disallowedPaths: ['/deny/dir'] } });
+    expect(after.status).toBe(200);
+    expect('pathScopeStrength' in after.body.agent).toBe(false);
+    const reread = await request(app()).get('/config');
+    expect('pathScopeStrength' in reread.body.agent).toBe(false);
+  });
+
+  it('[ac:ac-odpowiedz-get-api-config-nie-zawiera-2] GET /config carries no agent.hardSandboxRequired (nor agent.hardSandbox), and PATCH does not write it', async () => {
     const res = await request(app()).get('/config');
     expect(res.status).toBe(200);
-    expect(res.body.agent.pathScopeStrength).toBe('none');
+    expect('hardSandboxRequired' in res.body.agent).toBe(false);
+    expect('hardSandbox' in res.body.agent).toBe(false);
+    const patched = await request(app()).patch('/config').send({ agent: { hardSandboxRequired: true } });
+    expect('hardSandboxRequired' in (patched.body.agent ?? {})).toBe(false);
   });
 
-  it("returns 'hard' once a scope is configured when the mocked probe reports hard", async () => {
-    hoisted.strength = 'hard';
-    const res = await request(app())
-      .patch('/config')
-      .send({ agent: { allowedPaths: ['/allowed/dir'] } });
+  it('2.1.167: agent.toolGating.pathScope is the static capability of the turn architecture (claude-code: true)', async () => {
+    const res = await request(app()).get('/config');
     expect(res.status).toBe(200);
-    expect(res.body.agent.pathScopeStrength).toBe('hard');
-  });
-
-  it("returns 'soft' once a scope is configured when the mocked probe reports soft", async () => {
-    hoisted.strength = 'soft';
-    const res = await request(app())
-      .patch('/config')
-      .send({ agent: { disallowedPaths: ['/deny/dir'] } });
-    expect(res.status).toBe(200);
-    expect(res.body.agent.pathScopeStrength).toBe('soft');
-  });
-
-  it('recomputes pathScopeStrength on an unrelated agent PATCH while preserving previously-set paths', async () => {
-    hoisted.strength = 'hard';
-    await request(app())
-      .patch('/config')
-      .send({ agent: { allowedPaths: ['/allowed/dir'] } });
-
-    const res = await request(app())
-      .patch('/config')
-      .send({ agent: { claudeUsePreset: false } });
-    expect(res.status).toBe(200);
-    expect(res.body.agent.allowedPaths).toEqual(['/allowed/dir']);
-    expect(res.body.agent.pathScopeStrength).toBe('hard');
+    expect(res.body.agent.toolGating.pathScope).toBe(true);
   });
 
   /**
@@ -471,8 +444,9 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
       allowedPaths: [],
       disallowedPaths: [],
       disableDirectFilesystemAccess: true,
-      pathScopeStrength: 'none',
     });
+    expect('pathScopeStrength' in body.agent).toBe(false);
+    expect('hardSandboxRequired' in body.agent).toBe(false);
     expect(body.onboarding).toEqual({ completed: true });
     // 2.1.117: a v4 file with nothing left to move (`implementation.checks`) reads as v5.
     expect(body.$schemaVersion).toBe(5);
@@ -690,7 +664,6 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
     const res = await request(app()).get('/config');
     expect(res.body.agent.allowedPaths).toEqual([]);
     expect(res.body.agent.disallowedPaths).toEqual([]);
-    expect(res.body.agent.pathScopeStrength).toBe('none');
 
     await request(app()).patch('/config').send({ agent: { allowedPaths: ['/opt/x'] } }).expect(200);
     // The path lists bump nothing: the write stamps the version the file reads at —

@@ -66,7 +66,7 @@ export interface WorkflowInputRunsDeps {
 
 export async function listWorkflowInputRuns(deps: WorkflowInputRunsDeps): Promise<WorkflowInputRunRow[]> {
   if (deps.workspace().home === undefined) return [];
-  let rows: Array<{ runId: string; hostId: string; input: WorkflowRunInput; createdAt: string }>;
+  let rows: Array<{ runId: string; hostId: string; input: WorkflowRunInput }>;
   try {
     const registry = deps.registry();
     // 2.1.116 (`gsw1z1h3`): the input is the row's artifact (kind, project, path), whatever its kind;
@@ -81,7 +81,6 @@ export async function listWorkflowInputRuns(deps: WorkflowInputRunsDeps): Promis
         runId: row.runId,
         hostId: row.hostId,
         input: { kind: row.artifactKind, projectId: row.artifactProjectId, path: row.artifactPath },
-        createdAt: row.createdAt,
       }));
   } catch (err) {
     // The registry cannot be opened: the run files are still listed.
@@ -98,8 +97,8 @@ export async function listWorkflowInputRuns(deps: WorkflowInputRunsDeps): Promis
         runId: row.runId,
         input: { ...row.input },
         host: { hostId: row.hostId, id: host?.id ?? null, name: host?.name ?? null },
+        // 2.1.167: no time field — the `runId` encodes the moment the Run was ordered.
         state: WORKFLOW_INPUT_RUN_STATE_UNKNOWN,
-        createdAt: row.createdAt,
       };
       const known = finalStates?.get(row.runId);
       if (known) {

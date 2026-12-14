@@ -1355,6 +1355,8 @@ export interface Plan {
 export interface PlanListItem {
   path: string;
   title: string | null;
+  /** `frontmatter.applied === true` — a plan with no `applied` key is `false`. */
+  applied: boolean;
   threadCount: number;
   lastThreadId: string | null;
   updatedAt: string;

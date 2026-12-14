@@ -1,6 +1,6 @@
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
 import { z } from 'zod';
-import { toolFailure } from '../operations/envelope.js';
+import { toolError, toolFailure } from '../operations/envelope.js';
 import type { TagsService } from '../services/tags.js';
 import type { ReferencesService } from '../services/references.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
@@ -9,7 +9,8 @@ import { DomainError } from '../services/tags.js';
 import type { EntityType } from '../../shared/entities.js';
 import type { EntityStore } from '../services/entity-store.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
-import { isDiscoveryError, type DiscoveryCore } from '../discovery/index.js';
+import { DiscoveryError, isDiscoveryError, type DiscoveryCore } from '../discovery/index.js';
+import { ProjectAddressingError, type CrossProjectReader } from '../workspace/project-addressing.js';
 import {
   GET_PAGE_OUTLINE_RETURN,
   GET_SECTIONS_DESCRIPTION,
@@ -60,10 +61,111 @@ export interface ReferenceToolsDeps {
    * `check_consistency`. Absent ⇒ entities present.
    */
   entities?: boolean;
+  /**
+   * 2.1.167 (M43 `r7tzdg5b` rule `project-addressing`, M31 `bblc0pf2`): the
+   * executor the read tools of this project's turns share. The page reads
+   * declare `project` only when it is `enabled` (the project's type has
+   * `cross-project-read`); a `project` other than the current one runs the
+   * read in that project's context, through the admissibility step. Absent ⇒
+   * no `project` anywhere and every read is the current project's.
+   */
+  crossProjectReader?: CrossProjectReader;
+}
+
+/** 2.1.167 — the `project` parameter of the read tools, as their `mcp-tool` records state it. */
+export const PROJECT_PARAM_DESCRIPTION =
+  'Id of a workspace project, as list_projects returns it; defaults to the current project. Naming another project reads that project: the response echoes `project`, carries no `hash`, and every follow-up call must pass the same `project`.';
+
+/**
+ * 2.1.167 (M39 `7dad4wt0`, `jq37jnta`): `INDEX_STALE` from another project's
+ * projection keeps its code; only the message changes — it names the target
+ * project and offers no rebuild path, because the projection is the target's
+ * and its rebuild is not the caller's.
+ */
+export function foreignIndexStale(err: DiscoveryError, project: string): DiscoveryError {
+  return new DiscoveryError(
+    'INDEX_STALE',
+    `${err.message} — in project '${project}', whose projection this is`,
+    `The projection belongs to project '${project}': its rebuild is not this caller's. Retry later with the same \`project\`, or leave this read.`,
+  );
+}
+
+/**
+ * 2.1.167 — the envelope of a read of another project: no `hash` (it would
+ * arm a write the caller cannot make there), `project` echoed where `hash`
+ * stood (else behind `results`), and a continuation `message` that carries
+ * the same `project` for the follow-up calls.
+ */
+export function foreignReadEnvelope(payload: unknown, project: string): unknown {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+  const src = payload as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  const placeAt = 'hash' in src ? 'hash' : 'results' in src ? 'results' : null;
+  for (const [key, value] of Object.entries(src)) {
+    if (key === 'hash') {
+      out.project = project;
+      continue;
+    }
+    out[key] = value;
+    if (key === placeAt) out.project = project;
+  }
+  if (placeAt === null) out.project = project;
+  if (typeof out.message === 'string' && out.message.length > 0) {
+    out.message =
+      `${out.message} This read is of project '${project}': pass \`project: "${project}"\` to every follow-up call ` +
+      '(get_page_outline, get_sections, get_page); its response carries no `hash`, so it arms no write.';
+  }
+  return out;
 }
 
 export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMcpServer {
   const pluginHost = deps.pluginHost;
+  const reader = deps.crossProjectReader;
+  /** `project` is declared only in a project whose type has `cross-project-read`. */
+  const projectShape: { project?: z.ZodOptional<z.ZodString> } =
+    reader?.enabled === true ? { project: z.string().optional().describe(PROJECT_PARAM_DESCRIPTION) } : {};
+  /**
+   * The input schema of a read that may take `project`. With `cross-project-read`
+   * the bare shape declares it. Without it the shape has no `project`, and the
+   * SDK would strip an undeclared key from a bare shape before the handler ran —
+   * a `project` passed anyway would silently read the CURRENT project. A LOOSE
+   * object keeps the declaration free of `project` yet lets it reach the
+   * handler, where the admissibility step refuses it (PROJECT_READ_DENIED).
+   * With no reader at all (a builder outside a project context) there is no
+   * step to refuse it, so the bare shape stays.
+   */
+  const readSchema = (shape: Record<string, unknown>): Record<string, unknown> =>
+    reader && reader.enabled !== true
+      ? (z.object(shape as z.ZodRawShape).loose() as unknown as Record<string, unknown>)
+      : shape;
+  /**
+   * Runs one page read on the core of the project `project` names: the current
+   * project's when absent or equal to it, else the target's own core inside its
+   * released context (anchors, roots and pages resolve there). The foreign
+   * answer is re-framed by {@link foreignReadEnvelope}; its `INDEX_STALE` by
+   * {@link foreignIndexStale}. `section_ref` in a body stays raw — the core
+   * never expands it. `call` gets the target's id as `foreignProject` on a
+   * foreign read, so a core that shapes a continuation (`get_page`) can put
+   * `project` into the calls it proposes and leave out the write.
+   */
+  const readPages = async (
+    project: unknown,
+    call: (core: DiscoveryCore, foreignProject?: string) => Promise<unknown> | unknown,
+  ): Promise<unknown> => {
+    const named = project === undefined || project === null ? undefined : String(project);
+    if (!reader || named === undefined) return call(deps.discovery);
+    return reader.read(named, 'pages', async (target) => {
+      if (!target.foreign) return call(deps.discovery);
+      const core = target.context.specProjectReads?.current?.discovery;
+      if (!core) throw new Error(`project '${target.projectId}' exposes no page read core`);
+      try {
+        return foreignReadEnvelope(await call(core, target.projectId), target.projectId);
+      } catch (err) {
+        if (isDiscoveryError(err) && err.code === 'INDEX_STALE') throw foreignIndexStale(err, target.projectId);
+        throw err;
+      }
+    });
+  };
   const ok = (payload: unknown) => ({
     content: [{ type: 'text' as const, text: JSON.stringify(payload) }],
   });
@@ -78,6 +180,12 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
     // The shared envelope. `toolFailure` reads `code`/`hint` structurally, so a
     // discovery error and a domain error come out the same shape — which is what
     // the branch below used to spell twice, differently.
+    // 2.1.167 (M31 `bblc0pf2`): a refusal of the project-addressing path keeps
+    // its remedy — `projects` (the ids this tool can read) or `state` (the
+    // release's refusal state) — as `entity-tools` answers it.
+    if (err instanceof ProjectAddressingError) {
+      return toolError(err.code, err.message, err.hint, err.extra ? { ...err.extra } : undefined);
+    }
     return toolFailure(err);
   };
 
@@ -174,23 +282,27 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
   const listTags = mcpTool(
     'list_tags',
     'List the project tags, paginated. `withCounts` is OFF by default because full per-type counts are a cartesian product of tags by active types — ask for them when you need them, or use `minCount` to keep only tags used at least N times. `coOccurringWith` takes a tag slug and returns the tags sharing entities with it, with multiplicity: the way to discover a taxonomy without already knowing it. Returns { items, total, hasMore }.',
-    {
+    readSchema({
       withCounts: z.boolean().optional().describe('Include per-type usage counts; default false'),
       minCount: z.number().int().nonnegative().optional().describe('Only tags used at least this many times'),
       coOccurringWith: z.string().optional().describe('Tag slug — return the tags sharing entities with it'),
       limit: z.number().int().positive().optional(),
       offset: z.number().int().nonnegative().optional(),
-    },
+      ...projectShape,
+    }),
     async (args) => {
       try {
+        // With a foreign `project` the tags are counted in the TARGET.
         return ok(
-          deps.discovery.listTags({
-            withCounts: args.withCounts === true,
-            minCount: args.minCount as number | undefined,
-            coOccurringWith: args.coOccurringWith as string | undefined,
-            limit: args.limit as number | undefined,
-            offset: args.offset as number | undefined,
-          }),
+          await readPages(args.project, (core) =>
+            core.listTags({
+              withCounts: args.withCounts === true,
+              minCount: args.minCount as number | undefined,
+              coOccurringWith: args.coOccurringWith as string | undefined,
+              limit: args.limit as number | undefined,
+              offset: args.offset as number | undefined,
+            }),
+          ),
         );
       } catch (err) {
         return fail(err);
@@ -267,7 +379,7 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
   const findReferences = mcpTool(
     'find_references',
     'Who points at this? Three targets: { target: "entity", type, slug } — which pages embed it, and with `includeTagMatches` also the <tagged_list/> / <tagged_list_mixed/> pages whose `tags` intersect the entity\'s (those rows carry `via: string[]`); { target: "section", anchor } — who cites this section; { target: "page", rootId, path } — who links this page, full key required. Calling without `target` returns INVALID_ARGUMENT listing the variants. A target with no references is a SUCCESS with an empty list and total: 0. Rows carry `rootId`, and the sweep covers every reference-validated root. Each row is `{ rootId, pagePath, anchor?, tagType, line, raw?, via? }` with mandatory `total` and `hasMore`; in a root without section anchors (its kind does not inject them) a row has no `anchor` — it is addressed by `rootId`, `pagePath` and `line`. Scope is document edges — entity-to-entity links specific to a type (ac.verifies, foreign keys) are entity data, and check_consistency rule 9 reports their integrity. Use it to see where something is used before modifying or deleting it.',
-    {
+    readSchema({
       target: z.enum(['entity', 'section', 'page']).optional().describe('Identity regime of the target; required'),
       type: entityTypeSchema.optional().describe('With target:"entity" — entity type'),
       slug: z.string().optional().describe('With target:"entity" — entity slug'),
@@ -277,24 +389,29 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
       includeTagMatches: z.boolean().optional(),
       limit: z.number().int().positive().optional(),
       offset: z.number().int().nonnegative().optional(),
-    },
+      ...projectShape,
+    }),
     async (args) => {
       try {
         // M39: the sweep is the core's. This tool used to call the M19 core
         // directly over ONE page source — the one `PagesService` it happened to
         // hold — so a reference from any other root was invisible to it.
+        // 2.1.167: with a foreign `project` the root, the type and the swept
+        // roots resolve in the TARGET project.
         return ok(
-          await deps.discovery.findReferences({
-            target: args.target,
-            type: args.type === undefined ? undefined : String(args.type),
-            slug: args.slug === undefined ? undefined : String(args.slug),
-            anchor: args.anchor === undefined ? undefined : String(args.anchor),
-            rootId: args.rootId === undefined ? undefined : String(args.rootId),
-            path: args.path === undefined ? undefined : String(args.path),
-            includeTagMatches: args.includeTagMatches === true,
-            limit: args.limit as number | undefined,
-            offset: args.offset as number | undefined,
-          } as Parameters<DiscoveryCore['findReferences']>[0]),
+          await readPages(args.project, (core) =>
+            core.findReferences({
+              target: args.target,
+              type: args.type === undefined ? undefined : String(args.type),
+              slug: args.slug === undefined ? undefined : String(args.slug),
+              anchor: args.anchor === undefined ? undefined : String(args.anchor),
+              rootId: args.rootId === undefined ? undefined : String(args.rootId),
+              path: args.path === undefined ? undefined : String(args.path),
+              includeTagMatches: args.includeTagMatches === true,
+              limit: args.limit as number | undefined,
+              offset: args.offset as number | undefined,
+            } as Parameters<DiscoveryCore['findReferences']>[0]),
+          ),
         );
       } catch (err) {
         return fail(err);
@@ -334,14 +451,17 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
   const getPageOutline = mcpTool(
     'get_page_outline',
     REFERENCE_TOOLS_GET_PAGE_OUTLINE_LEAD + GET_PAGE_OUTLINE_RETURN,
-    {
+    readSchema({
       rootId: z.string().describe('Which page root. Required — the same relative path can exist in several roots.'),
       path: z.string().describe('Page path relative to the root.'),
-    },
+      ...projectShape,
+    }),
     async (args) => {
       try {
         return ok(
-          await deps.discovery.getPageOutline({ rootId: String(args.rootId), path: String(args.path) }),
+          await readPages(args.project, (core) =>
+            core.getPageOutline({ rootId: String(args.rootId), path: String(args.path) }),
+          ),
         );
       } catch (err) {
         return fail(err);
@@ -368,23 +488,27 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
   const listPages = mcpTool(
     'list_pages',
     'List the pages of one root, paginated, each with a title, section count, byte size and mtime — the domain replacement for globbing the specification. `rootId` is required because the same relative path can exist in several roots; `sort` is an explicit parameter ("path" by default and deterministic, or "modified"). The root list holds page roots only, so no call here can name a brief, a patch or the entity catalogue.',
-    {
+    readSchema({
       rootId: z.string().describe('Which page root'),
       prefix: z.string().optional().describe('Restrict to paths starting with this prefix'),
       sort: z.enum(['path', 'modified']).optional().describe('Order; default "path"'),
       limit: z.number().int().positive().optional(),
       offset: z.number().int().nonnegative().optional(),
-    },
+      ...projectShape,
+    }),
     async (args) => {
       try {
+        // With a foreign `project` the roots resolve in the TARGET project.
         return ok(
-          await deps.discovery.listPages({
-            rootId: String(args.rootId),
-            prefix: args.prefix === undefined ? undefined : String(args.prefix),
-            sort: args.sort as 'path' | 'modified' | undefined,
-            limit: args.limit as number | undefined,
-            offset: args.offset as number | undefined,
-          }),
+          await readPages(args.project, (core) =>
+            core.listPages({
+              rootId: String(args.rootId),
+              prefix: args.prefix === undefined ? undefined : String(args.prefix),
+              sort: args.sort as 'path' | 'modified' | undefined,
+              limit: args.limit as number | undefined,
+              offset: args.offset as number | undefined,
+            }),
+          ),
         );
       } catch (err) {
         return fail(err);
@@ -395,7 +519,7 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
   const searchPages = mcpTool(
     'search_pages',
     SEARCH_PAGES_DESCRIPTION,
-    {
+    readSchema({
       query: z.string().optional().describe('Phrase to look for; case-insensitive substring, matches inside words too. A UI-grade instrument — prefer `regex` for precision.'),
       regex: z.string().optional().describe('Regular expression; the DEFAULT instrument here, not a fallback. Matched per line, case-insensitively.'),
       rootId: z.string().optional().describe('Valve 1 — restrict to one root; omit to search all of them'),
@@ -409,22 +533,26 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
       context: z.number().int().nonnegative().optional().describe('Lines of context around each match in "hits" mode. Overlapping windows merge into one block; no line is emitted twice.'),
       limit: z.number().int().positive().optional(),
       offset: z.number().int().nonnegative().optional(),
-    },
+      ...projectShape,
+    }),
     async (args) => {
       try {
+        // With a foreign `project` the roots, anchors and index freshness are the TARGET's.
         return ok(
-          await deps.discovery.searchPages({
-            query: args.query === undefined ? undefined : String(args.query),
-            regex: args.regex === undefined ? undefined : String(args.regex),
-            rootId: args.rootId === undefined ? undefined : String(args.rootId),
-            mode: args.mode as 'count' | 'map' | 'hits' | undefined,
-            pathInclude: args.pathInclude === undefined ? undefined : String(args.pathInclude),
-            pathExclude: args.pathExclude === undefined ? undefined : String(args.pathExclude),
-            anchors: args.anchors as string[] | undefined,
-            context: args.context as number | undefined,
-            limit: args.limit as number | undefined,
-            offset: args.offset as number | undefined,
-          }),
+          await readPages(args.project, (core) =>
+            core.searchPages({
+              query: args.query === undefined ? undefined : String(args.query),
+              regex: args.regex === undefined ? undefined : String(args.regex),
+              rootId: args.rootId === undefined ? undefined : String(args.rootId),
+              mode: args.mode as 'count' | 'map' | 'hits' | undefined,
+              pathInclude: args.pathInclude === undefined ? undefined : String(args.pathInclude),
+              pathExclude: args.pathExclude === undefined ? undefined : String(args.pathExclude),
+              anchors: args.anchors as string[] | undefined,
+              context: args.context as number | undefined,
+              limit: args.limit as number | undefined,
+              offset: args.offset as number | undefined,
+            }),
+          ),
         );
       } catch (err) {
         return fail(err);
@@ -435,7 +563,7 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
   const getSections = mcpTool(
     'get_sections',
     GET_SECTIONS_DESCRIPTION,
-    {
+    readSchema({
       anchors: z
         .array(z.string())
         .describe('Section anchors (6-12 lowercase alphanumerics each), in order'),
@@ -446,14 +574,19 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
         .describe(
           'Also return every section beneath each anchor as its OWN item, in document order behind it. Widens the set of items, never an item\'s body — a parent carries only its own body either way.',
         ),
-    },
+      ...projectShape,
+    }),
     async (args) => {
       try {
+        // With a foreign `project` the anchors resolve in the TARGET's index,
+        // even where the current project has the same anchor.
         return ok(
-          await deps.discovery.getSections({
-            anchors: (args.anchors as string[]).map(String),
-            includeSubtree: args.includeSubtree === true,
-          }),
+          await readPages(args.project, (core) =>
+            core.getSections({
+              anchors: (args.anchors as string[]).map(String),
+              includeSubtree: args.includeSubtree === true,
+            }),
+          ),
         );
       } catch (err) {
         return fail(err);
@@ -470,16 +603,22 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
       .object({
         rootId: z.string().optional().describe('Which page root — required'),
         path: z.string().optional().describe('Page path relative to the root'),
+        ...projectShape,
       })
       .loose() as unknown as Record<string, unknown>, // the SDK takes a ZodObject; the adapters type says raw shape
     async (args) => {
       try {
+        // `project` is the addressing, never forwarded to the core; `range` is.
         return ok(
-          await deps.discovery.getPage({
-            rootId: args.rootId === undefined ? undefined : String(args.rootId),
-            path: args.path === undefined ? undefined : String(args.path),
-            ...(args.range !== undefined ? { range: args.range } : {}),
-          } as Parameters<DiscoveryCore['getPage']>[0]),
+          await readPages(args.project, (core, foreignProject) => {
+            const input = {
+              rootId: args.rootId === undefined ? undefined : String(args.rootId),
+              path: args.path === undefined ? undefined : String(args.path),
+              ...(args.range !== undefined ? { range: args.range } : {}),
+            } as Parameters<DiscoveryCore['getPage']>[0];
+            // the continuation of a foreign read names its `project` and arms no write
+            return foreignProject === undefined ? core.getPage(input) : core.getPage(input, { foreignProject });
+          }),
         );
       } catch (err) {
         return fail(err);

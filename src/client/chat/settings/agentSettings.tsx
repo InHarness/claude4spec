@@ -1,5 +1,4 @@
 import { agentDeniedDirs } from '../../../shared/root-kinds.js';
-import { HARD_SANDBOX_REQUIRED_CARD_MESSAGE } from '../../../shared/agent-turn.js';
 import { useState } from 'react';
 import {
   useAgentCredentials,
@@ -235,16 +234,17 @@ function FileAccessEnforcement(ctx: ElementContext) {
     ? gating && !gating.enforceable
       ? 'Enforced softly — model hint only'
       : 'Tools removed from the catalog (strength: soft)'
-    : config.agent?.pathScopeStrength === 'hard'
-      ? 'Enforced by the sandbox'
+    : // 2.1.167 (M05 `5xehv8t2`, `lr7b5blv`): the file-scope badge follows the
+      // static capability of the turn architecture (server-side
+      // `architectureCapabilities(TURN_ARCHITECTURE).pathScope`) and never says
+      // "hard" — nothing enforces the file scope on system calls.
+      gating?.pathScope
+      ? 'Enforced softly — permission rules and a model hint'
       : 'Enforced softly (model hint only)';
   const soft = label.startsWith('Enforced softly');
   const color = soft ? '#c99467' : 'var(--c-accent)';
-  // 2.1.130 (M05 `5xehv8t2`, `gb3hn349`): the hard-sandbox requirement — said
-  // whatever the toggle, and only when `agent.hardSandboxRequired` is true (some
-  // row of the project's context-type registry keeps a built-in group).
-  const hardSandboxRequired = config.agent?.hardSandboxRequired === true;
-  const sandboxRefused = config.agent?.hardSandbox?.refused === true;
+  // 2.1.167 (M05 `gb3hn349`): no turn requires the hard sandbox, so the card
+  // shows no hard-sandbox requirement block.
   return (
     <div className="flex flex-col gap-1.5" data-testid="file-access-enforcement">
       <span className="text-[11.5px] font-medium uppercase tracking-wide" style={{ color: 'var(--c-muted)' }}>
@@ -260,21 +260,6 @@ function FileAccessEnforcement(ctx: ElementContext) {
         <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }} data-testid="file-access-enforcement-scope">
           MCP server tools are outside this setting — it removes built-in tools only.
         </span>
-      )}
-      {hardSandboxRequired && (
-        <div className="flex flex-col gap-1" data-testid="hard-sandbox-required">
-          <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }}>
-            {HARD_SANDBOX_REQUIRED_CARD_MESSAGE}
-          </span>
-          {sandboxRefused && (
-            <span
-              className="self-start rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide"
-              style={{ background: 'var(--c-panel)', color: 'var(--c-red)', border: '1px solid var(--c-red)' }}
-            >
-              Those turns are refused (SANDBOX_REQUIRED)
-            </span>
-          )}
-        </div>
       )}
     </div>
   );

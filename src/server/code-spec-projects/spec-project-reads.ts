@@ -26,7 +26,8 @@
  *     (`building`, `needs-activation`, `failed`, `no-releases`) — without
  *     waiting and without activation.
  *
- * A context released during the call ends every read with `SPEC_PROJECT_UNAVAILABLE`.
+ * A context released during the call ends every read with `SPEC_PROJECT_UNAVAILABLE`
+ * and the status `disposed` (2.1.167, the release's refusal state, M31 `bblc0pf2`).
  *
  * ## No effects (M64 `nom564wa`)
  *
@@ -90,7 +91,12 @@ import { DELTA_READ_CONCURRENCY } from '../services/git-two-state-delta.js';
 import { PROJECTION_IDS, type ProjectionStatusRegistry } from '../services/projection-status.js';
 import type { Root } from '../../shared/types.js';
 import { DomainError } from '../services/tags.js';
-import { ProjectContextReleasedError, type ProjectBuildState, type ReleasedCall } from '../workspace/context-cache.js';
+import {
+  ProjectContextReleasedError,
+  type ContextReleaseRefusal,
+  type ProjectBuildState,
+  type ReleasedCall,
+} from '../workspace/context-cache.js';
 import { listCodeSpecProjects, type ListCodeSpecProjectsInput } from './list-code-spec-projects.js';
 
 /**
@@ -220,7 +226,14 @@ function notDeclared(specProject: string, rows: readonly CodeSpecProjectRow[]): 
   );
 }
 
-const UNAVAILABLE_HINT: Record<CodeSpecProjectStatus, string> = {
+/**
+ * 2.1.167 (M64 `ygpbjnpf`): the status `SPEC_PROJECT_UNAVAILABLE` carries — a
+ * status of the list, or the name of the release's refusal state (M31
+ * `bblc0pf2`), `disposed` included.
+ */
+type UnavailableStatus = CodeSpecProjectStatus | ContextReleaseRefusal;
+
+const UNAVAILABLE_HINT: Record<UnavailableStatus, string> = {
   'not-in-workspace': 'it is not a project of this workspace (any more); its entry stays in code.specProjects',
   'no-releases': 'the spec project has no release yet, or it is not a specification project (its type has no pages)',
   building: 'it is queued or being built — try again later; this read does not wait for it',
@@ -229,16 +242,17 @@ const UNAVAILABLE_HINT: Record<CodeSpecProjectStatus, string> = {
   'needs-activation':
     'it needs activation: a person must open the project, or run the workspace readiness command `c4s wait-ready --cwd <home>`; this read never activates it',
   failed: 'its build failed — a person can open the project to see why',
+  disposed: 'its context was released while the call read it — try again',
   ready: 'try again',
 };
 
-function unavailable(specProject: string, status: CodeSpecProjectStatus, released = false): SpecProjectReadError {
+function unavailable(specProject: string, status: UnavailableStatus): SpecProjectReadError {
   return new SpecProjectReadError(
     'SPEC_PROJECT_UNAVAILABLE',
-    released
+    status === 'disposed'
       ? `the context of spec project '${specProject}' was released during the call (status: ${status})`
       : `spec project '${specProject}' is not available (status: ${status})`,
-    released ? 'its context was released while the call read it — try again' : UNAVAILABLE_HINT[status],
+    UNAVAILABLE_HINT[status],
     { status },
   );
 }
@@ -260,7 +274,12 @@ function gate(deps: SpecProjectReadsDeps, specProject: string): CodeSpecProjectR
   return row;
 }
 
-/** One call over the spec project's released context; any other outcome is `SPEC_PROJECT_UNAVAILABLE`. */
+/**
+ * One call over the spec project's released context; any other outcome is
+ * `SPEC_PROJECT_UNAVAILABLE` — 2.1.167: with the release's refusal state as the
+ * status when it refuses at the start (`building`, `needs-activation`,
+ * `failed`), `disposed` when the context left service during the call.
+ */
 async function overReleased<T>(
   deps: SpecProjectReadsDeps,
   specProject: string,
@@ -270,10 +289,10 @@ async function overReleased<T>(
   try {
     out = await deps.withReleasedSource(specProject, call);
   } catch (err) {
-    if (err instanceof ProjectContextReleasedError) throw unavailable(specProject, statusNow(deps, specProject), true);
+    if (err instanceof ProjectContextReleasedError) throw unavailable(specProject, err.state);
     throw err;
   }
-  if (out.state !== 'ready') throw unavailable(specProject, statusNow(deps, specProject));
+  if (out.state !== 'ready') throw unavailable(specProject, out.state ?? statusNow(deps, specProject));
   return out.value;
 }
 

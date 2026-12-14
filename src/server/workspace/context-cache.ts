@@ -45,6 +45,8 @@ export class ProjectRemovedError extends Error {
  * The call never kept the context alive (`xocjjal4`).
  */
 export class ProjectContextReleasedError extends Error {
+  /** 2.1.167 (M31 `bblc0pf2`): the release's refusal state this error stands for. */
+  readonly state = 'disposed' as const;
   constructor(readonly projectId: string) {
     super(`the context of project '${projectId}' was released during the call`);
     this.name = 'ProjectContextReleasedError';
@@ -52,19 +54,36 @@ export class ProjectContextReleasedError extends Error {
 }
 
 /**
+ * 2.1.167 (M31 `bblc0pf2`): the one set of states a release refuses with —
+ * `building` (queued or being built), `needs-activation`, `failed`, and
+ * `disposed` (the context released at the start of the call left service
+ * during it; {@link ProjectContextReleasedError} carries it). Consumers of the
+ * release refer to this set instead of repeating it.
+ */
+export type ContextReleaseRefusal = 'building' | 'needs-activation' | 'failed' | 'disposed';
+
+/** 2.1.167: the refusal states a release answers at the START of a call (`disposed` only arises during one). */
+export type ContextReleaseStartRefusal = Exclude<ContextReleaseRefusal, 'disposed'>;
+
+/**
  * 2.1.95 (M31 `bblc0pf2`): the answer of a context release — the ready context,
- * or the project's build state when it is not ready (`null`: the cache holds no
- * state for the project — not registered with the queue yet, or not in the
- * workspace).
+ * or the refusal state when it is not ready (`null`: the cache holds no state
+ * for the project — not registered with the queue yet, or not in the
+ * workspace). 2.1.167: a queued project answers `building`.
  */
 export type ContextRelease =
   | { state: 'ready'; context: ProjectContext }
-  | { state: Exclude<ProjectBuildState, 'ready'> | null; context?: undefined };
+  | { state: ContextReleaseStartRefusal | null; context?: undefined };
 
 /** 2.1.95: the outcome of one call over a released context ({@link ProjectContextCache.withReleasedContext}). */
 export type ReleasedCall<T> =
   | { state: 'ready'; value: T }
-  | { state: Exclude<ProjectBuildState, 'ready'> | null; value?: undefined };
+  | { state: ContextReleaseStartRefusal | null; value?: undefined };
+
+/** 2.1.167: a project's build state as a release refusal — the queue and the build are one state, `building`. */
+function refusalOf(state: Exclude<ProjectBuildState, 'ready'>): ContextReleaseStartRefusal {
+  return state === 'queued' ? 'building' : state;
+}
 
 interface Waiter {
   resolve: (ctx: ProjectContext) => void;
@@ -273,12 +292,15 @@ export class ProjectContextCache {
    * any other state nothing is handed out and nothing happens to the project:
    * no build, no activation, no retry of a failed build (its window or not),
    * no move in the queue — the release is not a request to the project, unlike
-   * {@link get}. The caller gets the build state instead.
+   * {@link get}. The caller gets the refusal state instead
+   * ({@link ContextReleaseRefusal}: a queued project is `building`). The
+   * release checks no admissibility of reading another project — that step
+   * belongs to the `project-addressing` path alone, ahead of the release.
    */
   releaseContext(projectId: string): ContextRelease {
     const entry = this.entries.get(projectId);
     if (entry?.state === 'ready') return { state: 'ready', context: entry.ctx! };
-    return { state: entry ? (entry.state as Exclude<ProjectBuildState, 'ready'>) : null };
+    return { state: entry ? refusalOf(entry.state) : null };
   }
 
   /**
@@ -288,7 +310,8 @@ export class ProjectContextCache {
    * `hasInFlightTurn` stays as it is, `xocjjal4`): when the context leaves
    * service while the call runs — its invalidation, its project's detach or
    * purge, the process shutdown — the call ends at once with
-   * {@link ProjectContextReleasedError}, and a result arriving later is dropped.
+   * {@link ProjectContextReleasedError} (refusal state `disposed`), and a result
+   * arriving later is dropped.
    * `signal` is aborted at that same moment, so the call can stop its work.
    *
    * ASSUMPTION:dev-0002 — "released" is read as the moment the context stops

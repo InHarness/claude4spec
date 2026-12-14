@@ -284,6 +284,27 @@ export const STATUS_FOR_CODE: Record<string, number> = {
    * project with its state (DTO `workspace-not-ready-error`).
    */
   WORKSPACE_NOT_READY: 409,
+  /**
+   * 2.1.167 (M31 `bblc0pf2`) — the project-addressing codes, declared ONCE here
+   * and at the release of another project's context
+   * (`workspace/project-addressing.ts`), not per operation: the exception of
+   * rule `error-code-once` (M43 `bpejzx03`). Any operation of scope `project`
+   * may answer them; channels only map them.
+   *
+   * - `PROJECT_NOT_IN_WORKSPACE` — an id outside the instance's workspace
+   *   (admissibility step, address segment, `project` of the external
+   *   channels), a project removed while its context was awaited;
+   * - `PROJECT_READ_DENIED` — the current project has no `cross-project-read`,
+   *   or the target lacks the capability the tool requires (then with the ids
+   *   the tool can read);
+   * - `PROJECT_NOT_READY` — the release refused in channel `internal`, with
+   *   its refusal state; a state of the server, hence 409;
+   * - `PROJECT_BUILD_FAILED` — a failed build outside channel `internal`.
+   */
+  PROJECT_NOT_IN_WORKSPACE: 404,
+  PROJECT_READ_DENIED: 403,
+  PROJECT_NOT_READY: 409,
+  PROJECT_BUILD_FAILED: 500,
   // M56 conflict preview (2.1.98, `u4sqkp7d`) — the path is not a conflicted file of the
   // trial merge computed at the read (every path when the merge is clean or unavailable).
   SHADOW_CONFLICT_NOT_FOUND: 404,
@@ -404,10 +425,4 @@ export const STATUS_FOR_TURN_ERROR: Record<AgentTurnErrorCode, number> = {
    * distinguished from a whole-turn `TIMEOUT` by the code, not the status.
    */
   BACKGROUND_HOLD_EXPIRED: 504,
-  /**
-   * 2.1.89 (M05 `lr7b5blv`): the turn needs a hard file sandbox this
-   * architecture or host cannot give. 400 before the stream opens; mid-turn it
-   * travels as the stream's `error` code.
-   */
-  SANDBOX_REQUIRED: 400,
 };

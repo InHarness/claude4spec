@@ -70,7 +70,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -328,7 +328,7 @@ Scope:
   - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.
   - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.
   - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.
-  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.
+  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.
   - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.
   - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.
 
@@ -450,7 +450,7 @@ Scope:
   - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.
   - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.
   - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.
-  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.
+  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.
   - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.
   - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.
 
@@ -572,7 +572,7 @@ Scope:
   - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.
   - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.
   - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.
-  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.
+  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.
   - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.
   - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.
 
@@ -715,7 +715,7 @@ Scope:
   - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.
   - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.
   - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.
-  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.
+  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.
   - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.
   - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.
 
@@ -828,7 +828,7 @@ Scope:
   - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.
   - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.
   - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.
-  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.
+  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.
   - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.
   - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.
 
@@ -939,7 +939,7 @@ Scope:
   - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.
   - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.
   - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.
-  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.
+  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.
   - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.
   - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.
 
@@ -1057,7 +1057,7 @@ Scope:
   - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.
   - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.
   - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.
-  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.
+  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.
   - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.
   - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.
 
@@ -1177,7 +1177,7 @@ Scope:
   - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.
   - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.
   - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.
-  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.
+  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.
   - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.
   - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.
 
@@ -1292,7 +1292,7 @@ Scope:
   - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.
   - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.
   - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.
-  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.
+  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.
   - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.
   - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.
 
@@ -1414,7 +1414,7 @@ Scope:
   - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.
   - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.
   - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.
-  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.
+  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.
   - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.
   - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.
 
@@ -1578,7 +1578,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -1773,7 +1773,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -1970,7 +1970,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -2171,7 +2171,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -2368,7 +2368,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
 Stay within ALLOWED minus DISALLOWED. Do not touch files outside this scope (e.g. other projects, source code next to the spec). If a task seems to require an out-of-scope path, say so instead of attempting it. Never hand-edit the C4S artifact dirs — write them through the MCP servers listed in <tooling>, which is the set actually mounted for this turn.
@@ -2566,7 +2566,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -2762,7 +2762,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -3075,7 +3075,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -3260,7 +3260,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -3456,7 +3456,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -3656,7 +3656,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -4042,7 +4042,7 @@ You do not know its content yet, and this block does not summarise it.
 </tooling>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -4232,7 +4232,7 @@ This project is a Specification: it describes a system in markdown pages and str
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -4433,7 +4433,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -4634,7 +4634,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -4835,7 +4835,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -5036,7 +5036,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -5237,7 +5237,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -5438,7 +5438,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -5639,7 +5639,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -5833,7 +5833,7 @@ You do not know its content yet, and this block does not summarise it.
 </tooling>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -6034,7 +6034,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -6235,7 +6235,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -6436,7 +6436,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -6621,7 +6621,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -6818,7 +6818,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -7166,7 +7166,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -7509,7 +7509,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -7731,7 +7731,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases
@@ -7942,7 +7942,7 @@ You do not know its content yet, and this block does not summarise it.
 </workspace_projects>
 
 <agent_path_scope>
-You are scoped to this project's filesystem. The hard boundary is enforced natively by the agent sandbox; this block is the directional guide.
+You are scoped to this project's filesystem. This block and the permission rules derived from it are the boundary; nothing enforces it at the system level.
   ALLOWED (you may read/write here): /tmp/my-spec, /outside/adr, /extra/allowed
   DISALLOWED (never read/write here, takes precedence): /tmp/my-spec/secret
   ALWAYS DISALLOWED — C4S artifact dirs (edit ONLY via MCP tools, never with built-in Read/Write/Edit/Bash): /tmp/my-spec/.claude4spec/plans, /tmp/my-spec/.claude4spec/briefs, /tmp/my-spec/.claude4spec/patches, /tmp/my-spec/.claude4spec/entities, /tmp/my-spec/.claude4spec/releases

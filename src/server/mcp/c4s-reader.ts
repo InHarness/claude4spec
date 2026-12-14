@@ -7,6 +7,7 @@ import { isDiscoveryError, type DiscoveryCore } from '../discovery/index.js';
 import {
   C4S_READER_GET_PAGE_DESCRIPTION,
   C4S_READER_GET_PAGE_OUTLINE_LEAD,
+  EXTERNAL_PROJECT_PARAM_DESCRIPTION,
   GET_PAGE_OUTLINE_RETURN,
   GET_PAGE_RETURN,
   GET_SECTIONS_DESCRIPTION,
@@ -136,8 +137,10 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
    * and `INDEX_NOT_MATERIALIZED` left this surface's error catalog with it; they
    * describe internal state of the server process, which is not this channel's
    * business. What arrived instead — `PROJECT_NOT_IN_WORKSPACE` and
-   * `PROJECT_BUILD_FAILED` — is produced by `projectDispatchMiddleware`, above
-   * this file.
+   * `PROJECT_BUILD_FAILED` — is produced above this file: by
+   * `projectDispatchMiddleware` for the URL `:id`, and by the mount's per-call
+   * resolution of `project` (`routes/mcp.ts`), which also answers `NOT_FOUND`
+   * for a tool the target project's surface lacks (M12 `olc5ibpt`).
    */
   const wrapCall = async <T>(
     fn: () => T | Promise<T>,
@@ -173,6 +176,27 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
   const pageShape = {
     limit: z.number().int().positive().optional().describe('Page size; the core applies a default and a cap'),
     offset: z.number().int().nonnegative().optional().describe('Rows to skip; a stable sort makes it meaningful'),
+  };
+
+  /**
+   * 2.1.167 (M12 `np1dkobs`, M43 `r7tzdg5b`): `project`, the LAST parameter of
+   * every tool here, as the records list it. The handlers never read it: the
+   * mount (`bindProjectPerCall`) takes it off the call, resolves the target —
+   * the URL `:id` by default on the project-bound mount, required on the
+   * workspace-bound one — and dispatches to the TARGET project's own
+   * declaration of the tool. No admissibility step: the external channel takes
+   * `project` whether or not the pinned project's type has `cross-project-read`.
+   *
+   * The parameter WORKS only through `bindProjectPerCall`: both mounts
+   * (`routes/mcp.ts`) always wrap `composeExternalSurface` with it. A server
+   * built from this file without that wrapping (`buildExternalMcpSurface`, the
+   * rigs) declares `project` but reads the project it was built for. It is
+   * declared HERE so the declaration matches the records on its own (`project`
+   * last, the records' text); `bindProjectPerCall` recognises it by that text and
+   * keeps this schema rather than adding a second one.
+   */
+  const projectShape = {
+    project: z.string().optional().describe(EXTERNAL_PROJECT_PARAM_DESCRIPTION),
   };
 
   /**
@@ -215,7 +239,7 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
   const overview = op(
     'overview',
     'ENTRY POINT. One call that says what this specification contains: the page roots (`{ id, name, dir, builtin, pageCount }` each — only roots of kind `pages` are addressable, and every one of them has a section index, so a search hit inside a section always carries an `anchor`), the active entity types with a row count and payload version each, the tag count, and the claude4spec version. Cheap: no schemas, no views; call describe_types for those.',
-    {},
+    { ...projectShape },
     (discovery) => discovery.overview(),
   );
 
@@ -224,6 +248,7 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
     'The JSON Schema of each entity type\'s read record, plus what you need before a read: `constraints` (per-field value rules), `contentFields` (fields withheld from every record, each with the operation that issues its content), `selectableFields` (the names legal in `get_entities`\' `select`) and `searchableFields` (the paths a search_entities call would actually cover). Omit `types` for every active type. ONE schema per type, DERIVED from the type\'s declared data schema — a type contributes no read code, so there is nothing else it could be. A type deactivated in config answers INVALID_TYPE with the active list, never a raw-JSON fallback.',
     {
       types: z.array(z.string()).optional().describe('Restrict to these types; omit for all active types'),
+      ...projectShape,
     },
     (discovery, args) =>
       discovery.describeTypes({
@@ -241,6 +266,7 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
       prefix: z.string().optional().describe('Restrict to paths starting with this prefix'),
       sort: z.enum(['path', 'modified']).optional().describe('Order; default "path" (deterministic)'),
       ...pageShape,
+      ...projectShape,
     },
     (discovery, args) =>
       discovery.listPages({
@@ -258,6 +284,7 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
     {
       rootId: z.string().describe('Which page root. Required — the same relative path can exist in several roots.'),
       path: z.string().describe('Page path relative to the root.'),
+      ...projectShape,
     },
     (discovery, args) =>
       discovery.getPageOutline({ rootId: String(args.rootId), path: String(args.path) }),
@@ -277,6 +304,7 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
         .describe(
           'Also return every section beneath each anchor as its OWN item, in document order behind it. Widens the set of items, never an item\'s body — a parent carries only its own body either way.',
         ),
+      ...projectShape,
     },
     (discovery, args) =>
       discovery.getSections({
@@ -289,11 +317,14 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
     'get_page',
     C4S_READER_GET_PAGE_DESCRIPTION + ' ' + GET_PAGE_RETURN,
     // A LOOSE object, not a bare shape: the SDK strips unknown keys from a bare
-    // shape, so a stale `range` would vanish before the core could refuse it.
+    // shape, so a stale `range` would vanish before the core could refuse it
+    // (`INVALID_ARGUMENT`). `project` is declared IN it, so the mount keeps
+    // this object — and its catchall — rather than re-shaping it.
     z
       .object({
         rootId: z.string().optional().describe('Which page root — required; see overview().roots'),
         path: z.string().optional().describe('Page path relative to the root'),
+        ...projectShape,
       })
       .loose() as unknown as Record<string, unknown>, // the SDK takes a ZodObject; the adapters type says raw shape
     (discovery, args) =>
@@ -322,6 +353,7 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
       anchors: z.array(z.string()).optional().describe('Valve 3, sharpest — limit the scan to these sections'),
       context: z.number().int().nonnegative().optional().describe('Lines of context around each match in "hits" mode. Overlapping windows merge into one block; no line is emitted twice.'),
       ...pageShape,
+      ...projectShape,
     },
     (discovery, args) =>
       discovery.searchPages({
@@ -357,6 +389,7 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
         .optional()
         .describe('Shape of the answer; default "map". Pass "hits" only when you need the fragments.'),
       ...pageShape,
+      ...projectShape,
     },
     (discovery, args) =>
       discovery.searchEntities({
@@ -388,6 +421,7 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
       dir: z.enum(['asc', 'desc']).optional().describe('Direction; default "asc"'),
       mode: z.enum(['items', 'count']).optional().describe('Shape of the answer; default "items"'),
       ...pageShape,
+      ...projectShape,
     },
     (discovery, args) =>
       discovery.listEntities({
@@ -409,6 +443,7 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
       type: z.string().describe('Entity type'),
       slugs: z.array(z.string()).describe('Slugs to fetch, in order'),
       select: selectShape,
+      ...projectShape,
     },
     (discovery, args) => {
       const type = asTypeId(args.type);
@@ -449,6 +484,7 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
       type: z.string().describe('Entity type'),
       slug: z.string().describe('Entity slug'),
       field: z.string().describe('A content-bearing field of that type'),
+      ...projectShape,
     },
     (discovery, args) =>
       discovery.getFieldContent({
@@ -466,6 +502,7 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
       minCount: z.number().int().nonnegative().optional().describe('Only tags used at least this many times'),
       coOccurringWith: z.string().optional().describe('Tag slug — return the tags sharing entities with it'),
       ...pageShape,
+      ...projectShape,
     },
     (discovery, args) =>
       discovery.listTags({
@@ -489,6 +526,7 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
       path: z.string().optional().describe('With target:"page" — page path relative to the root'),
       includeTagMatches: z.boolean().optional().describe('Also report tag-driven (dynamic) references'),
       ...pageShape,
+      ...projectShape,
     },
     (discovery, args) =>
       discovery.findReferences({
@@ -514,6 +552,7 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
       severity: z.enum(['error', 'warning']).optional().describe('Keep only rows of this severity'),
       rule: z.union([z.string(), z.number()]).optional().describe('Rule number or name, 1 to 17'),
       limit: z.number().int().positive().optional().describe('Per-section cap; summary still counts everything'),
+      ...projectShape,
     },
     (discovery, args) =>
       discovery.checkConsistency({
@@ -530,6 +569,7 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
       query: z.string().describe('Name or slug fragment'),
       types: z.array(z.string()).optional().describe('Restrict to these types; omit for all active types'),
       limit: z.number().int().positive().optional().describe('Max candidates'),
+      ...projectShape,
     },
     (discovery, args) =>
       discovery.resolveIdentity({

@@ -508,6 +508,8 @@ describe('M64 — get_spec_project_scope (2.1.121)', () => {
     expect(res.isError).toBe(true);
     expect(res.body.code).toBe('SPEC_PROJECT_UNAVAILABLE');
     expect(res.body.error).toMatch(/released during the call/);
+    // 2.1.167 (M64 `ygpbjnpf`, M31 `bblc0pf2`): the status is the release's refusal state `disposed`.
+    expect(res.body.status).toBe('disposed');
   });
 
   it('[section:ygpbjnpf] a project outside `ready` ends every read with SPEC_PROJECT_UNAVAILABLE and its status, needs-activation with both remedies', async () => {

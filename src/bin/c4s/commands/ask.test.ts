@@ -4,7 +4,6 @@ import { runAsk_cli } from './ask.js';
 import path from 'node:path';
 import { consultationContextType, projectContextTypeRows } from '../../../server/services/context-types/registry.js';
 import { CODEBASE_PROJECT_TYPE } from '../../../server/project-types/entries.js';
-import { AgentTurnError, SANDBOX_REQUIRED_MESSAGE } from '../../../shared/agent-turn.js';
 import { startConsultationPeer, type ConsultationPeer } from '../../../../tests/helpers/consultation-peer.js';
 
 /**
@@ -207,9 +206,8 @@ describe('c4s ask — the consultation entry (2.1.88)', () => {
  * 2.1.89 (M11 `6exnmup9`, MCP `c4s-tools-ask`) — consulting a Codebase project.
  * Its registry is the one its type's capability set gives (`code-root`, no
  * `pages`): `ask` requires `pages`, so the consultation value is `code_reader`,
- * a value that cannot plan — its consultation only answers. And a peer turn
- * refused by the hard-sandbox gate (M05 `lr7b5blv`) reaches the caller as that
- * code, not as an answer.
+ * a value that cannot plan — its consultation only answers. 2.1.167:
+ * SANDBOX_REQUIRED was withdrawn, so `c4s ask` has no such ending.
  */
 describe('c4s ask — a Codebase peer (2.1.89)', () => {
   let peer: ConsultationPeer | undefined;
@@ -279,17 +277,5 @@ describe('c4s ask — a Codebase peer (2.1.89)', () => {
     await ask(peer);
     expect(turnMock).toHaveBeenCalledTimes(1);
     expect(listPlans).not.toHaveBeenCalled();
-  });
-
-  it('[ac:ac-gdy-tura-peera-konczy-sie-bledem-sand] a peer turn that ends with SANDBOX_REQUIRED makes `c4s ask` end with that code, not with an answer', async () => {
-    peer = await startConsultationPeer({ contextTypes: codebaseRegistry() });
-    turnMock.mockImplementationOnce(async () => {
-      throw new AgentTurnError('SANDBOX_REQUIRED', `${SANDBOX_REQUIRED_MESSAGE} The sandbox degraded during the turn.`);
-    });
-
-    await expect(ask(peer)).rejects.toMatchObject({ code: 'SANDBOX_REQUIRED' });
-    // Nothing was printed as an answer.
-    expect(stdout.join('')).toBe('');
-    expect(turnMock).toHaveBeenCalledTimes(1);
   });
 });

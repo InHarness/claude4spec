@@ -106,10 +106,17 @@ export const PLAN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: "plan-tools",
     name: "list_plans",
     description:
-      "List the plans in this project — path, title, last update. The path is what get_plan / update_plan take on this connection.",
+      "List the plans in this project, most recently changed first — path, title, last update. The path is what get_plan / update_plan take on this connection. Paged: `limit` / `offset`, answered with `total` and `hasMore`.",
+    // 2.1.167 — `applied`, `limit` (default 10, maximum 200) and `offset` (default 0).
     params: [
       { name: "search", type: "string", required: false, description:
           "Filter by title or path substring." },
+      { name: "applied", type: "boolean", required: false, description:
+          "Narrow to applied (true) or not yet applied (false) plans. Omit for all plans." },
+      { name: "limit", type: "integer", required: false, description:
+          "Window size. Maximum 200." },
+      { name: "offset", type: "integer", required: false, description:
+          "Number of plans to skip." },
     ],
   },
   "plan-tools-mark-plan-applied-explicit": {

@@ -50,8 +50,19 @@ type ArtifactDetailRead =
  * `ChatService.listThreadsByArtifact` query, so there is nothing per-kind left
  * to dispatch on. `GET /api/plans/:slug/threads` was retired with it.
  */
+/**
+ * 2.1.167 (M36 `9p8nltkf`) — what a kind's list answers: its rows and, for a
+ * kind whose list declares it (plan), `total` — the count after the filters and
+ * before the window — answered next to `data`.
+ */
+interface ArtifactListResult {
+  rows: ArtifactListItem[];
+  total?: number;
+}
+
 interface ArtifactKindAdapter {
-  list(query: Record<string, unknown>): ArtifactListItem[];
+  /** Called only with a query {@link assertDeclaredListQuery} admitted for the kind. */
+  list(query: Record<string, unknown>): ArtifactListResult;
   /** The detail route's read — see {@link parseDetailProjection} for the two projections. */
   get(path: string, read: ArtifactDetailRead): Promise<ArtifactResponse>;
   updateContent(path: string, content: string, expectedHash: string): Promise<ArtifactWriteResponse>;
@@ -82,6 +93,64 @@ export interface ArtifactsRouterDeps {
   chat: ChatService;
 }
 
+
+/**
+ * 2.1.167 (M36 `9p8nltkf`, endpoint `GET /api/artifacts/:kind`) — the query
+ * parameters each kind's list declares. The family carries the mechanism; the
+ * VALUES are the owning modules' (brief: M21, patch: M23, plan: M10):
+ *   - brief: `?implemented=`, plus the `limit` / `offset` window of `list_briefs`;
+ *   - patch: `?release=` (2.1.121, replacing `?brief=`) and `?applied=`;
+ *   - plan: `?search=` (title or path), `?applied=`, `?order=` and the window.
+ * A parameter given for a kind that does not declare it is a 400 — never a
+ * silently ignored filter, which would answer with the very list the caller was
+ * trying to narrow.
+ */
+const LIST_QUERY_DECLARATIONS: Record<ArtifactKind, readonly string[]> = {
+  brief: ['implemented', 'limit', 'offset'],
+  patch: ['release', 'applied'],
+  plan: ['search', 'applied', 'order', 'limit', 'offset'],
+};
+
+/** The plan list's two orders (M10): `created` is the default, `updated` the other. */
+const PLAN_LIST_ORDERS = ['created', 'updated'] as const;
+type PlanListOrder = (typeof PLAN_LIST_ORDERS)[number];
+
+/**
+ * Rejects, with the route's existing validation code (`VALIDATION`), every query
+ * parameter the kind's list does not declare, and a declared one given more than
+ * once (Express hands it over as an array, which no filter of the family reads).
+ */
+function assertDeclaredListQuery(kind: ArtifactKind, query: Record<string, unknown>): void {
+  const declared = LIST_QUERY_DECLARATIONS[kind] ?? [];
+  const undeclared = Object.keys(query).filter((k) => !declared.includes(k));
+  if (undeclared.length > 0) {
+    throw new DomainError(
+      'VALIDATION',
+      `the ${kind} list does not declare ${undeclared.map((k) => `?${k}`).join(', ')}` +
+        (declared.length > 0 ? ` (declared: ${declared.map((k) => `?${k}`).join(', ')})` : ' (it declares no parameters)'),
+    );
+  }
+  for (const name of declared) {
+    const value = query[name];
+    if (value !== undefined && typeof value !== 'string') {
+      throw new DomainError('VALIDATION', `?${name} must be given once, as a single value`);
+    }
+  }
+}
+
+/**
+ * `?order=created|updated` — the plan list's order (2.1.167, M10). Omitted means
+ * the default `created`; any other value — the literal `all` and the empty one
+ * included — is outside the declaration and a 400.
+ */
+function parsePlanOrder(raw: unknown): PlanListOrder {
+  if (raw === undefined) return 'created';
+  if (typeof raw === 'string' && (PLAN_LIST_ORDERS as readonly string[]).includes(raw)) return raw as PlanListOrder;
+  throw new DomainError(
+    'VALIDATION',
+    `?order must be one of ${PLAN_LIST_ORDERS.map((o) => `'${o}'`).join(', ')} (omit for 'created'), got ${JSON.stringify(raw)}`,
+  );
+}
 
 /**
  * `?applied=true|false` — the plan/patch execution-flag filter (0.2.14), the
@@ -126,12 +195,12 @@ function buildBriefAdapter(deps: ArtifactsRouterDeps & { brief: BriefService }):
        * the unpaged list is what the UI and `c4s list-briefs` (which counts
        * `total` over it) have always read.
        */
-      if (query.limit === undefined && query.offset === undefined) return rows;
+      if (query.limit === undefined && query.offset === undefined) return { rows };
       const { limit, offset } = parsePaging({
         limit: query.limit ?? String(rows.length),
         offset: query.offset,
       });
-      return rows.slice(offset, offset + limit);
+      return { rows: rows.slice(offset, offset + limit) };
     },
     async get(path, read) {
       const b = await briefs.getBrief(path, read);
@@ -188,12 +257,14 @@ function buildPatchAdapter(deps: ArtifactsRouterDeps & { patch: PatchService }):
       const applied = parseAppliedFilter(query.applied);
       // Maps listPatches()'s already-fetched frontmatter/hash directly — no
       // second frontmatter-indexer lookup or file_version query per row.
-      return patches.listPatches({ release, applied }).map((item) => ({
-        path: item.path,
-        frontmatter: item.frontmatter,
-        hash: item.hash,
-        updatedAt: item.lastModified,
-      }));
+      return {
+        rows: patches.listPatches({ release, applied }).map((item) => ({
+          path: item.path,
+          frontmatter: item.frontmatter,
+          hash: item.hash,
+          updatedAt: item.lastModified,
+        })),
+      };
     },
     async get(path, read) {
       const p = await patches.getPatch(path, read);
@@ -236,18 +307,19 @@ function buildPlanAdapter(deps: ArtifactsRouterDeps & { plan: PlanService }): Ar
     list(query) {
       const search = typeof query.search === 'string' ? query.search : undefined;
       const applied = parseAppliedFilter(query.applied);
+      const order = parsePlanOrder(query.order);
       /*
        * 2.1.27 (M10 `m10api00`, `list_plans` rest: direct) — this route IS the
        * `list_plans` operation's rest rendering and the `/plans` page's list.
-       * The ORDER is the owning module's (M10): `created_at` ascending —
-       * immutable in the plan's frontmatter (`q1txzrf0`) — ties by `path`, the
-       * same `order: 'created'` the internal rendering answers with; this
-       * endpoint declares none of its own. The `/plans` page arranges the rows
-       * for display itself (most recently changed first, `usePlans`).
+       * The ORDER is the owning module's (M10), never this endpoint's: by
+       * default `created` — `created_at` ascending, immutable in the plan's
+       * frontmatter (`q1txzrf0`), ties by `path` — and, since 2.1.167 (M36
+       * `9p8nltkf`), `?order=updated` — the last change first, compared as
+       * instants, ties by `path`. `?search=` matches the title or the path.
        * Maps listPlans()'s already-fetched frontmatter/hash directly — no
        * second frontmatter-indexer lookup or file_version query per row.
        */
-      const rows = plans.listPlans({ search, applied, order: 'created' }).map((item) => ({
+      const rows = plans.listPlans({ search, applied, order }).map((item) => ({
         path: item.path,
         frontmatter: item.frontmatter,
         hash: item.hash,
@@ -257,15 +329,17 @@ function buildPlanAdapter(deps: ArtifactsRouterDeps & { plan: PlanService }): Ar
        * The M39 implicit-matrix window (`8suur17i`) — `limit` / `offset`, taken
        * AFTER the `applied` filter over the stable order above. Applied only
        * when the caller asks, as for `list_briefs`: the unpaged list is what
-       * the `/plans` page has always read (the generic list carries no `total`).
+       * the `/plans` page has always read. `total` (2.1.167) counts the rows
+       * after the filters and before the window, answered next to `data`.
        * ASSUMPTION:dev-2701 — REST list = list_plans order, window only when asked.
        */
-      if (query.limit === undefined && query.offset === undefined) return rows;
+      const total = rows.length;
+      if (query.limit === undefined && query.offset === undefined) return { rows, total };
       const { limit, offset } = parsePaging({
         limit: query.limit ?? String(rows.length),
         offset: query.offset,
       });
-      return rows.slice(offset, offset + limit);
+      return { rows: rows.slice(offset, offset + limit), total };
     },
     async get(path, read) {
       // 2.1.13 — the rest rendering of `get_plan`: an unknown path is PLAN_NOT_FOUND.
@@ -479,12 +553,15 @@ export function artifactsRouter(deps: ArtifactsRouterDeps): Router {
     next();
   });
 
-  // GET /api/artifacts/:kind — list (per-kind query filters: ?implemented= for
-  // brief, ?brief=/?status= for patch).
+  // GET /api/artifacts/:kind — list. Per-kind query parameters are declared in
+  // LIST_QUERY_DECLARATIONS; anything undeclared is a 400 before the adapter runs.
   router.get('/:kind', (req, res, next) => {
     try {
       const kind = req.params.kind as ArtifactKind;
-      res.json({ data: adapters[kind].list(req.query as Record<string, unknown>) });
+      const query = req.query as Record<string, unknown>;
+      assertDeclaredListQuery(kind, query);
+      const { rows, total } = adapters[kind].list(query);
+      res.json(total === undefined ? { data: rows } : { data: rows, total });
     } catch (err) {
       next(err);
     }

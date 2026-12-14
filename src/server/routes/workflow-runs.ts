@@ -326,12 +326,25 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
           workflowProject: file.workflowProject,
           ...(file.draft ? { draft: true as const } : {}),
           input: { ...file.input },
+          createdAt: file.createdAt,
           state,
           ...(file.done && file.endReason ? { endReason: file.endReason } : {}),
           ...(threadId ? { threadId } : {}),
           commitCount,
         });
       }
+      // 2.1.167 (`get-api-workflow-runs`): newest first by `createdAt`, a tie
+      // broken by `id`, so the window holds the newest runs.
+      rows.sort((a, b) => {
+        const ta = Date.parse(a.createdAt);
+        const tb = Date.parse(b.createdAt);
+        if (!Number.isNaN(ta) && !Number.isNaN(tb)) {
+          if (ta !== tb) return tb - ta;
+        } else if (a.createdAt !== b.createdAt) {
+          return a.createdAt < b.createdAt ? 1 : -1;
+        }
+        return a.id === b.id ? 0 : a.id < b.id ? 1 : -1;
+      });
       const runs = deps.runs ? await deps.runs() : [];
       // ui-view `workflow-runs-list`, state `dir-ignored`: git ignores the runs
       // root's directory in the repository that holds it — the view gives the

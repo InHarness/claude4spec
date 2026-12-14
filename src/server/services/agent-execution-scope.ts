@@ -1,15 +1,12 @@
 import path from 'node:path';
-import { architectureCapabilities, PLAN_MODE_DENY_GROUPS, type Architecture } from '@inharness-ai/agent-adapters';
+import { PLAN_MODE_DENY_GROUPS, type Architecture } from '@inharness-ai/agent-adapters';
 import { RootRegistry } from '../roots/registry.js';
 import { readConfig } from '../config.js';
 import { resolveAgentPathScope } from './agent-path-scope.js';
 import { DIRECT_FILESYSTEM_DENY_GROUPS, resolveAgentToolPolicy } from './agent-tool-posture.js';
 import type { ToolGroup } from '@inharness-ai/agent-adapters';
 import type { Root } from '../../shared/types.js';
-import { SANDBOX_REQUIRED_MESSAGE } from '../../shared/agent-turn.js';
 import type { SessionConfigSnapshot } from './session-config.js';
-import { rowKeptGroups } from './context-types/registry.js';
-import type { ContextTypeRow } from './context-types/row.js';
 
 /**
  * 0.2.8 (A19): the ONE place that composes an agent turn's filesystem scope from
@@ -44,7 +41,14 @@ export interface AgentExecutionScope {
   /** 0.2.13 item 28: the page roots, denied for WRITE only. Rendered in the prompt block too. */
   pageRootDirs: string[];
   /**
-   * The hard layer: `architectureConfig.claude_sandbox`.
+   * `architectureConfig.claude_sandbox` — 2.1.167 (M05 `gb3hn349`): never
+   * `enabled`. No turn switches the hard sandbox on, whatever the deny-list or
+   * the thread's row, so the adapter always runs the soft scope (`dontAsk` plus
+   * deny rules while a list is non-empty). The filesystem lists below are kept
+   * as the shape the adapter would read; with the sandbox off they enforce
+   * nothing.
+   *
+   * History (pre-2.1.167, when the hard layer was switched on):
    *
    * `denyRead` and `denyWrite` were the same list until 0.2.13, and for the artifact dirs
    * they still are: an artifact dir the agent may not hand-edit is also one it should not
@@ -85,7 +89,6 @@ export interface AgentExecutionScope {
    * correct so the block starts working the moment that lands.
    */
   claudeSandbox: {
-    enabled: true;
     filesystem: { denyRead: string[]; denyWrite: string[]; allowWrite: string[] };
   };
 }
@@ -102,7 +105,7 @@ export interface ResolveAgentExecutionScopeInput {
    * 2.1.89 (M62 `m62ctxreg`/`hi30kf0r`; 2.1.151 M74 via m74-requires-m05): the project's capability set. The
    * capability-gated system roots (`sources` with `code-root`, dir `.`,
    * `agentDirectFs: nie`) join the registry only with it, so the project base lands
-   * on the deny-list and the turn needs the hard sandbox. Absent = the ungated
+   * on the deny-list (soft deny rules, M05 `nn4361ab`). Absent = the ungated
    * system roots only (rigs, call-sites without a project).
    *
    * The key is REQUIRED (the value may be `undefined`): every caller has to say
@@ -130,7 +133,6 @@ export function resolveAgentExecutionScope(
     userAllowedPaths,
     userDisallowedPaths,
     claudeSandbox: {
-      enabled: true,
       filesystem: {
         denyRead: scope.disallowedPaths,
         denyWrite: [...scope.disallowedPaths, ...scope.pageRootDirs],
@@ -162,7 +164,6 @@ export function withSessionScope(
     disallowedPaths: session.disallowedPaths,
     pageRootDirs,
     claudeSandbox: {
-      enabled: true,
       filesystem: {
         denyRead: session.disallowedPaths,
         denyWrite: [...session.disallowedPaths, ...pageRootDirs],
@@ -268,8 +269,8 @@ export function rowlessTurnDeniedGroups(cwd: string, planMode: boolean): ToolGro
  * (dir `.`), or one whose user put the project itself in `agent.disallowedPaths`.
  *
  * The rule reads the deny-list, never the context type: whatever put the base
- * there, such a turn switches the HARD sandbox on (`claude_sandbox.enabled`).
- * Whether it also REQUIRES it is {@link hardSandboxRequired} (M05 `gb3hn349`).
+ * there, the directory lands in the soft scope's deny rules and the turn does
+ * NOT switch the hard sandbox on (2.1.167, M05 `gb3hn349`).
  */
 export function baseOnDenyList(disallowedPaths: readonly string[], cwd: string): boolean {
   const base = path.resolve(cwd);
@@ -280,84 +281,14 @@ export function baseOnDenyList(disallowedPaths: readonly string[], cwd: string):
 }
 
 /**
- * 2.1.130 (M05 `gb3hn349`) — whether a turn REQUIRES the hard sandbox: its base
- * stands on the deny-list ({@link baseOnDenyList}) AND the thread's registry row
- * keeps at least one built-in group (`rowKeptGroups(row)`, the `Grupy wbudowane`
- * column). A row with none is exempt: it still switches the sandbox on, but its
- * absence or fall to the soft one is only a warning.
+ * 2.1.167 (M05 `gb3hn349`, `lr7b5blv`): there is no hard-sandbox requirement
+ * any more, so neither a pre-dispatch refusal nor an in-turn gate exists. An
+ * architecture without native path scope (static
+ * `architectureCapabilities(arch).pathScope`) stays on the prompt block alone,
+ * and a scope-degradation `warning` is forwarded, persisted and replayed — it
+ * never ends the turn.
  *
- * The rule reads the ROW's field, never the turn's `toolPolicy.keepToolGroups`:
- * groups the project setting takes or the plan preset denies do not change the
- * answer — the exemption covers only a row that keeps no group by design. A row
- * keeping `delegation` stays under the requirement even with subagents exclusive.
- */
-export function hardSandboxRequired(
-  row: ContextTypeRow,
-  disallowedPaths: readonly string[],
-  cwd: string,
-): boolean {
-  return baseOnDenyList(disallowedPaths, cwd) && rowKeptGroups(row).length > 0;
-}
-
-export { SANDBOX_REQUIRED_MESSAGE };
-
-/**
- * 2.1.89 (M05 `lr7b5blv`) — the PRE-DISPATCH gate. A turn that requires the
- * hard sandbox does not accept a degraded scope, so an architecture without native
- * sandbox support in its STATIC capability (`architectureCapabilities(arch).pathScope`)
- * is refused before `execute` — before the stream opens (`400 SANDBOX_REQUIRED`).
- *
- * 2.1.130 (M05 `gb3hn349`): the caller passes the RESOLVED requirement
- * ({@link hardSandboxRequired} of the turn's row), not the deny-list — a turn
- * exempt from it (base on the deny-list, row without built-in groups) passes
- * like a turn without its base there.
- *
- * Returns `null` when the turn may start. The static capability does not
- * guarantee a hard sandbox — its strength depends on the host — which is why
- * the in-turn gate (`isSandboxDegradationWarning`) exists beside this one.
- */
-export function sandboxRequiredRefusal(
-  architecture: Architecture,
-  required: boolean,
-): { code: 'SANDBOX_REQUIRED'; message: string } | null {
-  if (!required) return null;
-  if (architectureCapabilities(architecture).pathScope) return null;
-  return {
-    code: 'SANDBOX_REQUIRED',
-    message: `${SANDBOX_REQUIRED_MESSAGE} The ${architecture} architecture has no native file sandbox.`,
-  };
-}
-
-/**
- * 2.1.89 (M05 `lr7b5blv`) — the IN-TURN gate's trigger: the adapter's `warning`
- * that the filesystem scope fell from the hard sandbox to the soft one, or that
- * there is no sandbox at all.
- *
- * ASSUMPTION:dev-0893 — the library has no structured signal for it (the
- * runtime channel is a free-text `{ type: 'warning', message }`), so the
- * warning is recognised by what it talks about: the sandbox or the path/
- * filesystem scope (`claude-code`: "claude_sandbox.enabled was requested but
- * this host has no OS sandbox … path scope degraded hard→soft"; `gemini`:
- * "disallowedPaths cannot be enforced … the path gate is soft"). Other
- * warnings — an ignored execute param, a porous group combination, an SDK
- * version note — do not end the turn.
- */
-const SANDBOX_TOPIC_PATTERN = /sandbox|path scope|filesystem scope|path gate|disallowedPaths/i;
-/**
- * …and says the scope is lost: degraded, not enforceable, or no OS sandbox. A
- * warning that only mentions the sandbox (an ignored `claude_sandbox`
- * sub-option, say) or the porous-combination note ("NOT a filesystem
- * boundary") does not end the turn.
- */
-const SANDBOX_LOSS_PATTERN = /degraded|cannot be enforced|unenforceable|not enforced|no OS sandbox/i;
-
-export function isSandboxDegradationWarning(message: string): boolean {
-  return SANDBOX_TOPIC_PATTERN.test(message) && SANDBOX_LOSS_PATTERN.test(message);
-}
-
-/**
- * The architecture every turn runs on. Named once (here, beside the gates) so
- * the pre-dispatch gates of the routes, the Settings badge (`GET /config`
- * `hardSandbox`) and `runAgentTurn`'s `createAdapter` ask the same one.
+ * The architecture every turn runs on. Named once so the Settings badge
+ * (`GET /config`) and `runAgentTurn`'s `createAdapter` ask the same one.
  */
 export const TURN_ARCHITECTURE: Architecture = 'claude-code';

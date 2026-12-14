@@ -8,6 +8,11 @@ import { toolFailure, toolSuccess } from '../operations/envelope.js';
 import { DomainError } from '../services/tags.js';
 import { addressingParam, artifactAddressingShape } from '../operations/addressing.js';
 import { moduleMounted } from '../project-types/module-requirements.js';
+import { paginate } from '../discovery/pagination.js';
+
+/** 2.1.167 — `plan-tools-list-plans-explicit`: default window 10, maximum 200. */
+const LIST_PLANS_EXPLICIT_DEFAULT_LIMIT = 10;
+const LIST_PLANS_EXPLICIT_MAX_LIMIT = 200;
 
 export interface PlanToolsContext {
   /**
@@ -342,20 +347,49 @@ export function buildPlanToolsServer(
   /**
    * 2.1.26 — `plan-tools-list-plans-explicit`, the `mcp` rendering of the
    * `list_plans` operation (its `internal` one is `transagent-tools · list_plans`).
-   * ASSUMPTION:dev-2609 — built as the record states it (`search`, most recently
-   * changed first, no window), although M10 `m10mcp00` gives the operation an
-   * `applied` filter, `created_at` order and the M39 window.
+   *
+   * 2.1.167 — the record now carries `applied`, `limit` / `offset` and answers
+   * `{ plans, total, hasMore }`. The order the channel declares is `updated` —
+   * most recently changed first, ties by `path` (M10 `1907ew84`); the window is
+   * counted on that order, `total` after the `search` / `applied` filters and
+   * before the window. Default `limit` 10, a larger one is clamped to 200 (the
+   * M39 clamp, with this tool's own ceiling); default `offset` 0.
    */
   const listPlans = mcpTool(
     'list_plans',
-    'List the plans in this project — path, title, last update. The path is what get_plan / update_plan take on this connection.',
-    { search: z.string().optional().describe('Filter by title or path substring.') },
+    'List the plans in this project, most recently changed first — path, title, last update. The path is what get_plan / update_plan take on this connection. Paged: `limit` / `offset`, answered with `total` and `hasMore`.',
+    {
+      search: z.string().optional().describe('Filter by title or path substring.'),
+      applied: z
+        .boolean()
+        .optional()
+        .describe('Narrow to applied (true) or not yet applied (false) plans. Omit for all plans.'),
+      limit: z.number().int().positive().optional().describe('Window size. Maximum 200.'),
+      offset: z.number().int().nonnegative().optional().describe('Number of plans to skip.'),
+    },
     async (args) => {
       try {
+        const rows = planService
+          .listPlans({
+            order: 'updated',
+            ...(typeof args.search === 'string' ? { search: args.search } : {}),
+            ...(typeof args.applied === 'boolean' ? { applied: args.applied } : {}),
+          })
+          .map((p) => ({ path: p.path, title: p.title, updatedAt: p.updatedAt }));
+        const page = paginate(
+          rows,
+          {
+            limit:
+              typeof args.limit === 'number' ? Math.min(args.limit, LIST_PLANS_EXPLICIT_MAX_LIMIT) : undefined,
+            offset: typeof args.offset === 'number' ? args.offset : undefined,
+          },
+          LIST_PLANS_EXPLICIT_DEFAULT_LIMIT,
+        );
         return ok({
-          plans: planService
-            .listPlans(typeof args.search === 'string' ? { search: args.search } : {})
-            .map((p) => ({ path: p.path, title: p.title, updatedAt: p.updatedAt })),
+          plans: page.items,
+          total: page.total,
+          hasMore: page.hasMore,
+          ...(page.truncated ? { truncated: true } : {}),
         }, 'list_plans');
       } catch (err) {
         return fail(err);

@@ -356,7 +356,7 @@ function buildListPlansTool(plans: Pick<PlanService, 'listPlans'>, projectId: st
             return {
               path: p.path,
               title: p.title,
-              applied: p.frontmatter.applied === true,
+              applied: p.applied,
               createdAt: createdAt === '' ? null : createdAt,
               updatedAt: p.updatedAt === '' ? null : p.updatedAt,
             };

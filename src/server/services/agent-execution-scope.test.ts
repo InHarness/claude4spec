@@ -7,9 +7,9 @@ import {
   normalizeResumePathScope,
   resolveAgentExecutionScope,
   resolveAgentTurnScope,
-  isSandboxDegradationWarning,
   rowlessTurnDeniedGroups,
   TURN_ARCHITECTURE,
+  withSessionScope,
 } from './agent-execution-scope.js';
 import { DIRECT_FILESYSTEM_DENY_GROUPS } from './agent-tool-posture.js';
 import { PLAN_MODE_DENY_GROUPS } from '@inharness-ai/agent-adapters';
@@ -89,7 +89,7 @@ describe('resolveAgentExecutionScope', () => {
     for (const d of scope.artifactDenyDirs) expect(scope.pageRootDirs).not.toContain(d);
   });
 
-  it('[ac:ac-wbudowany-write-edit-bash-agenta-na-kata] built-ins present → the agentDirectFs=false root dirs are sandbox-denied even when allowedPaths opens them; flag on → no built-in channel at all', () => {
+  it('[ac:ac-przy-odznaczonym-agent-disabledirectf] built-ins present → the agentDirectFs=false root dirs stay on the deny-list (soft deny rules) even when allowedPaths opens them; flag on → no built-in channel at all', () => {
     const systemDirs = ['plans', 'briefs', 'patches', 'entities', 'releases'].map((k) =>
       path.join(cwd, '.claude4spec', k),
     );
@@ -104,8 +104,8 @@ describe('resolveAgentExecutionScope', () => {
     const open = resolveAgentTurnScope({ capabilities: undefined, cwd, roots: [] });
     // The built-in write/shell channel is present (no file/shell group denied)…
     for (const g of DIRECT_FILESYSTEM_DENY_GROUPS) expect(open.disallowedToolGroups).not.toContain(g);
-    // …and the sandbox still denies read AND write on every such dir: the implicit deny-set
-    // wins over the allow entries (deny > allow > base), with no opt-out.
+    // …and the deny-list (the adapter's soft deny rules) still carries every such dir: the
+    // implicit deny-set wins over the allow entries (deny > allow > base), with no opt-out.
     const fsSandbox = open.architectureConfig.claude_sandbox.filesystem;
     for (const d of systemDirs) {
       expect(open.disallowedPaths).toContain(d);
@@ -120,11 +120,10 @@ describe('resolveAgentExecutionScope', () => {
     for (const g of DIRECT_FILESYSTEM_DENY_GROUPS) expect(closed.disallowedToolGroups).toContain(g);
   });
 
-  it('derives claude_sandbox from the same resolved lists', () => {
+  it('derives claude_sandbox from the same resolved lists, never enabled', () => {
     writeConfig({ agent: { allowedPaths: ['src'], disallowedPaths: ['secrets'] } });
     const scope = resolveAgentExecutionScope({ capabilities: undefined, cwd, roots: [] });
     expect(scope.claudeSandbox).toEqual({
-      enabled: true,
       filesystem: {
         denyRead: scope.disallowedPaths,
         denyWrite: scope.disallowedPaths,
@@ -183,7 +182,7 @@ describe('resolveAgentTurnScope — the row-less plugin envelope turn (2.1.128)'
     const scope = resolveAgentTurnScope({ cwd, roots: [], capabilities: undefined });
     expect(scope.allowedPaths).toContain(path.join(cwd, 'src'));
     for (const g of DIRECT_FILESYSTEM_DENY_GROUPS) expect(scope.disallowedToolGroups).toContain(g);
-    // …and the hard sandbox still carries the widened write scope.
+    // …and the sandbox shape still carries the widened write scope (never enabled).
     expect(scope.architectureConfig.claude_sandbox.filesystem.allowWrite).toContain(path.join(cwd, 'src'));
   });
 });
@@ -208,7 +207,7 @@ describe('normalizeResumePathScope', () => {
  * 2.1.89 (rev-0001, round 3; M62 `m62ctxreg`, M05 `nn4361ab`): BOTH resolvers take the
  * project's capability set and resolve against it. A Codebase project (`code-root`)
  * registers the `sources` root (dir `.`, `agentDirectFs: nie`), so the project base is on
- * the turn's deny-list and the hard-sandbox requirement applies. `resolveAgentTurnScope`
+ * the turn's deny-list (soft deny rules, no hard sandbox — 2.1.167). `resolveAgentTurnScope`
  * is the plugin envelope's door (`MountContext.agentScope`); it used to drop the set.
  */
 describe('resolveAgentExecutionScope / resolveAgentTurnScope — the Codebase capability set (2.1.89)', () => {
@@ -248,25 +247,37 @@ describe('resolveAgentExecutionScope / resolveAgentTurnScope — the Codebase ca
   });
 });
 
-describe('the in-turn sandbox gate matches a lost scope only (sandbox-required rev-0002)', () => {
-  it('the adapters\' degradation warnings end the turn; a warning that only mentions the sandbox, and the porous-combination note, do not', () => {
-    for (const msg of [
-      'claude-code: claude_sandbox.enabled was requested but this host has no OS sandbox (bubblewrap on Linux / seatbelt on macOS) — filesystem path scope degraded hard→soft.',
-      'gemini adapter: disallowedPaths cannot be enforced — gemini-cli has no path deny primitive; the path gate is soft.',
-      'codex adapter: disallowedPaths cannot be enforced — the Codex sandbox is allow-list-only.',
-    ]) {
-      expect(isSandboxDegradationWarning(msg), msg).toBe(true);
-    }
-    for (const msg of [
-      'claude-code: claude_sandbox.network.allowUnixSockets is ignored by this SDK version',
-      'claude-code adapter: `read` and `write` are denied while `shell` remains available — this is NOT a filesystem boundary. The run proceeds.',
-      'claude-code: subagent status unavailable',
-    ]) {
-      expect(isSandboxDegradationWarning(msg), msg).toBe(false);
+/**
+ * 2.1.167 (M05 `gb3hn349`): no turn switches the hard sandbox on — not the chat turn's
+ * scope, not a resumed session's pinned scope, not a plugin envelope turn's
+ * `architectureConfig`, whether or not the base stands on the deny-list.
+ */
+describe('the hard sandbox is never switched on (2.1.167)', () => {
+  let cwd: string;
+  beforeEach(() => {
+    cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-exec-scope-nosandbox-')));
+  });
+  afterEach(() => {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it('[ac:ac-wywolanie-adaptera-w-turze-nie-niesie] no scope carries claude_sandbox.enabled set to true, with or without the base on the deny-list', () => {
+    for (const capabilities of [undefined, new Set(['code-root'])]) {
+      const exec = resolveAgentExecutionScope({ cwd, roots: [], capabilities });
+      expect((exec.claudeSandbox as { enabled?: unknown }).enabled).not.toBe(true);
+      const turn = resolveAgentTurnScope({ cwd, roots: [], capabilities });
+      expect((turn.architectureConfig.claude_sandbox as { enabled?: unknown }).enabled).not.toBe(true);
+      const resumed = withSessionScope(exec, {
+        lockedConfig: true,
+        allowedPaths: exec.allowedPaths,
+        disallowedPaths: exec.disallowedPaths,
+        pageRootDirs: exec.pageRootDirs,
+      } as unknown as Parameters<typeof withSessionScope>[1]);
+      expect((resumed.claudeSandbox as { enabled?: unknown }).enabled).not.toBe(true);
     }
   });
 
-  it('one turn architecture is named beside the gates (the Settings badge asks the same one)', () => {
+  it('one turn architecture is named (the Settings badge asks the same one)', () => {
     expect(TURN_ARCHITECTURE).toBe('claude-code');
   });
 });

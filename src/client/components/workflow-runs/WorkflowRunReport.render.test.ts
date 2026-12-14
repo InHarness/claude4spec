@@ -54,6 +54,7 @@ const row = (id: string, state: WorkflowRunState, over: Partial<WorkflowRunListR
   id,
   workflowProject: 'plan-execution',
   input: { kind: 'plan', projectId: 'app', path: `${id}.md` },
+  createdAt: '2026-12-03T10:00:00Z',
   state,
   commitCount: 2,
   ...over,

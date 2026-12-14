@@ -169,36 +169,7 @@ export type AgentTurnErrorCode =
    * counts come from our own two started-minus-completed registries, because
    * the library's error carries no task list (`backgroundHoldExpiredMessage`).
    */
-  | 'BACKGROUND_HOLD_EXPIRED'
-  /**
-   * 2.1.89 (M05 `lr7b5blv`): a turn whose base (`cwd`) stands on its deny-list
-   * needs the HARD file sandbox and accepts no degradation. A HOST code — unlike
-   * `TOOL_POLICY_REFUSED`, the adapter's code for an unenforceable group. Raised
-   * before the stream opens (an architecture without a native sandbox, `400`) or
-   * mid-turn (the adapter warned that the sandbox fell to soft or is missing;
-   * the host ends the turn and closes the stream with this error).
-   */
-  | 'SANDBOX_REQUIRED';
-
-/**
- * 2.1.130 (M53 `ie5g78h8`, M05 `lr7b5blv`): what a turn refused or ended with
- * `SANDBOX_REQUIRED` says — the host's error message opens with it, and the
- * composer shows it instead of a generic turn error. It names the
- * CONVERSATION: the requirement belongs to the turn's base (a deny-listed base
- * whose registry row keeps the built-in group), not to the whole project.
- */
-export const SANDBOX_REQUIRED_MESSAGE =
-  'This conversation needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.';
-
-/**
- * 2.1.130 (M05 `5xehv8t2`): what the File access enforcement card of `#agent`
- * says when the project has agent turns that require a hard file sandbox —
- * those whose base is on the deny-list and whose registry row keeps built-in
- * tools. Distinct from `SANDBOX_REQUIRED_MESSAGE`, which a single turn's
- * refusal carries.
- */
-export const HARD_SANDBOX_REQUIRED_CARD_MESSAGE =
-  'This project needs a hard file sandbox (seatbelt or bubblewrap) for agent turns that keep built-in tools.';
+  | 'BACKGROUND_HOLD_EXPIRED';
 
 /**
  * 0.2.109: the `BACKGROUND_HOLD_EXPIRED` message, built from the turn's TWO

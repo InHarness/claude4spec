@@ -7,8 +7,31 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { INTERACTION_RULES } from './interaction-rules.js';
+import { ASK_CROSS_PROJECT_READ_RULES, INTERACTION_RULES, interactionRulesForTurn } from './interaction-rules.js';
 import { CONTEXT_TYPE_REGISTRY } from './chat-context.js';
+
+/** 2.1.167 (M11 `onjle434`, `yc1hokya`): the source rule of `ask`, gated on `cross-project-read`. */
+describe('interactionRulesForTurn — cross-project-read', () => {
+  it('[ac:ac-odpowiedz-ask-oparta-na-odczycie-inne] with the capability the ask body asks to name a project it read as the source', () => {
+    const rules = interactionRulesForTurn('ask', new Set(['pages', 'cross-project-read']));
+    expect(rules.startsWith(INTERACTION_RULES.ask)).toBe(true);
+    expect(rules).toContain(ASK_CROSS_PROJECT_READ_RULES);
+    expect(rules).toContain('names that project next to what it took from it');
+    expect(rules).toContain('the no-chaining rule does not cover it');
+  });
+
+  it('without the capability the bodies are unchanged', () => {
+    expect(interactionRulesForTurn('ask', new Set(['pages']))).toBe(INTERACTION_RULES.ask);
+    expect(interactionRulesForTurn('ask')).toBe(INTERACTION_RULES.ask);
+    expect(interactionRulesForTurn('codebase_chat', new Set(['cross-project-read']))).toBe(INTERACTION_RULES.codebase_chat);
+  });
+
+  it('codebase_chat presents what a consultation took from a project it read as working state too (M74 `l5dqx2ql`)', () => {
+    expect(INTERACTION_RULES.codebase_chat).toContain(
+      'and so does whatever it took from another project it read and names as a source: present it as such.',
+    );
+  });
+});
 
 describe('INTERACTION_RULES', () => {
   it('covers every context type, and only `chat` is empty', () => {

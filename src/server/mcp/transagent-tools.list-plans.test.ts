@@ -143,9 +143,11 @@ describe('transagent-tools · list_plans (2.1.18)', () => {
     expect(dated).toHaveLength(4);
     expect([...dated].sort()).toEqual(dated);
 
-    // The /plans page (default order) keeps its most-recently-changed-first order.
-    expect(service.listPlans()[0]!.path).toBe('b-early.md');
-    expect(service.listPlans()[1]!.path).toBe('a-late.md');
+    // The `updated` order puts the most recently changed plan first.
+    expect(service.listPlans({ order: 'updated' })[0]!.path).toBe('b-early.md');
+    expect(service.listPlans({ order: 'updated' })[1]!.path).toBe('a-late.md');
+    // The default order is `created`, the same one `list_plans` uses.
+    expect(service.listPlans().map((p) => p.path)).toEqual(paths(body));
   });
 
   it('[section:ww4lujgo] windows the list per the M39 implicit matrix: limit / offset, total before the slice, hasMore, finite default', async () => {

@@ -4,15 +4,13 @@
  * the scope an envelope's own LLM turn runs with. It is built by the real
  * `buildProjectContext`, and it must resolve against the project's capability
  * set, as the chat turn does. With `code-root`, the `sources` root (dir `.`,
- * `agentDirectFs: nie`) puts the project base on the deny-list, so the
- * hard-sandbox requirement applies to the envelope turn too.
+ * `agentDirectFs: nie`) puts the project base on the deny-list of the envelope
+ * turn too (soft deny rules; 2.1.167, M05 `gb3hn349`: never a hard sandbox).
  *
  * The context is not changed. The test only records the `MountContext` that
- * the context hands to `mountBackend`. The same file checks the Settings side
- * (`GET /config` → `agent.hardSandboxRequired`, `agent.hardSandbox`), which
- * resolves the scope in `routes/config.ts` with the capability set the context
- * mounts it with. 2.1.130 (M05 `gb3hn349`): the requirement also needs a row of
- * the project's context-type registry that keeps a built-in group.
+ * the context hands to `mountBackend`. The same file checks the Settings side:
+ * 2.1.167 (M05 `gb3hn349`, dto `app-config-response`): `GET /config` carries no
+ * `agent.hardSandboxRequired` — no project requires the hard sandbox any more.
  */
 import fs from 'node:fs';
 import request from 'supertest';
@@ -56,13 +54,15 @@ describe('MountContext.agentScope resolves against the project capability set (2
     await spec?.app.cleanup();
   });
 
-  it('[goal:codebase-type] a Codebase project envelope turn scope carries the sources root on its deny-list → the base needs the hard sandbox', () => {
+  it('[goal:codebase-type] a Codebase project envelope turn scope carries the sources root on its deny-list, with no hard sandbox switched on', () => {
     const cwd = fs.realpathSync(codebase.app.cwd);
     const scope = codebase.mount.agentScope();
     const deny = scope.disallowedPaths.map((p) => (fs.existsSync(p) ? fs.realpathSync(p) : p));
     expect(deny).toContain(cwd);
     expect(baseOnDenyList(deny, cwd)).toBe(true);
     expect(scope.architectureConfig.claude_sandbox.filesystem.denyRead).toEqual(scope.disallowedPaths);
+    // [ac:ac-wywolanie-adaptera-w-turze-nie-niesie] the plugin envelope turn too.
+    expect((scope.architectureConfig.claude_sandbox as { enabled?: unknown }).enabled).not.toBe(true);
     // Plan mode resolves the same paths: only the tool groups differ.
     expect(codebase.mount.agentScope({ planMode: true }).disallowedPaths).toEqual(scope.disallowedPaths);
   });
@@ -73,14 +73,14 @@ describe('MountContext.agentScope resolves against the project capability set (2
     expect(baseOnDenyList(deny, cwd)).toBe(false);
   });
 
-  it('[goal:codebase-type] GET /config reports the hard-sandbox requirement of a Codebase project (its scope resolved with code-root), not of a spec project', async () => {
+  it('[goal:codebase-type] 2.1.167: GET /config reports no hard-sandbox requirement, for a Codebase project and a spec project alike', async () => {
     const cb = await request(codebase.app.app).get(`${codebase.app.baseUrl}/config`);
     expect(cb.status).toBe(200);
-    expect(cb.body.agent.hardSandboxRequired).toBe(true);
-    expect(cb.body.agent.hardSandbox.required).toBe(true);
+    expect('hardSandboxRequired' in cb.body.agent).toBe(false);
+    expect('hardSandbox' in cb.body.agent).toBe(false);
     const sp = await request(spec.app.app).get(`${spec.app.baseUrl}/config`);
     expect(sp.status).toBe(200);
-    expect(sp.body.agent.hardSandboxRequired).toBe(false);
-    expect(sp.body.agent.hardSandbox.required).toBe(false);
+    expect('hardSandboxRequired' in sp.body.agent).toBe(false);
+    expect('hardSandbox' in sp.body.agent).toBe(false);
   });
 });

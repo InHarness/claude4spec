@@ -301,6 +301,11 @@ export interface WorkflowRunListRow {
   /** 2.1.129: present (`true`) for a draft run. */
   draft?: true;
   input: WorkflowRunInput;
+  /**
+   * 2.1.167 (`get-api-workflow-runs`): the moment the run started, from its run
+   * file (`createdAt`); the list goes newest first by it, a tie broken by `id`.
+   */
+  createdAt: string;
   state: WorkflowRunState;
   /** 2.1.129: the reason a `done` run ended with, when it has one; absent otherwise. */
   endReason?: string;
@@ -343,7 +348,7 @@ export interface WorkflowInputRunRow {
   /** The runner's state, verbatim; {@link WORKFLOW_INPUT_RUN_STATE_UNKNOWN} when the host did not answer. */
   state: string;
   outcome?: string;
-  createdAt: string;
+  // 2.1.167 (`get-api-workflow-runs`): no time field of its own — the `runId` encodes the moment the Run was ordered.
 }
 
 /** The body of `GET /api/workflow-runs`. */

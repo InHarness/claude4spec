@@ -762,7 +762,7 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     expect(window.body.total).toBe(2);
   });
 
-  it('[entity:plan-tools-list-plans-explicit] plan-tools · list_plans (explicit): the record\'s name, description, `search` (optional), no hints — `{ plans }` rows of path, title and last change, most recently changed first, `search` a case-insensitive substring of title or path, the last change the last version\'s time or, without versions, the frontmatter created_at; the thread mount has no list', async () => {
+  it('[entity:plan-tools-list-plans-explicit] plan-tools · list_plans (explicit): the record\'s name, description, `search` / `applied` / `limit` / `offset` (optional), no hints — `{ plans, total, hasMore }` rows of path, title and last change, most recently changed first, `search` a case-insensitive substring of title or path, the last change the last version\'s time or, without versions, the frontmatter created_at; the thread mount has no list', async () => {
     expectToolMatchesToolRecord(await declOf('explicit', 'list_plans'), PLAN_TOOL_RECORDS['plan-tools-list-plans-explicit']!);
     expect(await declOf('thread', 'list_plans')).toBeUndefined();
 
@@ -771,7 +771,9 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     await handPlan('hand-newer.md', 'Hand Newer', '2021-06-07T08:09:10.000Z');
 
     const all = await call(external, 'list_plans', {});
-    expect(Object.keys(all.body)).toEqual(['plans']);
+    expect(Object.keys(all.body)).toEqual(['plans', 'total', 'hasMore']);
+    expect(all.body.total).toBe(3);
+    expect(all.body.hasMore).toBe(false);
     expect(all.body.plans.map((p: { path: string }) => p.path)).toEqual([made.body.path, 'hand-newer.md', 'hand-old.md']);
     for (const row of all.body.plans as Array<Record<string, unknown>>) expect(Object.keys(row).sort()).toEqual(['path', 'title', 'updatedAt']);
     // Without a version, the last change is the frontmatter's created_at.
@@ -784,6 +786,55 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
       'hand-old.md',
     ]);
     expect((await call(external, 'list_plans', { search: 'D-OL' })).body.plans.map((p: { path: string }) => p.path)).toEqual(['hand-old.md']);
+  });
+
+  it('[ac:ac-narzedzie-mcp-list-plans-zwraca-plany] list_plans (explicit) returns plans most recently changed first', async () => {
+    await handPlan('a-oldest.md', 'A Oldest', '2019-01-01T00:00:00.000Z');
+    await handPlan('b-newest.md', 'B Newest', '2023-01-01T00:00:00.000Z');
+    await handPlan('c-middle.md', 'C Middle', '2021-01-01T00:00:00.000Z');
+    const body = (await call(external, 'list_plans', {})).body;
+    expect(body.plans.map((p: { path: string }) => p.path)).toEqual(['b-newest.md', 'c-middle.md', 'a-oldest.md']);
+  });
+
+  it('[ac:ac-narzedzie-mcp-list-plans-zwraca-okno] list_plans (explicit) returns a window with total and hasMore — default limit 10, maximum 200, default offset 0', async () => {
+    for (let i = 0; i < 12; i++) {
+      await handPlan(`p-${String(i).padStart(2, '0')}.md`, `P ${i}`, `2020-01-${String(i + 1).padStart(2, '0')}T00:00:00.000Z`);
+    }
+    const first = (await call(external, 'list_plans', {})).body;
+    expect(first.plans).toHaveLength(10);
+    expect(first.total).toBe(12);
+    expect(first.hasMore).toBe(true);
+    expect(first.plans[0].path).toBe('p-11.md');
+
+    const tail = (await call(external, 'list_plans', { limit: 5, offset: 10 })).body;
+    expect(tail.plans.map((p: { path: string }) => p.path)).toEqual(['p-01.md', 'p-00.md']);
+    expect(tail.total).toBe(12);
+    expect(tail.hasMore).toBe(false);
+
+    const big = (await call(external, 'list_plans', { limit: 5000 })).body;
+    expect(big.plans).toHaveLength(12);
+    expect(big.hasMore).toBe(false);
+  });
+
+  it('[ac:ac-narzedzie-mcp-list-plans-z-applied-ro] list_plans (explicit) with `applied: false` returns only plans not yet applied; `total` counts after the filter', async () => {
+    await handPlan('open-one.md', 'Open One', '2020-01-01T00:00:00.000Z');
+    await handPlan('open-two.md', 'Open Two', '2020-02-01T00:00:00.000Z');
+    await fs.writeFile(
+      path.join(plansRoot, 'done.md'),
+      "---\ntype: plan\ntitle: Done\ncreated_at: '2020-03-01T00:00:00.000Z'\napplied: true\n---\n# Done\n",
+      'utf-8',
+    );
+    await indexer.indexPage(systemRootId('plans'), 'done.md');
+
+    const open = (await call(external, 'list_plans', { applied: false })).body;
+    expect(open.plans.map((p: { path: string }) => p.path)).toEqual(['open-two.md', 'open-one.md']);
+    expect(open.total).toBe(2);
+    expect(open.hasMore).toBe(false);
+
+    const done = (await call(external, 'list_plans', { applied: true })).body;
+    expect(done.plans.map((p: { path: string }) => p.path)).toEqual(['done.md']);
+    expect(done.total).toBe(1);
+    expect((await call(external, 'list_plans', {})).body.total).toBe(3);
   });
 
   it('[entity:plan-tools-mark-plan-applied] plan-tools · mark_plan_applied (thread mount): the record\'s name, description, `applied` (required) only, no hints — `applied: false` INVALID_ARGUMENT with the UI toggle in the hint, a planless thread INVALID_ARGUMENT, a flag already set writes nothing and emits nothing, otherwise a frontmatter-only write by the agent of the calling thread, no new version, `plan:updated` with the unchanged version number', async () => {

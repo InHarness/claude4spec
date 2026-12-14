@@ -12,10 +12,14 @@
  *   ({@link lastArtifactRun}) or as a Remote Run ({@link artifactRemoteRun}),
  *   from the list `GET /api/workflow-runs`, whichever workflow ran; a local
  *   run's badge shows its `<n> commits` (2.1.129: the row's `commitCount`).
+ *   2.1.167 (M66 `nw105qb4`): one badge per artifact — the run with the latest
+ *   start ({@link pickArtifactRun}): a local run's `createdAt` against the
+ *   moment a Remote Run's `runId` encodes ({@link runIdOrderedAt}), a tie going
+ *   to the Remote Run.
  * - `Cancel` of a Remote Run in a state that is not final
  *   ({@link useCancelRemoteRun}): `POST /api/runs/:runId/cancel`, the list of
  *   workflow runs invalidated; a refusal is a toast with the route's message.
- * - {@link ArtifactWorkflowRunBadges}: the two badges and `Cancel` as one
+ * - {@link ArtifactWorkflowRunBadges}: the one badge and `Cancel` as one
  *   piece, shared by the brief list and the plan page, so the rule of a badge
  *   click lives in one place.
  */
@@ -55,11 +59,23 @@ export function isArtifactInput(input: WorkflowRunInput | undefined, artifact: A
   return !!input && artifact.kinds.includes(input.kind) && input.projectId === artifact.projectId && input.path === artifact.path;
 }
 
+/** Compares run ids: a new run of an input takes the next suffix of the same base id, so a longer id is later. */
+function compareRunIds(a: string, b: string): number {
+  return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+/** The moment a local run started (its run file's `createdAt`) in ms, or `null` when it does not parse. */
+function localRunStartedAt(row: WorkflowRunListRow): number | null {
+  const t = row.createdAt ? Date.parse(row.createdAt) : NaN;
+  return Number.isFinite(t) ? t : null;
+}
+
 /**
- * The artifact's last run among the list's rows, of any workflow, or `null`. A
- * new run of an input whose run exists takes the next suffix of the same base
- * id, so the last one is the longest id, then the greatest among ids of that
- * length.
+ * The artifact's last run among the list's rows, of any workflow, or `null`:
+ * 2.1.167 (M66 `nw105qb4`) the one with the latest start (`createdAt`); a tie,
+ * or a row without a readable `createdAt`, goes by the id — a new run of an
+ * input whose run exists takes the next suffix of the same base id, so the
+ * later one is the longer id, then the greater among ids of that length.
  */
 export function lastArtifactRun(
   rows: readonly WorkflowRunListRow[] | undefined,
@@ -67,21 +83,71 @@ export function lastArtifactRun(
 ): WorkflowRunListRow | null {
   const mine = (rows ?? []).filter((r) => isArtifactInput(r.input, artifact));
   if (mine.length === 0) return null;
-  return [...mine].sort((a, b) => a.id.length - b.id.length || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[mine.length - 1]!;
+  return [...mine].sort((a, b) => {
+    const ta = localRunStartedAt(a);
+    const tb = localRunStartedAt(b);
+    if (ta != null && tb != null && ta !== tb) return ta - tb;
+    return compareRunIds(a.id, b.id);
+  })[mine.length - 1]!;
+}
+
+const CROCKFORD = '0123456789abcdefghjkmnpqrstvwxyz';
+
+/**
+ * The moment a Remote Run was ordered, in ms, as its `runId` encodes it (M55
+ * `cfkuz5ub`, `d8r8kkrd`: a lower-case ULID, its first 10 Crockford base32
+ * characters the millisecond timestamp), or `null` for an id that is not one.
+ * The registry's `created_at` is not this moment: a row rebuilt from its record
+ * carries the moment it was rebuilt.
+ */
+export function runIdOrderedAt(runId: string): number | null {
+  const head = runId.slice(0, 10).toLowerCase();
+  if (head.length < 10) return null;
+  let t = 0;
+  for (const ch of head) {
+    const v = CROCKFORD.indexOf(ch);
+    if (v < 0) return null;
+    t = t * 32 + v;
+  }
+  return t;
+}
+
+/** The one run a badge shows for an artifact: its local run or its Remote Run. */
+export type ArtifactRunChoice =
+  | { kind: 'local'; run: WorkflowRunListRow }
+  | { kind: 'remote'; run: WorkflowInputRunRow };
+
+/**
+ * 2.1.167 (M66 `nw105qb4`): of the artifact's last local run and its newest
+ * Remote Run, the one with the latest start — the local run's `createdAt`
+ * against the moment its `runId` encodes; a tie goes to the Remote Run, and so
+ * does a pair whose moments cannot both be read. The local run a Remote Run's
+ * accepted result brought started after the order, so its own state shows.
+ */
+export function pickArtifactRun(
+  lastRun: WorkflowRunListRow | null,
+  run: WorkflowInputRunRow | null,
+): ArtifactRunChoice | null {
+  if (!lastRun) return run ? { kind: 'remote', run } : null;
+  if (!run) return { kind: 'local', run: lastRun };
+  const local = localRunStartedAt(lastRun);
+  const remote = runIdOrderedAt(run.runId);
+  if (local != null && remote != null && local > remote) return { kind: 'local', run: lastRun };
+  return { kind: 'remote', run };
 }
 
 /**
  * The artifact's newest Remote Run among the list's `runs` (a Remote Run whose
  * artifact from `task` is this artifact), or `null`. The list gives them newest
- * first; `createdAt` decides should it not.
+ * first, so the first match is the newest (2.1.167: a Run row carries no time
+ * field of its own).
  */
 export function artifactRemoteRun(
   runs: readonly WorkflowInputRunRow[] | undefined,
   artifact: ArtifactRef,
 ): WorkflowInputRunRow | null {
   const mine = (runs ?? []).filter((r) => isArtifactInput(r.input, artifact));
-  if (mine.length === 0) return null;
-  return mine.reduce((newest, r) => (r.createdAt > newest.createdAt ? r : newest), mine[0]!);
+  return mine[0] ?? null;
 }
 
 /** The colour of a Remote Run badge: a Run still moving, a finished one, or one whose host did not answer. */
@@ -178,12 +244,15 @@ export function useCancelRemoteRun(): { cancel: (runId: string) => Promise<void>
 const BADGE_CLASS = 'inline-flex items-center rounded-full font-mono font-semibold tracking-wide';
 
 /**
- * The badge of the artifact's last run, local (its state — a `done` run keeps
- * its badge — and progress; a click opens its workflow thread when this machine
- * has one), the badge of its newest Remote Run (a click opens the workflow
- * thread when this machine has one, otherwise the Remote Run's page, ui-view
- * `workspace-run`) and `Cancel` beside a Remote Run in a state that is not
- * final. The unknown state is not a runner state and has no `Cancel`.
+ * One badge per artifact (2.1.167, M66 `nw105qb4`): of its last local run and
+ * its newest Remote Run, the one {@link pickArtifactRun} chooses. A local run's
+ * badge shows its state (a `done` run keeps its badge) and progress; a click
+ * opens its workflow thread when this machine has one and otherwise opens
+ * nothing (e.g. the run an accepted Remote Run's result brought). A Remote
+ * Run's badge: a click opens the workflow thread when this machine has one,
+ * otherwise the Remote Run's page, ui-view `workspace-run`. `Cancel` stands
+ * beside a Remote Run in a state that is not final. The unknown state is not a
+ * runner state and has no `Cancel`.
  *
  * Rendered without a wrapper; `dataPrefix` names the screen in the data
  * attributes (`data-<prefix>-workflow-run-badge`, `data-<prefix>-run-badge`,
@@ -201,10 +270,48 @@ export function ArtifactWorkflowRunBadges({
   const openThread = useOpenThreadInAgentPanel();
   const { cancel, cancelling } = useCancelRemoteRun();
   const p = dataPrefix;
+  const choice = pickArtifactRun(lastRun, run);
+  const shownLocal = choice?.kind === 'local' ? choice.run : null;
+  const shownRemote = choice?.kind === 'remote' ? choice.run : null;
 
   return (
     <>
-      {lastRun && (
+      {shownLocal && (
+        <LocalRunBadge lastRun={shownLocal} p={p} onOpen={(threadId) => openThread(threadId, { refreshList: true })} />
+      )}
+      {shownRemote && (
+        <RemoteRunBadge
+          run={shownRemote}
+          threadId={lastRun?.threadId}
+          p={p}
+          onOpenThread={(threadId) => openThread(threadId, { refreshList: true })}
+        />
+      )}
+      {run && workflowInputRunPending(run) && (
+        <span {...{ [`data-${p}-run-cancel`]: run.runId }}>
+          <ActionButton
+            label={cancelling === run.runId ? 'Cancelling…' : 'Cancel'}
+            disabled={cancelling != null}
+            title={`Cancel Run ${run.runId}`}
+            onClick={() => void cancel(run.runId)}
+          />
+        </span>
+      )}
+    </>
+  );
+}
+
+/** The badge of a local run: a click opens its workflow thread when this machine has one, otherwise nothing. */
+function LocalRunBadge({
+  lastRun,
+  p,
+  onOpen,
+}: {
+  lastRun: WorkflowRunListRow;
+  p: 'brief' | 'plan';
+  onOpen: (threadId: string) => void;
+}) {
+  return (
         <button
           type="button"
           {...{
@@ -218,7 +325,7 @@ export function ArtifactWorkflowRunBadges({
               : `Workflow run ${lastRun.id} (${lastRun.workflowProject}): ${workflowRunCommitsLabel(lastRun.commitCount)} — no workflow thread on this machine`
           }
           onClick={() => {
-            if (lastRun.threadId) openThread(lastRun.threadId, { refreshList: true });
+            if (lastRun.threadId) onOpen(lastRun.threadId);
           }}
           className={BADGE_CLASS}
           style={{
@@ -232,8 +339,25 @@ export function ArtifactWorkflowRunBadges({
         >
           {WORKFLOW_RUN_STATE_LABEL[lastRun.state]} · {workflowRunCommitsLabel(lastRun.commitCount)}
         </button>
-      )}
-      {run && (
+  );
+}
+
+/**
+ * The badge of a Remote Run: a click opens the workflow thread when this
+ * machine has one, otherwise the Remote Run's page.
+ */
+function RemoteRunBadge({
+  run,
+  threadId,
+  p,
+  onOpenThread,
+}: {
+  run: WorkflowInputRunRow;
+  threadId: string | undefined;
+  p: 'brief' | 'plan';
+  onOpenThread: (threadId: string) => void;
+}) {
+  return (
         <button
           type="button"
           {...{
@@ -241,10 +365,10 @@ export function ArtifactWorkflowRunBadges({
             [`data-${p}-run-id`]: run.runId,
           }}
           title={`Run ${run.runId} on ${run.host.name ?? run.host.id ?? run.host.hostId}: ${run.state}${run.outcome ? ` (${run.outcome})` : ''}${
-            lastRun?.threadId ? ' — open its workflow thread' : ' — open its Remote Run page'
+            threadId ? ' — open its workflow thread' : ' — open its Remote Run page'
           }`}
           onClick={() => {
-            if (lastRun?.threadId) openThread(lastRun.threadId, { refreshList: true });
+            if (threadId) onOpenThread(threadId);
             else workspaceNavigation.assign(workspaceRunHref(run.runId));
           }}
           className={BADGE_CLASS}
@@ -259,17 +383,5 @@ export function ArtifactWorkflowRunBadges({
         >
           {remoteRunBadgeLabel(run)}
         </button>
-      )}
-      {run && workflowInputRunPending(run) && (
-        <span {...{ [`data-${p}-run-cancel`]: run.runId }}>
-          <ActionButton
-            label={cancelling === run.runId ? 'Cancelling…' : 'Cancel'}
-            disabled={cancelling != null}
-            title={`Cancel Run ${run.runId}`}
-            onClick={() => void cancel(run.runId)}
-          />
-        </span>
-      )}
-    </>
   );
 }

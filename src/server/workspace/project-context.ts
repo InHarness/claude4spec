@@ -130,7 +130,7 @@ import { ReleaseIndexerService } from '../services/release-indexer.js';
 import { createReferenceToolsServer } from '../mcp/reference-tools.js';
 import { createPageToolsServer } from '../mcp/page-tools.js';
 import type { SectionWriteDeps } from '../services/page-write.js';
-import { createEntityToolsServer } from '../mcp/entity-tools.js';
+import { createEntityToolsServer, type EntityReadSide } from '../mcp/entity-tools.js';
 import { SkillRegistry, SkillResolver, findSkillsRoots } from '../services/skill-registry.js';
 import { registerProjectRootedSkills, SKILLS_ROOT_KIND } from '../services/project-rooted-skills.js';
 import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
@@ -173,6 +173,7 @@ import { resolveResumedRunDescription } from '../workflows/run-description.js';
 import { codeSpecProjectsRouter } from '../routes/code-spec-projects.js';
 import { runsRouter } from '../routes/runs.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
+import { createCrossProjectReader, type CrossProjectReader } from './project-addressing.js';
 import type { ProjectBuildState, ReleasedCall } from './context-cache.js';
 import {
   currentPageSections,
@@ -562,6 +563,21 @@ export interface ProjectContext {
    * its current state of pages and entities. Present only with `briefs`.
    */
   specProjectReads?: SpecProjectReadSource;
+  /**
+   * 2.1.167 (M31 `bblc0pf2`, M43 `r7tzdg5b`): the executor every read tool of
+   * this project's turns shares for `project` — the admissibility step of
+   * reading another project, then that project's context released for the one
+   * call. `project` equal to this project is the same as none. Optional so
+   * hand-built test contexts need not supply it.
+   */
+  crossProjectReader?: CrossProjectReader;
+  /**
+   * 2.1.167 (M13 `gpp6cy0t`): what the reads of another project's `entity-tools`
+   * need of THIS project when it is the target of `project` — its plugin host
+   * (its set of active types) and its discovery core (its entity projection).
+   * Present only with `entities`.
+   */
+  entityReads?: EntityReadSide;
   /** 2.1.16: `opts.reason` (from the invalidation) rides on the room's `project:disposed`. */
   dispose: (opts?: ContextInvalidation) => Promise<void>;
 }
@@ -685,6 +701,15 @@ async function buildInner(
   // the workspace exposed as a skill. It keeps no provider context: it asks the
   // M31 cache (`deps.providerContext`) for one on every read.
   const workspaceProjects = () => registry.getWorkspace(workspace.name)?.projects ?? [];
+  // 2.1.167 (M31 `bblc0pf2`): capabilities of another project from its record's type copy, never its context.
+  // Built here, before the tool servers, because `reference-tools` (M19, M39) reads `project` through it.
+  const crossProjectReader = createCrossProjectReader({
+    currentProjectId: projectId,
+    currentCapabilities: capabilities,
+    workspaceProjects,
+    capabilitiesOfCopy: (copy) => hostProjectTypeRegistry().capabilitiesOfCopy(copy),
+    ...(deps.withReleasedContext ? { withReleasedContext: deps.withReleasedContext } : {}),
+  });
   const readOwnSkillConfig = () => {
     try {
       return normalizeSkillConfig(readConfig(cwd));
@@ -1393,6 +1418,8 @@ async function buildInner(
       ws,
       entityStore,
       entities: hasEntities,
+      // 2.1.167 (M43 `r7tzdg5b`): `project` on the read tools, only with `cross-project-read`.
+      crossProjectReader,
     }),
   );
 
@@ -1543,6 +1570,8 @@ async function buildInner(
       tagsService,
       entityStore,
       versionService,
+      // 2.1.167 (M13 `gpp6cy0t`, `pmm7cm4c`): `project` on the six reads, only with `cross-project-read`.
+      crossProjectReader,
     }),
   );
 
@@ -2355,7 +2384,21 @@ async function buildInner(
   // `project-bound`: the project parameter's default comes from the URL this
   // router is already mounted under. See `routes/mcp.ts`.
   // 2.1.89 (M12 `umup8tps`): the project-bound protocol mount exists only with `pages`.
-  const mcpRouter = mounted('M12') ? projectMcpRouter(readPackageVersion(), projectId, mcpSurfaceDeps) : null;
+  // 2.1.167 (M12 `np1dkobs`): a call's `project` may name another project of the
+  // workspace; its context comes from the M31 cache, waiting for the build and
+  // activating it (`deps.providerContext` — the cache's `get`, read per call,
+  // never during a build). Absent ⇒ only this project is reachable.
+  const providerContext = deps.providerContext;
+  const mcpTargets = providerContext
+    ? {
+        workspaceName: () => workspace.name,
+        projects: workspaceProjects,
+        contextOf: (project: { id: string }) => providerContext(project.id),
+      }
+    : undefined;
+  const mcpRouter = mounted('M12')
+    ? projectMcpRouter(readPackageVersion(), projectId, mcpSurfaceDeps, mcpTargets)
+    : null;
   if (mcpRouter) router.use('/mcp', mcpRouter);
   router.use('/threads', threadsRouter(agentDeps));
   // 2.1.121 (M06 `5w73z01e`, `7t2i8glz`): M06 also exists with `briefs` alone, for
@@ -3139,6 +3182,10 @@ async function buildInner(
     workflowThreadOf: (runPath: string) => chatService.findWorkflowThreadByRunPath(runPath),
     // 2.1.161 (endpoint `get-api-workspace-workflow-runs`): this project's local runs, for the workspace's list.
     ...(workflowRunsSource ? { workflowRunsSource } : {}),
+    // 2.1.167 (M31 `bblc0pf2`): the executor the read tools of this project's turns share.
+    crossProjectReader,
+    // 2.1.167 (M13 `gpp6cy0t`): this project as the target of another project's entity reads.
+    ...(hasEntities ? { entityReads: { host: pluginHost, discovery } } : {}),
     // 2.1.121 (M64 `d6q5w2hz`): a project with `pages` is a specification another
     // project's agent may read at its releases; its briefs and the loop's writes
     // only with `briefs` (M65).

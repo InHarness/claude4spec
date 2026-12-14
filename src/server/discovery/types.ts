@@ -417,6 +417,16 @@ export interface GetPageInput {
 }
 
 /**
+ * 2.1.167 (M43 `r7tzdg5b`, M39 `jq37jnta`) — how the caller addresses the page,
+ * kept OFF the page key: `foreignProject` names the project a cross-project
+ * read is of. The continuation it shapes then carries `project` on every
+ * proposed call and arms no write — the answer will carry no `hash`.
+ */
+export interface GetPageOptions {
+  foreignProject?: string;
+}
+
+/**
  * 2.1.6 — one section of `get_page`'s answer.
  *
  * `anchor` is a FIELD, never a comment to parse out of text, and it is OMITTED
@@ -695,7 +705,7 @@ export interface DiscoveryCore {
   listPages(input: ListPagesInput): Promise<ListPagesResult>;
   getPageOutline(input: GetPageOutlineInput): Promise<GetPageOutlineResult>;
   getSections(input: GetSectionsInput): Promise<GetSectionsResult>;
-  getPage(input: GetPageInput): Promise<GetPageResult>;
+  getPage(input: GetPageInput, options?: GetPageOptions): Promise<GetPageResult>;
   searchPages(input: SearchPagesInput): Promise<SearchPagesResult>;
   searchEntities(input: SearchEntitiesInput): SearchEntitiesResult;
   listEntities(input: ListEntitiesInput): ListEntitiesResult;

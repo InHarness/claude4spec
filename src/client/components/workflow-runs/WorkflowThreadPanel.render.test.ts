@@ -58,6 +58,7 @@ const row = (state: WorkflowRunState, over: Partial<WorkflowRunListRow> = {}): W
   id: 'rollout',
   workflowProject: 'plan-execution',
   input: { kind: 'plan', projectId: 'app', path: 'rollout.md' },
+  createdAt: '2026-12-03T10:00:00Z',
   state,
   commitCount: 1,
   threadId: 'wf-1',

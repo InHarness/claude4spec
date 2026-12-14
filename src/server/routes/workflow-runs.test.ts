@@ -134,8 +134,12 @@ function appWithThreads(repo: string | null = null) {
   );
 }
 
+/** Each run made by {@link run} starts a minute after the one before it. */
+let clock = 0;
+
 function run(id: string, over: Partial<WorkflowRunFile> = {}): WorkflowRunFile {
   const file = newWorkflowRunFile({
+    now: new Date(Date.UTC(2026, 11, 1, 0, clock++)),
     id,
     workflowProject: 'demo-flow',
     source: { release: 'v1', releaseSha: RELEASE_SHA },
@@ -293,21 +297,25 @@ describe('GET /api/workflow-runs', () => {
     const res = await request(app()).get('/api/workflow-runs');
     expect(res.status).toBe(200);
     expect(res.body.total).toBe(4);
+    // Newest first: each `run` starts after the one before it.
     expect(res.body.data.map((r: { id: string; state: string }) => [r.id, r.state])).toEqual([
-      ['r1', 'interrupted'],
-      ['r2', 'done'],
-      ['r3', 'waiting'],
       ['r4', 'interrupted'],
+      ['r3', 'waiting'],
+      ['r2', 'done'],
+      ['r1', 'interrupted'],
     ]);
-    expect(res.body.data[0]).toEqual({
+    const r1 = res.body.data[3];
+    expect(r1).toEqual({
       id: 'r1',
       workflowProject: 'demo-flow',
       input: { kind: 'plans', projectId: 'spec', path: 'r1.md' },
+      createdAt: expect.any(String),
       state: 'interrupted',
       commitCount: 0,
     });
-    expect(res.body.data[1]).toMatchObject({ id: 'r2', endReason: 'finished' });
-    expect(res.body.data[3]).toMatchObject({ id: 'r4', draft: true });
+    expect(Number.isNaN(Date.parse(r1.createdAt))).toBe(false);
+    expect(res.body.data[2]).toMatchObject({ id: 'r2', endReason: 'finished' });
+    expect(res.body.data[0]).toMatchObject({ id: 'r4', draft: true });
     for (const row of res.body.data) {
       expect(row).not.toHaveProperty('workflow');
       expect(row).not.toHaveProperty('committedSteps');
@@ -343,7 +351,6 @@ describe('GET /api/workflow-runs', () => {
       input: { kind: 'plan', projectId: 'spec', path: 'p.md' },
       host: { hostId: 'h_a', id: 'a', name: 'name-a' },
       state: 'unknown',
-      createdAt: '2026-12-01T00:00:00.000Z',
     };
     const withRuns = express().use(
       '/api/workflow-runs',
@@ -359,6 +366,26 @@ describe('GET /api/workflow-runs', () => {
     const res = await request(withRuns).get('/api/workflow-runs');
     expect(res.status).toBe(200);
     expect(res.body.runs).toEqual([row]);
+    // 2.1.167: a Run element carries no time field of its own — the `runId` encodes it.
+    expect(res.body.runs[0]).not.toHaveProperty('createdAt');
+  });
+
+  it('[ac:ac-lista-przebiegow-workflow-zwraca-prze] [entity:get-api-workflow-runs] returns the runs newest first by createdAt, a tie broken by id, so the window holds the newest', async () => {
+    run('a-old', { createdAt: '2026-12-01T08:00:00.000Z' });
+    run('z-mid', { createdAt: '2026-12-01T09:00:00.000Z' });
+    run('b-new', { createdAt: '2026-12-01T10:00:00.000Z' });
+    run('c-new', { createdAt: '2026-12-01T10:00:00.000Z' });
+    const res = await request(app()).get('/api/workflow-runs');
+    expect(res.status).toBe(200);
+    expect(res.body.data.map((r: { id: string; createdAt: string }) => [r.id, r.createdAt])).toEqual([
+      ['c-new', '2026-12-01T10:00:00.000Z'],
+      ['b-new', '2026-12-01T10:00:00.000Z'],
+      ['z-mid', '2026-12-01T09:00:00.000Z'],
+      ['a-old', '2026-12-01T08:00:00.000Z'],
+    ]);
+    const window = await request(app()).get('/api/workflow-runs').query({ limit: '2' });
+    expect(window.body.total).toBe(4);
+    expect(window.body.data.map((r: { id: string }) => r.id)).toEqual(['c-new', 'b-new']);
   });
 
   it('[ac:ac-wiersz-get-api-workflow-runs-niesie-t] [entity:get-api-workflow-runs] a row carries threadId only for a run with a workflow thread on this machine', async () => {
@@ -366,7 +393,9 @@ describe('GET /api/workflow-runs', () => {
     run('r2');
     const res = await request(appWithThreads()).get('/api/workflow-runs');
     expect(res.status).toBe(200);
-    const [r1, r2] = res.body.data as Array<Record<string, unknown>>;
+    const rows = res.body.data as Array<Record<string, unknown>>;
+    const r1 = rows.find((r) => r.id === 'r1');
+    const r2 = rows.find((r) => r.id === 'r2');
     expect(r1).toMatchObject({ id: 'r1', threadId: 'wf-thread-r1' });
     expect(r2!.id).toBe('r2');
     expect(r2).not.toHaveProperty('threadId');

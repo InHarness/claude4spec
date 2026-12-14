@@ -777,6 +777,24 @@ describe('subagentsFor (0.1.67)', () => {
     expect(subs.map((s) => s.name)).toEqual(['spec-explore']);
   });
 
+  /**
+   * 2.1.167 (M45 `iqiwak31`, `37ogwcgx`): with `cross-project-read` the role covers
+   * another project of the workspace and every address from such a read carries the
+   * project's id; without it the prompt is the one before, and the allow-list never
+   * changes (`project` is a field of tools it already names — M45 `vof0iiji`).
+   */
+  it('spec-explore: cross-project-read widens the role and adds the project-id rule; the allow-list stays', () => {
+    const without = subagentsFor('chat', entityHost, true, undefined, undefined, new Set(['pages', 'entities']))[0]!;
+    const withCap = subagentsFor('chat', entityHost, true, undefined, undefined, new Set(['pages', 'entities', 'cross-project-read']))[0]!;
+    expect(without.prompt).not.toContain('another project of this workspace');
+    expect(without.prompt).not.toContain('`project`');
+    expect(withCap.prompt).toContain('and, when the parent asks, of another project of this workspace');
+    expect(withCap.prompt).toContain("Every pointer you report from another project carries that project's `id`");
+    expect(withCap.tools).toEqual(without.tools);
+    // A rig with no capability set gets no promise of a parameter its tools do not declare.
+    expect(subagentsFor('chat', entityHost, true)[0]!.prompt).toBe(without.prompt);
+  });
+
   /* ── 0.2.54: the column's value is a per-turn UNION, not a constant ── */
 
   it('returns the built-in FIRST, then the plugin fan-out', () => {

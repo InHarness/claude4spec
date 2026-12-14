@@ -38,7 +38,6 @@ const CONFIG = {
     disallowedPaths: [],
     // Off, so the two path fields are on screen.
     disableDirectFilesystemAccess: false,
-    pathScopeStrength: 'none',
   },
   $schemaVersion: 4,
   configHash: 'h',

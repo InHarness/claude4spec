@@ -251,26 +251,8 @@ export interface ConfigResponse {
     conversationalLanguage: string | null;
     allowedPaths: string[];
     disallowedPaths: string[];
-    /**
-     * 0.1.103: real probed runtime enforcement strength for the current config
-     * + host — 'hard' (OS-syscall sandbox), 'soft' (model-visible hint only),
-     * or 'none' (no scope configured). Server-computed; not client-settable.
-     */
-    pathScopeStrength: 'hard' | 'soft' | 'none';
-    /**
-     * 2.1.130 (M05 `gb3hn349`, dto `app-config-response`): `true` when the
-     * project base is on the turns' deny-list AND at least one row of the
-     * project's context-type registry keeps a built-in group — the project needs
-     * a hard file sandbox for agent turns that keep built-in tools. Server-computed;
-     * not client-settable (ignored by PATCH).
-     */
-    hardSandboxRequired?: boolean;
-    /**
-     * 2.1.89 (M05 `5xehv8t2`): `required` — equal to `hardSandboxRequired`;
-     * `refused` — this architecture or host has no hard sandbox, and the turns
-     * that need it are refused (SANDBOX_REQUIRED).
-     */
-    hardSandbox?: { required: boolean; refused: boolean };
+    // 2.1.167 (M05 `5xehv8t2`, dto `app-config-response`): no `pathScopeStrength`,
+    // no `hardSandboxRequired` — the file-scope badge reads `toolGating.pathScope`.
     /**
      * 0.2.53: `true` (the default, including for projects whose config.json
      * predates the field) means the agent runs with NO built-in filesystem or
@@ -295,6 +277,12 @@ export interface ConfigResponse {
       enforceable: boolean;
       strength: 'hard' | 'soft' | 'none';
       escapeSurfaces: string[];
+      /**
+       * 2.1.167 (M05 `5xehv8t2`): `architectureCapabilities(TURN_ARCHITECTURE).pathScope`
+       * — whether the turn architecture has a native file scope (permission
+       * rules). Static; it never makes the file-scope badge "hard".
+       */
+      pathScope: boolean;
     };
   };
   // 2.1.158 (M28, dto `app-config-response`): no `git` — git sync has no settings.

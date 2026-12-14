@@ -19,7 +19,9 @@
  *   toast with the route's message. The unknown state (a host that does not
  *   answer) is not a runner state and has no `Cancel`.
  *
- * The badges and `Cancel` are the shared `ArtifactWorkflowRunBadges`.
+ * 2.1.167 (M66 `nw105qb4`): the header shows one of the two badges — the run
+ * with the latest start, a tie going to the Remote Run. The badge and `Cancel`
+ * are the shared `ArtifactWorkflowRunBadges`.
  */
 import type { WorkflowRunInput } from '../../../shared/workflow-runs.js';
 import { PROJECT_ID } from '../../lib/api-core.js';

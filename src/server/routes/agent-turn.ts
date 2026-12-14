@@ -61,12 +61,8 @@ import {
 import { readConfig } from '../config.js';
 import {
   normalizeResumePathScope,
-  hardSandboxRequired,
-  isSandboxDegradationWarning,
   TURN_ARCHITECTURE,
   resolveAgentExecutionScope,
-  sandboxRequiredRefusal,
-  SANDBOX_REQUIRED_MESSAGE,
   withSessionScope,
 } from '../services/agent-execution-scope.js';
 import {
@@ -636,10 +632,8 @@ const BACKSTOP_TIMEOUT_MESSAGE =
  * rejestruje adapter w `activeAdapters` i zwalnia go w `finally`.
  */
 /**
- * The architecture every turn runs on (defined beside the gates in
- * agent-execution-scope.ts). The pre-dispatch gates of the routes (`POST
- * /api/chat` refuses `SANDBOX_REQUIRED` before its stream opens) ask the same
- * architecture this function hands to `createAdapter`.
+ * The architecture every turn runs on (defined in agent-execution-scope.ts),
+ * the one this function hands to `createAdapter`.
  */
 export { TURN_ARCHITECTURE };
 
@@ -698,8 +692,8 @@ export async function runAgentTurn(
    * 2.1.122 (`ac-przerwanie-tury-roli-w-trakcie-komend`): the abort of this turn, as a signal
    * for the in-process servers that run something outside the adapter — `run_command` of
    * `implementation-tools` kills its command's process tree on it. Every interruption of the
-   * turn goes through `adapter.abort()` (Stop, the abort cascade, a closed sub-thread, the
-   * sandbox gate, shutdown), so the signal rides on it; a turn that ends any other way (its
+   * turn goes through `adapter.abort()` (Stop, the abort cascade, a closed sub-thread,
+   * shutdown), so the signal rides on it; a turn that ends any other way (its
    * idle clock or timeout inside the adapter, an error) aborts it in the turn's `finally`.
    */
   const turnAbort = new AbortController();
@@ -1333,18 +1327,6 @@ export async function runAgentTurn(
      * not actually run with.
      */
     const directFilesystemDenied = !keptGroups.has('file-read');
-    /**
-     * 2.1.130 (M05 `gb3hn349`): whether this turn REQUIRES the hard sandbox —
-     * its base (`cwd`) on the deny-list AND the thread's registry row keeping a
-     * built-in group. `claude_sandbox.enabled` is on every turn regardless
-     * (below); a turn that requires it accepts no soft scope: an architecture
-     * without a native sandbox is refused before dispatch, and a degradation
-     * warning ends the turn (`lr7b5blv`). A turn exempt from it (row without
-     * built-in groups) takes the warning as a warning and runs on. Computed ONCE
-     * from the row field (not `toolPolicy.keepToolGroups`), so both gates below
-     * read the same value.
-     */
-    const sandboxRequired = hardSandboxRequired(ctx, resolvedPathScope.disallowedPaths, deps.cwd);
 
     // 0.1.69 Transagents: the dispatcher is turn-scoped, NOT execute-scoped. It is
     // itself stateless (two injected fields), but the correlation state it reaches —
@@ -1467,7 +1449,8 @@ export async function runAgentTurn(
       // M05 m05ctxreg dim 6 (0.2.19): domain rules of this interaction type, owned by
       // the genre's module and rendered verbatim as <interaction_context type="…">.
       // 2.1.122 (M65 `rcs4dsha`): a `brief_implementation` thread has one body for every node, nothing filled from its pin.
-      interactionRules: interactionRulesForTurn(thread.contextType),
+      // 2.1.167 (M11 `yc1hokya`): `cross-project-read` adds the source rule to the `ask` body.
+      interactionRules: interactionRulesForTurn(thread.contextType, deps.capabilities),
       // 2.1.89 (M01 `kt5gesnm`): `<spec_language>` goes away with the `language`
       // key — a project without `pages` has no spec language.
       specLanguage: !deps.capabilities || deps.capabilities.has('pages') ? (promptConfig.language ?? undefined) : undefined,
@@ -1935,6 +1918,11 @@ export async function runAgentTurn(
         ...(clientEnv && typeof clientEnv === 'object' ? (clientEnv as Record<string, unknown>) : {}),
         MAX_MCP_OUTPUT_TOKENS: String(TOOL_RESULT_CEILING_TOKENS),
       },
+      /**
+       * 2.1.167 (M05 `gb3hn349`): never `enabled` — no turn switches the hard
+       * sandbox on, so the file scope always runs soft (`dontAsk` + deny rules
+       * while a list is non-empty). The filesystem lists ride along unused.
+       */
       claude_sandbox: resolvedPathScope.claudeSandbox,
       /**
        * Cap the hold at 5 min rather than the library's 90 s: silence during a
@@ -1975,17 +1963,6 @@ export async function runAgentTurn(
         // the replay buffer, since `error` is a replayed type).
         throw refusal;
       }
-    }
-    /**
-     * 2.1.89 (M05 `lr7b5blv`) — the pre-dispatch sandbox gate, for EVERY entry
-     * (chat, `ask`, a transagent bubble, an MCP-tool turn). `POST /api/chat`
-     * asks the same question before its stream opens and answers `400`; this is
-     * the backstop that keeps any other entry from starting the turn anyway.
-     * Thrown, so the `catch` emits the one `error` + `done`, as for a refusal above.
-     */
-    {
-      const refusal = sandboxRequiredRefusal(TURN_ARCHITECTURE, sandboxRequired);
-      if (refusal) throw new AgentTurnError(refusal.code, refusal.message);
     }
     const baseExecuteArgs = {
       systemPrompt,
@@ -2072,18 +2049,17 @@ export async function runAgentTurn(
        * constant is imported rather than spelled out so a rename upstream cannot
        * drift past us in silence.
        *
-       * 2.1.130 (M05 `gb3hn349`, inharness-packages `o6q60z0m`): plus every MCP
-       * server this turn mounts, as `mcp__<server>`. On a host without
-       * bubblewrap/seatbelt the library runs the soft scope with
-       * `permissionMode: 'dontAsk'`, and its `permissions.allow` carries only
-       * `Read`/`Edit`/`Write` path rules — so under `dontAsk` every
-       * `mcp__<server>__<tool>` call would be refused. A turn exempt from the hard
-       * sandbox (row without built-in groups, e.g. `code_reader`) runs exactly
-       * there, and its MCP servers are its whole working surface. The names come
-       * from the mounted, gated inventory (row names, owner conditions, pool and
-       * profile gate), so nothing the turn does not mount is approved; MCP names
-       * belong to no tool group, so the library's group filter keeps them. In
-       * the hard arm (`bypassPermissions`) the entries change nothing.
+       * 2.1.167 (M05 `gb3hn349`, inharness-packages `o6q60z0m`): plus every MCP
+       * server this turn mounts, as `mcp__<server>`. The scope always runs soft:
+       * with a non-empty list (always, the deny-list carries the system roots)
+       * the library uses `permissionMode: 'dontAsk'`, and its `permissions.allow`
+       * carries only `Read`/`Edit`/`Write` path rules — so under `dontAsk` every
+       * `mcp__<server>__<tool>` call would be refused, also in a turn with the
+       * project base on the deny-list. MCP servers write from the host process
+       * and are outside the file scope. The names come from the mounted, gated
+       * inventory (row names, owner conditions, pool and profile gate), so
+       * nothing the turn does not mount is approved; MCP names belong to no tool
+       * group, so the library's group filter keeps them.
        */
       autoApproveTools: [
         ...CLAUDE_CODE_TASK_TRACKING_TOOLS,
@@ -2148,8 +2124,6 @@ export async function runAgentTurn(
        * holds `custom_env` with a decrypted API key.
        */
       let heldAdapterReady: TurnEvent | null = null;
-      /** 2.1.89: set by the in-turn sandbox gate (`warning` below) — the run is stopped. */
-      let sandboxFault = false;
       const observed = input.consoleObserver
         ? observeStream(stream, [input.consoleObserver])
         : stream;
@@ -2251,21 +2225,10 @@ export async function runAgentTurn(
             flushMainBuf();
             deps.chatService.addMessage(thread.id, 'warning', JSON.stringify({ message: event.message }));
             /**
-             * 2.1.89 (M05 `lr7b5blv`) — the IN-TURN sandbox gate. The strength of
-             * the sandbox is known only now, so a turn that requires the hard
-             * sandbox (`gb3hn349`) that hears "hard fell to soft" (or "no
-             * sandbox") ends here: the host stops the run and closes the stream
-             * with `SANDBOX_REQUIRED`. The warning itself was persisted above and
-             * was already forwarded/buffered for replay, like any other. A turn
-             * exempt from the requirement keeps the warning and runs on.
+             * 2.1.167 (M05 `lr7b5blv`): a scope-degradation warning never ends
+             * the turn — it is forwarded, persisted and replayed like any other,
+             * the one channel reporting the weakened guarantee.
              */
-            if (sandboxRequired && isSandboxDegradationWarning(event.message) && !deliveredError) {
-              deliveredError = new AgentTurnError(
-                'SANDBOX_REQUIRED',
-                `${SANDBOX_REQUIRED_MESSAGE} The sandbox degraded during the turn: ${event.message}`,
-              );
-              sandboxFault = true;
-            }
             break;
           }
           case 'assistant_message': {
@@ -2525,17 +2488,6 @@ export async function runAgentTurn(
            */
           default:
             break;
-        }
-        if (sandboxFault) {
-          // The host ends the turn: stop the run, stop reading it. The recorded
-          // `SANDBOX_REQUIRED` is re-raised below like any delivered error, so the
-          // stream closes with it rather than with the abort's own `ABORTED`.
-          try {
-            adapter.abort();
-          } catch (abortErr) {
-            console.error('[chat] sandbox gate: adapter abort failed', abortErr);
-          }
-          break;
         }
       }
       /**
