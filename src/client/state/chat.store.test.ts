@@ -93,12 +93,43 @@ describe('chat store', () => {
     expect(withoutThread.useChatStore.getState().chatScreen).toBe('list');
   });
 
-  it('[section:m7finw6e] the persisted fields are chatOpen, chatWidth, chatScreen, chatThreadId, model and thinking — never the annotation buffer', async () => {
+  it('[section:m7finw6e] the persisted fields are chatOpen, chatWidth, chatScreen, chatListTab, chatThreadId, model and thinking — never the annotation buffer', async () => {
     const s = await freshPage('proj-c');
     s.useChatStore.getState().addAnnotation({ id: 'a1', text: 'x', comment: '', page: 'p.md' });
     s.useChatStore.getState().setModel('opus-5.5', true);
     const saved = JSON.parse(window.localStorage.getItem('c4s:m05:chat-store::proj-c')!) as { state: Record<string, unknown> };
-    expect(Object.keys(saved.state).sort()).toEqual(['chatOpen', 'chatScreen', 'chatThreadId', 'chatWidth', 'model', 'thinking']);
+    expect(Object.keys(saved.state).sort()).toEqual(['chatListTab', 'chatOpen', 'chatScreen', 'chatThreadId', 'chatWidth', 'model', 'thinking']);
+  });
+
+  it('[ac:ac-po-f5-ekran-listy-wraca-na-ostatnio-w] after F5 the list screen returns to the last chosen tab', async () => {
+    const s = await freshPage('proj-i');
+    // A fresh project starts on the Conversations tab.
+    expect(s.useChatStore.getState().chatListTab).toBe('conversations');
+    s.useChatStore.getState().openThreadList();
+    s.useChatStore.getState().setChatListTab('workflow-runs');
+
+    const reloaded = await freshPage('proj-i');
+    expect(reloaded.useChatStore.getState().chatScreen).toBe('list');
+    expect(reloaded.useChatStore.getState().chatListTab).toBe('workflow-runs');
+
+    reloaded.useChatStore.getState().setChatListTab('conversations');
+    const again = await freshPage('proj-i');
+    expect(again.useChatStore.getState().chatListTab).toBe('conversations');
+  });
+
+  it('[section:m7finw6e] a version-6 value (without chatListTab) is read with chatListTab = conversations', async () => {
+    const key = 'c4s:m05:chat-store::proj-j';
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({
+        state: { chatOpen: true, chatWidth: 420, chatScreen: 'list', chatThreadId: 't-3', model: null, thinking: null },
+        version: 6,
+      }),
+    );
+    const s = await freshPage('proj-j');
+    expect(s.useChatStore.getState().chatListTab).toBe('conversations');
+    expect(s.useChatStore.getState().chatScreen).toBe('list');
+    expect(s.useChatStore.getState().chatThreadId).toBe('t-3');
   });
 
   it('[ac:ac-utworzenie-adnotacji-przy-zamknietym] creating an annotation while the chat is closed opens the chat panel', async () => {

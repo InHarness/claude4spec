@@ -5,7 +5,7 @@ import { useMatches, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Send, Square, X, Plus, MessageSquare, ChevronDown, FileText, FileWarning, Cpu, Trash2, ClipboardList, Clock, Loader2, CornerUpLeft, ArrowLeft } from 'lucide-react';
 import { batchToolBlocks } from '@inharness-ai/agent-chat';
-import { CHAT_MIN_WIDTH, useChatStore, configToThinking, type ChatModel, type ChatThinking } from '../state/chat.js';
+import { CHAT_MIN_WIDTH, CONVERSATIONS_TAB, useChatStore, configToThinking, type ChatModel, type ChatThinking } from '../state/chat.js';
 import { usePersistedState, projectKey } from '../state/persisted.js';
 import { ResizeHandle } from '../components/ResizeHandle.js';
 import { useChat, holdEndingLabel } from './useChat.js';
@@ -30,8 +30,9 @@ import { encodeBriefPath } from '../lib/briefs-api.js';
 import { encodePatchPath } from '../lib/patches-api.js';
 import { StreamingBubble, streamingBubbleVisible } from './StreamingBubble.js';
 import { chatConfigApi, type ChatModelInfo, type SessionResumeConstraint } from '../lib/api.js';
-import { threadKindContribution } from './threadKindContributions.js';
-import { groupThreadsByDate } from './threadListGroups.js';
+import { chatListTabContributions, threadKindContribution } from './threadKindContributions.js';
+import { ThreadStatusIcon, shellThreadRowStatus } from './ThreadStatusIcon.js';
+import { groupThreadsByDate, type ThreadArtifactKind } from './threadListGroups.js';
 import { formatRelative } from '../lib/server-time.js';
 import { THREAD_CHANGED_EVENT, type ThreadChangedDetail } from './useThreadList.js';
 
@@ -71,6 +72,35 @@ function formatContextWindow(tokens: number): string {
   return tokens >= 1_000_000 ? `${tokens / 1_000_000}M` : `${Math.round(tokens / 1000)}k`;
 }
 
+/**
+ * M53 (`z6vql548`): where reading of an unread thread starts — the element of the
+ * last agent text block of the last turn (the turn opens with the last user
+ * message of the rendered list), else the start of that turn. `null` when the
+ * list has no element for it.
+ */
+function lastTurnReadingStart(
+  list: HTMLElement,
+  messages: ReadonlyArray<{ id: string; role: string; blocks: ReadonlyArray<{ type: string }> }>,
+): HTMLElement | null {
+  if (messages.length === 0) return null;
+  let turnStart = messages.length - 1;
+  while (turnStart > 0 && messages[turnStart]!.role !== 'user') turnStart--;
+  const messageEl = (id: string) =>
+    Array.from(list.querySelectorAll<HTMLElement>('[data-chat-message-id]')).find((e) => e.dataset.chatMessageId === id) ?? null;
+  for (let m = messages.length - 1; m >= turnStart; m--) {
+    const msg = messages[m]!;
+    if (msg.role !== 'assistant') continue;
+    for (let b = msg.blocks.length - 1; b >= 0; b--) {
+      if (msg.blocks[b]!.type !== 'text') continue;
+      const block = Array.from(messageEl(msg.id)?.children ?? []).find(
+        (e): e is HTMLElement => e instanceof HTMLElement && e.dataset.chatBlock === String(b),
+      );
+      if (block) return block;
+    }
+  }
+  return messageEl(messages[turnStart]!.id);
+}
+
 export function ChatOverlay() {
   const chatOpen = useChatStore((s) => s.chatOpen);
   const chatWidth = useChatStore((s) => s.chatWidth);
@@ -108,6 +138,14 @@ export function ChatOverlay() {
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<ChatInputEditorHandle>(null);
   const stickToBottomRef = useRef(true); // start: przyklejony do dołu
+  // M53 (`z6vql548`): the thread entered from a list row with `hasUnread` and no
+  // live turn — its view opens at the start of the last agent text block of the
+  // last turn instead of at the newest messages. Set by the row click only, so
+  // every other entry (read thread, live turn, F5, „Back to parent”) scrolls to
+  // the newest messages; consumed once the thread's history has arrived.
+  const unreadEntryRef = useRef<string | null>(null);
+  /** The thread whose list the scroll logic last positioned (null = no thread list shown). */
+  const scrollEntryRef = useRef<string | null>(null);
   // Prefill w locie: ustawiany SYNCHRONICZNIE przez listener CHAT_PREFILL_EVENT,
   // konsumowany przez ten z timerow (prefill / draft-restore), ktory pierwszy
   // zastanie zamontowany edytor. Bez tego prefill wyslany razem ze zmiana watku
@@ -545,10 +583,30 @@ export function ChatOverlay() {
     if (hiddenOlder > 0 && el.scrollTop <= REVEAL_OLDER_AT_PX) revealOlder();
   }, [hiddenOlder, revealOlder]);
 
+  const historyLoadedFor = activeThreadMeta?.id ?? null;
+  const entryKey = chatOpen && chatScreen === 'thread' ? chatThreadId : null;
   useEffect(() => {
+    // A new entry into a thread starts glued to the newest messages.
+    if (scrollEntryRef.current !== entryKey) {
+      scrollEntryRef.current = entryKey;
+      stickToBottomRef.current = true;
+    }
+    if (unreadEntryRef.current != null && unreadEntryRef.current !== entryKey) unreadEntryRef.current = null;
     const el = listRef.current;
-    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [displayMessages, isBusy, pendingUserInputs.length]);
+    if (!el) return;
+    // M53 (`z6vql548`): wait for THIS thread's history (the detail read restores
+    // the messages together with the meta) before placing the view.
+    if (unreadEntryRef.current != null && historyLoadedFor === entryKey && displayMessages.length > 0) {
+      unreadEntryRef.current = null;
+      const target = lastTurnReadingStart(el, displayMessages);
+      if (target) {
+        stickToBottomRef.current = false;
+        el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top;
+        return;
+      }
+    }
+    if (stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [displayMessages, isBusy, pendingUserInputs.length, entryKey, historyLoadedFor]);
 
   // Idempotency-ref do auto-send: czytamy aktualną liczbę wiadomości w listenerze
   // bez re-rejestracji eventu przy każdej zmianie messages.
@@ -697,7 +755,11 @@ export function ChatOverlay() {
             loading={threadList.loading}
             hasMore={threadList.hasMore}
             loadingMore={threadList.loadingMore}
-            onSelect={(id) => setChatThreadId(id)}
+            onSelect={(id) => {
+              const row = threadList.threads.find((t) => t.id === id);
+              unreadEntryRef.current = row?.hasUnread && !row.isLive ? id : null;
+              setChatThreadId(id);
+            }}
             onCreate={() => void handleCreateThread()}
             onDelete={(id) => void handleDeleteThread(id)}
             onLoadMore={() => void threadList.loadMore()}
@@ -817,10 +879,10 @@ export function ChatOverlay() {
                   const msgPlanMode = isUser ? userPlanModes[thisIdx] ?? false : false;
                   const msgAnnotations = isUser ? userAnnotations[thisIdx] : undefined;
                   return (
-                    <div key={msg.id}>
+                    <div key={msg.id} data-chat-message-id={msg.id}>
                       {msg.blocks.map((block, i) => (
+                        <div key={i} data-chat-block={i}>
                         <BlockRenderer
-                          key={i}
                           block={block}
                           siblings={msg.blocks}
                           side={msg.role}
@@ -832,6 +894,7 @@ export function ChatOverlay() {
                           transagents={transagents}
                           model={model ?? ''}
                         />
+                        </div>
                       ))}
                     </div>
                   );
@@ -1174,14 +1237,24 @@ interface ThreadListScreenProps {
   onClose(): void;
 }
 
+/** The artifact group sub-header's kind label. */
+const ARTIFACT_KIND_LABEL: Record<ThreadArtifactKind, string> = { plan: 'Plan', brief: 'Brief', patch: 'Patch' };
+
 /** Distance from the list's bottom (px) at which the next page is pulled. */
 const LOAD_MORE_AT_PX = 120;
 
 /**
  * M53 (`2xghiewo`): the thread list screen — fills the overlay; a header with the
  * title and „New conversation”, rows of every loaded page under light date-group
- * headers (one header per group, however many pages it spans), further pages
+ * headers by `listedAt` (one header per group, however many pages it spans), rows
+ * of one artifact in a date group under one sub-header (`rnubecji`), further pages
  * pulled on scroll, and „No previous conversations” with „Start new” when empty.
+ *
+ * M53 (`dw2o8n3x`): when a module contributes a list tab, the header has a
+ * switcher with „Conversations” and the contributed tabs; without one there is
+ * no switcher. The chosen tab is `chatListTab` of the store (it survives F5); a
+ * tab no module contributes any more shows „Conversations”. „New conversation”
+ * stands only in the „Conversations” tab.
  */
 function ThreadListScreen({
   threads,
@@ -1196,6 +1269,11 @@ function ThreadListScreen({
   onClose,
 }: ThreadListScreenProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const chatListTab = useChatStore((s) => s.chatListTab);
+  const setChatListTab = useChatStore((s) => s.setChatListTab);
+  const listTabs = chatListTabContributions();
+  const activeTab = listTabs.find((t) => t.id === chatListTab) ?? null;
+  const ActiveTabBody = activeTab?.Body ?? null;
 
   // Infinite scroll: fetch the next page when scrolled near the bottom. useThreadList
   // guards loadMore (one page at a time, never over a refetch), so firing on every
@@ -1212,10 +1290,13 @@ function ThreadListScreen({
   const groups = useMemo(() => groupThreadsByDate(rows), [rows]);
 
   // A first page shorter than the viewport leaves nothing to scroll: keep pulling
-  // pages until the list overflows or there are none left.
+  // pages until the list overflows or there are none left. The active tab is a
+  // dependency: on a contributed tab the list is not mounted (no scroll
+  // element), so switching back to „Conversations” must run this again.
+  const activeTabId = activeTab?.id ?? null;
   useEffect(() => {
     maybeLoadMore();
-  }, [rows.length, maybeLoadMore]);
+  }, [rows.length, maybeLoadMore, activeTabId]);
 
   return (
     <div data-thread-list-screen="" className="flex-1 flex flex-col min-h-0">
@@ -1223,70 +1304,135 @@ function ThreadListScreen({
         className="flex items-center gap-1 px-2.5 py-2"
         style={{ borderBottom: '1px solid var(--c-hair)' }}
       >
-        <span
-          className="flex-1 px-2 py-1 text-[12.5px] font-medium truncate"
-          style={{ color: 'var(--c-ink)' }}
-        >
-          Conversations
-        </span>
-        <button
-          onClick={onCreate}
-          title="New conversation"
-          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[12px] font-medium"
-          style={{ background: 'var(--c-accent)', color: '#fff' }}
-        >
-          <Plus size={12} /> New conversation
-        </button>
+        {listTabs.length === 0 ? (
+          <span
+            className="flex-1 px-2 py-1 text-[12.5px] font-medium truncate"
+            style={{ color: 'var(--c-ink)' }}
+          >
+            Conversations
+          </span>
+        ) : (
+          <div data-chat-list-tabs="" role="tablist" className="flex-1 flex items-center gap-0.5 min-w-0">
+            {[{ id: CONVERSATIONS_TAB, label: 'Conversations' }, ...listTabs].map((tab) => {
+              const selected = activeTab ? tab.id === activeTab.id : tab.id === CONVERSATIONS_TAB;
+              return (
+                <button
+                  key={tab.id}
+                  role="tab"
+                  aria-selected={selected}
+                  data-chat-list-tab={tab.id}
+                  data-active={selected ? 'true' : undefined}
+                  onClick={() => setChatListTab(tab.id)}
+                  className="px-2 py-1 rounded-md text-[12.5px] truncate"
+                  style={{
+                    fontWeight: selected ? 600 : 500,
+                    color: selected ? 'var(--c-ink)' : 'var(--c-muted)',
+                    background: selected ? 'var(--c-accent-soft)' : 'transparent',
+                  }}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {!activeTab && (
+          <button
+            onClick={onCreate}
+            title="New conversation"
+            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[12px] font-medium"
+            style={{ background: 'var(--c-accent)', color: '#fff' }}
+          >
+            <Plus size={12} /> New conversation
+          </button>
+        )}
         <IconBtn icon={X} title="Close chat" onClick={onClose} />
       </div>
-      <div
-        ref={scrollRef}
-        data-thread-list=""
-        className="flex-1 min-h-0 overflow-auto nice-scroll py-1"
-        onScroll={maybeLoadMore}
-      >
-        {rows.length === 0 && !loading && (
-          <div
-            data-thread-list-empty=""
-            className="px-3 py-6 text-[12.5px] flex flex-col items-center gap-2"
-            style={{ color: 'var(--c-muted)' }}
-          >
-            <span>No previous conversations</span>
-            <button onClick={onCreate} className="hover:underline" style={{ color: 'var(--c-accent)' }}>
-              Start new
-            </button>
-          </div>
-        )}
-        {groups.map((g) => (
-          <div key={g.label} data-thread-group={g.label}>
+      {ActiveTabBody ? (
+        <div data-chat-list-tab-body={activeTab!.id} className="flex-1 min-h-0 flex flex-col">
+          <ActiveTabBody />
+        </div>
+      ) : (
+        <div
+          ref={scrollRef}
+          data-thread-list=""
+          className="flex-1 min-h-0 overflow-auto nice-scroll py-1"
+          onScroll={maybeLoadMore}
+        >
+          {rows.length === 0 && !loading && (
             <div
-              data-thread-group-header=""
-              className="px-3 pt-2.5 pb-1 text-[10.5px] font-mono uppercase tracking-wider"
-              style={{ color: 'var(--c-subtle)' }}
+              data-thread-list-empty=""
+              className="px-3 py-6 text-[12.5px] flex flex-col items-center gap-2"
+              style={{ color: 'var(--c-muted)' }}
             >
-              {g.label}
+              <span>No previous conversations</span>
+              <button onClick={onCreate} className="hover:underline" style={{ color: 'var(--c-accent)' }}>
+                Start new
+              </button>
             </div>
-            {g.threads.map((t) => (
-              <ThreadListRow
-                key={t.id}
-                thread={t}
-                active={t.id === activeId}
-                onSelect={onSelect}
-                onDelete={onDelete}
-              />
-            ))}
-          </div>
-        ))}
-        {loadingMore && (
-          <div
-            className="flex items-center justify-center gap-2 px-3 py-2 text-[11px]"
-            style={{ color: 'var(--c-muted)' }}
-          >
-            <Loader2 size={12} className="animate-spin" />
-            Loading more…
-          </div>
-        )}
-      </div>
+          )}
+          {groups.map((g) => (
+            <div key={g.label} data-thread-group={g.label}>
+              <div
+                data-thread-group-header=""
+                className="px-3 pt-2.5 pb-1 text-[10.5px] font-mono uppercase tracking-wider"
+                style={{ color: 'var(--c-subtle)' }}
+              >
+                {g.label}
+              </div>
+              {g.items.map((item) =>
+                item.type === 'row' ? (
+                  <ThreadListRow
+                    key={item.thread.id}
+                    thread={item.thread}
+                    active={item.thread.id === activeId}
+                    onSelect={onSelect}
+                    onDelete={onDelete}
+                  />
+                ) : (
+                  // M53 (`rnubecji` „Grupa artefaktu”): a sub-header with the kind,
+                  // file name and thread count, the group's rows indented under it.
+                  // The group does not collapse.
+                  <div key={item.key} data-thread-artifact-group={item.key}>
+                    <div
+                      data-thread-artifact-header=""
+                      className="px-3 pt-1.5 pb-0.5 text-[11px] flex items-center gap-1.5 min-w-0"
+                      style={{ color: 'var(--c-muted)' }}
+                      title={item.artifact.path}
+                    >
+                      <span className="shrink-0 font-medium">{ARTIFACT_KIND_LABEL[item.artifact.kind]}</span>
+                      <span className="truncate font-mono">{planFileName(item.artifact.path)}</span>
+                      <span className="shrink-0 font-mono" style={{ color: 'var(--c-subtle)' }}>
+                        {item.threads.length}
+                      </span>
+                    </div>
+                    <div className="pl-3">
+                      {item.threads.map((t) => (
+                        <ThreadListRow
+                          key={t.id}
+                          thread={t}
+                          active={t.id === activeId}
+                          onSelect={onSelect}
+                          onDelete={onDelete}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ),
+              )}
+            </div>
+          ))}
+          {loadingMore && (
+            <div
+              className="flex items-center justify-center gap-2 px-3 py-2 text-[11px]"
+              style={{ color: 'var(--c-muted)' }}
+            >
+              <Loader2 size={12} className="animate-spin" />
+              Loading more…
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -1304,7 +1450,12 @@ function ThreadListRow({
 }) {
   // A row of a kind other than `agent` gets the decoration its kind's module
   // contributes next to the title; without one it looks like a conversation row.
-  const RowDecoration = threadKindContribution(t.kind ?? 'agent')?.RowDecoration ?? null;
+  const contribution = threadKindContribution(t.kind ?? 'agent');
+  const RowDecoration = contribution?.RowDecoration ?? null;
+  // M53 (`d9gykwf8`): one status icon at the start of the row, before the
+  // title; the row decoration of a non-`agent` kind may override it.
+  const RowStatusIcon = contribution?.RowStatusIcon ?? null;
+  const shellIcon = <ThreadStatusIcon status={shellThreadRowStatus(t)} />;
   return (
     <div
       data-thread-kind={t.kind ?? 'agent'}
@@ -1313,7 +1464,7 @@ function ThreadListRow({
       className="w-full text-left px-3 py-2 flex items-start gap-2 transition"
       style={{ background: active ? 'var(--c-accent-soft)' : 'transparent' }}
     >
-      <MessageSquare size={12} style={{ color: 'var(--c-muted)', marginTop: 2 }} />
+      {RowStatusIcon ? <RowStatusIcon thread={t} shellIcon={shellIcon} /> : shellIcon}
       <button onClick={() => onSelect(t.id)} className="flex-1 min-w-0 text-left">
         <div className="flex items-center gap-1.5 min-w-0">
           <div
@@ -1332,35 +1483,12 @@ function ThreadListRow({
               Plan
             </span>
           )}
-          {t.awaitingInput ? (
-            <span
-              data-thread-row-needs-input=""
-              className="shrink-0 px-1 rounded text-[9.5px] font-mono"
-              style={{ background: 'var(--c-yellow)', color: 'var(--c-yellow-ink)' }}
-            >
-              needs input
-            </span>
-          ) : (
-            t.isLive && (
-              <span data-thread-row-live="" className="shrink-0 inline-flex" title="Working">
-                <Loader2 size={10} className="animate-spin" style={{ color: 'var(--c-accent)' }} />
-              </span>
-            )
-          )}
-          {t.hasUnread && (
-            <span
-              data-thread-row-unread=""
-              className="shrink-0 ml-auto rounded-full"
-              title="Unread"
-              style={{ width: 6, height: 6, background: 'var(--c-accent)' }}
-            />
-          )}
         </div>
         <div
           className="text-[10.5px] font-mono flex items-center gap-2 min-w-0 whitespace-nowrap" 
           style={{ color: 'var(--c-subtle)' }}
         >
-          <span>{formatRelative(t.updatedAt)}</span>
+          <span>{formatRelative(t.listedAt)}</span>
           <span>·</span>
           <span>{t.messageCount} msgs</span>
           {t.planPath && (
@@ -1378,6 +1506,15 @@ function ThreadListRow({
               {/* M53 (`2xghiewo`): a pinned brief shows its file name, muted like the plan's. */}
               <span data-thread-row-brief-path="" className="truncate" title={t.briefPath} style={{ color: 'var(--c-muted)' }}>
                 {planFileName(t.briefPath)}
+              </span>
+            </>
+          )}
+          {t.patchPath && (
+            <>
+              <span>·</span>
+              {/* M53 (`d9gykwf8`): a patch thread shows the patch file name, muted like the plan's. */}
+              <span data-thread-row-patch-path="" className="truncate" title={t.patchPath} style={{ color: 'var(--c-muted)' }}>
+                {planFileName(t.patchPath)}
               </span>
             </>
           )}

@@ -44,9 +44,11 @@ const ORIGIN = { specProjectId: 'shop-spec', fromReleaseName: 'r1', toReleaseNam
 
 /**
  * `POST /api/briefs` — the one brief-specific creation endpoint left outside the
- * M36 artifact family. Its response is the contract `runAgent`'s create-mode
- * reads: a full `BriefResponse`, whose `threads[0]` is the editorial thread
- * minted alongside the file. There is no separate field carrying that id.
+ * M36 artifact family. Its response is a full `BriefResponse`, whose
+ * `threads[0]` is the editorial thread minted alongside the file; the UI
+ * create-brief dialog (`CreateBriefDialog`) reads that id from there. There is
+ * no separate field carrying it. `c4s create-brief` takes only `path` and
+ * `hash`; `runAgent` no longer creates briefs (2.1.151).
  *
  * 2.1.121 (M21 `evyvs198`, `m21srvct`): the request carries an optional
  * `origin`; with it the brief comes from a window of released releases of an
@@ -108,7 +110,7 @@ describe('briefsRouter — POST /api/briefs', () => {
       content: expect.any(String),
       hash: expect.any(String),
     });
-    // The shape runAgent create-mode reads — a top-level thread, not a bare id field.
+    // The shape the UI create-brief dialog (CreateBriefDialog) reads — a top-level thread, not a bare id field.
     expect(Array.isArray(brief.threads)).toBe(true);
     expect(brief.threads).toHaveLength(1);
     expect(brief.threads[0].id).toEqual(expect.any(String));

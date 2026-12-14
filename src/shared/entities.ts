@@ -1101,16 +1101,19 @@ export interface ChatThread {
  * M05 (dto `chat-thread-meta`) — a row of `GET /api/threads` and the answer of
  * `POST /api/threads`. The spec's full row shape is: `id`, `title`, `kind`,
  * `parentThreadId`, `lastSessionId`, `initialArchitectureConfig`, `usage`,
- * `planMode`, `planPosture`, `planPath`, `isLive`, `awaitingInput`, `hasUnread`,
- * `createdAt`, `updatedAt`, `messageCount` — every one of them is declared here
- * (the shared ones through {@link ChatThread}, built by the same `hydrateThread()`).
+ * `planMode`, `planPosture`, `planPath`, `briefPath`, `patchPath`, `isLive`,
+ * `awaitingInput`, `hasUnread`, `createdAt`, `updatedAt`, `listedAt`,
+ * `messageCount` — every one of them is declared here (the shared ones through
+ * {@link ChatThread}, built by the same `hydrateThread()`). `briefPath` and
+ * `patchPath` are part of the row contract: the paths of the thread's brief and
+ * patch, `null` without one and always in a `workflow` thread.
  *
  * Deviation from the spec, recorded as a patch: the row still extends the whole
- * {@link ChatThread}, so it also carries `contextType`, `briefPath`,
- * `hasSystemPrompt` (read by the list consumers — the overlay header, the
- * system-prompt viewer, the artifact threads panel), and `patchPath`,
- * `currentTodoItems`, `contextSize`, `spawnedByToolUseId`, which the shared
- * `hydrateThread()` builds for both projections.
+ * {@link ChatThread}, so it also carries `contextType`, `hasSystemPrompt` (read
+ * by the list consumers — the overlay header, the system-prompt viewer, the
+ * artifact threads panel), and `currentTodoItems`, `contextSize`,
+ * `spawnedByToolUseId`, which the shared `hydrateThread()` builds for both
+ * projections.
  */
 export interface ChatThreadMeta extends ChatThread {
   /**
@@ -1126,6 +1129,14 @@ export interface ChatThreadMeta extends ChatThread {
    * Joined 1:1 by thread key, never aggregated over messages.
    */
   hasUnread: boolean;
+  /**
+   * M05 (`arz8g6uj`): ISO timestamp of the listing moment —
+   * `chat_thread.last_settled_at`, or `createdAt` for a thread that never
+   * settled. The sort key of the list (DESC) and of its date groups. A message,
+   * a turn start, a title, plan-mode or plan change and a read do not move it;
+   * `updatedAt` is not a sort key.
+   */
+  listedAt: string;
   /** Number of messages; always 0 in a `workflow` thread. */
   messageCount: number;
 }
@@ -1651,4 +1662,45 @@ export interface ArtifactFrontmatterUpdateRequest {
 export interface ArtifactThreadCreateRequest {
   /** Optional thread name; absent → auto-title (as in M05). */
   name?: string;
+}
+
+/**
+ * 2.1.161 (M66 `anmj4ion`, dto `workflow-run-row`) — one row of the
+ * workspace's list of workflow runs (`GET /api/workspace/workflow-runs`): one
+ * shape for a local run and for a Remote Run, which differ only in where the
+ * run executes. The state is the engine's vocabulary; with `readError` the row
+ * has no `state`.
+ */
+export interface WorkflowRunRow {
+  /** Where the run executes; the host fields carry the names and source of `host` in `RemoteRunRow`. */
+  where: { kind: 'local' } | { kind: 'remote'; hostId: string; label?: string; hostName?: string };
+  /** The local run's id, or the Remote Run's runId. */
+  id: string;
+  /** Local: the project whose root holds the file. Remote: `artifact.projectId`, else the registry row's `projectId`. */
+  projectId: string;
+  /** The name of the run's project. */
+  projectName: string;
+  /** The Workflow project; absent for a Remote Run restored from a record without `task`. */
+  workflowProject?: string;
+  /** A draft run; local runs only. */
+  draft?: boolean;
+  /** The run's input (`kind` = artifact kind key); absent for a Remote Run without an artifact. */
+  input?: { kind: string; projectId: string; path: string };
+  /**
+   * `running | waiting | interrupted | done` — local: the derived state; remote
+   * `running`: `running`, `finished`: `handoff.runState` or else `done`; before
+   * the engine starts (`queued`, `preparing`) or unknown: the state verbatim.
+   * Absent with `readError`.
+   */
+  state?: string;
+  /** The Remote Run's outcome; only a Remote Run in `finished`. */
+  outcome?: string;
+  /** Why the run ended: local from the run file, remote from `handoff.endReason`. */
+  endReason?: string;
+  /** The refusal of reading a Remote Run, as in `RemoteRunRow`. */
+  readError?: { code: string; message: string };
+  /** When the local run started or the Remote Run was ordered (ISO); the list's order key. */
+  createdAt: string;
+  /** The run's workflow thread; only a local run with a thread on this machine, in its project's database. */
+  threadId?: string;
 }

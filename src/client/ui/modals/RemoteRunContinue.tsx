@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Dialog } from '../../host-ui-kit/overlay/Dialog.js';
 import { workspaceRunsApi } from '../../lib/workspace-runs-api.js';
-import { WORKFLOW_RUNS_LIST_PREFIX } from '../../lib/workflow-runs-api.js';
+import { WORKFLOW_RUNS_LIST_PREFIX, WORKSPACE_WORKFLOW_RUNS_PREFIX } from '../../lib/workflow-runs-api.js';
 import { shortRunId, workspaceNavigation, workspaceRunHref } from '../../lib/workspace-shadows.js';
 import { parseTimeoutMinutes } from '../../components/workflow-runs/WorkflowRunPlace.js';
 import type { RunStartedResponse } from '../../../shared/runs.js';
@@ -55,7 +55,8 @@ function refusalMessage(error: unknown): string {
  * parent's limit, and an empty field leaves the host's default deadline (no
  * `timeoutMinutes` in the body). „Continue run” sends
  * `POST /api/workspace/runs/:runId/continue` and stays disabled until the route
- * answers. On success it invalidates `['remote-runs']` and `['workflow-runs']`,
+ * answers. On success it invalidates `['remote-runs']`, `['workflow-runs']` and
+ * (2.1.161, M55 `odxso9ah`) `['workspace-workflow-runs']`,
  * shows the continuation toast with „View” to the child's page (or the
  * unconfirmed one) and closes with the route's answer. A refusal shows the
  * route's `message` in the window, which stays open.
@@ -80,6 +81,7 @@ export function RemoteRunContinue({ request, onClose }: ModalFormProps<'remote-r
       const child = await workspaceRunsApi.continue(runId, limit !== undefined ? { timeoutMinutes: limit } : {});
       void qc.invalidateQueries({ queryKey: [...REMOTE_RUNS_PREFIX] });
       void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUNS_LIST_PREFIX] });
+      void qc.invalidateQueries({ queryKey: [...WORKSPACE_WORKFLOW_RUNS_PREFIX] });
       toastRemoteRunContinued(child, hostLabel);
       onClose(child);
     } catch (err) {

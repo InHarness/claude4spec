@@ -144,7 +144,13 @@ describe('the shell over the turn hook', () => {
   // ASSUMPTION:dev-0003 — `useAgentChat` in the criterion is read as the shell's turn
   // hook (`useChat` over the library's useEventStream + useMessageReducer) plus useThreadList.
   it('[ac:ac-hook-useagentchat-serverurl-dostarcza] the hook given a serverUrl hands the overlay shell messages, threads, sendMessage and abort', async () => {
-    const thread = { ...detail(), awaitingInput: false, hasUnread: false, messageCount: 2 } as ChatThreadMeta;
+    const thread = {
+      ...detail(),
+      awaitingInput: false,
+      hasUnread: false,
+      listedAt: detail().createdAt,
+      messageCount: 2,
+    } as ChatThreadMeta;
     routes['/api/threads?limit=20&offset=0'] = () => json({ data: [thread] });
     await mount(baseOpts({ serverUrl: '' }));
     expect(Array.isArray(hook.messages)).toBe(true);

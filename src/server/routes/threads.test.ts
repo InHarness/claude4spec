@@ -1541,8 +1541,8 @@ describe('GET /threads — list state of a row (M05 `cux4nyp4`)', () => {
   it('markThreadSettled writes last_settled_at in ISO from the app clock, bumps updated_at and moves the thread to the top', async () => {
     const older = chat.createThread('older');
     const newer = chat.createThread('newer');
-    db.prepare(`UPDATE chat_thread SET updated_at = '2026-12-10 17:00:00' WHERE id = ?`).run(older.id);
-    db.prepare(`UPDATE chat_thread SET updated_at = '2026-12-10 17:30:00' WHERE id = ?`).run(newer.id);
+    db.prepare(`UPDATE chat_thread SET created_at = '2026-12-10 17:00:00', updated_at = '2026-12-10 17:00:00' WHERE id = ?`).run(older.id);
+    db.prepare(`UPDATE chat_thread SET created_at = '2026-12-10 17:30:00', updated_at = '2026-12-10 17:30:00' WHERE id = ?`).run(newer.id);
 
     chat.markThreadSettled(older.id);
 
@@ -1592,13 +1592,136 @@ describe('GET /threads — list state of a row (M05 `cux4nyp4`)', () => {
     const ids: string[] = [];
     for (let i = 0; i < 3; i++) {
       const t = chat.createThread(`t${i}`);
-      db.prepare(`UPDATE chat_thread SET updated_at = ? WHERE id = ?`).run(`2026-12-10 1${i}:00:00`, t.id);
+      db.prepare(`UPDATE chat_thread SET created_at = ? WHERE id = ?`).run(`2026-12-10 1${i}:00:00`, t.id);
       chat.markThreadRead(t.id);
       ids.unshift(t.id);
     }
     const page1 = await request(app()).get('/threads?limit=2&offset=0');
     const page2 = await request(app()).get('/threads?limit=2&offset=2');
     expect([...page1.body.data, ...page2.body.data].map((r: { id: string }) => r.id)).toEqual(ids);
+  });
+
+  // M05 (`arz8g6uj`, "Kolejność na liście"): the list stands on the listing
+  // moment — `last_settled_at`, or `created_at` for a thread that never settled.
+  const setCreatedAt = (id: string, at: string) =>
+    db.prepare(`UPDATE chat_thread SET created_at = ? WHERE id = ?`).run(at, id);
+  const listIds = async (): Promise<string[]> => {
+    const res = await request(app()).get('/threads?limit=100');
+    expect(res.status).toBe(200);
+    return (res.body.data as ChatThreadMeta[]).map((r) => r.id);
+  };
+
+  it('[ac:ac-get-api-threads-zwraca-wiersze-w-kole] GET /api/threads returns the rows by listedAt DESC, ties by id DESC; updated_at orders nothing', async () => {
+    const a = chat.createThread('a');
+    const b = chat.createThread('b');
+    const c = chat.createThread('c');
+    setCreatedAt(a.id, '2026-12-10 10:00:00');
+    setCreatedAt(b.id, '2026-12-10 11:00:00');
+    setCreatedAt(c.id, '2026-12-10 12:00:00');
+    // The freshest updated_at of all — it must not lift `b`.
+    db.prepare(`UPDATE chat_thread SET updated_at = '2099-01-01 00:00:00' WHERE id = ?`).run(b.id);
+    // `a` settles at 2026-12-10T18:00:00Z, after every creation.
+    chat.markThreadSettled(a.id);
+
+    const res = await request(app()).get('/threads?limit=100');
+    const rows = res.body.data as ChatThreadMeta[];
+    expect(rows.map((r) => r.id)).toEqual([a.id, c.id, b.id]);
+    const moments = rows.map((r) => Date.parse(r.listedAt));
+    expect([...moments].sort((x, y) => y - x)).toEqual(moments);
+
+    // A tie on the listing moment is broken by id DESC.
+    const d = chat.createThread('d');
+    const e = chat.createThread('e');
+    for (const id of [b.id, c.id, d.id, e.id]) setCreatedAt(id, '2026-12-10 09:00:00');
+    const tied = [b.id, c.id, d.id, e.id].sort().reverse();
+    expect(await listIds()).toEqual([a.id, ...tied]);
+  });
+
+  it('[ac:ac-wiersz-get-api-threads-watku-ktory-sp] the row of a settled thread carries listedAt equal to its last settle', async () => {
+    const t = chat.createThread('t');
+    setCreatedAt(t.id, '2026-12-10 08:00:00');
+    chat.markThreadSettled(t.id);
+    expect((await listRow(t.id)).listedAt).toBe('2026-12-10T18:00:00.000Z');
+
+    tick(60_000);
+    chat.markThreadSettled(t.id);
+    const row = await listRow(t.id);
+    expect(row.listedAt).toBe('2026-12-10T18:01:00.000Z');
+    expect(row.listedAt).toBe(
+      (db.prepare(`SELECT last_settled_at FROM chat_thread WHERE id = ?`).get(t.id) as { last_settled_at: string })
+        .last_settled_at,
+    );
+  });
+
+  it('[ac:ac-wiersz-get-api-threads-watku-ktory-ni] the row of a thread that never settled carries listedAt equal to createdAt, in ISO', async () => {
+    const t = chat.createThread('fresh');
+    setCreatedAt(t.id, '2026-12-10 09:30:15');
+
+    const row = await listRow(t.id);
+    expect(row.listedAt).toBe('2026-12-10T09:30:15.000Z');
+    // `created_at` is SQLite's UTC `YYYY-MM-DD HH:MM:SS`: the same instant.
+    expect(row.createdAt).toBe('2026-12-10 09:30:15');
+    expect(Date.parse(row.listedAt)).toBe(Date.parse(`${row.createdAt.replace(' ', 'T')}Z`));
+  });
+
+  it('[ac:ac-wiadomosc-zapisana-w-trakcie-tury-nie] a message written during a turn does not change the thread listedAt nor its place', async () => {
+    const working = chat.createThread('working');
+    const other = chat.createThread('other');
+    setCreatedAt(working.id, '2026-12-10 10:00:00');
+    setCreatedAt(other.id, '2026-12-10 11:00:00');
+    const before = await listRow(working.id);
+    const orderBefore = await listIds();
+    expect(orderBefore).toEqual([other.id, working.id]);
+
+    live.add(working.id);
+    tick();
+    chat.addMessage(working.id, 'user', JSON.stringify({ text: 'go' }));
+    chat.addMessage(working.id, 'assistant', JSON.stringify({ text: 'working on it' }), null, null, null, false, 'streaming');
+
+    const after = await listRow(working.id);
+    expect(after.isLive).toBe(true);
+    expect(after.messageCount).toBe(2);
+    expect(after.listedAt).toBe(before.listedAt);
+    expect(await listIds()).toEqual(orderBefore);
+  });
+
+  it('[ac:ac-zmiana-tytulu-watku-nie-zmienia-liste] a title change does not change the thread listedAt nor its place', async () => {
+    const renamed = chat.createThread('old title');
+    const other = chat.createThread('other');
+    setCreatedAt(renamed.id, '2026-12-10 10:00:00');
+    setCreatedAt(other.id, '2026-12-10 11:00:00');
+    chat.markThreadSettled(other.id);
+    const before = await listRow(renamed.id);
+    const orderBefore = await listIds();
+
+    tick();
+    const res = await request(app()).patch(`/threads/${renamed.id}`).send({ title: 'new title' });
+    expect(res.status).toBe(200);
+
+    const after = await listRow(renamed.id);
+    expect(after.title).toBe('new title');
+    expect(after.listedAt).toBe(before.listedAt);
+    expect(await listIds()).toEqual(orderBefore);
+  });
+
+  it('[ac:ac-wiersz-get-api-threads-watku-briefu-n] the row of a brief thread carries the briefPath of its brief', async () => {
+    const brief = chat.createThread('brief', { contextType: 'codebase_chat', briefPath: '2-1-158-to-2-1-161.md' });
+    const bare = chat.createThread('bare');
+    const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
+
+    expect((await listRow(brief.id)).briefPath).toBe('2-1-158-to-2-1-161.md');
+    expect((await listRow(bare.id)).briefPath).toBeNull();
+    expect((await listRow(wf.id)).briefPath).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-get-api-threads-watku-patcha-n] the row of a patch thread carries the patchPath of its patch', async () => {
+    const patch = chat.createThread('patch', { contextType: 'patch', patchPath: 'drift/listed-at.md' });
+    const bare = chat.createThread('bare');
+    const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
+
+    expect((await listRow(patch.id)).patchPath).toBe('drift/listed-at.md');
+    expect((await listRow(bare.id)).patchPath).toBeNull();
+    expect((await listRow(wf.id)).patchPath).toBeNull();
   });
 });
 

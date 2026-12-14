@@ -1,0 +1,358 @@
+// @vitest-environment happy-dom
+/**
+ * 2.1.161 (M66 L5 `k4f5501k` „Sloty” and „Stan”, M53 `dw2o8n3x`) — the
+ * „Workflow runs” tab of the chat list screen: the rows of
+ * `GET /api/workspace/workflow-runs` in one set of columns for a local run and
+ * a Remote Run, „Gone” / „State unknown”, the poll thresholds 5 s / 30 s,
+ * „Load older” with the cursors `beforeLocal` and `beforeRun`, the footer
+ * links, and where a click on a row leads. Only the network, the router's
+ * `navigate`, the document load and the new tab are stubbed.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { WorkflowRunRow } from '../../../shared/entities.js';
+
+const nav = vi.hoisted(() => ({ navigate: vi.fn(), documentLoads: [] as string[] }));
+
+vi.mock('../../lib/api-core.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/api-core.js')>()),
+  PROJECT_ID: 'app',
+}));
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-router')>()),
+  useNavigate: () => nav.navigate,
+}));
+vi.mock('../../lib/document-nav.js', () => ({
+  navigateDocument: (href: string) => {
+    nav.documentLoads.push(href);
+  },
+}));
+
+import {
+  ALL_REMOTE_RUNS_LABEL,
+  ALL_WORKFLOW_RUNS_LABEL,
+  WORKSPACE_WORKFLOW_RUNS_EMPTY,
+  WORKSPACE_WORKFLOW_RUNS_LOAD_OLDER,
+  WorkspaceWorkflowRunsTab,
+  remoteRunTab,
+  workspaceWorkflowRunsPollInterval,
+} from './WorkspaceWorkflowRunsTab.js';
+import {
+  WORKSPACE_WORKFLOW_RUNS_WINDOW,
+  nextWorkspaceWorkflowRunsCursor,
+  workspaceWorkflowRunsKey,
+  workspaceWorkflowRunsUrl,
+} from '../../lib/workflow-runs-api.js';
+import { CHAT_LIST_TAB_CONTRIBUTIONS, chatListTabContributions } from '../../chat/threadKindContributions.js';
+import { useChatStore } from '../../state/chat.js';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const BASE = '/api/workspace/workflow-runs';
+
+function local(id: string, over: Partial<WorkflowRunRow> = {}): WorkflowRunRow {
+  return {
+    where: { kind: 'local' },
+    id,
+    projectId: 'app',
+    projectName: 'App',
+    workflowProject: 'brief-implementation',
+    input: { kind: 'briefs', projectId: 'app', path: `${id}.md` },
+    state: 'done',
+    createdAt: '2026-12-01T10:00:00.000Z',
+    ...over,
+  };
+}
+
+function remote(id: string, over: Partial<WorkflowRunRow> = {}): WorkflowRunRow {
+  return {
+    where: { kind: 'remote', hostId: 'h-1', label: 'Runner A' },
+    id,
+    projectId: 'app',
+    projectName: 'App',
+    workflowProject: 'plan-execution',
+    input: { kind: 'plans', projectId: 'app', path: `${id}.md` },
+    state: 'done',
+    createdAt: '2026-12-01T09:00:00.000Z',
+    ...over,
+  };
+}
+
+/** A row whose state could not be read: no `state`, the given `readError`. */
+function unreadable(id: string, code: string): WorkflowRunRow {
+  const row: WorkflowRunRow = { ...remote(id), readError: { code, message: `${code} message` } };
+  delete row.state;
+  return row;
+}
+
+let answers: Record<string, WorkflowRunRow[]>;
+let fetchMock: ReturnType<typeof vi.fn>;
+let container: HTMLDivElement;
+let root: Root;
+let qc: QueryClient;
+/** The new-tab seam: a Remote Run's page is never really opened. */
+const openTab = vi.spyOn(remoteRunTab, 'open');
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+const listRequests = () =>
+  fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => u === BASE || u.startsWith(`${BASE}?`));
+
+async function flush() {
+  for (let i = 0; i < 8; i += 1) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+}
+
+async function mount() {
+  await act(async () => {
+    root.render(createElement(QueryClientProvider, { client: qc }, createElement(WorkspaceWorkflowRunsTab)));
+  });
+  await flush();
+}
+
+const rowEl = (id: string) => container.querySelector<HTMLButtonElement>(`[data-workspace-workflow-run="${id}"]`)!;
+const cell = (id: string, column: string) => rowEl(id).querySelector(`[data-column="${column}"]`)!.textContent;
+
+async function click(el: Element | null) {
+  await act(async () => {
+    (el as HTMLElement).click();
+  });
+  await flush();
+}
+
+beforeEach(() => {
+  answers = { '': [] };
+  fetchMock = vi.fn(async (url: string) => {
+    const u = String(url);
+    if (u === BASE || u.startsWith(`${BASE}?`)) {
+      const qs = decodeURIComponent(u.slice(BASE.length).replace(/^\?/, ''));
+      return json({ data: answers[qs] ?? [] });
+    }
+    return json({});
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  nav.navigate.mockReset();
+  nav.documentLoads = [];
+  openTab.mockReset();
+  openTab.mockImplementation(() => {});
+  useChatStore.setState({ chatOpen: true, chatScreen: 'list', chatListTab: 'workflow-runs', chatThreadId: null });
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  qc.clear();
+  vi.unstubAllGlobals();
+});
+
+describe('Workflow runs tab — contribution (M66 k4f5501k, M53 dw2o8n3x)', () => {
+  it('[entity:m66-requires-m53] M66 contributes the always-visible „Workflow runs” list tab', () => {
+    expect(CHAT_LIST_TAB_CONTRIBUTIONS.map((t) => [t.id, t.label])).toEqual([['workflow-runs', 'Workflow runs']]);
+    expect(chatListTabContributions().map((t) => t.id)).toEqual(['workflow-runs']);
+    expect(CHAT_LIST_TAB_CONTRIBUTIONS[0]!.Body).toBe(WorkspaceWorkflowRunsTab);
+  });
+});
+
+describe('Workflow runs tab — rows (M66 k4f5501k)', () => {
+  it('[ac:ac-zakladka-workflow-runs-pokazuje-przeb] a local run and a Remote Run show in the same columns, newest first', async () => {
+    answers[''] = [
+      local('l-1', { draft: true, state: 'running', projectName: 'App' }),
+      remote('r-1', { state: 'queued', where: { kind: 'remote', hostId: 'h-9', hostName: 'box-9' }, projectId: 'other', projectName: 'Other' }),
+    ];
+    await mount();
+    expect(listRequests()).toEqual([BASE]);
+    const ids = [...container.querySelectorAll('[data-workspace-workflow-run]')].map((r) => r.getAttribute('data-workspace-workflow-run'));
+    expect(ids).toEqual(['l-1', 'r-1']);
+    const columns = (id: string) => [...rowEl(id).querySelectorAll('[data-column]')].map((c) => c.getAttribute('data-column')).sort();
+    expect(columns('l-1')).toEqual(columns('r-1'));
+    expect(columns('l-1')).toEqual(['draft', 'input', 'project', 'started', 'state', 'where', 'workflow']);
+
+    expect(cell('l-1', 'workflow')).toBe('brief-implementation');
+    expect(cell('l-1', 'input')).toBe('l-1.md');
+    expect(cell('l-1', 'project')).toBe('App');
+    expect(cell('l-1', 'where')).toBe('Local');
+    expect(cell('l-1', 'state')).toBe('running');
+    expect(cell('l-1', 'draft')).toBe('Draft');
+    expect(cell('l-1', 'started')).not.toBe('');
+
+    expect(cell('r-1', 'workflow')).toBe('plan-execution');
+    expect(cell('r-1', 'project')).toBe('Other');
+    expect(cell('r-1', 'where')).toBe('box-9');
+    expect(cell('r-1', 'state')).toBe('queued');
+    expect(cell('r-1', 'draft')).toBe('');
+  });
+
+  it('[section:k4f5501k] „Where” of a Remote Run: `label`, then `hostName`, then `hostId`', async () => {
+    answers[''] = [
+      remote('r-a', { where: { kind: 'remote', hostId: 'h-1', label: 'Runner A', hostName: 'box-1' } }),
+      remote('r-b', { where: { kind: 'remote', hostId: 'h-2', hostName: 'box-2' } }),
+      remote('r-c', { where: { kind: 'remote', hostId: 'h-3' } }),
+    ];
+    await mount();
+    expect(cell('r-a', 'where')).toBe('Runner A');
+    expect(cell('r-b', 'where')).toBe('box-2');
+    expect(cell('r-c', 'where')).toBe('h-3');
+  });
+
+  it('[section:k4f5501k] a row with `readError` shows „Gone” or „State unknown” by the codes of workspace-runs', async () => {
+    answers[''] = [unreadable('r-gone', 'RUN_UNKNOWN'), unreadable('r-unknown', 'RUN_HOST_UNREACHABLE')];
+    await mount();
+    expect(cell('r-gone', 'state')).toBe('Gone');
+    expect(cell('r-unknown', 'state')).toBe('State unknown');
+  });
+
+  it('[section:k4f5501k] an empty workspace shows the empty state', async () => {
+    await mount();
+    expect(container.querySelector('[data-workspace-workflow-runs-state="empty"]')!.textContent).toBe(WORKSPACE_WORKFLOW_RUNS_EMPTY);
+  });
+
+  it('[section:k4f5501k] the footer links „All workflow runs” and „All remote runs”', async () => {
+    await mount();
+    const all = container.querySelector<HTMLAnchorElement>('[data-workspace-workflow-runs-all-local]')!;
+    const remoteAll = container.querySelector<HTMLAnchorElement>('[data-workspace-workflow-runs-all-remote]')!;
+    expect(all.textContent).toBe(ALL_WORKFLOW_RUNS_LABEL);
+    expect(all.getAttribute('href')).toBe('/p/app/workflow-runs');
+    expect(remoteAll.textContent).toBe(ALL_REMOTE_RUNS_LABEL);
+    expect(remoteAll.getAttribute('href')).toBe('/workspace/runs');
+    await click(all);
+    expect(nav.navigate).toHaveBeenCalledWith({ to: '/workflow-runs' });
+  });
+});
+
+describe('Workflow runs tab — Load older (M66 k4f5501k „Stan”)', () => {
+  it('[section:k4f5501k] „Load older” reads the next window with `beforeLocal` and `beforeRun` of the oldest loaded rows', async () => {
+    const window1: WorkflowRunRow[] = [];
+    for (let i = 0; i < WORKSPACE_WORKFLOW_RUNS_WINDOW; i += 1) {
+      const minute = String(59 - i).padStart(2, '0');
+      const createdAt = `2026-12-01T10:${minute}:00.000Z`;
+      window1.push(i % 2 === 0 ? local(`l-${i}`, { createdAt }) : remote(`r-${i}`, { createdAt }));
+    }
+    answers[''] = window1;
+    const beforeLocal = '2026-12-01T10:11:00.000Z,app,l-48';
+    const beforeRun = 'r-49';
+    answers[`beforeLocal=${beforeLocal}&beforeRun=${beforeRun}`] = [local('l-old', { createdAt: '2026-11-30T10:00:00.000Z' })];
+    await mount();
+    const more = container.querySelector('[data-workspace-workflow-runs-load-older]');
+    expect(more!.textContent).toBe(WORKSPACE_WORKFLOW_RUNS_LOAD_OLDER);
+    await click(more);
+    expect(listRequests()).toContain(workspaceWorkflowRunsUrl({ beforeLocal, beforeRun }));
+    expect(rowEl('l-old')).not.toBeNull();
+    // The second window is shorter than the route's default: the end of the list.
+    expect(container.querySelector('[data-workspace-workflow-runs-load-older]')).toBeNull();
+  });
+
+  it('[section:k4f5501k] after „Load older” a new run on top of the first window leaves no gap: the row pushed out of window 1 is read by window 2', async () => {
+    const window1: WorkflowRunRow[] = [];
+    for (let i = 0; i < WORKSPACE_WORKFLOW_RUNS_WINDOW; i += 1) {
+      const minute = String(59 - i).padStart(2, '0');
+      const createdAt = `2026-12-01T10:${minute}:00.000Z`;
+      window1.push(i % 2 === 0 ? local(`l-${i}`, { createdAt }) : remote(`r-${i}`, { createdAt }));
+    }
+    answers[''] = window1;
+    // Window 2 at the cursors of the first window as first read.
+    answers['beforeLocal=2026-12-01T10:11:00.000Z,app,l-48&beforeRun=r-49'] = [
+      local('l-old', { createdAt: '2026-11-30T10:00:00.000Z' }),
+    ];
+    await mount();
+    await click(container.querySelector('[data-workspace-workflow-runs-load-older]'));
+    expect(rowEl('l-old')).not.toBeNull();
+    expect(rowEl('r-49')).not.toBeNull();
+
+    // A new run arrives: the first window shifts and `r-49` falls out of it.
+    answers[''] = [local('l-new', { createdAt: '2026-12-01T11:00:00.000Z' }), ...window1.slice(0, -1)];
+    answers['beforeLocal=2026-12-01T10:11:00.000Z,app,l-48&beforeRun=r-47'] = [
+      remote('r-49', { createdAt: '2026-12-01T10:10:00.000Z' }),
+      local('l-old', { createdAt: '2026-11-30T10:00:00.000Z' }),
+    ];
+    await act(async () => {
+      await qc.refetchQueries({ queryKey: workspaceWorkflowRunsKey(), exact: true });
+    });
+    await flush();
+
+    expect(listRequests()).toContain(workspaceWorkflowRunsUrl({ beforeLocal: '2026-12-01T10:11:00.000Z,app,l-48', beforeRun: 'r-47' }));
+    const ids = [...container.querySelectorAll('[data-workspace-workflow-run]')].map((r) => r.getAttribute('data-workspace-workflow-run'));
+    expect(ids[0]).toBe('l-new');
+    expect(ids.filter((id) => id === 'r-49')).toEqual(['r-49']);
+    expect(ids.filter((id) => id === 'l-old')).toEqual(['l-old']);
+    expect(ids).toHaveLength(WORKSPACE_WORKFLOW_RUNS_WINDOW + 2);
+  });
+
+  it('[section:k4f5501k] a window shorter than the default has no „Load older”', async () => {
+    answers[''] = [local('l-1')];
+    await mount();
+    expect(container.querySelector('[data-workspace-workflow-runs-load-older]')).toBeNull();
+  });
+
+  it('[section:k4f5501k] the cursors and the key: a source with no loaded row keeps no cursor', () => {
+    expect(nextWorkspaceWorkflowRunsCursor([remote('r-1'), remote('r-2')])).toEqual({ beforeRun: 'r-2' });
+    expect(nextWorkspaceWorkflowRunsCursor([local('l-1', { createdAt: '2026-12-01T10:00:00.000Z' })])).toEqual({
+      beforeLocal: '2026-12-01T10:00:00.000Z,app,l-1',
+    });
+    expect(workspaceWorkflowRunsKey()).toEqual(['workspace-workflow-runs', { beforeLocal: undefined, beforeRun: undefined }]);
+    expect(workspaceWorkflowRunsKey({ beforeRun: 'r-2' })).toEqual(['workspace-workflow-runs', { beforeLocal: undefined, beforeRun: 'r-2' }]);
+  });
+});
+
+describe('Workflow runs tab — polling (M66 k4f5501k, M55 odxso9ah)', () => {
+  it('[section:odxso9ah] 5 s while a row is non-terminal, 30 s while one is „State unknown”, off otherwise', () => {
+    const unknownRow = unreadable('u-1', 'RUN_HOST_UNREACHABLE');
+    const goneRow = unreadable('u-2', 'RUN_UNKNOWN');
+    expect(workspaceWorkflowRunsPollInterval([local('l', { state: 'running' })])).toBe(5_000);
+    expect(workspaceWorkflowRunsPollInterval([remote('r', { state: 'queued' })])).toBe(5_000);
+    expect(workspaceWorkflowRunsPollInterval([remote('r', { state: 'preparing' })])).toBe(5_000);
+    expect(workspaceWorkflowRunsPollInterval([remote('r', { state: 'running' }), unknownRow])).toBe(5_000);
+    expect(workspaceWorkflowRunsPollInterval([local('l', { state: 'waiting' }), unknownRow])).toBe(30_000);
+    expect(workspaceWorkflowRunsPollInterval([goneRow, local('l', { state: 'waiting' }), remote('r', { state: 'interrupted' })])).toBe(false);
+    expect(workspaceWorkflowRunsPollInterval([])).toBe(false);
+  });
+});
+
+describe('Workflow runs tab — click (M66 k4f5501k)', () => {
+  it('[ac:ac-klik-w-przebieg-biezacego-projektu-z] a run of the current project with a thread here opens its workflow thread in the overlay', async () => {
+    answers[''] = [local('l-1', { threadId: 'wt-1' })];
+    await mount();
+    await click(rowEl('l-1'));
+    expect(useChatStore.getState().chatThreadId).toBe('wt-1');
+    expect(useChatStore.getState().chatScreen).toBe('thread');
+    expect(nav.navigate).not.toHaveBeenCalled();
+    expect(nav.documentLoads).toEqual([]);
+    expect(openTab).not.toHaveBeenCalled();
+  });
+
+  it('[section:k4f5501k] a run of the current project without a thread opens its workflow run page', async () => {
+    answers[''] = [local('l-2')];
+    await mount();
+    await click(rowEl('l-2'));
+    expect(nav.navigate).toHaveBeenCalledWith({ to: '/workflow-runs/$id', params: { id: 'l-2' } });
+    expect(useChatStore.getState().chatThreadId).toBeNull();
+  });
+
+  it('[ac:ac-klik-w-przebieg-lokalny-innego-projek] a local run of another project opens the run page in that project', async () => {
+    answers[''] = [local('l-3', { projectId: 'other', projectName: 'Other', threadId: 'wt-other' })];
+    await mount();
+    await click(rowEl('l-3'));
+    expect(nav.documentLoads).toEqual(['/p/other/workflow-runs/l-3']);
+    expect(useChatStore.getState().chatThreadId).toBeNull();
+    expect(nav.navigate).not.toHaveBeenCalled();
+  });
+
+  it('[ac:ac-klik-w-remote-run-otwiera-strone-remo] a Remote Run opens its page in a new tab', async () => {
+    answers[''] = [remote('01JREMOTE0000000000000001')];
+    await mount();
+    await click(rowEl('01JREMOTE0000000000000001'));
+    expect(openTab).toHaveBeenCalledWith('/workspace/runs/01JREMOTE0000000000000001');
+    expect(nav.navigate).not.toHaveBeenCalled();
+    expect(nav.documentLoads).toEqual([]);
+  });
+});

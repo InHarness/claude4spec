@@ -11,13 +11,20 @@ import { ChatService } from '../services/chat.js';
 /**
  * M05 („Stan wątku na liście”, L1 „Retencja”), database-tables `chat-thread` and
  * `chat-thread-read` — migration 071 adds `chat_thread.last_settled_at` (nullable
- * TEXT, no default, no index) and the table `chat_thread_read`, 1:1 with a
- * thread, whose row goes away only by the cascade from its thread. Checked on
- * the fresh path (the baseline) and the upgraded one, which carry the same
- * definitions.
+ * TEXT, no default, no index of its own) and the table `chat_thread_read`, 1:1
+ * with a thread, whose row goes away only by the cascade from its thread.
+ * Checked on the fresh path (the baseline) and the upgraded one, which carry
+ * the same definitions.
+ *
+ * M05 („Kolejność na liście”, „Indeksy według zapytań listujących wątki”) —
+ * migration 074 adds the partial expression index `idx_chat_thread_listed_at`
+ * on `(COALESCE(last_settled_at, created_at), id) WHERE parent_thread_id IS
+ * NULL`, the only index that reads `last_settled_at`.
  */
 const MIGRATIONS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations');
 const VERSION = '071_chat_thread_read_state';
+const VERSION_074 = '074_chat_thread_listed_at_index';
+const LISTED_AT_INDEX = 'idx_chat_thread_listed_at';
 
 interface ColumnInfo {
   cid?: number;
@@ -77,7 +84,7 @@ describe('chat_thread read state (071)', () => {
     expect(BASELINE_TABLES.has('chat_thread_read')).toBe(true);
   });
 
-  it('[entity:chat-thread] a fresh database has last_settled_at as a nullable TEXT without a default, a foreign key or an index, and records 071', () => {
+  it('[entity:chat-thread] a fresh database has last_settled_at as a nullable TEXT without a default, a foreign key or an index of its own, and records 071', () => {
     const db = freshDb();
     expect(column(db, 'chat_thread', 'last_settled_at')).toEqual({
       name: 'last_settled_at',
@@ -87,10 +94,11 @@ describe('chat_thread read state (071)', () => {
       pk: 0,
     });
     expect(foreignKeys(db, 'chat_thread').some((f) => f.startsWith('last_settled_at'))).toBe(false);
-    const indexSql = db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'chat_thread'`).all() as Array<{
-      sql: string | null;
-    }>;
-    expect(indexSql.some((i) => (i.sql ?? '').includes('last_settled_at'))).toBe(false);
+    const indexSql = db
+      .prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'chat_thread'`)
+      .all() as Array<{ name: string; sql: string | null }>;
+    // Only the listing-moment index (074) reads the column, inside its COALESCE.
+    expect(indexSql.filter((i) => (i.sql ?? '').includes('last_settled_at')).map((i) => i.name)).toEqual([LISTED_AT_INDEX]);
     expect((db.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: string }>).map((r) => r.version)).toContain(
       VERSION,
     );
@@ -151,16 +159,18 @@ describe('chat_thread read state (071)', () => {
     expect(before).not.toContain('last_settled_at');
 
     // 2.1.151: 072 (`brief` → `codebase_chat`) and 073 (unpinned `code_reader` →
-    // `codebase_chat`) follow 071 in the same batch.
+    // `codebase_chat`) follow 071 in the same batch; 2.1.161: 074 adds the
+    // listing-moment index.
     expect(runMigrations(db)).toEqual([
       VERSION,
       '072_chat_thread_brief_to_codebase_chat',
       '073_chat_thread_code_reader_to_codebase_chat',
+      VERSION_074,
     ]);
 
     expect(columns(db, 'chat_thread').map((c) => c.name)).toEqual([...before, 'last_settled_at']);
     expect(foreignKeys(db, 'chat_thread')).toEqual(fksBefore);
-    expect(indexNames(db, 'chat_thread').sort()).toEqual(indexesBefore);
+    expect(indexNames(db, 'chat_thread').sort()).toEqual([...indexesBefore, LISTED_AT_INDEX].sort());
     expect(db.prepare(`SELECT id, last_settled_at FROM chat_thread ORDER BY id`).all()).toEqual([
       { id: 't-child', last_settled_at: null },
       { id: 't-old', last_settled_at: null },
@@ -181,5 +191,74 @@ describe('chat_thread read state (071)', () => {
     expect(indexNames(fresh, 'chat_thread_read')).toEqual(indexNames(upgraded, 'chat_thread_read'));
     upgraded.close();
     fresh.close();
+  });
+});
+
+/** The listing-moment index as SQLite sees it: partial flag, key columns and the normalised DDL. */
+function listedAtIndex(db: Database.Database) {
+  const row = (db.prepare('PRAGMA index_list(chat_thread)').all() as Array<{ name: string; unique: number; partial: number }>).find(
+    (i) => i.name === LISTED_AT_INDEX,
+  );
+  if (!row) return undefined;
+  const { sql } = db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?`).get(LISTED_AT_INDEX) as {
+    sql: string;
+  };
+  return { unique: row.unique, partial: row.partial, sql: sql.replace(/\s+/g, ' ').trim() };
+}
+
+describe('chat_thread listing-moment index (074)', () => {
+  it('exists as the numbered migration after 073', () => {
+    const chain = fs
+      .readdirSync(MIGRATIONS_DIR)
+      .filter((f) => f.endsWith('.sql') && f !== '000_baseline.sql')
+      .sort();
+    const at = chain.indexOf(`${VERSION_074}.sql`);
+    expect(at).toBeGreaterThan(0);
+    expect(chain[at - 1]).toBe('073_chat_thread_code_reader_to_codebase_chat.sql');
+  });
+
+  it('[entity:chat-thread] [section:zn6f8ac3] a fresh database has idx_chat_thread_listed_at: non-unique, partial on parent_thread_id IS NULL, over COALESCE(last_settled_at, created_at) and id; and records 074', () => {
+    const db = freshDb();
+    const index = listedAtIndex(db);
+    expect(index).toMatchObject({ unique: 0, partial: 1 });
+    expect(index!.sql).toMatch(/ON chat_thread ?\( ?COALESCE\( ?last_settled_at, ?created_at ?\), ?id ?\)/);
+    expect(index!.sql).toMatch(/WHERE parent_thread_id IS NULL$/);
+    expect((db.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: string }>).map((r) => r.version)).toContain(
+      VERSION_074,
+    );
+    db.close();
+  });
+
+  it('[entity:chat-thread] upgrading through 074 adds only the index, keeping rows, columns and foreign keys; the fresh path carries the same index', () => {
+    const db = dbBefore071();
+    db.prepare(`INSERT INTO chat_thread (id, context_type) VALUES ('t-old', 'chat')`).run();
+    db.prepare(`INSERT INTO chat_thread (id, context_type, parent_thread_id) VALUES ('t-child', 'chat', 't-old')`).run();
+    runMigrations(db);
+    expect(db.prepare(`SELECT id FROM chat_thread ORDER BY id`).all()).toEqual([{ id: 't-child' }, { id: 't-old' }]);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+
+    const fresh = freshDb();
+    expect(listedAtIndex(db)).toEqual(listedAtIndex(fresh));
+    expect(columns(db, 'chat_thread').map((c) => c.name).sort()).toEqual(columns(fresh, 'chat_thread').map((c) => c.name).sort());
+    db.close();
+    fresh.close();
+  });
+
+  it('[section:zn6f8ac3] the main-list order by the listing moment, restricted to top-level threads, is served by the index without a sort step', () => {
+    const db = freshDb();
+    const plan = (
+      db
+        .prepare(
+          `EXPLAIN QUERY PLAN
+           SELECT id FROM chat_thread
+           WHERE parent_thread_id IS NULL
+           ORDER BY COALESCE(last_settled_at, created_at) DESC, id DESC
+           LIMIT 50`,
+        )
+        .all() as Array<{ detail: string }>
+    ).map((r) => r.detail);
+    expect(plan.some((d) => d.includes(LISTED_AT_INDEX))).toBe(true);
+    expect(plan.some((d) => /USE TEMP B-TREE FOR ORDER BY/.test(d))).toBe(false);
+    db.close();
   });
 });

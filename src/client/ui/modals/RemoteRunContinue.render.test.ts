@@ -147,13 +147,13 @@ describe('remote-run-continue window (2.1.149)', () => {
     expect(sentBody()).toEqual({});
   });
 
-  it('[ac:ac-kontynuacja-z-okna-pokazuje-toast-z-a] [ac:ac-continue-na-stronie-remote-runu-otwie] success: invalidates, toasts with „View” to the child\'s page, closes', async () => {
+  it('[ac:ac-kontynuacja-z-okna-pokazuje-toast-z-a] [ac:ac-continue-na-stronie-remote-runu-otwie] [section:odxso9ah] success: invalidates remote-runs, workflow-runs and workspace-workflow-runs, toasts with „View” to the child\'s page, closes', async () => {
     const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
     const invalidate = vi.spyOn(qc, 'invalidateQueries');
     await render();
     await click(q('[data-remote-run-continue-submit]'));
     const keys = invalidate.mock.calls.map(([f]) => (f as { queryKey: unknown[] }).queryKey);
-    expect(keys).toEqual(expect.arrayContaining([['remote-runs'], ['workflow-runs']]));
+    expect(keys).toEqual(expect.arrayContaining([['remote-runs'], ['workflow-runs'], ['workspace-workflow-runs']]));
     expect(toasts).toHaveLength(1);
     expect(toasts[0]!.message).toBe('Remote run abcdefgh continued on Runner A');
     expect(toasts[0]!.action?.label).toBe('View');

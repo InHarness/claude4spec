@@ -21,6 +21,7 @@ import type {
   UsageStats,
 } from '../../shared/entities.js';
 import { DomainError } from './tags.js';
+import { toIsoMs } from '../serialization/system-fields.js';
 import { BRIEF_IMPLEMENTATION_CONTEXT_TYPE } from '../../shared/implementations.js';
 import type { WorkflowRunPin, WorkflowStepPin } from '../../shared/workflow-runs.js';
 import type { ThreadChange } from '../../shared/types.js';
@@ -794,6 +795,15 @@ export class ChatService {
    * `GET /api/threads` (operation `list_threads`) — call-site (a) of M05
    * `vxt6l2bs`: the top-level threads of both kinds, `agent` and `workflow`, side
    * by side (told apart by `kind`); child threads of both kinds never.
+   *
+   * M05 (`arz8g6uj`, `zn6f8ac3`): the list stands on the listing moment —
+   * `last_settled_at`, or `created_at` for a thread that never settled — DESC,
+   * ties broken by `id` DESC. The ORDER BY is EXACTLY the expression of the
+   * partial index `idx_chat_thread_listed_at` (migration 074), under the same
+   * `parent_thread_id IS NULL` condition ({@link topLevelThreads}); any other
+   * expression misses the index and sorts the whole table before LIMIT.
+   * `updated_at` no longer orders the list: a message, a turn start, a title,
+   * plan-mode or plan change and a read leave the row where it stands.
    */
   listThreads(limit = 20, offset = 0): ChatThreadMeta[] {
     // M05 (`7jn1p21d`, `zn6f8ac3`): the read state enters through a 1:1 LEFT JOIN
@@ -806,14 +816,17 @@ export class ChatService {
         `SELECT ${THREAD_META_COLUMNS},
                 (SELECT COUNT(*) FROM chat_message m WHERE m.thread_id = t.id) AS message_count,
                 (t.last_settled_at IS NOT NULL
-                  AND (r.last_read_at IS NULL OR t.last_settled_at > r.last_read_at)) AS has_unread
+                  AND (r.last_read_at IS NULL OR t.last_settled_at > r.last_read_at)) AS has_unread,
+                t.last_settled_at
            FROM chat_thread t
            LEFT JOIN chat_thread_read r ON r.thread_id = t.id
           WHERE ${topLevelThreads('t')}
-          ORDER BY t.updated_at DESC
+          ORDER BY COALESCE(t.last_settled_at, t.created_at) DESC, t.id DESC
           LIMIT ? OFFSET ?`
       )
-      .all(limit, offset) as Array<ChatThreadRow & { message_count: number; has_unread: number }>;
+      .all(limit, offset) as Array<
+      ChatThreadRow & { message_count: number; has_unread: number; last_settled_at: string | null }
+    >;
     return rows.map((r) => {
       const thread = this.hydrateThread(r);
       return {
@@ -822,6 +835,11 @@ export class ChatService {
         // built; a `workflow` thread has no turns, so it never awaits input.
         awaitingInput: thread.kind === 'workflow' ? false : this.isThreadAwaitingInput(r.id),
         hasUnread: r.has_unread === 1,
+        // M05 (`arz8g6uj`, dto `chat-thread-meta`): the listing moment, in ISO.
+        // `last_settled_at` is written in ISO already; `created_at` carries
+        // SQLite's `datetime('now')` format (`YYYY-MM-DD HH:MM:SS`, UTC), so it
+        // is converted here (read as UTC, never as local time).
+        listedAt: r.last_settled_at ?? toIsoMs(r.created_at) ?? r.created_at,
         messageCount: r.message_count,
       };
     });
@@ -831,12 +849,15 @@ export class ChatService {
    * M05 (`7jn1p21d`, `64bwom2r`): the settle of a thread — the shared write of a
    * turn settle (the registry entry ends, an agent question is written) and of
    * the server function "mark workflow thread as settled". Sets
-   * `last_settled_at` to the application clock's ISO now and bumps `updated_at`,
-   * so the thread goes to the top of the list. Starts no turn, writes no message.
+   * `last_settled_at` to the application clock's ISO now and bumps `updated_at`.
+   * The place on the list is decided by `last_settled_at` — the listing moment
+   * (M05 `arz8g6uj`), see {@link listThreads} — not by `updated_at`, which no
+   * longer orders the list. Starts no turn, writes no message.
    *
    * `updated_at` keeps the format every other writer of the column uses
    * (`datetime('now')`'s `YYYY-MM-DD HH:MM:SS`, UTC) — taken from the same
-   * instant — so the list sort never compares two formats.
+   * instant; it still orders the threads of one artifact
+   * ({@link listThreadsByArtifact}).
    */
   markThreadSettled(threadId: string): void {
     const at = this.now();
@@ -965,7 +986,8 @@ export class ChatService {
       return this.hydrateMessage(row);
     });
     const message = tx();
-    // M05 (`h0bp59vl`): a new message bumps `updated_at` — the row moves on the list.
+    // M05 (`h0bp59vl`, `arz8g6uj`): a new message bumps `updated_at`; the row's
+    // place on the list (its listing moment) does not move until the turn settles.
     this.announceThread(threadId, 'updated');
     return message;
   }

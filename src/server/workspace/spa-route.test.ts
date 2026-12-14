@@ -84,7 +84,7 @@ describe('resolveSpaRoute — root always lands on /welcome', () => {
     const project = registry.registerProject(ws, path.join(dir, 'repo-a'));
     const fresh = registry.getWorkspace('default')!;
 
-    expect(WORKSPACE_ROUTE_PATHS).toEqual(['/welcome', '/workspace/settings', '/create-project', '/workspace/shadows', '/workspace/runs', '/workspace/git']);
+    expect(WORKSPACE_ROUTE_PATHS).toEqual(['/welcome', '/workspace/settings', '/create-project', '/workspace/shadows', '/workspace/runs', '/workspace/git', '/workspace/hosts']);
     expect(resolveSpaRoute(registry, fresh, '/workspace/settings')).toEqual({ kind: 'workspace' });
     // 2.1.158 (M31 `eb95ery1`): the GIT page is a workspace route too.
     expect(resolveSpaRoute(registry, fresh, '/workspace/git')).toEqual({ kind: 'workspace' });
@@ -103,6 +103,17 @@ describe('resolveSpaRoute — root always lands on /welcome', () => {
 
     expect(resolveSpaRoute(registry, fresh, '/workspace/shadows')).toEqual({ kind: 'workspace' });
     expect(resolveSpaRoute(registry, fresh, `/p/${project.id}/workspace/shadows`)).toEqual({ kind: 'project', project });
+  });
+
+  it('[ac:ac-workspace-hosts-otwiera-sie-poza-pref] [entity:workspace-hosts] serves /workspace/hosts as a workspace route — outside the project prefix, no redirect to /welcome', () => {
+    const registry = new WorkspaceRegistry(dir);
+    const ws = registry.selectOrCreate({ name: 'default' });
+    const project = registry.registerProject(ws, path.join(dir, 'repo-a'));
+    const fresh = registry.getWorkspace('default')!;
+
+    expect(WORKSPACE_ROUTE_PATHS).toContain('/workspace/hosts');
+    expect(resolveSpaRoute(registry, fresh, '/workspace/hosts')).toEqual({ kind: 'workspace' });
+    expect(resolveSpaRoute(registry, fresh, `/p/${project.id}/workspace/hosts`)).toEqual({ kind: 'project', project });
   });
 
   it('[section:cfkuz5ub] serves the page of one Remote Run /workspace/runs/<runId> as a workspace route — one segment only, outside the project prefix', () => {

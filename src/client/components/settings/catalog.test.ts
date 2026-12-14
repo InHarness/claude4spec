@@ -53,8 +53,6 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
   it.each([
     ['6tn2yf92', 'appearance', 'workspace'],
     ['df0ri1ao', 'plugin-pool', 'workspace'],
-    // 2.1.62 (M54 L17): the Runner hosts card is a workspace card.
-    ['cx6b7xjn', 'runner-hosts', 'workspace'],
     // 2.1.142 (M24 `va7hqsxc`): the User card moved to the workspace settings page.
     ['va7hqsxc', 'user-section', 'workspace'],
     // 2.1.158 (M05 `m26agsec`): the workspace's Anthropic API key card.
@@ -80,24 +78,30 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     expect((scope === 'workspace' ? page : workspacePage).some((c) => c.decl.anchor === anchor)).toBe(false);
   });
 
-  it('[section:6tn2yf92] [section:df0ri1ao] [section:cx6b7xjn] [section:va7hqsxc] [section:m26agsec] the workspace settings page is User, Appearance (Account), Runner hosts (Integrations), Plugin pool then Anthropic API key (Agent), none with a file-backed element', () => {
+  it('[section:6tn2yf92] [section:df0ri1ao] [section:va7hqsxc] [section:m26agsec] the workspace settings page is User, Appearance (Account), Plugin pool then Anthropic API key (Agent), none with a file-backed element', () => {
     expect(workspacePage.map((c) => c.decl.anchor)).toEqual([
       'user-section',
       'appearance',
-      'runner-hosts',
+      // 2.1.161 (M54 `odphlx9b`): no `#runner-hosts` card — hosts live on `/workspace/hosts`.
       'plugin-pool',
       'anthropic-api-key',
     ]);
     expect(workspacePage.flatMap((c) => c.elements).map((e) => [e.id, e.kind])).toEqual([
       ['remote-account', 'custom'],
       ['theme', 'custom'],
-      ['runner-host-list', 'custom'],
       ['plugin-pool', 'custom'],
       ['anthropic-api-key', 'custom'],
     ]);
     expect(workspacePage.flatMap((c) => c.elements).some((e) => e.configKey !== undefined || (e.keys?.length ?? 0) > 0)).toBe(
       false,
     );
+  });
+
+  it('[section:odphlx9b] no settings page has a #runner-hosts card nor a runner-host-list element', () => {
+    for (const cards of [page, workspacePage]) {
+      expect(cards.some((c) => c.decl.anchor === 'runner-hosts')).toBe(false);
+      expect(cards.flatMap((c) => c.elements).some((e) => e.id === 'runner-host-list')).toBe(false);
+    }
   });
 
   it('the settings module owns only About and Index status', () => {
@@ -163,7 +167,7 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
       byAnchor.get(anchor)!.elements.some((e) => e.configKey !== undefined || (e.keys?.length ?? 0) > 0);
     expect(['project', 'spec-projects', 'directories', 'entities', 'agent', 'skills'].every(fileBacked)).toBe(true);
     expect(
-      ['user-section', 'appearance', 'external-mcp', 'external-skills', 'plugin-pool', 'runner-hosts', 'anthropic-api-key', 'about', 'index-status', 'danger-zone'].some(
+      ['user-section', 'appearance', 'external-mcp', 'external-skills', 'plugin-pool', 'anthropic-api-key', 'about', 'index-status', 'danger-zone'].some(
         fileBacked,
       ),
     ).toBe(false);

@@ -12,7 +12,6 @@ import { WORKSPACE_SETTINGS } from '../workspace/DangerZoneElement.js';
 import { AGENT_SETTINGS } from '../../chat/settings/agentSettings.js';
 import { SPEC_SKILLS_SETTINGS } from '../spec-skills/specSkillsSettings.js';
 import { PLUGIN_HOST_SETTINGS } from '../../core/plugin-host/pluginSettings.js';
-import { RUNNER_HOSTS_SETTINGS } from '../runner-hosts/runnerHostsSettings.js';
 import { CODE_SPEC_PROJECTS_SETTINGS } from '../code-spec-projects/codeSpecProjectsSettings.js';
 import { PROJECT_COMMANDS_SETTINGS } from '../project-commands/projectCommandsSettings.js';
 
@@ -45,7 +44,7 @@ export function staticSettingsContributions(): SettingsContribution[] {
     SPEC_SKILLS_SETTINGS,
     SETTINGS_MODULE_CARDS,
     WORKSPACE_SETTINGS,
-    RUNNER_HOSTS_SETTINGS,
+    // 2.1.161 (M54 `odphlx9b`): no `#runner-hosts` card — hosts live on `/workspace/hosts`.
     // 2.1.93 (M64 L17 `sgayj9tv`): `#spec-projects`, only with `code-root`.
     CODE_SPEC_PROJECTS_SETTINGS,
     // 2.1.129 (M63 `kxc054ww`, M65 `t7fw7nwq`): no `#implementation` nor `#plan-execution` — the

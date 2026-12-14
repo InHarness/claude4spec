@@ -25,7 +25,7 @@ import type { ChatThread } from '../../../shared/entities.js';
 import type { WorkflowRunDetail, WorkflowRunListRow, WorkflowRunState, WorkflowRunsListResponse } from '../../../shared/workflow-runs.js';
 import { useChatStore } from '../../state/chat.js';
 import { threadKindContribution } from '../../chat/threadKindContributions.js';
-import { WorkflowThreadPanel, WorkflowThreadRowDecoration } from './WorkflowThreadPanel.js';
+import { WorkflowThreadPanel, WorkflowThreadRowDecoration, WorkflowThreadRowStatusIcon } from './WorkflowThreadPanel.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -36,6 +36,7 @@ let detail: WorkflowRunDetail;
 let posts: Array<{ path: string; body: unknown }>;
 let stopAnswer: { status: number; body: unknown };
 let toasts: ToastRequest[];
+let qc: QueryClient;
 
 const json = (status: number, payload: unknown) =>
   new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json' } });
@@ -142,7 +143,7 @@ async function flush(): Promise<void> {
 }
 
 async function render(component: FC<{ thread: ChatThread }> = WorkflowThreadPanel) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root.render(createElement(QueryClientProvider, { client: qc }, createElement(component, { thread: THREAD })));
   });
@@ -175,6 +176,7 @@ describe('the workflow thread panel body (M66 k4f5501k, 2.1.114)', () => {
     const c = threadKindContribution('workflow');
     expect(c?.PanelBody).toBe(WorkflowThreadPanel);
     expect(c?.RowDecoration).toBe(WorkflowThreadRowDecoration);
+    expect(c?.RowStatusIcon).toBe(WorkflowThreadRowStatusIcon);
   });
 
   it('2.1.129: shows the tree of node instances by their paths — groups, iterations, passes, state, the pass of the `loop` and the commit SHA', async () => {
@@ -285,6 +287,34 @@ describe('the workflow thread panel body (M66 k4f5501k, 2.1.114)', () => {
     expect(field().value).toBe('');
   });
 
+  it('[section:k4f5501k] „Stop”, „Resume” and the answer invalidate [workflow-run], [workflow-runs] and [workspace-workflow-runs] right after the route answers', async () => {
+    const keysOf = (spy: { mock: { calls: unknown[][] } }) =>
+      spy.mock.calls.map(([f]) => (f as { queryKey: unknown[] }).queryKey);
+    const expected = [['workflow-run'], ['workflow-runs'], ['workspace-workflow-runs']];
+
+    await render();
+    let invalidate = vi.spyOn(qc, 'invalidateQueries');
+    await click(button('Stop'));
+    expect(keysOf(invalidate)).toEqual(expect.arrayContaining(expected));
+
+    list = { ...list, data: [row('interrupted')] };
+    detail = makeDetail('interrupted');
+    await render();
+    invalidate = vi.spyOn(qc, 'invalidateQueries');
+    await click(button('Resume'));
+    expect(keysOf(invalidate)).toEqual(expect.arrayContaining(expected));
+
+    list = { ...list, data: [row('waiting')] };
+    detail = makeDetail('waiting', {
+      waiting: { at: 'waves[0]/fix[1]/builder', since: '2026-12-03T10:05:00Z', reason: 'role-question', question: 'Which table?' },
+    });
+    await render();
+    invalidate = vi.spyOn(qc, 'invalidateQueries');
+    await type(field(), 'chat_thread');
+    await click(button('Send'));
+    expect(keysOf(invalidate)).toEqual(expect.arrayContaining(expected));
+  });
+
   it('a thread no run row carries shows that there is no run on this machine', async () => {
     list = { ...list, data: [row('running', { threadId: 'other' })] };
     await render();
@@ -308,5 +338,45 @@ describe('the workflow thread row decoration (M66 k4f5501k, 2.1.114)', () => {
     list = { ...list, data: [] };
     await render(WorkflowThreadRowDecoration);
     expect(host.querySelector('[data-workflow-thread-row]')).toBeNull();
+  });
+});
+
+describe('the status icon of a workflow thread row (M66 k4f5501k)', () => {
+  /** Renders the override with a stand-in for the shell's icon. */
+  async function renderIcon() {
+    const shellIcon = createElement('span', { 'data-shell-icon': '' });
+    const Icon: FC<{ thread: ChatThread }> = ({ thread }) => createElement(WorkflowThreadRowStatusIcon, { thread, shellIcon });
+    await render(Icon);
+  }
+  const status = () => host.querySelectorAll('[data-thread-row-status]');
+
+  it('[ac:ac-wiersz-watku-workflow-w-stanie-runnin] a workflow thread row in state `running` has the spinner as its status icon', async () => {
+    list = { ...list, data: [row('running')] };
+    await renderIcon();
+    expect(status()).toHaveLength(1);
+    const icon = status()[0]!;
+    expect(icon.getAttribute('data-thread-row-status')).toBe('working');
+    expect(icon.querySelector('.animate-spin')).not.toBeNull();
+    expect(host.querySelector('[data-shell-icon]')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-watku-workflow-w-stanie-waitin] a workflow thread row in state `waiting` has the cloud with a question mark', async () => {
+    list = { ...list, data: [row('waiting')] };
+    await renderIcon();
+    expect(status()).toHaveLength(1);
+    const icon = status()[0]!;
+    expect(icon.getAttribute('data-thread-row-status')).toBe('needs-input');
+    expect(icon.querySelector('[data-thread-row-status-question]')?.textContent).toBe('?');
+    expect(icon.querySelector('.animate-spin')).toBeNull();
+    expect(host.querySelector('[data-shell-icon]')).toBeNull();
+  });
+
+  it('`done`, `interrupted` and a thread without a run keep the shell\'s icon', async () => {
+    for (const data of [[row('done')], [row('interrupted')], []]) {
+      list = { ...list, data };
+      await renderIcon();
+      expect(host.querySelector('[data-shell-icon]')).not.toBeNull();
+      expect(status()).toHaveLength(0);
+    }
   });
 });

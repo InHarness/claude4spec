@@ -149,45 +149,117 @@ const STATUS_FOR_CODE: Readonly<Record<string, number>> = Object.freeze({ ...WOR
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
 
+/**
+ * 2.1.129: the description a run executes, read as a resume reads it (the
+ * file's `releaseSha`, or its draft copy), or the refusal of that read.
+ */
+type DescriptionRead = { ok: true; description: WorkflowDescription } | { ok: false; code: string; message: string };
+
+/** A reader of run descriptions in one project's context; one reader reads one marker once. */
+function describerFor(project: Pick<WorkflowStartProject, 'workflowSource'>): (file: WorkflowRunFile) => Promise<DescriptionRead> {
+  const cache = new Map<string, Promise<DescriptionRead>>();
+  return (file: WorkflowRunFile): Promise<DescriptionRead> => {
+    const key = file.draft ? `draft\0${file.id}` : `${file.workflowProject}\0${file.releaseSha ?? ''}`;
+    let read = cache.get(key);
+    if (!read) {
+      read = resolveResumedRunDescription(project.workflowSource, file).then(
+        (r): DescriptionRead => (r.ok ? { ok: true, description: r.value.description } : { ok: false, code: r.refusal.code, message: r.refusal.message }),
+        (err: unknown): DescriptionRead => ({ ok: false, code: 'RELEASE_CONTENT_UNAVAILABLE', message: err instanceof Error ? err.message : String(err) }),
+      );
+      cache.set(key, read);
+    }
+    return read;
+  };
+}
+
+/** The commit repository the description names (`commitRepository`); `null` without a description or a repository. */
+function repoRootOfRead(project: Pick<WorkflowStartProject, 'repoRootFor'>, read: DescriptionRead): string | null {
+  return read.ok ? project.repoRootFor(read.description.commitRepository) : null;
+}
+
+/** The derived state (M66 `wkck84tf`); a run without a commit repository can hold no loop lock. */
+function localRunState(file: WorkflowRunFile, repoRoot: string | null): WorkflowRunState {
+  if (repoRoot) return workflowRunState(file, repoRoot);
+  if (file.done) return 'done';
+  if (file.waiting) return 'waiting';
+  return 'interrupted';
+}
+
+/**
+ * 2.1.161 (M66 `0funew1v`, Root iteration): where the local runs of ONE
+ * project are read — its root of the `workflow-runs` kind, in its own context
+ * (its description reader, its commit repositories, its thread store).
+ */
+export interface LocalWorkflowRunsSource {
+  runsRoot: WorkflowRunsRoot;
+  project: Pick<WorkflowStartProject, 'repoRootFor' | 'workflowSource'>;
+  /** The run's workflow thread on this machine, in this project's database; absent — no thread store. */
+  workflowThreadOf?: (runPath: string) => string | null;
+  /**
+   * Leave out a file whatever its read error (an I/O error such as `EACCES`
+   * or `EISDIR` too), so one file never takes the other runs of the project
+   * with it — the workspace's list (`get-api-workspace-workflow-runs`: an
+   * unreadable run file leaves its row out and never refuses the list).
+   * Absent — only a bad shape, unparsable text or another `$schemaVersion` is
+   * left out, and an I/O error propagates.
+   */
+  skipUnreadableFiles?: boolean;
+}
+
+/** One local run as read from its project's runs root, with its derived state. */
+export interface LocalWorkflowRun {
+  file: WorkflowRunFile;
+  state: WorkflowRunState;
+  /** The commit repository the run's description names; `null` when it cannot be read or the project lacks it. */
+  repoRoot: string | null;
+  /** The run's workflow thread on this machine; absent when there is none. */
+  threadId?: string;
+}
+
+/**
+ * The local runs of one project, read from the working tree in the order of
+ * the root's listing — the shared read of `GET /api/workflow-runs` and of the
+ * workspace's list of workflow runs (`get-api-workspace-workflow-runs`).
+ *
+ * A collection read never fails on one file: a file without the run file's
+ * shape, an unparsable one, or one of another `$schemaVersion` than 3
+ * (2.1.129, `WORKFLOW_RUN_UNSUPPORTED`) is left out, so the good ones stay
+ * visible; its own `GET /:id` still answers with the refusal.
+ */
+export async function readLocalWorkflowRuns(
+  source: LocalWorkflowRunsSource,
+  describe: (file: WorkflowRunFile) => Promise<DescriptionRead> = describerFor(source.project),
+): Promise<LocalWorkflowRun[]> {
+  const runs: LocalWorkflowRun[] = [];
+  for (const id of listWorkflowRunIds(source.runsRoot)) {
+    let file: WorkflowRunFile | null;
+    try {
+      file = readWorkflowRunFile(source.runsRoot, id);
+    } catch (err) {
+      if (err instanceof WorkflowRunFileError || err instanceof WorkflowRunUnsupportedError || err instanceof SyntaxError) continue;
+      if (source.skipUnreadableFiles) continue;
+      throw err;
+    }
+    if (!file) continue;
+    const repoRoot = repoRootOfRead(source.project, await describe(file));
+    const threadId = source.workflowThreadOf?.(workflowRunRelPath(file.id)) ?? null;
+    runs.push({ file, state: localRunState(file, repoRoot), repoRoot, ...(threadId ? { threadId } : {}) });
+  }
+  return runs;
+}
+
 export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
   const router = Router();
 
-  /**
-   * 2.1.129: the description a run executes, read as a resume reads it (the
-   * file's `releaseSha`, or its draft copy), or the refusal of that read. One
-   * request reads one marker once.
-   */
-  type DescriptionRead = { ok: true; description: WorkflowDescription } | { ok: false; code: string; message: string };
-  const describer = () => {
-    const cache = new Map<string, Promise<DescriptionRead>>();
-    return (file: WorkflowRunFile): Promise<DescriptionRead> => {
-      const key = file.draft ? `draft\0${file.id}` : `${file.workflowProject}\0${file.releaseSha ?? ''}`;
-      let read = cache.get(key);
-      if (!read) {
-        read = resolveResumedRunDescription(deps.project.workflowSource, file).then(
-          (r): DescriptionRead => (r.ok ? { ok: true, description: r.value.description } : { ok: false, code: r.refusal.code, message: r.refusal.message }),
-          (err: unknown): DescriptionRead => ({ ok: false, code: 'RELEASE_CONTENT_UNAVAILABLE', message: err instanceof Error ? err.message : String(err) }),
-        );
-        cache.set(key, read);
-      }
-      return read;
-    };
-  };
-  /** The commit repository the description names (`commitRepository`); `null` without a description or a repository. */
-  const repoRootOf = (read: DescriptionRead): string | null =>
-    read.ok ? deps.project.repoRootFor(read.description.commitRepository) : null;
+  /** One request reads one marker once. */
+  const describer = () => describerFor(deps.project);
+  const repoRootOf = (read: DescriptionRead): string | null => repoRootOfRead(deps.project, read);
   /** `{ threadId }` when the run has a workflow thread on this machine, `{}` otherwise. */
   const threadIdOf = (runId: string): { threadId?: string } => {
     const threadId = deps.workflowThreadOf?.(workflowRunRelPath(runId)) ?? null;
     return threadId ? { threadId } : {};
   };
-  /** The derived state; a run without a commit repository can hold no loop lock. */
-  const stateOf = (file: WorkflowRunFile, repoRoot: string | null): WorkflowRunState => {
-    if (repoRoot) return workflowRunState(file, repoRoot);
-    if (file.done) return 'done';
-    if (file.waiting) return 'waiting';
-    return 'interrupted';
-  };
+  const stateOf = localRunState;
   /**
    * Instance path → the SHA of the newest commit of the run whose `C4s-Step`
    * is that path: the commit of a `commit` node instance. The engine's own
@@ -239,31 +311,24 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
       const offset = windowParam(q.offset, 0, 0, Number.MAX_SAFE_INTEGER);
       if (limit === null) return refuse(res, 'VALIDATION', `\`limit\` must be an integer 1..${MAX_LIMIT}`);
       if (offset === null) return refuse(res, 'VALIDATION', '`offset` must be an integer ≥ 0');
-      // A collection read never fails on one file: a file without the run
-      // file's shape is left out, so the good ones stay visible; its own
+      // The shared read of local runs leaves out a file it cannot read; its own
       // `GET /:id` still answers `500 WORKFLOW_RUN_FILE_INVALID`.
       const rows: WorkflowRunListRow[] = [];
-      const describe = describer();
-      for (const id of listWorkflowRunIds(deps.runsRoot)) {
-        let file: WorkflowRunFile | null;
-        try {
-          file = readWorkflowRunFile(deps.runsRoot, id);
-        } catch (err) {
-          // 2.1.129: a run file of another `$schemaVersion` is not read (`WORKFLOW_RUN_UNSUPPORTED`).
-          if (err instanceof WorkflowRunFileError || err instanceof WorkflowRunUnsupportedError || err instanceof SyntaxError) continue;
-          throw err;
-        }
-        if (!file) continue;
-        const repoRoot = repoRootOf(await describe(file));
+      const local = await readLocalWorkflowRuns({
+        runsRoot: deps.runsRoot,
+        project: deps.project,
+        workflowThreadOf: (runPath) => deps.workflowThreadOf?.(runPath) ?? null,
+      });
+      for (const { file, state, repoRoot, threadId } of local) {
         const commitCount = repoRoot ? commitShasOf(file, await runCommits(repoRoot, file.id)).size : 0;
         rows.push({
           id: file.id,
           workflowProject: file.workflowProject,
           ...(file.draft ? { draft: true as const } : {}),
           input: { ...file.input },
-          state: stateOf(file, repoRoot),
+          state,
           ...(file.done && file.endReason ? { endReason: file.endReason } : {}),
-          ...threadIdOf(file.id),
+          ...(threadId ? { threadId } : {}),
           commitCount,
         });
       }

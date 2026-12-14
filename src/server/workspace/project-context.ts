@@ -142,7 +142,7 @@ import { registerBriefAuthoringSkill } from '../services/brief-authoring-skill.j
 import { registerBriefImplementationSpec } from '../implementations/brief-spec.js';
 import { briefImplementationSpec } from '../implementations/brief-spec-reads.js';
 import { createPatch as createPatchOperation } from '../services/patch-write.js';
-import { workflowRunsRouter } from '../routes/workflow-runs.js';
+import { workflowRunsRouter, type LocalWorkflowRunsSource } from '../routes/workflow-runs.js';
 import { workflowRunLocksRouter } from '../routes/workflow-run-locks.js';
 import { startWorkflowRun } from '../workflows/loop.js';
 import { workflowRunsRoot, type WorkflowRunFileStoreResolver } from '../workflows/run-file.js';
@@ -549,6 +549,13 @@ export interface ProjectContext {
    * Optional so hand-built test contexts need not supply it.
    */
   workflowThreadOf?: (runPath: string) => string | null;
+  /**
+   * 2.1.161 (M66 `stke4n4t`, endpoint `get-api-workspace-workflow-runs`): where
+   * the local runs of THIS project are read — its root of the `workflow-runs`
+   * kind, its description reader and commit repositories, its thread store —
+   * for the workspace's list of workflow runs. Absent without such a root.
+   */
+  workflowRunsSource?: LocalWorkflowRunsSource;
   /**
    * 2.1.95 (M64 `ygpbjnpf`): what a code project's agent reads of THIS project
    * over its released context — its briefs and its release delta; 2.1.118 also
@@ -2470,6 +2477,8 @@ async function buildInner(
     return live ? live.runFileStoreFor?.(rootId) : ownRunFileStoreFor(rootId);
   };
   const workflowRunsRootOfProject = workflowRunsRoot(cwd, rootRegistry, liveRunFileStoreFor);
+  // 2.1.161 (endpoint `get-api-workspace-workflow-runs`): this project's local runs, read in its context.
+  let workflowRunsSource: LocalWorkflowRunsSource | undefined;
   if (workflowRunsRootOfProject !== null && runRemoteDeps) {
     router.use('/runs', runsRouter(runRemoteDeps, mounted('M64') ? runReadDeps : undefined));
   }
@@ -2516,6 +2525,11 @@ async function buildInner(
     // 2.1.115 (M55 `x3t8r0bg`): with the Runs implementing a brief of this Codebase project, whose
     // state the badge at a brief reads here.
     const workflowInputRunFinalStates = new Map<string, WorkflowInputRunState>();
+    workflowRunsSource = {
+      runsRoot: workflowRunsRootOfProject,
+      project: workflowProject,
+      workflowThreadOf: (runPath) => chatService.findWorkflowThreadByRunPath(runPath),
+    };
     router.use(
       '/workflow-runs',
       workflowRunsRouter({
@@ -3123,6 +3137,8 @@ async function buildInner(
     runFileStoreFor: ownRunFileStoreFor,
     // 2.1.139 (endpoint `get-api-workflow-run-locks`): a run's workflow thread in this project, for a sibling's read.
     workflowThreadOf: (runPath: string) => chatService.findWorkflowThreadByRunPath(runPath),
+    // 2.1.161 (endpoint `get-api-workspace-workflow-runs`): this project's local runs, for the workspace's list.
+    ...(workflowRunsSource ? { workflowRunsSource } : {}),
     // 2.1.121 (M64 `d6q5w2hz`): a project with `pages` is a specification another
     // project's agent may read at its releases; its briefs and the loop's writes
     // only with `briefs` (M65).

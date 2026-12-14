@@ -243,6 +243,10 @@ CREATE INDEX idx_chat_queued_message_thread_pos ON chat_queued_message (thread_i
 CREATE INDEX idx_cst_thread ON chat_subagent_task(thread_id);
 CREATE INDEX idx_chat_thread_brief_path
   ON chat_thread(brief_path) WHERE brief_path IS NOT NULL;
+-- 074: listing moment of a top-level thread (M05), the main list's ORDER BY.
+CREATE INDEX idx_chat_thread_listed_at
+  ON chat_thread(COALESCE(last_settled_at, created_at), id)
+  WHERE parent_thread_id IS NULL;
 CREATE INDEX idx_chat_thread_parent_thread_id
   ON chat_thread(parent_thread_id) WHERE parent_thread_id IS NOT NULL;
 CREATE INDEX idx_chat_thread_patch_path

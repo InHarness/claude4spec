@@ -38,6 +38,7 @@ let postAnswer: { status: number; body: unknown };
 let toasts: ToastRequest[];
 let modals: ModalRequest[];
 let router: ReturnType<typeof makeRouter>;
+let qc: QueryClient;
 
 const json = (status: number, payload: unknown) =>
   new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json' } });
@@ -154,7 +155,7 @@ async function flush(): Promise<void> {
 }
 
 async function render(initial: string): Promise<void> {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   router = makeRouter(initial);
   await act(async () => {
     root.render(createElement(QueryClientProvider, { client: qc }, createElement(RouterProvider, { router } as never)));
@@ -231,6 +232,14 @@ describe('the workflow run page is a report (ui-view workflow-run-page, 2.1.114)
     await click(buttonIn(host.querySelector('[data-workflow-run-resume]'), 'Resume'));
     expect(posts).toEqual([{ id: 'rollout' }]);
     expect(toasts).toEqual([]);
+  });
+
+  it('[section:k4f5501k] „Resume” invalidates [workflow-run], [workflow-runs] and [workspace-workflow-runs] right after the route answers', async () => {
+    await render('/workflow-runs/rollout');
+    const invalidate = vi.spyOn(qc, 'invalidateQueries');
+    await click(buttonIn(host.querySelector('[data-workflow-run-resume]'), 'Resume'));
+    const keys = invalidate.mock.calls.map(([f]) => (f as { queryKey: unknown[] }).queryKey);
+    expect(keys).toEqual(expect.arrayContaining([['workflow-run'], ['workflow-runs'], ['workspace-workflow-runs']]));
   });
 
   it('a refused resume is a toast with the route\'s English message', async () => {

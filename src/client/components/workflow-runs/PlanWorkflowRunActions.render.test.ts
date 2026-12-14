@@ -39,6 +39,7 @@ let modalAnswer: ModalResult<'workflow-run-place'> | null;
 let toasts: ToastRequest[];
 let cancels: { url: string; method: string | undefined }[];
 let cancelAnswer: { status: number; body: unknown };
+let qc: QueryClient;
 
 const json = (status: number, payload: unknown) =>
   new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json' } });
@@ -128,7 +129,7 @@ async function flush(): Promise<void> {
 }
 
 async function render(): Promise<void> {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root.render(
       createElement(
@@ -162,6 +163,15 @@ describe('plan page — `Run workflow…` (M66 k4f5501k)', () => {
     expect(modals.map((m) => [m.kind, m.props])).toEqual([['workflow-run-place', { input: PLAN_INPUT('rollout.md') }]]);
     expect(useChatStore.getState().chatThreadId).toBe('wf-1');
     expect(useChatStore.getState().chatOpen).toBe(true);
+  });
+
+  it('[section:k4f5501k] a local start invalidates [workflow-runs] and [workspace-workflow-runs] right after the route answers', async () => {
+    modalAnswer = { place: 'local', started: { id: 'rollout', threadId: 'wf-1', state: 'running' } };
+    await render();
+    const invalidate = vi.spyOn(qc, 'invalidateQueries');
+    await click(host.querySelector('[data-run-workflow]'));
+    const keys = invalidate.mock.calls.map(([f]) => (f as { queryKey: unknown[] }).queryKey);
+    expect(keys).toEqual(expect.arrayContaining([['workflow-runs'], ['workspace-workflow-runs']]));
   });
 });
 
@@ -220,9 +230,12 @@ describe('plan page — the badge of the plan\'s last run and `Cancel` (M66 k4f5
     await render();
     expect(cancelButton()!.textContent?.trim()).toBe('Cancel');
     const before = listReads;
+    const invalidate = vi.spyOn(qc, 'invalidateQueries');
     await click(cancelButton());
     expect(cancels).toEqual([{ url: '/api/projects/app/runs/01jrunnew/cancel', method: 'POST' }]);
     expect(listReads).toBeGreaterThan(before);
+    const keys = invalidate.mock.calls.map(([f]) => (f as { queryKey: unknown[] }).queryKey);
+    expect(keys).toEqual(expect.arrayContaining([['workflow-runs'], ['workspace-workflow-runs']]));
     expect(toasts).toEqual([]);
   });
 

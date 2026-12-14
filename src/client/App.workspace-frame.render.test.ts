@@ -188,6 +188,7 @@ describe('workspace routes are mounted outside the project prefix (M31 eb95ery1)
       '/workspace/settings',
       '/workspace/shadows',
       '/workspace/git',
+      '/workspace/hosts',
       '/workspace/runs',
       '/workspace/runs/$runId',
     ]);
@@ -197,6 +198,7 @@ describe('workspace routes are mounted outside the project prefix (M31 eb95ery1)
     expect(projectPaths).not.toContain('/workspace/settings');
     expect(projectPaths).not.toContain('/workspace/shadows');
     expect(projectPaths).not.toContain('/workspace/git');
+    expect(projectPaths).not.toContain('/workspace/hosts');
     expect(projectPaths).not.toContain('/workspace/runs');
     expect(projectPaths).not.toContain('/workspace/runs/$runId');
     expect(projectPaths).not.toContain('/create-project');

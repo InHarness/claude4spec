@@ -14,12 +14,16 @@
  *   that is active only at `waiting` — the sent answer starts the run with
  *   `{ id, answer }` (`POST /api/workflow-runs`); „Resume” at `interrupted`
  *   (`{ id }`, same route); „Stop” at `running` (`POST /api/workflow-runs/:id/stop`).
- *   An answer, „Resume” and „Stop” invalidate the prefixes `['workflow-run']`
- *   and `['workflow-runs']` right after the route answers; a refusal is a toast
+ *   An answer, „Resume” and „Stop” invalidate the prefixes `['workflow-run']`,
+ *   `['workflow-runs']` and (2.1.161) `['workspace-workflow-runs']` right after
+ *   the route answers; a refusal is a toast
  *   with the route's (English) message.
  * - {@link WorkflowThreadRowDecoration} — next to the title of a workflow
  *   thread's row in the panel's thread list: the Workflow project's name, the
  *   input, the run's state and the `Draft` marker of a draft run.
+ * - {@link WorkflowThreadRowStatusIcon} — part of the row decoration: the run's
+ *   state overrides the status icon at the start of the row (M53 „Dekoracja
+ *   wiersza”), since `isLive` of a workflow thread is always false.
  *
  * The run of a thread: the thread DTO carries no run data (dto `chat-thread`),
  * so the thread is matched to its run through the list of runs, whose row
@@ -29,7 +33,7 @@
  * run file. Sub-threads come from the detail's `threads[]` — no thread event is
  * mapped.
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ChatThread } from '../../../shared/entities.js';
 import type { WorkflowRunDetail, WorkflowRunListRow, WorkflowRunStartRequest } from '../../../shared/workflow-runs.js';
@@ -39,6 +43,7 @@ import {
   WORKFLOW_RUN_DETAIL_PREFIX,
   WORKFLOW_RUNS_LIST_PREFIX,
   WORKFLOW_RUNS_ROOT_ID,
+  WORKSPACE_WORKFLOW_RUNS_PREFIX,
   workflowRunFilePath,
   workflowRunQueryKey,
   workflowRunRowOfThread,
@@ -52,6 +57,7 @@ import { WorkflowRunStateBadge, useWorkflowRunsList, workflowInputLabel, workflo
 import { workflowStartRefusalMessage } from './WorkflowRunPage.js';
 import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL, workflowWaitingReasonLabel } from './workflow-run-labels.js';
 import { WorkflowInstanceTree } from './WorkflowInstanceTree.js';
+import { ThreadStatusIcon } from '../../chat/ThreadStatusIcon.js';
 
 /**
  * Opens a thread in the agent panel: the chat overlay shows it and opens. A
@@ -123,9 +129,11 @@ function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail }) {
   const [answer, setAnswer] = useState('');
   const openThread = useOpenThreadInAgentPanel();
 
+  // M66 `k4f5501k` „Stan”: the answer, „Resume” and „Stop” invalidate the three prefixes right after the route answers.
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUN_DETAIL_PREFIX] });
     void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUNS_LIST_PREFIX] });
+    void qc.invalidateQueries({ queryKey: [...WORKSPACE_WORKFLOW_RUNS_PREFIX] });
   };
 
   async function call(action: () => Promise<unknown>): Promise<boolean> {
@@ -236,6 +244,19 @@ function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail }) {
       </div>
     </div>
   );
+}
+
+/**
+ * The status icon at the start of a workflow thread's row (M66 `k4f5501k`): the
+ * run's state overrides the shell's icon — `running` → the spinner, `waiting` →
+ * the cloud with a question mark; `done`, `interrupted` and a thread whose run
+ * is not in the list keep the shell's icon (by `hasUnread`).
+ */
+export function WorkflowThreadRowStatusIcon({ thread, shellIcon }: { thread: ChatThread; shellIcon: ReactNode }) {
+  const { row } = useRunOfThread(thread.id);
+  if (row?.state === 'running') return <ThreadStatusIcon status="working" />;
+  if (row?.state === 'waiting') return <ThreadStatusIcon status="needs-input" />;
+  return <>{shellIcon}</>;
 }
 
 /** The decoration of a workflow thread's row in the panel's thread list (M66 `k4f5501k`): Workflow project, input, state and `Draft`. */

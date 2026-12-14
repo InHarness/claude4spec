@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 /**
- * 2.1.62 — the `#runner-hosts` card element (M54 L5 `wzku2ck1`, L12 `g6rwer8u`,
- * L17 `cx6b7xjn` / `eqge2a8m`). The element renders beside the REAL window host
+ * 2.1.161 — the runner hosts page `/workspace/hosts` (M54 L5 `wzku2ck1`, L12
+ * `g6rwer8u`, ui-view `workspace-hosts`). The page renders beside the REAL window host
  * (`ModalHost`, with its confirm layer), so the create / edit / remove windows
  * are the ones a user gets; `fetch` is stubbed with the route's answers and
  * every request is recorded. Toasts are read off the shell's toast bus.
  *
- * The acceptance criteria of the card are end-to-end (tests/e2e/runner-hosts.test.ts);
+ * The acceptance criteria of the page are end-to-end (tests/e2e/runner-hosts.test.ts);
  * this file pins the anatomy and the request/toast wiring without a browser.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +16,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { ModalHost } from '../../ui/ModalHost.js';
 import { UI_EVENTS } from '../../ui/events.js';
-import { RUNNER_HOSTS_HTTP_NOTE, RUNNER_HOSTS_POLL_MS, RunnerHostsElement, TOKEN_REJECTED_HINT } from './RunnerHostsElement.js';
+import {
+  ADD_RUNNER_HOST_LABEL,
+  RUNNER_HOSTS_EMPTY_MESSAGE,
+  RUNNER_HOSTS_ERROR_MESSAGE,
+  RUNNER_HOSTS_HTTP_NOTE,
+  RUNNER_HOSTS_POLL_MS,
+  RUNNER_HOSTS_TITLE,
+  TOKEN_REJECTED_HINT,
+  WorkspaceHostsPage,
+} from './WorkspaceHostsPage.js';
 import { RUNNER_HOST_TOKEN_HELP, RUNNER_HOST_TOKEN_KEEP_HELP } from './RunnerHostDialog.js';
 import { RUNNER_HOSTS_QUERY_KEY, editToast, testToast, type RunnerHostResponse } from '../../lib/runner-hosts.js';
 
@@ -65,7 +74,7 @@ async function render() {
       createElement(
         QueryClientProvider,
         { client: queryClient },
-        createElement(RunnerHostsElement),
+        createElement(WorkspaceHostsPage),
         createElement(ModalHost),
       ),
     );
@@ -127,7 +136,50 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('M54 #runner-hosts card element', () => {
+const addButtons = () => [...host.querySelectorAll('button')].filter((b) => b.textContent?.trim() === ADD_RUNNER_HOST_LABEL);
+
+describe('M54 /workspace/hosts page (ui-view workspace-hosts)', () => {
+  it('[entity:workspace-hosts] the header carries the title Runner hosts and the one [Add runner host] action; the http:// note stands under it', async () => {
+    list = [hostOf(), hostOf({ id: 'r2', url: 'http://10.0.0.6:7420' })];
+    await render();
+    expect(host.querySelector('h1')!.textContent).toBe(RUNNER_HOSTS_TITLE);
+    expect(RUNNER_HOSTS_TITLE).toBe('Runner hosts');
+    expect(addButtons()).toHaveLength(1);
+    expect(host.querySelector('[data-testid="runner-hosts-note"]')!.textContent).toBe(
+      'Tokens sent to http:// addresses travel unencrypted.',
+    );
+    expect(rows()).toHaveLength(2);
+  });
+
+  it('[ac:ac-workspace-hosts-bez-rekordow-hosta-po] without host records the page shows hosts-empty, with no second add button', async () => {
+    await render();
+    const empty = host.querySelector('[data-testid="hosts-empty"]');
+    expect(empty).not.toBeNull();
+    expect(empty!.textContent).toContain(RUNNER_HOSTS_EMPTY_MESSAGE);
+    expect(RUNNER_HOSTS_EMPTY_MESSAGE).toBe('No runner hosts in this workspace.');
+    expect(empty!.querySelector('button')).toBeNull();
+    expect(addButtons()).toHaveLength(1);
+  });
+
+  it('[entity:workspace-hosts] hosts-loading stands while the first read runs', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    await render();
+    expect(host.querySelector('[data-testid="hosts-loading"]')).not.toBeNull();
+    expect(rows()).toHaveLength(0);
+    expect(addButtons()).toHaveLength(1);
+  });
+
+  it('[entity:workspace-hosts] hosts-error after a failed first read; [Add runner host] stays available and opens runner-host-create', async () => {
+    answers.set(`GET ${LIST_URL}`, { status: 500, body: { error: { code: 'INTERNAL', message: 'boom' } } });
+    await render();
+    const error = host.querySelector('[data-testid="hosts-error"]');
+    expect(error).not.toBeNull();
+    expect(error!.textContent).toBe(RUNNER_HOSTS_ERROR_MESSAGE);
+    expect(addButtons()).toHaveLength(1);
+    await click(addButtons()[0]!);
+    expect(dialog()).not.toBeNull();
+  });
+
   it('[section:wzku2ck1] reads the list under the key ["runner-hosts"], polled every 5 s, from the workspace route without a project prefix', async () => {
     list = [hostOf()];
     await render();
@@ -140,7 +192,7 @@ describe('M54 #runner-hosts card element', () => {
     expect(queryClient.getQueryCache().getAll().map((q) => q.queryKey)).toEqual([['runner-hosts']]);
   });
 
-  it('[section:eqge2a8m] a row shows the label or hostName, the url, the token mask, the status badge with statusSince, lastError, runnerVersion and Restarted when set', async () => {
+  it('[ac:ac-token-w-liscie-jest-maskowany-last4] [ac:ac-po-restarcie-runnera-wiersz-pokazuje] [entity:workspace-hosts] a row shows the label or hostName, the url, the token mask, the status badge with statusSince, lastError, runnerVersion and Restarted when set', async () => {
     list = [
       hostOf({ id: 'a', label: 'build box', restartedAt: '2026-10-29T10:05:00.000Z' }),
       hostOf({
@@ -173,7 +225,7 @@ describe('M54 #runner-hosts card element', () => {
     expect(host.querySelector('[data-testid="runner-hosts-note"]')!.textContent).toBe(RUNNER_HOSTS_HTTP_NOTE);
   });
 
-  it('[section:eqge2a8m] the ten status labels; Token rejected carries the hint, Different host the [Bind to this host] action', async () => {
+  it('[ac:ac-bind-to-this-host-jest-widoczny-tylko] [ac:ac-przy-statusie-token-rejected-wiersz-p] [entity:workspace-hosts] the ten status labels; Token rejected carries the hint, Different host the [Bind to this host] action', async () => {
     const statuses = [
       ['connecting', 'Connecting'],
       ['connected', 'Connected'],
@@ -200,10 +252,9 @@ describe('M54 #runner-hosts card element', () => {
     }
   });
 
-  it('[section:eqge2a8m] [section:wzku2ck1] the empty state opens runner-host-create; the add posts create-runner-host-request, refetches and toasts', async () => {
+  it('[ac:ac-add-runner-host-na-workspace-hosts-ot] [section:wzku2ck1] [Add runner host] in the header opens runner-host-create; the add posts create-runner-host-request, refetches and toasts', async () => {
     await render();
-    expect(host.textContent).toContain('No runner hosts yet');
-    await click(buttonIn(host, 'Add runner host'));
+    await click(addButtons()[0]!);
     const d = dialog()!;
     expect(d).not.toBeNull();
     const url = d.querySelector<HTMLInputElement>('input[name="url"]')!;
@@ -234,7 +285,7 @@ describe('M54 #runner-hosts card element', () => {
 
   it('[section:wzku2ck1] a validation error stands under the field it is about, and the window stays open', async () => {
     await render();
-    await click(buttonIn(host, 'Add runner host'));
+    await click(addButtons()[0]!);
     const d = dialog()!;
     answers.set('POST /api/workspace/runner-hosts', {
       status: 400,

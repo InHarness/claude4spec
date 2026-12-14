@@ -162,6 +162,7 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
     // 2.1.115: 068 drops 065's `implementation_pin`.
     // 2.1.142: 070 drops `remote_session`. M05: 071 adds `last_settled_at` and `chat_thread_read`.
     // 2.1.151 (M74 `t6h0l0p3`): 072 moves threads of the retired value `brief` to `codebase_chat`.
+    // 2.1.161 (M05 `zn6f8ac3`): 074 adds the partial expression index `idx_chat_thread_listed_at`.
     expect(runMigrations(db)).toEqual([
       '064_chat_thread_context_type_no_default',
       '065_chat_thread_implementation_pin',
@@ -173,12 +174,15 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
       '071_chat_thread_read_state',
       '072_chat_thread_brief_to_codebase_chat',
       '073_chat_thread_code_reader_to_codebase_chat',
+      '074_chat_thread_listed_at_index',
     ]);
 
     expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
     expect(column(db, 'consultation')).toMatchObject({ type: 'INTEGER', notnull: 1, dflt_value: '0' });
     expect(foreignKeys(db)).toEqual(fksBefore);
-    expect(indexNames(db)).toEqual([...indexesBefore, 'idx_chat_thread_workflow_run_path'].sort());
+    expect(indexNames(db)).toEqual(
+      [...indexesBefore, 'idx_chat_thread_workflow_run_path', 'idx_chat_thread_listed_at'].sort(),
+    );
     expect(
       db.prepare(`SELECT id, context_type, brief_path, parent_thread_id, consultation FROM chat_thread ORDER BY id`).all(),
     ).toEqual([
@@ -217,6 +221,7 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
     expect(column(db, 'context_type')?.dflt_value).toBeNull();
     expect(indexNames(db)).toEqual([
       'idx_chat_thread_brief_path',
+      'idx_chat_thread_listed_at',
       'idx_chat_thread_parent_thread_id',
       'idx_chat_thread_patch_path',
       'idx_chat_thread_plan_path',

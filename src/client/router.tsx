@@ -30,6 +30,7 @@ import { PlanPage } from './components/PlanPage.js';
 import { RELEASES_TABS, ReleasesPage } from './components/ReleasesPage.js';
 import { WorkspaceShadowsPage } from './components/shadows/WorkspaceShadowsPage.js';
 import { WorkspaceGitPage } from './components/git/WorkspaceGitPage.js';
+import { WorkspaceHostsPage } from './components/runner-hosts/WorkspaceHostsPage.js';
 import { WorkspaceRunsPage } from './components/workspace-runs/WorkspaceRunsPage.js';
 import { WorkspaceRunPage } from './components/workspace-runs/WorkspaceRunPage.js';
 import { WORKSPACE_RUNS_SHOW } from './lib/workspace-shadows.js';
@@ -259,6 +260,16 @@ const workspaceGitRoute = createRoute({
   staticData: { routeKind: 'workspace' },
 });
 
+// M54 ui-view `workspace-hosts` (2.1.161): a WORKSPACE route — the runner hosts
+// of the workspace, outside the project prefix, in the workspace route frame
+// (M50 `1bd92aq2`); M54 declares no event map for it, so no event invalidates it.
+const workspaceHostsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workspace/hosts',
+  component: WorkspaceHostsRoute,
+  staticData: { routeKind: 'workspace' },
+});
+
 // M55 ui-view `workspace-runs` (2.1.124): a WORKSPACE route — the Remote Runs
 // of the workspace, outside the project prefix, in the workspace route frame.
 const workspaceRunsRoute = createRoute({
@@ -371,6 +382,7 @@ export const BASE_ROUTE_CHILDREN = Object.freeze([
   workspaceSettingsRoute,
   workspaceShadowsRoute,
   workspaceGitRoute,
+  workspaceHostsRoute,
   workspaceRunsRoute,
   workspaceRunRoute,
   settingsRoute,
@@ -733,6 +745,14 @@ function WorkspaceGitRoute() {
   return (
     <RoutePane>
       <WorkspaceGitPage />
+    </RoutePane>
+  );
+}
+
+function WorkspaceHostsRoute() {
+  return (
+    <RoutePane>
+      <WorkspaceHostsPage />
     </RoutePane>
   );
 }

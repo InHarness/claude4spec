@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '../../host-ui-kit/actions/Badge.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
+import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { useToast } from '../../host-ui-kit/overlay-feedback/useToast.js';
 import { confirmDestructive, openModal } from '../../ui/events.js';
 import {
@@ -18,13 +19,25 @@ import {
   type ToastOutcome,
 } from '../../lib/runner-hosts.js';
 
-/** M54 L5 `wzku2ck1`: the card polls every 5 s while it is on screen. */
+/**
+ * M54 L5 `wzku2ck1`: the list under `["runner-hosts"]` is polled every 5 s
+ * while the application window is visible (TanStack Query stops an interval
+ * refetch in a hidden tab — `refetchIntervalInBackground` stays `false`).
+ */
 export const RUNNER_HOSTS_POLL_MS = 5_000;
 
-/** M54 L17 `cx6b7xjn`: the card note. */
+/** ui-view `workspace-hosts` → „Nagłówek”: the page title and its one add action. */
+export const RUNNER_HOSTS_TITLE = 'Runner hosts';
+export const ADD_RUNNER_HOST_LABEL = 'Add runner host';
+
+/** ui-view `workspace-hosts` → „Nagłówek”: the note under the header (M54 `k5gwlckc`). */
 export const RUNNER_HOSTS_HTTP_NOTE = 'Tokens sent to http:// addresses travel unencrypted.';
 
-/** M54 `eqge2a8m` / `75pb3ugi`: the hint under a `Token rejected` badge. */
+/** ui-view `workspace-hosts` → states `hosts-empty` / `hosts-error`. */
+export const RUNNER_HOSTS_EMPTY_MESSAGE = 'No runner hosts in this workspace.';
+export const RUNNER_HOSTS_ERROR_MESSAGE = 'Could not load runner hosts.';
+
+/** ui-view `workspace-hosts` → „Wiersz listy” / `75pb3ugi`: the hint under a `Token rejected` badge. */
 export const TOKEN_REJECTED_HINT =
   'The runner rejected the token, or cannot read its token store. Fix it on the host, then use Test connection.';
 
@@ -50,40 +63,24 @@ function formatTime(iso: string): string {
 }
 
 /**
- * Whether the element is on screen. Starts `true` (a browser without
- * `IntersectionObserver` polls while mounted); the observer turns it off while
- * the card is scrolled away, so the 5 s poll runs only when the card is visible.
+ * 2.1.161 (M54 L5 `wzku2ck1`, ui-view `workspace-hosts`) — the workspace page
+ * `/workspace/hosts`: the runner hosts of this workspace, outside the project
+ * prefix, in the workspace route frame. Header `Runner hosts` with the one add
+ * action `[Add runner host]` (available in every page state, `hosts-error`
+ * included), the `http://` note under it, then the rows — or one of the states
+ * `hosts-loading`, `hosts-empty`, `hosts-error` in place of the list.
+ *
+ * It reads and writes only through `/api/workspace/runner-hosts`: the list
+ * under the key `["runner-hosts"]`, polled every 5 s while the window is
+ * visible (no WS event map), invalidated after every mutation. The windows
+ * (`runner-host-create`, `runner-host-edit`, `runner-host-remove`) and the
+ * toasts are the module's, unchanged from the former settings card.
  */
-function useOnScreen<T extends Element>() {
-  const ref = useRef<T>(null);
-  const [onScreen, setOnScreen] = useState(true);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-    const io = new IntersectionObserver((entries) => {
-      const last = entries[entries.length - 1];
-      if (last) setOnScreen(last.isIntersecting);
-    });
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
-  return [ref, onScreen] as const;
-}
-
-/**
- * M54 L17 `cx6b7xjn` / `eqge2a8m` — the `Runner host list` element of the
- * workspace card `#runner-hosts` (its own component; storage outside the config
- * file: the records in the workspace registry entry, on the server). It reads
- * and writes only through `/api/workspace/runner-hosts`: the list under the key
- * `["runner-hosts"]`, polled every 5 s while the card is on screen (no WS event
- * map), invalidated after every mutation (M54 L5 `wzku2ck1`).
- */
-export function RunnerHostsElement() {
-  const [ref, onScreen] = useOnScreen<HTMLDivElement>();
+export function WorkspaceHostsPage() {
   const { data, isError } = useQuery({
     queryKey: RUNNER_HOSTS_QUERY_KEY,
     queryFn: () => runnerHostsApi.list(),
-    refetchInterval: onScreen ? RUNNER_HOSTS_POLL_MS : false,
+    refetchInterval: RUNNER_HOSTS_POLL_MS,
   });
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -135,43 +132,59 @@ export function RunnerHostsElement() {
     await refresh();
   }
 
-  return (
-    <div ref={ref} className="flex flex-col gap-3" data-testid="runner-hosts">
-      {isError ? (
-        <p className="text-[12px]" style={{ color: RED }}>
-          Could not load runner hosts.
-        </p>
-      ) : !data ? (
-        <p className="text-[12px]" style={{ color: 'var(--c-subtle)' }}>
-          Loading runner hosts…
-        </p>
-      ) : data.length === 0 ? (
-        <EmptyState
-          title="No runner hosts yet"
-          action={<ActionButton label="Add runner host" variant="primary" onClick={() => void add()} />}
-        />
+  let body;
+  if (data) {
+    body =
+      data.length === 0 ? (
+        <div data-testid="hosts-empty">
+          <EmptyState title={RUNNER_HOSTS_EMPTY_MESSAGE} />
+        </div>
       ) : (
-        <>
-          <div className="flex flex-col gap-2">
-            {data.map((host) => (
-              <RunnerHostRow
-                key={host.id}
-                host={host}
-                onTest={(rebind) => test(host, rebind)}
-                onEdit={() => void edit(host)}
-                onRemove={() => void remove(host)}
-              />
-            ))}
-          </div>
-          {/* ASSUMPTION:dev-5601 — the spec names the button only in the empty state; a second host needs it too. */}
-          <div>
-            <ActionButton label="Add runner host" onClick={() => void add()} />
-          </div>
-        </>
-      )}
-      <p className="text-[11.5px]" style={{ color: 'var(--c-subtle)' }} data-testid="runner-hosts-note">
-        {RUNNER_HOSTS_HTTP_NOTE}
-      </p>
+        <div className="flex flex-col gap-2" data-testid="runner-hosts-list">
+          {data.map((host) => (
+            <RunnerHostRow
+              key={host.id}
+              host={host}
+              onTest={(rebind) => test(host, rebind)}
+              onEdit={() => void edit(host)}
+              onRemove={() => void remove(host)}
+            />
+          ))}
+        </div>
+      );
+  } else if (isError) {
+    body = (
+      <div
+        data-testid="hosts-error"
+        role="alert"
+        className="rounded-lg px-4 py-3 text-[13px]"
+        style={{ background: 'var(--c-card)', border: '1px solid var(--c-hair-strong)', color: RED }}
+      >
+        {RUNNER_HOSTS_ERROR_MESSAGE}
+      </div>
+    );
+  } else {
+    body = (
+      <div data-testid="hosts-loading" aria-busy="true">
+        <LoadingState lines={3} height={18} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex-1 min-h-0 overflow-auto nice-scroll flex flex-col gap-4 px-8 py-6" data-testid="workspace-hosts">
+      <div className="flex flex-col gap-1">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-[18px] font-semibold" style={{ color: 'var(--c-ink)' }}>
+            {RUNNER_HOSTS_TITLE}
+          </h1>
+          <ActionButton label={ADD_RUNNER_HOST_LABEL} variant="primary" onClick={() => void add()} />
+        </div>
+        <p className="text-[11.5px]" style={{ color: 'var(--c-subtle)' }} data-testid="runner-hosts-note">
+          {RUNNER_HOSTS_HTTP_NOTE}
+        </p>
+      </div>
+      {body}
     </div>
   );
 }

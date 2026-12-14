@@ -148,10 +148,14 @@ vi.mock('../hooks/usePatches.js', () => ({
 // M53 `9fg6yjcp`: the contribution rows of the `Overlay czatu` slot, keyed by thread kind —
 // each test sets what the module of a kind contributes (none by default).
 const kinds = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown>> }));
+// M53 `dw2o8n3x`: the list tabs contributed to the thread list screen (none by default).
+const listTabs = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown>> }));
 vi.mock('./threadKindContributions.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./threadKindContributions.js')>();
   return {
     ...actual,
+    chatListTabContributions: () =>
+      actual.chatListTabContributions(listTabs.rows as unknown as Parameters<typeof actual.chatListTabContributions>[0]),
     threadKindContribution: (kind: Parameters<typeof actual.threadKindContribution>[0]) =>
       actual.threadKindContribution(kind, kinds.rows as unknown as Parameters<typeof actual.threadKindContribution>[1]),
   };
@@ -215,6 +219,7 @@ function thread(over: Partial<ChatThreadMeta> = {}): ChatThreadMeta {
     spawnedByToolUseId: null,
     createdAt: '2026-10-27T10:00:00.000Z',
     updatedAt: '2026-10-27T10:00:00.000Z',
+    listedAt: '2026-10-27T10:00:00.000Z',
     awaitingInput: false,
     hasUnread: false,
     messageCount: 2,
@@ -293,11 +298,13 @@ beforeEach(() => {
   cfg.projectConfig = undefined;
   artifacts.asked = [];
   kinds.rows = [];
+  listTabs.rows = [];
   route.matches = [];
   api.calls = [];
   useChatStore.setState({
     chatOpen: true,
     chatScreen: 'thread',
+    chatListTab: 'conversations',
     chatThreadId: 't1',
     annotations: [],
     model: null,
@@ -378,6 +385,46 @@ describe('thread list screen', () => {
     expect(host.querySelector('[data-composer]')).not.toBeNull();
   });
 
+  it('[ac:ac-ekran-listy-z-wniesiona-zakladka-ma-w] with a contributed list tab the list header has a switcher with Conversations and the tab; New conversation stands only in Conversations', async () => {
+    listTabs.rows = [
+      { id: 'workflow-runs', label: 'Workflow runs', Body: () => createElement('div', { 'data-fake-tab-body': '' }, 'runs body') },
+    ];
+    useChatStore.setState({ chatScreen: 'list' });
+    render();
+    const tabs = [...host.querySelectorAll('[data-chat-list-tabs] [data-chat-list-tab]')];
+    expect(tabs.map((t) => t.textContent)).toEqual(['Conversations', 'Workflow runs']);
+    expect(host.querySelector('[data-chat-list-tab="conversations"]')!.getAttribute('aria-selected')).toBe('true');
+    expect(byTitle('New conversation')).not.toBeNull();
+    expect(host.textContent).toContain('First thread');
+
+    await click(host.querySelector('[data-chat-list-tab="workflow-runs"]'));
+    expect(useChatStore.getState().chatListTab).toBe('workflow-runs');
+    expect(host.querySelector('[data-chat-list-tab="workflow-runs"]')!.getAttribute('aria-selected')).toBe('true');
+    expect(host.querySelector('[data-fake-tab-body]')).not.toBeNull();
+    expect(host.querySelector('[data-thread-list]')).toBeNull();
+    expect(byTitle('New conversation')).toBeNull();
+
+    await click(host.querySelector('[data-chat-list-tab="conversations"]'));
+    expect(useChatStore.getState().chatListTab).toBe('conversations');
+    expect(host.querySelector('[data-thread-list]')).not.toBeNull();
+    expect(byTitle('New conversation')).not.toBeNull();
+  });
+
+  it('[section:dw2o8n3x] without a contributed list tab the list header has no switcher', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    render();
+    expect(host.querySelector('[data-chat-list-tabs]')).toBeNull();
+    expect(host.textContent).toContain('Conversations');
+    expect(byTitle('New conversation')).not.toBeNull();
+  });
+
+  it('[section:dw2o8n3x] a stored tab no module contributes any more shows Conversations', () => {
+    useChatStore.setState({ chatScreen: 'list', chatListTab: 'gone-tab' });
+    render();
+    expect(host.querySelector('[data-thread-list]')).not.toBeNull();
+    expect(byTitle('New conversation')).not.toBeNull();
+  });
+
   it('[section:2xghiewo] picking a row opens that thread on the thread screen', async () => {
     useChatStore.setState({ chatScreen: 'list' });
     threads.value = threadList([thread(), thread({ id: 't2', title: 'Second thread' })]);
@@ -400,31 +447,122 @@ describe('thread list screen', () => {
     expect(host.textContent).toContain('First thread');
   });
 
-  it('[ac:ac-wiersze-listy-watkow-sa-pogrupowane-p] rows stand under date headers of their last interaction: Today, Yesterday, Previous 7 days, Previous 30 days, then the month', () => {
+  it('[ac:ac-wiersze-listy-watkow-sa-pogrupowane-p] rows stand under date headers of their listedAt: Today, Yesterday, Previous 7 days, Previous 30 days, then the month', () => {
     useChatStore.setState({ chatScreen: 'list' });
     const old = new Date(new Date().getFullYear() - 1, 2, 15, 12).toISOString();
+    // `updatedAt` points elsewhere on purpose: the groups follow `listedAt` only.
+    const touched = isoDaysAgo(0);
     threads.value = threadList([
-      thread({ id: 'a', title: 'today', updatedAt: isoDaysAgo(0) }),
-      thread({ id: 'b', title: 'yesterday', updatedAt: isoDaysAgo(1) }),
-      thread({ id: 'c', title: 'this week', updatedAt: isoDaysAgo(4) }),
-      thread({ id: 'd', title: 'this month', updatedAt: isoDaysAgo(20) }),
-      thread({ id: 'e', title: 'last year', updatedAt: old }),
+      thread({ id: 'a', title: 'today', listedAt: isoDaysAgo(0), updatedAt: old }),
+      thread({ id: 'b', title: 'yesterday', listedAt: isoDaysAgo(1), updatedAt: touched }),
+      thread({ id: 'c', title: 'this week', listedAt: isoDaysAgo(4), updatedAt: touched }),
+      thread({ id: 'd', title: 'this month', listedAt: isoDaysAgo(20), updatedAt: touched }),
+      thread({ id: 'e', title: 'last year', listedAt: old, updatedAt: touched }),
     ]);
     render();
     expect(groupHeaders()).toEqual(['Today', 'Yesterday', 'Previous 7 days', 'Previous 30 days', `March ${new Date().getFullYear() - 1}`]);
     expect(host.querySelector('[data-thread-group="Yesterday"] [data-thread-row="b"]')).not.toBeNull();
   });
 
-  it('[section:2xghiewo] a row reads its SQLite-format updatedAt (UTC, no zone) as UTC: a fresh thread is "just now" in TZ=Europe/Warsaw', () => {
+  it('[ac:ac-wiersz-watku-w-ktorym-trwa-tura-zosta] a working thread keeps its row and date group while the agent writes messages', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    const rowsOrder = () => [...host.querySelectorAll('[data-thread-row]')].map((r) => r.getAttribute('data-thread-row'));
+    const a = thread({ id: 'a', title: 'newer', listedAt: isoDaysAgo(0, 14) });
+    const live = thread({ id: 'live', title: 'working', isLive: true, listedAt: isoDaysAgo(1, 10), updatedAt: isoDaysAgo(1, 10) });
+    threads.value = threadList([a, live]);
+    render();
+    expect(rowsOrder()).toEqual(['a', 'live']);
+    // The agent writes: `updatedAt` and the message count move, `listedAt` does not.
+    threads.value = threadList([a, { ...live, updatedAt: new Date().toISOString(), messageCount: 9 }]);
+    rerender();
+    expect(rowsOrder()).toEqual(['a', 'live']);
+    expect(host.querySelector('[data-thread-group="Yesterday"] [data-thread-row="live"]')).not.toBeNull();
+  });
+
+  it('[ac:ac-dwa-watki-jednego-planu-w-tej-samej-g] two threads of one plan in a date group stand indented under a sub-header with the plan file name and the count', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([
+      thread({ id: 'p1', title: 'plan one', listedAt: isoDaysAgo(0, 14), planPath: 'dir/my-plan.md' }),
+      thread({ id: 'x', title: 'other', listedAt: isoDaysAgo(0, 13) }),
+      thread({ id: 'p2', title: 'plan two', listedAt: isoDaysAgo(0, 12), planPath: 'dir/my-plan.md' }),
+    ]);
+    render();
+    const group = host.querySelector('[data-thread-artifact-group="plan:dir/my-plan.md"]')!;
+    expect(group).not.toBeNull();
+    const header = group.querySelector('[data-thread-artifact-header]')!.textContent ?? '';
+    expect(header).toContain('Plan');
+    expect(header).toContain('my-plan.md');
+    expect(header).toContain('2');
+    expect([...group.querySelectorAll('[data-thread-row]')].map((r) => r.getAttribute('data-thread-row'))).toEqual(['p1', 'p2']);
+    expect(host.querySelectorAll('[data-thread-artifact-header]')).toHaveLength(1);
+  });
+
+  it('[ac:ac-podnaglowek-grupy-artefaktu-stoi-w-mi] the artifact sub-header stands at the place of the group\'s newest thread', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([
+      thread({ id: 'x', title: 'first', listedAt: isoDaysAgo(0, 15) }),
+      thread({ id: 'b1', title: 'brief one', listedAt: isoDaysAgo(0, 14), briefPath: 'b/brief.md' }),
+      thread({ id: 'y', title: 'middle', listedAt: isoDaysAgo(0, 13) }),
+      thread({ id: 'b2', title: 'brief two', listedAt: isoDaysAgo(0, 12), briefPath: 'b/brief.md' }),
+    ]);
+    render();
+    const order = [...host.querySelectorAll('[data-thread-row], [data-thread-artifact-header]')].map(
+      (el) => el.getAttribute('data-thread-row') ?? 'header',
+    );
+    expect(order).toEqual(['x', 'header', 'b1', 'b2', 'y']);
+  });
+
+  it('[ac:ac-watek-ktory-jako-jedyny-w-grupie-dat] a thread that alone points at its artifact in the date group is a plain row with the file name', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([
+      thread({ id: 'p1', title: 'today plan', listedAt: isoDaysAgo(0), planPath: 'dir/solo.md' }),
+      thread({ id: 'p2', title: 'yesterday plan', listedAt: isoDaysAgo(1), planPath: 'dir/solo.md' }),
+    ]);
+    render();
+    expect(host.querySelector('[data-thread-artifact-header]')).toBeNull();
+    const row = host.querySelector('[data-thread-group="Today"] [data-thread-row="p1"]')!;
+    expect(row.querySelector('[data-thread-row-plan-path]')!.textContent).toBe('solo.md');
+  });
+
+  it('[ac:ac-watek-z-briefem-i-przylaczonym-planem] a thread with a brief and an attached plan joins the brief group', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([
+      thread({ id: 'a', listedAt: isoDaysAgo(0, 14), briefPath: 'b.md', planPath: 'p.md' }),
+      thread({ id: 'b', listedAt: isoDaysAgo(0, 13), briefPath: 'b.md' }),
+      thread({ id: 'c', listedAt: isoDaysAgo(0, 12), planPath: 'p.md' }),
+    ]);
+    render();
+    expect(host.querySelector('[data-thread-artifact-group="brief:b.md"] [data-thread-row="a"]')).not.toBeNull();
+    expect(host.querySelector('[data-thread-artifact-group="plan:p.md"]')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-doladowanej-strony-nalezacy-do] a row of a loaded page joins the artifact group of an earlier page, under one sub-header', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    const page1 = [
+      thread({ id: 'a', listedAt: isoDaysAgo(0, 15), patchPath: 'patches/fix.md' }),
+      thread({ id: 'b', listedAt: isoDaysAgo(0, 14), patchPath: 'patches/fix.md' }),
+    ];
+    const page2 = [thread({ id: 'c', listedAt: isoDaysAgo(0, 2), patchPath: 'patches/fix.md' })];
+    threads.value = threadList(page1);
+    render();
+    threads.value = threadList([...page1, ...page2]);
+    rerender();
+    expect(host.querySelectorAll('[data-thread-artifact-header]')).toHaveLength(1);
+    const group = host.querySelector('[data-thread-artifact-group="patch:patches/fix.md"]')!;
+    expect([...group.querySelectorAll('[data-thread-row]')].map((r) => r.getAttribute('data-thread-row'))).toEqual(['a', 'b', 'c']);
+    expect(group.querySelector('[data-thread-artifact-header]')!.textContent).toContain('3');
+  });
+
+  it('[section:rnubecji] a row shows the time of its listedAt, read as UTC: a fresh thread is "just now" in TZ=Europe/Warsaw', () => {
     const previousTz = process.env.TZ;
     process.env.TZ = 'Europe/Warsaw';
     try {
-      // 2026-12-11 10:00:00 UTC; the thread was touched 30 s earlier, as SQLite's datetime('now') writes it.
+      // 2026-12-11 10:00:00 UTC; the thread was listed 30 s earlier.
       vi.setSystemTime(Date.UTC(2026, 11, 11, 10, 0, 0));
       useChatStore.setState({ chatScreen: 'list' });
       threads.value = threadList([
-        thread({ id: 'sql', title: 'sqlite stamp', updatedAt: '2026-12-11 09:59:30' }),
-        thread({ id: 'iso', title: 'iso stamp', updatedAt: '2026-12-11T09:55:00.000Z' }),
+        thread({ id: 'sql', title: 'sqlite stamp', listedAt: '2026-12-11 09:59:30', updatedAt: '2026-12-11T08:00:00.000Z' }),
+        thread({ id: 'iso', title: 'iso stamp', listedAt: '2026-12-11T09:55:00.000Z', updatedAt: '2026-12-11T08:00:00.000Z' }),
       ]);
       render();
       // Read as local time the SQLite stamp would sit an hour back ("1h ago").
@@ -440,8 +578,8 @@ describe('thread list screen', () => {
 
   it('[ac:ac-grupa-dat-rozciagnieta-na-dwie-dolado] a date group stretched over two loaded pages has one header', () => {
     useChatStore.setState({ chatScreen: 'list' });
-    const page1 = Array.from({ length: 20 }, (_, i) => thread({ id: `p1-${i}`, title: `p1 ${i}`, updatedAt: isoDaysAgo(0, 20) }));
-    const page2 = Array.from({ length: 3 }, (_, i) => thread({ id: `p2-${i}`, title: `p2 ${i}`, updatedAt: isoDaysAgo(0, 1) }));
+    const page1 = Array.from({ length: 20 }, (_, i) => thread({ id: `p1-${i}`, title: `p1 ${i}`, listedAt: isoDaysAgo(0, 20) }));
+    const page2 = Array.from({ length: 3 }, (_, i) => thread({ id: `p2-${i}`, title: `p2 ${i}`, listedAt: isoDaysAgo(0, 1) }));
     threads.value = threadList(page1);
     render();
     expect(groupHeaders()).toEqual(['Today']);
@@ -511,28 +649,68 @@ describe('thread list screen', () => {
     expect(row('t1').querySelector('[data-thread-row-brief-path]')).toBeNull();
   });
 
-  it('[ac:ac-wiersz-watku-w-ktorym-trwa-tura-pokaz] a row of a thread with a live turn shows the work indicator', () => {
+  /** The status icons of a row — exactly one, standing first, before the title. */
+  const statusIcons = (id: string) => Array.from(row(id).querySelectorAll('[data-thread-row-status]'));
+  const statusOf = (id: string) => {
+    const icons = statusIcons(id);
+    expect(icons).toHaveLength(1);
+    expect(row(id).firstElementChild).toBe(icons[0]);
+    return icons[0]!;
+  };
+
+  it('[ac:ac-wiersz-watku-patcha-pokazuje-nazwe-pl] a row of a patch thread shows the patch file name', () => {
     useChatStore.setState({ chatScreen: 'list' });
-    threads.value = threadList([thread(), thread({ id: 'l', title: 'Working', isLive: true })]);
+    threads.value = threadList([thread(), thread({ id: 'd', title: 'Drift', contextType: 'patch', patchPath: 'patches/drift-in-list.md' })]);
     render();
-    expect(row('l').querySelector('[data-thread-row-live]')).not.toBeNull();
-    expect(row('t1').querySelector('[data-thread-row-live]')).toBeNull();
+    expect(row('d').querySelector('[data-thread-row-patch-path]')?.textContent).toBe('drift-in-list.md');
+    expect(row('t1').querySelector('[data-thread-row-patch-path]')).toBeNull();
   });
 
-  it('[ac:ac-wiersz-watku-w-ktorym-agent-czeka-na] a row of a thread whose agent waits for an answer shows "needs input" instead of the work indicator', () => {
+  it('[ac:ac-wiersz-watku-w-ktorym-trwa-tura-pokaz] a row of an agent thread with a live turn starts with a spinner as its status icon', () => {
     useChatStore.setState({ chatScreen: 'list' });
-    threads.value = threadList([thread(), thread({ id: 'q', title: 'Asking', isLive: true, awaitingInput: true })]);
+    threads.value = threadList([thread(), thread({ id: 'l', title: 'Working', isLive: true, hasUnread: true })]);
     render();
-    expect(row('q').querySelector('[data-thread-row-needs-input]')?.textContent).toBe('needs input');
-    expect(row('q').querySelector('[data-thread-row-live]')).toBeNull();
+    const icon = statusOf('l');
+    expect(icon.getAttribute('data-thread-row-status')).toBe('working');
+    expect(icon.getAttribute('title')).toBe('Working');
+    expect(icon.querySelector('.animate-spin')).not.toBeNull();
+    expect(statusOf('t1').getAttribute('data-thread-row-status')).toBe('idle');
   });
 
-  it('[ac:ac-wiersz-watku-ktorego-tura-spoczela-gd] a row of a thread whose turn settled unseen shows the unread dot', () => {
+  it('[ac:ac-wiersz-watku-w-ktorym-agent-czeka-na] a row of a thread whose agent waits for an answer starts with a cloud with a question mark instead of the spinner', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([thread(), thread({ id: 'q', title: 'Asking', isLive: true, awaitingInput: true, hasUnread: true })]);
+    render();
+    const icon = statusOf('q');
+    expect(icon.getAttribute('data-thread-row-status')).toBe('needs-input');
+    expect(icon.getAttribute('title')).toBe('Needs input');
+    expect(icon.querySelector('[data-thread-row-status-question]')?.textContent).toBe('?');
+    expect(icon.querySelector('.animate-spin')).toBeNull();
+    expect(row('q').textContent).not.toContain('needs input');
+  });
+
+  it('[ac:ac-wiersz-watku-ktorego-tura-spoczela-gd] a row of an agent thread whose turn settled unseen starts with a cloud with a dot', () => {
     useChatStore.setState({ chatScreen: 'list' });
     threads.value = threadList([thread(), thread({ id: 'u', title: 'Settled', hasUnread: true })]);
     render();
-    expect(row('u').querySelector('[data-thread-row-unread]')).not.toBeNull();
-    expect(row('t1').querySelector('[data-thread-row-unread]')).toBeNull();
+    const icon = statusOf('u');
+    expect(icon.getAttribute('data-thread-row-status')).toBe('unread');
+    expect(icon.getAttribute('title')).toBe('Unread');
+    expect(icon.querySelector('[data-thread-row-status-dot]')).not.toBeNull();
+    expect(row('t1').querySelector('[data-thread-row-status-dot]')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-watku-przeczytanego-w-ktorym-n] a row of a read agent thread without a live turn starts with the plain cloud, without a hint', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([thread()]);
+    render();
+    const icon = statusOf('t1');
+    expect(icon.getAttribute('data-thread-row-status')).toBe('idle');
+    expect(icon.getAttribute('title')).toBeNull();
+    expect(icon.querySelector('svg')).not.toBeNull();
+    expect(icon.querySelector('[data-thread-row-status-dot]')).toBeNull();
+    expect(icon.querySelector('[data-thread-row-status-question]')).toBeNull();
+    expect(icon.querySelector('.animate-spin')).toBeNull();
   });
 
   it('[section:2xghiewo] the row of the thread remembered in the store is highlighted', () => {
@@ -1253,6 +1431,24 @@ describe('ChatOverlay — branching on the thread kind', () => {
     expect(useChatStore.getState().chatThreadId).toBe('w1');
   });
 
+  it('[section:d9gykwf8] the row decoration of a non-agent kind may override the status icon at the start of the row, or render back the shell\'s', () => {
+    kinds.rows = [
+      {
+        kind: 'workflow',
+        RowStatusIcon: ({ thread: t, shellIcon }: { thread: ChatThreadMeta; shellIcon: unknown }) =>
+          t.id === 'w1' ? createElement('span', { 'data-workflow-status-icon': t.id }) : (shellIcon as ReturnType<typeof createElement>),
+      },
+    ];
+    threads.value = threadList([workflowThread(), workflowThread({ id: 'w2' }), thread({ id: 't1', title: 'First thread' })]);
+    useChatStore.setState({ chatScreen: 'list' });
+    render();
+    const first = (id: string) => host.querySelector(`[data-thread-row="${id}"]`)!.firstElementChild!;
+    expect(first('w1').getAttribute('data-workflow-status-icon')).toBe('w1');
+    expect(host.querySelector('[data-thread-row="w1"] [data-thread-row-status]')).toBeNull();
+    expect(first('w2').getAttribute('data-thread-row-status')).toBe('idle');
+    expect(first('t1').getAttribute('data-thread-row-status')).toBe('idle');
+  });
+
   it('[ac:ac-strzalka-w-naglowku-otwartego-watku-w] the arrow in the header of an open workflow thread switches the overlay to the thread list', async () => {
     contributeWorkflow();
     openWorkflow();
@@ -1384,14 +1580,16 @@ describe('marking the visible thread read', () => {
     useChatStore.setState({ chatScreen: 'list', chatThreadId: null });
     threads.value = threadList([thread(), thread({ id: 'u', title: 'Settled', hasUnread: true })]);
     render();
-    expect(host.querySelector('[data-thread-row="u"] [data-thread-row-unread]')).not.toBeNull();
+    expect(host.querySelector('[data-thread-row="u"] [data-thread-row-status]')?.getAttribute('data-thread-row-status')).toBe('unread');
     // The list screen marks nothing read.
     expect(list().markRead).not.toHaveBeenCalled();
     await click(host.querySelector('[data-thread-row="u"] button'));
     expect(list().markRead).toHaveBeenCalledWith('u');
     await click(byTitle('Back to thread list'));
     expect(useChatStore.getState().chatScreen).toBe('list');
-    expect(host.querySelector('[data-thread-row="u"] [data-thread-row-unread]')).toBeNull();
+    // Back on the list the row has the cloud without the dot.
+    expect(host.querySelector('[data-thread-row="u"] [data-thread-row-status]')?.getAttribute('data-thread-row-status')).toBe('idle');
+    expect(host.querySelector('[data-thread-row="u"] [data-thread-row-status-dot]')).toBeNull();
   });
 
   it('[ac:ac-tura-ktora-spoczywa-w-watku-ogladanym] a turn settling in the thread watched in a visible tab marks it read again', () => {
@@ -1484,5 +1682,111 @@ describe('marking the visible thread read', () => {
     expect(list().markRead).toHaveBeenCalledTimes(1);
     threadChanged('t1', 'turn-settled');
     expect(list().markRead).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** M53 `z6vql548` — where the message list stands when a thread is entered. */
+describe('entering a thread — scroll position', () => {
+  const SCROLL_HEIGHT = 5000;
+  /** Layout stand-in: each message/block sits 100 px below the previous one in the list's content. */
+  const PLACED = '[data-chat-message-id], [data-chat-block]';
+  const contentTop = (el: Element) => 100 * (1 + [...host.querySelectorAll(PLACED)].indexOf(el));
+  const messageList = () => host.querySelector('[data-chat-message-list]') as HTMLDivElement;
+
+  let rectSpy: { mockRestore: () => void } | null = null;
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.hasAttribute('data-chat-message-list') ? SCROLL_HEIGHT : 0;
+      },
+    });
+    rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const list = host.querySelector('[data-chat-message-list]') as HTMLElement | null;
+      const top = this === list || !this.matches(PLACED) ? 0 : contentTop(this) - (list?.scrollTop ?? 0);
+      return { top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    });
+  });
+  afterEach(() => {
+    delete (HTMLElement.prototype as { scrollHeight?: unknown }).scrollHeight;
+    rectSpy?.mockRestore();
+    rectSpy = null;
+  });
+
+  const text = (t: string) => ({ type: 'text', text: t, isStreaming: false });
+  const message = (id: string, role: 'user' | 'assistant', blocks: unknown[]) => ({ id, role, blocks, timestamp: '', isStreaming: false });
+  const history = (lastTurn: ReturnType<typeof message>[]) => [
+    message('q0', 'user', [text('older question')]),
+    message('a0', 'assistant', [text('older answer')]),
+    ...lastTurn,
+  ];
+  const blockEl = (messageId: string, index: number) =>
+    host.querySelector(`[data-chat-message-id="${messageId}"] > [data-chat-block="${index}"]`)!;
+
+  /** Open the list, pick row `id`, then let the thread's history arrive. */
+  const enterFromList = async (row: Partial<ChatThreadMeta>, messages: unknown[]) => {
+    useChatStore.setState({ chatScreen: 'list', chatThreadId: null });
+    threads.value = threadList([thread(), thread({ id: 'u', title: 'Settled', ...row })]);
+    render();
+    await click(host.querySelector('[data-thread-row="u"] button'));
+    expect(useChatStore.getState().chatScreen).toBe('thread');
+    // The detail read restores the history together with the thread meta.
+    chat.value = chatValue({ messages, activeThreadMeta: thread({ id: 'u', title: 'Settled', ...row }) });
+    rerender();
+  };
+
+  it('[ac:ac-wejscie-z-listy-w-nieprzeczytany-wate] entering an unread thread without a live turn from the list puts the start of the last agent text block at the top of the message list', async () => {
+    await enterFromList(
+      { hasUnread: true },
+      history([
+        message('q1', 'user', [text('latest question')]),
+        message('a1', 'assistant', [text('first look'), { type: 'thinking', text: 'hmm', isStreaming: false, collapsed: true }]),
+        message('a2', 'assistant', [text('the beginning of the answer'), text('the end of the answer')]),
+      ]),
+    );
+    expect(messageList().scrollTop).toBe(contentTop(blockEl('a2', 1)));
+    expect(messageList().scrollTop).not.toBe(SCROLL_HEIGHT);
+    // The view stays where reading starts — a re-render does not snap it to the bottom.
+    chat.value = chatValue({ ...chat.value, messages: [...(chat.value.messages as unknown[])] });
+    rerender();
+    expect(messageList().scrollTop).toBe(contentTop(blockEl('a2', 1)));
+  });
+
+  it('[ac:ac-wejscie-w-nieprzeczytany-watek-ktoreg] entering an unread thread whose last turn has no text block puts the start of that turn at the top', async () => {
+    await enterFromList(
+      { hasUnread: true },
+      history([
+        message('q1', 'user', [text('latest question')]),
+        message('a1', 'assistant', [{ type: 'thinking', text: 'still thinking', isStreaming: false, collapsed: true }]),
+      ]),
+    );
+    const turnStart = host.querySelector('[data-chat-message-id="q1"]')!;
+    expect(messageList().scrollTop).toBe(contentTop(turnStart));
+  });
+
+  it('[ac:ac-wejscie-w-przeczytany-watek-przewija] entering a read thread scrolls the message list to the newest messages', async () => {
+    await enterFromList(
+      { hasUnread: false },
+      history([message('q1', 'user', [text('latest question')]), message('a1', 'assistant', [text('the answer')])]),
+    );
+    expect(messageList().scrollTop).toBe(SCROLL_HEIGHT);
+  });
+
+  it('[section:z6vql548] entering an unread thread with a live turn scrolls to the newest messages', async () => {
+    await enterFromList(
+      { hasUnread: true, isLive: true },
+      history([message('q1', 'user', [text('latest question')]), message('a1', 'assistant', [text('the answer so far')])]),
+    );
+    expect(messageList().scrollTop).toBe(SCROLL_HEIGHT);
+  });
+
+  it('[section:z6vql548] restoring the open thread (F5) scrolls to the newest messages, even when it is unread', () => {
+    threads.value = threadList([thread({ hasUnread: true })]);
+    chat.value = chatValue({
+      messages: history([message('q1', 'user', [text('latest question')]), message('a1', 'assistant', [text('the answer')])]),
+      activeThreadMeta: thread({ hasUnread: true }),
+    });
+    render();
+    expect(messageList().scrollTop).toBe(SCROLL_HEIGHT);
   });
 });

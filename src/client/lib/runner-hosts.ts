@@ -78,6 +78,83 @@ export function connectedRunnerHosts(hosts: readonly RunnerHostResponse[] | null
   return (Array.isArray(hosts) ? hosts : []).filter((h) => h.status === 'connected');
 }
 
+/**
+ * 2.1.161 (M54 `r53lzkhh`) — the class of a host status: `working` (działa:
+ * `connected`), `pending` (w toku: `connecting`, a first attempt without a
+ * result yet) and `failing` (nie działa: every other status — `retrying` and
+ * `stopped` included, since such a host takes no run now).
+ */
+export type RunnerHostStatusClass = 'working' | 'pending' | 'failing';
+
+export const RUNNER_HOST_STATUS_CLASS: Record<RunnerHostStatus, RunnerHostStatusClass> = {
+  connected: 'working',
+  connecting: 'pending',
+  unreachable: 'failing',
+  retrying: 'failing',
+  stopped: 'failing',
+  'token-rejected': 'failing',
+  'token-unreadable': 'failing',
+  'protocol-mismatch': 'failing',
+  'other-host': 'failing',
+  'bad-response': 'failing',
+};
+
+/**
+ * The aggregate state of the workspace's hosts (M54 `r53lzkhh`) — five values,
+ * mutually exclusive and covering every set of records:
+ * - `none` (brak): no host record;
+ * - `working` (działa): at least one host works and none fails;
+ * - `partial` (częściowo): at least one works and at least one fails;
+ * - `failing` (nie działa): none works and at least one fails, whatever the
+ *   hosts still in progress;
+ * - `pending` (oczekuje): every host is in progress.
+ */
+export type RunnerHostsAggregateState = 'none' | 'working' | 'partial' | 'failing' | 'pending';
+
+export interface RunnerHostsAggregate {
+  state: RunnerHostsAggregateState;
+  /** The active hosts: those whose status is `connected`, `0` included. */
+  connected: number;
+}
+
+/**
+ * The aggregate of the last successful read of the host list (M54 `r53lzkhh`
+ * „Źródło stanu”): `hosts` is that read's data — the query's `data`, which a
+ * failed refetch keeps — and before the first successful read (`undefined` /
+ * `null`) there is no value, so the function answers `null`.
+ */
+export function runnerHostsAggregate(
+  hosts: readonly { status: RunnerHostStatus }[] | null | undefined,
+): RunnerHostsAggregate | null {
+  if (hosts == null) return null;
+  let working = 0;
+  let failing = 0;
+  for (const h of hosts) {
+    const cls = RUNNER_HOST_STATUS_CLASS[h.status] ?? 'failing';
+    if (cls === 'working') working += 1;
+    else if (cls === 'failing') failing += 1;
+  }
+  let state: RunnerHostsAggregateState;
+  if (hosts.length === 0) state = 'none';
+  else if (working > 0) state = failing > 0 ? 'partial' : 'working';
+  else state = failing > 0 ? 'failing' : 'pending';
+  return { state, connected: working };
+}
+
+/**
+ * The colour of the Hosts button's dot per aggregate state (M54 `wzku2ck1`),
+ * mapped onto existing theme tokens that carry a value in both modes (the
+ * `c4s-paper-terra` bridge, `tokens.render.test.ts`): `color-success` →
+ * `--c-green`, `color-warning-ink` → `--c-yellow-ink`, `color-danger` →
+ * `--c-red`, `color-subtle` → `--c-subtle`. `none` has no dot.
+ */
+export const RUNNER_HOSTS_DOT_COLOR: Record<Exclude<RunnerHostsAggregateState, 'none'>, string> = {
+  working: 'var(--c-green)',
+  partial: 'var(--c-yellow-ink)',
+  failing: 'var(--c-red)',
+  pending: 'var(--c-subtle)',
+};
+
 /** `••••<last4>` (`eqge2a8m`); a record without a token shows the dots alone. */
 export function maskedToken(host: RunnerHostResponse): string {
   return `••••${host.token.isSet && host.token.last4 ? host.token.last4 : ''}`;

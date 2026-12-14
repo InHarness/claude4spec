@@ -1,0 +1,345 @@
+/**
+ * 2.1.161 — M66 (Workflow Runs), API (L4 `zr4pu38c`), Project Scoping (L10
+ * `stke4n4t`): `GET /api/workspace/workflow-runs` (endpoint
+ * `get-api-workspace-workflow-runs`, dto `workflow-run-row`) over the run files
+ * of two projects in temporary runs roots and a stand-in `list_runs` window.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import express from 'express';
+import request from 'supertest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { WorkflowRunRow } from '../../shared/entities.js';
+import type { RemoteRunRow } from '../../shared/runs.js';
+import type { WorkflowRunFile } from '../../shared/workflow-runs.js';
+import { RunListError, type ListRunsInput } from '../runs/run-list.js';
+import { newWorkflowRunFile, writeWorkflowRunFile, type WorkflowRunsRoot } from '../workflows/run-file.js';
+import type { WorkflowStartProject } from '../workflows/start.js';
+import {
+  localCursorOf,
+  readRunsInContext,
+  readRunsWithoutContext,
+  workspaceWorkflowRunsRouter,
+  type WorkspaceWorkflowRunsProject,
+} from './workspace-workflow-runs.js';
+
+const BASE = '/api/workspace/workflow-runs';
+
+/** Remote runIds, oldest to newest (ULID-like, lowercase). */
+const RUN_A = '01jrun0000000000000000000a';
+const RUN_B = '01jrun0000000000000000000b';
+const RUN_C = '01jrun0000000000000000000c';
+
+let dir: string;
+let appRoot: WorkflowRunsRoot;
+let apiRoot: WorkflowRunsRoot;
+let remote: RemoteRunRow[];
+let remoteCalls: ListRunsInput[];
+
+function at(minute: number): Date {
+  return new Date(Date.UTC(2026, 11, 7, 10, minute, 0));
+}
+
+function iso(minute: number): string {
+  return at(minute).toISOString();
+}
+
+function run(root: WorkflowRunsRoot, id: string, minute: number, over: Partial<WorkflowRunFile> = {}): WorkflowRunFile {
+  const file = newWorkflowRunFile({
+    id,
+    workflowProject: 'plan-execution',
+    source: { release: 'v1', releaseSha: 'f'.repeat(40) },
+    input: { kind: 'plans', projectId: 'app', path: `${id}.md` },
+    createdBy: 'user',
+    baseSha: 'a'.repeat(40),
+    settings: {},
+    now: at(minute),
+  });
+  const full = { ...file, ...over };
+  writeWorkflowRunFile(root, full);
+  return full;
+}
+
+function remoteRun(runId: string, minute: number, over: Partial<RemoteRunRow> = {}): RemoteRunRow {
+  return {
+    runId,
+    createdAt: iso(minute),
+    projectId: 'app',
+    workflow: 'plan-execution',
+    artifact: { kind: 'plans', projectId: 'app', path: 'plan.md' },
+    host: { hostId: 'h1', label: 'Build box', hostName: 'build-1' },
+    state: 'running',
+    ...over,
+  };
+}
+
+/** The workflow project source of a built context: no Workflow project is known, so no loop lock is read. */
+const NO_WORKFLOWS = { read: async () => ({ kind: 'not-found' as const }) } as unknown as WorkflowStartProject['workflowSource'];
+
+function projects(): WorkspaceWorkflowRunsProject[] {
+  return [
+    {
+      projectId: 'app',
+      projectName: 'App Spec',
+      // A built context: the run `l-app-1` has a workflow thread on this machine.
+      readRuns: () =>
+        readRunsInContext({
+          runsRoot: appRoot,
+          project: { repoRootFor: () => null, workflowSource: NO_WORKFLOWS },
+          workflowThreadOf: (runPath) => (runPath === 'l-app-1.json' ? 't-123' : null),
+        }),
+    },
+    { projectId: 'api', projectName: 'API', readRuns: () => readRunsWithoutContext(apiRoot) },
+    { projectId: 'docs', projectName: 'Docs', readRuns: async () => null },
+  ];
+}
+
+function app() {
+  return express().use(
+    BASE,
+    workspaceWorkflowRunsRouter({
+      projects,
+      // `list_runs`: the registry by runId DESC, strictly older than `before`, at most `limit`.
+      listRemoteRuns: async (input) => {
+        remoteCalls.push(input);
+        if (!Number.isInteger(input.limit) || input.limit <= 0) throw new RunListError('INVALID_ARGS', 'bad limit');
+        return [...remote]
+          .sort((a, b) => (a.runId < b.runId ? 1 : -1))
+          .filter((r) => input.before === undefined || r.runId < input.before)
+          .slice(0, input.limit);
+      },
+    }),
+  );
+}
+
+async function list(query: Record<string, string> = {}): Promise<WorkflowRunRow[]> {
+  const res = await request(app()).get(BASE).query(query);
+  expect(res.status).toBe(200);
+  return res.body.data as WorkflowRunRow[];
+}
+
+beforeEach(() => {
+  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ws-wf-runs-route-')));
+  appRoot = { rootId: 'workflow-runs', dir: path.join(dir, 'app/.claude4spec/workflow-runs') };
+  apiRoot = { rootId: 'workflow-runs', dir: path.join(dir, 'api/.claude4spec/workflow-runs') };
+  fs.mkdirSync(appRoot.dir, { recursive: true });
+  fs.mkdirSync(apiRoot.dir, { recursive: true });
+  remote = [];
+  remoteCalls = [];
+});
+afterEach(() => {
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe('GET /api/workspace/workflow-runs', () => {
+  it('[entity:ac-get-api-workspace-workflow-runs-zwrac] returns the rows newest first by createdAt, local runs and Remote Runs interleaved', async () => {
+    run(appRoot, 'l-app-1', 1);
+    run(apiRoot, 'l-api-1', 3);
+    remote = [remoteRun(RUN_A, 2), remoteRun(RUN_B, 4)];
+    const rows = await list();
+    expect(rows.map((r) => r.id)).toEqual([RUN_B, 'l-api-1', RUN_A, 'l-app-1']);
+    expect(rows.map((r) => r.createdAt)).toEqual([iso(4), iso(3), iso(2), iso(1)]);
+  });
+
+  it('breaks a tie of createdAt by id', async () => {
+    run(appRoot, 'l-a', 5);
+    run(apiRoot, 'l-b', 5);
+    expect((await list()).map((r) => r.id)).toEqual(['l-b', 'l-a']);
+  });
+
+  it('[entity:ac-okno-get-api-workspace-workflow-runs] holds the local runs of the other projects of the workspace, each with its project', async () => {
+    run(appRoot, 'l-app-1', 1);
+    run(apiRoot, 'l-api-1', 2);
+    const rows = await list();
+    expect(rows.map((r) => [r.id, r.projectId, r.projectName])).toEqual([
+      ['l-api-1', 'api', 'API'],
+      ['l-app-1', 'app', 'App Spec'],
+    ]);
+  });
+
+  it('[entity:ac-okno-get-api-workspace-workflow-runs-2] holds the Remote Runs ordered from this workspace', async () => {
+    remote = [remoteRun(RUN_A, 1, { state: 'finished', outcome: 'done', handoff: { summary: '', decisions: [], conflicts: [], commits: [], runState: 'done' } })];
+    const [row] = await list();
+    expect(row).toEqual({
+      where: { kind: 'remote', hostId: 'h1', label: 'Build box', hostName: 'build-1' },
+      id: RUN_A,
+      projectId: 'app',
+      projectName: 'App Spec',
+      workflowProject: 'plan-execution',
+      input: { kind: 'plans', projectId: 'app', path: 'plan.md' },
+      state: 'done',
+      outcome: 'done',
+      createdAt: iso(1),
+    });
+  });
+
+  it('[entity:ac-remote-run-zatrzymany-na-pytaniu-ma-w] a Remote Run stopped on a question has the state `waiting`', async () => {
+    remote = [
+      remoteRun(RUN_A, 1, {
+        state: 'finished',
+        outcome: 'done',
+        handoff: { summary: 'asks', decisions: [], conflicts: [], commits: [], runState: 'waiting' },
+      }),
+    ];
+    const [row] = await list();
+    expect(row.state).toBe('waiting');
+    expect(row.outcome).toBe('done');
+  });
+
+  it('[entity:ac-remote-run-w-przygotowaniu-ma-w-wiers] a Remote Run in preparation has the state `preparing`, verbatim', async () => {
+    remote = [remoteRun(RUN_A, 1, { state: 'preparing' }), remoteRun(RUN_B, 2, { state: 'queued' }), remoteRun(RUN_C, 3, { state: 'paused-by-host' })];
+    const rows = await list();
+    expect(rows.map((r) => [r.id, r.state])).toEqual([
+      [RUN_C, 'paused-by-host'],
+      [RUN_B, 'queued'],
+      [RUN_A, 'preparing'],
+    ]);
+    expect(rows.every((r) => r.outcome === undefined)).toBe(true);
+  });
+
+  it('[entity:ac-remote-run-zakonczony-raportem-failed] a Remote Run ended by a `failed` report from before the loop started has the state `done`, its outcome beside it', async () => {
+    remote = [remoteRun(RUN_A, 1, { state: 'finished', outcome: 'failed', reason: 'prepare-failed' })];
+    const [row] = await list();
+    expect(row.state).toBe('done');
+    expect(row.outcome).toBe('failed');
+  });
+
+  it('[entity:ac-wiersz-get-api-workspace-workflow-run] a Remote Run on an unreachable host carries `readError` and no state', async () => {
+    const unread = remoteRun(RUN_A, 1);
+    delete unread.state;
+    remote = [{ ...unread, readError: { code: 'RUN_HOST_UNREACHABLE', message: "runner host 'build-1' is unreachable" } }];
+    const [row] = await list();
+    expect(row.readError).toEqual({ code: 'RUN_HOST_UNREACHABLE', message: "runner host 'build-1' is unreachable" });
+    expect(row).not.toHaveProperty('state');
+    expect(row).not.toHaveProperty('outcome');
+    expect(row.where).toEqual({ kind: 'remote', hostId: 'h1', label: 'Build box', hostName: 'build-1' });
+  });
+
+  it('[entity:ac-wiersz-przebiegu-lokalnego-ma-where-k] a local run row has `where.kind` `local`, its derived state, its thread and its end reason', async () => {
+    run(appRoot, 'l-app-1', 1, { waiting: { at: 'work', since: iso(2), reason: 'question', question: 'Which?' } });
+    run(apiRoot, 'l-api-1', 2, { done: true, endReason: 'finished' });
+    run(apiRoot, 'l-api-2', 3);
+    const rows = await list();
+    expect(rows.find((r) => r.id === 'l-app-1')).toEqual({
+      where: { kind: 'local' },
+      id: 'l-app-1',
+      projectId: 'app',
+      projectName: 'App Spec',
+      workflowProject: 'plan-execution',
+      input: { kind: 'plans', projectId: 'app', path: 'l-app-1.md' },
+      state: 'waiting',
+      createdAt: iso(1),
+      threadId: 't-123',
+    });
+    expect(rows.find((r) => r.id === 'l-api-1')).toMatchObject({ where: { kind: 'local' }, state: 'done', endReason: 'finished' });
+    expect(rows.find((r) => r.id === 'l-api-1')).not.toHaveProperty('threadId');
+    // Not done, not waiting, no loop lock: interrupted.
+    expect(rows.find((r) => r.id === 'l-api-2')).toMatchObject({ where: { kind: 'local' }, state: 'interrupted' });
+    expect(rows.every((r) => r.where.kind === 'local')).toBe(true);
+  });
+
+  it('[entity:ac-wiersz-remote-runu-ma-w-where-host-na] a Remote Run row has in `where` the host it runs on', async () => {
+    remote = [remoteRun(RUN_A, 1, { host: { hostId: 'h2' } }), remoteRun(RUN_B, 2)];
+    const rows = await list();
+    expect(rows.map((r) => r.where)).toEqual([
+      { kind: 'remote', hostId: 'h1', label: 'Build box', hostName: 'build-1' },
+      { kind: 'remote', hostId: 'h2' },
+    ]);
+  });
+
+  it('[entity:ac-remote-run-odciety-z-okna-get-api-wor] a Remote Run cut from the window by newer local runs appears in the next window', async () => {
+    run(appRoot, 'l-app-1', 5);
+    run(appRoot, 'l-app-2', 6);
+    run(apiRoot, 'l-api-1', 1);
+    remote = [remoteRun(RUN_A, 2), remoteRun(RUN_B, 4)];
+
+    const first = await list({ limit: '2' });
+    expect(first.map((r) => r.id)).toEqual(['l-app-2', 'l-app-1']);
+    // The client: `beforeLocal` from the oldest local row it loaded; no Remote Run loaded — no `beforeRun`.
+    const oldestLocal = first.filter((r) => r.where.kind === 'local').at(-1)!;
+    const second = await list({ limit: '2', beforeLocal: localCursorOf(oldestLocal) });
+    expect(second.map((r) => r.id)).toEqual([RUN_B, RUN_A]);
+    expect(remoteCalls.at(-1)).toEqual({ limit: 2 });
+
+    const third = await list({ limit: '2', beforeLocal: localCursorOf(oldestLocal), beforeRun: RUN_A });
+    expect(third.map((r) => r.id)).toEqual(['l-api-1']);
+    expect(remoteCalls.at(-1)).toEqual({ limit: 2, before: RUN_A });
+  });
+
+  it('[entity:ac-nieczytelny-plik-przebiegu-w-jednym-p] an unreadable run file in one project, a file of another `$schemaVersion` and a project without the root leave rows out without refusing the list', async () => {
+    run(appRoot, 'l-app-1', 1);
+    run(apiRoot, 'l-api-1', 2);
+    fs.writeFileSync(path.join(apiRoot.dir, 'broken.json'), '{ not json');
+    const old = { ...run(apiRoot, 'l-api-old', 3), $schemaVersion: 2 };
+    fs.writeFileSync(path.join(apiRoot.dir, 'l-api-old.json'), JSON.stringify(old));
+    const rows = await list();
+    expect(rows.map((r) => r.id)).toEqual(['l-api-1', 'l-app-1']);
+  });
+
+  it('[entity:ac-nieczytelny-plik-przebiegu-w-jednym-p] a run file that fails to read with an I/O error leaves only its own row out, the good runs of the same project stay', async () => {
+    run(appRoot, 'l-app-1', 1);
+    run(apiRoot, 'l-api-1', 2);
+    // `<id>.json` as a directory: `readFileSync` throws EISDIR — an I/O error, not a bad shape.
+    fs.mkdirSync(path.join(appRoot.dir, 'l-app-dir.json'));
+    fs.mkdirSync(path.join(apiRoot.dir, 'l-api-dir.json'));
+    const rows = await list();
+    expect(rows.map((r) => r.id)).toEqual(['l-api-1', 'l-app-1']);
+  });
+
+  it('keeps the rows of every other project when one project cannot be read at all', async () => {
+    run(appRoot, 'l-app-1', 1);
+    const res = await request(
+      express().use(
+        BASE,
+        workspaceWorkflowRunsRouter({
+          projects: () => [
+            ...projects(),
+            {
+              projectId: 'gone',
+              projectName: 'Gone',
+              readRuns: async () => {
+                throw new Error('EACCES');
+              },
+            },
+          ],
+          listRemoteRuns: async () => [],
+        }),
+      ),
+    ).get(BASE);
+    expect(res.status).toBe(200);
+    expect(res.body.data.map((r: WorkflowRunRow) => r.id)).toEqual(['l-app-1']);
+  });
+
+  it('does not join a Remote Run with a local run of the same input (open question #99)', async () => {
+    run(appRoot, 'l-app-1', 1, { input: { kind: 'plans', projectId: 'app', path: 'plan.md' } });
+    remote = [remoteRun(RUN_A, 2)];
+    expect((await list()).map((r) => r.id)).toEqual([RUN_A, 'l-app-1']);
+  });
+
+  it('answers a window shorter than `limit` at the end of the list', async () => {
+    run(appRoot, 'l-app-1', 1);
+    expect(await list({ limit: '5' })).toHaveLength(1);
+  });
+
+  it.each([
+    [{ limit: '0' }],
+    [{ limit: '201' }],
+    [{ limit: 'ten' }],
+    [{ beforeRun: 'NOT A RUN' }],
+    [{ beforeLocal: 'yesterday,app,l-1' }],
+    [{ beforeLocal: `${iso(1)},app` }],
+    [{ beforeLocal: `${iso(1)},app,../x` }],
+    [{ offset: '5', beforeRun: '' }],
+  ])('refuses a bad query %j with 400 INVALID_ARGS', async (query) => {
+    const res = await request(app()).get(BASE).query(query);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_ARGS');
+  });
+
+  it('refuses a repeated parameter with 400 INVALID_ARGS', async () => {
+    const res = await request(app()).get(`${BASE}?limit=1&limit=2`);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_ARGS');
+  });
+});

@@ -141,6 +141,7 @@ describe('chat_thread thread kinds (067)', () => {
 
     // 2.1.115: 068 (drop of `implementation_pin`) follows 067 in the same batch; 069 (repair) is a no-op here.
     // 2.1.142: 070 drops `remote_session`; M05: 071 appends `last_settled_at`.
+    // 2.1.161: 074 adds the partial expression index `idx_chat_thread_listed_at`.
     expect(runMigrations(db)).toEqual([
       '067_chat_thread_kind',
       '068_chat_thread_drop_implementation_pin',
@@ -149,6 +150,7 @@ describe('chat_thread thread kinds (067)', () => {
       '071_chat_thread_read_state',
       '072_chat_thread_brief_to_codebase_chat',
       '073_chat_thread_code_reader_to_codebase_chat',
+      '074_chat_thread_listed_at_index',
     ]);
 
     expect(columns(db).map((c) => c.name)).toEqual([
@@ -160,7 +162,7 @@ describe('chat_thread thread kinds (067)', () => {
     expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
     expect(foreignKeys(db)).toEqual(fksBefore);
     expect(foreignKeys(db)).toContain('parent_thread_id->chat_thread.id CASCADE');
-    expect(indexNames(db)).toEqual([...indexesBefore, RUN_PATH_INDEX].sort());
+    expect(indexNames(db)).toEqual([...indexesBefore, RUN_PATH_INDEX, 'idx_chat_thread_listed_at'].sort());
     expect(runPathIndex(db)).toMatchObject({ unique: 1 });
     expect(
       db

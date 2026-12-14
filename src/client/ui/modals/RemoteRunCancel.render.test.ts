@@ -3,8 +3,8 @@
  * 2.1.124 (M55, ui-view `workspace-runs`) — the `remote-run-cancel` window: a
  * body for `queued` / `preparing` and one for `running` (which warns that
  * cancelling again discards the work in progress); „Cancel run” sends
- * `POST /api/workspace/runs/:runId/cancel`, invalidates `['remote-runs']` and
- * `['workflow-runs']` and toasts; a refusal toasts the route's message.
+ * `POST /api/workspace/runs/:runId/cancel`, invalidates `['remote-runs']`,
+ * `['workflow-runs']` and (2.1.161) `['workspace-workflow-runs']` and toasts; a refusal toasts the route's message.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
@@ -116,7 +116,7 @@ describe('remote-run-cancel window (2.1.124)', () => {
     expect(q('[data-remote-run-cancel-body="pending"]')).toBeNull();
   });
 
-  it('[entity:workspace-runs] „Cancel run” posts the cancel, invalidates remote-runs and workflow-runs, toasts the stop request while running', async () => {
+  it('[entity:workspace-runs] [section:odxso9ah] „Cancel run” posts the cancel, invalidates remote-runs, workflow-runs and workspace-workflow-runs, toasts the stop request while running', async () => {
     const invalidate = vi.spyOn(qc, 'invalidateQueries');
     await render('running');
     const submit = q<HTMLButtonElement>('[data-remote-run-cancel-submit]')!;
@@ -124,7 +124,7 @@ describe('remote-run-cancel window (2.1.124)', () => {
     await click(submit);
     expect(fetchMock).toHaveBeenCalledWith('/api/workspace/runs/r-1/cancel', { method: 'POST' });
     const keys = invalidate.mock.calls.map(([f]) => (f as { queryKey: unknown[] }).queryKey);
-    expect(keys).toEqual(expect.arrayContaining([['remote-runs'], ['workflow-runs']]));
+    expect(keys).toEqual(expect.arrayContaining([['remote-runs'], ['workflow-runs'], ['workspace-workflow-runs']]));
     expect(toasts).toEqual([expect.objectContaining({ variant: 'success', message: REMOTE_RUN_STOP_REQUESTED })]);
     expect(closed).toEqual([{ runId: 'r-1', state: 'running' }]);
   });

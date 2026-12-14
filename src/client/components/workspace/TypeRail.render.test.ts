@@ -7,6 +7,10 @@
  * `/type/<slug>`, the highlight of the current type (project route) or of
  * `Home` (workspace route), and no navigation on a plain click in the
  * current type.
+ *
+ * 2.1.161 (M50 `8h2a734u`, M54 `wzku2ck1`): the `Stopka szyny` region holds
+ * two entries in the closed order GIT → Hosts; the Hosts button with its
+ * aggregate-state indicator, tooltips and highlight on `/workspace/hosts`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
@@ -22,6 +26,10 @@ let types: unknown[];
 let workspace: unknown;
 /** `GET /api/git/status` of the workspace's repository (M28 rhj0h9rl). */
 let gitStatus: unknown;
+/** `GET /api/workspace/runner-hosts` (M54 L4): the records, or `'fail'` for a 500. */
+let runnerHosts: { status: string }[] | 'fail';
+/** The query client of the last render. */
+let client: QueryClient;
 /** `defaultPrevented` of every click, read after React handled it. */
 let clicks: boolean[];
 
@@ -40,7 +48,7 @@ async function flush() {
 }
 
 async function render(props: TypeRailProps) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root.render(createElement(QueryClientProvider, { client }, createElement(TypeRail, props)));
   });
@@ -76,10 +84,17 @@ beforeEach(() => {
   types = registry;
   workspace = { name: 'ws', kind: 'registry', lastOpenedProject: null, projects };
   gitStatus = { detected: false, rootPath: null, remoteUrl: null, branch: null, isDirty: false, ahead: null, behind: null, lastFetchedAt: null };
+  runnerHosts = [];
   clicks = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
+      if (String(url).startsWith('/api/workspace/runner-hosts')) {
+        if (runnerHosts === 'fail') {
+          return new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'boom' } }), { status: 500 });
+        }
+        return new Response(JSON.stringify({ data: runnerHosts, total: runnerHosts.length }), { status: 200 });
+      }
       const body =
         String(url) === '/api/workspace/project-types'
           ? { types }
@@ -278,5 +293,119 @@ describe('type rail (M31 m31l5001 Szyna)', () => {
     expect(el.style.maxWidth).toBe('64px');
     expect(host.querySelector('[role="separator"]')).toBeNull();
     expect(host.querySelector('[class*="resize"]')).toBeNull();
+  });
+});
+
+describe('Hosts button in the Stopka szyny (M54 wzku2ck1, M50 8h2a734u)', () => {
+  const footer = () => rail()!.querySelector('[data-testid="type-rail-footer"]')!;
+  const hosts = () => host.querySelector<HTMLAnchorElement>('[data-testid="type-rail-hosts"]');
+  const indicator = () => hosts()!.querySelector('[data-hosts-rail-indicator]');
+  const dot = () => hosts()!.querySelector<HTMLElement>('[data-hosts-rail-dot]');
+  const count = () => hosts()!.querySelector('[data-hosts-rail-count]')?.textContent;
+  const detectedGit = () => {
+    gitStatus = { ...(gitStatus as object), detected: true, rootPath: '/w', branch: 'main', ahead: 0, behind: 0 };
+  };
+  const refetch = async () => {
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['runner-hosts'] });
+    });
+    await flush();
+  };
+
+  it('[ac:ac-przycisk-hosts-stoi-w-stopce-szyny-po] [section:8h2a734u] the footer holds two entries, GIT then Hosts directly below it', async () => {
+    detectedGit();
+    for (const route of ['project', 'workspace'] as const) {
+      await render({ route, currentType: route === 'project' ? 'spec' : '', path: route === 'workspace' ? '/welcome' : undefined });
+      const entries = Array.from(footer().children).map((el) => el.getAttribute('data-testid'));
+      expect(entries).toEqual(['type-rail-git', 'type-rail-hosts']);
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
+  });
+
+  it('[ac:ac-przycisk-hosts-stoi-w-stopce-szyny-gd-2] without a detected repository the footer holds the Hosts button alone', async () => {
+    await render({ route: 'workspace', currentType: '', path: '/welcome' });
+    expect(Array.from(footer().children).map((el) => el.getAttribute('data-testid'))).toEqual(['type-rail-hosts']);
+  });
+
+  it('[ac:ac-przycisk-hosts-stoi-w-stopce-szyny-gd] [ac:ac-bez-rekordow-hosta-przycisk-hosts-nie] [ac:ac-bez-wskaznika-podpowiedz-przycisku-ho] without host records the button stands, with no indicator and the tooltip Runner hosts', async () => {
+    runnerHosts = [];
+    await render({ route: 'project', currentType: 'spec' });
+    expect(footer().contains(hosts())).toBe(true);
+    expect(hosts()!.textContent).toBe('Hosts');
+    expect(hosts()!.querySelector('svg')!.getAttribute('class')).toContain('lucide-server');
+    expect(indicator()).toBeNull();
+    expect(hosts()!.getAttribute('title')).toBe('Runner hosts');
+  });
+
+  it('[ac:ac-na-trasie-projektu-bez-pages-przycisk-2] on a project route of a type without pages the Hosts button stands in the footer', async () => {
+    await render({ route: 'project', currentType: 'codebase' });
+    expect(footer().contains(hosts())).toBe(true);
+  });
+
+  it('[ac:ac-klik-w-przycisk-hosts-otwiera-workspa] the Hosts button is a real link to /workspace/hosts', async () => {
+    await render({ route: 'project', currentType: 'spec' });
+    expect(hosts()!.tagName).toBe('A');
+    expect(hosts()!.getAttribute('href')).toBe('/workspace/hosts');
+    expect(click(hosts()!)).toBe(false);
+  });
+
+  it('[ac:ac-na-workspace-hosts-przycisk-hosts-jes] [ac:ac-na-workspace-hosts-przycisk-home-szyn] on /workspace/hosts the Hosts button is highlighted and Home is not', async () => {
+    detectedGit();
+    await render({ route: 'workspace', currentType: '', path: '/workspace/hosts' });
+    expect(hosts()!.getAttribute('aria-current')).toBe('page');
+    expect(home()!.getAttribute('aria-current')).toBeNull();
+    expect(host.querySelector('[data-testid="type-rail-git"]')!.getAttribute('aria-current')).toBeNull();
+    expect(host.querySelectorAll('[aria-current]')).toHaveLength(1);
+  });
+
+  it('[ac:ac-liczba-we-wskazniku-przycisku-hosts-r] [ac:ac-przy-wskazniku-podpowiedz-przycisku-h] the indicator counts the connected hosts; the tooltip reads Hosts connected: <N> of <M>', async () => {
+    runnerHosts = [{ status: 'connected' }, { status: 'unreachable' }, { status: 'connected' }];
+    await render({ route: 'project', currentType: 'spec' });
+    expect(indicator()).not.toBeNull();
+    expect(count()).toBe('2');
+    expect(dot()!.style.background).toBe('var(--c-yellow-ink)');
+    expect(hosts()!.getAttribute('title')).toBe('Hosts connected: 2 of 3');
+  });
+
+  it('[ac:ac-gdy-workspace-ma-rekordy-hosta-a-zade] records without a connected host show the count 0', async () => {
+    runnerHosts = [{ status: 'connecting' }];
+    await render({ route: 'project', currentType: 'spec' });
+    expect(count()).toBe('0');
+    expect(dot()!.style.background).toBe('var(--c-subtle)');
+    expect(hosts()!.getAttribute('title')).toBe('Hosts connected: 0 of 1');
+  });
+
+  it('[ac:ac-dopoki-zaden-odczyt-listy-hostow-sie] until a read of the host list succeeds there is no indicator', async () => {
+    runnerHosts = 'fail';
+    await render({ route: 'project', currentType: 'spec' });
+    expect(hosts()).not.toBeNull();
+    expect(indicator()).toBeNull();
+    expect(hosts()!.getAttribute('title')).toBe('Runner hosts');
+  });
+
+  it('[ac:ac-wskaznik-przycisku-hosts-zmienia-sie] [ac:ac-po-nieudanym-odczycie-listy-hostow-pr] the indicator follows a new read without a reload, and a failed read keeps the last successful state', async () => {
+    runnerHosts = [{ status: 'connected' }];
+    await render({ route: 'workspace', currentType: '', path: '/welcome' });
+    expect(count()).toBe('1');
+    expect(dot()!.style.background).toBe('var(--c-green)');
+
+    runnerHosts = [{ status: 'stopped' }];
+    await refetch();
+    expect(count()).toBe('0');
+    expect(dot()!.style.background).toBe('var(--c-red)');
+
+    runnerHosts = 'fail';
+    await refetch();
+    expect(count()).toBe('0');
+    expect(dot()!.style.background).toBe('var(--c-red)');
+    expect(hosts()!.getAttribute('title')).toBe('Hosts connected: 0 of 1');
+  });
+
+  it('[section:wzku2ck1] the Hosts button polls ["runner-hosts"] every 5 s', async () => {
+    await render({ route: 'project', currentType: 'spec' });
+    const query = client.getQueryCache().find({ queryKey: ['runner-hosts'], exact: true });
+    expect(query).toBeDefined();
+    expect(query!.observers.map((o) => o.options.refetchInterval)).toEqual([5_000]);
   });
 });

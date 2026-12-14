@@ -17,9 +17,11 @@ import { useWorkspace } from './useWorkspace.js';
  * Remote Run, because accepting, rejecting and fetching refs change a row's
  * shadow status. 2.1.158 (M28 8i5qf0xx „Stan”, ui-view `workspace-git`): M28's
  * whole map — `['git-status']`, `['git-log']` and `['git-shadows']` — so the GIT
- * page refreshes after a Fetch, Sync or Push of any client. Nothing else is
- * invalidated on a workspace route, and the frame
- * never reloads after `headChanged` — the HEAD reload (M31 `ic35jwy6`) is a
+ * page refreshes after a Fetch, Sync or Push of any client. 2.1.161 (M50
+ * `1bd92aq2`): the general rule — a workspace route whose module declares no
+ * map is not invalidated by events (e.g. `/welcome`, `/workspace/settings`,
+ * `/workspace/hosts`); nothing beyond the declared maps is invalidated, and
+ * the frame never reloads after `headChanged` — the HEAD reload (M31 `ic35jwy6`) is a
  * project route's.
  */
 export function workspaceRouteInvalidationsFor(kind: WsEvent['kind']): QueryKey[] {

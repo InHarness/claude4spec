@@ -50,11 +50,12 @@ const basePool = {
   ],
 };
 
-/** 2.1.62 (M54): the list read of the Runner hosts card — workspace scope, no project prefix. */
+/** M54: the runner host list read (the frame's Remote runs entry) — workspace scope, no project prefix. */
 const RUNNER_HOSTS_URL = '/api/workspace/runner-hosts?limit=200';
 /** 2.1.142 (M24 `va7hqsxc`): the User card's read — workspace scope, no project prefix. */
 const REMOTE_ACCOUNT_URL = '/api/workspace/remote-account';
-const WORKSPACE_CARDS = ['user-section', 'appearance', 'runner-hosts', 'plugin-pool'];
+/** 2.1.161 (M54 `odphlx9b`): no `#runner-hosts` card — hosts live on `/workspace/hosts`. */
+const WORKSPACE_CARDS = ['user-section', 'appearance', 'plugin-pool'];
 
 const pathOf = (route: unknown): string | undefined => (route as { options?: { path?: string } }).options?.path;
 

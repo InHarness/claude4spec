@@ -5,6 +5,7 @@ import { useWorkspace } from '../../hooks/useWorkspace.js';
 import { PROJECT_TYPE } from '../../lib/api-core.js';
 import { AppBranding } from '../shell/AppBranding.js';
 import { GitRailButton, WORKSPACE_GIT_PATH } from '../git/GitRailButton.js';
+import { HostsRailButton, WORKSPACE_HOSTS_PATH } from '../runner-hosts/HostsRailButton.js';
 
 /** Fixed rail width in px — the rail has no drag handle (M50 `Szyna`). */
 export const TYPE_RAIL_WIDTH = 64;
@@ -44,9 +45,15 @@ export interface RailFooterEntry {
   Component: ComponentType<{ active: boolean }>;
 }
 
-/** The entries of the `Stopka szyny` slot: M28's GIT button (M28 8i5qf0xx „Sloty”). */
+/**
+ * The entries of the `Stopka szyny` slot, in the closed order GIT → Hosts
+ * (M50 `8h2a734u`): M28's GIT button (M28 8i5qf0xx „Sloty”) and M54's Hosts
+ * button (M54 `wzku2ck1` „Sloty”, 2.1.161). An entry whose visibility
+ * condition fails renders nothing, the others keep their order.
+ */
 export const RAIL_FOOTER_ENTRIES: readonly RailFooterEntry[] = [
   { id: 'git', route: WORKSPACE_GIT_PATH, Component: GitRailButton },
+  { id: 'hosts', route: WORKSPACE_HOSTS_PATH, Component: HostsRailButton },
 ];
 
 export interface TypeRailProps {

@@ -44,7 +44,9 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
 
   router.get('/', (req, res, next) => {
     try {
-      // P2: default-limited list (last 20, updated_at DESC). The client paginates
+      // P2: default-limited list (last 20, listedAt DESC — the listing moment
+      // `COALESCE(last_settled_at, created_at)`, ties by id DESC; M05 `arz8g6uj`,
+      // `updated_at` no longer orders it). The client paginates
       // via offset and infers "more" from `data.length === limit`. Default limit
       // applies even when the param is omitted, so the endpoint never dumps all rows.
       const limitRaw = Number(req.query.limit);

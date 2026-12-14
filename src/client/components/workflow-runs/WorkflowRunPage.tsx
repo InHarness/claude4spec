@@ -37,6 +37,7 @@ import {
   WORKFLOW_RUN_DETAIL_PREFIX,
   WORKFLOW_RUNS_LIST_PREFIX,
   WORKFLOW_RUNS_ROOT_ID,
+  WORKSPACE_WORKFLOW_RUNS_PREFIX,
   workflowRunFilePath,
   workflowRunQueryKey,
   workflowRunsApi,
@@ -82,8 +83,8 @@ export function useOpenWorkflowThread(): (threadId: string) => void {
 
 /**
  * "Resume" of an `interrupted` run from the report (`POST /api/workflow-runs`
- * with `{ id }`): invalidates `['workflow-run']` and `['workflow-runs']` right
- * after the route answers, and re-reads the agent panel's thread list (a resume
+ * with `{ id }`): invalidates `['workflow-run']`, `['workflow-runs']` and
+ * (2.1.161) `['workspace-workflow-runs']` right after the route answers, and re-reads the agent panel's thread list (a resume
  * may found the run's workflow thread anew); a refusal is a toast with the
  * route's (English) message.
  */
@@ -103,6 +104,7 @@ export function useResumeWorkflowRun(): { resume: (id: string) => Promise<void>;
       setResuming(null);
       void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUN_DETAIL_PREFIX] });
       void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUNS_LIST_PREFIX] });
+      void qc.invalidateQueries({ queryKey: [...WORKSPACE_WORKFLOW_RUNS_PREFIX] });
     }
   }
   return { resume, resuming };

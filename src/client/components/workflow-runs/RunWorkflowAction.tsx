@@ -4,7 +4,8 @@
  *
  * - `Run workflow…` opens the `workflow-run-place` window with `{ input }`
  *   ({@link useRunWorkflow}). After a local start it invalidates the agent
- *   panel's thread list and the prefix `['workflow-runs']` and opens the run's
+ *   panel's thread list and the prefixes `['workflow-runs']` and
+ *   `['workspace-workflow-runs']` (2.1.161) and opens the run's
  *   workflow thread in the agent panel; after an order of a Remote Run it
  *   shows the dispatch toast with „View” to the Remote Run's page.
  * - The badge of the state of the artifact's last run, local
@@ -27,7 +28,11 @@ import {
   type WorkflowRunListRow,
 } from '../../../shared/workflow-runs.js';
 import type { RunStartedResponse } from '../../../shared/runs.js';
-import { WORKFLOW_RUN_DETAIL_PREFIX, WORKFLOW_RUNS_LIST_PREFIX } from '../../lib/workflow-runs-api.js';
+import {
+  WORKFLOW_RUN_DETAIL_PREFIX,
+  WORKFLOW_RUNS_LIST_PREFIX,
+  WORKSPACE_WORKFLOW_RUNS_PREFIX,
+} from '../../lib/workflow-runs-api.js';
 import { runsApi } from '../../lib/runs-api.js';
 import { openModal, toast } from '../../ui/events.js';
 import { shortRunId, workspaceNavigation, workspaceRunHref } from '../../lib/workspace-shadows.js';
@@ -105,11 +110,17 @@ export function toastRemoteRunOrdered(run: RunStartedResponse): void {
   );
 }
 
+/**
+ * The prefixes a start, an order or a `Cancel` invalidates right after the
+ * route answers; 2.1.161 (M66 `k4f5501k` „Stan”): and
+ * `['workspace-workflow-runs']`, the windows of the chat list's „Workflow runs” tab.
+ */
 function useInvalidateWorkflowRuns(): () => void {
   const qc = useQueryClient();
   return () => {
     void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUNS_LIST_PREFIX] });
     void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUN_DETAIL_PREFIX] });
+    void qc.invalidateQueries({ queryKey: [...WORKSPACE_WORKFLOW_RUNS_PREFIX] });
   };
 }
 

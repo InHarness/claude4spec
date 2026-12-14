@@ -70,11 +70,22 @@ export function configToThinking(cfg: Record<string, unknown>): ChatThinking {
 export type ChatScreen = 'list' | 'thread';
 export const isChatScreen = (v: unknown): v is ChatScreen => v === 'list' || v === 'thread';
 
+/**
+ * 2.1.161 (M53 `dw2o8n3x`, `m7finw6e`): the chosen tab of the thread list screen —
+ * `conversations` or the id of a contributed list tab (`threadKindContributions.ts`).
+ * Persisted, so F5 returns to it. A tab no module contributes any more reads as
+ * `conversations` where the list renders.
+ */
+export const CONVERSATIONS_TAB = 'conversations';
+export type ChatListTab = string;
+
 interface ChatState {
   chatOpen: boolean;
   chatWidth: number;
   /** Which overlay screen is shown; a fresh project starts on the thread list. */
   chatScreen: ChatScreen;
+  /** The chosen tab of the thread list screen; `conversations` by default. */
+  chatListTab: ChatListTab;
   chatThreadId: string | null;
   annotations: Annotation[];
   /** Global model choice; `null` = the server's default (from `GET /api/chat/config`). */
@@ -95,6 +106,8 @@ interface ChatState {
   setChatThreadId(id: string | null): void;
   /** Shows the thread list; keeps `chatThreadId`, by which the list marks the active row. */
   openThreadList(): void;
+  /** Picks a tab of the thread list screen (`conversations` or a contributed tab's id). */
+  setChatListTab(tab: ChatListTab): void;
   /**
    * 0.2.110 M53/M50 — open the overlay on a fresh thread seeded with `prompt`
    * (auto-submitted when `autoSubmit`). See `chat/startSeededThread.ts`.
@@ -122,6 +135,7 @@ export const useChatStore = create<ChatState>()(
       chatOpen: false,
       chatWidth: 420,
       chatScreen: 'list',
+      chatListTab: CONVERSATIONS_TAB,
       chatThreadId: null,
       annotations: [],
       model: null,
@@ -140,6 +154,7 @@ export const useChatStore = create<ChatState>()(
         }),
       setChatThreadId: (id) => set({ chatThreadId: id, chatScreen: 'thread' }),
       openThreadList: () => set({ chatScreen: 'list' }),
+      setChatListTab: (tab) => set({ chatListTab: tab }),
       startSeededThread: (prompt, opts = {}) => {
         set({ chatThreadId: null, chatScreen: 'thread', chatOpen: true });
         requestChatPrefill({ prompt, autoSend: opts.autoSubmit ?? false });
@@ -169,7 +184,7 @@ export const useChatStore = create<ChatState>()(
     }),
     {
       name: projectKey('c4s:m05:chat-store'),
-      version: 6,
+      version: 7,
       // v2/v3: retired alias remaps. v4 (0.2.108): the client no longer holds a list
       // of models at all, so there is nothing to remap AGAINST here. A persisted alias
       // is kept as-is; `<ChatOverlay />` swaps an alias the server no longer lists for
@@ -179,18 +194,22 @@ export const useChatStore = create<ChatState>()(
       // `defaultEffort`); anything that is not a level becomes `null`.
       // v6 (2.1.145): `chatScreen` is persisted; an older value without it opens the
       // thread screen when it has a `chatThreadId`, else the thread list.
+      // v7 (2.1.161): `chatListTab` is persisted; an older value without it opens
+      // the `conversations` tab.
       migrate: (persisted) => {
         const s = (persisted ?? {}) as Partial<ChatState>;
         if (typeof s.model !== 'string') s.model = null;
         if (!isChatThinking(s.thinking)) s.thinking = null;
         if (typeof s.chatThreadId !== 'string') s.chatThreadId = null;
         if (!isChatScreen(s.chatScreen)) s.chatScreen = s.chatThreadId ? 'thread' : 'list';
+        if (typeof s.chatListTab !== 'string' || s.chatListTab === '') s.chatListTab = CONVERSATIONS_TAB;
         return s as ChatState;
       },
       partialize: (s) => ({
         chatOpen: s.chatOpen,
         chatWidth: s.chatWidth,
         chatScreen: s.chatScreen,
+        chatListTab: s.chatListTab,
         chatThreadId: s.chatThreadId,
         model: s.model,
         thinking: s.thinking,

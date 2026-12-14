@@ -44,6 +44,10 @@ import { RunnerHostStore, runnerHostRecordsOf } from './runner-hosts/host-record
 import { RunnerHostSupervisor } from './runner-hosts/supervisor.js';
 import { runnerHostsRouter } from './routes/runner-hosts.js';
 import { NO_REPOSITORY_RUN_GIT, workspaceRunsRouter } from './routes/workspace-runs.js';
+import { readRunsInContext, readRunsWithoutContext, workspaceWorkflowRunsRouter } from './routes/workspace-workflow-runs.js';
+import { listRuns, type RunListDeps } from './runs/run-list.js';
+import { workflowRunsRoot } from './workflows/run-file.js';
+import { SYSTEM_ROOTS } from '../shared/root-kinds.js';
 import { remoteRunRegistry } from './runs/remote-run-registry.js';
 import { openWorkspaceDb } from './db/workspace-db.js';
 import { gitRouter, gitShadowsRouter, reloadProjectsOfRepo, workspaceRepoRootOf } from './routes/git.js';
@@ -649,16 +653,17 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // once per process. The repository is the first built project's (every
   // project of the repository sees the same shadows); none built, no repository.
   const workspaceRunsRegistry = remoteRunRegistry(() => openWorkspaceDb(registry.getWorkspace(workspace.name) ?? workspace));
+  const workspaceRunListDeps = (): RunListDeps => ({
+    workspace: () => registry.getWorkspace(workspace.name) ?? workspace,
+    git: liveGitServices()[0] ?? NO_REPOSITORY_RUN_GIT,
+    hosts: () => runSources.hosts(),
+    registry: () => workspaceRunsRegistry,
+    hostRecords: () => runnerHosts.list().map((view) => view.record),
+  });
   app.use(
     '/api/workspace/runs',
     workspaceRunsRouter(
-      () => ({
-        workspace: () => registry.getWorkspace(workspace.name) ?? workspace,
-        git: liveGitServices()[0] ?? NO_REPOSITORY_RUN_GIT,
-        hosts: () => runSources.hosts(),
-        registry: () => workspaceRunsRegistry,
-        hostRecords: () => runnerHosts.list().map((view) => view.record),
-      }),
+      workspaceRunListDeps,
       // 2.1.149 (M55 `7afo6tc0`): the continuation of an interrupted Remote Run runs
       // `run_remote` over the first built project's repository (every project of the
       // repository sees the same shadows); the child's project comes from the parent's `task`.
@@ -670,6 +675,29 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
         return null;
       },
     ),
+  );
+  // M66 L4 `zr4pu38c`, L10 `stke4n4t` (2.1.161): the workspace's workflow runs —
+  // local runs of every project, each read in its own context (a project with
+  // no built context: its system root, without the loop lock and threads), and
+  // the Remote Runs of `list_runs`, read in process; no project prefix, mounted
+  // once per process beside the Remote Run list; nothing kept between requests.
+  app.use(
+    '/api/workspace/workflow-runs',
+    workspaceWorkflowRunsRouter({
+      projects: () =>
+        (registry.getWorkspace(workspace.name) ?? workspace).projects.map((p) => ({
+          projectId: p.id,
+          projectName: readPeerConfigSummary(p.cwd).name ?? p.id,
+          readRuns: async () => {
+            const live = cache.getLive(p.id);
+            if (live) return live.workflowRunsSource ? readRunsInContext(live.workflowRunsSource) : null;
+            const runsRoot = workflowRunsRoot(p.cwd, { byKind: (kind) => SYSTEM_ROOTS.filter((r) => r.kind === kind) });
+            return runsRoot ? readRunsWithoutContext(runsRoot) : null;
+          },
+        })),
+      listRemoteRuns: async (input) => (await listRuns(workspaceRunListDeps(), input)).runs,
+      log: (message, err) => console.warn(`[workflow] ${message}`, err ?? ''),
+    }),
   );
   // M28 L4 `3buwjux7` (2.1.121): the shadow list of one repository — no project
   // prefix, mounted once per process; `?repoRoot=` names the repository. The

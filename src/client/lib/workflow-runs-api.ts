@@ -10,6 +10,7 @@ import {
   type WorkflowRunStopResponse,
   type WorkflowRunsListResponse,
 } from '../../shared/workflow-runs.js';
+import type { WorkflowRunRow } from '../../shared/entities.js';
 import { systemRootId } from '../../shared/root-kinds.js';
 import { rootKindOf } from './root-kind.js';
 
@@ -118,6 +119,70 @@ export const workflowRunsApi = {
   },
 };
 
+/**
+ * 2.1.161 (M66 L5 `k4f5501k` „Stan”, endpoint `get-api-workspace-workflow-runs`)
+ * — the windows of the „Workflow runs” tab of the chat list screen: the
+ * workflow runs of the whole workspace, local runs and Remote Runs in one row
+ * shape ({@link WorkflowRunRow}), newest first. A WORKSPACE route: plain
+ * `fetch`, never the project prefix.
+ *
+ * Key `['workspace-workflow-runs', { beforeLocal, beforeRun }]`; the first
+ * window has neither cursor. „Load older” reads the next window with the
+ * cursors computed from the loaded windows ({@link nextWorkspaceWorkflowRunsCursor}).
+ */
+export const WORKSPACE_WORKFLOW_RUNS_PREFIX = ['workspace-workflow-runs'] as const;
+
+/** The two cursors of one window; an absent cursor is not sent. */
+export interface WorkspaceWorkflowRunsCursor {
+  /** `<createdAt>,<projectId>,<id>` of the oldest local run loaded. */
+  beforeLocal?: string;
+  /** The runId of the oldest Remote Run loaded. */
+  beforeRun?: string;
+}
+
+/** The window size the route answers without `limit`; a shorter window is the end of the list. */
+export const WORKSPACE_WORKFLOW_RUNS_WINDOW = 50;
+
+export function workspaceWorkflowRunsKey(cursor: WorkspaceWorkflowRunsCursor = {}) {
+  return ['workspace-workflow-runs', { beforeLocal: cursor.beforeLocal, beforeRun: cursor.beforeRun }] as const;
+}
+
+/** The address of one window read. */
+export function workspaceWorkflowRunsUrl(cursor: WorkspaceWorkflowRunsCursor = {}): string {
+  const params = new URLSearchParams();
+  if (cursor.beforeLocal) params.set('beforeLocal', cursor.beforeLocal);
+  if (cursor.beforeRun) params.set('beforeRun', cursor.beforeRun);
+  const qs = params.toString();
+  return qs ? `/api/workspace/workflow-runs?${qs}` : '/api/workspace/workflow-runs';
+}
+
+/** The `beforeLocal` cursor of a local row: `<createdAt>,<projectId>,<id>`. */
+export function workspaceWorkflowRunLocalCursor(row: Pick<WorkflowRunRow, 'createdAt' | 'projectId' | 'id'>): string {
+  return `${row.createdAt},${row.projectId},${row.id}`;
+}
+
+/**
+ * The cursors of the next window from the loaded rows (newest first, windows in
+ * order): `beforeLocal` from the last local row, `beforeRun` from the last
+ * Remote Run. A source with no loaded row keeps no cursor — its rows are all
+ * older than the loaded ones, so the next window reads them from the start.
+ */
+export function nextWorkspaceWorkflowRunsCursor(rows: readonly WorkflowRunRow[]): WorkspaceWorkflowRunsCursor {
+  const out: WorkspaceWorkflowRunsCursor = {};
+  for (const row of rows) {
+    if (row.where.kind === 'local') out.beforeLocal = workspaceWorkflowRunLocalCursor(row);
+    else out.beforeRun = row.id;
+  }
+  return out;
+}
+
+export const workspaceWorkflowRunsApi = {
+  /** `GET /api/workspace/workflow-runs` — `200 { data }`; a bad cursor is an `ApiError` `INVALID_ARGS`. */
+  async list(cursor: WorkspaceWorkflowRunsCursor = {}): Promise<WorkflowRunRow[]> {
+    return (await unwrap<WorkflowRunRow[] | undefined>(await fetch(workspaceWorkflowRunsUrl(cursor)))) ?? [];
+  },
+};
+
 /** The run row of a workflow thread: the list row whose `threadId` is the thread's id. */
 export function workflowRunRowOfThread<T extends { threadId?: string }>(
   rows: readonly T[] | undefined,
@@ -149,9 +214,11 @@ export function useWorkflowRunLocks() {
  * 2.1.139 (M17 L5 m17ui001): and `['workflow-run-locks']` — only a speed-up of
  * the create-release window's prompt; the transition `running → interrupted`
  * writes no run file, so the refusal and its re-read keep the prompt right.
+ * 2.1.161 (M66 L5 `k4f5501k` „Stan”): and `['workspace-workflow-runs']` — the
+ * windows of the chat list's „Workflow runs” tab hold this project's runs too.
  */
 export function workflowRunInvalidationFor(event: { kind: string; rootId?: unknown }): ReadonlyArray<readonly string[]> {
   if (event.kind !== 'file:changed' || typeof event.rootId !== 'string') return [];
   if (rootKindOf(event.rootId) !== WORKFLOW_RUNS_KIND) return [];
-  return [WORKFLOW_RUN_DETAIL_PREFIX, WORKFLOW_RUNS_LIST_PREFIX, WORKFLOW_RUN_LOCKS_KEY];
+  return [WORKFLOW_RUN_DETAIL_PREFIX, WORKFLOW_RUNS_LIST_PREFIX, WORKSPACE_WORKFLOW_RUNS_PREFIX, WORKFLOW_RUN_LOCKS_KEY];
 }

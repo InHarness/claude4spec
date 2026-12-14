@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Dialog } from '../../host-ui-kit/overlay/Dialog.js';
 import { workspaceRunsApi } from '../../lib/workspace-runs-api.js';
-import { WORKFLOW_RUNS_LIST_PREFIX } from '../../lib/workflow-runs-api.js';
+import { WORKFLOW_RUNS_LIST_PREFIX, WORKSPACE_WORKFLOW_RUNS_PREFIX } from '../../lib/workflow-runs-api.js';
 import { toast } from '../events.js';
 import type { ModalFormProps } from '../ModalHost.js';
 
@@ -38,7 +38,8 @@ function refusalMessage(error: unknown): string {
  * opened by Cancel on a row of `/workspace/runs` in `queued`, `preparing` or
  * `running`. Payload `{ runId, state, hostLabel }`. „Cancel run” sends
  * `POST /api/workspace/runs/:runId/cancel` itself; on success it invalidates
- * `['remote-runs']` and `['workflow-runs']`, tells with a toast that the stop
+ * `['remote-runs']`, `['workflow-runs']` and (2.1.161, M55 `odxso9ah`)
+ * `['workspace-workflow-runs']`, tells with a toast that the stop
  * was requested (the Remote Run still `running`) or done, and answers the
  * window with the route's answer. A refusal is a toast with the route's
  * message and closes the window unanswered.
@@ -55,6 +56,7 @@ export function RemoteRunCancel({ request, onClose }: ModalFormProps<'remote-run
       const answer = await workspaceRunsApi.cancel(runId);
       void qc.invalidateQueries({ queryKey: [...REMOTE_RUNS_PREFIX] });
       void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUNS_LIST_PREFIX] });
+      void qc.invalidateQueries({ queryKey: [...WORKSPACE_WORKFLOW_RUNS_PREFIX] });
       if (answer.state === 'running') toast.success(REMOTE_RUN_STOP_REQUESTED);
       else toast.success(REMOTE_RUN_CANCELLED);
       onClose(answer);

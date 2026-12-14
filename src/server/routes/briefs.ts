@@ -88,8 +88,10 @@ export function briefsRouter(briefs: BriefService, chat: ChatService): Router {
         });
         // Odpowiedz to pelny `BriefResponse` — ten sam ksztalt co detal briefu,
         // plus `threads`. Watek zalozony wyzej jest top-level, wiec konsument
-        // (m.in. `runAgent` create-mode) bierze go jako `threads[0].id`; osobne
-        // pole na id watku nie istnieje.
+        // (okno tworzenia briefu w interfejsie) bierze go jako `threads[0].id`;
+        // osobne pole na id watku nie istnieje. `c4s create-brief` bierze z
+        // odpowiedzi tylko `path` i `hash`; `runAgent` briefu nie zaklada
+        // (2.1.151), wiec tej trasy nie wola.
         const brief = await briefs.getBrief(briefPath);
         const listed = chat.listThreadsByArtifact({
           threadColumn: artifactEntry('brief').binding.threadColumn as ArtifactThreadColumn,

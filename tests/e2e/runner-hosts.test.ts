@@ -4,8 +4,9 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { RunnerHostStub } from '../helpers/runner-host-stub.js';
 
 /**
- * E2E: the `#runner-hosts` card of the workspace settings page (2.1.62, M54 L5
- * `wzku2ck1`, L17 `cx6b7xjn` / `eqge2a8m`).
+ * E2E: the workspace page `/workspace/hosts` (2.1.161, M54 L5 `wzku2ck1`,
+ * ui-view `workspace-hosts`). 2.1.161 (`odphlx9b`): the former `#runner-hosts`
+ * settings card is gone, and with it its two acceptance criteria.
  *
  * Runs against a LIVE app pointed at by `C4S_E2E_BASE_URL` (normally an
  * env-runner environment built from the branch under test); skips otherwise.
@@ -16,14 +17,14 @@ import { RunnerHostStub } from '../helpers/runner-host-stub.js';
  * `http://<C4S_E2E_RUNNER_STUB_HOST>:<port>`, loopback by default (the test and
  * the app share a machine). The hosts are added through the real
  * `/api/workspace/runner-hosts`, so the app's supervisor really connects; what
- * the card shows is read in a real browser. Every host added is removed after
+ * the page shows is read in a real browser. Every host added is removed after
  * the suite.
  */
 const BASE = process.env.C4S_E2E_BASE_URL?.replace(/\/$/, '');
 const STUB_HOST = process.env.C4S_E2E_RUNNER_STUB_HOST ?? '127.0.0.1';
 const API = `${BASE}/api/workspace/runner-hosts`;
 
-/** The card polls every 5 s; a status change must show within a few polls. */
+/** The page polls every 5 s; a status change must show within a few polls. */
 const SEEN_WITHIN_MS = 20_000;
 
 interface HostDto {
@@ -32,10 +33,9 @@ interface HostDto {
   binding: { hostId: string; hostName: string } | null;
 }
 
-describe.skipIf(!BASE)('workspace settings — Runner hosts card (2.1.62, M54)', () => {
+describe.skipIf(!BASE)('workspace hosts page — /workspace/hosts (2.1.161, M54)', () => {
   let browser: Browser;
   let page: Page;
-  let projectId: string;
   const stubs: RunnerHostStub[] = [];
   const hostIds: string[] = [];
 
@@ -67,17 +67,16 @@ describe.skipIf(!BASE)('workspace settings — Runner hosts card (2.1.62, M54)',
   const row = (id: string) => page.locator(`[data-testid="runner-host-row"][data-host-id="${id}"]`);
   const statusOf = (id: string) => row(id).locator('[data-testid="runner-host-status"]').textContent();
 
-  async function openWorkspaceSettings(): Promise<void> {
-    await page.goto(`${BASE}/workspace/settings#runner-hosts`, { waitUntil: 'load' });
-    await expect.poll(() => page.locator('#runner-hosts [data-testid="runner-hosts"]').count(), { timeout: 15_000 }).toBe(1);
+  async function openWorkspaceHosts(): Promise<void> {
+    await page.goto(`${BASE}/workspace/hosts`, { waitUntil: 'load' });
+    await expect.poll(() => page.locator('[data-testid="workspace-hosts"]').count(), { timeout: 15_000 }).toBe(1);
   }
 
   beforeAll(async () => {
     const ws = (await (await fetch(`${BASE}/api/workspace`)).json()) as { projects: Array<{ id: string }> };
     const project = ws.projects[0];
     if (!project) throw new Error('no project registered in the environment');
-    projectId = project.id;
-    await fetch(`${BASE}/api/projects/${projectId}/config`, {
+    await fetch(`${BASE}/api/projects/${project.id}/config`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ onboardingCompleted: true }),
@@ -92,43 +91,11 @@ describe.skipIf(!BASE)('workspace settings — Runner hosts card (2.1.62, M54)',
     await browser?.close();
   });
 
-  it('[ac:ac-karta-runner-hosts-renderuje-sie-na-w] the #runner-hosts card renders on /workspace/settings', async () => {
-    await openWorkspaceSettings();
-    const card = page.locator('section#runner-hosts');
-    expect(await card.count()).toBe(1);
-    expect(await card.getByRole('heading', { name: 'Runner hosts' }).count()).toBe(1);
-    expect(await card.locator('[data-testid="runner-hosts-note"]').textContent()).toBe(
-      'Tokens sent to http:// addresses travel unencrypted.',
-    );
-    // Integrations stands between Account (Appearance) and Plugins (Plugin pool).
-    const order = await page.evaluate(() => [...document.querySelectorAll('section[id]')].map((s) => s.id));
-    expect(order.indexOf('appearance')).toBeLessThan(order.indexOf('runner-hosts'));
-    expect(order.indexOf('runner-hosts')).toBeLessThan(order.indexOf('plugin-pool'));
-  });
-
-  it('[ac:ac-karta-runner-hosts-nie-renderuje-sie] the #runner-hosts card does not render on the project /settings', async () => {
-    const asked: string[] = [];
-    const onRequest = (r: { url(): string }) => {
-      if (r.url().includes('/runner-hosts')) asked.push(r.url());
-    };
-    page.on('request', onRequest);
-    try {
-      await page.goto(`${BASE}/p/${projectId}/settings`, { waitUntil: 'load' });
-      // The project page is up: its own cards are there.
-      await expect.poll(() => page.locator('section#about').count(), { timeout: 15_000 }).toBe(1);
-      expect(await page.locator('#runner-hosts').count()).toBe(0);
-      expect(await page.getByRole('heading', { name: 'Runner hosts' }).count()).toBe(0);
-      expect(asked).toEqual([]);
-    } finally {
-      page.off('request', onRequest);
-    }
-  });
-
   it('[ac:ac-token-w-liscie-jest-maskowany-last4] the token in the list is masked as ••••<last4>', async () => {
     const stub = await startStub();
     const token = tokenEndingWith('Wq7z');
     const host = await addHost(stub, token, 'masked box');
-    await openWorkspaceSettings();
+    await openWorkspaceHosts();
     await expect.poll(() => row(host.id).count(), { timeout: SEEN_WITHIN_MS }).toBe(1);
     expect(await row(host.id).locator('[data-testid="runner-host-token"]').textContent()).toBe('••••Wq7z');
     // The token itself is nowhere on the page.
@@ -142,7 +109,7 @@ describe.skipIf(!BASE)('workspace settings — Runner hosts card (2.1.62, M54)',
     stub.hostInfo = { ...stub.hostInfo, hostId: 'h_e2e_first', name: 'e2e-first' };
     const host = await addHost(stub, tokenEndingWith('b1nd'));
     expect(host.status).toBe('connected');
-    await openWorkspaceSettings();
+    await openWorkspaceHosts();
     const bind = row(host.id).getByRole('button', { name: 'Bind to this host' });
 
     await expect.poll(() => statusOf(host.id), { timeout: SEEN_WITHIN_MS }).toBe('Connected');
@@ -173,7 +140,7 @@ describe.skipIf(!BASE)('workspace settings — Runner hosts card (2.1.62, M54)',
     const stub = await startStub();
     const host = await addHost(stub, tokenEndingWith('rst1'));
     expect(host.status).toBe('connected');
-    await openWorkspaceSettings();
+    await openWorkspaceHosts();
     const marker = row(host.id).locator('[data-testid="runner-host-restarted"]');
     await expect.poll(() => statusOf(host.id), { timeout: SEEN_WITHIN_MS }).toBe('Connected');
     expect(await marker.count()).toBe(0);
@@ -193,7 +160,7 @@ describe.skipIf(!BASE)('workspace settings — Runner hosts card (2.1.62, M54)',
     stub.acceptedToken = tokenEndingWith('othr');
     const host = await addHost(stub, tokenEndingWith('rjct'));
     expect(host.status).toBe('token-rejected');
-    await openWorkspaceSettings();
+    await openWorkspaceHosts();
     await expect.poll(() => statusOf(host.id), { timeout: SEEN_WITHIN_MS }).toBe('Token rejected');
     expect(await row(host.id).locator('[data-testid="runner-host-token-rejected-hint"]').textContent()).toBe(
       'The runner rejected the token, or cannot read its token store. Fix it on the host, then use Test connection.',
@@ -204,11 +171,11 @@ describe.skipIf(!BASE)('workspace settings — Runner hosts card (2.1.62, M54)',
     expect(await row(ok.id).locator('[data-testid="runner-host-token-rejected-hint"]').count()).toBe(0);
   });
 
-  it('[ac:ac-status-w-karcie-zmienia-sie-bez-przel] the status in the card changes without reloading the page', async () => {
+  it('[ac:ac-status-w-karcie-zmienia-sie-bez-przel] the status on the page changes without reloading it', async () => {
     const stub = await startStub();
     const host = await addHost(stub, tokenEndingWith('live'));
     expect(host.status).toBe('connected');
-    await openWorkspaceSettings();
+    await openWorkspaceHosts();
     await expect.poll(() => statusOf(host.id), { timeout: SEEN_WITHIN_MS }).toBe('Connected');
 
     // A marker that a reload would wipe, and a count of top-frame navigations.
