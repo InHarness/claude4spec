@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.169] - 2026-12-14
+
+Covers 2.1.159–2.1.169: the intermediate versions were never published to npm.
+
+### Added
+
+- **Multiple code roots.** Every `roots[]` entry has a required `kind` (`pages` or `sources`), and a project can hold several `sources` roots. Code tools (`get_code_file`, `list_code_tree`, `search_code`, history, and write/move/delete) take a required `rootId`. Search results are grouped by root. The Directories card has one accordion per code root and a Roots element. Shadows classify and preview files by root.
+- **Cross-project reads.** Seven reference tools and six entity tools take an optional `project` parameter, and so do both c4s-reader MCP mounts. A new project-addressing admission step returns `PROJECT_*` codes. spec-explore and `ask` get rules for reading across projects.
+- **Workflow runs in the chat list.** The thread list has tabs, including Workflow runs, backed by the new `GET /api/workspace/workflow-runs`. That endpoint merges local runs and Remote Runs.
+- **Runner hosts page.** Runner hosts moved from the settings card to `/workspace/hosts`. A Hosts button in the rail footer shows the combined host state.
+- **Infinite `/plans` list** with a run badge (the latest run that started) and Cancel. `list_plans` is paged (`applied`, `limit`, `offset`, `total`, `hasMore`).
+- `brief-implementation`: a remedy loop after an `incomplete` audit verdict (`auditRounds`), and a `followUp` node that writes a follow-up brief and marks the brief implemented.
+- The artifacts list route accepts declared `search`/`order` parameters and rejects undeclared ones with 400.
+
+### Changed
+
+- **Soft file-scope enforcement only.** `claude_sandbox` is no longer enabled. `SANDBOX_REQUIRED` gates are removed, along with `pathScopeStrength` and `hardSandboxRequired`. Settings show a soft-enforcement badge.
+- The chat thread list is sorted by `listedAt` and grouped by date and by artifact. Each row has one leading status icon. An unread thread scrolls to the start of the last agent text block.
+- The `<project/>` prompt block has a `codeRoots` attribute, and the code-mode templates use it.
+
+### Fixed
+
+- Timestamps in the chat overlay thread list no longer wrap.
+
 ## [2.1.158] - 2026-12-13
 
 Covers 2.1.131–2.1.158: the intermediate versions were never published to npm.
@@ -690,4 +714,5 @@ Initial public release.
 [2.1.111]: https://github.com/InHarness/claude4spec/compare/v2.1.88...v2.1.111
 [2.1.125]: https://github.com/InHarness/claude4spec/compare/v2.1.111...v2.1.125
 [2.1.130]: https://github.com/InHarness/claude4spec/compare/v2.1.125...v2.1.130
+[2.1.169]: https://github.com/InHarness/claude4spec/compare/v2.1.158...v2.1.169
 [2.1.158]: https://github.com/InHarness/claude4spec/compare/v2.1.130...v2.1.158
