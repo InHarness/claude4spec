@@ -26,8 +26,9 @@ export const CODEBASE_CHAT_COMPOSITION: readonly CompositionEntry[] = [
   // 1. First, the same rule as in the default composition. It also carries the
   //    agent's role, because this frame has no identity block.
   { block: 'interaction_context' },
-  // 2. Without the `roots` attribute: the page spaces come in a scope block of
-  //    their own (position nine), so the attribute would be their second source.
+  // 2. With `codeRoots` (the code roots the code reads address), without the
+  //    `roots` attribute: the page spaces come in a scope block of their own
+  //    (position nine), so the attribute would be their second source.
   { block: 'project', options: { roots: false } },
   // 3. The same block as in the `code_reader` recipe, right behind the identity.
   { block: 'project_type' },

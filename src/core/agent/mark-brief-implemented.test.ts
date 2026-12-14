@@ -14,6 +14,7 @@ const VALID_CONFIG = {
       id: 'pages',
       name: 'Pages',
       dir: 'pages',
+      kind: 'pages',
       builtin: true,
     },
   ],

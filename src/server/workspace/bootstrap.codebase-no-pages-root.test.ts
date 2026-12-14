@@ -1,11 +1,11 @@
 /**
  * 2.1.89 (M61 `9uti5l4s` «Projekt tego typu nie ma stron», `2zv0u219`; M50
- * page-tree slot) — a Codebase project has no user root: its `config.json`
- * gets no `roots[]` (not at activation, not by the v4 migration on a later
- * activation), a missing `roots[]` is no pending migration, no `pages/`
- * directory is created, and its root registry carries no root of kind `pages`
- * — the loader's default base root never reaches it. A `spec` project keeps
- * its base root unchanged (control).
+ * page-tree slot) — a Codebase project has no root of kind `pages`: no `pages/`
+ * directory is created, and its root registry carries no root of kind `pages`.
+ * 2.1.169 (M01 `v878dqht`): its `config.json` gets the code root
+ * `{ id: code, name: Code, dir: ., kind: sources }` at activation, which a later
+ * activation leaves as it is (no migration pending). A `spec` project keeps its
+ * base root unchanged (control).
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -34,34 +34,34 @@ describe('a Codebase project has no `pages` root (2.1.89)', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('[section:2zv0u219] re-activating a Codebase project whose `config.json` has no `roots` leaves the file without `roots`; no migration is pending', () => {
+  it('[section:2zv0u219] re-activating a Codebase project leaves its `roots` — the one code root — as they are; no migration is pending', () => {
     const registry = new WorkspaceRegistry(dir);
     const ws = registry.selectOrCreate({ name: 'default' });
     activateProjectDir(registry, ws, cwd, { inputType: 'codebase' });
-    expect('roots' in rawConfig(cwd)).toBe(false);
+    const codeRoot = { id: 'code', name: 'Code', dir: '.', kind: 'sources' };
+    expect(rawConfig(cwd).roots).toEqual([codeRoot]);
     expect(configMigrationPending(cwd, { pages: false })).toBe(false);
 
     activateProjectDir(registry, ws, cwd, {});
     const raw = rawConfig(cwd);
-    expect('roots' in raw).toBe(false);
+    expect(raw.roots).toEqual([codeRoot]);
     expect(raw.projectType).toBe('codebase');
     expect(configMigrationPending(cwd, { pages: false })).toBe(false);
-    // Without the type's answer the same file reads as a pages project's pending synthesis.
-    expect(configMigrationPending(cwd)).toBe(true);
     expect(fs.existsSync(path.join(cwd, 'pages'))).toBe(false);
   });
 
-  it('[section:9uti5l4s] the registry of a Codebase project carries no root of kind `pages` — only the system roots and `sources`', () => {
+  it('[section:9uti5l4s] the registry of a Codebase project carries no root of kind `pages` — only the system roots and the code root of kind `sources`', () => {
     const registry = new WorkspaceRegistry(dir);
     const ws = registry.selectOrCreate({ name: 'default' });
     activateProjectDir(registry, ws, cwd, { inputType: 'codebase' });
     const capabilities = new Set(CODEBASE_PROJECT_TYPE.capabilities);
-    // The loader still fills its default base root in…
-    expect(readConfig(cwd).roots.map((r) => r.id)).toEqual(['pages']);
-    // …which the gate keeps out of the registry.
+    // 2.1.169: the file holds the code root only — no base root of kind `pages`.
+    expect(readConfig(cwd).roots.map((r) => [r.id, r.kind])).toEqual([['code', 'sources']]);
     const roots = new RootRegistry(userRootsFor(readConfig(cwd).roots, capabilities), { capabilities }).list();
     expect(roots.filter((r) => r.kind === 'pages')).toEqual([]);
-    expect(roots.map((r) => r.id)).toContain('sources');
+    // 2.1.169 (M02 `l13model0`): the code root is the `roots[]` entry, of the kind its `kind` names.
+    expect(roots.filter((r) => r.kind === 'sources').map((r) => [r.id, r.dir])).toEqual([['code', '.']]);
+    expect(roots.map((r) => r.id)).not.toContain('sources');
   });
 
   it('control: a Specification project keeps its base `pages` root in the file and the registry', () => {

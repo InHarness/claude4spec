@@ -122,7 +122,7 @@ describe('[entity:home-redirect-empty-state] route / — empty tree state', () =
 
   it('[ac:ac-wejscie-na-przy-pustym-drzewie-stron] entering / with an empty page tree renders the EmptyState with the "Create your first page" CTA', () => {
     // An empty tree — no remembered page, nothing in the base root — resolves to no landing target…
-    const roots = [{ id: 'pages', name: 'pages', dir: 'pages', builtin: true }] as never;
+    const roots = [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }] as never;
     expect(resolveLandingTarget({ lastPage: null, roots, pagesTree: [], lastPageTree: [] })).toBeNull();
     // …even when a stale remembered page points into it.
     expect(

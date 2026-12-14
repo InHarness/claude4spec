@@ -28,6 +28,7 @@ import { toolError, toolFailure, toolSuccess } from '../operations/envelope.js';
 import { CATALOG, type OperationDeclaration } from '../operations/catalog.js';
 import { registerCoreOperations } from '../operations/core-operations.js';
 import { CodeRootError, type CodeRootReader } from '../code-root/code-root-reader.js';
+import { CodeRoots } from '../code-root/code-roots.js';
 import {
   CODE_TOOLS_SERVER,
   GET_CODE_BLAME_DESCRIPTION,
@@ -66,7 +67,19 @@ export const CODE_ROOT_CAPABILITY = CODE_ROOT_CAPABILITY_NAME;
 const READ_ONLY = { readOnlyHint: true } as const;
 
 export interface CodeToolsOptions {
+  /**
+   * The reader of `list_code_refs` (the repository is one per project): the
+   * first code root.
+   */
   reader: CodeRootReader;
+  /**
+   * 2.1.169 (M62 `bo0doz5l`, `56jbdmmg`, `dntcorie`): every code root of the
+   * project, by `rootId` — the file operations and blame resolve their root
+   * here (missing `rootId` → INVALID_ARGUMENT, a root outside the `sources`
+   * roots → ROOT_NOT_FOUND); search and the history reads take an optional
+   * `rootId` and group their answer by root. Omitted: the one root of `reader`.
+   */
+  roots?: CodeRoots;
   projectId: string | null;
   /**
    * 2.1.95 (M64 `ygpbjnpf`): the sources of the reads over the code
@@ -101,33 +114,52 @@ interface CodeToolAdapter {
   call: (opts: CodeToolsOptions, args: Record<string, unknown>) => Promise<unknown>;
 }
 
+/** The code roots of the call: the declared set, or the one root of `reader`. */
+const rootsOf = (o: CodeToolsOptions): CodeRoots => o.roots ?? new CodeRoots([o.reader]);
+
+/** Split `rootId` off the wire arguments of a file operation addressed by `(rootId, path)`. */
+function byRoot(o: CodeToolsOptions, a: Record<string, unknown>): { reader: CodeRootReader; rest: Record<string, unknown> } {
+  const { rootId, ...rest } = a;
+  return { reader: rootsOf(o).resolve(rootId), rest };
+}
+
 // The wire arguments are already validated against the tool's schema.
 const ADAPTERS: Record<string, CodeToolAdapter> = {
+  // 2.1.169 (M62 `bo0doz5l`): the file is addressed by `(rootId, path)`.
   list_code_tree: {
     description: LIST_CODE_TREE_DESCRIPTION,
-    call: (o, a) => o.reader.listTree(a as { path?: string; limit?: number; offset?: number }),
+    call: (o, a) => {
+      const { reader, rest } = byRoot(o, a);
+      return reader.listTree(rest as { path?: string; limit?: number; offset?: number });
+    },
   },
   get_code_file: {
     description: GET_CODE_FILE_DESCRIPTION,
-    call: (o, a) => o.reader.getFile(a as { path: string; ref?: string; startLine?: number; endLine?: number }),
+    call: (o, a) => {
+      const { reader, rest } = byRoot(o, a);
+      return reader.getFile(rest as { path: string; ref?: string; startLine?: number; endLine?: number });
+    },
   },
+  // 2.1.169 (M62 `56jbdmmg`): an optional `rootId`; the answer grouped by code root.
   search_code: {
     description: SEARCH_CODE_DESCRIPTION,
-    call: (o, a) => o.reader.search(a as { pattern: string; pathPrefix?: string; limit?: number; offset?: number }),
+    call: (o, a) =>
+      rootsOf(o).search(a as { pattern: string; rootId?: string; pathPrefix?: string; limit?: number; offset?: number }),
   },
   list_code_refs: { description: LIST_CODE_REFS_DESCRIPTION, call: (o) => o.reader.listRefs() },
   list_code_commits: {
     description: LIST_CODE_COMMITS_DESCRIPTION,
-    call: (o, a) => o.reader.listCommits(a as { range?: string; path?: string; limit?: number }),
+    call: (o, a) => rootsOf(o).listCommits(a as { range?: string; rootId?: string; path?: string; limit?: number }),
   },
-  get_code_commit: { description: GET_CODE_COMMIT_DESCRIPTION, call: (o, a) => o.reader.getCommit(a as { sha: string }) },
+  get_code_commit: { description: GET_CODE_COMMIT_DESCRIPTION, call: (o, a) => rootsOf(o).getCommit(a as { sha: string }) },
   get_code_blame: {
     description: GET_CODE_BLAME_DESCRIPTION,
-    call: (o, a) => o.reader.getBlame(a as { path: string; ref?: string; startLine: number; endLine: number }),
+    call: (o, a) =>
+      rootsOf(o).getBlame(a as { rootId: string; path: string; ref?: string; startLine: number; endLine: number }),
   },
   get_code_diff: {
     description: GET_CODE_DIFF_DESCRIPTION,
-    call: (o, a) => o.reader.getDiff(a as { from: string; to: string; path?: string }),
+    call: (o, a) => rootsOf(o).getDiff(a as { from: string; to: string; rootId?: string; path?: string }),
   },
   // 2.1.95 (M64 `ygpbjnpf`): the reads of the declared specification projects;
   // 2.1.121: released states only, the scope first.

@@ -41,6 +41,9 @@ registerCoreOperations();
  * kind of call, and that call fails.
  */
 function buildRootsAttr(roots: Root[]): string {
+  // 2.1.169 (M48 `2frdq6hw`): only roots of kind `pages` — a root of another
+  // kind is never named here; the code roots have their own attribute.
+  roots = roots.filter((r) => r.kind === undefined || r.kind === 'pages');
   const parts: string[] = [];
   // 0.2.101: the base root leads the list because it is the base root (the
   // `builtin` flag), not because it is spelled `pages`. It is announced under
@@ -52,6 +55,18 @@ function buildRootsAttr(roots: Root[]): string {
     parts.push(`${r.id}=${r.dir}`);
   }
   return parts.join(';');
+}
+
+/**
+ * 2.1.169 (M48 `y4du1cvp`): the `codeRoots="…"` attr on `<project>` — the same
+ * `;`-separated `id=dir` list, of the roots of kind `sources` only, in
+ * configuration order. The code operations address a file by `(rootId, path)`,
+ * and this is the only place in the prompt that binds a code root's identifier
+ * to its directory. Empty when the project has no code root, and an empty
+ * attribute is not written at all.
+ */
+function buildCodeRootsAttr(codeRoots: readonly Pick<Root, 'id' | 'dir'>[] | undefined): string {
+  return (codeRoots ?? []).map((r) => `${r.id}=${r.dir}`).join(';');
 }
 
 function buildEntityEmbedTypeUnion(pluginHost: ProjectPluginHost): string {
@@ -480,9 +495,10 @@ export const M48_PROMPT_BLOCKS: readonly PromptBlock[] = [
   {
     name: 'project',
     /**
-     * Option `roots: false` — the brief composition's `<project/>`, which names
-     * the project and its cwd only: a brief thread has no page tools to pass a
-     * root identifier to.
+     * Option `roots: false` — the `code_reader` and `codebase_chat`
+     * compositions' `<project/>`, without the page-space attribute (M48
+     * `2frdq6hw`). `codeRoots` stands in every variant whenever the project has
+     * a code root (M48 `y4du1cvp`).
      */
     render: (c, options) => {
       /**
@@ -515,6 +531,7 @@ export const M48_PROMPT_BLOCKS: readonly PromptBlock[] = [
         // prompt description is `<project_type>`'s body, never this block's.
         type: c.projectType ?? DEFAULT_PROJECT_TYPE,
         ...(options?.roots === false ? {} : { roots: buildRootsAttr(c.roots) }),
+        codeRoots: buildCodeRootsAttr(c.codeRoots),
       };
       return selfClose('project', attrs(projectAttrs));
     },

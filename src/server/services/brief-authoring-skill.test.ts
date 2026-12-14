@@ -23,8 +23,8 @@ describe('the codebase_chat row of the context-type registry (M74 t6h0l0p3, 2.1.
     expect(Object.keys(CONTEXT_TYPE_REGISTRY)).not.toContain('brief');
   });
 
-  it('[section:t6h0l0p3] servers code-tools + brief-tools + spec-skill-tools + c4s-tools, no release-tools', () => {
-    expect(row.servers).toEqual(['code-tools', 'brief-tools', 'spec-skill-tools', 'c4s-tools']);
+  it('[section:t6h0l0p3] servers code-tools + brief-tools + spec-skill-tools + c4s-tools + workflow-tools, no release-tools', () => {
+    expect(row.servers).toEqual(['code-tools', 'brief-tools', 'spec-skill-tools', 'c4s-tools', 'workflow-tools']);
     expect(row.servers).not.toContain('release-tools');
   });
 

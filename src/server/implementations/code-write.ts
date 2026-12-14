@@ -37,6 +37,11 @@ import type { ByteRecordMount } from '../workspace/root-registry-runtime.js';
  *   value: the builder creates and changes files git ignores
  *   ({@link writeScopeExclusions}). The declaration excludes `.git` at any
  *   depth (M62 `fxwttx2v`), so a nested repository's `.git` is out of scope.
+ * - **Address** (2.1.169, M65 `ws0n3s0l`). A file is the pair `(rootId, path)`:
+ *   {@link CodeWriters} resolves `rootId` among the `sources` roots, and the
+ *   root's {@link CodeWriter} resolves `path` in its own directory. An absolute
+ *   path outside that directory — in a sibling code root's too — is
+ *   `CODE_PATH_EXCLUDED`; `references[]` walks this root's files only.
  * - **Paths.** `./`, both separators and an absolute path inside the root are
  *   accepted. Scope and exclusions are checked on the logical path and on the
  *   real path of the deepest existing ancestor, case-insensitively; a path
@@ -61,6 +66,7 @@ import type { ByteRecordMount } from '../workspace/root-registry-runtime.js';
  */
 
 export type CodeWriteErrorCode =
+  | 'ROOT_NOT_FOUND'
   | 'CODE_PATH_EXCLUDED'
   | 'CODE_PATH_NOT_FOUND'
   | 'CODE_PATH_EXISTS'
@@ -90,6 +96,8 @@ export interface ChangedRange {
 }
 
 export interface WriteCodeFileResult {
+  /** 2.1.169 (M65 `bvtqn4qk`): the code root written in; `path` is relative to it. */
+  rootId: string;
   path: string;
   status: 'created' | 'replaced' | 'unchanged';
   hash: string;
@@ -98,6 +106,7 @@ export interface WriteCodeFileResult {
 }
 
 export interface SmartReplaceResult {
+  rootId: string;
   path: string;
   status: 'edited' | 'unchanged';
   hash: string;
@@ -115,6 +124,8 @@ export interface CodeReferences {
 }
 
 export interface MoveCodeFileResult {
+  /** The one code root of both paths. */
+  rootId: string;
   from: string;
   to: string;
   status: 'moved';
@@ -123,6 +134,7 @@ export interface MoveCodeFileResult {
 }
 
 export interface DeleteCodeFileResult {
+  rootId: string;
   path: string;
   status: 'deleted' | 'unchanged';
   references: CodeReferences;
@@ -270,6 +282,17 @@ export interface CodeWriterOptions {
   /** The code root: the directory of the registry root of kind `sources`. */
   codeRoot: string;
   /**
+   * 2.1.169 (M65 `ws0n3s0l`): the id of that registry root, echoed in every
+   * answer. Default `sources` (a writer built without a registry).
+   */
+  rootId?: string;
+  /**
+   * 2.1.169 (M65 `bvtqn4qk`, `gxaj90pk`): the directories of the project's
+   * OTHER code roots. `references[]` walks only this root's files, so a
+   * sibling root nested in this root's directory is skipped.
+   */
+  otherRootDirs?: readonly string[];
+  /**
    * The byte record store of the `sources` root, bound to the project
    * context's registrar (M65 `gxaj90pk`). Absent: a store over `codeRoot`
    * that nothing observes.
@@ -320,14 +343,27 @@ function parseTextEdits(input: unknown): SmartTextEdit[] {
 }
 
 export class CodeWriter {
+  /** 2.1.169 (M65 `ws0n3s0l`): the code root this writer resolves every path in. */
+  readonly rootId: string;
   private readonly rootAbs: string;
+  /**
+   * The other code roots nested in this root's directory, as root-relative
+   * posix paths in lower case: their files belong to those roots — a write
+   * there is out of this root's scope, and `references[]` does not walk them.
+   * Compared case-insensitively, like the exclusions.
+   */
+  private readonly otherRootRels: readonly string[];
   /** The `sources` kind's exclusions without the `.gitignore` value, compared case-insensitively. */
   private readonly exclusions: readonly string[];
   private readonly patterns: readonly RegExp[];
   private readonly mount: ByteRecordMount;
 
   constructor(opts: CodeWriterOptions) {
+    this.rootId = opts.rootId ?? 'sources';
     this.rootAbs = path.resolve(opts.codeRoot);
+    // Only the other roots whose directory lies INSIDE this one matter: a
+    // root enclosing this one does not take this root's files away.
+    this.otherRootRels = nestedRootRels(this.rootAbs, opts.otherRootDirs ?? []);
     this.mount = opts.store ?? detachedStore(this.rootAbs);
     this.exclusions = writeScopeExclusions(kindDeclaration('sources').exclusions ?? []);
     this.patterns = this.exclusions.map((p) => {
@@ -337,8 +373,8 @@ export class CodeWriter {
   }
 
   /** The write scope as a refusal carries it. */
-  private scope(): { root: string; exclusions: readonly string[] } {
-    return { root: this.rootAbs, exclusions: this.exclusions };
+  private scope(): { rootId: string; root: string; exclusions: readonly string[] } {
+    return { rootId: this.rootId, root: this.rootAbs, exclusions: this.exclusions };
   }
 
   private excludedOne(p: string, isDir: boolean): boolean {
@@ -364,10 +400,15 @@ export class CodeWriter {
   private outOfScope(input: string, extra: Record<string, unknown> = {}): CodeWriteError {
     return new CodeWriteError(
       'CODE_PATH_EXCLUDED',
-      `path '${input}' is outside the write scope of the code root`,
-      'write only inside the code root, outside .git/, .claude4spec/ and node_modules/, and not through a symlink',
+      `path '${input}' is outside the write scope of the code root '${this.rootId}'`,
+      `write only inside the directory of the code root '${this.rootId}' (a file of another code root takes that root's \`rootId\`), outside .git/, .claude4spec/ and node_modules/, and not through a symlink`,
       { path: input, scope: this.scope(), ...extra },
     );
+  }
+
+  /** Does root-relative `rel` lie in (or name) the directory of another code root nested in this one? */
+  private inOtherRoot(rel: string): boolean {
+    return inNestedRoot(rel, this.otherRootRels);
   }
 
   private async rootReal(): Promise<string> {
@@ -413,6 +454,9 @@ export class CodeWriter {
       throw new CodeWriteError('INVALID_ARGUMENT', `\`${name}\` names the code root itself, not a file`, `pass the path of a file inside the code root`);
     }
     if (this.excluded(rel)) throw this.outOfScope(rel);
+    // 2.1.169 (M65 `ws0n3s0l`): a path in the directory of another code root
+    // is that root's file, addressed by its own `rootId`.
+    if (this.inOtherRoot(rel)) throw this.outOfScope(rel);
     const parts = rel.split('/');
     let stat: fs.Stats | null = null;
     let deepest = '';
@@ -439,7 +483,9 @@ export class CodeWriter {
     if (realRelHead.startsWith('..') || path.isAbsolute(realRelHead)) throw this.outOfScope(rel, { realPath: deepReal });
     const rest = deepest === '' ? parts : parts.slice(deepest.split('/').length);
     const realRel = [...(realRelHead === '' ? [] : realRelHead.split(path.sep)), ...rest].join('/');
-    if (this.excluded(realRel)) throw this.outOfScope(rel, { realPath: path.join(rootReal, ...realRel.split('/')) });
+    if (this.excluded(realRel) || this.inOtherRoot(realRel)) {
+      throw this.outOfScope(rel, { realPath: path.join(rootReal, ...realRel.split('/')) });
+    }
     return { rel, abs: path.join(this.rootAbs, rel), stat, deepest };
   }
 
@@ -539,7 +585,7 @@ export class CodeWriter {
         );
       }
       const text = written.content.toString('utf8');
-      return { path: rel, status: 'created', hash: written.hash, totalLines: splitLines(text).length, changedRanges: changedRanges(null, text) };
+      return { rootId: this.rootId, path: rel, status: 'created', hash: written.hash, totalLines: splitLines(text).length, changedRanges: changedRanges(null, text) };
     }
     // Every refusal below names the path as it lies on disk, like the
     // primitive's own conflict does (M65 `vxbpjfo3`).
@@ -558,7 +604,7 @@ export class CodeWriter {
     const oldText = existing.toString('utf8');
     // Identical content is checked before the hash: a repeated call changes nothing.
     if (bytes.equals(existing)) {
-      return { path: rel, status: 'unchanged', hash: currentHash, totalLines: splitLines(oldText).length, changedRanges: [] };
+      return { rootId: this.rootId, path: rel, status: 'unchanged', hash: currentHash, totalLines: splitLines(oldText).length, changedRanges: [] };
     }
     if (expectedHash === undefined) {
       throw new CodeWriteError(
@@ -593,6 +639,7 @@ export class CodeWriter {
     }
     const text = written.content.toString('utf8');
     return {
+      rootId: this.rootId,
       path: rel,
       status: 'replaced',
       hash: written.hash,
@@ -671,7 +718,7 @@ export class CodeWriter {
       // Identical content is checked before the hash and before the primitive:
       // a repeated call changes nothing and gives no change event.
       if (bytes.equals(existing)) {
-        return { path: rel, status: 'unchanged', hash: currentHash, totalLines: splitLines(oldText).length, ...result };
+        return { rootId: this.rootId, path: rel, status: 'unchanged', hash: currentHash, totalLines: splitLines(oldText).length, ...result };
       }
       if (expectedHash !== undefined && expectedHash !== currentHash) throw stale(currentHash);
       try {
@@ -680,7 +727,7 @@ export class CodeWriter {
         // invisible character in the source is too easy to lose.
         const settledBytes = written.content.subarray(0, 3).equals(BOM) ? written.content.subarray(3) : written.content;
         const settled = settledBytes.toString('utf8');
-        return { path: rel, status: 'edited', hash: written.hash, totalLines: splitLines(settled).length, ...result };
+        return { rootId: this.rootId, path: rel, status: 'edited', hash: written.hash, totalLines: splitLines(settled).length, ...result };
       } catch (err) {
         if (!(err instanceof RecordConflictError)) throw err;
         if (expectedHash !== undefined) throw stale(err.currentHash);
@@ -750,7 +797,7 @@ export class CodeWriter {
       lastHash = fromHash;
       try {
         const moved = await this.mount.store.move(fromRel, toRel, this.moveOptions(fromRel, toRel, fromHash));
-        return { from: fromRel, to: toRel, status: 'moved', hash: moved.hash, references: await this.references(fromRel) };
+        return { rootId: this.rootId, from: fromRel, to: toRel, status: 'moved', hash: moved.hash, references: await this.references(fromRel) };
       } catch (err) {
         if (err instanceof RecordTargetExistsError) throw await exists();
         if (err instanceof RecordMissingError) {
@@ -796,7 +843,7 @@ export class CodeWriter {
   /** `delete_code_file` — delete one file, text or binary; a missing file is `unchanged`. */
   async deleteFile(args: { path: unknown }): Promise<DeleteCodeFileResult> {
     const r = await this.resolve(args.path, 'path');
-    if (r.stat === null) return { path: r.rel, status: 'unchanged', references: await this.references(r.rel) };
+    if (r.stat === null) return { rootId: this.rootId, path: r.rel, status: 'unchanged', references: await this.references(r.rel) };
     if (!r.stat.isFile()) {
       throw new CodeWriteError('INVALID_ARGUMENT', `path '${r.rel}' is a directory: only files are deleted`, 'delete the files of the directory one by one', { path: r.rel });
     }
@@ -805,7 +852,7 @@ export class CodeWriter {
     // `j37qjvvh`). A file gone meanwhile is the primitive's "no change".
     const rel = await this.onDisk(r);
     const removed = await this.mount.store.remove(rel, this.writeOptions(rel, {}));
-    return { path: rel, status: removed ? 'deleted' : 'unchanged', references: await this.references(rel) };
+    return { rootId: this.rootId, path: rel, status: removed ? 'deleted' : 'unchanged', references: await this.references(rel) };
   }
 
   /**
@@ -823,7 +870,7 @@ export class CodeWriter {
     const stem = ext === '' ? oldRel : oldRel.slice(0, -ext.length);
     const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(`(?<![A-Za-z0-9_-])${esc(stem)}(?![A-Za-z0-9_-])`);
-    const namespace: RootNamespace = namespaceExclusions(kindDeclaration('sources'), { id: 'sources', dir: this.rootAbs }, this.rootAbs);
+    const namespace: RootNamespace = namespaceExclusions(kindDeclaration('sources'), { id: this.rootId, dir: this.rootAbs }, this.rootAbs);
     const hits: Array<{ path: string; lines: number[] }> = [];
     const walk = async (dirRel: string): Promise<void> => {
       const dirents = await fs.promises.readdir(path.join(this.rootAbs, dirRel), { withFileTypes: true }).catch(() => []);
@@ -831,7 +878,8 @@ export class CodeWriter {
       for (const d of dirents) {
         const rel = dirRel === '' ? d.name : `${dirRel}/${d.name}`;
         if (d.isDirectory()) {
-          if (!namespace.excludes(rel, true)) await walk(rel);
+          // 2.1.169 (M65 `bvtqn4qk`): the files of another code root are not searched.
+          if (!namespace.excludes(rel, true) && !this.inOtherRoot(rel)) await walk(rel);
           continue;
         }
         if (!d.isFile() || namespace.excludes(rel, false)) continue;
@@ -849,5 +897,95 @@ export class CodeWriter {
     };
     await walk('');
     return { files: hits.slice(0, REFERENCES_LIMIT), total: hits.length, truncated: hits.length > REFERENCES_LIMIT };
+  }
+}
+
+/**
+ * The directories of `otherDirs` that lie strictly inside `rootDir`, as
+ * root-relative posix paths in lower case (a root enclosing this one does not
+ * take this root's files away).
+ */
+export function nestedRootRels(rootDir: string, otherDirs: readonly string[]): string[] {
+  const rootAbs = path.resolve(rootDir);
+  const out: string[] = [];
+  for (const d of otherDirs) {
+    const r = path.relative(rootAbs, path.resolve(d));
+    if (r === '' || r.startsWith('..') || path.isAbsolute(r)) continue;
+    const rel = r.split(path.sep).join('/').toLowerCase();
+    if (!out.includes(rel)) out.push(rel);
+  }
+  return out;
+}
+
+/**
+ * Does root-relative posix `rel` lie in (or name) one of `nestedRels` (from
+ * {@link nestedRootRels})? Compared by whole segments and case-insensitively,
+ * like the write scope's exclusions: on a case-insensitive file system
+ * `WEB/x.ts` lands in the directory `web`.
+ */
+export function inNestedRoot(rel: string, nestedRels: readonly string[]): boolean {
+  if (nestedRels.length === 0 || rel === '') return false;
+  const p = rel.replace(/\\/g, '/').toLowerCase();
+  return nestedRels.some((d) => p === d || p.startsWith(`${d}/`));
+}
+
+/** One code root a {@link CodeWriters} writes in: its registry id, its directory and its byte record store. */
+export interface CodeWriteRoot {
+  rootId: string;
+  /** Absolute directory of the root. */
+  dir: string;
+  /** The byte record store of the root (M65 `gxaj90pk`); absent: a store nothing observes. */
+  store?: ByteRecordMount;
+}
+
+/**
+ * 2.1.169 (M65 `ws0n3s0l`, `gxaj90pk`) — the code writers of a project: one
+ * {@link CodeWriter} per registry root of kind `sources`, keyed by `rootId`.
+ * Every code write addresses its file by `(rootId, path)`; the root is
+ * resolved from the registry by `rootId`, never derived from the path, and the
+ * others are not iterated. A `rootId` outside the `sources` roots — unknown, or
+ * a root of another kind — refuses `ROOT_NOT_FOUND` (M02 `o01s9mwl`); a missing
+ * `rootId` is a bad argument. Each writer knows the directories of the other
+ * roots, so a path in a sibling root nested in its directory is out of its
+ * scope and `references[]` stays inside its own files.
+ */
+export class CodeWriters {
+  private readonly byId: ReadonlyMap<string, CodeWriter>;
+
+  constructor(roots: readonly CodeWriteRoot[]) {
+    const dirs = roots.map((r) => path.resolve(r.dir));
+    this.byId = new Map(
+      roots.map((r) => {
+        const own = path.resolve(r.dir);
+        const writer = new CodeWriter({
+          codeRoot: r.dir,
+          rootId: r.rootId,
+          otherRootDirs: dirs.filter((d) => d !== own),
+          ...(r.store ? { store: r.store } : {}),
+        });
+        return [r.rootId, writer] as const;
+      }),
+    );
+  }
+
+  /** The ids of the code roots, in registry order. */
+  get ids(): string[] {
+    return [...this.byId.keys()];
+  }
+
+  /** The writer of `rootId`: missing → `INVALID_ARGUMENT`, outside the `sources` roots → `ROOT_NOT_FOUND`. */
+  resolve(rootId: unknown): CodeWriter {
+    const ids = this.ids.length === 0 ? '(none)' : this.ids.map((id) => `'${id}'`).join(', ');
+    if (typeof rootId !== 'string' || rootId.trim() === '') {
+      throw new CodeWriteError('INVALID_ARGUMENT', '`rootId` is required', `pass one of the code roots: ${ids}`, { codeRoots: this.ids });
+    }
+    const writer = this.byId.get(rootId);
+    if (!writer) {
+      throw new CodeWriteError('ROOT_NOT_FOUND', `'${rootId}' is not a code root of this project`, `pass one of the code roots: ${ids}`, {
+        rootId,
+        codeRoots: this.ids,
+      });
+    }
+    return writer;
   }
 }

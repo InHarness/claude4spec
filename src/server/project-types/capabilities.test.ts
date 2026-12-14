@@ -32,12 +32,13 @@ describe('M57 L19 — capability registry (2.1.77)', () => {
     expect(reg.list().map((d) => [d.name, d.owner, d.dependsOn])).toEqual([
       ['pages', 'M02', []],
       ['entities', 'M13', ['pages']],
-      ['briefs', 'M21', ['pages']],
-      ['multi-root', 'M01', ['pages']],
+      ['briefs', 'M21', []],
+      // 2.1.169 (M01 `9t587fj1`): `multi-root` depends on nothing — Codebase carries it.
+      ['multi-root', 'M01', []],
       ['skill-exposure', 'M52', ['pages']],
       ['code-root', 'M62', []],
       // 2.1.103 (M65 `x2soqpwu`): `code-write`, depending on `code-root`.
-      ['code-write', 'M65', ['code-root']],
+      ['code-write', 'M65', ['code-root', 'briefs']],
       // 2.1.129 (M70 `oo6ingwv`): `workflow`, depending on nothing.
       ['workflow', 'M70', []],
       // 2.1.167 (M31 `z7kiyf02`): `cross-project-read`, depending on nothing.

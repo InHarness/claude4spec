@@ -6,10 +6,17 @@ import type { ElementsMenuEntry } from '../shared/elements-menu.js';
 import {
   RESERVED_WRITE_TARGETS,
   SYSTEM_ROOTS,
+  USER_ROOT_KINDS,
+  USER_ROOT_KIND_CAPABILITY,
+  admittedUserRootKinds,
+  codeRootsFor,
   isSystemRootId,
+  isUserRootKind,
+  multiRootViolation,
   namespacesOverlap,
   systemRootDir,
   type SystemRootKind,
+  type UserRootKind,
 } from '../shared/root-kinds.js';
 import { implementationChecksError, type ImplementationCheck } from '../shared/implementations.js';
 import {
@@ -23,8 +30,10 @@ export interface Config {
   $schemaVersion: number;
   name: string;
   /**
-   * 0.1.96 multiroot: ordered list of the USER roots (2.1.8: all of kind
-   * `pages`, four fields each). Exactly one carries `builtin: true`. The system
+   * 0.1.96 multiroot: ordered list of the USER roots. 2.1.169 (M01 `nai0sy86`):
+   * each entry carries `id`, `name`, `dir` and the mandatory `kind` (`pages` or
+   * `sources`); a `pages` entry also `builtin`. With the `pages` capability
+   * exactly one `pages` entry carries `builtin: true`. The system
    * roots (plans, briefs, patches, entities, releases) are registered in code
    * (`src/shared/root-kinds.ts`) and have no keys here — the former
    * `plansDir`/`briefsDir`/`patchesDir`/`entitiesDir`/`releasesDir` are gone.
@@ -380,13 +389,33 @@ export function configHash(cwd: string): string {
 }
 
 export function builtinRoot(roots: readonly Root[]): Root {
-  const found = roots.find((r) => r.builtin);
-  if (!found) throw new Error('config.json: no root carries builtin: true');
+  const found = roots.find((r) => r.kind === 'pages' && r.builtin);
+  if (!found) throw new Error('config.json: no pages root carries builtin: true');
   return found;
 }
 
 export function builtinPagesRoot(dir: string = 'pages'): Root {
-  return { id: 'pages', name: 'Pages', dir, builtin: true };
+  return { id: 'pages', name: 'Pages', dir, kind: 'pages', builtin: true };
+}
+
+/**
+ * 2.1.169 (M01 `v878dqht`): the code root of the bootstrap set of a project
+ * with the `code-root` capability — one `kind: sources` entry on the project
+ * directory. Activation creates no directory for it: `.` is the project's own.
+ */
+export function bootstrapCodeRoot(): Root {
+  return { id: 'code', name: 'Code', dir: '.', kind: 'sources' };
+}
+
+/**
+ * 2.1.169 (M01 `nai0sy86`): a root as `config.json` holds it — `builtin` only
+ * on a `pages` entry, the fields in the file's order `id, name, dir, kind,
+ * builtin`.
+ */
+export function serializeRoot(root: Root): Root {
+  return root.kind === 'pages'
+    ? { id: root.id, name: root.name, dir: root.dir, kind: root.kind, builtin: root.builtin === true }
+    : { id: root.id, name: root.name, dir: root.dir, kind: root.kind };
 }
 
 /**
@@ -466,7 +495,29 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
  */
 export function normalizeConfig(loaded: Partial<Config>, base: NormalizedConfig): NormalizedConfig {
   const out = deepMerge(base as unknown as Record<string, unknown>, loaded as Record<string, unknown>, 0) as unknown as NormalizedConfig;
+  // 2.1.169 (M01 `m01rootsval` pt 8): a `roots` the file does not hold is the
+  // default's, and the default keeps only the kinds the project's type admits —
+  // a type without `pages` (codebase) gets no phantom base root of kind `pages`,
+  // and a type with `code-root` gets the bootstrap code root (M01 `kt5gesnm`,
+  // `v878dqht`) — a codebase file written without `roots` still has its code.
+  if (loaded.roots === undefined) out.roots = admittedDefaultRoots(out.roots, out.projectType);
   return withChecksFromCommands(loaded, out);
+}
+
+/**
+ * The default `roots` for the type `projectType`: the base roots narrowed to
+ * the kinds the type admits, plus — for a type with `code-root` — the one code
+ * root of the bootstrap set ({@link bootstrapCodeRoot}). Unknown capabilities:
+ * unchanged.
+ */
+function admittedDefaultRoots(roots: readonly Root[], projectType: string | undefined): Root[] {
+  const caps = capabilitiesOfConfigType(projectType);
+  const admitted = admittedUserRootKinds(caps);
+  const out = roots.filter((r) => admitted.includes(r.kind));
+  if (caps !== undefined && admitted.includes('sources') && !out.some((r) => r.kind === 'sources')) {
+    out.push(bootstrapCodeRoot());
+  }
+  return out;
 }
 
 /**
@@ -584,12 +635,23 @@ function isPathSafeRelative(dir: string): boolean {
  * and neither does CLI `--pages .`); a root at or under `.claude4spec/plans` is
  * refused; `.claude/skills` is not in the set (it is a lazy skill reader).
  *
+ * 2.1.169 (M01 `m01rootsval` pt 3): the rule is pairwise over EVERY user root,
+ * whatever its kind — so a code root × code root pair (`.` and `api`) and a
+ * code root × page root pair are checked too; two code roots in disjoint
+ * subdirectories (`api`, `frontend`) pass. With `capabilities` the code-source
+ * roots gated by a capability of the project's type (other than the user-root
+ * kinds) join the system roots of the collision set.
+ *
  * Returns hard `errors` (→ 400 on PATCH, boot throw).
  */
-export function validateRootDirs(roots: readonly Root[]): { errors: string[] } {
+export function validateRootDirs(
+  roots: readonly Pick<Root, 'id' | 'dir'>[],
+  capabilities?: ReadonlySet<string>,
+): { errors: string[] } {
   const errors: string[] = [];
+  const codeRoots = capabilities ? codeRootsFor(capabilities).filter((r) => !isUserRootKind(r.kind)) : SYSTEM_ROOTS;
   const others: Array<{ id: string; dir: string }> = [
-    ...SYSTEM_ROOTS.map((r) => ({ id: r.id, dir: r.dir })),
+    ...codeRoots.map((r) => ({ id: r.id, dir: r.dir })),
     ...RESERVED_WRITE_TARGETS.map((d) => ({ id: d, dir: d })),
   ];
   for (let i = 0; i < roots.length; i++) {
@@ -684,10 +746,43 @@ export function parseRootsArray(
     reservedIds?: 'refuse' | 'warn';
     idShape?: 'refuse' | 'warn';
     retiredIds?: ReadonlySet<string>;
+    /**
+     * 2.1.169 (M01 `m01rootsval` pts 5, 8, 10, 11): the capability set of the
+     * project's type. Absent = unknown: every user-root kind is admitted and the
+     * capability-bound rules (10, 11) are not applied.
+     */
+    capabilities?: ReadonlySet<string>;
+    /**
+     * 2.1.169 (M01 `m01rootsval` pt 9): the roots of the SAVED configuration —
+     * supplied by the write paths only. An entry whose `id` is among them must
+     * keep its `kind`.
+     */
+    previous?: readonly Root[];
   } = {},
 ): Root[] {
   if (!Array.isArray(raw)) throw typeError('roots', 'Root[]', raw);
   const roots = raw.map((r, i) => validateRoot(r, i));
+  const caps = opts.capabilities;
+  // Rule 8 — the kind is admitted by the project's capabilities.
+  const admitted = admittedUserRootKinds(caps);
+  for (const root of roots) {
+    if (!admitted.includes(root.kind)) {
+      throw new Error(
+        `config.json: root '${root.id}' has kind '${root.kind}', which this project does not admit (admitted: ${admitted.join(', ') || 'none'}) — '${root.kind}' requires the "${USER_ROOT_KIND_CAPABILITY[root.kind]}" capability`,
+      );
+    }
+  }
+  // Rule 9 — a write never changes the kind of an id the saved config holds.
+  if (opts.previous) {
+    for (const root of roots) {
+      const before = opts.previous.find((p) => p.id === root.id);
+      if (before && before.kind !== root.kind) {
+        throw new Error(
+          `config.json: root '${root.id}' cannot change its kind from '${before.kind}' to '${root.kind}' — a change of kind is removing the root and creating a new one, in two separate saves`,
+        );
+      }
+    }
+  }
   const seen = new Set<string>();
   for (const root of roots) {
     if (!ROOT_ID_SLUG.test(root.id)) {
@@ -734,16 +829,34 @@ export function parseRootsArray(
     }
     seen.add(root.id);
   }
-  // Rule 5 — the base root is present and unambiguous. Zero entries would leave
+  // Rule 5 — the base root is present and unambiguous, among the `pages`
+  // entries of a project with the `pages` capability. Zero entries would leave
   // the project with no space for the welcome page, module pages or `@`-links to
   // land in; two would make "the base root" a question with two answers, and
   // every consumer that asks it would get a different one depending on array
-  // order.
-  const builtins = roots.filter((x) => x.builtin);
-  if (builtins.length !== 1) {
+  // order. With the capabilities unknown the rule holds unless the array is
+  // made of `sources` entries only.
+  const pagesRoots = roots.filter((x) => x.kind === 'pages');
+  const needsBase = caps ? caps.has(USER_ROOT_KIND_CAPABILITY.pages) : pagesRoots.length > 0 || roots.length === 0;
+  if (needsBase) {
+    const builtins = pagesRoots.filter((x) => x.builtin);
+    if (builtins.length !== 1) {
+      throw new Error(
+        `config.json: exactly one root must have builtin: true (found ${builtins.length}) — the base root is recognised by that flag, not by its id`,
+      );
+    }
+  }
+  // Rule 10 — a project with `code-root` keeps at least one code root.
+  if (caps?.has(USER_ROOT_KIND_CAPABILITY.sources) && !roots.some((x) => x.kind === 'sources')) {
     throw new Error(
-      `config.json: exactly one root must have builtin: true (found ${builtins.length}) — the base root is recognised by that flag, not by its id`,
+      `config.json: a project with the "${USER_ROOT_KIND_CAPABILITY.sources}" capability needs at least one root of kind 'sources' — the last code root cannot be removed`,
     );
+  }
+  // Rule 11 — without `multi-root` at most one root of each kind (the one
+  // implementation of the rule, shared with the bootstrap and the context build).
+  if (caps) {
+    const violation = multiRootViolation(roots, caps);
+    if (violation) throw new Error(`config.json: ${violation}`);
   }
   return roots;
 }
@@ -770,14 +883,59 @@ function validateRoot(raw: unknown, index: number): Root {
   if (!isPathSafeRelative(dir)) {
     throw new Error(`config.json: root '${id}' dir '${dir}' must be a relative path inside cwd`);
   }
-  // 2.1.8: exactly four fields. Anything else on the entry (the pre-2.1.8
-  // `releasable`/`sectionIndexed`/`referenceValidated`/`linkTargets`/`sidebar`/
-  // `briefTarget`, or any other key) is an unknown field: ignored, no effect.
-  // Nothing is defaulted — an entry is complete or invalid.
-  return { id, name, dir, builtin: bool('builtin') };
+  // 2.1.169 (M01 `nai0sy86`, `m01rootsval` pt 8; M26 `hozcm4w5`): `kind` is
+  // mandatory and has no default — the one exception to "a missing field falls
+  // back to its default". An entry without it stops the load like a type
+  // mismatch, instead of mounting a root of a guessed kind.
+  if (!('kind' in r) || r.kind === undefined) {
+    throw new Error(
+      `config.json: root '${id}' (roots[${index}]) has no kind — every roots[] entry carries kind (${USER_ROOT_KINDS.join(' | ')}), there is no default`,
+    );
+  }
+  if (!isUserRootKind(r.kind)) {
+    throw new Error(
+      `config.json: root '${id}' (roots[${index}]) has kind ${JSON.stringify(r.kind)} — a roots[] entry is of kind ${USER_ROOT_KINDS.join(' | ')}`,
+    );
+  }
+  const kind: UserRootKind = r.kind;
+  // `builtin` belongs to `pages` entries only (M01 `m01rootsval` pt 5).
+  if (kind !== 'pages') {
+    if ('builtin' in r) {
+      throw new Error(`config.json: root '${id}' of kind '${kind}' must not carry builtin — builtin belongs to pages roots only`);
+    }
+    return { id, name, dir, kind };
+  }
+  // Anything else on the entry (the pre-2.1.8 `releasable`/`sectionIndexed`/
+  // `referenceValidated`/`linkTargets`/`sidebar`/`briefTarget`, or any other
+  // key) is an unknown field: ignored, no effect. Nothing is defaulted — an
+  // entry is complete or invalid.
+  return { id, name, dir, kind, builtin: bool('builtin') };
 }
 
-function validate(raw: unknown): Partial<Config> {
+/**
+ * 2.1.169 (M01 `m01rootsval` pts 5, 8, 10, 11) — the capability set of a project
+ * type, for the `roots[]` rules that depend on it. Installed at process start
+ * by the settings layer (`installInactiveConfigKeys`), like the inactive keys;
+ * until then, and for a type the registry does not know, `undefined` — the
+ * capabilities are unknown and the rules bound to them are not applied.
+ */
+export type ProjectTypeCapabilities = (projectType: string) => ReadonlySet<string> | undefined;
+let projectTypeCapabilities: ProjectTypeCapabilities = () => undefined;
+export function setProjectTypeCapabilities(resolve: ProjectTypeCapabilities): void {
+  projectTypeCapabilities = resolve;
+}
+
+/** The capability set of the project type `projectType` (no type = `spec`); `undefined` = unknown. */
+export function capabilitiesOfConfigType(projectType: string | undefined): ReadonlySet<string> | undefined {
+  return projectTypeCapabilities(projectType ?? DEFAULT_PROJECT_TYPE);
+}
+
+/**
+ * `opts.projectType` — the type whose capabilities bind the `roots[]` rules
+ * when `raw` itself carries none (a partial write); by default the type `raw`
+ * declares, `spec` without the key.
+ */
+function validate(raw: unknown, opts: { projectType?: string } = {}): Partial<Config> {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error(`config.json: expected JSON object at root, got ${Array.isArray(raw) ? 'array' : raw === null ? 'null' : typeof raw}`);
   }
@@ -801,7 +959,12 @@ function validate(raw: unknown): Partial<Config> {
   if ('roots' in r) {
     // Read path: an id written under an older release warns, it does not brick
     // the project. `PATCH /api/config` still refuses — see RESERVED_ROOT_IDS.
-    out.roots = parseRootsArray(r.roots, { reservedIds: 'warn', idShape: 'warn' });
+    const type = typeof r.projectType === 'string' ? r.projectType : opts.projectType;
+    out.roots = parseRootsArray(r.roots, {
+      reservedIds: 'warn',
+      idShape: 'warn',
+      capabilities: capabilitiesOfConfigType(type),
+    });
   }
   // 2.1.77 (M57 `y47yl4xt`): type only here; an unknown slug is the activation's
   // refusal (`PROJECT_TYPE_UNKNOWN`), not a load error.
@@ -1255,12 +1418,15 @@ function readValidatedFile(cwd: string): Partial<Config> | null {
  * file is validated and never rewritten. Throws on malformed JSON (with the
  * position from `JSON.parse`) and on a type mismatch (with the field name) —
  * never continues with an empty config. 2.1.89: `opts.pages === false` (the
- * type's set has no `pages`) leaves `roots[]` out of the fresh file.
+ * type's set has no `pages`) leaves the base root out of the fresh file.
+ * 2.1.169 (M01 `v878dqht`, `hbib9dy0`): `opts.codeRoot` (the type's set has
+ * `code-root`) adds the code root `{ id: code, name: Code, dir: ., kind: sources }`;
+ * with neither, the fresh file has no `roots[]` key at all.
  */
 export function loadOrCreateConfig(
   cwd: string,
   projectType: string = DEFAULT_PROJECT_TYPE,
-  opts: { pages?: boolean } = {},
+  opts: { pages?: boolean; codeRoot?: boolean } = {},
 ): LoadResult {
   const dir = path.join(cwd, '.claude4spec');
   fs.mkdirSync(dir, { recursive: true });
@@ -1281,10 +1447,20 @@ export function loadOrCreateConfig(
     // root is a root of kind `pages` (M02 `6h6zkenb`), so the key is not written.
     // M15's `writingStyle` goes too: M15 requires `pages` (`ponc12lm`), so the key
     // is not the project's — the file carries no key of a module it does not mount.
-    const { roots: _baseRoot, writingStyle: _style, ...withoutRoots } = full;
-    void _baseRoot;
-    void _style;
-    const seed = opts.pages === false ? withoutRoots : full;
+    // 2.1.169 (M01 `v878dqht`, `ac-swiezy-config-json-projektu-typu-code`): a
+    // type with `code-root` gets one code root on the project directory; a type
+    // with neither `pages` nor `code-root` gets no `roots[]` key.
+    const hasPages = opts.pages !== false;
+    const roots: Root[] = [...(hasPages ? full.roots : []), ...(opts.codeRoot === true ? [bootstrapCodeRoot()] : [])];
+    const seed: Partial<Config> = {};
+    for (const [key, value] of Object.entries(full) as [keyof Config, unknown][]) {
+      if (key === 'writingStyle' && !hasPages) continue;
+      if (key === 'roots') {
+        if (roots.length > 0) seed.roots = roots;
+        continue;
+      }
+      (seed as Record<string, unknown>)[key] = value;
+    }
     atomicWrite(file, JSON.stringify(seed, null, 2) + '\n');
     return {
       config: normalizeConfig(seed, defaults(cwd)),
@@ -1311,7 +1487,7 @@ function assertMigratable(raw: Record<string, unknown>): void {
   const loaded = validate(raw);
   const roots = loaded.roots ?? legacyRootsFromRaw(raw);
   if (roots) {
-    const { errors } = validateRootDirs(roots);
+    const { errors } = validateRootDirs(roots, capabilitiesOfConfigType(fileProjectType(raw)));
     if (errors.length > 0) throw new Error(errors[0]);
   }
 }
@@ -1571,8 +1747,13 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
   const current: Partial<Config> = readValidatedFile(cwd) ?? bootstrapDefaults(cwd);
   // Walidacja typow przez ponowne uzycie validate() na zmergowanym obiekcie.
   // validate() zignoruje brakujace pola — dlatego najpierw merge, potem walidacja.
-  const validated = validate(partial);
+  // 2.1.169: the `roots[]` rules bound to capabilities read the FILE's type — a
+  // partial write does not carry `projectType`.
+  const validated = validate(partial, { projectType: current.projectType });
   const merged: Partial<Config> = { ...current, ...validated };
+  // 2.1.169 (M01 `nai0sy86`): `roots` replaces the file's array whole and is
+  // written in the file's shape — `builtin` on `pages` entries only.
+  if (merged.roots) merged.roots = merged.roots.map(serializeRoot);
   // 0.1.51: deep-merge `agent` — patching `conversationalLanguage`
   // alone must preserve `claudeUsePreset` (and vice versa).
   if (validated.agent) {

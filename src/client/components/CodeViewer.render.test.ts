@@ -22,7 +22,7 @@ vi.mock('../lib/project-reload.js', () => ({ reloadProjectRoute: () => void (h.r
 import { CODE_BINARY_MESSAGE, CODE_EXCLUDED_MESSAGE, CODE_LOAD_MORE_LABEL, CODE_NOT_FOUND_MESSAGE, CodeViewer } from './CodeViewer.js';
 import { useFileWatcher } from '../hooks/useFileWatcher.js';
 import { previewFileTypeOf } from '../state/htmlViewer.js';
-import { setProjectRegistry, systemRootKindOfProject } from '../lib/root-kind.js';
+import { rootKindOf, setProjectRegistry, systemRootKindOfProject } from '../lib/root-kind.js';
 import { useFileEventsStore } from '../state/fileEvents.js';
 import { rootEditorPropsForRoot, FULL_ROOT_EDITOR_PROPS } from '../tiptap/contextSpec.js';
 
@@ -219,9 +219,10 @@ describe('code-viewer — a further window past the end after a branch switch (c
 
 /**
  * 2.1.89 — a root's kind comes from the project's registry (its user roots and
- * capabilities, as the server reports them), never from the id alone: the id
- * `sources` is reserved only where the `code-root` capability registers the
- * code root, so a user root of that id in a normal project stays `pages`.
+ * capabilities, as the server reports them), never from the id alone.
+ * 2.1.169 (M02 `l13model0`): a user root is of the kind its `roots[]` entry's
+ * `kind` names — the id `sources` is reserved nowhere, and a code root is any
+ * entry with `kind: sources`, whatever its id.
  */
 describe('root kind from the project registry, not the id (2.1.89)', () => {
   function WatcherOnly() {
@@ -230,7 +231,7 @@ describe('root kind from the project registry, not the id (2.1.89)', () => {
   }
 
   it('a user root `sources` in a project without `code-root` is a pages root: markdown files, the page editor layers, and an external change raises the reload dialog', async () => {
-    setProjectRegistry([{ id: 'sources', name: 'Sources', dir: 'docs', builtin: true }], ['pages', 'entities', 'briefs']);
+    setProjectRegistry([{ id: 'sources', name: 'Sources', dir: 'docs', kind: 'pages', builtin: true }], ['pages', 'entities', 'briefs']);
     expect(systemRootKindOfProject('sources')).toBeUndefined();
     expect(previewFileTypeOf('sources', 'notes/page.md')).toBe('markdown');
     expect(previewFileTypeOf('sources', 'src/main.ts')).not.toBe('code');
@@ -248,9 +249,12 @@ describe('root kind from the project registry, not the id (2.1.89)', () => {
     expect(useFileEventsStore.getState().externalChange).toMatchObject({ rootId: 'sources', path: 'notes/page.md' });
   });
 
-  it('in a project with `code-root` the same id names the code root (kind `sources`)', () => {
+  it('2.1.169: the capability alone registers no code root; a `roots[]` entry with `kind: sources` is the code root under its own id (not a system root)', () => {
     setProjectRegistry([], ['code-root']);
-    expect(systemRootKindOfProject('sources')).toBe('sources');
-    expect(previewFileTypeOf('sources', 'notes/page.md')).toBe('code');
+    expect(rootKindOf('sources')).not.toBe('sources');
+    setProjectRegistry([{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }], ['code-root']);
+    expect(rootKindOf('code')).toBe('sources');
+    expect(systemRootKindOfProject('code')).toBeUndefined();
+    expect(previewFileTypeOf('code', 'notes/page.md')).toBe('code');
   });
 });

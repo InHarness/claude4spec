@@ -72,7 +72,7 @@ function prompt(overrides: Partial<SystemPromptInput>): string {
     host,
     projectName: 'Consumer',
     cwd: '/tmp/consumer',
-    roots: [{ id: 'pages', name: 'pages', dir: 'pages', builtin: true }],
+    roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
     currentPagePath: null,
     currentPageBody: null,
     contextType: 'chat',
@@ -233,7 +233,7 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.1.9)',
   it('[ac:ac-styl-source-plugin-przeslania-bundl] listSelectable() settles a slug collision by the chain project-rooted > <cwd>/.claude/skills > project-exposed > ~/.claude/skills > plugin', () => {
     const cwd = tmp();
     const home = tmp();
-    const roots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+    const roots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
     const skillsDir = path.join(cwd, roots.byKind('skills')[0]!.dir);
     const userProject = path.join(cwd, '.claude', 'skills');
     const userGlobal = path.join(home, '.claude', 'skills');
@@ -279,7 +279,7 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.1.9)',
 
   it('[ac:ac-w-projekcie-bez-zaladowanych-pluginow] with no plugins, no `contextual` package in the `skills` root and no attachments, the chat turn\'s <available_skills> has zero rows', () => {
     const cwd = tmp();
-    const roots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+    const roots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
     const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
     registerProjectRootedSkills(registry, roots, cwd);
     registry.registerSource(

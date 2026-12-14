@@ -27,8 +27,8 @@ import { sidebarAccordionsRouter } from './sidebar-accordions.js';
  */
 
 const USER_ROOTS: Root[] = [
-  { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-  { id: 'adr', name: 'ADRs', dir: 'docs/adr', builtin: false },
+  { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+  { id: 'adr', name: 'ADRs', dir: 'docs/adr', kind: 'pages', builtin: false },
 ];
 
 const tmpDirs: string[] = [];
@@ -413,7 +413,8 @@ describe('2.1.96 — the `skills` root in the sidebar of a Codebase project (M52
     put(path.join(cwd, '.claude4spec', 'skills', 'release-notes', 'SKILL.md'), '---\ntitle: Release notes\ndescription: Writes a release note.\n---\n# R\n');
     const svc = new SidebarAccordionsService({
       cwd,
-      registry: new RootRegistry([], { capabilities: new Set(['code-root']) }),
+      // 2.1.169 (M02 `l13model0`): the code root is a `config.roots[]` entry with `kind: sources`.
+      registry: new RootRegistry([{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }], { capabilities: new Set(['code-root']) }),
       ws: { broadcast: () => {} },
       projectKey: cwd,
     });
@@ -421,6 +422,6 @@ describe('2.1.96 — the `skills` root in the sidebar of a Codebase project (M52
     expect(res.status).toBe(200);
     const data = res.body.data as Array<{ rootId: string; key: string; label: string; path: string }>;
     expect(data).toContainEqual({ rootId: 'skills', key: 'release-notes', label: 'Release notes', path: 'release-notes' });
-    expect(data).toContainEqual({ rootId: 'sources', key: 'sources', label: 'Code', path: '' });
+    expect(data).toContainEqual({ rootId: 'code', key: 'code', label: 'Code', path: '' });
   });
 });

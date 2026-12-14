@@ -80,13 +80,14 @@ function assemble(
     plugin?: string[];
     capabilities?: ReadonlySet<string>;
     peerTurn?: boolean;
+    workflowStep?: boolean;
     handlers?: Record<string, () => McpServerFactory>;
   } = {},
 ) {
   const pool = hostPool(opts.extra);
   const out = assembleTurnMcpServers({
     row,
-    turn: { parentThreadId: opts.parent ?? null, capabilities: opts.capabilities, peerTurn: opts.peerTurn },
+    turn: { parentThreadId: opts.parent ?? null, capabilities: opts.capabilities, peerTurn: opts.peerTurn, workflowStep: opts.workflowStep },
     buildPool: pool.buildPool,
     handlerServers: { ...handlerServers(), ...opts.handlers },
     pluginServerNames: new Set(opts.plugin ?? []),
@@ -102,6 +103,47 @@ function names(entries: readonly TurnServerEntry[]): string[] {
 function tools(entries: readonly TurnServerEntry[], name: string): string[] | undefined {
   return entries.find((e) => e.name === name)?.server.tools?.map((t) => t.name);
 }
+
+/**
+ * 2.1.169 (M74 `t6h0l0p3`, M44 `3f5ej79s`, M66 `8icfbtzp`) — a workflow node working
+ * in `codebase_chat`: the row names `workflow-tools`, mounted only in a thread with
+ * `workflow_step_pin`; there the profile gate takes `turn` and `peer` away, so
+ * `c4s-tools` keeps no tool (`ask`) and is not mounted.
+ */
+describe('codebase_chat as the value of a workflow node (M74 2.1.169)', () => {
+  const row = CONTEXT_TYPE_REGISTRY.codebase_chat;
+  const handlers = {
+    'c4s-tools': () => server('c4s-tools', ['ask']),
+    'workflow-tools': () => server('workflow-tools', ['get_my_step', 'validate_result', 'submit_result']),
+    'brief-tools': () => server('brief-tools', ['get_brief', 'update_brief']),
+  };
+  const subThread = () => assemble(row, { parent: 'run-thread', workflowStep: true, handlers }).out;
+
+  it('[ac:ac-podwatek-workflow-wartosci-codebase-c-3] a codebase_chat workflow sub-thread has the submit_result tool', () => {
+    expect(row.servers).toContain('workflow-tools');
+    expect(tools(subThread(), 'workflow-tools')).toEqual(expect.arrayContaining(['submit_result']));
+    // Outside a workflow sub-thread (a conversation) the owner's condition keeps it off.
+    expect(names(assemble(row, { handlers }).out)).not.toContain('workflow-tools');
+  });
+
+  it('[ac:ac-podwatek-workflow-wartosci-codebase-c-2] a codebase_chat workflow sub-thread has no ask tool', () => {
+    const out = subThread();
+    expect(names(out)).not.toContain('c4s-tools');
+    expect(out.flatMap((e) => (e.server.tools ?? []).map((t) => t.name))).not.toContain('ask');
+    expect([...turnOperationClasses(row, { workflowStep: true })].sort()).toEqual(['brief', 'read', 'write']);
+    // The brief tools stay, and a conversation of the same value keeps ask.
+    expect(tools(out, 'brief-tools')).toEqual(['get_brief', 'update_brief']);
+    expect(tools(assemble(row, { handlers }).out, 'c4s-tools')).toEqual(['ask']);
+  });
+
+  it('[section:3f5ej79s] in a workflow sub-thread the gate takes turn and peer away in every value', () => {
+    const chat = CONTEXT_TYPE_REGISTRY.chat;
+    const classes = turnOperationClasses(chat, { workflowStep: true });
+    expect(classes.has('turn')).toBe(false);
+    expect(classes.has('peer')).toBe(false);
+    expect([...classes].sort()).toEqual(['plan', 'read', 'write']);
+  });
+});
 
 describe('assembleTurnMcpServers — base set ∪ the row\'s Serwery, owner conditions, profile gate (M44 2.1.88)', () => {
   it('[ac:ac-serwer-skill-tools-jest-zamontowany-w] skill-tools is mounted in every value of the registry', () => {

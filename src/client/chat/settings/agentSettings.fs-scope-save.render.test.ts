@@ -26,7 +26,7 @@ import { SettingsCardFrame } from '../../components/settings/SettingsCardFrame.j
 const CONFIG = {
   name: 'demo',
   description: null,
-  roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+  roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
   writingStyle: null,
   writingStyleUnavailable: null,
   language: null,

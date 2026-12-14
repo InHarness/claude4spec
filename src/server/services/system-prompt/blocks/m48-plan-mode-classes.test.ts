@@ -30,7 +30,7 @@ function build(mcpInventory: SystemPromptInput['mcpInventory']): string {
     host: emptyHost,
     projectName: 'My Spec',
     cwd: '/tmp/my-spec',
-    roots: [{ id: 'pages', name: 'pages', dir: 'pages', builtin: true }],
+    roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
     currentPagePath: null,
     currentPageBody: null,
     contextType: 'chat',

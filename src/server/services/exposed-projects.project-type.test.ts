@@ -141,7 +141,7 @@ describe('the provider\'s type decides its entry (M37 r8sajsmk, M52 8zu57gsf, 2.
       host,
       projectName: 'App',
       cwd: '/tmp/app',
-      roots: [{ id: 'pages', name: 'pages', dir: 'pages', builtin: true }],
+      roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
       currentPagePath: null,
       currentPageBody: null,
       contextType: 'chat',

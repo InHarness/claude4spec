@@ -36,7 +36,7 @@ describe('bootstrapProject — system roots', () => {
     const codeKinds = (Object.keys(KIND_DECLARATIONS) as RootKind[]).filter(
       (k) => KIND_DECLARATIONS[k].source === 'code' && KIND_DECLARATIONS[k].capability === undefined,
     );
-    const codeRoots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]).codeRoots();
+    const codeRoots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]).codeRoots();
     expect(codeRoots.map((r) => r.kind)).toEqual(codeKinds);
     expect(codeRoots.map((r) => r.id)).toEqual(SYSTEM_ROOTS.map((r) => r.id));
     // Today's code-source kinds — a premise of the fixture, not of the rule.
@@ -51,14 +51,19 @@ describe('bootstrapProject — system roots', () => {
     }
   });
 
-  it('[ac:ac-swiezy-bootstrap-tworzy-katalogi-wszy] 2.1.89: every code root\'s fixed directory comes from its kind declaration and is created — except the root whose `dir` is the project directory (`sources`, dir `.`)', () => {
-    // A registry with the `code-root` capability holds the `sources` root at `.` (M62 `fxwttx2v`).
-    const registry = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], {
-      capabilities: new Set(['pages', 'code-root', 'entities', 'briefs']),
-    });
+  it('[ac:ac-swiezy-bootstrap-tworzy-katalogi-wszy] 2.1.89: every code root\'s fixed directory comes from its kind declaration and is created — except the root whose `dir` is the project directory (2.1.169: the `roots[]` entry of kind `sources` at `.`)', () => {
+    // 2.1.169 (M02 `l13model0`): the code root is a `config.roots[]` entry with `kind: sources`, at the entry's dir.
+    const registry = new RootRegistry(
+      [
+        { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+        { id: 'code', name: 'Code', dir: '.', kind: 'sources' },
+      ],
+      { capabilities: new Set(['pages', 'code-root', 'entities', 'briefs']) },
+    );
     const codeRoots = registry.codeRoots();
     for (const root of codeRoots) expect(root.dir, root.kind).toBe(systemRootDir(root.kind as SystemRootKind));
-    expect(codeRoots.find((r) => r.kind === 'sources')?.dir).toBe('.');
+    expect(codeRoots.some((r) => r.kind === 'sources')).toBe(false);
+    expect(registry.get('code')?.dir).toBe('.');
     const fresh = path.join(dir, 'fresh');
     fs.mkdirSync(fresh);
     const mkdirs: string[] = [];
@@ -78,14 +83,14 @@ describe('bootstrapProject — system roots', () => {
     for (const root of codeRoots.filter((r) => r.dir !== '.')) {
       expect(fs.statSync(path.join(fresh, root.dir)).isDirectory(), root.kind).toBe(true);
     }
-    // … and the project directory itself was never a mkdir target.
-    expect(created).not.toContain('sources');
+    // … and the project directory itself (the code root's dir) was never a mkdir target.
+    expect(created).not.toContain('code');
     expect(mkdirs).toContain(path.resolve(fresh, '.claude4spec/plans'));
     expect(mkdirs).not.toContain(path.resolve(fresh));
   });
 
   it('2.1.121 (M23 `iifnvhtu`): the patch root needs `pages`, the brief root `briefs` — a project with `pages` and without `briefs` gets `patches`, not `briefs`', () => {
-    const registry = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+    const registry = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
     const roots = registry.list();
     const patches = roots.find((r) => r.kind === 'patches');
     const briefs = roots.find((r) => r.kind === 'briefs');
@@ -116,7 +121,7 @@ describe('bootstrapProject — system roots', () => {
     expect(roots.map((r) => r.id)).toEqual(['pages']);
     // No value in the file names a system root's fixed directory.
     expect(JSON.stringify(raw)).not.toContain('.claude4spec/');
-    expect(Object.keys(roots[0]!).sort()).toEqual(['builtin', 'dir', 'id', 'name']);
+    expect(Object.keys(roots[0]!).sort()).toEqual(['builtin', 'dir', 'id', 'kind', 'name']);
     // `tags.json` stays lazy.
     expect(fs.existsSync(path.join(cwd, '.claude4spec', 'entities', 'tags.json'))).toBe(false);
   });
@@ -129,8 +134,8 @@ describe('bootstrapProject — system roots', () => {
         $schemaVersion: 5,
         name: 'p',
         roots: [
-          { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-          { id: 'adr', name: 'ADRs', dir: 'docs/adr', builtin: false },
+          { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+          { id: 'adr', name: 'ADRs', dir: 'docs/adr', kind: 'pages', builtin: false },
         ],
       }),
     );

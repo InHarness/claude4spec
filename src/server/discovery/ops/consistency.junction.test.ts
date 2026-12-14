@@ -99,7 +99,7 @@ describe('check_consistency — rule 3 reads the endpoint↔dto-shaped junction'
       db,
       host: pluginHost,
       serialization: new SerializationEngine(pluginHost),
-      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
       projectDir: cwd,
       packageVersion: 'test',
     });

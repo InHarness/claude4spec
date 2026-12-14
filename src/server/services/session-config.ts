@@ -14,8 +14,11 @@ import { fieldPath, getPath } from '../settings/field-registry.js';
  *    as CONFIG, not as resolved paths. 2.1.8: the artifact dirs are fixed system roots,
  *    no longer config — their deny-set changes only with the app version. Resuming a thread
  *    founded under another value of any of them is refused. Comparing declarations
- *    rather than the resolved lists is what keeps a change of `roots[]` — which moves
- *    the implicit base of the scope, but is not a locked field — from locking a thread.
+ *    rather than the resolved allow-list is what keeps a change of the page roots in
+ *    `roots[]` — which moves the implicit base of the scope, but is not a locked field —
+ *    from locking a thread. 2.1.169 (M05 `5wuoa060`): the resolved DENY-list is still
+ *    compared (`checkResumeConfigLock`), so adding, removing or re-pointing a root whose
+ *    kind has `agentDirectFs: nie` (a code root) does lock it.
  *  - `promptConfig` — the `new-thread` inputs of the system prompt (name, languages,
  *    writing style). A resumed thread keeps them: a changed writing style reaches the
  *    first turn of a NEW thread, and a running one keeps its `<binding_skill/>`

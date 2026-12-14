@@ -2116,7 +2116,8 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     kodyBledow: ['WORKFLOW_DESCRIPTION_EXISTS', 'WORKFLOW_TEMPLATE_NOT_FOUND', 'WORKFLOW_ROOT_MISSING', 'INVALID_ARGUMENT'],
     narzedzia: {},
   },
-  // 2.1.134 (M65 `g6kq8zug`) — the four code write operations of `implementation-tools`.
+  // 2.1.134 (M65 `g6kq8zug`) — the four code write operations of `implementation-tools`;
+  // 2.1.169 (M65 `ws0n3s0l`): `kodyBledow` with `ROOT_NOT_FOUND` and, for a missing `rootId`, `INVALID_ARGUMENT`.
   {
     slug: 'write-code-file',
     nazwa: 'write_code_file',
@@ -2135,7 +2136,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'dosłowny',
     reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }],
-    kodyBledow: ['CODE_PATH_EXCLUDED', 'HASH_REQUIRED', 'HASH_MISMATCH', 'CODE_FILE_BINARY'],
+    kodyBledow: ['ROOT_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'HASH_REQUIRED', 'HASH_MISMATCH', 'CODE_FILE_BINARY', 'INVALID_ARGUMENT'],
     narzedzia: { internal: ['implementation-tools-write-code-file'] },
   },
   {
@@ -2171,7 +2172,16 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
         wykluczenie: '`matchedText` jest jedynym echem treści, bo tylko z niego agent wyczyta, że dopasowanie tolerancyjne trafiło to, co miał na myśli',
       },
     ],
-    kodyBledow: ['CODE_PATH_EXCLUDED', 'CODE_PATH_NOT_FOUND', 'CODE_FILE_BINARY', 'HASH_MISMATCH', 'FIND_NOT_FOUND', 'MATCH_COUNT_MISMATCH', 'INVALID_ARGUMENT'],
+    kodyBledow: [
+      'ROOT_NOT_FOUND',
+      'CODE_PATH_EXCLUDED',
+      'CODE_PATH_NOT_FOUND',
+      'CODE_FILE_BINARY',
+      'HASH_MISMATCH',
+      'FIND_NOT_FOUND',
+      'MATCH_COUNT_MISMATCH',
+      'INVALID_ARGUMENT',
+    ],
     narzedzia: { internal: ['implementation-tools-smart-replace'] },
   },
   {
@@ -2192,7 +2202,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'nie',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'destructive-declared' }],
-    kodyBledow: ['CODE_PATH_EXCLUDED', 'CODE_PATH_NOT_FOUND', 'CODE_PATH_EXISTS'],
+    kodyBledow: ['ROOT_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'CODE_PATH_NOT_FOUND', 'CODE_PATH_EXISTS', 'INVALID_ARGUMENT'],
     narzedzia: { internal: ['implementation-tools-move-code-file'] },
   },
   {
@@ -2213,7 +2223,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'destructive-declared' }],
-    kodyBledow: ['CODE_PATH_EXCLUDED'],
+    kodyBledow: ['ROOT_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'INVALID_ARGUMENT'],
     narzedzia: { internal: ['implementation-tools-delete-code-file'] },
   },
 ];

@@ -729,7 +729,7 @@ describe('discovery commands on the CLI', () => {
     let registry: RootRegistry;
 
     beforeEach(() => {
-      registry = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+      registry = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
       fs.mkdirSync(path.join(projectDir, 'pages'), { recursive: true });
       fs.writeFileSync(path.join(projectDir, 'pages', 'a.md'), '<!-- anchor: aaaa0001 -->\n# A\n');
       const pageRoots = registry.pages();

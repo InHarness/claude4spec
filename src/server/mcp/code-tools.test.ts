@@ -9,6 +9,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { buildCodeToolsServer, codeToolsMountCondition, codeToolsOperations, CODE_TOOLS_SERVER } from './code-tools.js';
 import { CATALOG } from '../operations/catalog.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
+import { CodeRoots } from '../code-root/code-roots.js';
 import { GitService } from '../services/git.js';
 import { RootRegistry } from '../roots/registry.js';
 import { FileWatchRuntime } from '../fs/watcher.js';
@@ -38,9 +39,10 @@ const RECORDS: Record<string, WriteToolRecord & { defaults: Record<string, unkno
     server: 'code-tools',
     name: 'list_code_tree',
     description:
-      "List the entries of one directory of this project's code, read-only. Paths are relative to the project directory; excluded paths (`.git`, `node_modules`, `.claude4spec`, everything matched by `.gitignore`) never appear. Use it to orient yourself before reading files. Returns entries sorted by path ascending, paginated with `total` and `hasMore`.",
+      "List the entries of one directory in one code root of this project, read-only. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Paths are relative to the code root; excluded paths (`.git`, `node_modules`, `.claude4spec`, everything matched by the root's `.gitignore`) never appear. Use it to orient yourself before reading files. Returns entries sorted by path ascending, paginated with `total` and `hasMore`.",
     params: [
-      { name: 'path', type: 'string', required: false, description: 'Directory relative to the project directory; empty string means the top level.' },
+      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `codeRoots` of `<project>`.' },
+      { name: 'path', type: 'string', required: false, description: 'Directory relative to the code root; empty string means the top level of the root.' },
       { name: 'limit', type: 'number', required: false, description: 'Maximum number of entries to return.' },
       { name: 'offset', type: 'number', required: false, description: 'Number of entries to skip.' },
     ],
@@ -51,9 +53,10 @@ const RECORDS: Record<string, WriteToolRecord & { defaults: Record<string, unkno
     server: 'code-tools',
     name: 'get_code_file',
     description:
-      "Read one text file of this project's code, by path, optionally as it is on another git ref. Use `ref` to read a different branch, tag or commit WITHOUT switching anything. A file larger than the response budget is read in a line window: pass `startLine`/`endLine` and continue from `endLine + 1`. Binary files are refused. Returns the text with line numbers bounds and `totalLines`.",
+      "Read one text file in one code root of this project, by root and path, optionally as it is on another git ref. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Use `ref` to read a different branch, tag or commit WITHOUT switching anything. A file larger than the response budget is read in a line window: pass `startLine`/`endLine` and continue from `endLine + 1`. Binary files are refused. Returns the text with line numbers bounds and `totalLines`.",
     params: [
-      { name: 'path', type: 'string', required: true, description: 'File path relative to the project directory.' },
+      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `codeRoots` of `<project>`.' },
+      { name: 'path', type: 'string', required: true, description: 'File path relative to the code root.' },
       { name: 'ref', type: 'string', required: false, description: 'Branch, tag or commit SHA to read the file from; omitted means the working tree.' },
       { name: 'startLine', type: 'number', required: false, description: 'First line of the window, 1-based.' },
       { name: 'endLine', type: 'number', required: false, description: 'Last line of the window, inclusive; omitted means as far as the budget allows.' },
@@ -65,10 +68,11 @@ const RECORDS: Record<string, WriteToolRecord & { defaults: Record<string, unkno
     server: 'code-tools',
     name: 'search_code',
     description:
-      "Search the text files of this project's code with a regular expression, matched per line, case-sensitive. Narrow the scan with `pathPrefix`. Use it to find where a symbol, string or route is defined or used. Returns matching lines sorted by path, then line, paginated with `total` and `hasMore`.",
+      "Search the text files of this project's code roots with a regular expression, matched per line, case-sensitive. Pass `rootId` to search one code root (ids are in the `codeRoots` attribute of `<project>`); omit it to search all of them. Narrow the scan with `pathPrefix`, which needs `rootId`. Use it to find where a symbol, string or route is defined or used. Returns matching lines grouped by code root, sorted by path, then line, paginated with `total` and `hasMore`.",
     params: [
       { name: 'pattern', type: 'string', required: true, description: 'JavaScript regular expression body, matched against each line.' },
-      { name: 'pathPrefix', type: 'string', required: false, description: 'Only files whose path starts with this prefix are scanned.' },
+      { name: 'rootId', type: 'string', required: false, description: 'Identifier of the code root to search; omitted means every code root.' },
+      { name: 'pathPrefix', type: 'string', required: false, description: 'Only files whose path, relative to the code root `rootId`, starts with this prefix are scanned. Requires `rootId`.' },
       { name: 'limit', type: 'number', required: false, description: 'Maximum number of matching lines to return.' },
       { name: 'offset', type: 'number', required: false, description: 'Number of matching lines to skip.' },
     ],
@@ -88,10 +92,11 @@ const RECORDS: Record<string, WriteToolRecord & { defaults: Record<string, unkno
     server: 'code-tools',
     name: 'list_code_commits',
     description:
-      "List commits of this project's repository, newest first, optionally limited to a ref range and to one path. Use it to find when and why a file changed. Returns commit summaries and `hasMore`; read one commit in full with `get_code_commit`.",
+      "List commits of this project's repository, newest first, optionally limited to a ref range and to one path in one code root. The repository is one for all code roots. Use it to find when and why a file changed. Returns commit summaries and `hasMore`; read one commit in full with `get_code_commit`.",
     params: [
       { name: 'range', type: 'string', required: false, description: 'A ref or a git range such as `main..feature`; omitted means the history of HEAD.' },
-      { name: 'path', type: 'string', required: false, description: 'Only commits touching this path, relative to the project directory.' },
+      { name: 'rootId', type: 'string', required: false, description: 'Only commits touching this code root (an id from `codeRoots` of `<project>`); omitted means the whole repository.' },
+      { name: 'path', type: 'string', required: false, description: 'Only commits touching this path, relative to the code root `rootId`. Requires `rootId`.' },
       { name: 'limit', type: 'number', required: false, description: 'Maximum number of commits to return.' },
     ],
     hints: HINTS,
@@ -101,7 +106,7 @@ const RECORDS: Record<string, WriteToolRecord & { defaults: Record<string, unkno
     server: 'code-tools',
     name: 'get_code_commit',
     description:
-      "Read one commit of this project's repository by SHA: its message, parents, changed files and the text diff, cut to the response budget. Use it after `list_code_commits` or `get_code_blame` pointed you at a commit.",
+      "Read one commit of this project's repository by SHA: its message, parents, changed files grouped by code root and the text diff of those files, cut to the response budget. Files outside every code root are only counted. Use it after `list_code_commits` or `get_code_blame` pointed you at a commit.",
     params: [{ name: 'sha', type: 'string', required: true, description: 'Full or abbreviated commit SHA.' }],
     hints: HINTS,
     defaults: {},
@@ -110,11 +115,12 @@ const RECORDS: Record<string, WriteToolRecord & { defaults: Record<string, unkno
     server: 'code-tools',
     name: 'get_code_diff',
     description:
-      "Show the text diff between two git refs of this project's repository, optionally limited to one path, cut to the response budget. Use it to compare branches or releases of the code without switching anything.",
+      "Show the text diff between two git refs of this project's repository, optionally limited to one code root or one path in it, cut to the response budget. Changed files come grouped by code root; files outside every code root are only counted. Use it to compare branches or releases of the code without switching anything.",
     params: [
       { name: 'from', type: 'string', required: true, description: 'Base ref: branch, tag or commit SHA.' },
       { name: 'to', type: 'string', required: true, description: 'Compared ref: branch, tag or commit SHA.' },
-      { name: 'path', type: 'string', required: false, description: 'Only changes under this path, relative to the project directory.' },
+      { name: 'rootId', type: 'string', required: false, description: 'Only changes in this code root (an id from `codeRoots` of `<project>`); omitted means every code root.' },
+      { name: 'path', type: 'string', required: false, description: 'Only changes under this path, relative to the code root `rootId`. Requires `rootId`.' },
     ],
     hints: HINTS,
     defaults: {},
@@ -123,9 +129,10 @@ const RECORDS: Record<string, WriteToolRecord & { defaults: Record<string, unkno
     server: 'code-tools',
     name: 'get_code_blame',
     description:
-      'Show which commit last changed each line of a range of one file, on a given ref. Use it to find the commit behind a specific piece of code, then read that commit with `get_code_commit`.',
+      'Show which commit last changed each line of a range of one file in one code root, on a given ref. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Use it to find the commit behind a specific piece of code, then read that commit with `get_code_commit`.',
     params: [
-      { name: 'path', type: 'string', required: true, description: 'File path relative to the project directory.' },
+      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `codeRoots` of `<project>`.' },
+      { name: 'path', type: 'string', required: true, description: 'File path relative to the code root.' },
       { name: 'ref', type: 'string', required: false, description: 'Branch, tag or commit SHA to blame at.' },
       { name: 'startLine', type: 'number', required: true, description: 'First line of the range, 1-based.' },
       { name: 'endLine', type: 'number', required: true, description: 'Last line of the range, inclusive.' },
@@ -169,7 +176,11 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, env: GIT_ENV, encoding: 'utf8' }).trim();
 }
 
-const USER_ROOTS: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+/** 2.1.169 (M02 `l13model0`): the code root is a `config.roots[]` entry with `kind: sources`. */
+const CODE_ROOT: Root = { id: 'code', name: 'Code', dir: '.', kind: 'sources' };
+const CODE_SOURCE = 'sources:code';
+const PAGES_ONLY: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }];
+const USER_ROOTS: Root[] = [...PAGES_ONLY, CODE_ROOT];
 
 /** A project directory with code, the `code-root` capability, optionally a repository with a `feature` branch. */
 function project(opts: { repo?: boolean; budgetChars?: number } = {}) {
@@ -195,7 +206,7 @@ function project(opts: { repo?: boolean; budgetChars?: number } = {}) {
     git(cwd, 'checkout', '-q', 'main');
   }
   const registry = new RootRegistry(USER_ROOTS, { capabilities: new Set(['code-root']) });
-  const root = registry.system('sources')!;
+  const root = registry.byKind('sources')[0]!;
   const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, {
     sourceRootDirs: [cwd],
     hasPages: true,
@@ -213,11 +224,26 @@ async function connect(reader: CodeRootReader) {
   return { client, server };
 }
 
+/** 2.1.169 (M62 `bo0doz5l`): the file operations addressed by `(rootId, path)`. */
+const ROOTED = new Set(['list_code_tree', 'get_code_file', 'get_code_blame']);
+/** 2.1.169 (M62 `56jbdmmg`): an optional `rootId`, required by the path argument named here. */
+const ROOTED_PATH: Record<string, string> = { search_code: 'pathPrefix', list_code_commits: 'path', get_code_diff: 'path' };
+
+/**
+ * One tool call; a rooted tool without `rootId` in `args` — or an optionally
+ * rooted one given its path argument — reads the fixture's code root.
+ */
 async function call(client: Client, name: string, args: Record<string, unknown> = {}) {
-  const res = await client.callTool({ name, arguments: args });
+  const needsRoot = ROOTED.has(name) || (ROOTED_PATH[name] !== undefined && ROOTED_PATH[name]! in args);
+  const withRoot = needsRoot && !('rootId' in args) ? { rootId: CODE_ROOT.id, ...args } : args;
+  const res = await client.callTool({ name, arguments: withRoot });
   const text = (res.content as Array<{ type: string; text?: string }>)[0]?.text ?? '{}';
   return { isError: res.isError === true, body: JSON.parse(text) as Record<string, any> };
 }
+
+/** 2.1.169: the hits of a grouped `search_code` answer, flat, in order. */
+const hitsOf = (body: Record<string, any>): Array<{ path: string; line: number; text: string }> =>
+  (body.roots as Array<{ hits: Array<{ path: string; line: number; text: string }> }>).flatMap((g) => g.hits);
 
 /** sha256 (hex) of a file's raw bytes. */
 const sha256Of = (abs: string): string => createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
@@ -306,9 +332,11 @@ describe('code-tools — the server and its eight tools (M62 m62l3ops)', () => {
     }
   });
 
-  it('[section:dntcorie] without the `code-root` capability the registry has no root of kind `sources` — nothing for code-tools to read', () => {
-    expect(new RootRegistry(USER_ROOTS).list().some((r) => r.kind === 'sources')).toBe(false);
-    expect(new RootRegistry(USER_ROOTS, { capabilities: new Set(['code-root']) }).system('sources')?.dir).toBe('.');
+  it('[section:dntcorie] 2.1.169: without a `roots[]` entry of kind `sources` the registry has no code root — nothing for code-tools to read, `code-root` or not; with the entry, the root sits at the entry\'s dir', () => {
+    expect(new RootRegistry(PAGES_ONLY).list().some((r) => r.kind === 'sources')).toBe(false);
+    expect(new RootRegistry(PAGES_ONLY, { capabilities: new Set(['code-root']) }).byKind('sources')).toEqual([]);
+    const withEntry = new RootRegistry([...PAGES_ONLY, { ...CODE_ROOT, dir: 'api' }], { capabilities: new Set(['code-root']) });
+    expect(withEntry.byKind('sources').map((r) => [r.id, r.dir])).toEqual([['code', 'api']]);
   });
 });
 
@@ -357,6 +385,7 @@ describe('code-tools — logic of each tool', () => {
     const { client } = await connect(reader);
     const whole = await call(client, 'get_code_file', { path: 'src/util.ts' });
     expect(whole.body).toEqual({
+      rootId: 'code',
       path: 'src/util.ts',
       ref: null,
       content: 'export function util() {\n  return 2;\n}',
@@ -418,7 +447,7 @@ describe('code-tools — logic of each tool', () => {
     git(cwd, 'commit', '-q', '-m', 'big');
     const registry = new RootRegistry(USER_ROOTS, { capabilities: new Set(['code-root']) });
     const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, { sourceRootDirs: [cwd], hasPages: true });
-    const reader = new CodeRootReader({ cwd, root: registry.system('sources')!, git: gitService, maxFileBytes: 1_000 });
+    const reader = new CodeRootReader({ cwd, root: registry.byKind('sources')[0]!, git: gitService, maxFileBytes: 1_000 });
     const expected = createHash('sha256').update(big, 'utf8').digest('hex');
     const fromDisk = await reader.getFile({ path: 'src/big.ts' });
     expect(fromDisk.truncated).toBe(true);
@@ -442,7 +471,7 @@ describe('code-tools — logic of each tool', () => {
     const withHash = (hash: string | null) =>
       new CodeRootReader({
         cwd,
-        root: registry.system('sources')!,
+        root: registry.byKind('sources')[0]!,
         git: Object.assign(Object.create(gitService) as GitService, {
           hashFileAtRef: async (ref: string, relPath: string) => {
             asked.push([ref, relPath]);
@@ -611,7 +640,8 @@ describe('code-tools — logic of each tool', () => {
     const { reader } = project();
     const { client } = await connect(reader);
     const all = await call(client, 'search_code', { pattern: 'main' });
-    expect(all.body.hits).toEqual([
+    expect(all.body.roots.map((g: { rootId: string }) => g.rootId)).toEqual([CODE_ROOT.id]);
+    expect(hitsOf(all.body)).toEqual([
       { path: 'Makefile', line: 2, text: '\techo main' },
       { path: 'src/main.ts', line: 1, text: 'export const main = 1;' },
       { path: 'src/main.ts', line: 2, text: 'console.log(main);' },
@@ -621,9 +651,9 @@ describe('code-tools — logic of each tool', () => {
     // node_modules (`module.exports`), out/ (`bundle`) and the binary file are not scanned.
     expect((await call(client, 'search_code', { pattern: 'module\\.exports|bundle|PNG' })).body.total).toBe(0);
     const page = await call(client, 'search_code', { pattern: 'main', limit: 1, offset: 1 });
-    expect(page.body).toMatchObject({ hits: [{ path: 'src/main.ts', line: 1 }], total: 3, hasMore: true });
+    expect(page.body).toMatchObject({ roots: [{ rootId: CODE_ROOT.id, hits: [{ path: 'src/main.ts', line: 1 }] }], total: 3, hasMore: true });
     expect((await call(client, 'search_code', { pattern: 'main', pathPrefix: 'src/' })).body.total).toBe(2);
-    expect((await call(client, 'search_code', { pattern: 'util', pathPrefix: 'src/ut' })).body.hits.map((h: { path: string }) => h.path)).toEqual([
+    expect(hitsOf((await call(client, 'search_code', { pattern: 'util', pathPrefix: 'src/ut' })).body).map((h) => h.path)).toEqual([
       'src/util.ts',
     ]);
     expect((await call(client, 'search_code', { pattern: '(' })).body.code).toBe('INVALID_ARGUMENT');
@@ -643,7 +673,7 @@ describe('code-tools — logic of each tool', () => {
     const hitPaths = async (pathPrefix?: string) => {
       const res = await call(client, 'search_code', { pattern: 'TOKEN', ...(pathPrefix === undefined ? {} : { pathPrefix }) });
       expect(res.isError, String(pathPrefix)).toBe(false);
-      return (res.body.hits as Array<{ path: string }>).map((h) => h.path);
+      return hitsOf(res.body).map((h) => h.path);
     };
     expect(await hitPaths()).toEqual(['src/ok.ts']);
     expect(await hitPaths('self')).toEqual(['self/src/ok.ts']);
@@ -793,12 +823,13 @@ describe('code-tools — logic of each tool', () => {
       subject: 'feature change',
       body: '',
       parents: [git(cwd, 'rev-parse', 'main')],
-      files: [{ path: 'src/main.ts', status: 'M' }],
+      roots: [{ rootId: CODE_ROOT.id, files: [{ path: 'src/main.ts', status: 'M' }] }],
+      omittedOutsideRoots: 0,
       truncated: false,
     });
     expect(body.diff).toContain('+export const main = 42; // feature');
     const init = await call(client, 'get_code_commit', { sha: 'main' });
-    const files = init.body.files.map((f: { path: string }) => f.path);
+    const files = init.body.roots[0].files.map((f: { path: string }) => f.path);
     expect(files).toEqual([...files].sort());
     expect((await call(client, 'get_code_commit', { sha: 'deadbeef' })).body.code).toBe('GIT_REF_NOT_FOUND');
     expect((await call(client, 'get_code_commit', { sha: ' ' })).body.code).toBe('INVALID_ARGUMENT');
@@ -810,13 +841,15 @@ describe('code-tools — logic of each tool', () => {
     git(cwd, 'add', '-A');
     git(cwd, 'commit', '-q', '-m', 'big');
     const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, { sourceRootDirs: [cwd] });
-    const reader = new CodeRootReader({ cwd, root, git: gitService, budgetChars: 4_000 });
-    const commit = await reader.getCommit({ sha: 'HEAD' });
+    const roots = new CodeRoots([new CodeRootReader({ cwd, root, git: gitService, budgetChars: 4_000 })]);
+    const commit = await roots.getCommit({ sha: 'HEAD' });
     expect(commit.truncated).toBe(true);
     expect(commit.diff.length).toBeLessThan(4_000);
-    const diff = await reader.getDiff({ from: 'HEAD~1', to: 'HEAD' });
+    // Cut on a line boundary, with the marker.
+    expect(commit.diff.endsWith('\n…')).toBe(true);
+    const diff = await roots.getDiff({ from: 'HEAD~1', to: 'HEAD' });
     expect(diff.truncated).toBe(true);
-    expect(diff.files).toEqual([{ path: 'src/big.ts', status: 'A' }]);
+    expect(diff.roots).toEqual([{ rootId: CODE_ROOT.id, files: [{ path: 'src/big.ts', status: 'A' }] }]);
   });
 
   it('[entity:code-tools-get-code-diff] [entity:get-code-diff] the diff between two refs, the file list whole, optionally one path, nothing switched; unknown ref → GIT_REF_NOT_FOUND; an excluded path → CODE_PATH_EXCLUDED', async () => {
@@ -824,9 +857,15 @@ describe('code-tools — logic of each tool', () => {
     const { client } = await connect(reader);
     const { isError, body } = await call(client, 'get_code_diff', { from: 'main', to: 'feature' });
     expect(isError).toBe(false);
-    expect(body).toMatchObject({ from: 'main', to: 'feature', files: [{ path: 'src/main.ts', status: 'M' }], truncated: false });
+    expect(body).toMatchObject({
+      from: 'main',
+      to: 'feature',
+      roots: [{ rootId: CODE_ROOT.id, files: [{ path: 'src/main.ts', status: 'M' }] }],
+      omittedOutsideRoots: 0,
+      truncated: false,
+    });
     expect(body.diff).toContain('-export const main = 1;');
-    expect((await call(client, 'get_code_diff', { from: 'main', to: 'feature', path: 'src/util.ts' })).body.files).toEqual([]);
+    expect((await call(client, 'get_code_diff', { from: 'main', to: 'feature', path: 'src/util.ts' })).body.roots).toEqual([]);
     expect((await call(client, 'get_code_diff', { from: 'main', to: 'nope' })).body.code).toBe('GIT_REF_NOT_FOUND');
     expect((await call(client, 'get_code_diff', { from: 'main', to: 'feature', path: 'out/bundle.js' })).body.code).toBe('CODE_PATH_EXCLUDED');
     expect(git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main');
@@ -837,6 +876,7 @@ describe('code-tools — logic of each tool', () => {
     const { client } = await connect(reader);
     const { isError, body } = await call(client, 'get_code_blame', { path: 'src/main.ts', ref: 'feature', startLine: 1, endLine: 2 });
     expect(isError).toBe(false);
+    expect(body.rootId).toBe(CODE_ROOT.id);
     expect(body.path).toBe('src/main.ts');
     expect(body.ref).toBe('feature');
     expect(body.lines.map((l: { line: number; sha: string; text: string }) => [l.line, l.sha, l.text])).toEqual([
@@ -861,7 +901,7 @@ describe('code-tools — logic of each tool', () => {
     git(cwd, 'commit', '-q', '-m', 'big');
     const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, { sourceRootDirs: [cwd] });
     const reader = new CodeRootReader({ cwd, root, git: gitService, budgetChars: 3_000 });
-    const blame = await reader.getBlame({ path: 'src/big.ts', startLine: 1, endLine: 300 });
+    const blame = await new CodeRoots([reader]).getBlame({ rootId: CODE_ROOT.id, path: 'src/big.ts', startLine: 1, endLine: 300 });
     expect(blame.truncated).toBe(true);
     expect(blame.lines[0]!.line).toBe(1);
     expect(blame.lines.length).toBeLessThan(300);
@@ -934,7 +974,7 @@ describe('the tree of the code root (M62 l13 criteria)', () => {
     expect(entryPaths((await call(client, 'list_code_tree')).body)).toContain('tmp');
 
     fs.appendFileSync(path.join(cwd, '.gitignore'), 'tmp/\n');
-    await w.flush('sources', '.gitignore', 'change');
+    await w.flush(CODE_SOURCE, '.gitignore', 'change');
     await settle();
     const after = await tree();
     expect(after).not.toContain('tmp');
@@ -950,13 +990,13 @@ describe('the tree of the code root (M62 l13 criteria)', () => {
     expect(await tree()).not.toContain('out/bundle.js');
     // The pattern goes away → the change re-computes the tree and the file is back.
     fs.writeFileSync(path.join(cwd, '.gitignore'), '*.log\n');
-    await w.flush('sources', '.gitignore', 'change');
+    await w.flush(CODE_SOURCE, '.gitignore', 'change');
     await settle();
     expect(await tree()).toContain('out/bundle.js');
     expect(await tree()).not.toContain('app.log');
     // Removing `.gitignore` re-computes it too.
     fs.rmSync(path.join(cwd, '.gitignore'));
-    await w.flush('sources', '.gitignore', 'unlink');
+    await w.flush(CODE_SOURCE, '.gitignore', 'unlink');
     await settle();
     expect(await tree()).toContain('app.log');
   });
@@ -1046,6 +1086,320 @@ describe('code-tools — review fixes (code-root rev-0002…rev-0006)', () => {
     expect(cut.isError).toBe(false);
     expect(cut.body.totalLines).toBe(5);
     expect(cut.body.truncated).toBe(true);
+  });
+});
+
+// --- 2.1.169: several code roots, the file addressed by (rootId, path) -------------
+
+/** Two code roots over `api/` and `web/`, each with its own `.gitignore` and `node_modules`; optionally a repository with a `feature` branch. */
+function multiRootProject(opts: { repo?: boolean } = {}) {
+  const cwd = tmp('c4s-code-roots-');
+  write(cwd, 'pages/doc.md', '# Doc\n');
+  for (const dir of ['api', 'web']) {
+    write(cwd, `${dir}/src/main.ts`, `export const ${dir} = 1;\n`);
+    write(cwd, `${dir}/.github/workflows/ci.yml`, 'name: ci\n');
+    write(cwd, `${dir}/node_modules/pkg/index.js`, 'module.exports = 1;\n');
+    write(cwd, `${dir}/packages/app/.claude4spec/config.json`, '{}\n');
+  }
+  // Each root's `.gitignore` holds for that root only.
+  write(cwd, 'api/.gitignore', 'dist/\n');
+  write(cwd, 'api/dist/out.js', 'out\n');
+  write(cwd, 'web/dist/out.js', 'out\n');
+  if (opts.repo) {
+    git(cwd, 'init', '-q', '-b', 'main');
+    git(cwd, 'add', '-A');
+    git(cwd, 'commit', '-q', '-m', 'init');
+    git(cwd, 'checkout', '-q', '-b', 'feature');
+    write(cwd, 'web/src/main.ts', 'export const web = 2; // feature\n');
+    git(cwd, 'commit', '-q', '-am', 'feature change');
+    git(cwd, 'checkout', '-q', 'main');
+  }
+  const roots: Root[] = [
+    ...PAGES_ONLY,
+    { id: 'api', name: 'API', dir: 'api', kind: 'sources' },
+    { id: 'web', name: 'Web', dir: 'web', kind: 'sources' },
+  ];
+  const registry = new RootRegistry(roots, { capabilities: new Set(['code-root']) });
+  const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, {
+    sourceRootDirs: [path.join(cwd, 'api'), path.join(cwd, 'web')],
+    hasPages: true,
+  });
+  const readers = registry.byKind('sources').map((root) => new CodeRootReader({ cwd, root, git: gitService }));
+  return { cwd, codeRoots: new CodeRoots(readers) };
+}
+
+async function connectRoots(codeRoots: CodeRoots) {
+  const server = buildCodeToolsServer({ reader: codeRoots.all()[0]!, roots: codeRoots, projectId: 'p1', specProjects: NO_SPEC_PROJECTS });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'test-client', version: '0.0.0' });
+  await server.server.connect(serverTransport);
+  await client.connect(clientTransport);
+  return { client };
+}
+
+describe('code-tools — get_code_file and list_code_tree addressed by (rootId, path) (2.1.169, M62 bo0doz5l)', () => {
+  it('[ac:ac-get-code-file-wywolane-bez-rootid-odm] get_code_file (and list_code_tree) called without `rootId` refuses as a bad argument', async () => {
+    const { codeRoots } = multiRootProject();
+    const { client } = await connectRoots(codeRoots);
+    for (const [name, args] of [
+      ['get_code_file', { path: 'src/main.ts' }],
+      ['list_code_tree', { path: 'src' }],
+    ] as const) {
+      // The wire schema refuses the call: an error result or a rejected call, never content.
+      const outcome = await client.callTool({ name, arguments: args }).then(
+        (res) => ({ refused: res.isError === true, text: (res.content as Array<{ text?: string }>)[0]?.text ?? '' }),
+        (err: unknown) => ({ refused: true, text: String(err) }),
+      );
+      expect(outcome.refused, name).toBe(true);
+      expect(outcome.text, name).not.toContain('export const');
+    }
+    // The operation's own refusal, past the wire schema: INVALID_ARGUMENT.
+    for (const rootId of [undefined, '', '  ']) {
+      let code: string | undefined;
+      try {
+        codeRoots.resolve(rootId);
+      } catch (err) {
+        code = (err as { code?: string }).code;
+      }
+      expect(code, String(rootId)).toBe('INVALID_ARGUMENT');
+    }
+  });
+
+  it('[ac:ac-get-code-file-z-rootid-korzenia-stron] get_code_file with the `rootId` of a pages root (or an unknown one) refuses ROOT_NOT_FOUND; so does list_code_tree', async () => {
+    const { codeRoots } = multiRootProject();
+    const { client } = await connectRoots(codeRoots);
+    for (const rootId of ['pages', 'nope']) {
+      const file = await call(client, 'get_code_file', { rootId, path: 'doc.md' });
+      expect(file.isError, rootId).toBe(true);
+      expect(file.body.code, rootId).toBe('ROOT_NOT_FOUND');
+      expect(file.body.hint, rootId).toContain("'api'");
+      expect((await call(client, 'list_code_tree', { rootId })).body.code, rootId).toBe('ROOT_NOT_FOUND');
+    }
+  });
+
+  it('[entity:get-code-file] [entity:list-code-tree] each root is read from its own directory: paths relative to the root, and the answer names the root', async () => {
+    const { codeRoots } = multiRootProject();
+    const { client } = await connectRoots(codeRoots);
+    const api = await call(client, 'get_code_file', { rootId: 'api', path: 'src/main.ts' });
+    expect(api.body).toMatchObject({ rootId: 'api', path: 'src/main.ts', content: 'export const api = 1;' });
+    const web = await call(client, 'get_code_file', { rootId: 'web', path: 'src/main.ts' });
+    expect(web.body).toMatchObject({ rootId: 'web', path: 'src/main.ts', content: 'export const web = 1;' });
+    const tree = await call(client, 'list_code_tree', { rootId: 'web', path: 'src' });
+    expect(tree.body).toMatchObject({ rootId: 'web', path: 'src', total: 1 });
+    expect(entryPaths(tree.body)).toEqual(['src/main.ts']);
+  });
+
+  it('[ac:ac-drzewo-korzenia-kodu-nie-pokazuje-kat] [ac:ac-drzewo-korzenia-kodu-pokazuje-katalog] [ac:ac-katalog-claude4spec-lezacy-w-podkatal] the tree of every code root leaves out `node_modules` and a nested `.claude4spec`, and shows `.github`', async () => {
+    const { codeRoots } = multiRootProject();
+    const { client } = await connectRoots(codeRoots);
+    for (const rootId of ['api', 'web']) {
+      const top = entryPaths((await call(client, 'list_code_tree', { rootId })).body);
+      expect(top, rootId).toContain('.github');
+      expect(top, rootId).not.toContain('node_modules');
+      expect(entryPaths((await call(client, 'list_code_tree', { rootId, path: 'packages/app' })).body), rootId).toEqual([]);
+      expect((await call(client, 'list_code_tree', { rootId, path: 'node_modules' })).body.code, rootId).toBe('CODE_PATH_EXCLUDED');
+    }
+  });
+
+  it('[ac:ac-drzewo-korzenia-kodu-nie-pokazuje-sci] [ac:ac-po-dopisaniu-wzorca-do-gitignore-pasu] the tree of a code root leaves out what the `.gitignore` of THAT root matches; a pattern added later applies to the next call', async () => {
+    const { cwd, codeRoots } = multiRootProject();
+    const { client } = await connectRoots(codeRoots);
+    // `api/.gitignore` names `dist/`: gone from api, still in web (whose root has no `.gitignore`).
+    expect(entryPaths((await call(client, 'list_code_tree', { rootId: 'api' })).body)).not.toContain('dist');
+    expect(entryPaths((await call(client, 'list_code_tree', { rootId: 'web' })).body)).toContain('dist');
+    expect((await call(client, 'get_code_file', { rootId: 'api', path: 'dist/out.js' })).body.code).toBe('CODE_PATH_EXCLUDED');
+    expect((await call(client, 'get_code_file', { rootId: 'web', path: 'dist/out.js' })).isError).toBe(false);
+    // A pattern appended to web's `.gitignore` takes its files out of web's tree.
+    write(cwd, 'web/.gitignore', 'dist/\n');
+    expect(entryPaths((await call(client, 'list_code_tree', { rootId: 'web' })).body)).not.toContain('dist');
+    expect((await call(client, 'get_code_file', { rootId: 'web', path: 'dist/out.js' })).body.code).toBe('CODE_PATH_EXCLUDED');
+  });
+
+  it('[ac:ac-get-code-file-dla-symlinku-prowadzace] get_code_file for a symlink in root `rootId` leading into the directory of a sibling code root refuses CODE_PATH_NOT_FOUND; the tree does not show it', async () => {
+    const { cwd, codeRoots } = multiRootProject();
+    fs.symlinkSync(path.join(cwd, 'web/src/main.ts'), path.join(cwd, 'api/src/web-main.ts'));
+    fs.symlinkSync(path.join(cwd, 'web'), path.join(cwd, 'api/web-link'));
+    const { client } = await connectRoots(codeRoots);
+    expect((await call(client, 'get_code_file', { rootId: 'api', path: 'src/web-main.ts' })).body.code).toBe('CODE_PATH_NOT_FOUND');
+    expect((await call(client, 'get_code_file', { rootId: 'api', path: 'web-link/src/main.ts' })).body.code).toBe('CODE_PATH_NOT_FOUND');
+    expect((await call(client, 'list_code_tree', { rootId: 'api', path: 'web-link' })).body.code).toBe('CODE_PATH_NOT_FOUND');
+    expect(entryPaths((await call(client, 'list_code_tree', { rootId: 'api', path: 'src' })).body)).toEqual(['src/main.ts']);
+    expect(entryPaths((await call(client, 'list_code_tree', { rootId: 'api' })).body)).not.toContain('web-link');
+  });
+
+  it('[ac:ac-get-code-file-ze-sciezka-zawierajaca] get_code_file with a `..` path leaving root `rootId` refuses CODE_PATH_NOT_FOUND, also when it lands in a sibling code root', async () => {
+    const { codeRoots } = multiRootProject();
+    const { client } = await connectRoots(codeRoots);
+    for (const p of ['../web/src/main.ts', 'src/../../web/src/main.ts', '../pages/doc.md']) {
+      const res = await call(client, 'get_code_file', { rootId: 'api', path: p });
+      expect(res.isError, p).toBe(true);
+      expect(res.body.code, p).toBe('CODE_PATH_NOT_FOUND');
+    }
+    expect((await call(client, 'list_code_tree', { rootId: 'api', path: '../web' })).body.code).toBe('CODE_PATH_NOT_FOUND');
+  });
+
+  it('[ac:ac-get-code-file-dla-sciezki-wewnatrz-gi] [ac:ac-get-code-file-dla-sciezki-wykluczonej] the exclusions are per root: `.git` in a subdirectory of root `rootId`, `node_modules`, a nested `.claude4spec` refuse CODE_PATH_EXCLUDED', async () => {
+    const { cwd, codeRoots } = multiRootProject();
+    write(cwd, 'web/vendor/lib/.git/config', '[core]\n');
+    const { client } = await connectRoots(codeRoots);
+    for (const p of ['vendor/lib/.git/config', 'node_modules/pkg/index.js', 'packages/app/.claude4spec/config.json']) {
+      expect((await call(client, 'get_code_file', { rootId: 'web', path: p })).body.code, p).toBe('CODE_PATH_EXCLUDED');
+    }
+  });
+
+  it('[ac:ac-get-code-file-z-ref-innej-galezi-zwra] [ac:ac-get-code-file-z-ref-nie-zmienia-drzew] [ac:ac-get-code-file-z-nieznanym-ref-odmawia] with `ref`, the file of root `rootId` is read at the repository path of that root\'s directory, without touching the working tree; an unknown ref refuses GIT_REF_NOT_FOUND', async () => {
+    const { cwd, codeRoots } = multiRootProject({ repo: true });
+    const before = { head: git(cwd, 'rev-parse', 'HEAD'), status: git(cwd, 'status', '--porcelain') };
+    const { client } = await connectRoots(codeRoots);
+    const atRef = await call(client, 'get_code_file', { rootId: 'web', path: 'src/main.ts', ref: 'feature' });
+    expect(atRef.body).toMatchObject({ rootId: 'web', path: 'src/main.ts', ref: 'feature', content: 'export const web = 2; // feature' });
+    expect((await call(client, 'get_code_file', { rootId: 'api', path: 'src/main.ts', ref: 'feature' })).body.content).toBe('export const api = 1;');
+    expect((await call(client, 'get_code_file', { rootId: 'web', path: 'src/main.ts' })).body.content).toBe('export const web = 1;');
+    expect((await call(client, 'get_code_file', { rootId: 'web', path: 'src/main.ts', ref: 'no-such-branch' })).body.code).toBe('GIT_REF_NOT_FOUND');
+    expect({ head: git(cwd, 'rev-parse', 'HEAD'), status: git(cwd, 'status', '--porcelain') }).toEqual(before);
+  });
+
+  it('[ac:ac-w-katalogu-kodu-bez-repozytorium-git-2] without a repository get_code_file of root `rootId` without `ref` returns the file; with `ref` it is GIT_UNAVAILABLE', async () => {
+    const { codeRoots } = multiRootProject();
+    const { client } = await connectRoots(codeRoots);
+    expect((await call(client, 'get_code_file', { rootId: 'web', path: 'src/main.ts' })).body.content).toBe('export const web = 1;');
+    expect((await call(client, 'get_code_file', { rootId: 'web', path: 'src/main.ts', ref: 'main' })).body.code).toBe('GIT_UNAVAILABLE');
+  });
+});
+
+describe('code-tools — search and the history reads across code roots (2.1.169, M62 56jbdmmg)', () => {
+  it('[ac:ac-search-code-bez-rootid-w-projekcie-z] search_code without `rootId` in a project with code roots `api` and `web` returns the hits of both roots in two `roots` groups, paths relative to the root', async () => {
+    const { codeRoots } = multiRootProject();
+    const { client } = await connectRoots(codeRoots);
+    const { isError, body } = await call(client, 'search_code', { pattern: 'export const' });
+    expect(isError).toBe(false);
+    expect(body).toEqual({
+      roots: [
+        { rootId: 'api', hits: [{ path: 'src/main.ts', line: 1, text: 'export const api = 1;' }] },
+        { rootId: 'web', hits: [{ path: 'src/main.ts', line: 1, text: 'export const web = 1;' }] },
+      ],
+      total: 2,
+      hasMore: false,
+      truncated: false,
+    });
+    // One window over the groups: the second hit alone, in its own group.
+    expect((await call(client, 'search_code', { pattern: 'export const', limit: 1, offset: 1 })).body).toMatchObject({
+      roots: [{ rootId: 'web', hits: [{ path: 'src/main.ts' }] }],
+      total: 2,
+      hasMore: false,
+    });
+    // With `rootId`, one root; `pathPrefix` relative to it.
+    expect((await call(client, 'search_code', { pattern: 'export const', rootId: 'web', pathPrefix: 'src/' })).body.roots).toEqual([
+      { rootId: 'web', hits: [{ path: 'src/main.ts', line: 1, text: 'export const web = 1;' }] },
+    ]);
+    // A root without a hit in the window has no group.
+    expect((await call(client, 'search_code', { pattern: 'api' })).body.roots.map((g: { rootId: string }) => g.rootId)).toEqual(['api']);
+    // Each root's own exclusions: `api/.gitignore` hides api's `dist`, web's `dist` is searched.
+    expect((await call(client, 'search_code', { pattern: '^out$' })).body.roots.map((g: { rootId: string }) => g.rootId)).toEqual(['web']);
+    // `pathPrefix` without `rootId` (called directly: the helper would add a root).
+    const noRoot = await client.callTool({ name: 'search_code', arguments: { pattern: 'x', pathPrefix: 'src' } });
+    expect(JSON.parse((noRoot.content as Array<{ text: string }>)[0]!.text).code).toBe('INVALID_ARGUMENT');
+    expect((await call(client, 'search_code', { pattern: 'x', rootId: 'pages' })).body.code).toBe('ROOT_NOT_FOUND');
+  });
+
+  it('[ac:ac-get-code-commit-dla-commita-zmieniaja] get_code_commit for a commit changing files in roots `api` and `web` returns two `roots` groups with paths relative to the root', async () => {
+    const { cwd, codeRoots } = multiRootProject({ repo: true });
+    write(cwd, 'web/src/b.ts', 'export const b = 1;\n');
+    write(cwd, 'web/src/a.ts', 'export const a = 1;\n');
+    write(cwd, 'api/src/main.ts', 'export const api = 3;\n');
+    git(cwd, 'add', '-A');
+    git(cwd, 'commit', '-q', '-m', 'both roots');
+    const { client } = await connectRoots(codeRoots);
+    const { isError, body } = await call(client, 'get_code_commit', { sha: 'HEAD' });
+    expect(isError).toBe(false);
+    expect(body).toMatchObject({
+      subject: 'both roots',
+      roots: [
+        { rootId: 'api', files: [{ path: 'src/main.ts', status: 'M' }] },
+        { rootId: 'web', files: [{ path: 'src/a.ts', status: 'A' }, { path: 'src/b.ts', status: 'A' }] },
+      ],
+      omittedOutsideRoots: 0,
+      truncated: false,
+    });
+    expect(body.diff).toContain('+export const api = 3;');
+    expect(body.diff).toContain('+export const a = 1;');
+  });
+
+  it('[ac:ac-get-code-commit-dla-commita-zmieniaja-2] get_code_commit for a commit changing a file outside the directories of every code root does not list it in `roots` and counts it in `omittedOutsideRoots`', async () => {
+    const { cwd, codeRoots } = multiRootProject({ repo: true });
+    write(cwd, 'README.md', 'OUTSIDE readme\n');
+    write(cwd, 'pages/doc.md', '# Doc OUTSIDE\n');
+    write(cwd, 'api/src/main.ts', 'export const api = 3;\n');
+    git(cwd, 'add', '-A');
+    git(cwd, 'commit', '-q', '-m', 'outside too');
+    const { client } = await connectRoots(codeRoots);
+    const { body } = await call(client, 'get_code_commit', { sha: 'HEAD' });
+    expect(body.roots).toEqual([{ rootId: 'api', files: [{ path: 'src/main.ts', status: 'M' }] }]);
+    expect(body.omittedOutsideRoots).toBe(2);
+    // The diff carries the files of the roots alone.
+    expect(body.diff).toContain('+export const api = 3;');
+    expect(body.diff).not.toContain('OUTSIDE');
+    expect(body.diff).not.toContain('README.md');
+    // A commit touching only files outside the roots: no group, only the count.
+    write(cwd, 'README.md', 'OUTSIDE again\n');
+    git(cwd, 'commit', '-q', '-am', 'readme');
+    expect((await call(client, 'get_code_commit', { sha: 'HEAD' })).body).toMatchObject({ roots: [], omittedOutsideRoots: 1, diff: '' });
+  });
+
+  it('[entity:get-code-diff] [entity:code-tools-get-code-diff] get_code_diff: without `rootId` every root, grouped; with `rootId` that root; with `rootId` + `path` that path; `path` without `rootId` → INVALID_ARGUMENT; a root outside the code roots → ROOT_NOT_FOUND', async () => {
+    const { cwd, codeRoots } = multiRootProject({ repo: true });
+    git(cwd, 'checkout', '-q', 'feature');
+    write(cwd, 'api/src/main.ts', 'export const api = 9;\n');
+    write(cwd, 'NOTES.md', 'outside\n');
+    git(cwd, 'add', '-A');
+    git(cwd, 'commit', '-q', '-m', 'api and notes');
+    git(cwd, 'checkout', '-q', 'main');
+    const { client } = await connectRoots(codeRoots);
+    const all = await call(client, 'get_code_diff', { from: 'main', to: 'feature' });
+    expect(all.body).toMatchObject({
+      roots: [
+        { rootId: 'api', files: [{ path: 'src/main.ts', status: 'M' }] },
+        { rootId: 'web', files: [{ path: 'src/main.ts', status: 'M' }] },
+      ],
+      omittedOutsideRoots: 1,
+    });
+    expect(all.body.diff).not.toContain('NOTES.md');
+    const web = await call(client, 'get_code_diff', { from: 'main', to: 'feature', rootId: 'web' });
+    expect(web.body).toMatchObject({ roots: [{ rootId: 'web', files: [{ path: 'src/main.ts', status: 'M' }] }], omittedOutsideRoots: 0 });
+    expect(web.body.diff).not.toContain('api = 9');
+    expect((await call(client, 'get_code_diff', { from: 'main', to: 'feature', rootId: 'api', path: 'src/other.ts' })).body.roots).toEqual([]);
+    const noRoot = await client.callTool({ name: 'get_code_diff', arguments: { from: 'main', to: 'feature', path: 'src/main.ts' } });
+    expect(JSON.parse((noRoot.content as Array<{ text: string }>)[0]!.text).code).toBe('INVALID_ARGUMENT');
+    expect((await call(client, 'get_code_diff', { from: 'main', to: 'feature', rootId: 'pages' })).body.code).toBe('ROOT_NOT_FOUND');
+  });
+
+  it('[entity:list-code-commits] [entity:code-tools-list-code-commits] list_code_commits: without `rootId` the whole repository, with `rootId` the commits touching that root, with a path in it those touching the path; `path` without `rootId` → INVALID_ARGUMENT', async () => {
+    const { cwd, codeRoots } = multiRootProject({ repo: true });
+    write(cwd, 'NOTES.md', 'outside\n');
+    git(cwd, 'add', '-A');
+    git(cwd, 'commit', '-q', '-m', 'notes');
+    const { client } = await connectRoots(codeRoots);
+    const subjects = async (args: Record<string, unknown>) =>
+      (await call(client, 'list_code_commits', args)).body.commits.map((c: { subject: string }) => c.subject);
+    expect(await subjects({})).toEqual(['notes', 'init']);
+    expect(await subjects({ rootId: 'api' })).toEqual(['init']);
+    expect(await subjects({ range: 'feature', rootId: 'web' })).toEqual(['feature change', 'init']);
+    expect(await subjects({ range: 'feature', rootId: 'api' })).toEqual(['init']);
+    expect(await subjects({ range: 'feature', rootId: 'web', path: 'src/main.ts' })).toEqual(['feature change', 'init']);
+    const noRoot = await client.callTool({ name: 'list_code_commits', arguments: { path: 'src/main.ts' } });
+    expect(JSON.parse((noRoot.content as Array<{ text: string }>)[0]!.text).code).toBe('INVALID_ARGUMENT');
+    expect((await call(client, 'list_code_commits', { rootId: 'nope' })).body.code).toBe('ROOT_NOT_FOUND');
+  });
+
+  it('[entity:get-code-blame] [entity:code-tools-get-code-blame] get_code_blame reads the file of root `rootId` at the repository path of that root\'s directory; a root outside the code roots → ROOT_NOT_FOUND', async () => {
+    const { cwd, codeRoots } = multiRootProject({ repo: true });
+    const { client } = await connectRoots(codeRoots);
+    const { isError, body } = await call(client, 'get_code_blame', { rootId: 'web', path: 'src/main.ts', ref: 'feature', startLine: 1, endLine: 1 });
+    expect(isError).toBe(false);
+    expect(body).toMatchObject({ rootId: 'web', path: 'src/main.ts', ref: 'feature' });
+    expect(body.lines[0]).toMatchObject({ line: 1, sha: git(cwd, 'rev-parse', 'feature'), text: 'export const web = 2; // feature' });
+    expect((await call(client, 'get_code_blame', { rootId: 'pages', path: 'doc.md', startLine: 1, endLine: 1 })).body.code).toBe('ROOT_NOT_FOUND');
+    expect((await call(client, 'get_code_blame', { rootId: 'api', path: '../web/src/main.ts', startLine: 1, endLine: 1 })).body.code).toBe('CODE_PATH_NOT_FOUND');
   });
 });
 

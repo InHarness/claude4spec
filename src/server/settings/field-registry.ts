@@ -69,6 +69,12 @@ export interface FieldValidationContext {
    * (`contextTypesFor(capabilities)`). Absent (rigs) = every row of the code map.
    */
   contextTypes?: readonly string[];
+  /**
+   * 2.1.169 (M01 `m01rootsval` pts 5, 8, 10, 11) — the capability set of the
+   * project's type. Absent (rigs) = the set of the stored config's type, as the
+   * config module resolves it.
+   */
+  capabilities?: ReadonlySet<string>;
 }
 
 /**

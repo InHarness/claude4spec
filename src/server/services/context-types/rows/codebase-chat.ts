@@ -11,10 +11,14 @@
  *   type whose set has no other default value: a type pairing `pages` with
  *   `code-root` would have two (`chat`, `codebase_chat`), which the start-up check
  *   refuses (M44 `8rnqx0vu`).
- * - `Serwery: + code-tools + brief-tools + spec-skill-tools + c4s-tools` — row
- *   positions, not the pool (M44 `7q3ny9bb`). `transagent-tools` and
- *   `workflow-tools` are not in the row (`qok1sl39`): the conversation opens no
- *   child threads and no workflow node works in this value.
+ * - `Serwery: + code-tools + brief-tools + spec-skill-tools + c4s-tools +
+ *   workflow-tools` — row positions, not the pool (M44 `7q3ny9bb`).
+ *   `transagent-tools` is not in the row (`qok1sl39`): the conversation opens no
+ *   child threads. 2.1.169: `workflow-tools` is, for the workflow nodes working in
+ *   this value; its mount condition (a thread with `workflow_step_pin`) is its
+ *   owner's (M66 `8icfbtzp`). In such a sub-thread the profile gate takes away
+ *   `turn` and `peer` (M44 `3f5ej79s`), so `c4s-tools` gives no `ask` there, and
+ *   background tasks are off as in every child thread.
  * - `Postura: niedostępna` — the agent changes no code; the brief and the plan
  *   come as artifact-proposals, not through plan mode.
  * - `Grupy wbudowane: delegation` — only to spawn `diff-explore`.
@@ -39,7 +43,7 @@ export const CODEBASE_CHAT_ROW: ContextTypeRow = {
   moduleRequires: CODEBASE_CHAT_MODULE_REQUIRES,
   requiresCapabilities: [],
   entry: ['default', 'consultation'],
-  servers: ['code-tools', 'brief-tools', 'spec-skill-tools', 'c4s-tools'],
+  servers: ['code-tools', 'brief-tools', 'spec-skill-tools', 'c4s-tools', 'workflow-tools'],
   uiChrome: 'overlay',
   posture: {
     kind: 'unavailable',

@@ -964,8 +964,8 @@ describe('ReleaseService — legacy `releasable: false` in config.json (2.1.8)',
         $schemaVersion: 4,
         name: 'legacy',
         roots: [
-          { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-          { id: 'notes', name: 'Notes', dir: 'notes', builtin: false, releasable: false },
+          { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+          { id: 'notes', name: 'Notes', dir: 'notes', kind: 'pages', builtin: false, releasable: false },
         ],
       }),
     );

@@ -51,14 +51,20 @@
  *    `Audit <run id>` (node `auditCommit`); after the verdict `complete` the
  *    context agent of the node `finalize` calls `mark_brief_implemented` and the flag
  *    enters the close commit `Brief <path> implemented` (node `closeCommit`);
- *    a `finalize` that did not mark the brief is `waiting: no-changes`. At
- *    `incomplete` the brief stays pending and the run ends with
- *    `endReason: incomplete`; a rejected gate ends it with `stopped-at-gate`
- *    (the engine's port `reject`).
- *  - **Report** (`1wchm3xq`): `decisions` — the patches the builder filed in
- *    the units the verifier accepted, and the auditor's verdict; `conflicts` —
- *    at `incomplete`, what the auditor found missing. A person's answers go to
- *    neither.
+ *    a `finalize` that did not mark the brief is `waiting: no-changes`. Since
+ *    2.1.169 `incomplete` repeats the loop `audit` through `remedy` (at most
+ *    `settings.auditRounds` times) and an empty plan ends the run with
+ *    `stopped-at-planner`, the brief not implemented; a rejected gate ends it
+ *    with `stopped-at-gate` (the engine's port `reject`). The exhausted loop
+ *    goes to `followUp` (a `codebase_chat` sub-thread): it resolves the gaps
+ *    with evidence and founds one follow-up brief, the run id in its title,
+ *    for the rest; `hasFollowup` sends a follow-up brief through its commit
+ *    `Follow-up brief <run id>` to `finalize`, which marks the source brief
+ *    after `complete` or after `followUp`; the run ends `followed-up` only
+ *    with a follow-up brief (M65 `y25ecgwj`, `h14yypvd`).
+ *  - **Report** (`1wchm3xq`): `decisions` — the deviations of the builder,
+ *    the fixer and `remedy`, then the lines of `followUp`; no `conflicts`. A
+ *    person's answers go to neither.
  */
 import path from 'node:path';
 import type { WorkflowRunFile, WorkflowRunInput } from '../../shared/workflow-runs.js';
@@ -81,6 +87,17 @@ export const BRIEF_IMPLEMENTATION_WORKFLOW_NAME = 'brief-implementation';
  * a red check reruns the pass through `fixer`, then `verifier` and, with the setting `review`,
  * `reviewer`) → unit commit → gates → auditor → audit commit → `finalize` → close commit. The
  * template catalog checks it when the process starts (M66 `lp42hwva`).
+ *
+ * 2.1.169 (M65 `zz8f1kjj`, `h14yypvd`, `5zaq4wxl`): the file is the graph snippet
+ * `opis-workflow-brief-implementation` with each `@prompt:<slug>` marker replaced by the text of
+ * the prompt snippet of its node. A plan without waves goes `plannedWaves` → `stopCommit` →
+ * `end` `stopped-at-planner`, before any audit or marking. After the waves the loop `audit`
+ * (`max: settings.auditRounds`) runs `auditChecks` → `auditor` → `auditCommit`, a red check
+ * reaching the auditor as a finding (port `fail` → `auditor`); `complete` breaks to `finalize`,
+ * `incomplete` repeats with `remedy` → `remedyCommit` first, and the exhausted loop (with
+ * `auditRounds: 0` already after the first audit, without `remedy`) goes to `followUp`. The
+ * outputs have no `conflicts`; `decisions` gathers the deviations of builder, fixer and
+ * `remedy`, the resolved gaps and the follow-up note.
  */
 export const BRIEF_IMPLEMENTATION_DESCRIPTION: WorkflowDescription = {
   ...(BRIEF_IMPLEMENTATION_DESCRIPTION_FILE as unknown as Omit<WorkflowDescription, 'name'>),
@@ -187,7 +204,7 @@ export const WAVE_GATE_NODE = 'waveGate';
 
 // ── Raport ────────────────────────────────────────────────────────────────────
 
-/** A deviation as the builder (or the fixer) hands it in `deviations[]` (the description's `result`). */
+/** A deviation as the builder, the fixer or `remedy` hands it in `deviations[]` (the description's `result`). */
 export interface NodeDeviation {
   kind: string;
   description: string;
@@ -198,7 +215,7 @@ export interface NodeDeviation {
 
 const nonEmpty = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null);
 
-/** The deviations of an accepted builder or fixer result; `[]` when none. */
+/** The deviations of an accepted builder, fixer or `remedy` result; `[]` when none. */
 export function nodeDeviationsOf(result: Record<string, unknown> | null | undefined): NodeDeviation[] {
   if (!result || !Array.isArray(result.deviations)) return [];
   return result.deviations.flatMap((d): NodeDeviation[] => {
@@ -250,28 +267,54 @@ export function auditorVerdictOf(result: Record<string, unknown> | null | undefi
 
 // ── Zamknięcie ───────────────────────────────────────────────────────────────
 
-/** The `commit` and `end` nodes of the description read here. */
+/**
+ * The nodes of the description read here (2.1.169, M65 `h14yypvd`): the loop `audit` — the
+ * pass of the auditor, every further pass opened by `remedy` with the gaps of the previous
+ * verdict, at most `settings.auditRounds` repeats — with the commits `remedyCommit` and
+ * `auditCommit` in its body, and the `end` node `stopped` a plan without waves leads to
+ * (through `plannedWaves` and `stopCommit`). There is no `end` node `incomplete` any more: an
+ * `incomplete` verdict repeats the loop, and an exhausted loop leads to `followUp`.
+ */
+export const AUDIT_LOOP_NODE = 'audit';
+export const REMEDY_ROLE = 'remedy';
+export const REMEDY_COMMIT_NODE = 'remedyCommit';
+export const AUDIT_CHECKS_NODE = 'auditChecks';
 export const AUDIT_COMMIT_NODE = 'auditCommit';
-export const INCOMPLETE_END_NODE = 'incomplete';
+export const STOP_COMMIT_NODE = 'stopCommit';
+export const STOPPED_END_NODE = 'stopped';
+/** 2.1.169 (M65 `y25ecgwj`): the node settling the gaps left after the loop `audit`, and its brief commit. */
+export const FOLLOW_UP_NODE = 'followUp';
+export const FOLLOW_UP_COMMIT_NODE = 'followUpCommit';
+export const FOLLOWED_UP_END_NODE = 'followedUpEnd';
 
+/** A node of the description by id, in any container (the commits of the loop `audit` sit in its body). */
 const describedNode = (id: string): Record<string, unknown> => {
-  const node = (BRIEF_IMPLEMENTATION_DESCRIPTION.nodes as Record<string, unknown>)[id];
-  if (!isObject(node)) throw new Error(`brief-implementation: the description has no top-level node ${id}`);
+  const node = describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === id)?.node as unknown;
+  if (!isObject(node)) throw new Error(`brief-implementation: the description has no node ${id}`);
   return node;
 };
 
-/** The `subject` of a `commit` node of the description, its `{{run.id}}` and `{{input.brief}}` filled. */
-export function describedCommitSubject(node: string, file: Pick<WorkflowRunFile, 'id' | 'input'>): string {
+/**
+ * The `subject` of a `commit` node of the description, its `{{run.id}}`, `{{input.brief}}` and —
+ * given the pass of the loop `audit` — `{{loop.round}}` filled.
+ */
+export function describedCommitSubject(node: string, file: Pick<WorkflowRunFile, 'id' | 'input'>, round?: number): string {
   const subject = describedNode(node).subject;
   if (typeof subject !== 'string') throw new Error(`brief-implementation: the node ${node} has no subject`);
   return subject.replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (whole, path: string) =>
-    path === 'run.id' ? file.id : path === 'input.brief' ? file.input.path : whole,
+    path === 'run.id' ? file.id : path === 'input.brief' ? file.input.path : path === 'loop.round' && round !== undefined ? String(round) : whole,
   );
 }
 
-/** The `reason` of the `end` node `incomplete`. */
-export const INCOMPLETE_END_REASON: string = (() => {
-  const reason = describedNode(INCOMPLETE_END_NODE).reason;
-  return typeof reason === 'string' ? reason : 'incomplete';
+/** The `reason` of the `end` node `stopped`: a plan without waves (M65 `y25ecgwj`). */
+export const STOPPED_AT_PLANNER_END_REASON: string = (() => {
+  const reason = describedNode(STOPPED_END_NODE).reason;
+  return typeof reason === 'string' ? reason : 'stopped-at-planner';
+})();
+
+/** The `reason` of the `end` node `followedUpEnd`: a run whose remainder went to a follow-up brief. */
+export const FOLLOWED_UP_END_REASON: string = (() => {
+  const reason = describedNode(FOLLOWED_UP_END_NODE).reason;
+  return typeof reason === 'string' ? reason : 'followed-up';
 })();
 

@@ -61,7 +61,7 @@ import type { SpecProjectReadsDeps } from '../code-spec-projects/spec-project-re
 import { expectToolMatchesToolRecord, type WriteToolRecord } from '../../../tests/helpers/write-tool-records.js';
 import { PATCH_TOOL_RECORDS } from '../../../tests/helpers/patch-tool-records.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
-import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
+import { CodeWriteError, CodeWriter, inNestedRoot, nestedRootRels } from '../implementations/code-write.js';
 import { unitDiff } from '../implementations/unit-diff.js';
 import { BRIEF_INPUT_KIND } from '../implementations/workflow.js';
 import {
@@ -94,14 +94,16 @@ const RECORDS: Record<string, WriteToolRecord> = {
     params: [],
     hints: READ_HINTS,
   },
-  // 2.1.106 — the builder's code changes (M65 `qcaf58bk`), verbatim from the records.
+  // 2.1.106 — the builder's code changes (M65 `qcaf58bk`), verbatim from the records;
+  // 2.1.169 (M65 `ws0n3s0l`): every code write takes the required `rootId` of a code root.
   'implementation-tools-write-code-file': {
     server: 'implementation-tools',
     name: 'write_code_file',
     description:
-      "Create or overwrite one text file of this project's code. `path` is relative to the code root; an absolute path inside the root works too. Missing directories are created. Overwriting an existing file requires `expectedHash` — the `hash` from get_code_file or from your previous write. A call without it, or with a stale one, is refused together with the file's current hash, so re-read the file and retry. Content identical to the file returns `unchanged`, so repeating a call is safe. Line endings, BOM and the final newline of an existing file are kept. To change part of a file, prefer smart_replace. Nothing is committed. A refusal says what to do next and carries the data you need to retry.",
+      "Create or overwrite one text file in one code root of this project, by root and path. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. `path` is relative to that root; an absolute path inside the root's directory works too, and one outside it is refused. Missing directories are created. Overwriting an existing file requires `expectedHash` — the `hash` from get_code_file for the same root and path, or from your previous write. A call without it, or with a stale one, is refused together with the file's current hash, so re-read the file and retry. Content identical to the file returns `unchanged`, so repeating a call is safe. Line endings, BOM and the final newline of an existing file are kept. To change part of a file, prefer smart_replace. Nothing is committed. A refusal says what to do next and carries the data you need to retry.",
     params: [
-      { name: 'path', type: 'string', required: true, description: 'File path relative to the code root, or an absolute path inside it.' },
+      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `codeRoots` of `<project>`.' },
+      { name: 'path', type: 'string', required: true, description: "File path relative to the code root, or an absolute path inside the root's directory." },
       { name: 'content', type: 'string', required: true, description: 'The full new text of the file.' },
       {
         name: 'expectedHash',
@@ -117,9 +119,15 @@ const RECORDS: Record<string, WriteToolRecord> = {
     server: 'implementation-tools',
     name: 'smart_replace',
     description:
-      "Change part of one text file of this project's code by literal find-and-replace edits, applied all or none. Each edit's `find` must match `expectedMatches` times (default 1). Matching tries, in order: exact (line endings normalised), ignoring trailing whitespace, ignoring indentation — the first level with a hit decides, and at the indentation level `replaceWith` is re-indented like the matched block. `expectedMatches: \"all\"` replaces exact matches only: if `find` hits only at a tolerant level, the call is refused with the hits and their lines, so state the count instead. Each replacement reports `matchedBy` and its line range; on a tolerant level it also returns `matchedText`, the file lines actually replaced — check it. Use `match: \"literal\"` where whitespace is content (e.g. a Makefile). A miss returns where the match diverged and a near candidate, so fix `find` from that instead of re-reading the whole file. Line endings and BOM are kept. Prefer this over rewriting a file. Nothing is committed.",
+      "Change part of one text file in one code root of this project by literal find-and-replace edits, applied all or none. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Each edit's `find` must match `expectedMatches` times (default 1). Matching tries, in order: exact (line endings normalised), ignoring trailing whitespace, ignoring indentation — the first level with a hit decides, and at the indentation level `replaceWith` is re-indented like the matched block. `expectedMatches: \"all\"` replaces exact matches only: if `find` hits only at a tolerant level, the call is refused with the hits and their lines, so state the count instead. Each replacement reports `matchedBy` and its line range; on a tolerant level it also returns `matchedText`, the file lines actually replaced — check it. Use `match: \"literal\"` where whitespace is content (e.g. a Makefile). A miss returns where the match diverged and a near candidate, so fix `find` from that instead of re-reading the whole file. Line endings and BOM are kept. Prefer this over rewriting a file. Nothing is committed.",
     params: [
-      { name: 'path', type: 'string', required: true, description: 'File path relative to the code root, or an absolute path inside it. The file must exist.' },
+      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `codeRoots` of `<project>`.' },
+      {
+        name: 'path',
+        type: 'string',
+        required: true,
+        description: "File path relative to the code root, or an absolute path inside the root's directory. The file must exist.",
+      },
       {
         name: 'textEdits',
         type: 'object[]',
@@ -146,10 +154,26 @@ const RECORDS: Record<string, WriteToolRecord> = {
     server: 'implementation-tools',
     name: 'move_code_file',
     description:
-      "Move or rename one file of this project's code, text or binary. Missing target directories are created. The target must not exist, except when only the letter case of the same file changes; an existing target is refused together with its hash, so you can overwrite it deliberately with write_code_file. Moves files only, not directories. Returns `references`: text files that still contain the old path, as candidates to update — a relative import (`../`) may not be listed, so check imports near the moved file yourself. Nothing is committed.",
+      "Move or rename one file, text or binary, within one code root of this project. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`; `from` and `to` are both in the root given by `rootId`, so a file cannot be moved to another code root — an absolute `to` outside the root's directory is refused. Missing target directories are created. The target must not exist, except when only the letter case of the same file changes; an existing target is refused together with its hash, so you can overwrite it deliberately with write_code_file. Moves files only, not directories. Returns `references`: text files of the same root that still contain the old path, as candidates to update — a relative import (`../`) may not be listed, and other code roots are not searched, so check imports near the moved file yourself. Nothing is committed.",
     params: [
-      { name: 'from', type: 'string', required: true, description: 'Current file path relative to the code root, or an absolute path inside it.' },
-      { name: 'to', type: 'string', required: true, description: 'New file path relative to the code root, or an absolute path inside it.' },
+      {
+        name: 'rootId',
+        type: 'string',
+        required: true,
+        description: 'Identifier of the code root holding both paths, one of the ids in `codeRoots` of `<project>`.',
+      },
+      {
+        name: 'from',
+        type: 'string',
+        required: true,
+        description: "Current file path relative to the code root, or an absolute path inside the root's directory.",
+      },
+      {
+        name: 'to',
+        type: 'string',
+        required: true,
+        description: "New file path relative to the same code root, or an absolute path inside the root's directory.",
+      },
     ],
     hints: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   },
@@ -157,9 +181,10 @@ const RECORDS: Record<string, WriteToolRecord> = {
     server: 'implementation-tools',
     name: 'delete_code_file',
     description:
-      "Delete one file of this project's code, text or binary. Deleting a file that does not exist returns `unchanged`, so repeating a call is safe. Returns `references`: text files that still contain the deleted path, as candidates to update — a relative import (`../`) may not be listed. Nothing is committed.",
+      "Delete one file, text or binary, in one code root of this project. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Deleting a file that does not exist returns `unchanged`, so repeating a call is safe. Returns `references`: text files of the same root that still contain the deleted path, as candidates to update — a relative import (`../`) may not be listed, and other code roots are not searched. Nothing is committed.",
     params: [
-      { name: 'path', type: 'string', required: true, description: 'File path relative to the code root, or an absolute path inside it.' },
+      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `codeRoots` of `<project>`.' },
+      { name: 'path', type: 'string', required: true, description: "File path relative to the code root, or an absolute path inside the root's directory." },
     ],
     hints: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
@@ -168,7 +193,7 @@ const RECORDS: Record<string, WriteToolRecord> = {
     server: 'implementation-tools',
     name: 'mark_brief_implemented',
     description:
-      'Mark the brief of this codebase as implemented once the whole brief is realised; the flag lands in the run commit that closes your turn. Call it only after you have checked that every change the brief asks for is in place — a brief realised in part stays pending, and your step report says why.',
+      'Mark the brief of this codebase as implemented; the flag lands in the run commit that closes your turn. Call it only after you have checked that every change the brief asks for is in place, or that the remainder went to a follow-up brief — a brief whose remainder went to a follow-up brief may be marked, and your step report names that follow-up brief.',
     params: [
       { name: 'path', type: 'string', required: true, description: "Path of the brief within this codebase's briefs root, as the run was started with." },
     ],
@@ -346,7 +371,21 @@ async function connect(w: World, pin: TestPin, threadId = 't1') {
   return { client, server };
 }
 
+/** The code write tools: 2.1.169 (M65 `ws0n3s0l`) each takes a required `rootId`. */
+const CODE_WRITE_TOOLS = new Set(['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file']);
+/** The `rootId` of the single code root a world without `codeRoots` is built with. */
+const ROOT = 'sources';
+
+/**
+ * One tool call. A code write without a `rootId` key addresses the world's
+ * single code root {@link ROOT}; a call that must go without `rootId` uses
+ * {@link callRaw}.
+ */
 async function call(client: Client, name: string, args: Record<string, unknown> = {}) {
+  return callRaw(client, name, CODE_WRITE_TOOLS.has(name) && !('rootId' in args) ? { rootId: ROOT, ...args } : args);
+}
+
+async function callRaw(client: Client, name: string, args: Record<string, unknown> = {}) {
   const res = await client.callTool({ name, arguments: args });
   const text = (res.content as Array<{ type: string; text?: string }>)[0]?.text ?? '{}';
   return { isError: res.isError === true, body: JSON.parse(text) as Record<string, any> };
@@ -887,7 +926,7 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
     w = world();
   });
 
-  it('[entity:implementation-tools-write-code-file] write_code_file: the record\'s name, description, `path` + `content` required and `expectedHash` optional, hints readOnly false / destructive / idempotent / closed world — `{ path, status, hash, totalLines, changedRanges }`: created with its directories, replaced with the hash get_code_file gave, line endings, BOM and final newline of the file kept; nothing committed, the index untouched; in every brief_implementation thread (2.1.122)', async () => {
+  it('[entity:implementation-tools-write-code-file] write_code_file: the record\'s name, description, `rootId` + `path` + `content` required and `expectedHash` optional, hints readOnly false / destructive / idempotent / closed world — `{ rootId, path, status, hash, totalLines, changedRanges }`: created with its directories, replaced with the hash get_code_file gave, line endings, BOM and final newline of the file kept; nothing committed, the index untouched; in every brief_implementation thread (2.1.122)', async () => {
     const { client, server } = await builder(w);
     expectToolMatchesToolRecord(declared(server, 'write_code_file'), RECORDS['implementation-tools-write-code-file']!);
     const before = gitState(w);
@@ -895,8 +934,9 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
     // Created, with the missing directories; `./` and backslashes are normalized.
     const created = await call(client, 'write_code_file', { path: '.\\src\\deep\\new.ts', content: 'export const n = 1;\nexport const m = 2;\n' });
     expect(created.isError).toBe(false);
-    expect(Object.keys(created.body).sort()).toEqual(['changedRanges', 'hash', 'path', 'status', 'totalLines']);
+    expect(Object.keys(created.body).sort()).toEqual(['changedRanges', 'hash', 'path', 'rootId', 'status', 'totalLines']);
     expect(created.body).toEqual({
+      rootId: ROOT,
       path: 'src/deep/new.ts',
       status: 'created',
       hash: sha(bytesOf(w, 'src/deep/new.ts')),
@@ -911,6 +951,7 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
     const replaced = await call(client, 'write_code_file', { path: 'src/three.ts', content: 'one\nTWO\nthree\n', expectedHash: hash });
     expect(replaced.isError).toBe(false);
     expect(replaced.body).toEqual({
+      rootId: ROOT,
       path: 'src/three.ts',
       status: 'replaced',
       hash: sha('one\nTWO\nthree\n'),
@@ -945,7 +986,7 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
     }
   });
 
-  it('[entity:implementation-tools-move-code-file] move_code_file: the record\'s name, description, `from` + `to` required, hints readOnly false / destructive / not idempotent / closed world — `{ from, to, status: moved, hash, references }` with the target directories created, binary files moved too, a missing source CODE_PATH_NOT_FOUND with the nearest paths, a case-only rename of the same file allowed; nothing committed, the index untouched', async () => {
+  it('[entity:implementation-tools-move-code-file] move_code_file: the record\'s name, description, `rootId` + `from` + `to` required, hints readOnly false / destructive / not idempotent / closed world — `{ rootId, from, to, status: moved, hash, references }` with the target directories created, binary files moved too, a missing source CODE_PATH_NOT_FOUND with the nearest paths, a case-only rename of the same file allowed; nothing committed, the index untouched', async () => {
     const { client, server } = await builder(w);
     expectToolMatchesToolRecord(declared(server, 'move_code_file'), RECORDS['implementation-tools-move-code-file']!);
     const before = gitState(w);
@@ -953,8 +994,8 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
 
     const moved = await call(client, 'move_code_file', { from: 'src/gone.ts', to: 'src/lib/deep/gone.ts' });
     expect(moved.isError).toBe(false);
-    expect(Object.keys(moved.body).sort()).toEqual(['from', 'hash', 'references', 'status', 'to']);
-    expect(moved.body).toMatchObject({ from: 'src/gone.ts', to: 'src/lib/deep/gone.ts', status: 'moved', hash: sha(goneBytes) });
+    expect(Object.keys(moved.body).sort()).toEqual(['from', 'hash', 'references', 'rootId', 'status', 'to']);
+    expect(moved.body).toMatchObject({ rootId: ROOT, from: 'src/gone.ts', to: 'src/lib/deep/gone.ts', status: 'moved', hash: sha(goneBytes) });
     expect(Object.keys(moved.body.references).sort()).toEqual(['files', 'total', 'truncated']);
     expect(exists(w, 'src/gone.ts')).toBe(false);
     expect(bytesOf(w, 'src/lib/deep/gone.ts').equals(goneBytes)).toBe(true);
@@ -982,7 +1023,7 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
     expect(gitState(w)).toEqual(before);
   });
 
-  it('[entity:implementation-tools-delete-code-file] delete_code_file: the record\'s name, description, `path` required, hints readOnly false / destructive / idempotent / closed world — `{ path, status: deleted, references }` (`references` as `{ files[{ path, lines }], total, truncated }`), binary files deleted too; nothing committed, the index untouched', async () => {
+  it('[entity:implementation-tools-delete-code-file] delete_code_file: the record\'s name, description, `rootId` + `path` required, hints readOnly false / destructive / idempotent / closed world — `{ rootId, path, status: deleted, references }` (`references` as `{ files[{ path, lines }], total, truncated }`), binary files deleted too; nothing committed, the index untouched', async () => {
     const { client, server } = await builder(w);
     expectToolMatchesToolRecord(declared(server, 'delete_code_file'), RECORDS['implementation-tools-delete-code-file']!);
     fs.writeFileSync(path.join(w.root, 'src', 'index.ts'), "// re-exports\nexport * from 'src/gone';\n");
@@ -991,6 +1032,7 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
     const deleted = await call(client, 'delete_code_file', { path: 'src/gone.ts' });
     expect(deleted.isError).toBe(false);
     expect(deleted.body).toEqual({
+      rootId: ROOT,
       path: 'src/gone.ts',
       status: 'deleted',
       references: { files: [{ path: 'src/index.ts', lines: [2] }], total: 1, truncated: false },
@@ -1049,7 +1091,7 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
     const mtime = fs.statSync(path.join(w.root, 'src', 'a.ts')).mtimeMs;
     const r = await call(client, 'write_code_file', { path: 'src/a.ts', content: 'export const a = 1;\n' });
     expect(r.isError).toBe(false);
-    expect(r.body).toEqual({ path: 'src/a.ts', status: 'unchanged', hash: sha(was), totalLines: 1, changedRanges: [] });
+    expect(r.body).toEqual({ rootId: ROOT, path: 'src/a.ts', status: 'unchanged', hash: sha(was), totalLines: 1, changedRanges: [] });
     const stale = await call(client, 'write_code_file', { path: 'src/a.ts', content: 'export const a = 1;\n', expectedHash: 'f'.repeat(64) });
     expect(stale.body.status).toBe('unchanged');
     expect(bytesOf(w, 'src/a.ts').equals(was)).toBe(true);
@@ -1204,6 +1246,167 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
   });
 });
 
+describe('implementation-tools — the code writes address `(rootId, path)` (2.1.169, M65 ws0n3s0l, bvtqn4qk, gxaj90pk)', () => {
+  let w: World;
+  beforeEach(() => {
+    w = world();
+  });
+
+  /** A builder over the given code roots (directories relative to the world's root, created when missing). */
+  async function overRoots(roots: Array<{ rootId: string; dir: string }>) {
+    const codeRoots = roots.map((r) => {
+      const dir = path.join(w.root, r.dir);
+      fs.mkdirSync(dir, { recursive: true });
+      return { rootId: r.rootId, dir };
+    });
+    const server = buildImplementationToolsServer({
+      threadId: 't-roots',
+      pin: pinOf(BUILDER_PIN),
+      codeRoot: w.root,
+      codeRoots,
+      projectDir: w.root,
+      roots: w.roots,
+      projectId: 'code',
+      sources: w.sources,
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.server.connect(serverTransport);
+    await client.connect(clientTransport);
+    return client;
+  }
+
+  it('[ac:ac-write-code-file-wywolany-bez-rootid-o] write_code_file called without `rootId` refuses the write and creates no file', async () => {
+    const client = await overRoots([
+      { rootId: 'api', dir: 'api' },
+      { rootId: 'web', dir: 'web' },
+    ]);
+    const r = await callRaw(client, 'write_code_file', { path: 'src/none.ts', content: 'x\n' });
+    expect(r.isError).toBe(true);
+    for (const dir of ['', 'api', 'web']) expect(fs.existsSync(path.join(w.root, dir, 'src', 'none.ts')), dir).toBe(false);
+    // The core refuses it as a bad argument too, whatever the wire schema lets through.
+    const empty = await callRaw(client, 'write_code_file', { rootId: '', path: 'src/none.ts', content: 'x\n' });
+    expect(empty.isError).toBe(true);
+    expect(empty.body.code).toBe('INVALID_ARGUMENT');
+    expect(fs.existsSync(path.join(w.root, 'api', 'src', 'none.ts'))).toBe(false);
+  });
+
+  it('[ac:ac-write-code-file-z-rootid-korzenia-rod] write_code_file with the `rootId` of a root of a kind other than `sources` refuses ROOT_NOT_FOUND', async () => {
+    const client = await overRoots([{ rootId: 'api', dir: 'api' }]);
+    for (const rootId of ['pages', 'nope']) {
+      const r = await call(client, 'write_code_file', { rootId, path: 'x.ts', content: 'x\n' });
+      expect(r.isError, rootId).toBe(true);
+      expect(r.body.code, rootId).toBe('ROOT_NOT_FOUND');
+      expect(r.body.codeRoots, rootId).toEqual(['api']);
+    }
+    expect(fs.existsSync(path.join(w.root, 'x.ts'))).toBe(false);
+    expect(fs.existsSync(path.join(w.root, 'api', 'x.ts'))).toBe(false);
+  });
+
+  it('[ac:ac-write-code-file-ze-sciezka-absolutna] in a project of several code roots, an absolute path inside the directory of root `rootId` writes the same file as the path relative to that root; one in a sibling root is CODE_PATH_EXCLUDED', async () => {
+    const client = await overRoots([
+      { rootId: 'api', dir: 'api' },
+      { rootId: 'web', dir: 'web' },
+    ]);
+    const abs = await call(client, 'write_code_file', { rootId: 'api', path: path.join(w.root, 'api', 'src', 'v.ts'), content: 'v1\n' });
+    expect(abs.body).toMatchObject({ rootId: 'api', path: 'src/v.ts', status: 'created' });
+    const rel = await call(client, 'write_code_file', { rootId: 'api', path: 'src/v.ts', content: 'v2\n', expectedHash: abs.body.hash });
+    expect(rel.body).toMatchObject({ rootId: 'api', path: 'src/v.ts', status: 'replaced' });
+    expect(fs.readFileSync(path.join(w.root, 'api', 'src', 'v.ts'), 'utf8')).toBe('v2\n');
+    const sibling = await call(client, 'write_code_file', { rootId: 'api', path: path.join(w.root, 'web', 'v.ts'), content: 'x\n' });
+    expect(sibling.isError).toBe(true);
+    expect(sibling.body.code).toBe('CODE_PATH_EXCLUDED');
+    expect(fs.existsSync(path.join(w.root, 'web', 'v.ts'))).toBe(false);
+  });
+
+  it('[ac:ac-move-code-file-z-to-jako-sciezka-abso] move_code_file with `to` an absolute path in the directory of another code root refuses CODE_PATH_EXCLUDED and moves nothing', async () => {
+    const client = await overRoots([
+      { rootId: 'api', dir: 'api' },
+      { rootId: 'web', dir: 'web' },
+    ]);
+    fs.writeFileSync(path.join(w.root, 'api', 'm.ts'), 'm\n');
+    const r = await call(client, 'move_code_file', { rootId: 'api', from: 'm.ts', to: path.join(w.root, 'web', 'm.ts') });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('CODE_PATH_EXCLUDED');
+    expect(fs.existsSync(path.join(w.root, 'api', 'm.ts'))).toBe(true);
+    expect(fs.existsSync(path.join(w.root, 'web', 'm.ts'))).toBe(false);
+    // A sibling root nested in the root's directory is out of its scope as well.
+    const nested = await overRoots([
+      { rootId: 'main', dir: '' },
+      { rootId: 'web', dir: 'web' },
+    ]);
+    const into = await call(nested, 'move_code_file', { rootId: 'main', from: 'api/m.ts', to: path.join(w.root, 'web', 'm.ts') });
+    expect(into.body.code).toBe('CODE_PATH_EXCLUDED');
+    expect(fs.existsSync(path.join(w.root, 'web', 'm.ts'))).toBe(false);
+  });
+
+  it('[ac:ac-move-code-file-zwraca-w-references-pl] move_code_file returns in `references` a file of root `rootId` containing the old path', async () => {
+    const client = await overRoots([
+      { rootId: 'api', dir: 'api' },
+      { rootId: 'web', dir: 'web' },
+    ]);
+    fs.mkdirSync(path.join(w.root, 'api', 'src'), { recursive: true });
+    fs.writeFileSync(path.join(w.root, 'api', 'src', 'old.ts'), 'export const o = 1;\n');
+    fs.writeFileSync(path.join(w.root, 'api', 'src', 'index.ts'), "export * from 'src/old';\n");
+    const r = await call(client, 'move_code_file', { rootId: 'api', from: 'src/old.ts', to: 'src/new.ts' });
+    expect(r.isError).toBe(false);
+    expect(r.body).toMatchObject({ rootId: 'api', from: 'src/old.ts', to: 'src/new.ts', status: 'moved' });
+    expect(r.body.references).toEqual({ files: [{ path: 'src/index.ts', lines: [1] }], total: 1, truncated: false });
+  });
+
+  it('[ac:ac-move-code-file-nie-zwraca-w-reference] move_code_file does not return in `references` a file of another code root, even when it contains the old path — a sibling root or one nested in the root\'s directory', async () => {
+    const client = await overRoots([
+      { rootId: 'main', dir: '' },
+      { rootId: 'web', dir: 'web' },
+      { rootId: 'api', dir: 'api' },
+    ]);
+    fs.mkdirSync(path.join(w.root, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(w.root, 'docs', 'notes.md'), 'See src/gone.ts.\n');
+    // `web` lies inside `main`'s directory, `api` too; both hold the old path.
+    fs.writeFileSync(path.join(w.root, 'web', 'ref.ts'), "import 'src/gone';\n");
+    fs.writeFileSync(path.join(w.root, 'api', 'ref.ts'), "import 'src/gone';\n");
+    const r = await call(client, 'move_code_file', { rootId: 'main', from: 'src/gone.ts', to: 'src/kept.ts' });
+    expect(r.isError).toBe(false);
+    expect(r.body.references.files.map((f: { path: string }) => f.path)).toEqual(['docs/notes.md']);
+    // The same for a delete.
+    const d = await call(client, 'delete_code_file', { rootId: 'main', path: 'src/kept.ts' });
+    expect(d.body.references.files.map((f: { path: string }) => f.path)).not.toContain('web/ref.ts');
+  });
+
+  it('a path in the directory of a nested code root is compared case-insensitively: `WEB/x.ts` with rootId `main` refuses CODE_PATH_EXCLUDED', async () => {
+    const client = await overRoots([
+      { rootId: 'main', dir: '' },
+      { rootId: 'web', dir: 'web' },
+    ]);
+    for (const p of ['WEB/x.ts', 'Web/sub/x.ts', path.join(w.root, 'WEB', 'x.ts')]) {
+      const r = await call(client, 'write_code_file', { rootId: 'main', path: p, content: 'x\n' });
+      expect(r.isError, p).toBe(true);
+      expect(r.body.code, p).toBe('CODE_PATH_EXCLUDED');
+    }
+    expect(fs.existsSync(path.join(w.root, 'WEB'))).toBe(false);
+    expect(fs.existsSync(path.join(w.root, 'web', 'x.ts'))).toBe(false);
+    fs.writeFileSync(path.join(w.root, 'm.ts'), 'm\n');
+    const mv = await call(client, 'move_code_file', { rootId: 'main', from: 'm.ts', to: 'WEB/m.ts' });
+    expect(mv.body.code).toBe('CODE_PATH_EXCLUDED');
+    expect(fs.existsSync(path.join(w.root, 'm.ts'))).toBe(true);
+    // A sibling whose name only starts with the root's directory stays in scope.
+    const ok = await call(client, 'write_code_file', { rootId: 'main', path: 'website/x.ts', content: 'x\n' });
+    expect(ok.isError).toBe(false);
+  });
+
+  it('the nested-root comparer: whole segments, case-insensitive, only roots strictly inside', () => {
+    const root = path.resolve('/tmp/proj');
+    const rels = nestedRootRels(root, [path.join(root, 'Web'), path.join(root, 'pkgs', 'api'), root, path.resolve('/tmp')]);
+    expect(rels).toEqual(['web', 'pkgs/api']);
+    expect(inNestedRoot('WEB/x.ts', rels)).toBe(true);
+    expect(inNestedRoot('web', rels)).toBe(true);
+    expect(inNestedRoot('PKGS/Api/src/a.ts', rels)).toBe(true);
+    expect(inNestedRoot('website/x.ts', rels)).toBe(false);
+    expect(inNestedRoot('pkgs/apis/x.ts', rels)).toBe(false);
+    expect(inNestedRoot('', rels)).toBe(false);
+  });
+});
+
 describe('implementation-tools — the builder\'s writes stay in scope (review u5 rev-0001..0003)', () => {
   let dir: string;
   beforeEach(() => {
@@ -1323,7 +1526,7 @@ describe('implementation-tools — smart_replace (mcp-tool record, 2.1.106)', ()
   const TWO_BLOCKS = 'function a() {\n  if (ok) {\n    go();\n  }\n}\nfunction b() {\n    if (ok) {\n      go();\n    }\n}\n';
   const BLOCK_FIND = 'if (ok) {\n  go();\n}';
 
-  it('[entity:implementation-tools-smart-replace] smart_replace: the record\'s name, description, `path` + `textEdits` required, `match` (smart | literal, default smart) and `expectedHash` optional, hints readOnly false / destructive / not idempotent / closed world — `{ path, status, hash, totalLines, replacements, edits }` with `matchedBy`, the line ranges and, on a tolerant level, `matchedText`; nothing committed, the index untouched; in every brief_implementation thread (2.1.122)', async () => {
+  it('[entity:implementation-tools-smart-replace] smart_replace: the record\'s name, description, `rootId` + `path` + `textEdits` required, `match` (smart | literal, default smart) and `expectedHash` optional, hints readOnly false / destructive / not idempotent / closed world — `{ rootId, path, status, hash, totalLines, replacements, edits }` with `matchedBy`, the line ranges and, on a tolerant level, `matchedText`; nothing committed, the index untouched; in every brief_implementation thread (2.1.122)', async () => {
     const { client, server } = await builder(w);
     const tool = declared(server, 'smart_replace');
     expectToolMatchesToolRecord(tool, RECORDS['implementation-tools-smart-replace']!);
@@ -1340,8 +1543,9 @@ describe('implementation-tools — smart_replace (mcp-tool record, 2.1.106)', ()
       ],
     });
     expect(r.isError).toBe(false);
-    expect(Object.keys(r.body).sort()).toEqual(['edits', 'hash', 'path', 'replacements', 'status', 'totalLines']);
+    expect(Object.keys(r.body).sort()).toEqual(['edits', 'hash', 'path', 'replacements', 'rootId', 'status', 'totalLines']);
     expect(r.body).toEqual({
+      rootId: ROOT,
       path: 'src/lib/config.ts',
       status: 'edited',
       hash: sha(bytesOf(w, 'src/lib/config.ts')),
@@ -1729,20 +1933,27 @@ describe('implementation-tools — the code writes go through the record store o
   let sourcesSource: string;
   /** The `sources` root's facade (`zapis = nie`): read-only for the generic content operations. */
   let sourcesFacade: { readOnly: boolean; assertWritable(): void };
+  /** The id of the `config.roots[]` entry of kind `sources`. */
+  const CODE_ROOT_ID = 'code';
 
   beforeEach(async () => {
     // The repository's `.gitignore` ignores `dist/`: files there lie outside the root's namespace.
     w = world();
     runtime = new FileWatchRuntime({ fsEvents: false });
     const scoped = runtime.scoped('context:code-write#1');
-    const userRoots: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+    // 2.1.169 (M02 `l13model0`): the code root is a `config.roots[]` entry with `kind: sources`.
+    const userRoots: Root[] = [
+      { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+      { id: CODE_ROOT_ID, name: 'Code', dir: '.', kind: 'sources' },
+    ];
     const registry = new RootRegistry(userRoots, { capabilities: new Set(['code-root']) });
     const mounted = await mountRegistryRoots({ cwd: w.root, registry, userRoots, w: scoped });
     events = [];
     bindRegistryReactions(registry, mounted.sourceByRootId, new ReactionBinder(scoped, observedCtx(events)), mounted.namespaceByRootId);
-    mount = mounted.byteStoreByRootId.get('sources')!;
-    sourcesSource = mounted.sourceByRootId.get('sources')!;
-    sourcesFacade = mounted.rootRuntimes.find((rt) => rt.root.id === 'sources')!.pages;
+    mount = mounted.byteStoreByRootId.get(CODE_ROOT_ID)!;
+    sourcesSource = mounted.sourceByRootId.get(CODE_ROOT_ID)!;
+    expect(sourcesSource).toBe(`sources:${CODE_ROOT_ID}`);
+    sourcesFacade = mounted.rootRuntimes.find((rt) => rt.root.id === CODE_ROOT_ID)!.pages;
   });
   afterEach(async () => {
     vi.restoreAllMocks();
@@ -1769,7 +1980,7 @@ describe('implementation-tools — the code writes go through the record store o
   }
 
   const changedOf = (rel: string): FileChanged[] =>
-    events.filter((e): e is FileChanged => e.kind === 'file:changed' && e.rootId === 'sources' && e.path === rel);
+    events.filter((e): e is FileChanged => e.kind === 'file:changed' && e.rootId === CODE_ROOT_ID && e.path === rel);
 
   it('[section:gxaj90pk] the context builds a byte record store for the `sources` root, over its directory, and asks namespace membership per path', () => {
     expect(mount.store.adapter.format).toBe('bytes');
@@ -1824,7 +2035,7 @@ describe('implementation-tools — the code writes go through the record store o
   it('[ac:ac-zdarzenie-file-changed-po-write-code] the file:changed after write_code_file carries `origin: server`', async () => {
     const client = await observedBuilder();
     await call(client, 'write_code_file', { path: 'src/a.ts', content: 'export const a = 2;\n', expectedHash: sha(bytesOf(w, 'src/a.ts')) });
-    expect(changedOf('src/a.ts')).toEqual([{ kind: 'file:changed', event: 'change', path: 'src/a.ts', rootId: 'sources', origin: 'server' }]);
+    expect(changedOf('src/a.ts')).toEqual([{ kind: 'file:changed', event: 'change', path: 'src/a.ts', rootId: CODE_ROOT_ID, origin: 'server' }]);
   });
 
   it('[ac:ac-hash-zwrocony-przez-write-code-file-r] the hash write_code_file returns equals the hash get_code_file returns for the file', async () => {
@@ -1958,7 +2169,7 @@ describe('implementation-tools — the code writes go through the record store o
     const r = await call(client, 'delete_code_file', { path: 'src/a.ts' });
     expect(r.body.status).toBe('deleted');
     expect(spy.mock.calls[0]).toEqual(['src/a.ts', { actor: 'agent' }]);
-    expect(changedOf('src/a.ts')).toEqual([{ kind: 'file:changed', event: 'unlink', path: 'src/a.ts', rootId: 'sources', origin: 'server' }]);
+    expect(changedOf('src/a.ts')).toEqual([{ kind: 'file:changed', event: 'unlink', path: 'src/a.ts', rootId: CODE_ROOT_ID, origin: 'server' }]);
     const again = await call(client, 'delete_code_file', { path: 'src/a.ts' });
     expect(again.body.status).toBe('unchanged');
     expect(changedOf('src/a.ts')).toHaveLength(1);
@@ -1971,8 +2182,8 @@ describe('implementation-tools — the code writes go through the record store o
     const r = await call(client, 'move_code_file', { from: 'src/gone.ts', to: 'src/lib/gone.ts' });
     expect(r.body).toMatchObject({ from: 'src/gone.ts', to: 'src/lib/gone.ts', status: 'moved', hash });
     expect(spy.mock.calls[0]).toEqual(['src/gone.ts', 'src/lib/gone.ts', { expectedHash: hash, actor: 'agent' }]);
-    expect(changedOf('src/gone.ts')).toEqual([{ kind: 'file:changed', event: 'unlink', path: 'src/gone.ts', rootId: 'sources', origin: 'server' }]);
-    expect(changedOf('src/lib/gone.ts')).toEqual([{ kind: 'file:changed', event: 'add', path: 'src/lib/gone.ts', rootId: 'sources', origin: 'server' }]);
+    expect(changedOf('src/gone.ts')).toEqual([{ kind: 'file:changed', event: 'unlink', path: 'src/gone.ts', rootId: CODE_ROOT_ID, origin: 'server' }]);
+    expect(changedOf('src/lib/gone.ts')).toEqual([{ kind: 'file:changed', event: 'add', path: 'src/lib/gone.ts', rootId: CODE_ROOT_ID, origin: 'server' }]);
 
     fs.mkdirSync(path.join(w.root, 'dist'), { recursive: true });
     fs.writeFileSync(path.join(w.root, 'dist', 'a.js'), 'built\n');
@@ -1991,7 +2202,7 @@ describe('implementation-tools — the code writes go through the record store o
     const names = fs.readdirSync(path.join(w.root, 'src'));
     expect(names).toContain('A.ts');
     expect(names).not.toContain('a.ts');
-    expect(changedOf('src/A.ts')).toEqual([{ kind: 'file:changed', event: 'add', path: 'src/A.ts', rootId: 'sources', origin: 'server' }]);
+    expect(changedOf('src/A.ts')).toEqual([{ kind: 'file:changed', event: 'add', path: 'src/A.ts', rootId: CODE_ROOT_ID, origin: 'server' }]);
   });
 
   it('move_code_file onto the source itself is refused CODE_PATH_EXISTS with the file\'s hash, moves nothing and gives no event', async () => {
@@ -2014,8 +2225,8 @@ describe('implementation-tools — the code writes go through the record store o
     const r = await call(client, 'move_code_file', { from: 'src/a.ts', to: 'dist/a.ts' });
     expect(r.body).toMatchObject({ from: 'src/a.ts', to: 'dist/a.ts', status: 'moved', hash: sha(bytes) });
     expect(spy.mock.calls[0]![2]).not.toHaveProperty('chain');
-    expect(changedOf('src/a.ts')).toEqual([{ kind: 'file:changed', event: 'unlink', path: 'src/a.ts', rootId: 'sources', origin: 'server' }]);
-    expect(changedOf('dist/a.ts')).toEqual([{ kind: 'file:changed', event: 'add', path: 'dist/a.ts', rootId: 'sources', origin: 'server' }]);
+    expect(changedOf('src/a.ts')).toEqual([{ kind: 'file:changed', event: 'unlink', path: 'src/a.ts', rootId: CODE_ROOT_ID, origin: 'server' }]);
+    expect(changedOf('dist/a.ts')).toEqual([{ kind: 'file:changed', event: 'add', path: 'dist/a.ts', rootId: CODE_ROOT_ID, origin: 'server' }]);
   });
 
   it('[ac:ac-plik-zmieniony-przez-komende-uruchomi] a file changed by a command run with run_command gives file:changed with `origin: external` — run_command marks no origin (M40 j37qjvvh, M68 wypp1r43)', async () => {
@@ -2026,7 +2237,7 @@ describe('implementation-tools — the code writes go through the record store o
     expect(bytesOf(w, 'src/a.ts').toString('utf8')).toBe('by a command\n');
     // The `watcher` trigger, driven by hand (no fs provider in this rig).
     await runtime.flush('context:code-write#1', sourcesSource, 'src/a.ts', 'change');
-    expect(changedOf('src/a.ts')).toEqual([{ kind: 'file:changed', event: 'change', path: 'src/a.ts', rootId: 'sources', origin: 'external' }]);
+    expect(changedOf('src/a.ts')).toEqual([{ kind: 'file:changed', event: 'change', path: 'src/a.ts', rootId: CODE_ROOT_ID, origin: 'external' }]);
   });
 
   it('keeps the permission bits of a replaced file', async () => {

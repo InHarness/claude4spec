@@ -55,7 +55,7 @@ describe('POST /api/chat — base on the deny-list, no native sandbox: no refusa
       activeAdapters: new Map<string, ActiveAdapter>(),
       pendingInputs: new Map<string, PendingInput>(),
       cwd: dir,
-      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
     } as unknown as AgentTurnDeps;
     return express().use(express.json()).use('/api/chat', chatRouter(deps));
   };

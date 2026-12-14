@@ -34,7 +34,7 @@ const CODEBASE = ['code-root'];
 
 const CONFIG = {
   name: 'demo',
-  roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+  roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
   writingStyle: null,
   writingStyleUnavailable: null,
   skill: { uses: [] },

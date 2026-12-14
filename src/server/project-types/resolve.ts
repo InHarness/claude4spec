@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { configPath, DEFAULT_PROJECT_TYPE } from '../config.js';
+import { MULTI_ROOT_CAPABILITY_NAME, admittedUserRootKinds, type UserRootKind } from '../../shared/root-kinds.js';
 import { projectCapabilitySet, type ProjectCapabilities } from './capabilities.js';
 import { hostProjectTypeRegistry, type ProjectTypeEntry, type ProjectTypeRegistry } from './registry.js';
 
@@ -24,8 +25,8 @@ export class ProjectTypeError extends Error {
 
 /** The `pages` capability (M02 `6h6zkenb`, 2.1.89). */
 export const PAGES = 'pages';
-/** The `multi-root` capability (M01 `9t587fj1`). */
-export const MULTI_ROOT = 'multi-root';
+/** The `multi-root` capability (M01 `9t587fj1`) — one constant, kept in `root-kinds.ts`. */
+export const MULTI_ROOT = MULTI_ROOT_CAPABILITY_NAME;
 /** The `entities` capability (M01 `hbib9dy0`). */
 export const ENTITIES = 'entities';
 /** The `briefs` capability (M21 `dcagtfpe`). */
@@ -103,24 +104,17 @@ export function resolveProjectType(input: ResolveProjectTypeInput): ResolvedProj
 }
 
 /**
- * 2.1.89 (M61 `9uti5l4s`, `2zv0u219`): the user roots (kind `pages`) a project
- * has — `roots[]` with the `pages` capability, none without it. The config
- * loader's default base root never reaches the registry of a project without
- * pages (a Codebase project has no PAGES accordion and no `pages/` directory).
+ * 2.1.89 (M61 `9uti5l4s`, `2zv0u219`): the user roots a project has. 2.1.169
+ * (M01 `m01rootsval` pt 8): the `roots[]` entries whose `kind` the project's
+ * capabilities admit — `pages` with `pages`, `sources` with `code-root` — so
+ * the config loader's default base root never reaches the registry of a project
+ * without pages (a Codebase project has no PAGES accordion and no `pages/`
+ * directory), while its `sources` roots do.
  */
-export function userRootsFor<R>(roots: readonly R[], capabilities: ProjectCapabilities): R[] {
-  return capabilities.has(PAGES) ? [...roots] : [];
+export function userRootsFor<R extends { kind: UserRootKind }>(roots: readonly R[], capabilities: ProjectCapabilities): R[] {
+  const admitted = admittedUserRootKinds(capabilities);
+  return roots.filter((r) => admitted.includes(r.kind));
 }
 
-/**
- * M01 `kt5gesnm` (`roots[]`): without `multi-root` the array carries only the
- * base root's entry — any other entry is an error. `null` = valid.
- */
-export function multiRootViolation(roots: readonly { id: string; builtin: boolean }[], capabilities: ProjectCapabilities): string | null {
-  if (capabilities.has(MULTI_ROOT)) return null;
-  const extra = roots.filter((r) => !r.builtin);
-  if (extra.length === 0) return null;
-  return `roots[] may carry only the base root in a project without the "${MULTI_ROOT}" capability (extra: ${extra
-    .map((r) => `"${r.id}"`)
-    .join(', ')})`;
-}
+/** M01 `m01rootsval` pt 11 — the one implementation lives in `root-kinds.ts`. */
+export { multiRootViolation } from '../../shared/root-kinds.js';

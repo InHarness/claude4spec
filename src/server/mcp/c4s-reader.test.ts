@@ -144,7 +144,7 @@ describe('c4s-reader — get_page forwards a stale range to the core (2.1.14)', 
     projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-reader-get-page-'));
     fs.mkdirSync(path.join(projectDir, 'pages'), { recursive: true });
     fs.writeFileSync(path.join(projectDir, 'pages', 'a.md'), '<!-- anchor: aaaa0001 -->\n# A\n\none\ntwo\n');
-    const root: Root = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
+    const root: Root = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true };
     const pages = new PageSource(projectDir, [root]);
     const roots = new RootSet([root]);
     const discovery = {

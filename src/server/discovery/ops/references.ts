@@ -95,7 +95,7 @@ export async function findReferences(
 async function entityReferences(
   deps: DiscoveryDeps,
   pages: PageSource,
-  scanned: RootSet['all'],
+  scanned: ReturnType<RootSet['referenceValidated']>,
   input: Extract<FindReferencesInput, { target: 'entity' }>,
 ): Promise<ReferenceHit[]> {
   /**
@@ -157,7 +157,7 @@ async function entityReferences(
 
 async function sectionReferences(
   pages: PageSource,
-  scanned: RootSet['all'],
+  scanned: ReturnType<RootSet['referenceValidated']>,
   anchor: string,
 ): Promise<ReferenceHit[]> {
   /**
@@ -194,7 +194,7 @@ async function sectionReferences(
 
 async function pageReferences(
   pages: PageSource,
-  scanned: RootSet['all'],
+  scanned: ReturnType<RootSet['referenceValidated']>,
   roots: RootSet,
   rootId: string,
   targetPath: string,

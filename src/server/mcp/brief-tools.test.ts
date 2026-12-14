@@ -924,6 +924,33 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(await fileBytes(newPath)).toBe(bytes);
   });
 
+  /**
+   * 2.1.169 (M74 `t6h0l0p3`, `z88ybqlk`): a workflow node working in `codebase_chat`
+   * opens a workflow sub-thread of that value with a node-instance pin. Without a
+   * `briefPath` it founds a brief exactly as a conversation does — the first
+   * `update_brief` with `title` — and the brief is pinned to the sub-thread.
+   */
+  it('[ac:ac-podwatek-workflow-wartosci-codebase-c] a codebase_chat workflow sub-thread without briefPath founds a brief with the first update_brief carrying title', async () => {
+    const run = chat.createThread('run', {
+      threadKind: 'workflow',
+      workflowRunPin: { runPath: 'r.json', workflow: 'brief-implementation', input: {} },
+    });
+    const sub = chat.createThread('followUp', {
+      contextType: 'codebase_chat',
+      parentThreadId: run.id,
+      workflowStepPin: { runPath: 'r.json', node: 'followUp', path: 'followUp' },
+    });
+    expect(chat.getThread(sub.id)!.thread.briefPath).toBeNull();
+    const node = await connect({ threadId: sub.id, briefPath: null, briefService: service });
+
+    expect((await call(node, 'update_brief', { action: 'replace', content: 'body' })).body.code).toBe('MISSING_TITLE');
+    const founded = await call(node, 'update_brief', { title: 'Follow-up r', action: 'replace', content: 'Gaps.\n' });
+    expect(founded.isError).toBe(false);
+    const newPath = founded.body.briefPath as string;
+    expect(matter(await fileBytes(newPath)).content).toContain('# Follow-up r');
+    expect(chat.getThread(sub.id)!.thread.briefPath).toBe(newPath);
+  });
+
   it('[section:m21srvct] createThreadForBrief({ path, name }) opens the brief\'s initial thread: top-level, codebase_chat, pinned to the brief', () => {
     const { threadId: created } = service.createThreadForBrief({ path: briefPath, name: 'initial' });
     const thread = chat.getThread(created)!.thread;
@@ -1298,7 +1325,8 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     // `Serwery` column, release-tools is gone) and its profile admits the delta read of
     // the attached specification; the diff-explore subagent reads it.
     // 2.1.151 (M74 `t6h0l0p3`): the row is `codebase_chat`, with spec-skill-tools and c4s-tools besides.
-    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).toEqual(['code-tools', 'brief-tools', 'spec-skill-tools', 'c4s-tools']);
+    // 2.1.169 (M74 `t6h0l0p3`): + workflow-tools, for the workflow nodes working in this value.
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).toEqual(['code-tools', 'brief-tools', 'spec-skill-tools', 'c4s-tools', 'workflow-tools']);
     expect(toolAdmittedByProfile('codebase_chat', 'spec_project_release_diff')).toBe(true);
     expect(CATALOG.require('spec_project_release_diff').opClass).toBe('read');
 

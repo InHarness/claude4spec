@@ -494,6 +494,39 @@ describe('/releases screen — 2.1.121: every project type, files dimension, no 
     expect(binCard.textContent).not.toContain('▸');
   });
 
+  it('[entity:release-detail] the Files section groups the files by root: one group per root with changes, headed `<name> (<n>)`, in the registry order (user roots, then code roots); a root the registry does not hold is headed with its id, last', async () => {
+    qc.setQueryData(['config'], {
+      roots: [
+        { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+        { id: 'lib', name: 'Library', dir: 'lib', kind: 'sources' },
+        { id: 'app', name: 'App', dir: 'app', kind: 'sources' },
+      ],
+      capabilities: ['code-root'],
+    });
+    rawDiffs.v2 = {
+      from: { id: 2, name: 'v2' },
+      to: { id: 0, name: 'current' },
+      entities: [],
+      pages: [],
+      files: [
+        { rootId: 'ghost', path: 'old.ts', op: 'delete', line_diff: { lines: [] } },
+        { rootId: 'app', path: 'src/a.ts', op: 'update', line_diff: { lines: [] } },
+        { rootId: 'lib', path: 'index.ts', op: 'create', line_diff: { lines: [] } },
+        { rootId: 'app', path: 'src/b.ts', op: 'update', line_diff: { lines: [] } },
+      ],
+    };
+    await mount();
+    await click(compareTab());
+
+    expect(host.textContent).toContain('Files (4)');
+    const groups = Array.from(host.querySelectorAll<HTMLElement>('[data-file-root-group]'));
+    expect(groups.map((g) => g.getAttribute('data-file-root-group'))).toEqual(['lib', 'app', 'ghost']);
+    expect(groups.map((g) => g.querySelector('h4')?.textContent)).toEqual(['Library (1)', 'App (2)', 'ghost (1)']);
+    expect(
+      Array.from(groups[1]!.querySelectorAll('[data-diff-card]')).map((c) => c.getAttribute('data-diff-card')),
+    ).toEqual(['file:app/src/a.ts', 'file:app/src/b.ts']);
+  });
+
   it('[entity:releases-list] a release card carries no Briefs block and the screen reads no briefs', async () => {
     await mount();
     const cards = Array.from(host.querySelectorAll('a[data-to="/releases/$name"]'));

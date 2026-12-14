@@ -1139,6 +1139,12 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
     // Codebase banka's session recorded the `sources` root (the base) on its deny-list.
     it('[goal:codebase-type] the resume guard of a continuation resolves the scope with the project capabilities (sources root on the deny-list)', async () => {
       const codebase = new Set(['code-root']);
+      // 2.1.169 (M02 `l13model0`): the code root is a `config.roots[]` entry with `kind: sources`.
+      fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
+      fs.writeFileSync(
+        path.join(cwd, '.claude4spec', 'config.json'),
+        JSON.stringify({ projectType: 'codebase', roots: [{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }] }),
+      );
       const recorded = resolveAgentExecutionScope({ cwd, roots: [], capabilities: codebase });
       expect(recorded.disallowedPaths).toContain(path.resolve(cwd));
       const legacy = {

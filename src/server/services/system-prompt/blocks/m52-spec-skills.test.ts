@@ -36,7 +36,7 @@ function build(overrides: Partial<SystemPromptInput>): string {
     host,
     projectName: 'My Spec',
     cwd: '/tmp/my-spec',
-    roots: [{ id: 'pages', name: 'pages', dir: 'pages', builtin: true }],
+    roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
     currentPagePath: null,
     currentPageBody: null,
     ...overrides,
@@ -65,7 +65,7 @@ afterEach(() => {
 function project() {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-m52-prompt-'));
   tmpDirs.push(cwd);
-  const roots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+  const roots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
   const skillsDir = path.join(cwd, roots.byKind('skills')[0]!.dir);
   const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
   const source = registerProjectRootedSkills(registry, roots, cwd)!;

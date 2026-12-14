@@ -23,8 +23,8 @@ describe('M01 project model and roots validation with the new root kinds', () =>
   });
   afterEach(() => fs.rmSync(cwd, { recursive: true, force: true }));
 
-  it('[section:dklcl4nf] a system root\'s fixed directory comes from its kind declaration: `.` (the whole project) for `sources`, `.claude4spec/<kind>` otherwise', () => {
-    expect(systemRootDir('sources')).toBe('.');
+  it('[section:dklcl4nf] a system root\'s fixed directory comes from its kind declaration (`.claude4spec/<kind>`); 2.1.169: a code root\'s directory comes from the `dir` of its `roots[]` entry, not from the kind declaration', () => {
+    expect(KIND_DECLARATIONS.sources.dir).toBeUndefined();
     expect(systemRootDir('plans')).toBe('.claude4spec/plans');
     expect(systemRootDir('entities')).toBe('.claude4spec/entities');
   });
@@ -41,7 +41,7 @@ describe('M01 project model and roots validation with the new root kinds', () =>
   it('[section:m01rootsval] rule 5: binds only a project with a `roots[]` key — a file without the key loads, a `roots[]` without the base root is a hard error', () => {
     fs.writeFileSync(configPath(cwd), JSON.stringify({ $schemaVersion: 5, name: 'no-roots', projectType: 'spec' }));
     expect(() => readConfig(cwd)).not.toThrow();
-    expect(() => parseRootsArray([{ id: 'docs', name: 'Docs', dir: 'docs', builtin: false }])).toThrow(/exactly one root must have builtin: true/);
+    expect(() => parseRootsArray([{ id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages', builtin: false }])).toThrow(/exactly one root must have builtin: true/);
   });
 
   it('[section:m31ctx001] a PagesService facade per root with a facade: the kinds whose sidebar is not `hidden`', () => {

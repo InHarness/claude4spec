@@ -87,6 +87,14 @@ export function checkResumeConfigLock(input: ResumeLockInput): ResumeConfigLockE
    * resolved scope — so the library is handed that same scope and cannot see a
    * difference. The resolved-list comparison below survives only for snapshots
    * written before 0.2.113, which carry no declarations to compare.
+   *
+   * 2.1.169 (M05 `5wuoa060`, `nn4361ab`): the deny-list is compared as well. Its
+   * root part — the dir of every root whose kind has `agentDirectFs: nie`, e.g.
+   * each code root of `roots[]` — moves with `roots[]` (adding, removing or
+   * re-pointing such a root) and with the app version, neither of which is a
+   * declared field. A thread founded under another deny-set is not resumable.
+   * `allowedPaths` stays uncompared here: a page root outside `cwd` moving the
+   * base is not a reason to lock a thread.
    */
   if (session?.lockedConfig) {
     const violations = findResumeViolations('claude-code', snapshot, {
@@ -94,6 +102,22 @@ export function checkResumeConfigLock(input: ResumeLockInput): ResumeConfigLockE
       architectureConfig: input.architectureConfig,
     });
     violations.push(...findLockedConfigViolations(session.lockedConfig, cfg));
+    if (session.disallowedPaths && !violations.some((v) => v.path === 'agent.disallowedPaths')) {
+      const current = resolveAgentExecutionScope({
+        cwd: input.cwd,
+        roots: input.roots,
+        capabilities: input.capabilities,
+      });
+      const before = JSON.stringify(normalizeResumePathScope(session.disallowedPaths));
+      const now = JSON.stringify(normalizeResumePathScope(current.disallowedPaths));
+      if (before !== now) {
+        violations.push({
+          path: 'disallowedPaths',
+          reason:
+            "The agent's deny-list is fixed for the lifetime of a session; the roots whose directories it denies changed since the conversation started. Start a new conversation to use the new roots.",
+        });
+      }
+    }
     return violations.length === 0 ? null : lockedError(violations);
   }
 

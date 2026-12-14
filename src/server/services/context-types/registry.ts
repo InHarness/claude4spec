@@ -135,12 +135,25 @@ export const PEER_TURN_OPERATION_CLASSES: readonly OperationClass[] = ['read', '
  */
 export function turnOperationClasses(
   row: ContextTypeRow,
-  turn: { peerTurn?: boolean } = {},
+  turn: { peerTurn?: boolean; workflowStep?: boolean } = {},
 ): ReadonlySet<OperationClass> {
-  const classes = rowOperationClasses(row);
-  if (turn.peerTurn !== true) return classes;
-  return new Set(PEER_TURN_OPERATION_CLASSES.filter((c) => classes.has(c)));
+  let classes = rowOperationClasses(row);
+  if (turn.peerTurn === true) classes = new Set(PEER_TURN_OPERATION_CLASSES.filter((c) => classes.has(c)));
+  if (turn.workflowStep === true) {
+    classes = new Set([...classes].filter((c) => !WORKFLOW_STEP_WITHHELD_CLASSES.includes(c)));
+  }
+  return classes;
 }
+
+/**
+ * M44 (`3f5ej79s`) — what the profile gate takes away, beyond the row, in a
+ * workflow sub-thread (a thread with `workflow_step_pin`), in every value: `turn`
+ * (the run's graph is its only orchestrator, so the node opens no threads and no
+ * Remote Runs) and `peer` (a consultation has effects at the peer and a node is
+ * re-run from scratch after an interruption; the run's own channel for missing
+ * information is the agent's question, M66 `8icfbtzp`).
+ */
+export const WORKFLOW_STEP_WITHHELD_CLASSES: readonly OperationClass[] = ['turn', 'peer'];
 
 /**
  * 2.1.128 (L15 `6jkqb2h4`, M44 `3f5ej79s`) — `Grupy wbudowane` as the groups the

@@ -487,7 +487,8 @@ describe('POST /:id/ask — server-side reasoning resolution (0.1.107)', () => {
     // Codebase session recorded the `sources` root (the base) on its deny-list; resolved
     // without the set the current scope would lack it and every resume would be a 409.
     it('[goal:codebase-type] a Codebase session resumes: the guard resolves the scope with the project capabilities (sources root on the deny-list)', async () => {
-      writeConfig({});
+      // 2.1.169 (M02 `l13model0`): the code root is a `config.roots[]` entry with `kind: sources`.
+      writeConfig({ projectType: 'codebase', roots: [{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }] });
       const codebase = new Set(['code-root']);
       const recorded = resolveAgentExecutionScope({ cwd: dir, roots: [], capabilities: codebase });
       expect(recorded.disallowedPaths).toContain(path.resolve(dir));

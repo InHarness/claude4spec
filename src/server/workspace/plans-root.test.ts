@@ -42,7 +42,7 @@ afterEach(async () => {
 registerCoreReactions();
 
 const NOOP: WatchSubscriber = { onChange: () => {}, onUnlink: () => {} };
-const USER_ROOTS: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+const USER_ROOTS: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }];
 
 /** The registry built and bound the way the context build does it, with the M06 write-back for the plans source. */
 async function boundPlansRoot() {

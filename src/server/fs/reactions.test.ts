@@ -374,8 +374,9 @@ describe('2.1.8 — the base reaction m02-file-changed', () => {
       ['artifacts:plan', 'plans', 'p.md', 'plans'],
       ['artifacts:patch', 'patches', 'q.md', 'patches'],
       ['skills', 'skills', 'pkg/notes.txt', 'skills'],
-      // M62 — a `text` entry of the `sources` kind, which has no reactions of its own.
-      ['sources', 'sources', 'src/a.ts', 'sources'],
+      // M62 — a `text` entry of the `sources` kind, which has no reactions of its own;
+      // 2.1.169: a code root's source is `sources:<rootId>`.
+      ['sources:code', 'sources', 'src/a.ts', 'code'],
     ];
     for (const [source, kind, rel, rootId] of sources) {
       const dir = tmp();
@@ -394,7 +395,7 @@ describe('2.1.8 — the base reaction m02-file-changed', () => {
       ['plans', 'p.md'],
       ['patches', 'q.md'],
       ['skills', 'pkg/notes.txt'],
-      ['sources', 'src/a.ts'],
+      ['code', 'src/a.ts'],
     ]);
     // Shape unchanged: the event carries exactly kind, event, path, rootId, origin.
     for (const e of changed) expect(Object.keys(e).sort()).toEqual(['event', 'kind', 'origin', 'path', 'rootId']);

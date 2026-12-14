@@ -11,7 +11,7 @@ import {
   type TextEdit,
 } from '../services/page-write.js';
 import type { FileVersionService } from '../services/file-version.js';
-import type { Root } from '../../shared/types.js';
+import type { FacadeRoot } from '../../shared/types.js';
 import type { DiscoveryCore } from '../discovery/types.js';
 import { DomainError } from '../services/tags.js';
 import { errorHandler } from './errors.js';
@@ -19,7 +19,7 @@ import { nonNegativeInt, positiveInt } from './query-params.js';
 
 /** 0.1.96: per-root runtime resolved from the `:rootId` path segment. */
 export interface PageRootRuntime {
-  root: Root;
+  root: FacadeRoot;
   pages: PagesService;
   writer: SelfWriteMarker | null;
   /** The `file_version` axis a write reads its reported `version` back from. */

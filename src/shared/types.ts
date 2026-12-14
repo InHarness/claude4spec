@@ -1,4 +1,5 @@
 import type { ProjectionScope, ProjectionState } from './projection-status.js';
+import type { UserRootKind } from './root-kinds.js';
 export type PageNodeType = 'file' | 'folder';
 
 /**
@@ -262,17 +263,30 @@ export type WsEvent =
 // are no per-artifact root-id literals: ask `systemRootId` or the store's rootId.
 
 /**
- * A user root from `config.json` → `roots[]` (2.1.8: always of kind `pages`).
- * Exactly four fields: `dir` is a cwd-relative path (validated path-safe) and
- * `builtin` marks the single base root. Behaviour comes from the root's KIND
- * (`src/shared/root-kinds.ts`), never from per-root flags — those were removed.
+ * A user root from `config.json` → `roots[]`. 2.1.169 (M01 `nai0sy86`): the
+ * entry is complete or invalid — `id`, `name`, `dir` (a cwd-relative path,
+ * validated path-safe) and the mandatory `kind` (`pages` or `sources`, no
+ * default); a `pages` entry also carries `builtin`, which marks the single base
+ * root, and an entry of another kind never does. Behaviour comes from the
+ * root's KIND (`src/shared/root-kinds.ts`), never from per-root flags.
  */
 export interface Root {
   id: string;
   name: string;
   dir: string;
-  builtin: boolean;
+  kind: UserRootKind;
+  /** Present on a `pages` entry only. */
+  builtin?: boolean;
 }
+
+/**
+ * 2.1.169 — the root record a facade (or a reference-only reader) keeps: the
+ * root's own `config.roots[]` entry when it comes from the configuration, or a
+ * code-source root's `id`, `name`, `dir` and `builtin` — such a record carries
+ * NO `kind` (its registry kind sits beside it, outside the `config.roots[]`
+ * kinds). Every {@link Root} is one.
+ */
+export type FacadeRoot = Omit<Root, 'kind'> & { kind?: UserRootKind };
 
 /**
  * 2.1.9 — DTO `sidebar-accordion`: one accordion of the sidebar's page tree, an

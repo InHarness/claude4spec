@@ -11,9 +11,10 @@
  *    `builder`, `$isLast` of the last portion) → `fixes` (loop: `firstPass` →
  *    `checks`; `checks` `fail` → `@continue` → `fixer` in the next pass →
  *    `checks` → `verifier` → `covered` → `reviewOn` → `reviewer` → `approved`
- *    → `@break`) → `unitCommit` → `unitGateOn` → `waveGateOn` → `auditor` →
- *    `auditCommit` (`empty` → `complete`) → `finalize` → `closeCommit` →
- *    `done`;
+ *    → `@break`) → `unitCommit` → `unitGateOn` → `waveGateOn` → `audit` (loop,
+ *    `max: settings.auditRounds`: `auditFirst` → `auditChecks` → `auditor` →
+ *    `auditCommit` (`empty` → `complete`); a further pass opens with `remedy` →
+ *    `remedyCommit`) → `finalize` → `closeCommit` → `followedUp` → `done`;
  *  - a red check after the unit's portions starts the node `fixer`, not a
  *    `waiting` (AC `ac-czerwony-check-po-porcjach-unitu-prze`);
  *  - only `finalize` marks the brief: the flag `implemented` is in the
@@ -21,9 +22,19 @@
  *    `ac-flaga-implemented-postawiona-przez-au`), the auditor never marks it
  *    (AC `ac-audytor-przebiegu-brief-implementatio`); `closeCommit` has no
  *    `empty` edge, so a `finalize` that marked nothing waits `no-changes`;
- *  - `incomplete` ends the run at `incomplete` without `finalize`;
+ *  - 2.1.169: `incomplete` with rounds left starts `remedy` with the gaps of
+ *    the auditor in its prompt; with `auditRounds: 0` no `remedy` runs; a red
+ *    check of the whole reaches the auditor in the same pass; an empty plan
+ *    ends at `stopped-at-planner` with the brief not implemented;
+ *  - exhausted audit rounds lead to `followUp` (a `codebase_chat` sub-thread):
+ *    a follow-up brief gets its commit `Follow-up brief <run id>`, then
+ *    `finalize` marks the source brief and the run ends `followed-up`; a
+ *    `followUp` that resolved every gap founds no brief and the run ends
+ *    `done` with no reason;
  *  - a rejected unit gate ends the run at `stopped-at-gate`;
- *  - `outputs` give the report's `decisions` and `conflicts`.
+ *  - `outputs` give the report's `decisions` (builder, fixer, remedy, the
+ *    gaps `followUp` resolved and its follow-up note); there are no
+ *    `conflicts`.
  *
  * Real git over temporary repositories; the agent turns are stubs that hand
  * their results through `submit_result`'s validation against the template's
@@ -235,6 +246,8 @@ function happyScripts(over: Record<string, AgentScript> = {}): Record<string, Ag
     verifier: () => ({ verdict: 'covered', findings: [] }),
     reviewer: () => ({ verdict: 'approve', findings: [] }),
     auditor: () => ({ verdict: 'complete', findings: [] }),
+    remedy: () => ({ deviations: [] }),
+    followUp: () => ({ followupBrief: '', followupNote: [], resolved: [] }),
     finalize: () => {
       // `mark_brief_implemented` on the input brief: the flag only.
       write(dir, BRIEF_FILE, IMPLEMENTED_BRIEF);
@@ -311,10 +324,11 @@ describe('a run of brief-implementation from its imported, released Workflow pro
       'waves[0]/units[0]/fixes[1]/fixer',
       'waves[0]/units[0]/fixes[1]/verifier',
       'waves[0]/units[0]/fixes[1]/reviewer',
-      'auditor',
+      'audit[0]/auditor',
       'finalize',
     ]);
-    expect(ran).toEqual(['typecheck', 'typecheck']);
+    // The checks of the unit's two passes, then the check of the whole before the audit.
+    expect(ran).toEqual(['typecheck', 'typecheck', 'typecheck']);
     expect(turns.map((t) => thread(t).contextType)).toEqual([
       'code_reader',
       'brief_implementation',
@@ -341,6 +355,8 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     expect(verifier).toContain('`scope: waves[0]/units[0]`');
     expect(reviewer).toContain('`scope: waves[0]/units[0]`');
     expect(auditor).toContain('Briefu nie oznaczasz; flaga to nie brak.');
+    expect(auditor).toContain(`Audytujesz przebieg \`${RUN_ID}\` (runda 0).`);
+    expect(auditor).toContain('Każda uwaga zaczyna się od `[r0]`.');
     expect(finalize).toContain(`Wywołaj \`mark_brief_implemented\` dla briefu \`${BRIEF_PATH}\`.`);
     // Only finalize is told to call mark_brief_implemented.
     for (const p of [p1!, p2!, fixer!]) expect(p).toContain('Nie wołasz `mark_brief_implemented`.');
@@ -378,8 +394,10 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     expect(file.nodes['waves[0]/units[0]/fixes[0]/verifier']).toBeUndefined();
     expect(file.nodes['waves[0]/units[0]/unitGate']).toBeUndefined();
     expect(file.nodes['waves[0]/waveGate']).toBeUndefined();
-    expect(file.nodes.auditCommit).toMatchObject({ status: 'done' });
-    expect(file.nodes.incomplete).toBeUndefined();
+    expect(file.nodes['audit[0]/auditChecks']).toMatchObject({ status: 'done', findings: [] });
+    expect(file.nodes['audit[0]/auditCommit']).toMatchObject({ status: 'done' });
+    expect(file.nodes['audit[0]/remedy']).toBeUndefined();
+    expect(file.settings).toMatchObject({ auditRounds: 2 });
 
     // `outputs`: the builder's deviation, no conflicts.
     expect(report.outcome).toBe('done');
@@ -397,29 +415,185 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     expect(runFile().waiting).toMatchObject({ at: 'closeCommit', reason: 'no-changes' });
   });
 
-  it('[ac:ac-audytor-przebiegu-brief-implementatio] the verdict incomplete ends at incomplete: finalize does not run and the brief stays not implemented', async () => {
-    const started = await start(deps(happyScripts({ auditor: () => ({ verdict: 'incomplete', findings: ['the route is not registered'] }) })));
+  it('[ac:ac-werdykt-incomplete-audytora-przy-niew] [ac:ac-kazda-uwaga-audytora-przebiegu-brief] [ac:ac-pole-decisions-raportu-koncowego-nies] the verdict incomplete with rounds left starts remedy with the auditor\'s gaps in its prompt; remedy\'s deviations go to decisions', async () => {
+    const scripts = happyScripts({
+      auditor: (pin) =>
+        pin.path.startsWith('audit[0]/') ? { verdict: 'incomplete', findings: ['[r0] the route is not registered'] } : { verdict: 'complete', findings: [] },
+      remedy: () => {
+        write(dir, 'src/register.ts', "import { route } from './route';\nexport const routes = [route];\n");
+        return { deviations: [{ kind: 'blocked', description: 'the lockfile needs a refresh' }] };
+      },
+    });
+    const started = await start(deps(scripts));
     await expect(started.run).resolves.toEqual({ state: 'done' });
     const report = await started.report;
-    expect(turns.map((t) => pinOf(t).node)).not.toContain('finalize');
-    expect(read(BRIEF_FILE)).toBe(BRIEF);
+    expect(turns.map((t) => pinOf(t).path).slice(-4)).toEqual(['audit[0]/auditor', 'audit[1]/remedy', 'audit[1]/auditor', 'finalize']);
+    const remedy = turns.find((t) => pinOf(t).node === 'remedy')!;
+    expect(thread(remedy).contextType).toBe('brief_implementation');
+    expect(remedy.prompt).toContain('(przejście 1)');
+    expect(remedy.prompt).toContain('[r0] the route is not registered');
+    const secondAudit = turns.find((t) => pinOf(t).path === 'audit[1]/auditor')!;
+    expect(secondAudit.prompt).toContain('(runda 1)');
+    expect(secondAudit.prompt).toContain('Każda uwaga zaczyna się od `[r1]`.');
+    expect(secondAudit.prompt).toContain('[r0] the route is not registered');
+    expect(runCommits().map((c) => [c.step, c.subject])).toEqual([
+      ['waves[0]/units[0]/unitCommit', 'The endpoint'],
+      ['audit[1]/remedyCommit', `Audit fixes ${RUN_ID} 1`],
+      ['closeCommit', `Brief ${BRIEF_PATH} implemented`],
+      [STEP_CLOSE, `Close of workflow run ${RUN_ID}`],
+    ]);
     const file = runFile();
-    expect(file.endReason).toBe('incomplete');
+    expect(file.endReason ?? null).toBeNull();
+    expect(file.nodes['audit[0]/remedy']).toBeUndefined();
+    expect(report.conflicts).toEqual([]);
+    expect(report.decisions.map((d) => String(d))).toEqual([
+      expect.stringContaining('the handler is sync'),
+      expect.stringContaining('the lockfile needs a refresh'),
+    ]);
+  });
+
+  it('[ac:ac-przy-auditrounds-0-werdykt-incomplete] with auditRounds 0 the verdict incomplete starts no remedy: the exhausted loop leads to followUp', async () => {
+    const scripts = happyScripts({ auditor: () => ({ verdict: 'incomplete', findings: ['[r0] the route is not registered'] }) });
+    const started = await start(deps(scripts), { auditRounds: 0 });
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    const nodes = turns.map((t) => pinOf(t).node);
+    expect(nodes).not.toContain('remedy');
+    expect(nodes.filter((n) => n === 'auditor')).toHaveLength(1);
+    expect(nodes.slice(nodes.indexOf('auditor'))).toEqual(['auditor', 'followUp', 'finalize']);
+    const file = runFile();
+    expect(Object.keys(file.nodes).some((k) => k.endsWith('/remedy') || k === 'remedy')).toBe(false);
+    expect(Object.keys(file.nodes).some((k) => k.startsWith('audit[1]'))).toBe(false);
+  });
+
+  it('[ac:ac-wyczerpanie-auditrounds-z-pozostalymi] [ac:ac-brief-follow-up-przebiegu-brief-imple] [ac:ac-cialo-briefu-follow-up-przebiegu-brie] [ac:ac-przebieg-brief-implementation-z-werdy] [ac:ac-werdykt-incomplete-roli-auditor-zosta] [ac:ac-rola-sprawdzajaca-calosc-w-przebiegu] [ac:ac-pole-decisions-raportu-koncowego-prze] [ac:ac-pole-decisions-raportu-koncowego-prze-2] exhausted audit rounds with gaps left: followUp (codebase_chat) founds the follow-up brief, its commit, then finalize marks the source brief and the run ends followed-up', async () => {
+    const followupPath = `${RUN_ID}-followup.md`;
+    const followupFile = `${BRIEFS_DIR}/${followupPath}`;
+    const followupBrief = `---\ntype: brief\ntitle: Follow-up ${RUN_ID}\ncreated_at: 2026-12-02T00:00:00.000Z\ncreated_by: agent\nimplemented: false\n---\n# Follow-up ${RUN_ID}\n\nZ briefu źródłowego \`${BRIEF_PATH}\`, przebieg \`${RUN_ID}\`.\n\n## Register the route\n\nKryterium: the route answers.\n`;
+    const scripts = happyScripts({
+      auditor: () => ({ verdict: 'incomplete', findings: ['[r0] the route is not registered', '[r0] the handler is untested'] }),
+      followUp: () => {
+        write(dir, followupFile, followupBrief);
+        return {
+          followupBrief: followupPath,
+          followupNote: [{ kind: 'followup-brief', description: `${followupPath} (1 zadanie)` }],
+          resolved: [{ kind: 'resolved', description: '[r0] the handler is untested — src/endpoint.test.ts' }],
+        };
+      },
+    });
+    const started = await start(deps(scripts), { auditRounds: 0 });
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    const report = await started.report;
+
+    const followUp = turns.find((t) => pinOf(t).node === 'followUp')!;
+    expect(thread(followUp).contextType).toBe('codebase_chat');
+    expect(followUp.prompt).toContain(`Rozliczasz braki audytu przebiegu \`${RUN_ID}\` briefu \`${BRIEF_PATH}\``);
+    expect(followUp.prompt).toContain('[r0] the route is not registered');
+    expect(followUp.prompt).toContain(`\`title\` zawierającym \`${RUN_ID}\``);
+    expect(followUp.prompt).toContain(`odsyła do briefu źródłowego \`${BRIEF_PATH}\``);
+    expect(turns.map((t) => pinOf(t).node).slice(-3)).toEqual(['auditor', 'followUp', 'finalize']);
+
+    // The follow-up brief has its own commit before finalize; the source brief is marked after it.
+    const commits = runCommits();
+    expect(commits.map((c) => [c.step, c.subject])).toEqual([
+      ['waves[0]/units[0]/unitCommit', 'The endpoint'],
+      ['followUpCommit', `Follow-up brief ${RUN_ID}`],
+      ['closeCommit', `Brief ${BRIEF_PATH} implemented`],
+      [STEP_CLOSE, `Close of workflow run ${RUN_ID}`],
+    ]);
+    const followupCommit = commits[1]!;
+    expect(followupCommit.files).toContain(followupFile);
+    expect(followupCommit.files).not.toContain(BRIEF_FILE);
+    const committed = git(dir, 'show', `${followupCommit.sha}:${followupFile}`);
+    expect(committed).toContain(`title: Follow-up ${RUN_ID}`);
+    expect(committed).toContain(BRIEF_PATH);
+    expect(git(dir, 'show', `${commits[2]!.sha}:${BRIEF_FILE}`)).toBe(IMPLEMENTED_BRIEF);
+
+    const file = runFile();
+    expect(file.done).toBe(true);
+    expect(file.endReason).toBe('followed-up');
+    expect(report.conflicts).toEqual([]);
+    expect(report.decisions.map((d) => String(d))).toEqual([
+      expect.stringContaining('the handler is sync'),
+      expect.stringContaining('src/endpoint.test.ts'),
+      expect.stringContaining(followupPath),
+    ]);
+  });
+
+  it('[ac:ac-wezel-followup-ktory-uznal-wszystkie] [ac:ac-przebieg-brief-implementation-w-ktory] [ac:ac-pole-decisions-raportu-koncowego-prze-2] [ac:ac-rola-sprawdzajaca-calosc-w-przebiegu] a followUp that resolved every gap founds no brief: no follow-up commit, finalize marks the brief and the run ends done without followed-up', async () => {
+    const scripts = happyScripts({
+      auditor: () => ({ verdict: 'incomplete', findings: ['[r0] the route is not registered'] }),
+      followUp: () => ({
+        followupBrief: '',
+        followupNote: [],
+        resolved: [{ kind: 'resolved', description: '[r0] the route is not registered — src/route.ts' }],
+      }),
+    });
+    const started = await start(deps(scripts), { auditRounds: 0 });
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    const report = await started.report;
+
+    expect(turns.map((t) => pinOf(t).node).slice(-3)).toEqual(['auditor', 'followUp', 'finalize']);
+    expect(runCommits().map((c) => [c.step, c.subject])).toEqual([
+      ['waves[0]/units[0]/unitCommit', 'The endpoint'],
+      ['closeCommit', `Brief ${BRIEF_PATH} implemented`],
+      [STEP_CLOSE, `Close of workflow run ${RUN_ID}`],
+    ]);
+    expect(fs.readdirSync(path.join(dir, BRIEFS_DIR))).toEqual([BRIEF_PATH]);
+    expect(read(BRIEF_FILE)).toBe(IMPLEMENTED_BRIEF);
+    const file = runFile();
+    expect(file.done).toBe(true);
+    expect(file.endReason ?? null).toBeNull();
+    expect(file.nodes.followUpCommit).toBeUndefined();
+    expect(report.decisions.map((d) => String(d))).toEqual([
+      expect.stringContaining('the handler is sync'),
+      expect.stringContaining('src/route.ts'),
+    ]);
+  });
+
+  it('[ac:ac-czerwony-check-calosci-nie-pomija-aud] [ac:ac-czerwony-check-calosci-przed-audytem] a red check of the whole reaches the auditor in the same pass, with its error in the prompt; the incomplete verdict starts remedy', async () => {
+    let auditorPrompt = '';
+    const scripts = happyScripts({
+      auditor: (pin, input) => {
+        if (!pin.path.startsWith('audit[0]/')) return { verdict: 'complete', findings: [] };
+        auditorPrompt = input.prompt;
+        return { verdict: 'incomplete', findings: ['[r0] typecheck: error TS2304'] };
+      },
+      remedy: () => {
+        write(dir, 'src/endpoint.ts', 'export const handler = () => 1;\n');
+        return { deviations: [] };
+      },
+    });
+    // The unit's check passes, the check of the whole before the first audit fails, the next one passes.
+    const started = await start(deps(scripts, [0, 2, 0]));
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    expect(turns.map((t) => pinOf(t).path)).toContain('audit[0]/auditor');
+    expect(auditorPrompt).toContain('error TS2304');
+    const file = runFile();
+    expect(file.nodes['audit[0]/auditChecks']).toMatchObject({ status: 'done', findings: [{ from: 'check', id: 'typecheck', exit: 2 }] });
+    expect(file.nodes['audit[0]/auditor']).toMatchObject({ status: 'done' });
+    expect(turns.map((t) => pinOf(t).path)).toContain('audit[1]/remedy');
+  });
+
+  it('[ac:ac-pusty-plan-fal-konczy-przebieg-brief] [ac:ac-pusty-plan-fal-zostawia-brief-zrodlow] an empty plan ends the run at stopped-at-planner, with no audit and the brief not implemented', async () => {
+    const started = await start(deps(happyScripts({ planner: () => ({ waves: [] }) })));
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    expect(turns.map((t) => pinOf(t).node)).toEqual(['planner']);
+    const file = runFile();
+    expect(file.endReason).toBe('stopped-at-planner');
     expect(file.nodes.finalize).toBeUndefined();
-    expect(runCommits().map((c) => c.step)).toEqual(['waves[0]/units[0]/unitCommit', STEP_CLOSE]);
-    expect(report.outcome).toBe('partial');
-    expect(report.conflicts).toHaveLength(1);
-    expect(String(report.conflicts[0])).toContain('the route is not registered');
+    expect(read(BRIEF_FILE)).toBe(BRIEF);
+    expect(read(BRIEF_FILE)).toContain('implemented: false');
+    expect(runCommits().map((c) => c.step)).not.toContain('closeCommit');
   });
 
   it('a unit whose builders changed nothing passes its commit through `empty` to the gates and the audit', async () => {
-    const started = await start(deps(happyScripts({ builder: () => ({ deviations: [] }), auditor: () => ({ verdict: 'incomplete', findings: ['nothing built'] }) })));
+    const started = await start(deps(happyScripts({ builder: () => ({ deviations: [] }) })));
     await expect(started.run).resolves.toEqual({ state: 'done' });
-    expect(turns.map((t) => pinOf(t).node)).toEqual(['planner', 'builder', 'builder', 'verifier', 'reviewer', 'auditor']);
+    expect(turns.map((t) => pinOf(t).node)).toEqual(['planner', 'builder', 'builder', 'verifier', 'reviewer', 'auditor', 'finalize']);
     const file = runFile();
     expect(file.nodes['waves[0]/units[0]/unitCommit']).toMatchObject({ status: 'done' });
     expect(file.nodes['waves[0]/units[0]/unitGateOn']).toMatchObject({ status: 'done' });
-    expect(runCommits().map((c) => c.step)).toEqual([STEP_CLOSE]);
+    expect(runCommits().map((c) => c.step)).toEqual(['closeCommit', STEP_CLOSE]);
   });
 
   it('with gates `unit`, a rejected unit gate ends the run at stopped-at-gate before the audit', async () => {
@@ -434,7 +608,7 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     await expect(resumed.run).resolves.toEqual({ state: 'done' });
     const file = runFile();
     expect(file.endReason).toBe('stopped-at-gate');
-    expect(file.nodes.auditor).toBeUndefined();
+    expect(file.nodes['audit[0]/auditor']).toBeUndefined();
     expect(turns.map((t) => pinOf(t).node)).not.toContain('auditor');
     expect(read(BRIEF_FILE)).toBe(BRIEF);
   });

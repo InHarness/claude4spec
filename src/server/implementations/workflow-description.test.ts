@@ -37,6 +37,7 @@ const waves = bodyOf(top, 'waves');
 const units = bodyOf(waves, 'units');
 const portions = bodyOf(units, 'portions');
 const fixes = bodyOf(units, 'fixes');
+const audit = bodyOf(top, 'audit');
 
 describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)', () => {
   it('[section:zz8f1kjj] is the template file of the host package as it is, with the declaration\'s name: the code loads it, it does not rewrite it', () => {
@@ -68,24 +69,70 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
       verifier: 'code_reader',
       reviewer: 'code_reader',
       auditor: 'code_reader',
+      remedy: 'brief_implementation',
+      followUp: 'codebase_chat',
       finalize: 'brief_implementation',
     });
   });
 
-  it('[section:kr027fcn] top level: planner → waves → auditor → audit commit → complete → finalize → close commit → done', () => {
+  it('[section:kr027fcn] top level: planner → plannedWaves → waves → audit loop → finalize (or followUp when exhausted) → close commit → done', () => {
     expect(D.entry).toBe('planner');
-    expect(edge(top, 'planner', 'next')).toBe('waves');
-    expect(edge(top, 'waves', 'next')).toBe('auditor');
-    expect(edge(top, 'auditor', 'next')).toBe('auditCommit');
-    expect(edge(top, 'auditCommit', 'next')).toBe('complete');
-    expect(edge(top, 'auditCommit', 'empty')).toBe('complete');
-    expect(D.nodes.complete).toEqual({ type: 'branch', predicate: { path: 'nodes.auditor.verdict', equals: 'complete' } });
-    expect(edge(top, 'complete', 'true')).toBe('finalize');
-    expect(edge(top, 'complete', 'false')).toBe('incomplete');
-    expect(D.nodes.incomplete).toEqual({ type: 'end', reason: 'incomplete' });
+    expect(edge(top, 'planner', 'next')).toBe('plannedWaves');
+    expect(edge(top, 'plannedWaves', 'true')).toBe('waves');
+    expect(edge(top, 'waves', 'next')).toBe('audit');
+    expect(edge(top, 'audit', 'next')).toBe('finalize');
+    expect(edge(top, 'audit', 'exhausted')).toBe('followUp');
     expect(edge(top, 'finalize', 'next')).toBe('closeCommit');
-    expect(edge(top, 'closeCommit', 'next')).toBe('done');
+    expect(edge(top, 'closeCommit', 'next')).toBe('followedUp');
+    expect(edge(top, 'followedUp', 'false')).toBe('done');
     expect(D.nodes.closeCommit).toEqual({ type: 'commit', subject: 'Brief {{input.brief}} implemented' });
+    // No `end` `incomplete` any more: an `incomplete` verdict repeats the loop.
+    expect(D.nodes).not.toHaveProperty('incomplete');
+  });
+
+  it('[ac:ac-pusty-plan-fal-konczy-przebieg-brief] [ac:ac-pusty-plan-fal-zostawia-brief-zrodlow] an empty plan goes plannedWaves → stopCommit → end stopped-at-planner, never to finalize', () => {
+    expect(D.nodes.plannedWaves).toEqual({ type: 'branch', predicate: { path: 'nodes.planner.waves', is: 'nonEmpty' } });
+    expect(edge(top, 'plannedWaves', 'false')).toBe('stopCommit');
+    expect(D.nodes.stopCommit).toEqual({ type: 'commit', subject: 'Plan {{run.id}} stopped' });
+    expect(edge(top, 'stopCommit', 'next')).toBe('stopped');
+    expect(edge(top, 'stopCommit', 'empty')).toBe('stopped');
+    expect(D.nodes.stopped).toEqual({ type: 'end', reason: 'stopped-at-planner' });
+    // `stopped` is an end: nothing after it reaches `finalize`, the only node calling mark_brief_implemented.
+    expect(D.edges?.some((e) => e.from === 'stopped')).toBe(false);
+  });
+
+  it('[ac:ac-werdykt-incomplete-audytora-przy-niew] [ac:ac-przy-auditrounds-0-werdykt-incomplete] the audit loop: the first pass audits, every further pass opens with remedy; at most settings.auditRounds repeats', () => {
+    expect(D.nodes.audit).toMatchObject({ type: 'loop', max: 'settings.auditRounds' });
+    expect(D.settings?.auditRounds).toEqual({ type: 'integer', default: 2, minimum: 0, maximum: 5 });
+    expect(audit.entry).toBe('auditFirst');
+    expect(audit.nodes.auditFirst).toEqual({ type: 'branch', predicate: { path: 'loop.round', equals: 0 } });
+    expect(edge(audit, 'auditFirst', 'true')).toBe('auditChecks');
+    expect(edge(audit, 'auditFirst', 'false')).toBe('remedy');
+    expect(edge(audit, 'remedy', 'next')).toBe('remedyCommit');
+    expect(audit.nodes.remedyCommit).toEqual({ type: 'commit', subject: 'Audit fixes {{run.id}} {{loop.round}}' });
+    expect(edge(audit, 'remedyCommit', 'next')).toBe('auditChecks');
+    expect(edge(audit, 'remedyCommit', 'empty')).toBe('auditChecks');
+    expect(edge(audit, 'auditor', 'next')).toBe('auditCommit');
+    expect(audit.nodes.auditCommit).toEqual({ type: 'commit', subject: 'Audit {{run.id}} {{loop.round}}' });
+    expect(edge(audit, 'auditCommit', 'next')).toBe('complete');
+    expect(edge(audit, 'auditCommit', 'empty')).toBe('complete');
+    expect(audit.nodes.complete).toEqual({ type: 'branch', predicate: { path: 'nodes.auditor.verdict', equals: 'complete' } });
+    expect(edge(audit, 'complete', 'true')).toBe('@break');
+    expect(edge(audit, 'complete', 'false')).toBe('@continue');
+    // remedy reads the gaps of the previous pass's auditor.
+    const remedy = audit.nodes.remedy;
+    expect(remedy?.type === 'context-agent' ? remedy.prompt : '').toContain('{{previous.nodes.auditor.findings}}');
+  });
+
+  it('[ac:ac-czerwony-check-calosci-nie-pomija-aud] [ac:ac-czerwony-check-calosci-przed-audytem] a red check of the whole reaches the auditor in the same pass: both ports of auditChecks lead to it', () => {
+    expect(audit.nodes.auditChecks).toEqual({ type: 'checks', kind: 'check' });
+    expect(edge(audit, 'auditChecks', 'pass')).toBe('auditor');
+    expect(edge(audit, 'auditChecks', 'fail')).toBe('auditor');
+    const auditor = audit.nodes.auditor;
+    const prompt = auditor?.type === 'context-agent' ? auditor.prompt : '';
+    expect(prompt).toContain('{{nodes.auditChecks.findings}}');
+    expect(prompt).toContain('Czerwony check zawsze daje `incomplete`');
+    expect(prompt).toContain('Każda uwaga zaczyna się od `[r{{loop.round}}]`.');
   });
 
   it('[section:bfkmw9v8] waves → units → portions are nested forEach over the planner\'s plan, the builder per portion', () => {
@@ -152,15 +199,15 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
     expect(edge(fixes, 'approved', 'false')).toBe('@continue');
   });
 
-  it('[section:t7fw7nwq] reads only the settings the template declares: gates, maxRounds, review', () => {
+  it('[section:t7fw7nwq] reads only the settings the template declares: auditRounds, gates, maxRounds, review', () => {
     const settings = new Set<string>();
     const scan = (v: unknown) => {
       if (typeof v === 'string') for (const m of v.matchAll(/settings\.([a-zA-Z.]+)/g)) settings.add(m[1]!);
       else if (v && typeof v === 'object') for (const x of Object.values(v)) scan(x);
     };
     scan(D.nodes);
-    expect([...settings].sort()).toEqual(['gates', 'maxRounds', 'review']);
-    expect(Object.keys(D.settings ?? {}).sort()).toEqual(['gates', 'maxRounds', 'review']);
+    expect([...settings].sort()).toEqual(['auditRounds', 'gates', 'maxRounds', 'review']);
+    expect(Object.keys(D.settings ?? {}).sort()).toEqual(['auditRounds', 'gates', 'maxRounds', 'review']);
   });
 
   it('[ac:ac-odrzucenie-bramki-przebiegu-brief-imp] a rejected gate, unit or wave, leads to an end with stopped-at-gate — never to an edge-less port', () => {
@@ -180,13 +227,52 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
     expect(unitCommitEmptyLeadsOn(D)).toBe(true);
   });
 
-  it('[ac:ac-po-zakonczeniu-implementacji-brief-w] [ac:ac-rola-sprawdzajaca-calosc-w-przebiegu] only the verdict complete reaches finalize, and the close commit stands after it', () => {
-    expect(edge(top, 'complete', 'true')).toBe('finalize');
+  it('[ac:ac-po-zakonczeniu-implementacji-brief-w] [ac:ac-rola-sprawdzajaca-calosc-w-przebiegu] only the verdict complete (the audit loop\'s break) or the follow-up reaches finalize, and the close commit stands after it', () => {
+    expect(edge(audit, 'complete', 'true')).toBe('@break');
+    expect(edge(top, 'audit', 'next')).toBe('finalize');
     expect(D.nodes.finalize).toMatchObject({ type: 'context-agent', contextType: 'brief_implementation' });
     expect(D.nodes.finalize?.type === 'context-agent' ? D.nodes.finalize.prompt : '').toContain('mark_brief_implemented');
     expect(edge(top, 'finalize', 'next')).toBe('closeCommit');
     // The close commit's `empty` port has no edge: a finalize that marked nothing is a wait no-changes.
     expect(edge(top, 'closeCommit', 'empty')).toBeUndefined();
+  });
+
+  it('[ac:ac-wyczerpanie-auditrounds-z-pozostalymi] [ac:ac-wezel-followup-ktory-uznal-wszystkie] [ac:ac-przebieg-brief-implementation-z-werdy] [ac:ac-przebieg-brief-implementation-w-ktory] [ac:ac-werdykt-incomplete-roli-auditor-zosta] [section:h14yypvd] the exhausted audit loop goes to followUp (codebase_chat); hasFollowup on its brief path leads through followUpCommit to finalize, an empty path straight to finalize; followed-up only with a follow-up note', () => {
+    expect(edge(top, 'audit', 'exhausted')).toBe('followUp');
+    expect(D.nodes.followUp).toMatchObject({ type: 'context-agent', contextType: 'codebase_chat' });
+    expect(edge(top, 'followUp', 'next')).toBe('hasFollowup');
+    expect(D.nodes.hasFollowup).toEqual({ type: 'branch', predicate: { path: 'nodes.followUp.followupBrief', is: 'nonEmpty' } });
+    expect(edge(top, 'hasFollowup', 'true')).toBe('followUpCommit');
+    expect(edge(top, 'hasFollowup', 'false')).toBe('finalize');
+    expect(D.nodes.followUpCommit).toEqual({ type: 'commit', subject: 'Follow-up brief {{run.id}}' });
+    expect(edge(top, 'followUpCommit', 'next')).toBe('finalize');
+    // The follow-up commit's `empty` port has no edge: a returned path must be a brief written in the tree.
+    expect(edge(top, 'followUpCommit', 'empty')).toBeUndefined();
+    expect(D.nodes.followedUp).toEqual({ type: 'branch', predicate: { path: 'all.nodes.followUp.followupNote', is: 'nonEmpty' } });
+    expect(edge(top, 'followedUp', 'true')).toBe('followedUpEnd');
+    expect(D.nodes.followedUpEnd).toEqual({ type: 'end', reason: 'followed-up' });
+    expect(D.nodes.done).toEqual({ type: 'end' });
+  });
+
+  it('[ac:ac-brief-follow-up-przebiegu-brief-imple] [ac:ac-cialo-briefu-follow-up-przebiegu-brie] [section:y25ecgwj] the followUp prompt: the run id in the title, a back-reference to the source brief, resolved only with evidence, no marking of the source brief', () => {
+    const followUp = D.nodes.followUp;
+    const prompt = followUp?.type === 'context-agent' ? followUp.prompt : '';
+    expect(prompt).toContain('{{all.nodes.auditor.findings}}');
+    expect(prompt).toContain('pierwszym `update_brief` z `title` zawierającym `{{run.id}}`');
+    expect(prompt).toContain('ciało odsyła do briefu źródłowego `{{input.brief}}` i przebiegu `{{run.id}}`');
+    expect(prompt).toContain('Błąd czerwonego checka nigdy nie trafia do `resolved`.');
+    expect(prompt).toContain('oddaj jego ścieżkę zamiast zakładać drugi');
+    expect(prompt).toContain('oddaj `followupBrief: \"\"` i pustą listę `followupNote`');
+    expect(prompt).toContain('Nie wołasz `ask`, nie zmieniasz kodu, nie zapisujesz skilli i nie oznaczasz briefu źródłowego.');
+    expect(followUp?.type === 'context-agent' ? followUp.result : null).toEqual({
+      type: 'object',
+      required: ['followupBrief', 'followupNote', 'resolved'],
+      properties: {
+        followupBrief: { type: 'string' },
+        followupNote: { type: 'array', maxItems: 1, items: { type: 'object', required: ['kind', 'description'] } },
+        resolved: { type: 'array', items: { type: 'object', required: ['kind', 'description'] } },
+      },
+    });
   });
 
   it('[ac:ac-tura-roli-petli-implementacji-biegnie] [section:9db3elwt] no node sets a model or an effort: every turn runs on the defaults', () => {
@@ -196,10 +282,15 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
     }
   });
 
-  it('[section:zz8f1kjj] outputs: decisions are the deviations of every builder and fixer, conflicts the auditor\'s findings', () => {
+  it('[ac:ac-pole-decisions-raportu-koncowego-nies] [section:zz8f1kjj] outputs: decisions are the deviations of every builder, fixer and remedy, then the follow-up\'s lines; no conflicts', () => {
     expect(D.outputs).toEqual({
-      decisions: ['all.nodes.builder.deviations', 'all.nodes.fixer.deviations'],
-      conflicts: 'all.nodes.auditor.findings',
+      decisions: [
+        'all.nodes.builder.deviations',
+        'all.nodes.fixer.deviations',
+        'all.nodes.remedy.deviations',
+        'all.nodes.followUp.resolved',
+        'all.nodes.followUp.followupNote',
+      ],
     });
   });
 });

@@ -48,7 +48,7 @@ function promptFor(type: string, overrides: Partial<SystemPromptInput> = {}): st
     host: emptyHost,
     projectName: 'Alpha',
     cwd: '/tmp/alpha',
-    roots: [{ id: 'pages', name: 'pages', dir: 'pages', builtin: true }],
+    roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
     currentPagePath: null,
     currentPageBody: null,
     contextType: 'chat',
@@ -100,7 +100,7 @@ describe('M57 — <project_type> (L16 `7ngvgv5z`)', () => {
         promptFor(type, {
           projectName: 'Beta',
           cwd: '/srv/beta',
-          roots: [{ id: 'docs', name: 'docs', dir: 'docs', builtin: true }],
+          roots: [{ id: 'docs', name: 'docs', dir: 'docs', kind: 'pages', builtin: true }],
           specLanguage: 'Polski',
           conversationalLanguage: 'Deutsch',
           host: endpointHost,
@@ -129,7 +129,7 @@ describe('M57 — <project_type> (L16 `7ngvgv5z`)', () => {
       host: emptyHost,
       projectName: 'Alpha',
       cwd: '/tmp/alpha',
-      roots: [{ id: 'pages', name: 'pages', dir: 'pages', builtin: true }],
+      roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
       currentPagePath: null,
       currentPageBody: null,
     });

@@ -26,8 +26,9 @@ export const CODE_READER_COMPOSITION: readonly CompositionEntry[] = [
   // First, the same rule as in the default composition. Here it also carries the
   // agent's role, because this frame has no identity block.
   { block: 'interaction_context' },
-  // Without the `roots` attribute: the project has no page space, and the code
-  // operations address a file by path, not by a root identifier.
+  // With `codeRoots`, without the `roots` attribute (M48 `y6n9tgta`): the code
+  // operations address a file by code-root identifier and a root-relative path,
+  // and the project has no page space.
   { block: 'project', options: { roots: false } },
   // Right behind the identity: what this project's content is, before the
   // inventory names the operations that read it.

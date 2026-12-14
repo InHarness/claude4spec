@@ -92,7 +92,7 @@ export const BRIEF_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: "implementation-tools",
     name: "mark_brief_implemented",
     description:
-      "Mark the brief of this codebase as implemented once the whole brief is realised; the flag lands in the run commit that closes your turn. Call it only after you have checked that every change the brief asks for is in place — a brief realised in part stays pending, and your step report says why.",
+      "Mark the brief of this codebase as implemented; the flag lands in the run commit that closes your turn. Call it only after you have checked that every change the brief asks for is in place, or that the remainder went to a follow-up brief — a brief whose remainder went to a follow-up brief may be marked, and your step report names that follow-up brief.",
     params: [
       { name: "path", type: "string", required: true, description:
           "Path of the brief within this codebase's briefs root, as the run was started with." },

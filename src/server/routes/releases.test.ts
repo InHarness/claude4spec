@@ -88,7 +88,7 @@ function gitRig(prefix: string, roots?: () => ReadonlyArray<{ id: string }>): Gi
   fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
   fs.writeFileSync(
     path.join(cwd, '.claude4spec', 'config.json'),
-    JSON.stringify({ $schemaVersion: 4, name: 'p', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }] }),
+    JSON.stringify({ $schemaVersion: 4, name: 'p', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }] }),
   );
   const pagesDir = path.join(cwd, 'pages');
   fs.mkdirSync(pagesDir, { recursive: true });
@@ -437,7 +437,7 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
       JSON.stringify({
         $schemaVersion: 4,
         name: 'p',
-        roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+        roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
         // A stale legacy sub-toggle set to false: it no longer exists, so it
         // cannot hold the commit back — the detected repository is the gate.
         git: { syncCommitOnRelease: false },
@@ -486,7 +486,7 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
       JSON.stringify({
         $schemaVersion: 4,
         name: 'p',
-        roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+        roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
         git: gitCfg,
       }),
     );
@@ -595,7 +595,7 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
       fs.mkdirSync(path.join(bare, '.claude4spec'), { recursive: true });
       fs.writeFileSync(
         path.join(bare, '.claude4spec', 'config.json'),
-        JSON.stringify({ $schemaVersion: 4, name: 'p', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }] }),
+        JSON.stringify({ $schemaVersion: 4, name: 'p', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }] }),
       );
       fs.mkdirSync(path.join(bare, 'pages'), { recursive: true });
       fs.writeFileSync(path.join(bare, 'pages', 'a.md'), '# a');
@@ -659,7 +659,7 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
         JSON.stringify({
           $schemaVersion: 4,
           name: 'p',
-          roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+          roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
         }),
       );
       fs.mkdirSync(path.join(fresh, 'pages'), { recursive: true });
@@ -735,7 +735,7 @@ describe('PATCH /api/releases/:name — edit of the latest release, no pull (M17
       JSON.stringify({
         $schemaVersion: 4,
         name: 'p',
-        roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+        roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
         git: gitCfg,
       }),
     );
@@ -952,7 +952,7 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
       JSON.stringify({
         $schemaVersion: 4,
         name: 'p',
-        roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+        roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
         git: gitCfg,
       }),
     );

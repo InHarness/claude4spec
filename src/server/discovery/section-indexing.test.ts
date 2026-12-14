@@ -40,7 +40,7 @@ const host = {
   getEntityService: () => null,
 } as unknown as ProjectPluginHost;
 
-const pagesRoot: Root = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
+const pagesRoot: Root = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true };
 
 /**
  * Unwraps a single-anchor `get_sections` call, asserting the item IS a section.

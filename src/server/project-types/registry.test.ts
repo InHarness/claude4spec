@@ -13,7 +13,7 @@ const SNIPPET = {
   'opis-typu-spec-do-promptu':
     'This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.',
   'opis-typu-codebase-do-promptu':
-    "This project is a Codebase: its content is one code directory. It has no pages and no entities. Its agent reads the code, its git history, and the released changes of the specification projects it declares, and answers; it changes no code. It may write a package of this project's own skills, and it turns a request for a code-only change into a brief. Briefs live in this project; code changes come only from a brief implementation a person starts, which commits step by step on the current branch. Releases of this project carry the code.",
+    "This project is a Codebase: its content is one or more code roots. It has no pages and no entities. Its agent reads the code, its git history, and the released changes of the specification projects it declares, and answers; it changes no code. It may write a package of this project's own skills, and it turns a request for a code-only change into a brief. Briefs live in this project; code changes come only from a brief implementation a person starts, which commits step by step on the current branch. Releases of this project carry the code.",
   'opis-typu-workflow-do-promptu':
     "This project is a Workflow: its content is one workflow description, a JSON graph of agent steps kept in a single file. It has no pages, no entities and no plans. Its agent edits the description on the author's request, and the author sees it as a read-only graph that lists the errors the workflow registry would reject. Other projects of this workspace run only the description from this project's latest release, never the working copy, and a release is created only with a person's consent. Editing the description changes nothing that runs until the next release.",
   'opis-typu-skill-do-promptu':
@@ -70,10 +70,10 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
       [
         'codebase',
         'Codebase',
-        'Browse a code directory, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
+        'Browse one or more code directories, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
         'Code',
         'Code',
-        ['code-root', 'code-write', 'briefs'],
+        ['code-root', 'code-write', 'briefs', 'multi-root'],
       ],
       [
         'skill',
@@ -454,7 +454,7 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
   it('the host entries with `pages` carry it first (M58 `5ylk3vu8`, M59 `fewej42u`, M60 `wygqnjx3`) and each has a template; Codebase (M61) has neither (2.1.89)', () => {
     for (const e of hostProjectTypeRegistry().list()) {
       if (e.slug === 'codebase') {
-        expect(e.capabilities).toEqual(['code-root', 'code-write', 'briefs']);
+        expect(e.capabilities).toEqual(['code-root', 'code-write', 'briefs', 'multi-root']);
         expect(e.starterContent).toBeNull();
         continue;
       }

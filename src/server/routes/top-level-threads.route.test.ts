@@ -40,7 +40,7 @@ describe('thread lists and cascade over REST (M05)', () => {
       activeAdapters: new Map(),
       pendingInputs: new Map(),
       cwd: process.cwd(),
-      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
       contextTypes: ['chat', 'patch', 'ask'],
     } as unknown as AgentTurnDeps;
     // `last-thread` is a pass-through to the chat service; the rest of PlanService is not reached.

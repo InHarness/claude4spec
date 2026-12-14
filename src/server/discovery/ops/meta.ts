@@ -40,7 +40,7 @@ export async function overview(deps: DiscoveryDeps, pages: PageSource, roots: Ro
       id: root.id,
       name: root.name,
       dir: root.dir,
-      builtin: root.builtin,
+      builtin: root.builtin === true,
       pageCount,
     });
   }

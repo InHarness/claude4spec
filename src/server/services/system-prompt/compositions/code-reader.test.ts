@@ -23,13 +23,15 @@ import { DEFAULT_COMPOSITION } from './default.js';
 /**
  * `szablon-interaction-context-code-reader`, the record's `code` verbatim (2.1.151):
  * the light value of workflow nodes — it reads, hands the node's result over and
- * changes nothing; the code chat's rules moved to M74.
+ * changes nothing; the code chat's rules moved to M74. 2.1.169: one or more code
+ * roots, addressed by `rootId` from `codeRoots` of `<project>`.
  */
 const SNIPPET_RECORD = [
-  "You read the code of THIS project for one node of a workflow run, or for a terminal turn opened on this context. Its content is one code directory and its git history.",
+  "You read the code of THIS project for one node of a workflow run, or for a terminal turn opened on this context. Its content is one or more code roots and the git history of the one repository they live in.",
   "",
   "Scope:",
-  "  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project.",
+  "  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what a root's .gitignore hides) are not part of the project.",
+  "  - Code roots and their directories are listed in the codeRoots attribute of <project>. An operation on a file needs its rootId and a path relative to that root. search_code without rootId searches every root; results spanning several roots come grouped by root, and files outside every root are only counted.",
   "  - \"Another branch\" means reading from that ref. You never switch branches.",
   "  - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.",
   "  - You change nothing: no code, no branch, no commit, no brief, no skill package. This turn holds no tool that writes and no tool that consults another project.",
@@ -40,7 +42,7 @@ const SNIPPET_RECORD = [
   "  - Follow your first message. When you cannot do what it asks, ask your question instead of submitting a result.",
   "",
   "Outside a workflow node:",
-  "  - Answer FROM the code you read. Cite paths, line ranges and commit SHAs; quote code sparingly.",
+  "  - Answer FROM the code you read. Cite paths with their rootId, line ranges and commit SHAs; quote code sparingly.",
   "",
   "Either way:",
   "  - A question about the rest of the specification (pages, entities, rationale, the working state) cannot be answered here: say so and name the specification project that holds it.",
@@ -99,7 +101,8 @@ function codeReaderInput(overrides: Partial<SystemPromptInput> = {}): SystemProm
     host: emptyHost,
     projectName: 'shop-backend',
     cwd: '/w/shop-backend',
-    roots: [{ id: 'self', name: 'self', dir: '.', builtin: false, kind: 'sources' }] as SystemPromptInput['roots'],
+    roots: [],
+    codeRoots: [{ id: 'self', dir: '.' }],
     currentPagePath: null,
     currentPageBody: null,
     contextType: 'code_reader',
@@ -258,9 +261,10 @@ describe('the code_reader prompt (M48 y6n9tgta, M62 w0mos7e2)', () => {
       'tooling',
       'available_skills',
     ]);
-    // Identity without the roots attribute; plan mode requested and still absent.
-    expect(prompt).toMatch(/^<project name="shop-backend" cwd="\/w\/shop-backend" type="spec"\/>$/m);
-    expect(prompt).not.toContain('roots=');
+    // Identity with `codeRoots` and without the roots attribute (M48 `y6n9tgta`,
+    // M62 `9wwk2bto`); plan mode requested and still absent.
+    expect(prompt).toMatch(/^<project name="shop-backend" cwd="\/w\/shop-backend" type="spec" codeRoots="self=\."\/>$/m);
+    expect(prompt).not.toContain(' roots=');
     expect(prompt).not.toContain('<claude4spec_plan_mode');
     expect(prompt).not.toContain('<spec_language');
     // 2.1.151 (M48 `y6n9tgta`): no conversational language, even when it is set.

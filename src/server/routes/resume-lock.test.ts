@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { checkResumeConfigLock } from './resume-lock.js';
-import { normalizeResumePathScope, resolveAgentExecutionScope } from '../services/agent-execution-scope.js';
+import {
+  baseOnDenyList,
+  normalizeResumePathScope,
+  resolveAgentExecutionScope,
+} from '../services/agent-execution-scope.js';
+import { readConfig } from '../config.js';
+import { captureLockedConfig } from '../services/session-config.js';
 
 /**
  * The guard used to be two byte-identical copies, in `POST /api/chat` and in
@@ -136,7 +142,10 @@ describe('checkResumeConfigLock — declared locked fields (0.2.113)', () => {
         model: 'opus-5',
         architectureConfig: {},
         allowedPaths: ['/whatever-was-resolved'],
-        disallowedPaths: [],
+        // 2.1.169: the deny-list is compared (M05 `5wuoa060`) — recorded as turn 1 resolved it.
+        disallowedPaths: normalizeResumePathScope(
+          resolveAgentExecutionScope({ cwd, roots: [], capabilities: undefined }).disallowedPaths,
+        ),
         lockedConfig,
       }),
       lastSessionId: 'sess-1',
@@ -212,6 +221,88 @@ describe('checkResumeConfigLock — declared locked fields (0.2.113)', () => {
 });
 
 /**
+ * 2.1.169 (M05 `5wuoa060`, `nn4361ab`, `m05l13rt`): every code root of `roots[]`
+ * (kind `sources`, `agentDirectFs: nie`) puts its own dir on the turn's deny-list, so
+ * adding one after turn 1 changes the deny-set the session opened with — a resume is
+ * refused with `409 RESUME_CONFIG_LOCKED`, also for a snapshot with `lockedConfig`.
+ */
+describe('checkResumeConfigLock — the deny-set of the code roots (2.1.169)', () => {
+  let cwd: string;
+  const caps = new Set(['code-root', 'multi-root']);
+  const writeRoots = (roots: Array<Record<string, unknown>>) => {
+    fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
+    fs.writeFileSync(
+      path.join(cwd, '.claude4spec', 'config.json'),
+      JSON.stringify({ projectType: 'codebase', roots }),
+    );
+  };
+  const turn1Snapshot = () => {
+    const cfg = readConfig(cwd);
+    const scope = resolveAgentExecutionScope({ cwd, roots: [], capabilities: caps });
+    return JSON.stringify({
+      model: 'opus-5',
+      architectureConfig: {},
+      allowedPaths: normalizeResumePathScope(scope.allowedPaths),
+      disallowedPaths: normalizeResumePathScope(scope.disallowedPaths),
+      disableDirectFilesystemAccess: cfg.agent.disableDirectFilesystemAccess,
+      lockedConfig: captureLockedConfig(cfg),
+      pageRootDirs: scope.pageRootDirs,
+    });
+  };
+  const check = (snapshotJson: string) =>
+    checkResumeConfigLock({
+      snapshotJson,
+      lastSessionId: 'sess-1',
+      model: 'opus-5',
+      architectureConfig: {},
+      cwd,
+      roots: [],
+      capabilities: caps,
+    });
+
+  beforeEach(() => {
+    cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-resume-lock-code-roots-')));
+    writeRoots([{ id: 'api', name: 'API', dir: 'api', kind: 'sources' }]);
+  });
+  afterEach(() => {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it('[ac:ac-lista-odmow-tury-w-projekcie-z-korzen] [ac:ac-lista-odmow-tury-w-projekcie-z-korzen-2] the turn deny-list of a project with code roots `api` and `frontend` holds both dirs and not `cwd`', () => {
+    writeRoots([
+      { id: 'api', name: 'API', dir: 'api', kind: 'sources' },
+      { id: 'frontend', name: 'Frontend', dir: 'frontend', kind: 'sources' },
+    ]);
+    const scope = resolveAgentExecutionScope({ cwd, roots: [], capabilities: caps });
+    expect(scope.disallowedPaths).toContain(path.join(cwd, 'api'));
+    expect(scope.disallowedPaths).toContain(path.join(cwd, 'frontend'));
+    expect(scope.disallowedPaths).not.toContain(cwd);
+    expect(baseOnDenyList(scope.disallowedPaths, cwd)).toBe(false);
+  });
+
+  it('an unchanged set of code roots resumes', () => {
+    expect(check(turn1Snapshot())).toBeNull();
+  });
+
+  it('[ac:ac-dodanie-korzenia-kodu-do-roots-po-tur] adding a code root to roots[] after turn 1 ends the next turn with 409 RESUME_CONFIG_LOCKED', () => {
+    const snapshot = turn1Snapshot();
+    writeRoots([
+      { id: 'api', name: 'API', dir: 'api', kind: 'sources' },
+      { id: 'frontend', name: 'Frontend', dir: 'frontend', kind: 'sources' },
+    ]);
+    const res = check(snapshot);
+    expect(res?.error.code).toBe('RESUME_CONFIG_LOCKED');
+    expect(res?.error.violations.map((v) => v.path)).toEqual(['disallowedPaths']);
+  });
+
+  it('re-pointing the dir of a code root after turn 1 is refused as well', () => {
+    const snapshot = turn1Snapshot();
+    writeRoots([{ id: 'api', name: 'API', dir: 'backend', kind: 'sources' }]);
+    expect(check(snapshot)?.error.code).toBe('RESUME_CONFIG_LOCKED');
+  });
+});
+
+/**
  * 2.1.89 (rev-0001, round 3; M62 `m62ctxreg`): the shared guard of the three resume
  * entry points (`POST /api/chat`, `POST /api/threads/:id/ask`, the transagent
  * continuation) recomputes a legacy snapshot's scope with the given capability set.
@@ -220,6 +311,12 @@ describe('checkResumeConfigLock — the project capability set (2.1.89)', () => 
   let cwd: string;
   beforeEach(() => {
     cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-resume-lock-caps-')));
+    // 2.1.169 (M02 `l13model0`): the code root is a `config.roots[]` entry with `kind: sources`.
+    fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
+    fs.writeFileSync(
+      path.join(cwd, '.claude4spec', 'config.json'),
+      JSON.stringify({ projectType: 'codebase', roots: [{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }] }),
+    );
   });
   afterEach(() => {
     fs.rmSync(cwd, { recursive: true, force: true });

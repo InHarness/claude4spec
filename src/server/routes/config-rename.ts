@@ -5,7 +5,6 @@ import {
   isValidRootId,
   isReservedRootId,
   configHash,
-  builtinRoot,
 } from '../config.js';
 import {
   appendTransition,
@@ -15,7 +14,8 @@ import {
   retiredRootIds,
   writeRenameJournal,
 } from '../root-renames.js';
-import { isSystemRootId } from '../../shared/root-kinds.js';
+import { isSystemRootId, type UserRootKind } from '../../shared/root-kinds.js';
+import type { Root } from '../../shared/types.js';
 
 /**
  * 0.2.101 — `POST /api/config/roots/:rootId/rename` (M01).
@@ -35,11 +35,19 @@ import { isSystemRootId } from '../../shared/root-kinds.js';
  *
  * ## What it does and does not do
  *
- * Changes the ADDRESS only. The directory, the label, the behaviour properties,
- * the files and every section anchor stay exactly as they are; no page file is
+ * Changes the ADDRESS only. The directory, the label, the kind, the files and
+ * — in a page root — every section anchor stay exactly as they are; no file is
  * written, so no `file_version` row is captured either — a capture would have
- * nothing to snapshot. It does not move the directory, does not rewrite past
- * releases, and does not install an alias one may write under.
+ * nothing to snapshot. It does not move the directory, does not change the
+ * kind, does not rewrite past releases, and does not install an alias one may
+ * write under.
+ *
+ * 2.1.169 (M01 `t4rxgh31`, `ji0jl3xo`): every user root of `roots[]` goes
+ * through this one path — page roots and code roots (`kind: 'sources'`) alike.
+ * A code root carries no `builtin` and is not indexed, so for it the context
+ * invalidation is a remount of `sources:<newId>` over the same directory plus
+ * the transition record — no index rebuild. System roots are never `roots[]`
+ * entries, so they are not addressable here.
  *
  * The retired identifier is recorded permanently. Asking for it afterwards
  * behaves like asking for any unknown root — never a quiet redirect.
@@ -59,8 +67,16 @@ export interface RenameRootResponse {
   dir: string;
   /** Unchanged. */
   name: string;
-  /** Unchanged — the base root stays the base root under its new id. */
-  builtin: boolean;
+  /**
+   * 2.1.169 — unchanged: a rename never changes a root's kind (changing the
+   * kind is removing the root and creating another).
+   */
+  kind: UserRootKind;
+  /**
+   * Unchanged — the base root stays the base root under its new id. Present
+   * for a `kind: 'pages'` root only (2.1.169).
+   */
+  builtin?: boolean;
   /** True when this request replays a rename that already completed. */
   alreadyApplied: boolean;
   /** sha256 of the config after the write — the token for the next operation. */
@@ -94,15 +110,35 @@ export interface RootRenameDeps {
   /**
    * Fired after a committed rename. Invalidates the project context, which is
    * the WHOLE of "unmount the old identity, mount the new one, rebuild the
-   * indexes": the retired context disposes its `pages:<oldId>` watch mount and
+   * indexes": the retired context disposes its `<kind>:<oldId>` watch mount and
    * the successor is built on the already-switched registry, mounting
-   * `pages:<newId>` over the same directory and running the boot `indexAll()`
-   * for the section index and the link index.
+   * `<kind>:<newId>` over the same directory and — for a page root — running
+   * the boot `indexAll()` for the section index and the link index (a code
+   * root is not indexed, so its remount is all there is).
    *
    * It must run AFTER the commit, never before: a context built halfway through
    * would hold mounts under both addresses at once.
    */
   onRootRenamed?: (oldId: string, newId: string) => void;
+}
+
+/** The 200 body: the root as it answers after the operation (2.1.169: `kind`, `builtin` for `pages` only). */
+function responseOf(
+  root: Root,
+  previousRootId: string,
+  alreadyApplied: boolean,
+  hash: string,
+): RenameRootResponse {
+  return {
+    rootId: root.id,
+    previousRootId,
+    dir: root.dir,
+    name: root.name,
+    kind: root.kind,
+    ...(root.kind === 'pages' ? { builtin: root.builtin === true } : {}),
+    alreadyApplied,
+    configHash: hash,
+  };
 }
 
 /**
@@ -171,15 +207,7 @@ export function rootRenameRouter(deps: RootRenameDeps): Router {
         if (landedOn !== null && landedOn === newId) {
           const root = config.roots.find((r) => r.id === newId);
           if (root) {
-            return void res.json({
-              rootId: root.id,
-              previousRootId: rootId,
-              dir: root.dir,
-              name: root.name,
-              builtin: root.builtin,
-              alreadyApplied: true,
-              configHash: configHash(cwd),
-            } satisfies RenameRootResponse);
+            return void res.json(responseOf(root, rootId, true, configHash(cwd)));
           }
         }
       }
@@ -262,16 +290,8 @@ export function rootRenameRouter(deps: RootRenameDeps): Router {
       // The durable log is `root-renames.json`; this line is the operator's.
       console.log(`[config] root renamed '${rootId}' → '${newId}'`);
 
-      const after = updated.roots.find((r) => r.id === newId) ?? builtinRoot(updated.roots);
-      return void res.json({
-        rootId: newId,
-        previousRootId: rootId,
-        dir: after.dir,
-        name: after.name,
-        builtin: after.builtin,
-        alreadyApplied: false,
-        configHash: configHash(cwd),
-      } satisfies RenameRootResponse);
+      const after = updated.roots.find((r) => r.id === newId) ?? { ...source, id: newId };
+      return void res.json(responseOf(after, rootId, false, configHash(cwd)));
     } catch (err) {
       // A throw after the journal was written leaves it on disk on purpose —
       // startup replays it rather than guessing here, mid-request.

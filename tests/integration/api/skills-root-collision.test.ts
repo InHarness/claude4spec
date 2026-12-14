@@ -38,10 +38,10 @@ describe('M01 — a pre-`skills` project whose roots[] collides with the skills 
   let watchRuntime: FileWatchRuntime;
   let seq = 0;
 
-  const base = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
+  const base = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true };
 
   /** A project written by a release before 2.1.9 — legacy keys a migration would rewrite. */
-  function legacyProject(userRoot: { id: string; name: string; dir: string; builtin: boolean }): {
+  function legacyProject(entry: { id: string; name: string; dir: string; builtin: boolean }): {
     cwd: string;
     bytes: string;
   } {
@@ -55,7 +55,8 @@ describe('M01 — a pre-`skills` project whose roots[] collides with the skills 
           name: 'Legacy',
           port: 4123,
           mode: 'prod',
-          roots: [base, userRoot],
+          // 2.1.169 (M01 `nai0sy86`): every entry names its `kind`.
+          roots: [base, { ...entry, kind: 'pages' }],
           git: { syncCommitOnRelease: true },
         },
         null,

@@ -103,6 +103,13 @@ export interface SystemPromptInput {
   /** 0.1.96 multiroot: every configured page root (replaces the single `pagesDir`).
    *  Drives the `<project roots="…">` attr and the `<agent_path_scope>` allow-list. */
   roots: Root[];
+  /**
+   * 2.1.169 (M48 `y4du1cvp`): the project's code roots — the `config.roots[]`
+   * entries of kind `sources`, in configuration order. Drives the
+   * `<project codeRoots="…">` attr, which stands only when the list is
+   * non-empty. Absent = none.
+   */
+  codeRoots?: readonly Pick<Root, 'id' | 'dir'>[];
   currentPagePath: string | null;
   /** 0.1.96: which root the current page belongs to — the `root="…"` attr on `<current_page>`. */
   currentPageRootId?: string;

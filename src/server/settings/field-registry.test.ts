@@ -166,8 +166,8 @@ describe('PATCH /config on the field registry (0.2.113)', () => {
       .patch('/config')
       .send({
         roots: [
-          { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-          { id: 'rel', name: 'Rel', dir: '.claude4spec/releases/x', builtin: false },
+          { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+          { id: 'rel', name: 'Rel', dir: '.claude4spec/releases/x', kind: 'pages', builtin: false },
         ],
       });
     expect(res.status).toBe(400);

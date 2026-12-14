@@ -53,8 +53,8 @@ describe('M02 page and chat-artifact stores on a real ProjectContext build (2.1.
     cwd: string;
   }
 
-  const PAGES_ROOT: Root = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
-  const ADR_ROOT: Root = { id: 'adr', name: 'ADRs', dir: 'docs/adr', builtin: false };
+  const PAGES_ROOT: Root = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true };
+  const ADR_ROOT: Root = { id: 'adr', name: 'ADRs', dir: 'docs/adr', kind: 'pages', builtin: false };
 
   /** A fresh project with one file per store on disk, before any build. */
   function freshProject(name: string): Fixture {

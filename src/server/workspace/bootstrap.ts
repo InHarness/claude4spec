@@ -1,5 +1,5 @@
 import { RootRegistry, type RegistryRoot } from '../roots/registry.js';
-import { PAGES_KIND } from '../../shared/root-kinds.js';
+import { CODE_ROOT_CAPABILITY_NAME, PAGES_KIND } from '../../shared/root-kinds.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -464,10 +464,13 @@ export function activateProjectDir(
   registry.carryDefaults(workspace.name, carried);
   // 2.1.89 (M01 `hbib9dy0`, steps 4–6): the `pages` capability decides the
   // bootstrap set — with it, the base root and the starter content; without
-  // it, no `roots[]` and no starter content.
+  // it, no base root and no starter content. 2.1.169 (M01 `v878dqht`): the
+  // `code-root` capability adds the code root `{ id: code, dir: . }`; a type
+  // with neither gets no `roots[]`.
   const hasPages = type.capabilities.has(PAGES);
   const { created: configCreated, path: configFilePath, config } = loadOrCreateConfig(cwd, type.entry.slug, {
     pages: hasPages,
+    codeRoot: type.capabilities.has(CODE_ROOT_CAPABILITY_NAME),
   });
   // 2.1.89 (M61 `9uti5l4s`): without `pages`, no user root — the loader's
   // default base root does not reach the registry (no `pages/` directory).

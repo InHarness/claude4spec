@@ -591,7 +591,7 @@ describe('POST /api/external-skills/local on a Codebase project (2.1.99)', () =>
     // A new thread's listing: the project's registry over its `skills` root, as the
     // context builds it, read for the first turn of a `code_reader` thread.
     // Only to locate the root of kind `skills` (`.claude4spec/skills`), as the project-rooted source does.
-    const roots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+    const roots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
     expect(path.join(code.cwd, roots.byKind('skills')[0]!.dir)).toBe(skillsDirOf(code));
     const skillRegistry = SkillRegistry.load([], { rescanTtlMs: 0 });
     registerProjectRootedSkills(skillRegistry, roots, code.cwd);

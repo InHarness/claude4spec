@@ -52,7 +52,7 @@ function freshProject(entry: ProjectTypeEntry, extra: Record<string, unknown> = 
       $schemaVersion: 5,
       name: 'My Project',
       projectType: entry.slug,
-      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
       onboardingCompleted: false,
       ...extra,
     }),

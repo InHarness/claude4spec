@@ -2,7 +2,8 @@
  * 2.1.89 (M62 `o8822o99`, `ppy5esvs`) — `GET /api/code/files` (endpoint
  * `get-api-code-files`, DTO `code-file-response`), the `rest` rendering of
  * `get_code_file`, mounted by the real project context of a Codebase project
- * (`code-root` → the `sources` root) — together with the two server reads the
+ * (`code-root` → 2.1.169: the bootstrap `roots[]` entry `{ id: code, dir: ., kind:
+ * sources }`) — together with the two server reads the
  * Codebase sidebar stands on: the `Code` accordion and the code root's tree.
  */
 import { execFileSync } from 'node:child_process';
@@ -70,9 +71,9 @@ describe('GET /api/code/files in a Codebase project (2.1.89, M62)', () => {
   });
 
   it('[entity:get-api-code-files] GET /api/code/files?rootId&path answers 200 with the file window of the working tree', async () => {
-    const res = await request(app.app).get(`${app.baseUrl}/code/files`).query({ rootId: 'sources', path: 'src/main.ts' });
+    const res = await request(app.app).get(`${app.baseUrl}/code/files`).query({ rootId: 'code', path: 'src/main.ts' });
     expect(res.status).toBe(200);
-    expect(res.body.rootId).toBe('sources');
+    expect(res.body.rootId).toBe('code');
     expect(res.body.path).toBe('src/main.ts');
     expect(res.body.ref).toBeNull();
     expect(res.body.content).toBe('export const answer = 42;\nexport const two = 2;');
@@ -85,7 +86,7 @@ describe('GET /api/code/files in a Codebase project (2.1.89, M62)', () => {
   it('[entity:get-api-code-files] the optional `ref`, `startLine`, `endLine` narrow the window and read another branch without touching the working tree', async () => {
     const ref = await request(app.app)
       .get(`${app.baseUrl}/code/files`)
-      .query({ rootId: 'sources', path: 'src/main.ts', ref: 'feature' });
+      .query({ rootId: 'code', path: 'src/main.ts', ref: 'feature' });
     expect(ref.status).toBe(200);
     expect(ref.body.ref).toBe('feature');
     expect(ref.body.content).toBe('export const answer = 43;');
@@ -94,39 +95,48 @@ describe('GET /api/code/files in a Codebase project (2.1.89, M62)', () => {
 
     const win = await request(app.app)
       .get(`${app.baseUrl}/code/files`)
-      .query({ rootId: 'sources', path: 'src/main.ts', startLine: '2', endLine: '2' });
+      .query({ rootId: 'code', path: 'src/main.ts', startLine: '2', endLine: '2' });
     expect(win.status).toBe(200);
     expect(win.body).toMatchObject({ startLine: 2, endLine: 2, totalLines: 2, content: 'export const two = 2;', truncated: false });
   });
 
   it('[entity:get-api-code-files] refusals: binary → 415 CODE_FILE_BINARY, excluded → 403 CODE_PATH_EXCLUDED, missing → 404 CODE_PATH_NOT_FOUND, malformed query → 400', async () => {
     const get = (query: Record<string, string>) => request(app.app).get(`${app.baseUrl}/code/files`).query(query);
-    const binary = await get({ rootId: 'sources', path: 'src/blob.bin' });
+    const binary = await get({ rootId: 'code', path: 'src/blob.bin' });
     expect(binary.status).toBe(415);
     expect(binary.body.error.code).toBe('CODE_FILE_BINARY');
     expect(binary.body.content).toBeUndefined();
 
-    const excluded = await get({ rootId: 'sources', path: 'node_modules/dep/index.js' });
+    const excluded = await get({ rootId: 'code', path: 'node_modules/dep/index.js' });
     expect(excluded.status).toBe(403);
     expect(excluded.body.error.code).toBe('CODE_PATH_EXCLUDED');
 
-    const missing = await get({ rootId: 'sources', path: 'src/nope.ts' });
+    const missing = await get({ rootId: 'code', path: 'src/nope.ts' });
     expect(missing.status).toBe(404);
     expect(missing.body.error.code).toBe('CODE_PATH_NOT_FOUND');
 
-    const outside = await get({ rootId: 'sources', path: '../etc/passwd' });
+    const outside = await get({ rootId: 'code', path: '../etc/passwd' });
     expect(outside.status).toBe(404);
     expect(outside.body.error.code).toBe('CODE_PATH_NOT_FOUND');
 
-    for (const bad of [{ rootId: 'sources' }, { path: 'src/main.ts' }, { rootId: 'pages', path: 'src/main.ts' }, { rootId: 'sources', path: 'src/main.ts', startLine: '0' }]) {
+    for (const bad of [{ rootId: 'code' }, { path: 'src/main.ts' }, { rootId: 'code', path: 'src/main.ts', startLine: '0' }]) {
       const res = await get(bad);
       expect(res.status, JSON.stringify(bad)).toBe(400);
       expect(res.body.error.code).toBe('INVALID_ARGUMENT');
     }
   });
 
+  it('[entity:get-api-code-files] [ac:ac-get-code-file-z-rootid-korzenia-stron] 2.1.169: a `rootId` outside the roots of kind `sources` — a pages root or an unknown one — answers 404 ROOT_NOT_FOUND', async () => {
+    for (const rootId of ['pages', 'nope']) {
+      const res = await request(app.app).get(`${app.baseUrl}/code/files`).query({ rootId, path: 'src/main.ts' });
+      expect(res.status, rootId).toBe(404);
+      expect(res.body.error.code, rootId).toBe('ROOT_NOT_FOUND');
+      expect(res.body.content, rootId).toBeUndefined();
+    }
+  });
+
   it('[entity:code-file-response] the 200 body has exactly the DTO fields — every required one present, `language` inferred from the file name', async () => {
-    const res = await request(app.app).get(`${app.baseUrl}/code/files`).query({ rootId: 'sources', path: 'src/main.ts' });
+    const res = await request(app.app).get(`${app.baseUrl}/code/files`).query({ rootId: 'code', path: 'src/main.ts' });
     expect(Object.keys(res.body).sort()).toEqual([...DTO_FIELDS].sort());
     expect(typeof res.body.rootId).toBe('string');
     expect(typeof res.body.path).toBe('string');
@@ -138,12 +148,12 @@ describe('GET /api/code/files in a Codebase project (2.1.89, M62)', () => {
     expect(res.body.language).toBe('typescript');
   });
 
-  it('[goal:codebase-ui] the server side of the Code accordion: the accordion array has one `Code` accordion over the `sources` root, and that root\'s tree is the code directory (code nodes, exclusions left out)', async () => {
+  it('[goal:codebase-ui] the server side of the Code accordion: the accordion array has one `Code` accordion over the code root (kind `sources`), and that root\'s tree is the code directory (code nodes, exclusions left out)', async () => {
     const acc = await request(app.app).get(`${app.baseUrl}/sidebar-accordions`);
     expect(acc.status).toBe(200);
     // M61 `9uti5l4s`: no pages, so no `pages` root and no PAGES accordion — the Code accordion alone.
-    expect(acc.body.data).toEqual([{ rootId: 'sources', key: 'sources', label: 'Code', path: '' }]);
-    const tree = await request(app.app).get(`${app.baseUrl}/pages/sources`);
+    expect(acc.body.data).toEqual([{ rootId: 'code', key: 'code', label: 'Code', path: '' }]);
+    const tree = await request(app.app).get(`${app.baseUrl}/pages/code`);
     expect(tree.status).toBe(200);
     const files = filePaths(tree.body.tree as PageNode[]);
     expect(files).toContain('src/main.ts');
@@ -155,9 +165,9 @@ describe('GET /api/code/files in a Codebase project (2.1.89, M62)', () => {
   it('[goal:codebase-ui] the server side of a branch switch: after `git checkout` outside C4S the code root\'s tree and the file window answer the target branch at once (no cache to rebuild)', async () => {
     git(app.cwd, 'checkout', 'feature');
     try {
-      const tree = await request(app.app).get(`${app.baseUrl}/pages/sources`);
+      const tree = await request(app.app).get(`${app.baseUrl}/pages/code`);
       expect(filePaths(tree.body.tree as PageNode[])).toContain('src/feature.ts');
-      const file = await request(app.app).get(`${app.baseUrl}/code/files`).query({ rootId: 'sources', path: 'src/main.ts' });
+      const file = await request(app.app).get(`${app.baseUrl}/code/files`).query({ rootId: 'code', path: 'src/main.ts' });
       expect(file.body.content).toBe('export const answer = 43;');
     } finally {
       git(app.cwd, 'checkout', 'main');

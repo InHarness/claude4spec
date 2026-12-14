@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import type { Root } from '../../shared/types.js';
+import type { FacadeRoot, Root } from '../../shared/types.js';
 import {
   BASE_REACTION_ID,
   SIDEBAR_REDUCER_ID,
@@ -60,8 +60,8 @@ import { workflowRunFileAdapter, type WorkflowRunFileStore } from '../workflows/
  * routes and the page write operations resolve `rootId` against.
  */
 export interface RootRuntime {
-  /** The root's record: the full `config.roots[]` entry for a user root, the registry entry's four fields for a code root. */
-  root: Root;
+  /** The root's record: the full `config.roots[]` entry for a user root, the registry entry's `id`, `name`, `dir`, `builtin` for a code root (its kind is {@link kind}). */
+  root: FacadeRoot;
   kind: RootKind;
   pages: PagesService;
   staticHtml: StaticHtmlService;
@@ -291,11 +291,13 @@ export async function mountRegistryRoots(opts: {
  * entry (extra properties included) when the root comes from the configuration,
  * otherwise the registry entry's four fields.
  */
-function rootRecordOf(root: RegistryRoot, userRoots: readonly Root[]): Root {
+function rootRecordOf(root: RegistryRoot, userRoots: readonly Root[]): FacadeRoot {
   if (kindDeclaration(root.kind).source === 'config') {
     const userRoot = userRoots.find((r) => r.id === root.id);
     if (userRoot) return userRoot;
   }
+  // A code-source root: no `kind` in the record — the registry's kind sits
+  // beside it (`RootRuntime.kind`), outside the user-root kinds of `config.roots[]`.
   return { id: root.id, name: root.name, dir: root.dir, builtin: root.builtin };
 }
 

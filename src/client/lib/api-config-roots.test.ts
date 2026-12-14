@@ -15,7 +15,7 @@ function stubResponse(body: Record<string, unknown>) {
 describe('configApi — `roots` absent without `pages`', () => {
   it('withRoots fills an absent `roots` with [] and keeps a present one', () => {
     expect(withRoots({ name: 'x' } as never).roots).toEqual([]);
-    const roots = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+    const roots = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true }];
     expect(withRoots({ name: 'x', roots } as never).roots).toBe(roots);
   });
 

@@ -183,6 +183,7 @@ import {
   type SpecProjectReadsDeps,
 } from '../code-spec-projects/spec-project-reads.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
+import { CodeRoots } from '../code-root/code-roots.js';
 import type { RunRemoteDeps, RunRemoteHost } from '../runs/run-remote.js';
 import { pluginTrustExportOf } from './trust-transfer.js';
 import { runConsentNeedsOf } from '../runs/run-consent-needs.js';
@@ -677,9 +678,14 @@ async function buildInner(
   // alone (2.1.58: no start flag names a root's directory). 2.1.89 (M61
   // `9uti5l4s`): none without `pages` — the loader's default base root never
   // reaches the registry of a Codebase project.
-  const effectiveRoots: Root[] = userRootsFor(bootConfig.roots, capabilities);
+  // 2.1.169 (M02 `l13model0`): every `roots[]` entry the type admits, each of
+  // the kind its own `kind` field names (`pages`, `sources`) — the registry's
+  // configuration source. `effectiveRoots` are its `pages` roots: the page
+  // spaces discovery, the prompt and the page consumers address.
+  const userRoots: Root[] = userRootsFor(bootConfig.roots, capabilities);
+  const effectiveRoots: Root[] = userRoots.filter((root) => root.kind === PAGES_KIND);
   {
-    const violation = multiRootViolation(effectiveRoots, capabilities);
+    const violation = multiRootViolation(userRoots, capabilities);
     if (violation) throw new Error(violation);
   }
   // 2.1.8: the ROOT REGISTRY — the user roots above (kind `pages`) plus the five
@@ -690,7 +696,7 @@ async function buildInner(
   // capability set — without it a Codebase project has no `sources` root and no
   // `code-tools` factory below.
   registerCoreReactions();
-  const rootRegistry = new RootRegistry(effectiveRoots, { capabilities });
+  const rootRegistry = new RootRegistry(userRoots, { capabilities });
   // 2.1.9 (M52 `1v62dbhb`): the `project-rooted` skill source — per context
   // instance, over the root of kind `skills`, registered before anything reads
   // the registry (the writing-style check at start included: a project-rooted
@@ -740,7 +746,7 @@ async function buildInner(
   // D4: namespace overlap between a user root and any other registry root (or
   // `.claude4spec/plugins`) aborts the build — mirrors the PATCH /api/config guard.
   {
-    const { errors } = validateRootDirs(effectiveRoots);
+    const { errors } = validateRootDirs(userRoots, capabilities);
     if (errors.length > 0) throw new Error(errors[0]);
   }
   // M33 phase 2: project-local plugin overlay, behind the machine-local
@@ -893,7 +899,7 @@ async function buildInner(
     namespaceByRootId,
     byteStoreByRootId,
     runFileStoreByRootId,
-  } = await mountRegistryRoots({ cwd, registry: rootRegistry, userRoots: effectiveRoots, w });
+  } = await mountRegistryRoots({ cwd, registry: rootRegistry, userRoots, w });
   deps.signal?.throwIfAborted();
   const rootById = new Map(rootRuntimes.map((rt) => [rt.root.id, rt]));
   // The BASE root's runtime backs the many single-root consumers that still take
@@ -2074,12 +2080,22 @@ async function buildInner(
 
   /**
    * 2.1.89 (M62 `hi30kf0r`, `dntcorie`) — the `code-tools` factory over the
-   * registry root of kind `sources`, found by kind (never by id or a config
-   * key). The root exists only with the `code-root` capability, so without it
-   * there is no factory and no turn can mount the server.
+   * registry roots of kind `sources`, found by kind (never by id or a config
+   * key). 2.1.169: those roots are the `config.roots[]` entries with
+   * `kind: sources` (admitted by `code-root`); without one there is no factory
+   * and no turn can mount the server.
+   *
+   * 2.1.169 (M62 `bo0doz5l`, `dntcorie`): one reader per code root, keyed by
+   * `rootId` — `list_code_tree`, `get_code_file` and `GET /api/code/files`
+   * address a file by `(rootId, path)`, each root with its own directory,
+   * exclusions and `.gitignore`. The tools not yet addressed by `rootId`
+   * (search, history) still read through the first code root.
    */
-  const sourcesRoot = rootRegistry.list().find((root) => root.kind === 'sources');
-  const codeReader = sourcesRoot ? new CodeRootReader({ cwd, root: sourcesRoot, git: gitService }) : undefined;
+  const sourcesRoot = rootRegistry.byKind('sources')[0];
+  const codeRoots = new CodeRoots(
+    rootRegistry.byKind('sources').map((root) => new CodeRootReader({ cwd, root, git: gitService })),
+  );
+  const codeReader = codeRoots.all()[0];
   /**
    * 2.1.95 (M64 `ygpbjnpf`): the three reads of the declared specification
    * projects ride on the same server — every source read per call, a spec
@@ -2123,7 +2139,7 @@ async function buildInner(
   // `code-root` (the `sources` root, and M64 mounted by the same capability).
   const codeTools: CodeToolsFactory | undefined =
     codeReader && specProjectReads
-      ? { build: () => buildCodeToolsServer({ reader: codeReader, projectId, specProjects: specProjectReads }) }
+      ? { build: () => buildCodeToolsServer({ reader: codeReader, roots: codeRoots, projectId, specProjects: specProjectReads }) }
       : undefined;
   /**
    * 2.1.129 (M70 `glixc8kp`, `eaej3gkh`) — the description read over the
@@ -2146,8 +2162,10 @@ async function buildInner(
     : undefined;
   /**
    * 2.1.103 (M65 `pj3hrslu`, completes `implementation-data`): the
-   * `implementation-tools` factory — only where M65 is mounted (`code-write`),
-   * over the `sources` root as the code root, the patch filed through M64's
+   * `implementation-tools` factory — only where M65 is mounted (`code-write`).
+   * The code writes resolve their `rootId` among ALL the roots of kind
+   * `sources` (2.1.169, M65 `ws0n3s0l`); `codeRoot` (the first `sources`
+   * root) stays only as the directory the commands run in. The patch is filed through M64's
    * consented reads (`m65-requires-m64`). One fresh server per query, built
    * from the sub-thread's pin (2.1.115, `workflow_step_pin`), with the whole
    * set whatever the node (2.1.122, M65 `1zgve19j`): the
@@ -2159,8 +2177,13 @@ async function buildInner(
       ? (() => {
           const codeRoot = path.resolve(cwd, sourcesRoot.dir);
           // M65 `gxaj90pk`: the code writes go through the primitive — the byte
-          // record store of the `sources` root, bound to this context's registrar.
-          const codeStore = byteStoreByRootId.get(sourcesRoot.id);
+          // record store of each `sources` root, bound to this context's registrar.
+          // 2.1.169 (M65 `ws0n3s0l`, `gxaj90pk`): every root of kind `sources`,
+          // each with its own store — the code writes resolve `rootId` among them.
+          const codeWriteRoots = rootRegistry.byKind('sources').map((root) => {
+            const store = byteStoreByRootId.get(root.id);
+            return { rootId: root.id, dir: path.resolve(cwd, root.dir), ...(store ? { store } : {}) };
+          });
           // 2.1.122 (M65 `1zgve19j`): no brief read here (`get_run_input` of the engine); `create_patch` the declared specs.
           const sources = implementationSources({ specProjects: specProjectReads });
           return {
@@ -2172,7 +2195,7 @@ async function buildInner(
                 // 2.1.122: the turn's abort kills a running `run_command`'s process tree.
                 ...(signal ? { signal } : {}),
                 codeRoot,
-                ...(codeStore ? { codeStore } : {}),
+                codeRoots: codeWriteRoots,
                 projectDir: cwd,
                 roots: rootRegistry,
                 projectId,
@@ -2327,6 +2350,8 @@ async function buildInner(
     ws,
     cwd,
     roots: effectiveRoots,
+    // 2.1.169 (M48 `y4du1cvp`): the `sources` roots, as configured — `<project codeRoots>`.
+    codeRoots: userRoots.filter((root) => root.kind === 'sources'),
     mode,
     db,
     workspaceName: workspace.name,
@@ -2443,7 +2468,7 @@ async function buildInner(
   // its sync reload invalidates every project of the repository (`src/server/index.ts`).
   // 2.1.89 (M62 `o8822o99`): `/api/code` — the code preview's file window, only
   // with a root of kind `sources` (the `code-root` capability).
-  if (codeReader) router.use('/code', codeRouter(codeReader));
+  if (codeReader) router.use('/code', codeRouter(codeRoots));
   // 2.1.129 (M70 `3qm86zd4`, `oo6ingwv`): `/api/workflow-description` — the graph
   // view's read of the description, only with a root of kind `workflow`.
   if (workflowDescription) router.use('/workflow-description', workflowDescriptionRouter(workflowDescription));

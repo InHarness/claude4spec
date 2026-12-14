@@ -39,7 +39,7 @@ import { configRouter } from './config.js';
 
 registerCoreReactions();
 
-const USER_ROOTS: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+const USER_ROOTS: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }];
 const STYLE_MD = (title: string, extra = ''): string =>
   ['---', `title: ${title}`, `description: ${title} — a test style.`, 'language: en', 'scope: writing-style', extra, '---', '', `# ${title}`, ''].join('\n');
 

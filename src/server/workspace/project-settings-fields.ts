@@ -1,4 +1,4 @@
-import { parseRootsArray, validateRootDirs } from '../config.js';
+import { capabilitiesOfConfigType, parseRootsArray, validateRootDirs } from '../config.js';
 import { retiredRootIds } from '../root-renames.js';
 import { SUPPORTED_LANGUAGES, isSupportedLanguage } from '../../shared/languages.js';
 import type { Root } from '../../shared/types.js';
@@ -71,16 +71,28 @@ export const PROJECT_SETTINGS_FIELDS: FieldDeclaration[] = [
   {
     key: 'roots',
     owner: 'project',
-    // 2.1.89 (M01 `kt5gesnm`, `Wymaga możliwości`): the user roots exist only with `pages`.
-    requires: ['pages'],
+    // 2.1.169 (M01 `kt5gesnm`, `Wymaga możliwości` empty): `roots[]` holds the
+    // roots of every dynamic kind — `pages` and `sources` — so the key needs no
+    // capability; which kinds an entry may carry is the rule's question.
     type: 'object',
     default: [],
-    // Structural validation (types, path safety, unique and non-reserved ids,
-    // exactly one built-in root). Rule 7: an identifier an earlier rename retired must
-    // not come back through a full-array write either.
+    // Structural validation (types, path safety, the mandatory and admitted
+    // `kind`, unique and non-reserved ids, exactly one built-in `pages` root,
+    // a `sources` root with `code-root`, one root per kind without
+    // `multi-root`). Rule 7: an identifier an earlier rename retired must not
+    // come back through a full-array write either. Rule 9: an id the saved
+    // config holds keeps its kind. M26 `ournm78e`: the write never completes
+    // `kind` — neither from a default nor from the stored entry of the same id.
     validate: (value, ctx) => {
       try {
-        return { ok: true, value: parseRootsArray(value, { retiredIds: retiredRootIds(ctx.cwd) }) };
+        return {
+          ok: true,
+          value: parseRootsArray(value, {
+            retiredIds: retiredRootIds(ctx.cwd),
+            capabilities: ctx.capabilities ?? capabilitiesOfConfigType(ctx.current.projectType),
+            previous: ctx.current.roots,
+          }),
+        };
       } catch (err) {
         return { ok: false, error: (err as Error).message };
       }
@@ -114,7 +126,8 @@ export const ROOTS_OVERLAP_RULE: CrossFieldRule = {
   touches: ['roots'],
   check: (effective, ctx) => {
     if (!ctx.touched.has('roots')) return { ok: true };
-    const { errors } = validateRootDirs(effective('roots') as Root[]);
+    const capabilities = ctx.capabilities ?? capabilitiesOfConfigType(ctx.current.projectType);
+    const { errors } = validateRootDirs(effective('roots') as Root[], capabilities);
     return errors.length > 0 ? { ok: false, key: 'roots', error: errors[0]! } : { ok: true };
   },
 };

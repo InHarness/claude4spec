@@ -141,8 +141,8 @@ beforeEach(() => {
   h.pathname = '/space/docs/guides/intro.md';
   // The base root is NOT first, and its id is not the literal `pages`.
   h.roots = [
-    { id: 'docs', name: 'Docs', dir: 'docs', builtin: false },
-    { id: 'spec', name: 'Spec', dir: 'pages', builtin: true },
+    { id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages', builtin: false },
+    { id: 'spec', name: 'Spec', dir: 'pages', kind: 'pages', builtin: true },
   ];
   // Accordions of another root come first and are open; the reader is on a
   // page of that other root.

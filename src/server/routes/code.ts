@@ -1,5 +1,6 @@
 import { Router, type Response } from 'express';
-import { CodeRootError, type CodeRootReader } from '../code-root/code-root-reader.js';
+import { CodeRootError } from '../code-root/code-root-reader.js';
+import type { CodeRoots } from '../code-root/code-roots.js';
 import { httpStatusForCode } from '../operations/error-codes.js';
 import { codeLanguageOf, type CodeFileResponse } from '../../shared/code-files.js';
 import { errorHandler } from './errors.js';
@@ -13,12 +14,15 @@ import { errorHandler } from './errors.js';
  * `get_code_file` operation: query `rootId`, `path` (required), optional `ref`,
  * `startLine`, `endLine`. The window, the root boundary, the exclusions and the
  * refusals are the operation's (`CodeRootReader.getFile`); the route adds only
- * the root id and the highlighting grammar of DTO `code-file-response`.
+ * the highlighting grammar of DTO `code-file-response`.
+ * 2.1.169 (M62 `bo0doz5l`): `rootId` picks one of the project's code roots;
+ * one outside the roots of kind `sources` (unknown, or a root of another kind)
+ * → `404 ROOT_NOT_FOUND`.
  * Refusals: binary → `415 CODE_FILE_BINARY`, excluded → `403 CODE_PATH_EXCLUDED`,
  * missing → `404 CODE_PATH_NOT_FOUND`; a malformed query → `400 INVALID_ARGUMENT`.
  * Nothing here writes.
  */
-export function codeRouter(reader: Pick<CodeRootReader, 'rootId' | 'getFile'>): Router {
+export function codeRouter(roots: Pick<CodeRoots, 'resolve'>): Router {
   const router = Router();
 
   router.get('/files', async (req, res, next) => {
@@ -29,9 +33,7 @@ export function codeRouter(reader: Pick<CodeRootReader, 'rootId' | 'getFile'>): 
       if (typeof rootId !== 'string' || rootId === '') return refuse(res, 'INVALID_ARGUMENT', '`rootId` is required');
       if (typeof filePath !== 'string' || filePath === '') return refuse(res, 'INVALID_ARGUMENT', '`path` is required');
       if (q.ref !== undefined && typeof q.ref !== 'string') return refuse(res, 'INVALID_ARGUMENT', '`ref` must be a string');
-      if (rootId !== reader.rootId) {
-        return refuse(res, 'INVALID_ARGUMENT', `\`rootId\` '${rootId}' is not the code root ('${reader.rootId}')`);
-      }
+      const reader = roots.resolve(rootId);
       const startLine = lineParam(q.startLine);
       const endLine = lineParam(q.endLine);
       if (startLine === false) return refuse(res, 'INVALID_ARGUMENT', '`startLine` must be an integer ≥ 1');
@@ -43,7 +45,7 @@ export function codeRouter(reader: Pick<CodeRootReader, 'rootId' | 'getFile'>): 
         ...(endLine !== undefined ? { endLine } : {}),
       });
       const body: CodeFileResponse = {
-        rootId,
+        rootId: file.rootId,
         path: file.path,
         ref: file.ref,
         content: file.content,

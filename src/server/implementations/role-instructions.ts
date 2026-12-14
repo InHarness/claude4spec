@@ -14,7 +14,7 @@ import BRIEF_IMPLEMENTATION_DESCRIPTION_FILE from './brief-implementation.json' 
 const DESCRIPTION = BRIEF_IMPLEMENTATION_DESCRIPTION_FILE as unknown as WorkflowDescription;
 
 /** The context-agent nodes of the description whose prompts the roles carry. */
-export type BriefImplementationAgentNode = 'planner' | 'builder' | 'fixer' | 'verifier' | 'reviewer' | 'auditor' | 'finalize';
+export type BriefImplementationAgentNode = 'planner' | 'builder' | 'fixer' | 'verifier' | 'reviewer' | 'auditor' | 'remedy' | 'finalize';
 
 /** The `prompt` of a context-agent node of the description, by node id. */
 export function nodePrompt(node: BriefImplementationAgentNode): string {

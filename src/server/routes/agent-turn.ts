@@ -171,6 +171,12 @@ export interface AgentTurnDeps {
   /** 0.1.96 multiroot: every configured page root (was the single `pagesDir` scalar).
    *  Folded into the agent's FS path scope and rendered in the `<project roots>` attr. */
   roots: Root[];
+  /**
+   * 2.1.169 (M48 `y4du1cvp`): the `config.roots[]` entries of kind `sources`,
+   * in configuration order — rendered in the `<project codeRoots>` attr.
+   * Absent (rigs) = none.
+   */
+  codeRoots?: readonly Root[];
   mode: 'dev' | 'prod';
   db: Db;
   /**
@@ -1406,6 +1412,7 @@ export async function runAgentTurn(
       projectName: promptConfig.name,
       cwd: deps.cwd,
       roots: deps.roots,
+      codeRoots: deps.codeRoots ?? [],
       // 0.2.50: `briefsDir`/`patchesDir` no longer travel here. They were rendered into
       // the `<project roots>` attr as `briefs=…;patches=…` for a "full spatial map",
       // which made that attribute self-contradicting: neither is a root, passing either

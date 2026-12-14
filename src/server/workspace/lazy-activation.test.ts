@@ -85,7 +85,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
     fs.mkdirSync(path.dirname(configPath(cwd)), { recursive: true });
     fs.writeFileSync(configPath(cwd), text);
   };
-  const BASE_ROOT = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
+  const BASE_ROOT = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true };
   /** The workspace view after this registry's own registrations. */
   const view = () => registry.getWorkspace('default')!;
 
@@ -409,7 +409,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
 
   it('[ac:ac-npx-inharness-ai-claude4spec-w-katalo] activating a project with an existing config.json loads the values from the file without rewriting it', () => {
     const cwd = dirOf('existing');
-    const text = JSON.stringify({ $schemaVersion: 5, name: 'Kept Name', roots: [{ id: 'docs', name: 'Docs', dir: 'docs', builtin: true }], writingStyle: null, language: 'English', onboardingCompleted: true });
+    const text = JSON.stringify({ $schemaVersion: 5, name: 'Kept Name', roots: [{ id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages', builtin: true }], writingStyle: null, language: 'English', onboardingCompleted: true });
     writeRawConfig(cwd, text);
     const project = registry.registerProject(ws, cwd);
 
@@ -417,7 +417,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
     expect(first.configCreated).toBe(false);
     expect(first.config.name).toBe('Kept Name');
     expect(first.config.language).toBe('English');
-    expect(first.config.roots).toEqual([{ id: 'docs', name: 'Docs', dir: 'docs', builtin: true }]);
+    expect(first.config.roots).toEqual([{ id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages', builtin: true }]);
     expect(fs.readFileSync(configPath(cwd), 'utf8')).toBe(text);
 
     const second = activateProject(registry, view(), project);

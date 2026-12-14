@@ -1,7 +1,7 @@
 {
 "$schema":"c4s-workflow/1",
-"description":"Wdraża brief w repozytorium kodu falami i unitami, z checkami, weryfikacją i recenzją każdego unitu, i oznacza go jako wdrożony po audycie całości.",
-"settings":{"gates":{"type":"string","default":"none","enum":["none","wave","unit"]},"review":{"type":"boolean","default":true},"maxRounds":{"type":"integer","default":3,"minimum":1,"maximum":10}},
+"description":"Wdraża brief w repozytorium kodu falami i unitami, z checkami, weryfikacją i recenzją każdego unitu, audytuje całość z rundami poprawek, braki, które zostały, przenosi do briefu follow-up i oznacza brief jako wdrożony.",
+"settings":{"gates":{"type":"string","default":"none","enum":["none","wave","unit"]},"review":{"type":"boolean","default":true},"maxRounds":{"type":"integer","default":3,"minimum":1,"maximum":10},"auditRounds":{"type":"integer","default":2,"minimum":0,"maximum":5}},
 "inputs":{"brief":{"type":"artifact","kind":"briefs"}},
 "commitRepository":"code",
 "entry":"planner",
@@ -9,6 +9,9 @@
  "planner":{"type":"context-agent","contextType":"code_reader",
   "prompt":"Planujesz wdrożenie briefu (przebieg `{{run.id}}`). Niczego nie zapisujesz.\n\nBrief daje `get_run_input`, a wydania specyfikacji `get_spec_project_scope`; specyfikację czytasz tylko w wydaniach. Pusty brief zgłaszasz pytaniem z powodem `brief-empty`, a brak wydania albo niegotową specyfikację pytaniem z powodem `spec-unreadable`. Gdy człowiek każe zakończyć, oddaj puste `waves`.\n\nPodziel brief na fale, unity i porcje (podział briefu to wskazówka). Każde kryterium i encję briefu dostaje jeden unit; `read` unitu wskazuje strony z kotwicami i encje, każde z projektem i wydaniem; `title` unitu to temat commitu.\n\nSprawdź sam, bo silnik tego nie robi: identyfikatory są unikalne; `dependsOn` wskazuje tylko unity wcześniejsze w kolejności fal, więc nie tworzy cyklu; wszystko z `read` istnieje w swoim wydaniu, a encja odmówiona przez upgrade payloadu liczy się jak brak; unit ma porcję; lektura `read` unitu podzielona na porcje to najwyżej 64 KB treści sekcji na porcję.",
   "result":{"type":"object","required":["waves"],"properties":{"waves":{"type":"array","items":{"type":"object","required":["id","title","units"],"properties":{"units":{"type":"array","items":{"type":"object","required":["id","title","goal","dependsOn","read","portions"],"properties":{"read":{"type":"array"},"portions":{"type":"array","minItems":1,"items":{"type":"object","required":["id","scope"]}}}}}}}}}}},
+ "plannedWaves":{"type":"branch","predicate":{"path":"nodes.planner.waves","is":"nonEmpty"}},
+ "stopCommit":{"type":"commit","subject":"Plan {{run.id}} stopped"},
+ "stopped":{"type":"end","reason":"stopped-at-planner"},
  "waves":{"type":"forEach","items":"nodes.planner.waves","as":"wave","body":{"entry":"units","nodes":{
  "units":{"type":"forEach","items":"wave.units","as":"unit","body":{"entry":"portions","nodes":{
  "portions":{"type":"forEach","items":"unit.portions","as":"portion","body":{"entry":"builder","nodes":{
@@ -47,21 +50,42 @@
  "waveGate":{"type":"wait","reason":"wave-gate","gate":true,"question":"Fala `{{wave.title}}` zacommitowana. Wdrażać dalej?"},
  "waveStop":{"type":"end","reason":"stopped-at-gate"}},
  "edges":[{"from":"units","port":"next","to":"waveGateOn"},{"from":"waveGateOn","port":"true","to":"waveGate"},{"from":"waveGate","port":"reject","to":"waveStop"}]}},
+ "audit":{"type":"loop","max":"settings.auditRounds","body":{"entry":"auditFirst","nodes":{
+ "auditFirst":{"type":"branch","predicate":{"path":"loop.round","equals":0}},
+ "remedy":{"type":"context-agent","contextType":"brief_implementation",
+  "prompt":"Poprawiasz przebieg `{{run.id}}` według braków audytu (przejście {{loop.round}}).\nBraki:\n{{previous.nodes.auditor.findings}}\n\nBrief daje `get_run_input`, zmianę całego przebiegu `get_run_diff` bez `scope` (najpierw `stat: true`), a przegląd `get_run_overview`. Pytanie zadajesz tylko przed pierwszym zapisem; po nim nie pytasz.\n\nPoprawiasz kod według braków, narzędziami zapisu kodu i komendami z `list_commands`. Uwaga z błędem checka to wyjście komendy: błąd kodu naprawiasz, także zastany w bazie, a brak zależności, narzędzia albo sieci nie jest błędem kodu. Przed końcem uruchom komendy rodzaju `check`. Checka nie osłabiasz; lockfile'i, plików generowanych i binarnych nie zapisujesz. Brak, który nie przejdzie bez lockfile'a, pliku generowanego, binarnego, zależności, narzędzia albo sieci, zgłaszasz pytaniem tylko przed pierwszym zapisem; po pierwszym zapisie nie pytasz, tylko oddajesz go w `deviations` pozycją `kind: \"blocked\"` z opisem braku, a następny audyt go zobaczy. Odchylenie od briefu zgłaszasz `create_patch` z projektem i wydaniem, które czytałeś, wyłącznie dla release'u niepoprawnego według reguły patcha, i oddajesz w `deviations`; czego nie zrobisz narzędziami, nie obchodzisz w kodzie. Nie wołasz `mark_brief_implemented`.",
+  "result":{"type":"object","required":["deviations"],"properties":{"deviations":{"type":"array","items":{"type":"object","required":["kind","description"]}}}}},
+ "remedyCommit":{"type":"commit","subject":"Audit fixes {{run.id}} {{loop.round}}"},
+ "auditChecks":{"type":"checks","kind":"check"},
  "auditor":{"type":"context-agent","contextType":"code_reader",
-  "prompt":"Audytujesz przebieg `{{run.id}}`. Niczego nie zapisujesz.\n\nPorównaj brief (`get_run_input`) z różnicą całego przebiegu (`get_run_diff` bez `scope`) i przeglądem (`get_run_overview`). `complete`, gdy brief jest zrealizowany w całości, z pustymi `findings`; inaczej `incomplete`, a `findings` mówią, czego brakuje. Brak w kodzie jest brakiem także wtedy, gdy opisuje go patch przebiegu. Briefu nie oznaczasz; flaga to nie brak.",
+  "prompt":"Audytujesz przebieg `{{run.id}}` (runda {{loop.round}}). Niczego nie zapisujesz.\nWynik checków całości:\n{{nodes.auditChecks.findings}}\nUwagi poprzedniej rundy:\n{{previous.nodes.auditor.findings}}\n\nPorównaj brief (`get_run_input`) z różnicą całego przebiegu (`get_run_diff` bez `scope`) i przeglądem (`get_run_overview`). `complete`, gdy brief jest zrealizowany w całości, a checki są zielone, z pustymi `findings`; inaczej `incomplete` z co najmniej jedną uwagą o tym, czego brakuje i gdzie. Czerwony check zawsze daje `incomplete`, a jego błąd jest uwagą. Regresja względem poprzedniej rundy daje `incomplete`. Brak w kodzie jest brakiem także wtedy, gdy opisuje go patch przebiegu. Każda uwaga zaczyna się od `[r{{loop.round}}]`. Briefu nie oznaczasz; flaga to nie brak.",
   "result":{"type":"object","required":["verdict","findings"],"properties":{"verdict":{"enum":["complete","incomplete"]},"findings":{"type":"array","items":{"type":"string"}}}}},
- "auditCommit":{"type":"commit","subject":"Audit {{run.id}}"},
- "complete":{"type":"branch","predicate":{"path":"nodes.auditor.verdict","equals":"complete"}},
+ "auditCommit":{"type":"commit","subject":"Audit {{run.id}} {{loop.round}}"},
+ "complete":{"type":"branch","predicate":{"path":"nodes.auditor.verdict","equals":"complete"}}},
+ "edges":[
+ {"from":"auditFirst","port":"true","to":"auditChecks"},{"from":"auditFirst","port":"false","to":"remedy"},{"from":"remedy","port":"next","to":"remedyCommit"},
+ {"from":"remedyCommit","port":"next","to":"auditChecks"},{"from":"remedyCommit","port":"empty","to":"auditChecks"},{"from":"auditChecks","port":"pass","to":"auditor"},
+ {"from":"auditChecks","port":"fail","to":"auditor"},{"from":"auditor","port":"next","to":"auditCommit"},{"from":"auditCommit","port":"next","to":"complete"},
+ {"from":"auditCommit","port":"empty","to":"complete"},{"from":"complete","port":"true","to":"@break"},{"from":"complete","port":"false","to":"@continue"}]}},
+ "followUp":{"type":"context-agent","contextType":"codebase_chat",
+  "prompt":"Rozliczasz braki audytu przebiegu `{{run.id}}` briefu `{{input.brief}}`, który wyczerpał rundy poprawek. Uwagi audytora ze wszystkich rund:\n{{all.nodes.auditor.findings}}\nAktualne są uwagi z najwyższym prefiksem rundy `[rN]`, starsze to kontekst.\n\n1. Każdą aktualną uwagę oceń w kodzie po całym przebiegu (`get_run_diff` bez `scope`, `get_run_overview`). Do `resolved` (`kind: \"resolved\"`, `description`) trafia uwaga z dowodem, czyli ścieżką w kodzie, która ją załatwia, oraz powtórzenie, z odesłaniem do pozycji scalonej. Błąd czerwonego checka nigdy nie trafia do `resolved`.\n2. Gdy w projekcie jest już brief z `{{run.id}}` w tytule, założony przez wcześniejszą próbę tego węzła, oddaj jego ścieżkę zamiast zakładać drugi.\n3. Dla pozostałych braków załóż brief pierwszym `update_brief` z `title` zawierającym `{{run.id}}`. Każda pozycja to zadanie z kryterium ukończenia, a ciało odsyła do briefu źródłowego `{{input.brief}}` i przebiegu `{{run.id}}`. Ścieżkę oddaj w `followupBrief`, a w `followupNote` jedną pozycję: `kind: \"followup-brief\"`, `description` ze ścieżką briefu follow-up i liczbą jego zadań.\n4. Gdy nie zostało nic, niczego nie zapisujesz: oddaj `followupBrief: \"\"` i pustą listę `followupNote`.\n\nPytanie zadajesz tylko przed pierwszym zapisem. Nie wołasz `ask`, nie zmieniasz kodu, nie zapisujesz skilli i nie oznaczasz briefu źródłowego. Wynik oddaj przez `submit_result`.",
+  "result":{"type":"object","required":["followupBrief","followupNote","resolved"],"properties":{"followupBrief":{"type":"string"},"followupNote":{"type":"array","maxItems":1,"items":{"type":"object","required":["kind","description"]}},"resolved":{"type":"array","items":{"type":"object","required":["kind","description"]}}}}},
+ "hasFollowup":{"type":"branch","predicate":{"path":"nodes.followUp.followupBrief","is":"nonEmpty"}},
+ "followUpCommit":{"type":"commit","subject":"Follow-up brief {{run.id}}"},
  "finalize":{"type":"context-agent","contextType":"brief_implementation",
   "prompt":"Wywołaj `mark_brief_implemented` dla briefu `{{input.brief}}`. Niczego poza tym nie zmieniaj.",
   "result":{"type":"object"}},
  "closeCommit":{"type":"commit","subject":"Brief {{input.brief}} implemented"},
- "done":{"type":"end"},
- "incomplete":{"type":"end","reason":"incomplete"}
+ "followedUp":{"type":"branch","predicate":{"path":"all.nodes.followUp.followupNote","is":"nonEmpty"}},
+ "followedUpEnd":{"type":"end","reason":"followed-up"},
+ "done":{"type":"end"}
 },
 "edges":[
- {"from":"planner","port":"next","to":"waves"},{"from":"waves","port":"next","to":"auditor"},{"from":"auditor","port":"next","to":"auditCommit"},
- {"from":"auditCommit","port":"next","to":"complete"},{"from":"auditCommit","port":"empty","to":"complete"},{"from":"complete","port":"true","to":"finalize"},
- {"from":"complete","port":"false","to":"incomplete"},{"from":"finalize","port":"next","to":"closeCommit"},{"from":"closeCommit","port":"next","to":"done"}],
-"outputs":{"decisions":["all.nodes.builder.deviations","all.nodes.fixer.deviations"],"conflicts":"all.nodes.auditor.findings"}
+ {"from":"planner","port":"next","to":"plannedWaves"},{"from":"plannedWaves","port":"true","to":"waves"},{"from":"plannedWaves","port":"false","to":"stopCommit"},
+ {"from":"stopCommit","port":"next","to":"stopped"},{"from":"stopCommit","port":"empty","to":"stopped"},{"from":"waves","port":"next","to":"audit"},
+ {"from":"audit","port":"next","to":"finalize"},{"from":"audit","port":"exhausted","to":"followUp"},{"from":"followUp","port":"next","to":"hasFollowup"},
+ {"from":"hasFollowup","port":"true","to":"followUpCommit"},{"from":"hasFollowup","port":"false","to":"finalize"},{"from":"followUpCommit","port":"next","to":"finalize"},
+ {"from":"finalize","port":"next","to":"closeCommit"},{"from":"closeCommit","port":"next","to":"followedUp"},{"from":"followedUp","port":"true","to":"followedUpEnd"},
+ {"from":"followedUp","port":"false","to":"done"}],
+"outputs":{"decisions":["all.nodes.builder.deviations","all.nodes.fixer.deviations","all.nodes.remedy.deviations","all.nodes.followUp.resolved","all.nodes.followUp.followupNote"]}
 }

@@ -244,7 +244,9 @@ describe('the auditor, the closing context agent and the end reason (M66 st109le
     expect(file.endReason ?? null).toBeNull();
   });
 
-  it('[ac:ac-przebieg-brief-implementation-z-werdy] [ac:ac-werdykt-incomplete-roli-auditor-zosta] incomplete: no finalize, the brief stays pending, the run ends with endReason incomplete', async () => {
+  // The engine's `end` reason on a small test graph; `brief-implementation` itself routes an
+  // exhausted audit through `followUp` to `finalize` (brief-implementation-run.test.ts).
+  it('[section:st109le9] incomplete in the test graph: no finalize, the brief stays pending, the run ends with the reason of its end node', async () => {
     verdict = 'incomplete';
     const started = await startNew();
     await expect(started.run).resolves.toEqual({ state: 'done' });

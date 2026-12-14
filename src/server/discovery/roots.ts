@@ -21,7 +21,7 @@
  * one (`rootId: 'plans'`) is the same INVALID_ARGUMENT as an unknown id.
  */
 
-import type { Root } from '../../shared/types.js';
+import type { FacadeRoot, Root } from '../../shared/types.js';
 import { KIND_DECLARATIONS, PAGES_KIND, kindSelects, type RootKind } from '../../shared/root-kinds.js';
 import { invalidArgument } from './errors.js';
 
@@ -37,13 +37,13 @@ export class RootSet {
    */
   constructor(
     readonly all: readonly Root[],
-    private readonly referenceOnly: ReadonlyArray<{ root: Root; kind: RootKind }> = [],
+    private readonly referenceOnly: ReadonlyArray<{ root: FacadeRoot; kind: RootKind }> = [],
   ) {
     this.byId = new Map(all.map((r) => [r.id, r]));
   }
 
   /** The reference-only roots whose kind satisfies `test`. */
-  private extra(test: (kind: RootKind) => boolean): Root[] {
+  private extra(test: (kind: RootKind) => boolean): FacadeRoot[] {
     return this.referenceOnly.filter((e) => test(e.kind)).map((e) => e.root);
   }
 
@@ -89,7 +89,7 @@ export class RootSet {
   }
 
   /** Roots that carry a section index — every page root, by its kind. */
-  sectionIndexed(): Root[] {
+  sectionIndexed(): FacadeRoot[] {
     return [
       ...(kindSelects(PAGES_KIND, 'm06-section-indexer') ? this.all : []),
       ...this.extra((k) => kindSelects(k, 'm06-section-indexer')),
@@ -100,7 +100,7 @@ export class RootSet {
    * Roots whose kind selects `m06-anchor-injection` — the roots where a heading
    * without an anchor gets one on the next pass (M06 `9cf6zu0f`).
    */
-  anchorInjected(): Root[] {
+  anchorInjected(): FacadeRoot[] {
     return [
       ...(kindSelects(PAGES_KIND, 'm06-anchor-injection') ? this.all : []),
       ...this.extra((k) => kindSelects(k, 'm06-anchor-injection')),
@@ -111,7 +111,7 @@ export class RootSet {
    * Roots in the reference graph — every page root, by its kind's `references`
    * flag, then (2.1.9) the reference-only roots whose kind carries it.
    */
-  referenceValidated(): Root[] {
+  referenceValidated(): FacadeRoot[] {
     return [
       ...(KIND_DECLARATIONS[PAGES_KIND].flags.references ? this.all : []),
       ...this.extra((k) => KIND_DECLARATIONS[k].flags.references),

@@ -172,7 +172,7 @@ describe('[entity:encje-pluginy#c4s-plugin-diagram] diagram ships as a prebuilt 
         host: { listEntities: () => types } as unknown as ProjectPluginHost,
         projectName: 'p',
         cwd: '/tmp/p',
-        roots: [{ id: 'pages', name: 'pages', dir: 'pages', builtin: true }],
+        roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
         currentPagePath: null,
         currentPageBody: null,
         contextType: 'chat',

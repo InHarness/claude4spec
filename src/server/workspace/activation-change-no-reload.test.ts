@@ -39,8 +39,8 @@ import type { ContextInvalidation, WsEvent } from '../../shared/types.js';
 import type { PluginHostRouterDeps } from '../core/plugin-host/cross-cutting.js';
 
 const PROJECT = 'proj-a';
-const base = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
-const adr = { id: 'adr', name: 'ADRs', dir: 'docs/adr', builtin: false };
+const base = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true };
+const adr = { id: 'adr', name: 'ADRs', dir: 'docs/adr', kind: 'pages' as const, builtin: false };
 
 let dir: string;
 let server: Server;

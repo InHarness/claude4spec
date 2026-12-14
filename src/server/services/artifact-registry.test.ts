@@ -21,6 +21,8 @@ import {
   KIND_DECLARATIONS,
   SYSTEM_ROOTS,
   SYSTEM_ROOT_KINDS,
+  USER_ROOT_KIND_CAPABILITY,
+  admittedUserRootKinds,
   codeRootsFor,
   headerContractOf,
 } from '../../shared/root-kinds.js';
@@ -48,12 +50,14 @@ const REMOVED_FIELDS = [
 
 /**
  * M02 `m02l13001` / M62 `fxwttx2v` — the root registry enumerates its kinds from
- * the declarations: `sources` is one of them (source `code`, gated by the
- * `code-root` capability), so it is a code kind but not a system kind every
- * project has, and its root enters the registry only with the capability.
+ * the declarations: `sources` is one of them. 2.1.169 (M02 `l13model0`): its
+ * source is the configuration (like `pages`) — its roots are the
+ * `config.roots[]` entries with `kind: sources`, admitted by the `code-root`
+ * capability (`USER_ROOT_KIND_CAPABILITY`) — so it is neither a code kind nor
+ * a system kind, and no capability registers a `sources` root by itself.
  */
 describe('root registry — the kind enumeration includes `sources`', () => {
-  it('[section:m02l13001] every declared kind, `sources` included, is enumerated; code kinds are derived from `source`, system kinds exclude the capability-gated `sources`', () => {
+  it('[section:m02l13001] every declared kind, `sources` included, is enumerated; code kinds are derived from `source` and exclude the configuration-source `sources`', () => {
     expect(Object.keys(KIND_DECLARATIONS)).toEqual([
       'pages',
       'plans',
@@ -76,7 +80,6 @@ describe('root registry — the kind enumeration includes `sources`', () => {
       'entities',
       'releases',
       'skills',
-      'sources',
       'workflow-runs',
     ]);
     expect([...CODE_ROOT_KINDS]).toEqual(
@@ -85,7 +88,7 @@ describe('root registry — the kind enumeration includes `sources`', () => {
         .map((d) => d.kind),
     );
 
-    // System kinds: the code kinds without a capability — not `sources`.
+    // System kinds: the code kinds without a capability — not `sources` (a configuration kind).
     expect([...SYSTEM_ROOT_KINDS]).toEqual([
       'plans',
       'briefs',
@@ -104,33 +107,27 @@ describe('root registry — the kind enumeration includes `sources`', () => {
       expect(root.builtin).toBe(false);
     }
 
-    // `sources` (M62): declared unchanged — dir `.`, name `Code`, gated by `code-root`.
+    // `sources` (M62, 2.1.169): source „konfiguracja” — no fixed dir, no name, no gating
+    // capability on the declaration; `code-root` admits the kind in `roots[]` instead.
     const sources = KIND_DECLARATIONS.sources;
-    expect(sources.source).toBe('code');
-    expect(sources.dir).toBe('.');
-    expect(sources.name).toBe('Code');
-    expect(sources.capability).toBe(CODE_ROOT_CAPABILITY_NAME);
+    expect(sources.source).toBe('config');
+    expect(sources.dir).toBeUndefined();
+    expect(sources.name).toBeUndefined();
+    expect(sources.capability).toBeUndefined();
+    expect(USER_ROOT_KIND_CAPABILITY.sources).toBe(CODE_ROOT_CAPABILITY_NAME);
+    expect(admittedUserRootKinds(new Set([CODE_ROOT_CAPABILITY_NAME]))).toContain('sources');
+    expect(admittedUserRootKinds(new Set(['pages']))).not.toContain('sources');
     expect(sources.reactions).toEqual([]);
     // 2.1.121 (M62 fxwttx2v): the code root is release content (`release` tak).
     expect(sources.flags).toEqual({ release: true, references: false, agentDirectFs: false, zapis: false });
 
-    // Its root enters the registry only with the capability, after the system roots.
+    // No capability registers a code-source root of kind `sources`: the code-source roots
+    // are the system roots with or without `code-root` (a code root comes from `roots[]`).
     expect(codeRootsFor(undefined)).toEqual([...SYSTEM_ROOTS]);
     expect(codeRootsFor(new Set())).toEqual([...SYSTEM_ROOTS]);
-    const workflowRuns = SYSTEM_ROOTS.find((r) => r.kind === 'workflow-runs')!;
-    const beforeGated = SYSTEM_ROOTS.filter((r) => r.kind !== 'workflow-runs');
-    // Registration order: the gated kinds are declared before `workflow-runs` (M66).
-    expect(codeRootsFor(new Set([CODE_ROOT_CAPABILITY_NAME]))).toEqual([
-      ...beforeGated,
-      { id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false },
-      workflowRuns,
-    ]);
-    // 2.1.115 — `code-write` (M65) brings no root: the same roots as `code-root` alone.
-    expect(codeRootsFor(new Set([CODE_ROOT_CAPABILITY_NAME, CODE_WRITE_CAPABILITY_NAME]))).toEqual([
-      ...beforeGated,
-      { id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false },
-      workflowRuns,
-    ]);
+    expect(codeRootsFor(new Set([CODE_ROOT_CAPABILITY_NAME]))).toEqual([...SYSTEM_ROOTS]);
+    // 2.1.115 — `code-write` (M65) brings no root either.
+    expect(codeRootsFor(new Set([CODE_ROOT_CAPABILITY_NAME, CODE_WRITE_CAPABILITY_NAME]))).toEqual([...SYSTEM_ROOTS]);
   });
 });
 

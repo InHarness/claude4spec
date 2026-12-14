@@ -2,6 +2,8 @@ import path from 'node:path';
 import { PLAN_MODE_DENY_GROUPS, type Architecture } from '@inharness-ai/agent-adapters';
 import { RootRegistry } from '../roots/registry.js';
 import { readConfig } from '../config.js';
+import { userRootsFor } from '../project-types/resolve.js';
+import { PAGES_KIND } from '../../shared/root-kinds.js';
 import { resolveAgentPathScope } from './agent-path-scope.js';
 import { DIRECT_FILESYSTEM_DENY_GROUPS, resolveAgentToolPolicy } from './agent-tool-posture.js';
 import type { ToolGroup } from '@inharness-ai/agent-adapters';
@@ -121,10 +123,23 @@ export function resolveAgentExecutionScope(
   const cfg = readConfig(input.cwd);
   const userAllowedPaths = cfg.agent?.allowedPaths ?? [];
   const userDisallowedPaths = cfg.agent?.disallowedPaths ?? [];
+  // 2.1.169 (M02 `l13model0`, M62 `dntcorie`): the user roots of kinds other
+  // than `pages` — the `sources` roots, each of the kind its `roots[]` entry
+  // names — come from the configuration read here, beside the page roots the
+  // caller passes (which may carry an override), so every code root's dir
+  // lands on the deny-list (`agentDirectFs: nie`).
+  const otherUserRoots = input.capabilities
+    ? userRootsFor(cfg.roots, input.capabilities).filter(
+        (r) => r.kind !== PAGES_KIND && !input.roots.some((p) => p.id === r.id),
+      )
+    : [];
   const scope = resolveAgentPathScope({
     cwd: input.cwd,
-    // 2.1.8: the root registry — user roots (kind `pages`) plus the system roots.
-    roots: new RootRegistry(input.roots, input.capabilities ? { capabilities: input.capabilities } : {}).list(),
+    // 2.1.8: the root registry — user roots plus the system roots.
+    roots: new RootRegistry(
+      [...input.roots, ...otherUserRoots],
+      input.capabilities ? { capabilities: input.capabilities } : {},
+    ).list(),
     allowedPaths: userAllowedPaths,
     disallowedPaths: userDisallowedPaths,
   });

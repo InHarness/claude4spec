@@ -136,7 +136,7 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
     const cwd = dirOf(home, 'legacy');
     // A complete v4 file but for `projectType` — a file without `roots` would be
     // rewritten by the roots repair, which is not what this criterion is about.
-    writeConfigFile(cwd, { roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }] });
+    writeConfigFile(cwd, { roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }] });
     const before = fs.readFileSync(configPath(cwd), 'utf8');
     const res = await request(app).post('/api/workspace/projects').send({ cwd });
     expect(res.status).toBe(201);
@@ -206,7 +206,7 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
   it('[ac:m31-register-with-conflicting-type-refused] [ac:ac-aktywacja-projektu-ktorego-config-jso] a registration with a type given from outside over a directory whose config.json carries another type is refused with PROJECT_TYPE_CONFLICT, config.json untouched', () => {
     const view = registry.openView('solo');
     const cwd = dirOf(tmp, 'skilled');
-    writeConfigFile(cwd, { projectType: 'skill', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }] });
+    writeConfigFile(cwd, { projectType: 'skill', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }] });
     const config = fs.readFileSync(configPath(cwd), 'utf8');
     const registryBefore = fs.readFileSync(registryFile(), 'utf8');
     // The activation's step 3 — the core of every registration, given an outside
@@ -226,7 +226,7 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
     const view = registry.openView('solo');
     const cwd = dirOf(tmp, 'unknown');
     const project = registry.registerProject(view, cwd, 'spec');
-    writeConfigFile(cwd, { projectType: 'novel', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }] });
+    writeConfigFile(cwd, { projectType: 'novel', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }] });
     expect(() => activateProject(registry, view, { ...project, projectType: 'novel' })).toThrow(
       expect.objectContaining({ code: 'PROJECT_TYPE_UNKNOWN' }),
     );
@@ -237,7 +237,7 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
 
   it('[ac:ac-projekt-ktorego-typ-w-config-json-roz] a project whose type in config.json differs from the copy in workspace.json does not activate and is refused with PROJECT_TYPE_MISMATCH', () => {
     const cwd = dirOf(home, 'edited');
-    writeConfigFile(cwd, { projectType: 'skill', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }] });
+    writeConfigFile(cwd, { projectType: 'skill', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }] });
     fs.writeFileSync(
       workspaceFilePath(home),
       JSON.stringify({ projects: [{ id: 'edited', path: 'edited', projectType: 'spec' }], plugins: [] }),
@@ -254,7 +254,7 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
   it('[ac:ac-projekt-ktorego-config-json-nie-ma-kl] a project whose config.json has no `projectType` key works as a Specification project', () => {
     const view = registry.openView('solo');
     const cwd = dirOf(tmp, 'old');
-    writeConfigFile(cwd, { roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }] });
+    writeConfigFile(cwd, { roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }] });
     const { type, config } = bootstrapProject(registry, view, cwd);
     expect(type.entry.slug).toBe('spec');
     expect([...type.capabilities].sort()).toEqual(['briefs', 'entities', 'multi-root', 'pages']);
@@ -289,7 +289,7 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
     const view = registry.openView('solo');
     const cwd = dirOf(tmp, 'onboarded');
     // A file whose onboarding has closed (no field = a project from before onboarding).
-    writeConfigFile(cwd, { projectType: 'spec', roots: [{ id: 'pages', name: 'Pages', dir: 'docs', builtin: true }] });
+    writeConfigFile(cwd, { projectType: 'spec', roots: [{ id: 'pages', name: 'Pages', dir: 'docs', kind: 'pages', builtin: true }] });
     bootstrapProject(registry, view, cwd);
     expect(fs.readFileSync(path.join(cwd, 'docs', 'index.md'), 'utf8')).toBe(SPEC_WELCOME_TEMPLATE);
     // A fresh project (onboarding open) gets no page yet.
@@ -298,7 +298,7 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
     expect(fs.existsSync(path.join(fresh, 'pages', 'index.md'))).toBe(false);
     // A `skill` project's page comes from its own entry, never the Specification's template.
     const skill = dirOf(tmp, 'skill-onboarded');
-    writeConfigFile(skill, { projectType: 'skill', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }] });
+    writeConfigFile(skill, { projectType: 'skill', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }] });
     bootstrapProject(registry, view, skill);
     expect(fs.readdirSync(path.join(skill, 'pages'))).toEqual(['index.md']);
     expect(fs.readFileSync(path.join(skill, 'pages', 'index.md'), 'utf8')).not.toBe(SPEC_WELCOME_TEMPLATE);

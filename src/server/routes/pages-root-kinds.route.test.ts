@@ -19,8 +19,8 @@ import { pagesRouter, type PageRootRuntime } from './pages.js';
 /**
  * 2.1.89 — the root kinds of the window (M02 `m02l13001`, `l13model0`,
  * `m02multidir`, `e16qvg1n`; M62 `fxwttx2v`): the `zapis` flag and the
- * `sources` kind, whose root (dir `.`, only with the `code-root` capability)
- * has a READ-ONLY facade, and whose `text` entries are tree nodes with
+ * `sources` kind, whose root (2.1.169: a `roots[]` entry with `kind: sources`,
+ * admitted by the `code-root` capability) has a READ-ONLY facade, and whose `text` entries are tree nodes with
  * `fileType: 'code'`.
  *
  * The rig is the real L13 build hook over a registry built with the `code-root`
@@ -30,7 +30,11 @@ import { pagesRouter, type PageRootRuntime } from './pages.js';
 
 registerCoreReactions();
 
-const USER_ROOTS: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+/** 2.1.169 (M02 `l13model0`): the code root is a `config.roots[]` entry with `kind: sources` — here id `code` at `.`. */
+const USER_ROOTS: Root[] = [
+  { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+  { id: 'code', name: 'Code', dir: '.', kind: 'sources' },
+];
 const CODE_ROOT = new Set(['code-root']);
 
 const tmpDirs: string[] = [];
@@ -91,7 +95,7 @@ function snapshot(dir: string): Record<string, string> {
 function expectNotWritable(res: request.Response): void {
   expect(res.status).toBe(403);
   expect(res.body.error.code).toBe('ROOT_NOT_WRITABLE');
-  expect(res.body.error.message).toContain("'sources'");
+  expect(res.body.error.message).toContain("'code'");
 }
 
 describe('2.1.89 — `zapis = nie`: the read-only facade (L13 `zapis`, M02 m02multidir)', () => {
@@ -100,7 +104,9 @@ describe('2.1.89 — `zapis = nie`: the read-only facade (L13 `zapis`, M02 m02mu
     for (const decl of Object.values(KIND_DECLARATIONS)) if (decl.kind !== 'sources') expect(decl.flags.zapis, decl.kind).toBe(true);
     const { mounted } = await rig();
     const byId = new Map(mounted.rootRuntimes.map((rt) => [rt.root.id, rt]));
-    expect(byId.get('sources')!.pages.readOnly).toBe(true);
+    expect(byId.get('code')!.kind).toBe('sources');
+    expect(byId.get('code')!.pages.readOnly).toBe(true);
+    expect(byId.has('sources')).toBe(false);
     expect(byId.get('pages')!.pages.readOnly).toBe(false);
     expect(byId.get('skills')!.pages.readOnly).toBe(false);
   });
@@ -112,22 +118,22 @@ describe('2.1.89 — `zapis = nie`: the read-only facade (L13 `zapis`, M02 m02mu
     put(path.join(cwd, 'README.md'), '# Readme\n');
     const before = snapshot(cwd);
 
-    expectNotWritable(await request(app).post('/api/pages/sources').send({ path: 'src/new.ts', content: 'x' }));
-    expectNotWritable(await request(app).post('/api/pages/sources').send({ path: 'NEW.md', content: 'x' }));
+    expectNotWritable(await request(app).post('/api/pages/code').send({ path: 'src/new.ts', content: 'x' }));
+    expectNotWritable(await request(app).post('/api/pages/code').send({ path: 'NEW.md', content: 'x' }));
     expectNotWritable(
-      await request(app).put('/api/pages/sources/src/a.ts').send({ body: 'changed', expectedHash: sha(text) }),
+      await request(app).put('/api/pages/code/src/a.ts').send({ body: 'changed', expectedHash: sha(text) }),
     );
     expectNotWritable(
-      await request(app).put('/api/pages/sources/README.md').send({ body: '# Changed\n', expectedHash: sha('# Readme\n') }),
+      await request(app).put('/api/pages/code/README.md').send({ body: '# Changed\n', expectedHash: sha('# Readme\n') }),
     );
     expectNotWritable(
       await request(app)
-        .patch('/api/pages/sources/src/a.ts')
+        .patch('/api/pages/code/src/a.ts')
         .send({ textEdits: [{ find: '1', replaceWith: '2' }], expectedHash: sha(text) }),
     );
-    expectNotWritable(await request(app).delete(`/api/pages/sources/src/a.ts?expectedHash=${sha(text)}`));
+    expectNotWritable(await request(app).delete(`/api/pages/code/src/a.ts?expectedHash=${sha(text)}`));
     expectNotWritable(
-      await request(app).post('/api/pages/sources/move').send({ from: 'src/a.ts', to: 'src/b.ts', expectedHash: sha(text) }),
+      await request(app).post('/api/pages/code/move').send({ from: 'src/a.ts', to: 'src/b.ts', expectedHash: sha(text) }),
     );
 
     // The file stays unchanged — byte for byte, and nothing was created or removed.
@@ -138,12 +144,12 @@ describe('2.1.89 — `zapis = nie`: the read-only facade (L13 `zapis`, M02 m02mu
     const { cwd, target } = await rig();
     put(path.join(cwd, 'notes.md'), '# Notes\n');
     const before = snapshot(cwd);
-    const sources = target('sources');
+    const sources = target('code');
     const refusals = [
       createPage(sources, { path: 'notes2.md', content: '# N\n' }, 'agent'),
       updatePage(sources, { path: 'notes.md', body: '# Changed\n', expectedHash: sha('# Notes\n') }, 'agent'),
       deletePage(sources, { path: 'notes.md' }, 'agent'),
-      movePage(sources, 'sources', { from: 'notes.md', to: 'moved.md', expectedHash: sha('# Notes\n') }, 'agent'),
+      movePage(sources, 'code', { from: 'notes.md', to: 'moved.md', expectedHash: sha('# Notes\n') }, 'agent'),
     ];
     for (const refusal of refusals) {
       const err = await refusal.then(
@@ -175,7 +181,7 @@ describe('2.1.89 — the `text` format in the tree (M02 e16qvg1n, DTO page-node)
     put(path.join(cwd, 'README.md'), '# Readme\n');
     put(path.join(cwd, 'Makefile'), 'all:\n');
     put(path.join(cwd, 'assets', 'logo.png'), 'png');
-    const res = await request(app).get('/api/pages/sources');
+    const res = await request(app).get('/api/pages/code');
     expect(res.status).toBe(200);
     const files = Object.fromEntries(
       flatten(res.body.tree as PageNode[])
@@ -196,7 +202,7 @@ describe('2.1.89 — the `text` format in the tree (M02 e16qvg1n, DTO page-node)
     put(path.join(cwd, 'src', 'lib', 'x.ts'), 'export {};\n');
     const nodes = [
       ...flatten((await request(app).get('/api/pages/pages')).body.tree as PageNode[]),
-      ...flatten((await request(app).get('/api/pages/sources')).body.tree as PageNode[]),
+      ...flatten((await request(app).get('/api/pages/code')).body.tree as PageNode[]),
     ];
     const types = new Set<string>();
     for (const node of nodes) {

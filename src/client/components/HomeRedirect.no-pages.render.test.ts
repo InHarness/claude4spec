@@ -13,6 +13,8 @@ import type { PageNode } from '../../shared/types.js';
 const h = vi.hoisted(() => ({
   configLoading: false,
   capabilities: [] as string[],
+  // 2.1.169 (M02 `l13model0`): the code root is a `config.roots[]` entry with `kind: sources`.
+  roots: [{ id: 'code', name: 'Code', dir: '.', kind: 'sources' as const }],
   lastPage: null as null | { rootId: string; path: string },
   trees: {} as Record<string, unknown[]>,
   navigations: [] as Array<{ to: string; params: Record<string, string>; replace?: boolean }>,
@@ -25,9 +27,9 @@ vi.mock('@tanstack/react-router', () => ({
   },
 }));
 vi.mock('../hooks/useConfig.js', () => ({
-  useRoots: () => [],
+  useRoots: () => (h.configLoading ? [] : h.roots),
   useConfig: () =>
-    h.configLoading ? { data: undefined, isLoading: true } : { data: { capabilities: h.capabilities, roots: [] }, isLoading: false },
+    h.configLoading ? { data: undefined, isLoading: true } : { data: { capabilities: h.capabilities, roots: h.roots }, isLoading: false },
 }));
 vi.mock('../hooks/useLastPage.js', () => ({ useLastPage: () => [h.lastPage, () => {}] }));
 vi.mock('../hooks/usePages.js', () => ({
@@ -51,7 +53,7 @@ beforeEach(() => {
   h.capabilities = [...HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'codebase')!.capabilities];
   h.configLoading = false;
   h.lastPage = null;
-  h.trees = { sources: CODE_TREE };
+  h.trees = { code: CODE_TREE };
   h.navigations = [];
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -70,13 +72,13 @@ function render() {
 describe('landing in a project without `pages` (2.1.89)', () => {
   it('[ac:ac-landing-w-projekcie-bez-mozliwosci-pa] the landing of a project without `pages` opens the last opened file of a root with a facade — the code root\'s file on the page route, replacing the history entry', () => {
     expect(h.capabilities).not.toContain('pages');
-    h.lastPage = { rootId: 'sources', path: 'src/main.ts' };
+    h.lastPage = { rootId: 'code', path: 'src/main.ts' };
     render();
-    expect(h.navigations).toEqual([{ to: '/space/$rootId/$', params: { rootId: 'sources', _splat: 'src/main.ts' }, replace: true }]);
+    expect(h.navigations).toEqual([{ to: '/space/$rootId/$', params: { rootId: 'code', _splat: 'src/main.ts' }, replace: true }]);
   });
 
   it('[entity:home-redirect-empty-state] state `no-pages`: without `pages` and without a (valid) last opened file the view says `Select a file in the sidebar.` and offers no page creation', () => {
-    for (const last of [null, { rootId: 'sources', path: 'src/gone.ts' }, { rootId: 'pages', path: 'index.md' }]) {
+    for (const last of [null, { rootId: 'code', path: 'src/gone.ts' }, { rootId: 'sources', path: 'src/main.ts' }, { rootId: 'pages', path: 'index.md' }]) {
       h.lastPage = last;
       h.navigations = [];
       render();

@@ -40,7 +40,7 @@ import { DIRECT_FILESYSTEM_DENY_GROUPS } from '../services/agent-tool-posture.js
 import { TURN_ARCHITECTURE } from '../services/agent-execution-scope.js';
 import { hostCapabilityRegistry, projectCapabilitySet, type ProjectCapabilities } from '../project-types/capabilities.js';
 import { contextTypesFor, contextTypeShellRowsFor } from '../services/chat-context.js';
-import { multiRootViolation } from '../project-types/resolve.js';
+import { admittedUserRootKinds } from '../../shared/root-kinds.js';
 
 export interface ConfigRouterDeps {
   cwd: string;
@@ -322,10 +322,23 @@ export function configRouter(deps: ConfigRouterDeps): Router {
     res.json({ cwd, cwdName: path.basename(cwd), c4sVersion: readPackageVersion() });
   });
 
+  /**
+   * readConfig narrowed to the mounted project: 2.1.169 (M01 `m01rootsval` pt 8,
+   * `ac-get-api-config-w-projekcie-typu-codeb`) — `roots` keeps only the kinds
+   * the context's capability set admits, so a type without `pages` never sees
+   * the loader's default base root (neither in GET nor as PATCH's `current`).
+   */
+  const narrowRoots = (c: NormalizedConfig): NormalizedConfig => {
+    if (!deps.capabilities) return c;
+    const admitted = admittedUserRootKinds(deps.capabilities);
+    return { ...c, roots: c.roots.filter((r) => admitted.includes(r.kind)) };
+  };
+  const readProjectConfig = (): NormalizedConfig => narrowRoots(readConfig(cwd));
+
   router.get('/config', (_req, res) => {
     // readConfig per-request: PATCH /config musi byc widoczny w GET bez restartu.
     // Spojne z istniejacym wzorcem SkillResolver (per-query disk read).
-    const c = readConfig(cwd);
+    const c = readProjectConfig();
     const all = fullRegistry();
     res.json(configResponse(c, cwd, skillRegistry, all.inactiveKeys(capabilities), all, capabilities));
   });
@@ -333,7 +346,7 @@ export function configRouter(deps: ConfigRouterDeps): Router {
   router.patch('/config', async (req, res, next) => {
     try {
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const currentConfig = readConfig(cwd);
+      const currentConfig = readProjectConfig();
       // 2.1.21 (M26 `vm9rajvn`): the layer's field tables only — no plugin fields.
       // 2.1.77: narrowed to the project's ACTIVE keys — a key of a capability the
       // project lacks is skipped without an error, its value in the file untouched.
@@ -391,6 +404,10 @@ export function configRouter(deps: ConfigRouterDeps): Router {
         effectiveRoots: deps.effectiveRoots ?? currentConfig.roots,
         touched,
         contextTypes: contextTypesFor(capabilities),
+        // 2.1.169 (M01 `m01rootsval`): the `roots[]` rules bound to capabilities
+        // read the mounted project's set; a rig without one falls back to the
+        // set of the stored config's type.
+        capabilities: deps.capabilities,
       };
 
       // Stage 1 — the wire type of every present key.
@@ -414,15 +431,9 @@ export function configRouter(deps: ConfigRouterDeps): Router {
         }
         values.set(d.key, value);
       }
-      // 2.1.77 (M01 `kt5gesnm`): without `multi-root`, `roots[]` carries only the
-      // base root's entry — any other entry is a validation error.
-      if (values.has('roots')) {
-        const violation = multiRootViolation(
-          (values.get('roots') ?? []) as { id: string; builtin: boolean }[],
-          capabilities,
-        );
-        if (violation) return reject('roots', violation);
-      }
+      // 2.1.169 (M01 `kt5gesnm`, `m01rootsval` pt 11): "without `multi-root` at
+      // most one root of each kind" is the `roots` field's own rule (stage 2,
+      // `parseRootsArray`) — not repeated here.
 
       // Stage 3 — rules across fields, evaluated on the EFFECTIVE post-write config and
       // only when the request touches one of the rule's fields.
@@ -454,7 +465,9 @@ export function configRouter(deps: ConfigRouterDeps): Router {
       // so the rebuild's indexAll() picks it up. Runs on the effective
       // post-write pages root (a roots change in the same atomic body is already
       // persisted in `updated`).
-      if (patch.onboardingCompleted === true) {
+      // 2.1.169 (M01 `nai0sy86`): a project without the `pages` capability (a
+      // codebase: `sources` entries only) has no base root and no welcome page.
+      if (patch.onboardingCompleted === true && updated.roots.some((r) => r.kind === 'pages' && r.builtin)) {
         const pagesDir = builtinRoot(updated.roots).dir;
         deps.onOnboardingCompleted?.(pagesDir);
       }
@@ -473,7 +486,7 @@ export function configRouter(deps: ConfigRouterDeps): Router {
         deps.onContextConfigChanged?.(activationOnly ? { reason: 'activation-changed' } : undefined);
       }
       res.json({
-        ...configResponse(updated, cwd, skillRegistry, inactive, all, capabilities),
+        ...configResponse(narrowRoots(updated), cwd, skillRegistry, inactive, all, capabilities),
         ...(warnings.length > 0 ? { warnings } : {}),
       });
     } catch (err) {

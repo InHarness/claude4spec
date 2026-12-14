@@ -80,7 +80,7 @@ describe.skipIf(!BASE)('settings — Directories and Always excluded (2.1.8)', (
       expect(cfg).not.toHaveProperty(key);
     }
     for (const root of cfg.roots as Array<Record<string, unknown>>) {
-      expect(Object.keys(root).sort()).toEqual(['builtin', 'dir', 'id', 'name']);
+      expect(Object.keys(root).sort()).toEqual(['builtin', 'dir', 'id', 'kind', 'name']);
     }
   });
 

@@ -16,7 +16,7 @@ describe('page route render branch by fileType (2.1.89)', () => {
   afterEach(() => setProjectRegistry(undefined, undefined));
   it('[entity:page-editor] the branch is chosen by fileType: a `.md` of the code root is `code` (not the editor), a `.ts` of a page root is not `code`', () => {
     // A Codebase project: the registry (config) carries the `code-root` capability.
-    setProjectRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], ['code-root']);
+    setProjectRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }], ['code-root']);
     expect(previewFileTypeOf('sources', 'README.md')).toBe('code');
     expect(previewFileTypeOf('sources', 'img/logo.svg')).toBe('html');
     expect(previewFileTypeOf('pages', 'notes.md')).toBe('markdown');

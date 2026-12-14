@@ -61,8 +61,8 @@ describe('M28 2.1.121 — the staging set of the scope "the whole project"', () 
     await git(['init', '-b', 'main'], base);
     await git(['config', 'user.email', 'test@example.com'], base);
     await git(['config', 'user.name', 'Test'], base);
-    writeConfigJson(app, [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
-    writeConfigJson(spec, [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+    writeConfigJson(app, [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
+    writeConfigJson(spec, [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
     write(path.join(app, 'src', 'seed.ts'), 'export {};\n');
     write(path.join(spec, 'pages', 'seed.md'), '# seed\n');
     await git(['add', '-A'], base);
@@ -124,7 +124,7 @@ describe('M28 2.1.121 — the staging set of the scope "the whole project"', () 
       write(path.join(spec, 'pages', 'a.md'), '# a\n');
       write(path.join(spec, '.claude4spec', 'entities', 'tags.json'), '[]\n');
       write(path.join(spec, '.claude4spec', 'plans', 'p.md'), '# plan\n');
-      write(path.join(spec, '.claude4spec', 'config.json'), '{"$schemaVersion":4,"name":"spec","roots":[{"id":"pages","name":"Pages","dir":"pages","builtin":true}],"git":{"x":1}}');
+      write(path.join(spec, '.claude4spec', 'config.json'), '{"$schemaVersion":4,"name":"spec","roots":[{"id":"pages","name":"Pages","dir":"pages","kind":"pages","builtin":true}],"git":{"x":1}}');
 
       const result = await pagesProject.commitOnRelease({ name: 'v1', description: 'first' });
       expect(result?.status).toBe('committed');

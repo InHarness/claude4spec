@@ -8,8 +8,8 @@ import { ApiError } from '../../lib/api-core.js';
  * wired to in `OnboardingPage` (rename route, config re-read, PATCH, router).
  */
 
-const base = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
-const adr = { id: 'adr', name: 'ADRs', dir: 'docs/adr', builtin: false };
+const base = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true };
+const adr = { id: 'adr', name: 'ADRs', dir: 'docs/adr', kind: 'pages' as const, builtin: false };
 
 function config(over: Partial<ConfigResponse> = {}): ConfigResponse {
   return {

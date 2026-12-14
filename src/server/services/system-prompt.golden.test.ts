@@ -25,7 +25,7 @@ import type { Root } from '../../shared/types.js';
  */
 
 function rootAt(dir: string, id = 'pages'): Root {
-  return { id, name: id, dir, builtin: id === 'pages' };
+  return { id, name: id, dir, kind: 'pages', builtin: id === 'pages' };
 }
 
 const emptyHost = { listEntities: () => [] } as unknown as ProjectPluginHost;

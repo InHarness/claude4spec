@@ -36,7 +36,7 @@ import {
  * change "from disk" — through the watcher-driven `m17-capture` subscriber.
  */
 
-const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true }];
 
 interface Rig {
   cwd: string;

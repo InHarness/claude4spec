@@ -77,7 +77,7 @@ describe('tags.json lives in the `entities` root of the project', () => {
     dirs.push(cwd);
     loadOrCreateConfig(cwd);
     const cfg = JSON.parse(fs.readFileSync(configPath(cwd), 'utf8')) as { roots: Array<Record<string, unknown>> };
-    cfg.roots.push({ id: 'adr', name: 'ADRs', dir: 'docs/adr', builtin: false });
+    cfg.roots.push({ id: 'adr', name: 'ADRs', dir: 'docs/adr', kind: 'pages', builtin: false });
     fs.writeFileSync(configPath(cwd), JSON.stringify(cfg, null, 2));
     const registry = new RootRegistry(readConfig(cwd).roots);
     const entitiesRoot = registry.system('entities');

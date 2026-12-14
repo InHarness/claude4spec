@@ -22,7 +22,11 @@ import {
   readBriefInput,
   briefGateLevels,
   briefImplementationRunId,
-  INCOMPLETE_END_NODE,
+  STOPPED_END_NODE,
+  FOLLOW_UP_COMMIT_NODE,
+  FOLLOW_UP_NODE,
+  FOLLOWED_UP_END_NODE,
+  FOLLOWED_UP_END_REASON,
   briefPlanSkeleton,
   describedCommitSubject,
 } from './workflow.js';
@@ -226,26 +230,52 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
     expect(unitsEdges()).toEqual(expect.arrayContaining([{ from: 'fixes', port: 'next', to: 'unitCommit' }]));
   });
 
-  it('[ac:ac-flaga-implemented-postawiona-przez-au] [ac:ac-przebieg-brief-implementation-z-werdy] the commits and end reasons of the description: Audit <run id>, Brief <path> implemented, incomplete', () => {
+  it('[ac:ac-flaga-implemented-postawiona-przez-au] [ac:ac-przebieg-brief-implementation-z-werdy] the commits and end reasons of the description: Audit <run id> <round>, Brief <path> implemented, stopped-at-planner, no end `incomplete`', () => {
     const file = runFile();
-    expect(describedCommitSubject(AUDIT_COMMIT_NODE, file)).toBe(`Audit ${file.id}`);
+    expect(describedCommitSubject(AUDIT_COMMIT_NODE, file, 1)).toBe(`Audit ${file.id} 1`);
     expect(describedCommitSubject('closeCommit', file)).toBe(`Brief ${file.input.path} implemented`);
-    expect(describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === INCOMPLETE_END_NODE)?.node).toMatchObject({ type: 'end', reason: 'incomplete' });
+    expect(describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === STOPPED_END_NODE)?.node).toMatchObject({ type: 'end', reason: 'stopped-at-planner' });
+    expect(describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === 'incomplete')).toBeUndefined();
+    expect(describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === FOLLOWED_UP_END_NODE)?.node).toEqual({ type: 'end', reason: 'followed-up' });
+    expect(FOLLOWED_UP_END_REASON).toBe('followed-up');
+    expect(describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === FOLLOW_UP_NODE)?.node).toMatchObject({ type: 'context-agent', contextType: 'codebase_chat' });
+    expect(describedCommitSubject(FOLLOW_UP_COMMIT_NODE, file)).toBe(`Follow-up brief ${file.id}`);
   });
 
-  it('[ac:ac-pole-decisions-raportu-koncowego-nies] [section:1wchm3xq] report: `decisions` are the deviations of the builder and the fixer; the person\'s answers go to neither', () => {
+  it('[ac:ac-pole-decisions-raportu-koncowego-nies] [section:1wchm3xq] report: `decisions` are the deviations of the builder, the fixer and `remedy`; the person\'s answers go to neither', () => {
     const file = runFile();
     const deviation = { kind: 'drift', description: 'renamed the helper', specProject: 'app-spec', release: '2.1.115', patchPath: 'p.md' };
+    const fixed = { kind: 'missing', description: 'no endpoint in the release', specProject: 'app-spec', release: '2.1.115' };
+    const blocked = { kind: 'blocked', description: 'the lockfile needs a refresh' };
     file.nodes['waves[0]/units[0]/portions[0]/builder'] = { status: 'done', result: { status: 'finished', deviations: [deviation] } };
-    file.nodes['waves[0]/units[0]/fixes[1]/fixer'] = { status: 'done', result: { status: 'finished', deviations: [] } };
-    file.nodes.auditor = { status: 'done', result: { verdict: 'complete', findings: [] } };
+    file.nodes['waves[0]/units[0]/fixes[1]/fixer'] = { status: 'done', result: { status: 'finished', deviations: [fixed] } };
+    file.nodes['audit[0]/auditor'] = { status: 'done', result: { verdict: 'incomplete', findings: ['[r0] the endpoint is missing'] } };
+    file.nodes['audit[1]/remedy'] = { status: 'done', result: { status: 'finished', deviations: [blocked] } };
+    file.nodes['audit[1]/auditor'] = { status: 'done', result: { verdict: 'complete', findings: [] } };
     file.decisions.push({ at: 'waves[0]/units[0]/unitGate', reason: 'gate', question: 'Go on?', answer: 'yes', answeredAt: 'now', answeredBy: 'user' });
-    expect(reportOutputs(BRIEF_IMPLEMENTATION_DESCRIPTION, file)).toEqual({ decisions: [JSON.stringify(deviation)], conflicts: [] });
+    expect(reportOutputs(BRIEF_IMPLEMENTATION_DESCRIPTION, file)).toEqual({
+      decisions: [JSON.stringify(deviation), JSON.stringify(fixed), JSON.stringify(blocked)],
+      conflicts: [],
+    });
+    expect(BRIEF_IMPLEMENTATION_DESCRIPTION.outputs?.decisions).toEqual(
+      expect.arrayContaining(['all.nodes.builder.deviations', 'all.nodes.fixer.deviations', 'all.nodes.remedy.deviations']),
+    );
   });
 
-  it('[section:1wchm3xq] at `incomplete` the auditor\'s findings are the report\'s conflicts', () => {
+  it('[section:1wchm3xq] the description declares no `conflicts`: the auditor\'s findings are not the report\'s conflicts', () => {
     const file = runFile();
-    file.nodes.auditor = { status: 'done', result: { verdict: 'incomplete', findings: ['the endpoint is missing'] } };
-    expect(reportOutputs(BRIEF_IMPLEMENTATION_DESCRIPTION, file)).toEqual({ decisions: [], conflicts: ['the endpoint is missing'] });
+    file.nodes['audit[0]/auditor'] = { status: 'done', result: { verdict: 'incomplete', findings: ['[r0] the endpoint is missing'] } };
+    expect(BRIEF_IMPLEMENTATION_DESCRIPTION.outputs?.conflicts).toBeUndefined();
+    expect(reportOutputs(BRIEF_IMPLEMENTATION_DESCRIPTION, file)).toEqual({ decisions: [], conflicts: [] });
+  });
+
+  it('[ac:ac-kazda-uwaga-audytora-przebiegu-brief] [ac:ac-czerwony-check-calosci-przed-audytem] the auditor\'s prompt: every finding opens with the round, a red check is always `incomplete`', () => {
+    expect(promptOf('auditor')).toContain('Każda uwaga zaczyna się od `[r{{loop.round}}]`.');
+    expect(promptOf('auditor')).toContain('{{nodes.auditChecks.findings}}');
+    expect(promptOf('auditor')).toContain('Czerwony check zawsze daje `incomplete`, a jego błąd jest uwagą.');
+  });
+
+  it('[ac:ac-werdykt-incomplete-audytora-przy-niew] the prompt of `remedy` carries the gaps of the previous audit', () => {
+    expect(promptOf('remedy')).toContain('Braki:\n{{previous.nodes.auditor.findings}}');
   });
 });

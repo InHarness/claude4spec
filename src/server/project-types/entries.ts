@@ -24,7 +24,7 @@ export const WRITING_STYLE_PROMPT_DESCRIPTION =
 
 /** M61 `noxcjuor` — code-snippet `opis-typu-codebase-do-promptu`, verbatim. */
 export const CODEBASE_PROMPT_DESCRIPTION =
-  "This project is a Codebase: its content is one code directory. It has no pages and no entities. Its agent reads the code, its git history, and the released changes of the specification projects it declares, and answers; it changes no code. It may write a package of this project's own skills, and it turns a request for a code-only change into a brief. Briefs live in this project; code changes come only from a brief implementation a person starts, which commits step by step on the current branch. Releases of this project carry the code.";
+  "This project is a Codebase: its content is one or more code roots. It has no pages and no entities. Its agent reads the code, its git history, and the released changes of the specification projects it declares, and answers; it changes no code. It may write a package of this project's own skills, and it turns a request for a code-only change into a brief. Briefs live in this project; code changes come only from a brief implementation a person starts, which commits step by step on the current branch. Releases of this project carry the code.";
 
 /** M69 `z9pcgm2n` — code-snippet `opis-typu-workflow-do-promptu`, verbatim. */
 export const WORKFLOW_PROMPT_DESCRIPTION =
@@ -191,17 +191,18 @@ export const WRITING_STYLE_PROJECT_TYPE: ProjectTypeEntry = {
  * 2.1.103 (`ed29txvc`): two capabilities — `code-root` (M62) and `code-write`
  * (M65, brief implementation), the latter depending on the former.
  * 2.1.121 (`ed29txvc`): `briefs` (M21) — briefs live in the Codebase project.
+ * 2.1.169 (`ed29txvc`, `lirtv2ee`): `multi-root` (M01) — one or more code roots.
  */
 export const CODEBASE_PROJECT_TYPE: ProjectTypeEntry = {
   slug: 'codebase',
   name: 'Codebase',
   description:
-    'Browse a code directory, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
+    'Browse one or more code directories, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
   position: 20,
   icon: 'Code',
   railLabel: 'Code',
   promptDescription: CODEBASE_PROMPT_DESCRIPTION,
-  capabilities: ['code-root', 'code-write', 'briefs'],
+  capabilities: ['code-root', 'code-write', 'briefs', 'multi-root'],
   onboarding: PROJECT_TYPE_ONBOARDING.codebase ?? null,
   starterContent: null,
 };

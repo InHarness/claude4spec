@@ -65,12 +65,12 @@ describe('2.1.8 — L13: per-file behaviour is gated by kind or kind flag', () =
   it('[ac:ac-kazde-zachowanie-per-katalog-jest-bramko] gating follows the kind and its flags — never a directory or an identifier', () => {
     // Behaviour: rename the base root's id and dir — every gate answers the same.
     const conventional = new RootRegistry([
-      { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-      { id: 'adr', name: 'ADRs', dir: 'docs/adr', builtin: false },
+      { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+      { id: 'adr', name: 'ADRs', dir: 'docs/adr', kind: 'pages', builtin: false },
     ]);
     const renamedUserRoots = [
-      { id: 'docs', name: 'Docs', dir: 'manual', builtin: true },
-      { id: 'adr', name: 'ADRs', dir: 'docs/adr', builtin: false },
+      { id: 'docs', name: 'Docs', dir: 'manual', kind: 'pages' as const, builtin: true },
+      { id: 'adr', name: 'ADRs', dir: 'docs/adr', kind: 'pages' as const, builtin: false },
     ];
     const renamed = new RootRegistry(renamedUserRoots);
     const shape = (reg: RootRegistry) => ({

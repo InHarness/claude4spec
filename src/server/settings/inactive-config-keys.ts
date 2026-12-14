@@ -1,4 +1,4 @@
-import { setInactiveConfigPaths, setRegisteredConfigPaths } from '../config.js';
+import { setInactiveConfigPaths, setProjectTypeCapabilities, setRegisteredConfigPaths } from '../config.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
 import { fieldPath } from './field-registry.js';
@@ -22,6 +22,12 @@ import { STATIC_FIELD_REGISTRY } from './registry.js';
  */
 export function installInactiveConfigKeys(): void {
   setRegisteredConfigPaths(STATIC_FIELD_REGISTRY.list().map((d) => fieldPath(d)));
+  // 2.1.169 (M01 `m01rootsval` pts 5, 8, 10, 11): the `roots[]` rules bound to
+  // the capabilities of the project's type — an unknown type leaves them unknown.
+  setProjectTypeCapabilities((projectType) => {
+    const entry = hostProjectTypeRegistry().get(projectType);
+    return entry ? projectCapabilitySet(entry.capabilities) : undefined;
+  });
   const cache = new Map<string, readonly (readonly string[])[]>();
   setInactiveConfigPaths((projectType) => {
     const hit = cache.get(projectType);

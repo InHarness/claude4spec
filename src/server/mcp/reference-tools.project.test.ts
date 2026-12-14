@@ -257,7 +257,7 @@ describe('reference-tools — `project` on the page reads (M43 r7tzdg5b, 2.1.167
         path.join(dir, 'pages', 'big.md'),
         ['cccc0001', 'cccc0002', 'cccc0003'].map((a) => `<!-- anchor: ${a} -->\n## ${a}\n\n${body}\n`).join('\n'),
       );
-      const root: Root = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
+      const root: Root = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true };
       const pages = new PageSource(dir, [root]);
       const roots = new RootSet([root]);
       const realCore: Core = {

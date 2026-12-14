@@ -4,7 +4,7 @@ import { useRenameRoot } from '../../hooks/useConfig.js';
 import { ApiError } from '../../lib/api.js';
 import { toast } from '../../ui/events.js';
 import type { Root } from '../../../shared/types.js';
-import { isSystemRootId } from '../../../shared/root-kinds.js';
+import { CODE_ROOT_CAPABILITY_NAME, admittedUserRootKinds, isSystemRootId, type UserRootKind } from '../../../shared/root-kinds.js';
 import { ElementField, Feedback, PathControl, inputStyle } from '../settings/controls.js';
 import type { ElementContext, SettingsElementDecl } from '../settings/registry.js';
 import { FIXED_TARGETS, isPathSafeRelative, rootsOverlap } from './dirOverlap.js';
@@ -40,12 +40,53 @@ function dirError(root: Root, roots: Root[]): string | null {
 }
 
 /**
+ * 2.1.169 (M01 `nai0sy86`, `m01rootsval` pt 8, 5) — the entry a new row adds:
+ * its `kind` is the user-root kind the project's capabilities admit — `pages`
+ * when the project has `pages`, otherwise `sources` (`code-root`). Only a
+ * `pages` entry carries `builtin` (`false` for an added root); a `sources`
+ * entry is `{ id, name, dir, kind }` and nothing else.
+ */
+export function newRootEntry(
+  id: string,
+  name: string,
+  dir: string,
+  capabilities: readonly string[] | undefined,
+  chosenKind?: UserRootKind,
+): Root {
+  const admitted = admittedUserRootKindsOf(capabilities);
+  const kind =
+    chosenKind && admitted.includes(chosenKind)
+      ? chosenKind
+      : admitted.includes('pages')
+        ? 'pages'
+        : (admitted[0] ?? 'pages');
+  return kind === 'pages' ? { id, name, dir, kind, builtin: false } : { id, name, dir, kind };
+}
+
+/** The user-root kinds the project's capabilities admit (M01 `m01rootsval` pt 8). */
+export function admittedUserRootKindsOf(capabilities: readonly string[] | undefined): UserRootKind[] {
+  return admittedUserRootKinds(capabilities ? new Set(capabilities) : undefined);
+}
+
+/**
+ * 2.1.169 (M01 `m26stsec`, `m01rootsval` pt 10): whether the row of `root` has
+ * no remove button — the base root (`builtin`), and the last `sources` root of
+ * a project with the `code-root` capability.
+ */
+export function isRootUnremovable(root: Root, roots: readonly Root[], capabilities: readonly string[] | undefined): boolean {
+  if (root.builtin) return true;
+  if (root.kind !== 'sources') return false;
+  if (!(capabilities ?? []).includes(CODE_ROOT_CAPABILITY_NAME)) return false;
+  return roots.filter((r) => r.kind === 'sources').length <= 1;
+}
+
+/**
  * 0.2.113 — the Roots element of the Directories card (§6.2 / §6.3).
  *
  * Each row — the base root (`builtin`) included — edits two things: the label
  * (`name`) and the directory (`dir`, chosen with the `directory-browse` picker,
  * not typed). Neither ever changes `id`. `builtin` has no control: the row sends
- * it back unchanged — a root record is exactly `{ id, name, dir, builtin }`, and
+ * it back unchanged (with its `kind`) — a root record is exactly `{ id, name, dir, kind, builtin }`, and
  * it is complete or it is invalid. The system roots are not listed: they are
  * fixed in code and have no configuration.
  *
@@ -62,6 +103,15 @@ export function RootsElement({ config, draft }: ElementContext & { decl: Setting
   const [renameError, setRenameError] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [newDir, setNewDir] = useState('');
+  // 2.1.169 (M01 `m26stsec`): the kind of the added root, chosen among the kinds
+  // the project admits; with one admitted kind there is no choice to make.
+  const admittedKinds = admittedUserRootKindsOf(config.capabilities);
+  const [newKind, setNewKind] = useState<UserRootKind | null>(null);
+  const effectiveNewKind: UserRootKind | undefined =
+    newKind && admittedKinds.includes(newKind) ? newKind : undefined;
+  const selectedNewKind = (effectiveNewKind ?? (admittedKinds.includes('pages') ? 'pages' : admittedKinds[0])) as
+    | UserRootKind
+    | undefined;
   const [addError, setAddError] = useState<{ name?: string; dir?: string }>({});
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
 
@@ -92,9 +142,10 @@ export function RootsElement({ config, draft }: ElementContext & { decl: Setting
     else if (roots.some((r) => r.id === id)) errors.name = `A root with the id '${id}' already exists.`;
     else if (isSystemRootId(id)) errors.name = `The id '${id}' is reserved for a system root.`;
     const dir = newDir.trim() || id;
-    // 2.1.8: a new root is `builtin: false` and nothing else — it gets the full
-    // lifecycle of kind `pages` (releases, section index, references, anchors).
-    const candidate: Root = { id, name, dir, builtin: false };
+    // 2.1.169 (M01 `nai0sy86`): the entry names its `kind` — never defaulted on
+    // the server — and that kind is one the project's type admits: `pages`
+    // (with `builtin: false`) in a project with `pages`, else `sources`.
+    const candidate = newRootEntry(id, name, dir, config.capabilities, effectiveNewKind);
     if (!errors.name) {
       const e = dirError(candidate, [...roots, candidate]);
       if (e) errors.dir = e;
@@ -160,6 +211,9 @@ export function RootsElement({ config, draft }: ElementContext & { decl: Setting
                 <span className="text-[10.5px] font-mono" style={{ color: 'var(--c-subtle)' }}>
                   {root.id}
                 </span>
+                <span className="text-[10.5px]" data-root-kind={root.kind} style={{ color: 'var(--c-muted)' }}>
+                  {root.kind}
+                </span>
                 {root.builtin ? (
                   <span
                     className="rounded px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide"
@@ -185,7 +239,7 @@ export function RootsElement({ config, draft }: ElementContext & { decl: Setting
                     Change root ID
                   </button>
                 ) : null}
-                {!root.builtin && confirmRemoveId !== root.id ? (
+                {!isRootUnremovable(root, roots, config.capabilities) && confirmRemoveId !== root.id ? (
                   <button
                     type="button"
                     onClick={() => setConfirmRemoveId(root.id)}
@@ -264,7 +318,7 @@ export function RootsElement({ config, draft }: ElementContext & { decl: Setting
       })}
 
       <div className="flex flex-col gap-3 rounded-md p-3" style={{ border: '1px dashed var(--c-hair)' }}>
-        <ElementField label="Add page root — label" error={addError.name ?? null}>
+        <ElementField label="Add root — label" error={addError.name ?? null}>
           <input
             type="text"
             value={newName}
@@ -286,6 +340,23 @@ export function RootsElement({ config, draft }: ElementContext & { decl: Setting
         <ElementField label="Directory (optional — defaults to the label's slug)" error={addError.dir ?? null}>
           <PathControl value={newDir} set={setNewDir} disabled={false} label="Directory" readOnlyText />
         </ElementField>
+        {admittedKinds.length > 1 ? (
+          <ElementField label="Kind">
+            <select
+              aria-label="Root kind"
+              value={selectedNewKind}
+              onChange={(e) => setNewKind(e.target.value as UserRootKind)}
+              className="w-full rounded-md px-3 py-1.5 text-[13px]"
+              style={inputStyle}
+            >
+              {admittedKinds.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+          </ElementField>
+        ) : null}
         <div className="flex justify-end">
           <button
             type="button"

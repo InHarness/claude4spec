@@ -7,8 +7,9 @@
  * identifier: the base root is recognised by `builtin`, a system root by `kind`.
  *
  * Two sources feed the registry:
- *  - USER roots come from `config.json` → `roots[]`. They are always of kind
- *    `pages` and carry exactly four fields `{ id, name, dir, builtin }`.
+ *  - USER roots come from `config.json` → `roots[]`. 2.1.169: each entry names
+ *    its kind in the mandatory `kind` field (`pages` or `sources`, see
+ *    {@link UserRootKind}); a `pages` entry also carries `builtin`.
  *  - SYSTEM roots are registered here in code, one per kind whose declaration
  *    has `source: 'code'`, with a fixed directory `.claude4spec/<kind>`. They
  *    are never written to `config.json` and their directories cannot be moved.
@@ -45,8 +46,65 @@ export type RootKind =
   | 'workflow-runs'
   | 'workflow';
 
-/** The kind every `config.roots[]` entry has. */
+/** The kind of the base root and of every page root of `config.roots[]`. */
 export const PAGES_KIND = 'pages' as const;
+
+/**
+ * 2.1.169 (M01 `nai0sy86`, `m01rootsval` pt 8) — the kinds a `config.roots[]`
+ * entry may carry in its mandatory `kind` field: the dynamic kinds (source
+ * „konfiguracja”) — `pages` (M02) and `sources` (M62). Each is admitted by one
+ * capability of the project's type: `pages` by `pages`, `sources` by
+ * `code-root`. Any other kind, a code-source one included, is refused.
+ */
+export type UserRootKind = 'pages' | 'sources';
+
+/** The capability admitting each user-root kind (M01 `m01rootsval` pt 8). */
+export const USER_ROOT_KIND_CAPABILITY: Readonly<Record<UserRootKind, string>> = {
+  pages: 'pages',
+  sources: 'code-root',
+};
+
+/** The user-root kinds, in declaration order. */
+export const USER_ROOT_KINDS: readonly UserRootKind[] = Object.keys(USER_ROOT_KIND_CAPABILITY) as UserRootKind[];
+
+export function isUserRootKind(kind: unknown): kind is UserRootKind {
+  return typeof kind === 'string' && (USER_ROOT_KINDS as readonly string[]).includes(kind);
+}
+
+/**
+ * The user-root kinds a project whose type carries `capabilities` admits;
+ * `undefined` (capabilities unknown) admits every user-root kind.
+ */
+export function admittedUserRootKinds(capabilities: ReadonlySet<string> | undefined): UserRootKind[] {
+  return USER_ROOT_KINDS.filter((k) => capabilities === undefined || capabilities.has(USER_ROOT_KIND_CAPABILITY[k]));
+}
+
+/** The `multi-root` capability (M01 `9t587fj1`) — lifts the one-root-per-kind rule. */
+export const MULTI_ROOT_CAPABILITY_NAME = 'multi-root' as const;
+
+/**
+ * M01 `kt5gesnm`, `m01rootsval` pt 11 (`roots[]`): without `multi-root` the
+ * array carries at most one root of each kind — every further entry of the
+ * same kind is an error. `null` = valid. The ONE implementation of the rule:
+ * the config validator (`parseRootsArray`), the bootstrap and the context build
+ * all ask it.
+ */
+export function multiRootViolation(
+  roots: readonly { id: string; kind: string }[],
+  capabilities: ReadonlySet<string>,
+): string | null {
+  if (capabilities.has(MULTI_ROOT_CAPABILITY_NAME)) return null;
+  const seen = new Set<string>();
+  const extra: { id: string; kind: string }[] = [];
+  for (const r of roots) {
+    if (seen.has(r.kind)) extra.push(r);
+    seen.add(r.kind);
+  }
+  if (extra.length === 0) return null;
+  return `roots[] may carry at most one root of each kind in a project without the "${MULTI_ROOT_CAPABILITY_NAME}" capability (extra: ${extra
+    .map((r) => `"${r.id}" (${r.kind})`)
+    .join(', ')})`;
+}
 
 /**
  * 2.1.89 — the name of M62's capability (`code-root`), kept in one place: the
@@ -81,8 +139,9 @@ const WORKFLOW_DESCRIPTION_FILE = 'workflow.json';
 /**
  * A kind whose single root is registered in code (`source: 'code'`). The list
  * of such kinds is {@link SYSTEM_ROOT_KINDS}, derived from the declarations.
+ * 2.1.169: every kind outside the user-root kinds (`pages`, `sources`).
  */
-export type SystemRootKind = Exclude<RootKind, typeof PAGES_KIND>;
+export type SystemRootKind = Exclude<RootKind, UserRootKind>;
 
 /** A registry entry. For a system root `id === kind`. */
 export interface RegistryRoot {
@@ -416,9 +475,11 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     flags: { release: false, references: true, agentDirectFs: true, zapis: true },
     reactions: ['m17-capture'],
   },
-  // M62 (fxwttx2v) — one root, reserved id `sources`, dir `.` (the whole project
-  // directory), only with the `code-root` capability. One `Code` accordion with
-  // the tree. Images are raw (the raw preview), everything else is text (the
+  // M62 (fxwttx2v) — 2.1.169: a kind with the source „konfiguracja” — N user
+  // roots, the `config.roots[]` entries with `kind: sources` (`id`, `name`,
+  // `dir`, `kind`); no reserved id, no fixed dir (`.` is admissible). The kind
+  // is admitted by the `code-root` capability (`USER_ROOT_KIND_CAPABILITY`).
+  // One accordion per root, labelled with the entry's `name`. Images are raw (the raw preview), everything else is text (the
   // code preview); both on the version track `HEAD` (2.1.121). Flags: `release`
   // tak (2.1.121 — the code files are content of the project's releases and of
   // a shadow acceptance, so the root is in the release commit's staging set,
@@ -428,10 +489,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
   // implementor adds the base one.
   sources: {
     kind: 'sources',
-    source: 'code',
-    dir: '.',
-    name: 'Code',
-    capability: CODE_ROOT_CAPABILITY_NAME,
+    source: 'config',
     sidebar: 'accordion',
     fileMap: [
       { pattern: '**/*.{png,jpg,jpeg,gif,webp,ico,svg}', format: 'raw', track: 'HEAD' },
@@ -548,18 +606,34 @@ export function codeRootsFor(capabilities: ReadonlySet<string> | undefined): Reg
   }).map(codeRootOf);
 }
 
+/** A `config.roots[]` entry as the registry reads it: its kind comes from its own `kind` field. */
+export interface UserRootEntry {
+  id: string;
+  name: string;
+  dir: string;
+  kind: UserRootKind;
+  builtin?: boolean;
+}
+
 /**
- * The registry list: the user roots (always kind `pages`, `roots[]` order),
- * then the code-source roots — {@link SYSTEM_ROOTS}, plus the capability-gated
- * ones when the project's `capabilities` are given. Shared by the server's
- * `RootRegistry` and the client.
+ * The registry list: the user roots (`roots[]` order), each of the kind its
+ * entry's `kind` field names — never inferred from its `id` or `dir` (2.1.169,
+ * M02 `l13model0`); `builtin` only on a `pages` root. Then the code-source
+ * roots — {@link SYSTEM_ROOTS}, plus the capability-gated ones when the
+ * project's `capabilities` are given. Shared by the server's `RootRegistry` and
+ * the client.
  */
-export function registryList(
-  userRoots: ReadonlyArray<{ id: string; name: string; dir: string; builtin: boolean }>,
-  capabilities?: ReadonlySet<string>,
-): RegistryRoot[] {
+export function registryList(userRoots: ReadonlyArray<UserRootEntry>, capabilities?: ReadonlySet<string>): RegistryRoot[] {
   return [
-    ...userRoots.map((r) => ({ id: r.id, name: r.name, dir: r.dir, kind: PAGES_KIND, builtin: r.builtin }) as RegistryRoot),
+    ...userRoots.map(
+      (r): RegistryRoot => ({
+        id: r.id,
+        name: r.name,
+        dir: r.dir,
+        kind: r.kind,
+        builtin: r.kind === PAGES_KIND && r.builtin === true,
+      }),
+    ),
     ...(capabilities ? codeRootsFor(capabilities) : SYSTEM_ROOTS),
   ];
 }
@@ -568,7 +642,7 @@ export function registryList(
  * The dirs of every registry root whose kind has `agentDirectFs = false` — the
  * agent's implicit deny-set, cwd-relative (Settings → Agent "Always excluded").
  */
-export function agentDeniedDirs(userRoots: ReadonlyArray<{ id: string; name: string; dir: string; builtin: boolean }>): string[] {
+export function agentDeniedDirs(userRoots: ReadonlyArray<UserRootEntry>): string[] {
   return registryList(userRoots)
     .filter((r) => !KIND_DECLARATIONS[r.kind].flags.agentDirectFs)
     .map((r) => r.dir);
@@ -602,13 +676,13 @@ export function isSystemRootId(id: string): boolean {
 /**
  * The kind of the root registered under `rootId` in the registry of a project
  * with these user roots and `capabilities` — the same list the server's
- * `RootRegistry` holds ({@link registryList}): a user root is `pages` (it wins
- * over a code root of the same id, as the user roots come first), a code root
- * its kind; `undefined` for an id the registry does not hold.
+ * `RootRegistry` holds ({@link registryList}): a user root is of its entry's
+ * `kind` (it wins over a code root of the same id, as the user roots come
+ * first), a code root its kind; `undefined` for an id the registry does not hold.
  */
 export function registryRootKindOf(
   rootId: string,
-  userRoots: ReadonlyArray<{ id: string; name: string; dir: string; builtin: boolean }>,
+  userRoots: ReadonlyArray<UserRootEntry>,
   capabilities?: ReadonlySet<string>,
 ): RootKind | undefined {
   return registryList(userRoots, capabilities).find((r) => r.id === rootId)?.kind;

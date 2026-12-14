@@ -730,8 +730,8 @@ describe('a page is written by an operation, not by a file tool', () => {
       const scope = resolveAgentExecutionScope({ capabilities: undefined,
         cwd,
         roots: [
-          { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-          { id: 'guides', name: 'Guides', dir: 'docs/guides', builtin: false },
+          { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+          { id: 'guides', name: 'Guides', dir: 'docs/guides', kind: 'pages', builtin: false },
         ] as never,
       });
 

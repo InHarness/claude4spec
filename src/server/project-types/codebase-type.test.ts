@@ -59,7 +59,7 @@ vi.mock('../routes/agent-turn.js', async (importOriginal) => {
  * request for a code-only change, and its releases carry the code).
  */
 const SNIPPET =
-  "This project is a Codebase: its content is one code directory. It has no pages and no entities. Its agent reads the code, its git history, and the released changes of the specification projects it declares, and answers; it changes no code. It may write a package of this project's own skills, and it turns a request for a code-only change into a brief. Briefs live in this project; code changes come only from a brief implementation a person starts, which commits step by step on the current branch. Releases of this project carry the code.";
+  "This project is a Codebase: its content is one or more code roots. It has no pages and no entities. Its agent reads the code, its git history, and the released changes of the specification projects it declares, and answers; it changes no code. It may write a package of this project's own skills, and it turns a request for a code-only change into a brief. Briefs live in this project; code changes come only from a brief implementation a person starts, which commits step by step on the current branch. Releases of this project carry the code.";
 
 const codebaseCaps = () => new Set(CODEBASE_PROJECT_TYPE.capabilities);
 
@@ -70,12 +70,12 @@ describe('M61 — the Codebase type entry (2.1.89)', () => {
     expect(entry.slug).toBe('codebase');
     expect(entry.name).toBe('Codebase');
     expect(entry.description).toBe(
-      'Browse a code directory, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
+      'Browse one or more code directories, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
     );
     expect(entry.position).toBe(20);
     expect(entry.icon).toBe('Code');
     expect(entry.railLabel).toBe('Code');
-    expect(entry.capabilities).toEqual(['code-root', 'code-write', 'briefs']);
+    expect(entry.capabilities).toEqual(['code-root', 'code-write', 'briefs', 'multi-root']);
     expect(entry.capabilities).not.toContain('pages');
     expect(entry.onboarding).toBeNull();
     expect(entry.starterContent).toBeNull();
@@ -87,6 +87,13 @@ describe('M61 — the Codebase type entry (2.1.89)', () => {
     // 2.1.121: `briefs` (owner M21) depends on nothing, so a type without `pages` may carry it.
     expect(hostCapabilityRegistry().get('briefs')).toEqual({ name: 'briefs', owner: 'M21', dependsOn: [] });
     expect(() => hostCapabilityRegistry().assertTypeCapabilities('codebase', entry.capabilities)).not.toThrow();
+  });
+
+  it('[ac:ac-typ-codebase-ma-w-swoim-zestawie-mozl] the `codebase` type carries `multi-root` in its capability set, and `multi-root` (M01) depends on nothing', () => {
+    const entry = hostProjectTypeRegistry().get('codebase')!;
+    expect(entry.capabilities).toContain('multi-root');
+    expect(entry.capabilities).not.toContain('pages');
+    expect(hostCapabilityRegistry().get('multi-root')).toEqual({ name: 'multi-root', owner: 'M01', dependsOn: [] });
   });
 
   it('[ac:ac-typ-codebase-stoi-na-liscie-typow-pro] the `codebase` type stands on the project-type list directly after `spec` — in the registry and in GET /api/workspace/project-types (2.1.150)', async () => {
@@ -105,7 +112,7 @@ describe('M61 — the Codebase type entry (2.1.89)', () => {
       slug: 'codebase',
       name: 'Codebase',
       description:
-        'Browse a code directory, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
+        'Browse one or more code directories, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
       icon: 'Code',
       railLabel: 'Code',
     });
@@ -134,7 +141,8 @@ describe('M61 — activation of a Codebase project (2.1.89)', () => {
     expect(result.type.capabilities.has('pages')).toBe(false);
     const raw = JSON.parse(fs.readFileSync(path.join(cwd, '.claude4spec', 'config.json'), 'utf8')) as Record<string, unknown>;
     expect(raw.projectType).toBe('codebase');
-    expect('roots' in raw).toBe(false);
+    // 2.1.169 (M01 `v878dqht`): the bootstrap set carries the code root on the project directory.
+    expect(raw.roots).toEqual([{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }]);
     expect(noPageWritten()).toBe(true);
 
     // Step 6 runs when onboarding closes: wired as project-context.ts wires it.
@@ -161,6 +169,44 @@ describe('M61 — activation of a Codebase project (2.1.89)', () => {
     // Contrast: the same step for a type with starter content (spec) writes its page.
     writeStarterContent(cwd, 'pages', hostProjectTypeRegistry().get('spec')!);
     expect(fs.existsSync(path.join(cwd, 'pages', 'index.md'))).toBe(true);
+  });
+
+  it('[ac:ac-w-projekcie-typu-codebase-zmiana-dir] in a codebase project, changing the `code` root dir from `.` to `api` and then adding the code root `frontend` gives a config with two `kind: sources` roots', async () => {
+    fs.mkdirSync(path.join(cwd, 'api'), { recursive: true });
+    fs.mkdirSync(path.join(cwd, 'frontend'), { recursive: true });
+    const registry = new WorkspaceRegistry(dir);
+    const ws = registry.selectOrCreate({ name: 'default' });
+    const result = activateProjectDir(registry, ws, cwd, { inputType: 'codebase' });
+    const app = express()
+      .use(express.json())
+      .use(
+        configRouter({
+          cwd,
+          skillRegistry: { isSelectable: () => true, unselectableReason: () => '' } as unknown as SkillRegistry,
+          capabilities: result.type.capabilities,
+        }),
+      );
+    const moved = await request(app)
+      .patch('/config')
+      .send({ roots: [{ id: 'code', name: 'Code', dir: 'api', kind: 'sources' }] });
+    expect(moved.status).toBe(200);
+    const added = await request(app)
+      .patch('/config')
+      .send({
+        roots: [
+          { id: 'code', name: 'Code', dir: 'api', kind: 'sources' },
+          { id: 'frontend', name: 'Frontend', dir: 'frontend', kind: 'sources' },
+        ],
+      });
+    expect(added.status).toBe(200);
+    const raw = JSON.parse(fs.readFileSync(path.join(cwd, '.claude4spec', 'config.json'), 'utf8')) as {
+      roots: Array<Record<string, unknown>>;
+    };
+    expect(raw.roots).toEqual([
+      { id: 'code', name: 'Code', dir: 'api', kind: 'sources' },
+      { id: 'frontend', name: 'Frontend', dir: 'frontend', kind: 'sources' },
+    ]);
+    expect(raw.roots.every((r) => r.kind === 'sources')).toBe(true);
   });
 
   /** No page file anywhere in the directory (the bootstrap set — `.claude4spec/`, `.gitignore` — is not a page). */

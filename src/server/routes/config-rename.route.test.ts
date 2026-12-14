@@ -5,6 +5,7 @@ import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import { builtinPagesRoot, configPath, readConfig, type Config } from '../config.js';
+import { sourceNameFor } from '../fs/sources.js';
 import { configRouter } from './config.js';
 import { rootRenameRouter, rootRenameLock } from './config-rename.js';
 import { RootRegistry } from '../roots/registry.js';
@@ -40,7 +41,7 @@ vi.mock('@inharness-ai/agent-adapters', async (importOriginal) => {
 describe('POST /config/roots/:rootId/rename (0.2.101)', () => {
   let dir: string;
 
-  const userRoot = (id: string): Root => ({ id, name: id, dir: id, builtin: false });
+  const userRoot = (id: string): Root => ({ id, name: id, dir: id, kind: 'pages', builtin: false });
 
   function write(cfg: Partial<Config>): void {
     const file = configPath(dir);
@@ -85,12 +86,14 @@ describe('POST /config/roots/:rootId/rename (0.2.101)', () => {
       previousRootId: 'adr',
       dir: 'adr', // identity and location are independent — the dir does NOT move
       name: 'adr',
+      kind: 'pages',
       builtin: false,
       alreadyApplied: false,
     });
-    // RenameRootResponse: exactly these seven fields (2.1.8: no `relinkedRoots`).
+    // RenameRootResponse of a page root: exactly these eight fields (2.1.8: no
+    // `relinkedRoots`; 2.1.169: `kind`).
     expect(Object.keys(res.body).sort()).toEqual(
-      ['alreadyApplied', 'builtin', 'configHash', 'dir', 'name', 'previousRootId', 'rootId'],
+      ['alreadyApplied', 'builtin', 'configHash', 'dir', 'kind', 'name', 'previousRootId', 'rootId'],
     );
     expect(res.body.configHash).toMatch(/^[0-9a-f]{64}$/);
 
@@ -327,6 +330,54 @@ describe('POST /config/roots/:rootId/rename (0.2.101)', () => {
     const pages = new PagesService(dir, space.dir, space.id);
     expect(pages.rootId).toBe('docs');
     expect((await pages.read('hello.md')).body).toContain('# Hello');
+  });
+
+  /**
+   * 2.1.169 (M01 `t4rxgh31`, `ji0jl3xo`): a code root goes through the same
+   * path — no `builtin`, no index rebuild; the remount under the new id and
+   * the transition record are the whole of it.
+   */
+  it('[ac:ac-po-przemianowaniu-korzenia-kodu-api-n] after renaming the code root `api` to `backend` its files answer under rootId `backend`', async () => {
+    const codeRoot: Root = { id: 'api', name: 'API', dir: 'api', kind: 'sources' };
+    write({ projectType: 'codebase', roots: [codeRoot] } as Partial<Config>);
+    fs.mkdirSync(path.join(dir, 'api', 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'api', 'src', 'main.ts'), 'export {};\n');
+
+    const res = await request(app())
+      .post('/config/roots/api/rename')
+      .send({ newId: 'backend', expectedConfigHash: await currentHash() });
+    expect(res.status).toBe(200);
+    // [entity:rename-root-response] a code root: `kind` unchanged, no `builtin`.
+    expect(res.body).toMatchObject({
+      rootId: 'backend',
+      previousRootId: 'api',
+      dir: 'api',
+      name: 'API',
+      kind: 'sources',
+      alreadyApplied: false,
+    });
+    expect('builtin' in res.body).toBe(false);
+    expect(readConfig(dir).roots).toEqual([{ ...codeRoot, id: 'backend' }]);
+    expect(readRootRenames(dir).transitions).toEqual([expect.objectContaining({ from: 'api', to: 'backend' })]);
+    expect(renamed.at(-1)).toEqual(['api', 'backend']);
+
+    // The registry the successor context mounts from: the code root's files
+    // answer under `backend` (source `sources:backend`) over the same dir, and
+    // nothing answers under `api` any more.
+    const registry = new RootRegistry(readConfig(dir).roots);
+    const backend = registry.get('backend')!;
+    expect(backend).toMatchObject({ id: 'backend', dir: 'api', kind: 'sources' });
+    expect(sourceNameFor(backend)).toBe('sources:backend');
+    expect(registry.get('api')).toBeUndefined();
+    expect(fs.existsSync(path.join(dir, backend.dir, 'src', 'main.ts'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'backend'))).toBe(false);
+
+    // Replay answers from the transition record, kind included.
+    const replay = await request(app())
+      .post('/config/roots/api/rename')
+      .send({ newId: 'backend', expectedConfigHash: await currentHash() });
+    expect(replay.body).toMatchObject({ rootId: 'backend', kind: 'sources', alreadyApplied: true });
+    expect('builtin' in replay.body).toBe(false);
   });
 
   it('[ac:ac-przemianowanie-przestrzeni-zostawia-j] a rename leaves the directory alone — files lie exactly where they lay', async () => {

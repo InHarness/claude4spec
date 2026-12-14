@@ -23,8 +23,8 @@ afterEach(() => {
 });
 
 const user = [
-  { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-  { id: 'adr', name: 'ADRs', dir: 'docs/adr', builtin: false },
+  { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true },
+  { id: 'adr', name: 'ADRs', dir: 'docs/adr', kind: 'pages' as const, builtin: false },
 ];
 
 /** 2.1.8 — the root registry: user roots (kind `pages`) + five system roots in code. */
@@ -116,7 +116,7 @@ describe('root kinds', () => {
   });
 
   it('the `entities` system root is a registry entry from code: id = kind, fixed .claude4spec/entities, hidden, reserved id, found by kind even when the base root is renamed (M02 l13model0)', () => {
-    const renamed = new RootRegistry([{ id: 'docs', name: 'Docs', dir: '.', builtin: true }]);
+    const renamed = new RootRegistry([{ id: 'docs', name: 'Docs', dir: '.', kind: 'pages', builtin: true }]);
     const entities = renamed.system('entities');
     expect(entities).toEqual({ id: 'entities', name: 'Entities', dir: '.claude4spec/entities', kind: 'entities', builtin: false });
     expect(SYSTEM_ROOTS.filter((r) => r.kind === 'entities')).toHaveLength(1);
@@ -176,7 +176,7 @@ describe('root kinds', () => {
       reactions: ['m29-release-cache'],
     });
     // Exactly one root, reserved id, fixed dir — found by kind even under a renamed base root at `.`.
-    const renamed = new RootRegistry([{ id: 'docs', name: 'Docs', dir: '.', builtin: true }]);
+    const renamed = new RootRegistry([{ id: 'docs', name: 'Docs', dir: '.', kind: 'pages', builtin: true }]);
     expect(renamed.system('releases')).toEqual({ id: 'releases', name: 'Releases', dir: '.claude4spec/releases', kind: 'releases', builtin: false });
     expect(SYSTEM_ROOTS.filter((r) => r.kind === 'releases')).toHaveLength(1);
     expect(isSystemRootId('releases')).toBe(true);
@@ -230,7 +230,7 @@ describe('2.1.9 — M52 i5frb6it: the `skills` kind declaration', () => {
     expect(decl.flags).toEqual({ release: false, references: true, agentDirectFs: true, zapis: true });
     expect(decl.reactions).toEqual(['m17-capture']);
     expect(typeof decl.sidebar).toBe('object');
-    const renamed = new RootRegistry([{ id: 'docs', name: 'Docs', dir: '.', builtin: true }]);
+    const renamed = new RootRegistry([{ id: 'docs', name: 'Docs', dir: '.', kind: 'pages', builtin: true }]);
     expect(renamed.system('skills')).toEqual({ id: 'skills', name: 'Skills', dir: '.claude4spec/skills', kind: 'skills', builtin: false });
     expect(isSystemRootId('skills')).toBe(true);
     expect(namespacesOverlap('.', '.claude4spec/skills')).toBe(false);
@@ -281,11 +281,12 @@ describe('2.1.9 — M52 i5frb6it: the `skills` kind declaration', () => {
 });
 
 describe('2.1.89 — M62 fxwttx2v: the `sources` kind declaration', () => {
-  it('one root from code at `.` (the project directory), only with `code-root`; an `accordion`; images raw, everything else text, both on the track `HEAD` (2.1.121); the exclusions; `release` tak (2.1.121), every other flag `nie` (zapis included); no reactions', () => {
+  it('2.1.169: a kind with the source „konfiguracja” (no reserved id, no fixed dir); an `accordion`; images raw, everything else text, both on the track `HEAD` (2.1.121); the exclusions; `release` tak (2.1.121), every other flag `nie` (zapis included); no reactions', () => {
     const decl = KIND_DECLARATIONS.sources;
-    expect(decl.source).toBe('code');
-    expect(decl.dir).toBe('.');
-    expect(decl.capability).toBe('code-root');
+    expect(decl.source).toBe('config');
+    expect(decl.dir).toBeUndefined();
+    expect(decl.capability).toBeUndefined();
+    expect(isSystemRootId('sources')).toBe(false);
     expect(decl.sidebar).toBe('accordion');
     expect(decl.fileMap).toEqual([
       { pattern: '**/*.{png,jpg,jpeg,gif,webp,ico,svg}', format: 'raw', track: 'HEAD' },
@@ -297,34 +298,54 @@ describe('2.1.89 — M62 fxwttx2v: the `sources` kind declaration', () => {
     expect(decl.exclusions).toEqual(['**/.git/**', '**/.claude4spec/**', '**/node_modules/**', '.gitignore']);
     expect(decl.flags).toEqual({ release: true, references: false, agentDirectFs: false, zapis: false });
     expect(decl.reactions).toEqual([]);
-    // The registry: no `sources` root without the capability; with it, id `sources` at `.`.
-    const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
-    expect(new RootRegistry(userRoots).get('sources')).toBeUndefined();
+    // The registry: the capability alone registers no `sources` root — only `roots[]` entries do.
+    const pagesOnly = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true }];
+    expect(new RootRegistry(pagesOnly, { capabilities: new Set(['code-root']) }).byKind('sources')).toEqual([]);
     expect(SYSTEM_ROOTS.some((r) => r.kind === 'sources')).toBe(false);
-    const withCap = new RootRegistry(userRoots, { capabilities: new Set(['code-root']) });
-    expect(withCap.system('sources')).toEqual({ id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false });
-    expect(withCap.facades().map((r) => r.id)).toContain('sources');
-    expect(withCap.withFlag('zapis', false).map((r) => r.id)).toEqual(['sources', 'workflow-runs']);
+    const withCode = new RootRegistry(
+      [
+        { id: 'api', name: 'API', dir: 'api', kind: 'sources' as const },
+        { id: 'frontend', name: 'Frontend', dir: 'frontend', kind: 'sources' as const },
+      ],
+      { capabilities: new Set(['code-root', 'multi-root']) },
+    );
+    expect(withCode.byKind('sources')).toEqual([
+      { id: 'api', name: 'API', dir: 'api', kind: 'sources', builtin: false },
+      { id: 'frontend', name: 'Frontend', dir: 'frontend', kind: 'sources', builtin: false },
+    ]);
+    expect(withCode.facades().map((r) => r.id)).toEqual(expect.arrayContaining(['api', 'frontend']));
+    expect(withCode.withFlag('zapis', false).map((r) => r.id)).toEqual(['api', 'frontend', 'workflow-runs']);
     // 2.1.121 (M62 fxwttx2v): the code root is release content.
-    expect(withCap.withFlag('release').map((r) => r.id)).toContain('sources');
+    expect(withCode.withFlag('release').map((r) => r.id)).toContain('api');
+  });
+
+  it('[ac:ac-trzy-pary-pagesservice-pageswatcher] 2.1.169: the kind of a user root is read from its entry\'s `kind`, never from its id or dir', () => {
+    const reg = new RootRegistry([
+      { id: 'sources', name: 'Docs', dir: 'docs', kind: 'pages' as const, builtin: true },
+      { id: 'pages', name: 'Code', dir: 'src', kind: 'sources' as const },
+    ]);
+    expect(reg.get('sources')?.kind).toBe('pages');
+    expect(reg.get('pages')?.kind).toBe('sources');
+    expect(reg.pages().map((r) => r.id)).toEqual(['sources']);
+    expect(reg.builtin().id).toBe('sources');
   });
 });
 
 describe('2.1.115 — M65: the `implementations` kind is gone', () => {
-  const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+  const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true }];
 
   it('no declaration of the kind; a code-write project registers no root beyond a code-root one, and nothing under the id `implementations`', () => {
     expect(Object.keys(KIND_DECLARATIONS)).not.toContain('implementations');
     expect(SYSTEM_ROOTS.some((r) => (r.kind as string) === 'implementations')).toBe(false);
     const reg = new RootRegistry(userRoots, { capabilities: new Set(['code-root', 'code-write']) });
     expect(reg.get('implementations')).toBeUndefined();
-    expect(reg.withFlag('zapis', false).map((r) => r.id)).toEqual(['sources', 'workflow-runs']);
+    expect(reg.withFlag('zapis', false).map((r) => r.id)).toEqual(['workflow-runs']);
     expect(reg.withFlag('agentDirectFs', false).map((r) => r.id)).not.toContain('implementations');
   });
 });
 
 describe('M66 zqxu0hmm: the `workflow-runs` kind declaration', () => {
-  const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+  const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true }];
 
   it('one root from code, reserved id `workflow-runs`, fixed .claude4spec/workflow-runs; hidden; *.json on track none; the dot rule; every flag `nie`; no reactions', () => {
     expect(KIND_DECLARATIONS['workflow-runs']).toEqual({

@@ -29,7 +29,7 @@ function artifactAbs(cwd = CWD): string[] {
 
 /** A user (kind `pages`) root at `dir`. */
 function rootAt(dir: string, id = 'pages'): Root {
-  return { id, name: id, dir, builtin: id === 'pages' };
+  return { id, name: id, dir, kind: 'pages', builtin: id === 'pages' };
 }
 
 /** resolveAgentPathScope over the registry built from the given USER roots. */
@@ -127,7 +127,7 @@ describe('resolveAgentPathScope', () => {
         JSON.stringify({
           $schemaVersion: 4,
           name: 'legacy',
-          roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+          roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
           // Pre-2.1.8 relocation keys — no longer honoured.
           plansDir: 'spec/plans',
           briefsDir: '/abs/briefs',

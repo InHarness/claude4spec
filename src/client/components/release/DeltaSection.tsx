@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import type { FileDiff, RawDeltaEntityChange, RawDeltaFileChange, SpecSnapshot } from '../../../shared/entities.js';
 import { clientPluginHost } from '../../core/plugin-host/host.js';
+import { registryList } from '../../../shared/root-kinds.js';
+import { useConfig } from '../../hooks/useConfig.js';
 import { EntityDiffCard } from './EntityDiffCard.js';
 import { PageDiffCard } from './PageDiffCard.js';
 import { FileDiffCard } from './FileDiffCard.js';
@@ -59,6 +61,12 @@ export function DeltaSection({
 }) {
   const visiblePages = pageChanges.filter((c) => c.op !== 'noop');
   const entitiesByType = useMemo(() => groupByType(entityChanges), [entityChanges]);
+  // The registry's root names and order (the shell's `['config']` query, deduplicated).
+  const { data: config } = useConfig();
+  const fileGroups = useMemo(
+    () => groupFilesByRoot(fileChanges, config ? registryOrder(config.roots, config.capabilities) : []),
+    [fileChanges, config],
+  );
   const sectionOrder = registrySectionOrder();
 
   const counter = useMemo(
@@ -109,9 +117,21 @@ export function DeltaSection({
       {fileChanges.length > 0 && (
         <section>
           <SectionHeading label={`Files (${fileChanges.length})`} />
-          <div className="space-y-2">
-            {fileChanges.map((c) => (
-              <FileDiffCard key={`${c.rootId}/${c.path}`} change={c} />
+          <div className="space-y-4">
+            {fileGroups.map((group) => (
+              <div key={group.rootId} data-file-root-group={group.rootId}>
+                <h4
+                  className="text-[11.5px] font-mono mb-1.5"
+                  style={{ color: 'var(--c-muted)' }}
+                >
+                  {group.name} ({group.changes.length})
+                </h4>
+                <div className="space-y-2">
+                  {group.changes.map((c) => (
+                    <FileDiffCard key={`${c.rootId}/${c.path}`} change={c} />
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         </section>
@@ -163,6 +183,52 @@ export function DeltaSection({
         })}
     </div>
   );
+}
+
+/** The project's root registry as `rootId → name`, in registry order (user roots, then code-source roots). */
+function registryOrder(
+  roots: Parameters<typeof registryList>[0] | undefined,
+  capabilities: readonly string[] | null | undefined,
+): Array<{ id: string; name: string }> {
+  return registryList(roots ?? [], capabilities ? new Set(capabilities) : undefined).map((r) => ({ id: r.id, name: r.name }));
+}
+
+export interface FileRootGroup {
+  rootId: string;
+  /** The root's `name` from the current registry; its `rootId` when the registry does not (yet) hold it. */
+  name: string;
+  changes: RawDeltaFileChange[];
+}
+
+/**
+ * 2.1.169 (ui-view `release-detail`, section Files) — the `files` dimension
+ * grouped by the entry's `rootId`: one group per root with at least one changed
+ * file, labelled with the root's `name` from the current registry, in the
+ * registry's root order. A root the registry does not hold (renamed or removed
+ * since, or the config not read yet) keeps its group, labelled with its id,
+ * after the registry's roots.
+ */
+export function groupFilesByRoot(
+  changes: readonly RawDeltaFileChange[],
+  registry: ReadonlyArray<{ id: string; name: string }>,
+): FileRootGroup[] {
+  const byRoot = new Map<string, RawDeltaFileChange[]>();
+  for (const c of changes) {
+    const list = byRoot.get(c.rootId) ?? [];
+    list.push(c);
+    byRoot.set(c.rootId, list);
+  }
+  const groups: FileRootGroup[] = [];
+  for (const root of registry) {
+    const list = byRoot.get(root.id);
+    if (!list || groups.some((g) => g.rootId === root.id)) continue;
+    groups.push({ rootId: root.id, name: root.name, changes: list });
+  }
+  for (const [rootId, list] of byRoot) {
+    if (groups.some((g) => g.rootId === rootId)) continue;
+    groups.push({ rootId, name: rootId, changes: list });
+  }
+  return groups;
 }
 
 function groupByType(changes: RawDeltaEntityChange[]): Map<string, RawDeltaEntityChange[]> {

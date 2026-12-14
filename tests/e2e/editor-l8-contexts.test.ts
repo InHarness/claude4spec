@@ -415,6 +415,7 @@ describe.skipIf(!BASE)('editor L8 contexts', () => {
         id: rootId,
         name: 'E2E user root',
         dir: rootId,
+        kind: 'pages',
         builtin: false,
       },
     ];

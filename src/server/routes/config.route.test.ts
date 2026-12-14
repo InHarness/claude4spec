@@ -293,7 +293,7 @@ describe('GET/PATCH /config — one root registry with kinds (2.1.8)', () => {
     return express().use(express.json()).use(router);
   };
 
-  it('GET /config has none of the 5 dir keys and roots entries have exactly 4 fields', async () => {
+  it('GET /config has none of the 5 dir keys and roots entries carry exactly id, name, dir, kind and builtin', async () => {
     fs.writeFileSync(
       configPath(dir),
       JSON.stringify({
@@ -303,8 +303,8 @@ describe('GET/PATCH /config — one root registry with kinds (2.1.8)', () => {
         plansDir: '.claude4spec/plans',
         entitiesDir: '.claude4spec/entities',
         roots: [
-          { id: 'pages', name: 'Pages', dir: 'pages', builtin: true, releasable: true, sidebar: 'accordion' },
-          { id: 'docs', name: 'Docs', dir: 'docs', builtin: false, linkTargets: [] },
+          { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true, releasable: true, sidebar: 'accordion' },
+          { id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages', builtin: false, linkTargets: [] },
         ],
       }),
     );
@@ -312,16 +312,16 @@ describe('GET/PATCH /config — one root registry with kinds (2.1.8)', () => {
     expect(res.status).toBe(200);
     for (const k of DIR_KEYS) expect(k in res.body).toBe(false);
     expect(res.body.roots).toEqual([
-      { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-      { id: 'docs', name: 'Docs', dir: 'docs', builtin: false },
+      { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+      { id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages', builtin: false },
     ]);
-    for (const r of res.body.roots) expect(Object.keys(r).sort()).toEqual(['builtin', 'dir', 'id', 'name']);
+    for (const r of res.body.roots) expect(Object.keys(r).sort()).toEqual(['builtin', 'dir', 'id', 'kind', 'name']);
   });
 
-  it('PATCH with roots missing builtin on an entry → 400', async () => {
+  it('PATCH with roots missing builtin on a pages entry → 400', async () => {
     const res = await request(app())
       .patch('/config')
-      .send({ roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }, { id: 'docs', name: 'Docs', dir: 'docs' }] });
+      .send({ roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }, { id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages' }] });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION');
     expect(res.body.error.message).toMatch(/builtin/);
@@ -330,7 +330,7 @@ describe('GET/PATCH /config — one root registry with kinds (2.1.8)', () => {
   it('PATCH roots with id plans → 400', async () => {
     const res = await request(app())
       .patch('/config')
-      .send({ roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }, { id: 'plans', name: 'Plans', dir: 'my-plans', builtin: false }] });
+      .send({ roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }, { id: 'plans', name: 'Plans', dir: 'my-plans', kind: 'pages', builtin: false }] });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION');
     expect(res.body.error.message).toMatch(/reserved for a system root/);
@@ -340,7 +340,7 @@ describe('GET/PATCH /config — one root registry with kinds (2.1.8)', () => {
     const before = fs.readFileSync(configPath(dir), 'utf8');
     const res = await request(app())
       .patch('/config')
-      .send({ roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }, { id: 'skills', name: 'Skills', dir: 'my-skills', builtin: false }] });
+      .send({ roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }, { id: 'skills', name: 'Skills', dir: 'my-skills', kind: 'pages', builtin: false }] });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION');
     expect(res.body.error.message).toMatch(/root id 'skills' is reserved for a system root/);
@@ -358,10 +358,133 @@ describe('GET/PATCH /config — one root registry with kinds (2.1.8)', () => {
   it('PATCH roots strips unknown per-root fields before persisting', async () => {
     const res = await request(app())
       .patch('/config')
-      .send({ roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true, releasable: false, foo: 1 }] });
+      .send({ roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true, releasable: false, foo: 1 }] });
     expect(res.status).toBe(200);
     const onDisk = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as Config;
-    expect(onDisk.roots).toEqual([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+    expect(onDisk.roots).toEqual([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
+  });
+
+  it('[ac:ac-wczytanie-config-json-ktorego-wpis-ro] PATCH roots with an entry without kind → 400 on `roots`, never completed from a default nor from the stored entry; config.json untouched', async () => {
+    fs.writeFileSync(
+      configPath(dir),
+      JSON.stringify({ $schemaVersion: 5, name: 'test', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }] }),
+    );
+    const before = fs.readFileSync(configPath(dir), 'utf8');
+    const res = await request(app())
+      .patch('/config')
+      .send({ roots: [{ id: 'pages', name: 'Pages', dir: 'docs', builtin: true }] });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION');
+    expect(res.body.error.details).toEqual({ field: 'roots' });
+    expect(res.body.error.message).toMatch(/root 'pages' \(roots\[0\]\) has no kind/);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(before);
+  });
+});
+
+/**
+ * 2.1.169 (M01 `m01rootsval` pts 3, 5, 8–11) — the `roots[]` rules bound to
+ * `kind` and to the project's capabilities, through the HTTP path: the router
+ * hands the context's capability set and the saved roots to the field's rule.
+ */
+describe('PATCH /config — roots[] kind rules over HTTP (2.1.169)', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-cfg-kind-rules-'));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const writeFile = (cfg: Record<string, unknown>) => {
+    const file = configPath(dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(cfg));
+  };
+  const app = (capabilities?: ProjectCapabilities) => {
+    const router = configRouter({
+      cwd: dir,
+      skillRegistry: { isSelectable: () => true, unselectableReason: () => '' } as unknown as SkillRegistry,
+      ...(capabilities ? { capabilities } : {}),
+    });
+    return express().use(express.json()).use(router);
+  };
+  const pagesBase = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true };
+  const code = (id: string, d: string) => ({ id, name: id, dir: d, kind: 'sources' });
+  const codebase = () => projectCapabilitySet(CODEBASE_PROJECT_TYPE.capabilities);
+  /** A codebase set with `multi-root` — several code roots are admitted (M61). */
+  const codebaseMulti = () => projectCapabilitySet([...CODEBASE_PROJECT_TYPE.capabilities, 'multi-root']);
+
+  it('[ac:ac-zapis-roots-w-ktorym-wpis-o-juz-zapis] a PATCH changing the kind of a saved id → 400 on `roots`; config.json untouched', async () => {
+    const caps = projectCapabilitySet(['pages', 'code-root', 'multi-root']);
+    writeFile({ $schemaVersion: 5, name: 'demo', roots: [pagesBase, { id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages', builtin: false }] });
+    const before = fs.readFileSync(configPath(dir), 'utf8');
+    const res = await request(app(caps)).patch('/config').send({ roots: [pagesBase, code('docs', 'docs')] });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual({ field: 'roots' });
+    expect(res.body.error.message).toMatch(/root 'docs' cannot change its kind from 'pages' to 'sources'/);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(before);
+  });
+
+  it('[ac:ac-zapis-konfiguracji-z-wpisem-roots-kin] a PATCH with a `kind: sources` entry carrying builtin → 400 on `roots`', async () => {
+    writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase', roots: [code('code', '.')] });
+    const res = await request(app(codebase())).patch('/config').send({ roots: [{ ...code('code', '.'), builtin: false }] });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual({ field: 'roots' });
+    expect(res.body.error.message).toMatch(/must not carry builtin/);
+  });
+
+  it('[ac:ac-zapis-roots-bez-zadnego-wpisu-kind-so] in a codebase project a PATCH with `roots: []` → 400 on `roots`', async () => {
+    writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase', roots: [code('code', '.')] });
+    const res = await request(app(codebase())).patch('/config').send({ roots: [] });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual({ field: 'roots' });
+    expect(res.body.error.message).toMatch(/at least one root of kind 'sources'/);
+  });
+
+  it('[ac:ac-zapis-roots-z-korzeniami-kodu-api-dir] in a codebase project a PATCH with code roots `api` and `frontend` → 200, written without builtin', async () => {
+    writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase', roots: [code('code', '.')] });
+    const res = await request(app(codebaseMulti()))
+      .patch('/config')
+      .send({ roots: [code('api', 'api'), code('frontend', 'frontend')] });
+    expect(res.status).toBe(200);
+    expect(res.body.roots).toEqual([code('api', 'api'), code('frontend', 'frontend')]);
+    const onDisk = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as { roots: unknown[] };
+    expect(onDisk.roots).toEqual([code('api', 'api'), code('frontend', 'frontend')]);
+  });
+
+  it('[ac:ac-zapis-roots-z-korzeniem-kodu-na-dir-i] in a codebase project a PATCH with code roots on `.` and `api` → 400 overlap on `roots`', async () => {
+    writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase', roots: [code('code', '.')] });
+    const before = fs.readFileSync(configPath(dir), 'utf8');
+    const res = await request(app(codebaseMulti())).patch('/config').send({ roots: [code('code', '.'), code('api', 'api')] });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual({ field: 'roots' });
+    expect(res.body.error.message).toMatch(/overlaps/);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(before);
+  });
+
+  it('[ac:ac-zapis-roots-z-drugim-wpisem-w-projekc] without multi-root a second entry of the same kind → 400 on `roots`', async () => {
+    writeFile({ $schemaVersion: 5, name: 'demo', roots: [pagesBase] });
+    const res = await request(app(projectCapabilitySet(['pages'])))
+      .patch('/config')
+      .send({ roots: [pagesBase, { id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages', builtin: false }] });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual({ field: 'roots' });
+    expect(res.body.error.message).toMatch(/at most one root of each kind/);
+  });
+
+  it('[ac:ac-get-api-config-w-projekcie-typu-codeb] GET /config in a codebase project whose file holds no roots answers no `kind: pages` entry', async () => {
+    writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase' });
+    const res = await request(app(codebase())).get('/config');
+    expect(res.status).toBe(200);
+    expect((res.body.roots as { kind: string }[]).some((r) => r.kind === 'pages')).toBe(false);
+  });
+
+  it('[ac:ac-get-api-config-w-projekcie-typu-codeb] GET /config in a codebase project answers its `kind: sources` entries, without builtin', async () => {
+    writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase', roots: [code('code', '.')] });
+    const res = await request(app(codebase())).get('/config');
+    expect(res.status).toBe(200);
+    expect(res.body.roots).toEqual([code('code', '.')]);
   });
 });
 
@@ -403,8 +526,8 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
     });
     return express().use(express.json()).use(router);
   };
-  const base = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
-  const adr = { id: 'adr', name: 'ADRs', dir: 'docs/adr', builtin: false };
+  const base = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true };
+  const adr = { id: 'adr', name: 'ADRs', dir: 'docs/adr', kind: 'pages' as const, builtin: false };
 
   it('[entity:app-config-response] GET /config carries the AppConfigResponse fields — and no system-root keys, no consistency, no per-plugin settings', async () => {
     writeFile({
@@ -501,7 +624,7 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
     for (const k of ['plansDir', 'releasesDir', 'configHash', 'writingStyleUnavailable', 'plugins', 'remoteProjectId']) expect(k in file, k).toBe(false);
     expect('plugins' in res.body).toBe(false);
     expect('remoteProjectId' in res.body).toBe(false);
-    // A roots[] entry missing one of its four fields is refused.
+    // A roots[] entry missing one of its fields (here `kind` and `builtin`) is refused.
     const partial = await request(app()).patch('/config').send({ roots: [{ id: 'pages', name: 'Pages', dir: 'pages' }] });
     expect(partial.status).toBe(400);
   });
@@ -700,12 +823,12 @@ describe('PATCH /config — D4 root namespace overlap (2.1.8)', () => {
     const router = configRouter({ cwd: dir, skillRegistry: {} as unknown as SkillRegistry });
     return express().use(express.json()).use(router);
   };
-  const base = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
+  const base = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true };
 
   it('rejects a root moved onto a system root dir', async () => {
     const res = await request(app())
       .patch('/config')
-      .send({ roots: [base, { id: 'rel', name: 'Rel', dir: '.claude4spec/releases', builtin: false }] });
+      .send({ roots: [base, { id: 'rel', name: 'Rel', dir: '.claude4spec/releases', kind: 'pages', builtin: false }] });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION');
     expect(res.body.error.message).toBe("config.json: 'rel' overlaps write-target 'releases'");
@@ -714,7 +837,7 @@ describe('PATCH /config — D4 root namespace overlap (2.1.8)', () => {
   it('rejects a root under a system root dir', async () => {
     const res = await request(app())
       .patch('/config')
-      .send({ roots: [base, { id: 'x', name: 'X', dir: '.claude4spec/plans/x', builtin: false }] });
+      .send({ roots: [base, { id: 'x', name: 'X', dir: '.claude4spec/plans/x', kind: 'pages', builtin: false }] });
     expect(res.status).toBe(400);
     expect(res.body.error.message).toMatch(/overlaps write-target 'plans'/);
   });
@@ -722,7 +845,7 @@ describe('PATCH /config — D4 root namespace overlap (2.1.8)', () => {
   it('rejects a root moved onto the reserved .claude4spec/plugins target', async () => {
     const res = await request(app())
       .patch('/config')
-      .send({ roots: [base, { id: 'gen', name: 'Gen', dir: '.claude4spec/plugins', builtin: false }] });
+      .send({ roots: [base, { id: 'gen', name: 'Gen', dir: '.claude4spec/plugins', kind: 'pages', builtin: false }] });
     expect(res.status).toBe(400);
     expect(res.body.error.message).toMatch(/overlaps write-target/);
   });
@@ -730,7 +853,7 @@ describe('PATCH /config — D4 root namespace overlap (2.1.8)', () => {
   it('rejects two user roots on overlapping dirs', async () => {
     const res = await request(app())
       .patch('/config')
-      .send({ roots: [base, { id: 'sub', name: 'Sub', dir: 'pages/sub', builtin: false }] });
+      .send({ roots: [base, { id: 'sub', name: 'Sub', dir: 'pages/sub', kind: 'pages', builtin: false }] });
     expect(res.status).toBe(400);
     expect(res.body.error.message).toMatch(/overlaps write-target/);
   });
@@ -747,7 +870,7 @@ describe('PATCH /config — D4 root namespace overlap (2.1.8)', () => {
       JSON.stringify({
         $schemaVersion: 4,
         name: 'test',
-        roots: [base, { id: 'ent', name: 'Ent', dir: '.claude4spec/entities', builtin: false }],
+        roots: [base, { id: 'ent', name: 'Ent', dir: '.claude4spec/entities', kind: 'pages', builtin: false }],
       }),
     );
     // An already-broken project must stay repairable: only a PATCH that carries
@@ -969,15 +1092,17 @@ describe('GET /writing-styles — where a style comes from (0.2.57)', () => {
  * 2.1.90 — M26 `ournm78e`, dto `app-config-response`: a key whose declarant requires
  * no capability, the server-computed `configHash` and the file version `$schemaVersion`
  * are in the GET/PATCH /config answer in EVERY project type; the capability-dependent
- * keys (`roots`, `writingStyle`, `language` — all `pages`) are optional and absent
- * where the project lacks the capability.
+ * keys (`writingStyle`, `language` — both `pages`) are optional and absent
+ * where the project lacks the capability. 2.1.169 (M01 `kt5gesnm`): `roots` needs
+ * no capability — it is answered in every type, with only the kinds the type
+ * admits (a codebase: no `kind: pages` entry).
  */
 describe('GET/PATCH /config — the identity fields in every project type (2.1.90, M26 ournm78e)', () => {
   let dir: string;
   let cwd: string;
   let codebaseCaps: ProjectCapabilities;
-  const base = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
-  const PAGES_GATED = ['roots', 'writingStyle', 'writingStyleUnavailable', 'language'] as const;
+  const base = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true };
+  const PAGES_GATED = ['writingStyle', 'writingStyleUnavailable', 'language'] as const;
 
   const appFor = (capabilities: ProjectCapabilities) =>
     express()
@@ -1015,6 +1140,9 @@ describe('GET/PATCH /config — the identity fields in every project type (2.1.9
     expect(res.body.$schemaVersion).toBe(5);
     expect(res.body.configHash).toMatch(/^[0-9a-f]{64}$/);
     expect(res.body.configHash).toBe(configHash(cwd));
+    // 2.1.169: `roots` is answered, and never with the loader's default base root.
+    expect(Array.isArray(res.body.roots)).toBe(true);
+    expect((res.body.roots as { kind: string }[]).some((r) => r.kind === 'pages')).toBe(false);
   });
 
   it('[entity:get-api-config] [entity:app-config-response] GET /config answers 200 with the required AppConfigResponse fields in every project type; the `pages`-gated ones only with `pages`', async () => {
@@ -1023,6 +1151,7 @@ describe('GET/PATCH /config — the identity fields in every project type (2.1.9
     for (const k of APP_CONFIG_RESPONSE_REQUIRED) expect(k in codebase.body, k).toBe(true);
     expect(codebase.body.onboarding).toEqual({ completed: expect.any(Boolean) });
     for (const k of PAGES_GATED) expect(k in codebase.body, k).toBe(false);
+    expect((codebase.body.roots as { kind: string }[]).every((r) => r.kind === 'sources')).toBe(true);
 
     // The same router over a Spec project (`pages` present) answers the gated keys too.
     fs.writeFileSync(

@@ -104,6 +104,7 @@ const pagesRoot = (dir = 'pages'): Root => ({
   id: 'pages',
   name: 'Pages',
   dir,
+  kind: 'pages',
   builtin: true,
 });
 
@@ -116,6 +117,7 @@ const notesRoot = (): Root => ({
   id: 'notes',
   name: 'Notes',
   dir: 'notes',
+  kind: 'pages',
   builtin: false,
 });
 
@@ -3264,7 +3266,7 @@ describe('applyPagesOverride, through the core that consumes it', () => {
     await write('pages', 'configured.md', CITES);
     await write('scratch', 'draft.md', CITES);
     await write('docs', 'guide.md', CITES);
-    const docs: Root = { id: 'docs', name: 'Docs', dir: 'docs', builtin: false };
+    const docs: Root = { id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages', builtin: false };
 
     const found = await overridden([pagesRoot(), docs], 'scratch').findReferences({ target: 'entity', type: 'widget', slug: 'flow' });
     // `pages/configured.md` is out (its root now points at `scratch/`); `docs` stays.
@@ -3339,6 +3341,7 @@ describe('the fail-closed read gate', () => {
           id: 'pages',
           name: 'Pages',
           dir: 'pages',
+          kind: 'pages',
           builtin: true,
         } as Root,
       ],

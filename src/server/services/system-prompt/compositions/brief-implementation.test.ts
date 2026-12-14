@@ -24,9 +24,9 @@ import { DEFAULT_COMPOSITION } from './default.js';
  * rules' write line and the tooling line are the snippets verbatim.
  */
 
-/** `szablon-interaction-context-brief-implementation` (2.1.122), verbatim. */
+/** `szablon-interaction-context-brief-implementation` (2.1.169: the code-roots line), verbatim. */
 const SNIPPET_RULES =
-  "You are one node of a brief-implementation workflow run by c4s: a context agent the workflow engine opened. The engine, not you, decides what happens next, writes the run file and commits.\n\nYour node:\n  - Your first message says what this node does; follow it.\n  - Read the specification only in released versions, and only where your first message points; never read its current state.\n  - When you cannot do what your first message asks, ask your question instead of submitting a result.\n\nYour result:\n  - End the turn by calling submit_result exactly once, in the shape your first message gives. A result that fails validation is fixed and submitted again in this same turn.\n  - A turn without an accepted submit_result is a failed node.\n\nTurn invariant:\n  - Change code only with the code-write tools listed in <tooling>; you have no shell, and you run only the project's commands, with run_command. Read a refusal before retrying: it carries what you need.\n  - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/workflow-runs/.\n  - Leave the working tree as it is when you finish; never revert changes you did not make.";
+  "You are one node of a brief-implementation workflow run by c4s: a context agent the workflow engine opened. The engine, not you, decides what happens next, writes the run file and commits.\n\nYour node:\n  - Your first message says what this node does; follow it.\n  - Read the specification only in released versions, and only where your first message points; never read its current state.\n  - When you cannot do what your first message asks, ask your question instead of submitting a result.\n\nYour result:\n  - End the turn by calling submit_result exactly once, in the shape your first message gives. A result that fails validation is fixed and submitted again in this same turn.\n  - A turn without an accepted submit_result is a failed node.\n\nTurn invariant:\n  - Change code only with the code-write tools listed in <tooling>; you have no shell, and you run only the project's commands, with run_command. Read a refusal before retrying: it carries what you need.\n  - Code roots and their directories are listed in the codeRoots attribute of <project>. Every code operation on a file, read or write, needs its rootId and a path relative to that root. A file moves only within its own root.\n  - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/workflow-runs/.\n  - Leave the working tree as it is when you finish; never revert changes you did not make.";
 
 /** `szablon-tooling-implementation-tools` (2.1.122), verbatim. */
 const SNIPPET_TOOLING =
@@ -105,6 +105,7 @@ describe('the brief_implementation prompt (M65 2zbutmzh: rcs4dsha, 217rn60s; 804
     expect(SNIPPET_RULES).toContain('  - When you cannot do what your first message asks, ask your question instead of submitting a result.\n');
     expect(SNIPPET_RULES).toContain('End the turn by calling submit_result exactly once, in the shape your first message gives.');
     expect(SNIPPET_RULES).toContain('Change code only with the code-write tools listed in <tooling>');
+    expect(SNIPPET_RULES).toContain('Every code operation on a file, read or write, needs its rootId and a path relative to that root.');
     expect(SNIPPET_RULES).toContain('You never commit, amend, reset, checkout or stash, and never edit .claude4spec/workflow-runs/.');
     expect(SNIPPET_RULES).toContain('Leave the working tree as it is when you finish; never revert changes you did not make.');
     // Nothing of the former role template: no skill, no mode file, no role rule.

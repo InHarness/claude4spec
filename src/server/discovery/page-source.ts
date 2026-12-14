@@ -12,7 +12,7 @@ import { isMarkdownPath } from '../../shared/page-files.js';
 import crypto from 'node:crypto';
 import matter from 'gray-matter';
 import { pageStructure } from '../../shared/section-parser.js';
-import type { Root } from '../../shared/types.js';
+import type { FacadeRoot, Root } from '../../shared/types.js';
 import { PAGES_KIND, type RootKind } from '../../shared/root-kinds.js';
 import { MarkdownFileStore, PagesService } from '../services/pages.js';
 import { invalidArgument, pageNotFound } from './errors.js';
@@ -39,7 +39,7 @@ export class PageSource {
   constructor(
     readonly projectDir: string,
     roots: readonly Root[],
-    referenceOnly: ReadonlyArray<{ root: Root; kind: RootKind }> = [],
+    referenceOnly: ReadonlyArray<{ root: FacadeRoot; kind: RootKind }> = [],
   ) {
     for (const root of roots) {
       this.services.set(root.id, new PagesService({ root, store: new MarkdownFileStore({ cwd: projectDir, rootId: root.id, dir: root.dir, kind: PAGES_KIND }) }));
@@ -212,7 +212,7 @@ export class PageSource {
    * sweeps want. Bodies are frontmatter-stripped, matching both the section
    * index and what `pagesServiceSource` has always handed the reference core.
    */
-  async readAll(roots: readonly Root[]): Promise<Array<{ rootId: string; path: string; body: string }>> {
+  async readAll(roots: readonly FacadeRoot[]): Promise<Array<{ rootId: string; path: string; body: string }>> {
     const out: Array<{ rootId: string; path: string; body: string }> = [];
     for (const root of roots) {
       if (!this.services.has(root.id)) continue;

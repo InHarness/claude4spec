@@ -404,7 +404,7 @@ describe('the gates of brief-implementation (M65, M66 84y3pgo2)', () => {
 
     const last = await resume(deps(scripts(waves)), 'approve');
     await expect(last.run).resolves.toEqual({ state: 'done' });
-    expect(paths().slice(-2)).toEqual(['auditor', 'finalize']);
+    expect(paths().slice(-2)).toEqual(['audit[0]/auditor', 'finalize']);
     const file = runFile();
     expect(file.done).toBe(true);
     expect(file.endReason ?? null).toBeNull();
@@ -438,7 +438,7 @@ describe('the gates of brief-implementation (M65, M66 84y3pgo2)', () => {
 
     const last = await resume(deps(scripts(waves)), 'approve');
     await expect(last.run).resolves.toEqual({ state: 'done' });
-    expect(paths().slice(-2)).toEqual(['auditor', 'finalize']);
+    expect(paths().slice(-2)).toEqual(['audit[0]/auditor', 'finalize']);
     expect(runFile().endReason ?? null).toBeNull();
     expect(read(BRIEF_FILE)).toBe(IMPLEMENTED_BRIEF);
   });
@@ -487,7 +487,7 @@ describe('the planner of brief-implementation on a host without a native sandbox
       skillRegistry: { has: () => false, resolve: () => { throw new Error('unexpected resolve() call'); } },
       ws: {},
       cwd: base(),
-      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
       capabilities: new Set(['code-root', 'code-write']),
       contextTypes,
       mode: 'dev',

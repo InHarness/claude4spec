@@ -114,7 +114,7 @@ describe('PATCH /config — projectType is fixed (2.1.77, M57)', () => {
 
 describe('PATCH /config — roots[] without multi-root (2.1.77, M01 kt5gesnm)', () => {
   let dir: string;
-  const base = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
+  const base = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true };
   const appWith = (capabilities: string[]) =>
     express()
       .use(express.json())
@@ -139,10 +139,11 @@ describe('PATCH /config — roots[] without multi-root (2.1.77, M01 kt5gesnm)', 
     // 2.1.89: `skill` carries `pages` (M59), which `roots[]` requires (M01 `kt5gesnm`).
     const res = await request(appWith(['pages', 'skill-exposure']))
       .patch('/config')
-      .send({ roots: [base, { id: 'notes', name: 'Notes', dir: 'notes', builtin: false }] });
+      .send({ roots: [base, { id: 'notes', name: 'Notes', dir: 'notes', kind: 'pages', builtin: false }] });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION');
     expect(res.body.error.details).toEqual({ field: 'roots' });
+    expect(res.body.error.message).toMatch(/at most one root of each kind/);
     expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(before);
     // The base root alone is still a valid write.
     const ok = await request(appWith(['pages', 'skill-exposure'])).patch('/config').send({ roots: [base] });

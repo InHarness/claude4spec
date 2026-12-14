@@ -195,7 +195,7 @@ describe('POST /api/spec-skills/style-forks (M52 L4, 2.1.9)', () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-style-forks-'));
     tmpDirs.push(cwd);
     writeConfig(cwd, { name: 'Shop', writingStyle: PLUGIN_STYLE });
-    const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+    const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true }];
     const runtime = new FileWatchRuntime({ fsEvents: false });
     const roots = new RootRegistry(userRoots);
     const mounted = await mountRegistryRoots({ cwd, registry: roots, userRoots, w: runtime.scoped('context:style-forks#1') });
@@ -561,7 +561,7 @@ describe('a forked style is not merged with upstream (M52 f1nbs7qy, 2.1.57)', ()
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-style-no-merge-'));
     tmpDirs.push(cwd);
     writeConfig(cwd, { name: 'Shop' });
-    const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+    const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true }];
     const runtime = new FileWatchRuntime({ fsEvents: false });
     try {
       const roots = new RootRegistry(userRoots);

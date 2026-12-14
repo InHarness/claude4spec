@@ -81,8 +81,8 @@ describe('resolveAgentExecutionScope', () => {
     const scope = resolveAgentExecutionScope({ capabilities: undefined,
       cwd,
       roots: [
-        { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-        { id: 'notes', name: 'Notes', dir: 'notes', builtin: false },
+        { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+        { id: 'notes', name: 'Notes', dir: 'notes', kind: 'pages', builtin: false },
       ],
     });
     expect(scope.pageRootDirs).toEqual([path.join(cwd, 'pages'), path.join(cwd, 'notes')]);
@@ -213,8 +213,14 @@ describe('normalizeResumePathScope', () => {
 describe('resolveAgentExecutionScope / resolveAgentTurnScope — the Codebase capability set (2.1.89)', () => {
   let cwd: string;
   const CODEBASE = new Set(['code-root']);
+  // 2.1.169 (M02 `l13model0`): a code root is a `config.roots[]` entry with `kind: sources`.
+  const writeCodebaseConfig = (roots: Array<Record<string, unknown>>) => {
+    fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.claude4spec', 'config.json'), JSON.stringify({ projectType: 'codebase', roots }));
+  };
   beforeEach(() => {
     cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-exec-scope-codebase-')));
+    writeCodebaseConfig([{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }]);
   });
   afterEach(() => {
     fs.rmSync(cwd, { recursive: true, force: true });
@@ -244,6 +250,23 @@ describe('resolveAgentExecutionScope / resolveAgentTurnScope — the Codebase ca
   it('[goal:codebase-type] a spec-like set (pages, no code-root) keeps the base off the deny-list', () => {
     const scope = resolveAgentTurnScope({ cwd, roots: [], capabilities: new Set(['pages']) });
     expect(baseOnDenyList(scope.disallowedPaths, cwd)).toBe(false);
+  });
+
+  it('[ac:ac-wpis-config-roots-z-kind-sources-mont] 2.1.169: the dir of every `roots[]` entry with kind `sources` (read from the config, beside the page roots the caller passes) lands on the deny-list; without such an entry no code dir does', () => {
+    writeCodebaseConfig([
+      { id: 'api', name: 'API', dir: 'api', kind: 'sources' },
+      { id: 'frontend', name: 'Frontend', dir: 'frontend', kind: 'sources' },
+    ]);
+    const caps = new Set(['code-root', 'multi-root']);
+    const scope = resolveAgentExecutionScope({ cwd, roots: [], capabilities: caps });
+    expect(scope.disallowedPaths).toContain(path.join(cwd, 'api'));
+    expect(scope.disallowedPaths).toContain(path.join(cwd, 'frontend'));
+    expect(baseOnDenyList(scope.disallowedPaths, cwd)).toBe(false);
+    // The capability alone mounts no code root: a config without a `sources` entry denies no code dir.
+    fs.rmSync(path.join(cwd, '.claude4spec', 'config.json'));
+    const bare = resolveAgentExecutionScope({ cwd, roots: [], capabilities: caps });
+    expect(bare.disallowedPaths).not.toContain(path.join(cwd, 'api'));
+    expect(baseOnDenyList(bare.disallowedPaths, cwd)).toBe(false);
   });
 });
 

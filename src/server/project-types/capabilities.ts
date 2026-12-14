@@ -64,8 +64,11 @@ export const ENTITIES_CAPABILITY: CapabilityDeclaration = { name: 'entities', ow
  * Codebase project (M61), which has no `pages`.
  */
 export const BRIEFS_CAPABILITY: CapabilityDeclaration = { name: 'briefs', owner: 'M21', dependsOn: [] };
-/** M01 `9t587fj1` — user roots besides the primary one. 2.1.89: depends on `pages`. */
-export const MULTI_ROOT_CAPABILITY: CapabilityDeclaration = { name: 'multi-root', owner: 'M01', dependsOn: ['pages'] };
+/**
+ * M01 `9t587fj1` — more than one root of each dynamic kind (`pages`, `sources`).
+ * 2.1.169: `Zależy od: —` — the Codebase type (M61) carries it without `pages`.
+ */
+export const MULTI_ROOT_CAPABILITY: CapabilityDeclaration = { name: 'multi-root', owner: 'M01', dependsOn: [] };
 /** M52 `0ay8qh6u` — exposing the project as a global skill. 2.1.89: depends on `pages`. */
 export const SKILL_EXPOSURE_CAPABILITY: CapabilityDeclaration = {
   name: 'skill-exposure',

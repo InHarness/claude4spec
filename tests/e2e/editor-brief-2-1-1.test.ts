@@ -165,6 +165,7 @@ describe.skipIf(!BASE)('editor — brief 2.1.1', () => {
             id: rootId,
             name: 'E2E new root',
             dir: rootId,
+            kind: 'pages',
             builtin: false,
           },
         ],

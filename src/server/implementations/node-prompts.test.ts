@@ -126,7 +126,9 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
         { from: 'fixes', port: 'next', to: 'unitCommit' },
       ]),
     );
-    expect(BRIEF_IMPLEMENTATION_DESCRIPTION.outputs?.decisions).toEqual(['all.nodes.builder.deviations', 'all.nodes.fixer.deviations']);
+    expect(BRIEF_IMPLEMENTATION_DESCRIPTION.outputs?.decisions).toEqual(
+      expect.arrayContaining(['all.nodes.builder.deviations', 'all.nodes.fixer.deviations', 'all.nodes.remedy.deviations']),
+    );
   });
 
   it('[ac:ac-wezel-fixer-przebiegu-brief-implement] [ac:ac-prompt-wezla-fixer-przebiegu-brief-im] the fixer works through the findings of the previous pass, `from: check` first, and files deviations with create_patch', () => {

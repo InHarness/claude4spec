@@ -37,7 +37,7 @@ function writeConfigJson(cwd: string): void {
   fs.writeFileSync(
     path.join(dir, 'config.json'),
     JSON.stringify(
-      { $schemaVersion: 4, name: 'test', roots: [{ id: 'pages', name: 'Pages', dir: '.', builtin: true }], git: { enabled: true } },
+      { $schemaVersion: 4, name: 'test', roots: [{ id: 'pages', name: 'Pages', dir: '.', kind: 'pages', builtin: true }], git: { enabled: true } },
       null,
       2,
     ),

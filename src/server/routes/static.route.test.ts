@@ -36,8 +36,8 @@ afterEach(async () => {
 });
 
 const ROOTS: Root[] = [
-  { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-  { id: 'adr', name: 'ADRs', dir: 'docs/adr', builtin: false },
+  { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+  { id: 'adr', name: 'ADRs', dir: 'docs/adr', kind: 'pages', builtin: false },
 ];
 
 async function app(): Promise<{ cwd: string; server: express.Express }> {

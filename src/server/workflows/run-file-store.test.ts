@@ -117,7 +117,7 @@ let mounted: MountedRegistry;
 let events: WsEvent[];
 let scope: ReturnType<FileWatchRuntime['scoped']>;
 let scopeSeq = 0;
-const USER_ROOTS: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+const USER_ROOTS: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }];
 
 /** One context's mounts: a fresh watch scope, the registry mounted in it, the core reactions bound into `events`. */
 async function mountContext(): Promise<void> {

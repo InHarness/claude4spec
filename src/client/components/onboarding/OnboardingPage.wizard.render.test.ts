@@ -111,8 +111,8 @@ vi.mock('../../ui/events.js', () => ({
 
 import { OnboardingPage } from './OnboardingPage.js';
 
-const base = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
-const adr = { id: 'adr', name: 'ADRs', dir: 'docs/adr', builtin: false };
+const base = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true };
+const adr = { id: 'adr', name: 'ADRs', dir: 'docs/adr', kind: 'pages' as const, builtin: false };
 
 function configOf(projectType: string, over: Record<string, unknown> = {}) {
   return {

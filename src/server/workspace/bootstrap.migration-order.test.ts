@@ -40,14 +40,14 @@ describe('bootstrapProject — config migrations run before the validating load'
   const readConfigFile = () => JSON.parse(fs.readFileSync(configPath(cwd), 'utf8'));
 
   // 2.1.8: legacy per-root flags are unknown fields — the project opens, the
-  // parsed roots carry exactly four fields, and the file is not rewritten.
+  // parsed roots carry exactly their own fields, and the file is not rewritten.
   it('opens a project whose roots[] carries the pre-2.1.8 per-root flags', () => {
-    const legacyRoot = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true, releasable: true, sectionIndexed: true, referenceValidated: true, sidebar: 'accordion' };
+    const legacyRoot = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true, releasable: true, sectionIndexed: true, referenceValidated: true, sidebar: 'accordion' };
     writeConfigFile({ $schemaVersion: 5, name: 'Legacy', roots: [legacyRoot] });
 
     let result!: ReturnType<typeof boot>;
     expect(() => { result = boot(); }).not.toThrow();
-    expect(result.config.roots).toEqual([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+    expect(result.config.roots).toEqual([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
     // Not materialized, not stripped — left in the file as it was.
     expect(readConfigFile().roots[0]).toEqual(legacyRoot);
   });
@@ -58,7 +58,7 @@ describe('bootstrapProject — config migrations run before the validating load'
     writeConfigFile({
       $schemaVersion: 5,
       name: 'Legacy',
-      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
       git: { enabled: false, syncCommitOnRelease: true },
     });
     const before = fs.readFileSync(configPath(cwd), 'utf8');

@@ -71,7 +71,7 @@ import { runCommits } from '../workflows/run-git.js';
 import { specProjectWrite, SpecProjectReadError, type SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
 import { PATCH_KINDS } from '../../core/briefs/types.js';
 import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
-import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
+import { CodeWriteError, CodeWriters, type CodeWriteRoot } from '../implementations/code-write.js';
 import * as CODE_WRITE from '../implementations/code-write-schema.js';
 import type { ByteRecordMount } from '../workspace/root-registry-runtime.js';
 import { RunCommandError, runCommandSet, runGrantedCommand } from '../implementations/run-commands.js';
@@ -84,16 +84,18 @@ export const GET_DEPENDENCIES_DESCRIPTION =
   'List the units your unit depends on, with their title, goal, status and — for a committed unit — the SHA of its commit, so you can build on what they delivered and read their code as of that commit. Takes no arguments.';
 
 // 2.1.106 (M65 `qcaf58bk`) — the builder's code changes.
+// 2.1.169 (M65 `ws0n3s0l`): every code write addresses its file by `(rootId, path)`.
 export const WRITE_CODE_FILE_DESCRIPTION =
-  "Create or overwrite one text file of this project's code. `path` is relative to the code root; an absolute path inside the root works too. Missing directories are created. Overwriting an existing file requires `expectedHash` — the `hash` from get_code_file or from your previous write. A call without it, or with a stale one, is refused together with the file's current hash, so re-read the file and retry. Content identical to the file returns `unchanged`, so repeating a call is safe. Line endings, BOM and the final newline of an existing file are kept. To change part of a file, prefer smart_replace. Nothing is committed. A refusal says what to do next and carries the data you need to retry.";
+  "Create or overwrite one text file in one code root of this project, by root and path. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. `path` is relative to that root; an absolute path inside the root's directory works too, and one outside it is refused. Missing directories are created. Overwriting an existing file requires `expectedHash` — the `hash` from get_code_file for the same root and path, or from your previous write. A call without it, or with a stale one, is refused together with the file's current hash, so re-read the file and retry. Content identical to the file returns `unchanged`, so repeating a call is safe. Line endings, BOM and the final newline of an existing file are kept. To change part of a file, prefer smart_replace. Nothing is committed. A refusal says what to do next and carries the data you need to retry.";
 // 2.1.106 (M65 `eyds5h71`) — the builder's find-and-replace edit.
 export const SMART_REPLACE_DESCRIPTION =
-  "Change part of one text file of this project's code by literal find-and-replace edits, applied all or none. Each edit's `find` must match `expectedMatches` times (default 1). Matching tries, in order: exact (line endings normalised), ignoring trailing whitespace, ignoring indentation — the first level with a hit decides, and at the indentation level `replaceWith` is re-indented like the matched block. `expectedMatches: \"all\"` replaces exact matches only: if `find` hits only at a tolerant level, the call is refused with the hits and their lines, so state the count instead. Each replacement reports `matchedBy` and its line range; on a tolerant level it also returns `matchedText`, the file lines actually replaced — check it. Use `match: \"literal\"` where whitespace is content (e.g. a Makefile). A miss returns where the match diverged and a near candidate, so fix `find` from that instead of re-reading the whole file. Line endings and BOM are kept. Prefer this over rewriting a file. Nothing is committed.";
+  "Change part of one text file in one code root of this project by literal find-and-replace edits, applied all or none. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Each edit's `find` must match `expectedMatches` times (default 1). Matching tries, in order: exact (line endings normalised), ignoring trailing whitespace, ignoring indentation — the first level with a hit decides, and at the indentation level `replaceWith` is re-indented like the matched block. `expectedMatches: \"all\"` replaces exact matches only: if `find` hits only at a tolerant level, the call is refused with the hits and their lines, so state the count instead. Each replacement reports `matchedBy` and its line range; on a tolerant level it also returns `matchedText`, the file lines actually replaced — check it. Use `match: \"literal\"` where whitespace is content (e.g. a Makefile). A miss returns where the match diverged and a near candidate, so fix `find` from that instead of re-reading the whole file. Line endings and BOM are kept. Prefer this over rewriting a file. Nothing is committed.";
 export const MOVE_CODE_FILE_DESCRIPTION =
-  "Move or rename one file of this project's code, text or binary. Missing target directories are created. The target must not exist, except when only the letter case of the same file changes; an existing target is refused together with its hash, so you can overwrite it deliberately with write_code_file. Moves files only, not directories. Returns `references`: text files that still contain the old path, as candidates to update — a relative import (`../`) may not be listed, so check imports near the moved file yourself. Nothing is committed.";
+  "Move or rename one file, text or binary, within one code root of this project. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`; `from` and `to` are both in the root given by `rootId`, so a file cannot be moved to another code root — an absolute `to` outside the root's directory is refused. Missing target directories are created. The target must not exist, except when only the letter case of the same file changes; an existing target is refused together with its hash, so you can overwrite it deliberately with write_code_file. Moves files only, not directories. Returns `references`: text files of the same root that still contain the old path, as candidates to update — a relative import (`../`) may not be listed, and other code roots are not searched, so check imports near the moved file yourself. Nothing is committed.";
 // 2.1.121 (M21 `mb8v7ra9`, mcp-tool `implementation-tools-mark-brief-implemented`).
+// 2.1.169: a brief whose remainder went to a follow-up brief is marked too.
 export const MARK_BRIEF_IMPLEMENTED_DESCRIPTION =
-  'Mark the brief of this codebase as implemented once the whole brief is realised; the flag lands in the run commit that closes your turn. Call it only after you have checked that every change the brief asks for is in place — a brief realised in part stays pending, and your step report says why.';
+  'Mark the brief of this codebase as implemented; the flag lands in the run commit that closes your turn. Call it only after you have checked that every change the brief asks for is in place, or that the remainder went to a follow-up brief — a brief whose remainder went to a follow-up brief may be marked, and your step report names that follow-up brief.';
 // 2.1.121 (M23 `m23mcp01`, mcp-tool `implementation-tools-create-patch`) — a deviation, filed to a declared spec project;
 // 2.1.122: from any `brief_implementation` thread (which node files, its prompt says).
 // 2.1.149 (M23 `uzh5na5j`): a patch says the release is wrong; unfinished or out-of-scope work is never a patch.
@@ -106,7 +108,7 @@ export const LIST_COMMANDS_DESCRIPTION =
 export const RUN_COMMAND_DESCRIPTION =
   'Run one project command by its id, exactly as registered, in the project directory, and get its exit code and output. The command takes no extra arguments: a narrower run is a separate registered command. Output longer than the limit keeps its head and tail. A command still running at its time limit is killed and returns `timedOut: true`. Exit code 127 means the shell did not find the command\'s program.';
 export const DELETE_CODE_FILE_DESCRIPTION =
-  "Delete one file of this project's code, text or binary. Deleting a file that does not exist returns `unchanged`, so repeating a call is safe. Returns `references`: text files that still contain the deleted path, as candidates to update — a relative import (`../`) may not be listed. Nothing is committed.";
+  "Delete one file, text or binary, in one code root of this project. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Deleting a file that does not exist returns `unchanged`, so repeating a call is safe. Returns `references`: text files of the same root that still contain the deleted path, as candidates to update — a relative import (`../`) may not be listed, and other code roots are not searched. Nothing is committed.";
 
 /** The records' hints: the reads are read-only and idempotent. */
 const READ_HINTS = { readOnlyHint: true, idempotentHint: true } as const;
@@ -213,6 +215,13 @@ export interface ImplementationToolsContext {
    * ({@link CodeWriter}).
    */
   codeStore?: ByteRecordMount;
+  /**
+   * 2.1.169 (M65 `ws0n3s0l`, `gxaj90pk`): every registry root of kind
+   * `sources`, in registry order, each with its absolute directory and byte
+   * record store — the code writes resolve their `rootId` among them. Absent:
+   * the single root `sources` over {@link codeRoot} and {@link codeStore}.
+   */
+  codeRoots?: readonly CodeWriteRoot[];
   /** Absolute project directory — the base of the registry's root directories. */
   projectDir: string;
   /** The project's root registry: the run file is read from the root of the `workflow-runs` kind. */
@@ -359,7 +368,10 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
       }
     };
 
-  const writer = new CodeWriter({ codeRoot: ctx.codeRoot, ...(ctx.codeStore ? { store: ctx.codeStore } : {}) });
+  // 2.1.169 (M65 `ws0n3s0l`): one writer per code root; each call names its root by `rootId`.
+  const writers = new CodeWriters(
+    ctx.codeRoots ?? [{ rootId: 'sources', dir: ctx.codeRoot, ...(ctx.codeStore ? { store: ctx.codeStore } : {}) }],
+  );
   const all: Record<ImplementationToolName, ReturnType<typeof mcpTool>> = {
     get_dependencies: mcpTool(
       'get_dependencies',
@@ -407,7 +419,7 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
       WRITE_CODE_FILE_DESCRIPTION,
       CODE_WRITE.WRITE_CODE_FILE_INPUT_SCHEMA,
       guarded('write_code_file', (args) =>
-        writer.writeFile({ path: args.path, content: args.content, expectedHash: args.expectedHash }),
+        writers.resolve(args.rootId).writeFile({ path: args.path, content: args.content, expectedHash: args.expectedHash }),
       ),
       WRITE_HINTS,
     ),
@@ -416,7 +428,7 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
       SMART_REPLACE_DESCRIPTION,
       CODE_WRITE.SMART_REPLACE_INPUT_SCHEMA,
       guarded('smart_replace', (args) =>
-        writer.smartReplace({ path: args.path, textEdits: args.textEdits, match: args.match, expectedHash: args.expectedHash }),
+        writers.resolve(args.rootId).smartReplace({ path: args.path, textEdits: args.textEdits, match: args.match, expectedHash: args.expectedHash }),
       ),
       EDIT_HINTS,
     ),
@@ -424,14 +436,14 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
       'move_code_file',
       MOVE_CODE_FILE_DESCRIPTION,
       CODE_WRITE.MOVE_CODE_FILE_INPUT_SCHEMA,
-      guarded('move_code_file', (args) => writer.moveFile({ from: args.from, to: args.to })),
+      guarded('move_code_file', (args) => writers.resolve(args.rootId).moveFile({ from: args.from, to: args.to })),
       MOVE_HINTS,
     ),
     delete_code_file: mcpTool(
       'delete_code_file',
       DELETE_CODE_FILE_DESCRIPTION,
       CODE_WRITE.DELETE_CODE_FILE_INPUT_SCHEMA,
-      guarded('delete_code_file', (args) => writer.deleteFile({ path: args.path })),
+      guarded('delete_code_file', (args) => writers.resolve(args.rootId).deleteFile({ path: args.path })),
       WRITE_HINTS,
     ),
     // 2.1.122 (mcp-tool `implementation-tools-list-commands`): the set granted by the mount — the

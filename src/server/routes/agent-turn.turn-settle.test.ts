@@ -133,7 +133,7 @@ function makeDeps() {
     skillRegistry: { has: () => false, resolve: () => { throw new Error('unexpected resolve() call'); } },
     ws: {},
     cwd: process.cwd(),
-    roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+    roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
     mode: 'dev',
     db: { handle: {} },
   } as unknown as AgentTurnDeps;

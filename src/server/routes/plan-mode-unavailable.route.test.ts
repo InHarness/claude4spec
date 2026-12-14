@@ -51,7 +51,7 @@ describe('plan mode refused for posture `niedostępna` (2.1.89)', () => {
       activeAdapters: new Map<string, ActiveAdapter>(),
       pendingInputs: new Map<string, PendingInput>(),
       cwd: dir,
-      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
       contextTypes,
     } as unknown as AgentTurnDeps;
     return express()

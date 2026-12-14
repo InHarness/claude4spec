@@ -389,8 +389,9 @@ describe('c4s agent — the default value and --plan in a project without plans 
 
 /**
  * 2.1.90 (M11 `euyb84yv`) — the health-check fingerprint is the identity triple
- * of the config read, so a codebase project (whose read carries no `roots` and
- * no `writingStyle`) is recognized and the turn family founds its thread.
+ * of the config read, so a codebase project (whose read carries no
+ * `writingStyle`) is recognized and the turn family founds its thread.
+ * 2.1.169: its read carries `roots` with an entry of `kind: sources`.
  */
 describe('c4s agent — a codebase-type project (2.1.90)', () => {
   const run = (argv: string[]) => runAgentCmd(parseArgs(argv));
@@ -399,9 +400,16 @@ describe('c4s agent — a codebase-type project (2.1.90)', () => {
     vi.restoreAllMocks();
   });
 
-  it('[ac:ac-komenda-tury-c4s-agent-na-projekt-typ] `c4s agent` on a codebase project whose config read carries neither roots nor writingStyle passes the health-check and founds a thread (create-thread)', async () => {
-    const CODEBASE_CONFIG = { name: 'code', $schemaVersion: 4, configHash: 'sha256:codebase', onboarding: { completed: true } };
-    expect(CODEBASE_CONFIG).not.toHaveProperty('roots');
+  it('[ac:ac-komenda-tury-c4s-agent-na-projekt-typ] `c4s agent` on a codebase project whose config read carries roots with a `kind: sources` entry and no writingStyle passes the health-check and founds a thread (create-thread)', async () => {
+    const CODEBASE_CONFIG = {
+      name: 'code',
+      $schemaVersion: 4,
+      configHash: 'sha256:codebase',
+      projectType: 'codebase',
+      roots: [{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }],
+      onboarding: { completed: true },
+    };
+    expect(CODEBASE_CONFIG.roots.some((r) => r.kind === 'sources')).toBe(true);
     expect(CODEBASE_CONFIG).not.toHaveProperty('writingStyle');
     const calls: Array<{ method: string; url: string }> = [];
     vi.stubGlobal(

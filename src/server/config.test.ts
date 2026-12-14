@@ -15,9 +15,11 @@ import {
   normalizeImplementationConfig,
   setInactiveConfigPaths,
   setRegisteredConfigPaths,
+  setProjectTypeCapabilities,
   validateRootDirs,
   parseRootsArray,
   builtinPagesRoot,
+  bootstrapCodeRoot,
 } from './config.js';
 import type { Root } from '../shared/types.js';
 
@@ -266,8 +268,8 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(cfg));
   };
-  /** A 2.1.8 user root: exactly four fields. */
-  const userRoot = (id: string, dir: string): Root => ({ id, name: id, dir, builtin: false });
+  /** A user page root: 2.1.169 (M01 `nai0sy86`) `id, name, dir, kind, builtin`. */
+  const userRoot = (id: string, dir: string): Root => ({ id, name: id, dir, kind: 'pages', builtin: false });
 
   it('migrateConfigToV4 maps a legacy pagesDir to the built-in pages root', () => {
     writeRaw({ $schemaVersion: 3, name: 'X', pagesDir: 'docs', briefsDir: '.claude4spec/briefs' });
@@ -280,7 +282,7 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
       expect(JSON.parse(fs.readFileSync(configPath(dir), 'utf8')).$schemaVersion).toBe(4);
       expect(config.$schemaVersion).toBe(5);
       const pages = config.roots.find((r) => r.id === 'pages');
-      expect(pages).toEqual({ id: 'pages', name: 'Pages', dir: 'docs', builtin: true });
+      expect(pages).toEqual({ id: 'pages', name: 'Pages', dir: 'docs', kind: 'pages', builtin: true });
       // pagesDir is physically removed; the legacy briefsDir is an unknown field
       // left in the file untouched.
       const raw = JSON.parse(fs.readFileSync(configPath(dir), 'utf8'));
@@ -297,15 +299,15 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
   // unknown fields, left in the file and dropped from the parsed root.
   it('migrateConfigToV4 leaves an already-v4 config with legacy per-root flags untouched', () => {
     const roots = [
-      { id: 'pages', name: 'Pages', dir: 'pages', builtin: true, sidebar: 'accordion', releasable: true },
-      { id: 'guides', name: 'Guides', dir: 'guides', builtin: false, linkTargets: [] },
+      { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true, sidebar: 'accordion', releasable: true },
+      { id: 'guides', name: 'Guides', dir: 'guides', kind: 'pages', builtin: false, linkTargets: [] },
     ];
     writeRaw({ $schemaVersion: 4, name: 'X', roots });
     const { migrated, config } = migrateConfigToV4(dir);
     expect(migrated).toBe(false);
     expect(config.roots).toEqual([
-      { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-      { id: 'guides', name: 'Guides', dir: 'guides', builtin: false },
+      { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+      { id: 'guides', name: 'Guides', dir: 'guides', kind: 'pages', builtin: false },
     ]);
     expect(JSON.parse(fs.readFileSync(configPath(dir), 'utf8')).roots).toEqual(roots);
   });
@@ -315,13 +317,13 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     writeRaw({
       $schemaVersion: 4,
       name: 'X',
-      roots: [{ id: 'pages', name: 'Pages', builtin: true }],
+      roots: [{ id: 'pages', name: 'Pages', kind: 'pages', builtin: true }],
       git: { syncCommitOnRelease: true },
     });
     expect(() => migrateConfigToV4(dir)).toThrow(/roots\[0\]\.dir/);
     // ...and the unrepairable file is left exactly as it was, not half-written.
     const raw = JSON.parse(fs.readFileSync(configPath(dir), 'utf8'));
-    expect(raw.roots[0]).toEqual({ id: 'pages', name: 'Pages', builtin: true });
+    expect(raw.roots[0]).toEqual({ id: 'pages', name: 'Pages', kind: 'pages', builtin: true });
     expect(raw.git).toEqual({ syncCommitOnRelease: true });
   });
 
@@ -539,8 +541,8 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     expect(cfg.roots.find((r) => r.id === 'pages')?.dir).toBe('.');
   });
 
-  it('builtinPagesRoot returns exactly the four root fields', () => {
-    expect(builtinPagesRoot('docs')).toEqual({ id: 'pages', name: 'Pages', dir: 'docs', builtin: true });
+  it('builtinPagesRoot returns exactly the five fields of a pages entry', () => {
+    expect(builtinPagesRoot('docs')).toEqual({ id: 'pages', name: 'Pages', dir: 'docs', kind: 'pages', builtin: true });
   });
 
   it('validateRootDirs flags a hard overlap between a user root and a system root', () => {
@@ -656,7 +658,7 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     expect(fs.existsSync(configPath(dir))).toBe(false);
   });
 
-  it('[ac:ac-wpis-roots-z-polem-spoza-id-name-dir] unknown field on a roots[] entry loads without error and the root keeps exactly 4 keys', () => {
+  it('[ac:ac-wpis-roots-z-polem-spoza-id-name-dir] unknown field on a roots[] entry loads without error and the root keeps exactly its own keys', () => {
     writeRaw({
       $schemaVersion: 4,
       name: 'X',
@@ -664,10 +666,10 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     });
     const cfg = readConfig(dir);
     expect(cfg.roots).toEqual([
-      { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-      { id: 'docs', name: 'docs', dir: 'docs', builtin: false },
+      { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+      { id: 'docs', name: 'docs', dir: 'docs', kind: 'pages', builtin: false },
     ]);
-    for (const r of cfg.roots) expect(Object.keys(r).sort()).toEqual(['builtin', 'dir', 'id', 'name']);
+    for (const r of cfg.roots) expect(Object.keys(r).sort()).toEqual(['builtin', 'dir', 'id', 'kind', 'name']);
   });
 
   it('[ac:ac-config-json-z-kluczem-dir-dla-planow] plansDir in config.json is ignored with a warning and absent from the read config', () => {
@@ -726,7 +728,7 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
   });
 
   it('parseRootsArray requires builtin on every entry', () => {
-    expect(() => parseRootsArray([builtinPagesRoot(), { id: 'docs', name: 'Docs', dir: 'docs' }])).toThrow(
+    expect(() => parseRootsArray([builtinPagesRoot(), { id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages' }])).toThrow(
       /roots\[1\]\.builtin/,
     );
   });
@@ -780,6 +782,123 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
 
   it('parseRootsArray rejects a root dir escaping cwd', () => {
     expect(() => parseRootsArray([{ ...builtinPagesRoot('../evil') }])).toThrow(/relative path inside cwd/);
+  });
+
+  // 2.1.169 (M01 `nai0sy86`, `m01rootsval`): every roots[] entry carries a
+  // mandatory `kind`; the rules bound to it and to the project's capabilities.
+  const codeRoot = (id: string, d: string): Root => ({ id, name: id, dir: d, kind: 'sources' });
+  const CODEBASE = new Set(['code-root', 'multi-root']);
+  const SPEC = new Set(['pages', 'multi-root']);
+  const SKILL = new Set(['pages']);
+
+  it('[ac:ac-wczytanie-config-json-ktorego-wpis-ro] reading a config.json whose roots[] entry has no kind fails validation — the project does not start', () => {
+    writeRaw({ $schemaVersion: 5, name: 'X', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }] });
+    expect(() => readConfig(dir)).toThrow(/root 'pages' \(roots\[0\]\) has no kind/);
+    // No default either for an unknown value.
+    writeRaw({ $schemaVersion: 5, name: 'X', roots: [{ ...builtinPagesRoot(), kind: 'code' }] });
+    expect(() => readConfig(dir)).toThrow(/has kind "code"/);
+  });
+
+  it('[ac:ac-zapis-konfiguracji-z-wpisem-roots-kin] a roots[] write with a `kind: sources` entry carrying builtin is refused', () => {
+    expect(() => parseRootsArray([{ ...codeRoot('code', '.'), builtin: false }], { capabilities: CODEBASE })).toThrow(
+      /must not carry builtin/,
+    );
+    expect(() => writeConfig(dir, { roots: [builtinPagesRoot(), { ...codeRoot('code', 'src'), builtin: true }] })).toThrow(
+      /must not carry builtin/,
+    );
+    expect(fs.existsSync(configPath(dir))).toBe(false);
+  });
+
+  it('[ac:ac-zapis-roots-bez-zadnego-wpisu-kind-so] a roots[] write without any `kind: sources` entry in a codebase project is refused', () => {
+    expect(() => parseRootsArray([], { capabilities: CODEBASE })).toThrow(/at least one root of kind 'sources'/);
+    expect(() => parseRootsArray([codeRoot('code', '.')], { capabilities: CODEBASE })).not.toThrow();
+    // A `pages` entry is not admitted there at all.
+    expect(() => parseRootsArray([builtinPagesRoot()], { capabilities: CODEBASE })).toThrow(/does not admit/);
+  });
+
+  it('[ac:ac-zapis-roots-w-ktorym-wpis-o-juz-zapis] a roots[] write in which an already saved id carries another kind is refused', () => {
+    const caps = new Set(['pages', 'code-root', 'multi-root']);
+    const previous = [builtinPagesRoot(), userRoot('docs', 'docs')];
+    expect(() =>
+      parseRootsArray([builtinPagesRoot(), codeRoot('docs', 'docs')], { capabilities: caps, previous }),
+    ).toThrow(/root 'docs' cannot change its kind from 'pages' to 'sources'/);
+    // The same kind, or a new id, passes.
+    expect(() => parseRootsArray([builtinPagesRoot(), userRoot('docs', 'guides')], { capabilities: caps, previous })).not.toThrow();
+    expect(() => parseRootsArray([builtinPagesRoot(), codeRoot('api', 'api')], { capabilities: caps, previous })).not.toThrow();
+  });
+
+  it('[ac:ac-zapis-roots-z-drugim-wpisem-w-projekc] a second entry of the same kind without multi-root is a validation error', () => {
+    expect(() => parseRootsArray([builtinPagesRoot(), userRoot('docs', 'docs')], { capabilities: SKILL })).toThrow(
+      /at most one root of each kind .*\(extra: "docs" \(pages\)\)/,
+    );
+    expect(() => parseRootsArray([builtinPagesRoot(), userRoot('docs', 'docs')], { capabilities: SPEC })).not.toThrow();
+  });
+
+  it('[ac:ac-zapis-roots-z-korzeniami-kodu-api-dir] code roots `api` and `frontend` in a codebase project are accepted', () => {
+    const roots = [codeRoot('api', 'api'), codeRoot('frontend', 'frontend')];
+    expect(parseRootsArray(roots, { capabilities: CODEBASE })).toEqual(roots);
+    expect(validateRootDirs(roots, CODEBASE).errors).toEqual([]);
+  });
+
+  it('[ac:ac-zapis-roots-z-korzeniem-kodu-na-dir-i] a code root on `.` and a second one on `api` overlap', () => {
+    const { errors } = validateRootDirs([codeRoot('code', '.'), codeRoot('api', 'api')], CODEBASE);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/overlaps/);
+  });
+
+  it('[ac:ac-dir-rootu-nie-moze-overlappowac-write-ta] a user root of any kind overlapping a system root or .claude4spec/plugins is an error; .claude/skills is allowed', () => {
+    expect(validateRootDirs([codeRoot('code', '.claude4spec/briefs')], CODEBASE).errors).toContain(
+      "config.json: 'code' overlaps write-target 'briefs'",
+    );
+    expect(validateRootDirs([codeRoot('gen', '.claude4spec/plugins')], CODEBASE).errors).toContain(
+      "config.json: 'gen' overlaps write-target '.claude4spec/plugins'",
+    );
+    expect(validateRootDirs([builtinPagesRoot('pages'), codeRoot('pages-code', 'pages/src')]).errors).toHaveLength(1);
+    expect(validateRootDirs([codeRoot('styles', '.claude/skills')], CODEBASE).errors).toEqual([]);
+  });
+
+  it('[ac:ac-projekt-ktorego-konfiguracja-nie-zawi] a config with no `pages` id and the base root `docs` loads without a validation error', () => {
+    writeRaw({ $schemaVersion: 5, name: 'X', roots: [{ ...builtinPagesRoot('docs'), id: 'docs' }] });
+    expect(readConfig(dir).roots).toEqual([{ id: 'docs', name: 'Pages', dir: 'docs', kind: 'pages', builtin: true }]);
+  });
+
+  it('[ac:ac-get-api-config-w-projekcie-typu-codeb] a codebase config reads back its `kind: sources` roots without builtin', () => {
+    writeRaw({ $schemaVersion: 5, name: 'X', projectType: 'codebase', roots: [codeRoot('code', '.')] });
+    const cfg = readConfig(dir);
+    expect(cfg.roots).toEqual([{ id: 'code', name: 'code', dir: '.', kind: 'sources' }]);
+    // A write keeps the file shape: `builtin` on `pages` entries only.
+    writeConfig(dir, { roots: [codeRoot('api', 'api'), codeRoot('frontend', 'frontend')] });
+    const raw = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as { roots: Record<string, unknown>[] };
+    for (const r of raw.roots) expect(Object.keys(r)).toEqual(['id', 'name', 'dir', 'kind']);
+  });
+
+  it('[ac:ac-get-api-config-w-projekcie-typu-codeb] a codebase file without roots reads no default base root of kind pages; a spec file keeps it', () => {
+    setProjectTypeCapabilities((t) => (t === 'codebase' ? CODEBASE : t === 'spec' ? SPEC : undefined));
+    try {
+      writeRaw({ $schemaVersion: 5, name: 'X', projectType: 'codebase' });
+      expect(readConfig(dir).roots.some((r) => r.kind === 'pages')).toBe(false);
+      writeRaw({ $schemaVersion: 5, name: 'X' });
+      expect(readConfig(dir).roots).toEqual([builtinPagesRoot()]);
+    } finally {
+      setProjectTypeCapabilities(() => undefined);
+    }
+  });
+
+  it('[ac:ac-get-api-config-w-projekcie-typu-codeb] a codebase file without the roots key reads the one bootstrap code root', () => {
+    setProjectTypeCapabilities((t) => (t === 'codebase' ? CODEBASE : t === 'spec' ? SPEC : undefined));
+    try {
+      writeRaw({ $schemaVersion: 5, name: 'X', projectType: 'codebase' });
+      expect(readConfig(dir).roots).toEqual([bootstrapCodeRoot()]);
+      expect(bootstrapCodeRoot()).toEqual({ id: 'code', name: 'Code', dir: '.', kind: 'sources' });
+      // A file that holds `roots` keeps exactly what it holds.
+      writeRaw({ $schemaVersion: 5, name: 'X', projectType: 'codebase', roots: [codeRoot('api', 'api')] });
+      expect(readConfig(dir).roots).toEqual([codeRoot('api', 'api')]);
+      // A spec file without `roots` gets no code root.
+      writeRaw({ $schemaVersion: 5, name: 'X' });
+      expect(readConfig(dir).roots.some((r) => r.kind === 'sources')).toBe(false);
+    } finally {
+      setProjectTypeCapabilities(() => undefined);
+    }
   });
 });
 
@@ -885,7 +1004,7 @@ describe('config — central default normalizer (C23, 0.2.8)', () => {
       expect(onDisk.agent).toBeUndefined();
       expect(onDisk.plugins).toBeUndefined();
       expect(onDisk.onboardingCompleted).toBe(false);
-      expect(onDisk.roots).toEqual([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+      expect(onDisk.roots).toEqual([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
       // 2.1.8: the artifact dir keys are gone — system roots live in code.
       for (const k of ['plansDir', 'briefsDir', 'patchesDir', 'entitiesDir', 'releasesDir']) {
         expect(k in onDisk).toBe(false);
@@ -899,7 +1018,8 @@ describe('config — central default normalizer (C23, 0.2.8)', () => {
 /**
  * 2.1.8 — the envelope of `.claude4spec/config.json` (code-snippet
  * `config-json-shape`): the current version and the top-level keys; `roots[]`
- * entries are `{ id, name, dir, builtin }`, and the system roots have no keys.
+ * entries are `{ id, name, dir, kind }` (+ `builtin` on a `pages` entry, 2.1.169),
+ * and the system roots have no keys.
  */
 describe('config — the config.json envelope (2.1.8)', () => {
   let dir: string;
@@ -931,14 +1051,14 @@ describe('config — the config.json envelope (2.1.8)', () => {
     'projectType',
   ];
 
-  it('[entity:config-json-shape] a fresh file is version 5, uses only envelope keys, roots entries carry four fields, no system-root key exists and plugins is neither scaffolded nor reserved', () => {
+  it('[entity:config-json-shape] a fresh file is version 5, uses only envelope keys, roots entries carry id, name, dir, kind and builtin, no system-root key exists and plugins is neither scaffolded nor reserved', () => {
     loadOrCreateConfig(dir);
     const raw = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as Record<string, unknown>;
     expect(raw.$schemaVersion).toBe(5);
     for (const key of Object.keys(raw)) expect(ENVELOPE_KEYS, key).toContain(key);
     for (const key of ['plansDir', 'briefsDir', 'patchesDir', 'entitiesDir', 'releasesDir']) expect(raw).not.toHaveProperty(key);
     const roots = raw.roots as Array<Record<string, unknown>>;
-    expect(roots).toEqual([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+    expect(roots).toEqual([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
 
     // A full write keeps to the same envelope: every key it persists is one of the snippet's.
     writeConfig(dir, {
@@ -1001,7 +1121,7 @@ describe('config — the config.json envelope (2.1.8)', () => {
     const text = JSON.stringify({
       $schemaVersion: 4,
       name: 'X',
-      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true, briefTarget: true }],
+      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true, briefTarget: true }],
       briefsDir: 'docs/briefs',
     });
     fs.writeFileSync(file, text);

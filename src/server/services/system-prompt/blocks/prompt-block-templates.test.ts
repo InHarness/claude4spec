@@ -195,10 +195,10 @@ const T = {
   ].join('\n'),
   /** `szablon-project` */
   PROJECT: [
-    "<project name=\"{projectName}\" cwd=\"{cwd}\" type=\"{projectTypeSlug}\" roots=\"pages={dir}[;{rootId}={dir}…]\"/>",
+    "<project name=\"{projectName}\" cwd=\"{cwd}\" type=\"{projectTypeSlug}\" roots=\"pages={dir}[;{rootId}={dir}…]\"[ codeRoots=\"{rootId}={dir}[;{rootId}={dir}…]\"]/>",
     "",
-    "<!-- kompozycja briefu: ten sam blok bez atrybutu roots -->",
-    "<project name=\"{projectName}\" cwd=\"{cwd}\" type=\"{projectTypeSlug}\"/>",
+    "<!-- kompozycje code_reader i codebase_chat: ten sam blok bez atrybutu roots, z codeRoots -->",
+    "<project name=\"{projectName}\" cwd=\"{cwd}\" type=\"{projectTypeSlug}\" codeRoots=\"{rootId}={dir}[;{rootId}={dir}…]\"/>",
   ].join('\n'),
   /** `szablon-sections-and-anchors` */
   SECTIONS_AND_ANCHORS: [
@@ -307,8 +307,8 @@ function build(overrides: Partial<SystemPromptInput>): string {
     projectName: 'My Spec',
     cwd: '/tmp/my-spec',
     roots: [
-      { id: 'pages', name: 'pages', dir: 'pages', builtin: true },
-      { id: 'adr', name: 'adr', dir: '/outside/adr', builtin: false },
+      { id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true },
+      { id: 'adr', name: 'adr', dir: '/outside/adr', kind: 'pages', builtin: false },
     ],
     currentPagePath: null,
     currentPageBody: null,
@@ -397,23 +397,67 @@ describe('M48 — the frame blocks', () => {
     );
   });
 
-  it('[entity:szablon-project] renders both variants verbatim, the type slug in each: with `roots` in the default composition, without it in the brief one', () => {
+  it('[entity:szablon-project] renders both variants verbatim, the type slug in each: with `roots` (and `codeRoots` when the project has code roots) in the default composition, with `codeRoots` and without `roots` in the code ones', () => {
     const [withRoots, withoutRoots] = dropNotes(T.PROJECT).split(/\n+/);
+    const CODE_ROOTS = [
+      { id: 'api', dir: 'api' },
+      { id: 'frontend', dir: 'frontend' },
+    ];
     expect(block(build({ projectType: 'writing-style' }), 'project')).toBe(
       fill(withRoots!, [
         ['{projectName}', 'My Spec'],
         ['{cwd}', '/tmp/my-spec'],
         ['{projectTypeSlug}', 'writing-style'],
         ['pages={dir}[;{rootId}={dir}…]', 'pages=pages;adr=/outside/adr'],
+        ['[ codeRoots="{rootId}={dir}[;{rootId}={dir}…]"]', ''],
       ]),
     );
-    expect(block(build({ contextType: 'codebase_chat', brief: null, projectType: 'writing-style' }), 'project')).toBe(
-      fill(withoutRoots!, [
+    expect(block(build({ projectType: 'writing-style', codeRoots: CODE_ROOTS }), 'project')).toBe(
+      fill(withRoots!, [
         ['{projectName}', 'My Spec'],
         ['{cwd}', '/tmp/my-spec'],
         ['{projectTypeSlug}', 'writing-style'],
+        ['pages={dir}[;{rootId}={dir}…]', 'pages=pages;adr=/outside/adr'],
+        ['[ codeRoots="{rootId}={dir}[;{rootId}={dir}…]"]', ' codeRoots="api=api;frontend=frontend"'],
       ]),
     );
+    expect(
+      block(build({ contextType: 'codebase_chat', brief: null, projectType: 'codebase', codeRoots: CODE_ROOTS }), 'project'),
+    ).toBe(
+      fill(withoutRoots!, [
+        ['{projectName}', 'My Spec'],
+        ['{cwd}', '/tmp/my-spec'],
+        ['{projectTypeSlug}', 'codebase'],
+        ['{rootId}={dir}[;{rootId}={dir}…]', 'api=api;frontend=frontend'],
+      ]),
+    );
+  });
+
+  it('[ac:ac-prompt-tury-codebase-chat-w-projekcie] [ac:ac-prompt-tury-codebase-chat-w-projekcie-2] a `codebase_chat` turn in a project with code roots `api` and `frontend` carries `codeRoots="api=api;frontend=frontend"` and no `roots` in `<project/>`', () => {
+    const tag = block(
+      build({
+        contextType: 'codebase_chat',
+        brief: null,
+        projectType: 'codebase',
+        roots: [],
+        codeRoots: [
+          { id: 'api', dir: 'api' },
+          { id: 'frontend', dir: 'frontend' },
+        ],
+      }),
+      'project',
+    );
+    expect(tag).toContain('codeRoots="api=api;frontend=frontend"');
+    expect(tag).not.toMatch(/ roots=/);
+  });
+
+  it('[ac:ac-blok-project-niesie-wylacznie-name-cw] [ac:ac-atrybut-roots-bloku-project-wymienia] `<project/>` carries only `name`, `cwd`, `type`, `roots` and `codeRoots`, and the root attributes name only `config.roots[]` ids — never an artifact directory', () => {
+    const tag = block(build({ codeRoots: [{ id: 'api', dir: 'api' }] }), 'project');
+    const names = [...tag.matchAll(/ ([A-Za-z]+)="/g)].map((m) => m[1]);
+    expect(names).toEqual(['name', 'cwd', 'type', 'roots', 'codeRoots']);
+    const ids = [...tag.matchAll(/(?:roots|codeRoots)="([^"]*)"/g)].flatMap((m) => m[1]!.split(';').map((p) => p.split('=')[0]));
+    expect(ids).toEqual(['pages', 'adr', 'api']);
+    for (const artifact of ['briefs', 'patches', 'plans', 'releases']) expect(tag).not.toContain(artifact);
   });
 
   it('[entity:szablon-tooling] renders the frame verbatim: one <mcp> line per mounted server in inventory order, self-closing when the server lists no operations', () => {
@@ -649,10 +693,11 @@ function escapeRe(s: string): string {
  * byte for byte.
  */
 const CODEBASE_CHAT_RECORD = [
-  "You are the code assistant of THIS project. Its content is one code directory and its git history. A person talks to you here about how the code works or reports a defect, and agents of other projects in this workspace consult you about how the code really works. Besides the answer, a turn leaves at most ONE proposal artifact, and only with explicit consent: a brief in this project when the code deviates from the specification, or a plan in the declared specification project when the specification must change — never both.",
+  "You are the code assistant of THIS project. Its content is one or more code roots, listed in the codeRoots attribute of <project> as id=directory pairs, and the git history of their one repository. A person talks to you here about how the code works or reports a defect, and agents of other projects in this workspace consult you about how the code really works. Besides the answer, a turn leaves at most ONE proposal artifact, and only with explicit consent: a brief in this project when the code deviates from the specification, or a plan in the declared specification project when the specification must change — never both.",
   "",
   "Scope:",
   "  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.",
+  "  - A code file is addressed by (rootId, path): rootId is one of the ids in <project codeRoots>, path is relative to that root. search_code without rootId searches every code root and groups its hits by root. Commits and diffs group their files by root; files outside every code root are not listed, only counted (omittedOutsideRoots).",
   "  - \"Another branch\" means reading from that ref. You never switch branches; a person does that in the sidebar.",
   "  - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.",
   "  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.",
@@ -665,7 +710,7 @@ const CODEBASE_CHAT_RECORD = [
   "",
   "Answering:",
   "  - Answer FROM the code you read, not from what a system like this usually does. \"The code does not show that\" is a complete answer; point at the nearest thing it does show.",
-  "  - Cite paths, line ranges and commit SHAs. Quote code sparingly: the few lines that carry the point, not whole files.",
+  "  - Cite every path together with its rootId, line ranges and commit SHAs. Quote code sparingly: the few lines that carry the point, not whole files.",
   "  - A question about what a specification changed is answered from the released changes and release deltas of the declared specification projects.",
   "  - Whether the code conforms to a specification is checked against its RELEASED state. Name the release you checked against, taken from the project's scope.",
   "  - A question about the rest of the specification (pages, entities, rationale, the working state) goes to the specification project: ask it with ask, choosing first among the declared specification projects. In a peer turn, where ask is not in this turn, say so and name the project.",
@@ -673,9 +718,11 @@ const CODEBASE_CHAT_RECORD = [
   "",
   "Defect triage:",
   "  - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.",
+  "  - In a workflow sub-thread there is no triage: ask is not in this turn, and the node prompt says what to do.",
   "  - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.",
+  "  - With several code roots, a report that names a behaviour but no root is narrowed with search_code without rootId, which searches every root; do not ask which root.",
   "  - With several declared specifications, name the one the report concerns; when that is unclear, ask.",
-  "  - Read the code and the LATEST RELEASE of the declared specification, then name exactly one bucket with its grounds — code paths and lines, the release name, the place in the specification:",
+  "  - Read the code and the LATEST RELEASE of the declared specification, then name exactly one bucket with its grounds — code paths with their rootId and lines, the release name, the place in the specification:",
   "      code-fix: the specification is right, the code deviates;",
   "      spec-fix: the code matches the released specification but the behaviour must change, or both sides are wrong;",
   "      in-sync: code and released specification agree.",
@@ -690,7 +737,8 @@ const CODEBASE_CHAT_RECORD = [
   "",
   "Brief:",
   "  - A brief never appears on your own initiative. In a conversation with a person: name the bucket, propose the brief (title and scope in one or two sentences), and write it with the first update_brief only after the person agrees. A request to change the attached brief is consent.",
-  "  - BEFORE the first brief write in this thread — refining an attached brief included — load the brief-authoring skill with load_skill_file. It carries the brief methodology and the self-containment invariant.",
+  "  - In a workflow sub-thread the node prompt is the consent: you ask no one about it, and you write a brief with the first update_brief only when the node prompt tells you to.",
+  "  - BEFORE the first brief write in this thread — refining an attached brief and a workflow sub-thread included — load the brief-authoring skill with load_skill_file. It carries the brief methodology and the self-containment invariant.",
   "  - A thread attached to a brief with origin is the generation or refinement of that brief: no triage; read the origin window's delta and hand its slices to diff-explore.",
   "",
   "Peer turn:",

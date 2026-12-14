@@ -35,7 +35,7 @@ import { ProjectExposedSkillSource, exposedReadOnlyReason } from '../services/pr
 registerCoreReactions();
 registerCoreOperations();
 
-const USER_ROOTS: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+const USER_ROOTS: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }];
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {

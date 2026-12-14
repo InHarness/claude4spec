@@ -201,7 +201,7 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
   });
 
   /** The base root only — what a fresh project's `config.roots` holds. */
-  const USER_ROOTS = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+  const USER_ROOTS = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true }];
   const configWithRoots = { agent: {}, roots: USER_ROOTS, configHash: 'h' } as unknown as ConfigResponse;
   /** A read-only draft over `config` plus one value of `agent.disableDirectFilesystemAccess`. */
   const draftOver = (config: ConfigResponse, block: boolean | undefined): CardDraft =>

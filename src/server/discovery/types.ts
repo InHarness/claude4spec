@@ -21,7 +21,7 @@ import type { UpgradeRefusalEntry } from '../services/upgrade-refusals.js';
  */
 
 import type { Database } from 'better-sqlite3';
-import type { Root } from '../../shared/types.js';
+import type { FacadeRoot, Root } from '../../shared/types.js';
 import type { RootKind } from '../../shared/root-kinds.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import type { SerializationEngine } from '../core/plugin-host/serialization-engine.js';
@@ -84,7 +84,7 @@ export interface DiscoveryDeps {
    * (`list_pages`, `get_page`, `search_pages`, `overview`) addresses them.
    * Absent ⇒ none.
    */
-  referenceRoots?: ReadonlyArray<{ root: Root; kind: RootKind }>;
+  referenceRoots?: ReadonlyArray<{ root: FacadeRoot; kind: RootKind }>;
   /**
    * 2.1.77 (M06 `7t2i8glz`, M19 `wjjr1oc0`) — whether the project has the
    * capability `entities`. `false` ⇒ `get_sections` edges carry an empty

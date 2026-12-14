@@ -54,17 +54,28 @@ describe('M01 activation — the `pages` capability decides the bootstrap set (2
     return { result, raw };
   }
 
-  it('[ac-bootstrap-projektu-bez-mozliwosci-pag] the bootstrap of a project without `pages` writes no `roots[]` key into config.json', async () => {
+  it('[ac:ac-bootstrap-projektu-bez-mozliwosci-pag] the bootstrap of a project without `pages` and without `code-root` writes no `roots[]` key into config.json', async () => {
     const { result, raw } = await activate('no-pages-type');
     expect(result.configCreated).toBe(true);
     expect(result.type.capabilities.has('pages')).toBe(false);
+    expect(result.type.capabilities.has('code-root')).toBe(false);
     expect(raw.projectType).toBe('no-pages-type');
     expect('roots' in raw).toBe(false);
     // No base-root directory and no starter page either (`— brak`).
     expect(fs.existsSync(path.join(cwd, 'pages'))).toBe(false);
   });
 
-  it('[ac-bootstrap-projektu-bez-mozliwosci-pag] contrast: a type with `pages` (spec) writes `roots[]` with the base root', async () => {
+  it('[ac:ac-swiezy-config-json-projektu-typu-code] the fresh config.json of a codebase project holds in `roots[]` exactly one entry `{ id: code, name: Code, dir: ., kind: sources }`', async () => {
+    const { result, raw } = await activate('codebase');
+    expect(result.configCreated).toBe(true);
+    expect(result.type.capabilities.has('code-root')).toBe(true);
+    expect(raw.roots).toEqual([{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }]);
+    // No `builtin` on a `sources` entry, and no `pages` directory.
+    expect(Object.keys((raw.roots as Record<string, unknown>[])[0]!)).toEqual(['id', 'name', 'dir', 'kind']);
+    expect(fs.existsSync(path.join(cwd, 'pages'))).toBe(false);
+  });
+
+  it('[ac:ac-bootstrap-projektu-bez-mozliwosci-pag] contrast: a type with `pages` (spec) writes `roots[]` with the base root', async () => {
     const { result, raw } = await activate('spec');
     expect(result.type.capabilities.has('pages')).toBe(true);
     expect(raw.roots).toEqual([expect.objectContaining({ builtin: true })]);

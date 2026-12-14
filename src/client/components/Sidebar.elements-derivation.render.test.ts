@@ -52,7 +52,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
   };
 });
 
-const ROOTS: PageRoot[] = [{ id: 'spec', name: 'Spec', dir: 'pages', builtin: true }];
+const ROOTS: PageRoot[] = [{ id: 'spec', name: 'Spec', dir: 'pages', kind: 'pages', builtin: true }];
 const ACCORDIONS: SidebarAccordion[] = [{ rootId: 'spec', key: 'root', label: 'Spec', path: '' }];
 const TREE: PageNode[] = [
   { type: 'file', name: 'index.md', path: 'index.md', fileType: 'markdown' },

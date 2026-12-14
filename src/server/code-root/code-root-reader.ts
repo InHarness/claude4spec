@@ -77,6 +77,8 @@ export interface CodeTreeEntry {
 }
 
 export interface CodeTreeResult {
+  /** 2.1.169 (M62 `bo0doz5l`): the code root the directory was listed in; `path` is relative to it. */
+  rootId: string;
   path: string;
   entries: CodeTreeEntry[];
   total: number;
@@ -84,6 +86,8 @@ export interface CodeTreeResult {
 }
 
 export interface CodeFileResult {
+  /** 2.1.169 (M62 `bo0doz5l`): the code root the file was read from; `path` is relative to it. */
+  rootId: string;
   path: string;
   ref: string | null;
   content: string;
@@ -107,8 +111,15 @@ export interface CodeSearchHit {
   text: string;
 }
 
-export interface CodeSearchResult {
+/** 2.1.169 (M62 `56jbdmmg`): the hits of one code root; `path` relative to it. */
+export interface CodeSearchGroup {
+  rootId: string;
   hits: CodeSearchHit[];
+}
+
+/** 2.1.169: hits grouped by code root; `total`, `limit` and `offset` count hits over the groups. */
+export interface CodeSearchResult {
+  roots: CodeSearchGroup[];
   total: number;
   hasMore: boolean;
   truncated: boolean;
@@ -119,10 +130,18 @@ export interface CodeCommitsResult {
   hasMore: boolean;
 }
 
+/** 2.1.169 (M62 `56jbdmmg`): the changed files of one code root; `path` relative to it. */
+export interface CodeRootFiles {
+  rootId: string;
+  files: GitHistoryFile[];
+}
+
 export interface CodeCommitResult extends GitCommitSummary {
   body: string;
   parents: string[];
-  files: GitHistoryFile[];
+  roots: CodeRootFiles[];
+  /** Changed files outside the directories of every code root: counted, never listed. */
+  omittedOutsideRoots: number;
   diff: string;
   truncated: boolean;
 }
@@ -130,12 +149,22 @@ export interface CodeCommitResult extends GitCommitSummary {
 export interface CodeDiffResult {
   from: string;
   to: string;
-  files: GitHistoryFile[];
+  roots: CodeRootFiles[];
+  /** Changed files outside the directories of every code root: counted, never listed. */
+  omittedOutsideRoots: number;
   diff: string;
   truncated: boolean;
 }
 
+/** A history read before grouping: repository-relative files and the whole patch. */
+export interface RawHistoryChange {
+  files: GitHistoryFile[];
+  patch: string;
+}
+
 export interface CodeBlameResult {
+  /** 2.1.169 (M62 `bo0doz5l`): the code root of the file; `path` is relative to it. */
+  rootId: string;
   path: string;
   ref: string;
   lines: Array<{ line: number; sha: string; authorName: string; authoredAt: string; text: string }>;
@@ -173,7 +202,7 @@ function splitLines(text: string): string[] {
   return lines;
 }
 
-function nonNegativeInt(value: unknown, name: string, min = 0): number {
+export function nonNegativeInt(value: unknown, name: string, min = 0): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min) {
     throw new CodeRootError('INVALID_ARGUMENT', `\`${name}\` must be an integer ≥ ${min}`);
   }
@@ -320,6 +349,7 @@ export class CodeRootReader {
     const page = all.slice(offset, offset + limit);
     const fitted = this.fit(page);
     return {
+      rootId: this.rootId,
       path: rel,
       entries: fitted,
       total: all.length,
@@ -328,7 +358,7 @@ export class CodeRootReader {
   }
 
   /** Items from the front that fit the response budget (at least one). */
-  private fit<T>(items: readonly T[], reserve = ENVELOPE_RESERVE): T[] {
+  fit<T>(items: readonly T[], reserve = ENVELOPE_RESERVE): T[] {
     const out: T[] = [];
     let size = reserve;
     for (const item of items) {
@@ -352,7 +382,7 @@ export class CodeRootReader {
     const lines = splitLines(text);
     const totalLines = lines.length;
     if (totalLines === 0) {
-      return { path: rel, ref, content: '', startLine: 1, endLine: 0, totalLines: 0, truncated: false };
+      return { rootId: this.rootId, path: rel, ref, content: '', startLine: 1, endLine: 0, totalLines: 0, truncated: false };
     }
     if (start > totalLines) {
       throw new CodeRootError('INVALID_ARGUMENT', `\`startLine\` ${start} is past the end of the file (${totalLines} lines)`);
@@ -379,6 +409,7 @@ export class CodeRootReader {
     }
     const last = start + taken.length - 1;
     return {
+      rootId: this.rootId,
       path: rel,
       ref,
       content: taken.join('\n'),
@@ -461,25 +492,20 @@ export class CodeRootReader {
     return sortedNames(out);
   }
 
+  /** The deadline of a `search_code` run starting now (the time budget of this root's reader). */
+  searchDeadline(): number {
+    return Date.now() + this.searchTimeBudgetMs;
+  }
+
   /**
-   * `search_code` — a regular expression matched per line over the text files
-   * of the root (exclusions and binary files skipped), by path then line, paged.
-   * A run past the time budget refuses `SEARCH_BUDGET_EXCEEDED`.
+   * `search_code` over this root — every hit of `re`, per line over the text
+   * files of the root (exclusions and binary files skipped), by path then
+   * line, unpaged: the caller ({@link CodeRoots}) pages one order over the
+   * roots. A run past `deadline` refuses `SEARCH_BUDGET_EXCEEDED`.
    */
-  async search(args: { pattern: string; pathPrefix?: string; limit?: number; offset?: number }): Promise<CodeSearchResult> {
+  async searchHits(args: { re: RegExp; pathPrefix?: string }, deadline: number): Promise<CodeSearchHit[]> {
     this.refresh();
-    const limit = nonNegativeInt(args.limit ?? 100, 'limit', 1);
-    const offset = nonNegativeInt(args.offset ?? 0, 'offset');
-    if (typeof args.pattern !== 'string' || args.pattern === '') {
-      throw new CodeRootError('INVALID_ARGUMENT', '`pattern` is required');
-    }
-    let re: RegExp;
-    try {
-      re = new RegExp(args.pattern);
-    } catch (err) {
-      throw new CodeRootError('INVALID_ARGUMENT', `\`pattern\` is not a valid regular expression: ${(err as Error).message}`);
-    }
-    const deadline = Date.now() + this.searchTimeBudgetMs;
+    const re = args.re;
     const prefix = args.pathPrefix === undefined || args.pathPrefix === '' ? '' : this.address(args.pathPrefix);
     // A prefix naming an excluded directory (`node_modules`) is excluded as a whole.
     if (prefix !== '' && this.excluded(prefix, true)) {
@@ -531,14 +557,7 @@ export class CodeRootReader {
         hits.push({ path: rel, line: i + 1, text });
       }
     }
-    const page = hits.slice(offset, offset + limit);
-    const fitted = this.fit(page);
-    return {
-      hits: fitted,
-      total: hits.length,
-      hasMore: offset + fitted.length < hits.length,
-      truncated: fitted.length < page.length,
-    };
+    return hits;
   }
 
   // --- history operations (M28 primitives) ----------------------------------
@@ -562,12 +581,18 @@ export class CodeRootReader {
     }
   }
 
-  private toRepo(prefix: string, rel: string): string {
-    return prefix === '' ? rel : rel === '' ? prefix : `${prefix}/${rel}`;
+  /**
+   * 2.1.169 (M62 `56jbdmmg`) — the root's directory relative to the
+   * repository's worktree root (`''` when it is the worktree root), or `null`
+   * when the root is in no repository: history paths are mapped back to
+   * `(rootId, path)` with it.
+   */
+  async repoDir(): Promise<string | null> {
+    return this.repoPrefix();
   }
 
-  private fromRepo(prefix: string, files: GitHistoryFile[]): GitHistoryFile[] {
-    return files.map((f) => ({ ...f, path: prefix === '' ? f.path : path.posix.relative(prefix, f.path) })).sort(byPath);
+  private toRepo(prefix: string, rel: string): string {
+    return prefix === '' ? rel : rel === '' ? prefix : `${prefix}/${rel}`;
   }
 
   /** A path argument of a history read: outside the root is a bad argument (these reads have no not-found code). */
@@ -588,57 +613,79 @@ export class CodeRootReader {
     };
   }
 
-  /** `list_code_commits` — newest first, `hasMore` past `limit`. */
-  async listCommits(args: { range?: string; path?: string; limit?: number }): Promise<CodeCommitsResult> {
+  /**
+   * `list_code_commits` — newest first, `hasMore` past `limit`. 2.1.169 (M62
+   * `56jbdmmg`): scope `root` reads the commits touching this root's
+   * directory (or `path` in it); scope `repo` the whole repository (`path`
+   * not allowed — {@link CodeRoots} refuses it before).
+   */
+  async listCommits(
+    args: { range?: string; path?: string; limit?: number },
+    scope: 'root' | 'repo' = 'root',
+  ): Promise<CodeCommitsResult> {
     this.refresh();
     const limit = nonNegativeInt(args.limit ?? 50, 'limit', 1);
-    const rel = this.historyPath(args.path);
+    const rel = scope === 'root' ? this.historyPath(args.path) : null;
     const prefix = await this.repoPrefix();
     if (prefix === null) throw gitUnavailable();
     const range = args.range === undefined || args.range === '' ? null : args.range;
-    const result = await this.opts.git.log(range, rel === null ? null : this.toRepo(prefix, rel), limit);
+    const result = await this.opts.git.log(range, scope === 'root' ? this.scopePath(prefix, rel) : null, limit);
     if (result === null) throw gitUnavailable();
     if (result.status === 'ref-not-found') throw refNotFound(result.ref);
     const commits = this.fit(result.commits);
     return { commits, hasMore: result.hasMore || commits.length < result.commits.length };
   }
 
-  /** `get_code_commit` — one commit, its diff cut to the budget with `truncated`. */
-  async getCommit(args: { sha: string }): Promise<CodeCommitResult> {
+  /** The repository path a `root`-scoped history read is limited to: `rel` in the root, or the root's directory; `null` = the whole repository. */
+  private scopePath(prefix: string, rel: string | null): string | null {
+    const p = this.toRepo(prefix, rel ?? '');
+    return p === '' ? null : p;
+  }
+
+  /**
+   * `get_code_commit`, before grouping — the commit's metadata, its changed
+   * files (repository-relative) and its whole patch. The commit is addressed
+   * without a root: the repository is one per project (M62 `56jbdmmg`);
+   * {@link CodeRoots.getCommit} groups the files by root and cuts the diff.
+   */
+  async readCommit(
+    args: { sha: string },
+  ): Promise<RawHistoryChange & { commit: GitCommitSummary & { body: string; parents: string[] } }> {
     if (typeof args.sha !== 'string' || args.sha.trim() === '') throw new CodeRootError('INVALID_ARGUMENT', '`sha` is required');
     const prefix = await this.repoPrefix();
     if (prefix === null) throw gitUnavailable();
-    const result = await this.opts.git.showCommit(args.sha.trim(), this.diffBudget());
+    // The whole patch: only the files of the code roots stay in it, and the
+    // cut to the budget comes after that filter.
+    const result = await this.opts.git.showCommit(args.sha.trim(), Number.MAX_SAFE_INTEGER);
     if (result === null) throw gitUnavailable();
     if (result.status === 'ref-not-found') throw refNotFound(result.ref);
-    return {
-      ...result.commit,
-      files: this.fromRepo(prefix, result.files),
-      diff: result.diff,
-      truncated: result.truncated,
-    };
+    return { commit: result.commit, files: result.files, patch: result.diff };
   }
 
-  /** `get_code_diff` — two refs, optionally one path; the file list whole, the diff cut to the budget. */
-  async getDiff(args: { from: string; to: string; path?: string }): Promise<CodeDiffResult> {
+  /**
+   * `get_code_diff`, before grouping — the changed files (repository-relative)
+   * and the whole patch of two refs. Scope `root`: this root's directory, or
+   * `path` in it; scope `repo`: the whole repository.
+   */
+  async readDiff(args: { from: string; to: string; path?: string }, scope: 'root' | 'repo' = 'root'): Promise<RawHistoryChange> {
     this.refresh();
     for (const name of ['from', 'to'] as const) {
       if (typeof args[name] !== 'string' || args[name].trim() === '') {
         throw new CodeRootError('INVALID_ARGUMENT', `\`${name}\` is required`);
       }
     }
-    const rel = this.historyPath(args.path);
+    const rel = scope === 'root' ? this.historyPath(args.path) : null;
     const prefix = await this.repoPrefix();
     if (prefix === null) throw gitUnavailable();
     const result = await this.opts.git.diffText(
       args.from,
       args.to,
-      rel === null ? null : this.toRepo(prefix, rel),
-      this.diffBudget(),
+      scope === 'root' ? this.scopePath(prefix, rel) : null,
+      Number.MAX_SAFE_INTEGER,
     );
     if (result === null) throw gitUnavailable();
     if (result.status === 'ref-not-found') throw refNotFound(result.ref);
-    return { from: args.from, to: args.to, files: this.fromRepo(prefix, result.files), diff: result.diff, truncated: result.truncated };
+    return { files: result.files, patch: result.diff };
   }
 
   /** `get_code_blame` — per line of the range (ascending), the commit that last changed it; cut from the end to the budget. */
@@ -671,11 +718,11 @@ export class CodeRootReader {
     if (result.status === 'path-not-found') throw new CodeRootError('CODE_PATH_NOT_FOUND', `path '${rel}' does not exist at ref '${ref}'`);
     const sorted = [...result.lines].sort((a, b) => a.line - b.line);
     const lines = this.fit(sorted);
-    return { path: rel, ref, lines, truncated: lines.length < sorted.length || end > totalLines };
+    return { rootId: this.rootId, path: rel, ref, lines, truncated: lines.length < sorted.length || end > totalLines };
   }
 
   /** The diff's share of the response budget (JSON escaping may double a diff's length). */
-  private diffBudget(): number {
+  diffBudget(): number {
     return Math.max(1_000, Math.floor((this.budget - ENVELOPE_RESERVE) / 2));
   }
 }
@@ -762,7 +809,7 @@ class LineMatcher {
   }
 }
 
-function gitUnavailable(): CodeRootError {
+export function gitUnavailable(): CodeRootError {
   return new CodeRootError(
     'GIT_UNAVAILABLE',
     'the code directory is not in a git repository',
@@ -778,6 +825,18 @@ function searchBudgetExceeded(): CodeRootError {
   return new CodeRootError(
     'SEARCH_BUDGET_EXCEEDED',
     'the search ran out of its time budget before scanning every file',
-    'narrow the scan with `pathPrefix`',
+    'narrow the scan to one code root with `rootId`, or to a directory with `pathPrefix`',
   );
+}
+
+/** 2.1.169: the `pattern` of `search_code`, compiled; missing or invalid → `INVALID_ARGUMENT`. */
+export function compileSearchPattern(pattern: unknown): RegExp {
+  if (typeof pattern !== 'string' || pattern === '') {
+    throw new CodeRootError('INVALID_ARGUMENT', '`pattern` is required');
+  }
+  try {
+    return new RegExp(pattern);
+  } catch (err) {
+    throw new CodeRootError('INVALID_ARGUMENT', `\`pattern\` is not a valid regular expression: ${(err as Error).message}`);
+  }
 }

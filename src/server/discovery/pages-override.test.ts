@@ -6,6 +6,7 @@ const root = (id: string, dir: string, extra: Partial<Root> = {}): Root => ({
   id,
   dir,
   name: id,
+  kind: 'pages',
   builtin: false,
   ...extra,
 });

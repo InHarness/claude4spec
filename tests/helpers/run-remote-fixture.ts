@@ -242,7 +242,7 @@ export async function makeRunRemoteFixture(): Promise<RunRemoteFixture> {
       {
         $schemaVersion: 5,
         name: 'app',
-        roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+        roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
       },
       null,
       2,

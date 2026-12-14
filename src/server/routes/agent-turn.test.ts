@@ -290,6 +290,7 @@ function makeDeps() {
         id: 'pages',
         name: 'Pages',
         dir: 'pages',
+        kind: 'pages',
         builtin: true,
       },
     ],
@@ -3696,7 +3697,7 @@ describe('runAgentTurn — skill-author under a blocked file system (2.1.9)', ()
     expect(skillAuthorSkill.content).toContain('update_skill_file');
 
     registerCoreReactions();
-    const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+    const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true }];
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-skill-author-blocked-'));
     const runtime = new FileWatchRuntime({ fsEvents: false });
     try {
@@ -3789,7 +3790,7 @@ describe('runAgentTurn — writing-style-author scaffolds through update_skill_f
       '../../../plugins/c4s-plugin-writing-style-author/src/skills/writing-style-author.js'
     );
     registerCoreReactions();
-    const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+    const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true }];
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-style-author-'));
     const runtime = new FileWatchRuntime({ fsEvents: false });
     const roots = new RootRegistry(userRoots);
@@ -7263,7 +7264,8 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
       try {
         const res = await client.callTool({
           name: 'smart_replace',
-          arguments: { path: 'src/portion.ts', textEdits: [{ find: 'export const v = 1;', replaceWith: 'export const v = 2;' }] },
+          // 2.1.169 (M65 `ws0n3s0l`): the file is `(rootId, path)`; a server built without `codeRoots` has the one root `sources`.
+          arguments: { rootId: 'sources', path: 'src/portion.ts', textEdits: [{ find: 'export const v = 1;', replaceWith: 'export const v = 2;' }] },
         });
         expect(res.isError).not.toBe(true);
       } finally {

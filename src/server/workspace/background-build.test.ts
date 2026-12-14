@@ -55,7 +55,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
     fs.rmSync(outside, { recursive: true, force: true });
   });
 
-  const BASE_ROOT = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
+  const BASE_ROOT = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true };
   const view = () => registry.getWorkspace('default')!;
   const dirOf = (name: string) => {
     const dir = path.join(tmp, name);

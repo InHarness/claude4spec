@@ -44,7 +44,7 @@ afterEach(async () => {
 registerCoreReactions();
 
 const NOOP: WatchSubscriber = { onChange: () => {}, onUnlink: () => {} };
-const USER_ROOTS: Root[] = [{ id: 'docs', name: 'Docs', dir: 'docs', builtin: true }];
+const USER_ROOTS: Root[] = [{ id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages', builtin: true }];
 
 const BRIEF = [
   '---',
@@ -229,9 +229,9 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
   });
 
   it('a user root overlapping the fixed `patches` directory is a hard D4 error; the briefs/patches dirs come from no config key', () => {
-    const overlapping: Root[] = [...USER_ROOTS, { id: 'drift', name: 'Drift', dir: '.claude4spec/patches', builtin: false }];
+    const overlapping: Root[] = [...USER_ROOTS, { id: 'drift', name: 'Drift', dir: '.claude4spec/patches', kind: 'pages', builtin: false }];
     expect(validateRootDirs(overlapping).errors).toEqual(["config.json: 'drift' overlaps write-target 'patches'"]);
-    const inside: Root[] = [...USER_ROOTS, { id: 'sub', name: 'Sub', dir: '.claude4spec/patches/sub', builtin: false }];
+    const inside: Root[] = [...USER_ROOTS, { id: 'sub', name: 'Sub', dir: '.claude4spec/patches/sub', kind: 'pages', builtin: false }];
     expect(validateRootDirs(inside).errors).toEqual(["config.json: 'sub' overlaps write-target 'patches'"]);
     // A root at `.` does not reach the dot-subtree `.claude4spec/*`.
     expect(validateRootDirs([{ id: 'all', name: 'All', dir: '.', builtin: true }]).errors).toEqual([]);

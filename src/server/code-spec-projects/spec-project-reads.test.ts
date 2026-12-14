@@ -189,7 +189,7 @@ const PAGES_ONLY_HOST = {
   getEntityService: () => null,
 } as unknown as ProjectPluginHost;
 
-const PAGES_ROOT: Root = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
+const PAGES_ROOT: Root = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true };
 
 /**
  * 2.1.118 (M64 `ygpbjnpf`, `m64-requires-m39`) — the spec project's current

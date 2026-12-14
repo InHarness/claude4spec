@@ -1,4 +1,4 @@
-import { isSystemRootId, kindDeclaration, systemRootId, type RegistryRoot } from '../../shared/root-kinds.js';
+import { KIND_DECLARATIONS, isSystemRootId, kindDeclaration, systemRootId, type RegistryRoot } from '../../shared/root-kinds.js';
 import type { ReactionInput } from './reactions.js';
 
 /**
@@ -19,6 +19,11 @@ export function pageSource(rootId: string): string {
   return `pages:${rootId}`;
 }
 
+/** The prefixes of the sources of configuration-source roots — `<kind>:` of every kind with the source „konfiguracja”. */
+const CONFIG_SOURCE_PREFIXES: readonly string[] = Object.values(KIND_DECLARATIONS)
+  .filter((d) => d.source === 'config')
+  .map((d) => `${d.kind}:`);
+
 /** One source per artifact system root, over `.claude4spec/briefs` / `patches` / `plans`. */
 export function artifactSource(kind: 'brief' | 'patch' | 'plan'): string {
   return `artifacts:${kind}`;
@@ -36,13 +41,13 @@ export const PLUGINS_OVERLAY_SOURCE = 'plugins:overlay';
 /**
  * 2.1.8 — the source name of a registry root. The implementor of the root
  * registry (M02) mounts exactly one source per root under this name. 2.1.9
- * (`m02l13001` step 1): `pages:<id>` for a root from the configuration source,
- * the kind's name for a root from the `code` source (`entities`, `releases`, …),
- * except `plans` / `briefs` / `patches`, which keep the established
- * `artifacts:plan|brief|patch`.
+ * (`m02l13001` step 1): `<kind>:<id>` for a root from the configuration source
+ * (2.1.169: `pages:host`, `sources:api`), the kind's name for a root from the
+ * `code` source (`entities`, `releases`, …), except `plans` / `briefs` /
+ * `patches`, which keep the established `artifacts:plan|brief|patch`.
  */
 export function sourceNameFor(root: Pick<RegistryRoot, 'id' | 'kind'>): string {
-  if (kindDeclaration(root.kind).source === 'config') return pageSource(root.id);
+  if (kindDeclaration(root.kind).source === 'config') return `${root.kind}:${root.id}`;
   switch (root.kind) {
     case 'plans':
       return artifactSource('plan');
@@ -72,7 +77,9 @@ const ARTIFACT_ROOT_ID: Record<string, string> = {
  * needs one fails loudly rather than inventing it.
  */
 export function rootIdFromSource(source: string): string | null {
-  if (source.startsWith('pages:')) return source.slice('pages:'.length) || null;
+  for (const prefix of CONFIG_SOURCE_PREFIXES) {
+    if (source.startsWith(prefix)) return source.slice(prefix.length) || null;
+  }
   if (source.startsWith('artifacts:')) return ARTIFACT_ROOT_ID[source.slice('artifacts:'.length)] ?? null;
   // A code-source root's source is its kind's name, and its id is that kind.
   if (isSystemRootId(source)) return source;

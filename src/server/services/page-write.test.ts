@@ -309,7 +309,7 @@ describe('the page write primitive', () => {
         db,
         host,
         serialization: new SerializationEngine(host),
-        roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+        roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
         projectDir: dir,
         packageVersion: 'test',
       });
@@ -443,7 +443,7 @@ describe('update_sections over a real section index', () => {
       db,
       host,
       serialization: new SerializationEngine(host),
-      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
       projectDir: cwd,
       packageVersion: 'test',
     });
@@ -1421,7 +1421,7 @@ describe('update_sections — the anchor-loss guard', () => {
       db,
       host,
       serialization: new SerializationEngine(host),
-      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
       projectDir: cwd,
       packageVersion: 'test',
     });
@@ -2004,7 +2004,7 @@ describe('update_sections — the anchor-loss guard', () => {
       app.use(
         '/api/pages/:rootId',
         pagesRouter(
-          (id) => (id === 'pages' ? { root: { id: 'pages', name: 'Pages', dir: 'pages', builtin: true }, pages, writer: null, versions: null } : undefined),
+          (id) => (id === 'pages' ? { root: { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }, pages, writer: null, versions: null } : undefined),
           null,
           {} as DiscoveryCore,
           () => ['pages'],
@@ -2549,7 +2549,7 @@ describe('differential writes — textEdits', () => {
       db,
       host,
       serialization: new SerializationEngine(host),
-      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
       projectDir: cwd,
       packageVersion: 'test',
     });

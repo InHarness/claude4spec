@@ -317,7 +317,8 @@ export interface ConfigPatch {
    * the set is NOT a rename — a body without an existing `id` but with a new one
    * deletes one space and creates another (its pages and history do not
    * travel). Use `configApi.renameRoot` to change an identifier. Each entry
-   * needs all four fields `{ id, name, dir, builtin }`.
+   * needs `{ id, name, dir, kind }` (+ `builtin` on a `pages` entry, 2.1.169);
+   * a missing `kind` is a 400, never completed server-side.
    */
   roots?: Root[];
   writingStyle?: string | null;
@@ -373,7 +374,10 @@ export interface RenameRootResponse {
   previousRootId: string;
   dir: string;
   name: string;
-  builtin: boolean;
+  /** 2.1.169: unchanged by a rename — page roots and code roots both rename. */
+  kind: Root['kind'];
+  /** Present for a `kind: 'pages'` root only. */
+  builtin?: boolean;
   alreadyApplied: boolean;
   configHash: string;
 }

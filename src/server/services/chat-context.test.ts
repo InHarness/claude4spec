@@ -36,7 +36,7 @@ const DEFAULT_COMPOSITION_ROWS = CONTEXT_TYPE_ROWS.filter((r) => r.promptComposi
 
 /** Minimal Root at `dir` for prompt tests. */
 function rootAt(dir: string, id = 'pages'): Root {
-  return { id, name: id, dir, builtin: id === 'pages' };
+  return { id, name: id, dir, kind: 'pages', builtin: id === 'pages' };
 }
 
 // buildSystemPrompt only calls host.listEntities() (no active plugins needed for
@@ -158,6 +158,30 @@ describe('buildSystemPrompt — <project> carries no per-type counters (0.2.50)'
     expect(out).toContain('roots="pages=pages;adr=docs/adr"');
     expect(out).not.toContain('briefs=');
     expect(out).not.toContain('patches=');
+  });
+
+  /**
+   * 2.1.169 (M48 `y4du1cvp`): the code roots have their own attribute — the
+   * `sources` roots as id=dir, standing only when the project has one — and
+   * never a place in `roots=`.
+   */
+  it('[ac:ac-blok-project-system-promptu-niesie-atr] <project> carries roots (id=dir per page space), codeRoots (id=dir per code root) when there are code roots, and <current_page> carries root', () => {
+    const out = build({
+      roots: [rootAt('pages'), rootAt('docs/adr', 'adr')],
+      codeRoots: [
+        { id: 'api', dir: 'api' },
+        { id: 'frontend', dir: 'web/frontend' },
+      ],
+      currentPagePath: 'm01.md',
+      currentPageRootId: 'adr',
+      currentPageBody: '# M01',
+    });
+    const projectTag = /<project\s([^>]*)\/>/.exec(out)?.[1] ?? '';
+    expect(projectTag).toContain('roots="pages=pages;adr=docs/adr"');
+    expect(projectTag).toContain('codeRoots="api=api;frontend=web/frontend"');
+    expect(out).toMatch(/<current_page [^>]*root="adr"/);
+    // Without a code root the attribute is not written at all.
+    expect(build({})).not.toContain('codeRoots=');
   });
 });
 

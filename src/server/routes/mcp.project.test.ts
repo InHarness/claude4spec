@@ -228,7 +228,7 @@ describe('[entity:c4s-reader-get-page] get_page bound per call — the loose sch
     dirs.push(dir);
     fs.mkdirSync(path.join(dir, 'pages'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'pages', 'a.md'), `<!-- anchor: aaaa0001 -->\n# ${label}\n\nfrom ${label}\n`);
-    const root: Root = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
+    const root: Root = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true };
     const pages = new PageSource(dir, [root]);
     const roots = new RootSet([root]);
     const discovery = {

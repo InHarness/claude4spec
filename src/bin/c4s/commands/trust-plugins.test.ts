@@ -446,7 +446,7 @@ describe('c4s trust-plugins', () => {
     fs.mkdirSync(path.join(skill, '.claude4spec'), { recursive: true });
     fs.writeFileSync(
       path.join(skill, '.claude4spec', 'config.json'),
-      JSON.stringify({ $schemaVersion: 4, name: 'my-skill', projectType: 'skill', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }] }),
+      JSON.stringify({ $schemaVersion: 4, name: 'my-skill', projectType: 'skill', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }] }),
     );
     await runTrustPlugins(parseArgs(['trust-plugins', '--cwd', skill, '--workspace', 'typed', 'true']));
     const reg = new WorkspaceRegistry(registryHome);

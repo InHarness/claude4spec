@@ -30,7 +30,7 @@ async function initRepo(dir: string): Promise<void> {
 function writeConfigJson(
   cwd: string,
   git: Record<string, unknown>,
-  roots: Array<Record<string, unknown>> = [{ id: 'pages', name: 'Pages', dir: '.', builtin: true }],
+  roots: Array<Record<string, unknown>> = [{ id: 'pages', name: 'Pages', dir: '.', kind: 'pages', builtin: true }],
 ): void {
   const dir = path.join(cwd, '.claude4spec');
   fs.mkdirSync(dir, { recursive: true });
@@ -412,8 +412,8 @@ describe('GitService — 0.1.118 read-only methods', () => {
     it('[ac:ac-git-commit-przy-createrelease-obejmuje-w] 2.1.107: stages the dir of every root of a kind with `zapis = tak` — a page root whose config entry carries legacy `releasable: false` is still staged, plus all six writable system dirs (2.1.52: `skills` among them)', async () => {
       await initRepo(dir);
       writeConfigJson(dir, { enabled: true }, [
-        { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-        { id: 'notes', name: 'Notes', dir: 'notes', builtin: false, releasable: false },
+        { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+        { id: 'notes', name: 'Notes', dir: 'notes', kind: 'pages', builtin: false, releasable: false },
       ]);
       fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
       await git(['add', '.'], dir);
@@ -452,7 +452,7 @@ describe('GitService — 0.1.118 read-only methods', () => {
       plansFlags.zapis = false;
       try {
         await initRepo(dir);
-        writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+        writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
         fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
         await git(['add', 'seed.txt'], dir);
         await git(['commit', '-m', 'seed'], dir);
@@ -480,7 +480,7 @@ describe('GitService — 0.1.118 read-only methods', () => {
 
     it('[ac:ac-git-commit-przy-createrelease-obejmuje-w] 2.1.121: the `sources` root (`zapis = nie`, `release` = tak) is in the staging set — its uncommitted files enter the release commit', async () => {
       await initRepo(dir);
-      writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+      writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
       fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
       await git(['add', 'seed.txt'], dir);
       await git(['commit', '-m', 'seed'], dir);
@@ -510,8 +510,8 @@ describe('GitService — 0.1.118 read-only methods', () => {
         fs.writeFileSync(path.join(extDir, 'e.md'), '# external');
         fs.symlinkSync(extDir, path.join(dir, 'ext'));
         writeConfigJson(dir, { enabled: true }, [
-          { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-          { id: 'ext', name: 'External', dir: 'ext', builtin: false },
+          { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+          { id: 'ext', name: 'External', dir: 'ext', kind: 'pages', builtin: false },
         ]);
         fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
         await git(['add', 'seed.txt'], dir);
@@ -732,7 +732,7 @@ describe('GitService — 0.1.118 read-only methods', () => {
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'seed'], dir);
 
-      writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'sub', builtin: true }]);
+      writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'sub', kind: 'pages', builtin: true }]);
       // The user removes a tracked page in the working tree (not staged).
       fs.rmSync(path.join(subDir, 'gone.md'));
       fs.writeFileSync(path.join(subDir, 'new.md'), 'release delta');
@@ -995,8 +995,8 @@ describe('GitService — gated entry vs execution (2.1.14)', () => {
       fs.writeFileSync(path.join(extDir, 'e.md'), '# external');
       fs.symlinkSync(extDir, path.join(dir, 'ext'));
       writeConfigJson(dir, { enabled: true }, [
-        { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
-        { id: 'ext', name: 'External', dir: 'ext', builtin: false },
+        { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+        { id: 'ext', name: 'External', dir: 'ext', kind: 'pages', builtin: false },
       ]);
       fs.mkdirSync(path.join(dir, 'pages'));
       fs.writeFileSync(path.join(dir, 'pages', 'a.md'), '# a');
@@ -1023,7 +1023,7 @@ describe('GitService — gated entry vs execution (2.1.14)', () => {
 
   it('[ac:ac-commitforrelease-staguje-tez-releasesdir] commitOnRelease stages the releases root <slug>.json next to the other registry roots and config.json — the file lands in the commit as its anchor', async () => {
     await seed(dir);
-    writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+    writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
     fs.mkdirSync(path.join(dir, 'pages'));
     fs.writeFileSync(path.join(dir, 'pages', 'a.md'), '# a');
     const releaseFile = path.join(dir, '.claude4spec', 'releases', 'v1.json');

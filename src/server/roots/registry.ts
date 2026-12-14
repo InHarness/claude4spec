@@ -1,15 +1,16 @@
 /**
  * 2.1.8 — the root registry (M02 is its implementor).
  *
- * `list()` is `config.roots[]` (kind `pages`) followed by the system roots
- * registered in code (one per kind with source `code`). Every per-file behaviour is gated on a root's KIND or on
+ * `list()` is `config.roots[]` — 2.1.169: each entry of the kind its own `kind`
+ * field names (`pages` or `sources`) — followed by the system roots registered
+ * in code (one per kind with source `code`). Every per-file behaviour is gated on a root's KIND or on
  * a flag of that kind — never on a directory and never on an identifier:
  *  - the base root is recognised only by `builtin`;
  *  - a system root only by `kind`;
  *  - no module reads a directory from a config key or keeps its own dir list.
  */
 import path from 'node:path';
-import type { Root } from '../../shared/types.js';
+import type { FacadeRoot, Root } from '../../shared/types.js';
 import {
   KIND_DECLARATIONS,
   PAGES_KIND,
@@ -101,7 +102,7 @@ export class RootRegistry {
    * reference sweeps (`find_references`, `check_consistency`) read beside the
    * page roots, without making them addressable. Today: `skills` (M52).
    */
-  referenceOnly(): Array<{ root: Root; kind: RootKind }> {
+  referenceOnly(): Array<{ root: FacadeRoot; kind: RootKind }> {
     return this.roots
       .filter(
         (r) =>
@@ -109,6 +110,8 @@ export class RootRegistry {
           KIND_DECLARATIONS[r.kind].flags.references &&
           KIND_DECLARATIONS[r.kind].fileMap.some((e) => e.format === 'markdown'),
       )
+      // A code-source root's record: no `kind` of its own — the registry's kind
+      // sits beside it, outside the user-root kinds of `config.roots[]`.
       .map((r) => ({ root: { id: r.id, name: r.name, dir: r.dir, builtin: r.builtin }, kind: r.kind }));
   }
 

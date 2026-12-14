@@ -7,8 +7,9 @@
  * type; the "Spec briefs" item left with the view `spec-briefs-list`); and after a branch switch outside C4S the tree shows the target
  * branch's files through the live-update socket, without a page reload.
  *
- * The accordion array is the registry's own (`codeRootsFor` + `accordionCase`,
- * what `GET /api/sidebar-accordions` serves for the `sources` root); the tree
+ * The accordion array is the registry's own (`registryList` + `accordionCase`,
+ * what `GET /api/sidebar-accordions` serves for the code root — 2.1.169: the
+ * `roots[]` entry `{ id: code, kind: sources }`); the tree
  * comes over `fetch` through the real `usePages`, and `file:changed` reaches it
  * through the real `useFileWatcher` over a stand-in WebSocket.
  */
@@ -16,8 +17,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { accordionCase, codeRootsFor, enforceAccordionRules, sidebarReducerOf } from '../../shared/root-kinds.js';
-import type { PageNode, SidebarAccordion } from '../../shared/types.js';
+import {
+  accordionCase,
+  admittedUserRootKinds,
+  enforceAccordionRules,
+  registryList,
+  sidebarReducerOf,
+} from '../../shared/root-kinds.js';
+import type { PageNode, Root as ConfigRoot, SidebarAccordion } from '../../shared/types.js';
+
+/** 2.1.169 (M02 `l13model0`): the code root is a `config.roots[]` entry with `kind: sources`. */
+const CODE_ROOTS: ConfigRoot[] = [{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }];
+/** The `roots[]` of the rendered project; {@link CODE_ROOTS} unless a test sets several code roots. */
+let codeRoots: ConfigRoot[] = CODE_ROOTS;
+/** Trees of further code roots, by root id (`GET /pages/<rootId>`). */
+const otherTrees: Record<string, PageNode[]> = {
+  frontend: [{ type: 'file', name: 'index.tsx', path: 'index.tsx', fileType: 'code' }] as PageNode[],
+  api: [{ type: 'file', name: 'server.ts', path: 'server.ts', fileType: 'code' }] as PageNode[],
+};
+
+/** The registry of a project with these capabilities over {@link CODE_ROOTS} (the kinds it admits only). */
+function registryOf(capabilities: string[]) {
+  const caps = new Set(capabilities);
+  const admitted = admittedUserRootKinds(caps);
+  return registryList(codeRoots.filter((r) => admitted.includes(r.kind)), caps);
+}
 
 const h = vi.hoisted(() => ({
   config: undefined as undefined | { projectType: string; capabilities: string[] },
@@ -82,7 +106,7 @@ function treePaths(nodes: readonly PageNode[]): string[] {
  * reducer over the root's content — the `SKILL.md` titles as their frontmatter.
  */
 function accordionsOf(capabilities: string[]): SidebarAccordion[] {
-  return codeRootsFor(new Set(capabilities)).flatMap((r): SidebarAccordion[] => {
+  return registryOf(capabilities).flatMap((r): SidebarAccordion[] => {
     if (r.kind === 'sources') return accordionCase(r, 'accordion').map((a) => ({ rootId: r.id, ...a }));
     if (r.kind !== 'skills') return [];
     const reducer = sidebarReducerOf(r.kind)!;
@@ -150,8 +174,9 @@ let root: Root;
 
 beforeEach(() => {
   h.config = codebaseConfig();
+  codeRoots = CODE_ROOTS;
   // `useConfig` is mocked: set the registry mirror its read would set.
-  setProjectRegistry([], h.config.capabilities);
+  setProjectRegistry(CODE_ROOTS, h.config.capabilities);
   h.tree = MAIN_TREE;
   h.skillsTree = [];
   h.treeFetches = 0;
@@ -162,7 +187,12 @@ beforeEach(() => {
     if (String(url).endsWith('/pages/skills')) {
       return new Response(JSON.stringify({ tree: h.skillsTree }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
-    if (String(url).endsWith('/pages/sources')) {
+    for (const [id, tree] of Object.entries(otherTrees)) {
+      if (String(url).endsWith(`/pages/${id}`)) {
+        return new Response(JSON.stringify({ tree }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+    }
+    if (String(url).endsWith('/pages/code')) {
       h.treeFetches += 1;
       return new Response(JSON.stringify({ tree: h.tree }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
@@ -211,7 +241,7 @@ async function renderShell() {
   await flush();
 }
 
-const fileLinks = () => Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href^="/space/sources/"]')).map((a) => a.getAttribute('href'));
+const fileLinks = () => Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href^="/space/code/"]')).map((a) => a.getAttribute('href'));
 
 describe('M50 — the sidebar of a Codebase project (2.1.89)', () => {
   it('[ac:ac-pasek-boczny-projektu-codebase-ma-ako] the sidebar has a `Code` accordion whose tree is the code directory, each file a link to its preview on the page route', async () => {
@@ -219,10 +249,27 @@ describe('M50 — the sidebar of a Codebase project (2.1.89)', () => {
     const accordion = Array.from(host.querySelectorAll('button[title]')).find((b) => b.getAttribute('title') === 'Code');
     expect(accordion).toBeDefined();
     expect(accordion!.textContent).toContain('Code');
-    expect(fileLinks()).toEqual(['/space/sources/src/main.ts', '/space/sources/package.json']);
+    expect(fileLinks()).toEqual(['/space/code/src/main.ts', '/space/code/package.json']);
     expect(host.textContent).toContain('src');
     // A code file is a read-only preview: no row menu (no rename).
     expect(host.querySelector('button[aria-label="Actions for main.ts"]')).toBeNull();
+  });
+
+  it('[ac:ac-dwa-wpisy-config-roots-z-kind-sources] two `roots[]` entries of kind `sources` give two accordions labelled by their `name`, in `roots[]` order, each with its own tree', async () => {
+    codeRoots = [
+      { id: 'frontend', name: 'Frontend app', dir: 'frontend', kind: 'sources' },
+      { id: 'api', name: 'API server', dir: 'api', kind: 'sources' },
+    ];
+    setProjectRegistry(codeRoots, h.config!.capabilities);
+    await renderShell();
+    const titles = Array.from(host.querySelectorAll('button[title]'))
+      .map((b) => b.getAttribute('title'))
+      .filter((t) => t === 'Frontend app' || t === 'API server');
+    expect(titles).toEqual(['Frontend app', 'API server']);
+    const links = Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href^="/space/"]')).map((a) => a.getAttribute('href'));
+    expect(links).toContain('/space/frontend/index.tsx');
+    expect(links).toContain('/space/api/server.ts');
+    expect(links.indexOf('/space/frontend/index.tsx')).toBeLessThan(links.indexOf('/space/api/server.ts'));
   });
 
   it('[ac:ac-pasek-boczny-projektu-codebase-nie-ma-2] the sidebar has no ELEMENTS section — no heading, no list, no "no types configured" message', async () => {
@@ -257,20 +304,20 @@ describe('M50 — the sidebar of a Codebase project (2.1.89)', () => {
 
   it('[ac:ac-po-przelaczeniu-galezi-poza-c4s-drzew] after a branch switch outside C4S (the watcher\'s `file:changed` of the `sources` root, no `headChanged`) the Code tree shows the target branch\'s files, without a page reload', async () => {
     await renderShell();
-    expect(fileLinks()).not.toContain('/space/sources/src/feature.ts');
+    expect(fileLinks()).not.toContain('/space/code/src/feature.ts');
     const fetchesBefore = h.treeFetches;
     // `git checkout feature` in a terminal: the files change on disk, the
     // watcher announces each one; C4S itself moved no HEAD.
     h.tree = FEATURE_TREE;
     const socket = h.sockets.at(-1)!;
     act(() => {
-      socket.onmessage!({ data: JSON.stringify({ kind: 'file:changed', event: 'add', path: 'src/feature.ts', rootId: 'sources', origin: 'external' }) });
-      socket.onmessage!({ data: JSON.stringify({ kind: 'file:changed', event: 'change', path: 'src/main.ts', rootId: 'sources', origin: 'external' }) });
+      socket.onmessage!({ data: JSON.stringify({ kind: 'file:changed', event: 'add', path: 'src/feature.ts', rootId: 'code', origin: 'external' }) });
+      socket.onmessage!({ data: JSON.stringify({ kind: 'file:changed', event: 'change', path: 'src/main.ts', rootId: 'code', origin: 'external' }) });
     });
     await flush(150);
     await flush(150);
     expect(h.treeFetches).toBeGreaterThan(fetchesBefore);
-    expect(fileLinks()).toEqual(['/space/sources/src/feature.ts', '/space/sources/src/main.ts', '/space/sources/package.json']);
+    expect(fileLinks()).toEqual(['/space/code/src/feature.ts', '/space/code/src/main.ts', '/space/code/package.json']);
     expect(h.reloads).toBe(0);
     // No "changed externally" dialog is raised for a code file.
     const { useFileEventsStore } = await import('../state/fileEvents.js');
@@ -285,8 +332,8 @@ describe('M50 — the sidebar of a Codebase project (2.1.89)', () => {
  */
 describe('M52 — the skills root in the sidebar of a Codebase project (2.1.96)', () => {
   it('[ac:ac-sidebar-projektu-typu-codebase-pokazu] the sidebar of a Codebase project shows the accordion of a skill package from the `skills` root', async () => {
-    // The registry of a Codebase project carries the `skills` root beside `sources`.
-    expect(codeRootsFor(new Set(h.config!.capabilities)).map((r) => r.id)).toEqual(expect.arrayContaining(['skills', 'sources']));
+    // The registry of a Codebase project carries the `skills` root beside the code root (kind `sources`).
+    expect(registryOf(h.config!.capabilities).map((r) => r.id)).toEqual(expect.arrayContaining(['skills', 'code']));
     h.skillsTree = SKILLS_TREE;
     await renderShell();
     const titles = Array.from(host.querySelectorAll('button[title]')).map((b) => b.getAttribute('title'));
