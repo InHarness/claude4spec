@@ -1,5 +1,5 @@
 import type { ComponentType, MouseEvent } from 'react';
-import { Circle, House, icons, type LucideIcon } from 'lucide-react';
+import { Circle, House, PanelLeftClose, PanelLeftOpen, icons, type LucideIcon } from 'lucide-react';
 import { useProjectTypes } from '../../hooks/useProjectTypes.js';
 import { useWorkspace } from '../../hooks/useWorkspace.js';
 import { PROJECT_TYPE } from '../../lib/api-core.js';
@@ -66,6 +66,49 @@ export interface TypeRailProps {
    * claimed route equals it is highlighted instead of `Home`.
    */
   path?: string;
+  /**
+   * M50 `8h2a734u` — the sidebar button, the rail's first element from the
+   * top. Given only on a project route: a workspace route has no sidebar.
+   */
+  sidebar?: SidebarToggleProps;
+}
+
+/** The DOM id of the rail's sidebar button: a narrow-window Esc gives focus back to it. */
+export const SIDEBAR_TOGGLE_ID = 'shell-sidebar-toggle';
+
+export interface SidebarToggleProps {
+  /** The sidebar is expanded. */
+  open: boolean;
+  onToggle: () => void;
+  /** The id of the sidebar's element, for `aria-controls`. */
+  controlsId?: string;
+}
+
+/**
+ * M50 `8h2a734u` — the sidebar button: a shell element, not a slot entry, at
+ * the top of the rail, above the branding. A click toggles the sidebar between
+ * expanded and hidden; it announces the state through `aria-expanded`, its
+ * label and tooltip are in English. It does not change the rail's width.
+ */
+export function SidebarToggleButton({ open, onToggle, controlsId }: SidebarToggleProps) {
+  const label = open ? 'Hide sidebar' : 'Show sidebar';
+  const Icon = open ? PanelLeftClose : PanelLeftOpen;
+  return (
+    <button
+      type="button"
+      id={SIDEBAR_TOGGLE_ID}
+      onClick={onToggle}
+      aria-expanded={open}
+      aria-controls={open ? controlsId : undefined}
+      aria-label={label}
+      title={label}
+      data-testid="rail-sidebar-toggle"
+      className="mx-1 flex items-center justify-center rounded-md hover:bg-black/5"
+      style={{ minHeight: 40, color: 'var(--c-muted)' }}
+    >
+      <Icon size={18} aria-hidden="true" />
+    </button>
+  );
 }
 
 /**
@@ -91,7 +134,7 @@ export interface TypeRailProps {
  * entries (`RAIL_FOOTER_ENTRIES`) each claim one ui-view route: on a workspace
  * route claimed by an entry, that entry is highlighted and `Home` is not.
  */
-export function TypeRail({ route, currentType = PROJECT_TYPE, path }: TypeRailProps) {
+export function TypeRail({ route, currentType = PROJECT_TYPE, path, sidebar }: TypeRailProps) {
   const { data: types } = useProjectTypes();
   const { data: workspace } = useWorkspace();
 
@@ -115,6 +158,7 @@ export function TypeRail({ route, currentType = PROJECT_TYPE, path }: TypeRailPr
       }}
     >
       <div className="flex-1 min-h-0 flex flex-col items-stretch gap-1 pt-2 pb-1 overflow-y-auto overflow-x-hidden">
+      {route === 'project' && sidebar ? <SidebarToggleButton {...sidebar} /> : null}
       <div className="flex items-center justify-center pt-1 pb-2" data-testid="type-rail-branding">
         <AppBranding />
       </div>

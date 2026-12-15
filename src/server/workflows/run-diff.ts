@@ -8,7 +8,10 @@
  *    changes of the run's commits whose `C4s-Step` trailer starts with
  *    `scope`, and — while the current instance lies in `scope` — the
  *    uncommitted changes of the tree since the run's last commit. A commit of
- *    the run outside `scope` adds nothing.
+ *    the run outside `scope` adds nothing. 2.1.176: a stop commit enters by
+ *    the path of its `C4s-Step` (`at` of a `waiting`, `cursor` of an
+ *    interruption) like any commit of the run; for a stopped run the current
+ *    instance is its `cursor`.
  *  - Always without the `workflow-runs` root's directory and without ignored
  *    files; a moved file is `renamed` with its old path in `from`.
  *  - A `scope` no instance of the run file matches refuses `SCOPE_NOT_FOUND`.

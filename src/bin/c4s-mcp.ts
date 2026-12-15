@@ -74,7 +74,7 @@ Options:
                   http://127.0.0.1:<port>/api/projects/<projectId>/mcp
                   http://127.0.0.1:<port>/api/workspace/mcp
                     (no project in the URL: each call passes \`project\`)
-                Append ?profile=chat|ask|brief|patch to pick a context profile
+                Append ?profile=chat|pages_reader|patch to pick a context profile
                 (default: chat). The profile is fixed for the connection.
   --help        Show this help
   --version     Print version
@@ -141,7 +141,7 @@ async function main(): Promise<void> {
       process.stderr.write(
         `c4s-mcp: ${args.retired.join(' and ')} ${args.retired.length > 1 ? 'were' : 'was'} removed in 0.2.13 — this is a stdio MCP entry from an older version.\n\n` +
           'The MCP surface now lives in the server process, so the bridge takes the mount URL instead of a project to open:\n\n' +
-          '  c4s-mcp --url http://127.0.0.1:<port>/api/projects/<projectId>/mcp?profile=ask\n\n' +
+          '  c4s-mcp --url http://127.0.0.1:<port>/api/projects/<projectId>/mcp?profile=pages_reader\n\n' +
           "Your project's current entry — URL included — is rendered on demand in the app under\n" +
           'Settings → External MCP (or GET /api/projects/<projectId>/_meta/mcp-config); copy it from there.\n' +
           'Better still, use a native HTTP entry if your client supports one; this bridge is only for clients that do not.\n',

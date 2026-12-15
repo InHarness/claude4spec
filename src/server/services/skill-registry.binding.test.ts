@@ -47,7 +47,7 @@ describe('the turn binding skill (M37 m37attach, 2.1.121)', () => {
     const registry = SkillRegistry.load([{ dir: stylesRoot, source: 'user' }]);
     const resolver = new SkillResolver(registry, dir);
 
-    for (const ct of ['chat', 'ask', 'patch'] as const) {
+    for (const ct of ['chat', 'pages_reader', 'patch'] as const) {
       expect(CONTEXT_TYPE_REGISTRY[ct].bindingSkill.kind, ct).toBe('writing-style');
       expect(resolver.resolveForContext(ct).bindingSkill, ct).toEqual({
         slug: 'house-style',
@@ -65,7 +65,7 @@ describe('the turn binding skill (M37 m37attach, 2.1.121)', () => {
     writeStyle(stylesRoot, 'house-style');
     writeConfig(dir, null);
     const resolver = new SkillResolver(SkillRegistry.load([{ dir: stylesRoot, source: 'user' }]), dir);
-    for (const ct of ['chat', 'ask', 'patch'] as const) expect(resolver.resolveForContext(ct).bindingSkill, ct).toBeNull();
+    for (const ct of ['chat', 'pages_reader', 'patch'] as const) expect(resolver.resolveForContext(ct).bindingSkill, ct).toBeNull();
     // The thread pin overrides config, both ways.
     expect(resolver.resolveForContext('chat', { writingStyle: 'house-style' }).bindingSkill?.slug).toBe('house-style');
   });

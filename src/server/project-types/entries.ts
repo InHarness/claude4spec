@@ -122,7 +122,8 @@ export const SPEC_PROJECT_TYPE: ProjectTypeEntry = {
   railLabel: 'Specs',
   promptDescription: SPEC_PROMPT_DESCRIPTION,
   // M58 `5ylk3vu8` (2.1.89): `pages` (M02) first. 2.1.121: `briefs` moved to Codebase (M61).
-  capabilities: ['pages', 'entities', 'multi-root'],
+  // 2.1.176 (M10 `sr593wes`): `plans` — plans depend on their own capability, not on `pages`.
+  capabilities: ['pages', 'entities', 'multi-root', 'plans'],
   // M58 `7yg36c76`: `— brak` — the onboarding is the common steps only.
   onboarding: PROJECT_TYPE_ONBOARDING.spec ?? null,
   starterContent: {
@@ -148,7 +149,8 @@ export const SKILL_PROJECT_TYPE: ProjectTypeEntry = {
   railLabel: 'Skills',
   promptDescription: SKILL_PROMPT_DESCRIPTION,
   // M59 `fewej42u` / M60 `wygqnjx3` (2.1.89): `pages` (M02) first.
-  capabilities: ['pages', 'skill-exposure'],
+  // 2.1.176 (M10 `sr593wes`): `plans` — `create_plan` founds a `chat` carrier thread here too.
+  capabilities: ['pages', 'skill-exposure', 'plans'],
   onboarding: PROJECT_TYPE_ONBOARDING.skill ?? null,
   starterContent: {
     path: 'index.md',
@@ -173,7 +175,8 @@ export const WRITING_STYLE_PROJECT_TYPE: ProjectTypeEntry = {
   railLabel: 'Styles',
   promptDescription: WRITING_STYLE_PROMPT_DESCRIPTION,
   // M59 `fewej42u` / M60 `wygqnjx3` (2.1.89): `pages` (M02) first.
-  capabilities: ['pages', 'skill-exposure'],
+  // 2.1.176 (M10 `sr593wes`): `plans` — `create_plan` founds a `chat` carrier thread here too.
+  capabilities: ['pages', 'skill-exposure', 'plans'],
   onboarding: PROJECT_TYPE_ONBOARDING['writing-style'] ?? null,
   starterContent: {
     path: 'index.md',

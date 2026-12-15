@@ -524,6 +524,16 @@ describe('M48 — the frame blocks', () => {
     expect(block(build({}), 'sections_and_anchors')).toBe(T.SECTIONS_AND_ANCHORS);
   });
 
+  it('[ac:ac-prompt-tury-chat-w-projekcie-typu-spe] a `chat` turn of a project with `pages` (Specification) has <sections_and_anchors>', () => {
+    expect(build({ contextType: 'chat', projectType: 'spec' })).toContain('<sections_and_anchors>');
+  });
+
+  it('[ac:ac-w-projekcie-bez-mozliwosci-pages-prom] 2.1.176: without the capability `pages` the prompt has no <sections_and_anchors>', () => {
+    const out = build({ pages: false });
+    expect(out).not.toContain('<sections_and_anchors>');
+    expect(block(out, 'sections_and_anchors')).toBe('');
+  });
+
   it('[entity:szablon-claude4spec-plan-mode] renders the template verbatim: the preset groups\' built-ins, the turn\'s <builtin> line as "Available", and the mounted mutating MCP operations (or "(none mounted this turn)")', () => {
     const out = build({ planMode: true, mcpInventory: INVENTORY });
     const b = block(out, 'claude4spec_plan_mode');

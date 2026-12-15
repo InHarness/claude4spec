@@ -41,17 +41,21 @@
  *    through a port without an edge closes the same way, without a reason.
  *
  * Every `waiting` — a reason a type contributes (its executor's, or of a port
- * without an edge) or the engine's own `unclear-state` — is committed at once, the run file alone in its durable layer
- * ({@link commitWaiting}). Every answer enters `decisions[]`, and its effect
+ * without an edge) or the engine's own `unclear-state` — is committed at once
+ * in the stop commit (2.1.176, M66 `g7e2ozoz`, {@link commitStop}): the run
+ * file in its durable layer and, but at `unclear-state`, the work of the
+ * agents. Every answer enters `decisions[]`, and its effect
  * follows its reason ({@link answerWaiting}); an answer on a tree without the
  * working layer (another machine, the next Remote Run) repeats from its start
  * the iteration of the container the waiting instance lies in.
  *
  * The checkpoint (M66 `4933sord`): before every node, after every turn and
  * after every check the loop checks the stop marker and whether its workflow
- * thread exists; with the marker, or without the thread, it leaves with no
- * nudge, no new sub-thread and no `waiting` written, and the run reads
- * `interrupted`.
+ * thread exists; with the marker (`stop_workflow`, a stop signal of `--wait`,
+ * the cancel of a Remote Run), or without the thread, it leaves with no
+ * nudge, no new sub-thread and no `waiting` written, but with the stop commit
+ * carrying the files the interrupted instance changed (M66 `vig1wpm2`), and
+ * the run reads `interrupted` once the loop lock is released after it.
  *
  * The node precondition (M66 `surkms5e`): HEAD is the run's last commit or its
  * descendant whose commits leave the run's files untouched; otherwise
@@ -82,18 +86,23 @@ import type { ChatContextType } from '../../shared/entities.js';
 import {
   STEP_CLOSE,
   STEP_WAITING,
+  STOP_INTERRUPTED,
+  STOP_WAITING,
   TRAILER_DONE,
   TRAILER_STEP,
+  TRAILER_STOP,
   TRAILER_WORKFLOW_RUN,
+  type WorkflowStopKind,
   type WorkflowInstancePath,
   type WorkflowRunFile,
   type WorkflowStepPin,
 } from '../../shared/workflow-runs.js';
 import { CHECK_COMMAND_NOT_FOUND, runCheck as defaultRunCheck, type CheckRunResult, type RunCheckOptions } from './check-runner.js';
 import { projectlessGit, type GitServiceProjectless } from '../services/git.js';
+import { contextTypeRowOf } from '../services/context-types/registry.js';
 import type { CreateWorkflowThreadInput, OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../services/server-turn.js';
 import type { WorkflowDeclaration, WorkflowStartContext } from './declaration.js';
-import type { WorkflowDescription, WorkflowDescriptionNode } from './description.js';
+import { describedNodes, type WorkflowDescription, type WorkflowDescriptionNode } from './description.js';
 import {
   answerInstance,
   applyNodeOutcome,
@@ -149,7 +158,7 @@ import {
   writeWorkflowRunFile,
   type WorkflowRunsRoot,
 } from './run-file.js';
-import { changedPaths, fileAtHead, runCommits, type WorkflowTreeReader } from './run-git.js';
+import { changedPaths, commitMessage, commitsChangedPaths, fileAtHead, runCommits, type WorkflowTreeReader } from './run-git.js';
 import { loopRunOf, releaseLoopLock, type LoopRunHandle } from './run-state.js';
 import {
   admitWorkflowStart,
@@ -603,8 +612,24 @@ interface RunCtx {
   premoved: { at: WorkflowInstancePath; port: string; step: LoopStep } | null;
   /** Whether an instance with a sub-thread changed a file since the run's last commit; `null` — unknown (a resume). */
   agentChanged: boolean | null;
-  /** The result line of every check since the run's last commit, for the body of the next commit. */
+  /**
+   * The result line of every check since the run's last commit other than a stop commit, for the body of the
+   * next commit; on a resume, read back from the stop commits since then ({@link recoverStopCommits}).
+   */
   checkLines: string[];
+  /** How many of {@link checkLines} a stop commit already carries; a later stop commit carries the rest. */
+  checkLinesInStop: number;
+  /**
+   * 2.1.176 (M66 `g7e2ozoz`, M73 `jlp91gs6`): a stop commit since the run's last commit other than a stop
+   * commit carries the agents' work — it counts as a change, so the service „commit the scope” commits even
+   * with no file changed since that stop commit.
+   */
+  stopWork: boolean;
+  /**
+   * 2.1.176 (M66 `surkms5e`): the instance whose partial work the stop commit carries; its next sub-threads'
+   * prompt gets one sentence saying the tree holds it. `null` — none.
+   */
+  partialWorkAt: WorkflowInstancePath | null;
   /** 2.1.134: the queued writes of the run file through the record store, in order ({@link write}). */
   writes: Promise<void>;
   /** The first queued write that failed, until {@link flushWrites} throws it. */
@@ -673,6 +698,9 @@ function prepare(
     premoved: null,
     agentChanged: admitted.start === 'new' ? false : null,
     checkLines: [],
+    checkLinesInStop: 0,
+    stopWork: false,
+    partialWorkAt: null,
     writes: Promise.resolve(),
     writeFailure: null,
   };
@@ -702,7 +730,9 @@ function prepare(
  * Without the working layer the run starts from its last commit: the
  * iteration of the cursor's container repeats from its start. On the same
  * machine an interrupted instance with a sub-thread does not go on on its
- * changes: the tree is compared with the snapshot taken before it; with no
+ * changes: the tree is compared with the snapshot of the stop commit (2.1.176,
+ * which replaces the one before the instance) or, after a stop without one, with
+ * the snapshot taken before it; with no
  * file changed it starts anew in a fresh sub-thread, with files changed the
  * run waits with `unclear-state`, whose answer repeats it on those changes.
  */
@@ -742,6 +772,72 @@ async function resumeInterrupted(ctx: RunCtx, freshTree: boolean): Promise<LoopS
   }
   return reenter(walk, cursor);
 }
+
+/**
+ * 2.1.176 (M66 `g7e2ozoz`, `1pt9rpzs`, M73 `jlp91gs6`): what a resume or an
+ * answer takes over from the stop commits made since the run's last commit
+ * other than a stop commit (a commit `waiting` of a run before 2.1.176 counts
+ * as one without work): the check result lines they carry, oldest first, for
+ * the body of the next commit of the service „commit the scope”; and, when
+ * one of them carries a file besides the run file, the agents' work — it
+ * counts as a change, and the instance it names gets the sentence about its
+ * partial work. A history that cannot be read is logged and taken as no stop
+ * commit.
+ */
+async function recoverStopCommits(ctx: RunCtx): Promise<void> {
+  try {
+    const commits = await runCommits(ctx.repoRoot, ctx.id);
+    const stops: { sha: string; step: string | null }[] = [];
+    for (const c of commits) {
+      if (c.stop === null && c.step !== STEP_WAITING) break;
+      if (c.stop !== null) stops.push(c);
+    }
+    if (stops.length === 0) return;
+    const runFile = scopeOf(ctx).runFile;
+    const lines: string[] = [];
+    let workAt: WorkflowInstancePath | null = null;
+    let work = false;
+    for (const c of stops.reverse()) {
+      lines.push(...stopCommitCheckLines(await commitMessage(ctx.repoRoot, c.sha)));
+      const files = (await commitsChangedPaths(ctx.repoRoot, [c.sha])).filter((p) => p !== runFile);
+      if (files.length > 0) {
+        work = true;
+        workAt = c.step;
+      }
+    }
+    ctx.checkLines = lines;
+    ctx.checkLinesInStop = lines.length;
+    if (work) {
+      ctx.stopWork = true;
+      ctx.agentChanged = true;
+      ctx.partialWorkAt = workAt;
+      log(ctx, `resumed from a stop commit carrying the work of ${workAt ?? 'an instance'}`);
+    }
+  } catch (err) {
+    log(ctx, 'the stop commits of the run could not be read', err);
+  }
+}
+
+/** The check result lines in the body of a stop commit: the `- ` lines under `Checks:`. Pure. */
+export function stopCommitCheckLines(message: string): string[] {
+  const out: string[] = [];
+  let inChecks = false;
+  for (const raw of message.split('\n')) {
+    const line = raw.trimEnd();
+    if (line === 'Checks:') {
+      inChecks = true;
+      continue;
+    }
+    if (!inChecks) continue;
+    if (!line.startsWith('- ')) break;
+    out.push(line.slice(2));
+  }
+  return out;
+}
+
+/** 2.1.176 (M66 `surkms5e`): the sentence a resumed instance gets when the tree holds its partial work. */
+export const PARTIAL_WORK_SENTENCE =
+  'The tree already contains partial work of this instance from its interrupted attempt, committed in the run\'s stop commit; build on it or correct it rather than starting over.';
 
 /**
  * M66 `surkms5e`, `vhzwphy5`: the snapshot a resume compares the tree with
@@ -830,6 +926,8 @@ async function runLoop(ctx: RunCtx): Promise<WorkflowRunEnd> {
       return { state: 'done' };
     }
     if (file.waiting) return { state: 'waiting', reason: file.waiting.reason };
+    // 2.1.176: a resume or an answer starts from the stop commit — its work and its checks count.
+    if (ctx.agentChanged === null) await recoverStopCommits(ctx);
     checkpoint(ctx);
     let step = await ctx.firstMove();
     for (;;) {
@@ -862,7 +960,7 @@ async function runLoop(ctx: RunCtx): Promise<WorkflowRunEnd> {
         file.waiting = { at: err.at, since: now(ctx.deps).toISOString(), reason: err.reason, question: err.question };
         file.cursor = err.at;
         write(ctx, file);
-        await commitWaiting(ctx, file);
+        await commitWaitingStop(ctx, file);
         return { state: 'waiting', reason: file.waiting?.reason ?? err.reason };
       } catch (writeErr) {
         return interrupted(ctx, writeErr);
@@ -872,11 +970,36 @@ async function runLoop(ctx: RunCtx): Promise<WorkflowRunEnd> {
   }
 }
 
-/** The exit at a checkpoint — the lock is released as at an interruption, so the run reads `interrupted`. */
-function stopped(ctx: RunCtx, reason: LoopStopReason): WorkflowRunEnd {
+/**
+ * The exit at a checkpoint (M66 `4933sord`, `vig1wpm2`): the stop commit with
+ * the work of the interrupted instance, then the lock is released as at an
+ * interruption, so the run reads `interrupted`. A failed stop commit turns
+ * into `waiting: unclear-state` committed with the run file alone
+ * ({@link commitStop}).
+ */
+async function stopped(ctx: RunCtx, reason: LoopStopReason): Promise<WorkflowRunEnd> {
   const error = reason === 'stop' ? `Workflow run ${ctx.id} was stopped.` : `Workflow run ${ctx.id} stopped: its workflow thread no longer exists.`;
   log(ctx, error);
-  return { state: 'interrupted', error, stopped: reason };
+  try {
+    const file = ctx.walk.file;
+    const at = file.cursor ?? ctx.walk.description.entry;
+    const failed = await commitStop(ctx, file, { stop: STOP_INTERRUPTED, at, reason, body: `${error} Interrupted at ${at}.`, withWork: true });
+    if (failed === null) return { state: 'interrupted', error, stopped: reason };
+    log(ctx, `the stop commit failed: ${failed}`);
+    file.waiting = {
+      at,
+      since: now(ctx.deps).toISOString(),
+      reason: 'unclear-state',
+      question: `The stop commit of the run interrupted at ${at} (${reason}) failed: ${failed}. Take the current tree and HEAD as expected and go on?`,
+    };
+    file.cursor = at;
+    write(ctx, file);
+    const again = await commitStop(ctx, file, waitingStop(file));
+    if (again !== null) log(ctx, `the stop commit of the run file alone failed too: ${again}`);
+    return { state: 'waiting', reason: 'unclear-state' };
+  } catch (err) {
+    return interrupted(ctx, err);
+  }
 }
 
 function interrupted(ctx: RunCtx, err: unknown): WorkflowRunEnd {
@@ -885,39 +1008,93 @@ function interrupted(ctx: RunCtx, err: unknown): WorkflowRunEnd {
 }
 
 /**
- * M66 `g7e2ozoz`, `1pt9rpzs`: the commit `waiting` — every `waiting` is
- * committed right after it is written: the run file alone, in its DURABLE
- * layer with `waiting` and `decisions`, never the working layer and no file
- * the agents changed. The working layer goes back to the tree afterwards, so a
- * resume on this machine still finds it. A failed commit gives `waiting:
- * unclear-state` with the error (M66 `g7e2ozoz`), written and committed once
- * more; a second failure is logged and the run waits as written.
+ * M66 `g7e2ozoz`, `2cfcivj6`: the stop commit of a `waiting`, right after it
+ * is written — the run file in its durable layer with `waiting` and
+ * `decisions` and, at every reason but `unclear-state`, the work of the
+ * agents. A failed one with the agents' work turns into `waiting:
+ * unclear-state` committed with the run file alone; when that fails too, the
+ * failure is logged and no further `waiting` is made. A failed one at
+ * `unclear-state` carries the error in its question, committed once more.
  */
-async function commitWaiting(ctx: RunCtx, working: WorkflowRunFile): Promise<void> {
+async function commitWaitingStop(ctx: RunCtx, working: WorkflowRunFile): Promise<void> {
   const w = working.waiting!;
-  const failed = await tryCommitWaiting(ctx, working);
+  const failed = await commitStop(ctx, working, waitingStop(working));
   if (failed === null) return;
-  log(ctx, `the commit of waiting failed: ${failed}`);
+  log(ctx, `the stop commit of the waiting failed: ${failed}`);
   if (w.reason !== 'unclear-state') {
     working.waiting = {
       at: w.at,
       since: now(ctx.deps).toISOString(),
       reason: 'unclear-state',
-      question: `The commit of the waiting at ${w.at} (${w.reason}) failed: ${failed}. Its question was: ${w.question} Take the current tree and HEAD as expected and go on?`,
+      question: `The stop commit of the waiting at ${w.at} (${w.reason}) failed: ${failed}. Its question was: ${w.question} Take the current tree and HEAD as expected and go on?`,
     };
   } else {
-    working.waiting = { ...w, question: `The commit of this waiting failed: ${failed}. ${w.question}` };
+    working.waiting = { ...w, question: `The stop commit of this waiting failed: ${failed}. ${w.question}` };
   }
   write(ctx, working);
-  const again = await tryCommitWaiting(ctx, working);
-  if (again !== null) log(ctx, `the commit of waiting failed again: ${again}`);
+  const again = await commitStop(ctx, working, waitingStop(working));
+  if (again !== null) log(ctx, `the stop commit of the waiting failed again: ${again}`);
 }
 
-/** One commit of the run file's durable layer for its `waiting`; the error's text, or `null` when it went in. */
-async function tryCommitWaiting(ctx: RunCtx, working: WorkflowRunFile): Promise<string | null> {
-  const w = working.waiting!;
-  // A failed write is no failed commit: it leaves the loop `interrupted` (`runLoop`), never `unclear-state`.
+/** What one stop commit carries and says. */
+interface StopCommit {
+  stop: WorkflowStopKind;
+  /** The instance path of `C4s-Step`: `at` of the `waiting`, or the `cursor` of the interruption. */
+  at: WorkflowInstancePath;
+  /** The reason of the `waiting`, or the cause of the exit at the checkpoint. */
+  reason: string;
+  body: string;
+  /** Whether the files to commit enter it; `false` — the run file alone (`unclear-state`). */
+  withWork: boolean;
+}
+
+/** The stop commit of the `waiting` the file carries: the agents' work but at `unclear-state` (M66 `g7e2ozoz`). */
+function waitingStop(file: WorkflowRunFile): StopCommit {
+  const w = file.waiting!;
+  return { stop: STOP_WAITING, at: w.at, reason: w.reason, body: `Waiting at ${w.at} (${w.reason}): ${w.question}`, withWork: w.reason !== 'unclear-state' };
+}
+
+/** The subject of a stop commit (M66 `g7e2ozoz`): `Zatrzymanie: <reason> w <path>`, never starting with `run <runId>: `. */
+export function stopCommitSubject(reason: string, at: WorkflowInstancePath): string {
+  return commitSubject(`Zatrzymanie: ${reason} w ${at}`, `Zatrzymanie w ${at}`);
+}
+
+/**
+ * M66 `g7e2ozoz`: the root kinds a stop commit leaves out — the union of
+ * `exceptKinds` of every node of the type `commit` in the description,
+ * containers' bodies included. Pure.
+ */
+export function stopCommitExceptKinds(description: Pick<WorkflowDescription, 'nodes'>): string[] {
+  const kinds = new Set<string>();
+  for (const { node } of describedNodes(description)) {
+    if (node.type !== 'commit') continue;
+    for (const kind of node.exceptKinds ?? []) kinds.add(kind);
+  }
+  return [...kinds];
+}
+
+/**
+ * One stop commit (M66 `g7e2ozoz`, `wkck84tf`) under the git lock of
+ * `commitPaths`: the run file in its DURABLE layer and, `withWork`, the files
+ * to commit counted as in the service „commit the scope” against the snapshot
+ * of the run's last commit — no ignored file, no directory of Remote Run
+ * records, no root of a kind in {@link stopCommitExceptKinds} (those stay in
+ * the tree). A tree without changes gives the run file alone. Trailers
+ * `C4s-Workflow-Run`, `C4s-Step: <at>` and `C4s-Stop`. The working layer goes
+ * back to the tree afterwards, its snapshot of the run's last commit moved on
+ * for the paths this commit carries ({@link stopCommitSnapshot}). Returns the error's text, or `null` when it went in
+ * (or there was nothing to commit). A failed write of the run file throws: it
+ * leaves the loop `interrupted`, never `unclear-state`.
+ */
+async function commitStop(ctx: RunCtx, working: WorkflowRunFile, stop: StopCommit): Promise<string | null> {
   await flushWrites(ctx);
+  const scope = scopeOf(ctx);
+  let work: string[] = [];
+  if (stop.withWork) {
+    const changed = await filesToCommitSince(working.treeSnapshot ?? {}, scope, ctx.wctx, stopCommitExceptKinds(ctx.description), ctx.git);
+    if (!changed.ok) return `the tree could not be read: ${changed.message}`;
+    work = changed.paths;
+  }
   write(ctx, durableLayer(working));
   try {
     await flushWrites(ctx);
@@ -925,19 +1102,59 @@ async function tryCommitWaiting(ctx: RunCtx, working: WorkflowRunFile): Promise<
     write(ctx, working);
     throw err;
   }
+  // The check lines no earlier stop commit carries: a resume reads them back from every stop commit (`recoverStopCommits`).
+  const newChecks = stop.withWork ? ctx.checkLines.slice(ctx.checkLinesInStop) : [];
+  const checks = newChecks.length > 0 ? ['', 'Checks:', ...newChecks.map((l) => `- ${l}`)] : [];
+  let failure: string | null = null;
+  let committed = false;
   try {
     const result = await ctx.git.commitPaths(ctx.repoRoot, {
-      paths: [scopeOf(ctx).runFile],
-      subject: `Waiting of workflow run ${ctx.id}`,
-      body: `Waiting at ${w.at} (${w.reason}): ${w.question}`,
-      trailers: { [TRAILER_WORKFLOW_RUN]: ctx.id, [TRAILER_STEP]: STEP_WAITING },
+      paths: [...new Set([...work, scope.runFile])],
+      exclude: scope.excluded,
+      subject: stopCommitSubject(stop.reason, stop.at),
+      body: [stop.body, ...checks].join('\n'),
+      trailers: { [TRAILER_WORKFLOW_RUN]: ctx.id, [TRAILER_STEP]: stop.at, [TRAILER_STOP]: stop.stop },
     });
-    return result.status === 'error' ? result.message : null;
+    if (result.status === 'error') failure = result.message;
+    else if (result.status === 'committed') committed = true;
+    else log(ctx, `the stop commit at ${stop.at} found nothing to commit`);
   } catch (err) {
-    return err instanceof Error ? err.message : String(err);
-  } finally {
-    write(ctx, working);
+    failure = err instanceof Error ? err.message : String(err);
   }
+  write(ctx, working);
+  if (!committed) return failure;
+  if (stop.withWork) ctx.checkLinesInStop = ctx.checkLines.length;
+  // M66 `vhzwphy5`: the snapshot of the run's last commit moves on only for the paths this commit carries; a
+  // path it left in the tree (a root of the union of `exceptKinds`) keeps its entry, so a later commit node that
+  // does not except that root still sees it changed.
+  await flushWrites(ctx);
+  const taken = await takeTreeSnapshot(scope, ctx.repoRoot, ctx.git);
+  if (taken.ok) working.treeSnapshot = working.treeSnapshot ? stopCommitSnapshot(working.treeSnapshot, taken.snapshot, work) : taken.snapshot;
+  // M66 `surkms5e`: a resume compares the tree with the snapshot of the stop commit — the whole tree right after
+  // it — not with the one taken before the instance, whose changes this commit now carries.
+  if (stop.withWork) working.instanceSnapshot = taken.ok ? { at: stop.at, files: taken.snapshot } : null;
+  write(ctx, working);
+  return null;
+}
+
+/**
+ * 2.1.176 (M66 `vhzwphy5`, `g7e2ozoz`): the snapshot of the run's last commit
+ * after a stop commit — `before` with the entries of the paths the stop commit
+ * carried (`committed`) taken from `after` (the tree's snapshot right after
+ * it; a path absent there is unchanged against the new HEAD and loses its
+ * entry); every other path keeps its entry of `before`. Pure.
+ */
+export function stopCommitSnapshot(
+  before: Readonly<Record<string, string>>,
+  after: Readonly<Record<string, string>>,
+  committed: readonly string[],
+): Record<string, string> {
+  const next: Record<string, string> = { ...before };
+  for (const p of committed) {
+    if (p in after) next[p] = after[p]!;
+    else delete next[p];
+  }
+  return Object.fromEntries(Object.keys(next).sort().map((k) => [k, next[k]!]));
 }
 
 /** A run of a description has no code declaration: the whole tree, no `Postura` rules (M66 `g7e2ozoz`, `surkms5e`). */
@@ -995,7 +1212,7 @@ async function runNode(ctx: RunCtx, step: Extract<WalkStep, { kind: 'node' }>): 
     ctx.waitAnswer = null;
     return answerInstance(ctx.walk, at, { answer: kept.answer, question: kept.question, reason: kept.reason });
   }
-  const effect = nodeTreeEffect(node);
+  const effect = nodeTreeEffect(node, contextTypeRowOf);
   const subthread = entry.traits.opensSubthread !== null;
   // An answer to `unclear-state` takes the tree and HEAD as expected: no precondition, no check of changes at the end.
   const accepted = ctx.acceptState;
@@ -1047,13 +1264,25 @@ async function executeInstance(ctx: RunCtx, at: WorkflowInstancePath, nodeId: st
 
 // ── the node sub-thread (trait `opensSubthread`) ────────────────────────────────────────────
 
+/**
+ * 2.1.176 (M66 `4wjznbrz`) — the fixed instruction of the result's form the
+ * engine appends to the first message of every node sub-thread, one for every
+ * value of the registry: the result goes through `submit_result` in the shape of
+ * the result schema, `validate_result` tries a draft without handing it over,
+ * an undoable task is a question, never a prose answer. It takes precedence
+ * over a value's domain rules about the form of an answer, which do not repeat it.
+ */
+export const SUBMIT_RESULT_INSTRUCTION =
+  "Hand your result with submit_result, in the shape of the node's result schema; check a draft with validate_result, which never hands it over. When you cannot do the task, ask your question instead of submitting a result. Do not answer in prose: a prose answer is no result. This instruction takes precedence over any rule of your context about the form of an answer.";
+
 /** The prompt of one instance: the node's prompt rendered at it, the answer's block, and how to hand the result. */
 function agentPrompt(ctx: RunCtx, at: WorkflowInstancePath, nodeId: string, prompt: string, block: string | null): string {
   const lines = [prompt.trim()];
   if (block) lines.push('', block);
+  if (ctx.partialWorkAt === at) lines.push('', PARTIAL_WORK_SENTENCE);
   lines.push(
     '',
-    `You are the node \`${nodeId}\` of workflow run \`${ctx.id}\` (workflow project \`${ctx.walk.file.workflowProject}\`), instance \`${at}\`. Hand your result with submit_result, in the shape of the node's result schema; check a draft with validate_result.`,
+    `You are the node \`${nodeId}\` of workflow run \`${ctx.id}\` (workflow project \`${ctx.walk.file.workflowProject}\`), instance \`${at}\`. ${SUBMIT_RESULT_INSTRUCTION}`,
   );
   return lines.join('\n');
 }
@@ -1091,6 +1320,7 @@ async function runSubthread(
     const result = outcome.result;
     if (result && result.status === 'finished') {
       file.instanceSnapshot = null;
+      if (ctx.partialWorkAt === at) ctx.partialWorkAt = null;
       return { kind: 'finished', result: result.result };
     }
     if (result) {
@@ -1239,8 +1469,9 @@ async function postureAfterAgent(ctx: RunCtx, node: WorkflowDescriptionNode, bef
   if (after.head !== before.head) return `A new commit appeared during the agent's turn: HEAD moved from ${before.head ?? 'unborn'} to ${after.head ?? 'unborn'}.`;
   const changes = snapshotChanges(before, after);
   if (changes.length === 0) return null;
-  // M66 `t7abl151`: the tree effect of the node's entry — a node that leaves the tree untouched (plan mode) changed it.
-  if (nodeTreeEffect(node) === 'untouched') return `The tree changed during a node in plan mode: ${changes.join(', ')}.`;
+  // M66 `t7abl151`: the tree effect of the node's entry — a node that leaves the tree untouched (plan mode, from the
+  // node or from its value's posture pinned to plan mode, M72 `0n2vkgtm`) changed it.
+  if (nodeTreeEffect(node, contextTypeRowOf) === 'untouched') return `The tree changed during a node in plan mode: ${changes.join(', ')}.`;
   ctx.agentChanged = true;
   return null;
 }
@@ -1338,7 +1569,8 @@ async function commitScope(
   scopeOfCommit: { subject: string; exceptKinds?: readonly string[]; leaveThrough: string },
 ): Promise<{ sha: string } | null> {
   const changed = await filesToCommit(ctx, at, scopeOfCommit.exceptKinds);
-  if (changed.length === 0 || ctx.agentChanged === false) return null;
+  // M73 `jlp91gs6`: the work a stop commit already carries counts as a change.
+  if ((changed.length === 0 && !ctx.stopWork) || ctx.agentChanged === false) return null;
   const walk = ctx.walk;
   const subject = commitSubject(scopeOfCommit.subject, `Commit ${at} of workflow run ${ctx.id}`);
   const body = ctx.checkLines.length > 0 ? ['Checks:', ...ctx.checkLines.map((l) => `- ${l}`)].join('\n') : `Commit ${at} of workflow run ${ctx.id}.`;
@@ -1365,6 +1597,9 @@ async function commitScope(
   }
   ctx.agentChanged = false;
   ctx.checkLines = [];
+  ctx.checkLinesInStop = 0;
+  ctx.stopWork = false;
+  ctx.partialWorkAt = null;
   await flushWrites(ctx);
   const taken = await takeTreeSnapshot(scope, ctx.repoRoot, ctx.git);
   if (taken.ok) {

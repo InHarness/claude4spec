@@ -409,3 +409,45 @@ describe('Hosts button in the Stopka szyny (M54 wzku2ck1, M50 8h2a734u)', () => 
     expect(query!.observers.map((o) => o.options.refetchInterval)).toEqual([5_000]);
   });
 });
+
+describe('the sidebar button of the rail (M50 8h2a734u)', () => {
+  const toggle = () => host.querySelector<HTMLButtonElement>('[data-testid="rail-sidebar-toggle"]');
+
+  it('[ac:ac-na-trasie-projektu-pierwszym-elemente] [section:8h2a734u] on a project route the sidebar button is the rail\'s first element from the top, above the branding', async () => {
+    await render({ route: 'project', currentType: 'spec', sidebar: { open: true, onToggle: () => {}, controlsId: 'shell-sidebar' } });
+    const button = toggle();
+    expect(button).not.toBeNull();
+    expect(rail()!.contains(button)).toBe(true);
+    // The first interactive element of the rail, before Home and the branding.
+    expect(rail()!.querySelector('a, button')).toBe(button);
+    const branding = host.querySelector('[data-testid="type-rail-branding"]')!;
+    expect(button!.compareDocumentPosition(branding) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(button!.id).toBe('shell-sidebar-toggle');
+  });
+
+  it('[ac:ac-na-trasie-workspace-u-szyna-nie-ma-pr] [section:8h2a734u] on a workspace route the rail has no sidebar button', async () => {
+    await render({ route: 'workspace', currentType: '', path: '/welcome', sidebar: { open: true, onToggle: () => {} } });
+    expect(rail()).not.toBeNull();
+    expect(toggle()).toBeNull();
+  });
+
+  it('[ac:ac-przycisk-sidebara-oglasza-technologio] [section:8h2a734u] the button announces its state with aria-expanded and carries the English label and tooltip of the action', async () => {
+    const onToggle = vi.fn();
+    await render({ route: 'project', currentType: 'spec', sidebar: { open: true, onToggle, controlsId: 'shell-sidebar' } });
+    let button = toggle()!;
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(button.getAttribute('aria-label')).toBe('Hide sidebar');
+    expect(button.getAttribute('title')).toBe('Hide sidebar');
+    expect(button.getAttribute('aria-controls')).toBe('shell-sidebar');
+    act(() => {
+      button.click();
+    });
+    expect(onToggle).toHaveBeenCalledTimes(1);
+
+    await render({ route: 'project', currentType: 'spec', sidebar: { open: false, onToggle, controlsId: 'shell-sidebar' } });
+    button = toggle()!;
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(button.getAttribute('aria-label')).toBe('Show sidebar');
+    expect(button.getAttribute('title')).toBe('Show sidebar');
+  });
+});

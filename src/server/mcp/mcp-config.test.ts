@@ -14,14 +14,14 @@ describe('renderMcpConfigVariants', () => {
   });
 
   it('HTTP project-bound entry addresses the project mount with the read-only profile', () => {
-    expect(GENERATED_MCP_PROFILE).toBe('ask');
-    expect(server(0)).toEqual({ type: 'http', url: `http://localhost:3123${mcpMountPath('proj-7')}?profile=ask` });
+    expect(GENERATED_MCP_PROFILE).toBe('pages_reader');
+    expect(server(0)).toEqual({ type: 'http', url: `http://localhost:3123${mcpMountPath('proj-7')}?profile=pages_reader` });
   });
 
   it('HTTP workspace-bound entry carries no project — each call names its own', () => {
     expect(server(1)).toEqual({
       type: 'http',
-      url: 'http://localhost:3123/api/workspace/mcp?profile=ask',
+      url: 'http://localhost:3123/api/workspace/mcp?profile=pages_reader',
     });
   });
 
@@ -34,7 +34,7 @@ describe('renderMcpConfigVariants', () => {
       '@inharness-ai/claude4spec',
       'c4s-mcp',
       '--url',
-      'http://localhost:3123/api/projects/proj-7/mcp?profile=ask',
+      'http://localhost:3123/api/projects/proj-7/mcp?profile=pages_reader',
     ]);
   });
 
@@ -49,9 +49,9 @@ describe('renderMcpConfigVariants', () => {
       publicUrl: 'https://c4s.firma.dev/',
       projectId: 'app-spec',
     }).map((v) => JSON.parse(v.snippet).mcpServers['c4s-reader']);
-    expect(project.url).toBe('https://c4s.firma.dev/api/projects/app-spec/mcp?profile=ask');
-    expect(workspace.url).toBe('https://c4s.firma.dev/api/workspace/mcp?profile=ask');
-    expect(stdio.args.at(-1)).toBe('https://c4s.firma.dev/api/projects/app-spec/mcp?profile=ask');
+    expect(project.url).toBe('https://c4s.firma.dev/api/projects/app-spec/mcp?profile=pages_reader');
+    expect(workspace.url).toBe('https://c4s.firma.dev/api/workspace/mcp?profile=pages_reader');
+    expect(stdio.args.at(-1)).toBe('https://c4s.firma.dev/api/projects/app-spec/mcp?profile=pages_reader');
   });
 
   // The spec's snippet: three entries, each a one-key `mcpServers` map keyed

@@ -32,9 +32,9 @@ describe('composer artifact link bar by registry row (2.1.88)', () => {
     expect(contextLinkLabel({ kind: 'plan', column: 'plan_path', path: 'p.md' }, 'Cleanup', true)).toBe('Plan not found (moved or deleted)');
   });
 
-  it('[ac:ac-belka-context-link-nie-renderuje-sie] no link in a thread whose value has `Wątek: —` (ask), even with a plan on the thread; none for a value with no row, nor for a thread without the artifact', () => {
-    expect(ROWS.find((r) => r.value === 'ask')?.thread).toBeNull();
-    expect(contextLinkOf({ contextType: 'ask', planPath: 'p.md' }, ROWS)).toBeNull();
+  it('[ac:ac-belka-context-link-nie-renderuje-sie] no link in a thread whose value has `Wątek: —` (pages_reader), even with a plan on the thread; none for a value with no row, nor for a thread without the artifact', () => {
+    expect(ROWS.find((r) => r.value === 'pages_reader')?.thread).toBeNull();
+    expect(contextLinkOf({ contextType: 'pages_reader', planPath: 'p.md' }, ROWS)).toBeNull();
     expect(contextLinkOf({ contextType: 'unknown', planPath: 'p.md', briefPath: 'b.md' }, ROWS)).toBeNull();
     expect(contextLinkOf({ contextType: 'chat', planPath: null }, ROWS)).toBeNull();
     // Registry not read yet: the shell does not know the value.

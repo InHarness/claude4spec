@@ -116,7 +116,7 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
     expect(BRIEF_IMPLEMENTATION_DESCRIPTION.outputs?.decisions).toEqual(expect.arrayContaining(['all.nodes.builder.deviations']));
   });
 
-  it('[ac:ac-patch-zgloszony-przez-buildera-jest-w] a patch the builder filed enters the commit of its unit: no action stands before the unit commit, and the report names the patch on its unit', () => {
+  it('[ac:ac-patch-zgloszony-przez-buildera-jest-w] a patch the builder filed enters a commit under its unit\'s instance prefix: the first commit after the portions is a fixer pass\'s commit or the unit commit, both inside the unit, and the report names the patch on its unit', () => {
     const units = describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === 'units')?.node;
     if (units?.type !== 'forEach') throw new Error('units is not a forEach');
     // The portions (where the builder files) run before the fixes and the unit commit, in the same unit.
@@ -126,6 +126,11 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
         { from: 'fixes', port: 'next', to: 'unitCommit' },
       ]),
     );
+    // The only commit node of the unit's fix loop is the fixer pass's commit, so its path lies under the unit.
+    const fixes = units.body.nodes.fixes;
+    if (fixes?.type !== 'loop') throw new Error('fixes is not a loop');
+    expect(Object.entries(fixes.body.nodes).filter(([, n]) => n.type === 'commit').map(([id]) => id)).toEqual(['fixCommit']);
+    expect(Object.entries(units.body.nodes).filter(([, n]) => n.type === 'commit').map(([id]) => id)).toEqual(['unitCommit']);
     expect(BRIEF_IMPLEMENTATION_DESCRIPTION.outputs?.decisions).toEqual(
       expect.arrayContaining(['all.nodes.builder.deviations', 'all.nodes.fixer.deviations', 'all.nodes.remedy.deviations']),
     );

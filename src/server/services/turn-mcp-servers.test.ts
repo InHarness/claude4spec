@@ -61,7 +61,7 @@ function hostPool(extra: ReadonlyArray<readonly [string, string[]]> = []) {
   return { built, buildPool };
 }
 
-type Ct = 'chat' | 'codebase_chat' | 'patch' | 'ask';
+type Ct = 'chat' | 'codebase_chat' | 'patch' | 'pages_reader';
 
 /** Every handler server the turn can build, each a real fixture (read-class tools). */
 const HANDLER_NAMES = [
@@ -145,6 +145,32 @@ describe('codebase_chat as the value of a workflow node (M74 2.1.169)', () => {
   });
 });
 
+/**
+ * 2.1.176 (M66 `8icfbtzp`): `workflow-tools` comes from the pin, not from the row —
+ * mounted in every value of the registry in a thread with `workflow_step_pin`, a
+ * value whose row names no such server (`pages_reader`) included; its tools pass
+ * the gate of a read-only row.
+ */
+describe('workflow-tools from the pin, in every value (M66 2.1.176)', () => {
+  const engine = { 'workflow-tools': () => server('workflow-tools', ['get_my_step', 'validate_result', 'submit_result', 'get_run_input', 'get_run_overview', 'get_run_diff']) };
+
+  it('[ac:ac-podwatek-workflow-wartosci-pages-read] a pages_reader workflow sub-thread has the submit_result tool', () => {
+    const row = CONTEXT_TYPE_REGISTRY.pages_reader;
+    expect(row.servers).not.toContain('workflow-tools');
+    const out = assemble(row, { parent: 'run-thread', workflowStep: true, handlers: engine }).out;
+    expect(tools(out, 'workflow-tools')).toEqual(['get_my_step', 'validate_result', 'submit_result', 'get_run_input', 'get_run_overview', 'get_run_diff']);
+    // Without the pin (a consultation, a conversation) it is not mounted.
+    expect(names(assemble(row, { handlers: engine }).out)).not.toContain('workflow-tools');
+  });
+
+  it('[section:8icfbtzp] every value of the registry mounts workflow-tools with the pin, and only with it', () => {
+    for (const row of CONTEXT_TYPE_ROWS) {
+      expect(turnServerNames(row, { parentThreadId: 'p', workflowStep: true }).has('workflow-tools'), row.value).toBe(true);
+      expect(turnServerNames(row, { parentThreadId: null }).has('workflow-tools'), row.value).toBe(false);
+    }
+  });
+});
+
 describe('assembleTurnMcpServers — base set ∪ the row\'s Serwery, owner conditions, profile gate (M44 2.1.88)', () => {
   it('[ac:ac-serwer-skill-tools-jest-zamontowany-w] skill-tools is mounted in every value of the registry', () => {
     for (const row of CONTEXT_TYPE_ROWS) {
@@ -191,8 +217,8 @@ describe('assembleTurnMcpServers — base set ∪ the row\'s Serwery, owner cond
 
   it('[ac:ac-w-turze-peera-narzedzie-klasy-plan-je] in a peer turn a plan-class tool is available when the row admits that class — and the narrowing adds nothing', () => {
     const handlers = { 'plan-tools': () => server('plan-tools', ['list_tags', 'update_plan']) };
-    // chat (`wszystkie`) and ask (`read`, `plan`) admit `plan`: the tool survives the peer gate.
-    for (const ct of ['chat', 'ask'] as const) {
+    // chat (`wszystkie`) and pages_reader (`read`, `plan`) admit `plan`: the tool survives the peer gate.
+    for (const ct of ['chat', 'pages_reader'] as const) {
       const out = assemble(CONTEXT_TYPE_REGISTRY[ct], { handlers, peerTurn: true }).out;
       expect(tools(out, 'plan-tools'), ct).toEqual(expect.arrayContaining(['update_plan']));
     }
@@ -207,8 +233,8 @@ describe('assembleTurnMcpServers — base set ∪ the row\'s Serwery, owner cond
     const { out, built } = assemble(bare);
     expect(names(out)).toEqual(['skill-tools', 'workspace-tools']);
     expect(built).toEqual([]); // no pool factory ran
-    // ask names neither c4s-tools, transagent-tools, run-tools nor spec-skill-tools.
-    const ask = mounted('ask');
+    // pages_reader names neither c4s-tools, transagent-tools, run-tools nor spec-skill-tools.
+    const ask = mounted('pages_reader');
     for (const n of ['c4s-tools', 'transagent-tools', 'run-tools', 'spec-skill-tools', 'brief-tools', 'patch-tools']) {
       expect(ask, n).not.toContain(n);
     }
@@ -270,12 +296,14 @@ describe('assembleTurnMcpServers — base set ∪ the row\'s Serwery, owner cond
     expect(names(assemble(codeReader, { capabilities: codebase, handlers, peerTurn: true }).out)).not.toContain('transagent-tools');
   });
 
-  it('[goal:pages-capability] M10 `xb00jvp3`: without `pages` no turn mounts plan-tools (chat, ask); with it both do', () => {
+  it('[goal:plans-capability] M10 `xb00jvp3`: without `plans` no turn mounts plan-tools (chat, pages_reader); with it both do', () => {
     const noPages = projectCapabilitySet([]);
-    const withPages = projectCapabilitySet(['pages']);
-    for (const ct of ['chat', 'ask'] as const) {
+    const pagesOnly = projectCapabilitySet(['pages']);
+    const withPlans = projectCapabilitySet(['pages', 'plans']);
+    for (const ct of ['chat', 'pages_reader'] as const) {
       expect(mounted(ct, { capabilities: noPages }), ct).not.toContain('plan-tools');
-      expect(mounted(ct, { capabilities: withPages }), ct).toContain('plan-tools');
+      expect(mounted(ct, { capabilities: pagesOnly }), ct).not.toContain('plan-tools');
+      expect(mounted(ct, { capabilities: withPlans }), ct).toContain('plan-tools');
       expect(turnServerNames(CONTEXT_TYPE_REGISTRY[ct], { parentThreadId: null, capabilities: noPages }).has('plan-tools')).toBe(false);
     }
     // Rigs without a capability set keep the server.
@@ -283,7 +311,7 @@ describe('assembleTurnMcpServers — base set ∪ the row\'s Serwery, owner cond
   });
 
   it('[ac:ac-narzedzie-klasy-spoza-klasy-operacji] a tool whose class is outside the row\'s Klasy operacji is cut in a thread of that value', () => {
-    const ask = assemble(CONTEXT_TYPE_REGISTRY.ask, { extra: [['writes-only', ['create_tag']]] }).out;
+    const ask = assemble(CONTEXT_TYPE_REGISTRY.pages_reader, { extra: [['writes-only', ['create_tag']]] }).out;
     expect(tools(ask, 'reference-tools')).toEqual(['list_tags']);
     expect(names(ask)).not.toContain('writes-only');
     const chat = assemble(CONTEXT_TYPE_REGISTRY.chat).out;
@@ -293,19 +321,19 @@ describe('assembleTurnMcpServers — base set ∪ the row\'s Serwery, owner cond
     expect(tools(assemble(readOnly).out, 'reference-tools')).toEqual(['list_tags']);
   });
 
-  it('[ac:ac-w-watku-context-type-ask-narzedzie-se-2] in an ask thread a plugin server tool without an operationClass declaration is not available', () => {
-    const out = assemble(CONTEXT_TYPE_REGISTRY.ask, { extra: [['notes-tools', ['notes_list']]], plugin: ['notes-tools'] }).out;
+  it('[ac:ac-w-watku-context-type-pages-reader-nar-2] in a pages_reader thread a plugin server tool without an operationClass declaration is not available', () => {
+    const out = assemble(CONTEXT_TYPE_REGISTRY.pages_reader, { extra: [['notes-tools', ['notes_list']]], plugin: ['notes-tools'] }).out;
     expect(names(out)).not.toContain('notes-tools');
     expect(names(assemble(CONTEXT_TYPE_REGISTRY.chat, { extra: [['notes-tools', ['notes_list']]], plugin: ['notes-tools'] }).out)).toContain('notes-tools');
   });
 
-  it('[ac:ac-w-watku-context-type-ask-narzedzie-se-5] in an ask thread a plugin server registered under a name other than ${type}-tools, without operationClass, is not available', () => {
-    const out = assemble(CONTEXT_TYPE_REGISTRY.ask, { extra: [['custom-surface', ['notes_list']]], plugin: ['custom-surface'] }).out;
+  it('[ac:ac-w-watku-context-type-pages-reader-nar-5] in a pages_reader thread a plugin server registered under a name other than ${type}-tools, without operationClass, is not available', () => {
+    const out = assemble(CONTEXT_TYPE_REGISTRY.pages_reader, { extra: [['custom-surface', ['notes_list']]], plugin: ['custom-surface'] }).out;
     expect(names(out)).not.toContain('custom-surface');
   });
 
-  it('[ac:ac-wywolanie-w-profilu-ask-narzedzia-mut] in the ask profile a spec-mutating tool is not mounted, so calling it is an unknown tool', () => {
-    const out = assemble(CONTEXT_TYPE_REGISTRY.ask).out;
+  it('[ac:ac-wywolanie-w-profilu-pages-reader-narz] in the pages_reader profile a spec-mutating tool is not mounted, so calling it is an unknown tool', () => {
+    const out = assemble(CONTEXT_TYPE_REGISTRY.pages_reader).out;
     const all = out.flatMap((e) => (e.server.tools ?? []).map((t) => t.name));
     expect(all).not.toContain('create_tag');
     expect(all).toContain('list_tags');
@@ -314,15 +342,18 @@ describe('assembleTurnMcpServers — base set ∪ the row\'s Serwery, owner cond
 
 describe('context-type registry rows (M44 2.1.88)', () => {
   it('[ac:ac-wartosc-wymagajaca-mozliwosci-nieobec] a value requiring a capability the project lacks is not in that project\'s registry', () => {
-    // 2.1.89: `chat` and `ask` require `pages` (M05 `iatop5pj`, M11 `6exnmup9`), `code_reader` inherits M62's `code-root`.
+    // 2.1.89: `chat` and `pages_reader` require `pages` (M05 `iatop5pj`, M02 `6exnmup9`), `code_reader` inherits M62's `code-root`.
     const without = projectContextTypeRows(new Set<string>()).map((r) => r.value);
     expect(without).toEqual([]);
-    // 2.1.121 (M23 `jbcb06l2`): `patch` requires `pages` only.
+    // 2.1.176: `patch` requires `entities` on top of M23's `pages` (see `rows/patch.ts`),
+    // so a project with `pages` alone (skill, writing-style) has no `patch`.
     const withPages = projectContextTypeRows(new Set(['pages'])).map((r) => r.value);
-    expect(withPages).toEqual(['chat', 'patch', 'ask']);
+    expect(withPages).toEqual(['chat', 'pages_reader']);
+    const withEntities = projectContextTypeRows(new Set(['pages', 'entities'])).map((r) => r.value);
+    expect(withEntities).toEqual(['chat', 'patch', 'pages_reader']);
     // 2.1.151 (M74 `b5gyjl4w`): `codebase_chat` (which replaces `brief`) requires `code-root` and `briefs`.
     const withBriefs = projectContextTypeRows(new Set(['pages', 'briefs'])).map((r) => r.value);
-    expect(withBriefs).toEqual(['chat', 'patch', 'ask']);
+    expect(withBriefs).toEqual(['chat', 'pages_reader']);
     const codebaseWithBriefs = projectContextTypeRows(new Set(['code-root', 'briefs'])).map((r) => r.value);
     expect(codebaseWithBriefs).toEqual(['codebase_chat', 'code_reader']);
     expect(codebaseWithBriefs).not.toContain('brief');
@@ -333,12 +364,17 @@ describe('context-type registry rows (M44 2.1.88)', () => {
     expect(projectContextTypeRows(new Set(['multi-root']), [extra])).toEqual([extra]);
   });
 
-  it('[ac:ac-watek-context-type-ask-wykonuje-kazda] a value with a pinned plan-mode posture runs every turn with planMode true whatever the thread flag', () => {
-    expect(effectivePlanMode(CONTEXT_TYPE_REGISTRY.ask, false)).toBe(true);
-    expect(effectivePlanMode(CONTEXT_TYPE_REGISTRY.ask, true)).toBe(true);
+  it('[ac:ac-watek-wartosci-z-przypieta-postura-tr] a value with a pinned plan-mode posture runs every turn with planMode true whatever the thread flag', () => {
+    expect(effectivePlanMode(CONTEXT_TYPE_REGISTRY.pages_reader, false)).toBe(true);
+    expect(effectivePlanMode(CONTEXT_TYPE_REGISTRY.pages_reader, true)).toBe(true);
     expect(effectivePlanMode(CONTEXT_TYPE_REGISTRY.chat, false)).toBe(false);
     expect(effectivePlanMode(CONTEXT_TYPE_REGISTRY.chat, true)).toBe(true);
     expect(effectivePlanMode({ ...CONTEXT_TYPE_REGISTRY.chat, posture: { kind: 'unavailable', reason: 'x' } }, true)).toBe(false);
+    // 2.1.176: the posture column decides, not the value — any value whose row
+    // pins plan mode runs with planMode true, whatever its name.
+    const pinned = { ...CONTEXT_TYPE_REGISTRY.chat, posture: { kind: 'pinned', planMode: true, reason: 'x' } } as const;
+    expect(effectivePlanMode(pinned, false)).toBe(true);
+    expect(effectivePlanMode({ ...CONTEXT_TYPE_REGISTRY.patch, posture: pinned.posture }, false)).toBe(true);
   });
 
   it('[section:zvy49ysg] a thread opened without a type gets the value with Wejście: domyślny', () => {
@@ -350,7 +386,7 @@ describe('context-type registry rows (M44 2.1.88)', () => {
 
   it('[section:3f5ej79s] Grupy wbudowane (2.1.128): the groups each row keeps', () => {
     expect(rowKeptGroups(CONTEXT_TYPE_REGISTRY.chat)).toEqual(['shell', 'file-read', 'file-write', 'web', 'delegation']);
-    for (const ct of ['patch', 'ask'] as const) {
+    for (const ct of ['patch', 'pages_reader'] as const) {
       expect(rowKeptGroups(CONTEXT_TYPE_REGISTRY[ct]), ct).toEqual(['shell', 'file-read', 'file-write', 'delegation']);
     }
     expect(rowKeptGroups(CONTEXT_TYPE_REGISTRY.codebase_chat)).toEqual(['delegation']);
@@ -372,7 +408,7 @@ describe('context-type registry rows (M44 2.1.88)', () => {
     const types = [{ slug: 't', capabilities: ['pages', 'briefs', 'code-root'] }];
     const rows = (...r: ContextTypeRow[]) => r;
     const chat = CONTEXT_TYPE_REGISTRY.chat;
-    const ask = CONTEXT_TYPE_REGISTRY.ask;
+    const ask = CONTEXT_TYPE_REGISTRY.pages_reader;
     expect(() => validateContextTypeRegistry(types, rows(ask))).toThrow(ContextTypeRegistryError); // no default
     expect(() => validateContextTypeRegistry(types, rows(chat, { ...chat, value: 'patch' }))).toThrow(/exactly one/);
     expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...ask, value: 'patch' }))).toThrow(/at most one/);

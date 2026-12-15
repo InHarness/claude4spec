@@ -163,14 +163,17 @@ describe('transagent-tools in a `skill` project (2.1.77) and a Codebase project 
 
     // The admitted set is the closed set ∩ the project registry.
     expect(admittedTransagentContextTypes(contextTypesFor(specCaps))).toEqual(['chat', 'patch']);
-    expect(admittedTransagentContextTypes(contextTypesFor(skillCaps))).toEqual(['chat', 'patch']);
+    // 2.1.176: the skill registry is `chat` and `pages_reader` only — no `patch` row there.
+    expect(admittedTransagentContextTypes(contextTypesFor(skillCaps))).toEqual(['chat']);
     // 2.1.151: a code project admits nothing.
     expect(admittedTransagentContextTypes(contextTypesFor(codebaseCaps))).toEqual([]);
     expect(admittedTransagentContextTypes(undefined)).toEqual(['chat', 'patch']);
 
-    // A registry value outside the closed set (`ask`) — refused, not routed into a default branch.
-    expect(contextTypesFor(specCaps)).toContain('ask');
-    expect((await refusal(contextTypesFor(specCaps), 'ask'))?.code).toBe('VALIDATION');
+    // A registry value outside the closed set (`pages_reader`) — refused, not routed into a default branch.
+    expect(contextTypesFor(specCaps)).toContain('pages_reader');
+    expect((await refusal(contextTypesFor(specCaps), 'pages_reader'))?.code).toBe('VALIDATION');
+    // `patch` of the closed set, absent from the skill registry — the same step.
+    expect((await refusal(contextTypesFor(skillCaps), 'patch'))?.code).toBe('VALIDATION');
     // `brief` is outside the closed set since 2.1.151 — refused even without a registry.
     expect((await refusal(undefined, 'brief'))?.code).toBe('VALIDATION');
     // `codebase_chat` / `code_reader` — values of a code project — are not banka values.

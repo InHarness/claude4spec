@@ -61,4 +61,5 @@ export const WORKFLOW_EDITOR_ROW: ContextTypeRow = {
   promptComposition: { own: WORKFLOW_EDITOR_COMPOSITION },
   bindingSkill: { kind: 'none', reason: 'a Workflow project has no writing style, because the style module requires pages' },
   threadArtifact: null,
+  threadAnchoring: null,
 };

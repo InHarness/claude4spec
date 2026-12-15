@@ -393,14 +393,14 @@ describe('context profiles', () => {
     expect([...PROFILES.patch.operationClasses].sort()).toEqual([...PROFILES.chat.operationClasses].sort());
   });
 
-  it('[ac:ac-profil-ask-w-kanale-mcp-renderuje-sie] `ask` admits read and plan, and nothing that writes or delegates', () => {
-    expect(profileAdmits('ask', CATALOG.require('get_page'))).toBe(true);
-    expect(profileAdmits('ask', CATALOG.require('update_plan'))).toBe(true);
-    expect(profileAdmits('ask', CATALOG.require('create_entities'))).toBe(false);
-    expect(profileAdmits('ask', CATALOG.require('tag_entity'))).toBe(false);
+  it('[ac:ac-profil-pages-reader-w-kanale-mcp-wyst] `pages_reader` admits read and plan, and nothing that writes or delegates', () => {
+    expect(profileAdmits('pages_reader', CATALOG.require('get_page'))).toBe(true);
+    expect(profileAdmits('pages_reader', CATALOG.require('update_plan'))).toBe(true);
+    expect(profileAdmits('pages_reader', CATALOG.require('create_entities'))).toBe(false);
+    expect(profileAdmits('pages_reader', CATALOG.require('tag_entity'))).toBe(false);
     // The recursion guard is a property of the profile, so no channel routes around it.
-    expect(profileAdmits('ask', CATALOG.require('ask'))).toBe(false);
-    expect(profileAdmits('ask', CATALOG.require('abort_turn'))).toBe(false);
+    expect(profileAdmits('pages_reader', CATALOG.require('ask'))).toBe(false);
+    expect(profileAdmits('pages_reader', CATALOG.require('abort_turn'))).toBe(false);
   });
 
   it('[section:t6h0l0p3] the `codebase_chat` profile (2.1.151: replaces the retired `brief`) admits read, write, brief and peer — no plan, no turn', () => {
@@ -460,7 +460,7 @@ describe('context profiles', () => {
       transagentTools: false,
       runTools: false,
     });
-    expect(mcpServerSetForProfile('ask')).toEqual({
+    expect(mcpServerSetForProfile('pages_reader')).toEqual({
       planTools: true,
       briefTools: false,
       c4sTools: false,
@@ -511,7 +511,7 @@ describe('the profile gate', () => {
       'describe_entity_type',
     ].map((name) => ({ name, description: '', inputSchema: {}, handler: async () => ({}) }));
 
-    expect(withheldTools('ask', entityTools).sort()).toEqual([
+    expect(withheldTools('pages_reader', entityTools).sort()).toEqual([
       'create_entities',
       'delete_entities',
       'update_entities',
@@ -602,8 +602,9 @@ describe('the profile gate', () => {
       'release_update',
     ].map((name) => ({ name, description: '', inputSchema: {}, handler: async () => ({}) }));
 
-    // 2.1.151: `brief` is retired; its successor `codebase_chat` admits `write`, so `ask` is the read-only profile here.
-    for (const profile of ['ask'] as const) {
+    // 2.1.151: `brief` is retired; its successor `codebase_chat` admits `write`, so `pages_reader`
+    // (2.1.176; formerly `ask`) is the read-only profile here.
+    for (const profile of ['pages_reader'] as const) {
       expect(withheldTools(profile, releaseTools).sort(), profile).toEqual([
         'release_create',
         'release_update',
@@ -632,7 +633,7 @@ describe('the profile gate', () => {
       handler: async () => ({}),
     }));
 
-    for (const profile of ['ask'] as const) {
+    for (const profile of ['pages_reader'] as const) {
       expect(withheldTools(profile, pageTools).sort(), profile).toEqual([
         'create_page',
         'delete_page',
@@ -668,7 +669,7 @@ describe('the profile gate', () => {
       operationClass: (reads.has(name) ? 'read' : 'write') as 'read' | 'write',
     }));
 
-    expect(withheldTools('ask', spreadsheet, { plugin: true }).sort()).toEqual([
+    expect(withheldTools('pages_reader', spreadsheet, { plugin: true }).sort()).toEqual([
       'delete_column',
       'delete_row',
       'insert_column',
@@ -678,10 +679,10 @@ describe('the profile gate', () => {
     ]);
     // The declared reads survive on a base envelope; a bare NAME carries no
     // declaration, so on a plugin server it is a write.
-    expect(toolAdmittedByProfile('ask', spreadsheet[0]!, { plugin: true })).toBe(true);
-    expect(toolAdmittedByProfile('ask', 'get_overview', { plugin: true })).toBe(false);
+    expect(toolAdmittedByProfile('pages_reader', spreadsheet[0]!, { plugin: true })).toBe(true);
+    expect(toolAdmittedByProfile('pages_reader', 'get_overview', { plugin: true })).toBe(false);
     // A project-local overlay's declaration is not trusted.
-    expect(withheldTools('ask', spreadsheet, { plugin: true, overlay: true })).toHaveLength(8);
+    expect(withheldTools('pages_reader', spreadsheet, { plugin: true, overlay: true })).toHaveLength(8);
     // `chat` admits writes, so it loses nothing.
     expect(withheldTools('chat', spreadsheet, { plugin: true })).toEqual([]);
   });
@@ -690,13 +691,13 @@ describe('the profile gate', () => {
     // The case the catalog cannot enumerate in advance: a plugin published
     // tomorrow. Guessing "probably a read" is what made this a hole.
     const unknown = [{ name: 'obliterate_everything', description: '', inputSchema: {}, handler: async () => ({}) }];
-    expect(withheldTools('ask', unknown, { plugin: true })).toEqual(['obliterate_everything']);
+    expect(withheldTools('pages_reader', unknown, { plugin: true })).toEqual(['obliterate_everything']);
     // …but a write-admitting profile still gets it, and the same tool on a
     // host-owned server is still passed through.
     expect(withheldTools('chat', unknown, { plugin: true })).toEqual([]);
     // 2.1.151: `codebase_chat` admits `write`, so it is a write-admitting profile too.
     expect(withheldTools('codebase_chat', unknown, { plugin: true })).toEqual([]);
-    expect(withheldTools('ask', unknown)).toEqual([]);
+    expect(withheldTools('pages_reader', unknown)).toEqual([]);
   });
 
   it('derives plugin server names the same way the host mounts them', () => {
@@ -2565,7 +2566,7 @@ describe('Run on a runner host — the third form of a turn (2.1.64)', () => {
   it('[section:3f5ej79s] run-tools is a declared registry column: chat only — patch, ask and brief never, whatever classes they admit', () => {
     expect(PROFILES.chat.runTools).toBe(true);
     expect(mcpServerSetForProfile('chat').runTools).toBe(true);
-    for (const p of ['patch', 'ask', 'codebase_chat'] as const) {
+    for (const p of ['patch', 'pages_reader', 'codebase_chat'] as const) {
       expect(PROFILES[p].runTools).toBe(false);
       expect(mcpServerSetForProfile(p).runTools).toBe(false);
     }

@@ -2794,13 +2794,13 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'create_thread',
     summary:
-      'Found a new conversation thread with the agent, at the user\'s request in the UI. It founds an agent thread only: a workflow thread is founded solely by the server process running a workflow run, and no request asks for one. A context other than chat or ask is refused with VALIDATION: a brief or patch thread needs an existing artifact file, so the artifact kind\'s owner or the bubble dispatcher founds it, not this operation.',
+      'Found a new conversation thread with the agent, at the user\'s request in the UI. It founds an agent thread only: a workflow thread is founded solely by the server process running a workflow run, and no request asks for one. A context other than chat or pages_reader is refused with VALIDATION: a brief or patch thread needs an existing artifact file, so the artifact kind\'s owner or the bubble dispatcher founds it, not this operation.',
     scope: 'project',
     mediation: 'human-mediated',
     opClass: 'turn',
     inputSchema: {
       title: z.string().optional(),
-      context_type: z.string().optional().describe("'chat' (default) or 'ask'; any other value is VALIDATION."),
+      context_type: z.string().optional().describe("'chat' (default) or 'pages_reader'; any other value is VALIDATION."),
     },
     errorCodes: ['VALIDATION'],
     sideEffects: ['db', 'ui-notify'],

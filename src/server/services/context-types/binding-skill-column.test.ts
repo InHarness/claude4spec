@@ -27,7 +27,7 @@ describe('the `Wiążący skill` column of the context-type registry (L15 6jkqb2
 
   it('[section:iatop5pj] [section:6exnmup9] [section:jbcb06l2] chat, ask and patch take the project writing style', () => {
     expect(CONTEXT_TYPE_REGISTRY.chat.bindingSkill).toEqual({ kind: 'writing-style' });
-    expect(CONTEXT_TYPE_REGISTRY.ask.bindingSkill).toEqual({ kind: 'writing-style' });
+    expect(CONTEXT_TYPE_REGISTRY.pages_reader.bindingSkill).toEqual({ kind: 'writing-style' });
     expect(CONTEXT_TYPE_REGISTRY.patch.bindingSkill).toEqual({ kind: 'writing-style' });
   });
 
@@ -52,7 +52,7 @@ describe('the `Wiążący skill` column of the context-type registry (L15 6jkqb2
     expect(() => validateContextTypeRegistry(HOST_PROJECT_TYPE_ENTRIES)).not.toThrow();
     const types = [{ slug: 't', capabilities: ['pages', 'briefs'] }];
     const chat = CONTEXT_TYPE_REGISTRY.chat;
-    const ask = CONTEXT_TYPE_REGISTRY.ask;
+    const ask = CONTEXT_TYPE_REGISTRY.pages_reader;
     const withDecl = (decl: unknown): ContextTypeRow => ({ ...CONTEXT_TYPE_REGISTRY.patch, bindingSkill: decl } as ContextTypeRow);
     const withoutDecl: Partial<ContextTypeRow> = { ...CONTEXT_TYPE_REGISTRY.patch };
     delete withoutDecl.bindingSkill;

@@ -35,7 +35,7 @@ describe('create_plan after 0.2.98', () => {
     const { CATALOG } = await import('../../../src/server/operations/catalog.js');
     const { registerCoreOperations } = await import('../../../src/server/operations/core-operations.js');
     registerCoreOperations();
-    expect(profileAdmits('ask', CATALOG.get('create_plan')!)).toBe(true);
+    expect(profileAdmits('pages_reader', CATALOG.get('create_plan')!)).toBe(true);
   });
 
   it('c4s create-plan is registered, server-delegating, rendering create_plan', () => {

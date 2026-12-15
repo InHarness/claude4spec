@@ -58,6 +58,20 @@ export interface WorkflowDescriptionResponse {
   jsonError: string | null;
   /** The errors of the workflow registry's rules. */
   errors: WorkflowDescriptionError[];
+  /**
+   * M72 `0n2vkgtm`: the context-type values whose registry row pins its posture
+   * to plan mode — the graph draws the plan-mode marker at a `context-agent` of
+   * such a value from the same source as its tree effect, never from the name.
+   */
+  planPinnedContextTypes: string[];
+}
+
+/** The values of the context-type registry whose posture is pinned to plan mode (M72 `bm70ap42`). */
+export function planPinnedContextTypes(): string[] {
+  return Object.entries(CONTEXT_TYPE_REGISTRY)
+    .filter(([, row]) => row.posture.kind === 'pinned' && row.posture.planMode)
+    .map(([value]) => value)
+    .sort();
 }
 
 /** sha256 (hex) of a description's text — the `hash` of the read and the `expectedHash` of the write. */
@@ -113,7 +127,7 @@ export async function readWorkflowDescription(cwd: string, root: Pick<RegistryRo
   try {
     content = await fs.readFile(file, 'utf8');
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { content: null, hash: null, jsonError: null, errors: [] };
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { content: null, hash: null, jsonError: null, errors: [], planPinnedContextTypes: planPinnedContextTypes() };
     throw err;
   }
   const hash = workflowDescriptionHash(content);
@@ -121,9 +135,9 @@ export async function readWorkflowDescription(cwd: string, root: Pick<RegistryRo
   try {
     parsed = JSON.parse(content);
   } catch (err) {
-    return { content, hash, jsonError: (err as Error).message, errors: [] };
+    return { content, hash, jsonError: (err as Error).message, errors: [], planPinnedContextTypes: planPinnedContextTypes() };
   }
-  return { content, hash, jsonError: null, errors: workflowDescriptionErrors(parsed) };
+  return { content, hash, jsonError: null, errors: workflowDescriptionErrors(parsed), planPinnedContextTypes: planPinnedContextTypes() };
 }
 
 /**

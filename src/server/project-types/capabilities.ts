@@ -131,6 +131,16 @@ export const CROSS_PROJECT_READ_CAPABILITY_DECLARATION: CapabilityDeclaration = 
   dependsOn: [],
 };
 
+/**
+ * 2.1.176 — M10 (`Wnoszone możliwości`, `sr593wes`): plans in full — the
+ * `plan-tools` server and every plan operation, the `/api/plans` routes, the
+ * `create-plan` command and the `--plan` flag of `agent`, the plans list and
+ * plan page, the `<current_plan>` block and the `plan-tools` line of
+ * `<tooling>`; at other modules the `plans` entry of the artifact registry
+ * (M36), the „Plans” item of OTHERS (M50). `Zależy od: —`.
+ */
+export const PLANS_CAPABILITY: CapabilityDeclaration = { name: 'plans', owner: 'M10', dependsOn: [] };
+
 /** The host's declarations, in registration order. */
 export const HOST_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   PAGES_CAPABILITY,
@@ -142,6 +152,7 @@ export const HOST_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   CODE_WRITE_CAPABILITY_DECLARATION,
   WORKFLOW_CAPABILITY_DECLARATION,
   CROSS_PROJECT_READ_CAPABILITY_DECLARATION,
+  PLANS_CAPABILITY,
 ];
 
 /** The validated capability registry. Immutable after construction. */

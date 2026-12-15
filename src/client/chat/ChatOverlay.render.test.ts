@@ -170,6 +170,9 @@ import { ChatOverlay, HISTORY_WINDOW } from './ChatOverlay.js';
 import { CHAT_ENDPOINTS } from './useChat.js';
 import { THREAD_CHANGED_EVENT } from './useThreadList.js';
 import { useChatStore } from '../state/chat.js';
+import { NARROW_OVERLAY_Z, NARROW_WINDOW_QUERY } from '../hooks/useNarrowWindow.js';
+import { CHAT_EDGE_WIDTH } from '../components/ChatEdgeAffordance.js';
+import { TYPE_RAIL_WIDTH } from '../components/workspace/TypeRail.js';
 import { contextTypeShellRowsFor } from '../../server/services/chat-context.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1287,9 +1290,9 @@ describe('ChatOverlay — the artifact bar above the composer, by registry row (
     expect(host.querySelector('aside')?.getAttribute('data-shell')).toBe('overlay');
   });
 
-  it('[ac:ac-belka-context-link-nie-renderuje-sie] no bar in a thread whose value has `Wątek: —` (ask), even when the thread carries a plan; none for a value with no row', () => {
-    expect(ROWS.find((r) => r.value === 'ask')?.thread).toBeNull();
-    show({ contextType: 'ask', planPath: 'cleanup.md' });
+  it('[ac:ac-belka-context-link-nie-renderuje-sie] no bar in a thread whose value has `Wątek: —` (pages_reader), even when the thread carries a plan; none for a value with no row', () => {
+    expect(ROWS.find((r) => r.value === 'pages_reader')?.thread).toBeNull();
+    show({ contextType: 'pages_reader', planPath: 'cleanup.md' });
     expect(bars()).toEqual([]);
     act(() => root.unmount());
     root = createRoot(host);
@@ -1778,5 +1781,65 @@ describe('entering a thread — scroll position', () => {
     });
     render();
     expect(messageList().scrollTop).toBe(SCROLL_HEIGHT);
+  });
+});
+
+/** M50 `8h2a734u` („Wąskie okno”) — the chat overlay's frame below 768 px. */
+describe('ChatOverlay — the frame on a narrow window (M50 8h2a734u)', () => {
+  const realMatchMedia = window.matchMedia;
+  let narrow = false;
+  const frame = () => host.querySelector<HTMLElement>('[data-testid="chat-overlay-frame"]');
+  const resizeHandles = () => frame()?.querySelectorAll('[title="Drag to resize"]') ?? [];
+
+  beforeEach(() => {
+    narrow = false;
+    window.localStorage.removeItem('c4s:shell:chat-overlay-width');
+    window.matchMedia = ((query: string) => ({
+      matches: query === NARROW_WINDOW_QUERY ? narrow : false,
+      media: query,
+      onchange: null,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+  });
+
+  afterEach(() => {
+    window.matchMedia = realMatchMedia;
+  });
+
+  it('[section:8h2a734u] on a wide window the frame is the resizable right column', () => {
+    render();
+    expect(frame()).not.toBeNull();
+    expect(frame()!.getAttribute('data-narrow')).toBeNull();
+    expect(resizeHandles()).toHaveLength(1);
+    expect(frame()!.style.position).toBe('');
+  });
+
+  it('[ac:ac-na-waskim-oknie-otwarty-overlay-czatu] [section:8h2a734u] on a narrow window the open overlay lies over the outlet, across the whole width between the rail and the chat handle, under popovers', () => {
+    narrow = true;
+    render();
+    const el = frame()!;
+    expect(el.getAttribute('data-narrow')).toBe('true');
+    expect(el.style.position).toBe('absolute');
+    expect(el.style.left).toBe(`${TYPE_RAIL_WIDTH}px`);
+    expect(el.style.right).toBe(`${CHAT_EDGE_WIDTH}px`);
+    expect(Number(el.style.zIndex)).toBe(NARROW_OVERLAY_Z);
+    expect(NARROW_OVERLAY_Z).toBeLessThan(1100);
+  });
+
+  it('[ac:ac-na-waskim-oknie-overlay-czatu-nie-ma] [section:8h2a734u] on a narrow window the overlay has no resize handle and leaves the remembered chat width untouched', () => {
+    const width = useChatStore.getState().chatWidth;
+    narrow = true;
+    render();
+    expect(resizeHandles()).toHaveLength(0);
+    act(() => {
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 10 }));
+      window.dispatchEvent(new MouseEvent('mouseup'));
+    });
+    expect(useChatStore.getState().chatWidth).toBe(width);
+    expect(window.localStorage.getItem('c4s:shell:chat-overlay-width')).toBeNull();
   });
 });

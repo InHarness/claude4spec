@@ -45,7 +45,8 @@ import { composeElementsSlot, type ElementsSlotEntry } from '../core/plugin-host
 import type { ElementsMenuEntry } from '../../shared/elements-menu.js';
 
 interface SidebarProps {
-  width: number;
+  /** A pixel width, or a CSS length (`'100%'` fills a narrow-window overlay column). */
+  width: number | string;
   cwdPath: string;
   projectName: string | null;
   headerLoading: boolean;
@@ -1000,7 +1001,8 @@ const OTHERS_ITEMS: ReadonlyArray<{
   // 2.1.89 (L19 `Moduł wymaga`): Plans (M10), TODOs (M08) and Links (M14) exist
   // only with `pages`. 2.1.121 (M17 `tutwwt5x`): Releases work in every project
   // type, a Codebase one included — the item requires no capability.
-  { to: '/plans', icon: ClipboardList, label: 'Plans', requires: ['pages'] },
+  // 2.1.176 (M50 `0p15a2js`, `m50-requires-m10`): Plans follows its own capability `plans`.
+  { to: '/plans', icon: ClipboardList, label: 'Plans', requires: ['plans'] },
   { to: '/releases', icon: GitCommit, label: 'Releases' },
   { to: '/todos', icon: StickyNote, label: 'TODOs', requires: ['pages'] },
   // 2.1.77 (M18 `rxlzqki1`): the "Tags" item inherits M18's requirement `entities`.

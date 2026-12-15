@@ -26,6 +26,12 @@ export interface WorkflowDescriptionResponse {
   /** The parser's message when the file is not valid JSON; `errors` is then empty. */
   jsonError: string | null;
   errors: WorkflowDescriptionError[];
+  /**
+   * M72 `0n2vkgtm`: the context-type values whose registry row pins its posture
+   * to plan mode — a `context-agent` node of such a value carries the plan-mode
+   * marker in the graph even without `planMode: true`. Optional for an older server.
+   */
+  planPinnedContextTypes?: string[];
 }
 
 /** The root kind whose `file:changed` moves the description. */

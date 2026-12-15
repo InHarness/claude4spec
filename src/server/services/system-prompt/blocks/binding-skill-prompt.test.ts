@@ -62,7 +62,7 @@ describe('<binding_skill> in the prompt composition (M48, 2.1.121)', () => {
   });
 
   it('[ac:ac-system-prompt-zawiera-co-najwyzej-jed] a prompt carries at most one <binding_skill> and never a <project_writing_skill>', () => {
-    for (const contextType of ['chat', 'patch', 'ask'] as const) {
+    for (const contextType of ['chat', 'patch', 'pages_reader'] as const) {
       const out = build({ contextType, bindingSkill: STYLE });
       expect(out.match(/<binding_skill /g), contextType).toHaveLength(1);
       expect(out, contextType).not.toContain('<project_writing_skill');

@@ -43,7 +43,7 @@ import {
  * Registered on the plugin host like `reference-tools`, so it reaches the
  * internal turn and the external MCP mount through the same `buildMcpServers()`
  * both already read — no edit to either channel. All four operations declare
- * `opClass: 'write'`, so the profile gate withholds them from `ask` and drops
+ * `opClass: 'write'`, so the profile gate withholds them from `pages_reader` and drops
  * this server entirely for a profile left with nothing (`brief` never sees it at
  * all: its plugin pool is narrowed to release-tools).
  */

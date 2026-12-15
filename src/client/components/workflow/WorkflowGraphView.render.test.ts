@@ -349,4 +349,19 @@ describe('workflow-graph — event map and layout', () => {
     expect([...nodesWithErrors(layout, [{ path: 'nodes.units.body.edges[0]' }])]).toEqual(['nodes.units']);
     expect(layoutWorkflowDescription([1, 2])).toBeNull();
   });
+
+  it('[section:0n2vkgtm] a context-agent of a value pinned to plan mode carries the plan-mode marker without planMode', () => {
+    const desc = {
+      entry: 'read',
+      nodes: {
+        read: { type: 'context-agent', contextType: 'pages_reader', prompt: 'p', result: {} },
+        talk: { type: 'context-agent', contextType: 'chat', prompt: 'p', result: {} },
+      },
+      edges: [{ from: 'read', to: 'talk', port: 'next' }],
+    };
+    const pinned = layoutWorkflowDescription(desc, ['pages_reader'])!;
+    expect(pinned.nodes.find((n) => n.id === 'read')!.detail).toBe('pages_reader · plan mode');
+    expect(pinned.nodes.find((n) => n.id === 'talk')!.detail).toBe('chat');
+    expect(layoutWorkflowDescription(desc)!.nodes.find((n) => n.id === 'read')!.detail).toBe('pages_reader');
+  });
 });

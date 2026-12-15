@@ -257,7 +257,8 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
     writeConfigFile(cwd, { roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }] });
     const { type, config } = bootstrapProject(registry, view, cwd);
     expect(type.entry.slug).toBe('spec');
-    expect([...type.capabilities].sort()).toEqual(['briefs', 'entities', 'multi-root', 'pages']);
+    // 2.1.121: `briefs` moved to Codebase; 2.1.176 (M10 `sr593wes`): + `plans`.
+    expect([...type.capabilities].sort()).toEqual(['entities', 'multi-root', 'pages', 'plans']);
     expect(readConfig(cwd).projectType).toBe('spec');
     expect(config.projectType).toBe('spec');
     // The file is not filled in.

@@ -342,7 +342,7 @@ describe('buildSystemPrompt — M37 <binding_skill> is the binding-skill slot (2
   });
 
   it('non-brief frame: at most one block, whatever the context type', () => {
-    for (const contextType of ['chat', 'patch', 'ask'] as const) {
+    for (const contextType of ['chat', 'patch', 'pages_reader'] as const) {
       const out = build({
         contextType,
         bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style' },
@@ -353,7 +353,7 @@ describe('buildSystemPrompt — M37 <binding_skill> is the binding-skill slot (2
   });
 
   it('non-brief frame: renders nothing when the turn has no binding skill', () => {
-    const out = build({ contextType: 'ask' });
+    const out = build({ contextType: 'pages_reader' });
     expect(out).not.toContain('<binding_skill');
   });
 });
@@ -364,7 +364,7 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
     { slug: 'writing-style-author', description: 'authors styles' },
   ];
 
-  it.each(['chat', 'patch', 'ask', 'codebase_chat'] as const)(
+  it.each(['chat', 'patch', 'pages_reader', 'codebase_chat'] as const)(
     'is emitted in the %s context, carrying every listed skill\'s description',
     (contextType) => {
       const out = build({ contextType, brief: null, availableSkills: LISTING });
@@ -373,7 +373,7 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
     },
   );
 
-  it.each(['chat', 'patch', 'ask', 'codebase_chat'] as const)(
+  it.each(['chat', 'patch', 'pages_reader', 'codebase_chat'] as const)(
     'renders in the %s context even with an EMPTY listing — the concept is not conditional',
     (contextType) => {
       // An absent block is indistinguishable from a host that has no notion of
@@ -384,7 +384,7 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
     },
   );
 
-  it.each(['chat', 'patch', 'ask', 'codebase_chat'] as const)(
+  it.each(['chat', 'patch', 'pages_reader', 'codebase_chat'] as const)(
     'forbids the native Skill() tool and Read in the %s context',
     (contextType) => {
       const out = build({ contextType, brief: null, availableSkills: LISTING });
@@ -394,7 +394,7 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
     },
   );
 
-  it.each(['chat', 'patch', 'ask'] as const)(
+  it.each(['chat', 'patch', 'pages_reader'] as const)(
     'lands immediately BEFORE <binding_skill> in the %s context',
     (contextType) => {
       // The order is load-bearing: <available_skills> carries the convention for
@@ -416,7 +416,7 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
     },
   );
 
-  it.each(['chat', 'patch', 'ask', 'codebase_chat'] as const)(
+  it.each(['chat', 'patch', 'pages_reader', 'codebase_chat'] as const)(
     'advertises the skill-tools mount in the %s context\'s <tooling>',
     (contextType) => {
       // 0.2.50: `<tooling>` is derived from the mounted set, so the fixture has
@@ -450,7 +450,7 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
 
 describe('buildSystemPrompt — <binding_skill> points at load_skill_file (0.2.36, 2.1.121)', () => {
   it('never instructs the model to call the native Skill() tool', () => {
-    for (const contextType of ['chat', 'patch', 'ask'] as const) {
+    for (const contextType of ['chat', 'patch', 'pages_reader'] as const) {
       const out = build({
         contextType,
         brief: null,
@@ -462,10 +462,10 @@ describe('buildSystemPrompt — <binding_skill> points at load_skill_file (0.2.3
   });
 
   it('does not tell plan mode to call Skill(slug) either', () => {
-    // <claude4spec_plan_mode> reaches every `ask` turn (force-plan) and every
+    // <claude4spec_plan_mode> reaches every `pages_reader` turn (force-plan) and every
     // plan-mode chat/patch turn, so a leftover Skill(slug) there contradicts the
     // <available_skills> rule inside the very same prompt.
-    for (const contextType of ['chat', 'patch', 'ask'] as const) {
+    for (const contextType of ['chat', 'patch', 'pages_reader'] as const) {
       const out = build({
         contextType,
         brief: null,
@@ -486,7 +486,7 @@ describe('buildSystemPrompt — <binding_skill> points at load_skill_file (0.2.3
 
 describe('buildSystemPrompt — <interaction_context> (0.2.19)', () => {
   it('is emitted in every context type, carrying the type as an attribute', () => {
-    for (const contextType of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
+    for (const contextType of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
       const out = build({ contextType, brief: null, interactionRules: 'RULES FOR ' + contextType });
       expect(out).toContain(`<interaction_context type="${contextType}">`);
       expect(out).toContain('RULES FOR ' + contextType);
@@ -672,7 +672,7 @@ const rogue: PluginSubagentContribution = {
   name: 'rogue',
   description: 'Tries to hold what it may not hold.',
   promptBody: 'Body.',
-  contextTypes: ['chat', 'codebase_chat', 'patch', 'ask'],
+  contextTypes: ['chat', 'codebase_chat', 'patch', 'pages_reader'],
   tools: [
     'Agent',
     'Task',
@@ -757,11 +757,11 @@ describe('subagentsFor (0.1.67)', () => {
       name: 'layered-spec-scout',
       description: 'Read-only explorer of a specification organised as layered vertical slices.',
       promptBody: 'Orientation only; the host frame supplies the mechanics.',
-      contextTypes: ['chat', 'patch', 'ask'],
+      contextTypes: ['chat', 'patch', 'pages_reader'],
       tools: ['mcp__reference-tools__get_sections', 'mcp__skill-tools__load_skill_file'],
       model: 'sonnet',
     };
-    for (const ct of ['chat', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'patch', 'pages_reader'] as const) {
       const subs = subagentsFor(ct, hostWith([contributed]), true);
       // Built-in FIRST, and both present — the order is the host's, not the pool's.
       expect(subs.map((s) => s.name), ct).toEqual(['spec-explore', 'layered-spec-scout']);
@@ -789,15 +789,15 @@ describe('subagentsFor (0.1.67)', () => {
     // `runTransagent`: both are primitives for entering another context. A subagent
     // that needs a skill's content gets `mcp__skill-tools__load_skill_file`, the
     // same channel as its parent.
-    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
       for (const sub of subagentsFor(ct, hostWith([rogue]), true)) {
         expect(sub.tools).not.toContain('Skill');
       }
     }
   });
 
-  it('ask → spec-explore (reuses the read-only current-spec explorer)', () => {
-    const subs = subagentsFor('ask', entityHost, true);
+  it('pages_reader → spec-explore (reuses the read-only current-spec explorer)', () => {
+    const subs = subagentsFor('pages_reader', entityHost, true);
     expect(subs.map((s) => s.name)).toEqual(['spec-explore']);
   });
 
@@ -863,7 +863,7 @@ describe('subagentsFor (0.1.67)', () => {
       { ...rogue, name: 'spec-explore' },
       { ...rogue, name: 'huge', maxTurns: 9999 },
     ];
-    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
       const subs = subagentsFor(ct, hostWith(messy), true);
       // `validateSubagents` throws BEFORE dispatch on a duplicate name, taking the whole
       // turn with it — so this is the assertion that the guards actually hold.
@@ -901,7 +901,7 @@ describe('subagentsFor (0.1.67)', () => {
    * neither is rendered.
    */
   it('renders every subagent prompt — no unexpanded template expression survives', () => {
-    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
       for (const sub of subagentsFor(ct, entityHost, true)) {
         expect(sub.prompt).not.toMatch(/\$\{/);
       }
@@ -940,7 +940,7 @@ describe('subagentsFor (0.1.67)', () => {
    * built-ins are NAMED: they are named here and dropped by the library downstream.
    */
   it('0.2.54: still mounts the explorer while the built-ins are denied — it works over MCP', () => {
-    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
       const denied = subagentsFor(ct, entityHost);
       expect(denied.map((s) => s.name)).toEqual([ct === 'codebase_chat' ? 'diff-explore' : 'spec-explore']);
       // The MCP channel is what it actually works through, and it survives.
@@ -974,7 +974,7 @@ describe('subagentsFor — the built-in comes from the row (2.1.88)', () => {
     expect([...RESERVED_SUBAGENT_NAMES].sort()).toEqual([...builtinNames].sort());
   });
 
-  it('[ac:ac-watek-o-context-type-chat-patch-ask-d] a thread gets the subagent its row names in the Subagent column', () => {
+  it('[ac:ac-watek-dostaje-subagenta-wskazanego-w] a thread gets the subagent its row names in the Subagent column', () => {
     // Every row of the registry, not a list of values: the built-in is the one the
     // row's column names, whatever the value is.
     for (const ct of KNOWN_CONTEXT_TYPES) {
@@ -1071,11 +1071,11 @@ describe('subagentsFor — the built-in comes from the row (2.1.88)', () => {
   });
 });
 
-// 0.1.79: ask peer-consult prompt frame.
-describe('buildSystemPrompt — ask context (0.1.79)', () => {
+// 0.1.79: ask peer-consult prompt frame; 2.1.176: the value `pages_reader` (M02 `6exnmup9`).
+describe('buildSystemPrompt — pages_reader context (0.1.79)', () => {
   it('emits the chat-frame with <spec_language> + PLAN MODE and NO <current_*> block', () => {
     const out = build({
-      contextType: 'ask',
+      contextType: 'pages_reader',
       planMode: true,
       specLanguage: 'English',
       // Even if a page is somehow supplied, the ask frame must not render it.
@@ -1101,7 +1101,7 @@ describe('buildSystemPrompt — ask context (0.1.79)', () => {
  * permission.
  */
 describe('buildSystemPrompt — <agent_filesystem_access> (0.2.53)', () => {
-  for (const contextType of ['chat', 'patch', 'ask'] as const) {
+  for (const contextType of ['chat', 'patch', 'pages_reader'] as const) {
     it(`emits the disabled block in the ${contextType} frame`, () => {
       const out = build({ contextType, agentFilesystemAccess: { enabled: false } });
       expect(out).toContain('<agent_filesystem_access enabled="false">');
@@ -1344,7 +1344,7 @@ describe('buildSystemPrompt — TODO sweep (0.2.65)', () => {
  */
 describe('buildSystemPrompt — no <task_tracking> block (2.1.56)', () => {
   it('[entity:szablon-task-tracking] the composed system prompt carries no <task_tracking> block in any frame', () => {
-    for (const contextType of ['chat', 'patch', 'ask'] as const) {
+    for (const contextType of ['chat', 'patch', 'pages_reader'] as const) {
       for (const enabled of [true, false]) {
         const out = build({ contextType, agentFilesystemAccess: { enabled } });
         expect(out, `${contextType}/${enabled}`).not.toContain('<task_tracking>');
@@ -1447,7 +1447,7 @@ describe('buildSystemPrompt — <agent_path_scope> (0.1.90 / 0.1.130)', () => {
 
   it('emits the block in the patch and ask frames', () => {
     expect(build({ contextType: 'patch', agentPathScope: scope })).toContain('<agent_path_scope>');
-    expect(build({ contextType: 'ask', agentPathScope: scope })).toContain('<agent_path_scope>');
+    expect(build({ contextType: 'pages_reader', agentPathScope: scope })).toContain('<agent_path_scope>');
   });
 
   /**
@@ -1550,7 +1550,7 @@ describe('buildSystemPrompt — <discovery_and_impact> (0.2.50)', () => {
    * map plus what those subagents return.
    */
   it('names no explorer subagent in the chat, patch and ask frames', () => {
-    for (const contextType of ['chat', 'patch', 'ask'] as const) {
+    for (const contextType of ['chat', 'patch', 'pages_reader'] as const) {
       const out = build({
         contextType,
         interactionRules: CONTEXT_TYPE_REGISTRY[contextType].interactionRules,
@@ -1564,12 +1564,12 @@ describe('buildSystemPrompt — <discovery_and_impact> (0.2.50)', () => {
     const patch = build({ contextType: 'patch', interactionRules: CONTEXT_TYPE_REGISTRY.patch.interactionRules });
     expect(patch).toContain('You are operating in PATCH mode');
     expect(patch).toContain('delegate to an explorer subagent');
-    const ask = build({ contextType: 'ask', interactionRules: CONTEXT_TYPE_REGISTRY.ask.interactionRules });
+    const ask = build({ contextType: 'pages_reader', interactionRules: CONTEXT_TYPE_REGISTRY.pages_reader.interactionRules });
     expect(ask).toContain('You are being CONSULTED');
   });
 
   it('emits no <available_subagents> roster, in any frame — the SDK owns the roster', () => {
-    for (const contextType of ['chat', 'patch', 'ask', 'codebase_chat'] as const) {
+    for (const contextType of ['chat', 'patch', 'pages_reader', 'codebase_chat'] as const) {
       const out = build({
         contextType,
         interactionRules: CONTEXT_TYPE_REGISTRY[contextType].interactionRules,
@@ -1859,7 +1859,7 @@ describe('buildSystemPrompt — layer order (0.2.50)', () => {
     expect(emitted.length).toBeGreaterThan(12);
   });
 
-  it.each(['chat', 'patch', 'ask'] as const)(
+  it.each(['chat', 'patch', 'pages_reader'] as const)(
     'holds the layer boundaries in the %s frame',
     (contextType) => {
       const out = build({ ...FULL_TURN, contextType, patch: null });
@@ -1869,9 +1869,9 @@ describe('buildSystemPrompt — layer order (0.2.50)', () => {
       expect(at('<claude4spec_identity>')).toBeLessThan(at('<project name='));
       expect(at('<project name=')).toBeLessThan(at('<tooling>'));
       expect(at('<tooling>')).toBeLessThan(at('<entity_embeds'));
-      // 0.1.79: `ask` explores a peer's spec headlessly and emits no <current_*>
+      // 0.1.79: `pages_reader` (2.1.176: the retired `ask`) explores a peer's spec headlessly and emits no <current_*>
       // page block, so there is no layer-E anchor to compare against there.
-      if (contextType !== 'ask') {
+      if (contextType !== 'pages_reader') {
         expect(at('<entity_embeds')).toBeLessThan(at('<current_page '));
       }
     },
@@ -1994,7 +1994,7 @@ describe('buildSystemPrompt — no project or phantom-tool leaks (0.2.50)', () =
     'removed in 0.2.15',
   ];
 
-  it.each(['chat', 'patch', 'ask', 'codebase_chat'] as const)('leaks nothing in the %s frame', (contextType) => {
+  it.each(['chat', 'patch', 'pages_reader', 'codebase_chat'] as const)('leaks nothing in the %s frame', (contextType) => {
     const out = build({
       contextType,
       brief: null,
@@ -2245,10 +2245,10 @@ describe('prompt composition is declared by the context type (0.2.97)', () => {
   it('chat, patch and ask use the default composition; codebase_chat brings its own', () => {
     expect(CONTEXT_TYPE_REGISTRY.chat.promptComposition).toBe('default');
     expect(CONTEXT_TYPE_REGISTRY.patch.promptComposition).toBe('default');
-    expect(CONTEXT_TYPE_REGISTRY.ask.promptComposition).toBe('default');
+    expect(CONTEXT_TYPE_REGISTRY.pages_reader.promptComposition).toBe('default');
     expect(CONTEXT_TYPE_REGISTRY.codebase_chat.promptComposition).toEqual({ own: CODEBASE_CHAT_COMPOSITION });
     expect(promptCompositionFor('codebase_chat')).toBe(CODEBASE_CHAT_COMPOSITION);
-    expect(promptCompositionFor('ask')).toBe(DEFAULT_COMPOSITION);
+    expect(promptCompositionFor('pages_reader')).toBe(DEFAULT_COMPOSITION);
   });
 
   it('every position of every composition names a block some module declares', () => {
@@ -2394,7 +2394,7 @@ describe('brief §9 acceptance (0.2.97)', () => {
     expect(block).toContain(sentence);
   });
 
-  it.each(['chat', 'patch', 'ask', 'codebase_chat'] as const)('an empty annotation list emits no <annotations> (%s)', (contextType) => {
+  it.each(['chat', 'patch', 'pages_reader', 'codebase_chat'] as const)('an empty annotation list emits no <annotations> (%s)', (contextType) => {
     const out = build({ contextType, annotations: [] });
     expect(out).not.toContain('<annotations>');
     expect(out).not.toContain('<annotation_handling>');

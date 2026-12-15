@@ -12,7 +12,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { TRAILER_STEP, TRAILER_WORKFLOW_RUN } from '../../shared/workflow-runs.js';
+import { TRAILER_STEP, TRAILER_STOP, TRAILER_WORKFLOW_RUN } from '../../shared/workflow-runs.js';
 
 const execFileP = promisify(execFile);
 
@@ -149,6 +149,8 @@ export interface WorkflowRunCommit {
   subject: string;
   /** The `C4s-Step` value: a step id, `start` (2.1.121), `plan`, `waiting` or `close` (`base` in runs before 2.1.121). */
   step: string | null;
+  /** 2.1.176 (M66 `g7e2ozoz`): the `C4s-Stop` value of a stop commit — `waiting` or `interrupted`; `null` for any other commit. */
+  stop: string | null;
 }
 
 /**
@@ -163,18 +165,19 @@ export async function runCommits(repoRoot: string, runId: string): Promise<Workf
     'log',
     '--fixed-strings',
     `--grep=${TRAILER_WORKFLOW_RUN}: ${runId}`,
-    `--format=%H${SEP}%s${SEP}%(trailers:key=${TRAILER_WORKFLOW_RUN},valueonly,separator=%x2C)${SEP}%(trailers:key=${TRAILER_STEP},valueonly,separator=%x2C)${END}`,
+    `--format=%H${SEP}%s${SEP}%(trailers:key=${TRAILER_WORKFLOW_RUN},valueonly,separator=%x2C)${SEP}%(trailers:key=${TRAILER_STEP},valueonly,separator=%x2C)${SEP}%(trailers:key=${TRAILER_STOP},valueonly,separator=%x2C)${END}`,
     'HEAD',
   ]);
   const out: WorkflowRunCommit[] = [];
   for (const record of stdout.split(END)) {
     const line = record.replace(/^\s+/, '');
     if (!line) continue;
-    const [sha, subject, runs, steps] = line.split(SEP);
+    const [sha, subject, runs, steps, stops] = line.split(SEP);
     const runValues = (runs ?? '').split(',').map((v) => v.trim());
     if (!sha || !runValues.includes(runId)) continue;
     const step = (steps ?? '').split(',')[0]?.trim() || null;
-    out.push({ sha: sha.trim(), subject: subject ?? '', step });
+    const stop = (stops ?? '').split(',')[0]?.trim() || null;
+    out.push({ sha: sha.trim(), subject: subject ?? '', step, stop });
   }
   return out;
 }
@@ -221,6 +224,12 @@ export async function commitsChangedPaths(repoRoot: string, shas: readonly strin
     .map((p) => p.replace(/^\n+/, ''))
     .filter((p) => p.length > 0);
   return [...new Set(out)].sort();
+}
+
+/** 2.1.176: the full message (subject, body and trailers) of commit `sha`. */
+export async function commitMessage(repoRoot: string, sha: string): Promise<string> {
+  const { stdout } = await git(repoRoot, ['log', '-1', '--format=%B', sha]);
+  return stdout;
 }
 
 /** The last commit of run `runId` reachable from HEAD; `null` when it has none. */

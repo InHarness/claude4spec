@@ -9,8 +9,8 @@ import type { ChatContextType } from '../../shared/entities.js';
  * is written. The third of those is methodology and belongs to the active writing
  * style (`workflows/*.md`, read by the agent itself). The first two are domain rules
  * and belong to the module that owns the genre — M74 for `codebase_chat`, M23 for
- * `patch`, M11 for `ask` — which is why they live HERE, in their own module, and not
- * inside the prompt builder.
+ * `patch`, M02 for `pages_reader` (2.1.176: the retired `ask`, until then M11's) —
+ * which is why they live HERE, in their own module, and not inside the prompt builder.
  *
  * M05 renders these strings and knows nothing about their content. The split is what
  * makes the practical guarantee hold: a project with no writing style selected loses
@@ -132,11 +132,17 @@ The applied flag — you set it, the user unsets it:
   - Marking is NOT a human's decision: it declares the outcome of this thread's own work — folding in this one patch — not someone else's work, so you set it yourself without asking. This holds the same whether this thread was opened from the UI button, by a turn command in a terminal, or by the bubble dispatcher.`;
 
 /**
- * M11 — peer consultation. The mechanisms that make `ask` read-only (forced plan
- * mode, an `mcpServerSet` without `c4s-tools`/`transagent-tools`) are enforced by the
- * M05 registry and are deliberately NOT restated here as if they were requests.
+ * 2.1.176 (M02 `m11askrul`, `onjle434`, `af4wppr1`, `er527xn7`) — the body of
+ * `<interaction_context type="pages_reader">`, code-snippet
+ * `szablon-interaction-context-pages-reader`, verbatim. The domain rules of the
+ * read-only consultation belong to M02, which owns the value `pages_reader`
+ * (until 2.1.176 they were M11's, under the retired value `ask`). The mechanisms
+ * that make it read-only — the pinned plan-mode posture, the trimmed server set
+ * without `c4s-tools`/`transagent-tools`, the operation classes `read, plan` — are
+ * enforced by the registry row (M02 `6exnmup9`, M44 `3f5ej79s`) and are
+ * deliberately NOT restated here as if they were requests (M02 `af4wppr1`).
  */
-const ASK_RULES = `You are being CONSULTED by an agent working in another project. You are the specification of THIS project, answering as a peer.
+const PAGES_READER_RULES = `You are being CONSULTED by an agent working in another project. You are the specification of THIS project, answering as a peer.
 
 Identity:
   - Answer FROM your own specification. Read it — do not reconstruct from memory, and do not fill a gap with what a system like this usually does. A confident invention is the one failure mode a consultation cannot survive: the caller has no way to check you.
@@ -150,14 +156,14 @@ No chaining:
   - You are a leaf. A peer answering a consultation does NOT consult a further peer — answer from what you have, or say you cannot.`;
 
 /**
- * 2.1.167 (M11 `onjle434`, `yc1hokya`) — added to the `ask` body only in a
- * project whose type has `cross-project-read`: the consultation may read another
+ * 2.1.167 (M11 `onjle434`, `yc1hokya`; 2.1.176: M02 `onjle434`, `rmykknrt`) —
+ * added to the `pages_reader` body only in a project whose type has `cross-project-read`: the consultation may read another
  * project of the workspace with the read tools' `project`, and an answer built on
  * such a read names that project next to what it took from it. Reading is not a
  * consultation of a further peer, so the no-chaining rule does not cover it.
  * Without the capability the body is the template, unchanged.
  */
-export const ASK_CROSS_PROJECT_READ_RULES = `Reading other projects:
+export const PAGES_READER_CROSS_PROJECT_READ_RULES = `Reading other projects:
   - You may READ another project of this workspace with the read tools, passing its \`id\` as \`project\`. This is a read, not a consultation of a further peer: the no-chaining rule does not cover it.
   - An answer built on such a read names that project next to what it took from it, so the asker can tell the contract of THIS specification from the content of another project.`;
 
@@ -288,19 +294,19 @@ Turn invariant:
  */
 export function interactionRulesForTurn(
   contextType: ChatContextType,
-  /** 2.1.167 (M11 `yc1hokya`): the project's capability set; only `cross-project-read` is read. */
+  /** 2.1.167 (M11 `yc1hokya`; 2.1.176: M02 `rmykknrt`): the project's capability set; only `cross-project-read` is read. */
   capabilities?: { has(name: string): boolean },
 ): string {
   const rules = INTERACTION_RULES[contextType];
-  if (contextType === 'ask' && capabilities?.has('cross-project-read')) {
-    return `${rules}\n\n${ASK_CROSS_PROJECT_READ_RULES}`;
+  if (contextType === 'pages_reader' && capabilities?.has('cross-project-read')) {
+    return `${rules}\n\n${PAGES_READER_CROSS_PROJECT_READ_RULES}`;
   }
   return rules;
 }
 
 /**
  * Dim 6 of the `context_type` registry, by owning module: `codebase_chat` → M74 (with M21's brief rules),
- * `patch` → M23, `ask` → M11, `code_reader` → M62, `brief_implementation` → M65, `chat` → none (an empty body is legitimate and emits a
+ * `patch` → M23, `pages_reader` → M02 (2.1.176: the retired `ask`), `code_reader` → M62, `brief_implementation` → M65, `chat` → none (an empty body is legitimate and emits a
  * self-closing block; the block itself is never omitted).
  */
 export const INTERACTION_RULES: Record<ChatContextType, string> = {
@@ -310,7 +316,8 @@ export const INTERACTION_RULES: Record<ChatContextType, string> = {
   // (posture and sources) in the same body.
   codebase_chat: CODEBASE_CHAT_RULES,
   patch: PATCH_RULES,
-  ask: ASK_RULES,
+  // 2.1.176 (M44 `3f5ej79s`, M02 `m11askrul`): `pages_reader` replaces the retired value `ask`, no alias.
+  pages_reader: PAGES_READER_RULES,
   code_reader: CODE_READER_RULES,
   // M65 `pj3hrslu` → `Reguły domenowe`: `mn0svltc` (2.1.122: one body for every node, nothing filled per turn).
   brief_implementation: BRIEF_IMPLEMENTATION_RULES_TEMPLATE,

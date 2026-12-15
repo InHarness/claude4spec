@@ -10,8 +10,10 @@ import { SKILL_PROJECT_TYPE, SPEC_PROJECT_TYPE } from '../project-types/entries.
  *
  * 2.1.121: `briefs` moved from Specification (M58) to Codebase (M61), so neither
  * a `skill` nor a `spec` project has briefs. Patches follow `pages` now (M23
- * `iifnvhtu`, M36 `ff7ootuy`): both types have the `patch` artifact kind, the
- * `/patches` route and the `patch` context type. Proven on real project contexts.
+ * `iifnvhtu`, M36 `ff7ootuy`): both types have the `patch` artifact kind and the
+ * `/patches` route. 2.1.176 (`ac-w-projekcie-typu-skill-rejestr-typow`): the
+ * `patch` context type is in the Specification registry only — a skill project's
+ * registry is exactly `chat` and `pages_reader`. Proven on real project contexts.
  */
 describe('context of a project without `briefs` — no brief module (2.1.121)', () => {
   let skill: PluginTestApp;
@@ -27,12 +29,12 @@ describe('context of a project without `briefs` — no brief module (2.1.121)', 
     await spec?.cleanup();
   });
 
-  it('[ac:ac-rejestr-typow-kontekstu-projektu-spec] the context-type registry of a `spec` project is `chat`, `patch` and `ask`; a `skill` project has the same rows — no `brief` without `briefs`', () => {
-    expect([...spec.contextTypes]).toEqual(['chat', 'patch', 'ask']);
-    expect(Object.keys(contextTypeRegistryFor(new Set(SPEC_PROJECT_TYPE.capabilities)))).toEqual(['chat', 'patch', 'ask']);
-    expect([...skill.contextTypes]).toEqual(['chat', 'patch', 'ask']);
+  it('[ac:ac-rejestr-typow-kontekstu-projektu-spec] the context-type registry of a `spec` project is `chat`, `patch` and `pages_reader`; a `skill` project has `chat` and `pages_reader` only — no `brief` without `briefs`', () => {
+    expect([...spec.contextTypes]).toEqual(['chat', 'patch', 'pages_reader']);
+    expect(Object.keys(contextTypeRegistryFor(new Set(SPEC_PROJECT_TYPE.capabilities)))).toEqual(['chat', 'patch', 'pages_reader']);
+    expect([...skill.contextTypes]).toEqual(['chat', 'pages_reader']);
     const skillRegistry = contextTypeRegistryFor(new Set(SKILL_PROJECT_TYPE.capabilities));
-    expect(Object.keys(skillRegistry)).toEqual(['chat', 'patch', 'ask']);
+    expect(Object.keys(skillRegistry)).toEqual(['chat', 'pages_reader']);
     expect(skillRegistry.brief).toBeUndefined();
   });
 

@@ -68,6 +68,23 @@ function setState(next: { mode: SideMenuMode; id: string } | null): void {
   for (const listener of listeners) listener();
 }
 
+/**
+ * Closes whichever sidebar side menu is open, preview or pinned. Hiding the
+ * sidebar closes its open side menu with it (M50 `8h2a734u`).
+ */
+export function closeSidebarSideMenu(): void {
+  setState(null);
+}
+
+/**
+ * Whether a sidebar side menu is open (preview or pinned). On a narrow window
+ * the first Esc closes the open menu and only the next one hides the sidebar
+ * overlay (M50 `8h2a734u`, `l5pkeysm`).
+ */
+export function isSidebarSideMenuOpen(): boolean {
+  return state !== null;
+}
+
 /** Starts the preview's countdown (pinned menus have none); a running one keeps going. */
 function armPreviewTimer(): void {
   if (state?.mode !== 'preview' || previewTimer !== null) return;

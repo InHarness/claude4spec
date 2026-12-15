@@ -109,13 +109,13 @@ describe('#skills card by the project type (M52, 2.1.77)', () => {
   });
 
   it('the `Context types` multiselect takes its options from the project context type registry (M52 1osy2o5r, 2.1.88), every one ticked while the key is absent', async () => {
-    await renderSkillsCard(SKILL, 'skill', ['chat', 'ask']);
+    await renderSkillsCard(SKILL, 'skill', ['chat', 'pages_reader']);
     const boxes = Array.from(host.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
     const options = boxes.map((b) => b.closest('label')?.textContent?.trim());
-    expect(options).toEqual(expect.arrayContaining(['chat', 'ask']));
+    expect(options).toEqual(expect.arrayContaining(['chat', 'pages_reader']));
     expect(options).not.toContain('brief');
     expect(options).not.toContain('patch');
-    for (const b of boxes.filter((x) => ['chat', 'ask'].includes(x.closest('label')?.textContent?.trim() ?? ''))) {
+    for (const b of boxes.filter((x) => ['chat', 'pages_reader'].includes(x.closest('label')?.textContent?.trim() ?? ''))) {
       expect(b.checked).toBe(true);
     }
   });

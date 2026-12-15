@@ -76,7 +76,7 @@ describe('POST /api/threads/:id/ask — the agent asks in a headless turn', () =
     runMigrations(db);
     chat = new ChatService(db);
     turn.chat = chat;
-    threadId = chat.createThread('t', { contextType: 'ask' }).id;
+    threadId = chat.createThread('t', { contextType: 'pages_reader' }).id;
     pendingInputs = new Map();
     const deps = {
       chatService: chat,
@@ -183,11 +183,11 @@ describe('job:M05 — a headless consumer runs an agent turn over the API', () =
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('[job:M05] create an ask thread, run one headless turn in which the agent asks, read the thread back', async () => {
-    const created = await request(app).post('/api/threads').send({ title: 'ask', context_type: 'ask' });
+  it('[job:M05] create a pages_reader thread, run one headless turn in which the agent asks, read the thread back', async () => {
+    const created = await request(app).post('/api/threads').send({ title: 'ask', context_type: 'pages_reader' });
     expect(created.status).toBe(201);
     const id = created.body.data.id as string;
-    expect(created.body.data.contextType).toBe('ask');
+    expect(created.body.data.contextType).toBe('pages_reader');
 
     const asked = await request(app).post(`/api/threads/${id}/ask`).send({ message: 'Which module first?' });
     expect(asked.status).toBe(200);

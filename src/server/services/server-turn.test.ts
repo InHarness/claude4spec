@@ -90,7 +90,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
       openThreadAndRunTurn(deps(), { thread: { contextType: 'chat' }, prompt: 'x' }, ok),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
     // 2.1.151: `brief` is retired; `patch` is the artifact-founded value of this registry.
-    const withBriefs = { ...deps(), contextTypes: ['chat', 'patch', 'ask'] } as unknown as AgentTurnDeps;
+    const withBriefs = { ...deps(), contextTypes: ['chat', 'patch', 'pages_reader'] } as unknown as AgentTurnDeps;
     await expect(openThreadAndRunTurn(withBriefs, { thread: { contextType: 'patch' }, prompt: 'x' }, ok)).rejects.toMatchObject({
       code: 'VALIDATION',
     });

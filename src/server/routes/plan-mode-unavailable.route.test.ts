@@ -43,8 +43,8 @@ describe('plan mode refused for posture `niedostępna` (2.1.89)', () => {
   let db: Database.Database;
   let chat: ChatService;
 
-  /** A project with `code-root` (its registry: `ask`, `code_reader`), or a spec project. */
-  const app = (contextTypes: string[] = ['ask', 'code_reader']) => {
+  /** A project with `code-root` (its registry: `pages_reader`, `code_reader`), or a spec project. */
+  const app = (contextTypes: string[] = ['pages_reader', 'code_reader']) => {
     const deps = {
       chatService: chat,
       agentCredentialService: { getDecrypted: () => null },
@@ -104,7 +104,7 @@ describe('plan mode refused for posture `niedostępna` (2.1.89)', () => {
 
   it('[entity:post-api-chat] a value whose posture knows plan mode still takes planMode: true per turn', async () => {
     const t = chat.createThread('chat', { contextType: 'chat' });
-    const res = await request(app(['chat', 'ask'])).post('/api/chat').send({ prompt: 'hi', threadId: t.id, planMode: true });
+    const res = await request(app(['chat', 'pages_reader'])).post('/api/chat').send({ prompt: 'hi', threadId: t.id, planMode: true });
     expect(res.status).toBe(200);
     expect(planModeOf(t.id)).toBe(1);
   });
@@ -126,7 +126,7 @@ describe('plan mode refused for posture `niedostępna` (2.1.89)', () => {
 
     // A `chat` thread toggles plan mode as before.
     const c = chat.createThread('chat', { contextType: 'chat' });
-    const on = await request(app(['chat', 'ask'])).patch(`/api/threads/${c.id}`).send({ planMode: true });
+    const on = await request(app(['chat', 'pages_reader'])).patch(`/api/threads/${c.id}`).send({ planMode: true });
     expect(on.status).toBe(200);
     expect(on.body.data.planMode).toBe(true);
     expect(planModeOf(c.id)).toBe(1);
@@ -136,9 +136,9 @@ describe('plan mode refused for posture `niedostępna` (2.1.89)', () => {
 
   it('[entity:chat-thread] planPosture rides the list projection and the detail: tracks, pinned, unavailable from the row', async () => {
     const c = chat.createThread('chat', { contextType: 'chat' });
-    const a = chat.createThread('ask', { contextType: 'ask' });
+    const a = chat.createThread('pages_reader', { contextType: 'pages_reader' });
     const r = chat.createThread('reader', { contextType: 'code_reader' });
-    const list = await request(app(['chat', 'patch', 'ask', 'code_reader'])).get('/api/threads');
+    const list = await request(app(['chat', 'patch', 'pages_reader', 'code_reader'])).get('/api/threads');
     expect(list.status).toBe(200);
     const rows = (list.body.data.threads ?? list.body.data) as ChatThread[];
     const posture = (id: string) => rows.find((t) => t.id === id)?.planPosture;
@@ -151,11 +151,21 @@ describe('plan mode refused for posture `niedostępna` (2.1.89)', () => {
     expect(detail.body.data.planMode).toBe(false);
   });
 
-  it('[ac:ac-rejestr-projektu-specyfikacji-ma-te-s] the Specification project registry has the same values as before code_reader: chat, brief, patch and ask', () => {
-    const spec = HOST_PROJECT_TYPE_ENTRIES.find((t) => t.slug === 'spec')!;
-    expect(spec).toBeDefined();
-    // 2.1.121 (M21 `m21ctxreg`): `brief` moved to the Codebase type (it requires `code-root`).
-    expect(contextTypesFor(new Set(spec.capabilities))).toEqual(['chat', 'patch', 'ask']);
+  it('[ac:ac-rejestr-typow-kontekstu-projektu-spec] [ac:ac-w-projekcie-typu-skill-rejestr-typow] [ac:ac-w-projekcie-typu-writing-style-rejest] [section:3f5ej79s] the Specification registry is chat, patch, pages_reader; skill: chat, pages_reader; writing-style carries pages_reader; no registry has ask', () => {
+    const registryOf = (slug: string) => {
+      const type = HOST_PROJECT_TYPE_ENTRIES.find((t) => t.slug === slug)!;
+      expect(type, slug).toBeDefined();
+      return contextTypesFor(new Set(type.capabilities));
+    };
+    // 2.1.176 (M44 `3f5ej79s`): `pages_reader` replaces the retired `ask`, without an alias.
+    expect(registryOf('spec')).toEqual(['chat', 'patch', 'pages_reader']);
+    // The skill registry is exactly `chat` and `pages_reader`: the `patch` row
+    // requires `entities` on top of `pages` (see `rows/patch.ts`).
+    expect(registryOf('skill')).toEqual(['chat', 'pages_reader']);
+    expect(registryOf('writing-style')).toContain('pages_reader');
+    for (const type of HOST_PROJECT_TYPE_ENTRIES) {
+      expect(contextTypesFor(new Set(type.capabilities)) as string[], type.slug).not.toContain('ask');
+    }
     // 2.1.89: only the Codebase type (M61) carries `code-root`; every other host registry stays without `code_reader`.
     for (const type of HOST_PROJECT_TYPE_ENTRIES.filter((t) => t.slug !== 'codebase')) {
       expect(contextTypesFor(new Set(type.capabilities)), type.slug).not.toContain('code_reader');

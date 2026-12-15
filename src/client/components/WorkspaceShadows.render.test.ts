@@ -429,6 +429,48 @@ describe('/workspace/shadows (M56 workspace-shadows, 2.1.121)', () => {
     });
   });
 
+  describe('the Remote Run state badge in the header (2.1.176, M56 `7mnfazxx`)', () => {
+    const badge = () => host.querySelector<HTMLElement>('[data-shadow-header] [data-shadow-run-state]');
+    const accept = () => host.querySelector<HTMLButtonElement>('[data-shadow-accept]')!;
+    const PLAN = { projectId: 'app-spec', path: 'feature-x.md' };
+
+    it('[ac:ac-naglowek-ekranu-cieni-dla-cienia-prze] `interrupted` with `stopSignal: deadline` shows „Stopped at time limit” beside the plan line', async () => {
+      diffs[SHADOW] = { status: 200, body: shadowDiff({ plan: PLAN, runState: 'interrupted', stopSignal: 'deadline' }) };
+      await mount();
+      expect(badge()?.textContent).toBe('Stopped at time limit');
+      const plan = host.querySelector('[data-shadow-plan]')!;
+      expect(plan.compareDocumentPosition(badge()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('[section:mom65nly] `interrupted` with `cancel` shows „Stopped on cancel”, without a signal „Interrupted”', async () => {
+      diffs[SHADOW] = { status: 200, body: shadowDiff({ runState: 'interrupted', stopSignal: 'cancel' }) };
+      await mount();
+      expect(badge()?.textContent).toBe('Stopped on cancel');
+      diffs[SHADOW] = { status: 200, body: shadowDiff({ runState: 'interrupted' }) };
+      await remount();
+      expect(badge()?.textContent).toBe('Interrupted');
+    });
+
+    it('[ac:ac-naglowek-ekranu-cieni-dla-cienia-prze-2] `done` and no `runState` show no badge', async () => {
+      diffs[SHADOW] = { status: 200, body: shadowDiff({ plan: PLAN, runState: 'done' }) };
+      await mount();
+      expect(host.querySelector('[data-shadow-header]')).not.toBeNull();
+      expect(badge()).toBeNull();
+      diffs[SHADOW] = { status: 200, body: shadowDiff() };
+      await remount();
+      expect(badge()).toBeNull();
+    });
+
+    it('[ac:ac-przycisk-accept-cienia-przebiegu-wait] a `waiting` shadow whose comparison forecasts no refusal shows „waiting” and an active Accept with its usual hint', async () => {
+      diffs[SHADOW] = { status: 200, body: shadowDiff({ runState: 'waiting' }) };
+      await mount();
+      expect(badge()?.textContent).toBe('waiting');
+      expect(accept().disabled).toBe(false);
+      expect(host.querySelector('[data-shadow-accept-hint]')?.getAttribute('data-shadow-accept-hint')).toBe('Creates a release in: App spec');
+      expect(host.querySelector<HTMLButtonElement>('[data-shadow-reject]')!.disabled).toBe(false);
+    });
+  });
+
   it('[ac:ac-pozycja-cienia-z-supersededby-w-picke] a shadow entry with `supersededBy` in the picker is marked \"superseded\"; an end shadow is not', async () => {
     shadows[1] = { ...shadows[1]!, supersededBy: [SHADOW] };
     await mount();

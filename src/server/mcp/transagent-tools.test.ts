@@ -285,11 +285,11 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
 
     // Logic: "tool only top-level, in a value with transagent-tools" — the registry
     // mounts the server for `chat` only; `patch` lost it in 2.1.18, `code_reader`
-    // in 2.1.151 (M62 `m62ctxreg`: the light value of workflow nodes), `ask` never had it.
+    // in 2.1.151 (M62 `m62ctxreg`: the light value of workflow nodes), `pages_reader` (formerly `ask`) never had it.
     expect(CONTEXT_TYPE_REGISTRY.chat.servers).toContain('transagent-tools');
     expect(PROFILES.code_reader.operationClasses.has('turn')).toBe(false);
     expect(PROFILES.code_reader.transagentTools).toBe(false);
-    for (const ct of ['patch', 'codebase_chat', 'ask', 'code_reader', 'brief_implementation'] as const) {
+    for (const ct of ['patch', 'codebase_chat', 'pages_reader', 'code_reader', 'brief_implementation'] as const) {
       expect(CONTEXT_TYPE_REGISTRY[ct].servers, ct).not.toContain('transagent-tools');
     }
     // 2.1.88 logic: "only top-level, in a value whose row names transagent-tools;
@@ -303,11 +303,23 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     expect(transagentToolsMountCondition({ parentThreadId: null, capabilities: codebase })).toBe(true);
     expect(transagentToolsMountCondition({ parentThreadId: 'parent_1', capabilities: codebase })).toBe(false);
     // Refusal: a contextType outside the set is stopped by the input schema.
-    expect(() => (t!.inputSchema as Record<string, { parse(v: unknown): unknown }>).contextType!.parse('ask')).toThrow();
+    expect(() => (t!.inputSchema as Record<string, { parse(v: unknown): unknown }>).contextType!.parse('pages_reader')).toThrow();
     expect(() => (t!.inputSchema as Record<string, { parse(v: unknown): unknown }>).contextType!.parse('brief')).toThrow();
     // Declared, not derived: `patch` admits the `turn` class and still does not mount it.
     expect(PROFILES.patch.operationClasses.has('turn')).toBe(true);
     expect(PROFILES.patch.transagentTools).toBe(false);
+  });
+
+  it('[goal:plans-capability] M10 `sr593wes`: `list_plans` follows `plans`, not `pages`; `list_patches` follows `pages`', () => {
+    const dispatcher = { run: async () => ({ threadId: 'c', summary: 's' }) } as unknown as TransagentDispatcher;
+    const patches = { listPatches: async () => ({ items: [], hasMore: false }) } as never;
+    const plans = { listPlans: () => ({ items: [], hasMore: false }) } as never;
+    const names = (flags: { hasPages?: boolean; hasPlans?: boolean }) =>
+      buildTransagentToolsServer({ parentThreadId: null, dispatcher, patches, plans, ...flags }).tools.map((x) => x.name);
+    expect(names({ hasPages: false, hasPlans: true })).toEqual(['runTransagent', 'list_plans']);
+    expect(names({ hasPages: true, hasPlans: false })).toEqual(['runTransagent', 'list_patches']);
+    expect(names({ hasPages: false, hasPlans: false })).toEqual(['runTransagent']);
+    expect(names({})).toEqual(['runTransagent', 'list_patches', 'list_plans']);
   });
 });
 

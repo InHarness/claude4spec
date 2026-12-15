@@ -113,7 +113,7 @@ describe('runAgent — run-turn fetch failure classification', () => {
       }),
     );
 
-    const err = await runAgent({ ...BASE, message: 'ping', contextType: 'ask' }).catch((e) => e);
+    const err = await runAgent({ ...BASE, message: 'ping', contextType: 'pages_reader' }).catch((e) => e);
     expect(err).toBeInstanceOf(AgentError);
     expect((err as AgentError).code).toBe('SERVER_NOT_RUNNING');
   });
@@ -135,7 +135,7 @@ describe('runAgent — run-turn fetch failure classification', () => {
       }),
     );
 
-    const err = await runAgent({ ...BASE, message: 'ping', contextType: 'ask' }).catch((e) => e);
+    const err = await runAgent({ ...BASE, message: 'ping', contextType: 'pages_reader' }).catch((e) => e);
     expect(err).not.toBeInstanceOf(AgentError);
     expect((err as Error).message).toBe('fetch failed');
   });
@@ -151,16 +151,16 @@ describe('runAgent — input validation', () => {
   });
 });
 
-describe('runAgent — ask context + output axis', () => {
+describe('runAgent — pages_reader context + output axis', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("creates the thread with context_type='ask' and sends the turn without model and effort (2.1.108: the server decides)", async () => {
+  it("creates the thread with context_type='pages_reader' and sends the turn without model and effort (2.1.108: the server decides)", async () => {
     const { calls } = stubFullFlow({ threadId: 'T1', answer: 'pong' });
 
-    await runAgent({ ...BASE, message: 'ping', contextType: 'ask' });
+    await runAgent({ ...BASE, message: 'ping', contextType: 'pages_reader' });
 
     const create = calls.find((c) => c.url.endsWith('/threads'));
-    expect(create?.body).toEqual({ context_type: 'ask' });
+    expect(create?.body).toEqual({ context_type: 'pages_reader' });
     const ask = calls.find((c) => c.url.endsWith('/T1/ask'));
     expect(ask?.body).toEqual({ message: 'ping' });
     expect(ask?.body).not.toHaveProperty('model');
@@ -170,7 +170,7 @@ describe('runAgent — ask context + output axis', () => {
   it('forwards an explicit effort to the run-turn body, with no model added', async () => {
     const { calls } = stubFullFlow({ threadId: 'T1', answer: 'pong' });
 
-    await runAgent({ ...BASE, message: 'ping', contextType: 'ask', effort: 'high' });
+    await runAgent({ ...BASE, message: 'ping', contextType: 'pages_reader', effort: 'high' });
 
     const ask = calls.find((c) => c.url.endsWith('/T1/ask'));
     expect(ask?.body).toEqual({ message: 'ping', effort: 'high' });
@@ -179,7 +179,7 @@ describe('runAgent — ask context + output axis', () => {
   it('[ac:ac-runagent-przyjmuje-opcjonalny-effort] forwards every level of the full set, off and max included, as is', async () => {
     for (const effort of ['off', 'low', 'medium', 'high', 'max'] as const) {
       const { calls } = stubFullFlow({ threadId: 'T1', answer: 'pong' });
-      await runAgent({ ...BASE, message: 'ping', contextType: 'ask', effort, model: 'sonnet-5' });
+      await runAgent({ ...BASE, message: 'ping', contextType: 'pages_reader', effort, model: 'sonnet-5' });
       const ask = calls.find((c) => c.url.endsWith('/T1/ask'));
       expect(ask?.body, effort).toEqual({ message: 'ping', model: 'sonnet-5', effort });
       vi.unstubAllGlobals();
@@ -193,11 +193,11 @@ describe('runAgent — ask context + output axis', () => {
     ];
     stubFullFlow({ threadId: 'T1', answer: 'pong', messages: msgs });
 
-    const full = await runAgent({ ...BASE, message: 'ping', contextType: 'ask', output: 'full' });
+    const full = await runAgent({ ...BASE, message: 'ping', contextType: 'pages_reader', output: 'full' });
     expect(full.answer).toBe('pong');
     expect(full.messages).toEqual(msgs);
 
-    const final = await runAgent({ ...BASE, message: 'ping', contextType: 'ask' });
+    const final = await runAgent({ ...BASE, message: 'ping', contextType: 'pages_reader' });
     expect(final.messages).toBeUndefined();
   });
 });
@@ -462,7 +462,7 @@ describe('runAgent — 2.1.53: mcp channel resolves in the serving workspace', (
     registry.registerProject(registry.selectOrCreate({ name: 'ws-b', port: 4532 }), path.join(dir, 'b', 'shared'));
 
     const { calls } = stubFullFlow({ data: { threadId: 'T1', answer: 'pong' } });
-    await runAgent({ project: 'shared', workspace: 'ws-b', channel: 'mcp', contextType: 'ask', message: 'hi' }).catch(() => undefined);
+    await runAgent({ project: 'shared', workspace: 'ws-b', channel: 'mcp', contextType: 'pages_reader', message: 'hi' }).catch(() => undefined);
     expect(calls[0]?.url).toBe('http://localhost:4532/api/projects/shared/config');
     expect(calls.every((c) => c.url.startsWith('http://localhost:4532/'))).toBe(true);
   });
@@ -480,7 +480,7 @@ describe('runAgent — 2.1.53: mcp channel resolves in the serving workspace', (
 
       const { calls } = stubFullFlow({ data: { threadId: 'T1', answer: 'pong' } });
       // The mcp channel hands runAgent the caller's workspace (c4s-tools: callerWorkspace).
-      const result = await runAgent({ project: 'shared', workspace: caller, channel: 'mcp', contextType: 'ask', message: 'hi' });
+      const result = await runAgent({ project: 'shared', workspace: caller, channel: 'mcp', contextType: 'pages_reader', message: 'hi' });
       expect(result.answer).toBe('pong');
       expect(calls.length).toBeGreaterThan(0);
       expect(calls.every((c) => c.url.startsWith(`http://localhost:${callerPort}/`)), caller).toBe(true);
@@ -532,7 +532,7 @@ describe('runAgent — RESUME_CONFIG_LOCKED from the peer', () => {
       }),
     );
 
-    const err = await runAgent({ ...BASE, message: 'ping', contextType: 'ask', threadId: 'T-old', effort: 'low' }).catch(
+    const err = await runAgent({ ...BASE, message: 'ping', contextType: 'pages_reader', threadId: 'T-old', effort: 'low' }).catch(
       (e) => e,
     );
     expect(err).toBeInstanceOf(AgentError);
@@ -604,7 +604,7 @@ describe('runAgent — plan attach (planPath)', () => {
     ['ac-plan-razem-z-thread-konczy-sie-invali', { threadId: 'T-old' }],
     ['ac-plan-razem-z-brief-konczy-sie-invalid', { briefPath: 'b.md' }],
     ['ac-plan-razem-z-ct-innym-niz-chat-konczy', { contextType: 'brief' as const }],
-    ['ac-plan-razem-z-ct-innym-niz-chat-konczy', { contextType: 'ask' as const }],
+    ['ac-plan-razem-z-ct-innym-niz-chat-konczy', { contextType: 'pages_reader' as const }],
   ])('[ac:%s] rejects planPath with %o locally — INVALID_ARGS, no request', async (_slug, extra) => {
     const fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
@@ -805,7 +805,7 @@ describe('runAgent — the consultation entry (2.1.88)', () => {
   it('[entity:ask] the caller names no value — a context next to the consultation is INVALID_ARGS before any request', async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
-    for (const extra of [{ contextType: 'ask' }, { briefPath: 'a.md' }, { planPath: 'p.md' }, { patchPath: 'x.md' }]) {
+    for (const extra of [{ contextType: 'pages_reader' }, { briefPath: 'a.md' }, { planPath: 'p.md' }, { patchPath: 'x.md' }]) {
       const err = await runAgent({ ...BASE, message: 'hi', consultation: true, ...extra }).catch((e) => e);
       expect((err as AgentError).code, JSON.stringify(extra)).toBe('INVALID_ARGS');
     }

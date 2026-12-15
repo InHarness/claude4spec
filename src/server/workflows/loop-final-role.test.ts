@@ -283,8 +283,11 @@ describe('the auditor, the closing context agent and the end reason (M66 st109le
     await expect(first.run).resolves.toEqual({ state: 'waiting', reason: 'step-gate' });
     expect(turns).toEqual(['planner', 'builder']);
     // The gate comes after the step's commit.
-    expect(subjects().slice(0, 2)).toEqual([`Waiting of workflow run ${RUN_ID}`, 'step s1']);
-    // M71 `qy96lq2n`: the `waiting` of the `wait` node — its own `reason` and its question — is in the run file of the commit `waiting`.
+    // 2.1.176 (M66 `g7e2ozoz`): the `waiting` is committed in a stop commit, its subject without the `run <id>: ` prefix.
+    expect(subjects().slice(0, 2)).toEqual(['Zatrzymanie: step-gate w steps[0]/gate', 'step s1']);
+    expect(gitIn('log', '-1', '--format=%B')).toContain('C4s-Stop: waiting');
+    expect(gitIn('log', '-1', '--format=%B')).toContain('C4s-Step: steps[0]/gate');
+    // M71 `qy96lq2n`: the `waiting` of the `wait` node — its own `reason` and its question — is in the run file of the stop commit.
     const committed = JSON.parse(gitIn('show', `HEAD:${RUNS_DIR}/${RUN_ID}.json`));
     expect(committed.waiting).toMatchObject({ reason: 'step-gate' });
     expect(committed.waiting.question).toContain('Step `s1` committed.');

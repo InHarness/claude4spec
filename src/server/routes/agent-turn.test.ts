@@ -368,7 +368,7 @@ describe('runAgentTurn — ask context posture (0.1.79)', () => {
     ];
     const { deps } = makeDeps();
     const input = makeInput();
-    (input.thread as unknown as { contextType: string; planMode: boolean }).contextType = 'ask';
+    (input.thread as unknown as { contextType: string; planMode: boolean }).contextType = 'pages_reader';
     (input.thread as unknown as { contextType: string; planMode: boolean }).planMode = false;
 
     const result = await runAgentTurn(deps, input);
@@ -588,7 +588,7 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
       ['chat', false, true],
       ['codebase_chat', false, false],
       ['patch', true, true],
-      ['ask', true, false],
+      ['pages_reader', true, false],
     ] as const) {
       settle();
       hoisted.agent = { disableDirectFilesystemAccess: flag };
@@ -676,7 +676,7 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
   it('[ac:ac-tura-watku-ktorego-wiersz-wartosci-wn] a turn of a thread whose row brings a subagent hands the adapter subagentsExclusive: true', async () => {
     for (const [ct, opts] of [
       ['chat', {}],
-      ['ask', {}],
+      ['pages_reader', {}],
       ['patch', { patchPath: 'p.md' }],
       ['codebase_chat', { briefPath: 'b.md' }],
     ] as const) {
@@ -775,7 +775,7 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
   });
 
   it('[ac:ac-grupa-narzedzi-wbudowanych-odebrana-u] a built-in group denied by the project setting is denied in every value of the registry', async () => {
-    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
       settle();
       hoisted.agent = { disableDirectFilesystemAccess: true };
       const { deps } = makeDeps();
@@ -807,13 +807,13 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
 
   /**
    * 0.2.87 (M44): background-task policy comes from the registry row, not an
-   * inline `contextType === 'ask'`. With FS access allowed the shell is not denied,
+   * inline `contextType === 'pages_reader'`. With FS access allowed the shell is not denied,
    * so only the declared policy decides.
    */
   for (const [contextType, disallowed] of [
     ['chat', false],
     ['patch', false],
-    ['ask', true],
+    ['pages_reader', true],
   ] as const) {
     it(`background tasks for ${contextType}: ${disallowed ? 'disabled' : 'allowed'} by the registry row`, async () => {
       settle();
@@ -2557,14 +2557,14 @@ describe('runAgentTurn — 0.2.109 delegation holds the turn open', () => {
     expect(cfg.claude_disallowBackgroundBash).toBe(true);
   });
 
-  it('[ac:ac-zadanie-ask-pozostaje-otwarte-dopoki] an ask turn stays open while its delegation lives', async () => {
+  it('[ac:ac-zadanie-ask-pozostaje-otwarte-dopoki] a pages_reader turn stays open while its delegation lives', async () => {
     hoisted.events = DELEGATION;
     const { deps } = makeDeps();
     let settled = false;
     const settledAtEvent: boolean[] = [];
     hoisted.beforeEvent = () => settledAtEvent.push(settled);
     const input = { ...makeInput(), timeoutMs: 15 * 60_000 };
-    (input.thread as { contextType: string }).contextType = 'ask';
+    (input.thread as { contextType: string }).contextType = 'pages_reader';
 
     const result = await runAgentTurn(deps, input).then((r) => {
       settled = true;
@@ -2865,14 +2865,15 @@ describe('runAgentTurn — 0.2.50 turn-lifecycle contract', () => {
   });
 
   /**
-   * `ask` is headless and blocks its HTTP request until the turn ends — there is
-   * no UI in which a hold could be shown, so background work is switched off.
+   * `pages_reader` (2.1.176: the retired `ask`, M02 `6exnmup9` `Zadania w tle:
+   * wyłączone`) is headless and blocks its HTTP request until the turn ends — there
+   * is no UI in which a hold could be shown, so background work is switched off.
    */
-  it('[ac:ac-w-watku-o-context-type-ask-oraz-w-kaz] disallows background bash for an ask-context turn', async () => {
+  it('[section:6exnmup9] disallows background bash for a pages_reader turn', async () => {
     hoisted.events = [{ type: 'result', sessionId: 's1' }];
     const { deps } = makeDeps();
     const input = makeInput();
-    (input.thread as { contextType: string }).contextType = 'ask';
+    (input.thread as { contextType: string }).contextType = 'pages_reader';
 
     await runAgentTurn(deps, input);
 
@@ -2885,7 +2886,7 @@ describe('runAgentTurn — 0.2.50 turn-lifecycle contract', () => {
    * deliberately absent in v1. Without this flag a child's `result` could carry
    * `backgroundTasks` and break that decision as a side effect of the upgrade.
    */
-  it('[ac:ac-w-watku-o-context-type-ask-oraz-w-kaz] disallows background bash for a child thread regardless of context type', async () => {
+  it('[ac:ac-w-watku-dziecku-parent-thread-id-is-n] disallows background bash for a child thread regardless of context type', async () => {
     hoisted.events = [{ type: 'result', sessionId: 's1' }];
     const { deps } = makeDeps();
     const input = makeInput();
@@ -3323,7 +3324,7 @@ describe('runAgentTurn — the profile gate covers the inline servers too', () =
     // The one server with no `ctx.mcp.*` dimension behind it and no catalog row.
     // `codebase_chat` is the case that matters: that frame runs with the FS built-ins off,
     // so `load_skill_file` is its ONLY route to the brief-authoring skill.
-    for (const contextType of ['chat', 'codebase_chat', 'patch', 'ask']) {
+    for (const contextType of ['chat', 'codebase_chat', 'patch', 'pages_reader']) {
       expect(await mountedFor(contextType)).toContain('skill-tools');
     }
   });
@@ -3349,7 +3350,7 @@ describe('runAgentTurn — the profile gate covers the inline servers too', () =
   it('[ac:ac-w-turze-wewnetrznej-list-skills-nie-j] [ac:ac-w-turze-wewnetrznej-load-skill-file-j] 0.2.99: the turn gets load_skill_file and never list_skills, in every context type', async () => {
     // Mounting is per-server: a `list_skills` on the turn's skill-tools would reach
     // all four types at once, and the turn already has `<available_skills>`.
-    for (const contextType of ['chat', 'codebase_chat', 'patch', 'ask']) {
+    for (const contextType of ['chat', 'codebase_chat', 'patch', 'pages_reader']) {
       expect(await mountedFor(contextType)).toContain('skill-tools');
       const prompt = String(hoisted.lastExecute?.systemPrompt);
       expect(prompt).toContain('<mcp name="skill-tools">load_skill_file</mcp>');
@@ -3359,7 +3360,7 @@ describe('runAgentTurn — the profile gate covers the inline servers too', () =
   });
 
   it('workspace-tools survives the gate for every profile — list_projects is read-class; 2.1.57: brief included (M44 row); 2.1.151: codebase_chat', async () => {
-    for (const contextType of ['chat', 'ask', 'patch', 'codebase_chat']) {
+    for (const contextType of ['chat', 'pages_reader', 'patch', 'codebase_chat']) {
       expect(await mountedFor(contextType)).toContain('workspace-tools');
     }
   });
@@ -3373,16 +3374,16 @@ describe('runAgentTurn — the profile gate covers the inline servers too', () =
     );
   });
 
-  it('2.1.4: chat, codebase_chat and ask threads never mount patch-tools', async () => {
-    for (const contextType of ['chat', 'codebase_chat', 'ask']) {
+  it('2.1.4: chat, codebase_chat and pages_reader threads never mount patch-tools', async () => {
+    for (const contextType of ['chat', 'codebase_chat', 'pages_reader']) {
       expect(await mountedFor(contextType), contextType).not.toContain('patch-tools');
     }
   });
 
-  it('ask still gets neither the peer nor the delegation server', async () => {
+  it('pages_reader still gets neither the peer nor the delegation server', async () => {
     // The recursion guard is a property of the profile, and it survives the move
     // of the inline servers to the gated side of the map.
-    const mounted = await mountedFor('ask');
+    const mounted = await mountedFor('pages_reader');
     expect(mounted).not.toContain('c4s-tools');
     expect(mounted).not.toContain('transagent-tools');
   });
@@ -3641,8 +3642,8 @@ describe('runAgentTurn — spec-skill-tools mounting (M52, 2.1.9)', () => {
     }
   });
 
-  it('[ac:ac-watek-context-type-ask-nie-ma-zamonto] a context_type=\'ask\' thread has no spec-skill-tools mounted, and update_skill_file is not advertised', async () => {
-    const mounted = await mountedWithSpecSkillTools('ask');
+  it('[ac:ac-watek-context-type-pages-reader-nie-m] a context_type=\'pages_reader\' thread has no spec-skill-tools mounted, and update_skill_file is not advertised', async () => {
+    const mounted = await mountedWithSpecSkillTools('pages_reader');
     expect(mounted).not.toContain('spec-skill-tools');
     // The read server stays — only the write channel is subtracted.
     expect(mounted).toContain('skill-tools');
@@ -3659,7 +3660,7 @@ describe('runAgentTurn — spec-skill-tools mounting (M52, 2.1.9)', () => {
     expect(CONTEXT_TYPE_REGISTRY.chat.servers).toContain('spec-skill-tools');
     expect(CONTEXT_TYPE_REGISTRY.patch.servers).toContain('spec-skill-tools');
     expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).toContain('spec-skill-tools');
-    expect(CONTEXT_TYPE_REGISTRY.ask.servers).not.toContain('spec-skill-tools');
+    expect(CONTEXT_TYPE_REGISTRY.pages_reader.servers).not.toContain('spec-skill-tools');
   });
 
   it('M52 L10: once the context disposed its element, a turn mounts no spec-skill-tools', async () => {
@@ -3769,7 +3770,7 @@ describe('runAgentTurn — skill-author under a blocked file system (2.1.9)', ()
 /**
  * 2.1.9 (M15 `m15wsauth`, `m15edg001`) — `writing-style-author` scaffolds a style
  * through `update_skill_file` into the project's `skills` root. Asserted on real
- * turns: the turn mounts (or, in `ask`, does not mount) the write server the
+ * turns: the turn mounts (or, in `pages_reader`, does not mount) the write server the
  * project context hands it, and the very server the turn built writes the package
  * the skill describes. The skills root is mounted as `project-context.ts` mounts
  * it, and the project registry reads it through the `project-rooted` source.
@@ -3950,18 +3951,19 @@ describe('runAgentTurn — writing-style-author scaffolds through update_skill_f
     }
   });
 
-  it('[ac:ac-skill-writing-style-author-otwarty-w] writing-style-author opened in an `ask` turn writes no style package: the turn has no update_skill_file, and the skill says to write no package there', async () => {
+  it('[ac:ac-skill-writing-style-author-otwarty-w] writing-style-author opened in a `pages_reader` turn writes no style package: the turn has no update_skill_file, and the skill says to write no package there', async () => {
     const r = await scaffoldRig();
     try {
-      const { mounted, prompt } = await r.turn('ask');
+      const { mounted, prompt } = await r.turn('pages_reader');
       expect(mounted).not.toContain('spec-skill-tools');
       expect(r.builds).toHaveLength(0);
       expect(prompt).not.toContain('update_skill_file');
       // The read channel stays: the skill can be opened, it just has nothing to write with.
       expect(mounted).toContain('skill-tools');
-      // The skill's own instruction for a brief/ask thread: no package, no other way.
+      // The skill's own instruction for a pages_reader thread: no package, no other way.
       const where = /\*\*Where you can write\.\*\*([^\n]*)/.exec(r.skill.content)?.[1] ?? '';
-      expect(where).toContain('In a `brief` or `ask` thread');
+      expect(where).toContain('In a `pages_reader` thread');
+      expect(where).not.toContain('`ask`');
       expect(where).toContain('`update_skill_file` (server `spec-skill-tools`) not being among your tools');
       expect(where).toContain('write no style package');
       expect(where).toContain('no Write, no Bash, no `create_page`, no `update_sections`');
@@ -3973,6 +3975,19 @@ describe('runAgentTurn — writing-style-author scaffolds through update_skill_f
     } finally {
       await r.close();
     }
+  });
+
+  it('the layered-vertical-slices read route names the reader thread `pages_reader`, never the retired `ask` thread (2.1.176)', async () => {
+    const fs = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const dir = fileURLToPath(
+      new URL('../../../plugins/c4s-plugin-layered-vertical-slices/src/skills/layered-vertical-slices/', import.meta.url),
+    );
+    const read = fs.readFileSync(path.join(dir, 'workflows/read.md'), 'utf8');
+    const rationale = fs.readFileSync(path.join(dir, 'RATIONALE.md'), 'utf8');
+    expect(read).toContain('In a `pages_reader` thread there is no such channel');
+    expect(read).not.toContain('`ask` thread');
+    expect(rationale).not.toContain('`ask` thread');
   });
 });
 
@@ -5065,8 +5080,8 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(built).toContain('entity-tools');
   });
 
-  it('[section:3f5ej79s] [section:6exnmup9] ask = the pool plus plan-tools, skill-tools and workspace-tools; the profile gate cuts the write tools and leaves the reads', async () => {
-    const { mounted, toolsOf } = await turnFor('ask');
+  it('[section:3f5ej79s] [section:6exnmup9] pages_reader = the pool plus plan-tools, skill-tools and workspace-tools; the profile gate cuts the write tools and leaves the reads', async () => {
+    const { mounted, toolsOf } = await turnFor('pages_reader');
     expect(mounted).toEqual(
       ['entity-tools', 'plan-tools', 'reference-tools', 'release-tools', 'skill-tools', 'workspace-tools'].sort(),
     );
@@ -5085,8 +5100,8 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     );
   });
 
-  it('an ask turn runs with planMode=true whatever the thread flag says (the row\'s pinned posture), strips c4s-tools and transagent-tools, keeps plan-tools, and mutates no spec (write tools withheld)', async () => {
-    const { mounted, toolsOf } = await turnFor('ask', { planMode: false });
+  it('[ac:ac-watek-wartosci-z-przypieta-postura-tr] a pages_reader turn runs with planMode=true whatever the thread flag says (the row\'s pinned posture), strips c4s-tools and transagent-tools, keeps plan-tools, and mutates no spec (write tools withheld)', async () => {
+    const { mounted, toolsOf } = await turnFor('pages_reader', { planMode: false });
     expect(hoisted.lastExecute?.planMode).toBe(true);
     expect(mounted).not.toContain('c4s-tools');
     expect(mounted).not.toContain('transagent-tools');
@@ -5125,7 +5140,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     for (const [contextType, opts] of [
       ['chat', {}],
       ['patch', { patchPath: 'p.md' }],
-      ['ask', {}],
+      ['pages_reader', {}],
       ['codebase_chat', { briefPath: 'b.md' }],
     ] as const) {
       expect((await turnFor(contextType, opts)).mounted, contextType).toContain('skill-tools');
@@ -5561,7 +5576,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(tools).toHaveLength(PATCH_TOOL_ENTITIES.length);
     expect(PATCH_TOOL_ENTITIES.map((slug) => slug.replace(/^patch-tools-/, '').replace(/-/g, '_')).sort()).toEqual([...tools].sort());
     // The server is mounted exactly where the row names it — the patch row, and no other.
-    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
       const names = CONTEXT_TYPE_REGISTRY[ct].servers.includes('patch-tools');
       expect(names, ct).toBe(ct === 'patch');
       const turn = await turnFor(ct, { patchPath: 'p.md', briefPath: ct === 'codebase_chat' ? 'b.md' : null });
@@ -5607,7 +5622,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     for (const [contextType, opts] of [
       ['chat', {}],
       ['patch', { patchPath: 'p.md' }],
-      ['ask', {}],
+      ['pages_reader', {}],
       ['codebase_chat', { briefPath: 'b.md' }],
     ] as const) {
       const { mounted, prompt } = await turnFor(contextType, opts);
@@ -5916,10 +5931,10 @@ describe('runAgentTurn — run-tools only on a top-level chat thread (2.1.64)', 
     }
   });
 
-  it('[section:3f5ej79s] patch, ask and brief threads do not get run-tools, whatever their plan mode', async () => {
+  it('[section:3f5ej79s] patch, pages_reader and codebase_chat threads do not get run-tools, whatever their plan mode', async () => {
     const cases: Array<[string, { patchPath?: string; briefPath?: string }]> = [
       ['patch', { patchPath: 'p.md' }],
-      ['ask', {}],
+      ['pages_reader', {}],
       ['codebase_chat', { briefPath: 'b.md' }],
     ];
     for (const [contextType, extra] of cases) {
@@ -5941,7 +5956,7 @@ describe('runAgentTurn — run-tools only on a top-level chat thread (2.1.64)', 
 
   it('[section:3f5ej79s] the run-tools gate is the registry column plus the per-thread rule: only the chat row declares it', () => {
     expect(CONTEXT_TYPE_REGISTRY.chat.servers).toContain('run-tools');
-    for (const t of ['patch', 'ask', 'codebase_chat'] as const) expect(CONTEXT_TYPE_REGISTRY[t].servers).not.toContain('run-tools');
+    for (const t of ['patch', 'pages_reader', 'codebase_chat'] as const) expect(CONTEXT_TYPE_REGISTRY[t].servers).not.toContain('run-tools');
   });
 });
 
@@ -6005,13 +6020,13 @@ describe('runAgentTurn — <remote_runs> (M55, 2.1.70)', () => {
 });
 
 /**
- * 2.1.78 (M44, M13 `sxzegart`) — in an `ask` thread a plugin server's tool is
+ * 2.1.78 (M44, M13 `sxzegart`) — in a `pages_reader` thread (2.1.176; formerly `ask`) a plugin server's tool is
  * available only when a BASE-layer envelope declared it `operationClass: 'read'`.
  * The class comes from the plugin's `mcpTool` registration, never from the host
  * catalog and never from `readOnlyHint`; a project-local overlay's declaration
- * is ignored. Each case runs a real `ask` turn and reads what the adapter got.
+ * is ignored. Each case runs a real `pages_reader` turn and reads what the adapter got.
  */
-describe('runAgentTurn — plugin tool classes in an ask thread (2.1.78)', () => {
+describe('runAgentTurn — plugin tool classes in a pages_reader thread (2.1.78)', () => {
   const handler = async () => ({ content: [{ type: 'text' as const, text: 'ok' }] });
   const shape = { slug: z.string().optional() };
   type Tools = NonNullable<Parameters<typeof createMcpServer>[0]['tools']>;
@@ -6039,7 +6054,7 @@ describe('runAgentTurn — plugin tool classes in an ask thread (2.1.78)', () =>
     host.pluginServerLayers = () => new Map([[serverName, layer]]);
     (deps as unknown as { listWorkspaceProjects: () => unknown }).listWorkspaceProjects = () => ({ projects: [] });
     const input = makeInput();
-    (input.thread as unknown as { contextType: string }).contextType = opts.contextType ?? 'ask';
+    (input.thread as unknown as { contextType: string }).contextType = opts.contextType ?? 'pages_reader';
     (input.thread as unknown as { planMode: boolean }).planMode = opts.planMode ?? false;
     await runAgentTurn(deps, input);
     const servers = (hoisted.lastExecute?.mcpServers ?? {}) as Record<string, unknown>;
@@ -6054,7 +6069,7 @@ describe('runAgentTurn — plugin tool classes in an ask thread (2.1.78)', () =>
     };
   }
 
-  it('[ac:ac-w-watku-context-type-ask-narzedzie-se-5] a tool of a plugin server registered under a name other than ${type}-tools, without operationClass, is not available to the agent (2.1.79)', async () => {
+  it('[ac:ac-w-watku-context-type-pages-reader-nar-5] a tool of a plugin server registered under a name other than ${type}-tools, without operationClass, is not available to the agent (2.1.79)', async () => {
     // `acme-insights` is no `${type}-tools`: an escape-hatch `registerMcpServer`.
     const out = await askTurnWith(
       [
@@ -6070,7 +6085,7 @@ describe('runAgentTurn — plugin tool classes in an ask thread (2.1.78)', () =>
     expect(only.mounted).not.toContain('acme-insights');
   });
 
-  it('[ac:ac-w-watku-context-type-ask-narzedzie-en] a plugin tool without operationClass whose operation has a spec-operation record with no write effects is not available to the agent (2.1.79)', async () => {
+  it('[ac:ac-w-watku-context-type-pages-reader-nar-6] a plugin tool without operationClass whose operation has a spec-operation record with no write effects is not available to the agent (2.1.79)', async () => {
     // `release_list` has a host `spec-operation` record (effects: none, class
     // `read`). On a PLUGIN server the record is not an input: undeclared → write.
     const out = await askTurnWith(
@@ -6109,13 +6124,13 @@ describe('runAgentTurn — plugin tool classes in an ask thread (2.1.78)', () =>
     expect(overlay.doNotCall).toContain('read_cells');
   });
 
-  it('[ac:ac-w-watku-context-type-ask-narzedzie-se] a base-envelope plugin tool declared operationClass: read is available to the agent', async () => {
+  it('[ac:ac-w-watku-context-type-pages-reader-nar] a base-envelope plugin tool declared operationClass: read is available to the agent', async () => {
     const out = await askTurnWith([mcpTool('read_cells', 'Read cells.', shape, handler, undefined, 'read')], 'base');
     expect(out.mounted).toContain('sheet-tools');
     expect(out.tools).toEqual(['read_cells']);
   });
 
-  it('[ac:ac-w-watku-context-type-ask-narzedzie-se-2] a plugin tool with no operationClass declaration is not available to the agent', async () => {
+  it('[ac:ac-w-watku-context-type-pages-reader-nar-2] a plugin tool with no operationClass declaration is not available to the agent', async () => {
     const out = await askTurnWith(
       [
         mcpTool('read_cells', 'Read cells.', shape, handler, undefined, 'read'),
@@ -6129,7 +6144,7 @@ describe('runAgentTurn — plugin tool classes in an ask thread (2.1.78)', () =>
     expect(only.mounted).not.toContain('sheet-tools');
   });
 
-  it('[ac:ac-w-watku-context-type-ask-narzedzie-se-3] a project-local overlay plugin tool declared operationClass: read is not available to the agent', async () => {
+  it('[ac:ac-w-watku-context-type-pages-reader-nar-3] a project-local overlay plugin tool declared operationClass: read is not available to the agent', async () => {
     const out = await askTurnWith([mcpTool('read_cells', 'Read cells.', shape, handler, undefined, 'read')], 'overlay');
     expect(out.mounted).not.toContain('sheet-tools');
     expect(out.tools).toEqual([]);
@@ -6138,7 +6153,7 @@ describe('runAgentTurn — plugin tool classes in an ask thread (2.1.78)', () =>
     expect(base.tools).toEqual(['read_cells']);
   });
 
-  it('[ac:ac-w-watku-context-type-ask-narzedzie-se-4] a plugin tool annotated readOnlyHint: true with no operationClass is not available to the agent', async () => {
+  it('[ac:ac-w-watku-context-type-pages-reader-nar-4] a plugin tool annotated readOnlyHint: true with no operationClass is not available to the agent', async () => {
     const out = await askTurnWith(
       [
         mcpTool('read_cells', 'Read cells.', shape, handler, undefined, 'read'),
@@ -6217,7 +6232,8 @@ describe('runAgentTurn — profile tool inventory (2.1.83 snapshot)', () => {
     // 2.1.151 (M74 `t6h0l0p3`): `codebase_chat` replaces the retired `brief` (posture unavailable: plan mode has no effect).
     ['codebase_chat', 'codebase_chat', {}],
     ['codebase_chat (plan mode)', 'codebase_chat', { planMode: true }],
-    ['ask', 'ask', {}],
+    // 2.1.176: `pages_reader` replaces the retired `ask`; the label keeps the snapshot key.
+    ['ask', 'pages_reader', {}],
   ];
 
   for (const [label, contextType, opts] of CASES) {
@@ -6242,7 +6258,7 @@ describe('runAgentTurn — base on the deny-list, soft scope only (2.1.167)', ()
     expect(CONTEXT_TYPE_REGISTRY.code_reader.builtinGroups).toBe('none');
     const made = makeDeps();
     (made.deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(['code-root']);
-    (made.deps as { contextTypes?: string[] }).contextTypes = ['ask', 'code_reader'];
+    (made.deps as { contextTypes?: string[] }).contextTypes = ['code_reader'];
     const input = makeInput();
     (input.thread as { contextType: string }).contextType = 'code_reader';
     return { ...made, input };
@@ -6394,10 +6410,10 @@ describe('runAgentTurn — base on the deny-list, soft scope only (2.1.167)', ()
   const turnOfRow = (contextType: 'code_reader' | 'brief_implementation' | 'workflow_editor' | 'codebase_chat') => {
     const made = makeDeps();
     const setup: Record<typeof contextType, { capabilities: string[]; contextTypes: string[] }> = {
-      code_reader: { capabilities: ['code-root'], contextTypes: ['ask', 'code_reader'] },
+      code_reader: { capabilities: ['code-root'], contextTypes: ['code_reader'] },
       brief_implementation: { capabilities: ['code-root', 'code-write'], contextTypes: ['code_reader', 'brief_implementation'] },
       workflow_editor: { capabilities: ['workflow'], contextTypes: ['workflow_editor'] },
-      codebase_chat: { capabilities: ['code-root', 'briefs'], contextTypes: ['ask', 'code_reader', 'codebase_chat'] },
+      codebase_chat: { capabilities: ['code-root', 'briefs'], contextTypes: ['code_reader', 'codebase_chat'] },
     };
     (made.deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(setup[contextType].capabilities);
     (made.deps as { contextTypes?: string[] }).contextTypes = setup[contextType].contextTypes;
@@ -6512,7 +6528,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
   const codeRootDeps = () => {
     const made = makeDeps();
     (made.deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(['code-root']);
-    (made.deps as { contextTypes?: string[] }).contextTypes = ['ask', 'code_reader'];
+    (made.deps as { contextTypes?: string[] }).contextTypes = ['code_reader'];
     return made;
   };
   afterEach(() => {
@@ -6772,7 +6788,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     hoisted.pathScopeCapability = true;
     const { deps } = codeRootDeps();
     (deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(['code-root', 'briefs']);
-    (deps as { contextTypes?: string[] }).contextTypes = ['ask', 'code_reader', 'codebase_chat'];
+    (deps as { contextTypes?: string[] }).contextTypes = ['code_reader', 'codebase_chat'];
     let built = null as ReturnType<SpecSkillTools['build']>;
     const element = new SpecSkillTools({ skillsRoot: () => undefined }, 'p1');
     (deps as unknown as { specSkillTools: Pick<SpecSkillTools, 'build'> }).specSkillTools = {

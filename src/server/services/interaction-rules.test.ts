@@ -7,22 +7,22 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { ASK_CROSS_PROJECT_READ_RULES, INTERACTION_RULES, interactionRulesForTurn } from './interaction-rules.js';
+import { PAGES_READER_CROSS_PROJECT_READ_RULES, INTERACTION_RULES, interactionRulesForTurn } from './interaction-rules.js';
 import { CONTEXT_TYPE_REGISTRY } from './chat-context.js';
 
-/** 2.1.167 (M11 `onjle434`, `yc1hokya`): the source rule of `ask`, gated on `cross-project-read`. */
+/** 2.1.167 (M11 `onjle434`, `yc1hokya`; 2.1.176: M02 `onjle434`): the source rule of `pages_reader`, gated on `cross-project-read`. */
 describe('interactionRulesForTurn — cross-project-read', () => {
   it('[ac:ac-odpowiedz-ask-oparta-na-odczycie-inne] with the capability the ask body asks to name a project it read as the source', () => {
-    const rules = interactionRulesForTurn('ask', new Set(['pages', 'cross-project-read']));
-    expect(rules.startsWith(INTERACTION_RULES.ask)).toBe(true);
-    expect(rules).toContain(ASK_CROSS_PROJECT_READ_RULES);
+    const rules = interactionRulesForTurn('pages_reader', new Set(['pages', 'cross-project-read']));
+    expect(rules.startsWith(INTERACTION_RULES.pages_reader)).toBe(true);
+    expect(rules).toContain(PAGES_READER_CROSS_PROJECT_READ_RULES);
     expect(rules).toContain('names that project next to what it took from it');
     expect(rules).toContain('the no-chaining rule does not cover it');
   });
 
   it('without the capability the bodies are unchanged', () => {
-    expect(interactionRulesForTurn('ask', new Set(['pages']))).toBe(INTERACTION_RULES.ask);
-    expect(interactionRulesForTurn('ask')).toBe(INTERACTION_RULES.ask);
+    expect(interactionRulesForTurn('pages_reader', new Set(['pages']))).toBe(INTERACTION_RULES.pages_reader);
+    expect(interactionRulesForTurn('pages_reader')).toBe(INTERACTION_RULES.pages_reader);
     expect(interactionRulesForTurn('codebase_chat', new Set(['cross-project-read']))).toBe(INTERACTION_RULES.codebase_chat);
   });
 
@@ -36,24 +36,26 @@ describe('interactionRulesForTurn — cross-project-read', () => {
 describe('INTERACTION_RULES', () => {
   it('covers every context type, and only `chat` is empty', () => {
     // 2.1.151 (M74 `t6h0l0p3`): `codebase_chat` replaces the retired value `brief`.
+    // 2.1.176 (M44 `3f5ej79s`): `pages_reader` replaces the retired value `ask`.
     expect(Object.keys(INTERACTION_RULES).sort()).toEqual([
-      'ask',
       'brief_implementation',
       'chat',
       'code_reader',
       'codebase_chat',
+      'pages_reader',
       'patch',
       'workflow_editor',
     ]);
+    expect(Object.keys(INTERACTION_RULES)).not.toContain('ask');
     expect(Object.keys(INTERACTION_RULES)).not.toContain('brief');
     expect(INTERACTION_RULES.chat).toBe('');
-    for (const ct of ['codebase_chat', 'patch', 'ask', 'code_reader', 'brief_implementation', 'workflow_editor'] as const) {
+    for (const ct of ['codebase_chat', 'patch', 'pages_reader', 'code_reader', 'brief_implementation', 'workflow_editor'] as const) {
       expect(INTERACTION_RULES[ct].length).toBeGreaterThan(0);
     }
   });
 
   it('is what the context-type registry serves as dim 6', () => {
-    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
       expect(CONTEXT_TYPE_REGISTRY[ct].interactionRules).toBe(INTERACTION_RULES[ct]);
     }
   });
@@ -138,8 +140,8 @@ describe('INTERACTION_RULES', () => {
     expect(rules).toContain('entity mutations');
   });
 
-  it('ask: forbids mutation and forbids chaining to a further peer', () => {
-    const rules = INTERACTION_RULES.ask;
+  it('[section:af4wppr1] pages_reader: forbids mutation and forbids chaining to a further peer', () => {
+    const rules = INTERACTION_RULES.pages_reader;
     expect(rules).toContain('ANSWER, not a mutation');
     expect(rules).toMatch(/does NOT consult a further peer/);
   });
@@ -149,8 +151,10 @@ describe('INTERACTION_RULES', () => {
    * is compared. The turn invariant changed: a request to change the
    * specification ends with a plan whose path the answer names RELATIVE to this
    * project; the old "a plan is the one thing this turn writes" sentence is gone.
+   * 2.1.176 (M02 `er527xn7`): the body is the snippet of the M02 block
+   * `<interaction_context type="pages_reader">`, which replaced the `ask` one.
    */
-  it('[entity:szablon-interaction-context-ask] is the literal body of the snippet, with the plan-on-change turn invariant', () => {
+  it('[entity:szablon-interaction-context-pages-reader] [section:er527xn7] is the literal body of the snippet, with the plan-on-change turn invariant', () => {
     const expected = [
       'You are being CONSULTED by an agent working in another project. You are the specification of THIS project, answering as a peer.',
       '',
@@ -165,15 +169,15 @@ describe('INTERACTION_RULES', () => {
       'No chaining:',
       '  - You are a leaf. A peer answering a consultation does NOT consult a further peer — answer from what you have, or say you cannot.',
     ].join('\n');
-    expect(INTERACTION_RULES.ask).toBe(expected);
-    expect(INTERACTION_RULES.ask).not.toContain('that is the one thing this turn writes');
+    expect(INTERACTION_RULES.pages_reader).toBe(expected);
+    expect(INTERACTION_RULES.pages_reader).not.toContain('that is the one thing this turn writes');
   });
 
   it('leaves execution mechanisms to the registry — no rule restates plan mode or the MCP set', () => {
     // Mechanisms are ENFORCED by M05 (`builtinPosture`, `mcpServerSetForProfile`).
     // Restating them here as prose would create a second, unenforced description
     // that drifts the first time a profile changes.
-    for (const ct of ['codebase_chat', 'patch', 'ask'] as const) {
+    for (const ct of ['codebase_chat', 'patch', 'pages_reader'] as const) {
       expect(INTERACTION_RULES[ct]).not.toContain('planMode');
       expect(INTERACTION_RULES[ct]).not.toContain('mcpServerSet');
     }

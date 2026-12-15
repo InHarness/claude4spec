@@ -105,12 +105,12 @@ describe('ChatService.listThreadsByArtifact', () => {
 
   it('is heterogeneous for plan (any context_type may attach) and keyed only by the reference column', () => {
     seedThread('as-chat', { planPath: 'p.md', contextType: 'chat' });
-    seedThread('as-ask', { planPath: 'p.md', contextType: 'ask', ago: '-1 hour' });
+    seedThread('as-reader', { planPath: 'p.md', contextType: 'pages_reader', ago: '-1 hour' });
     seedThread('other-plan', { planPath: 'other.md' });
 
     const rows = chat.listThreadsByArtifact({ threadColumn: 'plan_path', path: 'p.md' });
 
-    expect(rows.map((r) => r.contextType).sort()).toEqual(['ask', 'chat']);
+    expect(rows.map((r) => r.contextType).sort()).toEqual(['chat', 'pages_reader']);
   });
 
   it('resolves brief threads through the same query via brief_path', () => {

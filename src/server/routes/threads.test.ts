@@ -46,7 +46,7 @@ function makeThread(overrides: Partial<ChatThreadMeta> = {}): ChatThreadMeta {
     contextSize: null,
     planPath: null,
     hasSystemPrompt: false,
-    contextType: 'ask',
+    contextType: 'pages_reader',
     briefPath: null,
     patchPath: null,
     parentThreadId: null,
@@ -832,7 +832,7 @@ describe('POST /:id/ask — the answer names the plan by its project-relative pa
 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-threads-ask-answer-'));
-    thread = makeThread({ contextType: 'ask' });
+    thread = makeThread({ contextType: 'pages_reader' });
     consultation = true;
     plans = [{ path: 'older-plan.md', hash: 'h-old' }];
     briefs = [{ path: 'older-brief.md', hash: 'b-old' }];
@@ -1009,7 +1009,7 @@ describe('POST /:id/ask — the answer names the plan by its project-relative pa
 
   it('a turn outside consultation gets its answer unchanged — no scrub, no plan line — whatever its value', async () => {
     consultation = false;
-    for (const contextType of ['chat', 'ask'] as const) {
+    for (const contextType of ['chat', 'pages_reader'] as const) {
       // `ask` here is the consultation VALUE opened directly, not a consultation thread.
       thread = makeThread({ contextType });
       const answer = `The page is ${path.join(dir, 'pages', 'api.md')}.`;
@@ -1062,7 +1062,7 @@ describe('POST /:id/ask — the answer names the plan by its project-relative pa
   });
 
   it('[ac:ac-answer-tury-konsultacji-projektu-code] a consultation turn of a spec project (`ask`) gets no Brief: line even when the briefs listing changes during the turn — and does not list the briefs', async () => {
-    thread = makeThread({ contextType: 'ask' });
+    thread = makeThread({ contextType: 'pages_reader' });
     runAgentTurnMock.mockImplementationOnce(async (_deps, input) => {
       // Another thread of the same project writes a brief while this turn runs.
       briefs.push({ path: 'from-another-thread.md', hash: 'b-other' });
@@ -1235,13 +1235,18 @@ describe('POST /threads — create_thread refuses brief / patch contexts (2.1.74
     expect(rowCount()).toBe(0);
   });
 
-  it('[entity:create-thread] chat (the default) and ask are founded here with 201', async () => {
+  it('[ac:ac-post-api-threads-z-context-type-pages] [entity:create-thread] chat (the default) and pages_reader are founded here with 201; the retired ask is refused', async () => {
     const plain = await request(app()).post('/threads').send({ title: 'plain' });
     expect(plain.status).toBe(201);
-    const ask = await request(app()).post('/threads').send({ context_type: 'ask' });
-    expect(ask.status).toBe(201);
+    const reader = await request(app()).post('/threads').send({ context_type: 'pages_reader' });
+    expect(reader.status).toBe(201);
+    expect(reader.body.data.contextType).toBe('pages_reader');
+    // 2.1.176 (M44 `3f5ej79s`): `ask` is retired without an alias.
+    const retired = await request(app()).post('/threads').send({ context_type: 'ask' });
+    expect(retired.status).toBe(400);
+    expect(retired.body.error.code).toBe('VALIDATION');
     const types = (db.prepare('SELECT context_type FROM chat_thread ORDER BY context_type').all() as Array<{ context_type: string }>).map((r) => r.context_type);
-    expect(types).toEqual(['ask', 'chat']);
+    expect(types).toEqual(['chat', 'pages_reader']);
   });
 });
 
@@ -1323,7 +1328,7 @@ describe('POST /threads — values of the project registry and the consultation 
       expect(res.body.error.code, value).toBe('VALIDATION');
     }
     // A value outside the project's registry is refused the same way.
-    const outside = await request(app(['chat', 'patch'])).post('/threads').send({ context_type: 'ask' });
+    const outside = await request(app(['chat', 'patch'])).post('/threads').send({ context_type: 'pages_reader' });
     expect(outside.status).toBe(400);
     expect(outside.body.error.code).toBe('VALIDATION');
     const bogus = await request(app()).post('/threads').send({ context_type: 'bogus' });
@@ -1353,7 +1358,7 @@ describe('POST /threads — values of the project registry and the consultation 
   });
 
   it('[ac:ac-post-api-threads-z-entry-i-context-ty] `entry` and `context_type` together are 400 VALIDATION, and no row is founded', async () => {
-    for (const ct of ['chat', 'ask']) {
+    for (const ct of ['chat', 'pages_reader']) {
       const res = await request(app()).post('/threads').send({ entry: 'consultation', context_type: ct });
       expect(res.status, ct).toBe(400);
       expect(res.body.error.code, ct).toBe('VALIDATION');

@@ -21,7 +21,7 @@ import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registr
  *   c4s agent "<msg>"                          # a fresh thread of the default value (`Wejście: domyślny`)
  *   c4s agent "<msg>" --plan <planPath>        # new executor thread on an existing plan, only in a project with plans (—ct not needed)
  *   c4s agent "<msg>" --ct patch --patch <path>  # new patch thread on an existing patch (2.1.74)
- *   c4s agent "<msg>" --ct ask                 # an `ask` thread opened directly (not a consultation)
+ *   c4s agent "<msg>" --ct pages_reader        # a `pages_reader` thread opened directly (not a consultation)
  *   c4s agent "<msg>" --ct <value>             # any value of the project's context-type registry
  *   c4s agent "<msg>" --brief <path>           # new codebase_chat thread on an existing brief (—ct not needed)
  *   c4s agent "<msg>" --thread <id>            # continue (—ct not needed)

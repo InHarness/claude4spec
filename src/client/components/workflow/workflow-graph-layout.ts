@@ -17,7 +17,11 @@
  * Which node is a container, where its body is and its detail line come
  * from the presentation of its type (`shared/workflow-node-presentation.ts`).
  */
-import { workflowNodeBody, workflowNodePresentation } from '../../../shared/workflow-node-presentation.js';
+import {
+  workflowNodeBody,
+  workflowNodePresentation,
+  type WorkflowContextTypePlanPinnedLookup,
+} from '../../../shared/workflow-node-presentation.js';
 
 /** Sizes of the layout, in CSS pixels. */
 export const GRAPH_LAYOUT = {
@@ -87,8 +91,8 @@ export function graphNodePath(containers: readonly string[], id: string): string
 }
 
 /** M66 `t7abl151`: the detail line is the presentation of the node's type (card field „Prezentacja”); no type is named here. */
-function nodeDetail(node: Json): string | null {
-  return workflowNodePresentation(node.type)?.detail(node) ?? null;
+function nodeDetail(node: Json, planPinned?: WorkflowContextTypePlanPinnedLookup): string | null {
+  return workflowNodePresentation(node.type)?.detail(node, planPinned) ?? null;
 }
 
 /** 2.1.142 (ui-view `workflow-graph`): the label of a node from the presentation of its type; `type` when the registry does not hold it. */
@@ -139,12 +143,17 @@ function assignLayers(ids: readonly string[], entry: string | null, edges: Reado
   return layers.filter((l) => l && l.length > 0);
 }
 
-/** Lays out one container (the top level or a body) with its own origin at (0, 0). */
+/**
+ * Lays out one container (the top level or a body) with its own origin at (0, 0).
+ * `planPinned` — which context-type values pin their posture to plan mode
+ * (from the description's response), read by the detail line.
+ */
 export function layoutContainer(
   rawNodes: unknown,
   rawEdges: unknown,
   entry: unknown,
   containers: readonly string[] = [],
+  planPinned?: WorkflowContextTypePlanPinnedLookup,
 ): GraphContainerLayout {
   const L = GRAPH_LAYOUT;
   const nodesObj = isObject(rawNodes) ? rawNodes : {};
@@ -164,7 +173,7 @@ export function layoutContainer(
     let height: number = L.nodeHeight;
     const ownBody = workflowNodeBody(node);
     if (ownBody) {
-      body = layoutContainer(ownBody.nodes, ownBody.edges, ownBody.entry, [...containers, id]);
+      body = layoutContainer(ownBody.nodes, ownBody.edges, ownBody.entry, [...containers, id], planPinned);
       width = Math.max(L.nodeWidth, body.width + 2 * L.bodyPad);
       height = L.headerHeight + body.height + L.bodyPad;
     }
@@ -173,7 +182,7 @@ export function layoutContainer(
       path: graphNodePath(containers, id),
       type,
       label: nodeLabel(node, type),
-      detail: nodeDetail(node),
+      detail: nodeDetail(node, planPinned),
       isEntry: id === entryId,
       width,
       height,
@@ -237,10 +246,15 @@ export function layoutContainer(
   return { width: width + extra, height, nodes: [...placed.values()], edges: edgeLayouts };
 }
 
-/** The layout of a whole description (already parsed); `null` when it is not a JSON object. */
-export function layoutWorkflowDescription(parsed: unknown): GraphContainerLayout | null {
+/**
+ * The layout of a whole description (already parsed); `null` when it is not a
+ * JSON object. `planPinnedContextTypes` — the values whose posture is pinned to
+ * plan mode (DTO `workflow-description-response`), for the plan-mode marker.
+ */
+export function layoutWorkflowDescription(parsed: unknown, planPinnedContextTypes: readonly string[] = []): GraphContainerLayout | null {
   if (!isObject(parsed)) return null;
-  return layoutContainer(parsed.nodes, parsed.edges, parsed.entry);
+  const pinned = new Set(planPinnedContextTypes);
+  return layoutContainer(parsed.nodes, parsed.edges, parsed.entry, [], (value) => pinned.has(value));
 }
 
 /** Every node path of a laid-out graph, bodies included. */

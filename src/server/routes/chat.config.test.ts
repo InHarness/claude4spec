@@ -147,6 +147,6 @@ describe('GET /api/chat/config — the plan posture before the first thread (cod
 
   it('serves the posture of the project default value: unavailable when it is codebase_chat (2.1.151), tracks for chat', async () => {
     expect((await request(appWith(['codebase_chat', 'code_reader'])).get('/chat/config')).body.defaultPlanPosture).toBe('unavailable');
-    expect((await request(appWith(['chat', 'patch', 'ask'])).get('/chat/config')).body.defaultPlanPosture).toBe('tracks');
+    expect((await request(appWith(['chat', 'patch', 'pages_reader'])).get('/chat/config')).body.defaultPlanPosture).toBe('tracks');
   });
 });

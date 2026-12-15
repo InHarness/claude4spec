@@ -7,7 +7,7 @@ scope: contextual
 
 # Writing Style Author
 
-You are helping the user author a **new writing style** — a project-local skill selectable as `config.writingStyle`. The selected style is the turn's binding skill — the one skill that gets a `<binding_skill>` block — in the context types whose binding skill is the project's writing style (chat/patch/ask). Forcing is a property of that SLOT, declared per context type by the host, not something a skill can ask for. Its `workflows/` sub-files are the home of **genre methodology** for those threads: how a change is placed and written in chat, how a patch gets implemented, for this project's conventions. A style carries **no brief methodology**: the thread that writes a brief does not take its binding skill from the writing style, so a `workflows/brief.md` would reach no one.
+You are helping the user author a **new writing style** — a project-local skill selectable as `config.writingStyle`. The selected style is the turn's binding skill — the one skill that gets a `<binding_skill>` block — in the context types whose binding skill is the project's writing style (chat/patch/pages_reader). Forcing is a property of that SLOT, declared per context type by the host, not something a skill can ask for. Its `workflows/` sub-files are the home of **genre methodology** for those threads: how a change is placed and written in chat, how a patch gets implemented, for this project's conventions. A style carries **no brief methodology**: the thread that writes a brief does not take its binding skill from the writing style, so a `workflows/brief.md` would reach no one.
 
 That last point is the thing to get right. The host injects no methodology of its own for these genres and does not know your directory layout — it only ships `SKILL.md` as content plus every other file in the package. A style without `workflows/patch.md` leaves the patch agent with its identity and its posture but no method.
 
@@ -15,7 +15,7 @@ You were not told to use this skill — open it only when the user is actually a
 
 **Writing styles only.** This skill writes packages with `scope: writing-style` and nothing else. If the user asks for a skill package of any other kind — a procedure, a checklist, instructions for the agent (`scope: contextual`) — do not scaffold it here: say that this is the job of the `skill-author` skill and open it with `load_skill_file("skill-author")` instead.
 
-**Where you can write.** Writing a style needs a `chat` or `patch` thread. In an `ask` thread — you can tell it by `update_skill_file` (server `spec-skill-tools`) not being among your tools — write no style package. An `ask` thread runs in forced plan mode and has no skill-write server. Do not try another way (no Write, no Bash, no `create_page`, no `update_sections`): tell the user that writing a style needs a `chat` or `patch` thread, and stop. The "Block direct file access" setting does not matter — `update_skill_file` is not a file built-in.
+**Where you can write.** Writing a style needs a `chat` or `patch` thread. In a `pages_reader` thread — you can tell it by `update_skill_file` (server `spec-skill-tools`) not being among your tools — write no style package. A `pages_reader` thread runs in forced plan mode and has no skill-write server. Do not try another way (no Write, no Bash, no `create_page`, no `update_sections`): tell the user that writing a style needs a `chat` or `patch` thread, and stop. The "Block direct file access" setting does not matter — `update_skill_file` is not a file built-in.
 
 **Project pages are out of scope.** Never write a page of the project — no `create_page`, no `update_sections`, no other page tool — also in a project of type Writing Style, whose pages are the style it exposes to other projects. Everything this skill writes is a file of a package in the project's `skills` root, written with `update_skill_file`. This works the same in a project of any type: do not read the project's type or its capabilities to decide anything here.
 
@@ -63,7 +63,7 @@ Every file in the package except `SKILL.md` reaches the agent, whatever you name
 
 ## Workflow
 
-1. Check that this is a style request (otherwise: `skill-author`, see above) and that `update_skill_file` is among your tools (otherwise: an `ask` thread — say it needs a `chat` or `patch` thread, and stop; write no package).
+1. Check that this is a style request (otherwise: `skill-author`, see above) and that `update_skill_file` is among your tools (otherwise: a `pages_reader` thread — say it needs a `chat` or `patch` thread, and stop; write no package).
 2. If the author wants the style for the other projects of the workspace, say what "A style for other projects of the workspace" above says — a separate Writing Style project they create and attach on the `#skills` tab themselves — and go on with the local style only if they want it.
 3. Ask (if not already clear from the request) what the style should optimize for, and confirm a title if the user didn't give one outright.
 

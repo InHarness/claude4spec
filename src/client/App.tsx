@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, apiFetch } from './lib/api-core.js';
-import { Outlet, useMatches, useNavigate, useRouter } from '@tanstack/react-router';
+import { Outlet, useMatches, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { ChatEdgeAffordance } from './components/ChatEdgeAffordance.js';
 import { ChatOverlay } from './chat/ChatOverlay.js';
 import { ThreadListProvider } from './chat/ThreadListContext.js';
@@ -18,12 +18,14 @@ import { useRegistryVersion } from './core/plugin-host/useRegistryVersion.js';
 import { IndexStaleBanner } from './components/IndexStaleBanner.js';
 import { ToastHost } from './ui/ToastHost.js';
 import { TrustPluginsGate } from './components/TrustPluginsModal.js';
-import { usePersistedWidth, useTheme } from './state/tweaks.js';
+import { usePersistedSidebarOpen, usePersistedWidth, useTheme } from './state/tweaks.js';
+import { closeSidebarSideMenu, isSidebarSideMenuOpen } from './components/shell/SidebarSideMenu.js';
+import { NARROW_BACKDROP_Z, NARROW_OVERLAY_Z, useNarrowWindow } from './hooks/useNarrowWindow.js';
 import { useChatStore } from './state/chat.js';
 import { useBaseRootId, useConfig } from './hooks/useConfig.js';
 import { countFiles } from '../shared/page-files.js';
 import { WorkspaceFrame } from './components/shell/WorkspaceFrame.js';
-import { TypeRail } from './components/workspace/TypeRail.js';
+import { SIDEBAR_TOGGLE_ID, TYPE_RAIL_WIDTH, TypeRail } from './components/workspace/TypeRail.js';
 
 export function RootLayout() {
   // M50 `1bd92aq2`: the route's kind is declared by its owner
@@ -161,6 +163,9 @@ function ProjectLoadError({ error, onRetry }: { error: unknown; onRetry: () => v
   );
 }
 
+/** The id of the sidebar column, named by the rail's sidebar button (`aria-controls`). */
+const SIDEBAR_COLUMN_ID = 'shell-sidebar';
+
 function MainShell({ projectName }: { projectName: string | null }) {
   // The shell (sidebar, chat overlay) reads the plugin registry at render time.
   // Re-render when a plugin frontend registers — the boot is non-blocking and
@@ -171,6 +176,84 @@ function MainShell({ projectName }: { projectName: string | null }) {
   // <html>). The selectable UI lives in /workspace/settings → Appearance.
   useTheme();
   const [sidebarW, setSidebarW] = usePersistedWidth('sidebar', 300);
+  // M50 `8h2a734u`: the sidebar is expanded or hidden, remembered in the
+  // global `c4s:shell:sidebar-open`. Hiding removes the column (the outlet
+  // takes its width) and closes an open sidebar side menu; expanding again
+  // restores the width from `c4s:shell:sidebar-width`.
+  const [sidebarOpen, setSidebarOpen] = usePersistedSidebarOpen();
+  // M50 `8h2a734u` („Wąskie okno”): below 768 px the expanded sidebar is an
+  // overlay over the outlet. Its state is NOT persisted and never touches the
+  // wide window's `c4s:shell:sidebar-open`; a project route opens with it hidden.
+  const narrow = useNarrowWindow();
+  const [overlayOpen, setOverlayOpen] = useState(false);
+  const chatOpen = useChatStore((s) => s.chatOpen);
+  const effectiveOpen = narrow ? overlayOpen : sidebarOpen;
+
+  const hideOverlay = useCallback(() => {
+    closeSidebarSideMenu();
+    setOverlayOpen(false);
+  }, []);
+
+  const toggleSidebar = useCallback(() => {
+    if (narrow) {
+      if (overlayOpen) {
+        hideOverlay();
+      } else {
+        // At most one of sidebar overlay and chat overlay is open at a time.
+        useChatStore.getState().setChatOpen(false);
+        setOverlayOpen(true);
+      }
+      return;
+    }
+    if (sidebarOpen) closeSidebarSideMenu();
+    setSidebarOpen(!sidebarOpen);
+  }, [narrow, overlayOpen, hideOverlay, sidebarOpen, setSidebarOpen]);
+
+  // Crossing the threshold either way drops the overlay: narrowing hides the
+  // sidebar (the remembered wide state stays), widening hands the sidebar back
+  // to `c4s:shell:sidebar-open`.
+  useEffect(() => {
+    closeSidebarSideMenu();
+    setOverlayOpen(false);
+  }, [narrow]);
+
+  // Opening the chat overlay hides the sidebar overlay.
+  useEffect(() => {
+    if (chatOpen) setOverlayOpen(false);
+  }, [chatOpen]);
+
+  // Every route change — path or params, whatever caused it — hides the overlay.
+  const routeKey = useRouterState({ select: (s) => `${s.location.pathname}?${s.location.searchStr}` });
+  useEffect(() => {
+    setOverlayOpen(false);
+  }, [routeKey]);
+
+  useEffect(() => {
+    if (!narrow || !overlayOpen) return;
+    // A click on a link to the current route changes no route: hide anyway.
+    // A modified click (new tab) leaves this tab as it is. Router links prevent
+    // the default navigation, so `defaultPrevented` is not consulted.
+    const onClick = (e: MouseEvent) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const link = (e.target as Element | null)?.closest?.('a[href]');
+      if (link) hideOverlay();
+    };
+    // Esc (capture, before the side menu's own handler): with a side menu or a
+    // window open, that one closes first; otherwise the overlay hides and focus
+    // goes back to the rail's sidebar button (`l5pkeysm`).
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (isSidebarSideMenuOpen() || document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
+      hideOverlay();
+      document.getElementById(SIDEBAR_TOGGLE_ID)?.focus();
+    };
+    document.addEventListener('click', onClick);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('click', onClick);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [narrow, overlayOpen, hideOverlay]);
   const rootRef = useRef<HTMLDivElement>(null);
   // The sidebar column's own box: the drag measures the width from its left
   // edge, so the rail before it (M50 `8h2a734u`) never counts into the
@@ -241,14 +324,58 @@ function MainShell({ projectName }: { projectName: string | null }) {
     <IndexStaleBanner />
     <div
       ref={rootRef}
-      className="flex-1 min-h-0 w-full flex"
+      className="relative flex-1 min-h-0 w-full flex"
     >
       {/* M50 `8h2a734u` — Szyna | Sidebar | Outlet | ChatOverlay: the rail is
         * the first column, fixed width, no resize handle. */}
-      <TypeRail route="project" />
-      <div ref={sidebarColRef} style={{ width: sidebarW, flexShrink: 0 }} className="flex" data-testid="shell-sidebar-column">
+      <TypeRail
+        route="project"
+        sidebar={{ open: effectiveOpen, onToggle: toggleSidebar, controlsId: SIDEBAR_COLUMN_ID }}
+      />
+      {narrow && overlayOpen ? (
+        // The dimmed content under the overlay; a tap on it hides the sidebar.
+        // It starts after the rail, which stays uncovered.
+        <div
+          aria-hidden="true"
+          data-testid="shell-sidebar-backdrop"
+          onClick={hideOverlay}
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: TYPE_RAIL_WIDTH,
+            right: 0,
+            zIndex: NARROW_BACKDROP_Z,
+            background: 'rgba(0,0,0,0.4)',
+          }}
+        />
+      ) : null}
+      {effectiveOpen ? (
+      <>
+      <div
+        ref={sidebarColRef}
+        id={SIDEBAR_COLUMN_ID}
+        style={
+          narrow
+            ? // Over the outlet, next to the rail, under popovers/modals/toasts
+              // (`z-popover` 1100 and up), no wider than the window minus the rail.
+              {
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                left: TYPE_RAIL_WIDTH,
+                width: sidebarW,
+                maxWidth: `calc(100vw - ${TYPE_RAIL_WIDTH}px)`,
+                zIndex: NARROW_OVERLAY_Z,
+              }
+            : { width: sidebarW, flexShrink: 0 }
+        }
+        className="flex"
+        data-testid="shell-sidebar-column"
+        data-overlay={narrow ? 'true' : undefined}
+      >
         <Sidebar
-          width={sidebarW}
+          width={narrow ? '100%' : sidebarW}
           cwdPath={cwdPath}
           projectName={projectName}
           headerLoading={headerLoading}
@@ -261,7 +388,9 @@ function MainShell({ projectName }: { projectName: string | null }) {
           unresolvedMentionCount={pageLinkCounts?.unresolvedMentionCount ?? 0}
         />
       </div>
-      <ResizeHandle onDrag={onSidebarDrag} />
+      {narrow ? null : <ResizeHandle onDrag={onSidebarDrag} />}
+      </>
+      ) : null}
 
       <Outlet />
 

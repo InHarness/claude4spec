@@ -781,7 +781,7 @@ describe('brief-tools — one tool per internal brief operation', () => {
     for (const op of briefOps) expect(onServer, op).toContain(op);
     // The other context types do not name it; the codebase_chat row does (2.1.151: it replaces `brief`).
     expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).toContain('brief-tools');
-    for (const ct of ['chat', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'patch', 'pages_reader'] as const) {
       expect(CONTEXT_TYPE_REGISTRY[ct].servers, ct).not.toContain('brief-tools');
     }
   });

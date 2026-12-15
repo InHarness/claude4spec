@@ -432,17 +432,18 @@ describe('skill-tools — load_skill_file', () => {
     expect(refused.isError).toBe(true);
     const refusal = JSON.parse((refused.content as Array<{ text: string }>)[0]!.text);
     expect(refusal.code).toBe('INVALID_ARGUMENT');
-    for (const legal of ['chat', 'codebase_chat', 'patch', 'ask']) expect(refusal.error).toContain(legal);
+    for (const legal of ['chat', 'codebase_chat', 'patch', 'pages_reader']) expect(refusal.error).toContain(legal);
 
     // 2.1.88 — "spoza rejestru typów kontekstu projektu": in a project whose registry
-    // is chat + ask, `brief` (a Host API value) is refused naming that registry, `ask` answers.
-    await mount(registry, { external: true, contextTypes: ['chat', 'ask'] });
+    // is chat + pages_reader, `brief` (a Host API value) is refused naming that registry,
+    // `pages_reader` answers.
+    await mount(registry, { external: true, contextTypes: ['chat', 'pages_reader'] });
     const outside = await client.callTool({ name: 'list_skills', arguments: { contextType: 'brief' } });
     expect(outside.isError).toBe(true);
     const outsideBody = JSON.parse((outside.content as Array<{ text: string }>)[0]!.text);
     expect(outsideBody.code).toBe('INVALID_ARGUMENT');
-    expect(outsideBody.error).toContain('expected one of chat, ask');
-    const inside = await client.callTool({ name: 'list_skills', arguments: { contextType: 'ask' } });
+    expect(outsideBody.error).toContain('expected one of chat, pages_reader');
+    const inside = await client.callTool({ name: 'list_skills', arguments: { contextType: 'pages_reader' } });
     expect(inside.isError).toBeFalsy();
   });
 
@@ -500,22 +501,20 @@ describe('skill-tools — load_skill_file', () => {
     };
     const refusal = refusalOf(resolver, 'breif');
     expect(refusal?.code).toBe('INVALID_ARGUMENT');
-    for (const legal of ['chat', 'codebase_chat', 'patch', 'ask']) expect(refusal?.message).toContain(legal);
+    for (const legal of ['chat', 'codebase_chat', 'patch', 'pages_reader']) expect(refusal?.message).toContain(legal);
 
     // 2.1.88: the legal values are the rows of THIS project's context-type
-    // registry. A project without `briefs` registers chat and ask only, so a
-    // Host API value it lacks (`brief`) is unknown there — refused, the message
-    // naming the registry's rows — while each of its own values answers.
-    // 2.1.103: `code-write` depends on `code-root`, so the project lacks both, and
-    // with them `brief_implementation` (M65 `hjyxv7m3`, M44 `k3gkrn09`).
-    const narrow = new SkillResolver(registry, tmp, contextTypesFor({ has: (c) => c !== 'briefs' && c !== 'code-root' && c !== 'code-write' }));
-    expect(narrow.contextTypes).toEqual(['chat', 'ask']);
+    // registry. A project with `pages` alone (a Skill project) registers chat and
+    // pages_reader only (2.1.176), so a Host API value it lacks (`brief`) is unknown
+    // there — refused, the message naming the registry's rows — while each of its
+    // own values answers.
+    const narrow = new SkillResolver(registry, tmp, contextTypesFor(new Set(['pages'])));
+    expect(narrow.contextTypes).toEqual(['chat', 'pages_reader']);
     const outside = refusalOf(narrow, 'brief');
     expect(outside?.code).toBe('INVALID_ARGUMENT');
-    expect(outside?.message).toContain('expected one of chat, ask');
-    for (const value of narrow.contextTypes) {
-      expect(listSkills(narrow, value).listing.map((r) => r.slug), value).toEqual(['ui-view-mockup-generator']);
-    }
+    expect(outside?.message).toContain('expected one of chat, pages_reader');
+    expect(listSkills(narrow, 'chat').listing.map((r) => r.slug)).toEqual(['ui-view-mockup-generator']);
+    expect(refusalOf(narrow, 'pages_reader')).toBeUndefined();
     // Omitted: the whole registry, in that project too.
     expect(listSkills(narrow).listing.map((r) => r.slug)).toEqual(['ui-view-mockup-generator']);
 

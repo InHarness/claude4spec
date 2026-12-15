@@ -227,7 +227,7 @@ describe('2.3.0 — code_reader in ContextType', () => {
     expect(release.migrations).toBeUndefined();
     const set = (v: string) => [...HOST_API_RELEASES.find((r) => r.version === v)!.contextTypes];
     expect(set('2.2.0')).toEqual(['chat', 'brief', 'patch', 'ask']);
-    expect(set('2.3.0')).toEqual(['chat', 'patch', 'ask', 'code_reader', 'codebase_chat']);
+    expect(set('2.3.0')).toEqual(['chat', 'patch', 'pages_reader', 'code_reader', 'codebase_chat']);
     expect(set('2.3.0')).not.toContain('brief');
   });
 

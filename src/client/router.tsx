@@ -49,7 +49,7 @@ import { WelcomePage } from './components/onboarding/WelcomePage.js';
 import { CreateProjectPage } from './components/CreateProjectPage.js';
 import { SettingsPage } from './components/settings/SettingsPage.js';
 import { WorkspaceSettingsPage } from './components/settings/WorkspaceSettingsPage.js';
-import { useBaseRootId, useConfig, useHasBriefs, useHasPages, useHasWorkflow, useRoots } from './hooks/useConfig.js';
+import { useBaseRootId, useConfig, useHasBriefs, useHasPages, useHasPlans, useHasWorkflow, useRoots } from './hooks/useConfig.js';
 import { EditorBridgeProvider } from './tiptap/EditorContext.js';
 import { usePageViewStore } from './state/pageView.js';
 import { usePersistLastPageOnOpen } from './hooks/useLastPage.js';
@@ -792,7 +792,13 @@ function ReleaseDetailRoute() {
   );
 }
 
+/**
+ * 2.1.176 (M10 `sr593wes`) — the plans list and plan page exist only in a
+ * project with the capability `plans`; elsewhere their URLs are the ordinary
+ * not-found (`useHasPlans`).
+ */
 function PlansIndexRoute() {
+  if (!useHasPlans()) return <RouteNotFound />;
   return (
     <RoutePane>
       <PlansListPage />
@@ -882,6 +888,7 @@ function SettingsRoute() {
 }
 
 function PlanRoute() {
+  const hasPlans = useHasPlans();
   const { planPath } = useParams({ from: '/plans/$planPath' });
   // A plan's `<section_ref>` resolves into the BASE page root (0.2.101: by flag,
   // not by the literal `pages`). Null while the config loads — the bridge below
@@ -900,6 +907,7 @@ function PlanRoute() {
     }),
     [navigate, baseRootId]
   );
+  if (!hasPlans) return <RouteNotFound />;
   return (
     <main
       className="flex-1 flex flex-col min-w-0 h-full"

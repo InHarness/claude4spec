@@ -28,7 +28,7 @@ import type { WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import type { WorkflowDescription, WorkflowDescriptionNode } from './description.js';
 import { nodeFieldsAt } from './graph-walk.js';
-import { agentThreadOpening, engineAnswerBlock, MAX_NUDGES, startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
+import { agentThreadOpening, engineAnswerBlock, MAX_NUDGES, startWorkflowRun, SUBMIT_RESULT_INSTRUCTION, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
 import { contextAgentSubthreadOpening } from './node-types.js';
 import { PendingWorkflowResults } from './role-results.js';
 import { newWorkflowRunFile, readWorkflowRunFile } from './run-file.js';
@@ -327,6 +327,55 @@ describe('the result (M66 4wjznbrz)', () => {
     expect(opened()).toHaveLength(2);
     for (const t of opened()) expect(t.prompt).toContain(block);
     expect(runFile().decisions).toEqual([expect.objectContaining({ reason: 'role-question', answer: 'M66 only.' })]);
+  });
+});
+
+describe('2.1.176: the first message and a value with a posture pinned to plan mode (M66 4wjznbrz, surkms5e; M72 0n2vkgtm)', () => {
+  it('[ac:ac-pierwsza-wiadomosc-podwatku-workflow] the first message of every sub-thread carries the fixed instruction of the result through submit_result', async () => {
+    const started = await startNew(oneAgent({ contextType: 'pages_reader' }), (_n, _input, threadId) => submit(threadId, 'finished', { summary: 's' }));
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    expect(SUBMIT_RESULT_INSTRUCTION).toContain('submit_result');
+    expect(SUBMIT_RESULT_INSTRUCTION).toContain('validate_result');
+    expect(SUBMIT_RESULT_INSTRUCTION).toMatch(/ask your question/);
+    expect(SUBMIT_RESULT_INSTRUCTION).toMatch(/prose/);
+    expect(opened()).toHaveLength(1);
+    expect(opened()[0]!.prompt).toContain(SUBMIT_RESULT_INSTRUCTION);
+    expect(opened()[0]!.thread).toMatchObject({ contextType: 'pages_reader' });
+    // The node of a pinned posture gives no planMode: the row decides it.
+    expect(opened()[0]!.thread).not.toHaveProperty('planMode');
+  });
+
+  it('[ac:ac-instancja-wezla-context-agent-w-warto] a file changed by a pages_reader instance is `waiting: unclear-state`', async () => {
+    const started = await startNew(oneAgent({ contextType: 'pages_reader' }), (_n, _input, threadId) => {
+      fs.writeFileSync(path.join(dir, 'a.ts'), 'export const a = 2;\n');
+      submit(threadId, 'finished');
+    });
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'unclear-state' });
+    const file = runFile();
+    expect(file.waiting).toMatchObject({ at: 'work', reason: 'unclear-state' });
+    expect(file.waiting!.question).toContain('a.ts');
+  });
+
+  it('[ac:ac-instancja-wezla-context-agent-wznowio] a pages_reader instance resumed after role-question starts in a fresh sub-thread', async () => {
+    const first = await startNew(oneAgent({ contextType: 'pages_reader' }), () => ({ question: 'Which page do I read?' }));
+    await expect(first.run).resolves.toEqual({ state: 'waiting', reason: 'role-question' });
+    const before = opened().map((t) => t.thread);
+    turns = [];
+
+    const resumed = await startWorkflowRun(
+      project(oneAgent({ contextType: 'pages_reader' })),
+      { kind: 'resume', id: RUN_ID, answer: 'The M66 page.' },
+      deps((_n, _input, threadId) => submit(threadId, 'finished', { summary: 'ok' })),
+    );
+    await expect(resumed.run).resolves.toEqual({ state: 'done' });
+
+    expect(before).toHaveLength(1);
+    expect(turns).toHaveLength(1);
+    // A new sub-thread is opened (no `threadId` of the earlier one), with the answer in its prompt.
+    expect(opened()).toHaveLength(1);
+    expect(opened()[0]!.thread).toMatchObject({ contextType: 'pages_reader', workflowStepPin: { node: 'work', path: 'work' } });
+    expect(opened()[0]!.prompt).toContain(engineAnswerBlock('Which page do I read?', 'The M66 page.'));
+    expect(runFile().nodes.work).toMatchObject({ status: 'done', result: { status: 'finished', summary: 'ok' } });
   });
 });
 

@@ -8,6 +8,9 @@ import { batchToolBlocks } from '@inharness-ai/agent-chat';
 import { CHAT_MIN_WIDTH, CONVERSATIONS_TAB, useChatStore, configToThinking, type ChatModel, type ChatThinking } from '../state/chat.js';
 import { usePersistedState, projectKey } from '../state/persisted.js';
 import { ResizeHandle } from '../components/ResizeHandle.js';
+import { NARROW_OVERLAY_Z, useNarrowWindow } from '../hooks/useNarrowWindow.js';
+import { CHAT_EDGE_WIDTH } from '../components/ChatEdgeAffordance.js';
+import { TYPE_RAIL_WIDTH } from '../components/workspace/TypeRail.js';
 import { useChat, holdEndingLabel } from './useChat.js';
 import { useThreadListContext } from './ThreadListContext.js';
 import { BlockRenderer, QueuedMessageBubble } from './BlockRenderer.js';
@@ -102,6 +105,7 @@ function lastTurnReadingStart(
 }
 
 export function ChatOverlay() {
+  const narrow = useNarrowWindow();
   const chatOpen = useChatStore((s) => s.chatOpen);
   const chatWidth = useChatStore((s) => s.chatWidth);
   const chatThreadId = useChatStore((s) => s.chatThreadId);
@@ -733,9 +737,18 @@ export function ChatOverlay() {
     <div
       ref={rootRef}
       className="h-full flex"
-      style={{ width: chatWidth, minWidth: CHAT_MIN_WIDTH, maxWidth: '50vw', flexShrink: 0 }}
+      data-testid="chat-overlay-frame"
+      data-narrow={narrow ? 'true' : undefined}
+      style={
+        narrow
+          ? // M50 `8h2a734u` („Wąskie okno”): over the outlet, the whole width
+            // between the rail and `<ChatEdgeAffordance />`; no resize handle,
+            // the remembered width (`c4s:shell:chat-overlay-width`) untouched.
+            { position: 'absolute', top: 0, bottom: 0, left: TYPE_RAIL_WIDTH, right: CHAT_EDGE_WIDTH, zIndex: NARROW_OVERLAY_Z }
+          : { width: chatWidth, minWidth: CHAT_MIN_WIDTH, maxWidth: '50vw', flexShrink: 0 }
+      }
     >
-      <ResizeHandle onDrag={onResizeDrag} />
+      {narrow ? null : <ResizeHandle onDrag={onResizeDrag} />}
       <aside
         // 2.1.88 (M53 `64xb1u7b`): the panel's chrome variant is the row's `Powłoka`;
         // `overlay` (M53 `9fg6yjcp`) for a value the shell does not know.
@@ -973,7 +986,7 @@ export function ChatOverlay() {
         {pendingUserInputs.length === 0 && !isChildThread && (
         <div className="p-2.5 relative" style={{ borderTop: '1px solid var(--c-hair)' }}>
           {/* 2.1.88 (M53 `64xb1u7b`): one bar, from the row's `Wątek` column — none for
-              `Wątek: —` (e.g. `ask`), for a value the shell does not know, or a thread
+              `Wątek: —` (e.g. `pages_reader`), for a value the shell does not know, or a thread
               without the artifact. */}
           {malformedBriefContext && (
             <div

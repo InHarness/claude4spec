@@ -67,4 +67,5 @@ export const BRIEF_IMPLEMENTATION_ROW: ContextTypeRow = {
   // in the description (M65 `zz8f1kjj`); a skill would repeat them in a second place.
   bindingSkill: { kind: 'none', reason: "the node's prompt in the description carries its instructions; a skill would repeat them in a second place" },
   threadArtifact: null,
+  threadAnchoring: null,
 };

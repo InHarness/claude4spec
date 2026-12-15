@@ -61,7 +61,7 @@ const thread: ChatThreadMeta = {
   contextSize: null,
   planPath: null,
   hasSystemPrompt: false,
-  contextType: 'ask',
+  contextType: 'pages_reader',
   briefPath: null,
   patchPath: null,
   parentThreadId: null,

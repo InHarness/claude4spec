@@ -9,13 +9,13 @@
  * the read server (M52 `hdkx97wq`): reading skills is needed wherever the agent
  * sees them — all four context types, unconditionally — writing only where the
  * turn may change the project. Mounting is per server, so a write tool on the
- * read server would reach `brief` and `ask` with it.
+ * read server would reach `pages_reader` (2.1.176, formerly `ask`) with it.
  *
  * ## Where it is mounted
  *
  * `chat` and `patch`, never `brief` (the brief bubble writes a release note, not
- * agent instructions) nor `ask` (a consultation answers, it does not write the
- * project — M11 `6exnmup9`). The gate is the context-type registry's DECLARED
+ * agent instructions) nor `pages_reader` (a consultation answers, it does not
+ * write the project). The gate is the context-type registry's DECLARED
  * column `specSkillTools` (M44 `3f5ej79s`): a new context type does not inherit
  * it. The operation's `opClass: 'write'` additionally keeps it out of every
  * profile that admits no writes. Not on the external surface: the row's `mcp`

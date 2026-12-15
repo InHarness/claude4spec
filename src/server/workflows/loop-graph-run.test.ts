@@ -2,7 +2,7 @@
  * 2.1.129 — M66 (Workflow Runs), through the public entry of the loop
  * (`startWorkflowRun`) over a small description:
  *
- *  - `g7e2ozoz`: a failed commit `waiting` gives `waiting: unclear-state` with
+ *  - `g7e2ozoz`: a failed stop commit of a `waiting` gives `waiting: unclear-state` with
  *    the error and the original question, written and committed once more —
  *    exactly one retry; a second failure is only logged and the run stays in
  *    `waiting: unclear-state`. The working layer goes back to the tree after
@@ -23,7 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { projectlessGit } from '../services/git.js';
 import type { OpenThreadAndRunTurnInput } from '../services/server-turn.js';
-import { STEP_CLOSE, STEP_WAITING, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile } from '../../shared/workflow-runs.js';
+import { STEP_CLOSE, STOP_INTERRUPTED, STOP_WAITING, TRAILER_STEP, TRAILER_STOP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
 import { takeTreeSnapshot } from './posture.js';
@@ -181,7 +181,7 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-describe('a failed commit `waiting` (M66 g7e2ozoz)', () => {
+describe('a failed stop commit of a `waiting` (M66 g7e2ozoz)', () => {
   it('gives `waiting: unclear-state` with the error and the original question, committed by exactly one retry; the working layer goes back to the tree', async () => {
     const commits = failingCommits(1);
     const started = await startWorkflowRun(project(WAIT_DESCRIPTION), { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT }, deps({ git: commits.git }));
@@ -189,11 +189,13 @@ describe('a failed commit `waiting` (M66 g7e2ozoz)', () => {
 
     // The first commit failed, the one retry went in.
     expect(commits.calls()).toBe(2);
-    expect(logs.some((m) => m.includes('the commit of waiting failed: index.lock exists (attempt 1)'))).toBe(true);
+    expect(logs.some((m) => m.includes('the stop commit of the waiting failed: index.lock exists (attempt 1)'))).toBe(true);
     expect(logs.some((m) => m.includes('failed again'))).toBe(false);
 
-    // The commit `waiting` carries `unclear-state`, its question the error and the original question.
-    expect(gitIn('log', '-1', '--format=%B')).toContain(`${TRAILER_STEP}: ${STEP_WAITING}`);
+    // The stop commit carries `unclear-state`, its question the error and the original question.
+    expect(gitIn('log', '-1', '--format=%s').trim()).toBe('Zatrzymanie: unclear-state w ask');
+    expect(gitIn('log', '-1', '--format=%B')).toContain(`${TRAILER_STEP}: ask`);
+    expect(gitIn('log', '-1', '--format=%B')).toContain(`${TRAILER_STOP}: ${STOP_WAITING}`);
     expect(gitIn('log', '-1', '--format=%B')).toContain(`${TRAILER_WORKFLOW_RUN}: ${RUN_ID}`);
     const committed = committedRunFile();
     expect(committed.waiting).toMatchObject({ at: 'ask', reason: 'unclear-state' });
@@ -216,7 +218,7 @@ describe('a failed commit `waiting` (M66 g7e2ozoz)', () => {
     await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'unclear-state' });
 
     expect(commits.calls()).toBe(2);
-    expect(logs.some((m) => m.includes('the commit of waiting failed again: index.lock exists (attempt 2)'))).toBe(true);
+    expect(logs.some((m) => m.includes('the stop commit of the waiting failed again: index.lock exists (attempt 2)'))).toBe(true);
     expect(gitIn('rev-parse', 'HEAD').trim()).toBe(head);
 
     const working = readWorkflowRunFile(runsRoot(), RUN_ID)!;
@@ -366,8 +368,16 @@ describe('resume on the same machine after a restart of the server (M66 surkms5e
     await expect(first.run).resolves.toMatchObject({ state: 'interrupted', stopped: 'stop' });
     expect(turns).toHaveLength(1);
     expect((await first.report).outcome).toBe('partial');
-    // The commit of `save` went in; the run did not close.
-    expect(gitIn('log', '-1', '--format=%B')).toContain(`${TRAILER_STEP}: save`);
+    // The commit of `save` went in, then the stop commit at the cursor (M66 vig1wpm2): the cursor moved on to
+    // `done` after `save`'s commit, so the durable layer of the run file differs from HEAD and the stop commit
+    // always goes in; the run did not close.
+    const head = gitIn('log', '-1', '--format=%B');
+    expect(head).toContain(`${TRAILER_STOP}: ${STOP_INTERRUPTED}`);
+    expect(head).toContain(`${TRAILER_STEP}: done`);
+    expect(head).not.toMatch(/^run /);
+    const beforeHead = gitIn('log', '-1', '--skip=1', '--format=%B');
+    expect(beforeHead).toContain(`${TRAILER_STEP}: save`);
+    expect(beforeHead).not.toContain(`${TRAILER_STOP}:`);
     const stoppedFile = readWorkflowRunFile(runsRoot(), RUN_ID)!;
     expect(stoppedFile.done).toBe(false);
     expect(stoppedFile.cursor).toBe('done');

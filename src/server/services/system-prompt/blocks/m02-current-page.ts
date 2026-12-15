@@ -45,8 +45,9 @@ const hasCurrentPage = (c: {
   currentPageRootKind?: string;
 }): boolean =>
   // 0.1.79: `ask` (peer-consult) emits no `<current_*>` page block — it explores
-  // the peer's spec headlessly, with no "current page" anchor.
-  c.contextType !== 'ask' &&
+  // the peer's spec headlessly, with no "current page" anchor. 2.1.176 (M02
+  // `6exnmup9`): the value is `pages_reader`, the retired `ask` without an alias.
+  c.contextType !== 'pages_reader' &&
   c.currentPagePath !== null &&
   c.currentPagePath !== '' &&
   // 2.1.9 (`cg80qj0e`): only a page of a root of kind `pages`. An open file of a

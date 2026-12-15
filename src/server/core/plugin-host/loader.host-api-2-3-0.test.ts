@@ -17,15 +17,18 @@ import type { ChatContextType } from '../../../shared/entities.js';
  * SkillRegistry and the M37 resolver.
  *
  * 2.1.151 (M33 `rr72s1tg`) — inside the baseline the 2.3.0 set is `chat`,
- * `patch`, `ask`, `code_reader`, `codebase_chat`: `codebase_chat` (the code chat,
+ * `patch`, `pages_reader`, `code_reader`, `codebase_chat`: `codebase_chat` (the code chat,
  * M74) joins it and `brief` leaves it. The project registry passed to the
  * resolver here has the rows of both a spec project and a Codebase project, so
  * every value of both sets is a turn that exists.
+ *
+ * 2.1.176 (M33 `adfgortd`) — inside the baseline `ask` of the 2.3.0 set is
+ * renamed `pages_reader`, without an alias; the 2.2.0 set keeps `ask`.
  */
 
 const CODEBASE_CHAT = 'codebase_chat' as ChatContextType;
 const CODE_READER = 'code_reader' as ChatContextType;
-const PROJECT_REGISTRY = ['chat', 'patch', 'ask', CODE_READER, CODEBASE_CHAT] as ChatContextType[];
+const PROJECT_REGISTRY: ChatContextType[] = ['chat', 'patch', 'pages_reader', CODE_READER, CODEBASE_CHAT];
 
 const contextual = (slug: string, contextTypes?: string[]) => ({
   slug,
@@ -80,13 +83,15 @@ describe('M33 — Host API 2.3.0: code_reader, codebase_chat and the declared ve
     expect(listedIn(CODEBASE_CHAT)).not.toContain('open-22');
     expect(listedIn(CODE_READER)).not.toContain('open-22');
     // …while it is listed in every value of its own set the project has a row for.
-    for (const ct of ['chat', 'patch', 'ask'] as const) expect(listedIn(ct), ct).toContain('open-22');
+    for (const ct of ['chat', 'patch'] as const) expect(listedIn(ct), ct).toContain('open-22');
+    // `ask` of the 2.2.0 set is not a registry value any more (renamed `pages_reader`, no alias).
+    expect(listedIn('pages_reader')).not.toContain('open-22');
   });
 
   it('[ac:ac-skill-pluginu-z-hostapiversion-2-3-0] a ^2.3.0 plugin skill with no contextTypes is listed in the codebase_chat conversation', async () => {
     const { records, skills, listedIn } = await load({ 'pkg-23': pkg('@acme/p23', '^2.3.0', [contextual('open-23')]) });
     expect(records.map((r) => r.status)).toEqual(['loaded']);
-    expect(skills.list().find((m) => m.slug === 'open-23')!.contextTypes).toEqual(['chat', 'patch', 'ask', 'code_reader', 'codebase_chat']);
+    expect(skills.list().find((m) => m.slug === 'open-23')!.contextTypes).toEqual(['chat', 'patch', 'pages_reader', 'code_reader', 'codebase_chat']);
     expect(listedIn(CODEBASE_CHAT)).toContain('open-23');
   });
 

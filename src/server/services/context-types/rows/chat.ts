@@ -35,4 +35,6 @@ export const CHAT_ROW: ContextTypeRow = {
   // `Wiążący skill: styl pisania projektu` (2.1.121, M05 `iatop5pj`).
   bindingSkill: { kind: 'writing-style' },
   threadArtifact: 'plan_path',
+  // L15 `6jkqb2h4` (2.1.176): optional — plan_path is NULL until the thread has a plan (`chat-thread`).
+  threadAnchoring: 'optional',
 };

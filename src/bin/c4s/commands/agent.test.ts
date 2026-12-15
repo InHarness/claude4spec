@@ -46,7 +46,7 @@ describe('c4s agent --plan — local validation', () => {
     });
   });
 
-  it.each(['brief', 'ask', 'patch'])(
+  it.each(['brief', 'pages_reader', 'patch'])(
     '[ac:ac-plan-razem-z-ct-innym-niz-chat-konczy] --plan with --ct %s → INVALID_ARGS',
     async (ct) => {
       await expect(run(['agent', 'msg', '--plan', 'p.md', '--ct', ct])).rejects.toMatchObject({
@@ -98,7 +98,7 @@ describe('c4s agent --patch — local validation', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it.each([[[]], [['--ct', 'chat']], [['--ct', 'brief']], [['--ct', 'ask']]])(
+  it.each([[[]], [['--ct', 'chat']], [['--ct', 'brief']], [['--ct', 'pages_reader']]])(
     '[ac:ac-patch-bez-ct-patch-konczy-sie-invalid] --patch with %o (not --ct patch) → INVALID_ARGS, fix: pass --ct patch',
     async (extra) => {
       const fetchSpy = noFetch();
@@ -234,7 +234,7 @@ describe('c4s agent --ct — any value of the project registry (2.1.88)', () => 
   }
 
   it('[ac:ac-c4s-agent-msg-ct-brief-w-projekcie-sp] `c4s agent "<msg>" --ct brief` ends with INVALID_ARGS in every project — `brief` is in no registry; no request', async () => {
-    const calls = stubPeer(['chat', 'ask', 'codebase_chat']);
+    const calls = stubPeer(['chat', 'pages_reader', 'codebase_chat']);
     await expect(run(['agent', 'msg', '--ct', 'brief', ...SERVER])).rejects.toMatchObject({
       code: 'INVALID_ARGS',
       hint: expect.stringMatching(/c4s create-brief/),
@@ -251,7 +251,7 @@ describe('c4s agent --ct — any value of the project registry (2.1.88)', () => 
     [['--ct', 'brief', '--spec', 'shop-spec', '--to', 'r2', '--roots', 'docs']],
     [['--brief', 'b.md', '--suffix', 's']],
   ])('[ac:ac-create-mode-ct-brief-source-spoza] `c4s agent` with the brief origin flags %o → INVALID_ARGS before any request', async (extra) => {
-    const calls = stubPeer(['chat', 'ask', 'codebase_chat']);
+    const calls = stubPeer(['chat', 'pages_reader', 'codebase_chat']);
     await expect(run(['agent', 'msg', ...extra, ...SERVER])).rejects.toMatchObject({
       code: 'INVALID_ARGS',
       hint: 'create the brief with c4s create-brief, then pass --brief <briefPath>',
@@ -277,7 +277,7 @@ describe('c4s agent --ct — any value of the project registry (2.1.88)', () => 
     expect(calls.some((c) => /\/api\/projects\/peer\/artifacts\/brief\/drift\.md\/threads$/.test(c.url))).toBe(true);
   });
 
-  it.each([['brief'], ['chat'], ['ask'], ['code_reader']])(
+  it.each([['brief'], ['chat'], ['pages_reader'], ['code_reader']])(
     '[ac:ac-c4s-agent-msg-brief-path-razem-z-ct-i] `--brief <path>` with `--ct %s` (not the default value) → INVALID_ARGS, no request',
     async (ct) => {
       const calls = stubPeer(['codebase_chat']);
@@ -303,12 +303,20 @@ describe('c4s agent --ct — any value of the project registry (2.1.88)', () => 
   });
 
   it('[entity:cli-command/agent] `--ct <value>` reaches the create-thread route with that value — no closed list in the command', async () => {
-    const calls = stubPeer(['chat', 'ask', 'review']);
+    const calls = stubPeer(['chat', 'pages_reader', 'review']);
     await run(['agent', 'msg', '--ct', 'review', ...SERVER]);
     expect(calls.find((c) => c.url.endsWith('/threads'))?.body).toEqual({ context_type: 'review' });
-    // `--ct ask` opens an `ask` thread directly — not through the consultation entry.
-    await run(['agent', 'msg', '--ct', 'ask', ...SERVER]);
+    // `--ct pages_reader` opens a `pages_reader` thread directly — not through the consultation entry.
+    await run(['agent', 'msg', '--ct', 'pages_reader', ...SERVER]);
+    expect(calls.filter((c) => c.url.endsWith('/threads')).at(-1)?.body).toEqual({ context_type: 'pages_reader' });
+  });
+
+  it('[entity:cli-command/agent] `--ct ask` (withdrawn, no alias) against a registry without `ask` → the server refuses POST /threads (400 VALIDATION), INVALID_ARGS, and no turn runs', async () => {
+    const calls = stubPeer(['chat', 'patch', 'pages_reader']);
+    await expect(run(['agent', 'msg', '--ct', 'ask', ...SERVER])).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    // The command holds no closed list: the value reached the create-thread route, which refused it.
     expect(calls.filter((c) => c.url.endsWith('/threads')).at(-1)?.body).toEqual({ context_type: 'ask' });
+    expect(calls.some((c) => c.url.endsWith('/ask'))).toBe(false);
   });
 
   it('[entity:cli-command/agent] without --ct the project picks its `Wejście: domyślny` value', async () => {
@@ -318,7 +326,7 @@ describe('c4s agent --ct — any value of the project registry (2.1.88)', () => 
   });
 
   it('[entity:cli-command/agent] `--ct` outside the project registry → INVALID_ARGS, and no turn runs', async () => {
-    const calls = stubPeer(['chat', 'ask']);
+    const calls = stubPeer(['chat', 'pages_reader']);
     await expect(run(['agent', 'msg', '--ct', 'bogus', ...SERVER])).rejects.toMatchObject({ code: 'INVALID_ARGS' });
     expect(calls.some((c) => c.url.endsWith('/ask'))).toBe(false);
   });
@@ -359,7 +367,7 @@ describe('c4s agent — the default value and --plan in a project without plans 
   it('[entity:cli-command/agent] `--plan` with a `--ct` other than the default value → INVALID_ARGS, also a value of a project without plans', async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
-    for (const ct of ['code_reader', 'ask']) {
+    for (const ct of ['code_reader', 'pages_reader']) {
       await expect(run(['agent', 'msg', '--plan', 'p.md', '--ct', ct])).rejects.toMatchObject({
         code: 'INVALID_ARGS',
         message: expect.stringMatching(new RegExp(`default value.*--ct ${ct} does not go with it`)),

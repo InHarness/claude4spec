@@ -22,6 +22,11 @@ import { ShadowCodeFileEntry, ShadowFileDiffEntry } from '../release/ShadowFileD
 import { ShadowPlanFileGroups } from '../release/ShadowPlanFileGroups.js';
 import { ShadowArtifactFileGroups } from '../release/ShadowArtifactFileGroups.js';
 import { ShadowRepoRootContext } from './shadow-repo-context.js';
+import {
+  INTERRUPTED_LABEL,
+  STOPPED_AT_TIME_LIMIT_LABEL,
+  STOPPED_ON_CANCEL_LABEL,
+} from '../workspace-runs/remote-runs-shared.js';
 
 /** The states of the screen (ui-view `workspace-shadows` → `states`). */
 export const SHADOW_NONE_MESSAGE = 'No shadows to compare.';
@@ -158,6 +163,28 @@ export function acceptBlockedReason(diff: ShadowDiffResponse): string | null {
   if (diff.touchesReleases) reasons.push('The shadow changes release files.');
   if ((diff.releaseProjects ?? []).length === 0) reasons.push(NO_RELEASE_PROJECT_REASON);
   return reasons.length > 0 ? reasons.join('\n') : null;
+}
+
+/** 2.1.176 — the badge of a Remote Run stopped on a question of its workflow run. */
+export const RUN_STATE_WAITING_LABEL = 'waiting';
+
+/**
+ * 2.1.176 (ui-view `workspace-shadows` → „Nagłówek”, M56 `7mnfazxx`): the
+ * badge of the Remote Run's state beside the plan line, labelled as in the
+ * row of `workspace-runs` — „waiting” at `runState = waiting`; at
+ * `runState = interrupted` by `stopSignal`: „Stopped at time limit”
+ * (`deadline`), „Stopped on cancel” (`cancel`), „Interrupted” (none).
+ * `null` — no badge — at `runState = done` and without `runState`. The
+ * state never touches Accept or Reject.
+ */
+export function runStateBadgeLabel(diff: Pick<ShadowDiffResponse, 'runState' | 'stopSignal'>): string | null {
+  if (diff.runState === 'waiting') return RUN_STATE_WAITING_LABEL;
+  if (diff.runState === 'interrupted') {
+    if (diff.stopSignal === 'deadline') return STOPPED_AT_TIME_LIMIT_LABEL;
+    if (diff.stopSignal === 'cancel') return STOPPED_ON_CANCEL_LABEL;
+    return INTERRUPTED_LABEL;
+  }
+  return null;
 }
 
 /** The hint of an active Accept: „Creates a release in: {project names}”. */
@@ -640,6 +667,7 @@ function ShadowDiffView({
   const blocked = acceptBlockedReason(diff);
   const rejectBlocked = rejectBlockedReason(diff);
   const acceptHint = blocked ?? acceptActiveHint(diff);
+  const runStateBadge = runStateBadgeLabel(diff);
   return (
     <div className="space-y-4">
       <div className="space-y-1" data-shadow-header>
@@ -709,6 +737,16 @@ function ShadowDiffView({
               >
                 {diff.plan.path}
               </a>
+            </span>
+          )}
+          {/* 2.1.176: the Remote Run's state — only when it is present and not `done`. */}
+          {runStateBadge !== null && (
+            <span
+              className="rounded px-1.5 py-0.5 text-[11.5px] font-sans"
+              style={{ background: 'var(--c-card)', border: '1px solid var(--c-hair-strong)', color: 'var(--c-ink)' }}
+              data-shadow-run-state={diff.runState}
+            >
+              {runStateBadge}
             </span>
           )}
         </div>

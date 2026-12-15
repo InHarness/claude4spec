@@ -63,7 +63,7 @@ import type { DeletedEntityPayloads, DeltaRoots, TwoStateDelta } from './git-two
 import { DomainError } from './tags.js';
 import { isPathWithin } from '../workspace/registry.js';
 import { homeRunsDir } from '../workspace/home-workspace.js';
-import { RUN_RECORD_FILE } from '../runs/run-read.js';
+import { RUN_RECORD_FILE, viewOf } from '../runs/run-read.js';
 import { runIdOfShadow } from '../runs/run-record-proposals.js';
 import { readRemoteRunTask } from '../runs/remote-run-registry.js';
 import { isPlanArtifactKind } from '../../shared/runs.js';
@@ -260,6 +260,44 @@ function recordTask(text: string | null): NonNullable<ReturnType<typeof readRemo
     return readRemoteRunTask((record as { task?: unknown }).task);
   } catch {
     return null;
+  }
+}
+
+/** The states of the workflow run at the loop's exit the comparison reports (dto `shadow-diff-response` `runState`). */
+const SHADOW_RUN_STATES: ReadonlySet<string> = new Set(['waiting', 'interrupted', 'done']);
+/** The stop signals the comparison reports (dto `shadow-diff-response` `stopSignal`). */
+const SHADOW_STOP_SIGNALS: ReadonlySet<string> = new Set(['deadline', 'cancel']);
+
+/**
+ * 2.1.176 (M56 `7mnfazxx`, M55 `j8svkkoq`): the state of the Remote Run's
+ * workflow run read off its record `text` in the shadow tip, by THE reading
+ * rule of a Run record (`viewOf`, as `get_run` answers from a record):
+ * `runState` — the handoff's state at the loop's exit (`waiting`,
+ * `interrupted`, `done`), only when the record carries a handoff giving one;
+ * `stopSignal` — `deadline` or `cancel`, only when the record carries it. A
+ * missing or unreadable record gives neither — never an error.
+ * ASSUMPTION:dev-5601 — a value outside the DTO's union is left out, not reported verbatim.
+ */
+function recordRunState(text: string | null): {
+  runState?: NonNullable<ShadowDiffResponse['runState']>;
+  stopSignal?: NonNullable<ShadowDiffResponse['stopSignal']>;
+} {
+  if (text === null) return {};
+  try {
+    const record = JSON.parse(text) as unknown;
+    if (record === null || typeof record !== 'object' || Array.isArray(record)) return {};
+    const view = viewOf('', 'record', record as Record<string, unknown>, 'finished');
+    const out: ReturnType<typeof recordRunState> = {};
+    const runState = view.handoff?.runState;
+    if (runState !== undefined && SHADOW_RUN_STATES.has(runState)) {
+      out.runState = runState as NonNullable<ShadowDiffResponse['runState']>;
+    }
+    if (view.stopSignal !== undefined && SHADOW_STOP_SIGNALS.has(view.stopSignal)) {
+      out.stopSignal = view.stopSignal as NonNullable<ShadowDiffResponse['stopSignal']>;
+    }
+    return out;
+  } catch {
+    return {};
   }
 }
 
@@ -574,6 +612,10 @@ export interface ShadowContentFlags {
   touchedProjectIds: string[];
   /** The entry plan of the Remote Run (`plan`, M56 `1kvkuthm`), `null` without one. */
   plan: { projectId: string; path: string } | null;
+  /** 2.1.176 (M56 `7mnfazxx`): the workflow run's state off the record's handoff; absent without one. */
+  runState?: NonNullable<ShadowDiffResponse['runState']>;
+  /** 2.1.176 (M56 `7mnfazxx`): the record's stop signal; absent when none went. */
+  stopSignal?: NonNullable<ShadowDiffResponse['stopSignal']>;
 }
 
 /**
@@ -642,6 +684,8 @@ export async function shadowContentFlags(
     releaseProjects,
     touchedProjectIds: scope.projects.filter((p) => touched.has(p.projectId)).map((p) => p.projectId),
     plan,
+    // 2.1.176 (M56 `7mnfazxx`): from the same record in the tip as the entry plan.
+    ...recordRunState(record),
   };
 }
 
@@ -774,13 +818,15 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
     }
   }
 
-  const { outsideProjectFiles, touchesReleases, planFiles, artifactFiles, releaseProjects, plan } = flags;
+  const { outsideProjectFiles, touchesReleases, planFiles, artifactFiles, releaseProjects, plan, runState, stopSignal } = flags;
   return {
     mode,
     shadow: { id: shadow.id, tipSha },
     ...(shadow.supersededBy ? { supersededBy: shadow.supersededBy } : {}),
     ...(!shadow.supersededBy && shadow.rejectSet ? { rejectSet: shadow.rejectSet } : {}),
     ...(plan ? { plan } : {}),
+    ...(runState ? { runState } : {}),
+    ...(stopSignal ? { stopSignal } : {}),
     planFiles,
     artifactFiles,
     head: { sha: headSha },

@@ -123,13 +123,14 @@ export const artifactRegistry: Readonly<Record<ArtifactRootKind, ArtifactRegistr
 /**
  * 2.1.121 (M36 `z89ez33c`, `ff7ootuy`) — M36 exists in every project type and
  * requires nothing; each registry entry is gated by the capability it really
- * uses. `plans` and `patches` by `pages`, `briefs` by `briefs`. An entry whose
+ * uses. `plans` by `plans` (2.1.176, `ff7ootuy`), `patches` by `pages`, `briefs`
+ * by `briefs`. An entry whose
  * capability the project lacks is absent: no thread gets its column, and the
  * `:kind` of the `/api/artifacts/:kind/...` family answers
  * `404 UNKNOWN_ARTIFACT_KIND` for it, like a kind outside the registry.
  */
 export const ARTIFACT_ENTRY_REQUIRES: Readonly<Record<ArtifactRootKind, string>> = {
-  plans: 'pages',
+  plans: 'plans',
   patches: 'pages',
   briefs: 'briefs',
 };

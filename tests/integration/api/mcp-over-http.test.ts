@@ -87,7 +87,7 @@ describe('MCP over HTTP', () => {
 
   describe('the profile is the hard gate on this channel too', () => {
     it('withholds every write from `ask`, and they are not callable by name', async () => {
-      const client = await connect('?profile=ask');
+      const client = await connect('?profile=pages_reader');
       const names = (await client.listTools()).tools.map((t) => t.name);
 
       expect(names).toContain('get_entities');
@@ -101,8 +101,8 @@ describe('MCP over HTTP', () => {
       expect(JSON.stringify(refused.content)).toMatch(/not found|unknown|invalid/i);
     });
 
-    it('[0.2.98] mounts the COMPLETE plan-tools set in `ask`, so a peer can found a plan', async () => {
-      const client = await connect('?profile=ask');
+    it('[ac:ac-profil-pages-reader-w-kanale-mcp-wyst] [0.2.98] mounts the COMPLETE plan-tools set in `pages_reader`, so a peer can found a plan', async () => {
+      const client = await connect('?profile=pages_reader');
       const names = (await client.listTools()).tools.map((t) => t.name);
       for (const plan of ['create_plan', 'get_plan', 'update_plan', 'list_plan_versions', 'get_plan_version', 'mark_plan_applied']) {
         expect(names).toContain(plan);
@@ -116,8 +116,8 @@ describe('MCP over HTTP', () => {
       expect(body).toMatchObject({ path: 'peer-plan-0-2-98.md', threads: [expect.any(String)] });
     });
 
-    it('[0.2.98] a spec-mutating tool in `ask` is an UNKNOWN tool, not an authorization refusal', async () => {
-      const client = await connect('?profile=ask');
+    it('[ac:ac-wywolanie-w-profilu-pages-reader-narz] [0.2.98] a spec-mutating tool in `pages_reader` is an UNKNOWN tool, not an authorization refusal', async () => {
+      const client = await connect('?profile=pages_reader');
       const refused = await client.callTool({ name: 'update_entities', arguments: {} });
       expect(refused.isError).toBe(true);
       const text = JSON.stringify(refused.content);
@@ -142,8 +142,8 @@ describe('MCP over HTTP', () => {
       expect(bad.isError).toBe(true);
       const badText = (bad.content as Array<{ text: string }>)[0]!.text;
       expect(badText).toContain('INVALID_ARGUMENT');
-      // 2.1.121: a Specification project's registry is `chat`, `patch`, `ask` — `brief` moved to Codebase.
-      expect(badText).toContain('chat, patch, ask');
+      // 2.1.121: a Specification project's registry is `chat`, `patch`, `pages_reader` (2.1.176: formerly `ask`) — `brief` moved to Codebase.
+      expect(badText).toContain('chat, patch, pages_reader');
 
       const missing = await client.callTool({ name: 'load_skill_file', arguments: { slug: 'nope' } });
       expect(missing.isError).toBe(true);
@@ -163,6 +163,19 @@ describe('MCP over HTTP', () => {
       expect(res.headers.get('mcp-session-id')).toBeNull();
     });
 
+    it('[ac:ac-polaczenie-zewnetrznego-mcp-z-profile-2] refuses an `ask` connection at set-up, before any catalog — the retired value has no alias (2.1.176)', async () => {
+      const res = await fetch(`${baseUrl}?profile=ask`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      });
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { error: { data: { code: string }; message: string } };
+      expect(body.error.data.code).toBe('VALIDATION');
+      expect(body.error.message).toContain('ask');
+      expect(res.headers.get('mcp-session-id')).toBeNull();
+    });
+
     it('rejects an unknown profile instead of silently downgrading to chat', async () => {
       // Failing open here would hand a caller who asked to be NARROW the full
       // chat surface — the wrong direction to fail in.
@@ -178,7 +191,7 @@ describe('MCP over HTTP', () => {
     });
 
     it('pins the profile for the connection: a later request cannot widen it', async () => {
-      const client = await connect('?profile=ask');
+      const client = await connect('?profile=pages_reader');
       // The client keeps using the session header; the mount ignores any
       // `?profile=` on subsequent requests in favour of the session's own.
       const names = (await client.listTools()).tools.map((t) => t.name);

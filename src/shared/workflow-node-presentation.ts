@@ -19,6 +19,14 @@ export type WorkflowNodePresentationKind = 'container' | 'leaf' | 'end';
 
 type NodeRecord = Readonly<Record<string, unknown>>;
 
+/**
+ * Whether the row of the context-type registry with the value `value` pins its
+ * posture to plan mode (M72 `0n2vkgtm`, `bm70ap42`) — the source the tree
+ * effect of a `context-agent` reads too. Read from the row's posture, never
+ * from the value's name; absent — no row known, nothing pinned.
+ */
+export type WorkflowContextTypePlanPinnedLookup = (value: string) => boolean;
+
 /** The presentation of one type. */
 export interface WorkflowNodePresentationEntry {
   kind: WorkflowNodePresentationKind;
@@ -30,8 +38,12 @@ export interface WorkflowNodePresentationEntry {
    * node's type (open patch on the instance tree of leaf nodes).
    */
   label: (node: NodeRecord) => string;
-  /** One short line of the node's own fields for the description graph, or `null`. */
-  detail: (node: NodeRecord) => string | null;
+  /**
+   * One short line of the node's own fields for the description graph, or
+   * `null`. `planPinned` tells which context-type values pin their posture to
+   * plan mode; omitted — none known.
+   */
+  detail: (node: NodeRecord, planPinned?: WorkflowContextTypePlanPinnedLookup) => string | null;
   /** Instance data shown with the label (e.g. `sha`). */
   instanceData: readonly string[];
   /**
@@ -75,10 +87,12 @@ export const WORKFLOW_NODE_PRESENTATION: Readonly<Record<string, WorkflowNodePre
     kind: 'leaf',
     bodyField: null,
     label: (node) => `context-agent · ${str(node.contextType)}`,
-    // M72 `0n2vkgtm`: the node's `contextType`, with the plan-mode marker at `planMode: true`.
-    detail: (node) => {
+    // M72 `0n2vkgtm`: the node's `contextType`, with the plan-mode marker at `planMode: true`
+    // or at a value whose row pins its posture to plan mode — the same source as the tree effect.
+    detail: (node, planPinned) => {
       const contextType = strOrNull(node.contextType);
-      if (node.planMode !== true) return contextType;
+      const pinned = contextType !== null && planPinned !== undefined && planPinned(contextType);
+      if (node.planMode !== true && !pinned) return contextType;
       return contextType === null ? 'plan mode' : `${contextType} · plan mode`;
     },
     instanceData: ['status'],

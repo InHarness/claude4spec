@@ -179,11 +179,17 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
     expect(fixes.nodes.firstPass).toEqual({ type: 'branch', predicate: { path: 'loop.round', equals: 0 } });
     expect(edge(fixes, 'firstPass', 'true')).toBe('checks');
     expect(edge(fixes, 'firstPass', 'false')).toBe('fixer');
-    expect(edge(fixes, 'fixer', 'next')).toBe('checks');
+    expect(edge(fixes, 'fixer', 'next')).toBe('fixCommit');
     expect(fixes.nodes.checks).toEqual({ type: 'checks', kind: 'check' });
     expect(edge(fixes, 'checks', 'fail')).toBe('@continue');
     expect(edge(fixes, 'checks', 'pass')).toBe('verifier');
     expect(describedNodes(D).some(({ node }) => node.type === 'wait' && /check/i.test(node.reason))).toBe(false);
+  });
+
+  it('[ac:ac-przejscie-fixera-przebiegu-brief-impl] [ac:ac-przejscie-fixera-przebiegu-brief-impl-2] [ac:ac-temat-commitu-unitu-przebiegu-brief-i] [section:yobq3eyb] a fixer pass ends in its own commit, subject starting with the unit title, before checks; an empty one goes straight to checks', () => {
+    expect(fixes.nodes.fixCommit).toEqual({ type: 'commit', subject: '{{unit.title}}: poprawki {{loop.round}}' });
+    expect(edge(fixes, 'fixCommit', 'next')).toBe('checks');
+    expect(edge(fixes, 'fixCommit', 'empty')).toBe('checks');
   });
 
   it('[section:h14yypvd] verifier, then the reviewer only with the setting review', () => {

@@ -37,7 +37,7 @@ export type { AgentErrorCode } from './http.js';
  *
  *   await runAgent({ message: '...', contextType: 'chat' })
  *   await runAgent({ message: '...', consultation: true })          // peer consult — the peer picks the value
- *   await runAgent({ message: '...', contextType: 'ask' })          // an `ask` thread opened directly, not a consultation
+ *   await runAgent({ message: '...', contextType: 'pages_reader' }) // a `pages_reader` thread opened directly, not a consultation
  *   await runAgent({ message: '...', server: 'http://other:4501', threadId: '...' })
  *   await runAgent({ message: '...', briefPath: 'drift.md' })                    // attach briefu (codebase_chat)
  *   await runAgent({ message: '...', planPath: 'auth-refactor.md' })             // attach planu

@@ -10,6 +10,7 @@ import {
   WORKFLOW_NODE_TYPES,
   buildWorkflowNodeTypeRegistry,
   composeWorkflowDescriptionSchema,
+  nodeProjectRuleErrors,
   nodeTreeEffect,
   nodeTypePorts,
   validateWorkflowNodeTypeRegistry,
@@ -17,6 +18,7 @@ import {
   type WorkflowNodeTypeEntry,
 } from './node-types.js';
 import { validateWorkflowDescription } from './description-validation.js';
+import { contextTypeRowOf } from '../services/context-types/registry.js';
 
 const entry = (type: string): WorkflowNodeTypeEntry => WORKFLOW_NODE_TYPES.get(type)!;
 
@@ -81,6 +83,31 @@ describe('M66 — registry of workflow node types (L23)', () => {
     expect(nodeTreeEffect({ type: 'commit', subject: 's' })).toBe('commits');
   });
 
+  it('[section:0n2vkgtm] context-agent: a value whose posture is pinned to plan mode leaves the tree untouched', () => {
+    expect(nodeTreeEffect({ type: 'context-agent', contextType: 'pages_reader' }, contextTypeRowOf)).toBe('untouched');
+    expect(nodeTreeEffect({ type: 'context-agent', contextType: 'chat' }, contextTypeRowOf)).toBe('changes');
+    expect(nodeTreeEffect({ type: 'context-agent', contextType: 'chat', planMode: true }, contextTypeRowOf)).toBe('untouched');
+    expect(nodeTreeEffect({ type: 'context-agent', contextType: 'code_reader' }, contextTypeRowOf)).toBe('changes');
+  });
+
+  it('[ac:ac-opis-z-wezlem-context-agent-w-wartosc] a context-agent node of a value with a mandatory anchoring needs its args key', () => {
+    const project = { contextTypeRow: (v: string) => contextTypeRowOf(v) };
+    const node = { type: 'context-agent', contextType: 'patch', prompt: 'p', result: { type: 'object' } };
+    expect(nodeProjectRuleErrors(node, project)).toEqual([expect.objectContaining({ path: 'args', value: 'patchPath' })]);
+    expect(nodeProjectRuleErrors({ ...node, args: { patchPath: '{{input.patch}}' } }, project)).toEqual([]);
+    // An optional anchoring may leave the key out.
+    expect(nodeProjectRuleErrors({ ...node, contextType: 'chat' }, project)).toEqual([]);
+  });
+
+  it('[section:0n2vkgtm] planMode stands only at a value whose posture follows the thread flag', () => {
+    const project = { contextTypeRow: (v: string) => contextTypeRowOf(v) };
+    const node = { type: 'context-agent', prompt: 'p', result: { type: 'object' } };
+    expect(nodeProjectRuleErrors({ ...node, contextType: 'chat', planMode: true }, project)).toEqual([]);
+    expect(nodeProjectRuleErrors({ ...node, contextType: 'pages_reader', planMode: true }, project)).toEqual([expect.objectContaining({ path: 'planMode' })]);
+    expect(nodeProjectRuleErrors({ ...node, contextType: 'code_reader', planMode: false }, project)).toEqual([expect.objectContaining({ path: 'planMode' })]);
+    expect(nodeProjectRuleErrors({ ...node, contextType: 'pages_reader' }, project)).toEqual([]);
+  });
+
   it('[section:0n2vkgtm] context-agent: the answer to its own reasons leaves through `next`; the graph marks plan mode', () => {
     const agent = entry('context-agent');
     expect(agent.waitingReasons).toEqual(['no-valid-result', 'role-question']);
@@ -88,6 +115,14 @@ describe('M66 — registry of workflow node types (L23)', () => {
     expect(agent.traits).toEqual({ opensSubthread: { resultSchemaField: 'result' }, acceptsAnswer: true, repeatableOnNoChanges: true });
     expect(agent.presentation.detail({ type: 'context-agent', contextType: 'plan', planMode: true })).toBe('plan · plan mode');
     expect(agent.presentation.detail({ type: 'context-agent', contextType: 'chat' })).toBe('chat');
+    // The marker also stands at a value whose row pins its posture to plan mode — read from the row, as the tree effect.
+    const planPinned = (v: string) => {
+      const row = contextTypeRowOf(v);
+      return !!row && row.posture.kind === 'pinned' && row.posture.planMode;
+    };
+    expect(agent.presentation.detail({ type: 'context-agent', contextType: 'pages_reader' }, planPinned)).toBe('pages_reader · plan mode');
+    expect(agent.presentation.detail({ type: 'context-agent', contextType: 'chat' }, planPinned)).toBe('chat');
+    expect(agent.presentation.detail({ type: 'context-agent', contextType: 'pages_reader' })).toBe('pages_reader');
   });
 
   it('[section:t7abl151] the validation refuses a type the registry does not hold', () => {

@@ -146,10 +146,23 @@ export interface WorkflowNodeContainer {
   stepFields: Readonly<Record<string, (resolve: (path: string) => unknown) => unknown>>;
 }
 
-/** The tree effect, fixed or resolved from a field of the node (card field „Drzewo”). */
+/**
+ * The row of the context-type registry with the value `value`, as the tree
+ * effect reads it: `undefined` (or `null`) — no row known.
+ */
+export type WorkflowNodeTreeRowLookup = (value: string) => ContextTypeRow | null | undefined;
+
+/**
+ * The tree effect, fixed or resolved from a field of the node (card field
+ * „Drzewo”). A resolved effect may also read the whole node and the row of the
+ * context-type registry a field of it names (M72 `0n2vkgtm`: the pinned posture).
+ */
 export type WorkflowNodeTree =
   | { fixed: WorkflowNodeTreeEffect }
-  | { field: string; resolve: (value: unknown) => WorkflowNodeTreeEffect };
+  | {
+      field: string;
+      resolve: (value: unknown, node: Readonly<Record<string, unknown>>, contextTypeRow: WorkflowNodeTreeRowLookup) => WorkflowNodeTreeEffect;
+    };
 
 /** The execution traits a type declares (card field „Cechy wykonania”). */
 export interface WorkflowNodeTraits {
@@ -667,6 +680,11 @@ const endExecutor: WorkflowNodeExecutor = {
 
 // ─── Rules against the project ────────────────────────────────────────────
 
+/** Whether a row's posture is pinned to plan mode — the subthread of such a value does not touch the tree (M72 `bm70ap42`). */
+function postureVetoesTree(row: ContextTypeRow | null | undefined): boolean {
+  return !!row && row.posture.kind === 'pinned' && row.posture.planMode;
+}
+
 /** The key of the `args` of a node that carries the thread column of a row (`plan_path` → `planPath`). */
 function argsKeyOf(row: ContextTypeRow): string | null {
   return row.threadArtifact === null ? null : row.threadArtifact.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase());
@@ -675,8 +693,10 @@ function argsKeyOf(row: ContextTypeRow): string | null {
 /**
  * The rule `context-type` of `context-agent` (M72): the node's `contextType`
  * is a row of the project's context-type registry, its `args` keys are the
- * row's thread column, and its `planMode` agrees with the row's posture. The
- * first error only — the reason of an unavailable workflow names one value.
+ * row's thread column, the key of a mandatory anchoring of that column is
+ * given (2.1.176), and `planMode` stands only at a value whose posture follows
+ * the thread's flag (a pinned posture decides plan mode by itself). The first
+ * error only — the reason of an unavailable workflow names one value.
  */
 function contextTypeRuleErrors(node: Readonly<Record<string, unknown>>, project: WorkflowNodeRuleProject): WorkflowNodeRuleError[] {
   const contextType = str(node.contextType);
@@ -688,10 +708,12 @@ function contextTypeRuleErrors(node: Readonly<Record<string, unknown>>, project:
   for (const key of args) {
     if (key !== allowed) return [{ path: `args.${key}`, message: `the context type ${contextType} takes no argument ${key}`, value: key }];
   }
-  if (typeof node.planMode === 'boolean') {
-    const posture = row.posture;
-    const mismatch = (posture.kind === 'unavailable' && node.planMode) || (posture.kind === 'pinned' && posture.planMode !== node.planMode);
-    if (mismatch) return [{ path: 'planMode', message: `planMode ${node.planMode} disagrees with the posture of the context type ${contextType}`, value: 'planMode' }];
+  // M72 `0n2vkgtm` (2.1.176): a mandatory anchoring of the `Wątek` column needs its `args` key — no thread of the value without the artifact.
+  if (allowed !== null && row.threadAnchoring === 'required' && !args.includes(allowed)) {
+    return [{ path: 'args', message: `the context type ${contextType} needs the argument ${allowed}: its thread is anchored to ${row.threadArtifact}`, value: allowed }];
+  }
+  if (node.planMode !== undefined && row.posture.kind !== 'follow-thread') {
+    return [{ path: 'planMode', message: `the context type ${contextType} does not follow the thread's plan-mode flag; the node gives no planMode`, value: 'planMode' }];
   }
   return [];
 }
@@ -736,7 +758,8 @@ const contextAgent: WorkflowNodeTypeEntry = {
   ports: [{ name: 'next', when: 'the agent handed a valid result with status: finished', withoutEdge: ENDS, answerEffect: 'next' }],
   kind: 'leaf',
   container: null,
-  tree: { field: 'planMode', resolve: (planMode) => (planMode === true ? 'untouched' : 'changes') },
+  // M72 `0n2vkgtm`: untouched at `planMode: true` or when the row of `contextType` pins its posture to plan mode.
+  tree: { field: 'planMode', resolve: (planMode, node, rowOf) => (planMode === true || postureVetoesTree(rowOf(str(node.contextType))) ? 'untouched' : 'changes') },
   traits: { opensSubthread: { resultSchemaField: 'result' }, acceptsAnswer: true, repeatableOnNoChanges: true },
   waitingReasons: ['no-valid-result', 'role-question'],
   output: { fromSchemaField: 'result', extra: ['status'] },
@@ -1087,11 +1110,21 @@ export function nodeTypePorts(node: WorkflowDescriptionNode | Readonly<Record<st
   return entry ? entry.ports.filter((p) => !p.activeWhen || p.activeWhen(asRecord(node))) : [];
 }
 
-/** The tree effect of a node. */
-export function nodeTreeEffect(node: WorkflowDescriptionNode | Readonly<Record<string, unknown>>): WorkflowNodeTreeEffect {
+/** No row known: the tree effect reads the node's own fields alone. */
+const NO_ROWS: WorkflowNodeTreeRowLookup = () => undefined;
+
+/**
+ * The tree effect of a node. `contextTypeRow` gives the rows of the
+ * context-type registry a type's tree may read (M72 `0n2vkgtm`: a value whose
+ * posture is pinned to plan mode leaves the tree untouched); absent — none.
+ */
+export function nodeTreeEffect(
+  node: WorkflowDescriptionNode | Readonly<Record<string, unknown>>,
+  contextTypeRow: WorkflowNodeTreeRowLookup = NO_ROWS,
+): WorkflowNodeTreeEffect {
   const entry = nodeTypeEntry(asRecord(node).type);
   if (!entry) return 'untouched';
-  return 'fixed' in entry.tree ? entry.tree.fixed : entry.tree.resolve(asRecord(node)[entry.tree.field]);
+  return 'fixed' in entry.tree ? entry.tree.fixed : entry.tree.resolve(asRecord(node)[entry.tree.field], asRecord(node), contextTypeRow);
 }
 
 /** The container of a node's type, or `null` for a type that is not a container. */

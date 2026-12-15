@@ -358,13 +358,13 @@ describe('c4s-tools · ask — contract (2.1.9)', () => {
    * the endpoint tests in `routes/threads.test.ts`.
    */
   it('[ac:ac-tura-ask-z-prosba-o-zmiane-specyfikac] a change request to the peer ends in a plan on its side, never an edit', () => {
-    expect(toolAdmittedByProfile('ask', 'create_plan')).toBe(true);
-    expect(toolAdmittedByProfile('ask', 'update_plan')).toBe(true);
-    expect(CONTEXT_TYPE_REGISTRY.ask.servers).toContain('plan-tools');
+    expect(toolAdmittedByProfile('pages_reader', 'create_plan')).toBe(true);
+    expect(toolAdmittedByProfile('pages_reader', 'update_plan')).toBe(true);
+    expect(CONTEXT_TYPE_REGISTRY.pages_reader.servers).toContain('plan-tools');
     for (const write of ['create_page', 'update_page', 'create_tag', 'tag_entity']) {
-      expect(toolAdmittedByProfile('ask', write), write).toBe(false);
+      expect(toolAdmittedByProfile('pages_reader', write), write).toBe(false);
     }
-    expect(INTERACTION_RULES.ask).toContain('A request to CHANGE this specification ends with a plan, never with an edit');
+    expect(INTERACTION_RULES.pages_reader).toContain('A request to CHANGE this specification ends with a plan, never with an edit');
     expect(ASK_TOOL_DESCRIPTION).toContain('it leaves a plan on its side and the answer names that plan\'s path');
   });
 });

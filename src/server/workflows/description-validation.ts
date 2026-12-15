@@ -34,6 +34,7 @@
  * Pure functions: no I/O.
  */
 import { ARTIFACT_KIND_OF_ROOT_KIND } from '../services/artifact-registry.js';
+import { contextTypeRowOf } from '../services/context-types/registry.js';
 import {
   nodeContainer,
   nodeTreeEffect,
@@ -534,7 +535,8 @@ function commitErrors(desc: WorkflowDescription): Errors {
       seen.add(key);
       const node = nodes[id];
       if (!node) continue;
-      const effect = nodeTreeEffect(node);
+      // M72 `0n2vkgtm`: a value whose posture is pinned to plan mode leaves the tree untouched.
+      const effect = nodeTreeEffect(node, contextTypeRowOf);
       let after = dirty;
       if (effect === 'commits') after = null;
       else if (effect === 'changes') after = id;

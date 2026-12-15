@@ -316,8 +316,10 @@ export interface EntityContribution extends EntityModuleManifest {
  * 2.1.151 (M33 `rr72s1tg`) — inside the 2.3.0 baseline, `codebase_chat` joins
  * the set and `brief` leaves it; `code_reader` is from now on the light value
  * of workflow nodes, the code chat is `codebase_chat`.
+ * 2.1.176 (M33 `adfgortd`) — inside the 2.3.0 baseline, `ask` is renamed
+ * `pages_reader`, without an alias.
  */
-export const HOST_API_CONTEXT_TYPES = ['chat', 'patch', 'ask', 'code_reader', 'codebase_chat'] as const;
+export const HOST_API_CONTEXT_TYPES = ['chat', 'patch', 'pages_reader', 'code_reader', 'codebase_chat'] as const;
 
 /**
  * One value of the context-type set the running Host API version announces

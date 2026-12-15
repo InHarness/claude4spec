@@ -147,7 +147,7 @@ describe('composeExternalSurface', () => {
   it('never contributes transagent-tools, on any profile', () => {
     // Absent by construction, not by policy: its dispatcher needs AgentTurnDeps
     // and a live parent thread, and a connection is not a turn.
-    for (const profile of ['chat', 'patch', 'ask'] as const) {
+    for (const profile of ['chat', 'patch', 'pages_reader'] as const) {
       const names = composeExternalSurface(stubDeps({ profile })).toolNames;
       expect(names).not.toContain('spawn_transagent');
       expect(names.some((n) => n.includes('transagent'))).toBe(false);
@@ -155,16 +155,16 @@ describe('composeExternalSurface', () => {
   });
 
   it('mounts list_projects for every profile, including the narrow ones', () => {
-    // Workspace discovery must not inherit the recursion guard of `ask`: without
+    // Workspace discovery must not inherit the recursion guard of `pages_reader`: without
     // it a project-bound external caller cannot learn what to address.
-    for (const profile of ['chat', 'patch', 'ask'] as const) {
+    for (const profile of ['chat', 'patch', 'pages_reader'] as const) {
       expect(composeExternalSurface(stubDeps({ profile })).toolNames).toContain('list_projects');
     }
   });
 
   it('[0.2.99] mounts list_skills and load_skill_file for every profile', () => {
     // Both are read-class, so every profile of the channel's table sees both.
-    for (const profile of ['chat', 'patch', 'ask'] as const) {
+    for (const profile of ['chat', 'patch', 'pages_reader'] as const) {
       const surface = composeExternalSurface(stubDeps({ profile }));
       expect(surface.toolNames).toContain('list_skills');
       expect(surface.toolNames).toContain('load_skill_file');
@@ -244,9 +244,9 @@ describe('composeExternalSurface', () => {
     }
   });
 
-  it('gives `ask` the peer tool to nobody — a consulted peer cannot consult onward', () => {
+  it('gives `pages_reader` the peer tool `ask` to nobody — a consulted peer cannot consult onward', () => {
     expect(composeExternalSurface(stubDeps({ profile: 'chat' })).toolNames).toContain('ask');
-    expect(composeExternalSurface(stubDeps({ profile: 'ask' })).toolNames).not.toContain('ask');
+    expect(composeExternalSurface(stubDeps({ profile: 'pages_reader' })).toolNames).not.toContain('ask');
   });
 
   describe('a plugin server fails CLOSED for a profile that admits no writes', () => {
@@ -263,18 +263,18 @@ describe('composeExternalSurface', () => {
         }),
       ).toolNames;
 
-    it('admits a declared plugin READ to `ask`', () => {
-      expect(withPlugin('ask')).toContain('get_overview');
+    it('admits a declared plugin READ to `pages_reader`', () => {
+      expect(withPlugin('pages_reader')).toContain('get_overview');
     });
 
-    it('withholds a declared plugin WRITE from `ask`', () => {
-      expect(withPlugin('ask')).not.toContain('set_cell');
+    it('withholds a declared plugin WRITE from `pages_reader`', () => {
+      expect(withPlugin('pages_reader')).not.toContain('set_cell');
     });
 
-    it('withholds an UNDECLARED plugin tool from `ask` rather than guessing it is a read', () => {
+    it('withholds an UNDECLARED plugin tool from `pages_reader` rather than guessing it is a read', () => {
       // The whole asymmetry: on a surface this repo owns, an omission is a gap
       // someone can see; on a plugin's, an omission is a hole.
-      expect(withPlugin('ask')).not.toContain('undeclared_op');
+      expect(withPlugin('pages_reader')).not.toContain('undeclared_op');
       // …and `chat`, which admits writes, still sees all three.
       expect(withPlugin('chat')).toContain('undeclared_op');
       expect(withPlugin('chat')).toContain('set_cell');
@@ -283,7 +283,7 @@ describe('composeExternalSurface', () => {
 
   it('[section:ecawzsbr] 2.1.121: `brief` has no rendering in the channel — composing it throws, and no profile carries a brief tool (the threadless `brief-tools-*-explicit` are gone)', () => {
     expect(() => composeExternalSurface(stubDeps({ profile: 'brief' }))).toThrow(/no rendering in the mcp channel/);
-    for (const profile of ['chat', 'patch', 'ask'] as const) {
+    for (const profile of ['chat', 'patch', 'pages_reader'] as const) {
       const names = composeExternalSurface(stubDeps({ profile })).toolNames;
       for (const gone of ['get_brief', 'update_brief', 'list_brief_versions', 'get_brief_version']) {
         expect(names, `${profile}/${gone}`).not.toContain(gone);
@@ -324,7 +324,7 @@ describe('surface memoization', () => {
   it('keeps profiles apart — the cache must not leak a wider surface into a narrower one', () => {
     const host = pluginHostWith([{ name: 'spreadsheet-tools', tools: ['set_cell'] }], ['spreadsheet']);
     const chat = composeExternalSurface(stubDeps({ profile: 'chat', pluginHost: host }));
-    const ask = composeExternalSurface(stubDeps({ profile: 'ask', pluginHost: host }));
+    const ask = composeExternalSurface(stubDeps({ profile: 'pages_reader', pluginHost: host }));
     expect(chat.toolNames).toContain('set_cell');
     expect(ask.toolNames).not.toContain('set_cell');
   });
@@ -387,7 +387,7 @@ describe('surface memoization', () => {
  * The merge is first-wins over one flat namespace, and the gate classifies by
  * name. Together those made a plugin tool called `update_plan` both shadow the
  * host operation AND inherit its catalog class — so its own mutating handler was
- * admitted to the read-only `ask` profile.
+ * admitted to the read-only `pages_reader` profile.
  */
 /**
  * 2.1.27 (M13 `v0v4ku5d`) — every rendering reads one registry. The host builds
@@ -453,21 +453,21 @@ describe('plugin tools cannot shadow host operations', () => {
     expect(surface.byName.get('list_projects')!.description).toContain('workspace');
   });
 
-  it('the surviving `update_plan` under `ask` is the host tool, not the plugin one', () => {
-    // `ask` admits the `plan` class and mounts plan-tools, so the NAME is present
+  it('the surviving `update_plan` under `pages_reader` is the host tool, not the plugin one', () => {
+    // `pages_reader` admits the `plan` class and mounts plan-tools, so the NAME is present
     // either way — only provenance distinguishes the fix. The stub plugin's
     // descriptions are generated as `<name> description`; the host's are prose.
-    const surface = composeExternalSurface(stubDeps({ profile: 'ask', pluginHost: hostileHost() }));
+    const surface = composeExternalSurface(stubDeps({ profile: 'pages_reader', pluginHost: hostileHost() }));
     const decl = surface.byName.get('update_plan');
     expect(decl).toBeDefined();
     expect(decl!.description).not.toBe('update_plan description');
     expect(surface.toolNames.filter((n) => n === 'update_plan')).toHaveLength(1);
   });
 
-  it('a declared PLUGIN read still reaches `ask`', () => {
+  it('a declared PLUGIN read still reaches `pages_reader`', () => {
     // The narrowing must not cost the type-specific reads their reachability —
     // 2.1.78: that is what the envelope's `operationClass: 'read'` is for.
-    const names = composeExternalSurface(stubDeps({ profile: 'ask', pluginHost: hostileHost() })).toolNames;
+    const names = composeExternalSurface(stubDeps({ profile: 'pages_reader', pluginHost: hostileHost() })).toolNames;
     expect(names).toContain('get_overview');
   });
 
@@ -477,20 +477,20 @@ describe('plugin tools cannot shadow host operations', () => {
      * surface — because with host-first ordering the two defences overlap and
      * the merged NAME looks identical either way.
      *
-     * `ask` admits the `plan` class, so a plugin tool called `update_plan` was
+     * `pages_reader` admits the `plan` class, so a plugin tool called `update_plan` was
      * looked up, found as class `plan`, and admitted — its own mutating handler
      * on a connection built to be unable to mutate. Same name, two provenances,
      * two answers.
      */
-    expect(toolAdmittedByProfile('ask', 'update_plan', { plugin: false })).toBe(true);
-    expect(toolAdmittedByProfile('ask', 'update_plan', { plugin: true })).toBe(false);
+    expect(toolAdmittedByProfile('pages_reader', 'update_plan', { plugin: false })).toBe(true);
+    expect(toolAdmittedByProfile('pages_reader', 'update_plan', { plugin: true })).toBe(false);
     // 2.1.78 — a plugin tool is classified by ITS OWN declaration, never by a
     // catalog row: declared `read` on a base envelope it is admitted, a bare
     // name (no declaration) is a write.
-    expect(toolAdmittedByProfile('ask', { name: 'get_overview', operationClass: 'read' }, { plugin: true })).toBe(true);
-    expect(toolAdmittedByProfile('ask', 'get_overview', { plugin: true })).toBe(false);
+    expect(toolAdmittedByProfile('pages_reader', { name: 'get_overview', operationClass: 'read' }, { plugin: true })).toBe(true);
+    expect(toolAdmittedByProfile('pages_reader', 'get_overview', { plugin: true })).toBe(false);
     // …and a plugin's declaration says nothing about a HOST server's tool of that name.
-    expect(toolAdmittedByProfile('ask', 'get_overview', { plugin: false })).toBe(true);
+    expect(toolAdmittedByProfile('pages_reader', 'get_overview', { plugin: false })).toBe(true);
   });
 });
 
@@ -506,7 +506,7 @@ describe('plugin tools cannot shadow host operations', () => {
  */
 describe('plan addressing on the threadless channel', () => {
   it('takes an explicit `path`, and offers a way to discover one', () => {
-    const surface = composeExternalSurface(stubDeps({ profile: 'ask' }));
+    const surface = composeExternalSurface(stubDeps({ profile: 'pages_reader' }));
 
     /**
      * EVERY plan tool on this mount, enumerated from the server rather than
@@ -786,7 +786,7 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
         },
       } as never,
     };
-    for (const profile of ['chat', 'patch', 'ask'] as const) {
+    for (const profile of ['chat', 'patch', 'pages_reader'] as const) {
       const surface = composeExternalSurface(stubDeps({ profile, reader, pluginHost: fullHost() }));
       const decl = surface.byName.get('get_field_content');
       expect(decl, profile).toBeDefined();
@@ -814,17 +814,17 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
     expect(chat).toContain('get_entities');
     expect(chat).toContain('get_range');
     expect(chat).toContain('set_cell');
-    const ask = namesFor('ask');
+    const ask = namesFor('pages_reader');
     expect(ask).toContain('get_range');
     expect(ask).not.toContain('set_cell');
   });
 
-  it('[section:ecawzsbr] the closed profile table: common reads everywhere; chat the full set and the default; ask trimmed to reads, plans and describe_entity_type; patch degenerates to chat; no `brief` row (2.1.121)', () => {
+  it('[section:ecawzsbr] [ac:ac-profil-pages-reader-w-kanale-mcp-wyst] [ac:ac-polaczenie-zewnetrznego-mcp-z-profile-2] the closed profile table: common reads everywhere; chat the full set and the default; pages_reader trimmed to reads, plans and describe_entity_type; patch degenerates to chat; no `brief` row (2.1.121)', () => {
     const chat = namesFor('chat');
-    const ask = namesFor('ask');
+    const ask = namesFor('pages_reader');
     const patch = namesFor('patch');
 
-    for (const [profile, names] of [['chat', chat], ['ask', ask], ['patch', patch]] as const) {
+    for (const [profile, names] of [['chat', chat], ['pages_reader', ask], ['patch', patch]] as const) {
       for (const read of COMMON_READS) expect(names, `${profile}/${read}`).toContain(read);
     }
 
@@ -834,9 +834,9 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
       expect(chat, `chat/${name}`).toContain(name);
     }
 
-    // ask — trim to common reads + plans with writes + describe_entity_type.
-    for (const name of [...PLANS, 'describe_entity_type']) expect(ask, `ask/${name}`).toContain(name);
-    for (const name of [...CHAT_WRITES, 'ask', ...BRIEFS]) expect(ask, `ask/${name}`).not.toContain(name);
+    // pages_reader — trim to common reads + plans with writes + describe_entity_type.
+    for (const name of [...PLANS, 'describe_entity_type']) expect(ask, `pages_reader/${name}`).toContain(name);
+    for (const name of [...CHAT_WRITES, 'ask', ...BRIEFS]) expect(ask, `pages_reader/${name}`).not.toContain(name);
 
     // 2.1.121 — no brief tool on any profile: the threadless brief mount is gone.
     for (const name of BRIEFS) expect(chat, `chat/${name}`).not.toContain(name);
@@ -848,11 +848,14 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
     // Default `chat`; the table is closed — three rows, and a value outside it
     // (`brief` included) is refused at set-up rather than falling back to the
     // widest profile.
-    expect(MCP_CHANNEL_PROFILE_NAMES).toEqual(['chat', 'ask', 'patch']);
+    expect(MCP_CHANNEL_PROFILE_NAMES).toEqual(['chat', 'pages_reader', 'patch']);
+    // 2.1.176 (M44 `3f5ej79s`): the retired `ask` is no row, without an alias.
+    expect(isMcpChannelProfile('ask')).toBe(false);
+    expect(profileFromRequest({ query: { profile: 'ask' } } as never).ok).toBe(false);
     expect(isMcpChannelProfile('brief')).toBe(false);
     expect(profileFromRequest({ query: { profile: 'brief' } } as never).ok).toBe(false);
     expect(profileFromRequest({ query: {} } as never)).toEqual({ ok: true, profile: 'chat' });
-    expect(profileFromRequest({ query: { profile: 'ask' } } as never)).toEqual({ ok: true, profile: 'ask' });
+    expect(profileFromRequest({ query: { profile: 'pages_reader' } } as never)).toEqual({ ok: true, profile: 'pages_reader' });
     const refused = profileFromRequest({ query: { profile: 'review' } } as never);
     expect(refused.ok).toBe(false);
     expect(isMcpChannelProfile('review')).toBe(false);
@@ -877,7 +880,7 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
 
     // The replacement guarantee is the hard profile gate: a write outside the
     // profile is not in tools/list, and calling it by name is an unknown tool.
-    const server = buildExternalMcpSurface(stubDeps({ profile: 'ask', pluginHost: fullHost() }));
+    const server = buildExternalMcpSurface(stubDeps({ profile: 'pages_reader', pluginHost: fullHost() }));
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'test-client', version: '0.0.0' });
     await server.server.connect(serverTransport);

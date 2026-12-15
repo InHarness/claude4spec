@@ -97,7 +97,7 @@ export function WorkflowGraphView({ emptyContent }: WorkflowGraphViewProps = {})
     body = <InvalidJson message={query.data.jsonError} />;
   } else {
     state = 'graph';
-    body = <DescriptionGraph content={query.data.content} errors={query.data.errors} />;
+    body = <DescriptionGraph content={query.data.content} errors={query.data.errors} planPinnedContextTypes={query.data.planPinnedContextTypes} />;
   }
 
   return (
@@ -133,14 +133,23 @@ function InvalidJson({ message }: { message: string }) {
   );
 }
 
-function DescriptionGraph({ content, errors }: { content: string; errors: readonly WorkflowDescriptionError[] }) {
+function DescriptionGraph({
+  content,
+  errors,
+  planPinnedContextTypes,
+}: {
+  content: string;
+  errors: readonly WorkflowDescriptionError[];
+  /** M72 `0n2vkgtm`: the values whose posture is pinned to plan mode — their nodes carry the plan-mode marker. */
+  planPinnedContextTypes?: readonly string[];
+}) {
   const layout = useMemo(() => {
     try {
-      return layoutWorkflowDescription(JSON.parse(content));
+      return layoutWorkflowDescription(JSON.parse(content), planPinnedContextTypes ?? []);
     } catch {
       return null;
     }
-  }, [content]);
+  }, [content, planPinnedContextTypes]);
   const flagged = useMemo(() => (layout ? nodesWithErrors(layout, errors) : new Set<string>()), [layout, errors]);
   // M70 `mmago6es`: the selected node, by its id (unique across bodies), from
   // the store the node explorer reads. A selection whose node the refreshed

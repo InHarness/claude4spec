@@ -128,7 +128,7 @@ function baseInput(): AgentTurnInput {
     thread: {
       id: 't1',
       planMode: false,
-      contextType: 'ask',
+      contextType: 'pages_reader',
       title: 'existing',
       hasSystemPrompt: false,
       lastSessionId: null,

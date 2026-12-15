@@ -10,6 +10,7 @@
  *  - `planner` → `waves` (forEach) → `units` (forEach) → `portions` (forEach:
  *    `builder`, `$isLast` of the last portion) → `fixes` (loop: `firstPass` →
  *    `checks`; `checks` `fail` → `@continue` → `fixer` in the next pass →
+ *    `fixCommit` (`{{unit.title}}: poprawki <round>`, `empty` → `checks`) →
  *    `checks` → `verifier` → `covered` → `reviewOn` → `reviewer` → `approved`
  *    → `@break`) → `unitCommit` → `unitGateOn` → `waveGateOn` → `audit` (loop,
  *    `max: settings.auditRounds`: `auditFirst` → `auditChecks` → `auditor` →
@@ -56,6 +57,7 @@ import type { CheckRunResult, RunCheckOptions } from '../workflows/check-runner.
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from '../workflows/loop.js';
 import { PendingWorkflowResults, submitWorkflowResult, workflowPinKey } from '../workflows/role-results.js';
 import { readWorkflowRunFile } from '../workflows/run-file.js';
+import { runDiff } from '../workflows/run-diff.js';
 import { resetLoopLocksForTests } from '../workflows/run-state.js';
 import type { WorkflowStartProject } from '../workflows/start.js';
 import { workflowDescriptionSource } from '../workflows/workflow-candidates.js';
@@ -361,19 +363,34 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     // Only finalize is told to call mark_brief_implemented.
     for (const p of [p1!, p2!, fixer!]) expect(p).toContain('Nie wołasz `mark_brief_implemented`.');
 
-    // The commits: the unit, the brief marked, the close — no waiting, and the audit (no change) made none.
+    // The commits: the fixer's pass (with the builders' work, under the unit's prefix, its subject starting with
+    // the unit's title), the brief marked, the close — no waiting; the unit commit and the audit (no change) made none.
     const commits = runCommits();
     expect(commits.map((c) => [c.step, c.subject])).toEqual([
-      ['waves[0]/units[0]/unitCommit', 'The endpoint'],
+      ['waves[0]/units[0]/fixes[1]/fixCommit', 'The endpoint: poprawki 1'],
       ['closeCommit', `Brief ${BRIEF_PATH} implemented`],
       [STEP_CLOSE, `Close of workflow run ${RUN_ID}`],
     ]);
     expect(commits.some((c) => c.step === STEP_WAITING)).toBe(false);
     const unit = commits[0]!;
+    expect(unit.step.startsWith('waves[0]/units[0]/')).toBe(true);
+    expect(unit.subject.startsWith('The endpoint')).toBe(true);
     expect(unit.files.sort()).toEqual(['src/endpoint.ts', 'src/route.ts', RUN_FILE].sort());
     expect(unit.body).toContain('Check typecheck (waves[0]/units[0]/fixes[0]/checks): failed, exit code 2');
-    expect(unit.body).toContain('Check typecheck (waves[0]/units[0]/fixes[1]/checks): passed');
     expect(git(dir, 'show', `${unit.sha}:src/endpoint.ts`)).toBe('export const handler = () => 1;\n');
+    // The verifier's `get_run_diff` with the unit's scope shows the files of the builders and of the fixer.
+    const unitDiff = await runDiff({
+      repoRoot: dir,
+      runsRoot: { rootId: 'workflow-runs', dir: path.join(dir, RUNS_DIR) },
+      file: runFile(),
+      include: ['.'],
+      scope: 'waves[0]/units[0]',
+      currentPath: null,
+      stat: true,
+    });
+    expect(unitDiff.files.map((f) => f.path).sort()).toEqual(['src/endpoint.ts', 'src/route.ts']);
+    // The check after the fixer's commit is carried by the next commit that is made.
+    expect(commits[1]!.body).toContain('Check typecheck (waves[0]/units[0]/fixes[1]/checks): passed');
 
     // The flag `implemented: true` of the input brief is in the closeCommit commit, and only there.
     const close = commits[1]!;
@@ -586,6 +603,23 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     expect(runCommits().map((c) => c.step)).not.toContain('closeCommit');
   });
 
+  it('[ac:ac-przejscie-fixera-przebiegu-brief-impl-2] a fixer pass that changed nothing goes through the `empty` port of fixCommit straight to checks, with no waiting', async () => {
+    const started = await start(deps(happyScripts({ builder: () => ({ deviations: [] }), fixer: () => ({ deviations: [] }) }), [2, 0]));
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    expect(turns.map((t) => pinOf(t).path).slice(0, 4)).toEqual([
+      'planner',
+      'waves[0]/units[0]/portions[0]/builder',
+      'waves[0]/units[0]/portions[1]/builder',
+      'waves[0]/units[0]/fixes[1]/fixer',
+    ]);
+    const file = runFile();
+    expect(file.nodes['waves[0]/units[0]/fixes[1]/fixCommit']).toMatchObject({ status: 'done' });
+    expect(file.nodes['waves[0]/units[0]/fixes[1]/checks']).toMatchObject({ status: 'done', findings: [] });
+    const steps = runCommits().map((c) => c.step);
+    expect(steps).not.toContain('waves[0]/units[0]/fixes[1]/fixCommit');
+    expect(steps).not.toContain(STEP_WAITING);
+  });
+
   it('a unit whose builders changed nothing passes its commit through `empty` to the gates and the audit', async () => {
     const started = await start(deps(happyScripts({ builder: () => ({ deviations: [] }) })));
     await expect(started.run).resolves.toEqual({ state: 'done' });
@@ -602,7 +636,8 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     const waiting = runFile().waiting!;
     expect(waiting).toMatchObject({ at: 'waves[0]/units[0]/unitGate', reason: 'unit-gate' });
     expect(waiting.question).toContain('Unit `The endpoint` zacommitowany. Wdrażać dalej?');
-    expect(runCommits().map((c) => c.step)).toEqual(['waves[0]/units[0]/unitCommit', STEP_WAITING]);
+    // 2.1.176 (M66 `g7e2ozoz`): the gate's `waiting` is committed in the stop commit at the gate's path.
+    expect(runCommits().map((c) => c.step)).toEqual(['waves[0]/units[0]/unitCommit', 'waves[0]/units[0]/unitGate']);
 
     const resumed = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: 'reject' }, deps(happyScripts()));
     await expect(resumed.run).resolves.toEqual({ state: 'done' });

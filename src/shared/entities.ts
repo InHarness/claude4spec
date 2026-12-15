@@ -690,6 +690,20 @@ export interface ShadowDiffResponse {
    */
   plan?: { projectId: string; path: string };
   /**
+   * 2.1.176 (dto `shadow-diff-response`, M56 `7mnfazxx`): the state of the
+   * Remote Run's workflow run at the loop's exit, off the handoff of the Run's
+   * record IN THE SHADOW TIP. Absent for a shadow outside a Remote Run, a
+   * missing or unreadable record and a record without a handoff. Never a
+   * refusal, never gates the acceptance.
+   */
+  runState?: 'waiting' | 'interrupted' | 'done';
+  /**
+   * 2.1.176 (dto `shadow-diff-response`, M56 `7mnfazxx`): what stopped the
+   * Remote Run, off its record in the shadow tip; absent when no signal went
+   * or the record cannot be read. Never gates the acceptance.
+   */
+  stopSignal?: 'deadline' | 'cancel';
+  /**
    * 2.1.110 (dto `shadow-diff-response`, M56 `zafy2bde`): the plan files the
    * shadow changes. 2.1.121: every plan file the shadow adds, modifies,
    * deletes or moves in the roots of kind `plans` of the repository's
@@ -994,6 +1008,8 @@ export const isChatRole = (value: unknown): value is ChatRole =>
  * 0.1.79 'ask' = read-only peer-consult thread. Forced plan-mode every turn
  * (the 'file-write' + 'shell' deny-groups); answers without ever mutating its own spec. No
  * brief_path/patch_path; created via POST /api/threads with context_type='ask'.
+ * 2.1.176 'pages_reader' replaces the retired value 'ask', without an alias
+ * (M44 `3f5ej79s`, owner M02); existing 'ask' threads are migrated (M05 `xk9dznb0`).
  * 2.1.103 'brief_implementation' = a role thread of a brief implementation (M65
  * `pj3hrslu`): 2.1.115 — a role sub-thread of a run of the workflow
  * `brief-implementation`, pinned through `chat_thread.workflow_step_pin`;
@@ -1006,7 +1022,7 @@ export type ChatContextType =
   | 'chat'
   | 'codebase_chat'
   | 'patch'
-  | 'ask'
+  | 'pages_reader'
   | 'code_reader'
   | 'brief_implementation'
   | 'workflow_editor';

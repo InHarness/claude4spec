@@ -65,7 +65,7 @@ describe('POST /api/chat without a thread — the registry default (2.1.88)', ()
   });
 
   it('[section:m05seedthr] the seeded prompt founds a thread of the project registry\'s `Wejście: domyślny` value, and the turn runs on it', async () => {
-    for (const registry of [['chat', 'ask'], ['chat', 'patch', 'ask'], ['codebase_chat', 'code_reader']] as ChatContextType[][]) {
+    for (const registry of [['chat', 'pages_reader'], ['chat', 'patch', 'pages_reader'], ['codebase_chat', 'code_reader']] as ChatContextType[][]) {
       turn.threads = [];
       const res = await request(appWith(registry)).post('/api/chat').send({ prompt: 'Analyze consistency of all active AC.' });
       expect(res.status, registry.join()).toBe(200);

@@ -102,13 +102,13 @@ describe('skillsRouter', () => {
      * `400 INVALID_ARGUMENT` naming the legal values; 200 is `SkillListingResponse`.
      */
     it('[entity:get-api-skills] GET /api/skills: 200 SkillListingResponse with or without contextType; 400 INVALID_ARGUMENT for a value outside the project context type registry, the message naming its values', async () => {
-      // A project without `briefs`: its registry is chat + ask.
+      // A project with `pages` alone (a Skill project): its registry is chat + pages_reader.
       const narrow = express();
       narrow.use(
         '/api/skills',
-        skillsRouter({ skillRegistry: registry, skillResolver: new SkillResolver(registry, tmp, ['chat', 'ask']) }),
+        skillsRouter({ skillRegistry: registry, skillResolver: new SkillResolver(registry, tmp, ['chat', 'pages_reader']) }),
       );
-      for (const url of ['/api/skills', '/api/skills?contextType=chat', '/api/skills?contextType=ask']) {
+      for (const url of ['/api/skills', '/api/skills?contextType=chat', '/api/skills?contextType=pages_reader']) {
         const res = await request(narrow).get(url);
         expect(res.status, url).toBe(200);
         expect(Object.keys(res.body).sort(), url).toEqual(['listing', 'writingStyle']);
@@ -116,13 +116,13 @@ describe('skillsRouter', () => {
       }
       expect((await request(narrow).get('/api/skills')).body.listing.map((r: { slug: string }) => r.slug)).toEqual(['mockups']);
       expect((await request(narrow).get('/api/skills?contextType=chat')).body.listing.map((r: { slug: string }) => r.slug)).toEqual(['mockups']);
-      expect((await request(narrow).get('/api/skills?contextType=ask')).body.listing).toEqual([]);
+      expect((await request(narrow).get('/api/skills?contextType=pages_reader')).body.listing).toEqual([]);
 
       // `brief` is a Host API value, but not one of THIS project's registry.
       const res = await request(narrow).get('/api/skills?contextType=brief');
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('INVALID_ARGUMENT');
-      expect(res.body.error.message).toContain('expected one of chat, ask');
+      expect(res.body.error.message).toContain('expected one of chat, pages_reader');
       // In a project that registers it, the same value is legal.
       expect((await request(app).get('/api/skills?contextType=brief')).status).toBe(200);
     });

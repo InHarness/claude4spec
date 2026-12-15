@@ -91,7 +91,7 @@ describe('M70 — the `workflow` capability gates the route and the tools in a p
   it('[ac:ac-w-projekcie-bez-mozliwosci-workflow-t] [entity:get-api-workflow-description] the same context with `workflow` answers 200 with the description and hands the turn the factory', async () => {
     const res = await request(withWorkflow.app.app).get(`${withWorkflow.app.baseUrl}/workflow-description`);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(Object.keys(res.body).sort()).toEqual(['content', 'errors', 'hash', 'jsonError']);
+    expect(Object.keys(res.body).sort()).toEqual(['content', 'errors', 'hash', 'jsonError', 'planPinnedContextTypes']);
     expect(res.body.content).toBe(DESCRIPTION);
     expect(withWorkflow.deps.workflowDescriptionTools).toBeDefined();
     const server = withWorkflow.deps.workflowDescriptionTools!.build();

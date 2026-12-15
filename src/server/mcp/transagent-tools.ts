@@ -72,11 +72,15 @@ export interface TransagentToolsContext {
   projectId?: string | null;
   /**
    * 2.1.121 (M46 `qq84x14h`) — the project has the capability `pages`. Without it
-   * the server carries neither `list_patches` nor `list_plans`: the `patch` and
-   * `chat` branches of the dispatcher do not exist in such a project (Codebase).
-   * Absent = yes.
+   * the server carries no `list_patches`: the `patch` branch of the dispatcher
+   * does not exist in such a project (Codebase). Absent = yes.
    */
   hasPages?: boolean;
+  /**
+   * 2.1.176 (M10 `sr593wes`) — the project has the capability `plans`: every
+   * plan operation, `list_plans` included, follows it, not `pages`. Absent = yes.
+   */
+  hasPlans?: boolean;
 }
 
 /** Tool names this server can carry, in registration order. */
@@ -222,11 +226,13 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
 
   const tools: McpToolDefinition[] = [runTransagent];
   // 2.1.121 (M46 `qq84x14h`): `runTransagent` is always there when the server is
-  // mounted; each list follows the capability of its dispatcher branch —
-  // patches and plans `pages`. 2.1.151: the brief list is `brief-tools`'.
+  // mounted; each list follows its own capability — patches `pages`.
+  // 2.1.151: the brief list is `brief-tools`'.
+  // 2.1.176 (M10 `sr593wes`): `list_plans` is a plan operation — it follows `plans`, not `pages`.
   const hasPages = ctx.hasPages !== false;
+  const hasPlans = ctx.hasPlans !== false;
   if (hasPages && ctx.patches) tools.push(buildListPatchesTool(ctx.patches, ctx.projectId ?? null));
-  if (hasPages && ctx.plans) tools.push(buildListPlansTool(ctx.plans, ctx.projectId ?? null));
+  if (hasPlans && ctx.plans) tools.push(buildListPlansTool(ctx.plans, ctx.projectId ?? null));
 
   return createMcpServer({
     name: 'transagent-tools',

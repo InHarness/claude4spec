@@ -13,8 +13,12 @@
  * ({@link WORKFLOW_TOOLS}); the description does not narrow the set.
  *
  * Mounting (M66 `8icfbtzp`, the only home of the condition): the server is
- * mounted in a turn of a value whose registry row names it in `Serwery`, and
- * only in a thread with `workflow_step_pin` ({@link workflowToolsMountCondition}).
+ * mounted in every thread with `workflow_step_pin`, in every value of the
+ * registry, as part of the workflow sub-thread's base set — the pin is the only
+ * condition ({@link workflowToolsMountCondition}); the row's `Serwery` neither
+ * adds it nor takes it away (2.1.176). Every tool of the server has no record
+ * in the operation catalog or a record of class `read`, so a value whose row
+ * admits no write gets no write through it.
  *
  * The tools are outside the operation catalog and pass the turn's profile gate
  * as tools without a record (M44 `3f5ej79s`); `get_run_diff` and
@@ -507,7 +511,8 @@ export function buildWorkflowToolsServer(ctx: WorkflowToolsContext): CapturedMcp
           file,
           include: scope.paths,
           ...(typeof args.scope === 'string' ? { scope: args.scope } : {}),
-          currentPath: ctx.pin.path,
+          // get-run-diff: the run's current instance is its `cursor` (the instance running, or where a stopped run stands).
+          currentPath: file.cursor ?? ctx.pin.path,
           stat: args.stat === true,
           ...(typeof args.fromPath === 'string' ? { fromPath: args.fromPath } : {}),
           ...(ctx.diffBudgetChars !== undefined ? { budgetChars: ctx.diffBudgetChars } : {}),

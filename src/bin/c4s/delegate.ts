@@ -251,7 +251,11 @@ export async function delegatePatch(args: ParsedArgs, path: string, body: unknow
  * sees. Nothing is reinterpreted here: a tool error's `{ error, code, hint }` is
  * re-framed as a `CliError`, a success is the operation's own payload.
  *
- * The session is opened under the read-only `ask` profile and closed per call.
+ * The session is opened under the read-only `pages_reader` profile and closed per call.
+ * 2.1.176: the value `ask` was renamed `pages_reader` with no alias, so a
+ * server from before the rename refuses this connection at set-up, and a
+ * generated MCP entry with `?profile=ask` must be generated again
+ * (Settings → External MCP).
  */
 export async function delegateOperation(
   args: ParsedArgs,
@@ -260,7 +264,7 @@ export async function delegateOperation(
 ): Promise<unknown> {
   const { apiBase } = await resolveTarget(args).catch(asCliError);
   const client = new Client({ name: 'c4s', version: readPackageVersion() });
-  const transport = new StreamableHTTPClientTransport(new URL(`${apiBase}/mcp?profile=ask`));
+  const transport = new StreamableHTTPClientTransport(new URL(`${apiBase}/mcp?profile=pages_reader`));
   let result: Awaited<ReturnType<Client['callTool']>>;
   try {
     // No clock: the SDK's default 60 s request timeout would fail a long read

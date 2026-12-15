@@ -210,21 +210,26 @@ describe('M36 artifactRegistry — keyed by root kind (2.1.8)', () => {
  * by the capability it really uses (`ff7ootuy`).
  */
 describe('M36 artifactRegistry — entries gated per capability (2.1.121)', () => {
-  it('[section:ff7ootuy] `plans` and `patches` require `pages`, `briefs` requires `briefs`', () => {
-    expect(ARTIFACT_ENTRY_REQUIRES).toEqual({ plans: 'pages', patches: 'pages', briefs: 'briefs' });
+  it('[section:ff7ootuy] `plans` requires `plans` (2.1.176), `patches` requires `pages`, `briefs` requires `briefs`', () => {
+    expect(ARTIFACT_ENTRY_REQUIRES).toEqual({ plans: 'plans', patches: 'pages', briefs: 'briefs' });
   });
 
-  it('[ac:ac-m36-trzyma-artifactregistry-jeden-wp] [section:ff7ootuy] a specification project (pages, no briefs) has the `plans` and `patches` entries and no `briefs` entry', () => {
-    expect(artifactKindsFor(new Set(['pages', 'entities', 'multi-root'])).sort()).toEqual(['patch', 'plan']);
+  it('[ac:ac-m36-trzyma-artifactregistry-jeden-wp] [section:ff7ootuy] a specification project (pages, plans, no briefs) has the `plans` and `patches` entries and no `briefs` entry', () => {
+    expect(artifactKindsFor(new Set(['pages', 'entities', 'multi-root', 'plans'])).sort()).toEqual(['patch', 'plan']);
+  });
+
+  it('[ac:ac-m36-trzyma-artifactregistry-jeden-wp] [section:ff7ootuy] `pages` without `plans` brings `patches` and no `plans` entry; `plans` alone brings only `plans`', () => {
+    expect(artifactKindsFor(new Set(['pages']))).toEqual(['patch']);
+    expect(artifactKindsFor(new Set(['plans']))).toEqual(['plan']);
   });
 
   it('[ac:ac-m36-trzyma-artifactregistry-jeden-wp] [section:ff7ootuy] a Codebase project (briefs, no pages) has exactly the `briefs` entry', () => {
     expect(artifactKindsFor(new Set(['code-root', 'code-write', 'briefs']))).toEqual(['brief']);
   });
 
-  it('[section:z89ez33c] a project with neither capability has no entry; one with both has all three', () => {
+  it('[section:z89ez33c] a project with no capability has no entry; one with all three has all three', () => {
     expect(artifactKindsFor(new Set())).toEqual([]);
-    expect(artifactKindsFor(new Set(['pages', 'briefs'])).sort()).toEqual(['brief', 'patch', 'plan']);
+    expect(artifactKindsFor(new Set(['pages', 'briefs', 'plans'])).sort()).toEqual(['brief', 'patch', 'plan']);
   });
 });
 

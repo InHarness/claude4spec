@@ -20,6 +20,17 @@ const WIDTH_KEYS = {
   chat: 'c4s:shell:chat-overlay-width',
 } as const;
 
+/**
+ * M50 `8h2a734u` / `l5stlocs` — whether the sidebar is expanded on a wide
+ * window. A purely visual cross-project preference: the key is GLOBAL, never
+ * suffixed with the project scope (`::<projectScope>`).
+ */
+export const SIDEBAR_OPEN_KEY = 'c4s:shell:sidebar-open' as const;
+
+export function usePersistedSidebarOpen(): [boolean, (open: boolean) => void] {
+  return usePersistedState<boolean>(SIDEBAR_OPEN_KEY, true, 1);
+}
+
 export function usePersistedWidth(
   key: keyof typeof WIDTH_KEYS,
   fallback: number,

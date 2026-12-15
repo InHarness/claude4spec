@@ -111,7 +111,7 @@ describe('M37 core — list_skills / load_skill_file', () => {
     it('[ac:ac-komunikat-odmowy-list-skills-przy-con] names every legal value in the refusal', () => {
       const resolver = new SkillResolver(SkillRegistry.load([]), tmp);
       const err = refusal(() => listSkills(resolver, 'breif'));
-      expect(KNOWN_CONTEXT_TYPES).toEqual(['chat', 'codebase_chat', 'patch', 'ask', 'code_reader', 'brief_implementation', 'workflow_editor']);
+      expect(KNOWN_CONTEXT_TYPES).toEqual(['chat', 'codebase_chat', 'patch', 'pages_reader', 'code_reader', 'brief_implementation', 'workflow_editor']);
       for (const legal of KNOWN_CONTEXT_TYPES) expect(err.message).toContain(legal);
     });
 
@@ -139,7 +139,7 @@ describe('M37 core — list_skills / load_skill_file', () => {
     it('answers { listing: [], writingStyle: null } for an empty registry — a true answer, not a refusal', () => {
       const resolver = new SkillResolver(SkillRegistry.load([]), tmp);
       expect(listSkills(resolver)).toEqual({ listing: [], writingStyle: null });
-      expect(listSkills(resolver, 'ask')).toEqual({ listing: [], writingStyle: null });
+      expect(listSkills(resolver, 'pages_reader')).toEqual({ listing: [], writingStyle: null });
     });
 
     it('dedupes by slug and follows precedence for the description', () => {

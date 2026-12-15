@@ -27,6 +27,15 @@ export function hasPagesCapability(capabilities: readonly string[] | null | unde
 }
 
 /**
+ * 2.1.176 (M10 `sr593wes`, M50 `0p15a2js`) — whether the project has the
+ * capability `plans` (the plans list and plan page, the „Plans” item of
+ * OTHERS). Same fallback: `capabilities` absent = present.
+ */
+export function hasPlansCapability(capabilities: readonly string[] | null | undefined): boolean {
+  return !capabilities || capabilities.includes('plans');
+}
+
+/**
  * 2.1.89 (M50 `0p15a2js`, M62) — whether the project has the capability
  * `code-root` (the `code` render branch, the code root's tree). Same fallback:
  * `capabilities` absent = present.

@@ -86,7 +86,7 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
   it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-3] the <available_skills> block of the system prompt forbids opening a skill with the native Skill()', () => {
     const rule =
       'Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.';
-    for (const contextType of ['chat', 'ask'] as const) {
+    for (const contextType of ['chat', 'pages_reader'] as const) {
       for (const planMode of [false, true]) {
         const listings: AvailableSkillEntry[][] = [[], [{ slug: 'mockups', description: 'author mockups', origin: 'plugin' }]];
         for (const availableSkills of listings) {
@@ -180,7 +180,8 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
       const resolver = new SkillResolver(registry, tmp);
 
       // 2.1.151 (M74 `t6h0l0p3`): `codebase_chat` replaces the retired `brief`.
-      expect([...KNOWN_CONTEXT_TYPES].sort()).toEqual(['ask', 'brief_implementation', 'chat', 'code_reader', 'codebase_chat', 'patch', 'workflow_editor']);
+      // 2.1.176 (M44 `3f5ej79s`): `pages_reader` replaces the retired `ask`.
+      expect([...KNOWN_CONTEXT_TYPES].sort()).toEqual(['brief_implementation', 'chat', 'code_reader', 'codebase_chat', 'pages_reader', 'patch', 'workflow_editor']);
       for (const contextType of KNOWN_CONTEXT_TYPES) {
         const { listing } = resolver.resolveForContext(contextType);
         if (!pluginReached(contextType)) {

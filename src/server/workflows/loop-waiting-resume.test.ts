@@ -1,9 +1,11 @@
 /**
  * 2.1.116 — M66 (Workflow Runs): the waiting and the resume of a run.
  *
- *  - `g7e2ozoz`: every `waiting` is committed right after it is written —
- *    the run file alone, in its durable layer with `waiting` and `decisions`,
- *    trailer `C4s-Step: waiting`;
+ *  - `g7e2ozoz`: every `waiting` is committed right after it is written, in
+ *    the stop commit (2.1.176) — the run file in its durable layer with
+ *    `waiting` and `decisions` and the files the agents changed, trailers
+ *    `C4s-Step: <at>` and `C4s-Stop: waiting` (a run's history before 2.1.176
+ *    still holds the commit `C4s-Step: waiting`, read as one without work);
  *  - `1pt9rpzs`, `2cfcivj6`: a resume on another machine (a fresh clone, the
  *    next Remote Run) starts from the run's last commit and repeats from its
  *    start the iteration of the container the waiting instance lies in, in a
@@ -27,7 +29,7 @@ import { runMigrations } from '../db/migrate.js';
 import { ChatService } from '../services/chat.js';
 import { createWorkflowThread, type OpenThreadAndRunTurnInput, type OpenThreadAndRunTurnResult } from '../services/server-turn.js';
 import { homeRunsDir } from '../workspace/home-workspace.js';
-import { STEP_START, STEP_WAITING, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile } from '../../shared/workflow-runs.js';
+import { STEP_START, STEP_WAITING, STOP_WAITING, TRAILER_STEP, TRAILER_STOP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
 import { PendingWorkflowResults } from './role-results.js';
@@ -230,7 +232,7 @@ afterEach(() => {
   for (const dir of cleanup.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-describe('the commit `waiting` (M66 g7e2ozoz)', () => {
+describe('the stop commit of a `waiting` (M66 g7e2ozoz)', () => {
   it('[ac:ac-przebieg-ktory-zapisal-waiting-role-q] a run that wrote `waiting: role-question` has that `waiting` in the run file of its last commit', async () => {
     plannedRun();
     const started = await startWorkflowRun(
@@ -240,10 +242,12 @@ describe('the commit `waiting` (M66 g7e2ozoz)', () => {
     );
     await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'role-question' });
 
-    // The last commit of the run is the commit `waiting`: trailers, the run file alone.
+    // The last commit of the run is the stop commit: trailers, the run file alone (the turn changed no file).
     const message = gitIn('log', '-1', '--format=%B');
+    expect(message.split('\n')[0]).toBe(`Zatrzymanie: role-question w ${BUILDER_AT}`);
     expect(message).toContain(`${TRAILER_WORKFLOW_RUN}: ${RUN_ID}`);
-    expect(message).toContain(`${TRAILER_STEP}: ${STEP_WAITING}`);
+    expect(message).toContain(`${TRAILER_STEP}: ${BUILDER_AT}`);
+    expect(message).toContain(`${TRAILER_STOP}: ${STOP_WAITING}`);
     expect(gitIn('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean)).toEqual([RUN_FILE]);
 
     // The committed file carries the `waiting`, in the durable layer: the instance in progress is not there.
@@ -257,7 +261,7 @@ describe('the commit `waiting` (M66 g7e2ozoz)', () => {
     expect(working.waiting?.reason).toBe('role-question');
   });
 
-  it('[section:g7e2ozoz] the changes of the commit scope stay out of the commit `waiting`', async () => {
+  it('[section:g7e2ozoz] [ac:ac-plik-zmieniony-w-turze-roli-oceniajac] the file the agent changed in its turn goes into the stop commit of its `waiting`', async () => {
     plannedRun();
     const started = await startWorkflowRun(
       project(),
@@ -268,8 +272,9 @@ describe('the commit `waiting` (M66 g7e2ozoz)', () => {
       }),
     );
     await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'role-question' });
-    expect(gitIn('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean)).toEqual([RUN_FILE]);
-    expect(gitIn('status', '--porcelain', '--', 'src.ts').trim()).toBe('?? src.ts');
+    expect(gitIn('log', '-1', '--format=%B')).toContain(`${TRAILER_STOP}: ${STOP_WAITING}`);
+    expect(gitIn('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean).sort()).toEqual([RUN_FILE, 'src.ts'].sort());
+    expect(gitIn('status', '--porcelain', '--', 'src.ts').trim()).toBe('');
   });
 });
 

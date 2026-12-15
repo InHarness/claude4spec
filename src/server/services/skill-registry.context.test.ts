@@ -229,7 +229,7 @@ describe('SkillResolver.resolveForContext', () => {
     writeConfig(tmp, 'house-style');
     const resolver = new SkillResolver(registry, tmp);
 
-    const { listing, bindingSkill } = resolver.resolveForContext('ask');
+    const { listing, bindingSkill } = resolver.resolveForContext('pages_reader');
     expect(bindingSkill).toEqual({ slug: 'house-style', title: 'house-style', source: 'writing-style' });
     expect(listing).toEqual([]);
   });
@@ -307,7 +307,7 @@ describe('SkillResolver.resolveForContext', () => {
       expect(resolver.resolveForContext('chat').listing).toEqual([
         { slug: 'writing-style-author', description: 'from plugin writing-style-author', origin: 'plugin' },
       ]);
-      expect(resolver.resolveForContext('ask').listing).toEqual([]);
+      expect(resolver.resolveForContext('pages_reader').listing).toEqual([]);
     });
 
     it('an empty array asks to appear nowhere, and is honoured rather than corrected', () => {

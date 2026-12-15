@@ -19,7 +19,9 @@
  *  3. no description file in the marker's tree, a cut read, or a description
  *     failing the schema or a static rule → `WORKFLOW_DESCRIPTION_INVALID`;
  *  4. a node's `contextType` not a row of the run project's context-type
- *     registry, or an `args` / `planMode` key not matching that row →
+ *     registry, an `args` key that is not the row's `Wątek` column, a missing
+ *     `args` key of a mandatory anchoring of that column, or a `planMode` at a
+ *     value whose posture does not follow the thread's flag →
  *     `WORKFLOW_UNAVAILABLE` with the node and the missing value.
  *
  * A workflow matches a kind when the `artifact` input of its description has
@@ -137,9 +139,10 @@ export async function readReleasedWorkflowDescription(candidate: WorkflowCandida
  * Condition 4 of the registry: every node passes the static rules of its
  * type marked „against the project” (M66 `t7abl151`; for `context-agent` —
  * its `contextType` names a row of the run project's context-type registry,
- * its `args` keys are the row's thread column, its `planMode` agrees with the
- * row's posture). `null` when the description passes; otherwise the first
- * node with the missing value.
+ * its `args` keys are the row's `Wątek` column, the key of a mandatory
+ * anchoring of that column is given, and `planMode` stands only at a value
+ * whose posture follows the thread's flag). `null` when the description
+ * passes; otherwise the first node with the missing value.
  */
 export function workflowProjectAvailability(
   desc: WorkflowDescription,

@@ -105,7 +105,7 @@ export interface ExternalSurfaceDeps {
   projectId: string;
   /**
    * 2.1.77 (M12 `ikg2bklu`): the project's capability set. Without `pages` the
-   * channel table has two profiles (`chat`, `ask`) and a `patch` surface is
+   * channel table has two profiles (`chat`, `pages_reader`) and a `patch` surface is
    * empty and refused at set-up; without `entities` no entity operation enters
    * the catalog. Absent (rigs) = every capability.
    */
@@ -452,7 +452,7 @@ function mergeServers(
   for (const { name, server } of servers) {
     // The per-tool profile gate, identical to the turn's — including the
     // fail-closed rule for a plugin's own server, which must hold on this
-    // channel too: an external `ask` connection reaching `spreadsheet-tools`'
+    // channel too: an external `pages_reader` connection reaching `spreadsheet-tools`'
     // six mutating operations is the exact hole the gate was built to close.
     const gated = gateServer(rendered, name, server, pluginServers, overlayServers, 'mcp');
     if (!gated?.tools) continue;

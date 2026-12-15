@@ -151,6 +151,7 @@ describe('chat_thread thread kinds (067)', () => {
       '072_chat_thread_brief_to_codebase_chat',
       '073_chat_thread_code_reader_to_codebase_chat',
       '074_chat_thread_listed_at_index',
+      '075_chat_thread_ask_to_pages_reader',
     ]);
 
     expect(columns(db).map((c) => c.name)).toEqual([

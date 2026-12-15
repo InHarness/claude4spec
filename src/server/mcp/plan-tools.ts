@@ -556,9 +556,9 @@ export const PLAN_TOOLS_SERVER = 'plan-tools';
 
 /**
  * 2.1.89 (M10 `xb00jvp3`, L19 `Moduł wymaga`) — the mount condition of
- * `plan-tools`, held by its owner: M10 exists only with `pages`, so without it
- * no turn mounts the server, whatever its row names. Capabilities absent
- * (hand-rolled rigs) = mounted.
+ * `plan-tools`, held by its owner: M10 exists only with `plans` (2.1.176 — no
+ * longer `pages`), so without it no turn mounts the server, whatever its row
+ * names. Capabilities absent (hand-rolled rigs) = mounted.
  */
 export function planToolsMountCondition(turn: { capabilities?: ReadonlySet<string> }): boolean {
   return !turn.capabilities || moduleMounted(turn.capabilities, 'M10');

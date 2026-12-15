@@ -226,8 +226,9 @@ const SCENARIOS: Record<string, SystemPromptInput> = {
   'chat lean': lean('chat'),
   'patch full': full('patch'),
   'patch lean': lean('patch'),
-  'ask full': full('ask'),
-  'ask lean': lean('ask'),
+  // 2.1.176 (M02 `er527xn7`): `<interaction_context type="pages_reader">` replaces the `ask` block.
+  'pages_reader full': full('pages_reader'),
+  'pages_reader lean': lean('pages_reader'),
   'brief full': full('codebase_chat'),
   'brief lean': lean('codebase_chat'),
 

@@ -10,28 +10,32 @@
  * module whose requirement is not met has no route, no MCP server and no
  * service in the context — it is not merely hidden (M57 `4cvc2ecm`).
  */
-import { BRIEFS_CAPABILITY, PAGES_CAPABILITY } from './capabilities.js';
+import { BRIEFS_CAPABILITY, PAGES_CAPABILITY, PLANS_CAPABILITY } from './capabilities.js';
 import { satisfies } from '../../shared/project-types.js';
 import { CODE_ROOT_CAPABILITY_NAME, CODE_WRITE_CAPABILITY_NAME, WORKFLOW_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 
 const PAGES = PAGES_CAPABILITY.name;
 const BRIEFS = BRIEFS_CAPABILITY.name;
+const PLANS = PLANS_CAPABILITY.name;
 
 /**
  * 2.1.121 — the modules whose `Moduł wymaga` names ALTERNATIVES: the module exists
  * in a project that has ANY of them. M06 (`5w73z01e`): `pages` albo `briefs` —
  * both the content of pages and the content of a brief, which a brief write
- * addresses by section, are split into sections. A module listed here is not
- * in {@link MODULE_REQUIREMENTS}.
+ * addresses by section, are split into sections. 2.1.176 (`m06-requires-m10`):
+ * `plans` is the third reason — a plan's content is split into sections and its
+ * write has the anchor guard. A module listed here is not in
+ * {@link MODULE_REQUIREMENTS}.
  */
 export const MODULE_REQUIREMENT_ALTERNATIVES: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  M06: [PAGES, BRIEFS], // Anchors & Section Index — `5w73z01e`
+  M06: [PAGES, BRIEFS, PLANS], // Anchors & Section Index — `5w73z01e`
 });
 
 /** Module → its `Moduł wymaga` list. A module absent here exists in every type. */
 export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   M08: [PAGES], // TODOs — `gtd0pqa1`
-  M10: [PAGES], // Plans — `xb00jvp3`
+  // 2.1.176 (M10 `xb00jvp3`): Plans requires its own capability `plans`, not `pages`.
+  M10: [PLANS], // Plans — `xb00jvp3`
   M12: [PAGES], // External MCP — `umup8tps`
   M14: [PAGES], // Page Links — `89kxcfga`
   M15: [PAGES], // Writing Styles — `ponc12lm`

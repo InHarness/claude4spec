@@ -231,7 +231,7 @@ describe('workspace-bound MCP mount', () => {
   });
 
   it('gates by profile here too', async () => {
-    const client = await connect('?profile=ask');
+    const client = await connect('?profile=pages_reader');
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toContain('get_entities');
     expect(names).not.toContain('create_entities');

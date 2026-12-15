@@ -284,7 +284,7 @@ describe('[entity:c4s-reader-get-page] get_page bound per call — the loose sch
     return { isError: res.isError === true, body: JSON.parse(text) as Record<string, unknown> };
   }
 
-  it('reads the URL project by default and the named project otherwise', async () => {
+  it('[ac:ac-wywolanie-narzedzia-o-zasiegu-projekt] reads the URL project by default and the named project otherwise — with `project` of another project, that project\'s data, not the URL project\'s', async () => {
     const own = await call({ rootId: 'pages', path: 'a.md' });
     expect(own.isError).toBe(false);
     expect(JSON.stringify(own.body)).toContain('from A');

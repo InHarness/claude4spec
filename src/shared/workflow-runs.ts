@@ -122,8 +122,20 @@ export const STEP_BASE = 'base';
 /** 2.1.121 (M66 `g7e2ozoz`): the start commit — the whole project of the run, before the planning role. */
 export const STEP_START = 'start';
 export const STEP_CLOSE = 'close';
-/** 2.1.116 (M66 `g7e2ozoz`): the commit of a `waiting` that does not enter a step commit — the run file alone. */
+/**
+ * 2.1.116 (M66 `g7e2ozoz`): the commit of a `waiting` that did not enter a step commit — the run file alone.
+ * 2.1.176: the engine no longer makes it (the stop commit, {@link TRAILER_STOP}, replaced it) and only
+ * reads it in the history of older runs.
+ */
 export const STEP_WAITING = 'waiting';
+/**
+ * 2.1.176 (M66 `g7e2ozoz`): the trailer of the stop commit — `waiting` or `interrupted`; its
+ * `C4s-Step` is the instance path `at` (at a `waiting`) or `cursor` (at an interruption).
+ */
+export const TRAILER_STOP = 'C4s-Stop';
+export const STOP_WAITING = 'waiting';
+export const STOP_INTERRUPTED = 'interrupted';
+export type WorkflowStopKind = typeof STOP_WAITING | typeof STOP_INTERRUPTED;
 /** 2.1.122 (M66 `st109le9`, `qkwk4tui`): the `endReason` of a run whose gate was rejected. */
 export const END_REASON_STOPPED_AT_GATE = 'stopped-at-gate';
 

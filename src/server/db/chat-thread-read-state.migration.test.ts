@@ -166,6 +166,8 @@ describe('chat_thread read state (071)', () => {
       '072_chat_thread_brief_to_codebase_chat',
       '073_chat_thread_code_reader_to_codebase_chat',
       VERSION_074,
+      // 2.1.176 (M05 `xk9dznb0`): 075 moves `ask` threads to `pages_reader`.
+      '075_chat_thread_ask_to_pages_reader',
     ]);
 
     expect(columns(db, 'chat_thread').map((c) => c.name)).toEqual([...before, 'last_settled_at']);

@@ -266,15 +266,15 @@ describe('resolvePluginSubagents — context-type selector', () => {
   it('omitting contextTypes means chat only, never "everywhere"', () => {
     const c = [contrib()];
     expect(resolve(c, { contextType: 'chat' }).out).toHaveLength(1);
-    for (const ct of ['codebase_chat', 'patch', 'ask'] as const) {
+    for (const ct of ['codebase_chat', 'patch', 'pages_reader'] as const) {
       expect(resolve(c, { contextType: ct }).out).toHaveLength(0);
     }
   });
 
   it('an explicit list is honoured exactly', () => {
-    const c = [contrib({ contextTypes: ['codebase_chat', 'ask'] })];
+    const c = [contrib({ contextTypes: ['codebase_chat', 'code_reader'] })];
     expect(resolve(c, { contextType: 'codebase_chat' }).out).toHaveLength(1);
-    expect(resolve(c, { contextType: 'ask' }).out).toHaveLength(1);
+    expect(resolve(c, { contextType: 'code_reader' }).out).toHaveLength(1);
     expect(resolve(c, { contextType: 'chat' }).out).toHaveLength(0);
     expect(resolve(c, { contextType: 'patch' }).out).toHaveLength(0);
   });
@@ -391,7 +391,7 @@ describe('resolvePluginSubagents — host prompt frame', () => {
   });
 
   it('renders every context type with no unexpanded template expression', () => {
-    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
       expect(hostFrame(ct, DEFAULT_SUBAGENT_TURNS)).not.toMatch(/\$\{/);
       expect(hostFrame(ct, DEFAULT_SUBAGENT_TURNS)).toContain(ct);
     }

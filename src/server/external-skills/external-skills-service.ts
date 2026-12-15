@@ -6,6 +6,7 @@ import type { ExternalSkillContext, ExternalSkillSummary, FileSet, SkillSlug } f
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
 import { DEFAULT_PROJECT_TYPE } from '../config.js';
+import { SPEC_PROJECT_TYPE } from '../project-types/entries.js';
 import {
   SPEC_READER_FRONTMATTER,
   SPEC_READER_FRONTMATTER_NO_ENTITIES,
@@ -39,9 +40,10 @@ export type { ExternalSkillContext, ExternalSkillSummary, FileSet, SkillSlug } f
  */
 /**
  * The capability set of a Specification (`spec`) — the full texts. 2.1.121:
- * without `briefs`, which moved to the `codebase` type (M21).
+ * without `briefs`, which moved to the `codebase` type (M21). 2.1.176: derived
+ * from the registry entry, so it never drifts from it (`plans` included).
  */
-export const SPEC_CAPABILITIES: ReadonlySet<string> = projectCapabilitySet(['pages', 'entities', 'multi-root']);
+export const SPEC_CAPABILITIES: ReadonlySet<string> = projectCapabilitySet(SPEC_PROJECT_TYPE.capabilities);
 
 /** 2.1.121 (M22 `8tvwx2ry`): the capability of the CURRENT project that brings the implementers and `codebase`. */
 export const BRIEFS_CAPABILITY_NAME = 'briefs';

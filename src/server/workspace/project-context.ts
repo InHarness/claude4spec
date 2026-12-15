@@ -213,6 +213,7 @@ import { configRouter } from '../routes/config.js';
 import { externalSkillsRouter } from '../routes/external-skills.js';
 import { sourceProjectResolver } from '../external-skills/source-project.js';
 import { contextTypesFor, type PeerProject } from '../services/chat-context.js';
+import { planCarrierContextType } from '../services/context-types/registry.js';
 import type { PluginRegistry, ProjectPluginHost, ProjectPluginOverlay } from '../core/plugin-host/types.js';
 import { SerializationEngine } from '../core/plugin-host/serialization-engine.js';
 import { pluginHostRouter } from '../core/plugin-host/cross-cutting.js';
@@ -1830,6 +1831,8 @@ async function buildInner(
     chatService,
     frontmatterIndexer: pagesFrontmatterIndexer,
     ws,
+    // 2.1.176 (M10 `85oghrzh`): the carrier value of this project's registry.
+    carrierContextType: planCarrierContextType(capabilities),
   });
 
   /**

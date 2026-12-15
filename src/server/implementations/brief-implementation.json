@@ -23,6 +23,7 @@
  "fixer":{"type":"context-agent","contextType":"brief_implementation",
   "prompt":"Poprawiasz unit `{{unit.title}}` (przejście {{loop.round}}).\nCel: {{unit.goal}}\nLektura:\n{{unit.read}}\nUwagi:\n{{previous.nodes.checks.findings}}\n{{previous.nodes.verifier.findings}}\n{{previous.nodes.reviewer.findings}}\n\nPoprawiasz cały unit według uwag, narzędziami zapisu kodu i komendami z `list_commands`. Uwaga `from: check` to wyjście komendy: błąd kodu naprawiasz, także zastany w bazie, a brak zależności, narzędzia albo sieci nie jest błędem kodu. Przed końcem uruchom komendy rodzaju `check`. Checka nie osłabiasz; lockfile'i, plików generowanych i binarnych nie zapisujesz, a gdy unit bez nich nie przejdzie, pytasz. `create_patch` z projektem i wydaniem, które czytałeś, zgłaszasz tylko, gdy release jest niepoprawny, i oddajesz to w `deviations`; uwaga, której nie naprawisz, nie jest patchem. Czego nie zrobisz narzędziami, nie obchodzisz w kodzie, a gdy unit bez tego nie przejdzie, pytasz. Gdy praca nie mieści się w turze, oddaj `status: stopped-early`. Nie wołasz `mark_brief_implemented`.",
   "result":{"type":"object","required":["deviations"],"properties":{"deviations":{"type":"array","items":{"type":"object","required":["kind","description"]}}}}},
+ "fixCommit":{"type":"commit","subject":"{{unit.title}}: poprawki {{loop.round}}"},
  "checks":{"type":"checks","kind":"check"},
  "verifier":{"type":"context-agent","contextType":"code_reader",
   "prompt":"Weryfikujesz unit `{{unit.title}}`. Niczego nie zapisujesz.\nCel: {{unit.goal}}\nLektura:\n{{unit.read}}\n\nCzytasz zmianę unitu (`get_run_diff`, `scope: {{$path}}`) i lekturę w jej wydaniach; gdy lektury nie przeczytasz, pytasz. `covered`, gdy zmiana pokrywa cel i kryteria; inaczej `gaps` z uwagami: czego brakuje i gdzie. Brak w kodzie jest luką także wtedy, gdy opisuje go patch przebiegu. Naprawa błędu checka spoza celu nie jest odchyleniem, a plik zostawiony przez komendę nie jest wadą.",
@@ -34,7 +35,8 @@
   "result":{"type":"object","required":["verdict","findings"],"properties":{"verdict":{"enum":["approve","changes"]},"findings":{"type":"array"}}}},
  "approved":{"type":"branch","predicate":{"path":"nodes.reviewer.verdict","equals":"approve"}}},
  "edges":[
- {"from":"firstPass","port":"true","to":"checks"},{"from":"firstPass","port":"false","to":"fixer"},{"from":"fixer","port":"next","to":"checks"},
+ {"from":"firstPass","port":"true","to":"checks"},{"from":"firstPass","port":"false","to":"fixer"},{"from":"fixer","port":"next","to":"fixCommit"},
+ {"from":"fixCommit","port":"next","to":"checks"},{"from":"fixCommit","port":"empty","to":"checks"},
  {"from":"checks","port":"pass","to":"verifier"},{"from":"checks","port":"fail","to":"@continue"},{"from":"verifier","port":"next","to":"covered"},
  {"from":"covered","port":"true","to":"reviewOn"},{"from":"covered","port":"false","to":"@continue"},{"from":"reviewOn","port":"true","to":"reviewer"},
  {"from":"reviewOn","port":"false","to":"@break"},{"from":"reviewer","port":"next","to":"approved"},{"from":"approved","port":"true","to":"@break"},

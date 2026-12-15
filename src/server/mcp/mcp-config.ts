@@ -8,7 +8,7 @@ export function mcpMountPath(projectId: string): string {
 /**
  * The profile the GENERATED config asks for.
  *
- * `ask`, not the `chat` default, and this is the one decision in this file that
+ * `pages_reader` (2.1.176: the successor of the retired `ask`), not the `chat` default, and this is the one decision in this file that
  * is about safety rather than addressing.
  *
  * The entry this replaced launched a process that opened the db `readonly: true`
@@ -21,7 +21,7 @@ export function mcpMountPath(projectId: string): string {
  * entry; the generated default keeps the read-only guarantee the server name
  * `c4s-reader` advertises.
  */
-export const GENERATED_MCP_PROFILE = 'ask';
+export const GENERATED_MCP_PROFILE = 'pages_reader';
 
 /**
  * The entry's key in the client's `mcpServers` map — the name the spec's

@@ -288,12 +288,12 @@ describe('skill.contextTypes against the project registry (M52 wqvq1esb, 1osy2o5
     const cwd = dir();
     writeConfig(cwd, { name: 'Team skill', skill: { name: 'team-skill', description: 'Team procedures.', uses: [] } });
     const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
-    // A Skill project (`skill-exposure`, no `briefs`): its registry is chat + ask.
+    // A Skill project (`skill-exposure`, no `briefs`, no `entities`): its registry is chat + pages_reader.
     const app = express().use(express.json()).use(configRouter({ cwd, skillRegistry: registry, capabilities: PROVIDER_CAPS }));
 
     const got = await request(app).get('/config');
     expect(got.status).toBe(200);
-    expect(got.body.contextTypes).toEqual(['chat', 'ask']);
+    expect(got.body.contextTypes).toEqual(['chat', 'pages_reader']);
     // The default is no literal list: the key stays absent, i.e. every value of the registry.
     expect(got.body.skill.contextTypes).toBeUndefined();
     expect(STATIC_FIELD_REGISTRY.get('skill.contextTypes')?.default).toBe('all values of the project context type registry');
@@ -301,18 +301,18 @@ describe('skill.contextTypes against the project registry (M52 wqvq1esb, 1osy2o5
     // `codebase_chat` is a registry value (of a Codebase project), but not one of this project's registry.
     const outside = await request(app).patch('/config').send({ skill: { contextTypes: ['chat', 'codebase_chat'] } });
     expect(outside.status).toBe(400);
-    expect(JSON.stringify(outside.body)).toContain('expected one of chat, ask');
+    expect(JSON.stringify(outside.body)).toContain('expected one of chat, pages_reader');
     expect(normalizeSkillConfig(readConfig(cwd)).contextTypes).toBeUndefined();
 
-    const subset = await request(app).patch('/config').send({ skill: { contextTypes: ['ask'] } });
+    const subset = await request(app).patch('/config').send({ skill: { contextTypes: ['pages_reader'] } });
     expect(subset.status).toBe(200);
-    expect(normalizeSkillConfig(readConfig(cwd)).contextTypes).toEqual(['ask']);
+    expect(normalizeSkillConfig(readConfig(cwd)).contextTypes).toEqual(['pages_reader']);
 
-    // A Specification project has patch on top of chat and ask — no brief since 2.1.121 (the row requires `code-root`).
+    // A Specification project has patch on top of chat and pages_reader — no brief since 2.1.121 (the row requires `code-root`).
     const specCwd = dir();
     writeConfig(specCwd, { name: 'Spec' });
     const spec = express().use(express.json()).use(configRouter({ cwd: specCwd, skillRegistry: registry, capabilities: SPEC_CAPS }));
-    expect((await request(spec).get('/config')).body.contextTypes).toEqual(['chat', 'patch', 'ask']);
+    expect((await request(spec).get('/config')).body.contextTypes).toEqual(['chat', 'patch', 'pages_reader']);
   });
 });
 
@@ -326,12 +326,12 @@ describe('GET /config hands the chat shell its registry rows (M53 64xb1u7b, 2.1.
       { value: 'chat', thread: { column: 'plan_path', artifactKind: 'plan' }, shell: 'overlay' },
       // 2.1.121: no `brief` row in a project without `code-root`.
       { value: 'patch', thread: { column: 'patch_path', artifactKind: 'patch' }, shell: 'overlay' },
-      { value: 'ask', thread: null, shell: 'overlay' },
+      { value: 'pages_reader', thread: null, shell: 'overlay' },
     ]);
     // A project without `briefs` has no brief/patch rows — the shell knows no such value there.
     const cwd = dir();
     writeConfig(cwd, { name: 'Team skill', skill: { name: 'team-skill', description: 'Team procedures.', uses: [] } });
     const skill = express().use(express.json()).use(configRouter({ cwd, skillRegistry: registry, capabilities: PROVIDER_CAPS }));
-    expect((await request(skill).get('/config')).body.contextTypeRows.map((r: { value: string }) => r.value)).toEqual(['chat', 'ask']);
+    expect((await request(skill).get('/config')).body.contextTypeRows.map((r: { value: string }) => r.value)).toEqual(['chat', 'pages_reader']);
   });
 });

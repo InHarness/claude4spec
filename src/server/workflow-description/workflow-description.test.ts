@@ -47,6 +47,7 @@ import {
   workflowDescriptionToolsOperations,
 } from '../mcp/workflow-description-tools.js';
 import {
+  planPinnedContextTypes,
   readWorkflowDescription,
   workflowDescriptionErrors,
   workflowDescriptionHash,
@@ -118,7 +119,10 @@ describe('M70 — get_workflow_description (2.1.129)', () => {
   });
 
   it('[entity:workflow-description-response] no description file → content and hash null, no error, not a refusal', async () => {
-    expect(await readWorkflowDescription(cwd, root)).toEqual({ content: null, hash: null, jsonError: null, errors: [] });
+    expect(await readWorkflowDescription(cwd, root)).toEqual({ content: null, hash: null, jsonError: null, errors: [], planPinnedContextTypes: planPinnedContextTypes() });
+    // M72 `0n2vkgtm`: the values pinned to plan mode come from the rows' posture — pages_reader is one of them.
+    expect(planPinnedContextTypes()).toContain('pages_reader');
+    expect(planPinnedContextTypes()).not.toContain('chat');
   });
 
   it('[entity:workflow-description-response] a file that is not JSON comes back with its content, hash and the parser message, no rule counted', async () => {
@@ -160,7 +164,7 @@ describe('M70 — get_workflow_description (2.1.129)', () => {
     const ok = await request(withRoute).get('/api/workflow-description');
     expect(ok.status).toBe(200);
     expect(ok.body.content).toBe('{"$schema":"c4s-workflow/1"}');
-    expect(Object.keys(ok.body).sort()).toEqual(['content', 'errors', 'hash', 'jsonError']);
+    expect(Object.keys(ok.body).sort()).toEqual(['content', 'errors', 'hash', 'jsonError', 'planPinnedContextTypes']);
   });
 
   it('[entity:workflow-description-tools-get-workflow-description] the server carries get_workflow_description: its description, readOnlyHint alone, and a toolSuccess envelope with the DTO', async () => {

@@ -128,8 +128,8 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
     it('[ac:ac-blok-available-skills-jest-emitowany] in every value of the registry <available_skills> carries the description of each skill attached to that value', () => {
       const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
       fanned(registry, [
-        { skill: contextual('everywhere', { description: 'attached to every value' }), declaredContextTypes: ['chat', 'brief', 'patch', 'ask'] },
-        { skill: contextual('ask-only', { description: 'attached to ask', contextTypes: ['ask'] }), declaredContextTypes: ['chat', 'brief', 'patch', 'ask'] },
+        { skill: contextual('everywhere', { description: 'attached to every value' }), declaredContextTypes: ['chat', 'brief', 'patch', 'pages_reader'] },
+        { skill: contextual('ask-only', { description: 'attached to ask', contextTypes: ['pages_reader'] }), declaredContextTypes: ['chat', 'brief', 'patch', 'pages_reader'] },
       ]);
       for (const { name, values } of REGISTRIES) {
         const resolver = new SkillResolver(registry, tmp, values);
@@ -141,7 +141,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
             expect(block, `${name}/${contextType}`).toContain(`<skill slug="${entry.slug}" description="${entry.description}"`);
           }
           expect(block).toContain('description="attached to every value"');
-          if (contextType === 'ask') expect(block).toContain('description="attached to ask"');
+          if (contextType === 'pages_reader') expect(block).toContain('description="attached to ask"');
           else expect(block, `${name}/${contextType}`).not.toContain('ask-only');
         }
       }
@@ -149,7 +149,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
 
     it('[ac:ac-blok-available-skills-niesie-instrukc] <available_skills> carries the channel rule forbidding opening a skill with the native Skill() and reading it with Read', () => {
       const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
-      fanned(registry, [{ skill: contextual('mockups'), declaredContextTypes: ['chat', 'brief', 'patch', 'ask'] }]);
+      fanned(registry, [{ skill: contextual('mockups'), declaredContextTypes: ['chat', 'brief', 'patch', 'pages_reader'] }]);
       const empty = SkillRegistry.load([], { rescanTtlMs: 0 });
       for (const { values } of REGISTRIES) {
         for (const reg of [registry, empty]) {
@@ -182,12 +182,12 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
   describe('reach of a contribution', () => {
     it('[ac:ac-plugin-wnoszacy-contributes-skills-ze] a plugin skill with scope contextual and no contextTypes is an <available_skills> row in every value of the project registry that belongs to the ContextType set of the plugin\'s declared Host API version', () => {
       const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
-      // Declared set narrower than the full registry: chat + ask (2.1.151: `brief` is retired, and
+      // Declared set narrower than the full registry: chat + pages_reader (2.1.151: `brief` is retired, and
       // its successor `codebase_chat` needs `code-root`, which neither registry has).
-      fanned(registry, [{ skill: contextual('scoped-by-version'), declaredContextTypes: ['chat', 'ask'] }]);
+      fanned(registry, [{ skill: contextual('scoped-by-version'), declaredContextTypes: ['chat', 'pages_reader'] }]);
       const expected: Record<string, ChatContextType[]> = {
-        'spec project (every capability but code-root)': ['chat', 'ask'],
-        'project without briefs': ['chat', 'ask'],
+        'spec project (every capability but code-root)': ['chat', 'pages_reader'],
+        'project without briefs': ['chat', 'pages_reader'],
       };
       for (const { name, values } of REGISTRIES) {
         const resolver = new SkillResolver(registry, tmp, values);
@@ -201,7 +201,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
 
     it('[ac:ac-plugin-wnoszacy-trzy-pozycje-ze-scope-2] a plugin without contextTypes adds all three rows in every value of the project registry that belongs to its declared Host API set', () => {
       const registry = SkillRegistry.load([userRoot], { rescanTtlMs: 0 });
-      const declared: ChatContextType[] = ['chat', 'codebase_chat', 'ask'];
+      const declared: ChatContextType[] = ['chat', 'codebase_chat', 'pages_reader'];
       fanned(
         registry,
         ['one', 'two', 'three'].map((slug) => ({ skill: contextual(slug), declaredContextTypes: declared })),
@@ -222,13 +222,13 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
     it('[ac:ac-wklad-contributes-skills-z-contexttyp] a contributes.skills[] entry with a non-empty contextTypes is an <available_skills> row only in threads of the values it names', () => {
       const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
       fanned(registry, [
-        { skill: contextual('named', { contextTypes: ['codebase_chat', 'ask'] }), declaredContextTypes: ['chat', 'codebase_chat', 'patch', 'ask'] },
+        { skill: contextual('named', { contextTypes: ['codebase_chat', 'pages_reader'] }), declaredContextTypes: ['chat', 'codebase_chat', 'patch', 'pages_reader'] },
       ]);
       for (const { name, values } of REGISTRIES) {
         const resolver = new SkillResolver(registry, tmp, values);
         for (const contextType of resolver.contextTypes) {
           const listed = availableSkills(turnPrompt(resolver, tmp, contextType)).includes('<skill slug="named"');
-          expect(listed, `${name}/${contextType}`).toBe(contextType === 'codebase_chat' || contextType === 'ask');
+          expect(listed, `${name}/${contextType}`).toBe(contextType === 'codebase_chat' || contextType === 'pages_reader');
         }
         // A named value the project registry lacks (`brief` without `briefs`) gives no row and no error.
         expect(() => resolver.resolveForContext('chat')).not.toThrow();

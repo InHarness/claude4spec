@@ -62,4 +62,6 @@ export const CODEBASE_CHAT_ROW: ContextTypeRow = {
     reason: 'a code project has no writing style; brief-authoring is an entry of the turn skill catalog, loaded by a rule of the mode',
   },
   threadArtifact: 'brief_path',
+  // L15 `6jkqb2h4` (2.1.176): optional — a `codebase_chat` thread may have no brief (`chat-thread`).
+  threadAnchoring: 'optional',
 };

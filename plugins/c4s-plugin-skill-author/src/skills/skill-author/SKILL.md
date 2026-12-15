@@ -54,14 +54,14 @@ title: <Human-readable name>
 description: "<One or two sentences: WHEN the agent should open this skill, and what it gets>"
 language: en          # or pl — the language the instruction is written in
 scope: contextual     # REQUIRED for an agent skill; omitting it makes the package a writing style
-contextTypes: [chat]  # optional; values of this project's context registry (e.g. chat, patch, ask, codebase_chat); omitted = every value of it
+contextTypes: [chat]  # optional; values of this project's context registry (e.g. chat, patch, pages_reader, codebase_chat); omitted = every value of it
 ---
 ```
 
 - `description` must be non-empty — `update_skill_file` refuses a `SKILL.md` without it. It is the only thing the agent sees in the listing, so it is a trigger, not a summary: name the situation in which the skill applies.
 - `scope: contextual` is what makes it a skill on the listing. Leave it out and the package becomes a selectable writing style instead.
 - Do not add `version` or `compatVersion`. `compatVersion` is the version of the package format, not of the content: it is reserved for a future breaking change of the header, and editing the instruction never raises it.
-- `contextTypes` narrows where the skill is listed. Choose it deliberately: a skill about reviewing patches belongs in `patch`; a skill about answering questions may belong in `ask`. Leaving it out lists the skill everywhere.
+- `contextTypes` narrows where the skill is listed. Choose it deliberately: a skill about reviewing patches belongs in `patch`; a skill about answering questions may belong in `pages_reader`. Leaving it out lists the skill everywhere.
 
 A package whose header is broken stays editable but does not reach the listing until it is fixed.
 

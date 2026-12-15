@@ -1428,7 +1428,7 @@ export async function runAgentTurn(
       skillsRootHasFiles: deps.skillsRootHasFiles?.() ?? false,
       ...(deps.hasEntities === false ? { entities: false } : {}),
       // 2.1.89 (M48 `j9sxaiqy`): without `pages`, no `<claude4spec_identity>` and
-      // no `<discovery_and_impact>` in any composition.
+      // no `<discovery_and_impact>` in any composition; 2.1.176 (M06): no `<sections_and_anchors>`.
       ...(deps.capabilities && !deps.capabilities.has('pages') ? { pages: false } : {}),
       ...(deps.projectType ? { projectType: deps.projectType } : {}),
       annotations,
@@ -1793,6 +1793,8 @@ export async function runAgentTurn(
                 // 2.1.121 (M46 `qq84x14h`): without `pages` the server leaves `list_patches`
                 // and `list_plans` out. 2.1.151: `list_briefs` rides `brief-tools`.
                 hasPages: deps.capabilities ? deps.capabilities.has('pages') : true,
+                // 2.1.176 (M10 `sr593wes`): `list_plans` follows `plans` too.
+                hasPlans: deps.capabilities ? deps.capabilities.has('plans') : true,
                 // 2.1.18 (M10/M44) — and M10's `list_plans`, the plan set a banka's `planPath` comes from.
                 plans: deps.planService,
                 projectId: deps.projectId ?? null,
@@ -1816,8 +1818,8 @@ export async function runAgentTurn(
           deps.implementationTools && roleStepPin
             ? deps.implementationTools.build({ threadId: thread.id, pin: roleStepPin, signal: turnAbort.signal })
             : null,
-        // M66 (`8icfbtzp`) workflow-tools: only on a thread with `workflow_step_pin` (its
-        // owner's condition), with the tools of the pin's role.
+        // M66 (`8icfbtzp`) workflow-tools: on every thread with `workflow_step_pin` (its
+        // owner's only condition), in every value — from the pin, not from the row (2.1.176).
         [WORKFLOW_TOOLS_SERVER]: () =>
           deps.workflowTools && workflowStepPin
             ? deps.workflowTools.build({ threadId: thread.id, pin: workflowStepPin })

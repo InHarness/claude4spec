@@ -84,7 +84,7 @@ describe('M48 — <claude4spec_plan_mode> "Do not call" by effective class (2.1.
     // undeclared plugin tool.
     expect(gate.effectiveToolClass(hostTool)).toBeUndefined();
     expect(gate.effectiveToolClass('frobnicate_grid', { plugin: true })).toBe('write');
-    expect(gate.toolAdmittedByProfile('ask', hostTool)).toBe(true);
+    expect(gate.toolAdmittedByProfile('pages_reader', hostTool)).toBe(true);
 
     const spy = vi.mocked(gate.effectiveToolClass);
     spy.mockClear();

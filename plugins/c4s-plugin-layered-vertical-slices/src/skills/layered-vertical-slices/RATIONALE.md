@@ -21,7 +21,7 @@ A thread on an existing spec passes through up to three phases with different qu
 3. **A tool documents its contract; the style documents the decision.** `runTransagent`, `mark_plan_applied`, `release_create` and the host's discovery block each describe themselves; the workflows say only *when* to use them and *how to cut along the grid* — a plan split by modules, a layer or `<index>` change decided before the children that depend on it. Naming the argument that carries one of those decisions — `planPath` to bind a child to the plan, the top-level `planMode` to open it read-only — is part of the decision, not a copy of the contract; restating what the argument validates, or the codes it fails with, would be.
 4. **The bridge from plan to apply is the plan entry's contract** — address, the layer schema's fields it answers, entity operations, the consequences the rules attach. Apply takes the plan as settled and stops on a mismatch rather than re-planning: a plan quietly improved during execution is a plan nobody approved.
 
-An `ask` thread — the receiving side of a peer consult from another spec — loads this style too and is always read-only. It gets no route of its own: it is a thread that ends at `read.md`.
+A `pages_reader` thread — the receiving side of a peer consult from another spec — loads this style too and is always read-only. It gets no route of its own: it is a thread that ends at `read.md`.
 
 `apply.md`'s Close step carries content that would otherwise be the host's: marking the plan applied, the follow-ups list, proposing a release. The host has no plan-execution block while its prompt is frozen, so for now the style says it; when the host gains one, those lines leave for it.
 
@@ -35,7 +35,7 @@ A reader reads **by topic**, never the whole module, and that is measured, not s
 
 The main agent does the dispatching because nobody else can: the host frame forbids a subagent to delegate further. A scout that spawned its own readers would be the obvious shape, and it is not available.
 
-Looking beyond the specification stays the main agent's decision too. `ask` to another project exists in `chat` and `patch` threads and not in an `ask` thread, and whether a thin result means "not covered" or "covered elsewhere" is a judgement about the workspace, which only the main agent sees (`<workspace_projects>`).
+Looking beyond the specification stays the main agent's decision too. `ask` to another project exists in `chat` and `patch` threads and not in a `pages_reader` thread, and whether a thin result means "not covered" or "covered elsewhere" is a judgement about the workspace, which only the main agent sees (`<workspace_projects>`).
 
 ## Why rule 2a exists
 

@@ -4,7 +4,7 @@
  *
  * The registry is no longer a closed list written in one place: each value's row
  * is contributed by the module that brings the value (`chat` M05, `brief` M21,
- * `patch` M23, `ask` M11 — see `rows/`), and `registry.ts` only collects them
+ * `patch` M23, `ask` M11 — 2.1.176: `pages_reader` M02 — see `rows/`), and `registry.ts` only collects them
  * into the code map (M44 `k3gkrn09`). What a row does NOT hold — the mount
  * condition proper to one server (e.g. "top-level thread only") — stays with the
  * server's owner (`mcp/transagent-tools.ts`, `mcp/run-tools.ts`), collected in
@@ -134,6 +134,14 @@ export interface ContextTypeRow {
   bindingSkill: ContextTypeBindingSkill;
   /** `Wątek` — the thread column carrying the artifact reference, or `null` (`—`). */
   threadArtifact: 'plan_path' | 'brief_path' | 'patch_path' | null;
+  /**
+   * 2.1.176 (L15 `6jkqb2h4`) — the anchoring `Wątek` declares next to a named
+   * column: `required` (no thread of this value without its artifact) or
+   * `optional` (a thread without the artifact is complete). With `—` the row
+   * declares nothing more: `null`. A mandatory declaration — it does not follow
+   * from the other columns; the start-up check holds it to `threadArtifact`.
+   */
+  threadAnchoring: 'required' | 'optional' | null;
 }
 
 /** Every capability the row needs to exist in a project: the module's plus its own. */

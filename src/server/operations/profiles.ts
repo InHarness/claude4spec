@@ -23,7 +23,7 @@
  * | profile | operations in the `mcp` channel |
  * |---|---|
  * | `chat` (default) | common reads, plans with their writes, `describe_entity_type`, writes of pages, sections, entities and tags, DTO links, release create/edit, and peer consultation (`ask`) |
- * | `ask` | TRIM to the common reads, plans with their writes and `describe_entity_type` — a peer may leave a plan, it may not mutate the spec |
+ * | `pages_reader` | TRIM to the common reads, plans with their writes and `describe_entity_type` — a peer may leave a plan, it may not mutate the spec |
  * | `patch` | DEGENERATES to `chat` — see {@link MCP_CHANNEL_PROFILES} |
  *
  * That table is CLOSED in the `mcp` channel: {@link MCP_CHANNEL_PROFILES} names
@@ -110,8 +110,8 @@ export interface ProfileDefinition {
    * explicit column rather than a derivation from the admitted classes: the
    * read server (`skill-tools`) is inherited by every type unconditionally, the
    * write server by none — `chat`, `patch` and `codebase_chat` name it (2.1.151:
-   * `code_reader` no longer does), `ask` (a consultation answers, it does not write the project — M11
-   * `6exnmup9`) does not.
+   * `code_reader` no longer does), `pages_reader` (2.1.176, formerly `ask`: a
+   * consultation answers, it does not write the project) does not.
    */
   readonly specSkillTools: boolean;
   /**
@@ -162,7 +162,8 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
     transagentTools: false,
     runTools: false,
   },
-  ask: {
+  // 2.1.176 (M44 `3f5ej79s`): `pages_reader` replaces the retired value `ask`.
+  pages_reader: {
     // A consulted peer reads and may leave a plan. It cannot mutate the spec, and
     // it cannot consult onward (`peer`) or delegate (`turn`) — the recursion
     // guard is a property of the profile, so no channel can route around it.
@@ -282,7 +283,9 @@ export const KNOWN_PROFILES = Object.keys(PROFILES) as readonly ChatContextType[
  */
 export const MCP_CHANNEL_PROFILES = {
   chat: 'chat',
-  ask: 'ask',
+  // 2.1.176 (M44 `3f5ej79s`): the row of the retired value `ask` is now named by
+  // its successor `pages_reader`, without an alias.
+  pages_reader: 'pages_reader',
   patch: 'chat',
 } as const satisfies Readonly<Record<string, ChatContextType>>;
 
@@ -299,13 +302,13 @@ export const MCP_CHANNEL_PROFILE_NAMES = Object.keys(MCP_CHANNEL_PROFILES) as re
  */
 const MCP_CHANNEL_PROFILE_REQUIRES: Readonly<Record<McpChannelProfile, readonly string[]>> = {
   chat: [],
-  ask: [],
+  pages_reader: [],
   patch: ['pages'],
 };
 
 /**
  * 2.1.77 (M12 `ikg2bklu`) — the `mcp` table of ONE project. 2.1.121: three
- * profiles (`chat`, `ask`, `patch`); 2.1.151 (M12 `ecawzsbr`): `codebase_chat`
+ * profiles (`chat`, `ask`, `patch`; 2.1.176: `ask` is `pages_reader`); 2.1.151 (M12 `ecawzsbr`): `codebase_chat`
  * is never one of them. A connection
  * naming a profile outside this list is refused at set-up, before any catalog
  * is exposed — the project's registry does not know the value.

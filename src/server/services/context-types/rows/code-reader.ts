@@ -61,4 +61,5 @@ export const CODE_READER_ROW: ContextTypeRow = {
   // `Wiążący skill: —` (2.1.121, M62 `m62ctxreg`).
   bindingSkill: { kind: 'none', reason: 'a code project has no writing style, and reading code has no genre methodology' },
   threadArtifact: null,
+  threadAnchoring: null,
 };

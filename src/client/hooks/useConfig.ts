@@ -11,6 +11,7 @@ import {
   hasBriefsCapability,
   hasEntitiesCapability,
   hasPagesCapability,
+  hasPlansCapability,
   hasWorkflowCapability,
 } from '../lib/capabilities.js';
 
@@ -89,6 +90,15 @@ export function useHasEntities(): boolean {
 export function useHasPages(): boolean {
   const { data: config } = useConfig();
   return hasPagesCapability(config?.capabilities);
+}
+
+/**
+ * 2.1.176 (M10 `sr593wes`) — the project has the capability `plans` (the plans
+ * list and plan page). `capabilities` absent = present (`hasPlansCapability`).
+ */
+export function useHasPlans(): boolean {
+  const { data: config } = useConfig();
+  return hasPlansCapability(config?.capabilities);
 }
 
 /**

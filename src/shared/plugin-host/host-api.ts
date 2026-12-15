@@ -221,6 +221,20 @@ export interface UiKitStableDelta {
  */
 export const HOST_API_UNVERSIONED_CHANGES: readonly HostApiUnversionedChange[] = [
   {
+    release: '2.1.176',
+    slot: 'ContextType: pages_reader in place of ask (2.3.0 set)',
+    kind: 'behaviour-changed',
+    summary:
+      'The `ContextType` value `ask` is renamed `pages_reader` (the light read-only value now belongs to the ' +
+      'pages module, M02), with no alias: the 2.3.0 set is `chat`, `patch`, `pages_reader`, `code_reader`, ' +
+      '`codebase_chat`. By rule (1) a rename would need a major with `migrations[]`; recorded instead as a ' +
+      'deliberate exception, because first-party plugins change the contract and their manifests together ' +
+      'with the host. Cost accepted openly: a `^2.3.0` plugin naming `ask` in `contextTypes` has the entry ' +
+      'skipped with a warning, and a `^2.2.0` plugin naming `ask` still passes the gate (the 2.2.0 set has ' +
+      'it) and the value, absent from the project registry, is skipped without error. The host does not ' +
+      'rewrite declarations. `HOST_API_VERSION` stays `2.3.0` (M33 `adfgortd`).',
+  },
+  {
     release: '2.1.151',
     slot: 'ContextType: codebase_chat in place of brief (2.3.0 set)',
     kind: 'behaviour-changed',
@@ -1053,6 +1067,9 @@ export const HOST_API_MINOR_RELEASES: readonly HostApiMinorRelease[] = [
    * 2.1.151 (M33 `rr72s1tg`) — inside the baseline, the 2.3.0 set gains
    * `codebase_chat` (M74) and loses `brief`; `code_reader` becomes the light
    * value of workflow nodes. Recorded in `HOST_API_UNVERSIONED_CHANGES`.
+   *
+   * 2.1.176 (M33 `adfgortd`) — inside the baseline, `ask` of the 2.3.0 set is
+   * renamed `pages_reader` without an alias. Recorded in `HOST_API_UNVERSIONED_CHANGES`.
    */
   {
     version: '2.3.0',
@@ -1062,14 +1079,14 @@ export const HOST_API_MINOR_RELEASES: readonly HostApiMinorRelease[] = [
         slot: 'ContextType: code_reader, codebase_chat',
         kind: 'slot-added',
         summary:
-          'The `ContextType` set is `chat`, `patch`, `ask`, `code_reader`, `codebase_chat` (no `brief`). A plugin ' +
+          'The `ContextType` set is `chat`, `patch`, `pages_reader`, `code_reader`, `codebase_chat` (no `brief`). A plugin ' +
           'whose `hostApiVersion` lower bound is at least 2.3.0 may name `code_reader` and `codebase_chat` in ' +
           '`contextTypes`; below it those values are outside the declared set and the entry is skipped with a ' +
           'warning, and a skill omitting `contextTypes` does not reach them. A plugin with a lower bound of at ' +
           'least 2.3.0 naming `brief` has the entry skipped with a warning.',
       },
     ],
-    contextTypes: ['chat', 'patch', 'ask', 'code_reader', 'codebase_chat'],
+    contextTypes: ['chat', 'patch', 'pages_reader', 'code_reader', 'codebase_chat'],
   },
 ];
 

@@ -176,8 +176,9 @@ Agent:
                                               agent founds no brief: --spec/--from/--to/--roots/--suffix
                                               are INVALID_ARGS — use create-brief, then agent --brief
   agent "<msg>" --thread <id>                 continue any thread (--ct not needed)
-  ask "<msg>"                                 read-only peer-consult shorthand (--ct=ask, terse)
-  ask "<msg>" --thread <id>                   continue an existing ask thread
+  ask "<msg>"                                 read-only peer-consult shorthand (the peer picks its
+                                              consultation value, e.g. pages_reader; terse)
+  ask "<msg>" --thread <id>                   continue an existing consultation thread
     --server <url>                                    override server discovery (remote / one-off --port)
                                                       accepted by every server-delegating command, not just these
     --effort <off|low|medium|high|max>                reasoning level for the turn; omitted = the server

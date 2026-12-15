@@ -544,6 +544,7 @@ export const M48_PROMPT_BLOCKS: readonly PromptBlock[] = [
   // 2.1.77 (M18 `rxlzqki1`): the `<tags>` block inherits M18's requirement `entities`.
   { name: 'tags', render: (c) => (c.entities === false ? null : buildTags()) },
   { name: 'todo_markers', render: () => TODO_MARKERS },
-  { name: 'sections_and_anchors', render: () => SECTIONS_AND_ANCHORS },
+  // 2.1.176 (M06, `ac-w-projekcie-bez-mozliwosci-pages-prom`): only with the capability `pages`.
+  { name: 'sections_and_anchors', render: (c) => (c.pages === false ? null : SECTIONS_AND_ANCHORS) },
   { name: 'claude4spec_plan_mode', render: (c) => (c.planMode ? buildPlanMode(c.mcpInventory, c.callableBuiltins) : null) },
 ];

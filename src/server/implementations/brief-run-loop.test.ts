@@ -39,7 +39,7 @@ import type { ReleaseService } from '../services/release.js';
 import { DomainError } from '../services/tags.js';
 import type { ImplementationCheck } from '../../shared/implementations.js';
 import { codeRootsFor, workflowDescriptionFileName, WORKFLOW_CAPABILITY_NAME } from '../../shared/root-kinds.js';
-import { STEP_CLOSE, STEP_WAITING, type WorkflowRunFile, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowStepPin } from '../../shared/workflow-runs.js';
+import { STEP_CLOSE, type WorkflowRunFile, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowStepPin } from '../../shared/workflow-runs.js';
 import { importWorkflowTemplate } from '../workflow-templates/workflow-templates.js';
 import type { CheckRunResult, RunCheckOptions } from '../workflows/check-runner.js';
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from '../workflows/loop.js';
@@ -343,7 +343,11 @@ describe('the loop of fixes of brief-implementation (M65, M66 qeq2ri25, 84y3pgo2
     expect(file.done).not.toBe(true);
     const steps = runSteps();
     expect(steps).not.toContain('waves[0]/units[0]/unitCommit');
-    expect(steps.at(-1)).toBe(STEP_WAITING);
+    // The first fixer pass ends in its own commit (carrying the builder's work); the second changed nothing.
+    expect(steps).toContain('waves[0]/units[0]/fixes[1]/fixCommit');
+    expect(steps).not.toContain('waves[0]/units[0]/fixes[2]/fixCommit');
+    // 2.1.176 (M66 `g7e2ozoz`): the stop commit of the `waiting` carries `C4s-Step` with its path `at`.
+    expect(steps.at(-1)).toBe('waves[0]/units[0]/fixes');
     expect(read(BRIEF_FILE)).toBe(BRIEF);
   });
 });
@@ -386,7 +390,7 @@ describe('the gates of brief-implementation (M65, M66 84y3pgo2)', () => {
     expect(waiting).toMatchObject({ at: 'waves[0]/waveGate', reason: 'wave-gate' });
     expect(waiting.question).toContain('Fala `Wave one` zacommitowana. Wdrażać dalej?');
     // The wave's commit comes before the wait; with gates wave no unit gate waits.
-    expect(runSteps()).toEqual(['waves[0]/units[0]/unitCommit', STEP_WAITING]);
+    expect(runSteps()).toEqual(['waves[0]/units[0]/unitCommit', 'waves[0]/waveGate']);
     expect(runFile().nodes['waves[0]/units[0]/unitGate']).toBeUndefined();
 
     const before = turns.length;
@@ -400,7 +404,7 @@ describe('the gates of brief-implementation (M65, M66 84y3pgo2)', () => {
     waiting = runFile().waiting!;
     expect(waiting).toMatchObject({ at: 'waves[1]/waveGate', reason: 'wave-gate' });
     expect(waiting.question).toContain('Fala `Wave two` zacommitowana. Wdrażać dalej?');
-    expect(runSteps().slice(-2)).toEqual(['waves[1]/units[0]/unitCommit', STEP_WAITING]);
+    expect(runSteps().slice(-2)).toEqual(['waves[1]/units[0]/unitCommit', 'waves[1]/waveGate']);
 
     const last = await resume(deps(scripts(waves)), 'approve');
     await expect(last.run).resolves.toEqual({ state: 'done' });
@@ -418,7 +422,7 @@ describe('the gates of brief-implementation (M65, M66 84y3pgo2)', () => {
     const first = await start(deps(scripts(waves)), { gates: 'unit' });
     await expect(first.run).resolves.toEqual({ state: 'waiting', reason: 'unit-gate' });
     expect(runFile().waiting).toMatchObject({ at: 'waves[0]/units[0]/unitGate', reason: 'unit-gate' });
-    expect(runSteps()).toEqual(['waves[0]/units[0]/unitCommit', STEP_WAITING]);
+    expect(runSteps()).toEqual(['waves[0]/units[0]/unitCommit', 'waves[0]/units[0]/unitGate']);
 
     const before = turns.length;
     const second = await resume(deps(scripts(waves)), 'approve');
@@ -434,7 +438,7 @@ describe('the gates of brief-implementation (M65, M66 84y3pgo2)', () => {
     expect(waiting.question).toContain('Unit `The route` zacommitowany. Wdrażać dalej?');
     expect(runFile().nodes['waves[0]/units[0]/unitGate']).toMatchObject({ status: 'done' });
     expect(runSteps().filter((s) => s === 'waves[0]/units[0]/unitCommit')).toHaveLength(1);
-    expect(runSteps().slice(-2)).toEqual(['waves[0]/units[1]/unitCommit', STEP_WAITING]);
+    expect(runSteps().slice(-2)).toEqual(['waves[0]/units[1]/unitCommit', 'waves[0]/units[1]/unitGate']);
 
     const last = await resume(deps(scripts(waves)), 'approve');
     await expect(last.run).resolves.toEqual({ state: 'done' });
@@ -540,7 +544,7 @@ describe('the planner of brief-implementation on a host without a native sandbox
       const pin = (input.thread as unknown as { workflowStepPin?: WorkflowStepPin }).workflowStepPin;
       if (pin?.node !== 'planner') return stubTurn(input);
       turns.push(input);
-      const out = await openThreadAndRunTurn(agentDeps(['ask', 'code_reader', 'brief_implementation']), input);
+      const out = await openThreadAndRunTurn(agentDeps(['code_reader', 'brief_implementation']), input);
       plannerOutcomes.push(out);
       return out;
     };

@@ -18,7 +18,7 @@ import {
   type SpecProjectReadsDeps,
 } from '../code-spec-projects/spec-project-reads.js';
 import { subagentsFor } from '../services/chat-context.js';
-import { ASK_CROSS_PROJECT_READ_RULES, INTERACTION_RULES, interactionRulesForTurn } from '../services/interaction-rules.js';
+import { PAGES_READER_CROSS_PROJECT_READ_RULES, INTERACTION_RULES, interactionRulesForTurn } from '../services/interaction-rules.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { declaredParams, type DeclaredTool } from '../../../tests/helpers/read-tool-records.js';
 
@@ -658,7 +658,7 @@ describe.each(READER_TYPES)('cross-project-read — the positive path in a proje
     expect(without.prompt).not.toContain('another project of this workspace');
     expect(withCap.tools).toEqual(without.tools);
 
-    expect(interactionRulesForTurn('ask', capsOf(readerType))).toContain(ASK_CROSS_PROJECT_READ_RULES);
-    expect(interactionRulesForTurn('ask', capsOf(TEST_PLAIN.slug))).toBe(INTERACTION_RULES.ask);
+    expect(interactionRulesForTurn('pages_reader', capsOf(readerType))).toContain(PAGES_READER_CROSS_PROJECT_READ_RULES);
+    expect(interactionRulesForTurn('pages_reader', capsOf(TEST_PLAIN.slug))).toBe(INTERACTION_RULES.pages_reader);
   });
 });

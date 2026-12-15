@@ -45,7 +45,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import matter from 'gray-matter';
-import type { Plan, PlanChangedBy, PlanFrontmatter, PlanListItem } from '../../shared/entities.js';
+import type { ChatContextType, Plan, PlanChangedBy, PlanFrontmatter, PlanListItem } from '../../shared/entities.js';
 import { PLAN_IMMUTABLE_FRONTMATTER_KEYS } from '../../shared/entities.js';
 import { slugify } from './slug.js';
 import { injectAnchorsFor } from './anchor-injection.js';
@@ -77,6 +77,7 @@ import {
 import { applyTextEdits, type TextEdit } from './text-edits.js';
 import { bodyPositionResolver } from './section-text.js';
 import { KeyedQueue } from '../fs/keyed-queue.js';
+import { planCarrierContextType } from './context-types/registry.js';
 
 /** How a plan is read: a window + the budget (default), or the whole file (`full`). */
 export interface PlanReadOpts {
@@ -113,6 +114,13 @@ export interface PlanServiceDeps {
   chatService: ChatService;
   frontmatterIndexer: PagesFrontmatterIndexer;
   ws: WsEmitter;
+  /**
+   * 2.1.176 (M10 `85oghrzh`) — the value of a plan's carrier thread in this
+   * project: the row with `Wejście: domyślny` whose `Wątek` carries
+   * `chat_thread.plan_path` (`planCarrierContextType(capabilities)`). Absent
+   * (rigs) — the same rule over the whole registry.
+   */
+  carrierContextType?: ChatContextType | null;
 }
 
 export interface PlanUpdateInput {
@@ -551,14 +559,29 @@ export class PlanService {
     // 2.1.74 — `ArtifactThreadCreateRequest.name`, when given, titles the
     // thread; absent, the plan's own title (or its path) does.
     const title = name ?? (typeof plan.frontmatter.title === 'string' ? plan.frontmatter.title : planPath);
-    const newThread = this.deps.chatService.createThread(title);
+    // 2.1.176 (M10 `85oghrzh`): „Run plan” / „Create thread with plan” found a
+    // thread of the carrier value, by the same rule as `create`.
+    const newThread = this.deps.chatService.createThread(title, { contextType: this.carrierContextType() });
     this.deps.chatService.attachPlanToThread(newThread.id, planPath);
     return { threadId: newThread.id };
   }
 
   /**
+   * 2.1.176 (M10 `85oghrzh`) — the value every thread founded on a plan gets:
+   * the carrier rule over the registry's fields, never a named value.
+   */
+  private carrierContextType(): ChatContextType {
+    const value = this.deps.carrierContextType ?? planCarrierContextType();
+    if (!value) {
+      throw new Error('context-type registry has no value with entry "default" whose thread column carries plan_path');
+    }
+    return value;
+  }
+
+  /**
    * 0.2.98 — `create_plan`: plan file + its first `file_version` + a top-level
-   * carrier `chat_thread` (`context_type = 'chat'`, `plan_path` bound at insert),
+   * carrier `chat_thread` (`context_type` by the carrier rule, M10 `85oghrzh` —
+   * `chat` in every type with `plans`; `plan_path` bound at insert),
    * in one call and WITHOUT starting a turn — running one is the caller's
    * composition.
    *
@@ -599,7 +622,7 @@ export class PlanService {
       }
       const { fullContent } = newPlanBytes(title, content, changedBy);
 
-      const thread = this.deps.chatService.createThread(title, { planPath });
+      const thread = this.deps.chatService.createThread(title, { contextType: this.carrierContextType(), planPath });
       let written = false;
       let versionId: number | null = null;
       try {

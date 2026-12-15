@@ -14,7 +14,7 @@ import type { ContextTypeShellRow } from '../../shared/context-type-shell.js';
  *
  * ASSUMPTION:chat-shell-by-row-bar-one-column: one bar, the artifact of the row's
  * `Wątek` column only — a plan attached to a thread whose row names another column
- * (e.g. a `patch` thread) gets no bar of its own, and `ask` (`Wątek: —`) none.
+ * (e.g. a `patch` thread) gets no bar of its own, and `pages_reader` (`Wątek: —`) none.
  */
 export interface ContextLinkThread {
   contextType: string;

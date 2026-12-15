@@ -7,11 +7,11 @@
 import type { ChatContextType, ChatPlanPosture } from '../../../shared/entities.js';
 import { DomainError } from '../tags.js';
 import type { OperationClass } from '../../operations/catalog.js';
-import { ASK_ROW } from './rows/ask.js';
 import { CHAT_ROW } from './rows/chat.js';
 import { CODE_READER_ROW } from './rows/code-reader.js';
 import { CODEBASE_CHAT_ROW } from './rows/codebase-chat.js';
 import { BRIEF_IMPLEMENTATION_ROW } from './rows/brief-implementation.js';
+import { PAGES_READER_ROW } from './rows/pages-reader.js';
 import { PATCH_ROW } from './rows/patch.js';
 import { WORKFLOW_EDITOR_ROW } from './rows/workflow-editor.js';
 import { rowRequiredCapabilities, type ContextTypeRow, type KeepableGroup } from './row.js';
@@ -32,7 +32,8 @@ export const CONTEXT_TYPE_ROWS: readonly ContextTypeRow[] = [
   // 2.1.151 (M44 `3f5ej79s`, M74 `t6h0l0p3`): `codebase_chat` replaces the retired `brief`.
   CODEBASE_CHAT_ROW,
   PATCH_ROW,
-  ASK_ROW,
+  // 2.1.176 (M44 `3f5ej79s`): `pages_reader` (M02) replaces the retired `ask`, no alias.
+  PAGES_READER_ROW,
   CODE_READER_ROW,
   // 2.1.103 (M44 `k3gkrn09` / `3f5ej79s`, M65 `pj3hrslu`).
   BRIEF_IMPLEMENTATION_ROW,
@@ -44,6 +45,15 @@ export const CONTEXT_TYPE_ROWS: readonly ContextTypeRow[] = [
 export const CONTEXT_TYPE_REGISTRY: Readonly<Record<ChatContextType, ContextTypeRow>> = Object.fromEntries(
   CONTEXT_TYPE_ROWS.map((row) => [row.value, row]),
 ) as Record<ChatContextType, ContextTypeRow>;
+
+/**
+ * The row of the process-wide code map with the value `value`, or `undefined`
+ * for a value outside it. A lookup by the value a caller already holds (e.g. a
+ * workflow node's `contextType`); it names no value itself.
+ */
+export function contextTypeRowOf(value: string): ContextTypeRow | undefined {
+  return Object.prototype.hasOwnProperty.call(CONTEXT_TYPE_REGISTRY, value) ? CONTEXT_TYPE_REGISTRY[value as ChatContextType] : undefined;
+}
 
 type CapabilitySet = { has(name: string): boolean };
 
@@ -67,6 +77,24 @@ export function defaultContextType(capabilities: CapabilitySet = EVERY_CAPABILIT
   const row = projectContextTypeRows(capabilities).find((r) => r.entry.includes('default'));
   if (!row) throw new Error('context-type registry has no value with entry "default"');
   return row.value;
+}
+
+/** The `chat_thread` column of a plan binding — what a carrier row's `Wątek` must carry (M36 `m36bind01`). */
+const PLAN_THREAD_COLUMN = 'plan_path';
+
+/**
+ * 2.1.176 (M10 `85oghrzh`) — the rule of the plan's carrier thread: the row with
+ * `Wejście: domyślny` whose `Wątek` carries `chat_thread.plan_path`. The rule
+ * reads the row's fields and names no value; `null` when the registry has no
+ * such row (a project without `plans`).
+ */
+export function planCarrierRowOf(rows: readonly ContextTypeRow[]): ContextTypeRow | null {
+  return rows.find((r) => r.entry.includes('default') && r.threadArtifact === PLAN_THREAD_COLUMN) ?? null;
+}
+
+/** The value of a plan's carrier thread in a project with these capabilities (M10 `85oghrzh`), or `null`. */
+export function planCarrierContextType(capabilities: CapabilitySet = EVERY_CAPABILITY): ChatContextType | null {
+  return planCarrierRowOf(projectContextTypeRows(capabilities))?.value ?? null;
 }
 
 /** The project's consultation value (`Wejście: konsultacja`), if any. */
@@ -261,6 +289,23 @@ export function bindingSkillProblem(row: ContextTypeRow): string | null {
   }
 }
 
+/**
+ * 2.1.176 (L15 `6jkqb2h4`) — what is wrong with a row's `Wątek` anchoring, or null.
+ * Next to a named column the row declares `required` or `optional`; with `—` it
+ * declares nothing more.
+ */
+export function threadAnchoringProblem(row: ContextTypeRow): string | null {
+  const anchoring = (row as { threadAnchoring?: unknown }).threadAnchoring;
+  if (row.threadArtifact === null) {
+    return anchoring === null || anchoring === undefined
+      ? null
+      : 'declares a thread anchoring without an artifact column (column `Wątek` is `—`)';
+  }
+  return anchoring === 'required' || anchoring === 'optional'
+    ? null
+    : `names the artifact column "${row.threadArtifact}" without declaring its anchoring (required or optional)`;
+}
+
 export class ContextTypeRegistryError extends Error {
   readonly code = CONTEXT_TYPE_REGISTRY_INVALID;
   constructor(
@@ -308,6 +353,14 @@ export function validateContextTypeRegistry(
         `expected exactly one value with entry "default", found ${defaults.length} (${defaults.map((r) => r.value).join(', ') || 'none'})`,
       );
     }
+    // 2.1.176 (M10 `85oghrzh`, „Gwarancja”): a type with `plans` has a value with
+    // `Wejście: domyślny` whose `Wątek` carries `chat_thread.plan_path`.
+    if (caps.has('plans') && planCarrierRowOf(project) === null) {
+      throw new ContextTypeRegistryError(
+        type.slug,
+        `has the capability "plans" but its default value (${defaults[0]!.value}) does not carry "${PLAN_THREAD_COLUMN}" in its thread column — a plan would have no carrier thread`,
+      );
+    }
     const consultations = project.filter((r) => r.entry.includes('consultation'));
     if (consultations.length > 1) {
       throw new ContextTypeRegistryError(
@@ -337,6 +390,8 @@ export function validateContextTypeRegistry(
       const keepsDelegation = rowKeptGroups(row).includes('delegation');
       const bindingProblem = bindingSkillProblem(row);
       if (bindingProblem) throw new ContextTypeRegistryError(type.slug, `value "${row.value}" ${bindingProblem}`);
+      const anchoringProblem = threadAnchoringProblem(row);
+      if (anchoringProblem) throw new ContextTypeRegistryError(type.slug, `value "${row.value}" ${anchoringProblem}`);
       if (row.subagent !== null && !keepsDelegation) {
         throw new ContextTypeRegistryError(
           type.slug,

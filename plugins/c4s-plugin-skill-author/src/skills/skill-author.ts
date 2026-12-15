@@ -25,7 +25,7 @@ function body(raw: string): string {
  * a default — omitting the field would list the skill in every value of the
  * registry (M13 `m13plenv`). It is exactly the types that mount
  * `spec-skill-tools`, the server of the one tool this skill writes with
- * (`update_skill_file`, M52 `hdkx97wq`); in `ask` there is nothing it could
+ * (`update_skill_file`, M52 `hdkx97wq`); in `pages_reader` there is nothing it could
  * write with. The narrowing shapes the listing, not access:
  * `load_skill_file('skill-author')` still answers in any turn.
  *

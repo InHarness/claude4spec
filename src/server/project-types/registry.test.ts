@@ -65,7 +65,8 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Describe a system in pages and structured entities and release changes for codebase projects to implement.',
         'BookOpen',
         'Specs',
-        ['pages', 'entities', 'multi-root'],
+        // 2.1.176 (M10 `sr593wes`): + `plans`.
+        ['pages', 'entities', 'multi-root', 'plans'],
       ],
       [
         'codebase',
@@ -81,7 +82,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Write one package of instructions for agents and expose it to the other projects of this workspace.',
         'Sparkles',
         'Skills',
-        ['pages', 'skill-exposure'],
+        ['pages', 'skill-exposure', 'plans'],
       ],
       [
         'writing-style',
@@ -89,7 +90,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Write a writing style that other projects of this workspace can select for their agent.',
         'PenLine',
         'Styles',
-        ['pages', 'skill-exposure'],
+        ['pages', 'skill-exposure', 'plans'],
       ],
       [
         'workflow',

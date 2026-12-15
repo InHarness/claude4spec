@@ -1,0 +1,62 @@
+/**
+ * 2.1.176 (M02 `6exnmup9`, M44 `3f5ej79s` index of values) — the `pages_reader`
+ * row, contributed by M02, its only owner (posture one). It replaces the retired
+ * value `ask` (until 2.1.176 M11's row) without an alias; the threads of `ask`
+ * are migrated to it (M05 `xk9dznb0`, migration 075).
+ *
+ * `Wejście: nowy wątek + konsultacja`: in a project with pages it carries every
+ * consultation another project asks of this one (M11 `m11dcore`), and it can be
+ * opened directly as a new thread. Read-only towards the spec comes from two
+ * columns — the posture pinned to plan mode (mechanics: M05 `yazwev1g`) and
+ * `Klasy operacji: read, plan` (a consultation may leave a plan, it does not
+ * change the peer's spec nor order further turns). `plan-tools` is named because
+ * a request to change the peer's spec ends with a plan left at the peer
+ * (M02 `onjle434`). The row does not name `c4s-tools`, so a consultation never
+ * chains onto another peer (M02 `af4wppr1`; start-up invariant, M44 `8rnqx0vu`).
+ *
+ * `Wymaga możliwości: pages` only — the registry filter (M44 `tug9fzdn`) puts the
+ * value into the registry of every project type with that capability, with no
+ * entry in the type's module.
+ *
+ * `Grupy wbudowane: shell, file-read, file-write, delegation` — the row does not
+ * narrow file access beyond the project's setting and the pinned posture, which
+ * already make it read-without-write; `delegation` because the row brings
+ * `spec-explore`. `web` is not kept: a consultation answers with what this
+ * specification and the workspace projects it read say, naming the source; a
+ * source outside them is not the project's answer, and every reach to the web
+ * prolongs the headless consumer's hold.
+ */
+import { INTERACTION_RULES } from '../../interaction-rules.js';
+import { POOL, type ContextTypeRow } from '../row.js';
+
+export const PAGES_READER_ROW: ContextTypeRow = {
+  value: 'pages_reader',
+  owner: 'M02',
+  moduleRequires: [],
+  // M02 `6exnmup9`: `Wymaga możliwości: pages` — in a project without pages the
+  // consultation runs in that project's `konsultacja` value (M44).
+  requiresCapabilities: ['pages'],
+  entry: ['new-thread', 'consultation'],
+  servers: [POOL, 'plan-tools'],
+  // `Powłoka: overlay` — the same variant as the default value (M53 `9fg6yjcp`).
+  uiChrome: 'overlay',
+  posture: {
+    kind: 'pinned',
+    planMode: true,
+    reason: 'reading without writing reuses the existing plan-mode posture, not a new mechanism',
+  },
+  builtinGroups: ['shell', 'file-read', 'file-write', 'delegation'],
+  operationClasses: ['read', 'plan'],
+  // `Subagent: spec-explore` — the one the default value gets; the type brings no definition of its own.
+  subagent: 'spec-explore',
+  // `Zadania w tle: wyłączone` — the consumer is headless and holds the request to the end of the turn.
+  backgroundTasks: 'disabled',
+  // `Reguły domenowe`: M02 `m11askrul`, rendered as `<interaction_context type="pages_reader">` (M02 `er527xn7`).
+  interactionRules: INTERACTION_RULES.pages_reader,
+  promptComposition: 'default',
+  // `Wiążący skill: styl pisania projektu` (M02 `6exnmup9`).
+  bindingSkill: { kind: 'writing-style' },
+  // `Wątek: —` — the type has no artifact; resuming needs nothing but the conversation.
+  threadArtifact: null,
+  threadAnchoring: null,
+};

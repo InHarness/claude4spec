@@ -506,6 +506,81 @@ describe('M56 shadow diff — GET /api/shadow-diff, addressed by the repository 
     expect(body.conflicts).toEqual([]);
   });
 
+  // ── runState / stopSignal (2.1.176) ──────────────────────────────────────
+
+  /**
+   * A Remote Run shadow as the runner leaves it after a stop: the stop commit
+   * (`edit`, the work of the stopped instance) and on top of it the record
+   * commit with the record `record`.
+   */
+  const stoppedRunShadow = async (runId: string, record: Record<string, unknown>, edit: () => void): Promise<string> => {
+    const tmp = `tmp-shadow-${++n}`;
+    await git(['checkout', '-q', '-b', tmp, c1], dir);
+    edit();
+    await commitAll('Stop at waiting');
+    write(`.claude4spec/runs/${runId}/run.json`, JSON.stringify({ runId, task: planTask('app-spec', 'p.md'), ...record }) + '\n');
+    const tip = await commitAll(`run ${runId}: record`);
+    await git(['update-ref', `refs/runs/${runId}/work`, tip], dir);
+    await git(['checkout', '-q', 'main'], dir);
+    await git(['branch', '-q', '-D', tmp], dir);
+    return tip;
+  };
+  const handoff = (runState?: string) => ({ summary: 's', decisions: [], conflicts: [], commits: [], ...(runState ? { runState } : {}) });
+
+  it('[ac:ac-porownanie-cienia-remote-runu-zatrzym] [ac:ac-cien-remote-runu-zatrzymanego-na-wait] [section:7mnfazxx] [entity:shadow-diff-response] [entity:shadow-diff] a Remote Run stopped on `waiting` answers `runState: waiting`, carries the files of its stop commit and forecasts no refusal', async () => {
+    await stoppedRunShadow('run-wait-0001', { outcome: 'done', handoff: handoff('waiting') }, () => write('pages/a.md', 'A by the agent'));
+    const body = (await getShadow('run-wait-0001/work')).body as ShadowDiffResponse;
+    expect(body.runState).toBe('waiting');
+    expect(body.stopSignal).toBeUndefined();
+    const spec = body.projects.find((p) => p.projectId === 'app-spec');
+    expect(spec!.pages!.map((p) => `${p.rootId}/${p.path}:${p.op}`)).toEqual(['pages/a.md:modified']);
+    // Nothing forecasts a refusal: the state of the run never gates the acceptance.
+    expect(body.supersededBy).toBeUndefined();
+    expect(body.conflicts).toEqual([]);
+    expect(body.outsideProjectFiles).toEqual([]);
+    expect(body.touchesReleases).toBe(false);
+    expect(body.releaseProjects).toEqual([{ projectId: 'app-spec', projectName: 'App spec' }]);
+  });
+
+  it('[ac:ac-cien-remote-runu-anulowanego-w-runnin] [section:7mnfazxx] a Remote Run cancelled in `running` answers `runState: interrupted` with `stopSignal: cancel` and carries the files of the interrupted turn from its stop commit', async () => {
+    await stoppedRunShadow('run-canc-0001', { outcome: 'partial', stopSignal: 'cancel', handoff: handoff('interrupted') }, () => {
+      write('pages/b.md', 'B by the interrupted turn');
+      write('code/src/a.ts', 'export const a = 9;\n');
+    });
+    const body = (await getShadow('run-canc-0001/work')).body as ShadowDiffResponse;
+    expect(body.runState).toBe('interrupted');
+    expect(body.stopSignal).toBe('cancel');
+    expect(body.projects.map((p) => p.projectId)).toEqual(['app-code', 'app-spec']);
+    expect(body.projects[0]!.files).toEqual([{ path: 'code/src/a.ts', status: 'modified' }]);
+    expect(body.projects[1]!.pages!.map((p) => `${p.rootId}/${p.path}:${p.op}`)).toEqual(['pages/b.md:modified']);
+  });
+
+  it('[ac:ac-porownanie-cienia-remote-runu-ktorego] [section:7mnfazxx] a record without `handoff` gives no `runState` (its `stopSignal` still goes); a handoff without a state, a shadow outside a Remote Run and an unreadable record give neither — never a refusal', async () => {
+    await stoppedRunShadow('run-nohd-0001', { outcome: 'failed', stopSignal: 'deadline' }, () => write('pages/a.md', 'A'));
+    const noHandoff = await getShadow('run-nohd-0001/work');
+    expect(noHandoff.status).toBe(200);
+    expect(noHandoff.body.runState).toBeUndefined();
+    expect(noHandoff.body.stopSignal).toBe('deadline');
+
+    await stoppedRunShadow('run-nost-0001', { outcome: 'done', handoff: handoff() }, () => write('pages/a.md', 'A'));
+    const noState = (await getShadow('run-nost-0001/work')).body as Record<string, unknown>;
+    expect('runState' in noState).toBe(false);
+    expect('stopSignal' in noState).toBe(false);
+
+    await shadow('run-bad-00001/work', c1, () => {
+      write('pages/a.md', 'A');
+      write('.claude4spec/runs/run-bad-00001/run.json', '{ not json');
+    });
+    const unreadable = await getShadow('run-bad-00001/work');
+    expect(unreadable.status).toBe(200);
+    expect('runState' in unreadable.body).toBe(false);
+
+    await shadow('misc/spec', c1, () => write('pages/a.md', 'A'));
+    const notARun = (await getShadow('misc/spec')).body as Record<string, unknown>;
+    expect('runState' in notARun).toBe(false);
+    expect('stopSignal' in notARun).toBe(false);
+  });
+
   // ── DTO ───────────────────────────────────────────────────────────────────
 
   it('[entity:shadow-diff-response] the payload carries every required field — mode, shadow, planFiles, artifactFiles, head, base, masterAhead, conflicts, mergePreview, outsideProjectFiles, releaseProjects, touchesReleases, commits, projects — plus the optional rejectSet, and no flat entities/pages/before or outsideSpecFiles', async () => {

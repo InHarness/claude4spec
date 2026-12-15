@@ -29,7 +29,7 @@ Put the reports together. Addresses first, then what they say: which module owns
 
 ## Step 4 — Beyond this specification
 
-When the scout reports few or no hits, or `<workspace_projects>` shows another project whose subject the topic plainly belongs to, the topic may live in a different specification. In a `chat` or `patch` thread you may consult that project with `ask` — your call, not a step to run by default. In an `ask` thread there is no such channel: say that the topic may be covered elsewhere, and name the project if one is apparent.
+When the scout reports few or no hits, or `<workspace_projects>` shows another project whose subject the topic plainly belongs to, the topic may live in a different specification. In a `chat` or `patch` thread you may consult that project with `ask` — your call, not a step to run by default. In a `pages_reader` thread there is no such channel: say that the topic may be covered elsewhere, and name the project if one is apparent.
 
 ## Step 5 — Hand over
 

@@ -4,7 +4,7 @@
  * 2.1.64 builds `run_remote`, `get_run` and `cancel_run`. The server is mounted
  * (L15, M55 `7bo43wak`, M44 `3f5ej79s`) by the turn handler only in a `chat`
  * thread with `parent_thread_id IS NULL`, whatever its plan mode — never in
- * `patch`, `ask`, `brief`, a child thread or a new context type (the registry's
+ * `patch`, `pages_reader` (2.1.176, formerly `ask`), `brief`, a child thread or a new context type (the registry's
  * declared `runTools` column, `operations/profiles.ts`). The context builds one
  * fresh server per query through {@link RunToolsFactory}.
  *

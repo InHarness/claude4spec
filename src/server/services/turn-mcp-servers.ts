@@ -85,13 +85,22 @@ export const SERVER_MOUNT_CONDITIONS: Readonly<Record<string, (turn: TurnMountCo
 };
 
 /**
- * The servers a turn of this row may mount, by name: the base set plus the row's
- * named positions, each passing its owner's condition. `pula` is not a name — it
- * is resolved against the pool by {@link poolSelector}.
+ * 2.1.176 (M66 `8icfbtzp`) — the servers a turn gets from its thread's pin, not
+ * from the row: `workflow-tools` is part of the workflow sub-thread's base set,
+ * mounted in every value of the registry, under its owner's only condition —
+ * the thread has `workflow_step_pin`. A row naming it changes nothing.
+ */
+export const PIN_MOUNTED_SERVERS: readonly string[] = [WORKFLOW_TOOLS_SERVER];
+
+/**
+ * The servers a turn of this row may mount, by name: the base set, the servers
+ * of the pin ({@link PIN_MOUNTED_SERVERS}) and the row's named positions, each
+ * passing its owner's condition. `pula` is not a name — it is resolved against
+ * the pool by {@link poolSelector}.
  */
 export function turnServerNames(row: ContextTypeRow, turn: TurnMountContext): Set<string> {
   const out = new Set<string>();
-  for (const name of [...BASE_SERVER_SET, ...row.servers]) {
+  for (const name of [...BASE_SERVER_SET, ...PIN_MOUNTED_SERVERS, ...row.servers]) {
     if (name === POOL) continue;
     const condition = SERVER_MOUNT_CONDITIONS[name];
     if (condition && !condition(turn)) continue;

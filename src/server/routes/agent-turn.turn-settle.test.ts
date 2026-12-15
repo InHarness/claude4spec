@@ -145,7 +145,7 @@ function turnInput(threadId: string): AgentTurnInput {
     thread: {
       id: threadId,
       planMode: false,
-      contextType: 'ask',
+      contextType: 'pages_reader',
       title: 'existing',
       hasSystemPrompt: false,
       lastSessionId: null,

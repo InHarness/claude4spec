@@ -246,7 +246,7 @@ describe('spec-skill-tools · update_skill_file (M52, 2.1.9)', () => {
     // A write: admitted where the turn may change the project, withheld from the read-only profiles.
     expect(profileAdmits('chat', row)).toBe(true);
     expect(profileAdmits('patch', row)).toBe(true);
-    expect(profileAdmits('ask', row)).toBe(false);
+    expect(profileAdmits('pages_reader', row)).toBe(false);
     // 2.1.151 (M74 `t6h0l0p3`): `codebase_chat` (which replaces `brief`) names spec-skill-tools and admits `write`.
     expect(profileAdmits('codebase_chat', row)).toBe(true);
 
