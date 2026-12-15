@@ -330,9 +330,10 @@ export interface RunReadGit {
   /**
    * 2.1.121 (M28 `dadc3w49`, `88mvpxhp`): the ONE shadow list of this
    * repository — the release-flag roots and the plans roots of every project
-   * of the repository; `null` without a repository.
+   * of the repository; `null` without a repository. With `precomputed` the
+   * repository already probed by the caller is used and it is not probed again.
    */
-  listShadows(): Promise<GitShadow[] | null>;
+  listShadows(repoRoot?: string, precomputed?: GitRepoRoot): Promise<GitShadow[] | null>;
   /** M28 `resolveShadow`: the shadow with its common ancestor with HEAD, `null` without one. */
   resolveShadow(id: string): Promise<unknown | null>;
 }

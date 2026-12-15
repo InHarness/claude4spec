@@ -253,7 +253,8 @@ function sharedGit(deps: RunListDeps) {
         if (result.status === 'skipped') return none;
         return { repo: r, upstream: result.status !== 'no-upstream', started: result.status === 'started', markers: await deps.git.fetchMarkers() };
       })()),
-    listShadows: () => (listed ??= deps.git.listShadows()),
+    /** The shadow list, read at most once per call, over the repository probed once by `repo()`. */
+    listShadows: () => (listed ??= repo().then((r) => (r ? deps.git.listShadows(undefined, r) : null))),
     /** The forced fetch: at most once per call; one fetch settles every `pending` row. */
     force: () =>
       (forced ??= deps.git.fetchNonBlocking({ force: true }).then(

@@ -3668,9 +3668,14 @@ export class GitService {
    * 2.1.68: a superseded entry carries `supersededBy` (`shadowSupersession`,
    * computed over the listed shadows); the filter itself is unchanged — a
    * superseded shadow stays on the list.
+   *
+   * `precomputedStatus` (as in `showFile`): an already-taken `probeRepo()` /
+   * `detect()` of this repository; with it the list does not probe the
+   * repository again (`list_runs` probes once per call). `repoRoot`, when
+   * also given, is still compared with its `rootPath`.
    */
-  async listShadows(repoRoot?: string): Promise<GitShadow[] | null> {
-    const root = await this.shadowLayerRoot();
+  async listShadows(repoRoot?: string, precomputedStatus?: GitRepoRoot): Promise<GitShadow[] | null> {
+    const root = precomputedStatus ? precomputedStatus.rootPath : await this.shadowLayerRoot();
     if (!root) return null;
     if (repoRoot !== undefined && !sameRealDir(repoRoot, root)) return null;
     const headSha = await this.git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], root)
