@@ -1,4 +1,7 @@
+import type { IncomingMessage } from 'node:http';
+import { realClock, sendRequest, type SupervisorClock } from '../runner-hosts/host-client.js';
 import { hostEndpoint } from '../runner-hosts/host-input.js';
+import { SUPERVISOR_TIMINGS } from '../runner-hosts/supervisor.js';
 import type { RunRequest } from './run-request.js';
 
 /**
@@ -147,6 +150,87 @@ async function callRun(host: RunnerHostAddress, method: 'GET' | 'POST', pathname
 
 /** `c4s-runner` endpoint `get-runs-run-id`. */
 export const getRunOverHttp: RunnerRunCall = (host, runId) => callRun(host, 'GET', `/runs/${encodeURIComponent(runId)}`);
+
+/**
+ * Read the whole body of a list read within `ms` on `clock`. Unlike the
+ * supervisor's `readBody` it is not cut at the size of a HostInfo: a `run`
+ * with a handoff may be larger, and a cut body would not parse.
+ */
+function readWholeBody(res: IncomingMessage, clock: SupervisorClock, ms: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let settled = false;
+    const finish = (err: Error | null) => {
+      if (settled) return;
+      settled = true;
+      clock.clearTimeout(timer);
+      if (err) {
+        res.destroy();
+        reject(err);
+      } else {
+        resolve(Buffer.concat(chunks).toString('utf8'));
+      }
+    };
+    const timer = clock.setTimeout(() => finish(new Error(`the response body did not arrive within ${ms / 1000} s`)), ms);
+    res.on('data', (chunk: Buffer) => chunks.push(chunk));
+    res.on('end', () => finish(null));
+    res.on('error', (err) => finish(err));
+    res.on('aborted', () => finish(new Error('the connection was closed mid-response')));
+    res.on('close', () => {
+      if (!res.complete) finish(new Error('the connection was closed mid-response'));
+    });
+  });
+}
+
+/**
+ * `c4s-runner` endpoint `get-runs-run-id` for the list of Runs: the same read
+ * as `getRunOverHttp`, bounded like the supervisor's single request (M54
+ * `tc3bz2eq`) instead of `RUN_CALL_TIMEOUT_MS` — TCP connection in
+ * `SUPERVISOR_TIMINGS.connectMs`, status and headers in `headersMs` from
+ * sending, the body in another `headersMs`. Any bound exceeded is no answer
+ * (`network`). Never retried, redirects not followed (a 3xx is an answer like
+ * any other), the token only in `Authorization` and redacted from every
+ * message (`qc6t2y7m`). The clock is injectable for tests.
+ */
+export function createGetRunForListOverHttp(clock: SupervisorClock = realClock): RunnerRunCall {
+  return async (host, runId) => {
+    const redact = (text: string): string => text.split(host.token).join('[redacted]');
+    const { connectMs, headersMs } = SUPERVISOR_TIMINGS;
+    const signal = new AbortController().signal;
+    let status: number;
+    let text: string;
+    try {
+      const { res } = await sendRequest({
+        url: hostEndpoint(host.url, `/runs/${encodeURIComponent(runId)}`),
+        token: host.token,
+        accept: 'application/json',
+        signal,
+        clock,
+        connectMs,
+        headersMs,
+      });
+      status = res.statusCode ?? 0;
+      text = await readWholeBody(res, clock, headersMs);
+    } catch (err) {
+      return { kind: 'network', message: redact(err instanceof Error ? err.message : String(err)) };
+    }
+    if (status < 200 || status >= 300) {
+      const error = parseApiError(text);
+      if (error.message) error.message = redact(error.message);
+      return { kind: 'error', status, error };
+    }
+    let body: unknown = null;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+    return { kind: 'ok', status, body };
+  };
+}
+
+/** The list read of one Run on the real clock (see `createGetRunForListOverHttp`). */
+export const getRunForListOverHttp: RunnerRunCall = createGetRunForListOverHttp();
 
 /** `c4s-runner` endpoint `post-runs-run-id-cancel` — idempotent on the runner's side. */
 export const cancelRunOverHttp: RunnerRunCall = (host, runId) =>

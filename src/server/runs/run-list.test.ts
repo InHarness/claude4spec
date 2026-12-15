@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { listRuns, RunListError, shadowStatusOf, type RunListDeps, type RunListHostRecord } from './run-list.js';
-import { RUN_UNTRACEABLE_MESSAGE } from './run-read.js';
+import { listRuns, RunListError, shadowStatusOf, type RunListDeps, type RunListGit, type RunListHostRecord } from './run-list.js';
+import { GitService, type GitRepoRoot } from '../services/git.js';
+import net, { type AddressInfo } from 'node:net';
+import { getRun, RUN_UNTRACEABLE_MESSAGE } from './run-read.js';
+import { RUN_CALL_TIMEOUT_MS } from './runner-runs-client.js';
 import { deadUrl, host, makeRunRemoteFixture, RunsApiStub, type RunRemoteFixture } from '../../../tests/helpers/run-remote-fixture.js';
 
 /**
@@ -383,6 +386,242 @@ describe('list_runs (spec-operation list-runs)', () => {
   it('[entity:list-runs] refuses INVALID_ARGS for a limit that is no positive integer', async () => {
     await expect(listRuns(deps, { limit: 0 })).rejects.toBeInstanceOf(RunListError);
     await expect(listRuns(deps, { limit: 1.5 })).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+  });
+
+  describe('the repository once per call, shared by every row (brief 2026-12-15, criterion 1)', () => {
+    const REPO: GitRepoRoot = { detected: true, rootPath: '/repo' };
+    /** A runId the runner would accept, distinct per `i`, newest for the largest `i`. */
+    const runIdAt = (i: number): string => `01jb3k9x7q2m4n5p6r8s0t1${String(i).padStart(3, '0')}`;
+    const shaAt = (i: number): string => String(i).padStart(40, 'a');
+
+    /** A counting fake of `RunListGit`: every primitive records its calls and whether it got the call's repository. */
+    function countingGit(accepted: ReadonlySet<string>) {
+      const calls = {
+        probeRepo: 0,
+        workspaceHomePath: 0,
+        listShadows: 0,
+        fetch: 0,
+        fetchNonBlocking: 0,
+        fetchMarkers: 0,
+        withoutRepo: 0,
+        isAncestorOfHead: new Map<string, number>(),
+        showFile: new Map<string, number>(),
+      };
+      const bump = (m: Map<string, number>, key: string) => m.set(key, (m.get(key) ?? 0) + 1);
+      const git: RunListGit = {
+        probeRepo: async () => {
+          calls.probeRepo += 1;
+          return REPO;
+        },
+        fetch: async () => {
+          calls.fetch += 1;
+          return { status: 'fetched' };
+        },
+        fetchNonBlocking: async () => {
+          calls.fetchNonBlocking += 1;
+          return { status: 'fresh' };
+        },
+        fetchMarkers: async () => {
+          calls.fetchMarkers += 1;
+          return { lastStartedAt: new Date().toISOString(), lastFetchedAt: new Date().toISOString() };
+        },
+        workspaceHomePath: async (_home, pre) => {
+          calls.workspaceHomePath += 1;
+          if (pre !== REPO) calls.withoutRepo += 1;
+          return 'ws';
+        },
+        isAncestorOfHead: async (sha, pre) => {
+          bump(calls.isAncestorOfHead, sha);
+          if (pre !== REPO) calls.withoutRepo += 1;
+          return accepted.has(sha);
+        },
+        showFile: async (sha, _abs, pre) => {
+          bump(calls.showFile, sha);
+          if (pre !== REPO) calls.withoutRepo += 1;
+          return '{}';
+        },
+        listShadows: async () => {
+          calls.listShadows += 1;
+          return [];
+        },
+        resolveShadow: async () => ({}),
+      };
+      return { git, calls };
+    }
+
+    /**
+     * `n` rows with `resultSha`, in four variants by `i % 4`: a stored final state; the host's
+     * `finished` with an accepted shadow; the host's `finished` with a shadow not accepted; the
+     * host's `running` with a shadow not accepted.
+     */
+    function seed(n: number): Set<string> {
+      const accepted = new Set<string>();
+      const states: Record<string, Record<string, unknown>> = {};
+      for (let i = 0; i < n; i++) {
+        const runId = runIdAt(i);
+        const sha = shaAt(i);
+        register(runId);
+        const variant = i % 4;
+        if (variant === 0) {
+          fx.registry.insertOutcome({ runId, state: 'finished', outcome: 'done', resultSha: sha, finishedAt: '2026-12-07T10:40:00Z', source: 'host' });
+        } else {
+          if (variant === 1) accepted.add(sha);
+          states[runId] =
+            variant === 3
+              ? { state: 'running', resultSha: sha }
+              : { state: 'finished', outcome: 'done', resultSha: sha, finishedAt: '2026-12-07T10:40:00Z' };
+        }
+      }
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url), states[runIdOf(req.url)] ?? {}) });
+      return accepted;
+    }
+
+    it.each([1, 50])('[entity:list-runs] %i row(s) with resultSha: one probe, one homeRel, one shadow list; per row at most one isAncestorOfHead and one showFile, both with the repository', async (n) => {
+      const { git, calls } = countingGit(seed(n));
+      const result = await listRuns({ ...deps, git }, { limit: 200 });
+      expect(result.runs).toHaveLength(n);
+      for (const row of result.runs) {
+        expect(row).not.toHaveProperty('readError');
+        expect(row.shadow?.status).toMatch(/^(accepted|filtered)$/);
+      }
+      expect(calls.probeRepo).toBeLessThanOrEqual(1);
+      expect(calls.workspaceHomePath).toBeLessThanOrEqual(1);
+      expect(calls.listShadows).toBeLessThanOrEqual(1);
+      expect(calls.fetchNonBlocking).toBeLessThanOrEqual(2);
+      expect(calls.fetch).toBe(0);
+      expect(calls.withoutRepo).toBe(0);
+      for (let i = 0; i < n; i++) {
+        expect(calls.isAncestorOfHead.get(shaAt(i)) ?? 0).toBeLessThanOrEqual(1);
+        expect(calls.showFile.get(shaAt(i)) ?? 0).toBeLessThanOrEqual(1);
+      }
+    });
+
+    it.each([1, 50])('[entity:list-runs] %i row(s) on the record path (host 404 run_not_found): one probe, one homeRel, one fetch; every read with the repository', async (n) => {
+      const { git, calls } = countingGit(new Set());
+      for (let i = 0; i < n; i++) register(runIdAt(i));
+      stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
+      const result = await listRuns({ ...deps, git }, { limit: 200 });
+      expect(result.runs).toHaveLength(n);
+      expect(calls.probeRepo).toBeLessThanOrEqual(1);
+      expect(calls.workspaceHomePath).toBeLessThanOrEqual(1);
+      expect(calls.fetch).toBeLessThanOrEqual(1);
+      expect(calls.withoutRepo).toBe(0);
+    });
+
+    it('[entity:list-runs] over the real GitService, a list with resultSha rows runs no detect()', async () => {
+      register(OLD);
+      register(MID);
+      register(NEW);
+      const shaOld = await fx.pushRunRecord(OLD, record(OLD), { 'ws/app/pages/old.md': '# old\n' });
+      const shaMid = await fx.pushRunRecord(MID, record(MID), { 'ws/app/pages/mid.md': '# mid\n' });
+      await fx.acceptShadow(MID);
+      const shaNew = await fx.pushRunRecord(NEW, record(NEW), { 'ws/app/pages/new.md': '# new\n' });
+      // The refs are local and the last fetch is fresh: the call's own non-blocking fetch starts nothing.
+      expect((await fx.git.fetch()).status).toBe('fetched');
+      fx.registry.insertOutcome({ runId: OLD, state: 'finished', outcome: 'done', resultSha: shaOld, finishedAt: '2026-12-07T10:40:00Z', source: 'host' });
+      const shas: Record<string, string> = { [MID]: shaMid, [NEW]: shaNew };
+      stub.reply = (req) => ({
+        status: 200,
+        body: runBody(runIdOf(req.url), { state: 'finished', outcome: 'done', resultSha: shas[runIdOf(req.url)], finishedAt: '2026-12-07T10:40:00Z' }),
+      });
+      const detect = vi.spyOn(GitService.prototype, 'detect');
+      try {
+        const result = await listRuns(deps, { limit: 10 });
+        expect(detect).not.toHaveBeenCalled();
+        const byId = Object.fromEntries(result.runs.map((r) => [r.runId, r]));
+        for (const row of result.runs) expect(row).not.toHaveProperty('readError');
+        expect(byId[OLD]!.shadow).toBeDefined();
+        expect(byId[MID]!.shadow).toEqual({ status: 'accepted' });
+        expect(byId[NEW]!.shadow).toBeDefined();
+      } finally {
+        detect.mockRestore();
+      }
+    });
+  });
+
+  describe('hosts asked with the supervisor timeouts (brief 2026-12-15, criterion 2; M54 tc3bz2eq)', () => {
+    /** A TCP server that accepts the connection and never answers: no status, no headers. */
+    async function silentHost(): Promise<{ url: string; close(): Promise<void> }> {
+      const sockets = new Set<net.Socket>();
+      const server = net.createServer((socket) => {
+        sockets.add(socket);
+        socket.on('close', () => sockets.delete(socket));
+        socket.on('error', () => {});
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      return {
+        url,
+        close: async () => {
+          for (const s of sockets) s.destroy();
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+        },
+      };
+    }
+
+    const healthy = () => {
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url)) });
+    };
+
+    it('[entity:list-runs] a host that accepts TCP but sends no headers: its row RUN_HOST_UNREACHABLE within ~3.5 s, the other rows complete; get_run on it keeps the 15 s budget', async () => {
+      const silent = await silentHost();
+      try {
+        fx.hosts.push(host('b', silent.url));
+        register(OLD, 'h_b');
+        register(NEW);
+        healthy();
+        // `get_run` over the same host starts together with the list: it must outlive the list's 3 s bound.
+        let getRunSettled = false;
+        const single = getRun(deps, { runId: OLD }).then(
+          (r) => {
+            getRunSettled = true;
+            return r;
+          },
+          (err: unknown) => {
+            getRunSettled = true;
+            throw err;
+          },
+        );
+        const t0 = Date.now();
+        const result = await listRuns(deps, { limit: 10 });
+        const elapsed = Date.now() - t0;
+        expect(elapsed).toBeLessThanOrEqual(3_500);
+        const byId = Object.fromEntries(result.runs.map((r) => [r.runId, r]));
+        expect(result.runs.map((r) => r.runId)).toEqual([NEW, OLD]);
+        expect(byId[NEW]).toMatchObject({ runId: NEW, state: 'running', startedAt: '2026-12-07T10:00:05Z' });
+        expect(byId[NEW]).not.toHaveProperty('readError');
+        expect(byId[OLD]!.readError).toEqual({
+          code: 'RUN_HOST_UNREACHABLE',
+          message: "runner host 'b' is unreachable: no response status and headers within 3 s",
+        });
+        expect(byId[OLD]).not.toHaveProperty('state');
+        // get_run / cancel_run keep their own budget.
+        expect(RUN_CALL_TIMEOUT_MS).toBe(15_000);
+        expect(getRunSettled).toBe(false);
+        await silent.close();
+        await single.catch(() => undefined);
+      } finally {
+        await silent.close().catch(() => undefined);
+      }
+    }, 20_000);
+
+    it('[entity:list-runs] a host that never answers the SYN: its row RUN_HOST_UNREACHABLE within ~2.5 s, the other rows complete', async () => {
+      // RFC 5737 TEST-NET-1: never routed, so no SYN-ACK comes back (or the network refuses at once).
+      fx.hosts.push(host('c', 'http://192.0.2.1:9'));
+      register(OLD, 'h_c');
+      register(NEW);
+      healthy();
+      const t0 = Date.now();
+      const result = await listRuns(deps, { limit: 10 });
+      const elapsed = Date.now() - t0;
+      expect(elapsed).toBeLessThanOrEqual(2_500);
+      const byId = Object.fromEntries(result.runs.map((r) => [r.runId, r]));
+      expect(byId[NEW]).toMatchObject({ runId: NEW, state: 'running' });
+      expect(byId[NEW]).not.toHaveProperty('readError');
+      expect(byId[OLD]!.readError?.code).toBe('RUN_HOST_UNREACHABLE');
+      expect(byId[OLD]!.readError?.message).toMatch(/^runner host 'c' is unreachable: /);
+      expect(byId[OLD]).not.toHaveProperty('state');
+    }, 20_000);
   });
 });
 

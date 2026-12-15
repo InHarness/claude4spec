@@ -22,7 +22,7 @@ import {
   type RunView,
 } from './run-read.js';
 import { readRemoteRunTask } from './remote-run-registry.js';
-import { getRunOverHttp } from './runner-runs-client.js';
+import { getRunForListOverHttp } from './runner-runs-client.js';
 
 /**
  * M55 — `list_runs` (spec-operation `list-runs`, 2.1.124): one window of the
@@ -33,6 +33,9 @@ import { getRunOverHttp } from './runner-runs-client.js';
  *   and `limit` of the API layer; `runId` narrows to one row (`gsw1z1h3`).
  * - **State.** Read the way `get_run` reads it ({@link askHost}, then on `404`
  *   the path to the record in git, `g9939pj0`), for every row in parallel.
+ *   Hosts are asked with the timeouts of the supervisor's single request
+ *   (M54 `tc3bz2eq`, `getRunForListOverHttp`): no TCP connection in 2 s or no
+ *   status and headers in 3 s is `RUN_HOST_UNREACHABLE` for that row.
  *   A host the runner-host supervisor knows as `unreachable` is not asked: its
  *   rows carry `RUN_HOST_UNREACHABLE`. A `protocol-mismatch` host is treated as
  *   `get_run` treats it.
@@ -207,25 +210,38 @@ function earlier(a: string, b: string): boolean {
 
 /**
  * The git of one call — each step at most once, only when a row needs it: one
- * probe; the record path's blocking `fetch()` (`get_run`'s, `g9939pj0`); the
- * shadow side's non-blocking fetch and markers (M28 `awf7h6j1`); one shadow
- * list; and at most one forced fetch.
+ * probe; the workspace home's place in the repository (`homeRel`, one
+ * `workspaceHomePath` over the probed repository); the record path's blocking
+ * `fetch()` (`get_run`'s, `g9939pj0`); the shadow side's non-blocking fetch
+ * and markers (M28 `awf7h6j1`); one shadow list; and at most one forced fetch.
+ * Every per-row read gets the probed repository, so no read runs `detect()`.
  */
 function sharedGit(deps: RunListDeps) {
   let probed: Promise<GitRepoRoot | null> | undefined;
+  let homeRelOf: Promise<string | null> | undefined;
   let fetched: Promise<FetchedRepo & { shadows: boolean }> | undefined;
   let shadowSide: Promise<ShadowGit> | undefined;
   let listed: Promise<GitShadow[] | null> | undefined;
   let forced: Promise<void> | undefined;
   const repo = () => (probed ??= deps.git.probeRepo());
+  /** The home's place in the probed repository — `null` without a repository or a home, or for a home outside it. */
+  const homeRel = () =>
+    (homeRelOf ??= (async () => {
+      const r = await repo();
+      const home = deps.workspace().home;
+      if (!r || home === undefined) return null;
+      return deps.git.workspaceHomePath(home, r);
+    })());
   return {
+    repo,
+    homeRel,
     fetched: () =>
       (fetched ??= (async () => {
         const r = await repo();
         if (!r) return { repo: null, shadows: false };
         // ASSUMPTION:dev-0007 — a fetch that fails does not refuse: rows are read from the local refs.
         const result = await deps.git.fetch();
-        return { repo: r, shadows: result.status !== 'skipped' };
+        return { repo: r, homeRel: await homeRel(), shadows: result.status !== 'skipped' };
       })()),
     shadows: () =>
       (shadowSide ??= (async (): Promise<ShadowGit> => {
@@ -282,7 +298,7 @@ async function readRow(deps: RunListDeps, row: RegistryRow, out: RemoteRunRow, g
     if (out.resultSha === undefined && stored.source !== 'record') return;
     const g = await git.shadows();
     if (!g.repo) return;
-    const read = await storedShadowView(deps, row.runId, stored, g.repo, git.listShadows);
+    const read = await storedShadowView(deps, row.runId, stored, g.repo, git.listShadows, await git.homeRel());
     if (read) await settleShadow(out, read.shadow, g, git);
     return;
   }
@@ -290,7 +306,9 @@ async function readRow(deps: RunListDeps, row: RegistryRow, out: RemoteRunRow, g
   if (host && host.status === 'unreachable') {
     throw new RunReadError('RUN_HOST_UNREACHABLE', RUN_HOST_KNOWN_UNREACHABLE_MESSAGE(host.name ?? host.id));
   }
-  const answer = await askHost(deps, row.runId, deps.getRun ?? getRunOverHttp);
+  // M54 `tc3bz2eq`: the list asks with the supervisor's single-request bounds (connect 2 s, headers 3 s),
+  // not `get_run`'s 15 s — a slow host gives its row RUN_HOST_UNREACHABLE and the other rows are not held.
+  const answer = await askHost(deps, row.runId, deps.getRun ?? getRunForListOverHttp);
   if (answer.kind === 'unreadable') throw new RunReadError('RUN_RECORD_UNREADABLE', RUN_RECORD_UNREADABLE_MESSAGE, answer.message);
   if (answer.kind === 'run') {
     const view = viewOf(row.runId, 'host', answer.body, answer.body.state as string);
@@ -300,25 +318,28 @@ async function readRow(deps: RunListDeps, row: RegistryRow, out: RemoteRunRow, g
     if (out.resultSha !== undefined) {
       const g = await git.shadows();
       if (g.repo) {
-        const recordAbs = await recordFilePath(deps, g.repo.rootPath, row.runId);
-        await settleShadow(out, await readShadowFrom(deps, row.runId, out.resultSha, recordAbs, git.listShadows), g, git);
+        // The call's repository and `homeRel`: neither the record path nor the shadow read runs `detect()`.
+        const recordAbs = await recordFilePath(deps, g.repo.rootPath, row.runId, { repo: g.repo, homeRel: await git.homeRel() });
+        const view = await readShadowFrom(deps, row.runId, out.resultSha, recordAbs, git.listShadows, g.repo);
+        await settleShadow(out, view, g, git);
       }
     }
     return;
   }
   const g = await git.fetched();
-  const found = await recordPath(deps, row.runId, answer.trigger, { repo: g.repo });
+  // The call's repository and memoized `homeRel`: the record path runs neither `detect()` nor a per-row `workspaceHomePath`.
+  const found = await recordPath(deps, row.runId, answer.trigger, { repo: g.repo, homeRel: g.homeRel });
   if (readRemoteRunTask(found.record.task) === null) throw new RunReadError('RUN_RECORD_UNREADABLE', RUN_RECORD_UNREADABLE_MESSAGE);
   const fields = found.record as unknown as Record<string, unknown>;
   const stateView = recordView(row.runId, found.record);
   applyState(out, stateView, fields);
   // 2.1.158 (`g9939pj0`, `1da8v4m7`): a found record also stores the final state.
   storeOutcome(deps, row.runId, 'record', stateView.state, fields);
-  if (!g.shadows) return;
+  if (!g.shadows || !g.repo) return;
   const view: RunShadowView =
     found.from === 'head'
       ? { id: `${row.runId}/work`, visible: false, accepted: true }
-      : await readShadowFrom(deps, row.runId, `refs/runs/${row.runId}/work`, null, git.listShadows);
+      : await readShadowFrom(deps, row.runId, `refs/runs/${row.runId}/work`, null, git.listShadows, g.repo);
   const shadow = shadowStatusOf(view);
   if (shadow) out.shadow = shadow;
 }

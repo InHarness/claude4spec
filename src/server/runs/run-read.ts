@@ -322,9 +322,11 @@ export type CancelRunResult = RunView;
 export interface RunReadGit {
   probeRepo(): Promise<GitRepoRoot | null>;
   fetch(): Promise<{ status: string }>;
-  workspaceHomePath(home: string): Promise<string | null>;
+  /** With `precomputed` the repository already probed by the caller is used and `detect()` does not run. */
+  workspaceHomePath(home: string, precomputed?: GitRepoRoot): Promise<string | null>;
   showFile(sha: string, absPath: string, precomputed?: GitRepoRoot): Promise<string | null>;
-  isAncestorOfHead(sha: string): Promise<boolean>;
+  /** With `precomputed` the repository already probed by the caller is used and `detect()` does not run. */
+  isAncestorOfHead(sha: string, precomputed?: GitRepoRoot): Promise<boolean>;
   /**
    * 2.1.121 (M28 `dadc3w49`, `88mvpxhp`): the ONE shadow list of this
    * repository — the release-flag roots and the plans roots of every project
@@ -489,20 +491,46 @@ function recordAddressable(deps: RunReadDeps, runId: string): boolean {
   return deps.workspace().home !== undefined && RUN_ID_PATTERN.test(runId);
 }
 
-/** The absolute path of `<home>/runs/<runId>/run.json` in the repository at `rootPath`; `null` when it has none. */
-export async function recordFilePath(deps: RunReadDeps, rootPath: string | null | undefined, runId: string): Promise<string | null> {
+/**
+ * What a caller already knows about the repository: the repository it probed (`repo`) and/or the
+ * workspace home's place in it (`homeRel`, as `workspaceHomePath` gives it — `null` for a home
+ * outside the repository). With either one the read does not run `detect()` again.
+ */
+export interface PrecomputedRepo {
+  repo?: GitRepoRoot | null;
+  homeRel?: string | null;
+}
+
+/** The workspace home's place in the repository: the given `homeRel`, else M28 `workspaceHomePath` (over `repo` when given). */
+async function homeRelOf(deps: RunReadDeps, home: string, pre?: PrecomputedRepo): Promise<string | null> {
+  if (pre?.homeRel !== undefined) return pre.homeRel;
+  return pre?.repo ? deps.git.workspaceHomePath(home, pre.repo) : deps.git.workspaceHomePath(home);
+}
+
+/**
+ * The absolute path of `<home>/runs/<runId>/run.json` in the repository at `rootPath`; `null` when it has none.
+ * With `pre` the already probed repository or the ready `homeRel` is used instead of `detect()`.
+ */
+export async function recordFilePath(
+  deps: RunReadDeps,
+  rootPath: string | null | undefined,
+  runId: string,
+  pre?: PrecomputedRepo,
+): Promise<string | null> {
   const home = deps.workspace().home;
   if (!rootPath || home === undefined || !recordAddressable(deps, runId)) return null;
-  const homeRel = await deps.git.workspaceHomePath(home);
+  const homeRel = await homeRelOf(deps, home, pre);
   return homeRel === null ? null : runRecordPath(path.join(rootPath, homeRel), runId);
 }
 
 /**
  * The repository already probed (and fetched) by the caller: 2.1.124 (`list-runs`) runs ONE
- * `probeRepo()` / `fetch()` per call for all its rows, so the record path reuses it.
+ * `probeRepo()` / `fetch()` per call for all its rows, so the record path reuses it — and, when
+ * given, the home's place in it (`homeRel`), so `workspaceHomePath` does not run per row.
  */
 export interface FetchedRepo {
   repo: GitRepoRoot | null;
+  homeRel?: string | null;
 }
 
 /** `g9939pj0` steps 1–2: `fetch()`, then the record from the result ref, else from HEAD. */
@@ -512,7 +540,8 @@ async function readRecord(deps: RunReadDeps, runId: string, fetched?: FetchedRep
   if (!recordAddressable(deps, runId)) return null;
   // ASSUMPTION:dev-0007 — a fetch that fails (no upstream, busy, network) does not refuse: the record is read from the local refs.
   if (!fetched) await deps.git.fetch();
-  const recordAbs = await recordFilePath(deps, repo.rootPath, runId);
+  // With `fetched` the caller's repository (and `homeRel`, when given) replace `detect()`; `get_run` / `cancel_run` read as before.
+  const recordAbs = await recordFilePath(deps, repo.rootPath, runId, fetched ? { repo, homeRel: fetched.homeRel } : undefined);
   if (recordAbs === null) return null;
   const fromRef = await readFinishedRecordAt(deps, `refs/runs/${runId}/work`, recordAbs, repo);
   if (fromRef) return { record: fromRef, from: 'ref' };
@@ -653,15 +682,16 @@ export async function storedShadowView(
   stored: StoredOutcome,
   repo: GitRepoRoot,
   listShadows: () => Promise<GitShadow[] | null>,
+  homeRel?: string | null,
 ): Promise<{ shadow: RunShadowView; tip: string } | null> {
   const id = `${runId}/work`;
-  const recordAbs = await recordFilePath(deps, repo.rootPath, runId);
+  const recordAbs = await recordFilePath(deps, repo.rootPath, runId, { repo, homeRel });
   const sha = stored.fields.resultSha;
-  if (typeof sha === 'string' && sha !== '') return { shadow: await readShadowFrom(deps, runId, sha, recordAbs, listShadows), tip: sha };
+  if (typeof sha === 'string' && sha !== '') return { shadow: await readShadowFrom(deps, runId, sha, recordAbs, listShadows, repo), tip: sha };
   if (stored.source !== 'record' || recordAbs === null) return null;
   const ref = `refs/runs/${runId}/work`;
   if ((await deps.git.showFile(ref, recordAbs, repo)) !== null) {
-    return { shadow: await readShadowFrom(deps, runId, ref, null, listShadows), tip: ref };
+    return { shadow: await readShadowFrom(deps, runId, ref, null, listShadows, repo), tip: ref };
   }
   if ((await deps.git.showFile('HEAD', recordAbs, repo)) !== null) return { shadow: { id, visible: false, accepted: true }, tip: 'HEAD' };
   return { shadow: { id, visible: false, accepted: false, refMissing: true }, tip: ref };
@@ -743,7 +773,8 @@ async function readShadow(deps: RunReadDeps, runId: string, tip: string, recordA
 
 /**
  * {@link readShadow} over a given shadow list: 2.1.124 (`list-runs`) reads the repository's ONE
- * shadow list once per call and shares it between all its rows.
+ * shadow list once per call and shares it between all its rows. With `repo` (probed by the caller)
+ * the ancestry and the record at the tip are read without `detect()`.
  */
 export async function readShadowFrom(
   deps: RunReadDeps,
@@ -751,11 +782,13 @@ export async function readShadowFrom(
   tip: string,
   recordAbs: string | null,
   listShadows: () => Promise<GitShadow[] | null>,
+  repo?: GitRepoRoot,
 ): Promise<RunShadowView> {
   const id = `${runId}/work`;
-  if (await deps.git.isAncestorOfHead(tip)) return { id, visible: false, accepted: true };
+  const accepted = repo ? await deps.git.isAncestorOfHead(tip, repo) : await deps.git.isAncestorOfHead(tip);
+  if (accepted) return { id, visible: false, accepted: true };
   // The result ref exists iff its tip is the Run record: no record at the tip → the ref did not reach this repository.
-  if (recordAbs !== null && (await deps.git.showFile(tip, recordAbs)) === null) {
+  if (recordAbs !== null && (await (repo ? deps.git.showFile(tip, recordAbs, repo) : deps.git.showFile(tip, recordAbs))) === null) {
     return { id, visible: false, accepted: false, refMissing: true };
   }
   // 2.1.121 (M28 `dadc3w49`): the repository's ONE shadow list, without going over the projects.

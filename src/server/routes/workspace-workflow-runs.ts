@@ -1,12 +1,18 @@
 import { Router, type Response } from 'express';
 import type { WorkflowRunRow } from '../../shared/entities.js';
 import type { RemoteRunRow } from '../../shared/runs.js';
+import type { WorkflowRunFile } from '../../shared/workflow-runs.js';
 import { RunListError, type ListRunsInput } from '../runs/run-list.js';
 import { RUN_ID_PATTERN } from '../runs/run-id.js';
 import { isValidWorkflowRunId, type WorkflowRunsRoot } from '../workflows/run-file.js';
 import type { WorkflowStartProject } from '../workflows/start.js';
 import { errorHandler } from './errors.js';
-import { readLocalWorkflowRuns, type LocalWorkflowRun, type LocalWorkflowRunsSource } from './workflow-runs.js';
+import {
+  deriveLocalWorkflowRuns,
+  readLocalWorkflowRunFiles,
+  type LocalWorkflowRun,
+  type LocalWorkflowRunsSource,
+} from './workflow-runs.js';
 import { WORKSPACE_RUNS_DEFAULT_LIMIT, WORKSPACE_RUNS_MAX_LIMIT } from './workspace-runs.js';
 
 /**
@@ -41,16 +47,45 @@ import { WORKSPACE_RUNS_DEFAULT_LIMIT, WORKSPACE_RUNS_MAX_LIMIT } from './worksp
  *    are rows of their own sources, never joined.
  *  - **No state** between requests (`stke4n4t`): every request reads the runs
  *    of every project again.
+ *  - **State only for the window.** The run files of every project give the
+ *    positions `(createdAt, projectId, id)`; the window is cut from them
+ *    (`beforeLocal`, order, `limit`) before any state is derived, and only the
+ *    runs in the window are derived — their description, commit repository,
+ *    loop lock and workflow thread — each project's in its own context, the
+ *    projects in parallel. A run whose state cannot be derived keeps its row
+ *    with the state read from its file alone (no loop lock), so the window is
+ *    never shortened by it.
+ *  - **Both sources at once.** The local window and the `list_runs` window are
+ *    read in parallel; the answer waits for the slower of the two.
+ *  - **Names on demand.** A project's name is read only when one of its rows —
+ *    local, or a Remote Run of it — is in the answer, at most once per request,
+ *    and never kept between requests.
  */
 
 /** One project of the workspace as the list reads it. */
 export interface WorkspaceWorkflowRunsProject {
   projectId: string;
-  /** The project's name (its `config.json` `name`, else its id). */
-  projectName: string;
-  /** The project's local runs, read in its context; `null` — the project has no `workflow-runs` root. */
-  readRuns: () => Promise<LocalWorkflowRun[] | null>;
+  /**
+   * The project's name (its `config.json` `name`, else its id). A function is
+   * called only when a row of the project is in the answer, at most once per
+   * request.
+   */
+  projectName: string | (() => string);
+  /**
+   * The file phase: the run files of the project's `workflow-runs` root, an
+   * unreadable file or one of another `$schemaVersion` than 3 left out;
+   * `null` — the project has no such root.
+   */
+  listRunFiles: () => Promise<WorkflowRunFile[] | null>;
+  /**
+   * The state phase, in the project's context: the local runs of the given
+   * files, one per file, in their order.
+   */
+  deriveRuns: (files: readonly WorkflowRunFile[]) => Promise<LocalWorkflowRun[]>;
 }
+
+/** How a project's local runs are read: its file phase and its state phase. */
+export type WorkspaceWorkflowRunsReader = Pick<WorkspaceWorkflowRunsProject, 'listRunFiles' | 'deriveRuns'>;
 
 export interface WorkspaceWorkflowRunsRouterDeps {
   /** The projects of the workspace, read per request. */
@@ -175,7 +210,7 @@ export function remoteWorkflowRunRow(run: RemoteRunRow, nameOf: (projectId: stri
 }
 
 /** A local run of `project` as a {@link WorkflowRunRow}; `where.kind` is `local`. */
-export function localWorkflowRunRow(run: LocalWorkflowRun, project: Pick<WorkspaceWorkflowRunsProject, 'projectId' | 'projectName'>): WorkflowRunRow {
+export function localWorkflowRunRow(run: LocalWorkflowRun, project: { projectId: string; projectName: string }): WorkflowRunRow {
   const { file } = run;
   return {
     where: { kind: 'local' },
@@ -193,17 +228,26 @@ export function localWorkflowRunRow(run: LocalWorkflowRun, project: Pick<Workspa
 }
 
 /**
- * The local runs of a project read without its context (none is built now):
- * its root's files, the state derived without the loop lock and without a
- * workflow thread, since only a built context holds either.
+ * The run files of a `workflow-runs` root as the workspace's list reads them:
+ * a file that cannot be read for any reason — I/O errors included — or one of
+ * another `$schemaVersion` than 3 leaves only itself out.
  */
-export function readRunsWithoutContext(runsRoot: WorkflowRunsRoot): Promise<LocalWorkflowRun[]> {
+function listRunFilesOf(runsRoot: WorkflowRunsRoot): Promise<WorkflowRunFile[]> {
+  return Promise.resolve().then(() => readLocalWorkflowRunFiles({ runsRoot, skipUnreadableFiles: true }));
+}
+
+/**
+ * The state of the given run files without a project context: no loop lock and
+ * no workflow thread, since only a built context holds either — the state
+ * read from the file alone (`done`, `waiting`, else `interrupted`).
+ */
+export function deriveRunsWithoutContext(files: readonly WorkflowRunFile[]): Promise<LocalWorkflowRun[]> {
   const project: Pick<WorkflowStartProject, 'repoRootFor' | 'workflowSource'> = {
     repoRootFor: () => null,
     // Never called: the description reader below answers for it.
     workflowSource: undefined as unknown as WorkflowStartProject['workflowSource'],
   };
-  return readLocalWorkflowRuns({ runsRoot, project, skipUnreadableFiles: true }, async () => ({
+  return deriveLocalWorkflowRuns({ project }, files, async () => ({
     ok: false,
     code: 'PROJECT_CONTEXT_UNAVAILABLE',
     message: 'the project has no built context',
@@ -211,11 +255,155 @@ export function readRunsWithoutContext(runsRoot: WorkflowRunsRoot): Promise<Loca
 }
 
 /**
- * The local runs of a built project, in its context. A file that cannot be
- * read for any reason — I/O errors included — leaves only its own row out.
+ * The local runs of a project read without its context (none is built now):
+ * its root's files, the state derived by {@link deriveRunsWithoutContext}.
  */
-export function readRunsInContext(source: LocalWorkflowRunsSource): Promise<LocalWorkflowRun[]> {
-  return readLocalWorkflowRuns({ ...source, skipUnreadableFiles: true });
+export function readRunsWithoutContext(runsRoot: WorkflowRunsRoot): WorkspaceWorkflowRunsReader {
+  return { listRunFiles: () => listRunFilesOf(runsRoot), deriveRuns: deriveRunsWithoutContext };
+}
+
+/**
+ * The local runs of a built project, in its context: its root's files, and the
+ * state of the given files with its description reader, commit repositories
+ * and thread store.
+ */
+export function readRunsInContext(source: Omit<LocalWorkflowRunsSource, 'skipUnreadableFiles'>): WorkspaceWorkflowRunsReader {
+  return {
+    listRunFiles: () => listRunFilesOf(source.runsRoot),
+    deriveRuns: (files) => deriveLocalWorkflowRuns(source, files),
+  };
+}
+
+/**
+ * A project's reader resolved on first use and kept for the request: `resolve`
+ * runs when the run files are first listed (a failure there is the project's
+ * read failure); `null` — the project has no `workflow-runs` root.
+ */
+export function lazyWorkflowRunsReader(resolve: () => WorkspaceWorkflowRunsReader | null): WorkspaceWorkflowRunsReader {
+  let reader: Promise<WorkspaceWorkflowRunsReader | null> | undefined;
+  const readerOf = () => (reader ??= Promise.resolve().then(resolve));
+  return {
+    listRunFiles: async () => {
+      const r = await readerOf();
+      return r ? r.listRunFiles() : null;
+    },
+    deriveRuns: async (files) => {
+      const r = await readerOf();
+      return r ? r.deriveRuns(files) : deriveRunsWithoutContext(files);
+    },
+  };
+}
+
+/** One local run in the list before its state is derived: its file and its project. */
+interface LocalRunEntry {
+  project: WorkspaceWorkflowRunsProject;
+  file: WorkflowRunFile;
+}
+
+function positionOf(entry: LocalRunEntry): LocalRunPosition {
+  return { createdAt: entry.file.createdAt, projectId: entry.project.projectId, id: entry.file.id };
+}
+
+/** A run with the state read from its file alone: no loop lock, no repository, no thread. */
+async function runOfFileAlone(file: WorkflowRunFile): Promise<LocalWorkflowRun> {
+  // `deriveRunsWithoutContext` answers one run per file and never fails on one.
+  return (await deriveRunsWithoutContext([file]))[0]!;
+}
+
+/**
+ * The state of one project's runs in the window, one run per file in their
+ * order. When the project's state phase fails, each file is derived alone; a
+ * file whose state still cannot be derived keeps its row with the state read
+ * from the file alone, and the failure is reported.
+ */
+async function deriveWindowRuns(
+  project: WorkspaceWorkflowRunsProject,
+  files: readonly WorkflowRunFile[],
+  log: WorkspaceWorkflowRunsRouterDeps['log'],
+): Promise<LocalWorkflowRun[]> {
+  try {
+    const runs = await project.deriveRuns(files);
+    if (runs.length === files.length) return runs;
+  } catch {
+    // Derived again file by file below, so one run never takes the others with it.
+  }
+  const runs: LocalWorkflowRun[] = [];
+  for (const file of files) {
+    try {
+      const [run] = await project.deriveRuns([file]);
+      if (run) {
+        runs.push(run);
+        continue;
+      }
+      throw new Error('no run was derived');
+    } catch (err) {
+      log?.(`the state of workflow run '${file.id}' of project '${project.projectId}' could not be derived`, err);
+      runs.push(await runOfFileAlone(file));
+    }
+  }
+  return runs;
+}
+
+/**
+ * Up to `limit` local rows older than `beforeLocal`, newest first: the run
+ * files of every project give the positions, the window is cut from them, and
+ * only the runs in the window get their state — each project's in its own
+ * context, the projects in parallel. A project whose files cannot be read is
+ * reported and leaves only its rows out. The rows carry no project name yet:
+ * the router names only the rows of its answer.
+ */
+async function localWindow(
+  projects: ReadonlyArray<WorkspaceWorkflowRunsProject>,
+  limit: number,
+  beforeLocal: LocalRunPosition | undefined,
+  log: WorkspaceWorkflowRunsRouterDeps['log'],
+): Promise<NamedLater[]> {
+  const perProject = await Promise.all(
+    projects.map(async (project): Promise<LocalRunEntry[]> => {
+      try {
+        const files = await project.listRunFiles();
+        return files ? files.map((file) => ({ project, file })) : [];
+      } catch (err) {
+        log?.(`the workflow runs of project '${project.projectId}' could not be read`, err);
+        return [];
+      }
+    }),
+  );
+  const window = perProject
+    .flat()
+    .filter((entry) => beforeLocal === undefined || compareNewestFirst(positionOf(entry), beforeLocal) > 0)
+    .sort((a, b) => compareNewestFirst(positionOf(a), positionOf(b)))
+    .slice(0, limit);
+
+  // The window's runs grouped by project, in window order within each group.
+  const groups = new Map<WorkspaceWorkflowRunsProject, LocalRunEntry[]>();
+  for (const entry of window) {
+    const group = groups.get(entry.project);
+    if (group) group.push(entry);
+    else groups.set(entry.project, [entry]);
+  }
+  const runs = new Map<LocalRunEntry, LocalWorkflowRun>();
+  await Promise.all(
+    [...groups].map(async ([project, entries]) => {
+      const derived = await deriveWindowRuns(
+        project,
+        entries.map((entry) => entry.file),
+        log,
+      );
+      for (const [k, entry] of entries.entries()) runs.set(entry, derived[k] ?? (await runOfFileAlone(entry.file)));
+    }),
+  );
+  // Every entry of the window is in one group, so every entry has its run.
+  return window.map((entry) => ({
+    row: localWorkflowRunRow(runs.get(entry)!, { projectId: entry.project.projectId, projectName: '' }),
+    project: entry.project,
+  }));
+}
+
+/** A row of the answer before its project name is read; `project` — the project it is named after, if known. */
+interface NamedLater {
+  row: WorkflowRunRow;
+  project: WorkspaceWorkflowRunsProject | undefined;
 }
 
 function refuse(res: Response, message: string) {
@@ -236,32 +424,36 @@ export function workspaceWorkflowRunsRouter(deps: WorkspaceWorkflowRunsRouterDep
     try {
       const { limit, beforeLocal, beforeRun } = query;
       const projects = deps.projects();
-      const names = new Map(projects.map((p) => [p.projectId, p.projectName] as const));
-      const nameOf = (projectId: string) => names.get(projectId) ?? projectId;
+      const byId = new Map(projects.map((p) => [p.projectId, p] as const));
+      // Each project's name read at most once per request, only for the rows answered.
+      const names = new Map<WorkspaceWorkflowRunsProject, string>();
+      const nameOf = ({ row, project }: NamedLater): string => {
+        if (!project) return row.projectId;
+        let name = names.get(project);
+        if (name === undefined) {
+          name = typeof project.projectName === 'function' ? project.projectName() : project.projectName;
+          names.set(project, name);
+        }
+        return name;
+      };
 
-      // Each project in its own context; one that cannot be read leaves only its rows out.
-      const perProject = await Promise.all(
-        projects.map(async (project) => {
-          try {
-            const runs = await project.readRuns();
-            return runs ? runs.map((run) => localWorkflowRunRow(run, project)) : [];
-          } catch (err) {
-            deps.log?.(`the workflow runs of project '${project.projectId}' could not be read`, err);
-            return [];
-          }
-        }),
-      );
-      const local = perProject
-        .flat()
-        .filter((row) => beforeLocal === undefined || compareNewestFirst(row, beforeLocal) > 0)
-        .sort(compareNewestFirst)
-        .slice(0, limit);
-
-      const remoteRuns = await deps.listRemoteRuns({ limit, ...(beforeRun !== undefined ? { before: beforeRun } : {}) });
-      const remote = remoteRuns.map((run) => remoteWorkflowRunRow(run, nameOf));
+      // Both sources at once. Each project in its own context; one that cannot
+      // be read leaves only its rows out.
+      const [local, remoteRuns] = await Promise.all([
+        localWindow(projects, limit, beforeLocal, deps.log),
+        Promise.resolve().then(() => deps.listRemoteRuns({ limit, ...(beforeRun !== undefined ? { before: beforeRun } : {}) })),
+      ]);
+      const remote = remoteRuns.map((run): NamedLater => {
+        const row = remoteWorkflowRunRow(run, () => '');
+        return { row, project: byId.get(row.projectId) };
+      });
 
       // No deduplication (#99): both sources keep their rows.
-      const data: WorkflowRunRow[] = [...local, ...remote].sort(compareNewestFirst).slice(0, limit);
+      const answered = [...local, ...remote].sort((a, b) => compareNewestFirst(a.row, b.row)).slice(0, limit);
+      const data: WorkflowRunRow[] = answered.map((entry) => {
+        entry.row.projectName = nameOf(entry);
+        return entry.row;
+      });
       return res.status(200).json({ data });
     } catch (err) {
       if (err instanceof RunListError) return refuse(res, err.message);

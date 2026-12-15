@@ -83,15 +83,14 @@ function projects(): WorkspaceWorkflowRunsProject[] {
       projectId: 'app',
       projectName: 'App Spec',
       // A built context: the run `l-app-1` has a workflow thread on this machine.
-      readRuns: () =>
-        readRunsInContext({
-          runsRoot: appRoot,
-          project: { repoRootFor: () => null, workflowSource: NO_WORKFLOWS },
-          workflowThreadOf: (runPath) => (runPath === 'l-app-1.json' ? 't-123' : null),
-        }),
+      ...readRunsInContext({
+        runsRoot: appRoot,
+        project: { repoRootFor: () => null, workflowSource: NO_WORKFLOWS },
+        workflowThreadOf: (runPath) => (runPath === 'l-app-1.json' ? 't-123' : null),
+      }),
     },
-    { projectId: 'api', projectName: 'API', readRuns: () => readRunsWithoutContext(apiRoot) },
-    { projectId: 'docs', projectName: 'Docs', readRuns: async () => null },
+    { projectId: 'api', projectName: 'API', ...readRunsWithoutContext(apiRoot) },
+    { projectId: 'docs', projectName: 'Docs', listRunFiles: async () => null, deriveRuns: async () => [] },
   ];
 }
 
@@ -298,9 +297,10 @@ describe('GET /api/workspace/workflow-runs', () => {
             {
               projectId: 'gone',
               projectName: 'Gone',
-              readRuns: async () => {
+              listRunFiles: async () => {
                 throw new Error('EACCES');
               },
+              deriveRuns: async () => [],
             },
           ],
           listRemoteRuns: async () => [],
@@ -309,6 +309,246 @@ describe('GET /api/workspace/workflow-runs', () => {
     ).get(BASE);
     expect(res.status).toBe(200);
     expect(res.body.data.map((r: WorkflowRunRow) => r.id)).toEqual(['l-app-1']);
+  });
+
+  it('keeps the row of a run whose state cannot be derived, with the state of its file alone, and reports it', async () => {
+    run(appRoot, 'l-app-1', 1, { waiting: { at: 'work', since: iso(2), reason: 'question', question: 'Which?' } });
+    run(appRoot, 'l-app-2', 2);
+    run(appRoot, 'l-app-3', 3, { done: true, endReason: 'finished' });
+    const logged: string[] = [];
+    const reader = readRunsInContext({
+      runsRoot: appRoot,
+      project: { repoRootFor: () => null, workflowSource: NO_WORKFLOWS },
+      workflowThreadOf: (runPath) => {
+        if (runPath === 'l-app-2.json') throw new Error('database is locked');
+        return runPath === 'l-app-1.json' ? 't-1' : null;
+      },
+    });
+    const res = await request(
+      express().use(
+        BASE,
+        workspaceWorkflowRunsRouter({
+          projects: () => [{ projectId: 'app', projectName: 'App Spec', ...reader }],
+          listRemoteRuns: async () => [],
+          log: (message) => logged.push(message),
+        }),
+      ),
+    ).get(BASE);
+    expect(res.status).toBe(200);
+    const rows = res.body.data as WorkflowRunRow[];
+    expect(rows.map((r) => [r.id, r.state, r.threadId])).toEqual([
+      ['l-app-3', 'done', undefined],
+      ['l-app-2', 'interrupted', undefined],
+      ['l-app-1', 'waiting', 't-1'],
+    ]);
+    expect(logged).toEqual(["the state of workflow run 'l-app-2' of project 'app' could not be derived"]);
+  });
+
+  describe('[criterion 4] derives the state only for the runs in the window', () => {
+    const DESCRIPTION = {
+      $schema: 'c4s-workflow/1',
+      description: 'Demo workflow.',
+      inputs: { artifact: { type: 'artifact', kind: 'plans' } },
+      commitRepository: 'spec',
+      entry: 'work',
+      nodes: {
+        work: { type: 'context-agent', contextType: 'chat', prompt: 'Work.', result: { type: 'object', properties: {} } },
+        save: { type: 'commit', subject: 'work' },
+        done: { type: 'end', reason: 'finished' },
+      },
+      edges: [
+        { from: 'work', port: 'next', to: 'save' },
+        { from: 'save', port: 'next', to: 'done' },
+      ],
+    };
+    const COUNT = 120;
+    const idOf = (i: number) => `l-${String(i).padStart(3, '0')}`;
+    const shaOf = (i: number) => i.toString(16).padStart(40, '0');
+
+    let described: string[];
+    let repoRoots: string[];
+    let threads: string[];
+
+    function countingApp() {
+      const source = {
+        async read(_workflowProject: string, version: { kind: 'sha'; sha: string }) {
+          described.push(version.sha);
+          return { kind: 'read', release: 'v1', releaseSha: version.sha, file: { kind: 'ok', content: JSON.stringify(DESCRIPTION), truncated: false } };
+        },
+      } as unknown as WorkflowStartProject['workflowSource'];
+      return express().use(
+        BASE,
+        workspaceWorkflowRunsRouter({
+          projects: () => [
+            {
+              projectId: 'app',
+              projectName: 'App Spec',
+              ...readRunsInContext({
+                runsRoot: appRoot,
+                project: {
+                  repoRootFor: (repo) => {
+                    repoRoots.push(repo);
+                    return null;
+                  },
+                  workflowSource: source,
+                },
+                workflowThreadOf: (runPath) => {
+                  threads.push(runPath);
+                  return null;
+                },
+              }),
+            },
+            { projectId: 'docs', projectName: 'Docs', listRunFiles: async () => null, deriveRuns: async () => [] },
+          ],
+          listRemoteRuns: async () => [],
+        }),
+      );
+    }
+
+    async function window(query: Record<string, string>): Promise<WorkflowRunRow[]> {
+      described = [];
+      repoRoots = [];
+      threads = [];
+      const res = await request(countingApp()).get(BASE).query(query);
+      expect(res.status).toBe(200);
+      return res.body.data as WorkflowRunRow[];
+    }
+
+    beforeEach(() => {
+      for (let i = 1; i <= COUNT; i++) run(appRoot, idOf(i), i, { workflowProject: 'demo-flow', releaseSha: shaOf(i) });
+      // Newer than every good run, yet never a row nor a position of the window.
+      fs.writeFileSync(path.join(appRoot.dir, 'l-broken.json'), '{ not json');
+      const old = { ...run(appRoot, 'l-old', COUNT + 10, { workflowProject: 'demo-flow', releaseSha: shaOf(999) }), $schemaVersion: 2 };
+      fs.writeFileSync(path.join(appRoot.dir, 'l-old.json'), JSON.stringify(old));
+    });
+
+    it('reads the description, the repository and the thread of at most `limit` runs, those of the window, and the next window follows without a gap', async () => {
+      const newestFirst = Array.from({ length: COUNT }, (_, k) => COUNT - k);
+
+      const first = await window({ limit: '50' });
+      const firstIdx = newestFirst.slice(0, 50);
+      expect(first.map((r) => r.id)).toEqual(firstIdx.map(idOf));
+      expect(threads.length).toBeLessThanOrEqual(50);
+      expect([...threads].sort()).toEqual(firstIdx.map((i) => `${idOf(i)}.json`).sort());
+      expect([...described].sort()).toEqual(firstIdx.map(shaOf).sort());
+      expect(repoRoots).toHaveLength(50);
+      expect(repoRoots.every((r) => r === 'spec')).toBe(true);
+      expect(first.every((r) => r.state === 'interrupted')).toBe(true);
+
+      const second = await window({ limit: '50', beforeLocal: localCursorOf(first.at(-1)!) });
+      const secondIdx = newestFirst.slice(50, 100);
+      expect(second.map((r) => r.id)).toEqual(secondIdx.map(idOf));
+      expect(threads.length).toBeLessThanOrEqual(50);
+      expect([...threads].sort()).toEqual(secondIdx.map((i) => `${idOf(i)}.json`).sort());
+      expect([...described].sort()).toEqual(secondIdx.map(shaOf).sort());
+      expect(repoRoots).toHaveLength(50);
+
+      const third = await window({ limit: '50', beforeLocal: localCursorOf(second.at(-1)!) });
+      expect(third.map((r) => r.id)).toEqual(newestFirst.slice(100).map(idOf));
+      expect(threads).toHaveLength(20);
+      expect([...first, ...second, ...third].map((r) => r.id)).toEqual(newestFirst.map(idOf));
+      expect([...first, ...second, ...third].some((r) => r.id === 'l-broken' || r.id === 'l-old')).toBe(false);
+    });
+  });
+
+  it('[criterion 3] starts `list_runs` before the local runs are read, and answers once both are', async () => {
+    run(appRoot, 'l-app-1', 1);
+    remote = [remoteRun(RUN_A, 2)];
+    let remoteStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      remoteStarted = resolve;
+    });
+    const order: string[] = [];
+    const local = readRunsWithoutContext(appRoot);
+    const res = await request(
+      express().use(
+        BASE,
+        workspaceWorkflowRunsRouter({
+          projects: () => [
+            {
+              projectId: 'app',
+              projectName: 'App Spec',
+              // The local read settles only after `list_runs` has started: a sequential route would hang.
+              listRunFiles: async () => {
+                await started;
+                order.push('local');
+                return local.listRunFiles();
+              },
+              deriveRuns: local.deriveRuns,
+            },
+          ],
+          listRemoteRuns: async () => {
+            order.push('remote');
+            remoteStarted();
+            return remote;
+          },
+        }),
+      ),
+    )
+      .get(BASE)
+      .timeout(5_000);
+    expect(res.status).toBe(200);
+    expect(order).toEqual(['remote', 'local']);
+    expect(res.body.data.map((r: WorkflowRunRow) => r.id)).toEqual([RUN_A, 'l-app-1']);
+  });
+
+  it('[criterion 3] refuses with 400 INVALID_ARGS when `list_runs` refuses, while the local runs are read beside it', async () => {
+    run(appRoot, 'l-app-1', 1);
+    const res = await request(
+      express().use(
+        BASE,
+        workspaceWorkflowRunsRouter({
+          projects,
+          listRemoteRuns: async () => {
+            throw new RunListError('INVALID_ARGS', 'bad cursor');
+          },
+        }),
+      ),
+    ).get(BASE);
+    expect(res.status).toBe(400);
+    expect(res.body.error).toEqual({ code: 'INVALID_ARGS', message: 'bad cursor' });
+  });
+
+  it('[criterion 6] reads the name of a project only when its rows are answered, once per request', async () => {
+    run(appRoot, 'l-app-1', 2);
+    run(appRoot, 'l-app-2', 3);
+    // Older than the window of 3: the project `api` has no row in the answer.
+    run(apiRoot, 'l-api-1', 1);
+    // A Remote Run of the project `docs`, which has no local root.
+    remote = [remoteRun(RUN_A, 4, { projectId: 'docs', artifact: { kind: 'plans', projectId: 'docs', path: 'plan.md' } })];
+    const reads: string[] = [];
+    const named = (projectId: string, name: string) => () => {
+      reads.push(projectId);
+      return name;
+    };
+    const appRouter = () =>
+      express().use(
+        BASE,
+        workspaceWorkflowRunsRouter({
+          projects: () => [
+            { projectId: 'app', projectName: named('app', 'App Spec'), ...readRunsWithoutContext(appRoot) },
+            { projectId: 'api', projectName: named('api', 'API'), ...readRunsWithoutContext(apiRoot) },
+            { projectId: 'docs', projectName: named('docs', 'Docs'), listRunFiles: async () => null, deriveRuns: async () => [] },
+          ],
+          listRemoteRuns: async () => remote,
+        }),
+      );
+
+    const instance = appRouter();
+    const res = await request(instance).get(BASE).query({ limit: '3' });
+    expect(res.status).toBe(200);
+    expect((res.body.data as WorkflowRunRow[]).map((r) => [r.id, r.projectId, r.projectName])).toEqual([
+      [RUN_A, 'docs', 'Docs'],
+      ['l-app-2', 'app', 'App Spec'],
+      ['l-app-1', 'app', 'App Spec'],
+    ]);
+    expect([...reads].sort()).toEqual(['app', 'docs']);
+
+    // Nothing kept between requests: the next request reads the names again.
+    reads.length = 0;
+    const next = await request(instance).get(BASE).query({ limit: '3' });
+    expect(next.status).toBe(200);
+    expect([...reads].sort()).toEqual(['app', 'docs']);
   });
 
   it('does not join a Remote Run with a local run of the same input (open question #99)', async () => {

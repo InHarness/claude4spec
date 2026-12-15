@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { GitService, sanitizeRemoteUrl } from './git.js';
+import { GitService, sanitizeRemoteUrl, type GitRepoRoot } from './git.js';
 import type { GitErrorRecovery, GitPublishResult, GitUpstreamPathResult } from '../../shared/git.js';
 
 /**
@@ -55,7 +55,7 @@ describe('GitService contract (git-service-contract, 2.1.64 additions)', () => {
     // 2.1.158 (M28 qq85qs6g): publishBranch(repoRoot) — the GIT page's form; omitted, the quiet form of a Remote Run turn.
     expectTypeOf<GitService['publishBranch']>().parameters.toEqualTypeOf<[repoRoot?: string]>();
     expectTypeOf<GitService['publishBranch']>().returns.resolves.toEqualTypeOf<GitPublishResult>();
-    expectTypeOf<GitService['workspaceHomePath']>().parameters.toEqualTypeOf<[string]>();
+    expectTypeOf<GitService['workspaceHomePath']>().parameters.toEqualTypeOf<[home: string, precomputedStatus?: GitRepoRoot]>();
     expectTypeOf<GitService['workspaceHomePath']>().returns.resolves.toEqualTypeOf<string | null>();
 
     expectTypeOf<GitUpstreamPathResult>().toEqualTypeOf<
@@ -381,6 +381,20 @@ describe('GitService — remote-run primitives (2.1.64)', () => {
       const noRepo = path.join(tmp, 'plain');
       fs.mkdirSync(noRepo);
       expect(await new GitService(noRepo, [noRepo]).workspaceHomePath(noRepo)).toBeNull();
+    });
+
+    it('with a precomputed repository it uses its rootPath and never calls detect()', async () => {
+      const svc = new GitService(dir, [dir]);
+      const repo = await svc.probeRepo();
+      expect(repo).not.toBeNull();
+      fs.mkdirSync(path.join(dir, 'specs', 'app'), { recursive: true });
+      const detect = vi.spyOn(svc, 'detect');
+      expect(await svc.workspaceHomePath(dir, repo!)).toBe('.');
+      expect(await svc.workspaceHomePath(path.join(dir, 'specs', 'app'), repo!)).toBe('specs/app');
+      expect(await svc.workspaceHomePath(tmp, repo!)).toBeNull();
+      expect(await svc.workspaceHomePath(dir, { detected: false, rootPath: null } satisfies GitRepoRoot)).toBeNull();
+      expect(detect).not.toHaveBeenCalled();
+      detect.mockRestore();
     });
   });
 });

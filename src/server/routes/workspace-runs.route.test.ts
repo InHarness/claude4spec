@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import net, { type AddressInfo } from 'node:net';
 import { NO_REPOSITORY_RUN_GIT, workspaceRunsRouter } from './workspace-runs.js';
 import { RUN_UNKNOWN_MESSAGE } from '../runs/run-read.js';
 import type { RunListDeps, RunListHostRecord } from '../runs/run-list.js';
@@ -168,6 +169,76 @@ describe('M55 workspace Remote Runs routes — /api/workspace/runs', () => {
     expect(homeless.status).toBe(404);
     expect(homeless.body.error.code).toBe('RUN_UNKNOWN');
     expect(stub.requests).toHaveLength(0);
+  });
+
+  describe('a slow runner host over the route (brief 2026-12-15, criterion 2; M54 tc3bz2eq)', () => {
+    /** A TCP server that accepts the connection and never answers: no status, no headers. */
+    async function silentHost(): Promise<{ url: string; close(): Promise<void> }> {
+      const sockets = new Set<net.Socket>();
+      const server = net.createServer((socket) => {
+        sockets.add(socket);
+        socket.on('close', () => sockets.delete(socket));
+        socket.on('error', () => {});
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      return {
+        url,
+        close: async () => {
+          for (const s of sockets) s.destroy();
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+        },
+      };
+    }
+
+    const registerOn = (runId: string, hostId: string) =>
+      fx.registry.insert({ runId, hostId, projectId: 'app', workflow: 'plan-execution', artifactKind: 'plan', artifactProjectId: 'app', artifactPath: 'p1.md' });
+
+    const healthy = () => {
+      stub.reply = (req) => ({ status: 200, body: { runId: runIdOf(req.url), hostId: 'h_a', state: 'running', task: TASK } });
+    };
+
+    it('[endpoint:get-api-workspace-runs] [entity:list-runs] GET answers within ~3.5 s when a host accepts TCP but sends no headers: its row RUN_HOST_UNREACHABLE, the other rows complete', async () => {
+      const silent = await silentHost();
+      try {
+        fx.hosts.push(host('b', silent.url));
+        registerOn(OLD, 'h_b');
+        register(NEW);
+        healthy();
+        const t0 = Date.now();
+        const res = await request(app()).get(BASE);
+        const elapsed = Date.now() - t0;
+        expect(res.status).toBe(200);
+        expect(elapsed).toBeLessThanOrEqual(3_500);
+        expect(res.body.data.map((r: { runId: string }) => r.runId)).toEqual([NEW, OLD]);
+        const [fresh, slow] = res.body.data;
+        expect(fresh).toMatchObject({ runId: NEW, state: 'running' });
+        expect(fresh).not.toHaveProperty('readError');
+        expect(slow.readError.code).toBe('RUN_HOST_UNREACHABLE');
+        expect(slow.readError.message).toMatch(/^runner host 'b' is unreachable: /);
+        expect(slow).not.toHaveProperty('state');
+      } finally {
+        await silent.close();
+      }
+    }, 20_000);
+
+    it('[endpoint:get-api-workspace-runs] [entity:list-runs] GET answers within ~2.5 s when a host never answers the SYN: its row RUN_HOST_UNREACHABLE, the other rows complete', async () => {
+      // RFC 5737 TEST-NET-1: never routed, so no SYN-ACK comes back (or the network refuses at once).
+      fx.hosts.push(host('c', 'http://192.0.2.1:9'));
+      registerOn(OLD, 'h_c');
+      register(NEW);
+      healthy();
+      const t0 = Date.now();
+      const res = await request(app()).get(BASE);
+      const elapsed = Date.now() - t0;
+      expect(res.status).toBe(200);
+      expect(elapsed).toBeLessThanOrEqual(2_500);
+      const byId = Object.fromEntries(res.body.data.map((r: { runId: string }) => [r.runId, r])) as Record<string, Record<string, unknown>>;
+      expect(byId[NEW]).toMatchObject({ runId: NEW, state: 'running' });
+      expect(byId[NEW]).not.toHaveProperty('readError');
+      expect(byId[OLD]).toMatchObject({ readError: { code: 'RUN_HOST_UNREACHABLE' } });
+      expect(byId[OLD]).not.toHaveProperty('state');
+    }, 20_000);
   });
 
   it('[endpoint:post-api-workspace-runs-run-id-cancel] the refusals take the statuses of post-api-runs-run-id-cancel', async () => {

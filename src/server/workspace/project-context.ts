@@ -253,6 +253,31 @@ export function backupDbBeforeMigration(slotDir: string): void {
 }
 
 /**
+ * 2.1.177 (M66 `wkck84tf`): `WorkflowStartProject.repoRootFor` of one project context.
+ * `spec`: the toplevel of the project directory; `code`: the one of the `sources`
+ * root (`null` without it). The value is the key of the loop lock, the same as an
+ * unremembered `gitToplevelSync` gives; each kind is resolved at most once per
+ * context, and only a non-null toplevel is remembered — a directory outside any work
+ * tree is asked again, so a later `git init` gives its root.
+ */
+export function memoizedRepoRootFor(
+  cwd: string,
+  sourcesDir: string | null,
+  toplevel: (dir: string) => string | null = gitToplevelSync,
+): WorkflowStartProject['repoRootFor'] {
+  const known = new Map<'spec' | 'code', string>();
+  return (repository) => {
+    const kind = repository === 'code' ? 'code' : 'spec';
+    const hit = known.get(kind);
+    if (hit !== undefined) return hit;
+    if (kind === 'code' && sourcesDir === null) return null;
+    const root = toplevel(kind === 'code' ? path.resolve(cwd, sourcesDir as string) : cwd);
+    if (root !== null) known.set(kind, root);
+    return root;
+  };
+}
+
+/**
  * M33 phase 3: map changed overlay paths back to the package dir name(s) under
  * `<cwd>/.claude4spec/plugins/`. A change anywhere inside `plugins/<pkg>/...`
  * (or to the dir itself) attributes to `<pkg>`.
@@ -2565,12 +2590,8 @@ async function buildInner(
       runFileStoreFor: liveRunFileStoreFor,
       // `spec`: the repository of the project directory; `code`: the one of the
       // `sources` root. The loop lock is keyed by that repository's root.
-      repoRootFor: (repository) =>
-        repository === 'code'
-          ? sourcesRoot
-            ? gitToplevelSync(path.resolve(cwd, sourcesRoot.dir))
-            : null
-          : gitToplevelSync(cwd),
+      // 2.1.177: resolved at most once per kind in this context; only a non-null root is kept.
+      repoRootFor: memoizedRepoRootFor(cwd, sourcesRoot ? sourcesRoot.dir : null),
       // L17 runtime: the key's value in the project's config, read at start.
       readSetting: (key) => getPath(readConfig(cwd), key),
       // 2.1.116 (M66 `0funew1v`): the Remote Run records directory from the description of the

@@ -217,20 +217,18 @@ export interface LocalWorkflowRun {
 }
 
 /**
- * The local runs of one project, read from the working tree in the order of
- * the root's listing — the shared read of `GET /api/workflow-runs` and of the
- * workspace's list of workflow runs (`get-api-workspace-workflow-runs`).
+ * The file phase of the local runs of one project: the run files of its root,
+ * read from the working tree in the order of the root's listing.
  *
  * A collection read never fails on one file: a file without the run file's
  * shape, an unparsable one, or one of another `$schemaVersion` than 3
  * (2.1.129, `WORKFLOW_RUN_UNSUPPORTED`) is left out, so the good ones stay
- * visible; its own `GET /:id` still answers with the refusal.
+ * visible; its own `GET /:id` still answers with the refusal. With
+ * `skipUnreadableFiles` an I/O error of one file leaves that file out too;
+ * without it the error propagates.
  */
-export async function readLocalWorkflowRuns(
-  source: LocalWorkflowRunsSource,
-  describe: (file: WorkflowRunFile) => Promise<DescriptionRead> = describerFor(source.project),
-): Promise<LocalWorkflowRun[]> {
-  const runs: LocalWorkflowRun[] = [];
+export function readLocalWorkflowRunFiles(source: Pick<LocalWorkflowRunsSource, 'runsRoot' | 'skipUnreadableFiles'>): WorkflowRunFile[] {
+  const files: WorkflowRunFile[] = [];
   for (const id of listWorkflowRunIds(source.runsRoot)) {
     let file: WorkflowRunFile | null;
     try {
@@ -240,12 +238,42 @@ export async function readLocalWorkflowRuns(
       if (source.skipUnreadableFiles) continue;
       throw err;
     }
-    if (!file) continue;
+    if (file) files.push(file);
+  }
+  return files;
+}
+
+/**
+ * The state phase of the local runs of one project: for each run file, in the
+ * given order, the commit repository its description names, its derived state
+ * (M66 `wkck84tf`) and its workflow thread on this machine.
+ */
+export async function deriveLocalWorkflowRuns(
+  source: Pick<LocalWorkflowRunsSource, 'project' | 'workflowThreadOf'>,
+  files: readonly WorkflowRunFile[],
+  describe: (file: WorkflowRunFile) => Promise<DescriptionRead> = describerFor(source.project),
+): Promise<LocalWorkflowRun[]> {
+  const runs: LocalWorkflowRun[] = [];
+  for (const file of files) {
     const repoRoot = repoRootOfRead(source.project, await describe(file));
     const threadId = source.workflowThreadOf?.(workflowRunRelPath(file.id)) ?? null;
     runs.push({ file, state: localRunState(file, repoRoot), repoRoot, ...(threadId ? { threadId } : {}) });
   }
   return runs;
+}
+
+/**
+ * The local runs of one project, read from the working tree in the order of
+ * the root's listing — the shared read of `GET /api/workflow-runs` and of the
+ * workspace's list of workflow runs (`get-api-workspace-workflow-runs`): the
+ * file phase (`readLocalWorkflowRunFiles`) followed by the state phase
+ * (`deriveLocalWorkflowRuns`).
+ */
+export async function readLocalWorkflowRuns(
+  source: LocalWorkflowRunsSource,
+  describe: (file: WorkflowRunFile) => Promise<DescriptionRead> = describerFor(source.project),
+): Promise<LocalWorkflowRun[]> {
+  return deriveLocalWorkflowRuns(source, readLocalWorkflowRunFiles(source), describe);
 }
 
 export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {

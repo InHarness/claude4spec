@@ -606,6 +606,32 @@ describe('GitService — 0.1.118 read-only methods', () => {
       expect(await svc.isAncestorOfHead(reachable)).toBe(true);
       expect(await svc.isAncestorOfHead(unreachableFromMain)).toBe(false);
     });
+
+    it('with a precomputed repository it uses its rootPath and never calls detect()', async () => {
+      await initRepo(dir);
+      writeConfigJson(dir, { enabled: true });
+      fs.writeFileSync(path.join(dir, 'a.txt'), 'a');
+      await git(['add', '.'], dir);
+      await git(['commit', '-m', 'first'], dir);
+      const reachable = (await git(['rev-parse', 'HEAD'], dir)).trim();
+      await git(['checkout', '-b', 'side'], dir);
+      fs.writeFileSync(path.join(dir, 'b.txt'), 'b');
+      await git(['add', '.'], dir);
+      await git(['commit', '-m', 'side commit'], dir);
+      const unreachableFromMain = (await git(['rev-parse', 'HEAD'], dir)).trim();
+      await git(['checkout', 'main'], dir);
+
+      const svc = new GitService(dir, [dir]);
+      const repo = await svc.probeRepo();
+      expect(repo).not.toBeNull();
+      const detect = vi.spyOn(svc, 'detect');
+      expect(await svc.isAncestorOfHead(reachable, repo!)).toBe(true);
+      expect(await svc.isAncestorOfHead(unreachableFromMain, repo!)).toBe(false);
+      expect(await svc.isAncestorOfHead('no-such-sha', repo!)).toBe(false);
+      expect(await svc.isAncestorOfHead(reachable, { detected: false, rootPath: null })).toBe(false);
+      expect(detect).not.toHaveBeenCalled();
+      detect.mockRestore();
+    });
   });
 
   describe('diffRefToWorkingTree (0.1.124)', () => {

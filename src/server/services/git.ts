@@ -2572,9 +2572,19 @@ export class GitService {
    * still outside HEAD. Gated on a detected repository; never throws — any failure (no repo, `sha` doesn't exist, `sha` genuinely isn't an
    * ancestor) all resolve to `false`, the conservative "don't trust it"
    * answer.
+   *
+   * `precomputedStatus` (as in `showFile`): an already-taken `probeRepo()` /
+   * `detect()` result, so a caller asking about many shas (e.g. a list of
+   * workflow runs) doesn't pay for a `detect()` probe per call. Only its
+   * `detected` and `rootPath` are used.
    */
-  async isAncestorOfHead(sha: string): Promise<boolean> {
-    const status = await this.detect();
+  async isAncestorOfHead(sha: string, precomputedStatus?: GitRepoRoot): Promise<boolean> {
+    let status: GitRepoRoot;
+    try {
+      status = precomputedStatus ?? (await this.detect());
+    } catch {
+      return false;
+    }
     if (!status.detected || !status.rootPath) return false;
     try {
       await this.git(['merge-base', '--is-ancestor', sha, 'HEAD'], status.rootPath);
@@ -3230,10 +3240,14 @@ export class GitService {
    * `rootPath` — `"."` when both are the same directory, `null` when the home
    * lies outside the repository or there is no repository. Touches git through
    * `detect()` only; takes no lock. Never throws.
+   *
+   * `precomputedStatus` (as in `showFile`): an already-taken `probeRepo()` /
+   * `detect()` result — then git is not touched at all. Only its `detected`
+   * and `rootPath` are used.
    */
-  async workspaceHomePath(home: string): Promise<string | null> {
+  async workspaceHomePath(home: string, precomputedStatus?: GitRepoRoot): Promise<string | null> {
     try {
-      const info = await this.detect();
+      const info = precomputedStatus ?? (await this.detect());
       if (!info.detected || !info.rootPath) return null;
       const realRoot = realpathOfNearestAncestor(info.rootPath);
       const realHome = realpathOfNearestAncestor(path.resolve(this.cwd, home));

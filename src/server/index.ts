@@ -44,7 +44,12 @@ import { RunnerHostStore, runnerHostRecordsOf } from './runner-hosts/host-record
 import { RunnerHostSupervisor } from './runner-hosts/supervisor.js';
 import { runnerHostsRouter } from './routes/runner-hosts.js';
 import { NO_REPOSITORY_RUN_GIT, workspaceRunsRouter } from './routes/workspace-runs.js';
-import { readRunsInContext, readRunsWithoutContext, workspaceWorkflowRunsRouter } from './routes/workspace-workflow-runs.js';
+import {
+  lazyWorkflowRunsReader,
+  readRunsInContext,
+  readRunsWithoutContext,
+  workspaceWorkflowRunsRouter,
+} from './routes/workspace-workflow-runs.js';
 import { listRuns, type RunListDeps } from './runs/run-list.js';
 import { workflowRunsRoot } from './workflows/run-file.js';
 import { SYSTEM_ROOTS } from '../shared/root-kinds.js';
@@ -681,19 +686,20 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // no built context: its system root, without the loop lock and threads), and
   // the Remote Runs of `list_runs`, read in process; no project prefix, mounted
   // once per process beside the Remote Run list; nothing kept between requests.
+  // A project's name (its `config.json`) is read only for the rows answered.
   app.use(
     '/api/workspace/workflow-runs',
     workspaceWorkflowRunsRouter({
       projects: () =>
         (registry.getWorkspace(workspace.name) ?? workspace).projects.map((p) => ({
           projectId: p.id,
-          projectName: readPeerConfigSummary(p.cwd).name ?? p.id,
-          readRuns: async () => {
+          projectName: () => readPeerConfigSummary(p.cwd).name ?? p.id,
+          ...lazyWorkflowRunsReader(() => {
             const live = cache.getLive(p.id);
             if (live) return live.workflowRunsSource ? readRunsInContext(live.workflowRunsSource) : null;
             const runsRoot = workflowRunsRoot(p.cwd, { byKind: (kind) => SYSTEM_ROOTS.filter((r) => r.kind === kind) });
             return runsRoot ? readRunsWithoutContext(runsRoot) : null;
-          },
+          }),
         })),
       listRemoteRuns: async (input) => (await listRuns(workspaceRunListDeps(), input)).runs,
       log: (message, err) => console.warn(`[workflow] ${message}`, err ?? ''),
