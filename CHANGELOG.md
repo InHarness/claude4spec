@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Fresh projects, and every Remote Run container, failed to create threads with `table chat_thread has no column named delegated_by`: the plan cutover rebuilt `chat_thread` without the column. The rebuild now keeps it and refuses to drop any column, and migration 078 adds `delegated_by` back to affected projects.
+
 ## [2.1.193] - 2026-12-16
 
 Covers 2.1.170–2.1.193: the intermediate versions were never published to npm.
