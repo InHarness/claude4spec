@@ -318,6 +318,7 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
       '005_remote_run_task',
       '006_remote_run_outcome',
       '007_workflow_run_dispatch',
+      '008_remote_run_wake',
     ]);
     expect(WORKSPACE_MIGRATIONS[2]!.sql).toContain('ADD COLUMN plan_path');
     expect(WORKSPACE_MIGRATIONS[3]!.sql).toContain('ADD COLUMN brief_project_id');

@@ -24,13 +24,48 @@ const column = (db: Database.Database, name: string) =>
     }>
   ).find((c) => c.name === name);
 
+/**
+ * Rebuilds `chat_thread` without `delegated_by`, the way the pre-fix plan cutover
+ * did (new table, copy, drop, rename, indexes again). `ALTER TABLE … DROP COLUMN`
+ * cannot be used here: the baseline's inline column comments leave SQLite's
+ * rewritten CREATE statement unparseable ("incomplete input").
+ */
+function stripDelegatedBy(db: Database.Database): void {
+  const { sql } = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chat_thread'`)
+    .get() as { sql: string };
+  const indexes = (
+    db
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'chat_thread' AND sql IS NOT NULL`)
+      .all() as Array<{ sql: string }>
+  ).map((r) => r.sql);
+  const createNew = sql
+    .replace(/^CREATE TABLE chat_thread\s*\(/, 'CREATE TABLE chat_thread_new (')
+    .replace(/(last_settled_at\s+TEXT)\s*,/, '$1')
+    .replace(/\n[ \t]*delegated_by[^\n]*/, '');
+  const columns = (db.prepare('PRAGMA table_info(chat_thread)').all() as Array<{ name: string }>)
+    .map((c) => c.name)
+    .filter((n) => n !== 'delegated_by')
+    .join(', ');
+
+  db.pragma('foreign_keys = OFF');
+  db.transaction(() => {
+    db.exec(createNew);
+    db.exec(`INSERT INTO chat_thread_new (${columns}) SELECT ${columns} FROM chat_thread`);
+    db.exec('DROP TABLE chat_thread');
+    db.exec('ALTER TABLE chat_thread_new RENAME TO chat_thread');
+    for (const index of indexes) db.exec(index);
+  })();
+  db.pragma('foreign_keys = ON');
+}
+
 /** A fresh slot as the pre-fix cutover left it: everything up to 077 recorded, chat_thread without `delegated_by`. */
 function strippedDb(): Database.Database {
   const db = new Database(':memory:');
   db.pragma('foreign_keys = ON');
   runMigrations(db);
   db.prepare(`DELETE FROM schema_migrations WHERE version = ?`).run(VERSION);
-  db.exec('ALTER TABLE chat_thread DROP COLUMN delegated_by');
+  stripDelegatedBy(db);
   db.prepare(`INSERT INTO chat_thread (id, context_type) VALUES ('t-parent', 'chat')`).run();
   db.prepare(`INSERT INTO chat_message (thread_id, role, content) VALUES ('t-parent', 'user', 'hi')`).run();
   return db;

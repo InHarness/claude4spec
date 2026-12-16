@@ -14,6 +14,7 @@
 export const BASELINE_TABLES: ReadonlySet<string> = new Set([
   '_init_marker',
   'chat_background_task',
+  'chat_dispatch_event',
   'chat_message',
   'chat_queued_message',
   'chat_subagent_task',

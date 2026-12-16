@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.194] - 2026-12-16
+
+Covers 2.1.193–2.1.199.
+
+### Added
+
+- **Patches as workflow input.** Routes and DTOs accept the `patches` input kind. A new built-in workflow template, `patch-application`, applies a patch.
+- The patch screen has Run workflow, a last-run badge and Cancel. Patch rows on the releases screen show the same badge and Cancel. A Remote Run with a patch input links to the patch screen.
+- Adding, detaching or purging a project in the UI commits and pushes `workspace.json`.
+
+### Changed
+
+- **Plan mode does not delegate out of plan mode.** In a plan-mode turn, `runTransagent` refuses a delegation without `planMode: true`, and `run_workflow` refuses to start a run. Both return `PLAN_MODE_DELEGATION_DENIED`. The plan-mode prompt block says to call with `planMode: true` only.
+- The detach and purge confirmations describe what happens to a home workspace.
+- A Remote Run task records the artifact kind of a plan as `plans`.
+
 ### Fixed
 
 - Fresh projects, and every Remote Run container, failed to create threads with `table chat_thread has no column named delegated_by`: the plan cutover rebuilt `chat_thread` without the column. The rebuild now keeps it and refuses to drop any column, and migration 078 adds `delegated_by` back to affected projects.
