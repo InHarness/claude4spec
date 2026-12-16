@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.193] - 2026-12-16
+
+Covers 2.1.170–2.1.193: the intermediate versions were never published to npm.
+
+### Added
+
+- **Workflow dispatch from agents.** A new `dispatch-tools` server lets an agent start, answer, stop and read workflow runs. Run updates arrive in the dispatching thread as messages, with a delivery log and a wake-up limit. Project types carry the `workflow-dispatch` capability (Specification projects excepted).
+- **Delegated threads.** `runTransagent` opens and continues a top-level delegated thread, also in another project. `chat_thread` records `delegated_by`, and migration 076 converts old transagent bubbles. The thread shows a delegation panel with abort, a timer and the agent's questions.
+- **Replying to Remote Runs** from the run windows and from `c4s run-remote`. The answer wakes the dispatching thread.
+- `release_diff` returns changed entities as hunks. Pass `entityView: 'full'` to get whole entities.
+- The shadows screen shows the state of each Remote Run.
+- The sidebar has a Shortcuts slot with links to Plans, Briefs and Releases.
+- On phones, below 768 px, the sidebar can be hidden and overlays fit the screen.
+- Plugins declare subagents through a new column in the context-type registry. The plugin envelope accepts `contextTypes: []`.
+
+### Changed
+
+- **The `ask` context type is now `pages_reader`.** It has no alias. Existing `ask` threads are migrated. Plugins, MCP tools, skills and `c4s` use the new name.
+- Workflow engine: node tools come from the pin, `submit_result` is announced in the first message, and nodes take the context-agent posture. A node's run conditions are checked before it starts. A node that cannot run reports `waiting: node-unrunnable` instead of `WORKFLOW_UNAVAILABLE`. A stop now writes its own commit instead of the waiting commit.
+- The `turn` operation class is split into `transagent` and `runs`. Workflow sub-threads lose transagent and runs but keep peer. The catalog checks `opClass` against each operation record's `klasa`.
+- Plans depend on their own `plans` capability. A workflow artifact is isolated in its thread and declared as not a source of truth.
+- `brief-implementation`: each fixer round makes its own commit. The `close` node of `plan-execution` puts the items that need a human in `decisions` instead of writing a follow-up plan.
+- Remote Run and workflow-run lists no longer wait for refs to be fetched. They detect the repository once per call and query hosts with supervision timeouts (connect 2 s, headers 3 s).
+
+### Fixed
+
+- `listShadows` takes the detected repository, so `list_runs` detects it only once.
+
 ## [2.1.169] - 2026-12-14
 
 Covers 2.1.159–2.1.169: the intermediate versions were never published to npm.
@@ -714,5 +742,6 @@ Initial public release.
 [2.1.111]: https://github.com/InHarness/claude4spec/compare/v2.1.88...v2.1.111
 [2.1.125]: https://github.com/InHarness/claude4spec/compare/v2.1.111...v2.1.125
 [2.1.130]: https://github.com/InHarness/claude4spec/compare/v2.1.125...v2.1.130
+[2.1.193]: https://github.com/InHarness/claude4spec/compare/v2.1.169...v2.1.193
 [2.1.169]: https://github.com/InHarness/claude4spec/compare/v2.1.158...v2.1.169
 [2.1.158]: https://github.com/InHarness/claude4spec/compare/v2.1.130...v2.1.158
