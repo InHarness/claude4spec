@@ -223,7 +223,11 @@ describe('migration of the old delegations onto the marker (076, M05 woc2expg)',
     const subBefore = db.prepare(`SELECT * FROM chat_thread WHERE id = 'sub'`).get() as Record<string, unknown>;
 
     // M05 (`h7z5ejrq`): 077 (origin and the delivery journal) follows.
-    expect(runMigrations(db, { workspace: 'ws', project: 'proj' })).toEqual([VERSION, '077_chat_dispatch_event']);
+    expect(runMigrations(db, { workspace: 'ws', project: 'proj' })).toEqual([
+      VERSION,
+      '077_chat_dispatch_event',
+      '078_chat_thread_delegated_by_repair',
+    ]);
 
     const after = db.prepare(`SELECT * FROM chat_thread WHERE id = 'banka'`).get() as Record<string, unknown>;
     expect(after).toEqual({ ...before, delegated_by: 'ws/proj/caller', parent_thread_id: null, spawned_by_tool_use_id: null });

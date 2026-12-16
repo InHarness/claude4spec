@@ -181,6 +181,8 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
       '076_chat_thread_delegated_by',
       // M05 (`h7z5ejrq`): 077 adds message origin and the delivery journal.
       '077_chat_dispatch_event',
+      // M05: 078 repairs `delegated_by` on slots stripped by the plan cutover; no-op here.
+      '078_chat_thread_delegated_by_repair',
     ]);
 
     expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });

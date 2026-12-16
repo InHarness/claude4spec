@@ -24,6 +24,7 @@ const VERSION_075 = '075_chat_thread_ask_to_pages_reader';
 const VERSION_076 = '076_chat_thread_delegated_by';
 // M05 (`h7z5ejrq`): 077 (message origin and the delivery journal) follows as well.
 const VERSION_077 = '077_chat_dispatch_event';
+const VERSION_078 = '078_chat_thread_delegated_by_repair';
 
 /** A legacy install just before 072: the chain replayed up to 071, each file followed by its code step, and recorded. */
 function dbBefore072(): Database.Database {
@@ -65,7 +66,7 @@ describe('chat_thread: the retired value brief moves to codebase_chat (072)', ()
     ).run();
     db.prepare(`INSERT INTO chat_message (thread_id, role, content) VALUES ('t-brief', 'user', 'hello')`).run();
 
-    expect(runMigrations(db)).toEqual([VERSION, VERSION_073, VERSION_074, VERSION_075, VERSION_076, VERSION_077]);
+    expect(runMigrations(db)).toEqual([VERSION, VERSION_073, VERSION_074, VERSION_075, VERSION_076, VERSION_077, VERSION_078]);
 
     expect(db.prepare(`SELECT id, context_type, brief_path FROM chat_thread ORDER BY id`).all()).toEqual([
       { id: 't-brief', context_type: 'codebase_chat', brief_path: 'v1.md' },
@@ -84,7 +85,7 @@ describe('chat_thread: the retired value brief moves to codebase_chat (072)', ()
     db.prepare(`INSERT INTO chat_thread (id, title, context_type) VALUES ('t-talk', 'talk', 'code_reader')`).run();
     db.prepare(`INSERT INTO chat_thread (id, title, context_type, workflow_step_pin) VALUES ('t-node', 'node', 'code_reader', ?)`).run(pin);
 
-    expect(runMigrations(db)).toEqual([VERSION, VERSION_073, VERSION_074, VERSION_075, VERSION_076, VERSION_077]);
+    expect(runMigrations(db)).toEqual([VERSION, VERSION_073, VERSION_074, VERSION_075, VERSION_076, VERSION_077, VERSION_078]);
 
     expect(db.prepare(`SELECT id, title, context_type, workflow_step_pin FROM chat_thread ORDER BY id`).all()).toEqual([
       { id: 't-node', title: 'node', context_type: 'code_reader', workflow_step_pin: pin },

@@ -172,6 +172,8 @@ describe('chat_thread read state (071)', () => {
       '076_chat_thread_delegated_by',
       // M05 (`h7z5ejrq`): 077 adds message origin and the delivery journal.
       '077_chat_dispatch_event',
+      // M05: 078 repairs `delegated_by` on slots stripped by the plan cutover; no-op here.
+      '078_chat_thread_delegated_by_repair',
     ]);
 
     expect(columns(db, 'chat_thread').map((c) => c.name)).toEqual([...before, 'last_settled_at', 'delegated_by']);
