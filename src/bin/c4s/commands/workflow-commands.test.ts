@@ -168,18 +168,6 @@ describe('c4s run-workflow / stop-workflow', () => {
       expect(JSON.parse(seen[0]!.body)).toEqual({ workflowProject: 'my-workflow', input: { projectId, path: 'test-plan.md' }, releaseSha: 'abc1234' });
     });
 
-    it('[ac:ac-c4s-run-workflow-z-workflowem-ktorego] a WORKFLOW_UNAVAILABLE refusal of the start passes through with its node and value', async () => {
-      status = 422;
-      reply = { error: { code: 'WORKFLOW_UNAVAILABLE', message: 'node work needs "no-such"', details: { node: 'work', value: 'no-such' } } };
-      const err = await runRunWorkflow(runArgs('my-workflow', 'p.md')).then(
-        () => null,
-        (e: unknown) => e,
-      );
-      expect(err).toBeInstanceOf(CliError);
-      expect((err as CliError).code).toBe('WORKFLOW_UNAVAILABLE');
-      expect((err as CliError).message).toContain('no-such');
-    });
-
     it('[entity:run-workflow] --resume sends `{ id }`, with --answer `{ id, answer }`', async () => {
       await runRunWorkflow(runArgs('--resume', 'silnik-workflow'));
       expect(JSON.parse(seen[0]!.body)).toEqual({ id: 'silnik-workflow' });
@@ -190,6 +178,23 @@ describe('c4s run-workflow / stop-workflow', () => {
       expect(JSON.parse(seen[0]!.body)).toEqual({ id: 'silnik-workflow', answer: 'Podziel resztę od nowa' });
       expect(seen[0]!.method).toBe('POST');
       expect(seen[0]!.url).toBe(runsUrl());
+    });
+
+    it('[ac:ac-answered-by-bez-answer-konczy-sie-run] --answered-by without --answer (or with a value other than user | agent) ends with RUN_WORKFLOW_ARGS_CONFLICT before the server is addressed; with --answer it is sent as `answeredBy`', async () => {
+      for (const argv of [
+        ['--resume', 'r', '--answered-by', 'agent'],
+        ['--resume', 'r', '--answer', 'yes', '--answered-by', 'robot'],
+      ]) {
+        const err = await runRunWorkflow(runArgs(...argv)).then(
+          () => null,
+          (e: unknown) => e,
+        );
+        expect(err, argv.join(' ')).toBeInstanceOf(CliError);
+        expect((err as CliError).code, argv.join(' ')).toBe(RUN_WORKFLOW_ARGS_CONFLICT);
+      }
+      expect(seen).toEqual([]);
+      await runRunWorkflow(runArgs('--resume', 'silnik-workflow', '--answer', 'tak', '--answered-by', 'agent'));
+      expect(JSON.parse(seen[0]!.body)).toEqual({ id: 'silnik-workflow', answer: 'tak', answeredBy: 'agent' });
     });
 
     it('[entity:run-workflow] RUN_WORKFLOW_ARGS_CONFLICT before the server is addressed', async () => {
@@ -225,8 +230,8 @@ describe('c4s run-workflow / stop-workflow', () => {
       expect(runWorkflowCommand.errorCodes).toContain(RUN_WORKFLOW_ARGS_CONFLICT);
     });
 
-    it('[entity:run-workflow] the flags are --input-project, --set, --draft, --release-sha, --new, --resume, --answer, --wait, --handoff; it renders the catalog operation run_workflow (cli direct)', () => {
-      expect([...runWorkflowCommand.flags].sort()).toEqual(['answer', 'draft', 'handoff', 'input-project', 'new', 'release-sha', 'resume', 'set', 'wait']);
+    it('[entity:run-workflow] the flags are --input-project, --set, --draft, --release-sha, --new, --resume, --answer, --answered-by, --wait, --handoff; it renders the catalog operation run_workflow (cli direct)', () => {
+      expect([...runWorkflowCommand.flags].sort()).toEqual(['answer', 'answered-by', 'draft', 'handoff', 'input-project', 'new', 'release-sha', 'resume', 'set', 'wait']);
       expect(() => assertKnownFlags(runArgs('f', 'p.md', '--wait', '--handoff', 'h.json'), runWorkflowCommand)).not.toThrow();
       expect(() => assertKnownFlags(runArgs('f', '--follow'), runWorkflowCommand)).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
       expect(() => runWorkflowRequest(runArgs('f', 'a.md', 'b.md'))).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));

@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runMigrations } from './migrate.js';
+import type { MigrationContext } from './code-migrations.js';
 
 export interface Db {
   handle: Database.Database;
@@ -47,7 +48,7 @@ const openSlots = new Map<string, DbSlot>();
  * Idempotent per key: a second call for the same slot returns the same handle
  * and takes a reference rather than opening a second connection to one file.
  */
-export function openDb(slotDir: string): Db {
+export function openDb(slotDir: string, identity: MigrationContext | null = null): Db {
   const dir = path.resolve(slotDir);
   fs.mkdirSync(dir, { recursive: true });
   const dbPath = path.join(dir, 'db.sqlite');
@@ -58,7 +59,7 @@ export function openDb(slotDir: string): Db {
     return sharedHandle(dbPath, existing);
   }
 
-  const slot: DbSlot = { db: openDbAt(dbPath), refs: 1 };
+  const slot: DbSlot = { db: openDbAt(dbPath, identity), refs: 1 };
   openSlots.set(dbPath, slot);
   return sharedHandle(dbPath, slot);
 }
@@ -111,12 +112,14 @@ export function forgetDbSlot(slotDir: string): void {
  * `openDb` is the keyed entry point; this one takes an arbitrary path and is
  * for callers that genuinely want a private handle (migrations tests, tooling).
  */
-export function openDbAt(dbPath: string): Db {
+export function openDbAt(dbPath: string, identity: MigrationContext | null = null): Db {
   const handle = new Database(dbPath);
   handle.pragma('journal_mode = WAL');
   handle.pragma('foreign_keys = ON');
 
-  const applied = runMigrations(handle);
+  // M05 (`woc2expg`): the slot's `(workspace, project)` reaches the data steps
+  // that write an address of this project.
+  const applied = runMigrations(handle, identity);
   if (applied.length) {
     console.log(`  migrations applied: ${applied.join(', ')}`);
   }

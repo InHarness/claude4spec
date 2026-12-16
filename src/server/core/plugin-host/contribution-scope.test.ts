@@ -132,6 +132,29 @@ describe('contribution-scope — the loader checks contextTypes against the decl
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('[ac:ac-wklad-koperty-z-contexttypes-przechod] an envelope contribution with `contextTypes: []` passes the loader with no warning', () => {
+    const registry = new PluginRegistryImpl();
+    registry.registerPlugin(
+      manifest('@acme/nowhere', {
+        skills: [skill({ slug: 'nowhere', contextTypes: [] })],
+        subagents: [
+          {
+            name: 'nowhere-explore',
+            description: 'Declared nowhere.',
+            promptBody: 'Body.',
+            tools: ['mcp__reference-tools__get_page'],
+            contextTypes: [],
+          },
+        ],
+      }),
+    );
+    expect(registry.listSkills().map((s) => s.slug)).toEqual(['nowhere']);
+    expect(registry.listSkills()[0]!.contextTypes).toEqual([]);
+    expect(registry.listUnloadedSkills()).toEqual([]);
+    expect(registry.listPluginRecords()[0]!.subagents.map((s) => s.name)).toEqual(['nowhere-explore']);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('an omitted contextTypes passes the loader unchanged — no default is written into the entry', () => {
     const registry = new PluginRegistryImpl();
     registry.registerPlugin(manifest('@acme/open', { skills: [skill({ slug: 'open' })] }));
@@ -160,6 +183,20 @@ describe('contribution-scope — an omitted contextTypes is the declared set, no
       // A value the running version announces but `^2.0.0` did not (code_reader, codebase_chat — 2.3.0) does not reach it.
       if (meta.contextTypes!.includes(ct)) expect(listed, ct).toContain('open');
       else expect(listed, ct).not.toContain('open');
+    }
+  });
+
+  it('[ac:ac-wklad-skillowy-koperty-z-contexttypes] a skill contribution with `contextTypes: []` is a listing entry in no value — an empty list is not an omitted one', () => {
+    const plugins = new PluginRegistryImpl();
+    plugins.registerPlugin(manifest('@acme/nowhere', { skills: [skill({ slug: 'nowhere', contextTypes: [] })] }));
+    const skills = SkillRegistry.load([], { rescanTtlMs: 0 });
+    fanPluginSkills(skills, plugins);
+
+    expect(skills.list().find((s) => s.slug === 'nowhere')!.contextTypes).toEqual([]);
+    const resolver = new SkillResolver(skills, cwd);
+    for (const ct of HOST_API_CONTEXT_TYPES) {
+      const listed = resolver.resolveForContext(ct, { writingStyle: null }).listing.map((l) => l.slug);
+      expect(listed, ct).not.toContain('nowhere');
     }
   });
 });

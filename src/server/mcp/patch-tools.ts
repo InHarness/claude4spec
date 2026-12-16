@@ -15,8 +15,9 @@ import { addressingParam, artifactAddressingShape } from '../operations/addressi
  *
  * The patch is addressed by `chat_thread.patch_path`, closed over here. The
  * SHAPE of `path` is not decided here: M43's `explicit-addressing` rule renders
- * it (2.1.13). M23 declares no thread isolation for patches, so in this
- * `internal` rendering `path` is optional and defaults to the thread's patch.
+ * it (2.1.13). 2.1.193 (M23 `m23mcp01`): M23 declares thread isolation for
+ * patches, so in this `internal` rendering `path` is ABSENT — no patch tool can
+ * point at a patch other than the one pinned to the thread.
  *
  * Invariant (catalog): every patch operation with `internal = direct` has a tool
  * here, and nothing else does — today `get_patch` and `mark_patch_applied`.
@@ -34,10 +35,11 @@ export interface PatchThreadToolsContext {
 /** Tool names this server mounts — read by the catalog invariant test. */
 export const PATCH_THREAD_TOOL_NAMES = ['get_patch', 'mark_patch_applied'] as const;
 
+/** `{}` under the isolation exception — the shape stays the rule's decision. */
 const PATH_ARG = addressingParam(
   'path',
   artifactAddressingShape('patch', 'internal'),
-  z.string().describe('Patch path relative to the patches directory. Omit to address the patch of the current thread.'),
+  z.string().describe('Patch path relative to the patches directory.'),
 );
 
 export function buildPatchToolsServer(
@@ -49,15 +51,15 @@ export function buildPatchToolsServer(
     toolSuccess(data, { operation, channel: 'mcp', project: projectId });
   const fail = toolFailure;
 
-  /** No `path` is not an error: the thread's own patch is the normal target. */
-  const resolvePath = (args: Record<string, unknown>): string => {
-    const raw = typeof args.path === 'string' ? args.path.trim() : '';
-    return raw === '' ? ctx.patchPath : raw;
-  };
+  /**
+   * The address is the thread's own patch. Under isolation the schema carries
+   * no `path`, and an undeclared key is never honoured here either.
+   */
+  const resolvePath = (): string => ctx.patchPath;
 
   const getPatch = mcpTool(
     'get_patch',
-    "Read the patch this thread is anchored in — content, frontmatter and hash. This is the ONLY way to the patch's content: the system prompt carries the patch's path and frontmatter, never its body. `path` is optional here: omit it and the patch of the current thread is resolved for you; that is the normal call. For a long patch, or when a response comes back truncated, read it in windows with `range`.",
+    "Read the patch this thread is anchored in — content, frontmatter and hash. This is the ONLY way to the patch's content: the system prompt carries the patch's path and frontmatter, never its body. There is no `path` parameter: the tool is scoped to the patch of this thread and cannot reach another one. For a long patch, or when a response comes back truncated, read it in windows with `range`.",
     {
       ...PATH_ARG,
       range: z
@@ -70,7 +72,7 @@ export function buildPatchToolsServer(
     async (args) => {
       try {
         const range = args.range as { start: number; end: number } | undefined;
-        const patch = await patchService.getPatch(resolvePath(args), { range });
+        const patch = await patchService.getPatch(resolvePath(), { range });
         return ok(
           {
             path: patch.path,
@@ -94,7 +96,7 @@ export function buildPatchToolsServer(
 
   const markPatchApplied = mcpTool(
     'mark_patch_applied',
-    'Mark this thread\'s patch as applied to the specification. Call it as the LAST step, after the patch\'s findings are in the spec — it declares "what this patch reported is now folded into the spec". It is a declaration, not a computed fact: nothing verifies it against the pages or the version history. Reverting the flag is a user action in the UI; from here the value is always true.',
+    'Mark this thread\'s patch as applied to the specification. Call it as the LAST step, after the patch\'s findings are in the spec — it declares "what this patch reported is now folded into the spec". It is a declaration, not a computed fact: nothing verifies it against the pages or the version history. There is no `path` parameter: the tool is scoped to the patch of this thread and cannot reach another one. Reverting the flag is a user action in the UI; from here the value is always true.',
     {
       applied: z
         .boolean()
@@ -103,7 +105,7 @@ export function buildPatchToolsServer(
     },
     async (args) => {
       try {
-        return ok(await patchService.markApplied({ path: resolvePath(args), applied: args.applied }), 'mark_patch_applied');
+        return ok(await patchService.markApplied({ path: resolvePath(), applied: args.applied }), 'mark_patch_applied');
       } catch (err) {
         return fail(err);
       }

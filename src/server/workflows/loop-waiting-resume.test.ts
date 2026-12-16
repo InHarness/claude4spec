@@ -388,6 +388,111 @@ describe('the HEAD rule (M66 surkms5e, 1rjdg8u6)', () => {
   });
 });
 
+describe('the hooks of the dispatch index and answeredBy (M66 1o5r047d, 0inanmbo, 2cfcivj6)', () => {
+  const WAITING = (): NonNullable<WorkflowRunFile['waiting']> => ({
+    at: BUILDER_AT,
+    since: new Date().toISOString(),
+    reason: 'role-question',
+    question: 'Which module owns the parser?',
+  });
+
+  it('[ac:ac-odpowiedz-na-waiting-trafia-do-decisi] [ac:ac-odpowiedz-na-waiting-dana-narzedziem] an answer with answeredBy agent lands in decisions as agent; onAdmitted comes after the answer is on disk, checkAdmitted before it', async () => {
+    plannedRun(WAITING());
+    const seen: string[] = [];
+    const base = deps();
+    const started = await startWorkflowRun(
+      project(),
+      { kind: 'resume', id: RUN_ID, answer: ANSWER, answeredBy: 'agent' },
+      {
+        ...base,
+        checkAdmitted: ({ id, start }) => {
+          seen.push(`check:${id}:${start}:${readWorkflowRunFile(runsRootAbs(), RUN_ID)!.decisions.length}`);
+        },
+        onAdmitted: ({ id, start }) => {
+          seen.push(`admitted:${id}:${start}:${readWorkflowRunFile(runsRootAbs(), RUN_ID)!.decisions.length}:${turns.length}`);
+        },
+        onLeftRunning: ({ id, end }) => {
+          seen.push(`left:${id}:${end.state}`);
+        },
+      },
+    );
+    await started.run;
+    // The check before any write; the index write after the answer is on disk and before the first node.
+    expect(seen).toEqual([`check:${RUN_ID}:answer:0`, `admitted:${RUN_ID}:answer:1:0`, `left:${RUN_ID}:interrupted`]);
+    const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
+    expect(file.decisions).toEqual([expect.objectContaining({ reason: 'role-question', answer: ANSWER, answeredBy: 'agent' })]);
+  });
+
+  it('[ac:ac-wznowienie-z-answer-bez-answeredby-za] [section:2cfcivj6] an answer without answeredBy is a person\'s answer (user)', async () => {
+    plannedRun(WAITING());
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
+    await started.run;
+    expect(readWorkflowRunFile(runsRootAbs(), RUN_ID)!.decisions).toEqual([expect.objectContaining({ answer: ANSWER, answeredBy: 'user' })]);
+  });
+
+  it('[entity:post-api-workflow-runs] answeredBy without answer is refused 400 INVALID_ARGS before any write', async () => {
+    plannedRun(WAITING());
+    let admitted = 0;
+    const err = await startWorkflowRun(
+      project(),
+      { kind: 'resume', id: RUN_ID, answeredBy: 'agent' },
+      { ...deps(), checkAdmitted: () => void (admitted += 1), onAdmitted: () => void (admitted += 1) },
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(WorkflowStartRefusalError);
+    expect((err as WorkflowStartRefusalError).code).toBe('INVALID_ARGS');
+    expect((err as WorkflowStartRefusalError).status).toBe(400);
+    expect(admitted).toBe(0);
+    expect(readWorkflowRunFile(runsRootAbs(), RUN_ID)!.decisions).toEqual([]);
+  });
+
+  it('[section:drq85i8v] a refusal of checkAdmitted ends the start with nothing written, the lock released and no onAdmitted', async () => {
+    plannedRun(WAITING());
+    let admitted = 0;
+    await expect(
+      startWorkflowRun(
+        project(),
+        { kind: 'resume', id: RUN_ID, answer: ANSWER, answeredBy: 'agent' },
+        {
+          ...deps(),
+          checkAdmitted: () => {
+            throw new WorkflowStartRefusalError('WORKFLOW_RUN_NOT_DISPATCHED', 409, 'not dispatched from here');
+          },
+          onAdmitted: () => void (admitted += 1),
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'WORKFLOW_RUN_NOT_DISPATCHED' });
+    expect(admitted).toBe(0);
+    expect(readWorkflowRunFile(runsRootAbs(), RUN_ID)!.decisions).toEqual([]);
+    expect(turns).toEqual([]);
+    // The lock is free: the next start is admitted.
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
+    await started.run;
+  });
+
+  it('[section:1o5r047d] a start that fails after the admission (the description cannot be read) calls no onAdmitted', async () => {
+    plannedRun();
+    let admitted = 0;
+    await expect(
+      startWorkflowRun(
+        project(),
+        { kind: 'resume', id: RUN_ID },
+        {
+          ...deps(),
+          describe: () => {
+            throw new Error('description unreadable');
+          },
+          onAdmitted: () => void (admitted += 1),
+        },
+      ),
+    ).rejects.toThrow('description unreadable');
+    expect(admitted).toBe(0);
+    expect(turns).toEqual([]);
+  });
+});
+
 describe('the Remote Run records directory (M66 0funew1v)', () => {
   it('[section:0funew1v] lies outside the cleanliness check and the commit scope of a whole-tree workflow', async () => {
     const record = path.join(homeRunsDir(repo), 'run-2', 'record.json');

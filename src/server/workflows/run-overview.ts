@@ -68,6 +68,13 @@ export interface RunOverviewOptions {
   state: WorkflowRunState;
   /** The run's report, carried at a state other than `running` and only without `scope`. */
   report?: WorkflowRunReportView;
+  /**
+   * 2.1.193 (mcp-tool `dispatch-tools-get-run-overview`): the arguments that
+   * address the run in the `internal` read-on call (`project`, `runId`) — the
+   * tool of `dispatch-tools` addresses the run explicitly, the one of
+   * `workflow-tools` by the thread's pin (none).
+   */
+  addressArgs?: Readonly<Record<string, string>>;
 }
 
 /** Top-level fields of the run file that never enter the overview. */
@@ -219,7 +226,13 @@ function packByBudget(file: WorkflowRunFile, truncated: readonly string[], room:
 }
 
 /** The call that reads on, in the form of the channel. */
-function readOnCall(channel: RunOverviewChannel, runId: string, scope: readonly string[], stat: boolean): string {
+function readOnCall(
+  channel: RunOverviewChannel,
+  runId: string,
+  scope: readonly string[],
+  stat: boolean,
+  addressArgs: Readonly<Record<string, string>> = {},
+): string {
   switch (channel) {
     case 'rest': {
       // The read on keeps `view=operation` (endpoint `get-api-workflow-runs-id`).
@@ -229,7 +242,7 @@ function readOnCall(channel: RunOverviewChannel, runId: string, scope: readonly 
     case 'cli':
       return `\`c4s run-overview ${runId}${stat ? ' --stat' : ''}${scope.map((s) => ` --scope '${s}'`).join('')}\``;
     default:
-      return `\`get_run_overview(${JSON.stringify({ ...(stat ? { stat: true } : {}), scope: [...scope] })})\``;
+      return `\`get_run_overview(${JSON.stringify({ ...addressArgs, ...(stat ? { stat: true } : {}), scope: [...scope] })})\``;
   }
 }
 
@@ -265,7 +278,7 @@ export function runOverview(file: WorkflowRunFile, opts: RunOverviewOptions): Wo
     const next = statHintScope(omitted, prefixes);
     const truncationHint =
       `${omitted.length} of ${rows.length} instance rows were left out, from \`${omitted[0]}\` on in execution order. ` +
-      `Read them on with ${readOnCall(channel, file.id, next, true)}.`;
+      `Read them on with ${readOnCall(channel, file.id, next, true, opts.addressArgs)}.`;
     return { ...header, nodes: rows.slice(0, kept), truncated: true, truncationHint } as WorkflowRunOverviewResponse;
   }
 
@@ -299,7 +312,7 @@ export function runOverview(file: WorkflowRunFile, opts: RunOverviewOptions): Wo
   const rest = truncatedPaths.length - covered;
   const truncationHint =
     `The content of ${truncatedPaths.length} instance(s) was left out over the response budget; their rows carry \`truncated: true\`. ` +
-    `Read them on with ${readOnCall(channel, file.id, next, false)}` +
+    `Read them on with ${readOnCall(channel, file.id, next, false, opts.addressArgs)}` +
     (rest > 0 ? `, then the remaining ${rest} truncated instance(s) the same way, by their paths in execution order.` : '.');
   return { ...header, nodes, truncated: true, truncationHint } as WorkflowRunOverviewResponse;
 }

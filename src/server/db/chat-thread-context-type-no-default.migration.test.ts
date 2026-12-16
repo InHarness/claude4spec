@@ -163,7 +163,7 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
     // 2.1.142: 070 drops `remote_session`. M05: 071 adds `last_settled_at` and `chat_thread_read`.
     // 2.1.151 (M74 `t6h0l0p3`): 072 moves threads of the retired value `brief` to `codebase_chat`.
     // 2.1.161 (M05 `zn6f8ac3`): 074 adds the partial expression index `idx_chat_thread_listed_at`.
-    expect(runMigrations(db)).toEqual([
+    expect(runMigrations(db, { workspace: 'ws', project: 'proj' })).toEqual([
       '064_chat_thread_context_type_no_default',
       '065_chat_thread_implementation_pin',
       '066_chat_thread_workflow_step_pin',
@@ -177,6 +177,10 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
       '074_chat_thread_listed_at_index',
       // 2.1.176 (M05 `xk9dznb0`): 075 moves `ask` threads to `pages_reader`.
       '075_chat_thread_ask_to_pages_reader',
+      // M05 (`woc2expg`): 076 moves the old delegation `t-child` onto `delegated_by`.
+      '076_chat_thread_delegated_by',
+      // M05 (`h7z5ejrq`): 077 adds message origin and the delivery journal.
+      '077_chat_dispatch_event',
     ]);
 
     expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
@@ -189,13 +193,16 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
       db.prepare(`SELECT id, context_type, brief_path, parent_thread_id, consultation FROM chat_thread ORDER BY id`).all(),
     ).toEqual([
       { id: 't-brief', context_type: 'codebase_chat', brief_path: 'v1.md', parent_thread_id: null, consultation: 0 },
-      { id: 't-child', context_type: 'chat', brief_path: null, parent_thread_id: 't-brief', consultation: 0 },
+      { id: 't-child', context_type: 'chat', brief_path: null, parent_thread_id: null, consultation: 0 },
       { id: 't-default', context_type: 'chat', brief_path: null, parent_thread_id: null, consultation: 0 },
     ]);
-    // FK-safe rebuild: the child table's rows survived the DROP, and the self-FK still cascades.
+    expect(db.prepare(`SELECT delegated_by FROM chat_thread WHERE id = 't-child'`).get()).toEqual({ delegated_by: 'ws/proj/t-brief' });
+    // FK-safe rebuild: the child table's rows survived the DROP. The old delegation
+    // is a delegated thread now: deleting its former parent leaves it.
     expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_message WHERE thread_id = 't-brief'`).get()).toEqual({ n: 1 });
     db.prepare(`DELETE FROM chat_thread WHERE id = 't-brief'`).run();
-    expect(db.prepare(`SELECT id FROM chat_thread ORDER BY id`).all()).toEqual([{ id: 't-default' }]);
+    expect(db.prepare(`SELECT id FROM chat_thread ORDER BY id`).all()).toEqual([{ id: 't-child' }, { id: 't-default' }]);
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_message WHERE thread_id = 't-brief'`).get()).toEqual({ n: 0 });
   });
 
   it('[entity:chat-thread] upgrading a table the plan cutover already narrowed keeps its own column set and drops the default', () => {
@@ -205,7 +212,7 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
     const before = columns(db).map((c) => c.name);
     expect(before).not.toContain('plan_id');
 
-    runMigrations(db);
+    runMigrations(db, { workspace: 'ws', project: 'proj' });
 
     // 2.1.103: 065 appends `implementation_pin` after 064's `consultation`.
     // M66: 066 appends `workflow_step_pin` after it.
@@ -219,6 +226,8 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
       'thread_kind',
       'workflow_run_pin',
       'last_settled_at',
+      // M05: 076 appends `delegated_by`.
+      'delegated_by',
     ]);
     expect(column(db, 'context_type')?.dflt_value).toBeNull();
     expect(indexNames(db)).toEqual([

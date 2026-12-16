@@ -28,6 +28,9 @@ const h = vi.hoisted(() => ({
   typeListCalls: 0,
   /** 2.1.127: the runner host records of the workspace (`['runner-hosts']`). */
   runnerHosts: [] as Array<{ id: string; name: string; status: string }>,
+  /** 2.1.193: the release list (`['releases']`), newest first; `'error'` = a failed read. */
+  releases: [] as Array<{ id: number; name: string }> | 'error',
+  pathname: '/',
 }));
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {
@@ -38,7 +41,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
       createElement('a', { href: to, role }, children),
     useNavigate: () => () => {},
     useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => unknown }) =>
-      select({ location: { pathname: '/' } }),
+      select({ location: { pathname: h.pathname } }),
   };
 });
 
@@ -96,7 +99,21 @@ beforeEach(() => {
   h.typeCards = HOST_CARDS;
   h.typeListCalls = 0;
   h.runnerHosts = [];
+  h.releases = [];
+  h.pathname = '/';
   vi.stubGlobal('fetch', async (url: string) => {
+    if (String(url).endsWith('/api/releases')) {
+      if (h.releases === 'error') {
+        return new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'boom' } }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ releases: h.releases }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
     if (String(url) === RUNNER_HOSTS_URL) {
       return new Response(JSON.stringify({ data: h.runnerHosts, total: h.runnerHosts.length }), {
         status: 200,
@@ -151,6 +168,7 @@ async function renderSidebar() {
     );
   });
   await flush();
+  return qc;
 }
 
 /** The ELEMENTS section: its heading and its list. */
@@ -197,22 +215,21 @@ describe('M50 shell by project type — sidebar composition from capabilities', 
     expect(items.map((i) => i.href)).not.toContain('/tags');
   });
 
-  it('[ac:ac-w-projekcie-typu-skill-sekcja-others] in a `skill` project the OTHERS section has no "Briefs" item — no link to the briefs list (/briefs)', async () => {
+  it('[ac:ac-w-projekcie-typu-skill-slot-skroty-si] in a `skill` project neither OTHERS nor the `Skróty` slot has "Briefs" — no link to the briefs list (/briefs)', async () => {
     h.config = projectOfType('skill');
     await renderSidebar();
+    expect(shortcutLinks().map((l) => l.label)).not.toContain('Briefs');
     const items = await othersItems();
     expect(items.map((i) => i.label)).not.toContain('Briefs');
-    expect(items.map((i) => i.href)).not.toContain('/briefs');
+    expect(host.querySelector('a[href="/briefs"]')).toBeNull();
   });
 
-  it('[ac:ac-w-projekcie-typu-skill-w-workspace-be] in a `skill` project, in a workspace without a runner host record, the OTHERS section shows Plans, Releases, TODOs, Links in that order', async () => {
+  it('[ac:ac-w-projekcie-typu-skill-w-workspace-be-2] in a `skill` project, in a workspace without a runner host record, the OTHERS menu shows TODOs, Links in that order', async () => {
     h.config = projectOfType('skill');
     h.runnerHosts = [];
     await renderSidebar();
     const items = await othersItems();
     expect(items).toEqual([
-      { label: 'Plans', href: '/plans' },
-      { label: 'Releases', href: '/releases' },
       { label: 'TODOs', href: '/todos' },
       { label: 'Links', href: '/links' },
     ]);
@@ -244,8 +261,173 @@ describe('M50 shell by project type — sidebar composition from capabilities', 
     expect(heading).not.toBeNull();
     expect(list).not.toBeNull();
     const items = await othersItems();
-    expect(items.map((i) => i.label)).toEqual(['Plans', 'Releases', 'TODOs', 'Tags', 'Links', 'Briefs']);
-    expect(items.find((i) => i.label === 'Briefs')?.href).toBe('/briefs');
+    expect(items.map((i) => i.label)).toEqual(['TODOs', 'Tags', 'Links']);
+  });
+
+  it('[ac:ac-w-projekcie-typu-spec-menu-others-sid] [ac:ac-w-projekcie-typu-spec-menu-others-sid-2] in a spec project the OTHERS menu has neither "Plans" nor "Releases"', async () => {
+    h.config = projectOfType('spec');
+    await renderSidebar();
+    const items = await othersItems();
+    expect(items.map((i) => i.label)).not.toContain('Plans');
+    expect(items.map((i) => i.label)).not.toContain('Releases');
+  });
+
+  it('[ac:ac-w-projekcie-typu-workflow-sidebar-nie] in a Workflow project the sidebar has no "Plans" link', async () => {
+    h.config = projectOfType('workflow');
+    await renderSidebar();
+    expect(host.querySelector('a[href="/plans"]')).toBeNull();
+    expect(shortcutLinks().map((l) => l.label)).toEqual(['Releases']);
+  });
+});
+
+/** The links of the `Skróty` slot: label, route, active flag and the Releases caption. */
+function shortcutLinks() {
+  const slot = host.querySelector('[data-shortcuts-slot]');
+  if (!slot) return [];
+  return Array.from(slot.querySelectorAll<HTMLAnchorElement>('a')).map((a) => ({
+    label: a.querySelector('span')?.textContent ?? '',
+    href: a.getAttribute('href') ?? '',
+    active: a.hasAttribute('data-active'),
+    caption: a.querySelector<HTMLElement>('[data-release-caption]'),
+  }));
+}
+
+describe('M50 `Skróty` slot (2.1.193)', () => {
+  it('[ac:ac-slot-skroty-sidebara-nie-ma-naglowka] [ac:ac-slot-skroty-sidebara-stoi-bezposredni] the slot has no section heading and stands right under the header, above the page-tree slot', async () => {
+    h.config = projectOfType('spec');
+    await renderSidebar();
+    const aside = host.querySelector('aside')!;
+    const slot = aside.querySelector('[data-shortcuts-slot]')!;
+    expect(slot).not.toBeNull();
+    expect(slot.querySelector('.uppercase')).toBeNull();
+    expect(slot.previousElementSibling).toBe(aside.firstElementChild);
+    const pagesHeading = Array.from(aside.querySelectorAll('span')).find((s) => s.textContent === 'Pages')!;
+    expect(slot.compareDocumentPosition(pagesHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(slot.nextElementSibling!.contains(pagesHeading)).toBe(true);
+  });
+
+  it('[ac:ac-w-projekcie-z-mozliwoscia-plans-slot] [ac:ac-link-releases-w-slocie-skroty-prowadz] a spec project shows Plans → /plans and Releases → /releases', async () => {
+    h.config = projectOfType('spec');
+    await renderSidebar();
+    expect(shortcutLinks().map((l) => [l.label, l.href])).toEqual([
+      ['Plans', '/plans'],
+      ['Releases', '/releases'],
+    ]);
+  });
+
+  it('[ac:ac-w-projekcie-typu-codebase-slot-skroty] [ac:ac-w-projekcie-z-mozliwoscia-briefs-slot] [ac:ac-w-projekcie-typu-codebase-menu-others] a Codebase project shows Briefs → /briefs, Releases and no OTHERS "Briefs"', async () => {
+    h.config = projectOfType('codebase');
+    await renderSidebar();
+    expect(shortcutLinks().map((l) => [l.label, l.href])).toEqual([
+      ['Briefs', '/briefs'],
+      ['Releases', '/releases'],
+    ]);
+    expect(host.querySelectorAll('a[href="/briefs"]').length).toBe(1);
+  });
+
+  it('[ac:ac-w-projekcie-typu-skill-slot-skroty-po] a `skill` project shows Plans, Releases', async () => {
+    h.config = projectOfType('skill');
+    await renderSidebar();
+    expect(shortcutLinks().map((l) => l.label)).toEqual(['Plans', 'Releases']);
+  });
+
+  it('[ac:ac-link-plans-slotu-skroty-jest-aktywny] Plans is active on a plan page', async () => {
+    h.config = projectOfType('spec');
+    h.pathname = '/plans/my-plan';
+    await renderSidebar();
+    expect(shortcutLinks().map((l) => [l.label, l.active])).toEqual([
+      ['Plans', true],
+      ['Releases', false],
+    ]);
+  });
+
+  it('[ac:ac-link-briefs-slotu-skroty-jest-aktywny] Briefs is active on a brief page', async () => {
+    h.config = projectOfType('codebase');
+    h.pathname = '/briefs/2026/some-brief.md';
+    await renderSidebar();
+    expect(shortcutLinks().find((l) => l.label === 'Briefs')!.active).toBe(true);
+    expect(shortcutLinks().find((l) => l.label === 'Releases')!.active).toBe(false);
+  });
+
+  it('[ac:ac-link-releases-slotu-skroty-jest-aktyw] Releases is active on a release page', async () => {
+    h.config = projectOfType('spec');
+    h.pathname = '/releases/2.1.0';
+    await renderSidebar();
+    expect(shortcutLinks().find((l) => l.label === 'Releases')!.active).toBe(true);
+    expect(shortcutLinks().find((l) => l.label === 'Plans')!.active).toBe(false);
+  });
+
+  it('[ac:ac-obok-linku-releases-stoi-nazwa-najnow] [ac:ac-podpis-linku-releases-ma-kolor-color] [ac:ac-tooltip-ucietego-podpisu-linku-releas] next to "Releases" stands the newest release name, muted, ellipsised, the full name as its tooltip', async () => {
+    h.config = projectOfType('spec');
+    h.releases = [
+      { id: 2, name: '2.1.193-a-rather-long-release-name' },
+      { id: 1, name: '2.1.0' },
+    ];
+    await renderSidebar();
+    const caption = shortcutLinks().find((l) => l.label === 'Releases')!.caption!;
+    expect(caption).not.toBeNull();
+    expect(caption.textContent).toBe('2.1.193-a-rather-long-release-name');
+    expect(caption.style.color).toBe('var(--c-muted)');
+    expect(caption.classList.contains('truncate')).toBe(true);
+    expect(caption.getAttribute('title')).toBe('2.1.193-a-rather-long-release-name');
+    expect(shortcutLinks().find((l) => l.label === 'Plans')!.caption).toBeNull();
+  });
+
+  it('[ac:ac-w-projekcie-bez-wydan-link-releases-n] without any release the "Releases" link has no caption', async () => {
+    h.config = projectOfType('spec');
+    h.releases = [];
+    await renderSidebar();
+    expect(shortcutLinks().find((l) => l.label === 'Releases')!.caption).toBeNull();
+  });
+
+  it('[ac:ac-przy-nieudanym-odczycie-listy-wydan-l] a failed read of the release list leaves the "Releases" link without a caption', async () => {
+    h.config = projectOfType('spec');
+    h.releases = 'error';
+    await renderSidebar();
+    const link = shortcutLinks().find((l) => l.label === 'Releases')!;
+    expect(link.href).toBe('/releases');
+    expect(link.caption).toBeNull();
+  });
+
+  it('[ac:ac-po-utworzeniu-wydania-podpis-linku-re] after a release is created the "Releases" caption shows its name, without a reload', async () => {
+    h.config = projectOfType('spec');
+    h.releases = [{ id: 1, name: '2.1.0' }];
+    const qc = await renderSidebar();
+    expect(shortcutLinks().find((l) => l.label === 'Releases')!.caption!.textContent).toBe('2.1.0');
+    // The create mutation invalidates the shared `['releases']` query.
+    h.releases = [
+      { id: 2, name: '2.2.0' },
+      { id: 1, name: '2.1.0' },
+    ];
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey: ['releases'] });
+    });
+    await flush();
+    const caption = shortcutLinks().find((l) => l.label === 'Releases')!.caption!;
+    expect(caption.textContent).toBe('2.2.0');
+    expect(caption.getAttribute('title')).toBe('2.2.0');
+  });
+
+  it('[ac:ac-po-zmianie-nazwy-najnowszego-wydania] after the newest release is renamed the "Releases" caption shows the new name, without a reload', async () => {
+    h.config = projectOfType('spec');
+    h.releases = [
+      { id: 2, name: '2.2.0' },
+      { id: 1, name: '2.1.0' },
+    ];
+    const qc = await renderSidebar();
+    expect(shortcutLinks().find((l) => l.label === 'Releases')!.caption!.textContent).toBe('2.2.0');
+    // The rename mutation invalidates the shared `['releases']` query.
+    h.releases = [
+      { id: 2, name: '2.2.0-final' },
+      { id: 1, name: '2.1.0' },
+    ];
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey: ['releases'] });
+    });
+    await flush();
+    const caption = shortcutLinks().find((l) => l.label === 'Releases')!.caption!;
+    expect(caption.textContent).toBe('2.2.0-final');
+    expect(caption.getAttribute('title')).toBe('2.2.0-final');
   });
 });
 
@@ -255,7 +437,7 @@ describe('M50 OTHERS — the „Remote runs” item (M55, 2.1.127)', () => {
     h.runnerHosts = [HOST];
     await renderSidebar();
     const items = await othersItems();
-    expect(items.map((i) => i.label)).toEqual(['Plans', 'Releases', 'TODOs', 'Tags', 'Links', 'Briefs', 'Remote runs']);
+    expect(items.map((i) => i.label)).toEqual(['TODOs', 'Tags', 'Links', 'Remote runs']);
     expect(items.at(-1)!.href).toBe('/workspace/runs');
 
     const menu = document.querySelector('[role="menu"][aria-label="Others"]')!;
@@ -277,7 +459,7 @@ describe('M50 OTHERS — the „Remote runs” item (M55, 2.1.127)', () => {
     h.runnerHosts = [HOST];
     await renderSidebar();
     const items = await othersItems();
-    expect(items.map((i) => i.label)).toEqual(['Plans', 'Releases', 'TODOs', 'Links', 'Remote runs']);
+    expect(items.map((i) => i.label)).toEqual(['TODOs', 'Links', 'Remote runs']);
   });
 
   it('[ac:ac-menu-others-projektu-nie-ma-pozycji-r] without a runner host record of the workspace OTHERS has no „Remote runs” item', async () => {

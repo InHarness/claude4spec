@@ -41,7 +41,10 @@ import type {
   ReleasePresencePage,
   CurrentStatePresence,
   CurrentStateSnapshot,
+  EntityView,
 } from './types.js';
+import { DEFAULT_ENTITY_VIEW } from './types.js';
+import { cutHunkAtLine, entityHunks, sameEntitySerialization } from './entity-hunks.js';
 import { canonicalPageRelPath, type ReleaseStateRead } from '../../services/release-read.js';
 
 type RawEntityOp = RawDeltaEntityChange['op'];
@@ -91,7 +94,8 @@ const DEGRADED_SECTION_CHARS = 2_000;
  */
 const HEAVY_RETRY_HINT =
   'response budget exceeded — every item past the cut is still here, marked `truncated: true`: entities kept ' +
-  'their identity and lost `before`/`after` entirely, sections kept `content` cut short as text. Nothing was ' +
+  'their identity and lost `before`/`after` entirely or `hunks` from the end of the list, sections kept ' +
+  '`content` cut short as text. Nothing was ' +
   'omitted, so an item ABSENT from this response is one that did not change. Retry narrower, rung by rung: ' +
   '(1) the page window — pass `entityTypes` to restrict the entity dimension, lower `limit`, advance `offset` to ' +
   'reach the items that degraded; (2) one entity — `entityTypes` with its one type plus `slugs` set to it; ' +
@@ -104,10 +108,26 @@ const HEAVY_RETRY_HINT =
  * `after` fell out of the budget: one entity is always served whole (the first
  * item never degrades), so this call answers it in full.
  */
-function entityHint(entity: MCPEntityDelta): string {
+function entityHint(entity: MCPEntityDelta, payload: 'hunks' | 'states' = 'states'): string {
+  const lost = payload === 'hunks' ? 'part or all of its `hunks`' : 'its `before`/`after`';
   return (
-    `entity \`${entity.type}/${entity.slug}\` lost its \`before\`/\`after\` to the budget — read it with ` +
+    `entity \`${entity.type}/${entity.slug}\` lost ${lost} to the budget — read it with ` +
     `\`entityTypes: ['${entity.type}'], slugs: ['${entity.slug}']\`.`
+  );
+}
+
+/**
+ * 2.1.193 (spec-operation `release-diff`, view `changes`) — the floor of the
+ * ladder for an entity's content: the response's first entity came back with
+ * its `hunks` incomplete. No window reaches the rest of them; what is left is
+ * narrowing to this one entity so it stands first, or the `full` view.
+ */
+function entityFloorHint(entity: MCPEntityDelta): string {
+  return (
+    `entity \`${entity.type}/${entity.slug}\` is the floor for its content: its \`hunks\` exceed the response ` +
+    `budget and came back incomplete (truncated: true) — no window brings the rest of them. What is left: ` +
+    `\`entityTypes: ['${entity.type}'], slugs: ['${entity.slug}']\` so it stands first, or \`entityView: 'full'\` ` +
+    `for both full states.`
   );
 }
 
@@ -200,6 +220,12 @@ export interface ReleaseDiffWindow {
   singlePath?: boolean;
   sectionOffset?: number;
   sectionLimit?: number;
+  /**
+   * 2.1.193 (M17 `t7d0uj8j`) — how an entity with `op: 'update'` is carried:
+   * `changes` (default) as `hunks`, `full` as both full states. Ignored by the
+   * light path.
+   */
+  entityView?: EntityView;
 }
 
 /**
@@ -247,6 +273,7 @@ export function projectReleaseDiff(
   const singlePath = options?.singlePath ?? false;
   const sectionOffset = options?.sectionOffset ?? 0;
   const sectionLimit = options?.sectionLimit;
+  const entityView = options?.entityView ?? DEFAULT_ENTITY_VIEW;
   const out: MCPReleaseDiff = { from: raw.from, to: projectTo(raw.to), total: {} };
   const hints: string[] = [];
   let spent = 0;
@@ -262,6 +289,9 @@ export function projectReleaseDiff(
   // light (`summaryOnly`) strips to identifiers; heavy slices
   // `entities[]`/`pages[]` independently by the same `limit`/`offset`.
   if (opts.include.includes('entities')) {
+    // 2.1.193 — presence (rule 6) is decided here for every view, by the
+    // cheap serialization test; the `hunks` of the `changes` view are computed
+    // below for the window only.
     const full = projectEntities(raw.entities, fromSnap, toSnap, opts.entityTypes, opts.slugs);
     out.total!.entities = full.length;
     if (summaryOnly) {
@@ -269,6 +299,18 @@ export function projectReleaseDiff(
       const { items, hint } = budgetLightMap(light, offset, lightShare, 'entities');
       out.entities = items;
       if (hint) hints.push(hint);
+    } else if (entityView === 'changes') {
+      const budgeted = budgetEntityChanges(full.slice(offset, offset + limit).map(toChangesView), remaining());
+      out.entities = budgeted.items;
+      if (budgeted.floor && budgeted.items.filter((e) => e.truncated).length === 1) {
+        // The floor alone: no rung of the ladder brings more of this entity.
+        hints.push(entityFloorHint(budgeted.floor));
+      } else if (budgeted.truncated) {
+        hints.push(HEAVY_RETRY_HINT);
+        if (budgeted.floor) hints.push(entityFloorHint(budgeted.floor));
+        const firstCut = budgeted.items.find((e) => e.truncated && e !== budgeted.floor);
+        if (firstCut) hints.push(entityHint(firstCut, firstCut.hunks !== undefined || budgeted.hunkItems.has(firstCut) ? 'hunks' : 'states'));
+      }
     } else {
       const budgeted = applyItemBudget(
         full.slice(offset, offset + limit),
@@ -459,8 +501,84 @@ function budgetLightMap<T>(
  * A consumer parsing it would not get less — it would get something wrong.
  */
 function degradeEntity(e: MCPEntityDelta): MCPEntityDelta {
-  const { before: _before, after: _after, ...identity } = e;
+  const { before: _before, after: _after, hunks: _hunks, ...identity } = e;
   return { ...identity, truncated: true };
+}
+
+/**
+ * 2.1.193 (spec-operation `release-diff`, view `changes`) — the response budget
+ * over an entity window whose updates carry `hunks`.
+ *
+ * Items are served whole, in order, while they fit. The first that does not is
+ * the cut: an item with `hunks` keeps the hunks that still fit, dropping them
+ * from the END of the list, and gets `truncated: true`; an item carrying a full
+ * state (`create`, `delete`, a `rejected` update) behaves as in the `full` view —
+ * the state is never cut, it falls out whole. Every item after the cut keeps
+ * only its identity, as in `applyItemBudget`.
+ *
+ * The first position keeps at least its first hunk: a single hunk bigger than
+ * the budget comes back cut at a line boundary with its change tags closed.
+ * That item is the floor of the ladder for its content (`floor`).
+ */
+function budgetEntityChanges(
+  items: readonly MCPEntityDelta[],
+  budgetChars: number,
+): { items: MCPEntityDelta[]; truncated: boolean; floor?: MCPEntityDelta; hunkItems: Set<MCPEntityDelta> } {
+  const kept: MCPEntityDelta[] = [];
+  const hunkItems = new Set<MCPEntityDelta>();
+  let spent = 0;
+  let cut = false;
+  let floor: MCPEntityDelta | undefined;
+  const degrade = (item: MCPEntityDelta): MCPEntityDelta => {
+    const degraded = degradeEntity(item);
+    if (item.hunks !== undefined) hunkItems.add(degraded);
+    return degraded;
+  };
+  for (const item of items) {
+    if (cut) {
+      kept.push(degrade(item));
+      continue;
+    }
+    const first = kept.length === 0;
+    const cost = JSON.stringify(item)?.length ?? 0;
+    if (spent + cost <= budgetChars || (first && item.hunks === undefined)) {
+      // A full state in the first position comes back whole even over the budget.
+      kept.push(item);
+      spent += cost;
+      continue;
+    }
+    cut = true;
+    if (item.hunks === undefined) {
+      kept.push(degrade(item));
+      continue;
+    }
+    const partial = fitHunks(item, budgetChars - spent, first);
+    hunkItems.add(partial);
+    if (first) floor = partial;
+    kept.push(partial);
+    spent += JSON.stringify(partial)?.length ?? 0;
+  }
+  return { items: kept, truncated: cut, ...(floor ? { floor } : {}), hunkItems };
+}
+
+/** The hunks of one item that fit `room`, cut from the end; the first position keeps at least one, cut by line. */
+function fitHunks(item: MCPEntityDelta, room: number, guaranteeFirst: boolean): MCPEntityDelta {
+  const all = item.hunks ?? [];
+  const { hunks: _hunks, ...identity } = item;
+  let left = room - (JSON.stringify({ ...identity, hunks: [], truncated: true })?.length ?? 0);
+  const hunks: NonNullable<MCPEntityDelta['hunks']> = [];
+  for (const hunk of all) {
+    const cost = (JSON.stringify(hunk)?.length ?? 0) + 1;
+    if (cost > left) break;
+    hunks.push(hunk);
+    left -= cost;
+  }
+  if (hunks.length === 0 && guaranteeFirst && all.length > 0) {
+    const first = all[0]!;
+    const frame = (JSON.stringify({ path: first.path, content: '' })?.length ?? 0) + 1;
+    hunks.push(cutHunkAtLine(first, Math.max(left - frame, DEGRADED_SECTION_CHARS)));
+  }
+  return { ...identity, ...(hunks.length > 0 ? { hunks } : {}), truncated: true };
 }
 
 /*
@@ -642,6 +760,15 @@ function projectEntities(
     const before = op === 'create' ? undefined : (fromMap.get(key)?.data as EntitySnapshot | undefined);
     const after = op === 'delete' ? undefined : (toMap.get(key)?.data as EntitySnapshot | undefined);
 
+    // 2.1.193 (M17 `t7d0uj8j`) — an `update` with both states, not refused by
+    // the upgrade chain: the serialization without the `systemManaged` fields
+    // decides presence (rule 6, every view). The `hunks` of the `changes` view
+    // are computed later, only for the items of the window (`toChangesView`).
+    // A `rejected` row keeps both states in the file's shape (rule 7).
+    if (op === 'update' && !e.rejected && before !== undefined && after !== undefined) {
+      if (sameEntitySerialization(before, after)) continue;
+    }
+
     out.push({
       type: e.type as MCPEntityDelta['type'],
       slug: e.slug,
@@ -655,6 +782,20 @@ function projectEntities(
     });
   }
   return out;
+}
+
+/**
+ * 2.1.193 (M17 `t7d0uj8j`, view `changes`) — one item of the window as the
+ * default view carries it: an `update` with both states, not refused by the
+ * upgrade chain, trades `before`/`after` for its `hunks`; every other item
+ * (`create`, `delete`, a `rejected` row) stays as it is. Called on the window
+ * only, so the cost of the line diff follows `limit`, not the whole delta.
+ */
+function toChangesView(e: MCPEntityDelta): MCPEntityDelta {
+  if (e.op !== 'update' || e.rejected || e.before === undefined || e.after === undefined) return e;
+  const { before, after, ...identity } = e;
+  const hunks = entityHunks(before, after, projectLineDiffToInlineTags);
+  return { ...identity, hunks };
 }
 
 function projectPages(

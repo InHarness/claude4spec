@@ -270,7 +270,7 @@ export const GET_SPEC_PROJECT_SCOPE_ERROR_CODES = [
 // 2.1.121 (M64 `ygpbjnpf`): released states only — `toReleaseName: "current"` is `VALIDATION`.
 
 export const SPEC_PROJECT_RELEASE_DIFF_DESCRIPTION =
-  "Compute the release delta of a declared spec project — between two of its releases, or from the empty state to a release. Release names come from `get_spec_project_scope`. `fromReleaseName: null` names the empty state: the delta from the beginning, every entry `op: 'create'`. Pass `roots` to narrow the pages dimension to some page roots; omit it for the whole release. RELEASE_NOT_FOUND means a release was deleted or renamed — say so in your answer. INVALID_ROOTS_FILTER means a root was renamed or is unknown: you may retry without `roots` and say the delta covers the whole release. Heavy mode carries full `before`/`after` entity snapshots and changed section text; light mode (`summaryOnly: true`) returns the complete delta map with sizes. Probe light first and follow `truncationHint` when a response comes back truncated. Embeds are not expanded. Read-only.";
+  "Compute the release delta of a declared spec project — between two of its releases, or from the empty state to a release. Release names come from `get_spec_project_scope`. `fromReleaseName: null` names the empty state: the delta from the beginning, every entry `op: 'create'`. Pass `roots` to narrow the pages dimension to some page roots; omit it for the whole release. RELEASE_NOT_FOUND means a release was deleted or renamed — say so in your answer. INVALID_ROOTS_FILTER means a root was renamed or is unknown: you may retry without `roots` and say the delta covers the whole release. Heavy mode carries changed section text and, for an entity with `op: 'update'`, `hunks` `{ path, content }` — its changed lines with context, `path` locating the first change; `create` carries `after`, `delete` `before`. `entityView: 'full'` gives the full `before`/`after` of an `update` instead; narrow to that entity with `entityTypes` + `slugs` first. Light mode (`summaryOnly: true`) returns the complete delta map with sizes. Probe light first and follow `truncationHint` when a response comes back truncated. Embeds are not expanded. Read-only.";
 
 export const SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA = {
   specProject: z.string().describe('`id` of the declared spec project whose releases are compared.'),
@@ -297,7 +297,7 @@ export const SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA = {
   summaryOnly: z
     .boolean()
     .optional()
-    .describe('Light delta map: identifiers, op, and per page the changed-section count and size; complete, ignores windows.'),
+    .describe('Light delta map: identifiers, op, and per page the changed-section count and size; complete, ignores windows and `entityView`.'),
   roots: z
     .array(z.string())
     .optional()
@@ -317,6 +317,12 @@ export const SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA = {
     .describe('Window offset over entities and pages, independently. Default 0; in light mode the resume cursor of the map.'),
   sectionOffset: z.number().optional().describe('Start of the section window in the ONE page named by `paths`. Default 0.'),
   sectionLimit: z.number().optional().describe('Size of the section window; `1` reads the page section by section.'),
+  entityView: z
+    .enum(['changes', 'full'])
+    .optional()
+    .describe(
+      "How an entity with `op: 'update'` is carried. Default `'changes'`: `hunks` (changed lines with `path` and context), no `before`/`after`. `'full'`: the full `before` and `after`, no `hunks`. Does not affect `create`/`delete`. Any other value → VALIDATION, also with `summaryOnly: true`.",
+    ),
 };
 
 export const SPEC_PROJECT_RELEASE_DIFF_SUMMARY = 'Delta wydań zadeklarowanego projektu specyfikacji.';

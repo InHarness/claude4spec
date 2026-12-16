@@ -221,10 +221,16 @@ describe('projectReleaseDiff — summaryOnly + pagination (0.1.71)', () => {
 
     const entities = out.entities as MCPEntityDelta[];
     expect(entities.map((e) => e.slug)).toEqual(['ep-b', 'dto-c']); // slice(1, 3)
-    // heavy payload present: update carries before+after, delete carries before only
+    // heavy payload present: update carries hunks (default view), delete carries before only
     const upd = entities.find((e) => e.slug === 'ep-b')!;
-    expect(upd.before).toEqual({ name: 'Endpoint B (old)' });
-    expect(upd.after).toEqual({ name: 'Endpoint B (new)' });
+    expect(upd.before).toBeUndefined();
+    expect(upd.after).toBeUndefined();
+    expect(upd.hunks).toEqual([
+      {
+        path: 'name',
+        content: '{\n<before_change>  "name": "Endpoint B (old)"</before_change>\n<after_change>  "name": "Endpoint B (new)"</after_change>\n}',
+      },
+    ]);
     const del = entities.find((e) => e.slug === 'dto-c')!;
     expect(del.before).toEqual({ name: 'Dto C' });
     expect(del.after).toBeUndefined();

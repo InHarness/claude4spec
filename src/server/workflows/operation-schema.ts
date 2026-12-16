@@ -81,14 +81,16 @@ export const RUN_WORKFLOW_ERROR_CODES = [
   'WORKFLOW_NOT_RELEASED',
   'RELEASE_CONTENT_UNAVAILABLE',
   'WORKFLOW_DESCRIPTION_INVALID',
-  'WORKFLOW_UNAVAILABLE',
   'WORKFLOW_SETTING_INVALID',
   'WORKFLOW_RUN_UNSUPPORTED',
   'WORKFLOW_INPUT_NOT_FOUND',
   'ANSWER_REQUIRED',
   'ANSWER_NOT_EXPECTED',
   'WORKFLOW_RUN_NOT_FOUND',
+  // 2.1.193 (M66 `drq85i8v`): the agent's channel (`dispatch-tools`) on a run not dispatched from the turn's project.
+  // `PROJECT_NOT_READY` of the record is a project-addressing code, declared once in `error-codes.ts`.
+  'WORKFLOW_RUN_NOT_DISPATCHED',
 ] as const;
 
-/** The codes of `stop_workflow`, as its record lists them. */
-export const STOP_WORKFLOW_ERROR_CODES = ['WORKFLOW_RUN_NOT_FOUND'] as const;
+/** The codes of `stop_workflow`, as its record lists them (2.1.193: and the agent channel's refusal). */
+export const STOP_WORKFLOW_ERROR_CODES = ['WORKFLOW_RUN_NOT_FOUND', 'WORKFLOW_RUN_NOT_DISPATCHED'] as const;

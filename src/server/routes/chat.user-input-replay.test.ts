@@ -211,6 +211,52 @@ describe('chat routes — replaying a resolved user_input_request', () => {
     expect(question).toMatchObject({ resolved: true, response: ANSWER });
   });
 
+  it('[section:m05subag] answering an MCP elicitation emits `user_input_resolved` with its requestId to the live stream', async () => {
+    // An elicitation has no `tool_result` under its own id, so this signal is the
+    // only way the OTHER place showing it (the caller's panel, or the delegated
+    // thread) learns the first answer closed it.
+    const elicitation = {
+      type: 'user_input_request',
+      request: { requestId: 'e1', source: 'mcp-elicitation', origin: 'srv', questions: [], message: 'Pick' },
+    };
+    const emitted: Array<Record<string, unknown>> = [];
+    const active = makeActive([elicitation]);
+    active.emit = (event) => emitted.push(event as Record<string, unknown>);
+    activeAdapters.set(THREAD_ID, active);
+    pendingInputs.set('e1', makePending(resolved, []));
+
+    const res = await request(app())
+      .post('/chat/user-input')
+      .send({ requestId: 'e1', response: { action: 'accept', content: { file: 'a' } }, threadId: THREAD_ID });
+
+    expect(res.status).toBe(200);
+    expect(emitted).toContainEqual({ type: 'user_input_resolved', requestId: 'e1' });
+  });
+
+  it('[section:m05subag] a question no longer in the buffer still gets the signal on the turn it was parked under', async () => {
+    const emitted: Array<Record<string, unknown>> = [];
+    const active = makeActive([]);
+    active.emit = (event) => emitted.push(event as Record<string, unknown>);
+    activeAdapters.set(THREAD_ID, active);
+    pendingInputs.set('e2', makePending(resolved, []));
+
+    const res = await request(app()).post('/chat/user-input').send({ requestId: 'e2', response: ANSWER });
+
+    expect(res.status).toBe(200);
+    expect(emitted).toEqual([{ type: 'user_input_resolved', requestId: 'e2' }]);
+  });
+
+  it('[section:m05subag] cancelling a question emits `user_input_resolved` too', () => {
+    const emitted: Array<Record<string, unknown>> = [];
+    const active = makeActive([userInputEvent('q1')]);
+    active.emit = (event) => emitted.push(event as Record<string, unknown>);
+    const pending = new Map<string, PendingInput>([['q1', makePending([], [])]]);
+
+    cancelPendingForRequest(pending, TURN_REQUEST_ID, new Map([[THREAD_ID, active]]));
+
+    expect(emitted).toEqual([{ type: 'user_input_resolved', requestId: 'q1' }]);
+  });
+
   it('replays a still-answerable question untouched', async () => {
     activeAdapters.set(THREAD_ID, makeActive([userInputEvent('q1')]));
     pendingInputs.set('q1', makePending(resolved, []));

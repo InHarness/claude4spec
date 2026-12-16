@@ -101,7 +101,7 @@ describe('M41 openWorkspaceDb — the workspace-scope database', () => {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
       .all() as Array<{ name: string }>).map((r) => r.name);
     // Only workspace-scope authored tables — no slot host tables, no entity tables.
-    expect(tables).toEqual(['remote_run', 'remote_run_outcome', 'schema_migrations']);
+    expect(tables).toEqual(['remote_run', 'remote_run_outcome', 'remote_run_wake', 'schema_migrations', 'workflow_run_dispatch']);
 
     // A project slot in the same local/ directory runs the host chain and gets no remote_run.
     const slot = openDb(path.join(homeLocalDir(home), 'web'));
@@ -111,6 +111,7 @@ describe('M41 openWorkspaceDb — the workspace-scope database', () => {
         .all() as Array<{ name: string }>).map((r) => r.name);
       expect(slotTables).not.toContain('remote_run');
       expect(slotTables).not.toContain('remote_run_outcome');
+      expect(slotTables).not.toContain('remote_run_wake');
       const slotVersions = (slot.handle.prepare('SELECT version FROM schema_migrations').all() as Array<{
         version: string;
       }>).map((r) => r.version);
@@ -316,6 +317,7 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
       '004_remote_run_brief',
       '005_remote_run_task',
       '006_remote_run_outcome',
+      '007_workflow_run_dispatch',
     ]);
     expect(WORKSPACE_MIGRATIONS[2]!.sql).toContain('ADD COLUMN plan_path');
     expect(WORKSPACE_MIGRATIONS[3]!.sql).toContain('ADD COLUMN brief_project_id');
@@ -588,8 +590,8 @@ describe('M55 remote_run_outcome — the remembered final state (database-table 
     try {
       runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 5));
       insertRun(db, '01jold00000000000000000000');
-      expect(runWorkspaceMigrations(db)).toEqual(['006_remote_run_outcome']);
-      expect(runWorkspaceMigrations(db)).toEqual([]);
+      expect(runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 6))).toEqual(['006_remote_run_outcome']);
+      expect(runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 6))).toEqual([]);
       expect(db.prepare('SELECT run_id FROM remote_run').all()).toEqual([{ run_id: '01jold00000000000000000000' }]);
       expect((db.prepare('SELECT COUNT(*) AS n FROM remote_run_outcome').get() as { n: number }).n).toBe(0);
       const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: string }>).map((r) => r.version);
@@ -604,5 +606,91 @@ describe('M55 remote_run_outcome — the remembered final state (database-table 
     } finally {
       db.close();
     }
+  });
+});
+
+/**
+ * 2.1.193 — M55 `1o8ibyv6`, `unpryb0o` (database-table `remote-run-wake`): the
+ * wake of the thread that ordered a Remote Run, next to its registry row.
+ */
+describe('M55 remote_run_wake — the wake of the ordering thread (database-table remote-run-wake)', () => {
+  let tmp: string;
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-remote-run-wake-'));
+  });
+  afterEach(() => {
+    closeWorkspaceDbs();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  const insertRun = (db: Database.Database, runId: string, thread: [string, string] | null = null): void => {
+    db.prepare('INSERT INTO remote_run (run_id, host_id, thread_id, thread_project_id) VALUES (?, ?, ?, ?)').run(
+      runId,
+      'host-a',
+      thread?.[0] ?? null,
+      thread?.[1] ?? null,
+    );
+  };
+
+  it('[entity:remote-run-wake] PRAGMA table_info matches the entity: run_id TEXT NOT NULL PK (FK → remote_run, ON DELETE CASCADE), result TEXT NOT NULL of three values, created_at TEXT NOT NULL DEFAULT datetime(\'now\'); no index of its own', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const cols = db.pragma('table_info(remote_run_wake)') as Array<{ name: string; type: string; notnull: number; dflt_value: string | null; pk: number }>;
+    expect(cols.map((c) => [c.name, c.type, c.notnull, c.pk])).toEqual([
+      ['run_id', 'TEXT', 1, 1],
+      ['result', 'TEXT', 1, 0],
+      ['created_at', 'TEXT', 1, 0],
+    ]);
+    expect(cols.find((c) => c.name === 'created_at')!.dflt_value).toBe("datetime('now')");
+    const fks = db.pragma('foreign_key_list(remote_run_wake)') as Array<{ table: string; from: string; to: string; on_delete: string }>;
+    expect(fks).toEqual([expect.objectContaining({ table: 'remote_run', from: 'run_id', to: 'run_id', on_delete: 'CASCADE' })]);
+    const indexes = (db.pragma('index_list(remote_run_wake)') as Array<{ origin: string }>).filter((i) => i.origin === 'c');
+    expect(indexes).toEqual([]);
+
+    insertRun(db, '01jwake0000000000000000000');
+    const insert = db.prepare('INSERT INTO remote_run_wake (run_id, result) VALUES (?, ?)');
+    expect(() => insert.run('01jwake0000000000000000000', 'queued')).toThrow(/CHECK/);
+    expect(() => insert.run('01jnorow000000000000000000', 'delivered')).toThrow(/FOREIGN KEY/);
+    insert.run('01jwake0000000000000000000', 'delivered');
+    db.prepare('DELETE FROM remote_run WHERE run_id = ?').run('01jwake0000000000000000000');
+    expect((db.prepare('SELECT COUNT(*) AS n FROM remote_run_wake').get() as { n: number }).n).toBe(0);
+  });
+
+  it('[ac:ac-wiersz-remote-run-sprzed-migracji-nie] [section:1o8ibyv6] the migration 008 writes `legacy` for every registry row with a thread from before it — none for a row without a thread; such a row is never observed', () => {
+    const file = path.join(tmp, 'pre-2193.sqlite');
+    const db = new Database(file);
+    try {
+      db.pragma('foreign_keys = ON');
+      runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 7));
+      insertRun(db, '01jold0000000000000000000a', ['t-old', 'app']);
+      insertRun(db, '01jold0000000000000000000b');
+      expect(runWorkspaceMigrations(db)).toEqual(['008_remote_run_wake']);
+      expect(runWorkspaceMigrations(db)).toEqual([]);
+      expect(db.prepare('SELECT run_id, result FROM remote_run_wake').all()).toEqual([{ run_id: '01jold0000000000000000000a', result: 'legacy' }]);
+      const registry = remoteRunRegistry(() => db);
+      expect(registry.listUnwoken()).toEqual([]);
+      // A row with a thread written after the migration is observed.
+      insertRun(db, '01jnew0000000000000000000a', ['t-new', 'app']);
+      expect(registry.listUnwoken()).toEqual([{ runId: '01jnew0000000000000000000a', threadId: 't-new', threadProjectId: 'app' }]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('[section:1o8ibyv6] [section:a7zq1uuk] the registry: threadOf gives the thread pair (both null without a thread, null without a row); insertWake writes once, never over a row and never without a registry row', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const registry = remoteRunRegistry(() => db);
+    insertRun(db, '01jthread00000000000000000', ['t1', 'app']);
+    insertRun(db, '01jwindow00000000000000000');
+    expect(registry.threadOf('01jthread00000000000000000')).toEqual({ threadId: 't1', threadProjectId: 'app' });
+    expect(registry.threadOf('01jwindow00000000000000000')).toEqual({ threadId: null, threadProjectId: null });
+    expect(registry.threadOf('01jnone000000000000000000')).toBeNull();
+
+    expect(registry.listUnwoken()).toEqual([{ runId: '01jthread00000000000000000', threadId: 't1', threadProjectId: 'app' }]);
+    expect(registry.insertWake('01jthread00000000000000000', 'delivered')).toBe(true);
+    expect(registry.insertWake('01jthread00000000000000000', 'thread-gone')).toBe(false);
+    expect(registry.insertWake('01jnone000000000000000000', 'delivered')).toBe(false);
+    expect(db.prepare('SELECT run_id, result FROM remote_run_wake').all()).toEqual([{ run_id: '01jthread00000000000000000', result: 'delivered' }]);
+    expect(registry.listUnwoken()).toEqual([]);
   });
 });

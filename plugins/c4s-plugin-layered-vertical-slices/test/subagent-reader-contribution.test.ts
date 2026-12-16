@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import type { ProjectPluginHost } from '../../../src/server/core/plugin-host/types.js';
+import { subagentsFor } from '../../../src/server/services/chat-context.js';
 import { resolvePluginSubagents } from '../../../src/server/services/plugin-subagents.js';
 import { composePart } from '../src/skills/layered-vertical-slices.js';
 import { layeredSliceReader as sub } from '../src/subagents/layered-slice-reader.js';
@@ -10,6 +12,13 @@ import { layeredSpecScout as scout } from '../src/subagents/layered-spec-scout.j
  * and exhaustion returns NOTHING), the dependency protocol is spliced from its
  * one source, and the report is incremental so a partial read still arrives.
  */
+/** A host whose pool contributes the given subagents; the entity half is inert here. */
+const hostWith = (contributions: Array<typeof sub>) =>
+  ({
+    listEntities: () => [],
+    listSubagents: () => contributions,
+  }) as unknown as ProjectPluginHost;
+
 describe('c4s-plugin-layered-vertical-slices — the slice reader it contributes', () => {
   it('does not collide with a built-in name, nor with the scout', () => {
     expect(['spec-explore', 'diff-explore']).not.toContain(sub.name);
@@ -60,8 +69,21 @@ describe('c4s-plugin-layered-vertical-slices — the slice reader it contributes
     expect(sub.model).toBe('sonnet');
   });
 
-  it('is offered in the three current-spec contexts, never in brief', () => {
-    expect(sub.contextTypes).toEqual(['chat', 'patch', 'ask']);
+  it('is offered in chat and patch, never in pages_reader or brief', () => {
+    expect(sub.contextTypes).toEqual(['chat', 'patch']);
+  });
+
+  it('[ac:ac-layered-slice-reader-jest-rozwiazywan] is resolved in a chat turn', () => {
+    expect(subagentsFor('chat', hostWith([sub])).map((s) => s.name)).toContain('layered-slice-reader');
+  });
+
+  it('[ac:ac-layered-slice-reader-jest-rozwiazywan-2] is resolved in a patch turn', () => {
+    expect(subagentsFor('patch', hostWith([sub])).map((s) => s.name)).toContain('layered-slice-reader');
+  });
+
+  it('[ac:ac-layered-slice-reader-nie-jest-rozwiaz] is not resolved in a pages_reader turn', () => {
+    const names = subagentsFor('pages_reader', hostWith([sub])).map((s) => s.name);
+    expect(names).not.toContain('layered-slice-reader');
   });
 
   /** Finding modules is the scout's; a reader that can search widely wanders. */

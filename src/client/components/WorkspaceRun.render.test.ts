@@ -28,7 +28,6 @@ import {
   SHADOW_PENDING_LABEL,
   STATE_UNKNOWN_LABEL,
   remoteRunKey,
-  waitingHint,
 } from './workspace-runs/remote-runs-shared.js';
 import type { RemoteRunRow } from '../lib/workspace-runs-api.js';
 import { workspaceRunHref, workspaceRunsHref, workspaceShadowsHref } from '../lib/workspace-shadows.js';
@@ -180,7 +179,7 @@ describe('/workspace/runs/:runId — reading the row (ui-view workspace-run, 2.1
     expect(q('run-failure-cause')).toBeNull();
   });
 
-  it('[entity:workspace-run] the handoff: summary, decisions, conflicts, commits, runState and the waiting hint', async () => {
+  it('[entity:workspace-run] the handoff: summary, decisions, conflicts, commits, runState; no waiting hint (2.1.193)', async () => {
     answer = one(
       run(FULL, {
         handoff: { summary: 'Stopped on a question.', decisions: ['d1'], conflicts: ['c1'], commits: ['abc123'], runState: 'waiting' },
@@ -193,7 +192,7 @@ describe('/workspace/runs/:runId — reading the row (ui-view workspace-run, 2.1
     expect(q('run-handoff-conflicts', handoff)!.textContent).toContain('c1');
     expect(q('run-handoff-commits', handoff)!.textContent).toContain('abc123');
     expect(q('run-handoff-run-state', handoff)!.textContent).toContain('waiting');
-    expect(q('run-waiting-hint', handoff)!.textContent).toBe(waitingHint(FULL));
+    expect(q('run-waiting-hint', handoff)).toBeNull();
   });
 
   it('[entity:workspace-run] the task: a plan input links to its plan page in a new tab; the project', async () => {
@@ -245,6 +244,30 @@ describe('/workspace/runs/:runId — reading the row (ui-view workspace-run, 2.1
     await mount();
     expect(q('run-shadow')!.textContent).toContain(SHADOW_PENDING_LABEL);
     expect(q('run-open-shadow')).toBeNull();
+    expect(q('run-continue')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-remote-runu-zatrzymanego-na-py-2] [entity:workspace-run] 2.1.193: a run waiting on a question carries „Answer…”, an interrupted one Continue…; without the row\'s project neither', async () => {
+    const handoff = (runState: string) => ({ summary: 'Q?', decisions: [], conflicts: [], commits: [], runState });
+    answer = one(run(FULL, { resultSha: 'abc123', shadow: { status: 'visible' }, handoff: handoff('waiting') }));
+    await mount();
+    expect(q('run-answer')!.textContent).toBe('Answer…');
+    expect(q('run-continue')).toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    qc.clear();
+    answer = one(run(FULL, { resultSha: 'abc123', shadow: { status: 'visible' }, handoff: handoff('interrupted') }));
+    await mount();
+    expect(q('run-continue')).not.toBeNull();
+    expect(q('run-answer')).toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    qc.clear();
+    answer = one(run(FULL, { projectId: undefined, resultSha: 'abc123', shadow: { status: 'visible' }, handoff: handoff('waiting') }));
+    await mount();
+    expect(q('run-answer')).toBeNull();
     expect(q('run-continue')).toBeNull();
   });
 

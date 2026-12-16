@@ -220,6 +220,7 @@ function thread(over: Partial<ChatThreadMeta> = {}): ChatThreadMeta {
     patchPath: null,
     parentThreadId: null,
     spawnedByToolUseId: null,
+    delegatedBy: null,
     createdAt: '2026-10-27T10:00:00.000Z',
     updatedAt: '2026-10-27T10:00:00.000Z',
     listedAt: '2026-10-27T10:00:00.000Z',
@@ -244,6 +245,7 @@ function chatValue(over: Record<string, unknown> = {}): Record<string, unknown> 
     currentTodoItems: null,
     userPlanModes: [],
     userAnnotations: [],
+    userOrigins: [],
     queuedMessages: [],
     queueMessage: vi.fn(async () => true),
     cancelQueued: vi.fn(),
@@ -1841,5 +1843,78 @@ describe('ChatOverlay — the frame on a narrow window (M50 8h2a734u)', () => {
     });
     expect(useChatStore.getState().chatWidth).toBe(width);
     expect(window.localStorage.getItem('c4s:shell:chat-overlay-width')).toBeNull();
+  });
+});
+
+/**
+ * 2.1.193 (M53 `wraq0g4h`, `d9gykwf8`; M46 `l9e7uepe`) — a delegated thread in
+ * the overlay: its header names the delegator (a link to the caller), its list
+ * row names it without a link, and a link from another project's tab
+ * (`?thread=<id>`) opens it. The label's own variants (another project, a
+ * deleted caller) are tested in `DelegatedBy.render.test.ts`.
+ */
+describe('delegated thread — header, list row and the ?thread= link', () => {
+  it('[ac:ac-naglowek-watku-zleconego-ktorego-wola] the header of a delegated thread says „Zlecony z:”; in this project the caller opens in the overlay', async () => {
+    threads.value = threadList([
+      thread({ id: 't1', title: 'Delegated', delegatedBy: 'ws/proj/caller-1' }),
+      thread({ id: 'caller-1', title: 'Caller' }),
+    ]);
+    render();
+    const label = host.querySelector('[data-thread-title] [data-delegated-by="ws/proj/caller-1"]');
+    expect(label?.textContent).toContain('Zlecony z:');
+    await click(label!.querySelector('button'));
+    expect(useChatStore.getState().chatThreadId).toBe('caller-1');
+  });
+
+  it('a thread without delegated_by has no delegator in its header', () => {
+    render();
+    expect(host.querySelector('[data-delegated-by]')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-listy-watku-z-niepustym-delega] the list row of a delegated thread names its delegator, muted and without a link of its own', () => {
+    threads.value = threadList([thread({ id: 't1', title: 'Delegated', delegatedBy: 'ws/proj/caller-1' })]);
+    useChatStore.setState({ chatScreen: 'list' });
+    render();
+    const label = host.querySelector('[data-thread-list-screen] [data-delegated-by="ws/proj/caller-1"]');
+    expect(label?.textContent).toContain('Zlecony z:');
+    expect(label!.querySelector('a, button')).toBeNull();
+  });
+
+  it('[ac:ac-wiadomosc-zlecenia-renderuje-sie-belk] [ac:ac-belka-run-update-zostaje-po-przeladow] a user message whose origin (read with the history) is dispatch renders as the Run update bar, a person\'s message as itself', () => {
+    const update = [
+      'Run update: local workflow run r1 in project code',
+      'Workflow: wf · Artifact: briefs/b.md',
+      'State: waiting',
+      'Question: Which one?',
+    ].join('\n');
+    // The origins come with the history (`userOrigins`), so a reload renders the same bar.
+    chat.value = chatValue({
+      messages: [
+        { id: 'm1', role: 'user', blocks: [{ type: 'text', text: 'run it', isStreaming: false }], timestamp: '', isStreaming: false },
+        { id: 'm2', role: 'user', blocks: [{ type: 'text', text: update, isStreaming: false }], timestamp: '', isStreaming: false },
+      ],
+      userOrigins: ['human', 'dispatch'],
+    });
+    render();
+    const bars = host.querySelectorAll('[data-run-update-bar]');
+    expect(bars).toHaveLength(1);
+    expect(bars[0]!.closest('[data-chat-message-id]')?.getAttribute('data-chat-message-id')).toBe('m2');
+    expect(bars[0]!.textContent).toContain('Run update');
+    expect(bars[0]!.textContent).toContain('in code');
+    expect(bars[0]!.textContent).toContain('waiting');
+    expect(host.textContent).toContain('run it');
+  });
+
+  it('a `?thread=<id>` link opens that thread in the overlay once and drops the parameter', () => {
+    useChatStore.setState({ chatOpen: false, chatThreadId: null });
+    window.history.replaceState(null, '', '/?thread=t-linked&x=1');
+    try {
+      render();
+      expect(useChatStore.getState().chatThreadId).toBe('t-linked');
+      expect(useChatStore.getState().chatOpen).toBe(true);
+      expect(window.location.search).toBe('?x=1');
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
   });
 });

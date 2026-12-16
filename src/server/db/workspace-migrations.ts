@@ -135,6 +135,54 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
       );
     `,
   },
+  {
+    // 2.1.193 (M66 `666gobpq`, `ave6h23p`, database-table `workflow-run-dispatch`):
+    // the dispatch index — the dispatcher of a local workflow run ordered through
+    // the agent's channel (`dispatch-tools · run_workflow`) and the progress of
+    // its deliveries on the source side. In the workspace DB: the run and the
+    // dispatcher's thread may live in different projects, and the row outlives a
+    // restart of the server. Natural composite PK (`run_project_id`, `run_id`);
+    // no FK (the thread lives in a slot DB, the run in a repository file). Audit
+    // columns `created_at` and `updated_at` (`start_seq` and `closed_at` change
+    // in place). The partial index on `closed_at IS NULL` serves the review at
+    // start and the retry queue.
+    version: '007_workflow_run_dispatch',
+    sql: `
+      CREATE TABLE IF NOT EXISTS workflow_run_dispatch (
+        run_project_id        TEXT NOT NULL,
+        run_id                TEXT NOT NULL,
+        dispatcher_project_id TEXT NOT NULL,
+        dispatcher_thread_id  TEXT NOT NULL,
+        start_seq             INTEGER NOT NULL DEFAULT 1,
+        created_at            TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at            TEXT NOT NULL DEFAULT (datetime('now')),
+        closed_at             TEXT,
+        PRIMARY KEY (run_project_id, run_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_run_dispatch_closed_at
+        ON workflow_run_dispatch (closed_at) WHERE closed_at IS NULL;
+    `,
+  },
+  {
+    // 2.1.193 (M55 `1o8ibyv6`, `unpryb0o`, database-table `remote-run-wake`):
+    // the wake of the thread that ordered a Remote Run — the observer writes a
+    // row once the delivery of the message about its end is final, and never
+    // asks for that Remote Run again. PK `run_id` TEXT (1:1 with the registry
+    // row), FK → `remote_run` ON DELETE CASCADE, no other index. Append-only
+    // log: `created_at` is the only audit column — INSERT and the cascading
+    // DELETE only. The same migration writes `legacy` for every registry row
+    // with a thread from before it, so those Remote Runs wake no one.
+    version: '008_remote_run_wake',
+    sql: `
+      CREATE TABLE IF NOT EXISTS remote_run_wake (
+        run_id     TEXT NOT NULL PRIMARY KEY REFERENCES remote_run(run_id) ON DELETE CASCADE,
+        result     TEXT NOT NULL CHECK (result IN ('delivered', 'thread-gone', 'legacy')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT OR IGNORE INTO remote_run_wake (run_id, result)
+        SELECT run_id, 'legacy' FROM remote_run WHERE thread_id IS NOT NULL;
+    `,
+  },
 ];
 
 /**

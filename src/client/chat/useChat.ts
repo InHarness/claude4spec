@@ -17,6 +17,7 @@ import { parseServerTime } from './elapsed.js';
 import type { ChatModel, ChatThinking } from '../state/chat.js';
 import { toast } from '../ui/events.js';
 import { EMPTY_TOOL_RESULT_REPLAY, type ToolResultReplayState } from './ToolResultContent.js';
+import { postUserInput } from './projectRoutes.js';
 
 /**
  * claude4spec's own annotation on a replayed `user_input_request`, added by the
@@ -39,7 +40,17 @@ type WireEventExtended =
   | { type: 'todo_list_updated'; items: TodoItem[]; isSubagent: boolean }
   // 0.1.69 Transagents: bracket markers for a hidden child banka turn. The panel
   // nested-live-joins GET /api/chat/stream/:childThreadId between these.
-  | { type: 'transagent_started'; childThreadId: string; toolUseId: string; contextType: string }
+  // 2.1.193 (M46 `tr4n2pln`): `transagent_started` carries the delegated
+  // thread's `project`, `threadId` and the turn marker `turnMessageId`.
+  | {
+      type: 'transagent_started';
+      childThreadId: string;
+      threadId?: string;
+      project?: string | null;
+      turnMessageId?: number | null;
+      toolUseId: string;
+      contextType: string;
+    }
   | { type: 'transagent_completed'; childThreadId: string; toolUseId: string; status?: string; summary?: string }
   // M53: engine-backgrounded tasks (a `run_in_background` shell, a Monitor, a
   // workflow). agent-adapters 0.9.1 emits these instead of mislabelling the work
@@ -78,11 +89,24 @@ type WireEventExtended =
  */
 export interface TransagentEntry {
   toolUseId: string;
+  /** The delegated thread the panel reads. */
   childThreadId: string;
   contextType: string;
   status: 'running' | 'completed' | 'error';
   /** 0.2.87: the child's summary, from `transagent_completed` (absent on error / reload). */
   summary?: string;
+  /**
+   * 2.1.193 (M46 `tqbxcoye`): the project the delegated thread lies in — the
+   * panel's stream, history and answer routes go there. Absent / `null` = the
+   * current project (an old delegation).
+   */
+  project?: string | null;
+  /**
+   * 2.1.193: id of the message row the delegated turn starts with — the panel
+   * shows this turn only. Absent / `null` = the whole thread (an old delegation
+   * had one thread per call).
+   */
+  turnMessageId?: number | null;
 }
 
 /**
@@ -240,6 +264,42 @@ export function nextTurnStartedAt(
     default:
       return prev;
   }
+}
+
+/**
+ * 2.1.193 (M53 `yekka16t`, `gen9181n`): the origin of the `user` row a
+ * `turn_start` opens, or null when it opens none or names none. A merged
+ * dispatch carries `origin` (outside the library's closed type) and a fresh
+ * `userMessageId`; a continuation reuses the previous `userMessageId` (and
+ * inherits `origin`), so it opens no row.
+ */
+export function liveTurnStartOrigin(
+  e: { type: string; userMessageId?: unknown; origin?: unknown },
+  lastUserMessageId: string | null,
+): 'human' | 'dispatch' | null {
+  if (e.type !== 'turn_start') return null;
+  if (typeof e.userMessageId === 'string' && e.userMessageId === lastUserMessageId) return null;
+  return e.origin === 'dispatch' || e.origin === 'human' ? e.origin : null;
+}
+
+/**
+ * 2.1.193 (M53 `yekka16t`, `gen9181n`): writes the origins of the `user` rows
+ * the stream opened live into the per-user-row list. The reducer has already
+ * appended their bubbles, so they are the last `pending.length` of the
+ * `userCount` user messages; a gap (a row the list never heard of) is `human`.
+ */
+export function applyLiveUserOrigins(
+  prev: ReadonlyArray<'human' | 'dispatch'>,
+  userCount: number,
+  pending: ReadonlyArray<'human' | 'dispatch'>,
+): Array<'human' | 'dispatch'> {
+  const next = prev.slice();
+  while (next.length < userCount) next.push('human');
+  pending.forEach((origin, i) => {
+    const idx = userCount - pending.length + i;
+    if (idx >= 0) next[idx] = origin;
+  });
+  return next;
 }
 
 /**
@@ -432,6 +492,22 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
   const [currentTodoItems, setCurrentTodoItems] = useState<TodoItem[] | null>(null);
   const [userPlanModes, setUserPlanModes] = useState<boolean[]>([]);
   const [userAnnotations, setUserAnnotations] = useState<Annotation[][]>([]);
+  /**
+   * 2.1.193 (M53 `yekka16t`, M05 `h7z5ejrq`): the origin of every `user` row of
+   * the full history — `dispatch` renders the "Run update" bar instead of a
+   * person's message. Indexed like `userPlanModes`; it comes with the history,
+   * so the bar survives a reload. A message sent in this tab is `human`.
+   */
+  const [userOrigins, setUserOrigins] = useState<Array<'human' | 'dispatch'>>([]);
+  /**
+   * Origins of `user` rows the stream opened live (a merged `turn_start` with
+   * `origin`), not yet written into `userOrigins`. The reducer appends the
+   * row's bubble when it takes the event, so the effect below writes them at
+   * the indices of the last user messages — see {@link applyLiveUserOrigins}.
+   */
+  const pendingLiveOriginsRef = useRef<Array<'human' | 'dispatch'>>([]);
+  /** The `userMessageId` of the last `turn_start` seen: a continuation reuses it and opens no row. */
+  const lastTurnUserMessageIdRef = useRef<string | null>(null);
   // Live, per-response usage. Trzy zrodla aktualizacji (w priorytecie):
   // 1) `assistant_message` event SSE → progress w trakcie tury (per asystent message)
   // 2) hydrate z `chat_thread.last_usage_json` przy loadThread / refetch (F5, switch)
@@ -542,7 +618,15 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
     (event: WireEvent) => {
       setIsParked((prev) => nextParked(prev, event as { type: string; code?: string }));
       setTurnStartedAt((prev) => nextTurnStartedAt(prev, event));
-      if (event.type === 'turn_start') setOpenTurnAssistantId(event.assistantMessageId);
+      if (event.type === 'turn_start') {
+        setOpenTurnAssistantId(event.assistantMessageId);
+        // 2.1.193 (M53 `yekka16t`, `gen9181n`): a `turn_start` that opens a new
+        // `user` row and names its origin — a dispatch message delivered while
+        // the tab has the thread open renders as the "Run update" bar at once.
+        const origin = liveTurnStartOrigin(event, lastTurnUserMessageIdRef.current);
+        lastTurnUserMessageIdRef.current = (event as { userMessageId?: string }).userMessageId ?? null;
+        if (origin) pendingLiveOriginsRef.current = [...pendingLiveOriginsRef.current, origin];
+      }
       if (event.type === 'subagent_started') {
         const { taskId } = event;
         setSubagentStartedAt((prev) => (prev.has(taskId) ? prev : new Map(prev).set(taskId, Date.now())));
@@ -554,12 +638,28 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
         setToolResultReplay((prev) => ({ degraded: degradedResultIdsRef.current, overrides: prev.overrides }));
       }
       if (ext.type === 'done' && degradedResultIdsRef.current.size > 0) void loadDegradedResults();
+      // 2.1.193 (M53 `m05subag`): a question of a delegated turn is seen in the
+      // caller's panel and in the delegated thread, and the first answer, from
+      // either place, closes it in both — the other place learns it from the
+      // stream (`questionClosedBy`).
+      const closedQuestion = questionClosedBy(ext as { type: string; toolUseId?: unknown; requestId?: unknown });
+      if (closedQuestion !== null) {
+        setPendingUserInputs((prev) => retirePendingQuestions(prev, closedQuestion));
+      }
+      // A signal only: nothing for the transcript reducer.
+      if ((ext as { type: string }).type === USER_INPUT_RESOLVED_EVENT) return;
       if (ext.type === 'transagent_started') {
-        const { toolUseId, childThreadId, contextType } = ext;
+        const { toolUseId, contextType } = ext;
+        const childThreadId = ext.threadId ?? ext.childThreadId;
+        const anchor = {
+          childThreadId,
+          project: ext.project ?? null,
+          turnMessageId: typeof ext.turnMessageId === 'number' ? ext.turnMessageId : null,
+        };
         setTransagents((prev) =>
           prev.some((t) => t.toolUseId === toolUseId)
-            ? prev.map((t) => (t.toolUseId === toolUseId ? { ...t, childThreadId, status: 'running' } : t))
-            : [...prev, { toolUseId, childThreadId, contextType, status: 'running' }],
+            ? prev.map((t) => (t.toolUseId === toolUseId ? { ...t, ...anchor, status: 'running' } : t))
+            : [...prev, { toolUseId, contextType, status: 'running', ...anchor }],
         );
         return;
       }
@@ -847,6 +947,7 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
       );
       setUserPlanModes((prev) => [...prev, planMode]);
       setUserAnnotations((prev) => [...prev, annotations]);
+      setUserOrigins((prev) => [...prev, 'human']);
 
       const body = {
         prompt,
@@ -926,21 +1027,12 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
   const submitUserInput = useCallback(
     async (requestId: string, response: UserInputResponse) => {
       const threadIdForPost = currentThreadIdRef.current;
-      try {
-        const res = await apiFetch(`${serverUrl}/api/chat/user-input`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ requestId, response, threadId: threadIdForPost }),
-        });
-        if (!res.ok) {
-          const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-          toast.error(`Failed to send answer: ${err.error?.message ?? res.statusText}`);
-          return;
-        }
-        setPendingUserInputs((prev) => prev.filter((r) => r.requestId !== requestId));
-      } catch (e) {
-        toast.error(`Network error: ${(e as Error).message}`);
-      }
+      const outcome = await postUserInput((init) => apiFetch(`${serverUrl}/api/chat/user-input`, init), {
+        requestId,
+        response,
+        threadId: threadIdForPost,
+      });
+      if (outcome !== 'failed') setPendingUserInputs((prev) => prev.filter((r) => r.requestId !== requestId));
     },
     [serverUrl],
   );
@@ -969,6 +1061,9 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
     setCurrentTodoItems(null);
     setUserPlanModes([]);
     setUserAnnotations([]);
+    setUserOrigins([]);
+    pendingLiveOriginsRef.current = [];
+    lastTurnUserMessageIdRef.current = null;
     setLiveUsage(null);
     setLiveContextSize(null);
     setTransagents([]);
@@ -1021,6 +1116,7 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
         // (sliced + dolozona przez turn_start) odpowiada pelnej liscie.
         setCurrentTodoItems(thread.currentTodoItems ?? null);
         setUserPlanModes(thread.messages.filter((m) => m.role === 'user').map((m) => m.planMode));
+        setUserOrigins(thread.messages.filter((m) => m.role === 'user').map((m) => (m.origin === 'dispatch' ? 'dispatch' : 'human')));
         setUserAnnotations(
           thread.messages
             .filter((m) => m.role === 'user')
@@ -1120,6 +1216,16 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
     setOpenTurnAssistantId(null);
   }, [threadId]);
 
+  // Writes the origins of the rows the stream opened live, once the reducer
+  // has placed their bubbles (see `pendingLiveOriginsRef`).
+  useEffect(() => {
+    const pending = pendingLiveOriginsRef.current;
+    if (pending.length === 0) return;
+    pendingLiveOriginsRef.current = [];
+    const userCount = state.messages.filter((m) => m.role === 'user').length;
+    setUserOrigins((prev) => applyLiveUserOrigins(prev, userCount, pending));
+  }, [state.messages]);
+
   const heldBackgroundTaskCount = backgroundTasks.filter((t) => t.status === 'running').length;
   // Every message from the open iteration's `turn_start` onward, while streaming
   // — plus the streaming message itself, which covers the window before it.
@@ -1155,6 +1261,7 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
     currentTodoItems,
     userPlanModes,
     userAnnotations,
+    userOrigins,
     // M53: the queue (over the M05 queue routes)
     queuedMessages: state.queuedMessages,
     queueMessage,
@@ -1196,20 +1303,93 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
   };
 }
 
+/**
+ * 2.1.193 (M53 `m05subag`): which live questions a stream event closes — the
+ * question it answers, or every one. An agent question blocks its turn until it
+ * is answered, so the paired `tool_result` of a model-tool question
+ * (`requestId === toolUseId`) closes it, and `done` closes whatever is left.
+ * This is how the place a question was NOT answered from learns that it was:
+ * the caller's panel and the delegated thread both watch the same stream.
+ * An MCP elicitation has no `tool_result` under its own id, so the server
+ * also emits `user_input_resolved` with the `requestId` whenever a question is
+ * answered or cancelled — that closes it too, whatever its source.
+ * `null` = the event closes nothing.
+ */
+export const USER_INPUT_RESOLVED_EVENT = 'user_input_resolved';
+
+export function questionClosedBy(event: {
+  type: string;
+  toolUseId?: unknown;
+  requestId?: unknown;
+}): string | 'all' | null {
+  if (event.type === 'done') return 'all';
+  if (event.type === USER_INPUT_RESOLVED_EVENT) {
+    return typeof event.requestId === 'string' ? event.requestId : null;
+  }
+  if (event.type === 'tool_result' && typeof event.toolUseId === 'string') return event.toolUseId;
+  return null;
+}
+
+/** `pending` without the questions `closed` names; the same array when none is. */
+export function retirePendingQuestions(pending: UserInputRequest[], closed: string | 'all'): UserInputRequest[] {
+  if (pending.length === 0) return pending;
+  if (closed === 'all') return [];
+  return pending.some((r) => r.requestId === closed) ? pending.filter((r) => r.requestId !== closed) : pending;
+}
+
 /** 0.1.69: name of the runTransagent tool as persisted in tool_use rows. */
 export const TRANSAGENT_TOOL_NAME = 'mcp__transagent-tools__runTransagent';
 
 /**
- * 0.1.69: rebuild COMPLETED transagent entries from persisted chat rows.
+ * 2.1.193 (M46 `tqbxcoye`): the anchor a `runTransagent` tool_result carries —
+ * `project`, `threadId` and `turnMessageId` of the delegated turn, in the answer
+ * and in an `isError` after the thread was founded. `null` when the result names
+ * no thread (a refusal before founding, an old failed delegation).
+ */
+export function transagentAnchorOf(
+  resultContent: string,
+): { isError: boolean; threadId: string | null; project: string | null; turnMessageId: number | null } {
+  let isError = false;
+  let body: unknown = null;
+  try {
+    const row = JSON.parse(resultContent) as { isError?: unknown; summary?: unknown };
+    isError = row.isError === true;
+    body = typeof row.summary === 'string' ? JSON.parse(row.summary) : row.summary;
+  } catch {
+    /* not JSON — no anchor */
+  }
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  return {
+    isError,
+    threadId: typeof b.threadId === 'string' && b.threadId !== '' ? b.threadId : null,
+    project: typeof b.project === 'string' && b.project !== '' ? b.project : null,
+    turnMessageId: typeof b.turnMessageId === 'number' ? b.turnMessageId : null,
+  };
+}
+
+/** The `contextType` of a persisted `tool_use(runTransagent)` row's input, if any. */
+function transagentContextTypeOf(toolUseContent: string): string | null {
+  try {
+    const parsed = JSON.parse(toolUseContent) as { input?: { contextType?: unknown } };
+    const value = parsed.input?.contextType;
+    return typeof value === 'string' && value !== '' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Rebuild the panels of FINISHED delegations from the caller's persisted rows.
  *
- * 0.2.111 (M46): the column pair is the ONLY key — every `runTransagent` call,
- * a continuation included, founds its own child row naming the parent
- * `tool_use(runTransagent)` that spawned it (`spawned_by_tool_use_id`), so a panel
- * resolves to exactly the work its call ordered and never to another call's row.
- * The old fallback (the `threadId` parsed from the tool_result) is gone: it is what
- * glued every turn of a continued banka into each panel. A call with no row of its
- * own (a pre-0.2.111 continuation) renders as a plain tool card.
- * Entries without a tool_result are in-flight and left to the live
+ * 2.1.193 (M46 `tqbxcoye`): after the turn the panel's anchor is the call's
+ * `tool_result`, whose answer carries `project`, `threadId` and the turn marker
+ * `turnMessageId` — the panel reads that one turn of the delegated thread, in
+ * the project it lies in. An old delegation's result carries `threadId` without
+ * `project` (the current project) and without a marker (the whole thread: it had
+ * one thread per call). A result naming no thread stays a plain tool card that
+ * shows its error; the old column pair (`childThreads`) only names the value of
+ * an old delegation's thread.
+ * Calls without a tool_result are in flight and left to the live
  * `transagent_started` replay.
  */
 export function reconstructTransagents(rows: ChatMessageRow[], children: TransagentChildRef[]): TransagentEntry[] {
@@ -1217,25 +1397,52 @@ export function reconstructTransagents(rows: ChatMessageRow[], children: Transag
   const out: TransagentEntry[] = [];
   for (const row of rows) {
     if (row.role !== 'tool_use' || row.toolName !== TRANSAGENT_TOOL_NAME || !row.toolId) continue;
-    const child = childBySpawn.get(row.toolId);
-    if (!child) continue;
     const result = rows.find((r) => r.role === 'tool_result' && r.toolId === row.toolId);
     if (!result) continue; // in-flight — handled by live replay
-    let isError = false;
-    try {
-      const parsed = JSON.parse(result.content) as { isError?: boolean };
-      isError = parsed.isError === true;
-    } catch {
-      /* not JSON — treat as completed */
-    }
+    const anchor = transagentAnchorOf(result.content);
+    // A result naming no thread (a refusal before founding, an old failed
+    // delegation) stays the plain tool card, which shows the error.
+    if (anchor.threadId === null) continue;
+    const child = childBySpawn.get(row.toolId);
     out.push({
       toolUseId: row.toolId,
-      childThreadId: child.id,
-      contextType: child.contextType,
-      status: isError ? 'error' : 'completed',
+      childThreadId: anchor.threadId,
+      contextType: child?.contextType ?? transagentContextTypeOf(row.content) ?? 'default',
+      status: anchor.isError ? 'error' : 'completed',
+      project: anchor.project,
+      turnMessageId: anchor.turnMessageId,
     });
   }
   return out;
+}
+
+/**
+ * 2.1.193 (M46 `tqbxcoye`, M53 `oo8qeekf`): the delegated thread's history
+ * narrowed to the turn of the marker — from the row `turnMessageId` (the turn's
+ * first row) up to the next `user` row, where the next turn begins. Without a
+ * marker the whole history (an old delegation).
+ *
+ * Known limitation: the rows carry no turn boundary of their own. A message
+ * queued into the delegated thread WHILE the delegated turn runs is delivered as
+ * the turn's merged dispatch and persisted as a `user` row inside that same
+ * turn; the slice ends there, so the panel rebuilt from history (after the turn,
+ * after F5) shows the delegated turn up to that message and not the merged
+ * continuation behind it. The live panel (nested live-join) is not affected, and
+ * the whole turn stays readable in the delegated thread itself. Telling a merged
+ * dispatch apart from the next turn would need a turn boundary in the rows.
+ */
+export function sliceDelegatedTurn(rows: ChatMessageRow[], turnMessageId: number | null | undefined): ChatMessageRow[] {
+  if (turnMessageId == null) return rows;
+  const start = rows.findIndex((r) => r.id >= turnMessageId);
+  if (start < 0) return [];
+  let end = rows.length;
+  for (let i = start + 1; i < rows.length; i++) {
+    if (rows[i]!.role === 'user') {
+      end = i;
+      break;
+    }
+  }
+  return rows.slice(start, end);
 }
 
 // --- Format SSE `error` events into a human-readable toast message ---

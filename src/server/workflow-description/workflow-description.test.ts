@@ -134,7 +134,7 @@ describe('M70 — get_workflow_description (2.1.129)', () => {
     expect(res.errors).toEqual([]);
   });
 
-  it('[entity:workflow-description-response] a valid JSON breaking the registry rules comes back with errors bound to a node or field path', async () => {
+  it('[ac:ac-opis-z-wezlem-context-agent-w-wartosc] [entity:workflow-description-response] a context type the registry lacks is no error of the description: run conditions are checked before each instance', async () => {
     const desc = {
       $schema: 'c4s-workflow/1',
       name: 'x',
@@ -146,14 +146,17 @@ describe('M70 — get_workflow_description (2.1.129)', () => {
     fs.writeFileSync(file(), JSON.stringify(desc));
     const res = await readWorkflowDescription(cwd, root);
     expect(res.jsonError).toBeNull();
-    expect(res.errors).toContainEqual({ path: 'nodes.review.contextType', message: "unknown context type \"reviewer\"" });
+    expect(res.errors.filter((e) => e.path.startsWith('nodes.review.contextType') || e.path.startsWith('nodes.review.args'))).toEqual([]);
+    // A node of a value with a mandatory anchoring and no `args` key passes too.
+    const patch = { ...desc, nodes: { review: { type: 'context-agent', contextType: 'patch', prompt: 'p', result: {} } } };
+    expect(workflowDescriptionErrors(patch).filter((e) => e.path.startsWith('nodes.review.args'))).toEqual([]);
   });
 
   it('the engine rules: a wrong $schema is on `$schema`; a non-object is one error on the whole description', () => {
-    expect(workflowDescriptionErrors({ $schema: 'other', nodes: {} }, new Set())).toContainEqual(
+    expect(workflowDescriptionErrors({ $schema: 'other', nodes: {} })).toContainEqual(
       expect.objectContaining({ path: '$schema' }),
     );
-    expect(workflowDescriptionErrors([1, 2], new Set())).toEqual([{ path: '', message: 'the description must be a JSON object' }]);
+    expect(workflowDescriptionErrors([1, 2])).toEqual([{ path: '', message: 'the description must be a JSON object' }]);
   });
 
   // The gate (no route and no tools without `workflow`) is proven on a real

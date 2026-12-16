@@ -39,7 +39,12 @@ import {
 import { repoRelative, runCommits, runsDirIgnored, type WorkflowRunCommit } from '../workflows/run-git.js';
 import { requestLoopRunStop, workflowRunState } from '../workflows/run-state.js';
 import { workflowRunReportOf, type StartedWorkflowRun, type WorkflowLoopMemory } from '../workflows/loop.js';
-import { WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStartRequest } from '../workflows/start.js';
+import {
+  WorkflowStartRefusalError,
+  type WorkflowAnsweredBy,
+  type WorkflowStartProject,
+  type WorkflowStartRequest,
+} from '../workflows/start.js';
 
 /**
  * 2.1.113 — M66 (Workflow Runs), API (L4 `zr4pu38c`): the module's own router,
@@ -602,6 +607,7 @@ function startRequest(raw: unknown): WorkflowStartRequest | string {
   if (hasWorkflow === hasId) return 'give exactly one of `workflowProject` (a new run) and `id` (a resume)';
   if (hasWorkflow) {
     if (body.answer !== undefined) return '`answer` goes with `id` (a resume), not with `workflowProject`';
+    if (body.answeredBy !== undefined) return '`answeredBy` goes with `id` and `answer`, not with `workflowProject`';
     if (typeof body.workflowProject !== 'string' || body.workflowProject === '') return '`workflowProject` must be a non-empty string';
     const input = inputOf(body.input, () => '');
     if (typeof input === 'string') return input;
@@ -631,7 +637,14 @@ function startRequest(raw: unknown): WorkflowStartRequest | string {
   if (body.answer !== undefined && (typeof body.answer !== 'string' || body.answer.trim() === '')) {
     return '`answer` must be a non-empty string';
   }
-  return { kind: 'resume', id: body.id, ...(typeof body.answer === 'string' ? { answer: body.answer } : {}) };
+  // 2.1.193 (M66 `2cfcivj6`): who answered — `user` (default) or `agent`. Its value and its
+  // pairing with `answer` are refused by the admission (`400 INVALID_ARGS`), one rule for every channel.
+  return {
+    kind: 'resume',
+    id: body.id,
+    ...(typeof body.answer === 'string' ? { answer: body.answer } : {}),
+    ...(body.answeredBy !== undefined ? { answeredBy: body.answeredBy as WorkflowAnsweredBy } : {}),
+  };
 }
 
 /** `input`; without `kind` it takes `defaultKind()` (the declaration's `Wejście`). */
@@ -664,11 +677,7 @@ function refuse(res: Response, code: string, message: string, status?: number) {
 
 function handle(err: unknown, res: Response, next: (err: unknown) => void) {
   // The engine's refusals — and a workflow's own, with the status its declaration gives.
-  // 2.1.129: `WORKFLOW_UNAVAILABLE` carries the node and the missing value, as on the list of workflows.
-  if (err instanceof WorkflowStartRefusalError) {
-    if (err.details) return res.status(err.status).json({ error: { code: err.code, message: err.message, ...err.details } });
-    return refuse(res, err.code, err.message, err.status);
-  }
+  if (err instanceof WorkflowStartRefusalError) return refuse(res, err.code, err.message, err.status);
   // 2.1.129 (M66 `vhzwphy5`): a run file of another `$schemaVersion` is neither read nor resumed.
   if (err instanceof WorkflowRunUnsupportedError) {
     return refuse(res, err.code, err.message, WORKFLOW_REFUSALS.WORKFLOW_RUN_UNSUPPORTED);

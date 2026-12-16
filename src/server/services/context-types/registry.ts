@@ -128,6 +128,17 @@ export function opensNewThread(row: ContextTypeRow): boolean {
   return row.entry.includes('new-thread') || row.entry.includes('default');
 }
 
+/**
+ * 2.1.193 (L15 `6jkqb2h4`, M46 `exchr4q9`) — the delegation set of ONE project
+ * registry: the rows with `Wejście: zlecenie`, and the row `domyślny`, which
+ * contains it. In registry order; the module keeps no list of its own, so a
+ * value joins the set by an edit of its row.
+ */
+export function dispatchRowsOf(rows: readonly ContextTypeRow[]): ContextTypeRow[] {
+  const fallback = rows.find((r) => r.entry.includes('default'));
+  return rows.filter((r) => r.entry.includes('dispatch') || r === fallback);
+}
+
 export function newThreadRowOf(rows: readonly ContextTypeRow[], value: string): ContextTypeRow | null {
   const row = rows.find((r) => r.value === value);
   return row && opensNewThread(row) ? row : null;
@@ -176,12 +187,13 @@ export function turnOperationClasses(
 /**
  * M44 (`3f5ej79s`) — what the profile gate takes away, beyond the row, in a
  * workflow sub-thread (a thread with `workflow_step_pin`), in every value: `turn`
- * (the run's graph is its only orchestrator, so the node opens no threads and no
- * Remote Runs) and `peer` (a consultation has effects at the peer and a node is
- * re-run from scratch after an interruption; the run's own channel for missing
- * information is the agent's question, M66 `8icfbtzp`).
+ * only (the run's graph is its only orchestrator, so the node opens no threads
+ * and no Remote Runs). 2.1.193: `peer` is no longer withheld — the sub-thread has
+ * it exactly where its row has it (`ask` in `chat` and `codebase_chat`); a
+ * consultation acts only at the peer, and a resumed node repeats it in a fresh
+ * sub-thread at the cost of one more consultation thread (M66 `8icfbtzp`).
  */
-export const WORKFLOW_STEP_WITHHELD_CLASSES: readonly OperationClass[] = ['turn', 'peer'];
+export const WORKFLOW_STEP_WITHHELD_CLASSES: readonly OperationClass[] = ['turn'];
 
 /**
  * 2.1.128 (L15 `6jkqb2h4`, M44 `3f5ej79s`) — `Grupy wbudowane` as the groups the
@@ -325,7 +337,8 @@ export class ContextTypeRegistryError extends Error {
  * profile gate narrows them at run time); every `own` composition names an existing
  * recipe; a value whose `Subagent` is not `—` keeps the `delegation` group in
  * its `Grupy wbudowane`, and a value with `Subagent: —` does not keep it
- * (2.1.128); every row declares its `Wiążący skill` (2.1.121, L15 `6jkqb2h4`) —
+ * (2.1.128); a value with `Subagenci pluginów: przyjmuje` brings a subagent
+ * (M45 `uomqh1pu`); every row declares its `Wiążący skill` (2.1.121, L15 `6jkqb2h4`) —
  * one of the three sources, a host skill with its slug, `—` with its reason.
  * These are construction invariants, not acceptance criteria — a user
  * cannot trigger them — so a violation stops the host.
@@ -381,6 +394,15 @@ export function validateContextTypeRegistry(
           `consultation value "${row.value}" has a posture that follows the thread flag; it must be pinned or unavailable`,
         );
       }
+      // 2.1.193 (M44 `8rnqx0vu`): a value with `Wejście: konsultacja` has
+      // `Subagenci pluginów: nie przyjmuje` — a consultation turn takes no plugin
+      // subagent contribution, even when the row brings a subagent of its own.
+      if (row.pluginSubagents !== 'rejects') {
+        throw new ContextTypeRegistryError(
+          type.slug,
+          `consultation value "${row.value}" accepts plugin subagents; a consultation value must reject plugin subagents`,
+        );
+      }
     }
     for (const row of project) {
       const decl = row.promptComposition;
@@ -402,6 +424,20 @@ export function validateContextTypeRegistry(
         throw new ContextTypeRegistryError(
           type.slug,
           `value "${row.value}" keeps "delegation" but injects no subagent; a row without a subagent must not keep the delegation group`,
+        );
+      }
+      // M45 `uomqh1pu`: a row that accepts plugin subagents must bring a subagent of its
+      // own, so a turn that takes a plugin contribution always has the spawning tool.
+      if (row.pluginSubagents !== 'accepts' && row.pluginSubagents !== 'rejects') {
+        throw new ContextTypeRegistryError(
+          type.slug,
+          `value "${row.value}" does not declare its "Subagenci pluginów" column; expected "accepts" or "rejects"`,
+        );
+      }
+      if (row.pluginSubagents === 'accepts' && row.subagent === null) {
+        throw new ContextTypeRegistryError(
+          type.slug,
+          `value "${row.value}" accepts plugin subagents but injects no subagent; a row without a subagent must reject plugin subagents`,
         );
       }
       if (knownSubagents && row.subagent !== null && !knownSubagents.has(row.subagent)) {

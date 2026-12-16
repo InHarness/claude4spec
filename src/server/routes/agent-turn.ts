@@ -44,6 +44,7 @@ import {
 } from '../mcp/workflow-description-tools.js';
 import { IMPLEMENTATION_TOOLS_SERVER, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
 import { WORKFLOW_TOOLS_SERVER, type WorkflowToolsFactory } from '../mcp/workflow-tools.js';
+import { DISPATCH_TOOLS_SERVER, type DispatchToolsFactory } from '../mcp/dispatch-tools.js';
 import { interactionRulesForTurn } from '../services/interaction-rules.js';
 import { BRIEF_IMPLEMENTATION_CONTEXT_TYPE } from '../../shared/implementations.js';
 import { overlayServerNamesFor, pluginServerNamesFor } from '../operations/profile-gate.js';
@@ -80,7 +81,11 @@ import type { PlanService } from '../services/plan.js';
 import type { BriefService } from '../services/brief.js';
 import type { PatchService, PatchDetail } from '../services/patch.js';
 import type { ReleaseService } from '../services/release.js';
-import { TransagentDispatcher } from '../services/transagent-dispatcher.js';
+import {
+  admittedTransagentContextTypes,
+  CROSS_PROJECT_TRANSAGENT,
+  TransagentDispatcher,
+} from '../services/transagent-dispatcher.js';
 import {
   buildTransagentToolsServer,
   TRANSAGENT_TOOL_FULL_NAME,
@@ -250,13 +255,27 @@ export interface AgentTurnDeps {
    */
   workflowTools?: WorkflowToolsFactory;
   /**
+   * 2.1.193 (M66 `8icfbtzp`): the `dispatch-tools` server of a top-level,
+   * undelegated thread of a project with `workflow-dispatch`, built per query
+   * for the calling thread (the dispatcher). Mounted for a value whose row
+   * names it, under its owner's condition. Absent ⇒ not mounted.
+   */
+  dispatchTools?: DispatchToolsFactory;
+  /**
    * 2.1.70 (M55): the runner-host records (M54) of the workspace — every record,
    * whatever its connection status. Read per turn and COUNTED (never filtered) for
    * the `<remote_runs>` emission condition. Absent ⇒ none (hand-built test rigs).
    */
   runnerHosts?: () => readonly unknown[];
+  /**
+   * 2.1.193 (M46 `4sbakmtp`, M31 `bblc0pf2`): the release of another project's
+   * context for a turn delegated with `runTransagent({ project })`. Absent ⇒
+   * only the current project is reachable (hand-built test rigs).
+   */
+  crossProjectReader?: Pick<CrossProjectReader, 'forDelegatedTurn'>;
 }
 
+import type { CrossProjectReader } from '../workspace/project-addressing.js';
 import { ALLOWED_MODELS, type Model } from './models.js';
 import { TOOL_RESULT_CEILING_TOKENS } from '../discovery/budget.js';
 import { moduleMounted } from '../project-types/module-requirements.js';
@@ -317,7 +336,7 @@ export interface ActiveAdapter {
    * reserved for a person pressing Stop. Absent = a human Stop (direct or
    * cascaded).
    */
-  cascadeReason?: ChildCascadeReason;
+  cascadeReason?: TurnAbortReason;
   /**
    * 0.2.111 (M46): the CLI session this turn is running — the row's
    * `last_session_id` at registration (the session a resuming turn continues),
@@ -370,14 +389,38 @@ export interface ActiveAdapter {
  * Scans every active adapter rather than taking a threadId: input request ids
  * are `nanoid(12)`, and the one caller that knows the id best (`POST
  * /api/chat/user-input`) gets `threadId` only as an OPTIONAL body field.
+ *
+ * 2.1.193 (M53 `m05subag`, M46 `vvdn9h5f`): the turn that asked also gets a
+ * live `user_input_resolved` event carrying the `requestId` — the signal that
+ * closes the question in every place showing it (the caller's delegation panel
+ * and the delegated thread both watch this stream). A model-tool question is
+ * also closed by its paired `tool_result`, but an MCP elicitation has no
+ * `tool_result` under its own id, so without this event the place it was NOT
+ * answered from kept a live card until `done`. The event is not buffered for
+ * replay: a joiner reads the annotation above instead.
+ *
+ * Returns whether the request was found in any turn's buffer.
  */
+export const USER_INPUT_RESOLVED_EVENT = 'user_input_resolved';
+
+export function emitUserInputResolved(active: ActiveAdapter, inputRequestId: string): void {
+  try {
+    active.emit({ type: USER_INPUT_RESOLVED_EVENT, requestId: inputRequestId });
+  } catch (emitErr) {
+    // A client gone mid-write must not cost the resolution its other effects.
+    console.error('[chat] user_input_resolved emit failed', emitErr);
+  }
+}
+
 export function markUserInputResolvedInReplay(
   activeAdapters: Map<string, ActiveAdapter>,
   inputRequestId: string,
   response: UserInputResponse | null,
-): void {
+): boolean {
+  let found = false;
   for (const active of activeAdapters.values()) {
     const events = active.replay.events;
+    let foundHere = false;
     for (let i = 0; i < events.length; i++) {
       const current = events[i];
       if (!current || current.type !== 'user_input_request') continue;
@@ -388,8 +431,14 @@ export function markUserInputResolvedInReplay(
       // but mutating shared state that other code holds a reference to is how
       // the next reader of this buffer gets surprised.
       events[i] = { ...current, resolved: true, response };
+      foundHere = true;
+    }
+    if (foundHere) {
+      found = true;
+      emitUserInputResolved(active, inputRequestId);
     }
   }
+  return found;
 }
 
 /**
@@ -462,6 +511,16 @@ export async function abortAllTurns(
 export type ChildCascadeReason = 'parent-idle' | 'parent-timeout';
 
 /**
+ * Why this turn was aborted, when not by a Stop in its own thread — written to
+ * the registry entry BEFORE `adapter.abort()` (M05 `1nd7lrpy`): the library's
+ * abort carries no cause. 2.1.193 (M46 `auumb53o`): `caller-abort` — the
+ * conscious abort of the turn that delegated this one reached it through the
+ * caller's signal; the source of the abort, not the exception class, tells the
+ * paths apart.
+ */
+export type TurnAbortReason = ChildCascadeReason | 'caller-abort';
+
+/**
  * A CONSCIOUS abort cascades to children (0.1.69 Transagents): abort every
  * active turn whose `parentThreadId` is the aborted thread — a bubble cannot
  * outlive a deliberate stop of its parent — transitively, since children can
@@ -485,6 +544,31 @@ export function abortChildTurns(
       abortChildTurns(activeAdapters, pendingInputs, tid, reason);
     }
   }
+}
+
+/**
+ * The conscious stop of the turn running in `threadId` (M05 `abort_turn`, M46
+ * `hpts6yqk`) — one sequence shared by `POST /api/chat/abort/:threadId` and
+ * `DELETE /api/threads/:id`: cancel the turn's open questions, abort its
+ * adapter (whose `turnAbort` signal reaches a turn it delegated), cascade to
+ * child turns, then clear the thread's queue and broadcast `queue_cleared`, so
+ * no queued message is dispatched after the stop. Returns `null` when nothing
+ * runs under the id.
+ */
+export function stopThreadTurn(
+  activeAdapters: Map<string, ActiveAdapter>,
+  pendingInputs: Map<string, PendingInput>,
+  chatService: { clearQueued(threadId: string): string[] },
+  threadId: string,
+): { clearedTexts: string[] } | null {
+  const active = activeAdapters.get(threadId);
+  if (!active) return null;
+  cancelPendingForRequest(pendingInputs, active.requestId, activeAdapters);
+  active.adapter.abort();
+  abortChildTurns(activeAdapters, pendingInputs, threadId);
+  const clearedTexts = chatService.clearQueued(threadId);
+  if (clearedTexts.length > 0) active.emit({ type: 'queue_cleared', texts: clearedTexts });
+  return { clearedTexts };
 }
 
 export function cancelPendingForRequest(
@@ -606,6 +690,49 @@ export interface AgentTurnInput {
    * and run turn" passes it. A workflow sub-thread has them off regardless.
    */
   disableBackgroundTasks?: boolean;
+  /**
+   * M05 (`8yf0ktv2`): the turn's first message is already in the thread — the
+   * delivery of a dispatch message wrote its `user` row (origin `dispatch`) in
+   * one transaction with the delivery journal. The turn writes no `user` row of
+   * its own and appends no held dispatch message. Only the server function
+   * "open thread and run turn" passes it.
+   */
+  userMessagePersisted?: boolean;
+  /**
+   * 2.1.193 (M46 `tr4ndisp`, `oyrhae1t`): the abort signal of the CALLING turn
+   * of a delegated turn. A conscious abort of the caller aborts this turn too —
+   * in the current and in another project, where no parent row links the two.
+   * A disconnect of the caller does not fire it. Absent = no caller.
+   */
+  abortSignal?: AbortSignal;
+}
+
+/**
+ * M05 (`c82l2zuv`, `h7z5ejrq`): writes the `user` row of a turn. A row of
+ * origin `human` takes the dispatch messages held after the wake limit and
+ * carries them appended — in one transaction with the row, so a held message is
+ * never marked delivered without the row that carries it. Returns the text the
+ * row carries (the agent's prompt). A hand-built chat service without the
+ * method (tests) gets a plain row.
+ */
+function addTurnUserMessage(
+  chat: AgentTurnDeps['chatService'],
+  threadId: string,
+  text: string,
+  annotations: unknown,
+  planMode: boolean,
+  origin: 'human' | 'dispatch',
+): string {
+  if (typeof chat.addUserMessageTakingHeld === 'function') {
+    return chat.addUserMessageTakingHeld(threadId, text, annotations, planMode, origin).text;
+  }
+  const content = JSON.stringify(annotations === undefined ? { text } : { text, annotations });
+  if (origin === 'dispatch') {
+    chat.addMessage(threadId, 'user', content, null, null, null, planMode, 'complete', 'dispatch');
+  } else {
+    chat.addMessage(threadId, 'user', content, null, null, null, planMode);
+  }
+  return text;
 }
 
 export interface AgentTurnResult {
@@ -716,14 +843,21 @@ export async function runAgentTurn(
   // dispatch). It scopes both the replay buffer and the client's turn clock;
   // RAM only (lives on `replay.turnStart`), no DB column.
   const turnStartIso = new Date().toISOString();
-  const turnStart: TurnEvent = {
+  // 2.1.193 (M53 `yekka16t`, `gen9181n`): `origin` — the origin of the `user`
+  // row this turn opens. A wake turn (`userMessagePersisted`) runs on the
+  // dispatch message its delivery already wrote (origin `dispatch`); every
+  // other turn writes a `human` row. A tab that joins the turn (joinStream,
+  // replay) renders a dispatch message as the "Run update" bar at once.
+  const turnStartOrigin: 'human' | 'dispatch' = input.userMessagePersisted ? 'dispatch' : 'human';
+  const turnStart = {
     type: 'turn_start',
     userMessageId: nanoid(12),
     assistantMessageId: nanoid(12),
     prompt,
     timestamp: turnStartIso,
     turnStartedAt: turnStartIso,
-  };
+    origin: turnStartOrigin,
+  } as TurnEvent;
   const replay: TurnReplay = { turnStart, events: [], bytes: 0 };
 
   // Zdarzenia istotne dla reducera (replay buduje stan bieżącej tury u joinera).
@@ -1108,6 +1242,8 @@ export async function runAgentTurn(
         return new AgentTurnError('IDLE_TIMEOUT', 'Parent turn went idle — this turn was stopped with it');
       case 'parent-timeout':
         return new AgentTurnError('TIMEOUT', 'Parent turn timed out — this turn was stopped with it');
+      case 'caller-abort':
+        return new AgentTurnError('ABORTED', 'The calling turn was aborted — this delegated turn was stopped with it');
       default:
         return new AgentTurnError('ABORTED', 'Aborted by user');
     }
@@ -1126,6 +1262,29 @@ export async function runAgentTurn(
       parentThreadId: thread.parentThreadId,
       sessionId: thread.lastSessionId,
     });
+    // 2.1.193 (M46 `tr4ndisp`): the caller's conscious abort reaches a delegated
+    // turn through its signal — the delegated thread has no parent row the
+    // cascade could follow, and may lie in another project's registry.
+    if (input.abortSignal) {
+      const callerSignal = input.abortSignal;
+      const onCallerAbort = () => {
+        const entry = deps.activeAdapters.get(thread.id);
+        if (entry?.adapter !== adapter) return;
+        // M05 `1nd7lrpy`: the reason goes to the entry before the abort.
+        entry.cascadeReason = 'caller-abort';
+        cancelPendingForRequest(deps.pendingInputs, requestId, deps.activeAdapters);
+        adapter.abort();
+      };
+      if (callerSignal.aborted) onCallerAbort();
+      else {
+        callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+        turnAbort.signal.addEventListener(
+          'abort',
+          () => callerSignal.removeEventListener('abort', onCallerAbort),
+          { once: true },
+        );
+      }
+    }
     // M05 (`h0bp59vl`): the registry entry was added — the turn started. A child
     // thread announces nothing (the service checks). Never fatal to the turn.
     try {
@@ -1135,15 +1294,11 @@ export async function runAgentTurn(
     }
     emit({ type: 'connected', requestId, threadId: thread.id });
 
-    deps.chatService.addMessage(
-      thread.id,
-      'user',
-      JSON.stringify({ text: prompt, annotations }),
-      null,
-      null,
-      null,
-      planMode,
-    );
+    // M05 (`c82l2zuv`): a turn of a person appends the dispatch messages held
+    // after the wake limit; its `human` row resets the wake counter.
+    const agentPrompt = input.userMessagePersisted
+      ? prompt
+      : addTurnUserMessage(deps.chatService, thread.id, prompt, annotations, planMode, 'human');
     if (!thread.title) {
       const title = prompt.slice(0, 60) + (prompt.length > 60 ? '...' : '');
       deps.chatService.updateTitle(thread.id, title || '(annotations only)');
@@ -1343,6 +1498,7 @@ export async function runAgentTurn(
     // `assembleTurnMcpServers` makes (row names it, owner's condition holds, M46 `exchr4q9`).
     const transagentDispatcher = turnServerNames(ctx, {
       parentThreadId: thread.parentThreadId ?? null,
+      delegatedBy: thread.delegatedBy ?? null,
       capabilities: deps.capabilities,
     }).has(
       TRANSAGENT_TOOLS_SERVER,
@@ -1351,8 +1507,13 @@ export async function runAgentTurn(
           model: input.model,
           architectureConfig: input.architectureConfig,
           takeToolUseId: takeTransagentToolUse,
-          runTurn: (childInput) => runAgentTurn(deps, childInput),
-          interactive: input.onUserInput != null && input.headless !== true,
+          // 2.1.193 (M46 `tr4ndisp`): the delegated turn runs on the deps of the
+          // project its thread lies in — this one, or the released target.
+          runTurn: (turnDeps, childInput) => runAgentTurn(turnDeps, childInput),
+          // 2.1.193: a conscious abort of this turn aborts the delegated one.
+          abortSignal: turnAbort.signal,
+          // A headless caller has nobody to answer its delegated turn's questions.
+          callerHeadless: input.headless === true,
         })
       : null;
     /**
@@ -1798,6 +1959,10 @@ export async function runAgentTurn(
                 // 2.1.18 (M10/M44) — and M10's `list_plans`, the plan set a banka's `planPath` comes from.
                 plans: deps.planService,
                 projectId: deps.projectId ?? null,
+                // 2.1.193 (M46 `qq84x14h`): `project` is declared only with `cross-project-transagent`;
+                // `contextType` is the enum of the values open to delegation here.
+                crossProjectTransagent: deps.capabilities ? deps.capabilities.has(CROSS_PROJECT_TRANSAGENT) : false,
+                contextTypes: admittedTransagentContextTypes(deps.contextTypes),
               })
             : null,
         // 2.1.9 (M52 `hdkx97wq`) spec-skill-tools: `update_skill_file`, for a value whose row names it.
@@ -1824,6 +1989,9 @@ export async function runAgentTurn(
           deps.workflowTools && workflowStepPin
             ? deps.workflowTools.build({ threadId: thread.id, pin: workflowStepPin })
             : null,
+        // 2.1.193 (M66 `8icfbtzp`) dispatch-tools: top-level, undelegated, with `workflow-dispatch`
+        // (its owner's condition), for a value whose row names it; the thread is the dispatcher.
+        [DISPATCH_TOOLS_SERVER]: () => (deps.dispatchTools ? deps.dispatchTools.build(thread.id) : null),
         // 0.2.13 workspace-tools — base set. Absent only in hand-rolled rigs without a workspace.
         'workspace-tools': () =>
           deps.listWorkspaceProjects ? buildWorkspaceToolsServer(deps.listWorkspaceProjects) : null,
@@ -1839,7 +2007,13 @@ export async function runAgentTurn(
        */
       return assembleTurnMcpServers({
         row: ctx,
-        turn: { parentThreadId: thread.parentThreadId ?? null, capabilities: deps.capabilities, peerTurn, workflowStep: workflowStepPin !== null },
+        turn: {
+          parentThreadId: thread.parentThreadId ?? null,
+          delegatedBy: thread.delegatedBy ?? null,
+          capabilities: deps.capabilities,
+          peerTurn,
+          workflowStep: workflowStepPin !== null,
+        },
         buildPool: (include) => deps.pluginHost.buildMcpServers({ strict: true, include }),
         handlerServers,
         pluginServerNames,
@@ -2258,8 +2432,11 @@ export async function runAgentTurn(
             const taskId = event.subagentTaskId ?? null;
             if (taskId) flushSubBuf(taskId);
             else flushMainBuf();
-            // 0.1.69 Transagents: feed the dispatcher the real tool_use id so the
-            // child stores it as spawned_by_tool_use_id (F5 reconstruction key).
+            // Transagents: feed the dispatcher the real tool_use id. Since 2.1.193
+            // the delegated thread is linked to its caller by `delegated_by`
+            // (written when runTransagent founds it), not by this id; the id
+            // only ties the caller-stream render hints (`transagent_started` /
+            // `transagent_completed`) to this `runTransagent` tool_use.
             if (event.toolName === TRANSAGENT_TOOL_FULL_NAME && event.toolUseId) {
               pushTransagentToolUse(event.toolUseId);
             }
@@ -2509,7 +2686,7 @@ export async function runAgentTurn(
 
     const toAgentPrompt = (p: string): string =>
       input.agentPromptNote ? `${p}\n\n${input.agentPromptNote}` : p;
-    await consume(toAgentPrompt(prompt));
+    await consume(toAgentPrompt(agentPrompt));
 
     // After-turn merged dispatch: whatever piled up in the queue while the turn
     // ran (push declined, or a non-streaming architecture) is delivered now as a
@@ -2518,29 +2695,36 @@ export async function runAgentTurn(
     let batch = deps.chatService.popAllQueued(thread.id);
     while (batch.length > 0) {
       emit({ type: 'queue_updated', queued: [] });
-      const merged = batch.map((b) => b.prompt).join('\n\n---\n\n');
+      // M05 (`h7z5ejrq`): a merged continuation with at least one entry of a
+      // person is `human` — it carries a person's message, so it also takes the
+      // held dispatch messages (`c82l2zuv`); one of dispatch messages only is `dispatch`.
+      const mergedOrigin = batch.some((b) => b.origin !== 'dispatch') ? 'human' : 'dispatch';
       // Persist the merged user message and re-seed the replay so a late joiner
       // sees the current turn (not the original prompt).
-      deps.chatService.addMessage(
+      const merged = addTurnUserMessage(
+        deps.chatService,
         thread.id,
-        'user',
-        JSON.stringify({ text: merged }),
-        null,
-        null,
-        null,
+        batch.map((b) => b.prompt).join('\n\n---\n\n'),
+        undefined,
         planMode,
+        mergedOrigin,
       );
       // A merged dispatch is the only reset: new ids, and `turnStartedAt`
       // restarts the turn clock together with the replay buffer below.
       const mergedIso = new Date().toISOString();
-      const mergedTurnStart: TurnEvent = {
+      // 2.1.193 (M53 `yekka16t`, `gen9181n`): `origin` — the origin of the
+      // `user` row this `turn_start` opens, so a tab that has the thread open
+      // renders a dispatch message as the "Run update" bar live, without a
+      // reload (the history carries it for a reload).
+      const mergedTurnStart = {
         type: 'turn_start',
         userMessageId: nanoid(12),
         assistantMessageId: nanoid(12),
         prompt: merged,
         timestamp: mergedIso,
         turnStartedAt: mergedIso,
-      };
+        origin: mergedOrigin,
+      } as TurnEvent;
       replay.turnStart = mergedTurnStart;
       replay.events = [];
       replayToolNames.clear();

@@ -23,9 +23,16 @@ import { errorHandler } from './errors.js';
  * among them), `404` for the `*_NOT_FOUND` codes,
  * `409` for `RUN_GIT_BUSY` and `RUN_PUBLISH_FAILED` (a rejected push of the
  * current branch), `500` for `RUN_INTERNAL` and the host's errors. 2.1.129:
- * `422` for `WORKFLOW_NOT_RELEASED`, `WORKFLOW_DESCRIPTION_INVALID` and
- * `WORKFLOW_UNAVAILABLE` (the local start's reasons), `409` for
+ * `422` for `WORKFLOW_NOT_RELEASED` and `WORKFLOW_DESCRIPTION_INVALID` (the
+ * local start's reasons), `409` for
  * `RELEASE_CONTENT_UNAVAILABLE` and `RUN_WORKFLOW_RELEASE_NOT_PUSHED`.
+ * 2.1.193: the route takes the continuation too, so the statuses are the
+ * record's for both: `409` for `RUN_NO_HOST`, the parent's refusals
+ * (`RUN_PARENT_WITHOUT_RESULT`, `_SUPERSEDED`, `_RECIPE_MODIFIED`,
+ * `_ARTIFACT_MISSING`), `ANSWER_REQUIRED`, `ANSWER_NOT_EXPECTED`,
+ * `WORKFLOW_DONE`, `RUN_HOST_NOT_CONNECTED`, `RUN_HOST_WITHOUT_CONTINUATION`
+ * and `RUN_C4S_VERSION_INCOMPATIBLE`; `500` for `RUN_RECORD_UNREADABLE` and
+ * `RUN_HOST_WITHOUT_RUNS`.
  */
 export const RUN_REMOTE_REST_STATUS: Record<RunRemoteErrorCode, 400 | 404 | 409 | 422 | 500> = {
   GIT_UNAVAILABLE: 400,
@@ -33,30 +40,30 @@ export const RUN_REMOTE_REST_STATUS: Record<RunRemoteErrorCode, 400 | 404 | 409 
   RUN_WORKSPACE_WITHOUT_HOME: 400,
   RUN_PROJECT_OUTSIDE_HOME: 400,
   RUN_PROJECT_NOT_FOUND: 404,
-  RUN_NO_HOST: 400,
+  RUN_NO_HOST: 409,
   RUN_HOST_REQUIRED: 400,
   RUN_HOST_NOT_FOUND: 404,
-  RUN_HOST_NOT_CONNECTED: 400,
-  RUN_HOST_WITHOUT_RUNS: 400,
-  RUN_HOST_WITHOUT_CONTINUATION: 400,
+  RUN_HOST_NOT_CONNECTED: 409,
+  RUN_HOST_WITHOUT_RUNS: 500,
+  RUN_HOST_WITHOUT_CONTINUATION: 409,
   RUN_PARENT_NOT_FOUND: 404,
-  RUN_PARENT_WITHOUT_RESULT: 400,
-  RUN_PARENT_RECIPE_MODIFIED: 400,
-  RUN_PARENT_SUPERSEDED: 400,
-  RUN_PARENT_ARTIFACT_MISSING: 400,
-  RUN_RECORD_UNREADABLE: 400,
-  // 2.1.149 (`yckf19t3`): continuation-only codes — the project route refuses `fromRunId` with
-  // INVALID_ARGS first; the statuses follow the continuation route (`409`) and the engine (`422`).
+  // 2.1.193 (`a7zq1uuk`): the agent's channel only — the REST route never refuses with it.
+  RUN_NOT_DISPATCHED: 409,
+  // 2.1.193 (endpoint `post-api-runs`): the continuation's statuses on the one route of the channel.
+  RUN_PARENT_WITHOUT_RESULT: 409,
+  RUN_PARENT_RECIPE_MODIFIED: 409,
+  RUN_PARENT_SUPERSEDED: 409,
+  RUN_PARENT_ARTIFACT_MISSING: 409,
+  RUN_RECORD_UNREADABLE: 500,
   ANSWER_REQUIRED: 409,
-  ANSWER_NOT_EXPECTED: 422,
+  ANSWER_NOT_EXPECTED: 409,
   WORKFLOW_DONE: 409,
   WORKFLOW_INPUT_INVALID: 400,
   WORKFLOW_NOT_RELEASED: 422,
   RELEASE_CONTENT_UNAVAILABLE: 409,
   WORKFLOW_DESCRIPTION_INVALID: 422,
-  WORKFLOW_UNAVAILABLE: 422,
   RUN_WORKFLOW_RELEASE_NOT_PUSHED: 409,
-  RUN_C4S_VERSION_INCOMPATIBLE: 400,
+  RUN_C4S_VERSION_INCOMPATIBLE: 409,
   INVALID_ARGS: 400,
   RUN_NO_UPSTREAM: 400,
   RUN_PUBLISH_FAILED: 409,
@@ -88,6 +95,8 @@ export const RUN_CANCEL_REST_STATUS: Record<RunReadErrorCode, 400 | 404 | 409 | 
   RUN_HOST_WITHOUT_RUNS: 500,
   // 2.1.116: a code of `get-run` only — `cancel_run` never refuses with it; kept for the shared type.
   RUN_RECORD_UNREADABLE: 500,
+  // 2.1.193: a row code of `list_runs` only — `cancel_run` keeps the blocking fetch and never refuses with it.
+  RUN_RECORD_PENDING: 500,
 };
 
 /** A refusal of the request's shape, before the operation runs. */
@@ -113,13 +122,36 @@ export function parseRemoteRunRequest(body: unknown): RemoteRunRequest {
   const extra = Object.keys(b).filter((k) => !allowed.has(k));
   if (extra.length > 0) {
     throw new InvalidRemoteRunRequest(
-      `POST /api/runs orders a first Remote Run of a workflow with its artifact — field(s) ${extra.map((k) => `\`${k}\``).join(', ')} not accepted`,
+      `POST /api/runs orders a Remote Run of a workflow with its artifact, or continues one with \`fromRunId\` — field(s) ${extra.map((k) => `\`${k}\``).join(', ')} not accepted`,
     );
   }
-  for (const field of ['workflow', 'artifact', 'host'] as const) {
-    if (typeof b[field] !== 'string' || (b[field] as string).trim() === '') {
-      throw new InvalidRemoteRunRequest(`\`${field}\` must be a non-empty string`);
+  // 2.1.193 (dto `remote-run-request`): a first order or a continuation — never both.
+  const continuation = b.fromRunId !== undefined;
+  if (continuation) {
+    if (typeof b.fromRunId !== 'string' || b.fromRunId.trim() === '') {
+      throw new InvalidRemoteRunRequest('`fromRunId` must be a non-empty string');
     }
+    const firstOrderFields = (['workflow', 'artifact', 'settings', 'new'] as const).filter((k) => b[k] !== undefined);
+    if (firstOrderFields.length > 0) {
+      throw new InvalidRemoteRunRequest(
+        `\`fromRunId\` takes the workflow, the artifact and the settings from the parent — not together with ${firstOrderFields.map((k) => `\`${k}\``).join(', ')}`,
+      );
+    }
+    if (b.instruction !== undefined && typeof b.instruction !== 'string') {
+      throw new InvalidRemoteRunRequest('`instruction` must be a string');
+    }
+  } else {
+    if (b.instruction !== undefined) {
+      throw new InvalidRemoteRunRequest('`instruction` is only for a continuation — pass it with `fromRunId`');
+    }
+    for (const field of ['workflow', 'artifact'] as const) {
+      if (typeof b[field] !== 'string' || (b[field] as string).trim() === '') {
+        throw new InvalidRemoteRunRequest(`\`${field}\` must be a non-empty string`);
+      }
+    }
+  }
+  if (b.host !== undefined && (typeof b.host !== 'string' || b.host.trim() === '')) {
+    throw new InvalidRemoteRunRequest('`host` must be a non-empty string');
   }
   if (b.timeoutMinutes !== undefined && (typeof b.timeoutMinutes !== 'number' || !Number.isFinite(b.timeoutMinutes))) {
     throw new InvalidRemoteRunRequest('`timeoutMinutes` must be a number');
@@ -136,11 +168,19 @@ export function parseRemoteRunRequest(body: unknown): RemoteRunRequest {
   ) {
     throw new InvalidRemoteRunRequest('`settings` must be an object of setting key to string value');
   }
+  if (continuation) {
+    return {
+      fromRunId: b.fromRunId as string,
+      ...(b.instruction !== undefined ? { instruction: b.instruction as string } : {}),
+      ...(b.host !== undefined ? { host: b.host as string } : {}),
+      ...(b.timeoutMinutes !== undefined ? { timeoutMinutes: b.timeoutMinutes as number } : {}),
+    };
+  }
   return {
     workflow: b.workflow as string,
     artifact: b.artifact as string,
     ...(b.settings !== undefined ? { settings: { ...(b.settings as Record<string, string>) } } : {}),
-    host: b.host as string,
+    ...(b.host !== undefined ? { host: b.host as string } : {}),
     ...(b.timeoutMinutes !== undefined ? { timeoutMinutes: b.timeoutMinutes as number } : {}),
     ...(b.new !== undefined ? { new: b.new as boolean } : {}),
   };
@@ -180,9 +220,10 @@ function isProjectRemoteRun(projectId: string, read: RunReadDeps, runId: string)
  * error left it unconfirmed (`unconfirmed: true`); the route does not wait for
  * the Run. A refusal carries the operation's code in the envelope, with the
  * status of {@link RUN_REMOTE_REST_STATUS}; a body outside `RemoteRunRequest`
- * (malformed JSON included) is `400 INVALID_ARGS`. 2.1.111: only a FIRST order
- * — a continuation (`fromRunId`) goes through the agent's channel alone and is
- * refused here with `INVALID_ARGS`, as any field outside `RemoteRunRequest`.
+ * (malformed JSON included) is `400 INVALID_ARGS`. 2.1.193 (M55 `7afo6tc0`):
+ * the one route of the REST channel — a first order (the start window,
+ * `c4s run-remote`) or a continuation (`fromRunId`, the windows of the Remote
+ * Runs screens, `c4s run-remote --from-run`), with `host` optional on both.
  * The state of a brief Run is read from the workflow-runs list with its Runs
  * (`get-api-workflow-runs`), not from the implementation list.
  *
@@ -242,8 +283,10 @@ export function runsRouter(
       return next(err);
     }
     try {
-      // The route's project is the Remote Run's project; the window has no thread.
-      const result = await runRemote(resolveDeps(), { ...request, threadId: null });
+      // The route's project is the Remote Run's project (and, 2.1.193, the project a parent must
+      // belong to); the REST channel has no thread — a continuation inherits the parent's (`a7zq1uuk`),
+      // and an answer goes with `--answered-by user` (`1ebjftvg`).
+      const result = await runRemote(resolveDeps(), { ...request, threadId: null, channel: 'rest' });
       const data: RunStartedResponse = {
         runId: result.runId,
         host: result.host,

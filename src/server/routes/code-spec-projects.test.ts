@@ -468,10 +468,27 @@ describe('M57 L20 — the capability set handed to M64 (2.1.93, `y7od19e7`)', ()
     const types = hostProjectTypeRegistry();
     // 2.1.121: `briefs` moved from Specification (M58) to Codebase (M61).
     // 2.1.176 (M10 `sr593wes`): + `plans`.
-    expect([...types.capabilitiesOfCopy(undefined)!].sort()).toEqual(['entities', 'multi-root', 'pages', 'plans']);
-    expect([...types.capabilitiesOfCopy('spec')!].sort()).toEqual(['entities', 'multi-root', 'pages', 'plans']);
+    // 2.1.193: Spec carries no `workflow-dispatch` (M55 `ac-watek-chat-najwyzszego-poziomu-projek`).
+    expect([...types.capabilitiesOfCopy(undefined)!].sort()).toEqual([
+      'entities',
+      'multi-root',
+      'pages',
+      'plans',
+    ]);
+    expect([...types.capabilitiesOfCopy('spec')!].sort()).toEqual([
+      'entities',
+      'multi-root',
+      'pages',
+      'plans',
+    ]);
     // 2.1.103 (M61 `ed29txvc`): `code-write` (M65) next to `code-root`.
-    expect([...types.capabilitiesOfCopy('codebase')!]).toEqual(['code-root', 'code-write', 'briefs', 'multi-root']);
+    expect([...types.capabilitiesOfCopy('codebase')!]).toEqual([
+      'code-root',
+      'code-write',
+      'briefs',
+      'multi-root',
+      'workflow-dispatch',
+    ]);
     expect(types.capabilitiesOfCopy('skill')!.has('briefs')).toBe(false);
     expect(types.capabilitiesOfCopy('not-a-type')).toBeNull();
   });

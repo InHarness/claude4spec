@@ -38,6 +38,9 @@ import { ThreadStatusIcon, shellThreadRowStatus } from './ThreadStatusIcon.js';
 import { groupThreadsByDate, type ThreadArtifactKind } from './threadListGroups.js';
 import { formatRelative } from '../lib/server-time.js';
 import { THREAD_CHANGED_EVENT, type ThreadChangedDetail } from './useThreadList.js';
+import { DelegatedByLabel } from './DelegatedBy.js';
+import { threadFromLocation } from './projectRoutes.js';
+import { RunUpdateBar } from './RunUpdateBar.js';
 
 const NEW_THREAD_DRAFT_KEY = '__new__';
 
@@ -138,6 +141,21 @@ export function ChatOverlay() {
   const thinking: ChatThinking | null = storeThinking ?? chatConfig?.defaultEffort ?? null;
 
   const navigate = useNavigate();
+
+  // M46 `l9e7uepe`: a delegated thread of another project opens in a new tab
+  // under that project's prefix with `?thread=<id>` — open it once, then drop
+  // the parameter so a reload keeps the store's own choice.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const fromLink = threadFromLocation(window.location.search);
+    if (!fromLink) return;
+    setChatThreadId(fromLink);
+    setChatOpen(true);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('thread');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<ChatInputEditorHandle>(null);
@@ -222,6 +240,7 @@ export function ChatOverlay() {
     currentTodoItems,
     userPlanModes,
     userAnnotations,
+    userOrigins,
     queuedMessages,
     queueMessage,
     cancelQueued,
@@ -804,6 +823,16 @@ export function ChatOverlay() {
             <span className="text-[12.5px] font-medium truncate flex-1" style={{ color: 'var(--c-ink)' }}>
               {activeTitle}
             </span>
+            {/* M53 (`wraq0g4h`): a delegated thread is a plain conversation; its
+                header names the delegator — a link to the caller's thread here, a
+                new tab in another project, „wątek usunięty” when it is gone. */}
+            {activeThread?.delegatedBy && (
+              <DelegatedByLabel
+                marker={activeThread.delegatedBy}
+                onOpenThread={(id) => setChatThreadId(id)}
+                className="shrink-0 max-w-[45%] truncate text-[10.5px]"
+              />
+            )}
           </div>
           <UsageBadge
             usage={usage}
@@ -890,6 +919,19 @@ export function ChatOverlay() {
                   const thisIdx = isUser ? userIdx++ : -1;
                   const msgPlanMode = isUser ? userPlanModes[thisIdx] ?? false : false;
                   const msgAnnotations = isUser ? userAnnotations[thisIdx] : undefined;
+                  // 2.1.193 (M53 `yekka16t`, `gen9181n`): a dispatch message (origin `dispatch`)
+                  // renders as the "Run update" bar; the origin comes with the history, so
+                  // the bar stays after a reload.
+                  if (isUser && userOrigins?.[thisIdx] === 'dispatch') {
+                    const text = msg.blocks
+                      .map((b) => ((b as { type?: string }).type === 'text' ? String((b as { text?: unknown }).text ?? '') : ''))
+                      .join('');
+                    return (
+                      <div key={msg.id} data-chat-message-id={msg.id}>
+                        <RunUpdateBar text={text} />
+                      </div>
+                    );
+                  }
                   return (
                     <div key={msg.id} data-chat-message-id={msg.id}>
                       {msg.blocks.map((block, i) => (
@@ -1516,6 +1558,14 @@ function ThreadListRow({
               <span data-thread-row-patch-path="" className="truncate" title={t.patchPath} style={{ color: 'var(--c-muted)' }}>
                 {planFileName(t.patchPath)}
               </span>
+            </>
+          )}
+          {t.delegatedBy && (
+            <>
+              <span>·</span>
+              {/* M53 (`d9gykwf8`): a delegated thread names its delegator, muted;
+                  „wątek usunięty” once the caller is gone. Not a link — the row is. */}
+              <DelegatedByLabel marker={t.delegatedBy} className="truncate" />
             </>
           )}
         </div>

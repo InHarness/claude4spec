@@ -76,14 +76,14 @@ describe('top-level threads of both kinds (M05)', () => {
     for (const r of chat.listThreads(100, 0)) expect(r.parentThreadId).toBeNull();
   });
 
-  it('[ac:ac-watek-dziecko-transagenta-chat-thread-z] no child of either kind reaches a plan count, the last or the oldest thread of a plan, or the plan listing', () => {
+  it('no child of either kind reaches a plan count, the last or the oldest thread of a plan, or the plan listing', () => {
     expect(chat.threadCountForPlan('p.md')).toBe(1);
     expect(chat.findLastThreadIdForPlan('p.md')).toBe(agent);
     expect(chat.findOldestThreadIdForPlan('p.md')).toBe(agent);
     expect(chat.listThreadsByArtifact({ threadColumn: 'plan_path', path: 'p.md' }).map((r) => r.id)).toEqual([agent]);
   });
 
-  it('[ac:ac-watek-dziecko-transagenta-chat-thread-z] a plan carried only by children has no last thread and a zero count', () => {
+  it('a plan carried only by children has no last thread and a zero count', () => {
     chat.deleteThread(agent);
     chat.createThread('builder 2', {
       contextType: 'chat',
@@ -96,7 +96,7 @@ describe('top-level threads of both kinds (M05)', () => {
     expect(chat.listThreadsByArtifact({ threadColumn: 'plan_path', path: 'only-children.md' })).toEqual([]);
   });
 
-  it('[ac:ac-watek-dziecko-transagenta-chat-thread-z] brief and patch counters and listings skip children of both kinds', () => {
+  it('brief and patch counters and listings skip children of both kinds', () => {
     const brief = chat.createThread('brief', { contextType: 'codebase_chat', briefPath: 'v1.md' }).id;
     chat.createThread('brief banka', { contextType: 'codebase_chat', briefPath: 'v1.md', parentThreadId: agent, spawnedByToolUseId: 'tu_2' });
     chat.createThread('brief step', {

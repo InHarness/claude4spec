@@ -24,6 +24,7 @@ import {
   projectReleasePresence,
   projectReleaseShow,
 } from '../mcp/release-tools/projection.js';
+import { ENTITY_VIEW_VALUES, type EntityView } from '../mcp/release-tools/types.js';
 import type {
   EntityTypeFilter,
   IncludeFilter,
@@ -94,6 +95,12 @@ export interface ReleaseDiffParams {
   offset?: number;
   sectionOffset?: number;
   sectionLimit?: number;
+  /**
+   * 2.1.193 (M17 `t7d0uj8j`) — `changes` (default): an `update` as `hunks`;
+   * `full`: as both full states. Any other value is `VALIDATION`, also with
+   * `summaryOnly: true`, which then ignores it.
+   */
+  entityView?: EntityView;
 }
 
 export function releaseListOperation(
@@ -201,6 +208,7 @@ export async function releaseDiffOperation(
 ): Promise<MCPReleaseDiff> {
   const { limit, offset } = resolvePagination(params.limit, params.offset);
   const { sectionOffset, sectionLimit } = resolveSectionWindow(params.sectionOffset, params.sectionLimit);
+  const entityView = resolveEntityView(params.entityView);
   const summaryOnly = params.summaryOnly === true;
   const { entityTypes, slugs, roots, paths } = params;
   validateDiffFilters(
@@ -248,7 +256,24 @@ export async function releaseDiffOperation(
     singlePath: paths?.length === 1,
     sectionOffset,
     sectionLimit,
+    entityView,
   });
+}
+
+/**
+ * 2.1.193 (mcp-tool `release-tools-release-diff`) — `entityView` is checked
+ * like the windows: before the `summaryOnly` branch, which then ignores it, so
+ * a wrong value is a `VALIDATION` refusal in either mode.
+ */
+export function resolveEntityView(entityView: unknown): EntityView {
+  if (entityView === undefined) return 'changes';
+  if (typeof entityView === 'string' && (ENTITY_VIEW_VALUES as readonly string[]).includes(entityView)) {
+    return entityView as EntityView;
+  }
+  throw new DomainError(
+    'VALIDATION',
+    `entityView: unknown value '${String(entityView)}' — expected ${ENTITY_VIEW_VALUES.join(' or ')}, or omit it`,
+  );
 }
 
 /**

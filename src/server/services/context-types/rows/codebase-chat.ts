@@ -17,13 +17,16 @@
  *   child threads. 2.1.169: `workflow-tools` is, for the workflow nodes working in
  *   this value; its mount condition (a thread with `workflow_step_pin`) is its
  *   owner's (M66 `8icfbtzp`). In such a sub-thread the profile gate takes away
- *   `turn` and `peer` (M44 `3f5ej79s`), so `c4s-tools` gives no `ask` there, and
- *   background tasks are off as in every child thread.
+ *   `turn` only (M44 `3f5ej79s`, 2.1.193), so `c4s-tools` keeps `ask` there — the
+ *   row has the class `peer` and the server `c4s-tools` — and background tasks
+ *   are off as in every child thread.
  * - `Postura: niedostępna` — the agent changes no code; the brief and the plan
  *   come as artifact-proposals, not through plan mode.
  * - `Grupy wbudowane: delegation` — only to spawn `diff-explore`.
  * - `Klasy operacji: read, write, brief, peer`. A peer turn narrows them to the
  *   intersection with {`read`, `plan`, `brief`} (M44 `3f5ej79s`).
+ * - `Subagenci pluginów: nie przyjmuje` — the value runs a consultation, and a
+ *   value with `Wejście: konsultacja` rejects plugin subagents (M44 `8rnqx0vu`).
  * - `Zadania w tle: dozwolone` — the `diff-explore` fan-out of a brief with
  *   `origin`; a peer turn has them off beyond the row (M44).
  * - `Wiążący skill: —` — a code project has no writing style; `brief-authoring` is
@@ -52,6 +55,9 @@ export const CODEBASE_CHAT_ROW: ContextTypeRow = {
   builtinGroups: ['delegation'],
   operationClasses: ['read', 'write', 'brief', 'peer'],
   subagent: 'diff-explore',
+  // `Subagenci pluginów: nie przyjmuje` (M74 `t6h0l0p3`, 2.1.193) — a value with
+  // `Wejście: konsultacja` rejects them (M44 `8rnqx0vu`).
+  pluginSubagents: 'rejects',
   backgroundTasks: 'allowed',
   // `Reguły domenowe` — M74 `z88ybqlk`.
   interactionRules: INTERACTION_RULES.codebase_chat,

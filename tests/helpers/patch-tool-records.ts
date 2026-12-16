@@ -52,10 +52,8 @@ export const PATCH_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: "patch-tools",
     name: "get_patch",
     description:
-      "Read the patch this thread is anchored in — content, frontmatter and hash. This is the ONLY way to the patch's content: the system prompt carries the patch's path and frontmatter, never its body. `path` is optional here: omit it and the patch of the current thread is resolved for you; that is the normal call. For a long patch, or when a response comes back truncated, read it in windows with `range`.",
+      "Read the patch this thread is anchored in — content, frontmatter and hash. This is the ONLY way to the patch's content: the system prompt carries the patch's path and frontmatter, never its body. There is no `path` parameter: the tool is scoped to the patch of this thread and cannot reach another one. For a long patch, or when a response comes back truncated, read it in windows with `range`.",
     params: [
-      { name: "path", type: "string", required: false, description:
-          "Patch path relative to the patches directory. Omit to address the patch of the current thread." },
       { name: "range", type: "object", required: false, description:
           "Line window `{ start, end }`, 1-based and inclusive. Use it to read a long patch in parts or to fetch the rest after a truncated response. A `start` past the end of the file is refused with the file size." },
     ],
@@ -65,12 +63,10 @@ export const PATCH_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: "patch-tools",
     name: "mark_patch_applied",
     description:
-      "Mark this thread's patch as applied to the specification. Call it as the LAST step, after the patch's findings are in the spec — it declares \"what this patch reported is now folded into the spec\". It is a declaration, not a computed fact: nothing verifies it against the pages or the version history. Reverting the flag is a user action in the UI; from here the value is always true.",
+      "Mark this thread's patch as applied to the specification. Call it as the LAST step, after the patch's findings are in the spec — it declares \"what this patch reported is now folded into the spec\". It is a declaration, not a computed fact: nothing verifies it against the pages or the version history. There is no `path` parameter: the tool is scoped to the patch of this thread and cannot reach another one. Reverting the flag is a user action in the UI; from here the value is always true.",
     params: [
       { name: "applied", type: "boolean", required: true, description:
           "Only `true` is accepted from the agent channel. Passing `false` is refused — unset the flag in the UI instead." },
-      { name: "path", type: "string", required: false, description:
-          "Patch path relative to the patches directory. Omit to address the patch of the current thread." },
     ],
   },
 };

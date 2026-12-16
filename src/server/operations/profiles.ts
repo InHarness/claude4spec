@@ -276,8 +276,9 @@ export const KNOWN_PROFILES = Object.keys(PROFILES) as readonly ChatContextType[
  * Each row names the registry profile whose operation set the channel renders
  * for it. `patch` renders `chat`'s: inside the app the two differ only in the
  * prompt layer (the `<current_patch>` identity block and the type's domain
- * rules) and in bubble orchestration, and this channel has neither — no prompt
- * of ours, and no bubble-spawning operation in any profile. A profile that does
+ * rules) and in the orchestration of delegated turns, and this channel has
+ * neither — no prompt of ours, and no operation delegating a turn in a delegated
+ * thread in any profile (M12 `ecawzsbr`, 2.1.193). A profile that does
  * not differ by its operation set once the prompt pipeline is gone is not a
  * separate profile here.
  */

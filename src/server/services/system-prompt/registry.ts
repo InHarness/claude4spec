@@ -12,6 +12,7 @@ import { M48_PROMPT_BLOCKS } from './blocks/m48-own.js';
 import { M52_PROMPT_BLOCKS } from './blocks/m52-spec-skills.js';
 import { M55_PROMPT_BLOCKS } from './blocks/m55-runs.js';
 import { M57_PROMPT_BLOCKS } from './blocks/m57-project-types.js';
+import { M66_PROMPT_BLOCKS } from './blocks/m66-workflow-dispatch.js';
 import type { PromptBlock } from './types.js';
 
 /**
@@ -41,6 +42,7 @@ const DECLARATIONS: readonly (readonly PromptBlock[])[] = [
   M52_PROMPT_BLOCKS,
   M55_PROMPT_BLOCKS,
   M57_PROMPT_BLOCKS,
+  M66_PROMPT_BLOCKS,
 ];
 
 function index(declarations: readonly (readonly PromptBlock[])[]): ReadonlyMap<string, PromptBlock> {

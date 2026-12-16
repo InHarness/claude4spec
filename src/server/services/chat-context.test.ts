@@ -716,6 +716,9 @@ describe('subagentsFor (0.1.67)', () => {
     expect(prompt).toContain('`sectionOffset` / `sectionLimit`');
     expect(prompt).toContain('`roots`');
     expect(prompt).toContain('Nothing gets dumped to disk');
+    // 2.1.193: `entityView` is a window parameter too — the full states of one entity, narrowed
+    expect(prompt).toContain("call again with `entityView: 'full'` narrowed to it (`entityTypes: [<type>]` + `slugs: [<slug>]`)");
+    expect(prompt).toContain("`entityView: 'changes'`) as `hunks`");
     expect(prompt).not.toContain('release_list');
     expect(prompt).not.toMatch(/\brelease_diff\b/);
   });
@@ -757,11 +760,12 @@ describe('subagentsFor (0.1.67)', () => {
       name: 'layered-spec-scout',
       description: 'Read-only explorer of a specification organised as layered vertical slices.',
       promptBody: 'Orientation only; the host frame supplies the mechanics.',
-      contextTypes: ['chat', 'patch', 'pages_reader'],
+      // Not `pages_reader`: that row does not accept plugin subagents (M45 `uomqh1pu`).
+      contextTypes: ['chat', 'patch'],
       tools: ['mcp__reference-tools__get_sections', 'mcp__skill-tools__load_skill_file'],
       model: 'sonnet',
     };
-    for (const ct of ['chat', 'patch', 'pages_reader'] as const) {
+    for (const ct of ['chat', 'patch'] as const) {
       const subs = subagentsFor(ct, hostWith([contributed]), true);
       // Built-in FIRST, and both present — the order is the host's, not the pool's.
       expect(subs.map((s) => s.name), ct).toEqual(['spec-explore', 'layered-spec-scout']);
@@ -1002,7 +1006,7 @@ describe('subagentsFor — the built-in comes from the row (2.1.88)', () => {
     }
   });
 
-  it('[ac:ac-wklad-subagentowy-pluginu-ktorego-con] a plugin contribution naming a value with `Subagent: —` does not reach that value\'s turn', () => {
+  it('[ac:ac-wklad-subagentowy-pluginu-ktorego-con] a plugin contribution naming a value with `Subagenci pluginów: nie przyjmuje` does not reach that value\'s turn', () => {
     const scoped: PluginSubagentContribution = {
       name: 'scoped-explore',
       description: 'Scoped.',
@@ -1016,8 +1020,14 @@ describe('subagentsFor — the built-in comes from the row (2.1.88)', () => {
       // The value without a subagent gets neither half.
       const without = { ...CONTEXT_TYPE_REGISTRY.patch, subagent: null };
       expect(subagentsForRow(without, hostWith([scoped]), true)).toEqual([]);
-      // Every registry row with `Subagent: —` behaves alike, whatever its value.
-      for (const row of CONTEXT_TYPE_ROWS.filter((r) => r.subagent === null)) {
+      // A row that brings a subagent but rejects plugin subagents gets its built-in only.
+      const rejecting = { ...CONTEXT_TYPE_REGISTRY.patch, pluginSubagents: 'rejects' as const };
+      expect(subagentsForRow(rejecting, hostWith([scoped]), true).map((s) => s.name)).toEqual(['spec-explore']);
+      // Every registry row that rejects behaves alike, whatever its value — among them
+      // `pages_reader` and `codebase_chat`, which bring a built-in (M33 `k054k541`).
+      const rejectingRows = CONTEXT_TYPE_ROWS.filter((r) => r.pluginSubagents === 'rejects');
+      expect(rejectingRows.map((r) => r.value)).toEqual(expect.arrayContaining(['pages_reader', 'codebase_chat']));
+      for (const row of rejectingRows) {
         const named = { ...scoped, contextTypes: [row.value] } as PluginSubagentContribution;
         expect(subagentsForRow(row, hostWith([named]), true).map((s) => s.name), row.value).not.toContain('scoped-explore');
       }
@@ -1029,7 +1039,7 @@ describe('subagentsFor — the built-in comes from the row (2.1.88)', () => {
     }
   });
 
-  it('[ac:ac-pominiecie-wkladu-subagentowego-plugi] skipping a plugin contribution in a value with `Subagent: —` warns, naming the contribution', () => {
+  it('[ac:ac-pominiecie-wkladu-subagentowego-plugi] skipping a plugin contribution in a value with `Subagenci pluginów: nie przyjmuje` warns, naming the contribution', () => {
     const scoped: PluginSubagentContribution = {
       name: 'scoped-explore',
       description: 'Scoped.',
@@ -1040,10 +1050,14 @@ describe('subagentsFor — the built-in comes from the row (2.1.88)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     __resetSubagentWarnings();
     try {
-      const without = { ...CONTEXT_TYPE_REGISTRY.patch, subagent: null };
-      subagentsForRow(without, hostWith([scoped]), true);
+      const rejecting = { ...CONTEXT_TYPE_REGISTRY.patch, pluginSubagents: 'rejects' as const };
+      subagentsForRow(rejecting, hostWith([scoped]), true);
       const messages = warn.mock.calls.map((args) => String(args[0]));
-      expect(messages.some((m) => m.includes('"scoped-explore"') && m.includes('"patch"'))).toBe(true);
+      expect(
+        messages.some(
+          (m) => m.includes('"scoped-explore"') && m.includes('"patch"') && m.includes('does not accept plugin subagents'),
+        ),
+      ).toBe(true);
       // The value WITH a subagent takes it silently.
       warn.mockClear();
       __resetSubagentWarnings();
@@ -2072,7 +2086,8 @@ describe('buildSystemPrompt — the block table under frames it was not written 
     } as unknown as SystemPromptInput['currentPlan'];
     const out = build({ currentPlan: plan });
     expect(out).toContain(
-      '<current_plan path="p.md" version="6">\nThe plan\'s content is NOT in this prompt — read it with get_plan.\n</current_plan>',
+      '<current_plan path="p.md" version="6">\nThe plan\'s content is NOT in this prompt — read it with get_plan.\n' +
+        'This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.\n</current_plan>',
     );
     expect(out).not.toContain('unique-plan-body');
     expect(out).not.toContain('hash="abc123"');
@@ -2093,6 +2108,7 @@ describe('buildSystemPrompt — the block table under frames it was not written 
     expect(block).toBe(
       '<current_brief path="0-1-0-to-0-2-0.md" origin_spec="spec-a" origin_from="0.1.0" origin_to="0.2.0" roots="adr">\n' +
         "The brief's content is NOT in this prompt — read it with get_brief.\n" +
+        'This brief is your work order, not a source of truth: what the specification says is stated only by its released content.\n' +
         '</current_brief>',
     );
     expect(out).not.toContain('unique-brief-body');
@@ -2424,6 +2440,7 @@ describe('buildSystemPrompt — M10 <current_plan> (2.1.13)', () => {
     expect(block).toBe(
       '<current_plan path="migracja-kontraktow-wire.md" version="4">\n' +
         "The plan's content is NOT in this prompt — read it with get_plan.\n" +
+        'This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.\n' +
         '</current_plan>',
     );
     const keys = [...(/<current_plan\s([^>]*)>/.exec(block)?.[1] ?? '').matchAll(/([^\s=]+)="/g)].map(([, k]) => k);
@@ -2447,5 +2464,15 @@ describe('buildSystemPrompt — M10 <current_plan> (2.1.13)', () => {
     expect(none).not.toContain("The plan's content is NOT in this prompt");
     // Absent, not an empty marker: the prompt without a plan equals the one built without the field.
     expect(none).toBe(build({}));
+  });
+
+  it('[ac:ac-blok-current-plan-niesie-zdanie-ze-pl] the <current_plan> block says the plan is not a source of truth about how the system works', () => {
+    const out = build({ contextType: 'chat', currentPlan: pinned() });
+    const block = out.slice(out.indexOf('<current_plan '), out.indexOf('</current_plan>'));
+    expect(block).toContain(
+      'This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.',
+    );
+    // Without a pinned plan the sentence goes with the block.
+    expect(build({ currentPlan: null })).not.toContain('This plan is a working document');
   });
 });

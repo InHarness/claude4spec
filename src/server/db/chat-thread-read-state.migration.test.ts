@@ -168,9 +168,13 @@ describe('chat_thread read state (071)', () => {
       VERSION_074,
       // 2.1.176 (M05 `xk9dznb0`): 075 moves `ask` threads to `pages_reader`.
       '075_chat_thread_ask_to_pages_reader',
+      // M05 (`woc2expg`): 076 adds `delegated_by`; `t-child` has no tool-use id, so no row moves.
+      '076_chat_thread_delegated_by',
+      // M05 (`h7z5ejrq`): 077 adds message origin and the delivery journal.
+      '077_chat_dispatch_event',
     ]);
 
-    expect(columns(db, 'chat_thread').map((c) => c.name)).toEqual([...before, 'last_settled_at']);
+    expect(columns(db, 'chat_thread').map((c) => c.name)).toEqual([...before, 'last_settled_at', 'delegated_by']);
     expect(foreignKeys(db, 'chat_thread')).toEqual(fksBefore);
     expect(indexNames(db, 'chat_thread').sort()).toEqual([...indexesBefore, LISTED_AT_INDEX].sort());
     expect(db.prepare(`SELECT id, last_settled_at FROM chat_thread ORDER BY id`).all()).toEqual([

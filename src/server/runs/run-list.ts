@@ -15,8 +15,8 @@ import {
   storedShadowView,
   storeOutcome,
   viewOf,
-  type FetchedRepo,
   type RunReadDeps,
+  type RunReadErrorCode,
   type RunReadGit,
   type RunShadowView,
   type RunView,
@@ -58,8 +58,19 @@ import { getRunForListOverHttp } from './runner-runs-client.js';
  * - **No repository.** Without a detected repository, or with the
  *   non-blocking fetch `skipped`, the rows carry no `shadow`; `no-upstream`
  *   gives the status from the local refs, `missing` instead of `pending`.
- * - **Record path.** A row the host no longer knows goes the path of
- *   `get_run` (`g9939pj0`) with its blocking `fetch()`, once per call.
+ * - **Record without waiting for the network** (2.1.193). A row the host no
+ *   longer knows goes the path of `get_run` (`g9939pj0`), but step 1 is the
+ *   call's ONE non-blocking fetch (shared with the shadow side) and the record
+ *   is read from the local refs. A row without a record gets the final
+ *   refusal of step 3 only after a decisive fetch — the last one that started
+ *   after the dispatch (the runId's time) and ended `fetched`, with no fetch
+ *   in flight after it; until then it is `RUN_RECORD_PENDING`. `skipped` and
+ *   `no-upstream` act as in step 1 (no fetch can settle them). A row without a
+ *   record and no fetch start since the dispatch spends the call's one forced
+ *   fetch — the same budget as the `pending` shadows.
+ * - **Without shadows** (`{ shadows: false }`, endpoint
+ *   `get-api-workspace-workflow-runs`): no shadow list and no fetch forced for
+ *   `pending` rows; the rows carry no `shadow`. The record path is unchanged.
  * - **Stored final state** (2.1.158, `1da8v4m7`). A row with a stored final
  *   state (`remote_run_outcome`) takes it and asks neither the host nor the
  *   record; a row read as `finished` from the source stores it once. A row
@@ -68,8 +79,31 @@ import { getRunForListOverHttp } from './runner-runs-client.js';
 
 export type RunListErrorCode = 'INVALID_ARGS';
 
-/** `kodyBledow` of `list-runs`. */
-export const LIST_RUNS_ERROR_CODES: readonly RunListErrorCode[] = ['INVALID_ARGS'];
+/** The codes `list-runs` declares: `INVALID_ARGS` refuses the list, `RUN_RECORD_PENDING` (2.1.193) is a row's `readError`. */
+export type ListRunsDeclaredCode = RunListErrorCode | Extract<RunReadErrorCode, 'RUN_RECORD_PENDING'>;
+
+/** `kodyBledow` of `list-runs` — a closed type, so a mistyped code fails to compile. */
+export const LIST_RUNS_ERROR_CODES: readonly ListRunsDeclaredCode[] = ['INVALID_ARGS', 'RUN_RECORD_PENDING'];
+
+/** 2.1.193 (`list-runs` „Rekord bez czekania na sieć”): the wording of a row whose record was not fetched yet. */
+export const RUN_RECORD_PENDING_MESSAGE = "Rekord tego Remote Runu nie został jeszcze pobrany z remote'u.";
+
+/** The final refusals of step 3 of the record path (`g9939pj0`): a row without a record. */
+const NO_RECORD_CODES: ReadonlySet<string> = new Set(['RUN_UNTRACEABLE', 'RUN_HOST_WITHOUT_RUNS', 'RUN_UNKNOWN']);
+
+const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+/** The time a ULID carries (its first 10 characters), in ms; `null` for a value that is not one. */
+export function ulidTimeMs(id: string): number | null {
+  if (id.length < 10) return null;
+  let t = 0;
+  for (const ch of id.slice(0, 10).toUpperCase()) {
+    const v = CROCKFORD.indexOf(ch);
+    if (v < 0) return null;
+    t = t * 32 + v;
+  }
+  return t;
+}
 
 export class RunListError extends Error {
   constructor(
@@ -117,6 +151,15 @@ export interface ListRunsInput {
   runId?: string;
   /** At most this many rows; a positive integer. */
   limit: number;
+}
+
+/** 2.1.193: how a caller reads the list. */
+export interface ListRunsOptions {
+  /**
+   * `false` — no shadow list and no fetch forced for `pending` rows; the rows
+   * carry no `shadow` (endpoint `get-api-workspace-workflow-runs`). Default `true`.
+   */
+  shadows?: boolean;
 }
 
 export interface ListRunsResult {
@@ -219,10 +262,11 @@ function earlier(a: string, b: string): boolean {
 function sharedGit(deps: RunListDeps) {
   let probed: Promise<GitRepoRoot | null> | undefined;
   let homeRelOf: Promise<string | null> | undefined;
-  let fetched: Promise<FetchedRepo & { shadows: boolean }> | undefined;
-  let shadowSide: Promise<ShadowGit> | undefined;
+  let nonBlocking: Promise<NonBlockingGit> | undefined;
   let listed: Promise<GitShadow[] | null> | undefined;
-  let forced: Promise<void> | undefined;
+  let forced: Promise<string | null> | undefined;
+  /** The status of the forced fetch once it answered; `started` / `joined` — a fetch is in flight. */
+  let forcedStatus: string | null = null;
   const repo = () => (probed ??= deps.git.probeRepo());
   /** The home's place in the probed repository — `null` without a repository or a home, or for a home outside it. */
   const homeRel = () =>
@@ -235,36 +279,92 @@ function sharedGit(deps: RunListDeps) {
   return {
     repo,
     homeRel,
-    fetched: () =>
-      (fetched ??= (async () => {
+    /**
+     * The call's ONE non-blocking fetch (M28 `awf7h6j1`) and the markers read
+     * after it — shared by the shadow side and the record path. The list never
+     * waits for the network: the fetch, if it starts, runs in the background.
+     */
+    nonBlocking: () =>
+      (nonBlocking ??= (async (): Promise<NonBlockingGit> => {
         const r = await repo();
-        if (!r) return { repo: null, shadows: false };
-        // ASSUMPTION:dev-0007 — a fetch that fails does not refuse: rows are read from the local refs.
-        const result = await deps.git.fetch();
-        return { repo: r, homeRel: await homeRel(), shadows: result.status !== 'skipped' };
+        if (!r) return { repo: null, status: 'skipped', markers: NO_MARKERS };
+        const result = await deps.git.fetchNonBlocking().catch(() => ({ status: 'error' }));
+        const markers = result.status === 'skipped' ? NO_MARKERS : await deps.git.fetchMarkers();
+        return { repo: r, status: result.status, markers };
       })()),
-    shadows: () =>
-      (shadowSide ??= (async (): Promise<ShadowGit> => {
-        const none: ShadowGit = { repo: null, upstream: false, started: false, markers: NO_MARKERS };
-        const r = await repo();
-        if (!r) return none;
-        // The list never waits for the network: the fetch, if it starts, runs in the background.
-        const result = await deps.git.fetchNonBlocking();
-        if (result.status === 'skipped') return none;
-        return { repo: r, upstream: result.status !== 'no-upstream', started: result.status === 'started', markers: await deps.git.fetchMarkers() };
-      })()),
+    /** Whether a fetch of the repository is in flight after this call's own fetch or its forced one. */
+    inFlight: (n: NonBlockingGit) =>
+      IN_FLIGHT.has(n.status) || (forcedStatus !== null && IN_FLIGHT.has(forcedStatus)),
     /** The shadow list, read at most once per call, over the repository probed once by `repo()`. */
     listShadows: () => (listed ??= repo().then((r) => (r ? deps.git.listShadows(undefined, r) : null))),
-    /** The forced fetch: at most once per call; one fetch settles every `pending` row. */
+    /**
+     * The forced fetch: at most once per call; one fetch settles every
+     * `pending` row and every row without a record.
+     */
     force: () =>
       (forced ??= deps.git.fetchNonBlocking({ force: true }).then(
-        () => undefined,
-        () => undefined,
+        (result) => (forcedStatus = result.status),
+        () => null,
       )),
   };
 }
 
+/** The results of the non-blocking fetch that leave a fetch of the repository in flight. */
+const IN_FLIGHT: ReadonlySet<string> = new Set(['started', 'joined']);
+
+/** The call's non-blocking fetch: the probed repository, its result and the markers read after it. */
+interface NonBlockingGit {
+  repo: GitRepoRoot | null;
+  status: string;
+  markers: RunListFetchMarkers;
+}
+
+/** The shadow side of the call, from its one non-blocking fetch. */
+async function shadowGit(git: ReturnType<typeof sharedGit>): Promise<ShadowGit> {
+  const n = await git.nonBlocking();
+  if (!n.repo || n.status === 'skipped') return { repo: null, upstream: false, started: false, markers: NO_MARKERS };
+  return { repo: n.repo, upstream: n.status !== 'no-upstream', started: n.status === 'started', markers: n.markers };
+}
+
+/**
+ * 2.1.193 (`list-runs` „Rekord bez czekania na sieć”): whether a row without a
+ * record in the local refs may get the final refusal of step 3. `skipped` and
+ * `no-upstream` settle at once, as in step 1. Otherwise the decisive fetch is
+ * the last one that started after the dispatch (the runId's time, else the
+ * row's `createdAt`) and ended `fetched`, with no fetch in flight after it.
+ * When the row has no fetch start since the dispatch, the call's one forced
+ * fetch is spent and the row stays pending.
+ */
+async function recordSettled(row: RegistryRow, git: ReturnType<typeof sharedGit>): Promise<boolean> {
+  const n = await git.nonBlocking();
+  if (n.status === 'skipped' || n.status === 'no-upstream') return true;
+  const dispatched = ulidTimeMs(row.runId) ?? Date.parse(row.createdAt);
+  const at = (iso: string | null): number | null => {
+    if (iso === null) return null;
+    const t = Date.parse(iso);
+    return Number.isNaN(t) ? null : t;
+  };
+  const startedAt = at(n.markers.lastStartedAt);
+  const fetchedAt = at(n.markers.lastFetchedAt);
+  const after = (t: number | null) => t !== null && (Number.isNaN(dispatched) || t >= dispatched);
+  // Decisive only when the fetch that ended `fetched` is known to have started after the dispatch: the last
+  // fetch that began is that one (`lastStartedAt <= lastFetchedAt`) and `lastStartedAt` follows the dispatch.
+  // When a later start ended otherwise (`lastStartedAt > lastFetchedAt`), the start of the `fetched` one is
+  // unknown, so the row stays pending.
+  const lastBeganFetched = startedAt !== null && fetchedAt !== null && startedAt <= fetchedAt;
+  if (!git.inFlight(n) && lastBeganFetched && after(startedAt) && after(fetchedAt)) return true;
+  // A `busy` result is no start; `error` is, so after it the ordinary freshness threshold holds.
+  if (n.status !== 'started' && !after(startedAt)) await git.force();
+  return false;
+}
+
 type CallGit = ReturnType<typeof sharedGit>;
+
+/** The per-call read: the shared git and the options. */
+interface CallContext {
+  git: CallGit;
+  shadows: boolean;
+}
 
 /**
  * `list-runs` `zachowanie` (2.1.158): the shadow status of a row from its
@@ -291,13 +391,14 @@ async function settleShadow(out: RemoteRunRow, view: RunShadowView, g: ShadowGit
   if (shadow) out.shadow = shadow;
 }
 
-async function readRow(deps: RunListDeps, row: RegistryRow, out: RemoteRunRow, git: CallGit): Promise<void> {
+async function readRow(deps: RunListDeps, row: RegistryRow, out: RemoteRunRow, ctx: CallContext): Promise<void> {
+  const { git } = ctx;
   // 2.1.158 (`1da8v4m7`): a stored final state answers first — the host (reachable or not) and the record are not asked.
   const stored = readStoredOutcome(deps, row.runId);
   if (stored) {
     applyState(out, viewOf(row.runId, stored.source, stored.fields, stored.state), stored.fields);
-    if (out.resultSha === undefined && stored.source !== 'record') return;
-    const g = await git.shadows();
+    if (!ctx.shadows || (out.resultSha === undefined && stored.source !== 'record')) return;
+    const g = await shadowGit(git);
     if (!g.repo) return;
     const read = await storedShadowView(deps, row.runId, stored, g.repo, git.listShadows, await git.homeRel());
     if (read) await settleShadow(out, read.shadow, g, git);
@@ -316,8 +417,8 @@ async function readRow(deps: RunListDeps, row: RegistryRow, out: RemoteRunRow, g
     applyState(out, view, answer.body);
     // 2.1.158 (`1da8v4m7`): the first `finished` from the host is stored.
     storeOutcome(deps, row.runId, 'host', view.state, answer.body);
-    if (out.resultSha !== undefined) {
-      const g = await git.shadows();
+    if (ctx.shadows && out.resultSha !== undefined) {
+      const g = await shadowGit(git);
       if (g.repo) {
         // The call's repository and `homeRel`: neither the record path nor the shadow read runs `detect()`.
         const recordAbs = await recordFilePath(deps, g.repo.rootPath, row.runId, { repo: g.repo, homeRel: await git.homeRel() });
@@ -327,20 +428,30 @@ async function readRow(deps: RunListDeps, row: RegistryRow, out: RemoteRunRow, g
     }
     return;
   }
-  const g = await git.fetched();
+  // 2.1.193 („Rekord bez czekania na sieć”): step 1 is the call's non-blocking fetch; the record is read from the local refs.
+  const n = await git.nonBlocking();
   // The call's repository and memoized `homeRel`: the record path runs neither `detect()` nor a per-row `workspaceHomePath`.
-  const found = await recordPath(deps, row.runId, answer.trigger, { repo: g.repo, homeRel: g.homeRel });
+  let found: Awaited<ReturnType<typeof recordPath>>;
+  try {
+    found = await recordPath(deps, row.runId, answer.trigger, { repo: n.repo, homeRel: await git.homeRel() });
+  } catch (err) {
+    // The final refusals of step 3 fall only after the decisive fetch; until then the row is pending.
+    if (err instanceof RunReadError && NO_RECORD_CODES.has(err.code) && !(await recordSettled(row, git))) {
+      throw new RunReadError('RUN_RECORD_PENDING', RUN_RECORD_PENDING_MESSAGE);
+    }
+    throw err;
+  }
   if (readRemoteRunTask(found.record.task) === null) throw new RunReadError('RUN_RECORD_UNREADABLE', RUN_RECORD_UNREADABLE_MESSAGE);
   const fields = found.record as unknown as Record<string, unknown>;
   const stateView = recordView(row.runId, found.record);
   applyState(out, stateView, fields);
   // 2.1.158 (`g9939pj0`, `1da8v4m7`): a found record also stores the final state.
   storeOutcome(deps, row.runId, 'record', stateView.state, fields);
-  if (!g.shadows || !g.repo) return;
+  if (!ctx.shadows || n.status === 'skipped' || !n.repo) return;
   const view: RunShadowView =
     found.from === 'head'
       ? { id: `${row.runId}/work`, visible: false, accepted: true }
-      : await readShadowFrom(deps, row.runId, `refs/runs/${row.runId}/work`, null, git.listShadows, g.repo);
+      : await readShadowFrom(deps, row.runId, `refs/runs/${row.runId}/work`, null, git.listShadows, n.repo);
   const shadow = shadowStatusOf(view);
   if (shadow) out.shadow = shadow;
 }
@@ -352,7 +463,7 @@ function clearState(out: RemoteRunRow): void {
   }
 }
 
-export async function listRuns(deps: RunListDeps, input: ListRunsInput): Promise<ListRunsResult> {
+export async function listRuns(deps: RunListDeps, input: ListRunsInput, options: ListRunsOptions = {}): Promise<ListRunsResult> {
   validate(input);
   if (deps.workspace().home === undefined) return { runs: [], total: 0 };
   const registry = deps.registry();
@@ -360,12 +471,12 @@ export async function listRuns(deps: RunListDeps, input: ListRunsInput): Promise
   const total = registry.count();
   if (rows.length === 0) return { runs: [], total };
   const records = deps.hostRecords();
-  const git = sharedGit(deps);
+  const ctx: CallContext = { git: sharedGit(deps), shadows: options.shadows !== false };
   const runs = await Promise.all(
     rows.map(async (row) => {
       const out = baseRow(row, records);
       try {
-        await readRow(deps, row, out, git);
+        await readRow(deps, row, out, ctx);
       } catch (err) {
         if (!(err instanceof RunReadError)) throw err;
         clearState(out);

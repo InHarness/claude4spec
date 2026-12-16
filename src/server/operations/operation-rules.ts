@@ -9,6 +9,18 @@
 
 import type { RuleCitation } from './rules.js';
 
+/**
+ * 2.1.193 (M36 `pfinrsol`) — the `wykluczenie` the records of the artifact
+ * reads carry verbatim: in `internal` a thread reaches only the artifact bound
+ * to its work, and an artifact of another project is never bound to it.
+ */
+const ARTIFACT_READ_PROJECT_EXCLUSION =
+  'odczyt artefaktu związanego z pracą wątku; artefakt innego projektu nie jest z nią związany (M36)';
+
+/** The `wykluczenie` of the artifact lists (`list_plans`, `list_briefs`, `list_patches`). */
+const ARTIFACT_LIST_PROJECT_EXCLUSION =
+  'lista wybiera adres do przypięcia w tym projekcie; w innym projekcie przypięcie niesie zlecenie tury z project (M46)';
+
 export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> = {
   // 2.1.93 (M64 `ygpbjnpf`) — the list of a code project's specification projects.
   list_code_spec_projects: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
@@ -93,29 +105,37 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
   execute_plan: [{ id: 'echo-free' }, { id: 'error-code-once' }],
   find_references: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }],
   fork_writing_style: [{ id: 'echo-free' }, { id: 'error-code-once' }],
-  get_brief: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
-  get_brief_version: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+  // 2.1.193 (M21 `01ytpznn`, M23 `m23mcp01`, M36 `pfinrsol`) — the brief and patch
+  // reads cite `project-addressing` excluded, as the plan reads do.
+  get_brief: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'project-addressing', exclusion: ARTIFACT_READ_PROJECT_EXCLUSION }],
+  get_brief_version: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'project-addressing', exclusion: ARTIFACT_READ_PROJECT_EXCLUSION }],
   get_entities: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'project-addressing' }],
   get_field_content: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'project-addressing' }],
   get_page: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'project-addressing' }],
   get_page_link_counts: [{ id: 'echo-free' }, { id: 'error-code-once' }],
   get_page_outline: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'project-addressing' }],
-  get_patch: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
-  get_plan: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
-  get_plan_version: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+  get_patch: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'project-addressing', exclusion: ARTIFACT_READ_PROJECT_EXCLUSION }],
+  // 2.1.193 (M36 `pfinrsol`, `9p8nltkf`) — the plan reads cite `project-addressing`
+  // as an exclusion: the internal channel reaches only the plan bound to the thread's work.
+  get_plan: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'project-addressing', exclusion: ARTIFACT_READ_PROJECT_EXCLUSION }],
+  get_plan_version: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'project-addressing', exclusion: ARTIFACT_READ_PROJECT_EXCLUSION }],
   get_sections: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'project-addressing' }],
   get_static_file: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
   get_todo_counts: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
   link_dto: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],
-  list_brief_versions: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
-  list_briefs: [{ id: 'echo-free' }, { id: 'error-code-once' }],
+  list_brief_versions: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'project-addressing', exclusion: ARTIFACT_READ_PROJECT_EXCLUSION }],
+  list_briefs: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'project-addressing', exclusion: ARTIFACT_LIST_PROJECT_EXCLUSION }],
   list_entities: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'project-addressing' }],
   list_exposed_projects: [{ id: 'echo-free' }, { id: 'error-code-once' }],
   list_page_links: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
   list_pages: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'project-addressing' }],
-  list_patches: [{ id: 'echo-free' }, { id: 'error-code-once' }],
-  list_plan_versions: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
-  list_plans: [{ id: 'echo-free' }, { id: 'error-code-once' }],
+  list_patches: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'project-addressing', exclusion: ARTIFACT_LIST_PROJECT_EXCLUSION }],
+  list_plan_versions: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'project-addressing', exclusion: ARTIFACT_READ_PROJECT_EXCLUSION }],
+  list_plans: [
+    { id: 'echo-free' },
+    { id: 'error-code-once' },
+    { id: 'project-addressing', exclusion: ARTIFACT_LIST_PROJECT_EXCLUSION },
+  ],
   list_projects: [{ id: 'echo-free' }, { id: 'error-code-once' }],
   list_skills: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
   list_tags: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'project-addressing' }],
@@ -143,8 +163,10 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
   // 2.1.124 (M55) — the window of the workspace's Remote Runs.
   list_runs: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
   // 2.1.114 (M66 `vk0kul02`) — the start and the stop of a workflow run.
-  run_workflow: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
-  stop_workflow: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
+  // 2.1.193 (spec-operations `run-workflow`, `stop-workflow`): the `internal` channel of
+  // `dispatch-tools` takes `project` — the dispatch variant of `project-addressing`.
+  run_workflow: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }],
+  stop_workflow: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }],
   run_turn: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
   search_entities: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'project-addressing' }],
   search_link_targets: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
@@ -154,7 +176,18 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
   shadow_diff: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
   // 2.1.106 (M56) — the preview of a file outside the specification.
   shadow_file_diff: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
-  spawn_child_turn: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+  // 2.1.193 (M46 `4sbakmtp`) — the delegation takes `project`; the record cites
+  // `project-addressing` excluded: the target project settles the context release (M31).
+  spawn_child_turn: [
+    { id: 'echo-free' },
+    { id: 'error-code-once' },
+    { id: 'explicit-addressing' },
+    {
+      id: 'project-addressing',
+      exclusion:
+        'operacja tury, nie odczytu; projekt celu rozstrzyga wydanie kontekstu dla zlecenia (M31), bez kroku dopuszczalności odczytu',
+    },
+  ],
   tag_entity: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],
   unlink_dto: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],
   untag_entity: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],

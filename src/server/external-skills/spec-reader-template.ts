@@ -333,6 +333,8 @@ holding \`.claude4spec/workspace.json\`), then retry.
 }
 
 /**
+ * 2.1.193 (`cmn5o5jb`): a changed entity arrives as `hunks` with `path`; the
+ * full states of one entity come with `--entity-view full`.
  * 2.1.121 (M22 `m22dread`; page sections `cmn5o5jb` "Reading a release delta"
  * and `8y6vz1o7` "Reporting a deviation"): the release delta and the one write
  * of the skill — a patch pinned to the release the agent read
@@ -352,6 +354,12 @@ c4s release-diff --from <a> --to <b> --paths <page> --section-limit 20 ${identit
 \`\`\`
 
 \`--from\` takes a release name or \`initial\`; \`--to\` takes a release name or \`current\` (the unreleased working state — ask for it only when you deliberately want what is not released yet). Start with \`--summary-only\`, then narrow with \`--paths\`, \`--roots\`, \`--entity-types\` or \`--slugs\` and page through sections with \`--section-offset\` / \`--section-limit\`. A cut answer carries \`truncated\` and a \`truncationHint\` — a ready-to-run command for the next window; run it rather than guessing flags. Remember which release you read: a deviation is reported against it.
+
+A changed entity (\`op: 'update'\`) arrives as its changed lines, not as two full states: \`hunks\`, each with a \`path\` to the field where the hunk's first change sits, and a \`content\` that marks what was before and what is after with \`<before_change>\` / \`<after_change>\` tags — read them like a changed section. A created entity carries \`after\`, a deleted one \`before\`. When the changed lines are not enough and you need the whole shape before and after, ask for the full states of that one entity, narrowed so it comes first:
+\`\`\`sh
+c4s release-diff --from <a> --to <b> --entity-types <type> --slugs <slug> --entity-view full ${identity}
+\`\`\`
+This is still the delta between the two releases, not the current state. An entity marked \`truncated\` in the default view has lost trailing hunks that no further window brings back — narrow to it or use \`--entity-view full\`.
 
 ## Reporting a deviation
 

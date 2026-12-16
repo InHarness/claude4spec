@@ -184,11 +184,12 @@ describe('the start of a run from the latest release of a Workflow project (M66 
     expect([err.code, err.status]).toEqual(['WORKFLOW_NOT_RELEASED', 422]);
   });
 
-  it('[ac:ac-c4s-run-workflow-z-workflowem-ktorego] a node whose contextType the run project lacks is 422 WORKFLOW_UNAVAILABLE with the node and the value', async () => {
+  it('[ac:ac-c4s-run-workflow-z-workflowem-ktorego-2] a node whose contextType the run project lacks does not refuse the start: the run conditions are checked before each instance', async () => {
     const desc = testWorkflowDescription(DECL);
     (desc.nodes as Record<string, Record<string, unknown>>).work!.contextType = 'no-such-context-type';
-    const err = await refusalOf(admitWorkflowStart(project({ workflowSource: source([], { [WORKFLOW_ID]: desc }) }), NEW, deps()));
-    expect([err.code, err.status, err.details]).toEqual(['WORKFLOW_UNAVAILABLE', 422, { node: 'work', value: 'no-such-context-type' }]);
+    const admitted = await admitWorkflowStart(project({ workflowSource: source([], { [WORKFLOW_ID]: desc }) }), NEW, deps());
+    expect(admitted.file).toMatchObject({ id: RUN_ID, workflowProject: WORKFLOW_ID });
+    expect(admitted.ctx.capabilities).toBeDefined();
   });
 
   it('an available description no code declaration matches is admitted: the run executes the description itself', async () => {

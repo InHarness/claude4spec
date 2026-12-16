@@ -31,7 +31,8 @@ import { checksProjection } from '../skills/layered-vertical-slices.js';
  * claim, not a formality: the only thing that calls this subagent is step 4 of
  * `workflows/apply.md`, and that workflow is the `chat` one. Covering
  * `patch` would take a twin step in `workflows/patch.md`, which this does not
- * add.
+ * add. `pages_reader` is out for the explorers' reason: the simplest read-only
+ * mode does not accept plugin subagents (M45 `uomqh1pu`).
  *
  * Nothing gates it on the style being ACTIVE — contributions are filtered on
  * `contextTypes` and name, never on `config.writingStyle`. In a project written

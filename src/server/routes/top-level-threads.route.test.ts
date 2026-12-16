@@ -73,13 +73,19 @@ describe('thread lists and cascade over REST (M05)', () => {
     expect(listed).not.toContain(banka);
   });
 
-  it('[ac:ac-watek-dziecko-transagenta-chat-thread-z] GET /api/plans/:planId/last-thread skips children of both kinds that carry the plan', async () => {
+  it('[entity:get-api-plans-planid-last-thread] GET /api/plans/:planId/last-thread skips children of both kinds that carry the plan', async () => {
     const none = await request(app).get('/api/plans/p.md/last-thread');
     expect(none.status).toBe(200);
     expect(none.body.data).toEqual({ threadId: null });
     chat.attachPlanToThread(agent, 'p.md');
     const one = await request(app).get('/api/plans/p.md/last-thread');
     expect(one.body.data).toEqual({ threadId: agent });
+  });
+
+  it('[ac:ac-watek-zlecony-z-plan-path-moze-byc-os] a delegated thread with plan_path is top-level, so it can be the last thread of the plan', async () => {
+    const delegated = chat.createThread('delegated', { contextType: 'chat', delegatedBy: `ws/proj/${agent}`, planPath: 'p.md' }).id;
+    const res = await request(app).get('/api/plans/p.md/last-thread');
+    expect(res.body.data).toEqual({ threadId: delegated });
   });
 
   it('[entity:delete-api-threads-id] DELETE /api/threads/:id of a workflow thread sweeps its sub-threads', async () => {

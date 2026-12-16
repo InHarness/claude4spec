@@ -56,6 +56,9 @@ export const WORKFLOW_EDITOR_ROW: ContextTypeRow = {
   builtinGroups: 'none',
   operationClasses: ['read', 'write'],
   subagent: null,
+  // `Subagenci pluginów: nie przyjmuje` (M70 `spsrlmu3`, 2.1.193) — the row brings
+  // no subagent, and such a row always rejects them (M44 `8rnqx0vu`).
+  pluginSubagents: 'rejects',
   backgroundTasks: 'disabled',
   interactionRules: INTERACTION_RULES.workflow_editor,
   promptComposition: { own: WORKFLOW_EDITOR_COMPOSITION },

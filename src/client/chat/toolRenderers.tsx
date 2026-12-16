@@ -7,6 +7,7 @@ import { useRefLookup } from '../entities/useRefLookup.js';
 import { HostCard } from '../entities/HostCard.js';
 import { parseResultBlocks } from './ToolResultContent.js';
 import { shortRunId, workspaceRunHref } from '../lib/workspace-shadows.js';
+import { foreignThreadHref } from './projectRoutes.js';
 
 export interface ToolRenderer {
   summary(input: unknown, result?: unknown): string;
@@ -1343,6 +1344,104 @@ const runRenderers: Record<string, ToolRenderer> = {
   },
 };
 
+/**
+ * --- Dispatch tools — M53 `gen9181n` (2.1.193). `run_workflow`'s summary is
+ * the run's project and the short run id; the answer comes once the start is
+ * accepted, so the card shows no state. "Open run" opens the run's workflow
+ * thread (`threadId`) in the run's project (`project`), in a new tab. The
+ * summary of `stop_workflow` is the project, the short run id and the state
+ * after the call; `get_run_overview`'s the run's state and the count of
+ * instances in `nodes[]`.
+ */
+function projectOf(...sources: Array<Record<string, unknown> | null>): string | null {
+  for (const s of sources) {
+    const p = s?.project;
+    if (typeof p === 'string' && p !== '') return p;
+  }
+  return null;
+}
+
+function runWorkflowSummary(input: Record<string, unknown>, result: Record<string, unknown> | null): string {
+  const runId = runIdOf(result, input);
+  const project = projectOf(result, input);
+  const head = runId ? `Workflow run ${shortRunId(runId)}` : 'Workflow run';
+  return project ? `${head} in ${project}` : head;
+}
+
+function stopWorkflowSummary(input: Record<string, unknown>, result: Record<string, unknown> | null): string {
+  const head = runWorkflowSummary(input, result).replace(/^Workflow run/, 'Stop workflow run');
+  const state = typeof result?.state === 'string' ? result.state : null;
+  return state ? `${head}: ${state}` : head;
+}
+
+function runOverviewSummary(input: Record<string, unknown>, result: Record<string, unknown> | null): string {
+  const runId = runIdOf(input, result);
+  const head = runId ? `Workflow run ${shortRunId(runId)}` : 'Workflow run';
+  const state = typeof result?.state === 'string' ? result.state : null;
+  const nodes = Array.isArray(result?.nodes) ? result.nodes.length : null;
+  const tail = [state, nodes !== null ? (nodes === 1 ? '1 instance' : `${nodes} instances`) : null].filter(
+    (v): v is string => typeof v === 'string' && v !== '',
+  );
+  return tail.length > 0 ? `${head}: ${tail.join(' · ')}` : head;
+}
+
+function WorkflowRunCardBody({ summary, title, project, threadId }: { summary: string; title: string | null; project: string | null; threadId: string | null }) {
+  return (
+    <div className="text-[12.5px] font-mono flex gap-2 flex-wrap" style={{ color: 'var(--c-ink)' }}>
+      <span style={{ color: 'var(--c-subtle)' }}>·</span>
+      <span className="break-words" title={title ?? undefined}>
+        {summary}
+      </span>
+      {project && threadId ? (
+        <a
+          href={foreignThreadHref(project, threadId)}
+          target="_blank"
+          rel="noopener"
+          style={{ color: 'var(--c-accent)' }}
+          data-testid="open-workflow-run-link"
+        >
+          Open run
+        </a>
+      ) : null}
+    </div>
+  );
+}
+
+const dispatchRenderers: Record<string, ToolRenderer> = {
+  run_workflow: {
+    summary: (i, r) => runWorkflowSummary(cx(i).input, asRecord(r)),
+    renderInput(i, r) {
+      const { input } = cx(i);
+      const result = asRecord(r);
+      const threadId = typeof result?.threadId === 'string' && result.threadId !== '' ? result.threadId : null;
+      return (
+        <WorkflowRunCardBody
+          summary={runWorkflowSummary(input, result)}
+          title={runIdOf(result, input)}
+          project={projectOf(result, input)}
+          threadId={threadId}
+        />
+      );
+    },
+  },
+  stop_workflow: {
+    summary: (i, r) => stopWorkflowSummary(cx(i).input, asRecord(r)),
+    renderInput(i, r) {
+      const { input } = cx(i);
+      const result = asRecord(r);
+      return <WorkflowRunCardBody summary={stopWorkflowSummary(input, result)} title={runIdOf(result, input)} project={null} threadId={null} />;
+    },
+  },
+  get_run_overview: {
+    summary: (i, r) => runOverviewSummary(cx(i).input, asRecord(r)),
+    renderInput(i, r) {
+      const { input } = cx(i);
+      const result = asRecord(r);
+      return <WorkflowRunCardBody summary={runOverviewSummary(input, result)} title={runIdOf(input, result)} project={null} threadId={null} />;
+    },
+  },
+};
+
 // --- Registry (keyed by full tool name) ---
 
 export const toolRenderers: Record<string, ToolRenderer> = {
@@ -1369,6 +1468,9 @@ export const toolRenderers: Record<string, ToolRenderer> = {
   ),
   ...Object.fromEntries(
     Object.entries(runRenderers).map(([k, v]) => [`mcp__run-tools__${k}`, v]),
+  ),
+  ...Object.fromEntries(
+    Object.entries(dispatchRenderers).map(([k, v]) => [`mcp__dispatch-tools__${k}`, v]),
   ),
   ...builtinRenderers,
 };

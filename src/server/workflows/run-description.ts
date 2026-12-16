@@ -7,8 +7,10 @@
  *    Run's start), or — a draft run, local only — from its working tree. The
  *    availability conditions are the registry's, in its order and with its
  *    reasons: `WORKFLOW_NOT_RELEASED`, `RELEASE_CONTENT_UNAVAILABLE`,
- *    `WORKFLOW_DESCRIPTION_INVALID`, `WORKFLOW_UNAVAILABLE` (a draft run skips
- *    the first two). An id outside the registry is `WORKFLOW_NOT_FOUND`.
+ *    `WORKFLOW_DESCRIPTION_INVALID` (a draft run skips the first two). An id
+ *    outside the registry is `WORKFLOW_NOT_FOUND`. 2.1.193 (M66 `j50xaclv`):
+ *    the run conditions of the node types are not checked here — the engine
+ *    checks them before each instance (`waiting: node-unrunnable`).
  *  - A resume reads the description by the `releaseSha` of the run file, in
  *    the context of `workflowProject`, or a draft run's copy `description`;
  *    never from the registry or the working tree.
@@ -26,20 +28,16 @@ import { DomainError } from '../services/tags.js';
 import type { WorkflowDescription, WorkflowSettingDeclaration } from './description.js';
 import { validateWorkflowDescription } from './description-validation.js';
 import type { WorkflowDescriptionRead, WorkflowDescriptionSource, WorkflowDescriptionVersion } from './workflow-candidates.js';
-import { workflowProjectAvailability } from './workflow-list.js';
 
-/** A refusal of the description's resolution: the engine's code, a message, and the node and value of `WORKFLOW_UNAVAILABLE`. */
+/** A refusal of the description's resolution: the engine's code and a message. */
 export interface RunDescriptionRefusal {
   code:
     | 'WORKFLOW_NOT_FOUND'
     | 'WORKFLOW_NOT_RELEASED'
     | 'RELEASE_CONTENT_UNAVAILABLE'
     | 'WORKFLOW_DESCRIPTION_INVALID'
-    | 'WORKFLOW_UNAVAILABLE'
     | 'WORKFLOW_SETTING_INVALID';
   message: string;
-  node?: string;
-  value?: string;
 }
 
 /** The description a run executes, with where it was read from. */
@@ -52,8 +50,7 @@ export interface ResolvedRunDescription {
 
 export type RunDescriptionOutcome = { ok: true; value: ResolvedRunDescription } | { ok: false; refusal: RunDescriptionRefusal };
 
-const refusal = (code: RunDescriptionRefusal['code'], message: string, extra: Pick<RunDescriptionRefusal, 'node' | 'value'> = {}) =>
-  ({ ok: false, refusal: { code, message, ...extra } }) as const;
+const refusal = (code: RunDescriptionRefusal['code'], message: string) => ({ ok: false, refusal: { code, message } }) as const;
 
 /** The parsed description of a read file; `null` when it fails the schema or a static rule (or is cut, binary or absent). */
 export function parsedDescription(file: ReleaseFileResult): WorkflowDescription | null {
@@ -67,31 +64,14 @@ export function parsedDescription(file: ReleaseFileResult): WorkflowDescription 
   return validateWorkflowDescription(parsed).length === 0 ? (parsed as WorkflowDescription) : null;
 }
 
-/** Condition 4 of the registry against the run project, as a refusal. */
-function availability(
-  workflowProject: string,
-  desc: WorkflowDescription,
-  capabilities: { has(name: string): boolean },
-): RunDescriptionRefusal | null {
-  const reason = workflowProjectAvailability(desc, capabilities);
-  if (!reason) return null;
-  return {
-    code: 'WORKFLOW_UNAVAILABLE',
-    message: `Workflow ${JSON.stringify(workflowProject)} is not available in this project: node ${reason.node ?? '?'} needs ${JSON.stringify(reason.value ?? '?')}.`,
-    ...(reason.node !== undefined ? { node: reason.node } : {}),
-    ...(reason.value !== undefined ? { value: reason.value } : {}),
-  };
-}
-
 /**
  * The description of a NEW run of `workflowProject` at `version`, checked by
- * the registry's availability conditions for the run project.
+ * the registry's availability conditions.
  */
 export async function resolveNewRunDescription(
   source: WorkflowDescriptionSource,
   workflowProject: string,
   version: WorkflowDescriptionVersion,
-  capabilities: { has(name: string): boolean },
 ): Promise<RunDescriptionOutcome> {
   let read: WorkflowDescriptionRead;
   try {
@@ -115,8 +95,6 @@ export async function resolveNewRunDescription(
       `The description of workflow ${JSON.stringify(workflowProject)}${read.release ? ` in release ${read.release}` : ''} is missing or invalid.`,
     );
   }
-  const unavailable = availability(workflowProject, description, capabilities);
-  if (unavailable) return { ok: false, refusal: unavailable };
   return { ok: true, value: { description, release: read.release, releaseSha: read.releaseSha } };
 }
 

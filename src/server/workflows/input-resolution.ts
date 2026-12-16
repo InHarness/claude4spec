@@ -8,8 +8,9 @@
  *
  * It takes the id of a Workflow project, the artifact and, optionally, the
  * artifact's project, reads the description of the Workflow project's LATEST
- * release (judged by the registry's availability conditions against the run
- * project, M66 `j50xaclv`) and returns, by the description's one `inputs`
+ * release (judged by the registry's availability conditions, M66 `j50xaclv`;
+ * 2.1.193: no run condition of a node type — the engine checks those before
+ * each instance) and returns, by the description's one `inputs`
  * entry:
  *  - kind — the input's artifact-kind key (`plans`, `briefs`, `patches`);
  *  - project — with `project: 'run'` (or none) the project the run is ordered
@@ -24,9 +25,8 @@
  *    artifact that does not match the description's `inputs`. It is a refusal
  *    of the resolution, not of a start (M66 `1rjdg8u6`);
  *  - `WORKFLOW_NOT_RELEASED`, `RELEASE_CONTENT_UNAVAILABLE`,
- *    `WORKFLOW_DESCRIPTION_INVALID`, `WORKFLOW_UNAVAILABLE` — the registry's
- *    availability conditions, with the local start's reason (and, for the
- *    last, its node and value).
+ *    `WORKFLOW_DESCRIPTION_INVALID` — the registry's availability conditions,
+ *    with the local start's reason.
  *
  * The engine knows no workflow's content: every rule comes from the
  * description (M66 `3azq033q`).
@@ -49,16 +49,13 @@ export type WorkflowInputRefusalCode =
   | typeof WORKFLOW_INPUT_INVALID
   | 'WORKFLOW_NOT_RELEASED'
   | 'RELEASE_CONTENT_UNAVAILABLE'
-  | 'WORKFLOW_DESCRIPTION_INVALID'
-  | 'WORKFLOW_UNAVAILABLE';
+  | 'WORKFLOW_DESCRIPTION_INVALID';
 
-/** A refusal of an input resolution: its code, a message and, for `WORKFLOW_UNAVAILABLE`, the node and value. */
+/** A refusal of an input resolution: its code and a message. */
 export class WorkflowInputRefusalError extends Error {
   constructor(
     readonly code: WorkflowInputRefusalCode,
     message: string,
-    readonly node?: string,
-    readonly value?: string,
   ) {
     super(message);
     this.name = 'WorkflowInputRefusalError';
@@ -81,10 +78,10 @@ export interface WorkflowInputResolutionRequest {
   artifactProjectId?: string | null;
 }
 
-/** Where the resolution runs: the project the run is ordered in, its capabilities and the reader of descriptions. */
+/** Where the resolution runs: the project the run is ordered in and the reader of descriptions. */
 export interface WorkflowInputResolutionContext {
   projectId: string;
-  /** The run project's capabilities, for the availability condition; omitted — every capability. */
+  /** The run project's capabilities; 2.1.193: unread — no availability condition depends on the project. */
   capabilities?: { has(name: string): boolean };
   /** The reader of Workflow projects' descriptions; without one no Workflow project can be read. */
   source?: WorkflowDescriptionSource;
@@ -105,8 +102,6 @@ export interface ResolvedWorkflowInput {
   description: WorkflowDescription;
 }
 
-const EVERY_CAPABILITY = { has: () => true };
-
 function invalid(message: string): never {
   throw new WorkflowInputInvalidError(message);
 }
@@ -116,8 +111,7 @@ function refused(r: RunDescriptionRefusal): never {
     case 'WORKFLOW_NOT_RELEASED':
     case 'RELEASE_CONTENT_UNAVAILABLE':
     case 'WORKFLOW_DESCRIPTION_INVALID':
-    case 'WORKFLOW_UNAVAILABLE':
-      throw new WorkflowInputRefusalError(r.code, r.message, r.node, r.value);
+      throw new WorkflowInputRefusalError(r.code, r.message);
     default:
       // `WORKFLOW_NOT_FOUND`: an id that is no Workflow project of the workspace.
       return invalid(r.message);
@@ -184,7 +178,7 @@ export async function resolveWorkflowInput(
   if (!ctx.source) {
     invalid(`Workflow ${JSON.stringify(workflow)} is not in the workflow registry: no Workflow project can be read here.`);
   }
-  const resolved = await resolveNewRunDescription(ctx.source, workflow, { kind: 'latest' }, ctx.capabilities ?? EVERY_CAPABILITY);
+  const resolved = await resolveNewRunDescription(ctx.source, workflow, { kind: 'latest' });
   if (!resolved.ok) refused(resolved.refusal);
   const { description, release, releaseSha } = resolved.value;
   if (!releaseSha) {

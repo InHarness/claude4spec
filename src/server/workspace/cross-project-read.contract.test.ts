@@ -385,7 +385,7 @@ describe('cross-project-read — the registry the contract is parametrized over 
 });
 
 describe.each(READER_TYPES)('cross-project-read — the positive path in a project of type %s (M43 r7tzdg5b, M31 bblc0pf2)', (readerType) => {
-  it('[ac:ac-w-kanale-internal-parametr-project-de] scenario 1: the 13 reads declare `project` with the record text only in the project with the capability — per project, in one server process', async () => {
+  it('[ac:ac-w-kanale-internal-parametr-project-de] [ac:ac-deklaracje-narzedzi-klasy-write-w-kan] scenario 1: the 13 reads declare `project` with the record text only in the project with the capability — per project, in one server process', async () => {
     const world = worldOf(readerType);
     const { cache } = cacheOf(world);
     const withCap = turnOf(world, 'A', cache);

@@ -23,12 +23,15 @@ export const CHAT_ROW: ContextTypeRow = {
   entry: ['default'],
   // M66 (`8icfbtzp`): `workflow-tools` — its mount condition (only a thread with
   // `workflow_step_pin`) is held by the server's owner.
-  servers: [POOL, 'plan-tools', 'c4s-tools', 'spec-skill-tools', 'transagent-tools', 'run-tools', 'workflow-tools'],
+  // 2.1.193 (M66 `8icfbtzp`): `dispatch-tools` — its mount condition (top-level, undelegated,
+  // `workflow-dispatch`) is held by the server's owner.
+  servers: [POOL, 'plan-tools', 'c4s-tools', 'spec-skill-tools', 'transagent-tools', 'run-tools', 'workflow-tools', 'dispatch-tools'],
   uiChrome: 'overlay',
   posture: { kind: 'follow-thread' },
   builtinGroups: ['shell', 'file-read', 'file-write', 'web', 'delegation'],
   operationClasses: 'all',
   subagent: 'spec-explore',
+  pluginSubagents: 'accepts',
   backgroundTasks: 'allowed',
   interactionRules: INTERACTION_RULES.chat,
   promptComposition: 'default',

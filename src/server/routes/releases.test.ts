@@ -410,6 +410,68 @@ describe('GET /api/releases/:from/diff/:to?view=operation — a section cut by a
 });
 
 /**
+ * 2.1.193 (M17 `t7d0uj8j`, `m17api401`) — `entityView` over the REST channel:
+ * the query parameter reaches the core operation as given, so the default view
+ * carries an `update` as `hunks`, `?entityView=full` as both states, and any
+ * other value (a repeated parameter included) is the operation's `VALIDATION`.
+ */
+describe('GET /api/releases/:from/diff/:to?view=operation — entityView (2.1.193)', () => {
+  const release = (id: number, name: string) => ({ id, name, description: '', createdBy: 'agent', createdAt: '2026-12-01T00:00:00.000Z' });
+  const snap = (id: number) => ({
+    release: release(id, `v${id}`),
+    serializer_versions: {},
+    entities: [{ type: 'endpoint', slug: 'get-user', op: 'update', data: { name: 'Get user', method: id === 1 ? 'GET' : 'POST', path: '/users/:id' } }],
+    pages: [],
+  });
+  const stub = {
+    resolveReleaseId: (name: string) => name,
+    pageRootIds: () => ['pages'],
+    readReleaseDiff: async (from: string, to: string) => ({
+      fromSnap: snap(from === 'v1' ? 1 : 2),
+      toSnap: snap(to === 'v1' ? 1 : 2),
+      raw: {
+        from: { id: 1, name: 'v1' },
+        to: { id: 2, name: 'v2' },
+        entities: [{ type: 'endpoint', slug: 'get-user', op: 'updated', changes: [] }],
+        pages: [],
+      },
+    }),
+  } as unknown as ReleaseService;
+  const app = express().use(express.json()).use('/api/releases', releasesRouter(stub)).use(errorHandler);
+  type Row = { op: string; hunks?: Array<{ path: string; content: string }>; before?: unknown; after?: unknown };
+
+  it('[ac:ac-get-api-releases-from-diff-to-view-op] REST without entityView: an update comes back as hunks, without before/after', async () => {
+    const res = await request(app).get('/api/releases/v1/diff/v2?view=operation&include=entities');
+    expect(res.status).toBe(200);
+    const row = (res.body.data as { entities: Row[] }).entities[0]!;
+    expect(row.op).toBe('update');
+    expect(row.before).toBeUndefined();
+    expect(row.after).toBeUndefined();
+    expect(row.hunks!.length).toBeGreaterThan(0);
+    expect(row.hunks![0]!.path).toBe('method');
+    expect(row.hunks![0]!.content).toContain('<before_change>');
+    expect(row.hunks![0]!.content).toContain('<after_change>');
+  });
+
+  it('[ac:ac-get-api-releases-from-diff-to-z-entit] REST with ?entityView=full: the update carries both full states and no hunks', async () => {
+    const res = await request(app).get('/api/releases/v1/diff/v2?view=operation&include=entities&entityView=full');
+    expect(res.status).toBe(200);
+    const row = (res.body.data as { entities: Row[] }).entities[0]!;
+    expect(row.hunks).toBeUndefined();
+    expect(row.before).toEqual({ name: 'Get user', method: 'GET', path: '/users/:id' });
+    expect(row.after).toEqual({ name: 'Get user', method: 'POST', path: '/users/:id' });
+  });
+
+  it('[ac:ac-niedozwolona-wartosc-entityview-w-rel] REST: an unknown entityView, or the parameter repeated, is 400 VALIDATION', async () => {
+    for (const query of ['entityView=xyz', 'entityView=full&entityView=changes', 'entityView=xyz&summaryOnly=true']) {
+      const res = await request(app).get(`/api/releases/v1/diff/v2?view=operation&${query}`);
+      expect(res.status, query).toBe(400);
+      expect(res.body.error.code, query).toBe('VALIDATION');
+    }
+  });
+});
+
+/**
  * 2.1.8 (M28 aqys9dje): with a detected repo, creating a release commits —
  * best-effort — the dir of every registry root + config.json, with the message
  * composed from the release's name and description. 2.1.111: the detected

@@ -345,6 +345,61 @@ describe('c4s release commands (2.1.11)', () => {
       expect(query(seen[0]!).get('summaryOnly')).toBe('true');
     });
 
+    /**
+     * 2.1.193 (M17 `t7d0uj8j`) — `--entity-view` is the operation's
+     * `entityView`: sent as written, absent when not given, and a bare flag is
+     * refused locally because it carries no value.
+     */
+    it('[ac:ac-c4s-release-diff-from-a-to-b-entity-v] CLI release-diff: --entity-view full travels as entityView=full, is absent without the flag, and a bare --entity-view is INVALID_ARGS', async () => {
+      expect(releaseDiffCommand.flags).toContain('entity-view');
+      const before = { name: 'Get user', method: 'GET' };
+      const after = { name: 'Get user', method: 'POST' };
+      reply = {
+        data: {
+          from: { id: 1, name: 'v1' },
+          to: { id: 2, name: 'v2' },
+          total: { entities: 1 },
+          entities: [{ type: 'endpoint', slug: 'get-user', name: 'Get user', op: 'update', before, after }],
+        },
+      };
+      await runReleaseDiff(args('release-diff', '--from', 'v1', '--to', 'v2', '--entity-view', 'full'));
+      expect(query(seen[0]!).get('view')).toBe('operation');
+      expect(query(seen[0]!).get('entityView')).toBe('full');
+      const out = JSON.parse(stdout);
+      expect(out.entities[0].before).toEqual(before);
+      expect(out.entities[0].after).toEqual(after);
+
+      seen = [];
+      await runReleaseDiff(args('release-diff', '--from', 'v1', '--to', 'v2'));
+      expect(query(seen[0]!).has('entityView')).toBe(false);
+
+      seen = [];
+      await expect(
+        runReleaseDiff(args('release-diff', '--from', 'v1', '--to', 'v2', '--entity-view')),
+      ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+      expect(seen).toEqual([]);
+    });
+
+    it('[ac:ac-c4s-release-diff-from-a-to-b-entity-v] CLI release-diff: a truncationHint naming `entityView: \'full\'` is printed as `--entity-view full`', async () => {
+      reply = {
+        data: {
+          from: { id: 1, name: 'v1' },
+          to: { id: 2, name: 'v2' },
+          total: { entities: 1 },
+          entities: [{ type: 'endpoint', slug: 'get-user', name: 'Get user', op: 'update', hunks: [], truncated: true }],
+          truncationHint:
+            "entity `endpoint/get-user` is the floor for its content — what is left: " +
+            "`entityTypes: ['endpoint'], slugs: ['get-user']` so it stands first, or `entityView: 'full'` for both full states.",
+        },
+      };
+      await runReleaseDiff(args('release-diff', '--from', 'v1', '--to', 'v2'));
+      const out = JSON.parse(stdout);
+      expect(out.truncated).toBe(true);
+      expect(out.truncationHint).toContain('`--entity-view full`');
+      expect(out.truncationHint).toContain('`--entity-types endpoint --slugs get-user`');
+      expect(out.truncationHint).not.toContain('entityView');
+    });
+
     it('marks a cut answer `truncated` and prints the hint in flag form', async () => {
       reply = {
         data: {
@@ -431,6 +486,11 @@ describe('toCliHint (2.1.11)', () => {
     );
     expect(toCliHint('`summaryOnly: true` and `sectionLimit: 1`')).toBe('`--summary-only` and `--section-limit 1`');
     expect(toCliHint('pass `toReleaseName` or `fromReleaseName`')).toBe('pass `--to` or `--from`');
+  });
+
+  it('[ac:ac-c4s-release-diff-from-a-to-b-entity-v] rewrites `entityView` like every other parameter', () => {
+    expect(toCliHint("or `entityView: 'full'` for both full states")).toBe('or `--entity-view full` for both full states');
+    expect(toCliHint('pass `entityView`')).toBe('pass `--entity-view`');
   });
 
   it('keeps a hinted value one shell word, apostrophes and spaces included', () => {

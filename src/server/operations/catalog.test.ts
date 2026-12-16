@@ -563,11 +563,11 @@ describe('the profile gate', () => {
     expect(spawn.sideEffects).toEqual(['file', 'db', 'ui-notify']);
     // 0.2.107: a child stopped by its own idle clock (or its parent's) ends IDLE_TIMEOUT.
     expect(spawn.errorCodes).toEqual(expect.arrayContaining(['TIMEOUT', 'IDLE_TIMEOUT', 'ABORTED']));
-    // 0.2.111: a continuation founds a new row too — never idempotent — and is refused
-    // (before any row exists) while its session is in flight or its config changed.
+    // 2.1.193: every call runs a new turn — never idempotent — and a continuation
+    // (in the same delegated thread) is refused while its thread is busy or its config changed.
     expect(spawn.idempotent).toBe(false);
     expect(spawn.errorCodes).toEqual(expect.arrayContaining(['STREAM_IN_PROGRESS', 'RESUME_CONFIG_LOCKED']));
-    // No CLI and no REST door: a child turn is spawned from inside a turn.
+    // No CLI and no REST door: a delegated turn is dispatched from inside a turn.
     expect(row.channels.cli.kind).toBe('na');
     expect(row.channels.rest.kind).toBe('na');
     // The guard is stateful, not hash-based — there is no expectedHash for
@@ -1708,15 +1708,15 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
             kind: 'via',
             operation: 'spawn_child_turn',
             reason:
-              'agent wbudowany osiąga bieg tury wyłącznie zakładając wątek podrzędny; tury najwyższego poziomu z wnętrza własnej tury nie zleca',
+              'agent wbudowany osiąga bieg tury zleconej wyłącznie przez zlecenie tury; turę, którą prowadzi we własnym wątku, prowadzi bez tej operacji',
           },
-          cli: { kind: 'na', reason: 'brak powierzchni CLI — turę-dziecko zakłada się wyłącznie z wnętrza tury' },
+          cli: { kind: 'na', reason: 'brak powierzchni CLI — turę zleconą zakłada się wyłącznie z wnętrza tury' },
           mcp: {
             kind: 'na',
             reason:
-              'połączenie zewnętrzne nie jest turą: serwer zakładający turę-dziecko montuje się tylko w wątku czatu najwyższego poziomu, nigdy na zewnątrz',
+              'połączenie zewnętrzne nie jest turą: serwer zlecający turę montuje się tylko w wątku czatu najwyższego poziomu, który nie jest wątkiem zleconym, nigdy na zewnątrz',
           },
-          rest: { kind: 'na', reason: 'brak powierzchni REST — jedynym wołającym jest tura-rodzic' },
+          rest: { kind: 'na', reason: 'brak powierzchni REST — jedynym wołającym jest tura zleceniodawcy' },
         },
         efekty: ['file', 'db', 'ui-notify'],
         idempotencja: false,
@@ -1728,7 +1728,7 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
     );
   });
 
-  it('[entity:spawn-child-turn] spawn_child_turn: project, agent-mediated, internal direct rendered by transagent-tools-runtransagent, cli/mcp/rest n/a, file/db/ui-notify, not idempotent, no content input, its eight codes', () => {
+  it('[entity:spawn-child-turn] spawn_child_turn: project, agent-mediated, internal direct rendered by transagent-tools-runtransagent, cli/mcp/rest n/a, file/db/ui-notify, not idempotent, no content input, its ten codes', () => {
     expectOperationMatchesRecord(
       {
         nazwa: 'spawn_child_turn',
@@ -1738,12 +1738,12 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
           cli: { kind: 'na', reason: 'operacja wewnętrzna — osiągalna wyłącznie przez `run_turn` z wnętrza tury' },
           mcp: {
             kind: 'na',
-            reason: 'operacja wewnętrzna; połączenie zewnętrzne nie jest turą, więc nie ma tury, której wątek byłby dzieckiem',
+            reason: 'operacja wewnętrzna; połączenie zewnętrzne nie jest turą, więc nie ma tury, z której wątek byłby zlecony',
           },
           rest: {
             kind: 'na',
             reason:
-              'operacja wewnętrzna bez powierzchni REST; wątek-dziecko jest wykluczony z listy wątków, więc z zewnątrz nie ma adresu',
+              'operacja wewnętrzna: zleca ją agent w biegu własnej tury, więc żądanie z zewnątrz nie ma tury, z której by ją wykonać',
           },
         },
         efekty: ['file', 'db', 'ui-notify'],
@@ -1758,6 +1758,8 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
           'NOT_FOUND',
           'STREAM_IN_PROGRESS',
           'RESUME_CONFIG_LOCKED',
+          'PLAN_MODE_UNAVAILABLE',
+          'PROJECT_DELEGATION_DENIED',
         ],
         narzedzia: { internal: ['transagent-tools-runtransagent'] },
       },
@@ -1892,6 +1894,8 @@ describe("the catalogue against the window's 80 records", () => {
     'spec-skill-tools': ['src/server/mcp/spec-skill-tools.ts'],
     'workspace-tools': ['src/server/mcp/workspace-tools.ts'],
     'run-tools': ['src/server/mcp/run-tools.ts'],
+    // 2.1.193 (M66 `vk0kul02`): `run_workflow`, `stop_workflow`.
+    'dispatch-tools': ['src/server/mcp/dispatch-tools.ts'],
     // 2.1.134 (M65 `g6kq8zug`): the code writes, `create_patch` and `mark_brief_implemented`.
     'implementation-tools': ['src/server/mcp/implementation-tools.ts'],
     // The server name is a constant of the schema module (`CODE_TOOLS_SERVER`).
@@ -2026,7 +2030,7 @@ describe("the catalogue against the window's 80 records", () => {
     ).toEqual([{ id: 'project-addressing' }]);
   });
 
-  it('[ac:ac-kazdy-rekord-spec-operation-odczytu-o] every project-scoped read rendered in `internal` or `mcp` by the reader cites `project-addressing` — bound, or `check_consistency` excluded with its reason; `list_plans` does not cite it', () => {
+  it('[ac:ac-kazdy-rekord-spec-operation-odczytu-o] every project-scoped read rendered in `internal` or `mcp` by the reader cites `project-addressing` — bound, or `check_consistency` excluded with its reason; `list_plans` cites it only as an exclusion', () => {
     const PROJECT_ADDRESSED_READS = [
       'describe_types',
       'find_references',
@@ -2064,7 +2068,63 @@ describe("the catalogue against the window's 80 records", () => {
         !(r.narzedzia.mcp ?? []).some((t) => /^c4s-reader-(list-skills|load-skill-file)$/.test(t)),
     ).map((r) => r.nazwa);
     expect([...readerReads].sort()).toEqual([...PROJECT_ADDRESSED_READS, 'check_consistency'].sort());
-    expect((CATALOG.require('list_plans').rules ?? []).map((e) => e.id)).not.toContain('project-addressing');
+    // 2.1.193 (M36 `9p8nltkf`): `list_plans` cites the rule, but excluded — never bound.
+    expect(CATALOG.require('list_plans').rules?.find((e) => e.id === 'project-addressing')).toEqual({
+      id: 'project-addressing',
+      exclusion: 'lista wybiera adres do przypięcia w tym projekcie; w innym projekcie przypięcie niesie zlecenie tury z project (M46)',
+    });
+  });
+
+  it('[ac:ac-w-turze-projektu-z-mozliwoscia-cross] [section:9p8nltkf] no plan, brief or patch read in `internal` takes `project` — each cites `project-addressing` excluded (M36 thread isolation)', () => {
+    const ARTIFACT_EXCLUSION = 'odczyt artefaktu związanego z pracą wątku; artefakt innego projektu nie jest z nią związany (M36)';
+    const LIST_EXCLUSION = 'lista wybiera adres do przypięcia w tym projekcie; w innym projekcie przypięcie niesie zlecenie tury z project (M46)';
+    for (const name of ['list_briefs', 'list_patches']) {
+      expect(Object.keys(CATALOG.require(name).inputSchema), name).not.toContain('project');
+      expect(CATALOG.require(name).rules?.find((e) => e.id === 'project-addressing'), name).toEqual({ id: 'project-addressing', exclusion: LIST_EXCLUSION });
+    }
+    for (const name of ['get_plan', 'get_plan_version', 'list_plan_versions', 'get_brief', 'get_brief_version', 'list_brief_versions', 'get_patch']) {
+      const op = CATALOG.require(name);
+      expect(Object.keys(op.inputSchema), name).not.toContain('project');
+      expect(op.rules?.find((e) => e.id === 'project-addressing'), name).toEqual({
+        id: 'project-addressing',
+        exclusion: ARTIFACT_EXCLUSION,
+      });
+    }
+    expect(Object.keys(CATALOG.require('list_plans').inputSchema)).not.toContain('project');
+  });
+
+  it('[ac:ac-deklaracje-narzedzi-klasy-write-w-kan] no `write`-class operation rendered in `internal` declares a `project` parameter', () => {
+    const writes = CATALOG.list().filter((op) => op.opClass === 'write' && op.channels.internal.kind === 'direct');
+    expect(writes.length).toBeGreaterThan(0);
+    for (const op of writes) expect(Object.keys(op.inputSchema), op.name).not.toContain('project');
+  });
+
+  it('[ac:ac-kazdy-rekord-spec-operation-zlecajacy] every operation dispatching work in `internal` with a `project` parameter cites `project-addressing` — `spawn_child_turn` with its record\'s exclusion, any other bound', () => {
+    // Work dispatch: neither a read (the read variant has its own criterion) nor
+    // the peer consultation (`ask`, addressed through the registry, M11).
+    const dispatching = CATALOG.list().filter(
+      (op) =>
+        op.opClass !== 'read' &&
+        op.opClass !== 'peer' &&
+        op.channels.internal.kind === 'direct' &&
+        Object.prototype.hasOwnProperty.call(op.inputSchema, 'project'),
+    );
+    // 2.1.193 — `spawn_child_turn` takes `project` (M46 `4sbakmtp`); its record
+    // cites the rule with an exclusion: a turn, not a read, whose target
+    // project settles the context release for the delegation (M31).
+    expect(dispatching.map((op) => op.name)).toContain('spawn_child_turn');
+    const SPAWN_EXCLUSION =
+      'operacja tury, nie odczytu; projekt celu rozstrzyga wydanie kontekstu dla zlecenia (M31), bez kroku dopuszczalności odczytu';
+    for (const op of dispatching) {
+      expect(
+        (op.rules ?? []).find((e) => e.id === 'project-addressing'),
+        op.name,
+      ).toEqual(
+        op.name === 'spawn_child_turn'
+          ? { id: 'project-addressing', exclusion: SPAWN_EXCLUSION }
+          : { id: 'project-addressing' },
+      );
+    }
   });
 
   it('[ac:ac-kazdy-wiersz-katalogu-operacji-ma-nie] every row with a record has a non-empty `rules` list — identifiers, elements with an exclusion, or one `n/d`', () => {
@@ -2578,7 +2638,7 @@ describe('Run on a runner host — the third form of a turn (2.1.64)', () => {
     }
   });
 
-  it('[entity:list-runs] list_runs (2.1.124): workspace, direct, rest direct (GET /api/workspace/runs) and internal/cli/mcp n/a with the record\'s reasons, effect none, idempotent, the one code INVALID_ARGS, rules error-code-once and echo-free excluded as non-mutating', () => {
+  it('[entity:list-runs] list_runs (2.1.124): workspace, direct, rest direct (GET /api/workspace/runs) and internal/cli/mcp n/a with the record\'s reasons, effect none, idempotent, the codes INVALID_ARGS and (2.1.193) RUN_RECORD_PENDING, rules error-code-once and echo-free excluded as non-mutating', () => {
     const op = CATALOG.require('list_runs');
     expect(op.scope).toBe('workspace');
     expect(op.mediation).toBe('direct');
@@ -2589,19 +2649,23 @@ describe('Run on a runner host — the third form of a turn (2.1.64)', () => {
     expect(op.renderings?.internal ?? []).toEqual([]);
     expect(op.sideEffects).toEqual(['none']);
     expect(op.idempotent).toBe(true);
-    expect([...op.errorCodes]).toEqual(['INVALID_ARGS']);
+    expect([...op.errorCodes]).toEqual(['INVALID_ARGS', 'RUN_RECORD_PENDING']);
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
     expect(Object.keys(op.inputSchema).sort()).toEqual(['before', 'limit', 'runId']);
   });
 
-  it('[entity:get-run] [entity:cancel-run] 2.1.124: get_run\'s rest reason points at list_runs; cancel_run\'s cli/mcp reasons name the windows of the application', () => {
+  it('[entity:get-run] [entity:cancel-run] [entity:run-remote] 2.1.124: get_run\'s rest reason points at list_runs; 2.1.193: cancel_run\'s cli reason is an open extension, its mcp reason the external consumer; run_remote has the cli channel', () => {
     expect(CATALOG.require('get_run').channels.rest).toEqual(
       na('stan dla UI podaje `list_runs`, także dla jednego Remote Runu (filtr `runId`), więc osobna trasa nie miałaby konsumenta'),
     );
-    const reason = 'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okien aplikacji';
-    expect(CATALOG.require('cancel_run').channels.cli).toEqual(na(reason));
-    expect(CATALOG.require('cancel_run').channels.mcp).toEqual(na(reason));
+    expect(CATALOG.require('cancel_run').channels.cli).toEqual(
+      na('anulowanie z terminala nie ma jeszcze komendy: operator anuluje Remote Run z ekranów Remote Runów, a komenda jest otwartym rozszerzeniem, nie wykluczeniem'),
+    );
+    expect(CATALOG.require('cancel_run').channels.mcp).toEqual(
+      na('konsument zewnętrzny nie zleca pracy na cudzej maszynie, więc nie ma własnych Remote Runów do anulowania'),
+    );
     expect(CATALOG.require('cancel_run').channels.rest.kind).toBe('direct');
+    expect(CATALOG.require('run_remote').channels.cli.kind).toBe('direct');
   });
 });
 
@@ -2622,10 +2686,9 @@ describe('workflow run — the fourth form of a turn (2.1.114)', () => {
     expect(op.opClass).toBe('turn');
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('agent-mediated');
-    expect(kinds('run_workflow')).toBe('N/D/N/D');
-    expect(op.channels.internal).toEqual(
-      na('agent w wątku nie startuje ani nie wznawia przebiegu workflow; robi to człowiek z aplikacji albo z terminala, a w Runie proces komendą'),
-    );
+    // 2.1.193 (M66 `vk0kul02`): `internal` direct — `dispatch-tools.run_workflow`.
+    expect(op.channels.internal).toEqual(direct());
+    expect(op.renderings).toEqual({ internal: ['dispatch-tools.run_workflow'] });
     expect([...op.sideEffects].sort()).toEqual(['db', 'file', 'ui-notify']);
     expect(op.contentInput).toBe('n/a');
     expect(op.idempotent).toBe(false);
@@ -2642,29 +2705,28 @@ describe('workflow run — the fourth form of a turn (2.1.114)', () => {
         'WORKFLOW_NOT_RELEASED',
         'RELEASE_CONTENT_UNAVAILABLE',
         'WORKFLOW_DESCRIPTION_INVALID',
-        'WORKFLOW_UNAVAILABLE',
         'WORKFLOW_SETTING_INVALID',
         'WORKFLOW_RUN_UNSUPPORTED',
         'WORKFLOW_INPUT_NOT_FOUND',
+        'WORKFLOW_RUN_NOT_DISPATCHED',
       ].sort(),
     );
-    expect(op.renderings).toBeUndefined();
-    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }]);
   });
 
-  it('[section:l3admit0] [entity:stop-workflow] stop_workflow: project, direct, class turn, cli and rest direct, internal and mcp n/a, effect db, idempotent, the one code WORKFLOW_RUN_NOT_FOUND', () => {
+  it('[section:l3admit0] [entity:stop-workflow] stop_workflow: project, direct, class turn, cli and rest direct, internal direct (dispatch-tools.stop_workflow), mcp n/a, effect db, idempotent, codes WORKFLOW_RUN_NOT_FOUND and WORKFLOW_RUN_NOT_DISPATCHED', () => {
     const op = CATALOG.require('stop_workflow');
     expect(op.opClass).toBe('turn');
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('direct');
-    expect(kinds('stop_workflow')).toBe('N/D/N/D');
+    expect(op.channels.internal).toEqual(direct());
     expect(op.channels.mcp).toEqual(
       na('konsument zewnętrzny nie zatrzymuje przebiegu workflow; robi to człowiek z wątku workflow albo z terminala'),
     );
     expect(op.sideEffects).toEqual(['db']);
     expect(op.idempotent).toBe(true);
-    expect(op.errorCodes).toEqual(['WORKFLOW_RUN_NOT_FOUND']);
-    expect(op.renderings).toBeUndefined();
+    expect(op.errorCodes).toEqual(['WORKFLOW_RUN_NOT_FOUND', 'WORKFLOW_RUN_NOT_DISPATCHED']);
+    expect(op.renderings).toEqual({ internal: ['dispatch-tools.stop_workflow'] });
   });
 });
 
@@ -2988,6 +3050,7 @@ describe('2.1.95 — M64 the agent reads of the declared spec projects', () => {
         'offset',
         'sectionOffset',
         'sectionLimit',
+        'entityView',
       ],
       rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
     },

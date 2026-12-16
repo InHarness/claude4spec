@@ -99,6 +99,8 @@ function buildCurrentBrief(brief: Brief): string {
         : { origin: 'conversation' }),
     })}>`,
     `The brief's content is NOT in this prompt — read it with get_brief.`,
+    // 2.1.193 (M21 `s0i0ew6u`, M36 `pfinrsol`): a fixed sentence on the brief's status.
+    `This brief is your work order, not a source of truth: what the specification says is stated only by its released content.`,
     `</current_brief>`,
   ].join('\n');
 }

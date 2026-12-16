@@ -2,9 +2,9 @@
 /**
  * 2.1.89 (M50 `8h2a734u`, `0p15a2js`; M62 `uyjyjg68`, `ppy5esvs`) — the sidebar
  * of a Codebase project (capabilities `['code-root']`, the host registry's own
- * entry): a `Code` accordion with the code directory's tree, no ELEMENTS, an
- * OTHERS link carrying only Releases (2.1.121: releases work in every project
- * type; the "Spec briefs" item left with the view `spec-briefs-list`); and after a branch switch outside C4S the tree shows the target
+ * entry): a `Code` accordion with the code directory's tree, no ELEMENTS, the
+ * `Skróty` slot with Briefs and Releases and no OTHERS link (2.1.193; the
+ * "Spec briefs" item left with the view `spec-briefs-list`); and after a branch switch outside C4S the tree shows the target
  * branch's files through the live-update socket, without a page reload.
  *
  * The accordion array is the registry's own (`registryList` + `accordionCase`,
@@ -292,13 +292,14 @@ describe('M50 — the sidebar of a Codebase project (2.1.89)', () => {
     expect(headers()).toContain('Pages');
   });
 
-  it('[ac:ac-wpis-releases-w-others-submenu-sidebar] 2.1.121: in a Codebase project the sidebar has the OTHERS link (its one item is Releases) and no link to /spec-briefs', async () => {
+  it('[ac:ac-w-projekcie-typu-codebase-slot-skroty] [ac:ac-w-projekcie-typu-codebase-menu-others] 2.1.193: in a Codebase project the `Skróty` slot carries Briefs and Releases, OTHERS has no item (so no link), and there is no link to /spec-briefs', async () => {
     await renderShell();
+    const slot = host.querySelector('[data-shortcuts-slot]')!;
+    expect(Array.from(slot.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual(['/briefs', '/releases']);
     const trigger = Array.from(host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')).find((b) =>
       b.textContent?.includes('OTHERS'),
     );
-    expect(trigger).toBeDefined();
-    expect(trigger!.getAttribute('title')).toBe('Others (Releases)');
+    expect(trigger).toBeUndefined();
     expect(host.querySelector('a[href="/spec-briefs"]')).toBeNull();
   });
 

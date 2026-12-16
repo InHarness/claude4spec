@@ -2,6 +2,19 @@ import type Database from 'better-sqlite3';
 import { encrypt } from '../services/agent-credential-crypto.js';
 
 /**
+ * The identity of the slot database being migrated — the workspace and the
+ * project it belongs to (M41: one slot per `(workspace, project-id)` pair). A
+ * step that writes an address of this project (076) reads it from here; the
+ * SQL chain does not know it.
+ */
+export interface MigrationContext {
+  /** The workspace's name, as in every `<workspace>/<project>` address. */
+  workspace: string;
+  /** The project's stable id within the workspace. */
+  project: string;
+}
+
+/**
  * Data steps a migration cannot express in SQL, keyed by the version (file name
  * without `.sql`) of the migration they belong to. `runMigrations` runs a step
  * right after its SQL file, inside the same batch transaction, so a step that
@@ -9,12 +22,53 @@ import { encrypt } from '../services/agent-credential-crypto.js';
  * records a half-migrated database. A fresh database seeds the chain as applied
  * without running it, so no step runs there.
  */
-export const CODE_MIGRATIONS: Readonly<Record<string, (db: Database.Database) => void>> = {
+export const CODE_MIGRATIONS: Readonly<
+  Record<string, (db: Database.Database, ctx?: MigrationContext | null) => void>
+> = {
   '062_remote_session_encrypt_access_token': encryptRemoteSessionTokens,
   '064_chat_thread_context_type_no_default': dropChatThreadContextTypeDefault,
   '067_chat_thread_kind': makeChatThreadContextTypeNullable,
   '069_chat_thread_kind_repair': repairChatThreadKind,
+  '076_chat_thread_delegated_by': migrateLegacyDelegations,
 };
+
+/**
+ * M05 (`woc2expg`, „Migracja dawnych zleceń na znacznik zlecenia”) — before every
+ * delegated thread carried the marker, a delegation in this project founded a
+ * child row of an `agent` thread with `spawned_by_tool_use_id`. Every row with a
+ * non-empty `spawned_by_tool_use_id` gets `delegated_by =
+ * '<workspace>/<project>/<parent_thread_id>'` (the workspace and project this
+ * database belongs to), and its `parent_thread_id` and `spawned_by_tool_use_id`
+ * become NULL. No other column changes. A workflow sub-thread has no
+ * `spawned_by_tool_use_id`, so it is not touched. The column stays: the chain is
+ * additive only (M41 `8eat4b2c`).
+ *
+ * Afterwards every row with a parent is a workflow sub-thread, and the old
+ * delegations stand on the lists as top-level threads. The rows need the slot's
+ * identity: a database that has such rows and is migrated without one is
+ * refused (the batch rolls back), rather than given a wrong address.
+ */
+export function migrateLegacyDelegations(db: Database.Database, ctx: MigrationContext | null = null): void {
+  const { n } = db
+    .prepare(`SELECT COUNT(*) AS n FROM chat_thread WHERE spawned_by_tool_use_id IS NOT NULL`)
+    .get() as { n: number };
+  if (n === 0) return;
+  if (!ctx) {
+    throw new Error(
+      '[076] chat_thread has legacy delegations (spawned_by_tool_use_id) — migrating them needs the workspace and project of the database',
+    );
+  }
+  db.prepare(
+    `UPDATE chat_thread
+        SET delegated_by = ? || '/' || ? || '/' || parent_thread_id,
+            parent_thread_id = NULL,
+            spawned_by_tool_use_id = NULL
+      WHERE spawned_by_tool_use_id IS NOT NULL AND parent_thread_id IS NOT NULL`,
+  ).run(ctx.workspace, ctx.project);
+  // A marker without a parent cannot name its caller; it is cleared, since the
+  // column is retired and must be empty in every row.
+  db.prepare(`UPDATE chat_thread SET spawned_by_tool_use_id = NULL WHERE spawned_by_tool_use_id IS NOT NULL`).run();
+}
 
 /**
  * 2.1.57 (M24 yuhlv2qw) — one-off: encrypt the `remote_session` tokens written

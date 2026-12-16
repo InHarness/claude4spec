@@ -49,6 +49,10 @@ export const PAGES_READER_ROW: ContextTypeRow = {
   operationClasses: ['read', 'plan'],
   // `Subagent: spec-explore` — the one the default value gets; the type brings no definition of its own.
   subagent: 'spec-explore',
+  // `Subagenci pluginów: nie przyjmuje` (M02 `6exnmup9`, 2.1.193) — the simplest
+  // read-only mode, and it runs consultations: a value with `Wejście: konsultacja`
+  // rejects them (M44 `8rnqx0vu`). Who needs them works in `chat` (M05 `iatop5pj`).
+  pluginSubagents: 'rejects',
   // `Zadania w tle: wyłączone` — the consumer is headless and holds the request to the end of the turn.
   backgroundTasks: 'disabled',
   // `Reguły domenowe`: M02 `m11askrul`, rendered as `<interaction_context type="pages_reader">` (M02 `er527xn7`).

@@ -45,7 +45,14 @@ import { DEFAULT_LIMITS, paginate } from '../discovery/pagination.js';
 import { toIso } from '../services/artifact-content.js';
 import type { PatchService } from '../services/patch.js';
 import type { PlanService } from '../services/plan.js';
-import { ResumeConfigLockedError, TRANSAGENT_CONTEXT_TYPES, type TransagentContextType, type TransagentDispatcher } from '../services/transagent-dispatcher.js';
+import {
+  ResumeConfigLockedError,
+  TRANSAGENT_CONTEXT_TYPES,
+  TransagentTurnFailedError,
+  type TransagentContextType,
+  type TransagentDispatcher,
+} from '../services/transagent-dispatcher.js';
+import { ProjectAddressingError } from '../workspace/project-addressing.js';
 import { DomainError } from '../services/tags.js';
 import { AgentTurnError } from '../../shared/agent-turn.js';
 import { moduleMounted } from '../project-types/module-requirements.js';
@@ -81,124 +88,144 @@ export interface TransagentToolsContext {
    * plan operation, `list_plans` included, follows it, not `pages`. Absent = yes.
    */
   hasPlans?: boolean;
+  /**
+   * 2.1.193 (M46 `qq84x14h`) — the current project has `cross-project-transagent`:
+   * the declaration has the `project` parameter. Absent = no.
+   */
+  crossProjectTransagent?: boolean;
+  /**
+   * 2.1.193 (M46 `qq84x14h`) — the values open to delegation in the current
+   * project: the `contextType` enum. Absent = the whole closed set.
+   */
+  contextTypes?: readonly TransagentContextType[];
 }
 
 /** Tool names this server can carry, in registration order. */
 export const TRANSAGENT_TOOL_NAMES = ['runTransagent', 'list_patches', 'list_plans'] as const;
 
 export function buildTransagentToolsServer(ctx: TransagentToolsContext): CapturedMcpServer {
+  const offered = ctx.contextTypes && ctx.contextTypes.length > 0 ? ctx.contextTypes : TRANSAGENT_CONTEXT_TYPES;
+  const contextTypeEnum = [...offered] as [TransagentContextType, ...TransagentContextType[]];
   const runTransagent = mcpTool(
     'runTransagent',
     [
-      'Delegate a unit of work to a hidden CHILD thread ("banka") of THIS project.',
-      'The child runs a full turn in the chosen `contextType` (chat | patch), may produce',
-      'side-effecting artifacts, streams live into your panel, and returns ONLY a concise `summary`',
-      'to your context — its full transcript stays hidden, keeping your context budget small.',
-      'Use it to hand off self-contained work: "split this plan", "apply the patch X".',
-      'The `message` is the instruction for the child — what it is to do, and what this conversation',
-      'has established that it needs to know. Returns { threadId, summary }.',
-      "  - contextType='patch': resolves a patch — REQUIRED payload.patchPath; a call without it is",
-      '    refused before any child thread is created. `payload` itself stays optional, because the',
-      '    requirement is conditional on `contextType`.',
-      "  - contextType='chat': a plain child chat turn.",
-      '    Optional payload: { planPath? } — the path of an EXISTING plan file the child starts',
-      '    attached to, so it continues that plan instead of starting one. Omit it and the child',
-      '    is unattached and creates its own plan on its first `update_plan`. A planPath naming no',
-      '    existing plan is INVALID_ARGS and NO child is created.',
-      'Resumable: pass `threadId` to resume the session of an existing banka. Every call, spawn or',
-      'continuation, creates a new child thread of the current thread and returns its id. A',
-      "continuation inherits the referenced banka's binding and resumes its session, leaving the",
-      'referenced thread untouched. To keep working with a banka, pass the `threadId` returned most',
-      'recently.',
-      '    `payload` and `planMode` are IGNORED on that path — the binding (planPath, patchPath),',
-      '    plan mode and locked session config come from the referenced banka.',
-      'Only one banka is in flight at a time, because the call blocks until the child finishes;',
-      'further calls in the same turn are allowed once the previous one has returned. A series —',
-      'for example every unapplied patch of one release — is that loop on your side, not a separate',
-      'tool: fix the queue once with a list tool (list_patches / list_plans, paged to',
-      '`hasMore: false`), make one call per item, each with the artifact address in `payload`',
-      '(patchPath / planPath), and re-list after each return to report what was done — the call',
-      'returns only { threadId, summary }. A banka that ends `isError` does not end your turn; you',
-      'decide whether the series goes on.',
-      '`planMode: true` opens a freshly spawned child in plan mode (read-only builtins) — a top-level',
-      'field, NOT a payload key. It is NOT inherited: omit it and the child runs unrestricted even if',
-      'YOU are in plan mode.',
+      'Delegate work to a delegated thread running in a chosen `contextType` — in this project, or, when',
+      'the `project` parameter is offered, in another workspace project. The delegated thread is a',
+      'regular, visible chat thread of the project it lives in, with its own skill, MCP set and UI binding,',
+      'and it produces side-effecting artifacts — a plan or a patch. The call blocks until the delegated',
+      'turn completes and returns its summary; the turn streams live into a panel in this conversation,',
+      'and questions the delegated agent asks reach the user there. Only the summary and the path of the',
+      "turn's artifact re-enter this conversation — the full transcript stays in the delegated thread.",
+      'It delegates work, not questions: to consult a peer project, use `ask`.',
+      'The `message` is the instruction for the delegated thread — what it is to do, and what this',
+      'conversation has established that it needs to know.',
+      'Returns { project, threadId, turnMessageId, summary, artifact } — `artifact` is',
+      '{ kind: plan|patch|brief, path } or null, from the thread after the turn, relative to its project.',
+      "  - contextType='patch': resolves a patch — REQUIRED payload.patchPath when creating the thread;",
+      '    a call without it is refused before anything is created.',
+      "  - contextType='chat': optional payload.planPath — an EXISTING plan the thread starts attached to;",
+      '    without it the delegated thread creates a new plan file.',
+      '  - contextType omitted: the default value of the project the thread lives in.',
+      '  - payload keys other than the chosen value\'s artifact key are refused.',
+      'Resumable: pass `threadId` to run the next turn in the same delegated thread; the same id comes',
+      'back. Only a thread delegated from this project can be continued (with the same `project` when',
+      'it lives elsewhere). `contextType`, `payload` and `planMode` are ignored on a continuation.',
+      'Depth is capped at one — a delegated thread never receives this tool — and only one delegation is',
+      'in flight at a time, because the call blocks; further calls in the same turn are allowed once',
+      'the previous one has returned. A series — for example every unapplied patch of one release — is',
+      'that loop on your side: fix the queue once with a list tool (list_patches / list_plans, paged to',
+      '`hasMore: false`), make one call per item, and re-list after each return to report what was',
+      'done. A delegation that ends `isError` does not end your turn; you decide whether the series goes on.',
+      '`planMode: true` opens a NEW delegated thread in plan mode — a top-level field, NOT a payload key,',
+      'never inherited from this thread.',
       '`model` (an alias) and `effort` (off | low | medium | high | max) set the model and reasoning',
-      "level of a freshly spawned child. Omit them and the child runs on the server's defaults — NOT",
-      'on your model or level. On a continuation omit them: the banka keeps its own, and a different',
-      'value is refused with RESUME_CONFIG_LOCKED. `off` is refused for an adaptive-only model.',
-      'On failure the tool_result is `isError` with a flat `{ error, code }`. Codes:',
-      '  - ABORTED / IDLE_TIMEOUT / TIMEOUT / AGENT_UNAVAILABLE / AGENT_ERROR — the CHILD turn ended',
-      '    that way. ABORTED means a human stopped it; IDLE_TIMEOUT means the child went silent past',
-      '    its own idle clock and was stopped — YOUR turn continues; AGENT_UNAVAILABLE',
-      '    means it never started (retryable).',
-      "  - NOT_FOUND — `threadId` names no thread, or the banka's patch file no longer exists.",
-      '  - INVALID_ARGS — the arguments do not describe a runnable child: contextType=\'patch\'',
-      "    without payload.patchPath (when spawning), a contextType='chat' payload.planPath that names",
-      '    no existing plan (or is not a string), a `threadId` of a top-level thread or of a workflow',
-      '    sub-thread (not a banka), or',
-      "    a contextType that differs from the banka's, or a contextType this project's context type",
-      '    registry does not have (chat / patch without pages), a `model` outside',
-      "    the server's selectable list, or `effort: 'off'` for an adaptive-only model — refused before",
-      '    anything is created.',
-      '  - STREAM_IN_PROGRESS — a turn is already resuming that banka\'s session; the call is not',
-      '    queued. Retry once it has finished.',
-      '  - RESUME_CONFIG_LOCKED — the model, reasoning or filesystem scope differs from the banka\'s',
-      '    session; spawn a fresh banka (omit `threadId`) to work with the current config.',
-      '  - PLAN_MODE_UNAVAILABLE — `planMode: true` for a context type whose plan posture is unavailable;',
-      '    nothing is created.',
-      '  - INTERNAL — this server faulted; not a child-turn outcome, and not retryable as-is.',
-      'A failed child stays resumable: continue its session with runTransagent({ threadId }) using',
-      'the `threadId` you passed (or were last returned) — a failure returns no new id.',
+      "level of a NEW delegated thread. Omit them and it runs on the server's defaults — NOT on your",
+      'model or level. On a continuation omit them: a different value is refused with',
+      'RESUME_CONFIG_LOCKED. `off` is refused for an adaptive-only model.',
+      'On failure the tool_result is `isError` with a flat `{ error, code }`; after the thread was',
+      'created it also carries `project`, `threadId` and `turnMessageId`, so the work can be picked up',
+      'by continuing that thread. Codes:',
+      '  - ABORTED / IDLE_TIMEOUT / TIMEOUT / AGENT_UNAVAILABLE / AGENT_ERROR — the delegated turn ended',
+      '    that way; YOUR turn continues.',
+      '  - NOT_FOUND — `threadId` names no thread, or the artifact named in payload (or the patch of the',
+      '    thread being continued) does not exist.',
+      '  - INVALID_ARGS — a contextType not open to delegation, a payload key outside the value\'s',
+      "    artifact key, contextType='patch' without payload.patchPath, a `threadId` not delegated from",
+      "    this project, a `model` outside the server's selectable list, or `effort: 'off'` for an",
+      '    adaptive-only model — refused before anything is created.',
+      '  - STREAM_IN_PROGRESS — a turn is already running in that thread; the call is not queued.',
+      '  - RESUME_CONFIG_LOCKED — the model, reasoning or filesystem scope differs from the thread\'s',
+      '    session; delegate a new thread (omit `threadId`) to work with the current config.',
+      '  - PLAN_MODE_UNAVAILABLE — `planMode: true` for a value whose plan posture is unavailable.',
+      '  - PROJECT_DELEGATION_DENIED / PROJECT_NOT_IN_WORKSPACE / PROJECT_NOT_READY — `project` cannot',
+      '    receive the turn; nothing is created.',
+      '  - INTERNAL — this server faulted; not a delegated-turn outcome, and not retryable as-is.',
     ].join('\n'),
     {
       contextType: z
-        .enum(TRANSAGENT_CONTEXT_TYPES)
-        .describe("For a continuation it must equal the referenced banka's context type."),
+        .enum(contextTypeEnum)
+        .optional()
+        .describe(
+          'Context type of a new delegated thread: one of the values open to delegation; omitted means the default value of the project the thread lives in. ' +
+            (ctx.crossProjectTransagent ? 'With `project`, the value must also be open to delegation in the target project. ' : '') +
+            'Ignored on continuation.',
+        ),
       message: z.string(),
+      ...(ctx.crossProjectTransagent
+        ? {
+            project: z
+              .string()
+              .optional()
+              .describe(
+                'Id of another workspace project to run the turn in, as list_projects returns it; omitted or equal to the current project means this project. Continue such a thread by passing its `threadId` with the same `project`.',
+              ),
+          }
+        : {}),
       payload: z
         .record(z.string(), z.unknown())
         .optional()
         .describe(
-          "Per-contextType binding; patchPath is required for contextType='patch' when spawning. Ignored on continuation, where the binding comes from the referenced banka.",
+          "Keys of the chosen value's artifact column, relative to the project the thread lives in: `planPath` for chat (optional), `patchPath` for patch (required when creating the thread). Ignored on continuation.",
         ),
       planMode: z
         .boolean()
         .optional()
         .default(false)
         .describe(
-          'Ignored on continuation, where the new child takes plan mode from the referenced banka, and never inherited from the parent thread. ' +
-            'For a context type whose plan posture is unavailable, `planMode: true` is refused with `PLAN_MODE_UNAVAILABLE`.',
+          'Plan mode of a NEW delegated thread. Ignored on continuation, where the thread keeps its own, and never inherited from this thread. ' +
+            'For a value whose plan posture is unavailable, `planMode: true` is refused with `PLAN_MODE_UNAVAILABLE`.',
         ),
       model: z
         .string()
         .optional()
         .describe(
-          "Model alias for the child's turn. On a fresh banka: this value, or the server's default model when omitted — never the parent thread's model. " +
-            "On a continuation the model comes from the referenced banka; omit it there, because a value different from the banka's is refused with `RESUME_CONFIG_LOCKED`. " +
+          "Model alias for the delegated turn. For a new thread: this value, or the server's default model when omitted — never this thread's model. " +
+            'On a continuation omit it: a value different from the thread\'s is refused with `RESUME_CONFIG_LOCKED`. ' +
             "An alias outside the server's selectable list is refused.",
         ),
       effort: z
         .enum(REASONING_LEVELS)
         .optional()
         .describe(
-          "Reasoning level for the child's turn. On a fresh banka: this value, or the server's default level when omitted — never the parent thread's level. " +
-            "On a continuation the level comes from the referenced banka; omit it there, because a value different from the banka's is refused with `RESUME_CONFIG_LOCKED`. " +
+          "Reasoning level for the delegated turn. For a new thread: this value, or the server's default level when omitted — never this thread's level. " +
+            'On a continuation omit it: a value different from the thread\'s is refused with `RESUME_CONFIG_LOCKED`. ' +
             '`off` is an explicit value — a turn without thinking — and is refused for an adaptive-only model.',
         ),
       threadId: z
         .string()
         .optional()
         .describe(
-          "Id of an existing banka whose session to resume. The call creates a new child thread of the current thread, which inherits the banka's binding: context type, artifact path, plan mode and locked session config. The referenced thread is not modified. Omit to spawn a fresh banka.",
+          'Id of a delegated thread to continue, previously delegated from this project. The turn runs in that same thread and its id is returned. Omit to create a new delegated thread.',
         ),
     },
     async (input) => {
       try {
+        const project = (input as { project?: unknown }).project;
         const result = await ctx.dispatcher.run({
-          parentThreadId: ctx.parentThreadId,
-          contextType: input.contextType as TransagentContextType,
+          callerThreadId: ctx.parentThreadId,
+          ...(typeof input.contextType === 'string' ? { contextType: input.contextType } : {}),
           message: String(input.message ?? ''),
+          ...(typeof project === 'string' && project !== '' ? { project } : {}),
           payload:
             input.payload && typeof input.payload === 'object'
               ? (input.payload as Record<string, unknown>)
@@ -212,14 +239,20 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
           content: [{ type: 'text' as const, text: JSON.stringify(result) }],
         };
       } catch (err) {
-        // Every child failure collapses upward as the parent's tool_result
-        // isError { code, message } — including a child stopped by its own idle
-        // clock (IDLE_TIMEOUT); the caller's turn carries on. The collapse
-        // returns no id of the row the failed turn founded — the session is
-        // picked up again by continuing the `threadId` the caller passed.
-        const { code, hint, violations } = transagentErrorCode(err);
-        const message = err instanceof Error ? err.message : String(err);
-        return toolError(code, message, hint, violations ? { violations } : undefined);
+        // M46 `oyrhae1t`: every failure collapses upward as the caller's
+        // tool_result isError { code, message } — the caller's turn carries on.
+        // After the thread was founded it carries `project`, `threadId` and
+        // `turnMessageId`, so the work can be picked up by a continuation; a
+        // refusal before founding carries no id.
+        const failed = err instanceof TransagentTurnFailedError ? err : null;
+        const cause = failed ? failed.failure : err;
+        const { code, hint, extra } = transagentErrorCode(cause);
+        const message = cause instanceof Error ? cause.message : String(cause);
+        const ids = failed
+          ? { project: failed.project, threadId: failed.threadId, turnMessageId: failed.turnMessageId }
+          : {};
+        const fields = { ...extra, ...ids };
+        return toolError(code, message, hint, Object.keys(fields).length > 0 ? fields : undefined);
       }
     },
   );
@@ -415,14 +448,16 @@ function buildListPlansTool(plans: Pick<PlanService, 'listPlans'>, projectId: st
  * `z.string()` so this function could reject it by hand would trade a
  * protocol-level guarantee for a spelling.
  */
-function transagentErrorCode(err: unknown): { code: string; hint?: string; violations?: unknown[] } {
+function transagentErrorCode(err: unknown): { code: string; hint?: string; extra?: Record<string, unknown> } {
   if (err instanceof AgentTurnError) return { code: err.code };
   if (err instanceof DomainError) {
     return {
       code: err.code === 'VALIDATION' ? 'INVALID_ARGS' : err.code,
       hint: err.hint,
       // `RESUME_CONFIG_LOCKED` carries its `[{ path, reason }]` list as the remedy.
-      ...(err instanceof ResumeConfigLockedError ? { violations: err.violations } : {}),
+      ...(err instanceof ResumeConfigLockedError ? { extra: { violations: err.violations } } : {}),
+      // 2.1.193: the target's release refusal carries its state as the remedy.
+      ...(err instanceof ProjectAddressingError && err.extra ? { extra: { ...err.extra } } : {}),
     };
   }
   // Default stays `AGENT_ERROR` rather than `INTERNAL`: a child turn that
@@ -438,14 +473,18 @@ export const TRANSAGENT_TOOLS_SERVER = 'transagent-tools';
  * owner: a value whose row names the server gets it, and only in a top-level
  * thread (`parent_thread_id IS NULL`). This is the depth guard (`mt47zj15`)
  * enforced at turn assembly; a child thread never gets it, whatever its row says.
+ * 2.1.193: and only without a delegation marker (`delegated_by IS NULL`) — a
+ * delegated thread, in the current or another project, never gets it, also in
+ * its later user turns.
  */
 export function transagentToolsMountCondition(turn: {
   parentThreadId: string | null;
+  delegatedBy?: string | null;
   capabilities?: ReadonlySet<string>;
 }): boolean {
   // 2.1.121 (M46 `tu1lzvra` removed, `qq84x14h`): M46 requires no capability, so
   // the condition reads none — `moduleMounted` stays the gate should a
   // requirement ever return.
   if (turn.capabilities && !moduleMounted(turn.capabilities, 'M46')) return false;
-  return turn.parentThreadId == null;
+  return turn.parentThreadId == null && (turn.delegatedBy ?? null) === null;
 }

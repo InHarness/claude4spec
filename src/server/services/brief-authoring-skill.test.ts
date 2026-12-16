@@ -177,16 +177,29 @@ describe('the host skill brief-authoring (M21 r3fozhs4, M37 fgehgc8h)', () => {
     expect(body).toContain('it never justifies skipping a page');
     expect(body).toContain('`truncated: true`');
     expect(body).toContain('`truncationHint`');
+    // 2.1.193: the bulk is entity hunks and section content
+    expect(body).toContain('entity `hunks` and section `content` — is read by the `diff-explore` subagents');
+    expect(body).toContain("The view `entityView: 'full'` is a subagent's way to the full states of one entity, not the default mode of a slice.");
   });
 
-  it('[ac:ac-watek-context-type-brief-konsumuje-mc] [section:e9xhznyp] reads the delta in the projection of the operation: section content with inline markers and entity snapshots', () => {
+  it('[ac:ac-zmiane-encji-op-update-brief-opisuje] [section:e9xhznyp] an updated entity is described from the hunks of the delta, never from the current state', () => {
+    const body = BRIEF_AUTHORING_SKILL.content;
+    expect(body).toContain("describe the change from the `hunks` of the delta, as for a section: take the place in the entity from `path`");
+    expect(body).toContain("ask for `entityView: 'full'` for that one entity, narrowing the read with `entityTypes` + `slugs`");
+    expect(body).toContain('never read the current state of the specification to fill it in');
+    expect(body).not.toContain('by your own comparison');
+  });
+
+  it('[ac:ac-watek-context-type-brief-konsumuje-mc] [section:e9xhznyp] reads the delta in the projection of the operation: section content with inline markers and entity hunks', () => {
     const body = BRIEF_AUTHORING_SKILL.content;
     expect(body).toContain('<before_change>old</before_change>');
     expect(body).toContain('<after_change>new</after_change>');
     expect(body).toContain('not a structural `line_diff`');
     expect(body).toContain('`moved: true` and no `content`');
-    expect(body).toContain('between its `before` and `after` snapshots');
+    expect(body).toContain('from the `<before_change>` / `<after_change>` tags');
+    expect(body).not.toContain('between its `before` and `after` snapshots');
     expect(body).toContain('(fragment — unchanged fields omitted)');
+    expect(body).toContain('An entity with `truncated: true` in the `changes` view is partial');
   });
 
   it('[ac:ac-w-initial-generation-pierwsza-tura-wa] [ac:ac-w-trybie-editorial-nowy-watek-przeciw] initial generation is one update_brief replace; editorial mode reads get_brief, the delta and the history and edits incrementally', () => {

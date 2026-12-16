@@ -24,6 +24,10 @@ import { z } from 'zod';
  * 2.1.149 (M55 `yckf19t3`): `instruction` only for a parent whose handoff
  * `runState` is `waiting`; the operation refuses the other cases before the
  * registry row (`WORKFLOW_DONE`, `ANSWER_REQUIRED`, `ANSWER_NOT_EXPECTED`).
+ *
+ * 2.1.193 (M55 `a7zq1uuk`): `fromRunId` only of a chain dispatched from this
+ * project (`RUN_NOT_DISPATCHED` otherwise); `instruction` is the answer, not
+ * necessarily the human's.
  */
 export const RUN_REMOTE_INPUT_SCHEMA = {
   workflow: z
@@ -48,13 +52,13 @@ export const RUN_REMOTE_INPUT_SCHEMA = {
     .string()
     .optional()
     .describe(
-      'Id of a finished Remote Run to continue; resumes its workflow run from its result. Not together with `workflow`, `artifact`, `settings`, `projectId` or `new`.',
+      'Id of a finished Remote Run to continue; resumes its workflow run from its result. Only a run whose chain was dispatched from this project. Not together with `workflow`, `artifact`, `settings`, `projectId` or `new`.',
     ),
   instruction: z
     .string()
     .optional()
     .describe(
-      "The human's answer to the question the parent's workflow run is waiting on. Only when the parent's `handoff.runState` is `waiting`; omit it for an interrupted run, which resumes without an answer. Only with `fromRunId`.",
+      "The answer to the question the parent's workflow run is waiting on. Only when the parent's `handoff.runState` is `waiting`; omit it for an interrupted run, which resumes without an answer. Only with `fromRunId`.",
     ),
   new: z
     .boolean()

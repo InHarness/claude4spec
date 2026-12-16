@@ -135,6 +135,7 @@ import { SkillRegistry, SkillResolver, findSkillsRoots } from '../services/skill
 import { registerProjectRootedSkills, SKILLS_ROOT_KIND } from '../services/project-rooted-skills.js';
 import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
+import { buildDispatchToolsServer, type DispatchToolsFactory } from '../mcp/dispatch-tools.js';
 import { buildWorkflowToolsServer, type WorkflowToolsFactory } from '../mcp/workflow-tools.js';
 import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.js';
 import { buildImplementationToolsServer, implementationSources, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
@@ -144,7 +145,9 @@ import { briefImplementationSpec } from '../implementations/brief-spec-reads.js'
 import { createPatch as createPatchOperation } from '../services/patch-write.js';
 import { workflowRunsRouter, type LocalWorkflowRunsSource } from '../routes/workflow-runs.js';
 import { workflowRunLocksRouter } from '../routes/workflow-run-locks.js';
-import { startWorkflowRun } from '../workflows/loop.js';
+import { startWorkflowRun, type WorkflowLoopDeps } from '../workflows/loop.js';
+import type { WorkflowRunDispatch } from '../workflows/run-dispatch.js';
+import { createWorkflowRunsAgentChannel, type WorkflowRunsAgentChannel } from '../workflows/run-agent-channel.js';
 import { workflowRunsRoot, type WorkflowRunFileStoreResolver } from '../workflows/run-file.js';
 import { workflowInputKinds } from '../workflows/workflow-list.js';
 import type { WorkflowStartProject } from '../workflows/start.js';
@@ -157,6 +160,12 @@ import {
   type OpenThreadAndRunTurnInput,
   type OpenThreadAndRunTurnResult,
 } from '../services/server-turn.js';
+import {
+  deliverDispatchMessage,
+  type DeliverDispatchInput,
+  type DispatchDeliveryResult,
+  type Dispatcher,
+} from '../services/dispatch-delivery.js';
 import { codeRouter } from '../routes/code.js';
 import { workflowDescriptionRouter } from '../routes/workflow-description.js';
 import {
@@ -174,7 +183,7 @@ import { codeSpecProjectsRouter } from '../routes/code-spec-projects.js';
 import { runsRouter } from '../routes/runs.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import { createCrossProjectReader, type CrossProjectReader } from './project-addressing.js';
-import type { ProjectBuildState, ReleasedCall } from './context-cache.js';
+import type { BuildEndOutcome, ProjectBuildState, ReleasedCall } from './context-cache.js';
 import {
   currentPageSections,
   SpecProjectReadError,
@@ -223,7 +232,7 @@ import { logRefRegistrationWarnings, overlayRefWarnings } from '../core/plugin-h
 import { projectPluginsFrontendRouter } from '../routes/plugins-project.js';
 import type { FrontendBaseTier } from '../core/plugin-host/frontend-assets.js';
 import type { PluginLoadRecord } from '../core/plugin-host/loader.js';
-import type { ActiveAdapter, PendingInput } from '../routes/agent-turn.js';
+import type { ActiveAdapter, AgentTurnDeps, PendingInput } from '../routes/agent-turn.js';
 import { abortAllTurns, abortChildTurns } from '../routes/agent-turn.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
 import { writeStarterContent, ProjectNeedsActivationError, settleProjectType } from './bootstrap.js';
@@ -373,6 +382,13 @@ export interface ProjectContextDeps {
    */
   liveContext?: (projectId: string) => ProjectContext | null;
   /**
+   * 2.1.193 (M66 `1o5r047d`, `0inanmbo`): the workspace's dispatch index of
+   * workflow runs — the dispatcher of a run started by `dispatch-tools`, and
+   * the delivery of its every `waiting` and end to that dispatcher. Absent —
+   * hand-built rigs: no `dispatch-tools`, and a run notifies no one.
+   */
+  workflowDispatch?: WorkflowRunDispatch;
+  /**
    * 2.1.64 (M55 `7bo43wak`): the process-level source of `run-tools` — the
    * runner hosts (the M54 supervisor's in-process read, with names), read per
    * call. 2.1.121 (M28 `dadc3w49`): `get_run` reads the repository's one
@@ -445,6 +461,13 @@ export interface ProjectContextDeps {
     projectId: string,
     call: (ctx: ProjectContext, signal: AbortSignal) => Promise<T>,
   ) => Promise<ReleasedCall<T>>;
+  /**
+   * 2.1.193 (M31 `bblc0pf2`, the work-dispatch variant of the admissibility
+   * step): wait for the end of another project's build, without moving it in
+   * the queue (`ProjectContextCache.awaitBuildEnd`). Absent ⇒ a dispatch to a
+   * project in build answers `PROJECT_NOT_READY` with `building`.
+   */
+  awaitBuildEnd?: (projectId: string) => Promise<BuildEndOutcome>;
 }
 
 export interface ProjectContext {
@@ -523,6 +546,22 @@ export interface ProjectContext {
    */
   openThreadAndRunTurn?: (input: OpenThreadAndRunTurnInput) => Promise<OpenThreadAndRunTurnResult>;
   /**
+   * 2.1.193 (M46 `4sbakmtp`, `tr4ndisp`) — the turn deps of this project: the
+   * magazine and runtime a turn delegated INTO this project with
+   * `runTransagent({ project })` runs on (the delegated thread lies here).
+   * Optional so hand-built test contexts need not supply it.
+   */
+  agentTurnDeps?: AgentTurnDeps;
+  /**
+   * M05 (`7eom6hnt`) — the delivery of a dispatch message to a thread of this
+   * project: starts a turn, queues, holds after the wake limit, or answers
+   * `duplicate` / `thread-gone`. Called by the owners of dispatched objects
+   * (through `deliverToDispatcher`, which answers `not-ready` for a project
+   * without a ready context), with no HTTP route and no client. Optional so
+   * hand-built test contexts need not supply it.
+   */
+  deliverDispatchMessage?: (input: DeliverDispatchInput) => DispatchDeliveryResult;
+  /**
    * 2.1.17 (M33 L11) — resolves once the context's fire-and-forget boot work
    * (sidebar rebuild, section/todos/link indexers' initial passes, file-version
    * and frontmatter baselines) has finished, successfully or not. Never rejects.
@@ -577,6 +616,14 @@ export interface ProjectContext {
    * Optional so hand-built test contexts need not supply it.
    */
   workflowThreadOf?: (runPath: string) => string | null;
+  /**
+   * 2.1.193 (M66 `vk0kul02`): THIS project's workflow runs as `dispatch-tools`
+   * acts on them — start, resume, answer, stop, read — for a turn of this or
+   * of another project of the workspace (`project`, the dispatch variant of
+   * rule `project-addressing`), and the update of a run for its dispatcher.
+   * Absent without a root of the `workflow-runs` kind or without a dispatch index.
+   */
+  workflowRunsAgentChannel?: WorkflowRunsAgentChannel;
   /**
    * 2.1.161 (M66 `stke4n4t`, endpoint `get-api-workspace-workflow-runs`): where
    * the local runs of THIS project are read — its root of the `workflow-runs`
@@ -741,6 +788,8 @@ async function buildInner(
     workspaceProjects,
     capabilitiesOfCopy: (copy) => hostProjectTypeRegistry().capabilitiesOfCopy(copy),
     ...(deps.withReleasedContext ? { withReleasedContext: deps.withReleasedContext } : {}),
+    // 2.1.193 (M31 `bblc0pf2`, M43 `cvxpoeqm`): the dispatch variant waits for the target's build.
+    ...(deps.awaitBuildEnd ? { awaitBuildEnd: deps.awaitBuildEnd } : {}),
   });
   const readOwnSkillConfig = () => {
     try {
@@ -867,7 +916,9 @@ async function buildInner(
   // quarantined and the project starts on an empty one. M41 opens `db.sqlite`
   // in the directory it is handed.
   const dbSlotDir = registry.prepareSlot(workspace, projectId, cwd);
-  const db: Db = openDb(dbSlotDir);
+  // M05 (`woc2expg`): the slot's identity reaches the migration that writes
+  // `<workspace>/<project>/<threadId>` markers onto the old delegations.
+  const db: Db = openDb(dbSlotDir, { workspace: workspace.name, project: projectId });
   cleanup.push(() => db.close());
   // 2.1.158 (M05 `lvstwefd`): the user's own Anthropic API key is the workspace's
   // `agentCredential` record — one store per process, shared by every project of
@@ -2340,6 +2391,25 @@ async function buildInner(
           }),
       }
     : undefined;
+  /**
+   * 2.1.193 (M66 `vk0kul02`, `8icfbtzp`): `dispatch-tools` — a fresh server per
+   * top-level thread, the thread being the dispatcher of the runs it starts.
+   * The runs of this project are reached through `workflowRunsAgentChannel`,
+   * set below once the `workflow-runs` root is wired (read at turn time); the
+   * runs of another project through its ready context (the dispatch variant).
+   */
+  let workflowRunsAgentChannel: WorkflowRunsAgentChannel | undefined;
+  const dispatchTools: DispatchToolsFactory | undefined = deps.workflowDispatch
+    ? {
+        build: (threadId: string) =>
+          buildDispatchToolsServer({
+            projectId,
+            threadId,
+            dispatchIn: (project, call) => crossProjectReader.dispatch(project, call),
+            ownRuns: workflowRunsAgentChannel ?? null,
+          }),
+      }
+    : undefined;
 
   // Wspolne deps tury agenta — `threadsRouter` (POST /:id/ask) i `chatRouter`
   // (POST /chat, SSE) dziela ten sam runtime i rejestr `activeAdapters`.
@@ -2394,12 +2464,16 @@ async function buildInner(
     listWorkspaceProjects: () => listProjects(registry.getWorkspace(workspace.name) ?? workspace),
     specSkillTools,
     runTools,
+    dispatchTools,
     codeTools,
     workflowDescriptionTools,
     implementationTools,
     workflowTools,
     // 2.1.70 (M55): every runner-host record the supervisor tracks, connected or not.
     runnerHosts: runSources ? () => runSources.hosts() : undefined,
+    // 2.1.193 (M46 `4sbakmtp`): the release of another project's context for a
+    // turn delegated with `project` (M31 `bblc0pf2`).
+    crossProjectReader,
   };
 
   /**
@@ -2617,6 +2691,37 @@ async function buildInner(
     // 2.1.115 (M55 `x3t8r0bg`): with the Runs implementing a brief of this Codebase project, whose
     // state the badge at a brief reads here.
     const workflowInputRunFinalStates = new Map<string, WorkflowInputRunState>();
+    /**
+     * The loop's deps of a start of this project's run, by any channel. 2.1.193
+     * (M66 `1o5r047d`, `0inanmbo`): with the dispatch index, the admitted start
+     * writes the dispatcher of the agent's channel (`dispatcher`) or bumps the
+     * `start_seq` of a resumed run that has a row, and every leaving of
+     * `running` delivers the run's state to its dispatcher.
+     */
+    const workflowLoopDeps = (dispatcher?: Dispatcher): WorkflowLoopDeps => ({
+      runTurn: (turn) => openThreadAndRunTurn(agentDeps, turn),
+      // 2.1.114 (M66 `wkck84tf`): the run's workflow thread, found by its run pin or founded.
+      workflowThreads: {
+        findByRunPath: (runPath) => chatService.findWorkflowThreadByRunPath(runPath),
+        create: (input) => createWorkflowThread(chatService, input),
+        // The checkpoint: a deleted workflow thread ends the loop.
+        exists: (threadId) => chatService.getThreadMeta(threadId) !== null,
+        // M05 `64bwom2r`: the run left `running` — settle its thread and announce `turn-settled`.
+        markSettled: (threadId) => markWorkflowThreadSettled(chatService, threadId),
+      },
+      // `stop_workflow`: the turn in progress of the run's sub-thread is aborted.
+      abortSubThreadTurns: (workflowThreadId) => abortChildTurns(activeAdapters, pendingInputs, workflowThreadId),
+      log: (message, err) => console.warn(`[workflow] ${message}`, err ?? ''),
+      ...(deps.workflowDispatch
+        ? {
+            checkAdmitted: ({ id, start }) => deps.workflowDispatch!.checkAdmitted(projectId, id, start, dispatcher),
+            onAdmitted: ({ id, start }) => deps.workflowDispatch!.onAdmitted(projectId, id, start, dispatcher),
+            onLeftRunning: ({ id }) => {
+              void deps.workflowDispatch!.onLeftRunning(projectId, id);
+            },
+          }
+        : {}),
+    });
     workflowRunsSource = {
       runsRoot: workflowRunsRootOfProject,
       project: workflowProject,
@@ -2659,24 +2764,20 @@ async function buildInner(
                 }),
             }
           : {}),
-        start: (request) =>
-          startWorkflowRun(workflowProject, request, {
-            runTurn: (turn) => openThreadAndRunTurn(agentDeps, turn),
-            // 2.1.114 (M66 `wkck84tf`): the run's workflow thread, found by its run pin or founded.
-            workflowThreads: {
-              findByRunPath: (runPath) => chatService.findWorkflowThreadByRunPath(runPath),
-              create: (input) => createWorkflowThread(chatService, input),
-              // The checkpoint: a deleted workflow thread ends the loop.
-              exists: (threadId) => chatService.getThreadMeta(threadId) !== null,
-              // M05 `64bwom2r`: the run left `running` — settle its thread and announce `turn-settled`.
-              markSettled: (threadId) => markWorkflowThreadSettled(chatService, threadId),
-            },
-            // `stop_workflow`: the turn in progress of the run's sub-thread is aborted.
-            abortSubThreadTurns: (workflowThreadId) => abortChildTurns(activeAdapters, pendingInputs, workflowThreadId),
-            log: (message, err) => console.warn(`[workflow] ${message}`, err ?? ''),
-          }),
+        start: (request) => startWorkflowRun(workflowProject, request, workflowLoopDeps()),
       }),
     );
+    // 2.1.193 (M66 `vk0kul02`): the runs of this project as `dispatch-tools` acts on them.
+    if (deps.workflowDispatch) {
+      const workflowDispatch = deps.workflowDispatch;
+      workflowRunsAgentChannel = createWorkflowRunsAgentChannel({
+        projectId,
+        runsRoot: workflowRunsRootOfProject,
+        project: workflowProject,
+        start: (request, dispatcher) => startWorkflowRun(workflowProject, request, workflowLoopDeps(dispatcher)),
+        dispatch: workflowDispatch,
+      });
+    }
     // 2.1.139 (M66 `zr4pu38c`, `wkck84tf`, endpoint `get-api-workflow-run-locks`):
     // the run holding the loop lock in this project's repository — keyed as the
     // lock is (`repoRootFor`), its file found in the `workflow-runs` root of this
@@ -3219,6 +3320,24 @@ async function buildInner(
     readExposedSkill,
     // 2.1.103 (M05 `nue74ncb`): the server-side turn, over this context's turn deps.
     openThreadAndRunTurn: (input: OpenThreadAndRunTurnInput) => openThreadAndRunTurn(agentDeps, input),
+    // 2.1.193 (M46 `4sbakmtp`): a turn delegated into this project runs on these deps.
+    agentTurnDeps: agentDeps,
+    // M05 (`7eom6hnt`, `8yf0ktv2`): the wake turn is a server-ordered turn in the existing thread.
+    deliverDispatchMessage: (input: DeliverDispatchInput) =>
+      deliverDispatchMessage(
+        {
+          chatService,
+          activeAdapters,
+          startTurn: (threadId, prompt, onTurnRegistered) =>
+            openThreadAndRunTurn(agentDeps, {
+              thread: { threadId },
+              prompt,
+              firstMessagePersisted: true,
+              onTurnRegistered,
+            }),
+        },
+        input,
+      ),
     gitService,
     releaseService,
     // 2.1.149 (M55 `7afo6tc0`): `run_remote` over this repository, for the workspace's continuation route.
@@ -3229,6 +3348,8 @@ async function buildInner(
     runFileStoreFor: ownRunFileStoreFor,
     // 2.1.139 (endpoint `get-api-workflow-run-locks`): a run's workflow thread in this project, for a sibling's read.
     workflowThreadOf: (runPath: string) => chatService.findWorkflowThreadByRunPath(runPath),
+    // 2.1.193 (M66 `vk0kul02`): this project's runs, for `dispatch-tools` of any project's turn.
+    ...(workflowRunsAgentChannel ? { workflowRunsAgentChannel } : {}),
     // 2.1.161 (endpoint `get-api-workspace-workflow-runs`): this project's local runs, for the workspace's list.
     ...(workflowRunsSource ? { workflowRunsSource } : {}),
     // 2.1.167 (M31 `bblc0pf2`): the executor the read tools of this project's turns share.

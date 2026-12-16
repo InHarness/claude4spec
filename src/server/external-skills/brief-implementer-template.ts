@@ -82,7 +82,7 @@ c4s release-diff --from <from-release> --to <to-release> --summary-only ${identi
 c4s release-diff --from <from-release> --to <to-release> --paths <page> ${identity}
 \`\`\`
 
-When the output is cut, it carries \`truncated\` and a \`truncationHint\` — a ready command for the next window. Remember the release you were reading: a patch is pinned to it (step 4). Read the specification as of those releases, never its current state.
+When the output is cut, it carries \`truncated\` and a \`truncationHint\` — a ready command for the next window. A changed entity arrives as changed lines (\`hunks\`, each with a \`path\` to the field it starts in), not as two full states. For the full state before and after of one entity in those releases add \`--entity-types <type> --slugs <slug> --entity-view full\` — not \`get-entities\`, which reads the current state. Remember the release you were reading: a patch is pinned to it (step 4). Read the specification as of those releases, never its current state.
 
 If the brief is unclear — a missing detail, an ambiguous wording, a decision you'd otherwise have to guess — you have two paths.
 

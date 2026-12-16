@@ -30,13 +30,16 @@ export const PATCH_ROW: ContextTypeRow = {
   // (M58). A patch is raised by a codebase against a declared specification, so
   // its thread lives only there. Reported to the specification as a patch.
   requiresCapabilities: ['entities'],
-  entry: [],
+  // `Wejście: zlecenie` (2.1.193, L15 `6jkqb2h4`, M46 `exchr4q9`): a patch thread is
+  // founded by an artifact or by a delegation (`runTransagent` with `payload.patchPath`).
+  entry: ['dispatch'],
   servers: [POOL, 'plan-tools', 'c4s-tools', 'spec-skill-tools', 'patch-tools'],
   uiChrome: 'overlay',
   posture: { kind: 'follow-thread' },
   builtinGroups: ['shell', 'file-read', 'file-write', 'delegation'],
   operationClasses: 'all',
   subagent: 'spec-explore',
+  pluginSubagents: 'accepts',
   backgroundTasks: 'allowed',
   interactionRules: INTERACTION_RULES.patch,
   promptComposition: 'default',

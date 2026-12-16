@@ -94,7 +94,9 @@ export type RunReadErrorCode =
   | 'RUN_HOST_UNAUTHENTICATED'
   | 'RUN_HOST_ERROR'
   | 'RUN_HOST_UNREACHABLE'
-  | 'GIT_UNAVAILABLE';
+  | 'GIT_UNAVAILABLE'
+  /** 2.1.193 (`list-runs` „Rekord bez czekania na sieć”): only `list_runs` gives it, as a row's `readError`. */
+  | 'RUN_RECORD_PENDING';
 
 /**
  * `kodyBledow` of `get-run`, in the record's order. 2.1.116: `RUN_RECORD_UNREADABLE`

@@ -91,7 +91,9 @@ export function templateText(file: unknown): string {
  * The template files of the host package. Each workflow module whose
  * workflow-layer section carries `### Szablon` adds its template here:
  *  - `brief-implementation` — M65 `zz8f1kjj` (code-snippet `opis-workflow-brief-implementation`);
- *  - `plan-execution` — M63 `bvz0j1vx` (code-snippet `opis-workflow-plan-execution`).
+ *  - `plan-execution` — M63 `bvz0j1vx` (code-snippet `opis-workflow-plan-execution`; since
+ *    2.1.193 its prompts live in the snippets `opis-workflow-plan-execution-prompt-<node>` and the
+ *    file inlines each in place of its `@prompt:<slug>` marker, as `brief-implementation` does).
  */
 export const WORKFLOW_TEMPLATE_SOURCES: readonly WorkflowTemplateSource[] = [
   { template: 'brief-implementation', content: templateText(BRIEF_IMPLEMENTATION_TEMPLATE_FILE) },

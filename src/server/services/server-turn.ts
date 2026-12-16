@@ -19,6 +19,11 @@
  *     and the founded row is a workflow sub-thread (M05 `6sj17ahs`). A parent
  *     that is not a `workflow` thread, or a parent without a step pin, ends the
  *     call with an error and founds no row.
+ *   - **Delegation marker.** At founding it takes the delegation marker
+ *     (`<workspace>/<project>/<threadId>` of the calling thread) and writes it to
+ *     `chat_thread.delegated_by`, once: the row is a delegated thread (M05
+ *     `ihs99qec`). The marker excludes the parent and the step pin; the
+ *     combination ends the call with an error and founds no row.
  *   - **First message.** `prompt` is the content of the message the turn starts
  *     with; the workflow loop puts the step's instruction in it.
  *   - **Background tasks.** `disableBackgroundTasks` switches them off for the
@@ -79,6 +84,16 @@ export type ServerTurnThread =
        */
       parentThreadId?: string | null;
       /**
+       * M05 `nue74ncb` ("Znacznik zlecenia"): the delegation marker — the
+       * `<workspace>/<project>/<threadId>` address of the calling thread, also
+       * when the caller lies in this project — written to
+       * `chat_thread.delegated_by` of the founded row, once. The row is a
+       * delegated thread (M05 `ihs99qec`): top-level, on every list. Excludes
+       * `parentThreadId` and `workflowStepPin`: the combination ends the call
+       * with an error and founds no row. Absent ⇒ no delegated thread.
+       */
+      delegatedBy?: string | null;
+      /**
        * M63 `2yo19q7x` (`Przypięty artefakt` of a workflow role): the plan the
        * thread is pinned to (`chat_thread.plan_path`, relative to the `plans`
        * root), bound at founding. Only for a value whose `Wątek` column is
@@ -135,6 +150,18 @@ export interface OpenThreadAndRunTurnInput {
    * act on its own recommendation and the turn goes on.
    */
   endTurnOnQuestion?: boolean;
+  /**
+   * M05 (`8yf0ktv2`): the first message is already in the thread — the delivery
+   * of a dispatch message wrote its `user` row (origin `dispatch`) together with
+   * the journal row. The turn sends `prompt` to the agent and writes no second
+   * `user` row. Only for an existing thread.
+   */
+  firstMessagePersisted?: boolean;
+  /**
+   * Called once the turn stands in the active-turn registry — right after the
+   * runner was invoked (the registry entry is added synchronously at its start).
+   */
+  onTurnRegistered?: () => void;
 }
 
 /** How the turn ended: completed, or the turn family's error code (`AGENT_ERROR`, `TIMEOUT`, `ABORTED`, …). */
@@ -188,6 +215,16 @@ function threadOf(deps: AgentTurnDeps, spec: ServerTurnThread): ChatThread {
   }
   // M05 `nue74ncb` ("Rodzic"): checked before anything is written, so a refusal founds no row.
   const parentThreadId = spec.parentThreadId ?? null;
+  // M05 `nue74ncb` ("Znacznik zlecenia"): the marker excludes a parent and a step pin.
+  const delegatedBy = spec.delegatedBy ?? null;
+  if (delegatedBy !== null) {
+    if (parentThreadId !== null) {
+      throw new DomainError('VALIDATION', 'a delegation marker excludes a parent thread — a delegated thread is top-level');
+    }
+    if (spec.workflowStepPin) {
+      throw new DomainError('VALIDATION', 'a delegation marker excludes workflowStepPin — a delegated thread is no workflow sub-thread');
+    }
+  }
   if (parentThreadId !== null) {
     if (!spec.workflowStepPin) {
       throw new DomainError('VALIDATION', 'a parent thread requires workflowStepPin — the founded row is a workflow sub-thread');
@@ -232,6 +269,7 @@ function threadOf(deps: AgentTurnDeps, spec: ServerTurnThread): ChatThread {
     contextType: row.value,
     ...(spec.workflowStepPin ? { workflowStepPin: spec.workflowStepPin } : {}),
     ...(parentThreadId !== null ? { parentThreadId } : {}),
+    ...(delegatedBy !== null ? { delegatedBy } : {}),
     ...(spec.planPath ? { planPath: spec.planPath } : {}),
     ...(spec.briefPath ? { briefPath: spec.briefPath } : {}),
     ...(spec.patchPath ? { patchPath: spec.patchPath } : {}),
@@ -311,6 +349,9 @@ export async function openThreadAndRunTurn(
   run: ServerTurnRunner = runAgentTurn,
 ): Promise<OpenThreadAndRunTurnResult> {
   if (!input.prompt.trim()) throw new DomainError('VALIDATION', 'prompt required');
+  if (input.firstMessagePersisted && !('threadId' in input.thread)) {
+    throw new DomainError('VALIDATION', 'firstMessagePersisted requires an existing thread');
+  }
   const chat = deps.chatService;
   // 2.1.108 (M05 `nue74ncb`): model and level resolved by the same server path as the
   // HTTP turn routes — the defaults on the first turn, the turn-1 values on a
@@ -386,9 +427,10 @@ export async function openThreadAndRunTurn(
     question !== undefined ? { ...result, question } : result;
 
   try {
-    await run(deps, {
+    const turn = run(deps, {
       thread,
       prompt: input.prompt,
+      ...(input.firstMessagePersisted ? { userMessagePersisted: true } : {}),
       model: model as Model,
       architectureConfig,
       requestId: nanoid(12),
@@ -400,6 +442,12 @@ export async function openThreadAndRunTurn(
       timeoutMs: input.timeoutMs ?? ASK_TURN_TIMEOUT_MS,
       ...(disableBackgroundTasks ? { disableBackgroundTasks: true } : {}),
     });
+    try {
+      input.onTurnRegistered?.();
+    } catch (hookErr) {
+      console.error('[server-turn] onTurnRegistered failed', hookErr);
+    }
+    await turn;
     return withQuestion({ threadId: thread.id, outcome: { status: 'completed' } });
   } catch (err) {
     if (err instanceof AgentTurnError) {

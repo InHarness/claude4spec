@@ -35,6 +35,7 @@
 import { z } from 'zod';
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
 import { toolError, toolFailure, toolSuccess } from '../operations/envelope.js';
+import { WORKFLOW_DISPATCH_CAPABILITY_NAME } from '../project-types/capabilities.js';
 import { RunRemoteError, runRemote, type RunRemoteDeps } from '../runs/run-remote.js';
 import { RUN_REMOTE_DESCRIPTION, RUN_REMOTE_INPUT_SCHEMA } from '../runs/run-remote-schema.js';
 import { cancelRun, getRun, RunReadError, type RunReadDeps } from '../runs/run-read.js';
@@ -84,7 +85,9 @@ export function buildRunToolsServer(opts: RunToolsOptions): CapturedMcpServer {
       agent?: unknown;
     }) => {
       try {
-        const result = await runRemote(opts.deps, { ...args, threadId: opts.threadId });
+        // 2.1.193 (M55 `a7zq1uuk`, `1ebjftvg`): the agent's channel — a chain ordered from this
+        // project only (`RUN_NOT_DISPATCHED`), an answer with `--answered-by agent`.
+        const result = await runRemote(opts.deps, { ...args, threadId: opts.threadId, channel: 'agent' });
         return toolSuccess(result, { operation: 'run_remote', channel: 'internal', project: opts.deps.projectId });
       } catch (err) {
         if (err instanceof RunRemoteError) return toolError(err.code, err.message, err.hint, err.extra);
@@ -128,7 +131,22 @@ export function buildRunToolsServer(opts: RunToolsOptions): CapturedMcpServer {
  * a value whose row names the server gets it, and only in a top-level thread. A
  * Run orders work on another machine and pushes the plan file, so only a thread
  * the user drives orders one. Plan mode does not enter it.
+ * 2.1.193 (M66 `qys4shys`): only in a project whose type has
+ * `workflow-dispatch` — without it no agent of the project orders, reads or
+ * cancels a Remote Run, and `<remote_runs>` (emitted only with `run-tools`
+ * mounted) is not rendered either. Absent capability set (hand-built rigs) —
+ * the capability is taken as present.
+ * 2.1.193 (M55 `7bo43wak`): also only in a thread without a delegation marker
+ * (`delegated_by IS NULL`, M05 `ihs99qec`) — a delegated thread came from
+ * another thread's agent, not from the user, so no work on another machine is
+ * ordered from it, also when the user drives it on.
  */
-export function runToolsMountCondition(turn: { parentThreadId: string | null }): boolean {
-  return turn.parentThreadId == null;
+export function runToolsMountCondition(turn: {
+  parentThreadId: string | null;
+  delegatedBy?: string | null;
+  capabilities?: ReadonlySet<string>;
+}): boolean {
+  if (turn.parentThreadId != null) return false;
+  if (turn.delegatedBy != null) return false;
+  return turn.capabilities === undefined || turn.capabilities.has(WORKFLOW_DISPATCH_CAPABILITY_NAME);
 }

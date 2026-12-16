@@ -92,13 +92,14 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
   });
 
   /**
-   * The rule is not "every kind has all four" — it is that every kind has
-   * WRITTEN DOWN an answer for all four. `n/a — <reason>` is legal and
+   * The rule is not "every kind has all five" — it is that every kind has
+   * WRITTEN DOWN an answer for all five (2.1.193, M36 `9p8nltkf`: the fifth is
+   * thread isolation). `n/a — <reason>` is legal and
    * sufficient; silence is the specification error, because an unrecorded gap
    * is indistinguishable from an unnoticed one.
    */
-  it('[ac:ac-kazda-pozycja-rodziny-odczytu-artefak] every kind declares a value for all four positions of the read family', () => {
-    const positions = ['list', 'getWithWindow', 'search', 'responseBudget'] as const;
+  it('[ac:ac-kazda-pozycja-rodziny-odczytu-artefak] every kind declares a value for all five positions of the read family', () => {
+    const positions = ['list', 'getWithWindow', 'search', 'responseBudget', 'threadIsolation'] as const;
     for (const kind of KINDS) {
       const family = ARTIFACT_READ_FAMILY[kind];
       for (const position of positions) {
@@ -107,6 +108,15 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
         expect(value.trim().length, `${kind}.${position} must not be empty`).toBeGreaterThan(0);
       }
     }
+  });
+
+  it('[ac:ac-kazda-pozycja-rodziny-odczytu-artefak] every kind declares thread isolation, from its owner (plan M10, brief M21, patch M23)', () => {
+    expect(ARTIFACT_READ_FAMILY.plan.threadIsolation).toMatch(/^tak — M10 m10mcp00/);
+    expect(ARTIFACT_READ_FAMILY.brief.threadIsolation).toMatch(/^tak — M21 01ytpznn/);
+    expect(ARTIFACT_READ_FAMILY.patch.threadIsolation).toMatch(/^tak — M23 m23mcp01/);
+    // The internal get_patch takes no path any more (M23 m23mcp01, 2.1.193).
+    expect(ARTIFACT_READ_FAMILY.patch.getWithWindow).toContain('get_patch({ range? })');
+    expect(ARTIFACT_READ_FAMILY.patch.getWithWindow).not.toContain('path defaults');
   });
 
   it("[ac:ac-kazda-pozycja-rodziny-odczytu-artefak] the missing brief search is recorded as a named gap, not left silent", () => {

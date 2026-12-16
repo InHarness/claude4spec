@@ -17,6 +17,7 @@ import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registr
  *   c4s release-diff --from <name|initial|null> --to <name|current>
  *                    [--include …] [--entity-types …] [--slugs …] [--roots …] [--paths <p> …]
  *                    [--summary-only] [--section-offset N] [--section-limit N] [--limit N] [--offset N]
+ *                    [--entity-view <changes|full>]
  *
  * 2.1.11 — renders the `release_diff` operation 1:1, `server-delegating` over
  * `GET /api/releases/<from>/diff/<to>?view=operation`, and prints the operation
@@ -35,6 +36,10 @@ import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registr
  * server READS, not only what it answers: an absent slug is an empty list, not
  * an error (unlike `--slugs` of `get-entities`). A refused payload upgrade
  * arrives as an entity row with `rejected` and is printed as received.
+ *
+ * 2.1.193 — `--entity-view` chooses how an entity with `op: 'update'` comes
+ * back: `changes` (default, `hunks`) or `full` (both states). The value is not
+ * checked here; the operation refuses any other.
  */
 export async function runReleaseDiff(args: ParsedArgs): Promise<void> {
   assertFlagSet(args, 'release-diff', {
@@ -50,6 +55,7 @@ export async function runReleaseDiff(args: ParsedArgs): Promise<void> {
       'section-limit',
       'limit',
       'offset',
+      'entity-view',
     ],
     repeatable: ['paths'],
   });
@@ -70,6 +76,7 @@ export async function runReleaseDiff(args: ParsedArgs): Promise<void> {
       summaryOnly: summaryOnlyFlag(args),
       sectionOffset,
       sectionLimit,
+      entityView: entityViewFlag(args),
       ...paginationFrom(args),
     },
     { lists: 'repeat' },
@@ -89,11 +96,19 @@ function summaryOnlyFlag(args: ParsedArgs): true | undefined {
   throw new CliError('INVALID_ARGS', `--summary-only takes no value (or =true / =false), got '${v}'`);
 }
 
+/** `--entity-view <changes|full>` as given; a bare flag carries no value to pass on. */
+function entityViewFlag(args: ParsedArgs): string | undefined {
+  const v = args.flags.get('entity-view');
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string') throw new CliError('INVALID_ARGS', '--entity-view takes a value: changes or full');
+  return v;
+}
+
 export const releaseDiffCommand: CliCommandContribution = {
   name: 'release-diff',
   operation: 'release_diff',
   executionMode: 'server-delegating',
-  flags: ['from', 'to', 'include', 'entity-types', 'slugs', 'roots', 'paths', 'summary-only', 'section-offset', 'section-limit', 'limit', 'offset'],
+  flags: ['from', 'to', 'include', 'entity-types', 'slugs', 'roots', 'paths', 'summary-only', 'section-offset', 'section-limit', 'limit', 'offset', 'entity-view'],
   errorCodes: [
     ...SERVER_DELEGATING_CODES,
     'INVALID_ARGS',

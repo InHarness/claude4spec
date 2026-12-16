@@ -1,41 +1,59 @@
 /**
- * 0.1.69 Transagents ("bańki") — TransagentDispatcher.
+ * M46 — TransagentDispatcher: the one path of `runTransagent`.
  *
- * A top-level chat thread delegates a unit of work to a hidden CHILD thread of the
- * same spec via the `runTransagent` MCP tool. The dispatcher:
- *   1. founds a NEW child thread on every call — `parent_thread_id` = the current
- *      thread, `spawned_by_tool_use_id` = this tool_use's id. A spawn takes
- *      `plan_mode` from the call and its binding per `contextType`; a
- *      continuation (0.2.111) is validated, then copies the referenced banka's
- *      binding, plan mode, config snapshot and `last_session_id`, and its turn
- *      resumes that session (unforked) while the referenced row stays untouched,
- *   2. emits `transagent_started` into the PARENT's stream so the parent panel
- *      can nested-live-join the child,
- *   3. runs a full child turn through the shared `runAgentTurn`,
- *   4. emits `transagent_completed` and returns only `{ threadId, summary }` to
- *      the parent LLM's context (the child's full transcript stays hidden).
+ * 2.1.193 (M46 `4sbakmtp`, `tr4nchld`, `tr4ndisp`): every call — without
+ * `project`, with `project` equal to the current one, or with another project
+ * of the workspace — runs a turn in a DELEGATED THREAD: a top-level
+ * `chat_thread` of kind `agent`, without a parent, whose `delegated_by` is the
+ * `<workspace>/<project>/<threadId>` address of the calling thread. The thread
+ * lies in the project the turn runs in and stands on its lists like every
+ * conversation. The cases differ only in:
  *
- * 2.1.18 (M46 `9w7zk9as`, `katalog-operacji-m46` krotność): at most ONE banka is
- * in flight at a time, but a parent turn may call again once the previous call
- * has returned — that is how a series of bubbles is composed (list → one
- * blocking call per queue item → re-list), with no `run_series` operation.
- * One dispatcher serves one parent turn, so `run()` is serialized per instance:
- * a call that arrives while another is still running founds nothing until the
- * previous one has returned. The blocking tool call makes that the normal case;
- * the serialization keeps the invariant even if the SDK ever dispatched two
- * `tool_use(runTransagent)` blocks of one assistant message concurrently.
+ *   - **permission** — another project requires the caller's capability
+ *     `cross-project-transagent` (else `PROJECT_DELEGATION_DENIED`), then the
+ *     release of the target's context (M31 `bblc0pf2`); the current project
+ *     requires nothing;
+ *   - **magazine** — the thread is founded and its turn runs on the turn deps
+ *     of the project it lies in.
  *
- * Built per chat request in `agent-turn.ts` with the parent's `model` /
- * `architectureConfig` (the child inherits credentials and the server-driven
- * fields from it) and a `runTurn` callback bound to the same `AgentTurnDeps`
- * (injected to avoid a value-level import cycle with agent-turn.ts).
+ * The dispatcher's four jobs, in this order (`tr4ndisp`):
+ *   1. resolve the target — the project, and when founding the value of the
+ *      discriminator and the `payload` keys (`exchr4q9`);
+ *   2. permission (another project only);
+ *   3. run the turn — first message, the value with its artifact pin,
+ *      `planMode`, model and level, background tasks off, the caller's abort
+ *      signal, the delegation marker and the consumer (every delegation has a
+ *      panel);
+ *   4. render hints on the caller's stream (`transagent_started` /
+ *      `transagent_completed`).
+ * Every refusal of steps 1–2 lands before the turn: no thread, no binding.
  *
- * 2.1.108 (M46, mcp-tool `transagent-tools-runtransagent`): the child's MODEL and
- * REASONING LEVEL are never the parent's. A fresh banka runs on the call's
- * `model` / `effort`, or on the server's defaults when omitted; a continuation
- * runs on the referenced banka's turn-1 values, and an explicit value different
- * from them is `RESUME_CONFIG_LOCKED` before any row is founded. Both go through
- * the server's one resolution path (`routes/reasoning.ts`).
+ * A continuation (`threadId`) skips the value resolution — the thread has its
+ * binding — but not the permission; it runs the next turn IN THE SAME ROW and
+ * returns the same id (`dk7owafc`). `contextType`, `payload` and `planMode` are
+ * ignored there; the row gets no new pins and `delegated_by` does not change.
+ *
+ * At most ONE delegation is in flight at a time per caller turn (M46
+ * `9w7zk9as`): `run()` is serialized per instance; sequential calls in the same
+ * turn (a series) all go through.
+ *
+ * The answer is `{ project, threadId, turnMessageId, summary, artifact }`
+ * (`oyrhae1t`); a failure after the thread was founded carries `project`,
+ * `threadId` and `turnMessageId` ({@link TransagentTurnFailedError}), a refusal
+ * before it carries no id.
+ *
+ * The delegated turn runs through the shared `runAgentTurn` (injected as
+ * `runTurn`, bound to the deps of the project the thread lies in) rather than
+ * through the headless server function: it runs with a consumer present (its
+ * questions live in the delegated thread, seen by the caller's panel over the
+ * nested live-join — M46 `vvdn9h5f`) and with the caller's abort signal.
+ *
+ * Abort paths (M46 `hpts6yqk`, `auumb53o`, `tizku246`): only a conscious abort
+ * of the caller cascades; a disconnect of the caller does not fire its signal.
+ * An abort in the delegated thread itself, its idle clock and a non-abort error
+ * all collapse to the caller's `isError` with the ids — the caller's turn goes
+ * on. The source of an abort is read from the registry entry
+ * (`cascadeReason`), not from the exception class.
  */
 
 import { nanoid } from 'nanoid';
@@ -46,57 +64,62 @@ import type {
   UserInputResponse,
 } from '@inharness-ai/agent-adapters';
 import type {
-  ActiveAdapter,
   AgentTurnDeps,
   AgentTurnInput,
   AgentTurnResult,
   Model,
 } from '../routes/agent-turn.js';
 import { DomainError } from './tags.js';
-import { assertPlanModeAvailable } from './context-types/registry.js';
+import { assertPlanModeAvailable, contextTypeRowOf, dispatchRowsOf, rowsOfRegistry } from './context-types/registry.js';
+import type { ContextTypeRow } from './context-types/row.js';
 import { checkResumeConfigLock, isSessionInFlight, type ResumeConfigLockError } from '../routes/resume-lock.js';
 import { checkSelectableModel } from '../routes/models.js';
 import { resolveTurnModel, resolveTurnReasoning, stripClientReasoningFields } from '../routes/reasoning.js';
 import type { ReasoningLevel } from '../../core/agent/models.js';
+import { createHeadlessUserInputHandler, HEADLESS_TURN_PROMPT_NOTE } from '../routes/headless-user-input.js';
 
 /**
- * The `contextType` values `runTransagent` knows (mcp-tool
- * `transagent-tools-runtransagent`). 2.1.151 (M46 `exchr4q9`): closed to two —
- * `chat`, `patch`. The `brief` branch is gone: a brief is founded by the
- * `codebase_chat` thread's own first `update_brief` (M21), never by a banka.
+ * A `contextType` value `runTransagent` may name: a value of the registry of
+ * the project the thread lies in whose row has `Wejście: zlecenie` (explicitly
+ * or through `domyślny`) — M46 `exchr4q9`, L15 `6jkqb2h4`.
  */
-export const TRANSAGENT_CONTEXT_TYPES = ['chat', 'patch'] as const;
-
-export type TransagentContextType = (typeof TRANSAGENT_CONTEXT_TYPES)[number];
+export type TransagentContextType = ContextTypeRow['value'];
 
 /**
- * The registry value each transagent branch founds its banka in — the branch's
- * own name, for both branches of the closed set.
+ * The delegation set of the whole code map (rigs without a project registry):
+ * the rows with `Wejście: zlecenie` and the first row `domyślny`.
  */
-export const TRANSAGENT_REGISTRY_VALUE: Readonly<Record<TransagentContextType, string>> = {
-  chat: 'chat',
-  patch: 'patch',
-};
+export const TRANSAGENT_CONTEXT_TYPES: readonly TransagentContextType[] = dispatchRowsOf(rowsOfRegistry(undefined)).map(
+  (r) => r.value,
+);
+
+/** The capability that lets a project delegate a turn to another project (M46 `3aj4w178`). */
+export const CROSS_PROJECT_TRANSAGENT = 'cross-project-transagent';
+
+/** M46 `qq84x14h`: `project` other than the current one without `cross-project-transagent`. */
+export const PROJECT_DELEGATION_DENIED = 'PROJECT_DELEGATION_DENIED';
 
 /**
- * 2.1.88 (M46 `exchr4q9`) — the values the dispatcher accepts in ONE project:
- * its own closed branch set (`chat`, `patch` — not a mirror of the registry;
- * the consultation value is left out on purpose) intersected with the
- * project's context type registry. In a Codebase project the registry knows no
- * value of the set, so nothing is admitted (and `transagent-tools` is mounted
- * on no turn there). `registry` absent (rigs) = every row, so the whole closed
- * set.
+ * 2.1.193 (M46 `exchr4q9`) — the values the dispatcher accepts in ONE project:
+ * the rows of the project's context type registry with `Wejście: zlecenie`,
+ * explicitly or through `domyślny`. The module keeps no list of its own.
+ * `registry` absent (rigs) = {@link TRANSAGENT_CONTEXT_TYPES}.
  */
 export function admittedTransagentContextTypes(
   registry: readonly string[] | undefined,
 ): TransagentContextType[] {
-  return TRANSAGENT_CONTEXT_TYPES.filter(
-    (t) => !registry || registry.includes(TRANSAGENT_REGISTRY_VALUE[t]),
-  );
+  return dispatchRowsOf(rowsOfRegistry(registry)).map((r) => r.value);
 }
 
+/** M46 `79oksm6c`: the `payload` key of each `Wątek` column. */
+const PAYLOAD_KEY_OF_ARTIFACT: Readonly<Record<NonNullable<ContextTypeRow['threadArtifact']>, string>> = {
+  plan_path: 'planPath',
+  patch_path: 'patchPath',
+  brief_path: 'briefPath',
+};
+
 /**
- * `RESUME_CONFIG_LOCKED` for a banka continuation. `violations` rides along
+ * `RESUME_CONFIG_LOCKED` for a continuation. `violations` rides along
  * structured — the same `[{ path, reason }]` the two HTTP entry points put in
  * their 409 body (`ResumeConfigLockError`).
  */
@@ -111,105 +134,117 @@ export class ResumeConfigLockedError extends DomainError {
   }
 }
 
+/**
+ * M46 `oyrhae1t` ("Błąd po założeniu wątku"): the delegated turn failed after its
+ * thread existed. The tool returns `isError` with the cause's code and these
+ * ids, so the caller can pick the work up by continuing the thread.
+ */
+export class TransagentTurnFailedError extends Error {
+  constructor(
+    readonly failure: unknown,
+    readonly project: string | null,
+    readonly threadId: string,
+    readonly turnMessageId: number | null,
+  ) {
+    super(failure instanceof Error ? failure.message : String(failure));
+    this.name = 'TransagentTurnFailedError';
+  }
+}
+
 export interface TransagentRunInput {
-  parentThreadId: string;
-  contextType: TransagentContextType;
+  /** The calling thread — the address `delegated_by` carries. */
+  callerThreadId: string;
+  /**
+   * The value of a new delegated thread; omitted = the row `domyślny` of the
+   * project the thread lies in. Ignored on continuation.
+   */
+  contextType?: string;
   message: string;
-  /** Per-contextType binding hints (`{ patchPath }` / `{ planPath }`). */
+  /**
+   * 2.1.193 (M46 `4sbakmtp`): the project the turn runs in; omitted or equal to
+   * the current project = this project.
+   */
+  project?: string;
+  /** Keys of the value's `Wątek` column (`planPath`, `patchPath`). Ignored on continuation. */
   payload?: Record<string, unknown>;
   /**
-   * 0.2.30: open the child banka in plan mode. TOP-LEVEL on purpose, never a
-   * `payload` key — the split is "top-level = generic for the thread, `payload`
-   * = specific to the context type", and `plan_mode` is a plain `chat_thread`
-   * column shared by every context type (the one the UI toggle flips).
-   *
-   * NOT inherited from the parent thread: omitted ⇒ `false`, exactly like the
-   * toggle on a hand-created new thread. Inheriting would be a regression — a
-   * `contextType: 'patch'` banka spawned from a plan-mode parent would lose
-   * `Write`/`Edit`/`Bash` and could no longer edit the spec, which is the only
-   * reason it exists. A caller who wants inheritance passes the flag itself.
+   * `plan_mode` of a NEW delegated thread (M46 `20ik4oi7`). Top-level, not a
+   * `payload` key; never inherited from the caller; omitted ⇒ `false`.
+   * Ignored on continuation.
    */
   planMode?: boolean;
-  /**
-   * 0.2.111: resume the SESSION of an existing banka. The call still founds a new
-   * child row of the caller, which inherits the banka's binding; the referenced
-   * row is untouched.
-   */
+  /** A delegated thread to continue, in the same row. */
   threadId?: string;
   /**
-   * 2.1.108: model alias of the child's turn. Fresh banka: this value, or the
-   * server's default model when omitted — never the parent's. Continuation: omit
-   * it; the banka's turn-1 model is used, and a different value is
-   * `RESUME_CONFIG_LOCKED`.
+   * 2.1.108 (M46 `lcxa5ufm`): model alias of a new delegated thread — this value
+   * or the server's default, never the caller's. On continuation the thread's
+   * snapshot; a different value is `RESUME_CONFIG_LOCKED`.
    */
   model?: string;
-  /**
-   * 2.1.108: reasoning level of the child's turn, with the same rules as `model`
-   * (the server's default level on a fresh banka, the banka's turn-1 level on a
-   * continuation). `off` is refused for an adaptive-only model.
-   */
+  /** The reasoning level, with the same rules as `model`. */
   effort?: ReasoningLevel;
 }
 
-/** 2.1.108: the model and adapter config the child turn runs with. */
-interface ChildTurnConfig {
-  model: Model;
-  architectureConfig: Record<string, unknown>;
-}
-
-/**
- * 0.2.30: the `chat_thread` columns that are generic across every context type,
- * resolved ONCE from the top-level call fields before the per-context branching
- * and spread verbatim into whichever create call the branch makes. Keeping them
- * in one object is what stops `plan_mode` from being restated (and drifting) in
- * each of the three bindings.
- */
-interface GenericThreadColumns {
-  parentThreadId: string;
-  spawnedByToolUseId: string;
-  planMode: boolean;
+/** M46 `oyrhae1t`: the artifact of the thread after the turn, relative to its project. */
+export interface TransagentArtifact {
+  kind: 'plan' | 'patch' | 'brief';
+  path: string;
 }
 
 export interface TransagentRunResult {
+  /** The project the delegated thread lies in (`null` only in rigs without a project id). */
+  project: string | null;
   threadId: string;
+  /** Id of the message row the delegated turn starts with. */
+  turnMessageId: number | null;
   summary: string;
+  artifact: TransagentArtifact | null;
+}
+
+/** 2.1.108: the model and adapter config the delegated turn runs with. */
+interface DelegatedTurnConfig {
+  model: Model;
+  architectureConfig: Record<string, unknown>;
 }
 
 export interface TransagentDispatcherOpts {
-  /**
-   * Parent turn's model. 2.1.108: NOT inherited by the child — kept only for the
-   * callers that build the dispatcher from the parent turn.
-   */
+  /** Caller turn's model. Not inherited by the delegated turn. */
   model: Model;
   /**
-   * Parent turn's architectureConfig (carries custom_env / credentials and the
-   * server-driven preset). 2.1.108: its reasoning fields are dropped for the
-   * child, whose level is resolved on its own.
+   * Caller turn's architectureConfig (credentials, server-driven preset). Its
+   * reasoning fields are dropped for the delegated turn, whose level is
+   * resolved on its own.
    */
   architectureConfig: Record<string, unknown>;
   /**
-   * Resolves the parent's `tool_use(runTransagent)` id (fed race-free by the
-   * agent-turn loop). The created child stores it as `spawned_by_tool_use_id`,
-   * and it is echoed on `transagent_started`/`_completed` so the parent panel
-   * (and F5 reconstruction) can correlate the child with its tool_use block.
+   * Resolves the caller's `tool_use(runTransagent)` id (fed race-free by the
+   * agent-turn loop). Echoed on `transagent_started` / `_completed` so the
+   * caller's panel can correlate the delegated turn with its tool_use block.
    */
   takeToolUseId: () => Promise<string>;
-  /** Bound `(input) => runAgentTurn(deps, input)` — injected to avoid an import cycle. */
-  runTurn: (input: AgentTurnInput) => Promise<AgentTurnResult>;
   /**
-   * 0.2.87 (M46): the parent turn has a human on the other end (it was started with
-   * an `onUserInput` handler). Only then does the child get one — elicitation crosses
-   * the thread boundary into the PARENT's panel. A headless parent (`/ask`) passes
-   * `false`, and its child keeps no handler, exactly like the parent.
+   * `(deps, input) => runAgentTurn(deps, input)` — injected to avoid an import
+   * cycle. `deps` are those of the project the delegated thread lies in.
    */
-  interactive?: boolean;
+  runTurn: (deps: AgentTurnDeps, input: AgentTurnInput) => Promise<AgentTurnResult>;
+  /**
+   * 2.1.193 (M46 `tr4ndisp`): the abort signal of the caller's turn — a
+   * conscious abort of the caller aborts the delegated turn.
+   */
+  abortSignal?: AbortSignal;
+  /**
+   * The calling turn is headless (`POST /api/threads/:id/ask`): nobody stands
+   * behind it who could open the panel and answer. A question of the delegated
+   * turn then gets the headless route's `decline` at once instead of being
+   * parked in `pendingInputs` — a parked question would stand the delegated
+   * turn's idle clock and hold the headless caller until its timeout
+   * (`input.headless`: "a transagent child must not be made interactive by it").
+   */
+  callerHeadless?: boolean;
 }
 
 export class TransagentDispatcher {
-  /**
-   * 2.1.18 (M46): tail of this parent turn's banka chain — settles when the
-   * banka in flight (if any) has returned. Never rejects.
-   */
+  /** Tail of this caller turn's delegation chain. Never rejects. */
   private inFlight: Promise<void> = Promise.resolve();
 
   constructor(
@@ -218,54 +253,43 @@ export class TransagentDispatcher {
   ) {}
 
   /**
-   * 0.2.87 (M46): elicitation across the thread boundary. A question raised by the
-   * child renders in the PARENT's panel — it is emitted on the parent's stream (so
-   * the POST client and every live-joiner see it, replay included), persisted as a
-   * `user_input_request` row of the parent thread, and parked in `pendingInputs`
-   * under its own `requestId`. `POST /api/chat/user-input` answers it by that id,
-   * unchanged. The pending entry is bound to the PARENT's request id, so a
-   * conscious abort of the parent (`cancelPendingForRequest`) rejects it too.
-   *
-   * Every relayed id is recorded in `relayed`: the child's own turn end sweeps only
-   * its OWN request id, so `run()` cancels whatever the child left unanswered —
-   * otherwise a child that times out / errors / is aborted alone would leave a live
-   * card in the parent whose answer goes nowhere until the parent turn ends.
+   * 2.1.193 (M46 `vvdn9h5f`, `l9e7uepe`): the delegated turn runs with a
+   * consumer present, in the current and in another project, so it does not
+   * decline questions. A question — from the question tool or an MCP
+   * elicitation — lives in the DELEGATED thread, as in any conversation: the
+   * adapter's `user_input_request` event enters that turn's replay buffer (the
+   * caller's panel sees it over the nested live-join, the delegated thread
+   * opened by the user sees it on its own stream), the request is persisted as a
+   * row of the delegated thread, and it is parked in the `pendingInputs` of the
+   * project the thread lies in under the delegated turn's request id — so the
+   * answer route of THAT project answers it from either place, and every end of
+   * the delegated turn (abort included) cancels it. Nothing crosses into the
+   * caller's stream or store.
    */
-  private relayUserInputToParent(
-    parentThreadId: string,
-    parentAdapter: ActiveAdapter,
-    relayed: Set<string>,
-  ): UserInputHandler {
+  private delegatedUserInput(targetDeps: AgentTurnDeps, threadId: string, requestId: string): UserInputHandler {
     return (request: UserInputRequest): Promise<UserInputResponse> => {
-      relayed.add(request.requestId);
-      parentAdapter.emit({ type: 'user_input_request', request });
-      this.deps.chatService.addMessage(
-        parentThreadId,
-        'user_input_request',
-        JSON.stringify(request),
-        null,
-        request.requestId,
-      );
-      return new Promise<UserInputResponse>((resolve, reject) => {
-        this.deps.pendingInputs.set(request.requestId, {
-          resolve,
-          reject,
-          requestIdsForRequest: parentAdapter.requestId,
-        });
+      targetDeps.chatService.addMessage(threadId, 'user_input_request', JSON.stringify(request), null, request.requestId);
+      const pending = new Promise<UserInputResponse>((resolve, reject) => {
+        targetDeps.pendingInputs.set(request.requestId, { resolve, reject, requestIdsForRequest: requestId });
       });
+      // M05 (`1ia670sq`, `7jn1p21d`): the agent's question settles the turn, as
+      // in `POST /api/chat` — the thread watched from afar turns unread.
+      try {
+        targetDeps.chatService.settleTurn?.(threadId);
+      } catch (settleErr) {
+        console.error('[transagent] settleTurn on agent question failed', settleErr);
+      }
+      return pending;
     };
   }
 
   /**
-   * 2.1.18 (M46): one banka in flight at a time, any number of them in a row.
-   * The call waits for the previous banka of this parent turn to return before
-   * it takes its tool_use id or founds anything, so two bubbles never run side
-   * by side, while sequential calls in the same turn (a series) all go through.
-   * A previous banka's failure does not stop the next call — whether a series
-   * goes on after an `isError` is the parent's decision.
+   * 2.1.18 (M46): one delegation in flight at a time, any number of them in a
+   * row. A previous delegation's failure does not stop the next call.
    *
-   * ASSUMPTION:dev-0008 — a call arriving while a banka is in flight waits for it
-   * rather than being refused; the spec only says it cannot happen by construction.
+   * ASSUMPTION:dev-0008 — a call arriving while a delegation is in flight waits
+   * for it rather than being refused; the spec only says it cannot happen by
+   * construction.
    */
   async run(input: TransagentRunInput): Promise<TransagentRunResult> {
     const previous = this.inFlight;
@@ -282,285 +306,338 @@ export class TransagentDispatcher {
   }
 
   private async runOne(input: TransagentRunInput): Promise<TransagentRunResult> {
-    const { parentThreadId, contextType, message } = input;
-    const payload = input.payload ?? {};
-
-    // The parent's tool_use id (race-free via the agent-turn loop). Used as the
-    // child's spawned_by_tool_use_id and echoed on the bracketing events.
     const toolUseId = await this.opts.takeToolUseId();
+    const currentProject = this.deps.projectId ?? null;
+    const target =
+      typeof input.project === 'string' && input.project !== '' && input.project !== currentProject
+        ? input.project
+        : null;
+    if (target === null) return this.runIn(this.deps, currentProject, input, toolUseId);
 
-    // 2.1.88 (M46 `exchr4q9`): the dispatcher admits only the intersection of
-    // its own closed branch set and the PROJECT's context type registry. A value
-    // outside the closed set — any future registry value included — and a value
-    // of the set whose row the project registry lacks (its row requires a
-    // capability the project has not) are refused in ONE validation step
-    // (`VALIDATION` → `INVALID_ARGS`) before anything is founded: no child row,
-    // no child turn, and never a silent fall into a default branch.
-    // The dispatcher reads no capability itself — only the registry
-    // (`AgentTurnDeps.contextTypes`; absent in rigs = every row).
-    const admitted = admittedTransagentContextTypes(this.deps.contextTypes);
-    if (!(admitted as readonly string[]).includes(contextType)) {
+    // 2. Permission (M46 `4sbakmtp`, `qq84x14h`): first the capability, then the
+    //    release of the target's context. Both refuse before anything is founded.
+    //    Capabilities absent (rigs) = every capability.
+    if (this.deps.capabilities && !this.deps.capabilities.has(CROSS_PROJECT_TRANSAGENT)) {
       throw new DomainError(
-        'VALIDATION',
-        `contextType '${String(contextType)}' is not available in this project; expected one of ${admitted.join(', ')}`,
+        PROJECT_DELEGATION_DENIED,
+        `project '${target}' is not the current project, and this project cannot delegate a turn to another project (no '${CROSS_PROJECT_TRANSAGENT}')`,
+        'omit `project` to delegate in this project',
       );
     }
-
-    // 1. Found the child thread. 0.2.111 (M46): EVERY call founds a new row as a
-    //    child of the calling thread — a continuation too — so each tool_use owns
-    //    exactly one row (its panel shows exactly the work it ordered, and the
-    //    caller's abort / delete always cascades to it).
-    let child: ChatThread;
-    let turnConfig: ChildTurnConfig;
-    if (input.threadId) {
-      //    Continuation: validated first — every refusal lands BEFORE the INSERT,
-      //    so a refused call leaves no row behind. Then the new row takes the
-      //    referenced banka's binding, plan mode, config snapshot and session;
-      //    `input.payload` and `input.planMode` are ignored, and the referenced
-      //    row is only read, never updated.
-      const validated = await this.validateContinuation(input, contextType);
-      const banka = validated.banka;
-      turnConfig = validated.turnConfig;
-      child = this.deps.chatService.createContinuationThread(banka.id, {
-        parentThreadId,
-        spawnedByToolUseId: toolUseId,
+    const reader = this.deps.crossProjectReader;
+    if (!reader) {
+      throw new DomainError('PROJECT_NOT_READY', `the context of project '${target}' cannot be released here`);
+    }
+    // The release signal fires when the target's context leaves service during
+    // the call (`PROJECT_NOT_READY` / `disposed`): it aborts the delegated turn,
+    // so no turn keeps running on a disposed project's deps. `forDelegatedTurn`
+    // then rejects without waiting for the turn; once the thread was founded,
+    // the refusal still carries its ids (`oyrhae1t`).
+    let inner: Promise<TransagentRunResult> | null = null;
+    try {
+      return await reader.forDelegatedTurn(target, (context, releaseSignal) => {
+        const targetDeps = context.agentTurnDeps;
+        if (!targetDeps) {
+          return Promise.reject(new DomainError('PROJECT_NOT_READY', `project '${target}' runs no agent turns`));
+        }
+        inner = this.runIn(targetDeps, target, input, toolUseId, releaseSignal);
+        return inner;
       });
-    } else {
-      // 0.2.90 — the conditional requirement is validated BEFORE branching, in
-      // the same step as an out-of-set value: a `patch` call without
-      // `payload.patchPath` is refused before any child thread exists, because a
-      // child with an empty patch_path would break
-      // `context_type='patch' ⇒ patch_path IS NOT NULL`.
-      if (contextType === 'patch' && !(typeof payload.patchPath === 'string' && payload.patchPath)) {
-        throw new DomainError('VALIDATION', "contextType='patch' requires payload.patchPath");
+    } catch (err) {
+      if (inner === null || err instanceof TransagentTurnFailedError) throw err;
+      // The context was released mid-call: wait for the aborted turn to settle.
+      // A turn that still ended answers normally; a failed one carries the
+      // release refusal as its cause, with the founded thread's ids.
+      const settled = await (inner as Promise<TransagentRunResult>).then(
+        (result) => ({ result }),
+        (innerErr: unknown) => ({ innerErr }),
+      );
+      if ('result' in settled) return settled.result;
+      if (settled.innerErr instanceof TransagentTurnFailedError) {
+        const { project, threadId, turnMessageId } = settled.innerErr;
+        throw new TransagentTurnFailedError(err, project, threadId, turnMessageId);
       }
-      // Generic step, before the per-context branching: the columns every
-      // context type shares, taken straight from the top-level call fields.
-      // `plan_mode` comes from the call ONLY here, on a spawn.
-      // 2.1.89 (M46 `20ik4oi7`, M05 `yazwev1g`): for a value with posture
-      // `niedostępna`, `planMode: true` is `PLAN_MODE_UNAVAILABLE` — refused here,
-      // before the per-context branching founds anything (no row).
-      assertPlanModeAvailable(contextType, input.planMode);
-      // 2.1.108: model and level of a fresh banka — the call's, or the server's
-      // defaults; never the parent's. Refused here (`VALIDATION` → `INVALID_ARGS`),
-      // before anything is founded.
-      turnConfig = this.resolveChildTurnConfig(input, null);
-      const generic: GenericThreadColumns = {
-        parentThreadId,
-        spawnedByToolUseId: toolUseId,
+      throw err;
+    }
+  }
+
+  /** `<workspace>/<project>/` of the calling thread — the prefix every marker of this project starts with. */
+  private callerProjectPrefix(): string {
+    return `${this.deps.workspaceName ?? 'workspace'}/${this.deps.projectId ?? 'project'}/`;
+  }
+
+  /**
+   * Founds the delegated thread (or validates the continuation) in the project
+   * it lies in, then runs its turn there.
+   */
+  private async runIn(
+    targetDeps: AgentTurnDeps,
+    project: string | null,
+    input: TransagentRunInput,
+    toolUseId: string,
+    releaseSignal?: AbortSignal,
+  ): Promise<TransagentRunResult> {
+    let thread: ChatThread;
+    let turnConfig: DelegatedTurnConfig;
+    if (input.threadId) {
+      const validated = await this.validateContinuation(targetDeps, input);
+      thread = validated.thread;
+      turnConfig = validated.turnConfig;
+    } else {
+      // 1. The value and the `payload` keys (`exchr4q9`), then the posture
+      //    (`dk09yhmb`) and the turn config (`lcxa5ufm`) — all before founding.
+      const row = this.resolveRow(targetDeps, input.contextType);
+      const binding = await this.resolveBinding(targetDeps, row, input.payload ?? {});
+      assertPlanModeAvailable(row.value, input.planMode);
+      turnConfig = this.resolveTurnConfig(input, null);
+      const title =
+        binding.patchPath !== undefined
+          ? `Transagent: ${binding.patchPath}`
+          : input.message.slice(0, 60) + (input.message.length > 60 ? '...' : '');
+      thread = targetDeps.chatService.createThread(title || 'Transagent', {
+        contextType: row.value,
+        delegatedBy: `${this.callerProjectPrefix()}${input.callerThreadId}`,
         planMode: input.planMode ?? false,
-      };
-      child = await this.createChild(contextType, message, payload, generic);
+        ...binding,
+      });
     }
 
-    const parentAdapter = this.deps.activeAdapters.get(parentThreadId);
-
-    // 2. Bracket the child run with events on the PARENT's stream so the parent
-    //    panel renders a nested child marker (and a joiner reconstructs it from
-    //    the replay buffer — these types are in REPLAY_EVENT_TYPES).
-    parentAdapter?.emit({
-      type: 'transagent_started',
-      childThreadId: child.id,
-      toolUseId,
-      contextType,
-      timestamp: new Date().toISOString(),
-    });
-
-    const relayed = new Set<string>();
+    const callerAdapter = this.deps.activeAdapters.get(input.callerThreadId);
+    const delegatedRequestId = nanoid(12);
+    let turnMessageId: number | null = null;
+    // The caller's conscious abort and, for another project, the release of
+    // its context both abort the delegated turn.
+    const signals = [this.opts.abortSignal, releaseSignal].filter((s): s is AbortSignal => s !== undefined);
+    const abortSignal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
     try {
-      // 3. Run the child turn. The child renders via its own stream entry
-      //    (GET /api/chat/stream/:childThreadId), not the parent transport.
-      //    runAgentTurn registers activeAdapters[child.id] (with parentThreadId
-      //    from the row) so the parent can nested-join — and gives the child its
-      //    OWN idle clock (0.2.107). The parent's clock needs nothing from here:
-      //    to the library the bubble is an open `runTransagent` tool_use, which
-      //    stops the parent's idle clock until its tool_result.
-      //    `onEvent` is a no-op — the child's events reach neither the parent's
-      //    model context (that gets only `{ threadId, summary }`) nor the
-      //    parent's SSE (the panel has its own source).
-      const result = await this.opts.runTurn({
-        thread: child,
-        prompt: message,
+      // 3. The turn, on the deps of the project the thread lies in. Its events
+      //    reach neither the caller's model context nor the caller's SSE — the
+      //    panel joins the delegated thread's own stream. The caller's idle
+      //    clock stands: to the library this is an open `runTransagent` tool_use.
+      const before = targetDeps.chatService.latestMessageId(thread.id);
+      const turn = this.opts.runTurn(targetDeps, {
+        thread,
+        prompt: input.message,
         model: turnConfig.model,
         architectureConfig: turnConfig.architectureConfig,
-        requestId: nanoid(12),
+        requestId: delegatedRequestId,
         consoleObserver: null,
         onEvent: () => {},
-        ...(this.opts.interactive && parentAdapter
-          ? { onUserInput: this.relayUserInputToParent(parentThreadId, parentAdapter, relayed) }
-          : {}),
+        // M46 `oyrhae1t`: the delegated turn starts no background tasks.
+        disableBackgroundTasks: true,
+        ...(abortSignal ? { abortSignal } : {}),
+        ...(this.opts.callerHeadless ? { headless: true, agentPromptNote: HEADLESS_TURN_PROMPT_NOTE } : {}),
+        onUserInput: this.opts.callerHeadless
+          ? createHeadlessUserInputHandler({
+              chat: targetDeps.chatService,
+              threadId: thread.id,
+              activeAdapters: targetDeps.activeAdapters,
+            })
+          : this.delegatedUserInput(targetDeps, thread.id, delegatedRequestId),
       });
+      // The turn's first message row is written synchronously as the turn starts.
+      const latest = targetDeps.chatService.latestMessageId(thread.id);
+      turnMessageId = latest > before ? latest : null;
 
-      // 4. Completion — return only the summary to the parent LLM's context.
-      parentAdapter?.emit({
-        type: 'transagent_completed',
-        childThreadId: child.id,
+      // 4. Render hints on the caller's stream (in REPLAY_EVENT_TYPES).
+      callerAdapter?.emit({
+        type: 'transagent_started',
+        childThreadId: thread.id,
+        threadId: thread.id,
+        project,
+        turnMessageId,
         toolUseId,
-        status: 'completed',
-        // 0.2.87 (M46): the completion marker carries the same summary the parent LLM gets.
-        summary: result.answer,
+        contextType: thread.contextType,
         timestamp: new Date().toISOString(),
       });
-      return { threadId: child.id, summary: result.answer };
-    } catch (err) {
-      // Child failure collapses upward as the parent's tool_result isError
-      // (handled by the MCP wrapper), and the parent's turn carries on. That
-      // includes a child stopped by its OWN idle clock (`IDLE_TIMEOUT`), which
-      // `runAgentTurn` has already mapped from `AdapterIdleTimeoutError`.
-      // Still bracket-close the panel.
-      parentAdapter?.emit({
+
+      const result = await turn;
+      const summary = result.answer;
+      const artifact = artifactOf(targetDeps.chatService.getThreadMeta(thread.id) ?? thread);
+      callerAdapter?.emit({
         type: 'transagent_completed',
-        childThreadId: child.id,
+        childThreadId: thread.id,
+        threadId: thread.id,
+        project,
+        turnMessageId,
+        toolUseId,
+        status: 'completed',
+        summary,
+        timestamp: new Date().toISOString(),
+      });
+      return { project, threadId: thread.id, turnMessageId, summary, artifact };
+    } catch (err) {
+      // The delegated turn's failure collapses upward as the caller's
+      // tool_result `isError`, with the ids — the caller's turn carries on.
+      callerAdapter?.emit({
+        type: 'transagent_completed',
+        childThreadId: thread.id,
+        threadId: thread.id,
+        project,
+        turnMessageId,
         toolUseId,
         status: 'error',
         timestamp: new Date().toISOString(),
       });
-      throw err;
+      throw new TransagentTurnFailedError(err, project, thread.id, turnMessageId);
     } finally {
-      if (parentAdapter) this.cancelRelayedInputs(relayed, parentAdapter);
-    }
-  }
-
-  /**
-   * Rejects the child's still-unanswered relayed questions and marks them resolved in
-   * the parent's replay buffer, so neither a live-joiner nor F5 renders a dead card.
-   * Mirrors `cancelPendingForRequest` for ids rather than a request id (not imported:
-   * a value import of `agent-turn.ts` would close the cycle `runTurn` is injected to avoid).
-   */
-  private cancelRelayedInputs(relayed: Set<string>, parentAdapter: ActiveAdapter): void {
-    for (const inputId of relayed) {
-      const pending = this.deps.pendingInputs.get(inputId);
-      if (!pending) continue;
-      this.deps.pendingInputs.delete(inputId);
-      pending.reject(new Error('child turn ended'));
-      const events = parentAdapter.replay?.events ?? [];
-      for (let i = 0; i < events.length; i++) {
-        const current = events[i];
-        if (current?.type !== 'user_input_request') continue;
-        if ((current as { request?: { requestId?: string } }).request?.requestId !== inputId) continue;
-        events[i] = { ...current, resolved: true, response: null };
+      // Questions still open when the delegated turn ended get no answer. The
+      // turn's own end already cancels them; this is the backstop for a turn
+      // that failed before it registered.
+      for (const [inputId, pending] of targetDeps.pendingInputs) {
+        if (pending.requestIdsForRequest !== delegatedRequestId) continue;
+        targetDeps.pendingInputs.delete(inputId);
+        pending.reject(new Error('delegated turn ended'));
       }
     }
   }
 
   /**
-   * 0.2.111 (M46): the checks a continuation must pass before its row is founded,
-   * IN THIS ORDER — the first mismatch refuses the call and no `chat_thread` row
-   * is created:
-   *   1. `threadId` exists (`NOT_FOUND`) and names a child row, not a top-level
-   *      thread (`VALIDATION` → `INVALID_ARGS`): a top-level thread carries no
-   *      banka binding, and taking over its session as a hidden child would pull
-   *      the user's conversation out of every list. Whose child it is does NOT
-   *      matter — a banka born in another top-level thread of this spec can be
-   *      continued; the new row gets the caller as its parent regardless.
-   *      2.1.114 (M05 `2wvhusb1`): the child row must be a banka by its marker —
-   *      a workflow sub-thread is refused the same way (`VALIDATION`).
-   *   2. `contextType` equals the banka's (`VALIDATION`) — a continuation cannot
-   *      switch the binding.
-   *   3. the banka's patch file still exists (`NOT_FOUND`, 2.1.151: patch only —
-   *      no banka is bound to a brief). A dangling `plan_path` passes: a plan
-   *      degrades gracefully.
-   *   4. no row in flight is resuming this banka's session (`STREAM_IN_PROGRESS`),
-   *      read from the live-adapter registry. Not queued: a queue would eat the
-   *      parent's idle-clock margin.
-   *   5. the turn's config matches the banka's snapshot (`RESUME_CONFIG_LOCKED`) —
-   *      the third entry point of the shared resume guard. 2.1.108: the turn's
-   *      model and level are the call's explicit `model` / `effort`, else the
-   *      banka's turn-1 values — so only an explicit different value is refused.
+   * M46 `exchr4q9`: the row of the value a new delegated thread is founded in,
+   * from the registry of the project it lies in. Omitted = the row `domyślny`.
+   * A value outside the delegation set — also one the project's registry lacks
+   * — is `VALIDATION` (→ `INVALID_ARGS`), never a fall into a default branch.
+   */
+  private resolveRow(targetDeps: AgentTurnDeps, contextType: string | undefined): ContextTypeRow {
+    const rows = rowsOfRegistry(targetDeps.contextTypes);
+    const admitted: readonly string[] = admittedTransagentContextTypes(targetDeps.contextTypes);
+    const value = contextType ?? rows.find((r) => r.entry.includes('default'))?.value;
+    const row = value ? (rows.find((r) => r.value === value) ?? contextTypeRowOf(value)) : undefined;
+    if (!value || !row || !admitted.includes(value)) {
+      throw new DomainError(
+        'VALIDATION',
+        contextType === undefined
+          ? `the default context type of the project is not open to delegation; pass contextType, one of ${admitted.join(', ')}`
+          : `contextType '${contextType}' is not open to delegation in this project; expected one of ${admitted.join(', ')}`,
+      );
+    }
+    return row;
+  }
+
+  /**
+   * M46 `exchr4q9`, `79oksm6c`: the `payload` keys of a new delegated thread.
+   * Only the key of the value's `Wątek` column is allowed (`VALIDATION` for any
+   * other); the artifact it names must exist (`NOT_FOUND`); a value whose
+   * column requires anchoring (`patch`) without the key is `VALIDATION`. All
+   * before anything is founded. Branches on the row's fields, never on the
+   * value's name.
+   */
+  private async resolveBinding(
+    targetDeps: AgentTurnDeps,
+    row: ContextTypeRow,
+    payload: Record<string, unknown>,
+  ): Promise<{ planPath?: string; patchPath?: string; briefPath?: string }> {
+    const column = row.threadArtifact;
+    const allowedKey = column ? PAYLOAD_KEY_OF_ARTIFACT[column] : null;
+    for (const key of Object.keys(payload)) {
+      if (key !== allowedKey) {
+        throw new DomainError(
+          'VALIDATION',
+          allowedKey
+            ? `payload key '${key}' is not a key of context type '${row.value}'; expected only '${allowedKey}'`
+            : `context type '${row.value}' takes no payload keys; got '${key}'`,
+        );
+      }
+    }
+    const raw = allowedKey ? payload[allowedKey] : undefined;
+    if (raw === undefined || raw === null) {
+      if (column && row.threadAnchoring === 'required') {
+        throw new DomainError('VALIDATION', `contextType='${row.value}' requires payload.${allowedKey}`);
+      }
+      return {};
+    }
+    if (typeof raw !== 'string' || raw.trim() === '') {
+      throw new DomainError('VALIDATION', `payload.${allowedKey} must be a non-empty string`);
+    }
+    switch (column) {
+      case 'plan_path':
+        // A file that is not a plan is refused as a wrong argument, not attached.
+        await assertArtifactExists('plan', raw, () => targetDeps.planService.assertPlanExists(raw), true);
+        return { planPath: raw };
+      case 'patch_path':
+        await assertArtifactExists('patch', raw, () => targetDeps.patchService.getPatch(raw));
+        return { patchPath: raw };
+      case 'brief_path':
+        await assertArtifactExists('brief', raw, () => targetDeps.briefService.getBrief(raw));
+        return { briefPath: raw };
+      default:
+        return {};
+    }
+  }
+
+  /**
+   * M46 `dk7owafc`: the checks a continuation passes before its turn, IN THIS
+   * ORDER — the first mismatch refuses the call and no turn runs:
+   *   1. `threadId` exists in the project the thread lies in (`NOT_FOUND`);
+   *   2. its `delegated_by` starts with `<workspace>/<project>/` of the caller
+   *      (`VALIDATION` → `INVALID_ARGS`) — a user's conversation, a workflow
+   *      sub-thread and a thread delegated from another project fail it;
+   *   3. the thread's patch file still exists (`NOT_FOUND`); a dangling
+   *      `plan_path` passes;
+   *   4. no turn runs in the thread (`STREAM_IN_PROGRESS`), not queued;
+   *   5. the turn config matches the thread's snapshot (`RESUME_CONFIG_LOCKED`).
    */
   private async validateContinuation(
+    targetDeps: AgentTurnDeps,
     input: TransagentRunInput,
-    contextType: TransagentContextType,
-  ): Promise<{ banka: ChatThread; turnConfig: ChildTurnConfig }> {
+  ): Promise<{ thread: ChatThread; turnConfig: DelegatedTurnConfig }> {
     const threadId = input.threadId as string;
-    const banka = this.deps.chatService.getThreadMeta(threadId);
-    if (!banka) throw new DomainError('NOT_FOUND', `banka thread '${threadId}' not found`);
-    if (!banka.parentThreadId) {
+    const thread = targetDeps.chatService.getThreadMeta(threadId);
+    if (!thread) throw new DomainError('NOT_FOUND', `delegated thread '${threadId}' not found`);
+    if (!(thread.delegatedBy ?? '').startsWith(this.callerProjectPrefix())) {
       throw new DomainError(
         'VALIDATION',
-        `thread '${threadId}' is a top-level thread, not a banka — only a child thread can be continued`,
-      );
-    }
-    // M46 / M05 (`2wvhusb1`): a child row is a banka only by its marker
-    // (`spawned_by_tool_use_id`). A workflow sub-thread (`workflow_step_pin`) —
-    // or a row carrying neither or both markers — is no banka: its session
-    // belongs to a workflow step, not to a transagent call.
-    const childKind = this.deps.chatService.getChildThreadKind(threadId);
-    if (childKind !== 'banka') {
-      throw new DomainError(
-        'VALIDATION',
-        childKind === 'workflow-subthread'
-          ? `thread '${threadId}' is a workflow sub-thread, not a banka — only a banka can be continued`
-          : `thread '${threadId}' is not a banka — only a banka can be continued`,
+        `thread '${threadId}' was not delegated from this project — only a thread whose delegated_by starts with '${this.callerProjectPrefix()}' can be continued`,
       );
     }
 
-    if (banka.contextType !== TRANSAGENT_REGISTRY_VALUE[contextType]) {
-      throw new DomainError(
-        'VALIDATION',
-        `contextType '${contextType}' does not match banka '${threadId}' (context type '${banka.contextType}') — a continuation cannot switch the binding`,
-      );
+    if (thread.patchPath) {
+      const patchPath = thread.patchPath;
+      await assertArtifactExists('patch', patchPath, () => targetDeps.patchService.getPatch(patchPath));
     }
 
-    if (banka.contextType === 'patch' && banka.patchPath) {
-      await this.assertArtifactExists(banka.patchPath, () =>
-        this.deps.patchService.getPatch(banka.patchPath as string),
-      );
-    }
-
-    if (isSessionInFlight(this.deps.activeAdapters, banka.id, banka.lastSessionId)) {
+    if (isSessionInFlight(targetDeps.activeAdapters, thread.id, thread.lastSessionId) || targetDeps.activeAdapters.has(thread.id)) {
       throw new DomainError(
         'STREAM_IN_PROGRESS',
-        `banka '${threadId}' has a turn in flight on its session — wait for it to finish; the call is not queued`,
+        `delegated thread '${threadId}' has a turn in flight — wait for it to finish; the call is not queued`,
       );
     }
 
-    const snapshotJson = this.deps.chatService.getInitialArchitectureConfig(banka.id);
-    const lastSessionId = banka.lastSessionId ?? null;
-    const turnConfig = this.resolveChildTurnConfig(input, { snapshotJson, lastSessionId });
+    const snapshotJson = targetDeps.chatService.getInitialArchitectureConfig(thread.id);
+    const lastSessionId = thread.lastSessionId ?? null;
+    const turnConfig = this.resolveTurnConfig(input, { snapshotJson, lastSessionId });
     const lock = checkResumeConfigLock({
       snapshotJson,
       lastSessionId,
       model: turnConfig.model,
       architectureConfig: turnConfig.architectureConfig,
-      cwd: this.deps.cwd,
-      roots: this.deps.roots,
-      capabilities: this.deps.capabilities,
+      cwd: targetDeps.cwd,
+      roots: targetDeps.roots,
+      capabilities: targetDeps.capabilities,
     });
     if (lock) {
       const fields = lock.error.violations.map((v) => v.path).join(', ');
       throw new ResumeConfigLockedError(
-        // Not `lock.error.message`: that text tells a human to "start a new
-        // conversation"; the agent's remedy is the hint below.
-        `Model, reasoning and filesystem scope are locked for banka '${threadId}''s session. Changed: ${fields}.`,
-        'Spawn a fresh banka (omit `threadId`) to run this work with the current config.',
+        `Model, reasoning and filesystem scope are locked for delegated thread '${threadId}''s session. Changed: ${fields}.`,
+        'Omit `model` / `effort` to continue on the thread\'s own, or delegate a new thread (omit `threadId`) to run this work with the current config.',
         lock.error.violations,
       );
     }
 
-    return { banka, turnConfig };
+    return { thread, turnConfig };
   }
 
   /**
-   * 2.1.108 (M46, M05 `rwyp2283`) — the child turn's model and adapter config,
-   * through the server's one resolution path, never from the parent:
-   *
-   * - fresh banka (`resume` null): the call's `model`, else `DEFAULT_MODEL`,
-   *   checked against the selectable list; the call's `effort`, else
-   *   `DEFAULT_EFFORT`, mapped by the shared recipe (`off` refused for an
-   *   adaptive-only model);
-   * - continuation: an absent value is the banka's turn-1 value from its
-   *   snapshot; an explicit one is taken as given and the resume guard compares
-   *   it. The selectable check is not repeated here — the turn-1 model is what
-   *   the session runs on, and an explicit other model is refused by the guard.
-   *
-   * The parent's architectureConfig contributes everything except its reasoning
-   * fields (credentials, preset, environment). Refusals are `VALIDATION`.
+   * 2.1.108 (M46 `lcxa5ufm`, M05 `rwyp2283`) — the delegated turn's model and
+   * adapter config, through the server's one resolution path, never from the
+   * caller: a new thread takes the call's `model` / `effort` or the server's
+   * defaults; a continuation takes the snapshot for an absent value, and an
+   * explicit one is compared by the resume guard. Refusals are `VALIDATION`.
    */
-  private resolveChildTurnConfig(
+  private resolveTurnConfig(
     input: Pick<TransagentRunInput, 'model' | 'effort'>,
     resume: { snapshotJson: string | null; lastSessionId: string | null } | null,
-  ): ChildTurnConfig {
+  ): DelegatedTurnConfig {
     const snapshotJson = resume?.snapshotJson ?? null;
     const lastSessionId = resume?.lastSessionId ?? null;
     const model = resolveTurnModel({ requested: input.model, snapshotJson, lastSessionId });
@@ -578,105 +655,36 @@ export class TransagentDispatcher {
       },
     };
   }
+}
 
-  /**
-   * Refuses only a MISSING file. Any other read failure (a malformed frontmatter, an
-   * I/O error) passes: the file exists, and `runAgentTurn` tolerates the same read
-   * failure (it warns and runs without the snapshot) — an existence check must not
-   * turn it into an undocumented refusal code.
-   */
-  private async assertArtifactExists(
-    path: string,
-    read: () => Promise<unknown>,
-  ): Promise<void> {
-    try {
-      await read();
-    } catch (err) {
-      const missing = err instanceof DomainError ? err.code === 'NOT_FOUND' : isFileNotFound(err);
-      if (missing) {
-        throw new DomainError('NOT_FOUND', `the banka's patch '${path}' no longer exists`);
-      }
-    }
-  }
+/** M46 `oyrhae1t`: the artifact column of the thread row after the turn. */
+function artifactOf(thread: ChatThread): TransagentArtifact | null {
+  if (thread.planPath) return { kind: 'plan', path: thread.planPath };
+  if (thread.patchPath) return { kind: 'patch', path: thread.patchPath };
+  if (thread.briefPath) return { kind: 'brief', path: thread.briefPath };
+  return null;
+}
 
-  /**
-   * Context-type registry: how to materialize a child thread per `contextType`.
-   *   - patch → child patch thread (requires payload.patchPath).
-   *   - chat  → plain child chat thread, optionally already attached to an
-   *     EXISTING plan (payload.planPath); omitted ⇒ plan_path NULL and the
-   *     child creates its own plan on its first `update_plan`.
-   *
-   * Each branch spreads `generic` (parent_thread_id, spawned_by_tool_use_id,
-   * plan_mode) and adds ONLY its own binding fields — the generic columns are
-   * decided by the caller, once, for both.
-   */
-  private async createChild(
-    contextType: TransagentContextType,
-    message: string,
-    payload: Record<string, unknown>,
-    generic: GenericThreadColumns,
-  ): Promise<ChatThread> {
-    if (contextType === 'patch') {
-      const patchPath = typeof payload.patchPath === 'string' ? payload.patchPath : null;
-      if (!patchPath) {
-        throw new DomainError('VALIDATION', "contextType='patch' requires payload.patchPath");
-      }
-      return this.deps.chatService.createThread(`Transagent: ${patchPath}`, {
-        contextType: 'patch',
-        patchPath,
-        ...generic,
-      });
+/**
+ * Refuses a MISSING artifact (`NOT_FOUND`). Any other read failure (a malformed
+ * frontmatter, an I/O error) passes — the file exists, and the turn tolerates
+ * the same read failure — unless `strict`, where a domain refusal other than a
+ * missing file is `VALIDATION` (the path names a file that is not the kind).
+ */
+async function assertArtifactExists(
+  kind: string,
+  path: string,
+  read: () => Promise<unknown>,
+  strict = false,
+): Promise<void> {
+  try {
+    await read();
+  } catch (err) {
+    const missing = err instanceof DomainError ? /NOT_FOUND$/.test(err.code) : isFileNotFound(err);
+    if (missing) throw new DomainError('NOT_FOUND', `${kind} '${path}' does not exist`);
+    if (strict && err instanceof DomainError) {
+      throw new DomainError('VALIDATION', `payload path '${path}' is not a ${kind}: ${err.message}`);
     }
-
-    // chat — plain child thread; title seeded from the message.
-    const planPath = await this.resolveChatPlanPath(payload);
-    const title = message.slice(0, 60) + (message.length > 60 ? '...' : '');
-    return this.deps.chatService.createThread(title || 'Transagent', {
-      contextType: 'chat',
-      ...(planPath !== null ? { planPath } : {}),
-      ...generic,
-    });
-  }
-
-  /**
-   * `contextType='chat'`'s only payload key: the plan the child starts attached
-   * to. Three outcomes, and the two refusals are the point of it existing —
-   * `payload` is typed `z.record(z.string(), z.unknown())` at the tool boundary,
-   * so nothing upstream rejects a malformed or dangling key and a silently
-   * dropped `planPath` is exactly the bug this replaced (the child looked as if
-   * the parent had never named a plan).
-   *
-   *   - key absent (or explicitly null) → `null`: nothing is passed to
-   *     `createThread`, `plan_path` stays NULL, and the child upserts its own
-   *     plan. This is the default path and must not change.
-   *   - key present but not a string → `VALIDATION`.
-   *   - key present as a string → validated through the ONE shared gate,
-   *     {@link PlanService.assertPlanExists}, so this and
-   *     `POST /api/plans/:planId/create-thread` cannot disagree about what
-   *     counts as a plan. A dangling path is `VALIDATION`, never an attach.
-   *
-   * Every refusal is raised HERE, before any thread is created, so a bad path
-   * leaves no orphan child behind. `VALIDATION` is the repo-wide service code;
-   * the MCP wrapper renames it to this tool's documented `INVALID_ARGS`.
-   */
-  private async resolveChatPlanPath(payload: Record<string, unknown>): Promise<string | null> {
-    const raw = payload.planPath;
-    if (raw === undefined || raw === null) return null;
-    if (typeof raw !== 'string' || raw.trim() === '') {
-      throw new DomainError('VALIDATION', 'payload.planPath must be a non-empty string');
-    }
-    try {
-      await this.deps.planService.assertPlanExists(raw);
-    } catch (err) {
-      if (err instanceof DomainError) {
-        throw new DomainError(
-          'VALIDATION',
-          `payload.planPath '${raw}' is not an existing plan: ${err.message}`,
-        );
-      }
-      throw err;
-    }
-    return raw;
   }
 }
 

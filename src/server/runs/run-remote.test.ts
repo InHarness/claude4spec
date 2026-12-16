@@ -842,10 +842,15 @@ describe('run_remote (M55)', () => {
     it('[section:kcxoa7qg] the minimal c4s version is one for every workflow: the release before it refuses a plan-execution and a brief-implementation order alike, the minimum passes both', async () => {
       fx.addSpecProject('spec');
       await fx.pushAll('add specification project spec with brief b1.md');
-      // 2.1.116 — the release with the readiness commands, the run report's `id`, the stop signal,
-      // the resume in a following Remote Run and `--new`.
-      expect(REMOTE_RUN_MIN_C4S_VERSION).toBe('2.1.116');
-      // The old per-definition minimums are no longer enough.
+      // 2.1.193 — the release with the readiness commands, the run report's `id`, the stop signal,
+      // the resume in a following Remote Run, `--new` and `--answered-by` of a resume with an answer.
+      expect(REMOTE_RUN_MIN_C4S_VERSION).toBe('2.1.193');
+      // The release before it — and 2.1.116, without `--answered-by` — is no longer enough.
+      for (const below of ['2.1.116', '2.1.192']) {
+        recipe({ schemaVersion: 1, c4sVersion: below });
+        await fx.pushAll(`recipe below the minimum ${below}`);
+        expect((await refusal(run(fx.deps(), {}))).code, below).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
+      }
       recipe({ schemaVersion: 1, c4sVersion: '2.1.115' });
       await fx.pushAll('recipe below the minimum');
       for (const input of [{}, BRIEF_ORDER] as RunRemoteInput[]) {
@@ -1225,6 +1230,13 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
   /** 2.1.116: the `id` of the parent's workflow run, from the handoff of its record (M66 `6eai970x`). */
   const RESUME = 'wr-01jb3k9x7q2m4n5p6r8s0t1v2w';
 
+  /**
+   * 2.1.193 (M55 `a7zq1uuk`): on the agent's channel (the helper `run` calls from thread `t1` of
+   * `app`) only a chain ordered from the turn's project is continued — a parent row ordered by a
+   * thread of `app`.
+   */
+  const DISPATCHED = { threadId: 't0', threadProjectId: 'app' } as const;
+
   /** 2.1.116 (dto `remote-run-task`): the task of a `plan-execution` Remote Run of the plan `path` of `projectId`. */
   const planTask = (planPath = 'p1.md', projectId = 'app', workflow = 'plan-execution') => ({
     version: 1,
@@ -1233,13 +1245,16 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     artifact: { kind: 'plan', projectId, path: planPath },
   });
 
-  /** The continuation's argv (`1ebjftvg`): the resume of `RESUME`, with `--answer` for a non-empty answer. */
-  const resumeCommand = (answer?: string, projectId = 'app', resumeId = RESUME) => [
+  /**
+   * The continuation's argv (`1ebjftvg`): the resume of `RESUME`, with `--answer` for a non-empty answer.
+   * 2.1.193: the answer always goes with `--answered-by` — `agent` on the agent's channel (the default here).
+   */
+  const resumeCommand = (answer?: string, projectId = 'app', resumeId = RESUME, answeredBy: 'agent' | 'user' = 'agent') => [
     'c4s',
     'run-workflow',
     '--resume',
     resumeId,
-    ...(answer !== undefined ? ['--answer', answer] : []),
+    ...(answer !== undefined ? ['--answer', answer, '--answered-by', answeredBy] : []),
     '--wait',
     '--project',
     projectId,
@@ -1269,7 +1284,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
 
   /** A parent ordered from this workspace (row on `h_a`) that left its result ref; returns its `resultSha`. */
   const parentWithResult = async (over: Record<string, unknown> = {}, id = PARENT): Promise<string> => {
-    fx.registry.insert({ runId: id, hostId: 'h_a' });
+    fx.registry.insert({ runId: id, hostId: 'h_a', ...DISPATCHED });
     return fx.pushRunRecord(id, parentRecord({ runId: id, resultRef: `refs/runs/${id}/work`, ...over }), {
       [`ws/app/pages/${id}.md`]: `# by Run ${id}\n`,
     });
@@ -1426,16 +1441,17 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(fx.registry.get(child.runId)?.parentRunId).toBe(PARENT);
   });
 
-  it('[ac:ac-wiersz-rejestru-runu-kontynuacji-nies-2] the row of a continuation carries the project, the workflow and the artifact of the parent\'s `task` (with the child\'s resumeId), and the thread calling the continuation — never the parent row\'s thread', async () => {
+  it('[ac:ac-wiersz-rejestru-runu-kontynuacji-nies-2] the row of a continuation carries the project, the workflow and the artifact of the parent\'s `task` (with the child\'s resumeId), and, on the agent\'s channel, the thread calling the continuation — never the parent row\'s thread', async () => {
     const docs = fx.addProject('docs');
     write(docs.plansDir, 'q7.md', '---\ntype: plan\ntitle: Q7\n---\n# Q7\n');
     await fx.pushAll('add project docs with plan q7.md');
-    // The parent's row was ordered by another thread of another project.
+    // The parent's row was ordered by another thread of `app` (2.1.193: the chain dispatched from `app`),
+    // its Remote Run in `docs`.
     fx.registry.insert({
       runId: PARENT,
       hostId: 'h_a',
       threadId: 't-parent',
-      threadProjectId: 'docs',
+      threadProjectId: 'app',
       projectId: 'docs',
       workflow: 'plan-execution',
       artifactKind: 'plan',
@@ -1482,10 +1498,11 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
   });
 
   it('[ac:ac-run-remote-z-fromrunid-bez-parametru] without a registry row the parent\'s host is the record\'s hostId', async () => {
-    // The parent's row is gone (e.g. a new workspace DB); its record names h_a.
+    // The parent's row is gone (e.g. a new workspace DB); its record names h_a. 2.1.193: without a row
+    // the agent's channel knows no orderer (`RUN_NOT_DISPATCHED`), so the REST channel continues it.
     await fx.pushRunRecord(PARENT, parentRecord(), { 'ws/app/pages/x.md': '# x\n' });
     fx.hosts.unshift(host('b', await deadUrl(), { capabilities: CONTINUATION }));
-    const result = await run(fx.deps(), { fromRunId: PARENT });
+    const result = await runRemote(fx.deps(), { fromRunId: PARENT, threadId: null, channel: 'rest' });
     expect(result.host.id).toBe('a');
     expect(put().body.continuation).toEqual({ parentRunId: PARENT });
   });
@@ -1493,7 +1510,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
   it('[entity:run-remote] the parent\'s host without a host record ends with RUN_HOST_NOT_FOUND, with no row and no PUT', async () => {
     await parentWithResult({ hostId: 'h_gone' });
     fx.registry.delete(PARENT);
-    fx.registry.insert({ runId: PARENT, hostId: 'h_gone' });
+    fx.registry.insert({ runId: PARENT, hostId: 'h_gone', ...DISPATCHED });
     const err = await refusal(run(fx.deps(), { fromRunId: PARENT }));
     expect(err.code).toBe('RUN_HOST_NOT_FOUND');
     expect(fx.rows()).toEqual([{ run_id: PARENT, host_id: 'h_gone' }]);
@@ -1573,7 +1590,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
 
   it('[ac:ac-run-remote-z-fromrunid-runu-bez-refa] run_remote with fromRunId of a Run without a result ref ends with RUN_PARENT_WITHOUT_RESULT — also a parent still running', async () => {
     // Ordered from this workspace (row), still running: no ref on the remote yet.
-    fx.registry.insert({ runId: PARENT, hostId: 'h_a' });
+    fx.registry.insert({ runId: PARENT, hostId: 'h_a', ...DISPATCHED });
     const err = await refusal(run(fx.deps(), { fromRunId: PARENT }));
     expect(err.code).toBe('RUN_PARENT_WITHOUT_RESULT');
     expect(await fx.git.shadowTip(`${PARENT}/work`)).toBeNull();
@@ -1628,7 +1645,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
   it('[ac:ac-run-remote-z-fromrunid-runu-ktorego-c] run_remote with fromRunId of a Run whose shadow is superseded ends with RUN_PARENT_SUPERSEDED, naming the child', async () => {
     await parentWithResult();
     const CHILD = '01jchild0000000000000000ab';
-    fx.registry.insert({ runId: CHILD, hostId: 'h_a', parentRunId: PARENT });
+    fx.registry.insert({ runId: CHILD, hostId: 'h_a', parentRunId: PARENT, ...DISPATCHED });
     await fx.pushRunRecord(CHILD, parentRecord({ runId: CHILD, parentRunId: PARENT, resultRef: `refs/runs/${CHILD}/work` }), {}, { base: PARENT });
 
     const err = await refusal(run(fx.deps(), { fromRunId: PARENT }));
@@ -1695,7 +1712,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
   it('[ac:ac-odmowa-run-parent-nie-zostawia-wpisu] a RUN_PARENT_* refusal leaves no row in the registry', async () => {
     // Parents of every refusal, each already in the registry (or not, for NOT_FOUND).
     const running = '01jrunning0000000000000000';
-    fx.registry.insert({ runId: running, hostId: 'h_a' });
+    fx.registry.insert({ runId: running, hostId: 'h_a', ...DISPATCHED });
     const unreadable = '01junreadable0000000000000';
     await parentWithResult({ task: undefined }, unreadable);
     const recipe = '01jrecipe00000000000000000';
@@ -1747,7 +1764,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
   const PLAN_REL = 'ws/app/plans/p1.md';
   const MARKED_PLAN = '---\ntype: plan\ntitle: P1\napplied: true\n---\n# P1\n';
   const parentWithMarkedPlan = async (): Promise<string> => {
-    fx.registry.insert({ runId: PARENT, hostId: 'h_a' });
+    fx.registry.insert({ runId: PARENT, hostId: 'h_a', ...DISPATCHED });
     return fx.pushRunRecord(PARENT, parentRecord({ outcome: 'done' }), {
       [`ws/app/pages/${PARENT}.md`]: `# by Run ${PARENT}\n`,
       [PLAN_REL]: MARKED_PLAN,
@@ -2080,13 +2097,52 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
 
   it('[entity:run-remote] the version check and the trust read the base sha of the continuation (the parent\'s result)', async () => {
     // The parent's result pins a c4s lower than the definition's minimum; the upstream does not.
-    fx.registry.insert({ runId: PARENT, hostId: 'h_a' });
+    fx.registry.insert({ runId: PARENT, hostId: 'h_a', ...DISPATCHED });
     await fx.pushRunRecord(PARENT, parentRecord(), {
       'ws/.c4s-runner/environment.json': JSON.stringify({ schemaVersion: 1, c4sVersion: '0.0.1' }),
     });
     const err = await refusal(run(fx.deps(), { fromRunId: PARENT }));
     expect(err.code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
     expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[ac:ac-kanal-agenta-odmawia-kontynuacji-lanc] [section:a7zq1uuk] [section:yckf19t3] the agent\'s channel refuses a chain ordered from another project, from a window or without a row with RUN_NOT_DISPATCHED — no row, no PUT; an unknown parent stays RUN_PARENT_NOT_FOUND', async () => {
+    const fromDocs = '01jfromdocs000000000000000';
+    await parentWithResult({}, fromDocs);
+    fx.registry.delete(fromDocs);
+    fx.registry.insert({ runId: fromDocs, hostId: 'h_a', threadId: 't-docs', threadProjectId: 'docs' });
+    const fromWindow = '01jfromwindow0000000000000';
+    await parentWithResult({}, fromWindow);
+    fx.registry.delete(fromWindow);
+    fx.registry.insert({ runId: fromWindow, hostId: 'h_a' });
+    const noRow = '01jnorow000000000000000000';
+    await fx.pushRunRecord(noRow, parentRecord({ runId: noRow, resultRef: `refs/runs/${noRow}/work` }), { 'ws/app/pages/n.md': '# n\n' });
+    const before = fx.rowsWithParent();
+    for (const fromRunId of [fromDocs, fromWindow, noRow]) {
+      const err = await refusal(runRemote(fx.deps({ newRunId: () => '01jnewrun00000000000000000' }), { threadId: 't1', channel: 'agent', fromRunId }));
+      expect(err.code, fromRunId).toBe('RUN_NOT_DISPATCHED');
+    }
+    expect((await refusal(runRemote(fx.deps(), { threadId: 't1', channel: 'agent', fromRunId: '01jzzzzzzzzzzzzzzzzzzzzzzz' }))).code).toBe(
+      'RUN_PARENT_NOT_FOUND',
+    );
+    expect(fx.rowsWithParent()).toEqual(before);
+    expect(fx.registry.get('01jnewrun00000000000000000')).toBeNull();
+    expect(stub.requests).toHaveLength(0);
+    // The REST channel continues the same parent of its project, whoever ordered it.
+    const child = await runRemote(fx.deps(), { threadId: null, channel: 'rest', fromRunId: fromWindow });
+    expect(fx.registry.get(child.runId)?.parentRunId).toBe(fromWindow);
+  });
+
+  it('[section:1ebjftvg] [section:a7zq1uuk] the REST channel: an answer goes with `--answered-by user`, the child inherits the parent row\'s thread pair; a parent of another project is RUN_PARENT_NOT_FOUND', async () => {
+    await parentInState('waiting');
+    const child = await runRemote(fx.deps(), { threadId: null, channel: 'rest', fromRunId: PARENT, instruction: 'Take B.' });
+    expect(put().body.command).toEqual(resumeCommand('Take B.', 'app', RESUME, 'user'));
+    expect(fx.fullRow(child.runId)).toMatchObject({ thread_id: DISPATCHED.threadId, thread_project_id: DISPATCHED.threadProjectId });
+    const docsParent = '01jdocsparent0000000000000';
+    await parentWithResult({ task: planTask('p1.md', 'docs') }, docsParent);
+    const err = await refusal(runRemote(fx.deps(), { threadId: null, channel: 'rest', fromRunId: docsParent }));
+    expect(err.code).toBe('RUN_PARENT_NOT_FOUND');
+    expect(stub.requests).toHaveLength(1);
   });
 });
 

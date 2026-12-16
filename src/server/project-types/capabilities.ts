@@ -141,6 +141,36 @@ export const CROSS_PROJECT_READ_CAPABILITY_DECLARATION: CapabilityDeclaration = 
  */
 export const PLANS_CAPABILITY: CapabilityDeclaration = { name: 'plans', owner: 'M10', dependsOn: [] };
 
+/**
+ * 2.1.193 — M46 (`Wnoszone możliwości`, `3aj4w178`): delegating a turn to
+ * another project of the workspace — the `project` parameter of
+ * `runTransagent`. Without it `project` other than the current one is refused
+ * with `PROJECT_DELEGATION_DENIED` (`qq84x14h`). `Zależy od: —`.
+ */
+export const CROSS_PROJECT_TRANSAGENT_CAPABILITY_DECLARATION: CapabilityDeclaration = {
+  name: 'cross-project-transagent',
+  owner: 'M46',
+  dependsOn: [],
+};
+
+/** 2.1.193 — M66 (`Wnoszone możliwości`, `qys4shys`): the name of the dispatch capability. */
+export const WORKFLOW_DISPATCH_CAPABILITY_NAME = 'workflow-dispatch';
+
+/**
+ * 2.1.193 — M66 (`Wnoszone możliwości`, `qys4shys`): an agent of a turn of the
+ * project orders work running outside its turn — the `dispatch-tools` server
+ * (start, resume with an answer and stop of a workflow run in a project of the
+ * workspace, and the overview of a dispatched run) and the `<workflow_dispatch>`
+ * block; per the owner's table also the `run-tools` server of M55 and the
+ * `<remote_runs>` block. `Zależy od: —`. Which project types carry it is said
+ * by their entries.
+ */
+export const WORKFLOW_DISPATCH_CAPABILITY_DECLARATION: CapabilityDeclaration = {
+  name: WORKFLOW_DISPATCH_CAPABILITY_NAME,
+  owner: 'M66',
+  dependsOn: [],
+};
+
 /** The host's declarations, in registration order. */
 export const HOST_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   PAGES_CAPABILITY,
@@ -153,6 +183,8 @@ export const HOST_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   WORKFLOW_CAPABILITY_DECLARATION,
   CROSS_PROJECT_READ_CAPABILITY_DECLARATION,
   PLANS_CAPABILITY,
+  CROSS_PROJECT_TRANSAGENT_CAPABILITY_DECLARATION,
+  WORKFLOW_DISPATCH_CAPABILITY_DECLARATION,
 ];
 
 /** The validated capability registry. Immutable after construction. */

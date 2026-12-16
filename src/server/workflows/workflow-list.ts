@@ -17,40 +17,34 @@
  *  2. the latest release's marker is not in the history →
  *     `RELEASE_CONTENT_UNAVAILABLE`;
  *  3. no description file in the marker's tree, a cut read, or a description
- *     failing the schema or a static rule → `WORKFLOW_DESCRIPTION_INVALID`;
- *  4. a node's `contextType` not a row of the run project's context-type
- *     registry, an `args` key that is not the row's `Wątek` column, a missing
- *     `args` key of a mandatory anchoring of that column, or a `planMode` at a
- *     value whose posture does not follow the thread's flag →
- *     `WORKFLOW_UNAVAILABLE` with the node and the missing value.
+ *     failing the schema or a static rule → `WORKFLOW_DESCRIPTION_INVALID`.
+ *
+ * 2.1.193 (M66 `84y3pgo2`, `j50xaclv`): the agreement of a node with the run
+ * project is no condition of the list — the run conditions of the node types
+ * are checked by the engine before each instance, against the project it
+ * executes in (`waiting: node-unrunnable`).
  *
  * A workflow matches a kind when the `artifact` input of its description has
  * that `kind`. A project whose input kind cannot be read from a release
- * (conditions 1–3) stands on the list of every kind, unavailable. A project
+ * stands on the list of every kind, unavailable. A project
  * whose description read fails with any other error is left out of the call,
  * with a warning.
  */
 import { DomainError } from '../services/tags.js';
 import type { ReleaseFileResult } from '../services/release.js';
 import { ARTIFACT_KIND_OF_ROOT_KIND } from '../services/artifact-registry.js';
-import { projectContextTypeRows } from '../services/context-types/registry.js';
-import type { ContextTypeRow } from '../services/context-types/row.js';
-import { describedNodes, inputKindOf, type WorkflowDescription } from './description.js';
+import { inputKindOf, type WorkflowDescription } from './description.js';
 import { validateWorkflowDescription } from './description-validation.js';
-import { nodeProjectRuleErrors, type WorkflowNodeRuleProject } from './node-types.js';
 
 export const WORKFLOW_NOT_RELEASED = 'WORKFLOW_NOT_RELEASED' as const;
 export const WORKFLOW_RELEASE_CONTENT_UNAVAILABLE = 'RELEASE_CONTENT_UNAVAILABLE' as const;
 export const WORKFLOW_DESCRIPTION_INVALID = 'WORKFLOW_DESCRIPTION_INVALID' as const;
-export const WORKFLOW_UNAVAILABLE = 'WORKFLOW_UNAVAILABLE' as const;
 
 export { LIST_WORKFLOWS_ERROR_CODES, LIST_WORKFLOWS_SUMMARY } from './list-schema.js';
 
-/** The reason of an unavailable workflow; `node` and `value` only with `WORKFLOW_UNAVAILABLE`. */
+/** The reason of an unavailable workflow: the code of the first unmet condition of the registry. */
 export interface WorkflowUnavailableReason {
   code: string;
-  node?: string;
-  value?: string;
 }
 
 /** One `settings` declaration as the start window builds its form from it. */
@@ -95,8 +89,8 @@ export interface WorkflowCandidate {
 export interface WorkflowRegistryDeps {
   /** The Workflow projects of the workspace, read per call. */
   candidates(): Promise<readonly WorkflowCandidate[]>;
-  /** The capability set of the run project — the source of its context-type registry. */
-  capabilities: { has(name: string): boolean };
+  /** The capability set of the run project; 2.1.193: no condition of the registry reads it. */
+  capabilities?: { has(name: string): boolean };
   /** Where a Workflow project left out of this call is reported; `console.warn` by default. */
   warn?: (message: string) => void;
 }
@@ -135,28 +129,6 @@ export async function readReleasedWorkflowDescription(candidate: WorkflowCandida
   return { ok: true, description: parsed as WorkflowDescription };
 }
 
-/**
- * Condition 4 of the registry: every node passes the static rules of its
- * type marked „against the project” (M66 `t7abl151`; for `context-agent` —
- * its `contextType` names a row of the run project's context-type registry,
- * its `args` keys are the row's `Wątek` column, the key of a mandatory
- * anchoring of that column is given, and `planMode` stands only at a value
- * whose posture follows the thread's flag). `null` when the description
- * passes; otherwise the first node with the missing value.
- */
-export function workflowProjectAvailability(
-  desc: WorkflowDescription,
-  capabilities: { has(name: string): boolean },
-): WorkflowUnavailableReason | null {
-  const rows = new Map<string, ContextTypeRow>(projectContextTypeRows(capabilities).map((r) => [r.value as string, r]));
-  const project: WorkflowNodeRuleProject = { contextTypeRow: (value) => rows.get(value) };
-  for (const { id, node } of describedNodes(desc)) {
-    const [first] = nodeProjectRuleErrors(node, project);
-    if (first) return { code: WORKFLOW_UNAVAILABLE, node: id, value: first.value ?? first.path };
-  }
-  return null;
-}
-
 /** The `settings` declarations of a description as rows of the start window's form. */
 export function workflowSettingRows(desc: WorkflowDescription): WorkflowSettingRow[] {
   return Object.entries(desc.settings ?? {}).map(([key, decl]) => {
@@ -174,7 +146,7 @@ export function workflowSettingRows(desc: WorkflowDescription): WorkflowSettingR
 /**
  * The artifact kinds that are the input of a workflow available in the run
  * project: the `artifact` input kind of every released description that
- * passes conditions 1–4. A candidate whose read fails is left out, with a
+ * passes conditions 1–3. A candidate whose read fails is left out, with a
  * warning, as on the list.
  */
 export async function workflowInputKinds(deps: WorkflowRegistryDeps): Promise<Set<string>> {
@@ -189,7 +161,7 @@ export async function workflowInputKinds(deps: WorkflowRegistryDeps): Promise<Se
       );
       continue;
     }
-    if (!read.ok || workflowProjectAvailability(read.description, deps.capabilities) !== null) continue;
+    if (!read.ok) continue;
     const kind = inputKindOf(read.description);
     if (typeof kind === 'string') kinds.add(kind);
   }
@@ -231,13 +203,12 @@ export async function listWorkflows(deps: WorkflowRegistryDeps, kind: unknown): 
     }
     const desc = read.description;
     if (inputKindOf(desc) !== kind) continue;
-    const reason = workflowProjectAvailability(desc, deps.capabilities);
     rows.push({
       ...base,
       description: desc.description ?? null,
       inputKind: kind,
-      available: reason === null,
-      reason,
+      available: true,
+      reason: null,
       settings: workflowSettingRows(desc),
     });
   }

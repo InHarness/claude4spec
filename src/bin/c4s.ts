@@ -48,6 +48,7 @@ import { markBriefImplementedCommand } from './c4s/commands/mark-brief-implement
 import { createPlanCommand } from './c4s/commands/create-plan.js';
 import { runWorkflowCommand } from './c4s/commands/run-workflow.js';
 import { stopWorkflowCommand } from './c4s/commands/stop-workflow.js';
+import { runRemoteCommand } from './c4s/commands/run-remote.js';
 import { runOverviewCommand } from './c4s/commands/run-overview.js';
 import { runDiffCommand } from './c4s/commands/run-diff.js';
 import { listSkillsCommand } from './c4s/commands/list-skills.js';
@@ -123,6 +124,9 @@ const COMMANDS: CliCommandContribution[] = [
   // workflow of the registry; the `cli` channel of `run_workflow` / `stop_workflow`.
   runWorkflowCommand,
   stopWorkflowCommand,
+  // 2.1.193 (M55 `uvihvstj`) — ordering and continuing a Remote Run from the terminal; the `cli`
+  // channel of `run_remote`, delegating to `POST /api/runs`.
+  runRemoteCommand,
   // 2.1.134 (M66) — the overview and the diff of a run, read from the terminal.
   runOverviewCommand,
   runDiffCommand,
@@ -270,8 +274,10 @@ same payload the MCP tool returns, through GET /api/releases…?view=operation):
   release-diff --from <name|initial|null> --to <name|current>
                [--include …] [--entity-types …] [--slugs …] [--roots …] [--paths <p> …]
                [--summary-only] [--section-offset N] [--section-limit N] [--limit N] [--offset N]
+               [--entity-view <changes|full>]
                                     what changed between two releases, or a release and the
-                                    current state; --slugs (with exactly one --entity-types)
+                                    current state; an updated entity comes as changed lines
+                                    (hunks), with --entity-view full as both full states; --slugs (with exactly one --entity-types)
                                     narrows to single entities, --paths repeats. The filters
                                     narrow what the server reads, not only the reply: an absent
                                     slug gives an empty list, not an error. An entity whose
@@ -410,8 +416,8 @@ Workflow runs (M66 — server-delegating; the engine's start and stop, shared by
                                     Workflow project's working tree, copied into the run file.
                                     --release-sha: the description of that release marker.
                                     No release: WORKFLOW_NOT_RELEASED; no such Workflow project:
-                                    WORKFLOW_NOT_FOUND; a node this project cannot run:
-                                    WORKFLOW_UNAVAILABLE (with the node and the value).
+                                    WORKFLOW_NOT_FOUND. A node this project cannot run does not
+                                    refuse the start: the run waits there (node-unrunnable).
                                     --new: another run of the same input, suffixed -2, -3.
                                     Plan execution (M63; needs pages): run-workflow plan-execution
                                     <plan>, <plan> relative to the plans root; a plan already
@@ -444,6 +450,19 @@ Workflow runs (M66 — server-delegating; the engine's start and stop, shared by
                                     reads interrupted; resume with run-workflow --resume). A run
                                     without a loop in process comes back unchanged. Prints
                                     { id, state } — the state at the moment of the answer
+  run-remote --workflow <id> --artifact <artifact> [--set <key=value>]... [--new]
+             [--host <id>] [--timeout <min>]
+                                    orders a Remote Run of the workflow on a runner host (POST /api/runs
+                                    of the --project); without --host the one connected host with runs
+                                    is picked. Prints { runId, host, warnings?, unconfirmed? } and
+                                    returns before the Remote Run ends
+  run-remote --from-run <runId> [--instruction <text>] [--host <id>] [--timeout <min>]
+                                    continues a Remote Run of the --project: interrupted without an
+                                    answer, waiting with --instruction (recorded as answered by user);
+                                    without --host on the parent's host.
+                                    --from-run with --workflow, --artifact, --set or --new;
+                                    --instruction without --from-run; neither --from-run nor --workflow
+                                    → RUN_REMOTE_ARGS_CONFLICT
   run-overview <id> [--scope <instance path>]... [--stat]
                                     the overview of the run (GET /api/workflow-runs/:id?view=operation,
                                     always the operation's projection, never the screen's view):

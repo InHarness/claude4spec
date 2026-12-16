@@ -32,8 +32,15 @@ export type KeepableGroup = (typeof KEEPABLE_GROUPS)[number];
  */
 export type BuiltinGroupsPosture = 'none' | readonly KeepableGroup[];
 
-/** `Wejście` — the ways a thread of this value comes into being. */
-export type ContextTypeEntryPoint = 'default' | 'new-thread' | 'consultation';
+/**
+ * `Wejście` — the ways a thread of this value comes into being (L15 `6jkqb2h4`):
+ * `new-thread` (`nowy wątek`, named when a new thread is opened), `dispatch`
+ * (`zlecenie`, named when a turn is delegated from inside another turn),
+ * `default` (`domyślny`, the value of a thread opened and of a turn delegated
+ * without naming a type — it contains `new-thread` and `dispatch`) and
+ * `consultation` (`konsultacja`).
+ */
+export type ContextTypeEntryPoint = 'default' | 'new-thread' | 'dispatch' | 'consultation';
 
 /**
  * `Postura` — whether `chat_thread.plan_mode` binds. `pinned` forces the given
@@ -124,6 +131,18 @@ export interface ContextTypeRow {
    * branches on this column, never on the value.
    */
   subagent: string | null;
+  /**
+   * `Subagenci pluginów` (M45 `uomqh1pu`) — whether a `contributes.subagents`
+   * contribution may enter turns of this value: `accepts` (`przyjmuje`) or
+   * `rejects` (`nie przyjmuje`). A contribution whose `contextTypes` names a value
+   * that rejects is skipped there with a warning ("the row does not accept plugin
+   * subagents"). A row with `subagent: null` always rejects — the start-up check
+   * holds `accepts` to a row that brings a subagent, so a turn that takes plugin
+   * subagents always has the spawning tool (M44 `8rnqx0vu`). A mandatory
+   * declaration: it does not follow from `subagent` (`pages_reader` and
+   * `codebase_chat` bring a built-in and still reject).
+   */
+  pluginSubagents: 'accepts' | 'rejects';
   /** `Zadania w tle` — whether the row admits background tasks (a turn may still refuse them by origin). */
   backgroundTasks: 'allowed' | 'disabled';
   /** `Reguły domenowe` — the body rendered into `<interaction_context>` (owned by the contributor). */

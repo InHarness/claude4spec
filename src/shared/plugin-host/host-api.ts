@@ -221,6 +221,19 @@ export interface UiKitStableDelta {
  */
 export const HOST_API_UNVERSIONED_CHANGES: readonly HostApiUnversionedChange[] = [
   {
+    release: '2.1.193',
+    slot: 'contributes.subagents / contributes.skills: registry column Plugin subagents, contextTypes: []',
+    kind: 'behaviour-changed',
+    summary:
+      'A row of the context type registry may reject subagent contributions with its `Plugin subagents` ' +
+      'column; in 2.3.0 `pages_reader` and `codebase_chat` reject them, so a subagent contribution naming ' +
+      'either is skipped there with a resolver warning. `contextTypes: []` in an envelope, for a skill and ' +
+      'for a subagent, means "nowhere": the contribution is loaded and validated, but enters no turn and ' +
+      'raises no warning; omitting the field still means the default set. Both are narrowings inside the ' +
+      'baseline (rule (2)); the host does not rewrite plugin declarations. `HOST_API_VERSION` stays ' +
+      '`2.3.0` (M33 `k054k541`).',
+  },
+  {
     release: '2.1.176',
     slot: 'ContextType: pages_reader in place of ask (2.3.0 set)',
     kind: 'behaviour-changed',

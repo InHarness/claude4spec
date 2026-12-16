@@ -77,6 +77,13 @@ export interface WorkflowStartContext {
    * `całe drzewo bez ignorowanych`.
    */
   remoteRunRecordsDir?: string | null;
+  /**
+   * 2.1.193 (M66 `2cfcivj6`): the capability set of the project the run's
+   * instances execute in — the source of its context-type registry, against
+   * which the engine checks the run conditions of each instance. Absent —
+   * every capability.
+   */
+  capabilities?: { has(name: string): boolean };
 }
 
 /** `Workflow` — name, input, commit repository and the run id rule. */

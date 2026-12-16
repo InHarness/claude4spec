@@ -1,23 +1,42 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEventStream, useMessageReducer, batchToolBlocks } from '@inharness-ai/agent-chat';
-import { Braces, ChevronDown, ChevronRight, Cpu } from 'lucide-react';
-import { apiFetch } from '../lib/api-core.js';
+import type { UserInputRequest, UserInputResponse } from '@inharness-ai/agent-adapters';
+import { Braces, ChevronDown, ChevronRight, Cpu, ExternalLink } from 'lucide-react';
 import type { ChatMessage as ChatMessageRow, ChatSubagentTask } from '../../shared/entities.js';
-import type { ChatModel } from '../state/chat.js';
+import { useChatStore, type ChatModel } from '../state/chat.js';
 import { BlockRenderer } from './BlockRenderer.js';
 import { ChatMarkdown } from './ChatMarkdown.js';
 import { openModal } from '../ui/events.js';
 import { parseToolResult } from './toolRenderers.js';
-import { CHAT_ENDPOINTS, nextTurnStartedAt, rowsToChatMessages, type TransagentEntry } from './useChat.js';
+import {
+  nextTurnStartedAt,
+  questionClosedBy,
+  retirePendingQuestions,
+  rowsToChatMessages,
+  sliceDelegatedTurn,
+  USER_INPUT_RESOLVED_EVENT,
+  USER_INPUT_TOOL_NAME,
+  type TransagentEntry,
+} from './useChat.js';
 import { ElapsedClock } from './ElapsedClock.js';
+import { UserInputRequestCard } from './UserInputRequestCard.js';
+import { chatEndpointsFor, foreignThreadHref, isCurrentProject, postUserInput, projectFetch } from './projectRoutes.js';
 
 /**
- * 0.1.69 Transagents: nested child panel. On `transagent_started` the parent
- * panel renders one of these per child banka; it nested-live-joins
- * `GET /api/chat/stream/:childThreadId` (reusing the agent-chat resume
- * machinery). If the child is no longer live (completed / F5 after finish), it
- * falls back to the child's persisted history. Returns ONLY a summary to the
- * parent LLM — this panel is purely for the human to watch the child work.
+ * The delegation panel (M46 `tr4npanl`). Anchored by `transagent_started`
+ * during the turn and by the call's `tool_result` after it, both carrying the
+ * delegated thread's `project`, `threadId` and turn marker `turnMessageId`.
+ *
+ * 2.1.193: every route goes to the project the delegated thread lies in (M46
+ * `gle09pfg`) — the nested live-join of `GET …/chat/stream/:threadId`, the
+ * history, the answer to an agent question. A running delegation joins the
+ * stream unconditionally; on `404` (and for a finished delegation directly) the
+ * panel renders the thread's history narrowed to the turn of its marker, so a
+ * panel never glues the turns of a continued thread together (M46 `xspzozfk`).
+ * Agent questions of the delegated turn render here like in a conversation and
+ * are answered through that project's route; the first answer, here or in the
+ * delegated thread, closes them in both (M53 `m05subag`). Returns ONLY a
+ * summary to the caller's model — this panel is for the human.
  *
  * Rendered by <BlockRenderer /> IN PLACE of the parent's `tool_use(runTransagent)`
  * card (the call is absorbed, like a Task call into <SubagentPanel />), and in
@@ -40,7 +59,16 @@ export function TransagentPanel({
   turnOpen?: boolean;
 }) {
   const { toolUseId, childThreadId, contextType } = entry;
+  const project = entry.project ?? null;
+  const turnMessageId = entry.turnMessageId ?? null;
   const status = transagentDisplayStatus(entry.status, turnOpen, result);
+  // A running delegation joins the live stream; a finished one reads its turn
+  // from history (a later continuation may be live in the same thread). Read
+  // at (re)join time only — the status flip of `transagent_completed` must not
+  // tear the live stream down.
+  const joinLiveRef = useRef(entry.status === 'running');
+  joinLiveRef.current = entry.status === 'running';
+  const setChatThreadId = useChatStore((s) => s.setChatThreadId);
   // Open while the child works so the human watches it live; the user folds it.
   const [expanded, setExpanded] = useState(status === 'running');
   const [messageOpen, setMessageOpen] = useState(false);
@@ -52,15 +80,51 @@ export function TransagentPanel({
    * live-join (no new endpoint, no polling). The child's `done` clears it.
    */
   const [childTurnStartedAt, setChildTurnStartedAt] = useState<number | null>(null);
+  /** Live agent questions of the delegated turn (the library's reducer has none). */
+  const [questions, setQuestions] = useState<UserInputRequest[]>([]);
+  const shownQuestionIdsRef = useRef<Set<string>>(new Set());
   const onEvent = useCallback((event: Parameters<typeof handleWireEvent>[0]) => {
     setChildTurnStartedAt((prev) => nextTurnStartedAt(prev, event));
+    const closed = questionClosedBy(event as { type: string; toolUseId?: unknown; requestId?: unknown });
+    if (closed !== null) setQuestions((prev) => retirePendingQuestions(prev, closed));
+    // A signal only (an answer or cancel given anywhere): nothing to render.
+    if ((event as { type: string }).type === USER_INPUT_RESOLVED_EVENT) return;
+    const ext = event as { type: string; request?: UserInputRequest; resolved?: boolean; response?: UserInputResponse | null };
+    if (ext.type === 'user_input_request' && ext.request) {
+      const request = ext.request;
+      if (ext.resolved) {
+        // Answered already (a replay after a rejoin): history, not a prompt —
+        // the same read-only card `rowsToChatMessages` builds from the rows.
+        setQuestions((prev) => prev.filter((r) => r.requestId !== request.requestId));
+        if (shownQuestionIdsRef.current.has(request.requestId)) return;
+        shownQuestionIdsRef.current.add(request.requestId);
+        handleWireEvent({
+          type: 'tool_use',
+          toolUseId: `uir-${request.requestId}`,
+          toolName: USER_INPUT_TOOL_NAME,
+          input: request,
+          isSubagent: false,
+        });
+        if (ext.response) {
+          handleWireEvent({
+            type: 'tool_result',
+            toolUseId: `uir-${request.requestId}`,
+            summary: JSON.stringify(ext.response),
+            isSubagent: false,
+          });
+        }
+        return;
+      }
+      setQuestions((prev) => (prev.some((r) => r.requestId === request.requestId) ? prev : [...prev, request]));
+      return;
+    }
     handleWireEvent(event);
   }, [handleWireEvent]);
   const noop = useCallback(() => {}, []);
 
   const { joinStream, disconnect } = useEventStream({
     serverUrl: '',
-    endpoints: CHAT_ENDPOINTS,
+    endpoints: chatEndpointsFor(project),
     onEvent,
     onError: noop,
     onConnected: noop,
@@ -70,20 +134,25 @@ export function TransagentPanel({
     let cancelled = false;
     clear();
     setChildTurnStartedAt(null);
+    setQuestions([]);
+    shownQuestionIdsRef.current = new Set();
     (async () => {
-      // Try the live nested join first; a completed/absent child returns false.
-      const joined = await joinStream(childThreadId).catch(() => false);
-      if (cancelled || joined) return;
-      // Not live → render the child's persisted history.
+      // A running delegation joins its live stream unconditionally (M53
+      // `oo8qeekf`); `false` = the turn is no longer live (`404`).
+      if (joinLiveRef.current) {
+        const joined = await joinStream(childThreadId).catch(() => false);
+        if (cancelled || joined) return;
+      }
+      // Not live → the delegated thread's history, narrowed to this turn.
       try {
-        const res = await apiFetch(`/api/threads/${childThreadId}`);
+        const res = await projectFetch(project, `/threads/${encodeURIComponent(childThreadId)}`);
         if (!res.ok || cancelled) return;
         const payload = (await res.json()) as {
           data: { messages: ChatMessageRow[]; subagentTasks?: ChatSubagentTask[]; lastSessionId?: string | null };
         };
         const t = payload.data;
         restoreMessages(
-          rowsToChatMessages(t.messages, t.subagentTasks ?? []),
+          rowsToChatMessages(sliceDelegatedTurn(t.messages, turnMessageId), t.subagentTasks ?? []),
           t.lastSessionId ?? undefined,
           'claude-code',
           model,
@@ -97,10 +166,24 @@ export function TransagentPanel({
       cancelled = true;
       disconnect();
     };
-    // Re-join only when the child changes. `status` flips via the parent's
+    // Re-join only when the anchor changes. `status` flips via the caller's
     // transagent_completed but the live stream already finalizes itself.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [childThreadId]);
+  }, [childThreadId, project, turnMessageId]);
+
+  const submitQuestion = useCallback(
+    async (requestId: string, response: UserInputResponse) => {
+      // M46 `l9e7uepe`: the answer route of the project the delegated thread lies in.
+      const outcome = await postUserInput((init) => projectFetch(project, '/chat/user-input', init), {
+        requestId,
+        response,
+        threadId: childThreadId,
+      });
+      if (outcome !== 'failed') setQuestions((prev) => prev.filter((r) => r.requestId !== requestId));
+    },
+    [project, childThreadId],
+  );
+  const localThread = isCurrentProject(project);
 
   const displayMessages = useMemo(
     () => state.messages.map((msg) => ({ ...msg, blocks: batchToolBlocks(msg.blocks) })),
@@ -190,6 +273,24 @@ export function TransagentPanel({
           tabIndex={0}
           onClick={(e) => {
             e.stopPropagation();
+            // M46 `l9e7uepe`: in this project in the overlay, in another one in
+            // a new tab under that project's prefix.
+            if (localThread) setChatThreadId(childThreadId);
+            else window.open(foreignThreadHref(project as string, childThreadId), '_blank', 'noopener,noreferrer');
+          }}
+          data-transagent-open-thread={childThreadId}
+          aria-label="Open delegated thread"
+          title={localThread ? 'Open delegated thread' : `Open delegated thread in ${project}`}
+          className="tool-json-btn inline-flex items-center justify-center rounded"
+          style={{ width: 22, height: 22, color: 'var(--c-subtle)' }}
+        >
+          <ExternalLink size={12} />
+        </span>
+        <span
+          role="button"
+          tabIndex={0}
+          onClick={(e) => {
+            e.stopPropagation();
             void openModal('tool-json-view', {
               title: `transagent · ${contextType}`,
               items: [
@@ -210,6 +311,16 @@ export function TransagentPanel({
           <Braces size={12} />
         </span>
       </button>
+
+      {/* M53 `m05subag`: the delegated turn's agent questions, live — shown
+          whether the panel is folded or not, since the turn waits on them. */}
+      {questions.length > 0 && (
+        <div className="px-3 pt-2" data-transagent-questions={childThreadId}>
+          {questions.map((q) => (
+            <UserInputRequestCard key={q.requestId} request={q} onSubmit={submitQuestion} />
+          ))}
+        </div>
+      )}
 
       {!expanded && answerText && (
         <div className="px-3 py-2 text-[12.5px] line-clamp-3" style={{ color: 'var(--c-muted)' }}>

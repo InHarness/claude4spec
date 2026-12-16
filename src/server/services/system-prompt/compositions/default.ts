@@ -57,6 +57,9 @@ export const DEFAULT_COMPOSITION: readonly CompositionEntry[] = [
   // `<tooling>` / `<workspace_projects>` rendered last, before the path scope.
   // 2.1.121: the block is `<remote_runs>` (`szablon-remote-runs`).
   { layer: 'C', block: 'remote_runs' },
+  // 2.1.193 (M66): dispatch of local workflow runs through `dispatch-tools` —
+  // beside `<remote_runs>`, whose Run updates it also routes back to the thread.
+  { layer: 'C', block: 'workflow_dispatch' },
   // Promoted out of layer E (it used to sit among the `<current_*>` blocks).
   { layer: 'C', block: 'agent_path_scope' },
   // Directly after the path scope: that block says WHERE, this one WHETHER.

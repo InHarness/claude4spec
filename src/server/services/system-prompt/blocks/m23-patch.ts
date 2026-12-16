@@ -30,6 +30,9 @@ function buildCurrentPatch(patch: PatchDetail): string {
     `then apply its findings to the specification (edit the relevant`,
     `pages/entities).`,
     `\`applied\` says whether this patch was already folded into the spec once.`,
+    // 2.1.193 (M23 `8zniateo`, M36 `pfinrsol`): the posture covers the patch's status.
+    `This patch is a proposal, not a source of truth: what the specification says`,
+    `now is stated only by its content, and what it said by its releases.`,
     `</current_patch>`,
   ].join('\n');
 }

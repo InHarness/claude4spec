@@ -211,7 +211,6 @@ export type CliErrorCode =
   | 'WORKFLOW_NOT_RELEASED'
   | 'RELEASE_CONTENT_UNAVAILABLE'
   | 'WORKFLOW_DESCRIPTION_INVALID'
-  | 'WORKFLOW_UNAVAILABLE'
   | 'WORKFLOW_SETTING_INVALID'
   | 'WORKFLOW_RUN_UNSUPPORTED'
   | 'WORKFLOW_INPUT_NOT_FOUND'
@@ -226,6 +225,12 @@ export type CliErrorCode =
   // raised before the server is addressed; the generic exit 1. The engine's
   // refusals above pass through 1:1.
   | 'RUN_WORKFLOW_ARGS_CONFLICT'
+  // 2.1.193 (M55, cli-command `run-remote`) — `c4s run-remote`. The command's own
+  // (argv: `--from-run` with `--workflow`, `--artifact`, `--set` or `--new`;
+  // `--instruction` without `--from-run`; neither `--from-run` nor `--workflow`),
+  // raised before the server is addressed; the generic exit 1. The refusals of
+  // `POST /api/runs` pass through 1:1.
+  | 'RUN_REMOTE_ARGS_CONFLICT'
   // 2.1.116 (M31 `m06sqld7`, DTO `workspace-not-ready-error`) — HTTP 409 of
   // `GET /api/workspace/readiness`, passed through 1:1 by `c4s wait-ready`: a
   // project of the home's repository ended in a failed build or with a negative

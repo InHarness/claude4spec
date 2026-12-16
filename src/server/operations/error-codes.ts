@@ -259,6 +259,12 @@ export const STATUS_FOR_CODE: Record<string, number> = {
    * `runTransagent`). The flag is not written and no turn starts.
    */
   PLAN_MODE_UNAVAILABLE: 400,
+  /**
+   * 2.1.193 (M46 `qq84x14h`) — `runTransagent` with `project` other than the
+   * current one, in a project without `cross-project-transagent`. Refused
+   * before anything is founded, in the caller's project and in the target.
+   */
+  PROJECT_DELEGATION_DENIED: 403,
   // M24 Remote Account
   NO_ACTIVE_FLOW: 400,
   REMOTE_UNAUTHORIZED: 401,

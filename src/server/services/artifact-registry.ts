@@ -13,6 +13,7 @@
  */
 
 import { headerContractOf, type HeaderContract } from '../../shared/root-kinds.js';
+import { OWNER_THREAD_ISOLATION } from '../operations/addressing.js';
 
 export type ArtifactKind = 'brief' | 'patch' | 'plan';
 export type ArtifactRootKind = 'briefs' | 'patches' | 'plans';
@@ -71,10 +72,11 @@ export interface ArtifactBinding {
 }
 
 /**
- * 0.2.40 — the four positions of the artifact READ family.
+ * 0.2.40 — the positions of the artifact READ family; 2.1.193 (M36 `9p8nltkf`)
+ * adds the fifth, thread isolation, so there are five.
  *
- * The rule is not "every kind must have all four". It is that every kind must
- * DECLARE A VALUE for all four — and `'n/a — <reason>'` is a legal, sufficient
+ * The rule is not "every kind must have all five". It is that every kind must
+ * DECLARE A VALUE for all five — and `'n/a — <reason>'` is a legal, sufficient
  * value. An asymmetry between kinds is a specification error when, and only
  * when, it is unwritten: a missing `search_briefs` that nobody recorded is
  * indistinguishable from one nobody noticed. Written down, it is a known gap
@@ -92,6 +94,22 @@ export interface ArtifactReadFamily {
   search: string;
   /** `truncated` per item, `truncationHint` per envelope. */
   responseBudget: string;
+  /**
+   * 2.1.193 (M36 `9p8nltkf`, L3 `vdf5esgb`) — thread isolation: whether, in
+   * `internal`, a thread reaches only the artifact bound to its work. The value
+   * is declared by the module OWNING the kind and is derived from that
+   * owner's declaration in `OWNER_THREAD_ISOLATION` (`operations/addressing.ts`),
+   * so the family cannot disagree with the addressing rule.
+   */
+  threadIsolation: string;
+}
+
+/** The fifth position's value for a kind, derived from its owner's isolation declaration. */
+function threadIsolationPosition(kind: ArtifactKind): string {
+  const declaration = OWNER_THREAD_ISOLATION[kind];
+  return typeof declaration === 'string' && declaration !== ''
+    ? `tak — ${declaration}; in internal no read of this kind takes path or project`
+    : 'nie — the owning module declares no thread isolation; the internal path parameter stays optional';
 }
 
 export interface ArtifactRegistryEntry {
@@ -180,7 +198,7 @@ export function bindingAddress(kind: ArtifactKind, thread: ThreadArtifactPointer
 }
 
 /**
- * 0.2.40 — the four positions of the artifact read family, per kind. Documentation
+ * 0.2.40 / 2.1.193 — the five positions of the artifact read family, per kind. Documentation
  * with a test behind it; nothing branches on these strings.
  */
 export const ARTIFACT_READ_FAMILY: Readonly<Record<ArtifactKind, ArtifactReadFamily>> = {
@@ -191,13 +209,15 @@ export const ARTIFACT_READ_FAMILY: Readonly<Record<ArtifactKind, ArtifactReadFam
       'n/a — no search operation exists for briefs in any channel; a named GAP, not a decision. ' +
       'search_briefs and the mcp coverage of list_briefs are an open <todo> for a separate plan.',
     responseBudget: 'truncated: true per item + truncationHint pointing unconditionally at range',
+    threadIsolation: threadIsolationPosition('brief'),
   },
   patch: {
     list: 'GET /api/artifacts/patch (rest), filtered by frontmatter.applied',
     getWithWindow:
-      "GET /api/artifacts/patch/<path> (rest) and get_patch (patch-tools, patch threads only, path defaults to the thread's patch) — the same range window",
+      "get_patch({ range? }) (internal — patch-tools, patch threads only, the thread's pinned patch, no path: M23 thread isolation) + GET /api/artifacts/patch/<path> (rest) — the same range window",
     search: 'n/a — no search operation exists for patches in any channel; same gap as brief.',
     responseBudget: 'truncated: true per item + truncationHint pointing unconditionally at range',
+    threadIsolation: threadIsolationPosition('patch'),
   },
   plan: {
     list: 'list_plans (internal — transagent-tools, top-level chat only; created_at asc, tie path, M39 window) + list_plans (mcp) + GET /api/artifacts/plan (rest), filtered by frontmatter.applied',
@@ -205,5 +225,6 @@ export const ARTIFACT_READ_FAMILY: Readonly<Record<ArtifactKind, ArtifactReadFam
       "get_plan({ range? }) (internal — the thread's pinned plan, no path: M10 thread isolation) + get_plan({ path, range? }) (mcp) + GET /api/artifacts/plan/<path> (rest) — the same range window",
     search: 'n/a — no search operation exists for plans in any channel; same gap as brief.',
     responseBudget: 'truncated: true per item + truncationHint pointing unconditionally at range',
+    threadIsolation: threadIsolationPosition('plan'),
   },
 };

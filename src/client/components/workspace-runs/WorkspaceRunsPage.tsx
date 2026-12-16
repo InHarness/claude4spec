@@ -32,6 +32,7 @@ import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { openModal } from '../../ui/events.js';
 import { CopyRunIdButton } from './CopyRunIdButton.js';
 import {
+  ANSWER_RUN_LABEL,
   CANCEL_RUN_LABEL,
   CONTINUE_RUN_LABEL,
   GONE_LABEL,
@@ -44,20 +45,20 @@ import {
   STATE_UNKNOWN_LABEL,
   formatDuration,
   hostLabelOf,
+  isAnswerable,
   isCancellable,
   isContinuable,
   isNonTerminal,
   isStateUnknown,
   isWaitingHandoff,
   matchesRunsShow,
-  parentTimeoutMinutes,
   parentsWithContinuationInProgress,
+  remoteRunContinueProps,
   remoteRunPlanHref,
   remoteRunShadowHref,
   remoteRunsPollInterval,
   remoteRunsWindowKey,
   stopLabelOf,
-  waitingHint,
 } from './remote-runs-shared.js';
 
 /** The screen states (ui-view `workspace-runs` → `states`). */
@@ -209,7 +210,7 @@ export function WorkspaceRunsPage({ show, onShowChange }: WorkspaceRunsPageProps
             key={row.runId}
             row={row}
             hostLabel={hostLabelOf(row, hosts)}
-            continuable={isContinuable(row) && !continuing.has(row.runId)}
+            continuable={(isContinuable(row) || isAnswerable(row)) && !continuing.has(row.runId)}
           />
         ))}
         {moreError}
@@ -450,7 +451,7 @@ function ShadowLine({ row }: { row: RemoteRunRow }) {
   }
 }
 
-/** A finished Remote Run waiting on a question: the handoff's summary and the hint with the full runId and its copy. */
+/** A finished Remote Run waiting on a question: the handoff's summary (the reason and the question), next to Answer… (2.1.193). */
 function WaitingHandoff({ row }: { row: RemoteRunRow }) {
   return (
     <div className="flex flex-col gap-1" data-testid="run-waiting">
@@ -459,10 +460,6 @@ function WaitingHandoff({ row }: { row: RemoteRunRow }) {
           {row.handoff.summary}
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2" style={MUTED_STYLE}>
-        <span data-testid="run-waiting-hint">{waitingHint(row.runId)}</span>
-        <CopyRunIdButton runId={row.runId} />
-      </div>
     </div>
   );
 }
@@ -477,13 +474,8 @@ function RemoteRunRowView({ row, hostLabel, continuable }: { row: RemoteRunRow; 
     void openModal('remote-run-cancel', { runId: row.runId, state: row.state ?? '', hostLabel });
   };
   const openContinue = () => {
-    const timeoutMinutes = parentTimeoutMinutes(row);
-    void openModal('remote-run-continue', {
-      runId: row.runId,
-      ...(row.stopSignal ? { stopSignal: row.stopSignal } : {}),
-      hostLabel,
-      ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}),
-    });
+    // 2.1.193: Continue (interrupted) and Answer… (waiting) open the same window.
+    void openModal('remote-run-continue', remoteRunContinueProps(row, hostLabel));
   };
   return (
     <div
@@ -525,9 +517,9 @@ function RemoteRunRowView({ row, hostLabel, continuable }: { row: RemoteRunRow; 
                 className="text-[12px] underline"
                 style={{ color: 'var(--c-ink)' }}
                 onClick={openContinue}
-                data-testid="run-continue"
+                data-testid={waiting ? 'run-answer' : 'run-continue'}
               >
-                {CONTINUE_RUN_LABEL}
+                {waiting ? ANSWER_RUN_LABEL : CONTINUE_RUN_LABEL}
               </button>
             </div>
           )}

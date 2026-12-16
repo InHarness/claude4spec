@@ -42,6 +42,7 @@ import { Popover } from '../host-ui-kit/overlay-feedback/Popover.js';
 import { SidebarSideMenu } from './shell/SidebarSideMenu.js';
 import { RoutePanel, routePanelEntryFor } from './shell/RoutePanel.js';
 import { composeElementsSlot, type ElementsSlotEntry } from '../core/plugin-host/elements-menu.js';
+import { useReleaseList } from '../hooks/useReleases.js';
 import type { ElementsMenuEntry } from '../../shared/elements-menu.js';
 
 interface SidebarProps {
@@ -162,6 +163,10 @@ export function Sidebar({
           <SettingsIcon size={13} />
         </button>
       </div>
+
+      {/* M50 `8h2a734u`: the `Skróty` slot — right under the header, directly
+          above the page-tree slot, with no heading of its own. */}
+      <ShortcutsSlot pathname={pathname} />
 
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
         {/* Without `pages` there is no Pages section: no label, no New page, no search. */}
@@ -983,10 +988,90 @@ function PageRow({
 }
 
 /**
- * OTHERS (M50 `8h2a734u`) — a closed list of 7 items in a fixed order: Plans →
- * Releases → TODOs → Tags → Links → Briefs → Remote runs. An item is active
- * when the route is its own (or below it); an item leading to a workspace
- * route is never active.
+ * `Skróty` (M50 `8h2a734u`) — a closed list of 3 links in a fixed order:
+ * Plans → Briefs → Releases. A link whose capability the project lacks drops
+ * out, the others keep their order (M50 `0p15a2js`): Plans needs `plans`
+ * (M10 `sr593wes`), Briefs needs `briefs` (M21 `dcagtfpe`), Releases needs
+ * none (M17), so the slot is never empty. No counter, no side menu.
+ */
+const SHORTCUT_ITEMS: ReadonlyArray<{
+  to: string;
+  icon: LucideIcon;
+  label: string;
+  requires?: readonly string[];
+}> = [
+  { to: '/plans', icon: ClipboardList, label: 'Plans', requires: ['plans'] },
+  { to: '/briefs', icon: FileText, label: 'Briefs', requires: ['briefs'] },
+  { to: '/releases', icon: GitCommit, label: 'Releases' },
+];
+
+/**
+ * The `Skróty` links of a project with these capabilities; `capabilities`
+ * absent (config not read yet) = every link.
+ */
+export function shortcutItemsFor(capabilities: readonly string[] | undefined) {
+  return SHORTCUT_ITEMS.filter((item) => !capabilities || !item.requires || item.requires.every((c) => capabilities.includes(c)));
+}
+
+/**
+ * The `Skróty` slot. A link is active when the route path starts with its
+ * module's list route (`/plans`, `/briefs`, `/releases`), so it also lights on
+ * a single plan, brief or release page. Next to the "Releases" label stands
+ * the `name` of the newest release (M17 `m17ui001`): the first element of the
+ * shared `['releases']` list, in `color-muted`, one line, ellipsised, with the
+ * full name as its tooltip. No release, or a failed read — no caption.
+ */
+function ShortcutsSlot({ pathname }: { pathname: string }) {
+  const { data: config } = useConfig();
+  const items = shortcutItemsFor(config?.capabilities);
+  const showsReleases = items.some((item) => item.to === '/releases');
+  const releases = useReleaseList();
+  const newest =
+    showsReleases && !releases.isError && Array.isArray(releases.data) ? releases.data[0]?.name ?? null : null;
+  return (
+    <div className="px-1.5 pt-2 pb-1 space-y-0.5" data-shortcuts-slot="">
+      {items.map((item) => {
+        const active = isOnRoute(pathname, item.to);
+        const I = item.icon;
+        const caption = item.to === '/releases' ? newest : null;
+        return (
+          <Link
+            key={item.to}
+            to={item.to}
+            className="sidebar-entry w-full flex items-center gap-2 pl-3 pr-2 py-1.5 rounded-md text-[13px] text-left min-w-0"
+            style={{
+              background: active ? 'var(--c-accent-soft)' : undefined,
+              color: active ? 'var(--c-ink)' : 'var(--c-muted)',
+              fontWeight: active ? 600 : 500,
+              border: `1px solid ${active ? 'var(--c-hair-strong)' : 'transparent'}`,
+            }}
+            data-shortcut={item.label}
+            data-active={active ? '' : undefined}
+          >
+            <I size={13} className="shrink-0" />
+            <span className="shrink-0">{item.label}</span>
+            {caption !== null && (
+              <span
+                className="flex-1 min-w-0 truncate text-[11.5px] font-normal"
+                style={{ color: 'var(--c-muted)' }}
+                title={caption}
+                data-release-caption=""
+              >
+                {caption}
+              </span>
+            )}
+          </Link>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * OTHERS (M50 `8h2a734u`) — a closed list of 4 items in a fixed order: TODOs →
+ * Tags → Links → Remote runs. An item is active when the route is its own (or
+ * below it); an item leading to a workspace route is never active. Plans,
+ * Briefs and Releases left OTHERS for the `Skróty` slot.
  */
 const OTHERS_ITEMS: ReadonlyArray<{
   to: string;
@@ -998,21 +1083,11 @@ const OTHERS_ITEMS: ReadonlyArray<{
   /** Visibility condition of the module (M55): the workspace has a runner host record. */
   requiresRunnerHost?: boolean;
 }> = [
-  // 2.1.89 (L19 `Moduł wymaga`): Plans (M10), TODOs (M08) and Links (M14) exist
-  // only with `pages`. 2.1.121 (M17 `tutwwt5x`): Releases work in every project
-  // type, a Codebase one included — the item requires no capability.
-  // 2.1.176 (M50 `0p15a2js`, `m50-requires-m10`): Plans follows its own capability `plans`.
-  { to: '/plans', icon: ClipboardList, label: 'Plans', requires: ['plans'] },
-  { to: '/releases', icon: GitCommit, label: 'Releases' },
+  // 2.1.89 (L19 `Moduł wymaga`): TODOs (M08) and Links (M14) exist only with `pages`.
   { to: '/todos', icon: StickyNote, label: 'TODOs', requires: ['pages'] },
   // 2.1.77 (M18 `rxlzqki1`): the "Tags" item inherits M18's requirement `entities`.
   { to: '/tags', icon: Tag, label: 'Tags', requires: ['entities'] },
   { to: '/links', icon: Link2, label: 'Links', requires: ['pages'] },
-  // 2.1.77 (M21 `dcagtfpe`): "Briefs" in OTHERS exists only with the capability `briefs`.
-  { to: '/briefs', icon: FileText, label: 'Briefs', requires: ['briefs'] },
-  // 2.1.121 (M64): the "Spec briefs" item is gone together with the view
-  // `spec-briefs-list` and its route /spec-briefs; a Codebase project
-  // (capabilities `['code-root']`) keeps Releases as its OTHERS item.
   // 2.1.127 (M50 `8h2a734u` / `0p15a2js`, M55): "Remote runs" — last, no
   // capability; visible only when the workspace has a runner host record
   // (`['runner-hosts']`). The screen is a workspace route: the project

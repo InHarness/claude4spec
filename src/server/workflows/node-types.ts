@@ -174,42 +174,43 @@ export interface WorkflowNodeTraits {
   repeatableOnNoChanges: boolean;
 }
 
-/** One error of a static rule; `path` is relative to the node (`''` — the node itself). */
+/** One error of a static rule or of a run condition; `path` is relative to the node (`''` — the node itself). */
 export interface WorkflowNodeRuleError {
   path: string;
   message: string;
-  /** For a rule against the project: the missing value the reason `WORKFLOW_UNAVAILABLE` names. */
+  /** For a run condition: the missing value the engine's `waiting: node-unrunnable` names. */
   value?: string;
 }
 
 /**
- * The project a rule „against the project” is checked against: the run
- * project in the list of workflows and at start, the process-wide registry in
- * the read of a working description.
+ * 2.1.193 (M66 `2cfcivj6`, L23 `k2ed75wr`): the project a run condition is
+ * checked against — the project the instance executes in, before the
+ * instance. The list of workflows, the start and the validation of a
+ * description never check run conditions.
  */
-export interface WorkflowNodeRuleProject {
-  /**
-   * The row of the project's context-type registry with the value `value`:
-   * `undefined` — no such row; `null` — the value is a row, but its columns
-   * are not compared (only the value is known).
-   */
-  contextTypeRow: (value: string) => ContextTypeRow | null | undefined;
+export interface WorkflowNodeRunProject {
+  /** The project's id, named in the question of `node-unrunnable`. */
+  projectId: string;
+  /** The row of the project's context-type registry with the value `value`; `undefined` — no such row. */
+  contextTypeRow: (value: string) => ContextTypeRow | undefined;
 }
 
-/** A static rule of one type (card field „Reguły statyczne”). */
-export type WorkflowNodeStaticRule =
-  | {
-      id: string;
-      /** Checked by the validation of the description itself. */
-      againstProject: false;
-      check: (node: Readonly<Record<string, unknown>>) => WorkflowNodeRuleError[];
-    }
-  | {
-      id: string;
-      /** Checked against a project (in the list of workflows, at start, in the read of a working description). */
-      againstProject: true;
-      check: (node: Readonly<Record<string, unknown>>, project: WorkflowNodeRuleProject) => WorkflowNodeRuleError[];
-    };
+/** A static rule of one type (card field „Reguły statyczne”): checked by the validation of the description, independent of any project. */
+export interface WorkflowNodeStaticRule {
+  id: string;
+  check: (node: Readonly<Record<string, unknown>>) => WorkflowNodeRuleError[];
+}
+
+/**
+ * 2.1.193 — a run condition of one type (card field „Warunki wykonania”, L23
+ * `k2ed75wr`): checked by the engine before every instance, against the
+ * project the instance executes in; an unmet one is the engine's
+ * `waiting: node-unrunnable` (M66 `2cfcivj6`).
+ */
+export interface WorkflowNodeRunCondition {
+  id: string;
+  check: (node: Readonly<Record<string, unknown>>, project: WorkflowNodeRunProject) => WorkflowNodeRuleError[];
+}
 
 /** The presentation of a node in the description graph and in the instance tree (card field „Prezentacja”). */
 export type WorkflowNodePresentation = WorkflowNodePresentationEntry;
@@ -364,6 +365,8 @@ export interface WorkflowNodeTypeEntry {
   pathFields: readonly string[];
   templateFields: readonly string[];
   staticRules: readonly WorkflowNodeStaticRule[];
+  /** 2.1.193: the card's field „Warunki wykonania” — apart from the static rules. */
+  runConditions: readonly WorkflowNodeRunCondition[];
   presentation: WorkflowNodePresentation;
   /**
    * The card's field „Plik przebiegu” (M66 `vhzwphy5`): the fields an
@@ -419,8 +422,14 @@ export const WORKFLOW_NODE_TYPE_INDEX: readonly WorkflowNodeTypeIndexRow[] = [
   { type: 'end', module: 'M71', moduleSlug: 'workflow-steering-nodes' },
 ];
 
-/** The one `waiting` reason of the engine itself (M66 `2cfcivj6`); every other reason is a type's. */
+/** The engine's `waiting` reason of a tree or HEAD the loop did not expect (M66 `2cfcivj6`). */
 export const ENGINE_WAITING_REASON = 'unclear-state';
+
+/** 2.1.193 (M66 `2cfcivj6`): the engine's `waiting` reason of an instance whose run condition is unmet. */
+export const NODE_UNRUNNABLE_REASON = 'node-unrunnable';
+
+/** The engine's own `waiting` reasons (M66 `2cfcivj6`); every other reason is a type's. */
+export const ENGINE_WAITING_REASONS: readonly string[] = [ENGINE_WAITING_REASON, NODE_UNRUNNABLE_REASON];
 
 /** The path roots of the engine; a container's body names are disjoint from them. */
 export const ENGINE_PATH_ROOTS: readonly string[] = ['input', 'run', 'settings', 'nodes', 'all'];
@@ -678,7 +687,7 @@ const endExecutor: WorkflowNodeExecutor = {
   execute: async (ctx) => ({ kind: 'end', reason: typeof ctx.fields.reason === 'string' ? ctx.fields.reason : null }),
 };
 
-// ─── Rules against the project ────────────────────────────────────────────
+// ─── Run conditions ───────────────────────────────────────────────────────
 
 /** Whether a row's posture is pinned to plan mode — the subthread of such a value does not touch the tree (M72 `bm70ap42`). */
 function postureVetoesTree(row: ContextTypeRow | null | undefined): boolean {
@@ -691,18 +700,18 @@ function argsKeyOf(row: ContextTypeRow): string | null {
 }
 
 /**
- * The rule `context-type` of `context-agent` (M72): the node's `contextType`
- * is a row of the project's context-type registry, its `args` keys are the
+ * The run condition `context-type` of `context-agent` (M72 `0n2vkgtm`,
+ * 2.1.193): against the project the instance executes in, the node's
+ * `contextType` is a row of its context-type registry, its `args` keys are the
  * row's thread column, the key of a mandatory anchoring of that column is
- * given (2.1.176), and `planMode` stands only at a value whose posture follows
- * the thread's flag (a pinned posture decides plan mode by itself). The first
- * error only — the reason of an unavailable workflow names one value.
+ * given, and `planMode` stands only at a value whose posture follows the
+ * thread's flag (a pinned posture decides plan mode by itself). The first
+ * error only — `node-unrunnable` names one missing value.
  */
-function contextTypeRuleErrors(node: Readonly<Record<string, unknown>>, project: WorkflowNodeRuleProject): WorkflowNodeRuleError[] {
+function contextTypeConditionErrors(node: Readonly<Record<string, unknown>>, project: WorkflowNodeRunProject): WorkflowNodeRuleError[] {
   const contextType = str(node.contextType);
   const row = project.contextTypeRow(contextType);
-  if (row === undefined) return [{ path: 'contextType', message: `unknown context type ${JSON.stringify(contextType)}`, value: contextType }];
-  if (row === null) return [];
+  if (row === undefined) return [{ path: 'contextType', message: `the context type ${JSON.stringify(contextType)} is not a row of the context-type registry of project ${project.projectId}`, value: contextType }];
   const allowed = argsKeyOf(row);
   const args = node.args && typeof node.args === 'object' ? Object.keys(node.args) : [];
   for (const key of args) {
@@ -718,12 +727,16 @@ function contextTypeRuleErrors(node: Readonly<Record<string, unknown>>, project:
   return [];
 }
 
-/** The errors of the rules „against the project” of a node's type; `[]` for a type the registry does not hold. */
-export function nodeProjectRuleErrors(node: WorkflowDescriptionNode | Readonly<Record<string, unknown>>, project: WorkflowNodeRuleProject): WorkflowNodeRuleError[] {
+/**
+ * 2.1.193 (M66 `2cfcivj6`, `1juyomaa`): the errors of the run conditions of a
+ * node's type against the project its instance executes in; `[]` for a type
+ * the registry does not hold or when every condition holds.
+ */
+export function nodeRunConditionErrors(node: WorkflowDescriptionNode | Readonly<Record<string, unknown>>, project: WorkflowNodeRunProject): WorkflowNodeRuleError[] {
   const entry = nodeTypeEntry(asRecord(node).type);
   if (!entry) return [];
   const errs: WorkflowNodeRuleError[] = [];
-  for (const rule of entry.staticRules) if (rule.againstProject) errs.push(...rule.check(asRecord(node), project));
+  for (const condition of entry.runConditions) errs.push(...condition.check(asRecord(node), project));
   return errs;
 }
 
@@ -768,7 +781,6 @@ const contextAgent: WorkflowNodeTypeEntry = {
   staticRules: [
     {
       id: 'model-alias',
-      againstProject: false,
       check: (node) => {
         const model = node.model;
         if (typeof model !== 'string' || /^\{\{\s*settings\.[^}]+\}\}$/.test(model)) return [];
@@ -777,9 +789,9 @@ const contextAgent: WorkflowNodeTypeEntry = {
           : [{ path: 'model', message: `${JSON.stringify(model)} is not a model alias of the server (${SELECTABLE_MODELS.join(', ')})` }];
       },
     },
-    // `contextType`, the `args` keys and `planMode` against the project's context-type registry.
-    { id: 'context-type', againstProject: true, check: contextTypeRuleErrors },
   ],
+  // M72 `0n2vkgtm` (2.1.193): `contextType`, the `args` keys and `planMode` against the context-type registry of the project the instance executes in.
+  runConditions: [{ id: 'context-type', check: contextTypeConditionErrors }],
   presentation: presentationOf('context-agent'),
   runFile: [{ name: 'attempt', value: 'count', durable: false }],
   executor: contextAgentExecutor,
@@ -822,6 +834,7 @@ const checks: WorkflowNodeTypeEntry = {
   pathFields: [],
   templateFields: [],
   staticRules: [],
+  runConditions: [],
   presentation: presentationOf('checks'),
   runFile: [{ name: 'findings', value: 'findings', durable: false }],
   executor: checksExecutor,
@@ -863,6 +876,7 @@ const commit: WorkflowNodeTypeEntry = {
   pathFields: [],
   templateFields: ['subject'],
   staticRules: [],
+  runConditions: [],
   presentation: presentationOf('commit'),
   runFile: [],
   executor: commitExecutor,
@@ -890,6 +904,7 @@ const branch: WorkflowNodeTypeEntry = {
   pathFields: ['predicate'],
   templateFields: [],
   staticRules: [],
+  runConditions: [],
   presentation: presentationOf('branch'),
   runFile: [],
   executor: branchExecutor,
@@ -923,6 +938,7 @@ const wait: WorkflowNodeTypeEntry = {
   pathFields: [],
   templateFields: ['question'],
   staticRules: [],
+  runConditions: [],
   presentation: presentationOf('wait'),
   runFile: [],
   executor: waitExecutor,
@@ -979,6 +995,7 @@ const forEach: WorkflowNodeTypeEntry = {
   pathFields: ['items', 'where'],
   templateFields: [],
   staticRules: [],
+  runConditions: [],
   presentation: presentationOf('forEach'),
   runFile: [{ name: 'items', value: 'list', durable: true }],
   executor: forEachExecutor,
@@ -1035,6 +1052,7 @@ const loop: WorkflowNodeTypeEntry = {
   pathFields: ['max'],
   templateFields: [],
   staticRules: [],
+  runConditions: [],
   presentation: presentationOf('loop'),
   runFile: [{ name: 'round', value: 'count', durable: false }, { name: 'repeats', value: 'count', durable: false }],
   executor: loopExecutor,
@@ -1059,6 +1077,7 @@ const end: WorkflowNodeTypeEntry = {
   pathFields: [],
   templateFields: [],
   staticRules: [],
+  runConditions: [],
   presentation: presentationOf('end'),
   runFile: [],
   executor: endExecutor,
@@ -1197,7 +1216,7 @@ export function workflowNodeTypeRegistryProblems(
     if ('field' in entry.tree && !(entry.tree.field in props)) problems.push(`${type}: the tree field ${entry.tree.field} is not a field of the fragment`);
     for (const reason of entry.waitingReasons) {
       if (!KEBAB_RE.test(reason)) problems.push(`${type}: the waiting reason ${reason} is not kebab-case`);
-      if (reason === ENGINE_WAITING_REASON) problems.push(`${type}: the waiting reason ${reason} is the engine's`);
+      if (ENGINE_WAITING_REASONS.includes(reason)) problems.push(`${type}: the waiting reason ${reason} is the engine's`);
       const owner = reasons.get(reason);
       if (owner !== undefined && owner !== type) problems.push(`${type}: the waiting reason ${reason} is already ${owner}'s`);
       reasons.set(reason, type);

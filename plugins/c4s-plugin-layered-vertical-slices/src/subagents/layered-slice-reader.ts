@@ -75,8 +75,11 @@ If the module turns out not to carry the topic at all, say that in one line with
 ---
 
 ${composePart('parts/reading-deps.md')}`,
-  /** The same contexts the scout serves: every one that reads the current spec. */
-  contextTypes: ['chat', 'patch', 'ask'],
+  /**
+   * The same contexts the scout serves: `chat` and `patch`. Not `pages_reader` —
+   * the simplest read-only mode does not accept plugin subagents (M45 `uomqh1pu`).
+   */
+  contextTypes: ['chat', 'patch'],
   /**
    * Pages and entities for reading, `load_skill_file` for the style. No
    * `search_pages` over the corpus and no `list_pages`: finding modules is the

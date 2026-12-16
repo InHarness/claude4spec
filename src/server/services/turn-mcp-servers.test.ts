@@ -14,9 +14,15 @@ import {
   turnOperationClasses,
   validateContextTypeRegistry,
 } from './context-types/registry.js';
-import type { ContextTypeRow } from './context-types/row.js';
+import { POOL, type ContextTypeRow } from './context-types/row.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../project-types/entries.js';
-import { assembleTurnMcpServers, turnServerNames, type PoolSelector, type TurnServerEntry } from './turn-mcp-servers.js';
+import {
+  SERVER_MOUNT_CONDITIONS,
+  assembleTurnMcpServers,
+  turnServerNames,
+  type PoolSelector,
+  type TurnServerEntry,
+} from './turn-mcp-servers.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
 
 /**
@@ -107,8 +113,8 @@ function tools(entries: readonly TurnServerEntry[], name: string): string[] | un
 /**
  * 2.1.169 (M74 `t6h0l0p3`, M44 `3f5ej79s`, M66 `8icfbtzp`) — a workflow node working
  * in `codebase_chat`: the row names `workflow-tools`, mounted only in a thread with
- * `workflow_step_pin`; there the profile gate takes `turn` and `peer` away, so
- * `c4s-tools` keeps no tool (`ask`) and is not mounted.
+ * `workflow_step_pin`; there the profile gate takes `turn` away. 2.1.193: only
+ * `turn` — `peer` stays where the row has it, so `c4s-tools` keeps `ask`.
  */
 describe('codebase_chat as the value of a workflow node (M74 2.1.169)', () => {
   const row = CONTEXT_TYPE_REGISTRY.codebase_chat;
@@ -126,22 +132,41 @@ describe('codebase_chat as the value of a workflow node (M74 2.1.169)', () => {
     expect(names(assemble(row, { handlers }).out)).not.toContain('workflow-tools');
   });
 
-  it('[ac:ac-podwatek-workflow-wartosci-codebase-c-2] a codebase_chat workflow sub-thread has no ask tool', () => {
+  it('[ac:ac-podwatek-workflow-wartosci-codebase-c-4] a codebase_chat workflow sub-thread has the ask tool', () => {
     const out = subThread();
-    expect(names(out)).not.toContain('c4s-tools');
-    expect(out.flatMap((e) => (e.server.tools ?? []).map((t) => t.name))).not.toContain('ask');
-    expect([...turnOperationClasses(row, { workflowStep: true })].sort()).toEqual(['brief', 'read', 'write']);
-    // The brief tools stay, and a conversation of the same value keeps ask.
+    expect(tools(out, 'c4s-tools')).toEqual(['ask']);
+    expect([...turnOperationClasses(row, { workflowStep: true })].sort()).toEqual(['brief', 'peer', 'read', 'write']);
+    // The brief tools stay too.
     expect(tools(out, 'brief-tools')).toEqual(['get_brief', 'update_brief']);
-    expect(tools(assemble(row, { handlers }).out, 'c4s-tools')).toEqual(['ask']);
   });
 
-  it('[section:3f5ej79s] in a workflow sub-thread the gate takes turn and peer away in every value', () => {
+  it('[ac:ac-podwatek-workflow-wartosci-chat-ma-w] a chat workflow sub-thread has the ask tool', () => {
+    const out = assemble(CONTEXT_TYPE_REGISTRY.chat, { parent: 'run-thread', workflowStep: true, handlers }).out;
+    expect(tools(out, 'c4s-tools')).toEqual(['ask']);
+  });
+
+  it('[ac:ac-podwatek-workflow-w-wartosci-ktorej-w] a workflow sub-thread of a value whose row has no class peer has no peer-class tool', () => {
+    // A row that names c4s-tools but whose `Klasy operacji` have no `peer`.
+    const noPeer: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, operationClasses: ['read', 'write', 'plan'] };
+    const out = assemble(noPeer, { parent: 'run-thread', workflowStep: true, handlers }).out;
+    expect(names(out)).not.toContain('c4s-tools');
+    expect(out.flatMap((e) => (e.server.tools ?? []).map((t) => t.name))).not.toContain('ask');
+    // code_reader: no class peer and no c4s-tools in its row (M62 `m62ctxreg`).
+    const codeReader = CONTEXT_TYPE_REGISTRY.code_reader;
+    expect(turnOperationClasses(codeReader, { workflowStep: true }).has('peer')).toBe(false);
+  });
+
+  it('[section:3f5ej79s] in a workflow sub-thread the gate takes only turn away, in every value', () => {
     const chat = CONTEXT_TYPE_REGISTRY.chat;
     const classes = turnOperationClasses(chat, { workflowStep: true });
     expect(classes.has('turn')).toBe(false);
-    expect(classes.has('peer')).toBe(false);
-    expect([...classes].sort()).toEqual(['plan', 'read', 'write']);
+    expect(classes.has('peer')).toBe(true);
+    expect([...classes].sort()).toEqual(['brief', 'peer', 'plan', 'read', 'write']);
+    for (const row of CONTEXT_TYPE_ROWS) {
+      const withPin = turnOperationClasses(row, { workflowStep: true });
+      const without = new Set([...turnOperationClasses(row)].filter((c) => c !== 'turn'));
+      expect([...withPin].sort(), row.value).toEqual([...without].sort());
+    }
   });
 });
 
@@ -430,6 +455,22 @@ describe('context-type registry rows (M44 2.1.88)', () => {
     expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, subagent: null }))).toThrow(/must not keep the delegation group/);
     // A row without a subagent may keep only the core (as `code_reader` does).
     expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, subagent: null, builtinGroups: 'none' }))).not.toThrow();
+    // M45 `uomqh1pu` — `Subagenci pluginów: przyjmuje` only on a row that brings a subagent;
+    // the column is a mandatory declaration.
+    expect(() =>
+      validateContextTypeRegistry(types, rows(chat, ask, { ...brief, subagent: null, builtinGroups: 'none', pluginSubagents: 'accepts' })),
+    ).toThrow(/must reject plugin subagents/);
+    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, pluginSubagents: 'accepts' }))).not.toThrow();
+    expect(() =>
+      validateContextTypeRegistry(types, rows(chat, ask, { ...brief, pluginSubagents: undefined as never })),
+    ).toThrow(/Subagenci pluginów/);
+    // 2.1.193 (M44 `8rnqx0vu`) — a consultation value rejects plugin subagents, even with a subagent of its own.
+    expect(ask.subagent).not.toBeNull();
+    expect(ask.pluginSubagents).toBe('rejects');
+    expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, pluginSubagents: 'accepts' }))).toThrow(
+      /consultation value "pages_reader" accepts plugin subagents/,
+    );
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.pluginSubagents).toBe('rejects');
   });
 });
 
@@ -481,5 +522,49 @@ describe('the code_reader row (M62 m62ctxreg, 2.1.89)', () => {
     expect([...turnOperationClasses(row, { peerTurn: true })]).toEqual(['read']);
     // And no built-in tool (no group kept), so nothing outside the catalog writes either.
     expect(rowKeptGroups(row)).toEqual([]);
+  });
+});
+
+/**
+ * 2.1.193 (M57 `rdztxzb8`, M43 `cvxpoeqm`) — a server whose owner conditions its
+ * mount on a capability is not mounted in a turn of a project without it: not
+ * from the row, not from the pool. The dispatching tools with `project` (M46
+ * `cross-project-transagent`, M66 `workflow-dispatch`) ride on exactly this
+ * gate — a tool exists only where its server is mounted.
+ */
+describe('capability-gated server mounts (M57 rdztxzb8, M43 cvxpoeqm)', () => {
+  const allCapabilities = projectCapabilitySet([...new Set(HOST_PROJECT_TYPE_ENTRIES.flatMap((t) => [...t.capabilities]))]);
+  const none = projectCapabilitySet([]);
+  const turnWith = (capabilities: ReadonlySet<string>) => ({ parentThreadId: null, workflowStep: true, capabilities });
+  /** The servers whose owner's condition holds with every capability and fails with none. */
+  const gated = Object.entries(SERVER_MOUNT_CONDITIONS)
+    .filter(([, condition]) => condition(turnWith(allCapabilities)) && !condition(turnWith(none)))
+    .map(([name]) => name);
+
+  it('[ac:ac-serwer-narzedzi-renderujacy-operacje] [ac:ac-w-kanale-internal-narzedzie-zlecajace] a capability-gated server is mounted only in a turn of a project with its capability — from the row and from the pool alike', () => {
+    expect(gated.length).toBeGreaterThan(0);
+    expect(gated).toContain('code-tools');
+    const row: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, servers: [...gated] };
+    for (const name of gated) {
+      expect(turnServerNames(row, turnWith(allCapabilities)).has(name), name).toBe(true);
+      expect(turnServerNames(row, turnWith(none)).has(name), name).toBe(false);
+    }
+    // The pool does not bring it back: a pool factory under a gated name is never built without the capability.
+    const poolRow: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, servers: [POOL] };
+    const extra = gated.map((name): [string, string[]] => [name, ['find_references']]);
+    const { out, built } = assemble(poolRow, { capabilities: none, workflowStep: true, extra, handlers: {} });
+    for (const name of gated) {
+      expect(built, name).not.toContain(name);
+      expect(names(out), name).not.toContain(name);
+    }
+    // Per host type: the server is mounted exactly where its owner's condition holds for that type's capabilities.
+    for (const type of HOST_PROJECT_TYPE_ENTRIES) {
+      const caps = projectCapabilitySet([...type.capabilities]);
+      for (const name of gated) {
+        expect(turnServerNames(row, turnWith(caps)).has(name), `${type.slug}/${name}`).toBe(
+          SERVER_MOUNT_CONDITIONS[name]!(turnWith(caps)),
+        );
+      }
+    }
   });
 });

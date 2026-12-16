@@ -55,10 +55,10 @@ describe('chat_thread: the retired value ask moves to pages_reader (075)', () =>
     db.prepare(`INSERT INTO chat_message (thread_id, role, content) VALUES ('t-ask', 'user', 'hello')`).run();
     const before = db.prepare(`SELECT * FROM chat_thread WHERE id = 't-ask'`).get() as Record<string, unknown>;
 
-    expect(runMigrations(db)).toEqual([VERSION]);
+    expect(runMigrations(db)).toEqual([VERSION, '076_chat_thread_delegated_by', '077_chat_dispatch_event']);
 
     const after = db.prepare(`SELECT * FROM chat_thread WHERE id = 't-ask'`).get() as Record<string, unknown>;
-    expect(after).toEqual({ ...before, context_type: 'pages_reader' });
+    expect(after).toEqual({ ...before, context_type: 'pages_reader', delegated_by: null });
     expect(db.prepare(`SELECT context_type FROM chat_thread WHERE id = 't-chat'`).get()).toEqual({ context_type: 'chat' });
     expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_thread WHERE context_type = 'ask'`).get()).toEqual({ n: 0 });
     expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_message WHERE thread_id = 't-ask'`).get()).toEqual({ n: 1 });

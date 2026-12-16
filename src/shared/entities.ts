@@ -1109,6 +1109,15 @@ export interface ChatThread {
    *  0.2.111: 1:1 with a `runTransagent` call, a continuation included — the
    *  dispatcher founds exactly one row per call (no unique index enforces it). */
   spawnedByToolUseId: string | null;
+  /**
+   * M05 (`ihs99qec`, `oxnbtn9p`): the delegation marker from
+   * `chat_thread.delegated_by` — `<workspace>/<project>/<threadId>` of the
+   * calling thread — or `null` when the thread is no delegated thread. Set in
+   * every delegated thread, in this or another project; the client shows the
+   * delegator from it. Always `null` in a `workflow` thread. Built by
+   * `hydrateThread()`, so it rides the list and the detail projection.
+   */
+  delegatedBy: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1208,6 +1217,15 @@ export interface TransagentChildRef {
 
 export type ChatMessageStatus = 'streaming' | 'complete';
 
+/**
+ * M05 (`h7z5ejrq`, database-tables `chat-message`, `chat-queued-message`): where
+ * a `user` row came from — `human` (a person's message or a caller's prompt) or
+ * `dispatch` (a dispatch message, M05 `ibcgjj8y`). Rows of other roles are
+ * always `human`. Validated in the application, no SQL CHECK.
+ */
+export const CHAT_MESSAGE_ORIGINS = ['human', 'dispatch'] as const;
+export type ChatMessageOrigin = (typeof CHAT_MESSAGE_ORIGINS)[number];
+
 export interface ChatMessage {
   id: number;
   threadId: string;
@@ -1221,6 +1239,11 @@ export interface ChatMessage {
   usage: UsageStats | null;
   contextSize: number | null;
   createdAt: string;
+  /**
+   * M05 (`h7z5ejrq`): `chat_message.origin`. Always filled when read from the
+   * store; optional only so hand-built rows need not carry it (absent ⇒ `human`).
+   */
+  origin?: ChatMessageOrigin;
 }
 
 /**

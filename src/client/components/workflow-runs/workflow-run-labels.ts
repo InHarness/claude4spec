@@ -37,6 +37,7 @@ export function workflowRunCommitsLabel(count: number): string {
 const WAITING_REASON_LABEL: Record<string, string> = {
   'max-rounds': 'The node reached its round limit',
   'unclear-state': 'The working tree or HEAD is not what the loop expected',
+  'node-unrunnable': 'A node cannot run in this project',
   'no-valid-result': 'A role gave no valid result',
   'role-question': 'A role asked a question',
   'no-changes': 'A writing role changed nothing',

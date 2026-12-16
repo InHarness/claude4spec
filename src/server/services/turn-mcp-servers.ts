@@ -15,8 +15,10 @@
  *   wins: its pool factory is never built.
  * - **The profile gate** filters the tools by the row's `Klasy operacji` and
  *   drops a server left with no tools. In a peer turn (2.1.96) those classes are
- *   first narrowed to their intersection with {`read`, `plan`}
+ *   first narrowed to their intersection with {`read`, `plan`, `brief`}
  *   ({@link turnOperationClasses}), so a write tool is cut whatever the row says.
+ *   In a workflow sub-thread (`workflow_step_pin`) the gate takes `turn` away,
+ *   and only `turn`: `peer` (`ask`) stays where the row has it (2.1.193).
  *
  * Pure: one function, one result, shared by the `<tooling>` inventory and by
  * every `adapter.execute`, so the set the model is told about and the set it is
@@ -35,6 +37,7 @@ import {
 } from '../mcp/workflow-description-tools.js';
 import { IMPLEMENTATION_TOOLS_SERVER, implementationToolsMountCondition } from '../mcp/implementation-tools.js';
 import { WORKFLOW_TOOLS_SERVER, workflowToolsMountCondition } from '../mcp/workflow-tools.js';
+import { DISPATCH_TOOLS_SERVER, dispatchToolsMountCondition } from '../mcp/dispatch-tools.js';
 import { turnOperationClasses } from './context-types/registry.js';
 import { BASE_SERVER_SET, POOL, rowTakesPool, type ContextTypeRow } from './context-types/row.js';
 
@@ -49,6 +52,12 @@ export type PoolSelector = (name: string) => boolean;
 /** What a server owner's mount condition reads of the turn. */
 export interface TurnMountContext {
   parentThreadId: string | null;
+  /**
+   * 2.1.193 (M46 `exchr4q9`): the thread's delegation marker
+   * (`chat_thread.delegated_by`). A delegated thread never gets
+   * `transagent-tools` — the depth guard. Absent = not delegated.
+   */
+  delegatedBy?: string | null;
   /** 2.1.89 (L19 `Moduł wymaga`): the project's capability set. Absent (rigs) = every module mounted. */
   capabilities?: ReadonlySet<string>;
   /**
@@ -59,7 +68,8 @@ export interface TurnMountContext {
   peerTurn?: boolean;
   /**
    * M66 (`8icfbtzp`): the turn's thread has `workflow_step_pin` — a workflow
-   * sub-thread. `workflow-tools` is mounted only then. Absent = no pin.
+   * sub-thread. `workflow-tools` is mounted only then, and the profile gate
+   * takes the class `turn` away (M44 `3f5ej79s`). Absent = no pin.
    */
   workflowStep?: boolean;
 }
@@ -82,6 +92,8 @@ export const SERVER_MOUNT_CONDITIONS: Readonly<Record<string, (turn: TurnMountCo
   [IMPLEMENTATION_TOOLS_SERVER]: implementationToolsMountCondition,
   // M66 (`8icfbtzp`): only in a thread with `workflow_step_pin`.
   [WORKFLOW_TOOLS_SERVER]: workflowToolsMountCondition,
+  // 2.1.193 (M66 `8icfbtzp`): top-level, undelegated, only with `workflow-dispatch`.
+  [DISPATCH_TOOLS_SERVER]: dispatchToolsMountCondition,
 };
 
 /**

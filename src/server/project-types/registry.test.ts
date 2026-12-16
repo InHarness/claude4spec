@@ -66,6 +66,8 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'BookOpen',
         'Specs',
         // 2.1.176 (M10 `sr593wes`): + `plans`.
+        // 2.1.193 (M66 `qys4shys`): + `workflow-dispatch` on every host type but Spec
+        // (M55 `ac-watek-chat-najwyzszego-poziomu-projek`).
         ['pages', 'entities', 'multi-root', 'plans'],
       ],
       [
@@ -74,7 +76,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Browse one or more code directories, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
         'Code',
         'Code',
-        ['code-root', 'code-write', 'briefs', 'multi-root'],
+        ['code-root', 'code-write', 'briefs', 'multi-root', 'workflow-dispatch'],
       ],
       [
         'skill',
@@ -82,7 +84,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Write one package of instructions for agents and expose it to the other projects of this workspace.',
         'Sparkles',
         'Skills',
-        ['pages', 'skill-exposure', 'plans'],
+        ['pages', 'skill-exposure', 'plans', 'workflow-dispatch'],
       ],
       [
         'writing-style',
@@ -90,7 +92,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Write a writing style that other projects of this workspace can select for their agent.',
         'PenLine',
         'Styles',
-        ['pages', 'skill-exposure', 'plans'],
+        ['pages', 'skill-exposure', 'plans', 'workflow-dispatch'],
       ],
       [
         'workflow',
@@ -98,7 +100,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Author one workflow: a graph of agent steps that other projects in the workspace can run.',
         'Workflow',
         'Workflows',
-        ['workflow'],
+        ['workflow', 'workflow-dispatch'],
       ],
     ]);
     expect(reg.list().map((e) => e.position)).toEqual([10, 20, 30, 40, 50]);
@@ -455,7 +457,7 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
   it('the host entries with `pages` carry it first (M58 `5ylk3vu8`, M59 `fewej42u`, M60 `wygqnjx3`) and each has a template; Codebase (M61) has neither (2.1.89)', () => {
     for (const e of hostProjectTypeRegistry().list()) {
       if (e.slug === 'codebase') {
-        expect(e.capabilities).toEqual(['code-root', 'code-write', 'briefs', 'multi-root']);
+        expect(e.capabilities).toEqual(['code-root', 'code-write', 'briefs', 'multi-root', 'workflow-dispatch']);
         expect(e.starterContent).toBeNull();
         continue;
       }

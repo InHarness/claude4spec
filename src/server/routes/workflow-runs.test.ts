@@ -276,15 +276,6 @@ describe('POST /api/workflow-runs', () => {
     expect(both.body.error.code).toBe('INVALID_ARGS');
     expect(requests[2]).toMatchObject({ kind: 'new', draft: true, releaseSha: 'abc1234' });
   });
-
-  it('[ac:ac-c4s-run-workflow-z-workflowem-ktorego] [entity:post-api-workflow-runs] WORKFLOW_UNAVAILABLE carries the node and the missing value', async () => {
-    refusal = new WorkflowStartRefusalError('WORKFLOW_UNAVAILABLE', 422, 'not here', { node: 'builder', value: 'brief_implementation' });
-    const res = await request(app())
-      .post('/api/workflow-runs')
-      .send({ workflowProject: 'my-workflow', input: { projectId: 'spec', path: 'p.md' } });
-    expect(res.status).toBe(422);
-    expect(res.body.error).toEqual({ code: 'WORKFLOW_UNAVAILABLE', message: 'not here', node: 'builder', value: 'brief_implementation' });
-  });
 });
 
 describe('GET /api/workflow-runs', () => {

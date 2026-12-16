@@ -284,24 +284,36 @@ describe('resolvePluginSubagents — context-type selector', () => {
   });
 });
 
-describe('resolvePluginSubagents — a row without a subagent (2.1.128)', () => {
+describe('resolvePluginSubagents — `contextTypes: []` means nowhere (M13 `irsmg4jn`)', () => {
+  it('[ac:ac-wklad-subagentowy-pluginu-z-contextty] an empty list enters no value, silently', () => {
+    const c = [contrib({ contextTypes: [] })];
+    for (const ct of ['chat', 'patch', 'pages_reader', 'codebase_chat', 'code_reader'] as const) {
+      const { out, messages } = resolve(c, { contextType: ct });
+      expect(out, ct).toEqual([]);
+      expect(messages, ct).toEqual([]);
+    }
+  });
+});
+
+describe('resolvePluginSubagents — a row that rejects plugin subagents (M45 `uomqh1pu`)', () => {
   it('[ac:ac-wklad-subagentowy-pluginu-ktorego-con] skips a contribution whose contextTypes names the value', () => {
     const c = [contrib({ contextTypes: ['patch', 'chat'] })];
-    expect(resolve(c, { contextType: 'patch', rowWithoutSubagent: true }).out).toEqual([]);
+    expect(resolve(c, { contextType: 'patch', rowRejectsPluginSubagents: true }).out).toEqual([]);
     // The same contribution enters normally where the row has one.
     expect(resolve(c, { contextType: 'chat' }).out.map((d) => d.name)).toEqual(['domain-explore']);
-    expect(resolve(c, { contextType: 'patch', rowWithoutSubagent: false }).out).toHaveLength(1);
+    expect(resolve(c, { contextType: 'patch', rowRejectsPluginSubagents: false }).out).toHaveLength(1);
   });
 
   it('[ac:ac-pominiecie-wkladu-subagentowego-plugi] warns, naming the skipped contribution and the value', () => {
-    const { messages } = resolve([contrib({ contextTypes: ['patch'] })], { contextType: 'patch', rowWithoutSubagent: true });
+    const { messages } = resolve([contrib({ contextTypes: ['patch'] })], { contextType: 'patch', rowRejectsPluginSubagents: true });
     expect(messages).toHaveLength(1);
     expect(messages[0]).toContain('"domain-explore"');
     expect(messages[0]).toContain('"patch"');
+    expect(messages[0]).toContain('does not accept plugin subagents');
   });
 
   it('stays silent for a contribution that does not name the value at all', () => {
-    expect(resolve([contrib()], { contextType: 'patch', rowWithoutSubagent: true }).messages).toEqual([]);
+    expect(resolve([contrib()], { contextType: 'patch', rowRejectsPluginSubagents: true }).messages).toEqual([]);
   });
 
   it('says it once per process through the default warn channel', () => {
@@ -312,7 +324,7 @@ describe('resolvePluginSubagents — a row without a subagent (2.1.128)', () => 
         contributions: [contrib({ contextTypes: ['patch'] })],
         hasSkillSlug: () => true,
         taken: new Set<string>(),
-        rowWithoutSubagent: true,
+        rowRejectsPluginSubagents: true,
       };
       resolvePluginSubagents(args);
       resolvePluginSubagents(args);

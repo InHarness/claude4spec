@@ -16,6 +16,7 @@ import {
   releaseListOperation,
   releaseShowOperation,
   resolveDiffRange,
+  type ReleaseDiffParams,
   type ReleaseOperationDeps,
 } from '../services/release-operations.js';
 import type { IncludeFilter } from '../mcp/release-tools/types.js';
@@ -213,6 +214,9 @@ export function releasesRouter(
           offset: intParam(req, 'offset'),
           sectionOffset: intParam(req, 'sectionOffset'),
           sectionLimit: intParam(req, 'sectionLimit'),
+          // 2.1.193 — passed as given: the operation owns the allowed values
+          // and refuses any other with `VALIDATION`, as in every channel.
+          entityView: req.query.entityView as ReleaseDiffParams['entityView'],
         });
         res.json({ data });
         return;
@@ -298,6 +302,7 @@ const DIFF_PARAMS = [
   'offset',
   'sectionOffset',
   'sectionLimit',
+  'entityView',
 ] as const;
 const OPERATION_VIEWS = ['operation'] as const;
 /** 2.1.118 — the snapshot route has two views of `release_show`: identification and presence. */

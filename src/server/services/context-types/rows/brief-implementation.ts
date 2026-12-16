@@ -60,6 +60,7 @@ export const BRIEF_IMPLEMENTATION_ROW: ContextTypeRow = {
   builtinGroups: 'none',
   operationClasses: ['read', 'write', 'brief'],
   subagent: null,
+  pluginSubagents: 'rejects',
   backgroundTasks: 'disabled',
   interactionRules: INTERACTION_RULES.brief_implementation,
   promptComposition: { own: BRIEF_IMPLEMENTATION_COMPOSITION },

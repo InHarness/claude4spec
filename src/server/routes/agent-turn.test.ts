@@ -427,19 +427,24 @@ describe('runTransagent banka — plan mode through the shared turn policy (2.1.
     const parent = chat.createThread('parent', { contextType: 'chat', planMode: opts.parentPlanMode });
     const { deps: turnDeps } = makeDeps();
     const dispatcher = new TransagentDispatcher(
-      { chatService: chat, briefService: {}, activeAdapters: new Map() } as unknown as AgentTurnDeps,
+      {
+        chatService: chat,
+        briefService: {},
+        patchService: { getPatch: async () => ({}) },
+        activeAdapters: new Map(),
+      } as unknown as AgentTurnDeps,
       {
         model: 'claude-opus-5' as never,
         architectureConfig: {},
         takeToolUseId: async () => 'tu_1',
-        runTurn: (input: AgentTurnInput) => {
+        runTurn: (_deps: AgentTurnDeps, input: AgentTurnInput) => {
           turnInputs.push(input);
           return runAgentTurn(turnDeps, input);
         },
       },
     );
     const { threadId } = await dispatcher.run({
-      parentThreadId: parent.id,
+      callerThreadId: parent.id,
       contextType: opts.contextType,
       message: 'go',
       ...(opts.planMode !== undefined ? { planMode: opts.planMode } : {}),
@@ -468,7 +473,7 @@ describe('runTransagent banka — plan mode through the shared turn policy (2.1.
     subagentsExclusive: exec.subagentsExclusive,
   });
 
-  it('[ac:ac-runtransagent-planmode-true-ustawia-c] runTransagent({ planMode: true }) founds the banka with chat_thread.plan_mode = 1, and the turn gets that thread', async () => {
+  it('[ac:ac-runtransagent-z-project-i-planmode-tr] runTransagent({ planMode: true }) founds the delegated thread with chat_thread.plan_mode = 1, and the turn gets that thread', async () => {
     const { threadId } = await spawn({ parentPlanMode: false, contextType: 'chat', planMode: true });
 
     expect(planModeOf(threadId)).toBe(1);
@@ -2905,6 +2910,26 @@ describe('runAgentTurn — 0.2.50 turn-lifecycle contract', () => {
    * capability this turn has, and starting one is blocked at the source rather
    * than failing later.
    */
+  /**
+   * 2.1.193 (M44 `3f5ej79s`, "Tura zlecona"): the process that delegates a turn
+   * switches background tasks off by the server function's parameter — in every
+   * turn delegated by `runTransagent`, whatever the row and the FS posture, so
+   * `result` never carries `backgroundTasks` and no `background_task_*` arises.
+   */
+  it('[ac:ac-w-turze-zleconej-przez-runtransagent] disallows background bash in a turn delegated by runTransagent, beyond the row', async () => {
+    hoisted.events = [{ type: 'result', sessionId: 's1' }];
+    hoisted.agent = { disableDirectFilesystemAccess: false };
+    const { deps } = makeDeps();
+    const input = makeInput();
+    (input.thread as { delegatedBy: string | null }).delegatedBy = 'ws/proj/caller';
+    (input as { disableBackgroundTasks?: boolean }).disableBackgroundTasks = true;
+
+    await runAgentTurn(deps, input);
+
+    const cfg = hoisted.lastExecute?.architectureConfig as Record<string, unknown>;
+    expect(cfg.claude_disallowBackgroundBash).toBe(true);
+  });
+
   it('leaves background bash enabled for a top-level chat turn when direct FS access is allowed', async () => {
     hoisted.events = [{ type: 'result', sessionId: 's1' }];
     hoisted.agent = { disableDirectFilesystemAccess: false };
@@ -3400,7 +3425,7 @@ describe('runAgentTurn — the profile gate covers the inline servers too', () =
 describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1.18)', () => {
   async function turnFor(
     contextType: string,
-    opts: { patchPath?: string | null; parentThreadId?: string | null; briefPath?: string | null } = {},
+    opts: { patchPath?: string | null; parentThreadId?: string | null; briefPath?: string | null; delegatedBy?: string | null } = {},
   ): Promise<{ mounted: string[]; servers: Record<string, unknown>; prompt: string }> {
     hoisted.events = [{ type: 'text_delta', text: 'ok' }, { type: 'result', sessionId: 's1' }];
     const { deps } = makeDeps();
@@ -3415,11 +3440,13 @@ describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1
       patchPath: string | null;
       parentThreadId: string | null;
       briefPath: string | null;
+      delegatedBy: string | null;
     };
     thread.contextType = contextType;
     thread.patchPath = opts.patchPath ?? null;
     thread.briefPath = opts.briefPath ?? null;
     thread.parentThreadId = opts.parentThreadId ?? null;
+    thread.delegatedBy = opts.delegatedBy ?? null;
     await runAgentTurn(deps, input);
     const servers = (hoisted.lastExecute?.mcpServers ?? {}) as Record<string, unknown>;
     return { mounted: Object.keys(servers).sort(), servers, prompt: String(hoisted.lastExecute?.systemPrompt) };
@@ -3431,8 +3458,8 @@ describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1
     expect(prompt).toMatch(/<mcp name="c4s-tools"/);
   });
 
-  it('[ac:ac-watek-context-type-chat-z-parent-thre] a context_type=\'chat\' thread with parent_thread_id IS NULL has transagent-tools mounted (runTransagent resolvable); a child chat thread does not', async () => {
-    const top = await turnFor('chat', { parentThreadId: null });
+  it('[ac:ac-watek-context-type-chat-z-parent-thre] a context_type=\'chat\' thread with parent_thread_id IS NULL and delegated_by IS NULL has transagent-tools mounted (runTransagent resolvable); a child or delegated chat thread does not', async () => {
+    const top = await turnFor('chat', { parentThreadId: null, delegatedBy: null });
     expect(top.mounted).toContain('transagent-tools');
     // `<tooling>` is derived from the post-gate mount's own tool lists.
     // 2.1.18 — the server also carries the orchestrator's `list_patches`.
@@ -3442,6 +3469,10 @@ describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1
     const child = await turnFor('chat', { parentThreadId: 'parent-1' });
     expect(child.mounted).not.toContain('transagent-tools');
     expect(child.prompt).not.toMatch(/<mcp name="transagent-tools"/);
+    // 2.1.193 (M44 `3f5ej79s`): and so is a top-level thread carrying the delegation marker.
+    const delegated = await turnFor('chat', { parentThreadId: null, delegatedBy: 'ws/proj/caller' });
+    expect(delegated.mounted).not.toContain('transagent-tools');
+    expect(delegated.prompt).not.toMatch(/<mcp name="transagent-tools"/);
   });
 
   it('[ac:ac-runtransagent-wywolany-w-watku-dziecku] runTransagent in a child thread (parent_thread_id IS NOT NULL) is impossible: transagent-tools is not mounted in a banka runtime, whatever its context type — recursion depth stays at most 1', async () => {
@@ -4490,6 +4521,52 @@ describe('runAgentTurn — timeouts and cascades (0.2.107 review)', () => {
       expect(events.find((e) => e.type === 'error')?.code).toBe(code);
     });
   }
+
+  it('[ac:ac-swiadomy-abort-tury-wolajacego-przery] [ac:ac-swiadomy-abort-watku-rodzica-post-api] the caller\'s conscious abort reaches a delegated turn through `abortSignal`: the reason caller-abort lands on its entry before adapter.abort(), and the turn ends ABORTED naming the calling turn', async () => {
+    const { deps } = makeDeps();
+    const callerAbort = new AbortController();
+    const pendingReject = vi.fn();
+    deps.pendingInputs.set('q-open', { resolve: () => {}, reject: pendingReject, requestIdsForRequest: 'r1' } as never);
+    let reasonAtAbort: unknown = 'unset';
+    hoisted.events = [{ type: 'text_delta', text: 'working…' }];
+    hoisted.beforeEvent = () => {
+      const entry = deps.activeAdapters.get('t1')!;
+      const abort = entry.adapter.abort.bind(entry.adapter);
+      entry.adapter.abort = () => {
+        reasonAtAbort = deps.activeAdapters.get('t1')?.cascadeReason;
+        abort();
+      };
+      callerAbort.abort();
+      throw new AdapterAbortError('claude-code');
+    };
+
+    const err = await runAgentTurn(deps, { ...makeInput(), abortSignal: callerAbort.signal }).catch((e: unknown) => e);
+
+    expect(reasonAtAbort).toBe('caller-abort');
+    expect(hoisted.aborts).toBeGreaterThanOrEqual(1);
+    // Its open questions were cancelled with it.
+    expect(pendingReject).toHaveBeenCalledTimes(1);
+    expect(err).toBeInstanceOf(AgentTurnError);
+    expect((err as AgentTurnError).code).toBe('ABORTED');
+    expect((err as AgentTurnError).message).toMatch(/calling turn was aborted/);
+  });
+
+  it('[ac:ac-abort-tury-watku-wolajacego-nie-przer] a delegated turn whose caller\'s signal never fires is not aborted by it', async () => {
+    const { deps } = makeDeps();
+    const callerAbort = new AbortController();
+    hoisted.events = [
+      { type: 'text_delta', text: 'done' },
+      { type: 'result', sessionId: 's1' },
+    ];
+
+    const result = await runAgentTurn(deps, { ...makeInput(), abortSignal: callerAbort.signal });
+
+    expect(result.answer).toBe('done');
+    expect(hoisted.aborts).toBe(0);
+    // The listener is gone once the turn ended: a later abort of the caller touches nothing.
+    callerAbort.abort();
+    expect(hoisted.aborts).toBe(0);
+  });
 });
 
 /**
@@ -4542,7 +4619,7 @@ describe('runAgentTurn — subagent re-entry (agent-adapters 0.9.12)', () => {
  * caller as the cascade parent.
  */
 describe('runAgentTurn — resuming turns (0.2.111)', () => {
-  it('[ac:ac-po-turze-kontynuacji-initial-system-p] does not write initial_system_prompt on a turn that resumes a session', async () => {
+  it('does not write initial_system_prompt on a turn that resumes a session', async () => {
     hoisted.events = [
       { type: 'text_delta', text: 'resumed' },
       { type: 'result', sessionId: 's-prev' },
@@ -4897,6 +4974,7 @@ describe('runAgentTurn — plan in the prompt (2.1.13)', () => {
     expect(prompt).toContain(
       '<current_plan path="migracja-kontraktow-wire.md" version="4">\n' +
         "The plan's content is NOT in this prompt — read it with get_plan.\n" +
+        'This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.\n' +
         '</current_plan>',
     );
     expect(prompt.split('<current_plan ').length - 1).toBe(1);
@@ -4991,6 +5069,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
       patchPath?: string | null;
       briefPath?: string | null;
       parentThreadId?: string | null;
+      delegatedBy?: string | null;
       planMode?: boolean;
       events?: Array<Record<string, unknown>>;
       /** Last word on the rig before the turn runs (skill registry, resolver, …). */
@@ -5013,12 +5092,14 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
       patchPath: string | null;
       briefPath: string | null;
       parentThreadId: string | null;
+      delegatedBy: string | null;
       planMode: boolean;
     };
     thread.contextType = contextType;
     thread.patchPath = opts.patchPath ?? null;
     thread.briefPath = opts.briefPath ?? null;
     thread.parentThreadId = opts.parentThreadId ?? null;
+    thread.delegatedBy = opts.delegatedBy ?? null;
     thread.planMode = opts.planMode ?? false;
     opts.setup?.(deps);
     await runAgentTurn(deps, input);
@@ -5584,15 +5665,18 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     }
   });
 
-  it('[ac:ac-watek-dziecko-w-typie-ktorego-wiersz] a child thread of a type whose row names the orchestrator (chat) has transagent-tools stripped — the thread flag wins over the row', async () => {
+  it('[ac:ac-watek-dziecko-w-typie-ktorego-wiersz] a delegated thread of a type whose row names the orchestrator (chat) has transagent-tools stripped — delegated_by describes the thread, and the thread marker wins over the row', async () => {
     // The row: chat names transagent-tools.
     expect(CONTEXT_TYPE_REGISTRY.chat.servers).toContain('transagent-tools');
     const top = await turnFor('chat', { parentThreadId: null });
     expect(top.mounted).toContain('transagent-tools');
-    // The thread: a child of the same type does not get it.
+    // The thread: a delegated top-level thread of the same type does not get it.
+    const delegated = await turnFor('chat', { parentThreadId: null, delegatedBy: 'ws/proj/caller' });
+    expect(delegated.mounted).not.toContain('transagent-tools');
+    expect(delegated.prompt).not.toMatch(/<mcp name="transagent-tools"/);
+    // Nor does a workflow sub-thread (parent_thread_id).
     const child = await turnFor('chat', { parentThreadId: 'parent-1' });
     expect(child.mounted).not.toContain('transagent-tools');
-    expect(child.prompt).not.toMatch(/<mcp name="transagent-tools"/);
   });
 
   it('[ac:ac-wywolanie-narzedzia-spoza-whitelisty] a call to a tool outside the type\'s whitelist: its server is not registered in the runtime, and the runtime\'s answer reaches the model as a tool_result error', async () => {

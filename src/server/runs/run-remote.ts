@@ -74,9 +74,9 @@ import { mapRunnerApiCode, putRunOverHttp, type PutRun } from './runner-runs-cli
  * 2.1.129 (M55 `co15xdon`, `e9ce6072`, `gwi3zty5`) — `workflow` is the id of a
  * Workflow project. Step 1 also resolves the description of its LATEST release
  * by the engine's reader (M66 `j50xaclv`): no release is
- * `WORKFLOW_NOT_RELEASED`, and `RELEASE_CONTENT_UNAVAILABLE`,
- * `WORKFLOW_DESCRIPTION_INVALID` and `WORKFLOW_UNAVAILABLE` carry the same
- * reason as a local start; a Workflow project in another repository than the
+ * `WORKFLOW_NOT_RELEASED`, and `RELEASE_CONTENT_UNAVAILABLE` and
+ * `WORKFLOW_DESCRIPTION_INVALID` carry the same reason as a local start
+ * (2.1.193: no run condition of a node type is checked at the order); a Workflow project in another repository than the
  * workspace home is `RUN_PROJECT_OUTSIDE_HOME`. All of them come before the
  * host selection and the start commit. Step 4 gates on the release marker:
  * a marker that is no ancestor of the base sha is
@@ -86,8 +86,9 @@ import { mapRunnerApiCode, putRunOverHttp, type PutRun } from './runner-runs-cli
  * order with `draft` or `releaseSha` is `INVALID_ARGS`: a draft run is local
  * only.
  *
- * A continuation (`fromRunId`, `fdu51xri`) — ordered on the agent's channel
- * only — resumes the workflow run of its parent, in its own order of steps:
+ * A continuation (`fromRunId`, `fdu51xri`) — 2.1.193: ordered on both channels
+ * (`7afo6tc0`; REST through `POST /api/runs`) — resumes the workflow run of its
+ * parent, in its own order of steps:
  *
  *  1. `fetch()` (`skipped` without a detected repository → `GIT_UNAVAILABLE`;
  *     any other failure is no refusal);
@@ -108,7 +109,8 @@ import { mapRunnerApiCode, putRunOverHttp, type PutRun } from './runner-runs-cli
  *  6. the project of the parent's `task` (`RUN_PROJECT_NOT_FOUND` outside the
  *     workspace);
  *  7–8. the version check and the trust export at the base sha;
- *  9. the registry row with the parent's runId and the child's task;
+ *  9. the registry row with the parent's runId, the chain's orderer
+ *     (2.1.193 `a7zq1uuk`) and the child's task;
  * 10. the `PUT` with the continuation's argv (`1ebjftvg`, `c4s run-workflow
  *     --resume <id> [--answer <instruction>] …`), the child's task — the
  *     parent's `projectId`, `workflow` and `artifact` with `resumeId` — and
@@ -129,6 +131,7 @@ export type RunRemoteErrorCode =
   | 'RUN_HOST_WITHOUT_RUNS'
   | 'RUN_HOST_WITHOUT_CONTINUATION'
   | 'RUN_PARENT_NOT_FOUND'
+  | 'RUN_NOT_DISPATCHED'
   | 'RUN_PARENT_WITHOUT_RESULT'
   | 'RUN_PARENT_RECIPE_MODIFIED'
   | 'RUN_PARENT_SUPERSEDED'
@@ -141,7 +144,6 @@ export type RunRemoteErrorCode =
   | 'WORKFLOW_NOT_RELEASED'
   | 'RELEASE_CONTENT_UNAVAILABLE'
   | 'WORKFLOW_DESCRIPTION_INVALID'
-  | 'WORKFLOW_UNAVAILABLE'
   | 'RUN_WORKFLOW_RELEASE_NOT_PUSHED'
   | 'RUN_C4S_VERSION_INCOMPATIBLE'
   | 'INVALID_ARGS'
@@ -167,6 +169,7 @@ export const RUN_REMOTE_ERROR_CODES: readonly RunRemoteErrorCode[] = [
   'RUN_HOST_WITHOUT_RUNS',
   'RUN_HOST_WITHOUT_CONTINUATION',
   'RUN_PARENT_NOT_FOUND',
+  'RUN_NOT_DISPATCHED',
   'RUN_PARENT_WITHOUT_RESULT',
   'RUN_PARENT_RECIPE_MODIFIED',
   'RUN_PARENT_SUPERSEDED',
@@ -179,7 +182,6 @@ export const RUN_REMOTE_ERROR_CODES: readonly RunRemoteErrorCode[] = [
   'WORKFLOW_NOT_RELEASED',
   'RELEASE_CONTENT_UNAVAILABLE',
   'WORKFLOW_DESCRIPTION_INVALID',
-  'WORKFLOW_UNAVAILABLE',
   'RUN_WORKFLOW_RELEASE_NOT_PUSHED',
   'RUN_C4S_VERSION_INCOMPATIBLE',
   'INVALID_ARGS',
@@ -363,7 +365,23 @@ export interface RunRemoteInput {
   instruction?: string;
   /** The calling thread, written to the registry row; `null` from a window. */
   threadId?: string | null;
+  /**
+   * 2.1.193 (M55 `7afo6tc0`, `a7zq1uuk`, `1ebjftvg`): the channel of the call.
+   * `rest` (the windows and `c4s run-remote`): a parent must belong to the
+   * project of the route, a continuation inherits the parent row's thread, and
+   * an answer goes with `--answered-by user`. `agent` (`run-tools`): a chain
+   * must have been ordered from the turn's project (`RUN_NOT_DISPATCHED`), the
+   * calling thread is written, and an answer goes with `--answered-by agent`.
+   * Omitted: `agent` with a `threadId`, else `rest`.
+   */
+  channel?: RunRemoteChannel;
 }
+
+/** 2.1.193: the channel of a `run_remote` call. */
+export type RunRemoteChannel = 'rest' | 'agent';
+
+const channelOf = (input: RunRemoteInput): RunRemoteChannel =>
+  input.channel ?? ((input.threadId ?? null) !== null ? 'agent' : 'rest');
 
 export interface RunRemoteResult {
   runId: string;
@@ -549,19 +567,21 @@ export function compareVersions(a: string, b: string): number | null {
 }
 
 /**
- * 2.1.116 (`kcxoa7qg`) — the ONE minimal c4s version of a Remote Run, the same
- * for every workflow: the c4s release that brings the machine-readiness
- * commands, the run report with `id`, the stop signal, the resume in a
- * following Remote Run and `--new`. The runner does not check it, and a c4s
- * too old for the commands of `prepare` ends the Remote Run `failed` with
- * `prepare-failed` — so the master refuses.
+ * 2.1.193 (`kcxoa7qg`) — the ONE minimal c4s version of a Remote Run, the same
+ * for every workflow, binding unconditionally (also in a Remote Run without an
+ * answer): the c4s release that brings the machine-readiness commands, the run
+ * report with `id`, the stop signal, the resume in a following Remote Run,
+ * `--new` and the `--answered-by` flag of a resume with an answer (the argv of
+ * a continuation, {@link continuationCommand}). The runner does not check it,
+ * and a c4s too old for the commands of `prepare` or for `--answered-by` ends
+ * the Remote Run `failed` — so the master refuses.
  *
- * ASSUMPTION:dev-11601 — those commands arrive with the release implementing
- * specification 2.1.116, and the package version follows the specification
- * release it implements, so that release is numbered 2.1.116; no published
- * release fixes the number yet.
+ * ASSUMPTION:dev-11601 — the package version follows the specification
+ * release it implements; `--answered-by` of `c4s run-workflow` arrives with
+ * the release implementing specification 2.1.193, so that release is
+ * numbered 2.1.193; no published release fixes the number yet.
  */
-export const REMOTE_RUN_MIN_C4S_VERSION = '2.1.116';
+export const REMOTE_RUN_MIN_C4S_VERSION = '2.1.193';
 
 /** `kcxoa7qg`: only a known `schemaVersion` with a readable `c4sVersion` lower than {@link REMOTE_RUN_MIN_C4S_VERSION} refuses. */
 function checkRecipeVersion(recipeText: string | null): void {
@@ -744,15 +764,24 @@ export function remoteRunTaskOf(projectId: string, workflow: string, artifact: R
  * exists to fail. 2.1.129: no `--release-sha` and no `--set` — `--resume` reads
  * the Workflow project, the marker and the settings from the run file, so the
  * child runs its parent's version of the description.
+ * 2.1.193 (`1ebjftvg`): `--answer` always comes with `--answered-by <user|agent>`,
+ * its value given by the channel; an empty `instruction` carries neither flag.
  */
-export function continuationCommand(opts: { resumeId: string; instruction?: string; projectId: string }): string[] {
+export function continuationCommand(opts: {
+  resumeId: string;
+  instruction?: string;
+  projectId: string;
+  /** 2.1.193 (`1ebjftvg`): the author of the answer, by the channel — `user` on REST, `agent` on the agent's channel. */
+  answeredBy?: 'user' | 'agent';
+}): string[] {
   const answer = opts.instruction !== undefined && opts.instruction.trim() !== '' ? opts.instruction : undefined;
   return [
     'c4s',
     'run-workflow',
     '--resume',
     opts.resumeId,
-    ...(answer !== undefined ? ['--answer', answer] : []),
+    // 2.1.193 (`1ebjftvg`): a non-empty answer always goes with an explicit `--answered-by`.
+    ...(answer !== undefined ? ['--answer', answer, '--answered-by', opts.answeredBy ?? 'agent'] : []),
     '--wait',
     '--project',
     opts.projectId,
@@ -808,6 +837,7 @@ async function recognizeParent(
   homeAbs: string,
   parentRunId: string,
   instruction: string | undefined,
+  channel: RunRemoteChannel,
 ): Promise<ContinuationParent> {
   const notFound = (): never =>
     fail(
@@ -822,10 +852,31 @@ async function recognizeParent(
   const tipSha = await deps.git.shadowTip(`${parentRunId}/work`, repo);
   // The result ref exists iff its tip is the Run record (`c4s-runner` M07 #i6rgoy6k).
   const fromRef = tipSha !== null ? await readParentRecordAt(deps, tipSha, recordAbs, repo) : null;
+  let fromHead: Awaited<ReturnType<typeof readParentRecordAt>> = null;
   if (row === null && fromRef === null) {
     // A record accepted into HEAD (the ref since gone) still makes the parent known.
-    const fromHead = await readParentRecordAt(deps, 'HEAD', recordAbs, repo);
+    fromHead = await readParentRecordAt(deps, 'HEAD', recordAbs, repo);
     if (fromHead === null) return notFound();
+  }
+  // 2.1.193 (`yckf19t3` point 1, `7afo6tc0`): on REST a parent whose project is not the project of
+  // the route is not found, as an unknown one. The project is the registry row's, else the record's
+  // task's; a parent whose project cannot be told goes on (its task is refused further on).
+  if (channel === 'rest') {
+    const parentProject =
+      deps.registry().get(parentRunId)?.projectId ?? readRemoteRunTask((fromRef ?? fromHead)?.task)?.projectId ?? null;
+    if (parentProject !== null && parentProject !== deps.projectId) return notFound();
+  }
+  // 2.1.193 (`yckf19t3` point 2, `a7zq1uuk`): on the agent's channel only a chain ordered from the
+  // turn's project — the parent's registry row with `thread_project_id` equal to it.
+  if (channel === 'agent') {
+    const orderer = deps.registry().threadOf(parentRunId);
+    if (orderer === null || orderer.threadProjectId !== deps.projectId) {
+      return fail(
+        'RUN_NOT_DISPATCHED',
+        `Remote Run '${parentRunId}' was not ordered from a thread of project '${deps.projectId}' — the agent continues only a chain ordered from its own project`,
+        'ask the user to continue it from the Remote Runs screens or with `c4s run-remote --from-run`',
+      );
+    }
   }
   if (tipSha === null || fromRef === null) {
     return fail(
@@ -1007,10 +1058,10 @@ const INPUT_HINT = 'name a Workflow project of the registry and an artifact its 
  *
  * 2.1.129 (`co15xdon`, M66 `j50xaclv`): `workflow` is the id of a Workflow
  * project; its description is read from the marker of its LATEST release by
- * the engine's reader, judged against the Remote Run's project, with the local
- * start's reasons — `WORKFLOW_NOT_RELEASED`, `RELEASE_CONTENT_UNAVAILABLE`,
- * `WORKFLOW_DESCRIPTION_INVALID`, `WORKFLOW_UNAVAILABLE` (with its node and
- * value). An id that is no Workflow project of the workspace is an input the
+ * the engine's reader, with the local start's reasons —
+ * `WORKFLOW_NOT_RELEASED`, `RELEASE_CONTENT_UNAVAILABLE`,
+ * `WORKFLOW_DESCRIPTION_INVALID`; 2.1.193 (M66 `zayvd1h0`): no run condition
+ * of a node type is checked here. An id that is no Workflow project of the workspace is an input the
  * engine does not resolve (`WORKFLOW_INPUT_INVALID`). The artifact's kind key
  * and file come from the description's one `inputs` entry.
  */
@@ -1035,18 +1086,13 @@ async function resolveOrderInput(
     };
   } catch (err) {
     if (!(err instanceof WorkflowInputRefusalError)) throw err;
-    const { code, message, node, value } = err;
+    const { code, message } = err;
     switch (code) {
       case 'WORKFLOW_NOT_RELEASED':
         return fail(code, message, 'release the Workflow project before it can run remotely');
       case 'RELEASE_CONTENT_UNAVAILABLE':
       case 'WORKFLOW_DESCRIPTION_INVALID':
         return fail(code, message);
-      case 'WORKFLOW_UNAVAILABLE':
-        return fail(code, message, undefined, {
-          ...(node !== undefined ? { node } : {}),
-          ...(value !== undefined ? { value } : {}),
-        });
       default:
         return fail('WORKFLOW_INPUT_INVALID', message, INPUT_HINT);
     }
@@ -1227,13 +1273,22 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
   const { host } = order;
   const runId = (deps.newRunId ?? newRunId)();
   const registry = deps.registry();
-  const threadId = input.threadId ?? null;
+  // 2.1.193 (`a7zq1uuk`): a continuation inherits the chain's orderer — on REST the thread pair of
+  // the parent's row (none for a parent ordered from a window or restored from a record), on the
+  // agent's channel the calling thread with its project.
+  let threadId = input.threadId ?? null;
+  let threadProjectId = threadId !== null ? deps.projectId : null;
+  if (channelOf(input) === 'rest') {
+    const inherited = order.continuation ? registry.threadOf(order.continuation.parentRunId) : null;
+    threadId = inherited?.threadId ?? null;
+    threadProjectId = inherited?.threadProjectId ?? null;
+  }
   registry.insert({
     runId,
     hostId: host.hostId!,
     parentRunId: order.continuation?.parentRunId ?? null,
     threadId,
-    threadProjectId: threadId !== null ? deps.projectId : null,
+    threadProjectId,
     ...remoteRunTaskColumns(order.task),
   });
   const result: RunRemoteResult = {
@@ -1444,7 +1499,8 @@ async function prepareContinuation(
     fail('GIT_UNAVAILABLE', 'no git repository is detected for the project');
   }
   // 2–3. The parent and the base sha.
-  const parent = await recognizeParent(deps, repo, homeAbs, parentRunId, input.instruction);
+  const channel = channelOf(input);
+  const parent = await recognizeParent(deps, repo, homeAbs, parentRunId, input.instruction, channel);
   // 4. The host.
   const host = selectContinuationHost(deps.hosts(), input.host, parent.hostId);
   // 2.1.109 (`0105vx9s`): the push of the current branch without a commit, mapped as step 3 of an
@@ -1500,6 +1556,7 @@ async function prepareContinuation(
       resumeId: parent.resumeId,
       ...(input.instruction !== undefined ? { instruction: input.instruction } : {}),
       projectId: task.projectId,
+      answeredBy: channel === 'rest' ? 'user' : 'agent',
     }),
     continuation,
   };

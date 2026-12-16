@@ -107,12 +107,12 @@ describe('M66 j50xaclv — the workflow registry over Workflow projects (2.1.129
     }
   });
 
-  it('[ac:ac-workflow-z-wezlem-ktorego-contexttype] [entity:workflow-list-row] a node whose contextType the run project lacks gives WORKFLOW_UNAVAILABLE with the node and the missing value', async () => {
+  it('[ac:ac-workflow-z-wezlem-ktorego-contexttype-2] [entity:workflow-list-row] a node whose contextType the run project lacks leaves the workflow available: run conditions are checked before each instance', async () => {
     const desc = describe1();
     (desc.nodes as Record<string, Record<string, unknown>>).builder!.contextType = 'brief_implementation';
     const noCodeWrite = { has: (c: string) => c !== 'code-write' && c !== 'code-root' };
     const { workflows } = await listWorkflows(deps(() => [candidate('flow', 'v2', async () => ok(desc))], noCodeWrite), 'plans');
-    expect(workflows[0]).toMatchObject({ available: false, reason: { code: 'WORKFLOW_UNAVAILABLE', node: 'builder', value: 'brief_implementation' } });
+    expect(workflows[0]).toMatchObject({ available: true, reason: null });
   });
 
   it('[entity:get-api-workflows] an unexpected read error of one Workflow project leaves only that project out, with a warning; the list answers 200 with the rest', async () => {

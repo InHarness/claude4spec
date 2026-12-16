@@ -51,9 +51,14 @@ import {
   workspaceWorkflowRunsRouter,
 } from './routes/workspace-workflow-runs.js';
 import { listRuns, type RunListDeps } from './runs/run-list.js';
-import { workflowRunsRoot } from './workflows/run-file.js';
+import { isValidWorkflowRunId, readWorkflowRunFile, workflowRunsRoot } from './workflows/run-file.js';
+import { WorkflowRunDispatch } from './workflows/run-dispatch.js';
+import { runUpdateFromFile } from './workflows/run-agent-channel.js';
+import { deliverToDispatcher } from './services/dispatch-delivery.js';
 import { SYSTEM_ROOTS } from '../shared/root-kinds.js';
 import { remoteRunRegistry } from './runs/remote-run-registry.js';
+import { RemoteRunWakeObserver } from './runs/remote-run-wake.js';
+import { getRun } from './runs/run-read.js';
 import { openWorkspaceDb } from './db/workspace-db.js';
 import { gitRouter, gitShadowsRouter, reloadProjectsOfRepo, workspaceRepoRootOf } from './routes/git.js';
 import { shadowDiffRouter } from './routes/shadow-diff.js';
@@ -480,6 +485,30 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       const git = cache.getLive(p.id)?.gitService;
       return git ? [git] : [];
     });
+  /**
+   * 2.1.193 (M66 `1o5r047d`, `0inanmbo`, `zy9c8p6x`; L10 `stke4n4t`): the
+   * dispatch index of workflow runs — one per process, over the workspace DB.
+   * A run's update is read in the run's project: its ready context, else its
+   * system root of workflow runs (no loop runs there after a restart); the
+   * delivery goes to the dispatcher's ready context, without waiting, building
+   * or activating. Its review runs before listen; its retry queue closes at
+   * shutdown.
+   */
+  const workflowDispatch = new WorkflowRunDispatch({
+    db: () => openWorkspaceDb(registry.getWorkspace(workspace.name) ?? workspace),
+    readRunUpdate: async (runProjectId, runId) => {
+      const live = cache.getLive(runProjectId);
+      if (live?.workflowRunsAgentChannel) return live.workflowRunsAgentChannel.readUpdate(runId);
+      const record = (registry.getWorkspace(workspace.name) ?? workspace).projects.find((p) => p.id === runProjectId);
+      // A project gone from the workspace: its run is gone with it.
+      if (!record) return { kind: 'gone' };
+      const runsRoot = workflowRunsRoot(record.cwd, { byKind: (kind) => SYSTEM_ROOTS.filter((r) => r.kind === kind) });
+      if (!runsRoot) return null;
+      return runUpdateFromFile(runProjectId, isValidWorkflowRunId(runId) ? readWorkflowRunFile(runsRoot, runId) : null);
+    },
+    deliver: (dispatcher, eventKey, content) => deliverToDispatcher((id) => cache.getLive(id), dispatcher, eventKey, content),
+    log: (message, err) => console.warn(`[workflow] ${message}`, err ?? ''),
+  });
   const activated = new ActivatedProjects();
   const buildContext = (project: ProjectRecord, projectWrites: 'allowed' | 'none', signal?: AbortSignal) =>
     buildProjectContext({
@@ -531,9 +560,14 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       // for one call, without waiting — the code project's agent reads a declared
       // spec project's briefs and delta through it; no build, no activation.
       withReleasedContext: (id, call) => cache.withReleasedContext(id, call),
+      // 2.1.193 (M31 `bblc0pf2`, M43 `cvxpoeqm`): the work-dispatch variant waits for the
+      // end of the target's build — no move in the queue, no activation, no retry.
+      awaitBuildEnd: (id) => cache.awaitBuildEnd(id),
       // 2.1.134 (M66 `vhzwphy5`): the READY context of a project now, without waiting — the
       // workflow loop writes its run file through the record store of the current context.
       liveContext: (id) => cache.getLive(id),
+      // 2.1.193 (M66 `1o5r047d`): the workspace's dispatch index of workflow runs.
+      workflowDispatch,
       onContextConfigChanged: (opts) => cache.invalidate(project.id, opts),
       // 2.1.9 (M52 `1v62dbhb`): a provider's context, on request, from this cache
       // — the `project-exposed` source of a consumer holds no handle of its own.
@@ -665,22 +699,18 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
     registry: () => workspaceRunsRegistry,
     hostRecords: () => runnerHosts.list().map((view) => view.record),
   });
-  app.use(
-    '/api/workspace/runs',
-    workspaceRunsRouter(
-      workspaceRunListDeps,
-      // 2.1.149 (M55 `7afo6tc0`): the continuation of an interrupted Remote Run runs
-      // `run_remote` over the first built project's repository (every project of the
-      // repository sees the same shadows); the child's project comes from the parent's `task`.
-      () => {
-        for (const p of (registry.getWorkspace(workspace.name) ?? workspace).projects) {
-          const remote = cache.getLive(p.id)?.runRemoteDeps;
-          if (remote) return remote;
-        }
-        return null;
-      },
-    ),
-  );
+  // 2.1.193 (M55 `7afo6tc0`): no continuation route here any more — a continuation goes through
+  // the project route `POST /api/projects/:id/runs` with `fromRunId`.
+  app.use('/api/workspace/runs', workspaceRunsRouter(workspaceRunListDeps));
+  // M55 `unpryb0o`, L10 `yopfnuxs` (2.1.193): the observer of the Remote Runs ordered from a
+  // thread — one per process, eager before listen, released at shutdown. It reads each Run by
+  // the read path of `get_run` and delivers its end to the ordering thread's ready context.
+  const remoteRunWake = new RemoteRunWakeObserver({
+    registry: () => (workspaceRunListDeps().workspace().home === undefined ? null : workspaceRunsRegistry),
+    readRun: (runId) => getRun(workspaceRunListDeps(), { runId }),
+    deliver: (dispatcher, eventKey, content) => deliverToDispatcher((id) => cache.getLive(id), dispatcher, eventKey, content),
+    log: (message, err) => console.warn(`[runs] ${message}`, err ?? ''),
+  });
   // M66 L4 `zr4pu38c`, L10 `stke4n4t` (2.1.161): the workspace's workflow runs —
   // local runs of every project, each read in its own context (a project with
   // no built context: its system root, without the loop lock and threads), and
@@ -701,7 +731,9 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
             return runsRoot ? readRunsWithoutContext(runsRoot) : null;
           }),
         })),
-      listRemoteRuns: async (input) => (await listRuns(workspaceRunListDeps(), input)).runs,
+      // 2.1.193 (endpoint `get-api-workspace-workflow-runs`): the row carries no shadow status, so no shadow
+      // list and no fetch forced for `pending` rows; the forced fetch of a row without a record stays.
+      listRemoteRuns: async (input) => (await listRuns(workspaceRunListDeps(), input, { shadows: false })).runs,
       log: (message, err) => console.warn(`[workflow] ${message}`, err ?? ''),
     }),
   );
@@ -783,6 +815,11 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   const closeAssets = mode === 'dev' ? await mountDevVite(app, spaDeps) : mountProd(app, spaDeps);
 
   runnerHosts.start();
+  // 2.1.193 (M66 `zy9c8p6x`): the review of the dispatch index, eager before listen —
+  // a dispatcher with no ready context yet goes to the retry queue.
+  await workflowDispatch.review().catch((err) => console.warn('[workflow] the review of the dispatch index failed', err));
+  // 2.1.193 (M55 `unpryb0o`): the first cycle right at the start, then every 60 s.
+  remoteRunWake.start();
 
   const host = opts.host ?? effectiveBindHost(liveWorkspace());
   const port = await listenOrExit(httpServer, portRef.current, host);
@@ -824,6 +861,10 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       await baseReloadChain.catch(() => {});
       // M54: every runner-host stream closes, every attempt and retry is cancelled.
       await runnerHosts.close();
+      // M66 `stke4n4t`: the retry queue of Run updates is released.
+      workflowDispatch.close();
+      // M55 `yopfnuxs`: the observer of Remote Runs ordered from a thread is released.
+      remoteRunWake.close();
       offConsentChanged();
       // M31 `m31ctx001` (2.1.60): the contexts go first — the build in progress
       // is aborted and releases its partial resources (its watch scope among

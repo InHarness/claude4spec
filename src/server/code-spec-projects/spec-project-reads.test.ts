@@ -618,6 +618,34 @@ describe('M64 — spec_project_release_diff (2.1.95)', () => {
     const initial = await w.call('spec_project_release_diff', { specProject: 'spec-a', fromReleaseName: null, toReleaseName: 'v2' });
     expect(initial.isError, JSON.stringify(initial.body)).toBe(false);
   });
+
+  /**
+   * 2.1.193 (M64 `ygpbjnpf`, M17 `t7d0uj8j`) — `entityView` travels through
+   * the code project's channel to the spec project's `release_diff`: by default
+   * an update is `hunks`, with `entityView: 'full'` both full states of the one
+   * entity named by `entityTypes` + `slugs`.
+   */
+  it('[ac:m64-agent-diff-entity-view-full] entityView: \'full\' with entityTypes + slugs returns before/after of the one entity; without it the update comes back as hunks', async () => {
+    const w = await world();
+    const one = { fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'], entityTypes: ['endpoint'], slugs: ['ep-kept'] };
+
+    const full = await w.call('spec_project_release_diff', { specProject: 'spec-a', ...one, entityView: 'full' });
+    expect(full.isError, JSON.stringify(full.body)).toBe(false);
+    expect(full.body.entities).toHaveLength(1);
+    expect(full.body.entities[0]).toMatchObject({ type: 'endpoint', slug: 'ep-kept', op: 'update' });
+    expect(full.body.entities[0].before).toEqual({ name: 'Kept (old)' });
+    expect(full.body.entities[0].after).toEqual({ name: 'Kept (new)' });
+    expect(full.body.entities[0].hunks).toBeUndefined();
+
+    const changes = await w.call('spec_project_release_diff', { specProject: 'spec-a', ...one });
+    expect(changes.isError, JSON.stringify(changes.body)).toBe(false);
+    expect(changes.body.entities).toHaveLength(1);
+    expect(changes.body.entities[0].before).toBeUndefined();
+    expect(changes.body.entities[0].after).toBeUndefined();
+    expect(changes.body.entities[0].hunks).toHaveLength(1);
+    expect(changes.body.entities[0].hunks[0].path).toBe('name');
+    expect(changes.body.entities[0].hunks[0].content).toContain('<after_change>');
+  });
 });
 
 // --- spec_project_release_show -------------------------------------------------------

@@ -192,7 +192,13 @@ describe('M36 artifactRegistry — keyed by root kind (2.1.8)', () => {
       expect(artifactRootId(kind)).toBe(rootKind);
       expect(artifactEntry(kind)).toBe(artifactRegistry[rootKind]);
       expect(artifactHeaderContract(kind)).toBe(contract);
-      expect(Object.keys(ARTIFACT_READ_FAMILY[kind]).sort()).toEqual(['getWithWindow', 'list', 'responseBudget', 'search']);
+      expect(Object.keys(ARTIFACT_READ_FAMILY[kind]).sort()).toEqual([
+        'getWithWindow',
+        'list',
+        'responseBudget',
+        'search',
+        'threadIsolation',
+      ]);
     }
 
     // M10 fills it with its kind: `plans` — contract with `title` and `applied`
@@ -260,13 +266,14 @@ describe('M36 binding matrix supplies the address, M43 shapes the parameter (2.1
       }
     }
     // The shape follows the OWNER's declaration, not the matrix's anchor /
-    // attach mode: patch (anchor, no declaration) keeps the optional default;
-    // brief and plan (both attach) are absent only because their owners —
-    // M21 (2.1.14) and M10 — declare isolation.
-    expect(Object.keys(OWNER_THREAD_ISOLATION).sort()).toEqual(['brief', 'plan']);
+    // attach mode: all three are absent only because their owners — M10, M21
+    // (2.1.14) and M23 (2.1.193) — declare isolation; without a declaration the
+    // shape falls back to the optional default whatever the binding mode.
+    expect(Object.keys(OWNER_THREAD_ISOLATION).sort()).toEqual(['brief', 'patch', 'plan']);
     expect(artifactAddressingShape('brief', 'internal')).toBe('absent');
     expect(artifactAddressingShape('brief', 'internal', {})).toBe('optional');
-    expect(artifactAddressingShape('patch', 'internal')).toBe('optional');
+    expect(artifactAddressingShape('patch', 'internal')).toBe('absent');
+    expect(artifactAddressingShape('patch', 'internal', {})).toBe('optional');
     expect(artifactAddressingShape('plan', 'internal')).toBe('absent');
     expect(artifactAddressingShape('plan', 'internal', {})).toBe('optional');
     for (const kind of KINDS) {

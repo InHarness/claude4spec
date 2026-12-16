@@ -75,7 +75,8 @@ describe('M61 — the Codebase type entry (2.1.89)', () => {
     expect(entry.position).toBe(20);
     expect(entry.icon).toBe('Code');
     expect(entry.railLabel).toBe('Code');
-    expect(entry.capabilities).toEqual(['code-root', 'code-write', 'briefs', 'multi-root']);
+    // 2.1.193 (M66 `qys4shys`): + `workflow-dispatch`.
+    expect(entry.capabilities).toEqual(['code-root', 'code-write', 'briefs', 'multi-root', 'workflow-dispatch']);
     expect(entry.capabilities).not.toContain('pages');
     expect(entry.onboarding).toBeNull();
     expect(entry.starterContent).toBeNull();

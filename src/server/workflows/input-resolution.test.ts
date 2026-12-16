@@ -132,10 +132,11 @@ describe('input resolution (M66 zayvd1h0)', () => {
       'RELEASE_CONTENT_UNAVAILABLE',
     );
     expect((await refusal({ workflow: 'broken-flow', artifact: 'a.md' })).code).toBe('WORKFLOW_DESCRIPTION_INVALID');
-    const unavailable = await refusal({ workflow: 'odd-flow', artifact: 'a.md' });
-    expect(unavailable.code).toBe('WORKFLOW_UNAVAILABLE');
-    expect(unavailable.node).toBe('work');
-    expect(unavailable.value).toBe('no-such-context-type');
+  });
+
+  it('[section:zayvd1h0] a node whose contextType the run project lacks is no refusal: run conditions are checked before each instance', async () => {
+    const noCapability: WorkflowInputResolutionContext = { projectId: 'app', capabilities: { has: () => false }, source: source() };
+    expect(await resolveWorkflowInput(noCapability, { workflow: 'odd-flow', artifact: 'a.md' })).toMatchObject({ kind: 'plans', projectId: 'app', path: 'a.md' });
   });
 
   it('[section:zayvd1h0] the file rule is a relative POSIX markdown path in the root of the kind', () => {

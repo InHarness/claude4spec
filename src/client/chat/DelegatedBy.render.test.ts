@@ -1,0 +1,140 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+/**
+ * 2.1.193 (M53 `wraq0g4h`, `d9gykwf8`; M46 `l9e7uepe`) — „Zlecony z: <wątek>”:
+ * the delegator of a delegated thread, read through the detail route of the
+ * project it lies in. In this project the caller is a button that opens it in
+ * the overlay; in another project a link to a new tab under that project's
+ * prefix; a caller that is gone (`404`) reads „wątek usunięty”, without a link.
+ */
+const h = vi.hoisted(() => ({
+  local: [] as string[],
+  foreign: [] as string[],
+  /** Status of the caller's detail per thread id; absent = 200 with a title. */
+  status: {} as Record<string, number>,
+  answer(url: string): Response {
+    const id = decodeURIComponent(url.split('/').at(-1)!);
+    const status = this.status[id] ?? 200;
+    return new Response(
+      JSON.stringify(status === 200 ? { data: { title: `Title of ${id}` } } : { error: { code: 'NOT_FOUND' } }),
+      { status, headers: { 'content-type': 'application/json' } },
+    );
+  },
+}));
+
+vi.mock('../lib/api-core.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/api-core.js')>()),
+  PROJECT_ID: 'here',
+  API_BASE: '/api/projects/here',
+  apiFetch: async (url: string) => {
+    h.local.push(url);
+    return h.answer(url);
+  },
+}));
+
+import { DelegatedByLabel, parseDelegationMarker } from './DelegatedBy.js';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  h.local = [];
+  h.foreign = [];
+  h.status = {};
+  vi.stubGlobal('fetch', async (url: string) => {
+    h.foreign.push(url);
+    return h.answer(url);
+  });
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+async function flush() {
+  for (let i = 0; i < 8; i += 1) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+}
+
+async function renderLabel(marker: string, onOpenThread?: (id: string) => void) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  act(() =>
+    root.render(
+      createElement(QueryClientProvider, { client: qc }, createElement(DelegatedByLabel, { marker, ...(onOpenThread ? { onOpenThread } : {}) })),
+    ),
+  );
+  await flush();
+  return host.querySelector(`[data-delegated-by="${marker}"]`) as HTMLElement | null;
+}
+
+describe('parseDelegationMarker', () => {
+  it('reads <workspace>/<project>/<threadId>; anything else is no marker', () => {
+    expect(parseDelegationMarker('ws/proj/t1')).toEqual({ workspace: 'ws', project: 'proj', threadId: 't1' });
+    expect(parseDelegationMarker(null)).toBeNull();
+    expect(parseDelegationMarker(undefined)).toBeNull();
+    expect(parseDelegationMarker('')).toBeNull();
+    expect(parseDelegationMarker('proj/t1')).toBeNull();
+    expect(parseDelegationMarker('ws//t1')).toBeNull();
+    expect(parseDelegationMarker('ws/proj/t1/extra')).toBeNull();
+  });
+});
+
+describe('DelegatedByLabel', () => {
+  it('[ac:ac-naglowek-watku-zleconego-ktorego-wola] a caller in this project: its title, and a button that opens it in the overlay', async () => {
+    const opened: string[] = [];
+    const label = await renderLabel('ws/here/caller-1', (id) => opened.push(id));
+    expect(h.local).toEqual(['/api/threads/caller-1']);
+    expect(label?.textContent).toBe('Zlecony z: Title of caller-1');
+    expect(label!.querySelector('a')).toBeNull();
+    await act(async () => {
+      label!.querySelector('button')!.click();
+    });
+    expect(opened).toEqual(['caller-1']);
+  });
+
+  it('[ac:ac-naglowek-watku-zleconego-ktorego-wola] a caller in another project: read through that project\'s route, a link to /p/<project>/?thread=<id> in a new tab', async () => {
+    const opened: string[] = [];
+    const label = await renderLabel('ws/other/caller-2', (id) => opened.push(id));
+    expect(h.foreign).toEqual(['/api/projects/other/threads/caller-2']);
+    const link = label!.querySelector('a')!;
+    expect(link.getAttribute('href')).toBe('/p/other/?thread=caller-2');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.textContent).toBe('other / Title of caller-2');
+    expect(label!.querySelector('button')).toBeNull();
+    expect(opened).toEqual([]);
+  });
+
+  it('[ac:ac-naglowek-watku-zleconego-ktorego-wola] a caller that is gone (404) reads „wątek usunięty” without a link', async () => {
+    h.status['gone-1'] = 404;
+    const label = await renderLabel('ws/other/gone-1', () => {});
+    expect(label?.textContent).toBe('Zlecony z: wątek usunięty');
+    expect(label!.querySelector('a, button')).toBeNull();
+    expect(label!.querySelector('[data-delegated-by-deleted]')).not.toBeNull();
+  });
+
+  it('[ac:ac-wiersz-listy-watku-z-niepustym-delega] without onOpenThread (the list row) the delegator is plain text, not a link', async () => {
+    const label = await renderLabel('ws/other/caller-3');
+    expect(label?.textContent).toBe('Zlecony z: other / Title of caller-3');
+    expect(label!.querySelector('a, button')).toBeNull();
+  });
+
+  it('a malformed marker renders nothing and reads nothing', async () => {
+    const label = await renderLabel('not-a-marker', () => {});
+    expect(label).toBeNull();
+    expect(h.local).toEqual([]);
+    expect(h.foreign).toEqual([]);
+  });
+});

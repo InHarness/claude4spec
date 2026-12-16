@@ -39,12 +39,14 @@ import {
 } from '../../services/release-operations.js';
 import type {
   EntityTypeFilter,
+  EntityView,
   IncludeFilter,
   MCPReleaseDiff,
   MCPSpecSnapshot,
   ReleasePresence,
   ReleaseShowProjection,
 } from './types.js';
+import { ENTITY_VIEW_VALUES } from './types.js';
 
 // 2.1.11 — the window helpers moved with the operations; re-exported for callers
 // that still import them from here.
@@ -260,7 +262,7 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
 
   const releaseDiff = mcpTool(
     'release_diff',
-    "Compute a self-contained structured diff between two releases, or between a release and the current unreleased state. Heavy mode (default) carries, per changed entity, the FULL `before`/`after` snapshots frozen at each release, and per changed page section the section text with inline `<before_change>`/`<after_change>` markers; compare the snapshots yourself. Files of release roots that have no structural diff (code, for instance) come in `files`, each with a line diff, or both sizes for a binary file. The payload already carries historical state, so do not drill into current files or the live entity graph to explain a past change. `toReleaseName: \"current\"` diffs against the working tree: work since the latest release, committed or not; that side is not frozen and does not reproduce later. Light mode (`summaryOnly: true`) returns a complete delta MAP, deletions included, windows ignored: `total` plus `{ type, slug, name, op }` per entity, `{ rootId, path, op, sections, size }` per page and `{ rootId, path, op }` per file, where `size` is the length of the page's changed-section content in characters. With exactly one entry in `paths` it also returns that page's section map, with a `size` per section. Pattern: probe with `summaryOnly`, use `size` to partition into disjoint slices, then pull each slice by `entityTypes`, `paths` and the `limit`/`offset` page window. Read a large page with `paths` set to it and the `sectionOffset`/`sectionLimit` section window; `sectionLimit: 1` reads it section by section, by choice and not only after truncation. `limit` (default 5) and `offset` window entities, pages and files independently; `total` counts after filters, before the window, and with one path `total.sections` counts its changed sections. A window past the end returns an empty list with `total` present. `fromReleaseName: null` gives the initial diff (every entry `op: 'create'`); `from === to` gives an empty diff. Plans, briefs and patches never appear. Read-only.",
+    "Self-contained structured diff between two releases, or a release and the current unreleased state. Heavy mode (default): each changed page section as text with inline `<before_change>`/`<after_change>` markers; each entity with `op: 'update'` as `hunks` `{ path, content }` — changed lines of its serialized state, marked the same way, 3 lines of context, `path` locating the first change; `create` carries `after`, `delete` `before`. `entityView: 'full'` gives the full `before`/`after` of an `update` instead; narrow to it with `entityTypes` + `slugs` first. Compatibility: the default used to be full `before`/`after`; pass `entityView: 'full'` for that shape. An entity differing only in `createdAt`/`updatedAt` is not in the delta. Files of release roots with no structural diff come in `files` with a line diff, or both sizes if binary. The payload carries historical state: do not drill into current files or entities to explain a past change. `toReleaseName: \"current\"` diffs against the working tree (committed or not; not frozen). Light mode (`summaryOnly: true`) returns the complete delta MAP, deletions included, windows ignored: identity and `op` per entry, plus `sections` and `size` (changed-section characters) per page; with one `paths` entry also that page's section map with `size` per section. Pattern: probe with `summaryOnly`, partition by `size`, pull slices by `entityTypes`, `paths`, `limit`/`offset`. Read a large page with one `paths` entry and `sectionOffset`/`sectionLimit` (`sectionLimit: 1` reads section by section). `limit` (default 5) and `offset` window entities, pages and files independently; `total` counts after filters, before the window. `fromReleaseName: null` is the initial diff (all `op: 'create'`); `from === to` is empty. Plans, briefs and patches never appear. Read-only.",
     {
       fromReleaseName: z
         .union([z.string(), z.null()])
@@ -294,7 +296,7 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
         .boolean()
         .optional()
         .describe(
-          'When true, return the light delta map — identifiers plus op, and per page `sections` (changed-section count) and `size` (their content length in characters); deletions included, no before/after/content. With exactly one element in `paths`, the page row also carries `sectionMap`: one row per changed section with its identity and `size`. The map is always complete and ignores limit/offset and the section window.',
+          'When true, return the light delta map — identifiers plus op, and per page `sections` (changed-section count) and `size` (their content length in characters); deletions included, no before/after/hunks/content. With exactly one element in `paths`, the page row also carries `sectionMap`: one row per changed section with its identity and `size`. The map is always complete and ignores limit/offset, the section window and `entityView`.',
         ),
       roots: z
         .array(z.string())
@@ -332,6 +334,14 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
         .describe(
           'Size of the section window. Default: every section from `sectionOffset` on. `1` reads the page section by section, usable by choice whatever the page size. Same conditions as `sectionOffset`.',
         ),
+      // The record's type; the operation still refuses any other value with
+      // `VALIDATION` for a caller that reaches it past this schema.
+      entityView: z
+        .enum(ENTITY_VIEW_VALUES)
+        .optional()
+        .describe(
+          "How an entity with `op: 'update'` is carried. Default `'changes'`: `hunks` (changed lines with `path` and context), no `before`/`after`. `'full'`: the full `before` and `after` snapshots, no `hunks`. Does not affect `op: 'create'`/`'delete'` nor a `rejected` row, which always carries `before`/`after`. Any other value → VALIDATION. Validated, then ignored, with `summaryOnly: true`.",
+        ),
     },
     async (args) => {
       try {
@@ -349,6 +359,7 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
             offset: args.offset as number | undefined,
             sectionOffset: args.sectionOffset as number | undefined,
             sectionLimit: args.sectionLimit as number | undefined,
+            entityView: args.entityView as EntityView | undefined,
           })) satisfies MCPReleaseDiff,
         );
       } catch (err) {

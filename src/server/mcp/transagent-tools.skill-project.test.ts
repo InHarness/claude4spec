@@ -57,7 +57,7 @@ describe('transagent-tools in a `skill` project (2.1.77) and a Codebase project 
       model: 'claude-opus-5' as never,
       architectureConfig: {},
       takeToolUseId: async () => 'tu_1',
-      runTurn: async (_input: AgentTurnInput) => {
+      runTurn: async (_deps: AgentTurnDeps, _input: AgentTurnInput) => {
         childTurns += 1;
         return { answer: 'done' } as never;
       },
@@ -73,8 +73,9 @@ describe('transagent-tools in a `skill` project (2.1.77) and a Codebase project 
       hasPages: caps.has('pages'),
     });
 
+  // 2.1.193 (M46 `tr4nchld`): the delegated threads — top-level rows with a delegation marker.
   const childRows = () =>
-    db.prepare('SELECT id FROM chat_thread WHERE parent_thread_id = ?').all(parentThreadId) as Array<{ id: string }>;
+    db.prepare('SELECT id FROM chat_thread WHERE delegated_by IS NOT NULL').all() as Array<{ id: string }>;
 
   const codeOf = (result: unknown) =>
     (JSON.parse((result as { content: Array<{ text: string }> }).content[0]!.text) as { code: string }).code;
@@ -146,11 +147,11 @@ describe('transagent-tools in a `skill` project (2.1.77) and a Codebase project 
    * out-of-set value at the MCP boundary), so the dispatcher's own step is what
    * is observed.
    */
-  it('[entity:spawn-child-turn] refuses a contextType outside the closed branch set, or of the set but not in the project registry, before founding anything', async () => {
+  it('[entity:spawn-child-turn] refuses a contextType outside the delegation set of the project registry before founding anything', async () => {
     const refusal = async (registry: readonly string[] | undefined, contextType: string) => {
       try {
         await dispatcherFor(registry).run({
-          parentThreadId,
+          callerThreadId: parentThreadId,
           contextType,
           message: 'go',
           payload: { patchPath: 'patches/p.md' },
@@ -161,23 +162,25 @@ describe('transagent-tools in a `skill` project (2.1.77) and a Codebase project 
       return null;
     };
 
-    // The admitted set is the closed set ∩ the project registry.
+    // 2.1.193 (M46 `exchr4q9`): the admitted set is the rows of the project registry
+    // with `Wejście: zlecenie`, explicitly (`patch`) or through `domyślny`.
     expect(admittedTransagentContextTypes(contextTypesFor(specCaps))).toEqual(['chat', 'patch']);
     // 2.1.176: the skill registry is `chat` and `pages_reader` only — no `patch` row there.
     expect(admittedTransagentContextTypes(contextTypesFor(skillCaps))).toEqual(['chat']);
-    // 2.1.151: a code project admits nothing.
-    expect(admittedTransagentContextTypes(contextTypesFor(codebaseCaps))).toEqual([]);
+    // A code project admits its default value: a delegation from another project lands there.
+    expect(admittedTransagentContextTypes(contextTypesFor(codebaseCaps))).toEqual(['codebase_chat']);
     expect(admittedTransagentContextTypes(undefined)).toEqual(['chat', 'patch']);
 
-    // A registry value outside the closed set (`pages_reader`) — refused, not routed into a default branch.
+    // A registry value without `zlecenie` (`pages_reader`) — refused, not routed into a default branch.
     expect(contextTypesFor(specCaps)).toContain('pages_reader');
     expect((await refusal(contextTypesFor(specCaps), 'pages_reader'))?.code).toBe('VALIDATION');
     // `patch` of the closed set, absent from the skill registry — the same step.
     expect((await refusal(contextTypesFor(skillCaps), 'patch'))?.code).toBe('VALIDATION');
-    // `brief` is outside the closed set since 2.1.151 — refused even without a registry.
+    // `brief` is in no registry since 2.1.151 — refused even without a registry.
     expect((await refusal(undefined, 'brief'))?.code).toBe('VALIDATION');
-    // `codebase_chat` / `code_reader` — values of a code project — are not banka values.
+    // `codebase_chat` is open to delegation, but `patchPath` is not a key of its `Wątek` column.
     expect((await refusal(contextTypesFor(codebaseCaps), 'codebase_chat'))?.code).toBe('VALIDATION');
+    // `code_reader` has no `zlecenie` — refused.
     expect((await refusal(contextTypesFor(codebaseCaps), 'code_reader'))?.code).toBe('VALIDATION');
     // A value nobody declared — refused the same way.
     expect((await refusal(undefined, 'future_value'))?.code).toBe('VALIDATION');

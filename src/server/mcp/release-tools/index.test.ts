@@ -6,6 +6,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 import { createReleaseToolsServer } from './index.js';
+import { resolveEntityView } from '../../services/release-operations.js';
 import { bindProjectPerCall } from '../surface.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -295,6 +296,40 @@ describe('release_diff — INVALID_DIFF_RANGE', () => {
   });
 });
 
+/**
+ * 2.1.193 (mcp-tool `release-tools-release-diff`) — `entityView` is checked
+ * like the windows, ahead of the `summaryOnly` branch: a value outside
+ * `changes` / `full` is `VALIDATION` in either mode, before any read.
+ */
+describe('release_diff — entityView validation (2.1.193)', () => {
+  it('[ac:ac-niedozwolona-wartosc-entityview-w-rel] an unknown entityView is VALIDATION, with and without summaryOnly, before any read', async () => {
+    for (const extra of [{}, { summaryOnly: true }]) {
+      const { calls, call } = harness();
+      const res = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', entityView: 'diff', ...extra });
+      expect(res.isError, JSON.stringify(extra)).toBe(true);
+      expect(res.body.code, JSON.stringify(extra)).toBe('VALIDATION');
+      expect(calls.getReleaseDiff).toEqual([]);
+    }
+  });
+
+  it('[ac:ac-niedozwolona-wartosc-entityview-w-rel] resolveEntityView: absent is changes, the two values pass, anything else throws VALIDATION', () => {
+    expect(resolveEntityView(undefined)).toBe('changes');
+    expect(resolveEntityView('changes')).toBe('changes');
+    expect(resolveEntityView('full')).toBe('full');
+    for (const bad of ['diff', '', 'FULL', ['full'], 1, null]) {
+      expect(() => resolveEntityView(bad), JSON.stringify(bad)).toThrow(expect.objectContaining({ code: 'VALIDATION' }));
+    }
+  });
+
+  it('[ac:ac-entityview-przy-summaryonly-true-nie] a valid entityView with summaryOnly is accepted and ignored', async () => {
+    const { call } = harness();
+    const light = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', summaryOnly: true, include: ['entities'] });
+    const withView = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', summaryOnly: true, include: ['entities'], entityView: 'full' });
+    expect(withView.isError).toBe(false);
+    expect(withView.body).toEqual(light.body);
+  });
+});
+
 describe('release_diff — what the tool tells an agent about the branch', () => {
   it('documents the literal on the tool and on the parameter, since agents read only those', () => {
     const { call: _call } = harness();
@@ -306,7 +341,7 @@ describe('release_diff — what the tool tells an agent about the branch', () =>
     });
     const tool = server.tools.find((t) => t.name === 'release_diff')!;
     expect(tool.description).toContain('toReleaseName: "current"');
-    expect(tool.description).toContain('does not reproduce later');
+    expect(tool.description).toContain('not frozen');
     const to = (tool.inputSchema as Record<string, { description?: string }>).toReleaseName;
     expect(to?.description).toContain('resolved before the name lookup');
     expect(to?.description).toContain('INVALID_DIFF_RANGE');
@@ -445,7 +480,7 @@ describe('release_diff — `paths` / `roots` validation', () => {
     expect(paths?.description).toContain(
       "Each element is a page's FULL key `<rootId>/<relPath>` and addresses exactly one page file — a directory prefix is not accepted. Mutually exclusive with `roots`, and rejected when `include` does not carry 'pages'. An empty array, an element without a root prefix, an unknown root id, or a root that is not a page root is rejected.",
     );
-    expect(tool.description).toContain('{ rootId, path, op, sections, size }');
+    expect(tool.description).toContain('plus `sections` and `size` (changed-section characters) per page');
     expect(paths?.description).toContain('Exactly one element enables the section window and, in light mode, the section map.');
   });
 });
@@ -594,7 +629,7 @@ describe('release_diff — the section window (2.1.5)', () => {
     expect(schema.sectionOffset?.description).toContain('Requires exactly one element in `paths`');
     expect(schema.sectionLimit?.description).toContain('section by section');
     expect(schema.summaryOnly?.description).toContain('`sectionMap`');
-    expect(tool.description).toContain('`sectionLimit: 1` reads it section by section');
+    expect(tool.description).toContain('`sectionLimit: 1` reads section by section');
   });
 });
 
@@ -1580,9 +1615,14 @@ describe('release_diff — refused payloads, filters as pathspecs, one read pass
       // The refused sides carry the payload in the shape of the file.
       expect(legacyA.before).toEqual({ slug: 'ep-legacy-a', name: 'A', legacy: true });
       expect(legacyA.after).toEqual({ slug: 'ep-legacy-a', name: 'A 2', legacy: true });
-      // An entity the chain upgraded carries no marker and the upgraded shape.
+      // An entity the chain upgraded carries no marker and the upgraded shape —
+      // as `hunks` by default (2.1.193), as the full state with `entityView: 'full'`.
       expect(ok).not.toHaveProperty('rejected');
-      expect(ok.after).toEqual({ slug: 'ep-ok', name: 'OK 2', summary: 'upgraded' });
+      expect(ok.after).toBeUndefined();
+      expect(ok.hunks).toBeDefined();
+      const full = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'], entityView: 'full' });
+      const okFull = bySlug(full.body.entities as Row[]).find((r) => r.slug === 'ep-ok')!;
+      expect(okFull.after).toEqual({ slug: 'ep-ok', name: 'OK 2', summary: 'upgraded' });
 
       // The light map keeps the marker: same shape, same condition.
       const light = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'], summaryOnly: true });
@@ -1912,7 +1952,7 @@ describe('release_diff — refused payloads, filters as pathspecs, one read pass
     expect(schema.entityTypes?.description).toContain("only these types' entity files are read");
     expect(schema.slugs?.description).toContain('only these entity files are read');
     // 2.1.125: `current` is the working tree since the latest release, not "unassigned" work.
-    expect(tool.description).toContain('work since the latest release, committed or not');
+    expect(tool.description).toContain('diffs against the working tree (committed or not; not frozen)');
     expect(schema.toReleaseName?.description).toContain('committed and uncommitted work since the latest release');
     expect(schema.toReleaseName?.description).not.toContain('not yet assigned');
 

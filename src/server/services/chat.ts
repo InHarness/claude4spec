@@ -7,6 +7,7 @@ import type {
   ChatBackgroundTask,
   ChatContextType,
   ChatMessage,
+  ChatMessageOrigin,
   ChatMessageStatus,
   ChatPlanPosture,
   ChatRole,
@@ -21,6 +22,7 @@ import type {
   UsageStats,
 } from '../../shared/entities.js';
 import { DomainError } from './tags.js';
+import { renderDispatchPayload } from './dispatch-message.js';
 import { toIsoMs } from '../serialization/system-fields.js';
 import { BRIEF_IMPLEMENTATION_CONTEXT_TYPE } from '../../shared/implementations.js';
 import type { WorkflowRunPin, WorkflowStepPin } from '../../shared/workflow-runs.js';
@@ -57,6 +59,8 @@ interface ChatThreadRow {
   patch_path: string | null;
   parent_thread_id: string | null;
   spawned_by_tool_use_id: string | null;
+  /** M05 (`oxnbtn9p`): the delegation marker, `<workspace>/<project>/<threadId>`; no FK. */
+  delegated_by: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -74,6 +78,8 @@ interface ChatMessageRow {
   usage_json: string | null;
   context_size: number | null;
   created_at: string;
+  /** M05 (`h7z5ejrq`): `human` | `dispatch`; the column defaults to `human`. */
+  origin: string | null;
 }
 
 interface ChatSubagentTaskRow {
@@ -107,6 +113,8 @@ interface ChatQueuedMessageRow {
   annotations_json: string | null;
   current_page: string | null;
   created_at: string;
+  /** M05 (`h7z5ejrq`): `human` | `dispatch`; the column defaults to `human`. */
+  origin: string | null;
 }
 
 /** A drained queue row — carries the full enqueue context for dispatch. */
@@ -116,6 +124,30 @@ export interface QueuedMessageRecord {
   annotationsJson: string | null;
   currentPage: string | null;
   createdAt: string;
+  /** M05 (`h7z5ejrq`): `dispatch` for a dispatch message, else `human`. */
+  origin: ChatMessageOrigin;
+}
+
+/** M05 (`h7z5ejrq`, database-table `chat-dispatch-event`): `source_kind`, validated in the application. */
+export const DISPATCH_SOURCE_KINDS = ['local-run', 'remote-run'] as const;
+export type DispatchSourceKind = (typeof DISPATCH_SOURCE_KINDS)[number];
+
+/** M05 (`h7z5ejrq`): `chat_dispatch_event.delivery` — how the message entered the thread. */
+export type DispatchDelivery = 'turn' | 'queued' | 'held';
+
+/** One row of the delivery journal, as the delivery writes it. */
+export interface DispatchJournalEntry {
+  /** The caller's event key — an opaque string, unique within the thread. */
+  eventKey: string;
+  sourceKind: DispatchSourceKind;
+  sourceProjectId: string;
+  sourceRunId: string;
+  /** JSON of the content fields of the dispatch message at delivery. */
+  payloadJson: string;
+}
+
+function originOf(raw: string | null | undefined): ChatMessageOrigin {
+  return raw === 'dispatch' ? 'dispatch' : 'human';
 }
 
 /** Hard cap on pending queued messages per thread (→ 400 QUEUE_FULL). */
@@ -168,7 +200,7 @@ const THREAD_META_COLUMNS = `t.id, t.title, t.last_session_id,
         t.initial_architecture_config_json, t.current_todo_items, t.plan_mode,
         t.last_usage_json, t.last_context_size, t.plan_path,
         t.context_type, t.thread_kind, t.brief_path, t.patch_path, t.parent_thread_id,
-        t.spawned_by_tool_use_id, t.created_at, t.updated_at,
+        t.spawned_by_tool_use_id, t.delegated_by, t.created_at, t.updated_at,
         (t.initial_system_prompt IS NOT NULL) AS has_system_prompt`;
 
 export class ChatService {
@@ -259,6 +291,15 @@ export class ChatService {
       parentThreadId?: string | null;
       spawnedByToolUseId?: string | null;
       /**
+       * M05 (`nue74ncb`, `oxnbtn9p`, `chat_thread.delegated_by`): the delegation
+       * marker — `<workspace>/<project>/<threadId>` of the calling thread, in this
+       * or another project. The founded row is a delegated thread: top-level,
+       * `agent`, no consultation, no step pin. Written once, here, and never
+       * changed; reached only through the server function "open thread and run
+       * turn" — no route passes it. Absent ⇒ NULL.
+       */
+      delegatedBy?: string | null;
+      /**
        * 0.2.30: plan-mode posture, written AT INSERT (never inherited from a
        * parent thread) — `runTransagent({ planMode })` reaches the column
        * through here. Absent ⇒ false, exactly like a hand-created thread.
@@ -310,6 +351,7 @@ export class ChatService {
     const patchPath = opts.patchPath ?? null;
     const parentThreadId = opts.parentThreadId ?? null;
     const spawnedByToolUseId = opts.spawnedByToolUseId ?? null;
+    const delegatedBy = opts.delegatedBy ?? null;
     const planMode = opts.planMode ?? false;
     const planPath = opts.planPath ?? null;
     const consultation = opts.consultation === true;
@@ -328,6 +370,7 @@ export class ChatService {
         consultation,
         parentThreadId,
         spawnedByToolUseId,
+        delegatedBy,
         workflowStepPin,
         workflowRunPin,
       },
@@ -359,8 +402,8 @@ export class ChatService {
     if (workflowStepPin) assertWorkflowStepPin(workflowStepPin);
     this.db
       .prepare(
-        `INSERT INTO chat_thread (id, title, thread_kind, context_type, brief_path, patch_path, parent_thread_id, spawned_by_tool_use_id, plan_mode, plan_path, consultation, workflow_step_pin, workflow_run_pin)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO chat_thread (id, title, thread_kind, context_type, brief_path, patch_path, parent_thread_id, spawned_by_tool_use_id, delegated_by, plan_mode, plan_path, consultation, workflow_step_pin, workflow_run_pin)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -371,6 +414,7 @@ export class ChatService {
         patchPath,
         parentThreadId,
         spawnedByToolUseId,
+        delegatedBy,
         planMode ? 1 : 0,
         planPath,
         consultation ? 1 : 0,
@@ -414,6 +458,11 @@ export class ChatService {
    * threads are deliberately heterogeneous (`binding.mode: 'attach'`, any
    * thread kind can carry a `plan_path`), which is why the DTO carries
    * `contextType`/`planMode` per row.
+   *
+   * 2.1.193 (M36 endpoint `get-api-artifacts-kind-path-threads`, M05
+   * `vxt6l2bs`): workflow sub-threads stay off the list; a delegated thread
+   * pinned to the artifact (`delegated_by` set, no parent) is top-level and
+   * stands on it like any conversation.
    */
   listThreadsByArtifact(opts: {
     threadColumn: ArtifactThreadColumn;
@@ -967,29 +1016,262 @@ export class ChatService {
     toolId: string | null = null,
     subagentTaskId: string | null = null,
     planMode = false,
-    status: ChatMessageStatus = 'complete'
+    status: ChatMessageStatus = 'complete',
+    origin: ChatMessageOrigin = 'human',
   ): ChatMessage {
     if (!isChatRole(role)) throw new DomainError('INTERNAL', `unknown chat_message role '${String(role)}'`);
-    const tx = this.db.transaction(() => {
-      const info = this.db
-        .prepare(
-          `INSERT INTO chat_message (thread_id, role, content, tool_name, tool_id, subagent_task_id, plan_mode, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(threadId, role, content, toolName, toolId, subagentTaskId, planMode ? 1 : 0, status);
-      this.db
-        .prepare(`UPDATE chat_thread SET updated_at = datetime('now') WHERE id = ?`)
-        .run(threadId);
-      const row = this.db
-        .prepare(`SELECT * FROM chat_message WHERE id = ?`)
-        .get(info.lastInsertRowid) as ChatMessageRow;
-      return this.hydrateMessage(row);
-    });
+    const tx = this.db.transaction(() =>
+      this.insertMessageRow(threadId, role, content, toolName, toolId, subagentTaskId, planMode, status, origin),
+    );
     const message = tx();
     // M05 (`h0bp59vl`, `arz8g6uj`): a new message bumps `updated_at`; the row's
     // place on the list (its listing moment) does not move until the turn settles.
     this.announceThread(threadId, 'updated');
     return message;
+  }
+
+  /**
+   * The insert behind {@link addMessage}, without a transaction of its own, so a
+   * caller can join it with another write. M05 (`h7z5ejrq`): `origin` is kept
+   * only on a `user` row — rows of other roles always carry `human`.
+   */
+  private insertMessageRow(
+    threadId: string,
+    role: ChatRole,
+    content: string,
+    toolName: string | null,
+    toolId: string | null,
+    subagentTaskId: string | null,
+    planMode: boolean,
+    status: ChatMessageStatus,
+    origin: ChatMessageOrigin,
+  ): ChatMessage {
+    const rowOrigin: ChatMessageOrigin = role === 'user' && origin === 'dispatch' ? 'dispatch' : 'human';
+    const info = this.db
+      .prepare(
+        `INSERT INTO chat_message (thread_id, role, content, tool_name, tool_id, subagent_task_id, plan_mode, status, origin)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(threadId, role, content, toolName, toolId, subagentTaskId, planMode ? 1 : 0, status, rowOrigin);
+    this.db
+      .prepare(`UPDATE chat_thread SET updated_at = datetime('now') WHERE id = ?`)
+      .run(threadId);
+    const row = this.db
+      .prepare(`SELECT * FROM chat_message WHERE id = ?`)
+      .get(info.lastInsertRowid) as ChatMessageRow;
+    return this.hydrateMessage(row);
+  }
+
+  // --- M05: dispatch message delivery journal (`h7z5ejrq`, `8yf0ktv2`) -------
+
+  /** Whether the event key was already delivered or held in the thread. */
+  hasDispatchEvent(threadId: string, eventKey: string): boolean {
+    return (
+      this.db
+        .prepare(`SELECT 1 FROM chat_dispatch_event WHERE thread_id = ? AND event_key = ?`)
+        .get(threadId, eventKey) !== undefined
+    );
+  }
+
+  private insertDispatchEvent(
+    threadId: string,
+    entry: DispatchJournalEntry,
+    delivery: DispatchDelivery,
+  ): void {
+    if (!(DISPATCH_SOURCE_KINDS as readonly string[]).includes(entry.sourceKind)) {
+      throw new DomainError('VALIDATION', `source_kind must be one of ${DISPATCH_SOURCE_KINDS.join(' | ')}`);
+    }
+    this.db
+      .prepare(
+        `INSERT INTO chat_dispatch_event
+           (thread_id, event_key, source_kind, source_project_id, source_run_id, payload_json, delivery, delivered_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        threadId,
+        entry.eventKey,
+        entry.sourceKind,
+        entry.sourceProjectId,
+        entry.sourceRunId,
+        entry.payloadJson,
+        delivery,
+        delivery === 'held' ? null : this.now().toISOString(),
+      );
+  }
+
+  /**
+   * M05 (`c82l2zuv`): the wake counter — how many turns the thread started (or
+   * will start) from a dispatch message since the last message of a person.
+   * It has no record of its own: it counts the `user` rows of origin `dispatch`
+   * after the last `user` row of origin `human`, plus at most one for the
+   * dispatch entries still waiting in the queue: the queue is drained after the
+   * running turn as one merged continuation — one `user` row, one turn — so
+   * however many dispatch entries wait there, together they start one turn.
+   */
+  countWakeTurns(threadId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT
+           (SELECT COUNT(*) FROM chat_message
+             WHERE thread_id = @t AND role = 'user' AND origin = 'dispatch'
+               AND id > COALESCE(
+                 (SELECT MAX(id) FROM chat_message WHERE thread_id = @t AND role = 'user' AND origin = 'human'), 0))
+         + (EXISTS (SELECT 1 FROM chat_queued_message WHERE thread_id = @t AND origin = 'dispatch')) AS n`,
+      )
+      .get({ t: threadId }) as { n: number };
+    return row.n;
+  }
+
+  /**
+   * M05 (`8yf0ktv2`, "Wątek bez trwającej tury"): the `user` row of origin
+   * `dispatch` and the journal row (`turn`) in one transaction. `null` when the
+   * event key is already in the thread's journal — nothing is written.
+   */
+  recordDispatchTurnMessage(
+    threadId: string,
+    text: string,
+    planMode: boolean,
+    entry: DispatchJournalEntry,
+  ): ChatMessage | null {
+    const message = this.db.transaction(() => {
+      if (this.hasDispatchEvent(threadId, entry.eventKey)) return null;
+      this.insertDispatchEvent(threadId, entry, 'turn');
+      return this.insertMessageRow(
+        threadId,
+        'user',
+        JSON.stringify({ text }),
+        null,
+        null,
+        null,
+        planMode,
+        'complete',
+        'dispatch',
+      );
+    })();
+    if (message) this.announceThread(threadId, 'updated');
+    return message;
+  }
+
+  /**
+   * M05 (`8yf0ktv2`, "Wątek z trwającą turą"): the queue entry of origin
+   * `dispatch` and the journal row (`queued`) in one transaction. `null` on a
+   * repeated event key.
+   */
+  recordDispatchQueued(threadId: string, text: string, entry: DispatchJournalEntry): QueuedMessage | null {
+    return this.db.transaction(() => {
+      if (this.hasDispatchEvent(threadId, entry.eventKey)) return null;
+      this.insertDispatchEvent(threadId, entry, 'queued');
+      return this.enqueueQueued(threadId, text, null, null, 'dispatch');
+    })();
+  }
+
+  /**
+   * M05 (`c82l2zuv`): after the wake limit the message waits — a journal row
+   * `held` with no delivery moment, and a `warning` row in the thread, in one
+   * transaction. Starts no turn. `false` on a repeated event key. The caller
+   * marks the thread unread.
+   */
+  recordDispatchHeld(threadId: string, entry: DispatchJournalEntry, warning: string): boolean {
+    const held = this.db.transaction(() => {
+      if (this.hasDispatchEvent(threadId, entry.eventKey)) return false;
+      this.insertDispatchEvent(threadId, entry, 'held');
+      this.insertMessageRow(
+        threadId,
+        'warning',
+        JSON.stringify({ message: warning }),
+        null,
+        null,
+        null,
+        false,
+        'complete',
+        'human',
+      );
+      return true;
+    })();
+    if (held) this.announceThread(threadId, 'updated');
+    return held;
+  }
+
+  /**
+   * M05 (`c82l2zuv`): the held dispatch messages of the thread, oldest first,
+   * as their journal payloads — taken by the next turn of a person, which
+   * appends them. Each taken row gets its delivery moment.
+   */
+  takeHeldDispatches(threadId: string): string[] {
+    return this.db.transaction(() => {
+      const rows = this.db
+        .prepare(
+          `SELECT id, payload_json FROM chat_dispatch_event
+            WHERE thread_id = ? AND delivery = 'held' AND delivered_at IS NULL
+            ORDER BY id ASC`,
+        )
+        .all(threadId) as Array<{ id: number; payload_json: string }>;
+      if (rows.length > 0) {
+        const at = this.now().toISOString();
+        const mark = this.db.prepare(`UPDATE chat_dispatch_event SET delivered_at = ? WHERE id = ?`);
+        for (const r of rows) mark.run(at, r.id);
+      }
+      return rows.map((r) => r.payload_json);
+    })();
+  }
+
+  /**
+   * M05 (`c82l2zuv`, `h7z5ejrq`): the `user` row of a turn, in one transaction
+   * with taking the held dispatch messages. A row of origin `human` carries a
+   * person's message, so it takes the held messages (marks them delivered) and
+   * appends their rendered text to `text`; a row of origin `dispatch` takes
+   * nothing. Either both writes land or neither does — a held message is never
+   * marked delivered without the row that carries it. Returns the row and the
+   * text it carries (the agent's prompt).
+   */
+  addUserMessageTakingHeld(
+    threadId: string,
+    text: string,
+    annotations: unknown,
+    planMode: boolean,
+    origin: ChatMessageOrigin = 'human',
+  ): { message: ChatMessage; text: string } {
+    const result = this.db.transaction(() => {
+      const held = origin === 'human' ? this.takeHeldDispatches(threadId).map(renderDispatchPayload) : [];
+      const fullText = held.length > 0 ? [text, ...held].join('\n\n---\n\n') : text;
+      const message = this.insertMessageRow(
+        threadId,
+        'user',
+        JSON.stringify(annotations === undefined ? { text: fullText } : { text: fullText, annotations }),
+        null,
+        null,
+        null,
+        planMode,
+        'complete',
+        origin,
+      );
+      return { message, text: fullText };
+    })();
+    // As in addMessage: a new message bumps `updated_at` only.
+    this.announceThread(threadId, 'updated');
+    return result;
+  }
+
+  /**
+   * M05 (`8yf0ktv2`): the wake turn was refused before it started, while
+   * another turn runs in the thread — the message moves from the history to
+   * the queue of that turn: its `user` row goes, the journal row becomes
+   * `queued`, and a queue entry of origin `dispatch` is added, in one
+   * transaction. `null` when the row is no longer there.
+   */
+  requeueDispatchTurnMessage(threadId: string, messageId: number, eventKey: string, text: string): QueuedMessage | null {
+    const queued = this.db.transaction(() => {
+      const gone = this.db
+        .prepare(`DELETE FROM chat_message WHERE id = ? AND thread_id = ? AND role = 'user' AND origin = 'dispatch'`)
+        .run(messageId, threadId);
+      if (gone.changes === 0) return null;
+      this.db
+        .prepare(`UPDATE chat_dispatch_event SET delivery = 'queued' WHERE thread_id = ? AND event_key = ?`)
+        .run(threadId, eventKey);
+      return this.enqueueQueued(threadId, text, null, null, 'dispatch');
+    })();
+    if (queued) this.announceThread(threadId, 'updated');
+    return queued;
   }
 
   startSubagentTask(
@@ -1433,17 +1715,18 @@ export class ChatService {
     prompt: string,
     annotationsJson: string | null = null,
     currentPage: string | null = null,
+    origin: ChatMessageOrigin = 'human',
   ): QueuedMessage {
     const info = this.db
       .prepare(
-        `INSERT INTO chat_queued_message (thread_id, position, prompt, annotations_json, current_page)
+        `INSERT INTO chat_queued_message (thread_id, position, prompt, annotations_json, current_page, origin)
          VALUES (
            ?,
            (SELECT COALESCE(MAX(position), -1) + 1 FROM chat_queued_message WHERE thread_id = ?),
-           ?, ?, ?
+           ?, ?, ?, ?
          )`,
       )
-      .run(threadId, threadId, prompt, annotationsJson, currentPage);
+      .run(threadId, threadId, prompt, annotationsJson, currentPage, originOf(origin));
     const row = this.db
       .prepare(`SELECT * FROM chat_queued_message WHERE id = ?`)
       .get(info.lastInsertRowid) as ChatQueuedMessageRow;
@@ -1489,6 +1772,7 @@ export class ChatService {
       annotationsJson: r.annotations_json,
       currentPage: r.current_page,
       createdAt: r.created_at,
+      origin: originOf(r.origin),
     }));
   }
 
@@ -1551,6 +1835,7 @@ export class ChatService {
       patchPath: row.patch_path,
       parentThreadId: row.parent_thread_id ?? null,
       spawnedByToolUseId: row.spawned_by_tool_use_id ?? null,
+      delegatedBy: workflow ? null : (row.delegated_by ?? null),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -1570,6 +1855,7 @@ export class ChatService {
       usage: parseUsage(row.usage_json),
       contextSize: row.context_size ?? null,
       createdAt: row.created_at,
+      origin: originOf(row.origin),
     };
   }
 
@@ -1666,6 +1952,8 @@ export interface ThreadKindFields {
   consultation: boolean;
   parentThreadId: string | null;
   spawnedByToolUseId: string | null;
+  /** M05 (`oxnbtn9p`): the delegation marker; absent in a test fixture ⇒ none. */
+  delegatedBy?: string | null;
   workflowStepPin: WorkflowStepPin | null;
   workflowRunPin: WorkflowRunPin | null;
 }
@@ -1694,6 +1982,27 @@ export function assertThreadKindInvariants(f: ThreadKindFields, parentKind: Thre
     throw new DomainError('VALIDATION', `thread_kind must be one of ${THREAD_KINDS.join(' | ')}`);
   }
   const isWorkflow = f.threadKind === 'workflow';
+  // M05 (`oxnbtn9p`): a delegated thread is a top-level `agent` thread — no
+  // parent, no retired banka marker, no step pin, no consultation.
+  const delegatedBy = f.delegatedBy ?? null;
+  if (delegatedBy !== null) {
+    assertDelegationMarker(delegatedBy);
+    if (isWorkflow) {
+      throw new DomainError('VALIDATION', "a thread_kind='workflow' thread has no delegated_by");
+    }
+    if (f.parentThreadId !== null) {
+      throw new DomainError('VALIDATION', 'a delegated thread (delegated_by) has no parent_thread_id');
+    }
+    if (f.spawnedByToolUseId !== null) {
+      throw new DomainError('VALIDATION', 'a delegated thread (delegated_by) has no spawned_by_tool_use_id');
+    }
+    if (f.workflowStepPin !== null) {
+      throw new DomainError('VALIDATION', 'a delegated thread (delegated_by) has no workflow_step_pin');
+    }
+    if (f.consultation) {
+      throw new DomainError('VALIDATION', 'a delegated thread (delegated_by) is not a consultation thread');
+    }
+  }
   if ((f.contextType === null) !== isWorkflow) {
     throw new DomainError('VALIDATION', "context_type is NULL if and only if thread_kind='workflow'");
   }
@@ -1740,6 +2049,17 @@ export function assertThreadKindInvariants(f: ThreadKindFields, parentKind: Thre
       'VALIDATION',
       "a workflow sub-thread (workflow_step_pin) is a child of a thread_kind='workflow' thread",
     );
+  }
+}
+
+/**
+ * M05 (`oxnbtn9p`): the shape of a delegation marker — `<workspace>/<project>/<threadId>`,
+ * three non-empty segments, the same text whether the caller lies in this
+ * project or another one.
+ */
+export function assertDelegationMarker(marker: string): void {
+  if (typeof marker !== 'string' || !/^[^/]+\/[^/]+\/[^/]+$/.test(marker)) {
+    throw new DomainError('VALIDATION', 'delegated_by must be <workspace>/<project>/<threadId> of the calling thread');
   }
 }
 

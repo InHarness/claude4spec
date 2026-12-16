@@ -30,6 +30,7 @@ const RELEASE_PARAMS = new Set([
   'offset',
   'sectionOffset',
   'sectionLimit',
+  'entityView',
 ]);
 
 /** Lists given by repeating the flag rather than by commas. */

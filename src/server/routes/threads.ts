@@ -6,6 +6,7 @@ import { readConfig } from '../config.js';
 import {
   runAgentTurn,
   AgentTurnError,
+  stopThreadTurn,
   type AgentTurnDeps,
 } from './agent-turn.js';
 import { checkResumeConfigLock, isSessionInFlight } from './resume-lock.js';
@@ -365,7 +366,15 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
 
   router.delete('/:id', (req, res, next) => {
     try {
-      res.json({ data: chat.deleteThread(req.params.id) });
+      // 2.1.193 (`ac-usuniecie-watku-wolajacego-w-trakcie`): a turn running in
+      // the deleted thread is stopped like a conscious abort — its pending
+      // questions are cancelled, the abort reaches the turn it delegated through
+      // the caller's signal (M46 `hpts6yqk`) and its queue is cleared — BEFORE
+      // the row goes, so a failing delete still stops the turn and no queued
+      // message is dispatched into a thread that no longer exists.
+      stopThreadTurn(activeAdapters, deps.pendingInputs, chat, req.params.id);
+      const data = chat.deleteThread(req.params.id);
+      res.json({ data });
     } catch (err) {
       next(err);
     }

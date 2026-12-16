@@ -99,6 +99,8 @@ describe('chat_thread without implementation_pin (2.1.115)', () => {
       '073_chat_thread_code_reader_to_codebase_chat',
       '074_chat_thread_listed_at_index',
       '075_chat_thread_ask_to_pages_reader',
+      '076_chat_thread_delegated_by',
+      '077_chat_dispatch_event',
     ]);
 
     expect(column(db, 'implementation_pin')).toBeUndefined();

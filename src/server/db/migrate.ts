@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CODE_MIGRATIONS } from './code-migrations.js';
+import { CODE_MIGRATIONS, type MigrationContext } from './code-migrations.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -28,7 +28,13 @@ const BASELINE_VERSION = '000_baseline';
  * same rule.
  */
 
-export function runMigrations(db: Database.Database): string[] {
+/**
+ * @param ctx the workspace and project of the slot database, for a data step
+ *   that writes an address of this project (076). Absent on databases opened
+ *   without an identity (tooling, tests); such a step refuses when it has rows
+ *   to migrate.
+ */
+export function runMigrations(db: Database.Database, ctx: MigrationContext | null = null): string[] {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version TEXT PRIMARY KEY,
@@ -89,7 +95,7 @@ export function runMigrations(db: Database.Database): string[] {
         db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf-8'));
         // A data step SQL cannot express (e.g. one that needs the M05 keyring)
         // runs right after its file, inside the same transaction.
-        CODE_MIGRATIONS[version]?.(db);
+        CODE_MIGRATIONS[version]?.(db, ctx);
         record.run(version);
         newlyApplied.push(version);
       }

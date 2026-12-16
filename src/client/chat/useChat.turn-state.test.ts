@@ -29,8 +29,11 @@ import {
   BACKGROUND_TASK_TOOL_NAME,
   USER_INPUT_TOOL_NAME,
   holdEndingLabel,
+  liveTurnStartOrigin,
+  applyLiveUserOrigins,
   type UseChatOptions,
 } from './useChat.js';
+import { RunUpdateBar } from './RunUpdateBar.js';
 import { BlockRenderer } from './BlockRenderer.js';
 import { CurrentTodoList } from './CurrentTodoList.js';
 import { UserInputRequestCard } from './UserInputRequestCard.js';
@@ -86,6 +89,7 @@ function detail(over: Partial<ChatThreadDetail> = {}): ChatThreadDetail {
     patchPath: null,
     parentThreadId: null,
     spawnedByToolUseId: null,
+    delegatedBy: null,
     createdAt: '2026-10-27T10:00:00.000Z',
     updatedAt: '2026-10-27T10:00:00.000Z',
     messages: [],
@@ -817,5 +821,120 @@ describe('reconstruction after a reload', () => {
     const abortCall = calls.find((c) => c.url === CHAT_ENDPOINTS.abort);
     expect(JSON.parse(String(abortCall?.init?.body))).toEqual({ requestId: 'r1' });
     expect(hook.isStreaming).toBe(false);
+  });
+});
+
+// --- dispatch message delivered live (M53 `yekka16t`, `gen9181n`) -----------
+
+describe('a dispatch message reaching the open thread live', () => {
+  const RUN_UPDATE = 'Run update: run-7 of plan-execution is waiting for an answer.';
+
+  /** The user rows drawn the way `<ChatOverlay />` draws them: origin `dispatch` → the Run update bar. */
+  function renderWithOrigins() {
+    let userIdx = 0;
+    act(() =>
+      viewRoot.render(
+        createElement(
+          'div',
+          null,
+          hook.messages.map((msg) => {
+            if (msg.role !== 'user') return createElement('div', { key: msg.id, 'data-msg': msg.role }, textOf(msg));
+            const idx = userIdx++;
+            return hook.userOrigins[idx] === 'dispatch'
+              ? createElement('div', { key: msg.id }, createElement(RunUpdateBar, { text: textOf(msg) }))
+              : createElement('div', { key: msg.id, 'data-msg': 'user' }, textOf(msg));
+          }),
+        ),
+      ),
+    );
+    return view;
+  }
+
+  it('[ac:ac-wiadomosc-zlecenia-renderuje-sie-belk] a merged turn_start of origin dispatch renders the Run update bar at once, without reloading the history', async () => {
+    const turn = sse();
+    routes[CHAT_ENDPOINTS.chat] = () => stream(turn);
+    await mount(baseOpts());
+    await send('start the plan run');
+    // A message sent in this tab is `human`.
+    expect(hook.userOrigins).toEqual(['human']);
+    await emit(turn, 'connected', { requestId: 'r1', threadId: 't1' });
+    await emit(turn, 'turn_start', turnStart('start the plan run', { userMessageId: 'u1', assistantMessageId: 'a1' }));
+    await emit(turn, 'text_delta', { text: 'Started run-7.', isSubagent: false });
+    await emit(turn, 'result', { output: 'Started run-7.', usage: { inputTokens: 1, outputTokens: 1 }, contextSize: 2 });
+    const historyReads = calls.filter((c) => c.url === '/api/threads/t1').length;
+
+    // The run update queued while the turn ran comes back as a merged dispatch.
+    await emit(turn, 'turn_start', {
+      ...turnStart(RUN_UPDATE, { userMessageId: 'u2', assistantMessageId: 'a2' }),
+      origin: 'dispatch',
+    });
+    // A continuation inherits `origin` but reuses the ids: it opens no row.
+    await emit(turn, 'turn_start', {
+      ...turnStart(RUN_UPDATE, { userMessageId: 'u2', assistantMessageId: 'a2' }),
+      origin: 'dispatch',
+    });
+    await emit(turn, 'text_delta', { text: 'The run waits for your answer.', isSubagent: false });
+
+    const users = hook.messages.filter((m) => m.role === 'user').map(textOf);
+    const dispatchIdx = users.indexOf(RUN_UPDATE);
+    expect(dispatchIdx).toBeGreaterThan(-1);
+    expect(hook.userOrigins[dispatchIdx]).toBe('dispatch');
+    expect(hook.userOrigins[users.indexOf('start the plan run')]).toBe('human');
+    // No reload of the history was needed for it.
+    expect(calls.filter((c) => c.url === '/api/threads/t1').length).toBe(historyReads);
+
+    const shown = renderWithOrigins();
+    const bars = shown.querySelectorAll('[data-run-update-bar]');
+    expect(bars).toHaveLength(1);
+    expect(shown.querySelector('[data-msg="user"]')?.textContent).toBe('start the plan run');
+  });
+
+  it('[ac:ac-wiadomosc-zlecenia-renderuje-sie-belk] the first turn_start of a wake turn (not merged) with origin dispatch renders the Run update bar for a joining tab, without reloading the history', async () => {
+    const join = sse();
+    routes['/api/threads/t1'] = () =>
+      json({
+        data: detail({
+          isLive: true,
+          messages: [
+            row('user', { text: 'start the plan run' }),
+            row('assistant', { text: 'Started run-7.' }),
+            // The wake turn's row, written by the delivery before the turn started.
+            row('user', { text: RUN_UPDATE }, { origin: 'dispatch' } as Partial<ChatMessage>),
+          ],
+        }),
+      });
+    routes[CHAT_ENDPOINTS.streamByThread('t1')] = () => stream(join);
+    await mount(baseOpts({ threadId: 't1' }));
+    const historyReads = calls.filter((c) => c.url === '/api/threads/t1').length;
+
+    await emit(join, 'connected', { requestId: 'r1', threadId: 't1' });
+    // The wake turn's own turn_start (replayed to the joiner): fresh ids, origin dispatch.
+    await emit(join, 'turn_start', {
+      ...turnStart(RUN_UPDATE, { userMessageId: 'w1', assistantMessageId: 'wa1' }),
+      origin: 'dispatch',
+    });
+    await emit(join, 'text_delta', { text: 'The run waits for your answer.', isSubagent: false });
+
+    const users = hook.messages.filter((m) => m.role === 'user').map(textOf);
+    expect(users).toEqual(['start the plan run', RUN_UPDATE]);
+    expect(hook.userOrigins).toEqual(['human', 'dispatch']);
+    expect(calls.filter((c) => c.url === '/api/threads/t1').length).toBe(historyReads);
+
+    const shown = renderWithOrigins();
+    expect(shown.querySelectorAll('[data-run-update-bar]')).toHaveLength(1);
+    expect(shown.querySelector('[data-msg="user"]')?.textContent).toBe('start the plan run');
+  });
+
+  it('[ac:ac-wiadomosc-zlecenia-renderuje-sie-belk] liveTurnStartOrigin and applyLiveUserOrigins: a new row takes its origin at its index, a continuation none', () => {
+    expect(liveTurnStartOrigin({ type: 'turn_start', userMessageId: 'u2', origin: 'dispatch' }, 'u1')).toBe('dispatch');
+    // The first turn_start of a wake turn: no turn seen before it.
+    expect(liveTurnStartOrigin({ type: 'turn_start', userMessageId: 'w1', origin: 'dispatch' }, null)).toBe('dispatch');
+    expect(liveTurnStartOrigin({ type: 'turn_start', userMessageId: 'u2', origin: 'dispatch' }, 'u2')).toBeNull();
+    expect(liveTurnStartOrigin({ type: 'turn_start', userMessageId: 'u3' }, 'u2')).toBeNull();
+    expect(liveTurnStartOrigin({ type: 'text_delta', origin: 'dispatch' }, null)).toBeNull();
+    expect(applyLiveUserOrigins(['human'], 2, ['dispatch'])).toEqual(['human', 'dispatch']);
+    expect(applyLiveUserOrigins([], 3, ['dispatch'])).toEqual(['human', 'human', 'dispatch']);
+    // A joiner whose history already counted the row writes the same value again.
+    expect(applyLiveUserOrigins(['human', 'dispatch'], 2, ['dispatch'])).toEqual(['human', 'dispatch']);
   });
 });

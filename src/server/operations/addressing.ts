@@ -72,8 +72,21 @@ export const OWNER_THREAD_ISOLATION: Readonly<Partial<Record<ArtifactKind, strin
    * swojego wątku", and pinning is the user's act alone. With an optional
    * `path` an agent could deliberately read or change another thread's plan, so
    * the internal plan tools carry NO `path` at all (`plan-tools.ts`).
+   *
+   * 2.1.193 — this entry is also M10's value „tak” for the fifth position of
+   * the artifact read family, thread isolation (M36 `9p8nltkf`, L3
+   * `vdf5esgb`): in `internal` a thread reaches only the plan bound to its work
+   * (M36 `pfinrsol`), so no internal plan read takes `path` or `project`.
    */
   plan: 'M10 m10mcp00 — a thread sees only the plan pinned to it; pinning is the user\'s act alone',
+  /**
+   * 2.1.193 — M23 `m23mcp01`: „Izolacja wątku: tak”. A `patch` thread is by
+   * construction closed on one patch, so neither `get_patch` nor
+   * `mark_patch_applied` takes `path` in `internal`: the address is closed over
+   * from `chat_thread.patch_path`, and no patch operation there can point at a
+   * patch other than the pinned one. `rest` has no thread and keeps `path`.
+   */
+  patch: 'M23 m23mcp01 — a patch thread sees only the patch it is pinned to',
 };
 
 /** Does the owner of this kind declare thread isolation? */

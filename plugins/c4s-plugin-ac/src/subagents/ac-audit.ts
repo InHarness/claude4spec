@@ -79,7 +79,7 @@ Lista werdyktów. Każdy werdykt niesie:
 - jedno zdanie, na czym polega defekt, z fragmentem \`title\`, który go pokazuje.
 
 Zakres bez defektów to pusta lista, powiedziana wprost — nie akapit o tym, że wszystko wygląda dobrze.`,
-  /** Explicit, though the omission would mean the same thing. */
+  /** Explicit, though the omission would mean the same thing (M45 `uomqh1pu`). */
   contextTypes: ['chat'],
   /**
    * A SELECTION over the host's delegable set, not a grant. Five generic reads: the tag

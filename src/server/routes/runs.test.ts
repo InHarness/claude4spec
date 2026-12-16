@@ -7,6 +7,8 @@ import { RUN_READ_ERROR_CODES, RUN_UNKNOWN_MESSAGE } from '../runs/run-read.js';
 import { RUN_REQUEST_KEYS } from '../runs/run-request.js';
 import { RUN_ID_PATTERN } from '../runs/run-id.js';
 import { pluginTrustExportOf } from '../workspace/trust-transfer.js';
+import { parseArgs } from '../../bin/c4s/args.js';
+import { runRemoteBody } from '../../bin/c4s/commands/run-remote.js';
 import { deadUrl, git, host, makeRunRemoteFixture, RunsApiStub, write, type RunRemoteFixture } from '../../../tests/helpers/run-remote-fixture.js';
 
 /**
@@ -95,17 +97,15 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     expect(stub.requests[0]!.body.command).toContain('--new');
   });
 
-  it('[ac:ac-post-api-runs-z-polem-wejscia-innym-n] [entity:remote-run-request] a field outside the DTO (planPath, briefPath, specProjectId, prompt, fromRunId, instruction), `agent` or `projectId` ends with 400 INVALID_ARGS — no push, no row, no PUT', async () => {
+  it('[ac:ac-post-api-runs-z-polem-wejscia-innym-n] [entity:remote-run-request] a field outside the DTO (planPath, briefPath, specProjectId, prompt), `agent` or `projectId` ends with 400 INVALID_ARGS — no push, no row, no PUT', async () => {
     const before = await fx.upstreamTip();
     for (const extra of [
       { planPath: 'p1.md' },
       { briefPath: 'b1.md' },
       { specProjectId: 'spec' },
       { prompt: 'x' },
-      { fromRunId: '01jb3k9x7q2m4n5p6r8s0t1v2w' },
       { agent: 'brief-implementation' },
       { projectId: 'app' },
-      { instruction: 'x' },
     ]) {
       const res = await post({ ...BRIEF, ...extra });
       expect(res.status, JSON.stringify(extra)).toBe(400);
@@ -171,24 +171,70 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[ac:ac-post-api-runs-z-polem-fromrunid-koncz] [entity:post-api-runs] a body with `fromRunId` (a continuation) ends with 400 INVALID_ARGS — the route takes only a first order', async () => {
+  it('[entity:post-api-runs] [entity:remote-run-request] 2.1.193: `fromRunId` together with a field of a first order (`workflow`, `artifact`, `settings`, `new`) and `instruction` without `fromRunId` end with 400 INVALID_ARGS — no new row, no new PUT', async () => {
     const first = await post(BRIEF);
     expect(first.status).toBe(201);
     const parent = (first.body as { data: { runId: string } }).data.runId;
-    const res = await post({ ...BRIEF, fromRunId: parent });
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('INVALID_ARGS');
-    expect(res.body.error.message).toContain('`fromRunId`');
+    for (const extra of [
+      { workflow: 'brief-implementation' },
+      { artifact: 'b1.md' },
+      { settings: { maxRounds: '3' } },
+      { new: true },
+      { workflow: 'brief-implementation', artifact: 'b1.md' },
+    ]) {
+      const res = await post({ fromRunId: parent, ...extra });
+      expect(res.status, JSON.stringify(extra)).toBe(400);
+      expect(res.body.error.code, JSON.stringify(extra)).toBe('INVALID_ARGS');
+      expect(res.body.error.message).toContain('`fromRunId`');
+    }
+    for (const body of [{ ...BRIEF, instruction: 'x' }, { instruction: 'x' }]) {
+      const res = await post(body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(res.body.error.code, JSON.stringify(body)).toBe('INVALID_ARGS');
+      expect(res.body.error.message).toContain('`instruction`');
+    }
+    for (const fromRunId of ['', 7]) {
+      const res = await post({ fromRunId });
+      expect(res.status, JSON.stringify(fromRunId)).toBe(400);
+      expect(res.body.error.code).toBe('INVALID_ARGS');
+    }
     // Only the first order reached the host and the registry.
     expect(stub.requests).toHaveLength(1);
     expect(fx.rows()).toHaveLength(1);
+  });
+
+  it('[ac:ac-pierwsze-zlecenie-z-kanalu-rest-bez-h] [entity:post-api-runs] a first order without `host`, with one connected host with `runs`, orders the Remote Run on that host', async () => {
+    const res = await post({ workflow: 'brief-implementation', artifact: 'b1.md' });
+    expect(res.status).toBe(201);
+    expect(res.body.data.host).toEqual({ id: 'a', name: 'name-a' });
+    expect(stub.requests).toHaveLength(1);
+    expect(fx.rows()).toEqual([{ run_id: res.body.data.runId, host_id: 'h_a' }]);
+  });
+
+  it('[entity:post-api-runs] a first order without `host` and with several hosts to choose from ends with 400 RUN_HOST_REQUIRED; with none, 409 RUN_NO_HOST', async () => {
+    const other = new RunsApiStub();
+    try {
+      fx.hosts.push(host('b', await other.listen()));
+      const several = await post({ workflow: 'brief-implementation', artifact: 'b1.md' });
+      expect(several.status).toBe(400);
+      expect(several.body.error.code).toBe('RUN_HOST_REQUIRED');
+      fx.hosts.length = 0;
+      const none = await post({ workflow: 'brief-implementation', artifact: 'b1.md' });
+      expect(none.status).toBe(409);
+      expect(none.body.error.code).toBe('RUN_NO_HOST');
+      expect(fx.rows()).toEqual([]);
+      expect(stub.requests).toHaveLength(0);
+      expect(other.requests).toHaveLength(0);
+    } finally {
+      await other.close();
+    }
   });
 
   it('[entity:remote-run-request] a missing or empty required field, a non-number timeout, a non-boolean `new`, a non-object or malformed body end with 400 INVALID_ARGS', async () => {
     const bodies: unknown[] = [
       { artifact: 'b1.md', host: 'a' },
       { workflow: 'brief-implementation', host: 'a' },
-      { workflow: 'brief-implementation', artifact: 'b1.md' },
+      { ...BRIEF, host: '' },
       { ...BRIEF, workflow: '' },
       { ...BRIEF, timeoutMinutes: '30' },
       { ...BRIEF, new: 'yes' },
@@ -299,16 +345,209 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[entity:post-api-runs] every code of the operation has the endpoint\'s status: 400, 404 (*_NOT_FOUND), 409, 422 or 500', () => {
+  it('[entity:post-api-runs] every code of the operation has the endpoint\'s status (2.1.193, first order and continuation): 400, 404 (*_NOT_FOUND), 409, 422 or 500', () => {
+    const CONFLICT = [
+      'RELEASE_CONTENT_UNAVAILABLE',
+      'RUN_WORKFLOW_RELEASE_NOT_PUSHED',
+      'RUN_GIT_BUSY',
+      'RUN_PUBLISH_FAILED',
+      'RUN_NO_HOST',
+      'RUN_PARENT_WITHOUT_RESULT',
+      'RUN_PARENT_SUPERSEDED',
+      'RUN_PARENT_RECIPE_MODIFIED',
+      'RUN_PARENT_ARTIFACT_MISSING',
+      'ANSWER_REQUIRED',
+      'ANSWER_NOT_EXPECTED',
+      'WORKFLOW_DONE',
+      'RUN_HOST_NOT_CONNECTED',
+      'RUN_HOST_WITHOUT_CONTINUATION',
+      'RUN_C4S_VERSION_INCOMPATIBLE',
+    ];
+    const SERVER = ['RUN_RECORD_UNREADABLE', 'RUN_INTERNAL', 'RUN_HOST_ERROR', 'RUN_HOST_UNREACHABLE', 'RUN_HOST_UNAUTHENTICATED', 'RUN_HOST_WITHOUT_RUNS'];
     for (const code of RUN_REMOTE_ERROR_CODES) {
       const status = RUN_REMOTE_REST_STATUS[code];
-      if (code.endsWith('_NOT_FOUND')) expect(status, code).toBe(404);
-      else if (['WORKFLOW_NOT_RELEASED', 'WORKFLOW_DESCRIPTION_INVALID', 'WORKFLOW_UNAVAILABLE'].includes(code)) expect(status, code).toBe(422);
-      else if (code === 'ANSWER_NOT_EXPECTED') expect(status, code).toBe(422);
-      else if (['RUN_GIT_BUSY', 'RUN_PUBLISH_FAILED', 'RELEASE_CONTENT_UNAVAILABLE', 'RUN_WORKFLOW_RELEASE_NOT_PUSHED', 'ANSWER_REQUIRED', 'WORKFLOW_DONE'].includes(code)) expect(status, code).toBe(409);
-      else if (['RUN_INTERNAL', 'RUN_HOST_ERROR', 'RUN_HOST_UNREACHABLE', 'RUN_HOST_UNAUTHENTICATED'].includes(code)) expect(status, code).toBe(500);
+      // The agent's channel only (`a7zq1uuk`): the REST route never refuses with it, so the endpoint names no status.
+      if (code === 'RUN_NOT_DISPATCHED') expect(status, code).toBeDefined();
+      else if (code.endsWith('_NOT_FOUND')) expect(status, code).toBe(404);
+      else if (['WORKFLOW_NOT_RELEASED', 'WORKFLOW_DESCRIPTION_INVALID'].includes(code)) expect(status, code).toBe(422);
+      else if (CONFLICT.includes(code)) expect(status, code).toBe(409);
+      else if (SERVER.includes(code)) expect(status, code).toBe(500);
       else expect(status, code).toBe(400);
     }
+    expect(RUN_REMOTE_REST_STATUS.RUN_HOST_REQUIRED).toBe(400);
+  });
+});
+
+/**
+ * 2.1.193 — M55 `7afo6tc0`, `a7zq1uuk`, `1ebjftvg`, `yckf19t3`: the continuation through `POST
+ * /api/runs` with `fromRunId` (endpoint `post-api-runs`, dto `remote-run-request`), over the real
+ * `run_remote`, a real repository with its upstream, the real workspace DB and stubs of the runners'
+ * Runs API. Mounted behind the prefix of the project `app`. It replaces the workspace route
+ * `POST /api/workspace/runs/:runId/continue`, gone in 2.1.193.
+ */
+describe('POST /api/runs with fromRunId — the continuation (endpoint post-api-runs, 2.1.193)', () => {
+  const PARENT = '01jb3k9x7q2m4n5p6r8s0t1v2w';
+  const CHILD = '01jchild000000000000000000';
+  const RESUME = 'wr-01jb3k9x7q2m4n5p6r8s0t1v2w';
+  const CONTINUATION = ['runs', 'run-continuation'];
+  let fx: RunRemoteFixture;
+  let stub: RunsApiStub;
+  let other: RunsApiStub;
+
+  beforeEach(async () => {
+    fx = await makeRunRemoteFixture();
+    stub = new RunsApiStub();
+    other = new RunsApiStub();
+    fx.hosts.push(host('a', await stub.listen(), { capabilities: CONTINUATION }));
+    fx.hosts.push(host('b', await other.listen(), { capabilities: CONTINUATION }));
+  });
+
+  afterEach(async () => {
+    await stub.close();
+    await other.close();
+    fx.dispose();
+  });
+
+  const app = () => express().use('/api/runs', runsRouter(fx.deps({ newRunId: () => CHILD })));
+  const post = (body: unknown) => request(app()).post('/api/runs').send(body as object);
+
+  /** A parent run on `h_a` that left its result ref, its handoff in `runState`; its registry row as given. */
+  const parentInState = async (
+    runState: string,
+    row: { threadId?: string; threadProjectId?: string; projectId?: string } = {},
+    taskProject = 'app',
+  ) => {
+    fx.registry.insert({ runId: PARENT, hostId: 'h_a', ...row });
+    await fx.pushRunRecord(
+      PARENT,
+      {
+        runId: PARENT,
+        hostId: 'h_a',
+        runnerVersion: '0.6.0',
+        contractVersion: 2,
+        repo: 'github.com/acme/workspace',
+        baseSha: '3f2a9c1e7b4d6f8a0c2e4b6d8f1a3c5e7b9d0f2a',
+        resultRef: `refs/runs/${PARENT}/work`,
+        task: { version: 1, projectId: taskProject, workflow: 'plan-execution', artifact: { kind: 'plan', projectId: taskProject, path: 'p1.md' } },
+        startedAt: '2026-11-03T10:00:02Z',
+        finishedAt: '2026-11-03T10:41:05Z',
+        outcome: 'partial',
+        stopSignal: 'deadline',
+        handoff: { id: RESUME, runState, summary: 'Which option?', decisions: [], conflicts: [], commits: [] },
+      },
+      { [`ws/app/pages/${PARENT}.md`]: `# by Run ${PARENT}\n` },
+    );
+  };
+
+  it('[ac:ac-post-api-workspace-runs-runid-continu] [ac:ac-kontynuacja-z-kanalu-rest-bez-host-bi] [ac:ac-kontynuacja-z-trasy-workspace-u-ma-w] [entity:post-api-runs] an `interrupted` parent without `host` gives 201 with the child\'s runId, on the parent\'s host, `--resume` without `--answer`', async () => {
+    await parentInState('interrupted');
+    const res = await post({ fromRunId: PARENT, timeoutMinutes: 180 });
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({ runId: CHILD, host: { id: 'a', name: 'name-a' } });
+    expect(other.requests).toHaveLength(0);
+    expect(stub.requests).toHaveLength(1);
+    const { body } = stub.requests[0]!;
+    expect(body.continuation).toEqual({ parentRunId: PARENT });
+    expect(body.timeoutMinutes).toBe(180);
+    expect(body.command).toEqual(['c4s', 'run-workflow', '--resume', RESUME, '--wait', '--project', 'app', '--handoff', RESULT_FILE_MARKER]);
+    expect(body.command).not.toContain('--answer');
+    expect(fx.registry.get(CHILD)?.parentRunId).toBe(PARENT);
+  });
+
+  it('[ac:ac-kontynuacja-z-kanalu-rest-z-jawnym-ho] [entity:post-api-runs] a continuation with an explicit `host` runs on that host', async () => {
+    await parentInState('interrupted');
+    const res = await post({ fromRunId: PARENT, host: 'b' });
+    expect(res.status).toBe(201);
+    expect(res.body.data.host).toEqual({ id: 'b', name: 'name-b' });
+    expect(stub.requests).toHaveLength(0);
+    expect(other.requests).toHaveLength(1);
+    expect(other.requests[0]!.body.continuation).toEqual({ parentRunId: PARENT });
+    expect(fx.rowsWithParent().find((r) => r.run_id === CHILD)).toEqual({ run_id: CHILD, host_id: 'h_b', parent_run_id: PARENT });
+  });
+
+  it('[ac:ac-post-api-workspace-runs-runid-continu-3] [ac:ac-kontynuacja-bez-instruction-przy-rodz] a `waiting` parent without `instruction` ends with 409 ANSWER_REQUIRED — no row of a child, no PUT', async () => {
+    await parentInState('waiting');
+    for (const body of [{ fromRunId: PARENT }, { fromRunId: PARENT, instruction: '  ' }]) {
+      const res = await post(body);
+      expect(res.status, JSON.stringify(body)).toBe(409);
+      expect(res.body.error.code).toBe('ANSWER_REQUIRED');
+    }
+    expect(fx.registry.get(CHILD)).toBeNull();
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[ac:ac-kontynuacja-z-trasy-workspace-u-z-ins] [ac:ac-kontynuacja-z-trasy-workspace-u-z-odp] [section:1ebjftvg] a `waiting` parent with `instruction` carries `--answer` with `--answered-by user` in the argv', async () => {
+    await parentInState('waiting');
+    const res = await post({ fromRunId: PARENT, instruction: 'Take B.' });
+    expect(res.status).toBe(201);
+    expect(stub.requests[0]!.body.command).toEqual([
+      'c4s',
+      'run-workflow',
+      '--resume',
+      RESUME,
+      '--answer',
+      'Take B.',
+      '--answered-by',
+      'user',
+      '--wait',
+      '--project',
+      'app',
+      '--handoff',
+      RESULT_FILE_MARKER,
+    ]);
+  });
+
+  it('[entity:post-api-runs] an `instruction` at a parent not `waiting` is 409 ANSWER_NOT_EXPECTED — no row of a child, no PUT', async () => {
+    await parentInState('interrupted');
+    const unexpected = await post({ fromRunId: PARENT, instruction: 'yes' });
+    expect(unexpected.status).toBe(409);
+    expect(unexpected.body.error.code).toBe('ANSWER_NOT_EXPECTED');
+    expect(fx.registry.get(CHILD)).toBeNull();
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[ac:ac-c4s-run-remote-from-run-runid-instruc] [entity:run-remote] the body of `c4s run-remote --from-run <runId> --instruction <text>` gives `--answered-by user` in the child\'s argv', async () => {
+    await parentInState('waiting');
+    const body = runRemoteBody(parseArgs(['run-remote', '--from-run', PARENT, '--instruction', 'Take B.']));
+    const res = await post(body);
+    expect(res.status).toBe(201);
+    const command = stub.requests[0]!.body.command as string[];
+    expect(command.slice(4, 8)).toEqual(['--answer', 'Take B.', '--answered-by', 'user']);
+  });
+
+  it('[entity:post-api-runs] a `done` parent ends with 409 WORKFLOW_DONE', async () => {
+    await parentInState('done');
+    const res = await post({ fromRunId: PARENT });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('WORKFLOW_DONE');
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[ac:ac-kontynuacja-z-kanalu-rest-z-rodzicem] [section:yckf19t3] a parent outside the project of the route ends with 404 RUN_PARENT_NOT_FOUND, as an unknown one — no registry row, no PUT', async () => {
+    await parentInState('interrupted', { projectId: 'docs' }, 'docs');
+    const foreign = await post({ fromRunId: PARENT });
+    expect(foreign.status).toBe(404);
+    expect(foreign.body.error.code).toBe('RUN_PARENT_NOT_FOUND');
+    const unknown = await post({ fromRunId: '01jzzzzzzzzzzzzzzzzzzzzzzz' });
+    expect(unknown.status).toBe(404);
+    expect(unknown.body.error.code).toBe('RUN_PARENT_NOT_FOUND');
+    expect(fx.rows()).toEqual([{ run_id: PARENT, host_id: 'h_a' }]);
+    expect(stub.requests).toHaveLength(0);
+    expect(other.requests).toHaveLength(0);
+  });
+
+  it('[ac:ac-kontynuacja-z-okna-dziedziczy-watek-z] [section:a7zq1uuk] [entity:remote-run] a continuation from a window inherits the thread pair of the parent\'s row', async () => {
+    await parentInState('interrupted', { threadId: 't-orderer', threadProjectId: 'app' });
+    const res = await post({ fromRunId: PARENT });
+    expect(res.status).toBe(201);
+    expect(fx.fullRow(CHILD)).toMatchObject({ parent_run_id: PARENT, thread_id: 't-orderer', thread_project_id: 'app' });
+  });
+
+  it('[section:a7zq1uuk] a continuation of a parent ordered from a window (no thread) carries no thread', async () => {
+    await parentInState('interrupted');
+    const res = await post({ fromRunId: PARENT });
+    expect(res.status).toBe(201);
+    expect(fx.fullRow(CHILD)).toMatchObject({ parent_run_id: PARENT, thread_id: null, thread_project_id: null });
   });
 });
 

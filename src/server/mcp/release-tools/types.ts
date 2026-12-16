@@ -149,17 +149,54 @@ export interface MCPSectionMapRow {
   size: number;
 }
 
+/**
+ * 2.1.193 (M17 `t7d0uj8j`) — how `release_diff` carries an entity with
+ * `op: 'update'`: `changes` (default) as `hunks`, `full` as both full states.
+ * `create` / `delete` and a `rejected` row are the same in both views.
+ */
+export type EntityView = 'changes' | 'full';
+export const ENTITY_VIEW_VALUES = ['changes', 'full'] as const;
+export const DEFAULT_ENTITY_VIEW: EntityView = 'changes';
+
+/**
+ * 2.1.193 (M17 `t7d0uj8j`, dto `mcp-entity-delta`) — one hunk of the line
+ * projection of an `update`: `path` locates the nearest field around its first
+ * change (snapshot value path, e.g. `fields[3].type`), `content` carries the
+ * lines with up to 3 lines of context and the changes in
+ * `<before_change>` / `<after_change>` tags.
+ */
+export interface MCPEntityHunk {
+  path: string;
+  content: string;
+}
+
 export interface MCPEntityDelta {
   type: EntityTypeFilter;
   slug: string;
   name: string;
   op: 'create' | 'update' | 'delete';
-  /** Omitted for `op: 'create'`, AND when this item degraded under the response budget (then `truncated: true`). */
+  /**
+   * 2.1.193 — `op: 'update'` in the default view `entityView: 'changes'` only
+   * (never on a `rejected` row). Under the budget the list may be cut from the
+   * end, and a single hunk at a line boundary (then `truncated: true`).
+   */
+  hunks?: MCPEntityHunk[];
+  /**
+   * Present for `op: 'delete'`; for `op: 'update'` only with `entityView: 'full'`
+   * or on a `rejected` row. Omitted when this item degraded under the response
+   * budget (then `truncated: true`).
+   */
   before?: EntitySnapshot;
-  /** Omitted for `op: 'delete'`, AND when this item degraded under the response budget (then `truncated: true`). */
+  /**
+   * Present for `op: 'create'`; for `op: 'update'` only with `entityView: 'full'`
+   * or on a `rejected` row. Omitted when this item degraded under the response
+   * budget (then `truncated: true`).
+   */
   after?: EntitySnapshot;
   /**
-   * 0.2.40 — present IFF `before`/`after` fell out under the response budget.
+   * 0.2.40 — present IFF the item's payload is incomplete under the response
+   * budget: `before`/`after` or `hunks` fell out, or (2.1.193) only part of
+   * `hunks` came back.
    *
    * This is what separates "the entity changed, its payload did not fit" from
    * "the entity did not change" — the latter never appears in `entities[]` at

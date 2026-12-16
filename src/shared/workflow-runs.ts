@@ -86,6 +86,8 @@ export const WORKFLOW_RUN_SCHEMA_VERSION = 3 as const;
 export const WORKFLOW_ENGINE_WAITING_REASONS = [
   'max-rounds',
   'unclear-state',
+  // 2.1.193 (M66 `2cfcivj6`): a run condition of the instance's type is unmet in the project it executes in.
+  'node-unrunnable',
   'no-valid-result',
   'role-question',
   'no-changes',
@@ -150,7 +152,6 @@ export const WORKFLOW_REFUSALS = {
   WORKFLOW_NOT_RELEASED: 422,
   RELEASE_CONTENT_UNAVAILABLE: 409,
   WORKFLOW_DESCRIPTION_INVALID: 422,
-  WORKFLOW_UNAVAILABLE: 422,
   /** 2.1.129: a settings key outside the description's `settings`, or a value against its declaration. */
   WORKFLOW_SETTING_INVALID: 422,
   /** 2.1.129: a run file whose `$schemaVersion` is not {@link WORKFLOW_RUN_SCHEMA_VERSION}. */

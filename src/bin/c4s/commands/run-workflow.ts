@@ -14,7 +14,7 @@ import type { WorkflowRunReportView } from '../../../shared/workflow-runs.js';
  *
  *   c4s run-workflow <workflow> <artefakt> [--input-project <id>] [--set <klucz=wartość>]...
  *                    [--draft | --release-sha <sha>] [--new] [--wait [--handoff <file>]]
- *   c4s run-workflow --resume <id> [--answer <text>] [--wait [--handoff <file>]]
+ *   c4s run-workflow --resume <id> [--answer <text> [--answered-by user|agent]] [--wait [--handoff <file>]]
  *
  * 2.1.129 (M66 `1rjdg8u6`, cli-command `run-workflow`): `<workflow>` is the id
  * of a Workflow project of the registry; a new run sends `{ workflowProject,
@@ -177,7 +177,7 @@ export type RunWorkflowRequest =
       releaseSha?: string;
       new: boolean;
     }
-  | { kind: 'resume'; id: string; answer?: string };
+  | { kind: 'resume'; id: string; answer?: string; answeredBy?: 'user' | 'agent' };
 
 /**
  * The report file of one command: written at most once. `fail` writes the
@@ -279,7 +279,11 @@ async function orderAndReport(
             ...(request.releaseSha !== undefined ? { releaseSha: request.releaseSha } : {}),
             ...(request.new ? { new: true } : {}),
           }
-        : { id: request.id, ...(request.answer !== undefined ? { answer: request.answer } : {}) };
+        : {
+            id: request.id,
+            ...(request.answer !== undefined ? { answer: request.answer } : {}),
+            ...(request.answeredBy !== undefined ? { answeredBy: request.answeredBy } : {}),
+          };
     started = ((await delegatePost(args, '/workflow-runs', body)) ?? {}) as typeof started;
   } catch (err) {
     // A refused resume of a run that exists still names the run.
@@ -345,6 +349,7 @@ export function runWorkflowRequest(args: ParsedArgs): RunWorkflowRequest {
   const [workflow, artifact] = args.positional;
   const resume = optionalString(args, 'resume');
   const answer = optionalString(args, 'answer');
+  const answeredBy = optionalString(args, 'answered-by');
   const inputProject = optionalString(args, 'input-project');
   const isNew = args.flags.get('new') === true;
   const sets = repeatedStrings(args, 'set');
@@ -353,6 +358,14 @@ export function runWorkflowRequest(args: ParsedArgs): RunWorkflowRequest {
 
   if (answer !== undefined && resume === undefined) {
     throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, '--answer goes only with --resume', FIX);
+  }
+  // 2.1.193 (M66 `2cfcivj6`): who answered — only with --answer; `user` when omitted.
+  if (answeredBy !== undefined && answer === undefined) {
+    throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, '--answered-by goes only with --answer', FIX);
+  }
+  if (answeredBy !== undefined && answeredBy !== 'user' && answeredBy !== 'agent') {
+    // cli-command `run-workflow`: a value other than `user` and `agent` is a conflict of argv.
+    throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, `--answered-by takes user or agent, got ${JSON.stringify(answeredBy)}`, FIX);
   }
   if (resume !== undefined) {
     const extra = [
@@ -367,7 +380,12 @@ export function runWorkflowRequest(args: ParsedArgs): RunWorkflowRequest {
     if (extra.length > 0) {
       throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, `${extra.join(', ')} ${extra.length > 1 ? 'do' : 'does'} not go with --resume`, FIX);
     }
-    return { kind: 'resume', id: resume, ...(answer !== undefined ? { answer } : {}) };
+    return {
+      kind: 'resume',
+      id: resume,
+      ...(answer !== undefined ? { answer } : {}),
+      ...(answeredBy === 'user' || answeredBy === 'agent' ? { answeredBy } : {}),
+    };
   }
   if (workflow === undefined) {
     throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, 'give a Workflow project id or --resume <id>', FIX);
@@ -509,7 +527,7 @@ export const runWorkflowCommand: CliCommandContribution = {
     unit: 'one ordered workflow run; with --wait its final report',
     fields: ['id', 'state', 'threadId', 'outcome', 'summary', 'decisions', 'conflicts', 'commits', 'runState', 'code', 'message'],
   },
-  flags: ['input-project', 'set', 'draft', 'release-sha', 'new', 'resume', 'answer', 'wait', 'handoff'],
+  flags: ['input-project', 'set', 'draft', 'release-sha', 'new', 'resume', 'answer', 'answered-by', 'wait', 'handoff'],
   errorCodes: [
     ...SERVER_DELEGATING_CODES,
     'INVALID_ARGS',
@@ -525,7 +543,6 @@ export const runWorkflowCommand: CliCommandContribution = {
     'WORKFLOW_NOT_RELEASED',
     'RELEASE_CONTENT_UNAVAILABLE',
     'WORKFLOW_DESCRIPTION_INVALID',
-    'WORKFLOW_UNAVAILABLE',
     'WORKFLOW_SETTING_INVALID',
     'WORKFLOW_RUN_UNSUPPORTED',
     'WORKFLOW_INPUT_NOT_FOUND',

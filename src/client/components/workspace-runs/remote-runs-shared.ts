@@ -147,15 +147,51 @@ export function stopLabelOf(row: RemoteRunRow): string {
 /** The shadow statuses a continuation may resume from. */
 const CONTINUABLE_SHADOW_STATUSES: ReadonlySet<string> = new Set(['visible', 'filtered', 'accepted']);
 
+/** A finished Remote Run with a result a continuation can resume from, in a known project (the route's prefix). */
+function hasContinuableResult(row: RemoteRunRow): boolean {
+  return !!row.projectId && !!row.resultSha && !!row.shadow && CONTINUABLE_SHADOW_STATUSES.has(row.shadow.status);
+}
+
 /**
  * 2.1.149 — whether a Remote Run, by itself, carries Continue: `finished`,
  * `handoff.runState = interrupted`, a `resultSha`, and a shadow `visible`,
  * `filtered` or `accepted`; never with `readError`. A run stopped on a
- * question (`waiting`), with a superseded shadow or (2.1.158) with a shadow
- * still `pending` does not.
+ * question (`waiting`, 2.1.193: Answer… instead), with a superseded shadow or
+ * (2.1.158) with a shadow still `pending` does not. 2.1.193: the row's project
+ * is known — the continuation goes to its `POST /api/runs`.
  */
 export function isContinuable(row: RemoteRunRow): boolean {
-  return isInterruptedHandoff(row) && !!row.resultSha && !!row.shadow && CONTINUABLE_SHADOW_STATUSES.has(row.shadow.status);
+  return isInterruptedHandoff(row) && hasContinuableResult(row);
+}
+
+/** 2.1.193 (M55 L5 „Okna”) — the action that opens `remote-run-continue` on a run waiting on a question. */
+export const ANSWER_RUN_LABEL = 'Answer…';
+
+/**
+ * 2.1.193 (ui-views `workspace-runs`, `workspace-run`) — whether a Remote Run,
+ * by itself, carries Answer…: as Continue, but at `handoff.runState = waiting`.
+ */
+export function isAnswerable(row: RemoteRunRow): boolean {
+  return isWaitingHandoff(row) && hasContinuableResult(row);
+}
+
+/**
+ * 2.1.193 — the payload of the `remote-run-continue` window for a row carrying
+ * Continue or Answer…: the row's project, the run state, the question
+ * (`summary`), the stop signal, the parent's host and its limit.
+ */
+export function remoteRunContinueProps(row: RemoteRunRow, hostLabel: string) {
+  const timeoutMinutes = parentTimeoutMinutes(row);
+  return {
+    runId: row.runId,
+    projectId: row.projectId ?? '',
+    runState: isWaitingHandoff(row) ? ('waiting' as const) : ('interrupted' as const),
+    ...(row.handoff?.summary ? { summary: row.handoff.summary } : {}),
+    ...(row.stopSignal ? { stopSignal: row.stopSignal } : {}),
+    parentHostId: row.host.hostId,
+    parentHostLabel: hostLabel,
+    ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}),
+  };
 }
 
 /**
@@ -182,11 +218,6 @@ export function parentTimeoutMinutes(row: RemoteRunRow): number | undefined {
   if (!Number.isFinite(ms)) return undefined;
   const minutes = Math.round(ms / 60_000);
   return minutes > 0 ? minutes : undefined;
-}
-
-/** The hint of a Remote Run stopped on a question of its workflow run, with the FULL runId. */
-export function waitingHint(runId: string): string {
-  return `Ask the agent in any chat of this workspace to continue run ${runId}`;
 }
 
 /** Whether a row is a finished Remote Run whose workflow run waits on a question. */

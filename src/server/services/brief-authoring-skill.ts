@@ -25,6 +25,11 @@
  * planner's business). It names no style, layer or module of the specification
  * it reads.
  *
+ * 2.1.193 (M21 `b1ocwro0`, `e9xhznyp`): an updated entity is read from the
+ * `hunks` of the delta (place from `path`, before/after from the tags); the
+ * full states of one entity come with `entityView: 'full'`, narrowed by
+ * `entityTypes` + `slugs`, and a `truncated` entity is a fragment.
+ *
  * ASSUMPTION:brief-authoring-skill-wording — the sequence of steps, the
  * delegation choreography and the narrative structure are the skill's content,
  * not fixed by the specification; the text below is the implementer's, carried
@@ -68,7 +73,7 @@ Every acceptance criterion and every entity that changes in the window of the br
 4. **Cover everything.** Every path and every slug of the map — deletions included — lands in exactly one slice. A page cut along its sections is covered once its windows reach every position up to \`total.sections\`. The \`size\` of the map plans the slices; it never justifies skipping a page. A slice never handed out is a silently incomplete brief, and nothing downstream catches it.
 5. **Degrade openly.** An element over the budget comes back with its identity and \`truncated: true\`, and the envelope carries a \`truncationHint\`: the slice is incomplete, so go lower as the hint says — a section window, down to \`summaryOnly\` as the guaranteed floor. A smaller slice is the only way to the content.
 
-The bulk of the delta — entity \`before\` / \`after\` snapshots and section \`content\` — is read by the \`diff-explore\` subagents, not by you: your own context keeps the map and the distillates. A subagent reads only the delta of released releases, never the current state of the specification. Optional \`include\` / \`entityTypes\` filters narrow the probe and the slices when the brief is narrow in topic.
+The bulk of the delta — entity \`hunks\` and section \`content\` — is read by the \`diff-explore\` subagents, not by you: your own context keeps the map and the distillates. A subagent reads only the delta of released releases, never the current state of the specification. Optional \`include\` / \`entityTypes\` filters narrow the probe and the slices when the brief is narrow in topic. The view \`entityView: 'full'\` is a subagent's way to the full states of one entity, not the default mode of a slice.
 
 Whatever the origin, read the code where the brief points: every path, symbol and place of change you name exists in this repository.
 
@@ -83,9 +88,9 @@ Whatever the origin, read the code where the brief points: every path, symbol an
 The delta comes in the projection of the operation: read it as it is, not a structural \`line_diff\` (that is a UI render format) and not a raw delta.
 
 - **A created entity** (\`op: 'create'\`): write the shape of the new entity — its fields and their meaning — into the narrative.
-- **An updated entity** (\`op: 'update'\`): describe the difference between its \`before\` and \`after\` snapshots by your own comparison (e.g. "DTO X gained the fields a, b, c"). The snapshots are frozen in the releases: never read the state of the specification to fill them in.
+- **An updated entity** (\`op: 'update'\`): describe the change from the \`hunks\` of the delta, as for a section: take the place in the entity from \`path\`, and "before" and "after" from the \`<before_change>\` / \`<after_change>\` tags (e.g. "DTO X gained the fields a, b, c"). When the narrative needs the full shape "before" / "after", ask for \`entityView: 'full'\` for that one entity, narrowing the read with \`entityTypes\` + \`slugs\`. That is still the delta of the releases, frozen in them: never read the current state of the specification to fill it in.
 - **A changed page section**: read its \`content\`, where the changed lines carry inline \`<before_change>old</before_change>\` / \`<after_change>new</after_change>\` markers — the line-level diff is already done; do not compare two strings yourself. A section that only moved has \`moved: true\` and no \`content\`.
-- **Shapes "before" and "after" are complete or marked partial.** A listed shape (DTO fields, an item a tool returns) is either complete or carries \`(fragment — unchanged fields omitted)\`; every removed field is named as a breaking change in its own sentence.
+- **Shapes "before" and "after" are complete or marked partial.** A listed shape (DTO fields, an item a tool returns) is either complete or carries \`(fragment — unchanged fields omitted)\`. An entity with \`truncated: true\` in the \`changes\` view is partial: mark its shape as a fragment or fetch it with the \`full\` view. Every removed field is named as a breaking change in its own sentence.
 - **\`frontmatter\` and \`xmlRefs\`** (\`before\` / \`after\`): read them straight from the delta when they matter to the narrative (a page changing its type, a page gaining three embedded shapes); ignore them otherwise.
 
 ## 6. The self-containment invariant (binding on every brief write)
@@ -116,7 +121,7 @@ Literal user-visible strings (labels, toasts, dialog text, empty states) are wri
 
 **Editorial mode.** A new thread attached to an existing brief starts from its current content (\`get_brief\`), the delta of its \`origin\` window (\`spec_project_release_diff\`, when the brief has an \`origin\`) and its version history (\`list_brief_versions\` / \`get_brief_version\`), and applies changes incrementally through \`update_brief\` (\`replace\` / \`append\` / \`insert_after_section\`, or \`textEdits\`), with the hash of the last read.
 
-"Shorter" tightens prose and never drops an inlined shape, path or signature. "Add X" is an insertion after the section it belongs to. "Reframe for another audience" changes only the register. A fix to an inlined shape is a re-read of the delta for that entity, never a paraphrase from memory. An empty delta (\`from === to\`) is a fact to report, not a prompt to invent changes.
+"Shorter" tightens prose and never drops an inlined shape, path or signature. "Add X" is an insertion after the section it belongs to. "Reframe for another audience" changes only the register. A fix to an inlined shape is a re-read of the delta for that entity (\`entityView: 'full'\` when the whole shape is needed), never a paraphrase from memory. An empty delta (\`from === to\`) is a fact to report, not a prompt to invent changes.
 `;
 
 /**

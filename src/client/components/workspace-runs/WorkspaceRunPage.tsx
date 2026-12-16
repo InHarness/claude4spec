@@ -6,8 +6,9 @@
  * `GET /api/workspace/runs?runId=` (spec-operation `list-runs`) and
  * `GET /api/workspace/runner-hosts`, and calls
  * `POST /api/workspace/runs/:runId/cancel` through the `remote-run-cancel`
- * window and, 2.1.149, `POST /api/workspace/runs/:runId/continue` through the
- * `remote-run-continue` window. It never reads the Run record in git itself.
+ * window and, 2.1.193, `POST /api/projects/:projectId/runs` with `fromRunId`
+ * through the `remote-run-continue` window (Continue… / Answer…). It never
+ * reads the Run record in git itself.
  *
  * Queries (M55 L5 „Stan”):
  * - `['remote-runs', { runId }]` — the row of this Remote Run;
@@ -34,6 +35,7 @@ import { openModal } from '../../ui/events.js';
 import { CopyRunIdButton } from './CopyRunIdButton.js';
 import {
   CANCEL_RUN_LABEL,
+  ANSWER_RUN_LABEL,
   CONTINUE_RUN_LABEL,
   GONE_LABEL,
   OPEN_SHADOW_LABEL,
@@ -45,18 +47,17 @@ import {
   STATE_UNKNOWN_LABEL,
   hostLabelOf,
   RESUME_FROM_LAST_COMMIT_NOTE,
+  isAnswerable,
   isCancellable,
   isContinuable,
   isInterruptedHandoff,
   isStateUnknown,
-  isWaitingHandoff,
-  parentTimeoutMinutes,
+  remoteRunContinueProps,
   remoteRunKey,
   remoteRunPlanHref,
   remoteRunShadowHref,
   remoteRunsPollInterval,
   stopLabelOf,
-  waitingHint,
 } from './remote-runs-shared.js';
 
 /** The permanent link back to the list (ui-view `workspace-run` → „Akcje”). */
@@ -64,7 +65,7 @@ export const ALL_REMOTE_RUNS_LABEL = 'All remote runs';
 
 /** The `run-not-found` message (ui-view `workspace-run` → states), with the FULL runId. */
 export function runNotFoundMessage(runId: string): string {
-  return `This machine has no record of run ${runId}. Ask the agent in any chat of this workspace for its state — it can read the run with get_run.`;
+  return `This machine has no record of run ${runId}. Its state is known to the host that ran it and to the run record committed to the repository.`;
 }
 
 /** The heading of the block of the cause of a `failed` report. */
@@ -221,15 +222,10 @@ function RunDetails({ row, hostLabel }: { row: RemoteRunRow; hostLabel: string }
   };
   // 2.1.149: the page does not know the continuations of this Remote Run, so it
   // does not hide Continue while one is in progress, as the list does.
-  const continuable = isContinuable(row);
+  const answerable = isAnswerable(row);
+  const continuable = isContinuable(row) || answerable;
   const openContinue = () => {
-    const timeoutMinutes = parentTimeoutMinutes(row);
-    void openModal('remote-run-continue', {
-      runId: row.runId,
-      ...(row.stopSignal ? { stopSignal: row.stopSignal } : {}),
-      hostLabel,
-      ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}),
-    });
+    void openModal('remote-run-continue', remoteRunContinueProps(row, hostLabel));
   };
   const handoff = row.handoff;
   const superseded = row.shadow?.status === 'superseded' ? (row.shadow.supersededBy ?? []) : [];
@@ -266,9 +262,9 @@ function RunDetails({ row, hostLabel }: { row: RemoteRunRow; hostLabel: string }
               className="text-[12px] underline"
               style={{ color: 'var(--c-ink)' }}
               onClick={openContinue}
-              data-testid="run-continue"
+              data-testid={answerable ? 'run-answer' : 'run-continue'}
             >
-              {CONTINUE_RUN_LABEL}
+              {answerable ? ANSWER_RUN_LABEL : CONTINUE_RUN_LABEL}
             </button>
           </div>
         )}
@@ -300,12 +296,6 @@ function RunDetails({ row, hostLabel }: { row: RemoteRunRow; hostLabel: string }
           <HandoffList label="Conflicts" items={handoff.conflicts} testId="run-handoff-conflicts" />
           <HandoffList label="Commits" items={handoff.commits} testId="run-handoff-commits" mono />
           <Field label="Run state" testId="run-handoff-run-state">{handoff.runState}</Field>
-          {isWaitingHandoff(row) && (
-            <div className="flex flex-wrap items-center gap-2" style={MUTED_STYLE} data-testid="run-waiting">
-              <span data-testid="run-waiting-hint">{waitingHint(row.runId)}</span>
-              <CopyRunIdButton runId={row.runId} />
-            </div>
-          )}
           {isInterruptedHandoff(row) && (
             <div style={MUTED_STYLE} data-testid="run-interrupted-note">
               {RESUME_FROM_LAST_COMMIT_NOTE}

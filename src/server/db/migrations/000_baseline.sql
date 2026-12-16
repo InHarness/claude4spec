@@ -65,7 +65,20 @@ CREATE TABLE chat_message (
   plan_mode INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'complete',
   usage_json TEXT,
-  context_size INTEGER
+  context_size INTEGER,
+  origin TEXT NOT NULL DEFAULT 'human' -- 077: human | dispatch (M05), app-validated
+);
+CREATE TABLE chat_dispatch_event (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread_id         TEXT    NOT NULL REFERENCES chat_thread(id) ON DELETE CASCADE,
+  event_key         TEXT    NOT NULL,
+  source_kind       TEXT    NOT NULL,
+  source_project_id TEXT    NOT NULL,
+  source_run_id     TEXT    NOT NULL,
+  payload_json      TEXT    NOT NULL,
+  delivery          TEXT    NOT NULL,
+  created_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+  delivered_at      TEXT
 );
 CREATE TABLE chat_queued_message (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -74,7 +87,8 @@ CREATE TABLE chat_queued_message (
   prompt           TEXT    NOT NULL,            -- markdown with serialized PageRefNode (same as POST /api/chat body)
   annotations_json TEXT,                        -- annotations snapshot at enqueue (shape: annotations field of POST /api/chat)
   current_page     TEXT,                        -- current page context at enqueue (path), NULL when absent
-  created_at       TEXT    NOT NULL DEFAULT (datetime('now'))
+  created_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+  origin           TEXT    NOT NULL DEFAULT 'human' -- 077: human | dispatch (M05), app-validated
 );
 CREATE TABLE chat_subagent_task (
   thread_id TEXT NOT NULL REFERENCES chat_thread(id) ON DELETE CASCADE,
@@ -111,7 +125,8 @@ CREATE TABLE chat_thread (
   workflow_step_pin                TEXT,                       -- 066: workflow sub-thread step pin (M66), JSON, set once
   thread_kind                      TEXT NOT NULL DEFAULT 'agent', -- 067: agent | workflow (M05), set once, app-validated
   workflow_run_pin                 TEXT,                       -- 067: workflow thread run pin (M66), JSON, set once; NOT NULL iff workflow
-  last_settled_at                  TEXT                        -- 071: last settle (M05), ISO 8601 from the application clock; NULL = never settled
+  last_settled_at                  TEXT,                       -- 071: last settle (M05), ISO 8601 from the application clock; NULL = never settled
+  delegated_by                     TEXT                        -- 076: delegation marker (M05), `<workspace>/<project>/<threadId>` of the caller, set once, no FK
 );
 CREATE TABLE chat_thread_read (
   thread_id    TEXT PRIMARY KEY NOT NULL REFERENCES chat_thread(id) ON DELETE CASCADE, -- 071: read state (M05), 1:1 with a top-level thread
@@ -240,6 +255,8 @@ CREATE INDEX idx_cm_streaming ON chat_message(status) WHERE status = 'streaming'
 CREATE INDEX idx_cm_thread ON chat_message(thread_id);
 CREATE INDEX idx_cm_tool ON chat_message(tool_id);
 CREATE INDEX idx_chat_queued_message_thread_pos ON chat_queued_message (thread_id, position);
+CREATE UNIQUE INDEX idx_chat_dispatch_event_thread_key ON chat_dispatch_event (thread_id, event_key);
+CREATE INDEX idx_chat_dispatch_event_thread ON chat_dispatch_event (thread_id);
 CREATE INDEX idx_cst_thread ON chat_subagent_task(thread_id);
 CREATE INDEX idx_chat_thread_brief_path
   ON chat_thread(brief_path) WHERE brief_path IS NOT NULL;

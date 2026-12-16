@@ -15,7 +15,10 @@ import { REMOTE_RUN_TASK_VERSION, type RemoteRunTask } from '../../shared/runs.j
  * 2.1.73: a row also carries the ordering thread (`thread_id` +
  * `thread_project_id`, both set or both NULL). ONE INSERT writes every column;
  * a missing value is NULL, never `''`. Nothing reads the thread pair, so
- * `get` leaves it out.
+ * `get` leaves it out. 2.1.193 (M55 `a7zq1uuk`, `unpryb0o`): the pair is read
+ * by {@link RemoteRunRegistry.threadOf} (the chain's orderer of a continuation)
+ * and by the observer's {@link RemoteRunRegistry.listUnwoken}, beside the wake
+ * table `remote_run_wake`.
  *
  * 2.1.116 (database-table `remote-run`): instead of a plan and a brief, a row
  * carries the order's `task` (dto `remote-run-task`): `project_id`,
@@ -114,7 +117,26 @@ export interface RemoteRunRegistry {
   insertOutcome(entry: RemoteRunOutcomeEntry): boolean;
   /** 2.1.158 (`mvlrtwrl`): drop a stored final state the master cannot read. */
   deleteOutcome(runId: string): void;
+  /**
+   * 2.1.193 (M55 `a7zq1uuk`): the ordering thread of a runId — the chain's
+   * orderer a continuation inherits (REST) or checks (agent's channel). `null`
+   * without a registry row; a row without a thread gives both fields `null`.
+   */
+  threadOf(runId: string): { threadId: string | null; threadProjectId: string | null } | null;
+  /**
+   * 2.1.193 (M55 `unpryb0o`, `1o8ibyv6`): the registry rows with a thread that
+   * have no wake row yet — what the observer asks for in one cycle.
+   */
+  listUnwoken(): Array<{ runId: string; threadId: string; threadProjectId: string }>;
+  /**
+   * 2.1.193 (`1o8ibyv6`): write the wake of a runId ONCE — never over an
+   * existing row and never without a registry row. Returns whether a row was written.
+   */
+  insertWake(runId: string, result: RemoteRunWakeResult): boolean;
 }
+
+/** 2.1.193 (database-table `remote-run-wake`, column `result`). */
+export type RemoteRunWakeResult = 'delivered' | 'thread-gone' | 'legacy';
 
 /** One stored final state as `remote_run_outcome` holds it — `handoff` is the report JSON, verbatim. */
 export interface RemoteRunOutcomeRow {
@@ -404,6 +426,38 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
     },
     deleteOutcome(runId) {
       db().prepare('DELETE FROM remote_run_outcome WHERE run_id = ?').run(runId);
+    },
+    threadOf(runId) {
+      const row = db().prepare('SELECT thread_id, thread_project_id FROM remote_run WHERE run_id = ?').get(runId) as
+        | { thread_id: string | null; thread_project_id: string | null }
+        | undefined;
+      if (!row) return null;
+      // The thread pair: both set or both NULL.
+      if (row.thread_id === null || row.thread_project_id === null) return { threadId: null, threadProjectId: null };
+      return { threadId: row.thread_id, threadProjectId: row.thread_project_id };
+    },
+    listUnwoken() {
+      const rows = db()
+        .prepare(
+          `SELECT r.run_id, r.thread_id, r.thread_project_id FROM remote_run r
+           WHERE r.thread_id IS NOT NULL AND r.thread_project_id IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM remote_run_wake w WHERE w.run_id = r.run_id)
+           ORDER BY r.run_id`,
+        )
+        .all() as Array<{ run_id: string; thread_id: string; thread_project_id: string }>;
+      return rows.map((r) => ({ runId: r.run_id, threadId: r.thread_id, threadProjectId: r.thread_project_id }));
+    },
+    insertWake(runId, result) {
+      // INSERT only next to a registry row, never over an existing row: no UPDATE, no upsert.
+      const info = db()
+        .prepare(
+          `INSERT INTO remote_run_wake (run_id, result)
+           SELECT ?, ?
+           WHERE EXISTS (SELECT 1 FROM remote_run WHERE run_id = ?)
+             AND NOT EXISTS (SELECT 1 FROM remote_run_wake WHERE run_id = ?)`,
+        )
+        .run(runId, result, runId, runId);
+      return info.changes > 0;
     },
   };
 }

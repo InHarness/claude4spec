@@ -120,6 +120,8 @@ const T = {
     "then apply its findings to the specification (edit the relevant",
     "pages/entities).",
     "`applied` says whether this patch was already folded into the spec once.",
+    "This patch is a proposal, not a source of truth: what the specification says",
+    "now is stated only by its content, and what it said by its releases.",
   ].join('\n'),
   /** `szablon-discovery-and-impact` */
   DISCOVERY_AND_IMPACT: [
@@ -728,7 +730,7 @@ const CODEBASE_CHAT_RECORD = [
   "",
   "Defect triage:",
   "  - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.",
-  "  - In a workflow sub-thread there is no triage: ask is not in this turn, and the node prompt says what to do.",
+  "  - In a workflow sub-thread there is no triage: the node prompt says what to do.",
   "  - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.",
   "  - With several code roots, a report that names a behaviour but no root is narrowed with search_code without rootId, which searches every root; do not ask which root.",
   "  - With several declared specifications, name the one the report concerns; when that is unclear, ask.",
@@ -828,6 +830,7 @@ describe('M21 — the brief artifact blocks (2.1.121)', () => {
       [
         '<current_brief path="0-1-0-to-0-2-0.md" origin_spec="my-spec" origin_from="0.1.0" origin_to="0.2.0" roots="pages, adr">',
         "The brief's content is NOT in this prompt — read it with get_brief.",
+        'This brief is your work order, not a source of truth: what the specification says is stated only by its released content.',
         '</current_brief>',
       ].join('\n'),
     );
@@ -844,6 +847,19 @@ describe('M21 — the brief artifact blocks (2.1.121)', () => {
     expect(b.split('\n')[0]).toBe('<current_brief path="brief-2026-01-01.md" origin="conversation">');
     expect(b).not.toContain('briefhash');
     expect(b).not.toContain('# Brief');
+  });
+
+  it('[ac:ac-blok-current-brief-niesie-zdanie-ze-b] [section:s0i0ew6u] both variants of <current_brief> say the brief is not a source of truth about the specification', () => {
+    const SENTENCE = 'This brief is your work order, not a source of truth: what the specification says is stated only by its released content.';
+    const withOrigin = build({ contextType: 'codebase_chat', roots: CODEBASE_ROOTS, brief: brief('b.md', { spec: 'my-spec', from: '0.1.0', to: '0.2.0' }) });
+    const fromConversation = build({ contextType: 'codebase_chat', roots: CODEBASE_ROOTS, brief: brief('c.md') });
+    expect(block(withOrigin, 'current_brief')).toContain(SENTENCE);
+    expect(block(fromConversation, 'current_brief')).toContain(SENTENCE);
+  });
+
+  it('[ac:ac-blok-current-patch-niesie-zdanie-ze-p] [section:8zniateo] <current_patch> says the patch is not a source of truth about the specification', () => {
+    const b = block(build({ contextType: 'patch', patch: patch('p-1.md', { patch_kind: 'drift' }) }), 'current_patch');
+    expect(b).toContain('This patch is a proposal, not a source of truth: what the specification says\nnow is stated only by its content, and what it said by its releases.');
   });
 
   it('[ac:ac-zawezenie-obejmujace-wbudowany-root-s] in a Codebase project, origin.roots with the base page root treats entities as the whole window; without it, only relevant ones', () => {

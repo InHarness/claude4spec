@@ -32,6 +32,25 @@
  * it admits every project of the workspace with the required capability
  * (a future model of project relations adds its condition here).
  *
+ * 2.1.193 — the second variant of the rule, the work dispatch (M31
+ * `bblc0pf2` "Krok dopuszczalności zlecenia pracy", M43 `cvxpoeqm`), for a
+ * tool that dispatches work in a project on a server mounted only with the
+ * capability it declares ({@link dispatchInProject}); the steps 1–4 above are
+ * the read variant only:
+ *
+ *  1. does not refuse — the tool exists only where its server is mounted;
+ *  2. as in the read: `PROJECT_NOT_IN_WORKSPACE`;
+ *  3. requires no capability of the target — the owner of the work checks
+ *     its own conditions once it accepts the dispatch;
+ *  4. the release; a refusal with `building` waits for the end of the build
+ *     without moving the project in the queue, activating it or retrying a
+ *     failed build, then releases again; other refusals are
+ *     `PROJECT_NOT_READY`.
+ *
+ * A turn dispatched with `project` gets its context from
+ * {@link withContextForDelegatedTurn}: point 2, then the release without
+ * waiting, building or activating.
+ *
  * The project-addressing codes are declared ONCE, here and in
  * `operations/error-codes.ts` (the exception of rule `error-code-once`, M43
  * `bpejzx03`): operations do not declare them, channels only map them.
@@ -40,6 +59,7 @@ import { DomainError } from '../services/tags.js';
 import { CROSS_PROJECT_READ_CAPABILITY_DECLARATION, type ProjectCapabilities } from '../project-types/capabilities.js';
 import {
   ProjectContextReleasedError,
+  type BuildEndOutcome,
   type ContextReleaseRefusal,
   type ReleasedCall,
 } from './context-cache.js';
@@ -109,6 +129,14 @@ export interface ProjectAddressingDeps {
     projectId: string,
     call: (ctx: ProjectContext, signal: AbortSignal) => Promise<T>,
   ) => Promise<ReleasedCall<T>>;
+  /**
+   * 2.1.193 (M31 `bblc0pf2`, the work-dispatch variant): wait for the end of
+   * another project's build without moving it in the queue, activating it or
+   * retrying a failed build (`ProjectContextCache.awaitBuildEnd`). Absent ⇒
+   * the dispatch variant cannot wait, and a project in build answers
+   * `PROJECT_NOT_READY` with `building`.
+   */
+  awaitBuildEnd?: (projectId: string) => Promise<BuildEndOutcome>;
 }
 
 /** Where a read runs: the current project, or another project's released context. */
@@ -122,6 +150,21 @@ const NOT_READY_HINT: Record<ContextReleaseRefusal, string> = {
   failed: 'the build of the project failed — a person can open the project to see why',
   disposed: 'the context of the project was released while the call read it — try again',
 };
+
+/** 2.1.193: `PROJECT_NOT_IN_WORKSPACE` naming the workspace's ids. */
+function notInWorkspace(deps: Pick<ProjectAddressingDeps, 'workspaceProjects'>, project: string): ProjectAddressingError {
+  const ids = deps.workspaceProjects().map((p) => p.id);
+  return new ProjectAddressingError(
+    PROJECT_NOT_IN_WORKSPACE,
+    `project '${project}' is not a project of this workspace`,
+    ids.length > 0 ? `available ids: ${ids.join(', ')}` : 'this workspace has no projects',
+  );
+}
+
+/** 2.1.193 (M31 `bblc0pf2`, point 2 of either variant): `project` is the `id` of a project of this workspace. */
+function requireWorkspaceProject(deps: Pick<ProjectAddressingDeps, 'workspaceProjects'>, project: string): void {
+  if (!deps.workspaceProjects().some((p) => p.id === project)) throw notInWorkspace(deps, project);
+}
 
 /** `PROJECT_NOT_READY` with the release's refusal state. */
 export function projectNotReady(projectId: string, state: ContextReleaseRefusal): ProjectAddressingError {
@@ -160,16 +203,8 @@ export function admitProjectRead(
       `omit \`project\` to read the current project '${deps.currentProjectId}'`,
     );
   }
-  const projects = deps.workspaceProjects();
-  const target = projects.find((p) => p.id === project);
-  if (!target) {
-    const ids = projects.map((p) => p.id);
-    throw new ProjectAddressingError(
-      PROJECT_NOT_IN_WORKSPACE,
-      `project '${project}' is not a project of this workspace`,
-      ids.length > 0 ? `available ids: ${ids.join(', ')}` : 'this workspace has no projects',
-    );
-  }
+  const target = deps.workspaceProjects().find((p) => p.id === project);
+  if (!target) throw notInWorkspace(deps, project);
   if (deps.capabilitiesOfCopy(target.projectType)?.has(required) !== true) {
     const readable = projectsReadableBy(deps, required);
     throw new ProjectAddressingError(
@@ -221,12 +256,125 @@ export async function readInProject<T>(
   throw projectNotReady(project, released.state ?? 'building');
 }
 
+/** Where dispatched work runs: the current project, or the target's released context. */
+export type DispatchTarget = ReadTarget;
+
+/**
+ * 2.1.193 — M31 `bblc0pf2` ("Krok dopuszczalności zlecenia pracy") and M43
+ * `cvxpoeqm` (the dispatch variant of rule `project-addressing`).
+ *
+ * The executor of a tool that dispatches work in a project (or reads the state
+ * of the work it dispatched), on a server mounted only in a turn of a project
+ * with the capability that server declares:
+ *
+ * - `project` absent or equal to the current project → `call` runs on the
+ *   current project (`foreign: false`);
+ * - point 1 does not refuse: the tool exists only where its server is mounted,
+ *   so the call itself proves the current project's capability;
+ * - point 2: `project` is the `id` of a project of this workspace, else
+ *   `PROJECT_NOT_IN_WORKSPACE`;
+ * - point 3 requires no capability of the target — the owner of the work
+ *   checks its conditions once it accepts the dispatch;
+ * - point 4: the release of the target's context. A refusal with `building`
+ *   waits for the end of the build (no move in the queue, no retry of a failed
+ *   build) and calls the release again; `needs-activation`, `failed` or
+ *   `disposed` is `PROJECT_NOT_READY` with that state. A project removed while
+ *   waited for is `PROJECT_NOT_IN_WORKSPACE`.
+ *
+ * The target is never activated: the activation runs the Init flow, which
+ * writes in that project's directory — an act of a person.
+ *
+ * Callers: exposed as {@link CrossProjectReader.dispatch}. Its consumers are
+ * the dispatching tools owned by other modules — the dispatch of a run with
+ * `project` (M66, capability `workflow-dispatch`) and the read of a
+ * dispatched work's state; until they land the primitive has no production
+ * caller (the server owner declares `project` on its tool and calls it).
+ */
+export async function dispatchInProject<T>(
+  deps: ProjectAddressingDeps,
+  project: string | undefined,
+  call: (target: DispatchTarget) => Promise<T>,
+): Promise<T> {
+  if (project === undefined || project === deps.currentProjectId) {
+    return call({ foreign: false, projectId: deps.currentProjectId });
+  }
+  requireWorkspaceProject(deps, project);
+  if (!deps.withReleasedContext) throw projectNotReady(project, 'building');
+  for (;;) {
+    let released: ReleasedCall<T>;
+    try {
+      released = await deps.withReleasedContext(project, (context, signal) =>
+        call({ foreign: true, projectId: project, context, signal }),
+      );
+    } catch (err) {
+      if (err instanceof ProjectContextReleasedError) throw projectNotReady(project, err.state);
+      throw err;
+    }
+    if (released.state === 'ready') return released.value;
+    // ASSUMPTION: as in the read, a project of the workspace the cache holds no
+    // state for yet (`null`) is waiting for its build — `building`.
+    const state = released.state ?? 'building';
+    if (state !== 'building') throw projectNotReady(project, state);
+    if (!deps.awaitBuildEnd) throw projectNotReady(project, 'building');
+    const outcome = await deps.awaitBuildEnd(project);
+    if (!deps.workspaceProjects().some((p) => p.id === project)) throw notInWorkspace(deps, project);
+    // `removed` for a project still in the workspace: the cache holds no entry
+    // for it yet (registered, not handed to the cache), so there is no build to
+    // wait for — it stays `building`, never `PROJECT_NOT_IN_WORKSPACE`.
+    if (outcome === 'removed') throw projectNotReady(project, 'building');
+  }
+}
+
+/**
+ * 2.1.193 — M31 `bblc0pf2` ("Wydanie kontekstu dla zlecenia tury").
+ *
+ * The release of the target's context for a turn dispatched with `project`
+ * (M46 `4sbakmtp`): `project` is the `id` of a project of this workspace, else
+ * `PROJECT_NOT_IN_WORKSPACE`; then the release, without waiting, building or
+ * activating — a refusal is `PROJECT_NOT_READY` with the refusal state, the
+ * context released during the call `PROJECT_NOT_READY` with `disposed`. The
+ * path does not call the admissibility step of a read and requires no
+ * capability of the target: the dispatch is not a read, and its capability is
+ * checked by its owner before the release. Today every ready project of the
+ * workspace is released (a future model of project relations adds its
+ * condition here).
+ *
+ * Callers: exposed as {@link CrossProjectReader.forDelegatedTurn}; its
+ * consumer is `runTransagent` with `project` (M46 `4sbakmtp`, capability
+ * `cross-project-transagent`), owned by the M46 transagent server — until it
+ * lands the primitive has no production caller.
+ */
+export async function withContextForDelegatedTurn<T>(
+  deps: Pick<ProjectAddressingDeps, 'workspaceProjects' | 'withReleasedContext'>,
+  project: string,
+  call: (context: ProjectContext, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  requireWorkspaceProject(deps, project);
+  if (!deps.withReleasedContext) throw projectNotReady(project, 'building');
+  let released: ReleasedCall<T>;
+  try {
+    released = await deps.withReleasedContext(project, call);
+  } catch (err) {
+    if (err instanceof ProjectContextReleasedError) throw projectNotReady(project, err.state);
+    throw err;
+  }
+  if (released.state === 'ready') return released.value;
+  throw projectNotReady(project, released.state ?? 'building');
+}
+
 /** The executor bound to one turn's deps — what the turn's read tools share. */
 export interface CrossProjectReader {
   readonly currentProjectId: string;
   /** `true` when the current project's type has `cross-project-read` — the tools declare `project` only then. */
   readonly enabled: boolean;
   read<T>(project: string | undefined, required: RequiredReadCapability, call: (target: ReadTarget) => Promise<T>): Promise<T>;
+  /**
+   * 2.1.193 (M43 `cvxpoeqm`): the dispatch variant — for a tool of a server
+   * mounted only with the capability it declares ({@link dispatchInProject}).
+   */
+  dispatch<T>(project: string | undefined, call: (target: DispatchTarget) => Promise<T>): Promise<T>;
+  /** 2.1.193 (M31 `bblc0pf2`): the release for a turn dispatched with `project` ({@link withContextForDelegatedTurn}). */
+  forDelegatedTurn<T>(project: string, call: (context: ProjectContext, signal: AbortSignal) => Promise<T>): Promise<T>;
 }
 
 export function createCrossProjectReader(deps: ProjectAddressingDeps): CrossProjectReader {
@@ -234,5 +382,7 @@ export function createCrossProjectReader(deps: ProjectAddressingDeps): CrossProj
     currentProjectId: deps.currentProjectId,
     enabled: deps.currentCapabilities.has(CROSS_PROJECT_READ),
     read: (project, required, call) => readInProject(deps, project, required, call),
+    dispatch: (project, call) => dispatchInProject(deps, project, call),
+    forDelegatedTurn: (project, call) => withContextForDelegatedTurn(deps, project, call),
   };
 }

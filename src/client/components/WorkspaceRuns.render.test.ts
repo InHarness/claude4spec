@@ -41,7 +41,6 @@ import {
   hostLabelOf,
   matchesRunsShow,
   remoteRunsPollInterval,
-  waitingHint,
 } from './workspace-runs/remote-runs-shared.js';
 import type { RemoteRunRow } from '../lib/workspace-runs-api.js';
 import type { RunnerHostResponse } from '../lib/runner-hosts.js';
@@ -448,7 +447,7 @@ describe('/workspace/runs — row labels and actions (2.1.124)', () => {
     expect(rowOf('r-pend')!.querySelector('[data-testid="run-open-shadow"]')).toBeNull();
   });
 
-  it('[ac:ac-wiersz-remote-runu-zatrzymanego-na-py] [ac:ac-wiersz-remote-runu-zatrzymanego-na-py-2] a finished run whose workflow run waits: the summary, the hint and a copy of the runId', async () => {
+  it('[ac:ac-wiersz-remote-runu-zatrzymanego-na-py] [ac:ac-wiersz-remote-runu-zatrzymanego-na-py-2] a finished run whose workflow run waits: the summary and Answer…, no hint (2.1.193)', async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     windows[''] = {
@@ -456,6 +455,8 @@ describe('/workspace/runs — row labels and actions (2.1.124)', () => {
       body: {
         data: [
           run('r-w', {
+            resultSha: 'abc123',
+            shadow: { status: 'visible' } as RemoteRunRow['shadow'],
             handoff: { summary: 'Stopped on a question.', decisions: [], conflicts: [], commits: [], runState: 'waiting' },
           }),
           run('r-done', {
@@ -468,17 +469,12 @@ describe('/workspace/runs — row labels and actions (2.1.124)', () => {
     await mount();
     const row = rowOf('r-w')!;
     expect(row.querySelector('[data-testid="run-handoff-summary"]')?.textContent).toBe('Stopped on a question.');
-    expect(row.querySelector('[data-testid="run-waiting-hint"]')?.textContent).toBe(waitingHint('r-w'));
-    const copy = row.querySelector<HTMLButtonElement>('[data-testid="run-copy-run-id"]')!;
-    expect(copy).not.toBeNull();
-    await act(async () => {
-      copy.click();
-    });
-    await flush();
-    expect(writeText).toHaveBeenCalledWith('r-w');
-    expect(copy.textContent).toBe('Copied');
-    // A handoff whose run is not waiting shows no hint.
-    expect(rowOf('r-done')!.querySelector('[data-testid="run-waiting"]')).toBeNull();
+    expect(row.querySelector('[data-testid="run-waiting-hint"]')).toBeNull();
+    expect(row.querySelector('[data-testid="run-answer"]')).not.toBeNull();
+    expect(row.querySelector('[data-testid="run-continue"]')).toBeNull();
+    expect(writeText).not.toHaveBeenCalled();
+    // A handoff whose run is not waiting carries no Answer….
+    expect(rowOf('r-done')!.querySelector('[data-testid="run-answer"]')).toBeNull();
   });
 
   it('[ac:ac-wiersz-remote-runu-ktorego-runner-juz] `readError` RUN_UNKNOWN: „Gone” with the message', async () => {
@@ -501,6 +497,20 @@ describe('/workspace/runs — row labels and actions (2.1.124)', () => {
     const state = rowOf('r-u')!.querySelector<HTMLElement>('[data-testid="run-state"]')!;
     expect(state.querySelector('[data-testid="run-state-unknown"]')?.textContent).toBe(STATE_UNKNOWN_LABEL);
     expect(state.textContent).toContain('RUN_HOST_UNREACHABLE');
+  });
+
+  it('[ac:ac-wiersz-remote-runu-z-kodem-run-record] `readError` RUN_RECORD_PENDING: „State unknown” with the code', async () => {
+    windows[''] = {
+      status: 200,
+      body: {
+        data: [run('r-p', { state: undefined, readError: { code: 'RUN_RECORD_PENDING', message: "Rekord tego Remote Runu nie został jeszcze pobrany z remote'u." } })],
+        total: 1,
+      },
+    };
+    await mount();
+    const state = rowOf('r-p')!.querySelector<HTMLElement>('[data-testid="run-state"]')!;
+    expect(state.querySelector('[data-testid="run-state-unknown"]')?.textContent).toBe(STATE_UNKNOWN_LABEL);
+    expect(state.textContent).toContain('RUN_RECORD_PENDING');
   });
 
   it('[ac:ac-wiersz-remote-runu-odtworzonego-z-rek] a row without a task: empty workflow and input', async () => {

@@ -40,8 +40,15 @@
  *    close commit of the run file alone. The end of the top-level graph
  *    through a port without an edge closes the same way, without a reason.
  *
+ * 2.1.193 (M66 `2cfcivj6`, `1juyomaa`): before every instance the loop checks
+ * the run conditions of its type (the entry's `runConditions`) against the
+ * project the instance executes in; an unmet one is the engine's
+ * `waiting: node-unrunnable` with the node, the project, the condition and the
+ * missing value, and the executor is not called. Its answer checks the
+ * conditions again.
+ *
  * Every `waiting` — a reason a type contributes (its executor's, or of a port
- * without an edge) or the engine's own `unclear-state` — is committed at once
+ * without an edge) or the engine's own `unclear-state` and `node-unrunnable` — is committed at once
  * in the stop commit (2.1.176, M66 `g7e2ozoz`, {@link commitStop}): the run
  * file in its durable layer and, but at `unclear-state`, the work of the
  * agents. Every answer enters `decisions[]`, and its effect
@@ -99,7 +106,8 @@ import {
 } from '../../shared/workflow-runs.js';
 import { CHECK_COMMAND_NOT_FOUND, runCheck as defaultRunCheck, type CheckRunResult, type RunCheckOptions } from './check-runner.js';
 import { projectlessGit, type GitServiceProjectless } from '../services/git.js';
-import { contextTypeRowOf } from '../services/context-types/registry.js';
+import { contextTypeRowOf, projectContextTypeRows } from '../services/context-types/registry.js';
+import type { ContextTypeRow } from '../services/context-types/row.js';
 import type { CreateWorkflowThreadInput, OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../services/server-turn.js';
 import type { WorkflowDeclaration, WorkflowStartContext } from './declaration.js';
 import { describedNodes, type WorkflowDescription, type WorkflowDescriptionNode } from './description.js';
@@ -118,10 +126,13 @@ import {
 } from './graph-walk.js';
 import {
   ENGINE_WAITING_REASON,
+  ENGINE_WAITING_REASONS,
+  NODE_UNRUNNABLE_REASON,
   nodeTreeEffect,
   nodeTypeEntry,
   nodeTypePorts,
   type WorkflowNodeOutcome,
+  type WorkflowNodeRunProject,
   type WorkflowNodeServices,
   type WorkflowNodeTypeEntry,
   type WorkflowSubthreadOpening,
@@ -230,6 +241,31 @@ export interface WorkflowLoopDeps extends WorkflowStartDeps {
   /** Where a run's error is reported; the run itself never rejects. */
   log?: (message: string, err?: unknown) => void;
   memory?: WorkflowLoopMemory;
+  /**
+   * 2.1.193 (M66 `drq85i8v`): called once the start is admitted (the loop lock
+   * is held), before anything of the run is written — the check of the
+   * dispatch index (a resume through the agent's channel only of a run
+   * dispatched from the turn's project). A throw refuses the start: the lock
+   * is released and nothing of the run is written. It writes nothing itself.
+   */
+  checkAdmitted?: (admitted: { id: string; start: AdmittedWorkflowStart['start'] }) => void;
+  /**
+   * 2.1.193 (M66 `1o5r047d`): called once every step that may still refuse
+   * the start is behind (the description read, the workflow thread made sure
+   * of, the run file of a new run or of an answer on disk), with the loop lock
+   * held and before the loop moves its first node — the dispatch index writes
+   * the dispatcher of a new run, or the next `start_seq` of a resumed one,
+   * here, so no transition of the run outruns the write and no refused start
+   * leaves a row behind. A throw refuses the start and releases the lock.
+   */
+  onAdmitted?: (admitted: { id: string; start: AdmittedWorkflowStart['start'] }) => void;
+  /**
+   * 2.1.193 (M66 `0inanmbo`): called every time the run leaves `running`
+   * (`waiting`, `interrupted` or `done`) — after the commit, after the
+   * workflow thread is settled and after the loop lock is released, so the
+   * state read then is already derived. Its failure is logged, never thrown.
+   */
+  onLeftRunning?: (run: { id: string; end: WorkflowRunEnd }) => void;
 }
 
 /** How a run ended. */
@@ -293,6 +329,7 @@ export async function startWorkflowRun(
   const memory = deps.memory ?? WORKFLOW_LOOP_MEMORY;
   let handedOver = false;
   try {
+    deps.checkAdmitted?.({ id, start: admitted.start });
     const description = deps.describe ? await deps.describe(admitted.file) : admitted.description;
     // Before the first node and before a new run's file is written: a failure here
     // ends the start with nothing written and the lock released.
@@ -305,6 +342,8 @@ export async function startWorkflowRun(
     const ctx = prepare(admitted, description, deps, memory, threadId, handle, freshTree);
     // The file of a new run, or of an answer, is on disk before the start returns.
     await flushWrites(ctx);
+    // M66 `1o5r047d`: the dispatch index is written last, before the first node.
+    deps.onAdmitted?.({ id, start: admitted.start });
     memory.failures.delete(memory.key(repoRoot, id));
     const ended = runLoop(ctx).then(async (loopEnd) => {
       const end = await settledWrites(ctx, loopEnd);
@@ -318,6 +357,13 @@ export async function startWorkflowRun(
         // M66 `wkck84tf`: the run left `running` — its workflow thread is settled
         // (M05 `64bwom2r`). After the lock release, so the state read then is not `running`.
         settleWorkflowThread(deps, threadId);
+        // M66 `0inanmbo`: the dispatcher of the run (if any) is told — after the
+        // commit, the settle and the lock release.
+        try {
+          deps.onLeftRunning?.({ id, end });
+        } catch (err) {
+          deps.log?.(`workflow run ${id}: the delivery to its dispatcher failed`, err);
+        }
         return end;
       });
     handedOver = true;
@@ -432,7 +478,7 @@ export interface AnsweredWaiting {
 /**
  * The effect of an answer to the `waiting` with `reason` at `at`, by the
  * entry of the instance's type (M66 `t7abl151`, `2cfcivj6`):
- *  - `engine` — the engine's own reason: the instance repeats;
+ *  - `engine` — the engine's own reason (`unclear-state`, `node-unrunnable`): the instance repeats;
  *  - a port of the type whose `waiting` has the reason — that port's `onAnswer`;
  *  - a reason the type contributes otherwise — the instance starts anew;
  *  - the instance's own `waiting` — its executor takes the answer (`executor`), or the instance repeats.
@@ -440,7 +486,7 @@ export interface AnsweredWaiting {
 type AnswerEffect = { kind: 'engine' } | { kind: 'port'; onAnswer: 'repeat-instance' | 'repeat-repeatable-before' | 'executor' } | { kind: 'type-reason' } | { kind: 'own'; executor: boolean };
 
 function answerEffectAt(walk: Pick<GraphWalk, 'description'>, at: WorkflowInstancePath, reason: string): AnswerEffect {
-  if (reason === ENGINE_WAITING_REASON) return { kind: 'engine' };
+  if (ENGINE_WAITING_REASONS.includes(reason)) return { kind: 'engine' };
   let node: WorkflowDescriptionNode;
   try {
     node = nodeAt(walk.description, at);
@@ -488,6 +534,7 @@ function fromCursor(walk: GraphWalk): LoopStep {
  *    `repeatableOnNoChanges` runs again in a fresh sub-thread (`no-changes`),
  *    or its executor takes the answer (`max-rounds`);
  *  - `unclear-state` — the current tree and HEAD are taken as expected and the instance repeats;
+ *  - `node-unrunnable` — the instance is entered again, so its run conditions are checked again;
  *  - another reason of the type (`no-valid-result`, `role-question`) — the instance starts anew.
  * An answer its executor does not take goes to the next turn of the first
  * instance whose type has the trait `acceptsAnswer` ({@link engineAnswerBlock}).
@@ -712,7 +759,11 @@ function prepare(
     return ctx;
   }
   if (admitted.start === 'answer' && file.waiting && admitted.answer) {
-    const answered = answerWaiting(ctx.walk, admitted.answer, { freshTree, now: now(deps) });
+    const answered = answerWaiting(ctx.walk, admitted.answer, {
+      freshTree,
+      now: now(deps),
+      ...(admitted.answeredBy ? { answeredBy: admitted.answeredBy } : {}),
+    });
     ctx.promptBlock = answered.promptBlock;
     ctx.acceptState = answered.acceptState;
     ctx.waitAnswer = answered.waitAnswer;
@@ -1219,12 +1270,61 @@ async function runNode(ctx: RunCtx, step: Extract<WalkStep, { kind: 'node' }>): 
   // M66 `surkms5e`: the node precondition before every node, whatever its type.
   await nodePrecondition(ctx, at);
   if (subthread || effect === 'changes' || effect === 'commits') await ensureTreeSnapshot(ctx, at);
+  // 2.1.193 (M66 `2cfcivj6`, `1juyomaa`): the run conditions of the type before the instance; an unmet one
+  // is `waiting: node-unrunnable` — the executor is not called, and its stop commit carries the work before it.
+  const unmet = unmetRunCondition(ctx, at, nodeId, node, entry);
+  if (unmet) {
+    await ensureTreeSnapshot(ctx, at);
+    throw unmet;
+  }
   const outcome = await executeInstance(ctx, at, nodeId, node, entry);
   if (outcome.kind === 'end') return { kind: 'closed', end: await closeRun(ctx, at, outcome.reason, accepted) };
   const premoved = ctx.premoved;
   ctx.premoved = null;
   if (premoved && premoved.at === at && outcome.kind === 'port' && outcome.port === premoved.port) return premoved.step;
   return applyNodeOutcome(ctx.walk, at, outcome);
+}
+
+/**
+ * 2.1.193 (M66 `2cfcivj6`): the project the instances of the run execute in,
+ * as the run conditions read it — its id and its context-type registry, by
+ * the project's capabilities (every capability when the start gave none).
+ */
+export function runConditionProject(wctx: Pick<WorkflowStartContext, 'projectId' | 'capabilities'>): WorkflowNodeRunProject {
+  const rows = new Map<string, ContextTypeRow>(projectContextTypeRows(wctx.capabilities).map((r) => [r.value as string, r]));
+  return { projectId: wctx.projectId, contextTypeRow: (value) => rows.get(value) };
+}
+
+/**
+ * 2.1.193 (M66 `2cfcivj6`): the question of `waiting: node-unrunnable` — the
+ * node, the project of execution, the condition and the missing value. Pure.
+ */
+export function nodeUnrunnableQuestion(input: { nodeId: string; at: WorkflowInstancePath; projectId: string; condition: string; value: string; message: string }): string {
+  return (
+    `Node ${input.nodeId} (${input.at}) cannot run in project ${input.projectId}: its run condition ${input.condition} is not met — ${input.message}. ` +
+    `Missing value: ${input.value}. Answer once the project has it, and the run conditions are checked again.`
+  );
+}
+
+/**
+ * 2.1.193 (M66 `2cfcivj6`, `1juyomaa`, L23 `k2ed75wr`): the first unmet run
+ * condition of the instance `at`'s type, against the project the instance
+ * executes in, as `waiting: node-unrunnable`; `null` when every one holds.
+ */
+function unmetRunCondition(ctx: RunCtx, at: WorkflowInstancePath, nodeId: string, node: WorkflowDescriptionNode, entry: WorkflowNodeTypeEntry): NodeWaiting | null {
+  if (entry.runConditions.length === 0) return null;
+  const project = runConditionProject(ctx.wctx);
+  for (const condition of entry.runConditions) {
+    const [first] = condition.check(node as unknown as Readonly<Record<string, unknown>>, project);
+    if (!first) continue;
+    log(ctx, `${at}: the run condition ${condition.id} is not met in project ${project.projectId} (${first.message})`);
+    return new NodeWaiting(
+      NODE_UNRUNNABLE_REASON,
+      at,
+      nodeUnrunnableQuestion({ nodeId, at, projectId: project.projectId, condition: condition.id, value: first.value ?? first.path, message: first.message }),
+    );
+  }
+  return null;
 }
 
 /**

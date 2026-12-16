@@ -2,14 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { ChatMessage, TransagentChildRef } from '../../shared/entities.js';
+import type { ChatMessage } from '../../shared/entities.js';
 
 /**
- * M05 / M46 — after F5 the parent rebuilds a banka panel: `childThreadId` is
- * resolved from the parent's `tool_use(runTransagent)` row through the column
- * pair (`parent_thread_id` + `spawned_by_tool_use_id`, served as the detail's
- * `childThreads`). The panel then retries the nested live-join while the child
- * is still active, or renders from the child thread's rows once it finished.
+ * M46 `tqbxcoye` — after F5 the caller rebuilds a delegation panel from the
+ * call's `tool_result` (`project`, `threadId`, `turnMessageId`). A running
+ * delegation joins the delegated thread's live stream, falling back to its
+ * history on `404`; a finished one renders the history narrowed to its turn.
  */
 const h = vi.hoisted(() => ({
   joins: [] as string[],
@@ -48,6 +47,8 @@ vi.mock('../lib/api-core.js', async (importOriginal) => ({
           messages: [
             { id: 1, role: 'user', content: JSON.stringify({ text: 'go' }), toolName: null, toolId: null },
             { id: 2, role: 'assistant', content: JSON.stringify({ text: 'child answer' }), toolName: null, toolId: null },
+            { id: 3, role: 'user', content: JSON.stringify({ text: 'next turn' }), toolName: null, toolId: null },
+            { id: 4, role: 'assistant', content: JSON.stringify({ text: 'later answer' }), toolName: null, toolId: null },
           ],
           subagentTasks: [],
           lastSessionId: 'child-session',
@@ -93,24 +94,20 @@ const toolUse = (toolId: string): ChatMessage =>
     toolId,
     content: JSON.stringify({ input: { contextType: 'chat', message: 'go' } }),
   }) as unknown as ChatMessage;
-const toolResult = (toolId: string, threadId: string): ChatMessage =>
+const toolResult = (toolId: string, threadId: string, turnMessageId: number): ChatMessage =>
   ({
     role: 'tool_result',
     toolId,
-    content: JSON.stringify({ summary: JSON.stringify({ threadId, summary: 's' }), isError: false }),
+    content: JSON.stringify({ summary: JSON.stringify({ project: null, threadId, turnMessageId, summary: 's' }), isError: false }),
   }) as unknown as ChatMessage;
 
 describe('F5 — the parent restores the banka panel (M46)', () => {
-  it('[ac:ac-po-reloadzie-f5-rodzic-odtwarza-panel] after a reload the parent resolves childThreadId from the tool_use(runTransagent) row through parent_thread_id + spawned_by_tool_use_id, re-joins the nested live stream while the child is active, and renders from the child thread rows once it finished', async () => {
-    // The persisted parent rows and the detail's `childThreads` (the column pair).
-    const rows = [toolUse('tu_1'), toolResult('tu_1', 'stale-id-from-result')];
-    const children: TransagentChildRef[] = [{ id: 'child-row', spawnedByToolUseId: 'tu_1', contextType: 'chat' }];
-    const [entry] = reconstructTransagents(rows, children);
-    // The column pair decides, not the tool_result's own threadId.
-    expect(entry).toEqual({ toolUseId: 'tu_1', childThreadId: 'child-row', contextType: 'chat', status: 'completed' });
+  it('[ac:ac-po-reloadzie-f5-rodzic-odtwarza-panel] [ac:ac-f5-na-watku-wolajacym-po-turze-zlecon] a running delegation re-joins the delegated thread\'s live stream; a finished one renders the history narrowed to its turn', async () => {
+    const rows = [toolUse('tu_1'), toolResult('tu_1', 'child-row', 1)];
+    const [entry] = reconstructTransagents(rows, []);
+    expect(entry).toMatchObject({ toolUseId: 'tu_1', childThreadId: 'child-row', turnMessageId: 1, project: null });
 
-    // Child still active: the panel's nested live-join on GET /api/chat/stream/:childThreadId succeeds,
-    // and the persisted rows are not read.
+    // Running: the nested live-join succeeds and the persisted rows are not read.
     h.live = true;
     act(() => root.render(createElement(TransagentPanel, { entry: { ...entry!, status: 'running' }, model: 'opus-5.5' as never })));
     await flush();
@@ -119,17 +116,25 @@ describe('F5 — the parent restores the banka panel (M46)', () => {
     expect(h.restored).toEqual([]);
     act(() => root.unmount());
 
-    // Child finished: the live-join is still tried first, answers "not live", and the panel
-    // renders from the child thread's own rows.
+    // Running, but the turn is gone (`404`): back to the history of that turn.
     root = createRoot(host);
     h.live = false;
-    act(() => root.render(createElement(TransagentPanel, { entry: entry!, model: 'opus-5.5' as never })));
+    act(() => root.render(createElement(TransagentPanel, { entry: { ...entry!, status: 'running' }, model: 'opus-5.5' as never })));
     await flush();
     expect(h.joins).toEqual(['child-row', 'child-row']);
     expect(h.fetches).toEqual(['/api/threads/child-row']);
+    act(() => root.unmount());
+
+    // Finished: no join — a later continuation may be live in the same thread.
+    root = createRoot(host);
+    h.restored.length = 0;
+    act(() => root.render(createElement(TransagentPanel, { entry: entry!, model: 'opus-5.5' as never })));
+    await flush();
+    expect(h.joins).toEqual(['child-row', 'child-row']);
     expect(h.restored).toHaveLength(1);
     const [restoredMessages, sessionId] = h.restored[0]!;
     expect(sessionId).toBe('child-session');
     expect(JSON.stringify(restoredMessages)).toContain('child answer');
+    expect(JSON.stringify(restoredMessages)).not.toContain('later answer');
   });
 });

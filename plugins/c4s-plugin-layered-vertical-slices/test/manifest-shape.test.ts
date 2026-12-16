@@ -30,7 +30,7 @@ describe('c4s-plugin-layered-vertical-slices — manifest', () => {
     expect(registry.listAvailable().map((m) => m.type)).toEqual([MODULE_DEPENDENCY_TYPE]);
   });
 
-  it('carries all three POPULATED contributions and nothing else', () => {
+  it('[ac:ac-manifest-koperty-c4s-plugin-layered-v-2] carries all three POPULATED contributions and nothing else — three subagents among them', () => {
     expect(Object.keys(manifest.contributes).sort()).toEqual([
       'entities',
       'subagents',
@@ -42,6 +42,11 @@ describe('c4s-plugin-layered-vertical-slices — manifest', () => {
     // what, and a reviewer of the saved change — a style whose saved changes
     // nobody re-reads is a style only at the moment of writing.
     expect(manifest.contributes.subagents).toEqual([layeredSpecScout, layeredSliceReader, layeredSpecReview]);
+    expect(manifest.contributes.subagents?.map((s) => s.name)).toEqual([
+      'layered-spec-scout',
+      'layered-slice-reader',
+      'spec-review',
+    ]);
   });
 
   /**

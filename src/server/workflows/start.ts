@@ -22,10 +22,11 @@
  *    files untouched (not an answer to `waiting: unclear-state`, which takes the current HEAD as
  *    expected);
  *  - `422 WORKFLOW_NOT_FOUND` — an id that is no Workflow project of the workspace;
- *  - `422 WORKFLOW_NOT_RELEASED`, `409 RELEASE_CONTENT_UNAVAILABLE`, `422 WORKFLOW_DESCRIPTION_INVALID`,
- *    `422 WORKFLOW_UNAVAILABLE` — the registry's availability conditions (M66 `j50xaclv`), with the
- *    same reason as on the list; at a resume `RELEASE_CONTENT_UNAVAILABLE` is the run file's marker
- *    that is no longer in the history;
+ *  - `422 WORKFLOW_NOT_RELEASED`, `409 RELEASE_CONTENT_UNAVAILABLE`, `422 WORKFLOW_DESCRIPTION_INVALID`
+ *    — at a start, the registry's availability conditions (M66 `j50xaclv`), with the same reason as
+ *    on the list; at a resume `RELEASE_CONTENT_UNAVAILABLE` alone — the run file's marker that is no
+ *    longer in the history. 2.1.193 (M66 `35o2s4hr`): the start checks no run condition of a node
+ *    type; the engine checks them before each instance (`waiting: node-unrunnable`);
  *  - `422 WORKFLOW_SETTING_INVALID` — a settings key outside the description's `settings`, or a
  *    value against its declaration; checked before the loop lock;
  *  - `422 WORKFLOW_RUN_UNSUPPORTED` — a resume of a run file whose `$schemaVersion` is not 3;
@@ -91,8 +92,6 @@ export class WorkflowStartRefusalError extends Error {
     readonly code: WorkflowEngineRefusalCode | string,
     readonly status: number,
     message: string,
-    /** 2.1.129: `WORKFLOW_UNAVAILABLE`'s node and missing value — the same as on the list of workflows. */
-    readonly details?: { node?: string; value?: string },
   ) {
     super(message);
     this.name = 'WorkflowStartRefusalError';
@@ -103,13 +102,9 @@ function refuse(code: WorkflowEngineRefusalCode, message: string): never {
   throw new WorkflowStartRefusalError(code, WORKFLOW_REFUSALS[code], message);
 }
 
-/** 2.1.129: a refusal of the description's resolution, with the node and value of `WORKFLOW_UNAVAILABLE`. */
+/** 2.1.129: a refusal of the description's resolution. */
 function refuseDescription(r: RunDescriptionRefusal): never {
-  const details =
-    r.node !== undefined || r.value !== undefined
-      ? { ...(r.node !== undefined ? { node: r.node } : {}), ...(r.value !== undefined ? { value: r.value } : {}) }
-      : undefined;
-  throw new WorkflowStartRefusalError(r.code, WORKFLOW_REFUSALS[r.code], r.message, details);
+  throw new WorkflowStartRefusalError(r.code, WORKFLOW_REFUSALS[r.code], r.message);
 }
 
 /** The project a start runs in. */
@@ -184,7 +179,21 @@ export type WorkflowStartRequest =
       forceNew?: boolean;
       createdBy?: string;
     }
-  | { kind: 'resume'; id: string; answer?: string | null };
+  | {
+      kind: 'resume';
+      id: string;
+      answer?: string | null;
+      /**
+       * 2.1.193 (M66 `2cfcivj6`, endpoint `post-api-workflow-runs`): who answered —
+       * `user`, or `agent` (the dispatcher agent); written to `decisions[].answeredBy`.
+       * Only with `answer`; absent — `user`.
+       */
+      answeredBy?: WorkflowAnsweredBy;
+    };
+
+/** 2.1.193 (M66 `vhzwphy5`): the values of `createdBy` and `decisions[].answeredBy` — `agent` is the dispatcher agent. */
+export type WorkflowAnsweredBy = 'user' | 'agent';
+export const WORKFLOW_ANSWERED_BY: readonly WorkflowAnsweredBy[] = ['user', 'agent'];
 
 /** An admitted start: the loop lock is held for `file.id`. */
 export interface AdmittedWorkflowStart {
@@ -201,6 +210,8 @@ export interface AdmittedWorkflowStart {
   start: 'new' | WorkflowStartKind;
   /** The answer of a resume from `waiting`. */
   answer: string | null;
+  /** 2.1.193 (M66 `2cfcivj6`): who gave {@link answer} — `user` unless the resume said `agent`. */
+  answeredBy?: WorkflowAnsweredBy;
   /** 2.1.121: the SHA of the `C4s-Step: start` commit made at a new start, when one was made. */
   startCommit: string | null;
 }
@@ -265,6 +276,15 @@ export async function admitWorkflowStart(
   let newRun: { workflowProject: string; source: NewRunSource; settings: Record<string, unknown> } | null = null;
 
   if (request.kind === 'resume') {
+    // 2.1.193 (endpoint `post-api-workflow-runs`): `answeredBy` only with `answer`, and only `user` | `agent`.
+    if (request.answeredBy !== undefined) {
+      if (request.answer === undefined || request.answer === null) {
+        throw new WorkflowStartRefusalError('INVALID_ARGS', 400, '`answeredBy` goes only with `answer`: give the answer, or omit `answeredBy`.');
+      }
+      if (!WORKFLOW_ANSWERED_BY.includes(request.answeredBy)) {
+        throw new WorkflowStartRefusalError('INVALID_ARGS', 400, '`answeredBy` must be `user` or `agent`.');
+      }
+    }
     if (!isValidWorkflowRunId(request.id)) refuse('WORKFLOW_RUN_NOT_FOUND', `Workflow run ${request.id} not found.`);
     existing = readRun(runsRoot, request.id);
     if (!existing) refuse('WORKFLOW_RUN_NOT_FOUND', `Workflow run ${request.id} not found.`);
@@ -285,7 +305,7 @@ export async function admitWorkflowStart(
       : request.releaseSha
         ? ({ kind: 'sha', sha: request.releaseSha } as const)
         : ({ kind: 'latest' } as const);
-    const resolved = await resolveNewRunDescription(project.workflowSource, request.workflowProject, version, project.capabilities);
+    const resolved = await resolveNewRunDescription(project.workflowSource, request.workflowProject, version);
     if (!resolved.ok) refuseDescription(resolved.refusal);
     // M66 `vhzwphy5`: the input's kind is the key of the artifact kind of the description's
     // `artifact` input (`plans`, `briefs`); the terminal names none.
@@ -336,6 +356,7 @@ export async function admitWorkflowStart(
     repoRoot,
     input,
     remoteRunRecordsDir: project.remoteRunRecordsDir?.() ?? null,
+    capabilities: project.capabilities,
   };
 
   if (await runsDirIgnored(repoRoot, runsRoot.dir)) {
@@ -377,7 +398,16 @@ export async function admitWorkflowStart(
           `HEAD is ${head ?? 'unborn'}, but the last commit of workflow run ${runId} is ${last}, and the commits above it touch the run's files (the run file or a file the run committed).`,
         );
       }
-      return { description, ctx, runsRoot, file: existing, start, answer, startCommit: null };
+      return {
+        description,
+        ctx,
+        runsRoot,
+        file: existing,
+        start,
+        answer,
+        ...(request.kind === 'resume' && request.answeredBy ? { answeredBy: request.answeredBy } : {}),
+        startCommit: null,
+      };
     }
 
     // M66 `g7e2ozoz`: a new run — the start commit of the whole project; no cleanliness check.

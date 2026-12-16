@@ -40,10 +40,13 @@ import type { ChatContextType } from '../../shared/entities.js';
  * (`szablon-interaction-context-brief`, removed in 2.1.151).
  *
  * 2.1.169 (M74 `z88ybqlk`, `qqzolgue`, `t6h0l0p3`): code roots addressed by
- * `(rootId, path)`, and the rules of a workflow sub-thread — no triage (no `ask`
- * there), the node prompt is the consent, `brief-authoring` before the first
+ * `(rootId, path)`, and the rules of a workflow sub-thread — no triage (the
+ * report comes from the node prompt, not from a person), the node prompt is the consent, `brief-authoring` before the first
  * brief write there too. The `ask` point keeps the source clause of 2.1.167
  * (M74 `l5dqx2ql`), which the snippet still lacks (patch filed in 2.1.167).
+ *
+ * 2.1.193 (M44 `3f5ej79s`): a workflow sub-thread of this value has `ask` (the
+ * gate takes only `turn` away), so its triage line no longer says ask is absent.
  */
 const CODEBASE_CHAT_RULES = `You are the code assistant of THIS project. Its content is one or more code roots, listed in the codeRoots attribute of <project> as id=directory pairs, and the git history of their one repository. A person talks to you here about how the code works or reports a defect, and agents of other projects in this workspace consult you about how the code really works. Besides the answer, a turn leaves at most ONE proposal artifact, and only with explicit consent: a brief in this project when the code deviates from the specification, or a plan in the declared specification project when the specification must change — never both.
 
@@ -70,7 +73,7 @@ Answering:
 
 Defect triage:
   - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.
-  - In a workflow sub-thread there is no triage: ask is not in this turn, and the node prompt says what to do.
+  - In a workflow sub-thread there is no triage: the node prompt says what to do.
   - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.
   - With several code roots, a report that names a behaviour but no root is narrowed with search_code without rootId, which searches every root; do not ask which root.
   - With several declared specifications, name the one the report concerns; when that is unclear, ask.

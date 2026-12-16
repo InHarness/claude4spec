@@ -29,7 +29,9 @@ import {
   abortChildTurns,
   cancelPendingForRequest,
   markUserInputResolvedInReplay,
+  emitUserInputResolved,
   runAgentTurn,
+  stopThreadTurn,
   type ActiveAdapter,
   type AgentTurnDeps,
 } from './agent-turn.js';
@@ -461,13 +463,8 @@ export function chatRouter(deps: AgentTurnDeps): Router {
        * thinks. The row lookup exists only to tell the two NON-aborting outcomes
        * apart.
        */
-      const active = activeAdapters.get(threadId);
-      if (active) {
-        cancelPendingForRequest(pendingInputs, active.requestId, activeAdapters);
-        active.adapter.abort();
-        cascadeAbortChildren(threadId);
-        return res.json({ data: { aborted: true }, clearedTexts: clearThreadQueue(active, threadId) });
-      }
+      const stopped = stopThreadTurn(activeAdapters, pendingInputs, deps.chatService, threadId);
+      if (stopped) return res.json({ data: { aborted: true }, clearedTexts: stopped.clearedTexts });
       // Nothing running. Now the two outcomes that used to be one: a thread that
       // exists and is simply idle (idempotent no-op) versus one that never did
       // (a caller bug, which reporting as success made invisible).
@@ -676,7 +673,15 @@ export function chatRouter(deps: AgentTurnDeps): Router {
     // The turn's replay buffer still holds this question as if it were unanswered.
     // Annotate it now, or the next joiner (an F5, a thread switch back) gets the
     // interactive card again — over the composer, and dead on submit.
-    markUserInputResolvedInReplay(activeAdapters, inputRequestId, response);
+    // 2.1.193 (M53 `m05subag`): it also tells every live viewer of the turn
+    // (`user_input_resolved`) — the delegated thread and the caller's panel close
+    // the card on it, an MCP elicitation included. A question the buffer no
+    // longer holds still gets the signal on the turn it was parked under.
+    const foundInReplay = markUserInputResolvedInReplay(activeAdapters, inputRequestId, response);
+    if (!foundInReplay && resumedThreadId) {
+      const resumed = activeAdapters.get(resumedThreadId);
+      if (resumed) emitUserInputResolved(resumed, inputRequestId);
+    }
     // M05 (`h0bp59vl`): the answer resumes the turn — `turn-started` (a child
     // thread announces nothing).
     if (resumedThreadId) {

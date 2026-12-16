@@ -80,6 +80,14 @@ export type ReleasedCall<T> =
   | { state: 'ready'; value: T }
   | { state: ContextReleaseStartRefusal | null; value?: undefined };
 
+/**
+ * 2.1.193 (M31 `bblc0pf2`, the work-dispatch variant of the admissibility
+ * step): how a wait for the end of a project's build ended — the project left
+ * `queued` / `building` (`settled`: read its state with a release again), or
+ * it left the workspace while waited for (`removed`).
+ */
+export type BuildEndOutcome = 'settled' | 'removed';
+
 /** 2.1.167: a project's build state as a release refusal — the queue and the build are one state, `building`. */
 function refusalOf(state: Exclude<ProjectBuildState, 'ready'>): ContextReleaseStartRefusal {
   return state === 'queued' ? 'building' : state;
@@ -179,6 +187,8 @@ export class ProjectContextCache {
   private readonly listeners = new Set<(change: ProjectBuildStateChange) => void>();
   /** 2.1.95: calls holding a released context — each ends with an error when the context leaves service. */
   private readonly loans = new Map<ProjectContext, Set<(err: Error) => void>>();
+  /** 2.1.193 (M31 `bblc0pf2`): waits for the end of a project's build ({@link awaitBuildEnd}), by project id. */
+  private readonly buildEndWatchers = new Map<string, Set<{ resolve: (o: BuildEndOutcome) => void; reject: (err: Error) => void }>>();
   private readonly background: (project: ProjectRecord, signal: AbortSignal) => Promise<BackgroundBuildResult<ProjectContext>>;
   private readonly now: () => number;
 
@@ -345,6 +355,33 @@ export class ProjectContextCache {
     }
   }
 
+  /**
+   * 2.1.193 (M31 `bblc0pf2`, the work-dispatch variant of the admissibility
+   * step): wait until the project is no longer queued or being built, then
+   * answer `settled` — the caller reads its state with a release again. A
+   * project the cache holds no state for, or one detached or purged while
+   * waited for, answers `removed`; the caller tells the two apart by the
+   * workspace's composition (`PROJECT_NOT_IN_WORKSPACE` only for a project no
+   * longer in it, `PROJECT_NOT_READY` with `building` for one the cache has not
+   * taken in yet).
+   *
+   * The wait is not a request to the project, unlike {@link get}: it does not
+   * move the project in the queue, does not activate it and does not retry a
+   * failed build. An invalidation during the build is not its end — the
+   * successor build is waited for too. The process shutdown rejects the wait.
+   */
+  awaitBuildEnd(projectId: string): Promise<BuildEndOutcome> {
+    if (this.closed) return Promise.reject(shuttingDown());
+    const entry = this.entries.get(projectId);
+    if (!entry) return Promise.resolve('removed');
+    if (entry.state !== 'queued' && entry.state !== 'building') return Promise.resolve('settled');
+    return new Promise<BuildEndOutcome>((resolve, reject) => {
+      let watchers = this.buildEndWatchers.get(projectId);
+      if (!watchers) this.buildEndWatchers.set(projectId, (watchers = new Set()));
+      watchers.add({ resolve, reject });
+    });
+  }
+
   getLive(projectId: string): ProjectContext | null {
     const entry = this.entries.get(projectId);
     return entry?.state === 'ready' ? entry.ctx! : null;
@@ -401,6 +438,7 @@ export class ProjectContextCache {
     if (!entry) return;
     this.entries.delete(projectId);
     this.rejectWaiters(entry, new ProjectRemovedError(projectId));
+    this.endBuildWatch(projectId, 'removed');
     if (entry.state === 'ready') {
       this.endLoans(entry.ctx!);
       this.retired.set(entry.ctx!, undefined);
@@ -425,6 +463,7 @@ export class ProjectContextCache {
     if (entry) {
       this.entries.delete(projectId);
       this.rejectWaiters(entry, new ProjectRemovedError(projectId));
+      this.endBuildWatch(projectId, 'removed');
       if (entry.state === 'ready') {
         this.endLoans(entry.ctx!);
         disposals.push(entry.ctx!.dispose());
@@ -478,6 +517,8 @@ export class ProjectContextCache {
     }
     this.entries.clear();
     this.retired.clear();
+    for (const watchers of this.buildEndWatchers.values()) for (const w of watchers) w.reject(shuttingDown());
+    this.buildEndWatchers.clear();
     const running = this.current;
     if (running) {
       running.abort.abort(shuttingDown());
@@ -641,6 +682,14 @@ export class ProjectContextCache {
     for (const end of holders) end(new ProjectContextReleasedError(ctx.projectId));
   }
 
+  /** 2.1.193: end every wait for the end of this project's build with `outcome`. */
+  private endBuildWatch(projectId: string, outcome: BuildEndOutcome): void {
+    const watchers = this.buildEndWatchers.get(projectId);
+    if (!watchers) return;
+    this.buildEndWatchers.delete(projectId);
+    for (const w of watchers) w.resolve(outcome);
+  }
+
   private rejectWaiters(entry: Entry, err: Error): void {
     for (const w of entry.waiters.splice(0)) w.reject(err);
   }
@@ -648,6 +697,10 @@ export class ProjectContextCache {
   private emit(entry: Entry): void {
     const change: ProjectBuildStateChange = { projectId: entry.project.id, state: entry.state };
     if (entry.state === 'failed') change.cause = entry.cause;
+    // 2.1.193: a served entry that left the queue and the build ends the waits for its build.
+    if (entry.state !== 'queued' && entry.state !== 'building' && this.entries.get(entry.project.id) === entry) {
+      this.endBuildWatch(entry.project.id, 'settled');
+    }
     for (const listener of this.listeners) {
       try {
         listener(change);

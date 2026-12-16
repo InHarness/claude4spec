@@ -85,12 +85,15 @@ Nothing else, in this order:
 
 ${composePart('parts/reading-sweep.md')}`,
   /**
-   * Every context the parent can be asking a "where does this live" question
-   * in. The code contexts (`code_reader`, `codebase_chat`) are deliberately
-   * absent: they read a codebase and released spec changes, not the current
-   * spec's pages, so there is no "where does this live" sweep for the scout.
+   * `chat` carries the reading and planning workflows that call it; `patch` is a
+   * thread that also reads the specification first to place its change — the
+   * scout is there for delegation on `description`, though the style's `patch`
+   * workflow has no step that calls it. `pages_reader` deliberately NOT: the
+   * simplest read-only mode does not accept plugin subagents (M45 `uomqh1pu`).
+   * The code contexts (`code_reader`, `codebase_chat`) are absent too: they read
+   * a codebase and released spec changes, not the current spec's pages.
    */
-  contextTypes: ['chat', 'patch', 'ask'],
+  contextTypes: ['chat', 'patch'],
   /**
    * A SELECTION over the host's delegable set, not a grant — the host subtracts
    * whatever is not delegable or not read-only. The explorer's set plus
@@ -121,4 +124,11 @@ ${composePart('parts/reading-sweep.md')}`,
    */
   attachInternalSkills: ['layered-vertical-slices'],
   model: 'sonnet',
+  /**
+   * Forty, declared EXPLICITLY although it equals the host's default: an
+   * exhausted explorer returns emptiness to its parent just as the reviewer
+   * does, and an envelope that stays silent changes its budget the moment the
+   * host changes its default. The agreement with the host's value is accidental.
+   */
+  maxTurns: 40,
 };

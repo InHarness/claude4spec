@@ -74,7 +74,18 @@ describe('ChatService.listThreadsByArtifact', () => {
     ).toThrow(DomainError);
   });
 
-  it('orders by updated_at DESC, excludes transagent bankas, and flags only the freshest row', () => {
+  it('[ac:ac-get-api-artifacts-kind-path-threads-n] [section:vxt6l2bs] lists no workflow sub-thread, while a delegated thread pinned to the artifact stays on the list like any conversation', () => {
+    seedThread('top', { planPath: 'p.md', ago: '-2 hour' });
+    seedThread('delegated', { planPath: 'p.md', ago: '-1 hour' });
+    db.prepare('UPDATE chat_thread SET delegated_by = ? WHERE id = ?').run('ws/other-project/caller', 'delegated');
+    seedThread('workflow-child', { planPath: 'p.md', parentThreadId: 'top' });
+
+    const rows = chat.listThreadsByArtifact({ threadColumn: 'plan_path', path: 'p.md' });
+
+    expect(rows.map((r) => r.id)).toEqual(['delegated', 'top']);
+  });
+
+  it('orders by updated_at DESC, excludes workflow sub-threads, and flags only the freshest row', () => {
     seedThread('older', { planPath: 'p.md', ago: '-2 hour' });
     seedThread('newer', { planPath: 'p.md' });
     seedThread('banka', { planPath: 'p.md', parentThreadId: 'newer' });
@@ -85,7 +96,7 @@ describe('ChatService.listThreadsByArtifact', () => {
     expect(rows.map((r) => r.isLast)).toEqual([true, false]);
   });
 
-  it('counts messages per row and carries hasSystemPrompt without the prompt itself', () => {
+  it('[ac:ac-get-api-artifacts-kind-path-threads-l] counts messages per row and carries hasSystemPrompt without the prompt itself', () => {
     seedThread('with-prompt', { planPath: 'p.md', systemPrompt: 'x'.repeat(1000), planMode: 1 });
     seedThread('bare', { planPath: 'p.md', ago: '-1 hour' });
     seedMessages('with-prompt', 3);
@@ -177,7 +188,7 @@ describe('ChatService — transagent child threads (M05, M46)', () => {
   const threadIds = (): string[] =>
     (db.prepare(`SELECT id FROM chat_thread ORDER BY id`).all() as { id: string }[]).map((r) => r.id);
 
-  it('[ac:ac-watek-dziecko-transagenta-chat-thread-z] a child thread is excluded from EVERY thread list and counter: the user list, the brief Threads panel, the per-brief threadCount, the plan last thread and the patch threads', () => {
+  it('a child thread is excluded from EVERY thread list and counter: the user list, the brief Threads panel, the per-brief threadCount, the plan last thread and the patch threads', () => {
     const top = chat.createThread('top');
     const brief = chat.createThread('brief', { contextType: 'codebase_chat', briefPath: 'b.md' });
     const patch = chat.createThread('patch', { contextType: 'patch', patchPath: 'p.md' });
@@ -209,7 +220,7 @@ describe('ChatService — transagent child threads (M05, M46)', () => {
     for (const id of kidIds) expect(chat.getThreadMeta(id)?.parentThreadId).toBe(top.id);
   });
 
-  it('[ac:ac-skasowanie-watku-rodzica-kaskadowo-usuwa] deleting a parent thread cascades to ALL its transagent children, leaving no orphan child row', () => {
+  it('deleting a parent thread cascades to ALL its transagent children, leaving no orphan child row', () => {
     const parent = chat.createThread('parent');
     const other = chat.createThread('other');
     const a = chat.createThread('a', { parentThreadId: parent.id, spawnedByToolUseId: 'tu_a' });
@@ -231,7 +242,7 @@ describe('ChatService — transagent child threads (M05, M46)', () => {
     expect(threadIds()).toEqual([other.id, otherKid.id].sort());
   });
 
-  it('[ac:ac-skasowanie-watku-rodzica-wymiata-wszystk] the sweep is ON DELETE CASCADE on chat_thread.parent_thread_id, while brief_path / patch_path / plan_path carry no FK and cascade nothing', () => {
+  it('the sweep is ON DELETE CASCADE on chat_thread.parent_thread_id, while brief_path / patch_path / plan_path carry no FK and cascade nothing', () => {
     // The schema: exactly one self-FK, on parent_thread_id, with CASCADE.
     const fks = db.prepare(`PRAGMA foreign_key_list(chat_thread)`).all() as Array<{
       table: string;

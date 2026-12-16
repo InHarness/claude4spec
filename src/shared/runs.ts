@@ -19,50 +19,64 @@
  * Workflow project, whose latest release's marker the order resolves; `draft`
  * and `releaseSha` are no fields (refused like any other), and a setting value
  * containing `{{resultFile}}` is refused as the artifact is.
+ *
+ * 2.1.193 (M55 `7afo6tc0`): the one shape of a first order (from the window or
+ * `c4s run-remote`) AND of a continuation (`fromRunId`, from the windows of the
+ * Remote Runs screens or the command). Without `fromRunId`, `workflow` and
+ * `artifact` are required; with it, `workflow`, `artifact`, `settings` and
+ * `new` are `INVALID_ARGS`, and `instruction` without it is `INVALID_ARGS`.
+ * `host` is optional on every order.
  */
 export interface RemoteRunRequest {
-  /** 2.1.129: the id of the Workflow project from the workflow registry. */
-  workflow: string;
+  /** 2.1.129: the id of the Workflow project from the workflow registry. Required without `fromRunId`, refused with it. */
+  workflow?: string;
   /**
    * The workflow's input artifact as the `inputs` field of its `c4s-workflow/1`
    * description takes it (code-snippet `schemat-opisu-workflow`), e.g. a plan's
    * file name. 2.1.122: only the wording of the reference changed — the
-   * contract of the order is the same.
+   * contract of the order is the same. Required without `fromRunId`, refused with it.
    */
-  artifact: string;
+  artifact?: string;
   /**
    * 2.1.129: the values of the settings the description declares, key → value as a string; each
    * goes to `command` as `--set <key>=<value>`. A key not given takes the description's default.
    * The host's engine start checks them.
    */
   settings?: Record<string, string>;
-  /** Local id of the runner host chosen in the window; the window always names it. */
-  host: string;
+  /**
+   * Local id of the runner host. 2.1.193 (`hcdxxeja`): optional — omitted, a first order takes the
+   * one connected host with `runs` (several: `RUN_HOST_REQUIRED`, none: `RUN_NO_HOST`), and a
+   * continuation the parent's host. The start window always names it.
+   */
+  host?: string;
   /** The Remote Run's time limit in minutes; omitted, the host's default. */
   timeoutMinutes?: number;
-  /** `true` starts a new run of this input instead of resuming one; goes to `command` as `--new`. */
+  /** `true` starts a new run of this input instead of resuming one; goes to `command` as `--new`. Refused with `fromRunId`. */
   new?: boolean;
+  /**
+   * 2.1.193: the full runId of the parent Remote Run to continue. The parent must belong to the
+   * project of the route's prefix, else `RUN_PARENT_NOT_FOUND`.
+   */
+  fromRunId?: string;
+  /**
+   * 2.1.193: the human's answer to the question the parent's workflow run waits on. Only with
+   * `fromRunId`; required for a parent `waiting` (`ANSWER_REQUIRED`), refused otherwise
+   * (`ANSWER_NOT_EXPECTED`). Carried as `--answer` with `--answered-by user`.
+   */
+  instruction?: string;
 }
 
 /** The fields `RemoteRunRequest` admits — anything else is `INVALID_ARGS`. */
-export const REMOTE_RUN_REQUEST_FIELDS = ['workflow', 'artifact', 'settings', 'host', 'timeoutMinutes', 'new'] as const;
-
-/**
- * 2.1.149 (M55 `7afo6tc0`, dto `remote-run-continue-request`) — the body of a
- * continuation of an interrupted Remote Run from the list of Remote Runs or the
- * page of one (`POST /api/workspace/runs/:runId/continue`). The parent is the
- * Remote Run of the route's parameter and the host is the parent's host, so
- * neither is a field. Any other field — `instruction`, `host` and `fromRunId`
- * included — is refused with `INVALID_ARGS`. No body resumes with the host's
- * default deadline.
- */
-export interface RemoteRunContinueRequest {
-  /** The Remote Run's time limit in minutes; omitted, the host's default. */
-  timeoutMinutes?: number;
-}
-
-/** The fields `RemoteRunContinueRequest` admits — anything else is `INVALID_ARGS`. */
-export const REMOTE_RUN_CONTINUE_REQUEST_FIELDS = ['timeoutMinutes'] as const;
+export const REMOTE_RUN_REQUEST_FIELDS = [
+  'workflow',
+  'artifact',
+  'settings',
+  'host',
+  'timeoutMinutes',
+  'new',
+  'fromRunId',
+  'instruction',
+] as const;
 
 /** The version of the {@link RemoteRunTask} shape this master writes. */
 export const REMOTE_RUN_TASK_VERSION = 1;

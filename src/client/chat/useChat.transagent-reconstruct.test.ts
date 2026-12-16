@@ -1,16 +1,21 @@
 import { describe, it, expect } from 'vitest';
 import type { ChatMessage, TransagentChildRef } from '../../shared/entities.js';
-import { reconstructTransagents, TRANSAGENT_TOOL_NAME } from './useChat.js';
+import type { UserInputRequest } from '@inharness-ai/agent-adapters';
+import {
+  questionClosedBy,
+  reconstructTransagents,
+  retirePendingQuestions,
+  sliceDelegatedTurn,
+  TRANSAGENT_TOOL_NAME,
+} from './useChat.js';
 
 /**
- * 0.2.111 (M46): after F5 a `runTransagent` panel resolves ONLY through the column
- * pair (`parent_thread_id` + `spawned_by_tool_use_id`). Every call — a continuation
- * included — founds its own child row, so each panel shows exactly the work its call
- * ordered. The old fallback to the `threadId` inside the tool_result is gone: for a
- * continuation it named the SAME banka as the spawn, and both panels rendered every
- * turn of that session.
+ * 2.1.193 (M46 `tqbxcoye`): after the turn, a delegation panel is anchored by
+ * the call's `tool_result`, whose answer carries `project`, `threadId` and the
+ * turn marker `turnMessageId`. Old delegations carry `threadId` only (current
+ * project, whole thread); a result naming no thread stays a plain tool card.
  */
-describe('reconstructTransagents (0.2.111)', () => {
+describe('reconstructTransagents (2.1.193)', () => {
   const toolUse = (toolId: string, contextType = 'chat'): ChatMessage =>
     ({
       role: 'tool_use',
@@ -18,56 +23,107 @@ describe('reconstructTransagents (0.2.111)', () => {
       toolId,
       content: JSON.stringify({ input: { contextType, message: 'go' } }),
     }) as unknown as ChatMessage;
-  const toolResult = (toolId: string, threadId: string, isError = false): ChatMessage =>
+  const toolResult = (toolId: string, body: Record<string, unknown>, isError = false): ChatMessage =>
     ({
       role: 'tool_result',
       toolId,
-      content: JSON.stringify({ summary: JSON.stringify({ threadId, summary: 's' }), isError }),
+      content: JSON.stringify({ summary: JSON.stringify(body), isError }),
     }) as unknown as ChatMessage;
 
-  it('[ac:ac-panel-wywolania-kontynuacyjnego-rende] resolves each call, spawn and continuation, to its own child row', () => {
+  it('[ac:ac-panel-wywolania-kontynuacyjnego-rende] [ac:ac-f5-na-watku-wolajacym-po-turze-zlecon] [ac:ac-f5-na-watku-wolajacym-po-turze-zlecon-2] anchors each call, spawn and continuation, to the thread, project and turn marker of its own tool_result', () => {
     const rows = [
       toolUse('tu_spawn'),
-      toolResult('tu_spawn', 'row_spawn'),
+      toolResult('tu_spawn', { project: 'other', threadId: 'thr', turnMessageId: 10, summary: 's' }),
       toolUse('tu_cont'),
-      toolResult('tu_cont', 'row_cont'),
-    ];
-    const children: TransagentChildRef[] = [
-      { id: 'row_spawn', spawnedByToolUseId: 'tu_spawn', contextType: 'chat' },
-      { id: 'row_cont', spawnedByToolUseId: 'tu_cont', contextType: 'chat' },
+      toolResult('tu_cont', { project: 'other', threadId: 'thr', turnMessageId: 25, summary: 's' }),
     ];
 
-    expect(reconstructTransagents(rows, children)).toEqual([
-      { toolUseId: 'tu_spawn', childThreadId: 'row_spawn', contextType: 'chat', status: 'completed' },
-      { toolUseId: 'tu_cont', childThreadId: 'row_cont', contextType: 'chat', status: 'completed' },
+    expect(reconstructTransagents(rows, [])).toEqual([
+      { toolUseId: 'tu_spawn', childThreadId: 'thr', contextType: 'chat', status: 'completed', project: 'other', turnMessageId: 10 },
+      { toolUseId: 'tu_cont', childThreadId: 'thr', contextType: 'chat', status: 'completed', project: 'other', turnMessageId: 25 },
     ]);
   });
 
-  it('never borrows another call\'s row from the tool_result threadId', () => {
-    // A call with no row of its own (a pre-0.2.111 continuation) whose result names
-    // the spawn's row: it falls back to its plain tool card, not to a glued panel.
+  it('an old delegation: threadId without project and marker — the current project, the whole thread', () => {
+    const rows = [toolUse('tu_old'), toolResult('tu_old', { threadId: 'row_old', summary: 's' })];
+    const children: TransagentChildRef[] = [{ id: 'row_old', spawnedByToolUseId: 'tu_old', contextType: 'patch' }];
+
+    expect(reconstructTransagents(rows, children)).toEqual([
+      { toolUseId: 'tu_old', childThreadId: 'row_old', contextType: 'patch', status: 'completed', project: null, turnMessageId: null },
+    ]);
+  });
+
+  it('a failure after founding keeps its ids; a failure without ids stays a plain card', () => {
     const rows = [
-      toolUse('tu_spawn'),
-      toolResult('tu_spawn', 'row_spawn'),
-      toolUse('tu_legacy'),
-      toolResult('tu_legacy', 'row_spawn'),
+      toolUse('tu_failed'),
+      toolResult('tu_failed', { error: 'x', code: 'IDLE_TIMEOUT', project: 'p', threadId: 't', turnMessageId: 3 }, true),
+      toolUse('tu_legacy_failed', 'patch'),
+      toolResult('tu_legacy_failed', { error: 'x', code: 'X' }, true),
+      toolUse('tu_refused'),
+      toolResult('tu_refused', { error: 'x', code: 'VALIDATION' }, true),
+      toolUse('tu_live'),
     ];
     const children: TransagentChildRef[] = [
-      { id: 'row_spawn', spawnedByToolUseId: 'tu_spawn', contextType: 'chat' },
-    ];
-
-    expect(reconstructTransagents(rows, children).map((e) => e.toolUseId)).toEqual(['tu_spawn']);
-  });
-
-  it('marks a failed call as error and leaves an in-flight call to the live replay', () => {
-    const rows = [toolUse('tu_failed', 'patch'), toolResult('tu_failed', 'x', true), toolUse('tu_live')];
-    const children: TransagentChildRef[] = [
-      { id: 'row_failed', spawnedByToolUseId: 'tu_failed', contextType: 'patch' },
-      { id: 'row_live', spawnedByToolUseId: 'tu_live', contextType: 'chat' },
+      { id: 'row_legacy', spawnedByToolUseId: 'tu_legacy_failed', contextType: 'patch' },
     ];
 
     expect(reconstructTransagents(rows, children)).toEqual([
-      { toolUseId: 'tu_failed', childThreadId: 'row_failed', contextType: 'patch', status: 'error' },
+      { toolUseId: 'tu_failed', childThreadId: 't', contextType: 'chat', status: 'error', project: 'p', turnMessageId: 3 },
     ]);
+  });
+});
+
+describe('sliceDelegatedTurn', () => {
+  const row = (id: number, role: string): ChatMessage => ({ id, role }) as unknown as ChatMessage;
+  const rows = [row(1, 'user'), row(2, 'assistant'), row(5, 'user'), row(6, 'tool_use'), row(7, 'assistant'), row(9, 'user'), row(10, 'assistant')];
+
+  it('[ac:ac-panel-wywolania-kontynuacyjnego-rende] keeps only the turn of the marker — from its first row to the next user row', () => {
+    expect(sliceDelegatedTurn(rows, 5).map((r) => r.id)).toEqual([5, 6, 7]);
+    expect(sliceDelegatedTurn(rows, 9).map((r) => r.id)).toEqual([9, 10]);
+  });
+
+  it('without a marker keeps the whole history', () => {
+    expect(sliceDelegatedTurn(rows, null)).toHaveLength(rows.length);
+  });
+
+  it('known limitation: a message queued into the delegated thread mid-turn (its merged dispatch, a user row) ends the slice there', () => {
+    // Turn of marker 5: its prompt, work, then the merged dispatch of a queued
+    // message (row 8, still the same turn) and the work behind it.
+    const withQueued = [row(5, 'user'), row(6, 'assistant'), row(8, 'user'), row(11, 'assistant'), row(12, 'user'), row(13, 'assistant')];
+    expect(sliceDelegatedTurn(withQueued, 5).map((r) => r.id)).toEqual([5, 6]);
+  });
+
+  it('a marker past the last row yields nothing; a marker between rows starts at the next one', () => {
+    expect(sliceDelegatedTurn(rows, 99)).toEqual([]);
+    expect(sliceDelegatedTurn(rows, 4).map((r) => r.id)).toEqual([5, 6, 7]);
+  });
+});
+
+/**
+ * M53 `m05subag`: a question seen in two places (the caller's panel and the
+ * delegated thread) is closed in the other one by the stream they both watch.
+ */
+describe('questionClosedBy / retirePendingQuestions', () => {
+  const q = (requestId: string) => ({ requestId }) as unknown as UserInputRequest;
+
+  it('done closes every question; a tool_result closes the question of its id; anything else closes nothing', () => {
+    expect(questionClosedBy({ type: 'done' })).toBe('all');
+    expect(questionClosedBy({ type: 'tool_result', toolUseId: 'q-1' })).toBe('q-1');
+    expect(questionClosedBy({ type: 'tool_result' })).toBeNull();
+    expect(questionClosedBy({ type: 'text_delta' })).toBeNull();
+    expect(questionClosedBy({ type: 'user_input_request' })).toBeNull();
+    // An MCP elicitation has no tool_result under its own id: the server's
+    // `user_input_resolved` signal closes it in the place it was not answered from.
+    expect(questionClosedBy({ type: 'user_input_resolved', requestId: 'e-1' })).toBe('e-1');
+    expect(questionClosedBy({ type: 'user_input_resolved' })).toBeNull();
+  });
+
+  it('retires only the named question, all on `all`, and keeps the same array when nothing matches', () => {
+    const pending = [q('q-1'), q('q-2')];
+    expect(retirePendingQuestions(pending, 'q-1').map((r) => r.requestId)).toEqual(['q-2']);
+    expect(retirePendingQuestions(pending, 'all')).toEqual([]);
+    expect(retirePendingQuestions(pending, 'other')).toBe(pending);
+    const empty: UserInputRequest[] = [];
+    expect(retirePendingQuestions(empty, 'all')).toBe(empty);
   });
 });

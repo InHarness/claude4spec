@@ -192,29 +192,25 @@ describe('runTransagent — documented chat payload', () => {
     return tool.description ?? '';
   };
 
-  it('names planPath as the chat payload key, alongside the brief and patch payloads', () => {
+  it('names planPath as the chat payload key, alongside the patch payload', () => {
     const text = description();
     expect(text).toContain('planPath');
-    // Still documents the other two — this is an addition, not a replacement.
-    // 2.1.121: the brief payload is `content` / `suffix` — no release window.
-    expect(text).toContain('suffix?');
     expect(text).not.toContain('fromReleaseName');
     expect(text).toContain('patchPath');
   });
 
-  it('states both outcomes: omitted ⇒ the child makes its own plan, unknown path ⇒ INVALID_ARGS', () => {
+  it('states both outcomes: omitted ⇒ the delegated thread makes a new plan; a missing artifact ⇒ NOT_FOUND', () => {
     const text = description();
-    expect(text).toMatch(/update_plan/);
-    expect(text).toMatch(/existing plan is INVALID_ARGS/);
+    expect(text).toMatch(/creates a new plan file/);
+    expect(text).toMatch(/NOT_FOUND — .*artifact named in payload/s);
   });
 });
 
 /**
- * 0.2.111 (M46): the contract a parent agent reads — every call founds a new child,
- * a continuation resumes the referenced banka's session, and the id to keep working
- * with is the one returned most recently.
+ * 2.1.193 (M46 `tr4nchld`): the contract a caller agent reads — a continuation
+ * runs the next turn in the same delegated thread and returns the same id.
  */
-describe('runTransagent — continuation contract (0.2.111)', () => {
+describe('runTransagent — continuation contract (2.1.193)', () => {
   const tool = () => {
     const dispatcher = { run: async () => ({ threadId: 'c', summary: '' }) } as unknown as TransagentDispatcher;
     const server = buildTransagentToolsServer({ parentThreadId: 'parent_1', dispatcher });
@@ -223,14 +219,13 @@ describe('runTransagent — continuation contract (0.2.111)', () => {
     return t;
   };
 
-  it('describes resume semantics and the two new refusals', () => {
+  it('describes continuation in the same thread and its refusals', () => {
     const text = tool().description ?? '';
-    expect(text).toContain('Resumable: pass `threadId` to resume the session of an existing banka.');
-    expect(text).toContain('Every call, spawn or');
-    expect(text).toMatch(/pass the `threadId` returned most\s+recently/);
+    expect(text).toContain('Resumable: pass `threadId` to run the next turn in the same delegated thread; the same id comes');
+    expect(text).toContain('Only a thread delegated from this project can be continued');
     expect(text).toContain('STREAM_IN_PROGRESS');
     expect(text).toContain('RESUME_CONFIG_LOCKED');
-    expect(text).not.toMatch(/someone else's child/);
+    expect(text).not.toMatch(/banka/);
   });
 });
 
@@ -248,7 +243,7 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     return { server, tool: server.tools.find((x) => x.name === 'runTransagent') };
   };
 
-  it('[entity:transagent-tools-runtransagent] registers runTransagent on transagent-tools with its seven params, mounted only by the chat row of the registry', async () => {
+  it('[entity:transagent-tools-runtransagent] registers runTransagent on transagent-tools with its seven params (eight with `project`), mounted only by the chat row of the registry', async () => {
     const { server, tool: t } = tool();
     // A rig without the patch set mounts runTransagent alone; the turn handler
     // also passes `patches` and `plans`, adding `list_patches` / `list_plans` (asserted in their own files).
@@ -269,9 +264,15 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     // 2.1.108: `effort` is the one set of levels, `off` and `max` included.
     expect([...(shape.effort!.options ?? [])].sort()).toEqual(['high', 'low', 'max', 'medium', 'off']);
     const required = Object.keys(shape).filter((k) => !shape[k]!.isOptional()).sort();
-    expect(required).toEqual(['contextType', 'message']);
-    // 2.1.151 (M46 `exchr4q9`): `enum(chat, patch)` — the `brief` branch is gone.
-    expect([...(shape.contextType!.options ?? [])].sort()).toEqual(['chat', 'patch']);
+    // 2.1.193 (M46 `qq84x14h`): `contextType` is optional — omitted means the default value.
+    expect(required).toEqual(['message']);
+    // 2.1.193: `project` only with `cross-project-transagent`.
+    const withProject = buildTransagentToolsServer({
+      parentThreadId: 'parent_1',
+      dispatcher: {} as unknown as TransagentDispatcher,
+      crossProjectTransagent: true,
+    }).tools.find((x) => x.name === 'runTransagent')!.inputSchema as Record<string, unknown>;
+    expect(Object.keys(withProject).sort()).toEqual([...Object.keys(shape), 'project'].sort());
     // The entity declares no hints (readOnly/destructive/idempotent/openWorld all null).
     expect(t!.annotations).toBeUndefined();
 
@@ -363,7 +364,7 @@ describe('runTransagent — model and effort pass through (2.1.108)', () => {
 
   it('documents that the child does not inherit the parent\'s model or level', () => {
     const { tool } = captured();
-    expect(tool.description ?? '').toMatch(/server's defaults — NOT\s+on your model or level/);
+    expect(tool.description ?? '').toMatch(/server's defaults — NOT on your\s+model or level/);
   });
 });
 
@@ -386,29 +387,38 @@ describe('runTransagent — one banka in flight at a time, a series in one turn 
   let maxConcurrent: number;
   let toolUseSeq: number;
 
+  /** 2.1.193: the delegated threads of this caller — top-level rows with its marker. */
   const childRows = () =>
     db
       .prepare(
-        `SELECT id, context_type, patch_path, plan_path, spawned_by_tool_use_id
-           FROM chat_thread WHERE parent_thread_id = ? ORDER BY rowid`,
+        `SELECT id, context_type, patch_path, plan_path, parent_thread_id
+           FROM chat_thread WHERE delegated_by = ? ORDER BY rowid`,
       )
-      .all(parentThreadId) as Array<{
+      .all(`ws/proj/${parentThreadId}`) as Array<{
       id: string;
       context_type: string;
       patch_path: string | null;
       plan_path: string | null;
-      spawned_by_tool_use_id: string;
+      parent_thread_id: string | null;
     }>;
 
-  /** One parent turn: one dispatcher, one transagent-tools server. */
+  /** One caller turn: one dispatcher, one transagent-tools server. */
   const parentTurn = () => {
     const planService = { assertPlanExists: async () => undefined };
-    const deps = { chatService: chat, planService, activeAdapters: new Map() } as unknown as AgentTurnDeps;
+    const patchService = { getPatch: async () => ({}) };
+    const deps = {
+      chatService: chat,
+      planService,
+      patchService,
+      activeAdapters: new Map(),
+      workspaceName: 'ws',
+      projectId: 'proj',
+    } as unknown as AgentTurnDeps;
     const dispatcher = new TransagentDispatcher(deps, {
       model: 'claude-opus-5' as never,
       architectureConfig: {},
       takeToolUseId: async () => `tu_${++toolUseSeq}`,
-      runTurn: (input: AgentTurnInput) =>
+      runTurn: (_deps: AgentTurnDeps, input: AgentTurnInput) =>
         new Promise((resolve) => {
           running.push({ threadId: input.thread.id, finish: () => resolve({ answer: `done ${input.thread.id}` } as never) });
           maxConcurrent = Math.max(maxConcurrent, running.length);
@@ -489,8 +499,9 @@ describe('runTransagent — one banka in flight at a time, a series in one turn 
         'RESUME_CONFIG_LOCKED',
       ]),
     );
+    expect(row.errorCodes).toEqual(expect.arrayContaining(['PLAN_MODE_UNAVAILABLE', 'PROJECT_DELEGATION_DENIED']));
     // Multiplicity: at most one in flight; sequential calls in one turn allowed.
-    expect(row.summary).toMatch(/At most one child in flight at a time; sequential calls in one parent turn are allowed/);
+    expect(row.summary).toMatch(/At most one delegation in flight at a time; sequential calls in one turn are allowed/);
 
     // A series in ONE parent turn: each call awaited before the next.
     const call = parentTurn();
@@ -510,10 +521,10 @@ describe('runTransagent — one banka in flight at a time, a series in one turn 
     }
     expect(maxConcurrent).toBe(1);
 
-    // Every call of the series founded its own row, each with its own tool_use id.
+    // Every new call of the series founded its own top-level delegated thread.
     const rows = childRows();
     expect(rows.map((r) => r.id)).toEqual(results.map((r) => r.threadId));
-    expect(new Set(rows.map((r) => r.spawned_by_tool_use_id)).size).toBe(series.length);
+    expect(rows.every((r) => r.parent_thread_id === null)).toBe(true);
 
     // Addressing: the artifact address comes from `payload` — patchPath for patch,
     // planPath (optional; without it no plan is bound) for chat.
@@ -537,8 +548,8 @@ describe('runTransagent — one banka in flight at a time, a series in one turn 
     const text =
       buildTransagentToolsServer({ parentThreadId: 'parent_1', dispatcher }).tools.find((x) => x.name === 'runTransagent')
         ?.description ?? '';
-    expect(text).toMatch(/Only one banka is in flight at a time/);
-    expect(text).toMatch(/further calls in the same turn are allowed once the previous one has returned/);
+    expect(text).toMatch(/only one delegation is\s+in flight at a time/);
+    expect(text).toMatch(/further calls in the same turn are allowed once\s+the previous one has returned/);
     expect(text).not.toMatch(/per turn/);
   });
 });

@@ -45,13 +45,13 @@ describe('M43 explicit-addressing — isolation exception (2.1.13)', () => {
     expect(artifactAddressingShape('brief', 'internal', declared)).toBe('optional');
     // An empty citation is not a declaration.
     expect(ownerDeclaresThreadIsolation('plan', { plan: '' })).toBe(false);
-    // In this release's process-wide table M10 (plans, m10mcp00) and — since
-    // 2.1.14 — M21 (briefs, 01ytpznn) declare isolation: their internal address
-    // is absent; patches keep the default.
-    expect(Object.keys(OWNER_THREAD_ISOLATION).sort()).toEqual(['brief', 'plan']);
+    // In this release's process-wide table M10 (plans, m10mcp00), M21 (briefs,
+    // 01ytpznn, since 2.1.14) and — since 2.1.193 — M23 (patches, m23mcp01)
+    // declare isolation: every internal artifact address is absent.
+    expect(Object.keys(OWNER_THREAD_ISOLATION).sort()).toEqual(['brief', 'patch', 'plan']);
     expect(artifactAddressingShape('plan', 'internal')).toBe('absent');
     expect(artifactAddressingShape('brief', 'internal')).toBe('absent');
-    expect(artifactAddressingShape('patch', 'internal')).toBe('optional');
+    expect(artifactAddressingShape('patch', 'internal')).toBe('absent');
     for (const kind of KINDS) {
       for (const channel of EXTERNAL) expect(artifactAddressingShape(kind, channel), `${kind}/${channel}`).toBe('required');
     }

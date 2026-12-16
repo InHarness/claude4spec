@@ -31,8 +31,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { describedNodes, type WorkflowDescription } from '../workflows/description.js';
-import { descriptionNodePath, validateWorkflowDescription } from '../workflows/description-validation.js';
-import { nodeProjectRuleErrors, type WorkflowNodeRuleProject } from '../workflows/node-types.js';
+import { validateWorkflowDescription } from '../workflows/description-validation.js';
 import { CONTEXT_TYPE_REGISTRY } from '../services/context-types/registry.js';
 import { DomainError } from '../services/tags.js';
 import {
@@ -84,22 +83,19 @@ export function workflowDescriptionHash(content: string): string {
  * registry applies to a description (M66 `j50xaclv`: the engine's internal
  * validation of the description, {@link validateWorkflowDescription} — the
  * schema `c4s-workflow/1` and the static rules, each error with the path of a
- * node or a field — and the static rules „against the project” of every
- * node's type, against the values of the context-type registry, e.g. the
- * `contextType` of a `context-agent`). `knownContextTypes` defaults to the
- * process-wide context-type registry.
+ * node or a field). 2.1.193 (L23 `k2ed75wr`, M72 `0n2vkgtm`): the run
+ * conditions of the node types — e.g. the `contextType` and the `args` keys
+ * of a `context-agent` against a context-type registry — are not checked
+ * here: the engine checks them before each instance, against the project it
+ * executes in.
  */
-export function workflowDescriptionErrors(
-  parsed: unknown,
-  knownContextTypes: ReadonlySet<string> = new Set(Object.keys(CONTEXT_TYPE_REGISTRY)),
-): WorkflowDescriptionError[] {
+export function workflowDescriptionErrors(parsed: unknown): WorkflowDescriptionError[] {
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return [{ path: '', message: 'the description must be a JSON object' }];
   }
   const desc = parsed as WorkflowDescription;
-  let described: ReturnType<typeof describedNodes>;
   try {
-    described = describedNodes(desc);
+    describedNodes(desc);
   } catch (err) {
     return [{ path: 'nodes', message: `the nodes of the description cannot be read: ${(err as Error).message}` }];
   }
@@ -108,14 +104,6 @@ export function workflowDescriptionErrors(
     errors.push(...validateWorkflowDescription(desc));
   } catch (err) {
     errors.push({ path: '', message: `the description cannot be checked: ${(err as Error).message}` });
-  }
-
-  // M66 `t7abl151`: the rules „against the project” of every node's type, against the known context types by value only.
-  const project: WorkflowNodeRuleProject = { contextTypeRow: (value) => (knownContextTypes.has(value) ? null : undefined) };
-  for (const { id, node, containers } of described) {
-    if (!node) continue;
-    const base = descriptionNodePath(containers, id);
-    for (const e of nodeProjectRuleErrors(node, project)) errors.push({ path: e.path === '' ? base : `${base}.${e.path}`, message: e.message });
   }
   return errors;
 }

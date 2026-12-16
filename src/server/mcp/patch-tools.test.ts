@@ -26,8 +26,8 @@ import { expectToolMatchesToolRecord } from '../../../tests/helpers/write-tool-r
 
 /**
  * 2.1.4 (M23) — `patch-tools`, the patch thread's own server: `get_patch` and
- * `mark_patch_applied`, addressed by the thread's `patch_path` when `path` is
- * omitted. Real PatchService over a temp dir, so the no-op assertion is about
+ * `mark_patch_applied`, addressed by the thread's `patch_path` alone (2.1.193:
+ * M23 declares thread isolation, so neither tool takes `path`). Real PatchService over a temp dir, so the no-op assertion is about
  * the file, the version row and the broadcast — not about a mock.
  */
 
@@ -106,15 +106,20 @@ describe('patch-tools (thread-bound)', () => {
     expect(tools.find((t) => t.name === 'mark_patch_applied')?.annotations?.readOnlyHint).toBeUndefined();
   });
 
-  it('[section:bpejzx03] internal rendering: no isolation declared for patches, so `path` is in the schema and optional on both tools', async () => {
+  it('[ac:ac-zadna-operacja-patcha-w-kanale-intern] [section:m23mcp01] internal rendering: M23 declares thread isolation, so neither tool has `path` and no call reaches a patch other than the pinned one', async () => {
     const { tools } = await client.listTools();
     for (const name of PATCH_THREAD_TOOL_NAMES) {
       const schema = tools.find((t) => t.name === name)?.inputSchema as { properties?: Record<string, unknown>; required?: string[] };
-      expect(schema.properties, name).toHaveProperty('path');
-      expect(schema.required ?? [], name).not.toContain('path');
+      expect(schema.properties ?? {}, name).not.toHaveProperty('path');
+      expect(schema.properties ?? {}, name).not.toHaveProperty('project');
     }
-    // Omitting it addresses the thread's own patch (the binding matrix supplies it).
-    expect((await call('get_patch', {})).body.path).toBe('p.md');
+    // A smuggled `path` is not honoured: the read and the flag stay on the thread's patch.
+    await fs.writeFile(path.join(cwd, 'patches', 'other.md'), patchFile(false, '# Other'), 'utf-8');
+    expect((await call('get_patch', { path: 'other.md' })).body.path).toBe('p.md');
+    const marked = await call('mark_patch_applied', { applied: true, path: 'other.md' });
+    expect(marked.body).toEqual({ path: 'p.md', applied: true });
+    expect((await service.getPatch('other.md')).frontmatter.applied).toBe(false);
+    expect((await service.getPatch('p.md')).frontmatter.applied).toBe(true);
   });
 
   it('every patch operation with internal = direct has a tool here, and the counts match — except `create_patch` (2.1.121), rendered on the run role\'s `implementation-tools`', () => {
@@ -159,7 +164,7 @@ describe('patch-tools (thread-bound)', () => {
     expect(CONTEXT_TYPE_REGISTRY.patch.servers).toContain('patch-tools');
   });
 
-  it('get_patch without path returns the thread\'s patch: path, frontmatter, content, hash', async () => {
+  it('[ac:ac-get-patch-wolane-bez-path-zwraca-patc] get_patch in a patch thread returns the patch pinned to it: path, frontmatter, content, hash', async () => {
     const res = await call('get_patch', {});
     expect(res.isError).toBe(false);
     expect(res.body.path).toBe('p.md');
@@ -186,15 +191,17 @@ describe('patch-tools (thread-bound)', () => {
   it('[ac:ac-patch-przekraczajacy-budzet-wolany-be] get_patch over the budget without range comes back truncated with a range hint', async () => {
     const big = Array.from({ length: 20000 }, (_, i) => `line ${i} ${'x'.repeat(20)}`).join('\n');
     await fs.writeFile(path.join(cwd, 'patches', 'big.md'), patchFile(false, big), 'utf-8');
-    const res = await call('get_patch', { path: 'big.md' });
+    await connect('big.md');
+    const res = await call('get_patch', {});
     expect(res.isError).toBe(false);
     expect(res.body.truncated).toBe(true);
     expect(res.body.truncationHint).toMatch(/range/);
   });
 
-  it('an unknown path is PATCH_NOT_FOUND', async () => {
+  it('a thread whose pinned patch file is gone gets PATCH_NOT_FOUND from both tools', async () => {
+    await connect('nope.md');
     for (const tool of ['get_patch', 'mark_patch_applied']) {
-      const res = await call(tool, { path: 'nope.md', applied: true });
+      const res = await call(tool, { applied: true });
       expect(res.isError, tool).toBe(true);
       expect(res.raw.error?.code ?? res.raw.code, tool).toBe('PATCH_NOT_FOUND');
     }
@@ -262,7 +269,8 @@ describe('patch-tools (thread-bound)', () => {
 
   it('marking an already-applied patch is a no-op: no write, no version, no notification', async () => {
     const before = await fs.readFile(path.join(cwd, 'patches', 'done.md'), 'utf-8');
-    const res = await call('mark_patch_applied', { applied: true, path: 'done.md' });
+    await connect('done.md');
+    const res = await call('mark_patch_applied', { applied: true });
     expect(res.isError).toBe(false);
     expect(res.body).toEqual({ path: 'done.md', applied: true });
     expect(await fs.readFile(path.join(cwd, 'patches', 'done.md'), 'utf-8')).toBe(before);
@@ -277,7 +285,7 @@ describe('patch-tools (thread-bound)', () => {
    * a patch with a history), is idempotent and refuses `false`. Result: the path
    * and the value set, no content.
    */
-  it('[entity:patch-tools-mark-patch-applied] patch-tools · mark_patch_applied: the record\'s name, description, `applied` (required) + `path` (optional), no hints — `{ path, applied }` without content, frontmatter only and no version row, a repeat a no-op, `false` refused', async () => {
+  it('[entity:patch-tools-mark-patch-applied] patch-tools · mark_patch_applied: the record\'s name, description, `applied` (required) and no `path`, no hints — `{ path, applied }` without content, frontmatter only and no version row, a repeat a no-op, `false` refused', async () => {
     const record = PATCH_TOOL_RECORDS['patch-tools-mark-patch-applied'];
     expect(record).toBeDefined();
     const declared = buildPatchToolsServer({ threadId: 't-1', patchPath: 'p.md', patchService: service }).tools;
@@ -311,7 +319,7 @@ describe('patch-tools (thread-bound)', () => {
    * 2.1.102 (M23 `m23mcp01`, M36 `m10appl1`) — the flag lives in the header,
    * and the `patches` version axis is content-only: flipping `applied` on a
    * patch that already has a history adds no row to it, whatever the channel
-   * (the thread's own patch, or an explicit `path`). The body stays byte for byte.
+   * (whichever patch the thread is pinned to). The body stays byte for byte.
    */
   it('[ac:ac-mark-patch-applied-nie-doklada-wpisu] mark_patch_applied adds no entry to the patch\'s version history', async () => {
     const first = await versionPatch('p.md');
@@ -334,10 +342,11 @@ describe('patch-tools (thread-bound)', () => {
     expect(rowsAfter.map((r) => r.version)).toEqual([first.version]);
     expect(rowsAfter.map((r) => r.op)).toEqual(['create']);
 
-    // Same through an explicit `path` on a second versioned patch.
+    // Same from a thread pinned to a second versioned patch.
     await fs.writeFile(path.join(cwd, 'patches', 'q.md'), patchFile(false, '# Q\n\nbody'), 'utf-8');
     await versionPatch('q.md');
-    expect((await call('mark_patch_applied', { applied: true, path: 'q.md' })).isError).toBe(false);
+    await connect('q.md');
+    expect((await call('mark_patch_applied', { applied: true })).isError).toBe(false);
     expect((await service.getPatch('q.md')).frontmatter.applied).toBe(true);
     expect(versionCount('q.md')).toBe(1);
   });
@@ -345,7 +354,8 @@ describe('patch-tools (thread-bound)', () => {
   it('a patch past the response budget keeps its whole body when marked applied', async () => {
     const big = Array.from({ length: 20000 }, (_, i) => `line ${i} ${'x'.repeat(20)}`).join('\n');
     await fs.writeFile(path.join(cwd, 'patches', 'big.md'), patchFile(false, big), 'utf-8');
-    await call('mark_patch_applied', { applied: true, path: 'big.md' });
+    await connect('big.md');
+    await call('mark_patch_applied', { applied: true });
     const onDisk = await fs.readFile(path.join(cwd, 'patches', 'big.md'), 'utf-8');
     expect(onDisk).toContain('line 19999 ');
   });
@@ -422,23 +432,25 @@ describe('patch-tools (thread-bound)', () => {
     });
     expect(Object.keys(op.inputSchema).sort()).toEqual(['path', 'range']);
 
-    const read = await call('get_patch', { path: 'p.md' });
+    const read = await call('get_patch', {});
     expect(read.isError).toBe(false);
     expect(read.body.content).toContain('line B');
     expect(read.body.path).toBe('p.md');
     expect(read.body.frontmatter).toMatchObject({ patch_kind: 'drift', brief: 'b.md' });
     expect(read.body.hash).toMatch(/^[0-9a-f]{64}$/);
     // Idempotent: a second read answers the same.
-    expect((await call('get_patch', { path: 'p.md' })).body).toEqual(read.body);
+    expect((await call('get_patch', {})).body).toEqual(read.body);
 
-    const unknown = await call('get_patch', { path: 'nope.md' });
-    expect(unknown.isError).toBe(true);
-    expect(unknown.raw.error?.code ?? unknown.raw.code).toBe('PATCH_NOT_FOUND');
-    const past = await call('get_patch', { path: 'p.md', range: { start: 999, end: 1000 } });
+    const past = await call('get_patch', { range: { start: 999, end: 1000 } });
     expect(past.isError).toBe(true);
     expect(past.raw.error?.code ?? past.raw.code).toBe('INVALID_ARGUMENT');
+    await connect('nope.md');
+    const unknown = await call('get_patch', {});
+    expect(unknown.isError).toBe(true);
+    expect(unknown.raw.error?.code ?? unknown.raw.code).toBe('PATCH_NOT_FOUND');
     await notAPatch('plan-like.md');
-    const invalid = await call('get_patch', { path: 'plan-like.md' });
+    await connect('plan-like.md');
+    const invalid = await call('get_patch', {});
     expect(invalid.isError).toBe(true);
     expect(invalid.raw.error?.code ?? invalid.raw.code).toBe('PATCH_INVALID_FRONTMATTER');
 
@@ -446,7 +458,8 @@ describe('patch-tools (thread-bound)', () => {
     // `truncated: true`, with a `truncationHint` pointing at the line window.
     const big = Array.from({ length: 20000 }, (_, i) => `line ${i} ${'x'.repeat(20)}`).join('\n') + '\nLAST LINE';
     await fs.writeFile(path.join(cwd, 'patches', 'big-record.md'), patchFile(false, big), 'utf-8');
-    const cut = await call('get_patch', { path: 'big-record.md' });
+    await connect('big-record.md');
+    const cut = await call('get_patch', {});
     expect(cut.isError).toBe(false);
     expect(cut.body.truncated).toBe(true);
     expect(cut.body.truncationHint).toMatch(/range: \{ start: \d+, end: \d+ \}/);
@@ -475,7 +488,7 @@ describe('patch-tools (thread-bound)', () => {
     await versionPatch('p.md');
     expect(versionCount('p.md')).toBe(1);
     const bodyBefore = (await service.getPatch('p.md', { full: true })).body;
-    expect((await call('mark_patch_applied', { applied: true, path: 'p.md' })).isError).toBe(false);
+    expect((await call('mark_patch_applied', { applied: true })).isError).toBe(false);
     const after = await service.getPatch('p.md', { full: true });
     expect(after.frontmatter.applied).toBe(true);
     expect(after.body).toBe(bodyBefore);
@@ -484,19 +497,21 @@ describe('patch-tools (thread-bound)', () => {
     const events = broadcast.mock.calls.length;
     // A repeat on the same value: no write, no version, no event.
     const settled = await fs.readFile(path.join(cwd, 'patches', 'p.md'), 'utf-8');
-    expect((await call('mark_patch_applied', { applied: true, path: 'p.md' })).isError).toBe(false);
+    expect((await call('mark_patch_applied', { applied: true })).isError).toBe(false);
     expect(await fs.readFile(path.join(cwd, 'patches', 'p.md'), 'utf-8')).toBe(settled);
     expect(versionCount('p.md')).toBe(1);
     expect(broadcast.mock.calls.length).toBe(events);
 
-    const unknown = await call('mark_patch_applied', { applied: true, path: 'nope.md' });
-    expect(unknown.isError).toBe(true);
-    expect(unknown.raw.error?.code ?? unknown.raw.code).toBe('PATCH_NOT_FOUND');
-    const unmark = await call('mark_patch_applied', { applied: false, path: 'p.md' });
+    const unmark = await call('mark_patch_applied', { applied: false });
     expect(unmark.isError).toBe(true);
     expect(unmark.raw.error?.code ?? unmark.raw.code).toBe('INVALID_ARGUMENT');
+    await connect('nope.md');
+    const unknown = await call('mark_patch_applied', { applied: true });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.raw.error?.code ?? unknown.raw.code).toBe('PATCH_NOT_FOUND');
     await notAPatch('plan-like.md');
-    const invalid = await call('mark_patch_applied', { applied: true, path: 'plan-like.md' });
+    await connect('plan-like.md');
+    const invalid = await call('mark_patch_applied', { applied: true });
     expect(invalid.isError).toBe(true);
     expect(invalid.raw.error?.code ?? invalid.raw.code).toBe('PATCH_INVALID_FRONTMATTER');
   });

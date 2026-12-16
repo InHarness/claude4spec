@@ -178,12 +178,11 @@ describe('workflow-run-place window (M66 k4f5501k, 2.1.129)', () => {
     const assign = vi.spyOn(workflowRunPlaceNavigation, 'assign').mockImplementation(() => {});
     workflows = [
       wf({ workflowProject: 'wf-new', available: false, release: null, reason: { code: 'WORKFLOW_NOT_RELEASED' } }),
-      wf({ workflowProject: 'wf-node', available: false, reason: { code: 'WORKFLOW_UNAVAILABLE', node: 'builder', value: 'code-write' } }),
+      wf({ workflowProject: 'wf-node', available: false, reason: { code: 'WORKFLOW_DESCRIPTION_INVALID' } }),
     ];
     await render();
     expect(workflowOption('wf-new')!.disabled).toBe(true);
-    expect(q('[data-workflow-run-place-workflow="wf-node"]')?.textContent).toContain('builder');
-    expect(q('[data-workflow-run-place-workflow="wf-node"]')?.textContent).toContain('code-write');
+    expect(q('[data-workflow-run-place-workflow="wf-node"]')?.textContent).toContain('missing or invalid');
     expect(q('[data-workflow-run-place-open-releases="wf-node"]')).toBeNull();
     await click(q('[data-workflow-run-place-open-releases="wf-new"]'));
     expect(assign).toHaveBeenCalledWith(projectReleasesHref('wf-new'));

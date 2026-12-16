@@ -252,6 +252,31 @@ describe('the template plan-execution.json (M63 bvz0j1vx)', () => {
     for (const prompt of [executor, fixer]) expect(prompt).not.toContain('`ask`');
   });
 
+  it('[ac:ac-wykonawca-plan-execution-nie-oddaje-w-3] [ac:ac-wykonawca-poprawek-plan-execution-nie-3] 2.1.193 (M63 2yo19q7x): executor and fixer do not hand the release or brief proposal of the writing-style or skill closing step in outOfScope', () => {
+    const nodes = PLAN_EXECUTION_TEMPLATE_FILE.nodes as unknown as {
+      stages: { body: { nodes: { executor: { prompt: string } } } };
+      review: { body: { nodes: { fixer: { prompt: string } } } };
+    };
+    for (const prompt of [nodes.stages.body.nodes.executor.prompt, nodes.review.body.nodes.fixer.prompt]) {
+      expect(prompt).toContain(
+        'propozycji wydania ani briefu, którą przepisuje krok zamknięcia tury stylu pisania albo skilla, też nie zgłaszasz, bo o tym, co po przebiegu, decyduje człowiek;',
+      );
+    }
+  });
+
+  it('[ac:ac-zgloszenie-outofscope-wymagajace-oper] [ac:ac-zgloszenie-outofscope-wymagajace-zapi] [ac:ac-zgloszenie-outofscope-wymagajace-zmia] [ac:ac-zgloszenie-outofscope-wymagajace-zapi-3] [ac:ac-zgloszenie-outofscope-wymagajace-usun] [ac:ac-propozycja-wydania-albo-briefu-zglosz] 2.1.193 (M63 get7jvwb, 2yo19q7x): close settles human matters and post-run proposals in resolved; only work a next plan-execution run does goes to remaining', () => {
+    const close = (PLAN_EXECUTION_TEMPLATE_FILE.nodes as unknown as { close: { prompt: string } }).close.prompt;
+    expect(close).toContain('Do `resolved` (`at`, `decision`, `why`) trafia wszystko, co rozliczasz bez planu follow-upów:');
+    expect(close).toContain(
+      'zgłoszenie, którego żaden przebieg `plan-execution` nie wykona: operację decyzji człowieka (`release_create`, `release_update`, `release_restore`, `delete_thread`, `accept_shadow`, `reject_shadow`), zapis w innym projekcie, zmianę `applied` innego planu, zapis `.gitignore` albo `config.json`, usunięcie albo przeniesienie pliku planu wejścia;',
+    );
+    expect(close).toContain('propozycję dalszych kroków po przebiegu (wydanie, brief, oznaczenie planu, kolejny przebieg)');
+    expect(close).toContain('tylko praca, którą wykona kolejny przebieg `plan-execution` na tym projekcie.');
+    expect(close).toContain('Do planu follow-upów trafia tylko `remaining`.');
+    expect(close).not.toContain('Pozostałe zgłoszenia trafiają tylko do planu follow-upów.');
+    expect(close).not.toContain('z miejscem, treścią i projektem docelowym');
+  });
+
   it('[ac:ac-pole-outputs-conflicts-opisu-plan-exe] 2.1.149 (M63 k4gqscr7): the description has no outputs.conflicts; decisions read close.followupNote through all.', () => {
     const outputs = PLAN_EXECUTION_TEMPLATE_FILE.outputs as Record<string, unknown>;
     expect(outputs).not.toHaveProperty('conflicts');
@@ -406,13 +431,13 @@ describe('a run of plan-execution from its imported, released Workflow project (
         planner: () => ({ alreadyApplied: false, stages: [{ title: 'M10 changes', goal: 'g', sections: ['cccccccc'] }], context: [] }),
         executor: () => {
           write(dir, 'pages/m10.md', '# M10\n\nchanged\n');
-          return { changed: true, summary: 's', decisions: [], outOfScope: [{ at: 'cccccccc', detail: 'cut a release (release_create)' }] };
+          return { changed: true, summary: 's', decisions: [], outOfScope: [{ at: 'cccccccc', detail: 'link M10 from the M11 page' }] };
         },
         close: () => {
           write(dir, followup, `---\ntype: plan\ntitle: Follow-ups of ${RUN_ID}\n---\n# Follow-ups of ${RUN_ID}\n`);
           write(dir, PLAN_FILE, APPLIED_PLAN);
           return {
-            remaining: [{ at: 'cccccccc', detail: 'cut a release (release_create)' }],
+            remaining: [{ at: 'cccccccc', detail: 'link M10 from the M11 page' }],
             resolved: [],
             followupPlan: 'rollout-followups.md',
             followupNote: [{ at: 'rollout-followups.md', decision: 'moved the remaining matters to the follow-up plan (1 point)', why: 'a separate run executes it' }],
@@ -423,7 +448,7 @@ describe('a run of plan-execution from its imported, released Workflow project (
     await expect(started.run).resolves.toEqual({ state: 'done' });
     const report = await started.report;
     expect(turns.map((t) => (thread(t).workflowStepPin as WorkflowStepPin).node)).toEqual(['planner', 'executor', 'close']);
-    expect(turns[2]!.prompt).toContain('cut a release (release_create)');
+    expect(turns[2]!.prompt).toContain('link M10 from the M11 page');
     const commits = runCommits();
     expect(commits.map((c) => c.step)).toEqual(['stages[0]/stageCommit', 'closeCommit', STEP_CLOSE]);
     // The retired ACs said the plan stays unapplied here: now close marks it, the follow-ups carry what is left.
@@ -439,20 +464,66 @@ describe('a run of plan-execution from its imported, released Workflow project (
     expect(report.decisions[0]).toContain('moved the remaining matters to the follow-up plan');
   });
 
+  it('[ac:ac-przebieg-w-ktorym-wszystkie-zgloszeni] [ac:ac-zgloszenie-outofscope-wymagajace-oper-2] [ac:ac-zgloszenie-outofscope-wymagajace-zapi-2] [ac:ac-zgloszenie-odrzucone-przez-wezel-clos] 2.1.193 (M63 get7jvwb, k4gqscr7): a run whose every outOfScope point is a human matter ends done with no follow-up plan, the matters in decisions', async () => {
+    const started = await startWorkflowRun(
+      project(),
+      { kind: 'new', workflowProject: WORKFLOW_PROJECT, input: { kind: '', projectId: 'p', path: PLAN_PATH }, settings: { review: false } },
+      deps({
+        planner: () => ({ alreadyApplied: false, stages: [{ title: 'M10 changes', goal: 'g', sections: ['cccccccc'] }], context: [] }),
+        executor: () => {
+          write(dir, 'pages/m10.md', '# M10\n\nchanged\n');
+          return {
+            changed: true,
+            summary: 's',
+            decisions: [],
+            outOfScope: [
+              { at: 'cccccccc', detail: 'cut a release (release_create)' },
+              { at: 'cccccccc', detail: 'write the sibling project docs' },
+            ],
+          };
+        },
+        close: () => {
+          write(dir, PLAN_FILE, APPLIED_PLAN);
+          return {
+            remaining: [],
+            resolved: [
+              { at: 'cccccccc', decision: 'a release of this project is left to create (release_create)', why: 'a person does it' },
+              { at: 'cccccccc', decision: 'the docs of the project sibling are left to write', why: 'a person does it' },
+            ],
+            followupPlan: null,
+            followupNote: [],
+          };
+        },
+      }),
+    );
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    const report = await started.report;
+    expect(runCommits().map((c) => c.step)).toEqual(['stages[0]/stageCommit', 'closeCommit', STEP_CLOSE]);
+    expect(fs.existsSync(path.join(dir, PLANS_DIR, 'rollout-followups.md'))).toBe(false);
+    const file = readWorkflowRunFile({ rootId: 'workflow-runs', dir: path.join(dir, RUNS_DIR) }, RUN_ID)!;
+    expect(file.endReason ?? null).toBeNull();
+    expect(report.outcome).toBe('done');
+    expect(report.conflicts).toEqual([]);
+    expect(report.decisions).toHaveLength(2);
+    expect(report.decisions[0]).toContain('release_create');
+    expect(report.decisions[1]).toContain('sibling');
+    expect(report.decisions.join('\n')).not.toContain('follow-up');
+  });
+
   it('[ac:ac-approve-przy-niepustym-remaining-wezl] approve with a non-empty remaining of close ends the run with applied: true of the input plan', async () => {
     const started = await start(
       deps({
         planner: () => ({ alreadyApplied: false, stages: [{ title: 'M10 changes', goal: 'g', sections: ['cccccccc'] }], context: [] }),
         executor: () => {
           write(dir, 'pages/m10.md', '# M10\n\nchanged\n');
-          return { changed: true, summary: 's', decisions: [], outOfScope: [{ at: 'cccccccc', detail: 'write the sibling project' }] };
+          return { changed: true, summary: 's', decisions: [], outOfScope: [{ at: 'cccccccc', detail: 'rename the M10 heading' }] };
         },
         reviewer: () => ({ verdict: 'approve', findings: [] }),
         close: () => {
           write(dir, PLAN_FILE, APPLIED_PLAN);
           write(dir, `${PLANS_DIR}/rollout-followups.md`, `---\ntype: plan\ntitle: Follow-ups of ${RUN_ID}\n---\n# Follow-ups of ${RUN_ID}\n`);
           return {
-            remaining: [{ at: 'cccccccc', detail: 'write the sibling project' }],
+            remaining: [{ at: 'cccccccc', detail: 'rename the M10 heading' }],
             resolved: [],
             followupPlan: 'rollout-followups.md',
             followupNote: [{ at: 'rollout-followups.md', decision: 'moved the remaining matters to the follow-up plan (1 point)', why: 'a separate run executes it' }],
@@ -529,15 +600,15 @@ describe('a run of plan-execution from its imported, released Workflow project (
     const followupFile = `${PLANS_DIR}/${followupPath}`;
     const reports = {
       applied: { at: 'aaaaaaaa', detail: 'set applied: true on the input plan' },
-      release: { at: 'cccccccc', detail: 'cut a release (release_create) in project app-spec' },
+      release: { at: 'cccccccc', detail: 'rename the M10 heading after the term the M30 page settles' },
       link: { at: 'cccccccc', detail: 'add the M20 link (stage M20 changes)' },
-      releaseAgain: { at: 'ffffffff', detail: 'publish a new version through release_create, project app-spec' },
+      releaseAgain: { at: 'ffffffff', detail: 'retitle M10 once the M30 term is fixed' },
     };
-    const remaining = [{ at: 'cccccccc', detail: 'cut a release of app-spec (release_create)', project: 'app-spec' }];
+    const remaining = [{ at: 'cccccccc', detail: 'rename the M10 heading after the M30 term', project: 'p' }];
     const resolved = [
       { at: 'aaaaaaaa', decision: 'dropped: the workflow closes the input plan', why: 'close calls mark_plan_applied' },
       { at: 'cccccccc', decision: 'dropped: the M20 link is in place', why: 'done by stages[1] (pages/m20.md)' },
-      { at: 'ffffffff', decision: 'merged into remaining[0]', why: 'the same release, other wording' },
+      { at: 'ffffffff', decision: 'merged into remaining[0]', why: 'the same rename, other wording' },
     ];
     const sections = remaining.map((r, i) => `<!-- anchor: f0110${i}00 -->\n## ${r.detail}\n\n${r.at} (${r.project})\n`).join('\n');
     const followup = `---\ntype: plan\ntitle: Follow-ups of ${RUN_ID}\ncreated_at: 2026-12-02T00:00:00.000Z\ncreated_by: agent\n---\n${sections}`;
@@ -600,11 +671,11 @@ describe('a run of plan-execution from its imported, released Workflow project (
     const followupSections = committedFollowup.split('\n').filter((l) => l.startsWith('## '));
     expect(report.conflicts).toEqual([]);
     expect(followupSections).toHaveLength(remaining.length);
-    expect(followupSections[0]).toContain('cut a release of app-spec');
+    expect(followupSections[0]).toContain('rename the M10 heading');
     const followupText = followupSections.join('\n');
     expect(followupText).not.toContain('applied: true');
     expect(followupText).not.toContain('M20 link');
-    expect(followupText).not.toContain('publish a new version');
+    expect(followupText).not.toContain('retitle M10');
 
     // `decisions` = the stages' decisions (none here), close's `resolved` and its one `followupNote` item.
     expect(report.decisions).toHaveLength(resolved.length + 1);

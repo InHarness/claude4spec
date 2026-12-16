@@ -360,11 +360,24 @@ export type ModalMap = {
    * on the page `/workspace/runs/:runId`. Payload `{ runId, stopSignal,
    * hostLabel, timeoutMinutes }`, `timeoutMinutes` being the parent's limit
    * (`deadline − startedAt` in whole minutes), absent when either is missing.
-   * „Continue run” sends `POST /api/workspace/runs/:runId/continue` itself; the
-   * result is the route's answer (the child), `null` when the user closed it.
+   * 2.1.193: also opened by „Answer…” on a Remote Run whose workflow run waits
+   * on a question (`runState = waiting`, `summary` carrying the question). The
+   * payload carries the row's `projectId` and the parent's host (its runner
+   * `hostId` and label); the field „Host” preselects it. „Continue run” („Send
+   * answer”) sends `POST /api/projects/:projectId/runs` with `fromRunId` itself;
+   * the result is the route's answer (the child), `null` when the user closed it.
    */
   'remote-run-continue': {
-    props: { runId: string; stopSignal?: 'deadline' | 'cancel'; hostLabel: string; timeoutMinutes?: number };
+    props: {
+      runId: string;
+      projectId: string;
+      runState: 'interrupted' | 'waiting';
+      summary?: string;
+      stopSignal?: 'deadline' | 'cancel';
+      parentHostId: string;
+      parentHostLabel: string;
+      timeoutMinutes?: number;
+    };
     result: RunStartedResponse;
   };
   /**

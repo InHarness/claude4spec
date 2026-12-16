@@ -10,6 +10,20 @@
 import type { ProjectTypeEntry } from './registry.js';
 import { PROJECT_TYPE_ONBOARDING } from '../../shared/onboarding-steps.js';
 
+/**
+ * WORKFLOW_DISPATCH_TYPES_NOTE — 2.1.193 (M66 `qys4shys`) gates on
+ * `workflow-dispatch` both the new `dispatch-tools` server with
+ * `<workflow_dispatch>` and the `run-tools` server of M55 with
+ * `<remote_runs>`, which before 2.1.193 mounted in a top-level thread of every
+ * type. The release names no type carrying the capability (the `Możliwości`
+ * sections of M58–M61 and M69 are unchanged), so the code gives it to every
+ * host type except Specification: M55 `ac-watek-chat-najwyzszego-poziomu-projek`
+ * says a top-level `chat` thread of a Spec project has no `run-tools`, so Spec
+ * carries no `workflow-dispatch` (and, per M66 `qys4shys`, no `dispatch-tools`
+ * and no `<workflow_dispatch>` either). A patch to the spec asks the type
+ * modules to list it.
+ */
+
 /** M58 `zs0xo5cw` — code-snippet `opis-typu-spec-do-promptu`, verbatim. */
 export const SPEC_PROMPT_DESCRIPTION =
   'This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.';
@@ -123,6 +137,9 @@ export const SPEC_PROJECT_TYPE: ProjectTypeEntry = {
   promptDescription: SPEC_PROMPT_DESCRIPTION,
   // M58 `5ylk3vu8` (2.1.89): `pages` (M02) first. 2.1.121: `briefs` moved to Codebase (M61).
   // 2.1.176 (M10 `sr593wes`): `plans` — plans depend on their own capability, not on `pages`.
+  // 2.1.193: no `workflow-dispatch` — M55 `ac-watek-chat-najwyzszego-poziomu-projek`
+  // keeps `run-tools` out of a top-level `chat` thread of a Spec project; see
+  // WORKFLOW_DISPATCH_TYPES_NOTE.
   capabilities: ['pages', 'entities', 'multi-root', 'plans'],
   // M58 `7yg36c76`: `— brak` — the onboarding is the common steps only.
   onboarding: PROJECT_TYPE_ONBOARDING.spec ?? null,
@@ -150,7 +167,8 @@ export const SKILL_PROJECT_TYPE: ProjectTypeEntry = {
   promptDescription: SKILL_PROMPT_DESCRIPTION,
   // M59 `fewej42u` / M60 `wygqnjx3` (2.1.89): `pages` (M02) first.
   // 2.1.176 (M10 `sr593wes`): `plans` — `create_plan` founds a `chat` carrier thread here too.
-  capabilities: ['pages', 'skill-exposure', 'plans'],
+  // 2.1.193 (M66 `qys4shys`): `workflow-dispatch` — see WORKFLOW_DISPATCH_TYPES_NOTE.
+  capabilities: ['pages', 'skill-exposure', 'plans', 'workflow-dispatch'],
   onboarding: PROJECT_TYPE_ONBOARDING.skill ?? null,
   starterContent: {
     path: 'index.md',
@@ -176,7 +194,8 @@ export const WRITING_STYLE_PROJECT_TYPE: ProjectTypeEntry = {
   promptDescription: WRITING_STYLE_PROMPT_DESCRIPTION,
   // M59 `fewej42u` / M60 `wygqnjx3` (2.1.89): `pages` (M02) first.
   // 2.1.176 (M10 `sr593wes`): `plans` — `create_plan` founds a `chat` carrier thread here too.
-  capabilities: ['pages', 'skill-exposure', 'plans'],
+  // 2.1.193 (M66 `qys4shys`): `workflow-dispatch` — see WORKFLOW_DISPATCH_TYPES_NOTE.
+  capabilities: ['pages', 'skill-exposure', 'plans', 'workflow-dispatch'],
   onboarding: PROJECT_TYPE_ONBOARDING['writing-style'] ?? null,
   starterContent: {
     path: 'index.md',
@@ -205,7 +224,8 @@ export const CODEBASE_PROJECT_TYPE: ProjectTypeEntry = {
   icon: 'Code',
   railLabel: 'Code',
   promptDescription: CODEBASE_PROMPT_DESCRIPTION,
-  capabilities: ['code-root', 'code-write', 'briefs', 'multi-root'],
+  // 2.1.193 (M66 `qys4shys`): `workflow-dispatch` — see WORKFLOW_DISPATCH_TYPES_NOTE.
+  capabilities: ['code-root', 'code-write', 'briefs', 'multi-root', 'workflow-dispatch'],
   onboarding: PROJECT_TYPE_ONBOARDING.codebase ?? null,
   starterContent: null,
 };
@@ -225,7 +245,8 @@ export const WORKFLOW_PROJECT_TYPE: ProjectTypeEntry = {
   icon: 'Workflow',
   railLabel: 'Workflows',
   promptDescription: WORKFLOW_PROMPT_DESCRIPTION,
-  capabilities: ['workflow'],
+  // 2.1.193 (M66 `qys4shys`): `workflow-dispatch` — see WORKFLOW_DISPATCH_TYPES_NOTE.
+  capabilities: ['workflow', 'workflow-dispatch'],
   onboarding: PROJECT_TYPE_ONBOARDING.workflow ?? null,
   starterContent: null,
 };

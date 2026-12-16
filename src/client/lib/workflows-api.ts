@@ -8,11 +8,9 @@ import { apiFetch, handle } from './api-core.js';
  * `workflow-run-place` window, never kept between openings.
  */
 
-/** The reason of an unavailable workflow; `node` and `value` only with `WORKFLOW_UNAVAILABLE`. */
+/** The reason of an unavailable workflow: the code of the first unmet condition of the registry. */
 export interface WorkflowUnavailableReasonView {
   code: string;
-  node?: string;
-  value?: string;
 }
 
 /** One `settings` declaration of a workflow, from which the start window builds its form. */
@@ -66,8 +64,6 @@ export function workflowUnavailableReasonText(reason: WorkflowUnavailableReasonV
       return 'The latest release of the Workflow project is not in the history of this repository.';
     case 'WORKFLOW_DESCRIPTION_INVALID':
       return 'The description in the latest release is missing or invalid.';
-    case 'WORKFLOW_UNAVAILABLE':
-      return `Node ${reason.node ?? '?'} needs ${reason.value ?? 'a value'} that this project does not have.`;
     default:
       return `Not available: ${reason.code}.`;
   }

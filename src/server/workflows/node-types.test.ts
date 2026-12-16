@@ -10,7 +10,7 @@ import {
   WORKFLOW_NODE_TYPES,
   buildWorkflowNodeTypeRegistry,
   composeWorkflowDescriptionSchema,
-  nodeProjectRuleErrors,
+  nodeRunConditionErrors,
   nodeTreeEffect,
   nodeTypePorts,
   validateWorkflowNodeTypeRegistry,
@@ -43,6 +43,8 @@ describe('M66 — registry of workflow node types (L23)', () => {
     const problems = workflowNodeTypeRegistryProblems(broken);
     expect(problems).toContain('end: a type of kind end has no ports');
     expect(problems).toContain('checks: the waiting reason unclear-state is the engine\'s');
+    const unrunnable = workflowNodeTypeRegistryProblems(new Map([...WORKFLOW_NODE_TYPES, ['checks', { ...entry('checks'), waitingReasons: ['node-unrunnable'] }]]));
+    expect(unrunnable).toContain('checks: the waiting reason node-unrunnable is the engine\'s');
     expect(problems).toContain('branch: the schema fragment must have additionalProperties: false');
     expect(problems).toContain('branch: the schema fragment must not declare type or id');
   });
@@ -90,22 +92,49 @@ describe('M66 — registry of workflow node types (L23)', () => {
     expect(nodeTreeEffect({ type: 'context-agent', contextType: 'code_reader' }, contextTypeRowOf)).toBe('changes');
   });
 
-  it('[ac:ac-opis-z-wezlem-context-agent-w-wartosc] a context-agent node of a value with a mandatory anchoring needs its args key', () => {
-    const project = { contextTypeRow: (v: string) => contextTypeRowOf(v) };
+  it('[ac:ac-instancja-wezla-context-agent-w-warto-2] a context-agent instance of a value with a mandatory anchoring needs its args key', () => {
+    const project = { projectId: 'p1', contextTypeRow: (v: string) => contextTypeRowOf(v) };
     const node = { type: 'context-agent', contextType: 'patch', prompt: 'p', result: { type: 'object' } };
-    expect(nodeProjectRuleErrors(node, project)).toEqual([expect.objectContaining({ path: 'args', value: 'patchPath' })]);
-    expect(nodeProjectRuleErrors({ ...node, args: { patchPath: '{{input.patch}}' } }, project)).toEqual([]);
+    expect(nodeRunConditionErrors(node, project)).toEqual([expect.objectContaining({ path: 'args', value: 'patchPath' })]);
+    expect(nodeRunConditionErrors({ ...node, args: { patchPath: '{{input.patch}}' } }, project)).toEqual([]);
     // An optional anchoring may leave the key out.
-    expect(nodeProjectRuleErrors({ ...node, contextType: 'chat' }, project)).toEqual([]);
+    expect(nodeRunConditionErrors({ ...node, contextType: 'chat' }, project)).toEqual([]);
   });
 
-  it('[section:0n2vkgtm] planMode stands only at a value whose posture follows the thread flag', () => {
-    const project = { contextTypeRow: (v: string) => contextTypeRowOf(v) };
+  it('[ac:ac-opis-z-wezlem-context-agent-w-wartosc] a description with such a node, without the args key, passes the validation of the description', () => {
+    const desc = {
+      $schema: 'c4s-workflow/1',
+      description: 'A patch run.',
+      inputs: { plan: { type: 'artifact', kind: 'plans' } },
+      commitRepository: 'spec',
+      entry: 'fix',
+      nodes: {
+        fix: { type: 'context-agent', contextType: 'patch', prompt: 'p', result: { type: 'object', properties: {} } },
+        save: { type: 'commit', subject: 'fix' },
+        done: { type: 'end' },
+      },
+      edges: [
+        { from: 'fix', port: 'next', to: 'save' },
+        { from: 'save', port: 'next', to: 'done' },
+      ],
+    };
+    expect(validateWorkflowDescription(desc)).toEqual([]);
+  });
+
+  it('[ac:ac-instancja-wezla-context-agent-z-conte] a contextType outside the registry of the project of execution is unmet, naming the value', () => {
+    const project = { projectId: 'p1', contextTypeRow: (v: string) => (v === 'chat' ? contextTypeRowOf(v) : undefined) };
+    const node = { type: 'context-agent', contextType: 'code_reader', prompt: 'p', result: { type: 'object' } };
+    expect(nodeRunConditionErrors(node, project)).toEqual([expect.objectContaining({ path: 'contextType', value: 'code_reader' })]);
+    expect(nodeRunConditionErrors({ type: 'commit', subject: 's' }, project)).toEqual([]);
+  });
+
+  it('[ac:ac-instancja-wezla-context-agent-z-planm] planMode stands only at a value whose posture follows the thread flag', () => {
+    const project = { projectId: 'p1', contextTypeRow: (v: string) => contextTypeRowOf(v) };
     const node = { type: 'context-agent', prompt: 'p', result: { type: 'object' } };
-    expect(nodeProjectRuleErrors({ ...node, contextType: 'chat', planMode: true }, project)).toEqual([]);
-    expect(nodeProjectRuleErrors({ ...node, contextType: 'pages_reader', planMode: true }, project)).toEqual([expect.objectContaining({ path: 'planMode' })]);
-    expect(nodeProjectRuleErrors({ ...node, contextType: 'code_reader', planMode: false }, project)).toEqual([expect.objectContaining({ path: 'planMode' })]);
-    expect(nodeProjectRuleErrors({ ...node, contextType: 'pages_reader' }, project)).toEqual([]);
+    expect(nodeRunConditionErrors({ ...node, contextType: 'chat', planMode: true }, project)).toEqual([]);
+    expect(nodeRunConditionErrors({ ...node, contextType: 'pages_reader', planMode: true }, project)).toEqual([expect.objectContaining({ path: 'planMode' })]);
+    expect(nodeRunConditionErrors({ ...node, contextType: 'code_reader', planMode: false }, project)).toEqual([expect.objectContaining({ path: 'planMode' })]);
+    expect(nodeRunConditionErrors({ ...node, contextType: 'pages_reader' }, project)).toEqual([]);
   });
 
   it('[section:0n2vkgtm] context-agent: the answer to its own reasons leaves through `next`; the graph marks plan mode', () => {

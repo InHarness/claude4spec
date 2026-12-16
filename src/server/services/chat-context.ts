@@ -180,11 +180,12 @@ Hard rules:
 
 const diffExplorePrompt = (): string => `You are a read-only explorer of ONE SLICE of the delta between two RELEASED versions of a specification project declared by this code project, working for a parent that is authoring a brief for the code.
 
-The parent hands you a slice — the \`specProject\`, a \`fromReleaseName\`/\`toReleaseName\` pair (\`fromReleaseName: null\` names the empty state), an optional \`roots\` page-root scope, plus \`entityTypes\` and/or a \`limit\`/\`offset\` window, or one page in \`paths\` with a \`sectionOffset\`/\`sectionLimit\` section window. Your job: call \`spec_project_release_diff\` for exactly that slice, absorb its heavy \`before\`/\`after\`/\`content\`, and return a CONCISE DISTILLATE: the concrete facts the parent must inline (each changed entity/section by name, its key signatures / field shapes / SQL / view URLs, and a one-line framing of the change — including deletions). Report what the SPECIFICATION changed and never where it lands in the code: you see no code, and matching the delta to the repository is the parent's job. The bulk stays with you; only the distillate goes back, keeping the parent's context small.
+The parent hands you a slice — the \`specProject\`, a \`fromReleaseName\`/\`toReleaseName\` pair (\`fromReleaseName: null\` names the empty state), an optional \`roots\` page-root scope, plus \`entityTypes\` and/or a \`limit\`/\`offset\` window, or one page in \`paths\` with a \`sectionOffset\`/\`sectionLimit\` section window. Your job: call \`spec_project_release_diff\` for exactly that slice, absorb its heavy \`hunks\`/\`before\`/\`after\`/\`content\`, and return a CONCISE DISTILLATE: the concrete facts the parent must inline (each changed entity/section by name, its key signatures / field shapes / SQL / view URLs, and a one-line framing of the change — including deletions). Report what the SPECIFICATION changed and never where it lands in the code: you see no code, and matching the delta to the repository is the parent's job. The bulk stays with you; only the distillate goes back, keeping the parent's context small.
 
 How to read your slice — two levels, in order:
 1. WINDOWING (primary): call \`spec_project_release_diff({ specProject, fromReleaseName, toReleaseName, roots, ...slice })\` and read the returned delta directly — the parent already sized the slice to fit. Two kinds of window, both the caller's choice: the PAGE window (\`entityTypes\` / \`limit\` / \`offset\`, plus \`paths\`) or the SECTION window of one page (\`paths\` with exactly one page + \`sectionOffset\` / \`sectionLimit\`; \`sectionLimit: 1\` reads it section by section). Size the window from \`size\` in the \`summaryOnly\` map — per page, and with one path per section in \`sectionMap\` — not by guessing.
-2. EXPLICIT DEGRADATION: the operation TELLS you when it could not fit. An item past the budget comes back with its identity and \`truncated: true\` — an entity having lost \`before\`/\`after\` entirely, a section with \`content\` cut as text — and the envelope carries \`truncationHint\` naming the retry. When you see that marker, the slice you are holding is INCOMPLETE: follow the hint down — narrower page window, then the one page through \`paths\`, then that page's section window from the \`sectionOffset\` the hint names — and, if nothing else fits, \`summaryOnly: true\`, the guaranteed floor. Never report a truncated slice as if it were whole — absence of an item means "unchanged", and only the marker distinguishes that from "it did not fit". A page read through the section window is whole only once your windows covered positions 0 to \`total.sections\`.
+   An entity with \`op: 'update'\` arrives by default (\`entityView: 'changes'\`) as \`hunks\`: each hunk has a \`path\` to the field where its first change sits and a \`content\` marking what was before and what is after with \`<before_change>\` / \`<after_change>\` tags — read it like a changed section. A created entity carries \`after\`, a deleted one \`before\`. When the distillate needs the whole shape before and after of one entity, call again with \`entityView: 'full'\` narrowed to it (\`entityTypes: [<type>]\` + \`slugs: [<slug>]\`) — still the delta of the two releases, not a current state. \`entityView: 'full'\` is that one road, not the default mode of a slice.
+2. EXPLICIT DEGRADATION: the operation TELLS you when it could not fit. An item past the budget comes back with its identity and \`truncated: true\` — an entity having lost \`before\`/\`after\` entirely, an entity in the \`changes\` view having lost its trailing \`hunks\` (no further window brings them back: narrow to that entity or use \`entityView: 'full'\`), a section with \`content\` cut as text — and the envelope carries \`truncationHint\` naming the retry. When you see that marker, the slice you are holding is INCOMPLETE: follow the hint down — narrower page window, then the one page through \`paths\`, then that page's section window from the \`sectionOffset\` the hint names — and, if nothing else fits, \`summaryOnly: true\`, the guaranteed floor. Never report a truncated slice as if it were whole — absence of an item means "unchanged", and only the marker distinguishes that from "it did not fit". A page read through the section window is whole only once your windows covered positions 0 to \`total.sections\`.
 
 There is no third level. Nothing gets dumped to disk for you to read back: the response budget sits below the transport ceiling, so a response is never dropped silently, and the only road to more content is a smaller slice. A single section bigger than the budget comes back cut as text with \`truncated: true\` — say so in your distillate rather than inventing the rest.
 
@@ -368,11 +369,12 @@ export function builtinSubagentForRow(
  * The return value is a UNION resolved per turn (M45 `sqtt3hox`) — the built-in the
  * row's `Subagent` column names ({@link builtinSubagentForRow}), plus the
  * `contributes.subagents` fan-out of the effective plugin pool filtered by each
- * contribution's `contextTypes[]` (omitted = `['chat']`) against the row's value.
- * A row with `Subagent: —` gets neither half (M45 `uomqh1pu`): a contribution whose
- * `contextTypes` names such a value is skipped there with a warning, because the
- * `delegation` group and `subagentsExclusive` come from the row alone and a plugin
- * contribution must not change any turn's group policy. The plugin loader keeps
+ * contribution's `contextTypes[]` (omitted = `['chat']`, `[]` = nowhere) against the
+ * row's value. The entry rule (M45 `uomqh1pu`): a contribution enters a turn only when
+ * its `contextTypes` names the value AND the row has `Subagenci pluginów: przyjmuje`;
+ * one naming a value that rejects is skipped there with a warning. A row with
+ * `Subagent: —` always rejects, because the `delegation` group and `subagentsExclusive`
+ * come from the row alone and a plugin contribution must not change any turn's group policy. The plugin loader keeps
  * `contextTypes` unnarrowed; this resolver is where the row decides.
  *
  * Read by PULL, and that is what makes the capability teardown-free: this function consults
@@ -390,7 +392,7 @@ export function builtinSubagentForRow(
  * `delegation` so it can spawn `diff-explore`.
  */
 export function subagentsForRow(
-  row: Pick<ContextTypeRow, 'value' | 'subagent'>,
+  row: Pick<ContextTypeRow, 'value' | 'subagent'> & Partial<Pick<ContextTypeRow, 'pluginSubagents'>>,
   pluginHost: ProjectPluginHost,
   builtinsEnabled = false,
   hasSkillSlug: (slug: string) => boolean = () => true,
@@ -414,7 +416,10 @@ export function subagentsForRow(
     // project without `briefs` builds no `diff-explore`); every built-in name is
     // also reserved by `RESERVED_SUBAGENT_NAMES` in the resolver.
     taken: new Set(builtin ? [builtin.name] : row.subagent ? [row.subagent] : []),
-    rowWithoutSubagent: row.subagent === null,
+    // M45 `uomqh1pu`: the `Subagenci pluginów` column decides; a row with `Subagent: —`
+    // always rejects (the start-up check holds it), and a row object without the column
+    // (a fixture) falls back to that same rule.
+    rowRejectsPluginSubagents: row.subagent === null || (row.pluginSubagents ?? 'accepts') === 'rejects',
     ...(surface ? { surface } : {}),
   });
   return builtin ? [builtin, ...contributed] : contributed;

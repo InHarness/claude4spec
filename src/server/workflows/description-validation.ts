@@ -467,7 +467,7 @@ function inputErrors(desc: WorkflowDescription): Errors {
   );
 }
 
-/** The static rules of every node's type that are not checked against the run project (M66 `t7abl151`). */
+/** The static rules of every node's type (M66 `t7abl151`); a type's run conditions are the engine's, before each instance. */
 function nodeTypeRuleErrors(desc: WorkflowDescription): Errors {
   const errs: Errors = [];
   for (const { id, node, containers } of describedNodes(desc)) {
@@ -475,7 +475,6 @@ function nodeTypeRuleErrors(desc: WorkflowDescription): Errors {
     if (!entry) continue;
     const base = descriptionNodePath(containers, id);
     for (const rule of entry.staticRules) {
-      if (rule.againstProject) continue;
       for (const e of rule.check(node as unknown as Readonly<Record<string, unknown>>)) errs.push({ path: at(base, e.path), message: e.message });
     }
   }

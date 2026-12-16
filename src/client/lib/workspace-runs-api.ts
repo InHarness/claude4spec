@@ -5,10 +5,15 @@
  * project prefix — the Remote Runs registry lies in the workspace DB and the
  * list covers every project of the workspace.
  */
-import type { RemoteRunContinueRequest, RemoteRunRow, RunCancelResponse, RunStartedResponse } from '../../shared/runs.js';
+import type { RemoteRunRequest, RemoteRunRow, RunCancelResponse, RunStartedResponse } from '../../shared/runs.js';
 import { handle, unwrap } from './api-core.js';
 
-export type { RemoteRunContinueRequest, RemoteRunRow, RunCancelResponse, RunStartedResponse };
+export type { RemoteRunRow, RunCancelResponse, RunStartedResponse };
+
+/** 2.1.193 (dto `remote-run-request`): the body of a continuation from the Remote Runs screens. */
+export type RemoteRunContinuation = Pick<RemoteRunRequest, 'fromRunId' | 'instruction' | 'host' | 'timeoutMinutes'> & {
+  fromRunId: string;
+};
 
 const BASE = '/api/workspace/runs';
 
@@ -58,15 +63,17 @@ export const workspaceRunsApi = {
   },
 
   /**
-   * 2.1.149 — endpoint `post-api-workspace-runs-run-id-continue`, body dto
-   * `remote-run-continue-request` (at most `timeoutMinutes`; without it the
-   * host's default deadline): `201 { data: RunStartedResponse }` with the
-   * child's runId, `unconfirmed` when the host did not confirm the order. A
-   * refusal is an `ApiError` carrying the operation's code and its English message.
+   * 2.1.193 (M55 `7afo6tc0`, `odxso9ah`) — endpoint `post-api-runs` of the
+   * project of the Remote Run's row (`/api/projects/:projectId/runs`), body dto
+   * `remote-run-request` with `fromRunId`: optionally the answer
+   * (`instruction`), the host and the time limit. `201 { data:
+   * RunStartedResponse }` with the child's runId and host, `unconfirmed` when
+   * the host did not confirm the order. A refusal is an `ApiError` carrying the
+   * operation's code and its English message.
    */
-  async continue(runId: string, body: RemoteRunContinueRequest = {}): Promise<RunStartedResponse> {
+  async continue(projectId: string, body: RemoteRunContinuation): Promise<RunStartedResponse> {
     return unwrap<RunStartedResponse>(
-      await fetch(`${BASE}/${encodeURIComponent(runId)}/continue`, {
+      await fetch(`/api/projects/${encodeURIComponent(projectId)}/runs`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),

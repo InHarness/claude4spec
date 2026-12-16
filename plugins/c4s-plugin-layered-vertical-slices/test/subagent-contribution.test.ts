@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import type { ProjectPluginHost } from '../../../src/server/core/plugin-host/types.js';
+import { subagentsFor } from '../../../src/server/services/chat-context.js';
 import { resolvePluginSubagents } from '../../../src/server/services/plugin-subagents.js';
 import { composePart } from '../src/skills/layered-vertical-slices.js';
 import { layeredSpecScout as sub } from '../src/subagents/layered-spec-scout.js';
@@ -10,6 +12,13 @@ import { layeredSpecScout as sub } from '../src/subagents/layered-spec-scout.js'
  * explaining truncation or the no-mutation rule would be duplication that drifts
  * the moment the host's copy changes.
  */
+/** A host whose pool contributes the given subagents; the entity half is inert here. */
+const hostWith = (contributions: Array<typeof sub>) =>
+  ({
+    listEntities: () => [],
+    listSubagents: () => contributions,
+  }) as unknown as ProjectPluginHost;
+
 describe('c4s-plugin-layered-vertical-slices — the scout it contributes', () => {
   it('does not collide with a reserved built-in name', () => {
     // A collision is not an override: the host drops the contribution and warns.
@@ -103,10 +112,32 @@ describe('c4s-plugin-layered-vertical-slices — the scout it contributes', () =
     expect(sub.promptBody).not.toMatch(/<!--\s*include:/);
   });
 
-  it('is offered in the three current-spec contexts, never in brief', () => {
+  it('is offered in chat and patch, never in pages_reader or brief', () => {
     // A brief turn explores a historical release diff, which is `diff-explore`'s job;
     // an explorer of the CURRENT spec there would break the brief's self-containment.
-    expect(sub.contextTypes).toEqual(['chat', 'patch', 'ask']);
+    // `pages_reader` does not accept plugin subagents (M45 `uomqh1pu`), so naming it
+    // would only buy a warning.
+    expect(sub.contextTypes).toEqual(['chat', 'patch']);
+  });
+
+  it('[ac:ac-layered-spec-scout-jest-rozwiazywany] is resolved in a chat turn', () => {
+    expect(subagentsFor('chat', hostWith([sub])).map((s) => s.name)).toContain('layered-spec-scout');
+  });
+
+  it('[ac:ac-layered-spec-scout-jest-rozwiazywany-2] is resolved in a patch turn', () => {
+    expect(subagentsFor('patch', hostWith([sub])).map((s) => s.name)).toContain('layered-spec-scout');
+  });
+
+  it('[ac:ac-layered-spec-scout-nie-jest-rozwiazyw] is not resolved in a pages_reader turn', () => {
+    const names = subagentsFor('pages_reader', hostWith([sub])).map((s) => s.name);
+    expect(names).not.toContain('layered-spec-scout');
+  });
+
+  /** Declared, not leaned on — exhaustion reaches the parent as silence. */
+  it('declares its turn budget explicitly', () => {
+    expect(sub.maxTurns).toBe(40);
+    expect(sub.model).toBe('sonnet');
+    expect(sub.effort).toBeUndefined();
   });
 
   it('attaches the style it is oriented by, so the conventions are one call away', () => {

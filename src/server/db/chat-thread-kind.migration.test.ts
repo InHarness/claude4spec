@@ -142,7 +142,8 @@ describe('chat_thread thread kinds (067)', () => {
     // 2.1.115: 068 (drop of `implementation_pin`) follows 067 in the same batch; 069 (repair) is a no-op here.
     // 2.1.142: 070 drops `remote_session`; M05: 071 appends `last_settled_at`.
     // 2.1.161: 074 adds the partial expression index `idx_chat_thread_listed_at`.
-    expect(runMigrations(db)).toEqual([
+    // M05 (`woc2expg`): 076 moves the old delegation `t-child` onto `delegated_by`.
+    expect(runMigrations(db, { workspace: 'ws', project: 'proj' })).toEqual([
       '067_chat_thread_kind',
       '068_chat_thread_drop_implementation_pin',
       '069_chat_thread_kind_repair',
@@ -152,6 +153,9 @@ describe('chat_thread thread kinds (067)', () => {
       '073_chat_thread_code_reader_to_codebase_chat',
       '074_chat_thread_listed_at_index',
       '075_chat_thread_ask_to_pages_reader',
+      '076_chat_thread_delegated_by',
+      // M05 (`h7z5ejrq`): 077 adds message origin and the delivery journal.
+      '077_chat_dispatch_event',
     ]);
 
     expect(columns(db).map((c) => c.name)).toEqual([
@@ -159,6 +163,7 @@ describe('chat_thread thread kinds (067)', () => {
       'thread_kind',
       'workflow_run_pin',
       'last_settled_at',
+      'delegated_by',
     ]);
     expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
     expect(foreignKeys(db)).toEqual(fksBefore);
@@ -174,18 +179,20 @@ describe('chat_thread thread kinds (067)', () => {
     ).toEqual([
       { id: 't-brief', thread_kind: 'agent', workflow_run_pin: null, context_type: 'codebase_chat', brief_path: 'v1.md', parent_thread_id: null, spawned_by_tool_use_id: null, workflow_step_pin: null },
       { id: 't-chat', thread_kind: 'agent', workflow_run_pin: null, context_type: 'chat', brief_path: null, parent_thread_id: null, spawned_by_tool_use_id: null, workflow_step_pin: null },
-      { id: 't-child', thread_kind: 'agent', workflow_run_pin: null, context_type: 'chat', brief_path: null, parent_thread_id: 't-brief', spawned_by_tool_use_id: 'tu-1', workflow_step_pin: null },
+      { id: 't-child', thread_kind: 'agent', workflow_run_pin: null, context_type: 'chat', brief_path: null, parent_thread_id: null, spawned_by_tool_use_id: null, workflow_step_pin: null },
       { id: 't-step', thread_kind: 'agent', workflow_run_pin: null, context_type: 'chat', brief_path: null, parent_thread_id: 't-chat', spawned_by_tool_use_id: null, workflow_step_pin: '{"runPath":"r0.json","role":"builder"}' },
     ]);
     // FK-safe rebuild: the child table's rows survived the DROP, nothing is orphaned,
     // and the self-FK still cascades.
     expect(db.pragma('foreign_key_check')).toEqual([]);
     expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_message WHERE thread_id = 't-brief'`).get()).toEqual({ n: 1 });
+    expect(db.prepare(`SELECT delegated_by FROM chat_thread WHERE id = 't-child'`).get()).toEqual({ delegated_by: 'ws/proj/t-brief' });
+    // The old delegation is a delegated thread now: deleting its former parent leaves it.
     db.prepare(`DELETE FROM chat_thread WHERE id = 't-brief'`).run();
-    expect(db.prepare(`SELECT id FROM chat_thread ORDER BY id`).all()).toEqual([{ id: 't-chat' }, { id: 't-step' }]);
+    expect(db.prepare(`SELECT id FROM chat_thread ORDER BY id`).all()).toEqual([{ id: 't-chat' }, { id: 't-child' }, { id: 't-step' }]);
     expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_message WHERE thread_id = 't-brief'`).get()).toEqual({ n: 0 });
     db.prepare(`DELETE FROM chat_thread WHERE id = 't-chat'`).run();
-    expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_thread`).get()).toEqual({ n: 0 });
+    expect(db.prepare(`SELECT id FROM chat_thread`).all()).toEqual([{ id: 't-child' }]);
   });
 
   it('[entity:chat-thread] the fresh path carries the same definitions of thread_kind, workflow_run_pin and context_type as the upgraded one', () => {

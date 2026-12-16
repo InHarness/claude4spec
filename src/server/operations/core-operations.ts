@@ -865,7 +865,9 @@ export function registerCoreOperations(): void {
     mediation: 'direct',
     opClass: 'read',
     inputSchema: {
-      path: z.string().optional().describe('Patch path relative to the patches root (.claude4spec/patches). Defaulted from the thread only in the `internal` channel.'),
+      // 2.1.193 (M23 `m23mcp01`): M23 declares thread isolation — `path` is absent
+      // from the internal rendering (`OWNER_THREAD_ISOLATION.patch`).
+      path: z.string().optional().describe('Patch path relative to the patches root (.claude4spec/patches). Required on every external channel; absent from the internal rendering (isolation).'),
       range: z
         .object({ start: z.number().int().positive(), end: z.number().int().positive() })
         .optional()
@@ -909,7 +911,7 @@ export function registerCoreOperations(): void {
     opClass: 'write',
     inputSchema: {
       applied: z.boolean().describe('Only true is accepted from the agent channel.'),
-      path: z.string().optional().describe('Patch path relative to the patches root (.claude4spec/patches). Defaulted from the thread only in the `internal` channel.'),
+      path: z.string().optional().describe('Patch path relative to the patches root (.claude4spec/patches). Required on every external channel; absent from the internal rendering (isolation).'),
     },
     // 2.1.26 — the `mark-patch-applied` record's three codes; PATCH_INVALID_FRONTMATTER
     // comes from the shared loader (`getPatch`) on a file that is not a patch.
@@ -2607,30 +2609,33 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'run_turn',
     summary:
-      'Delegate a unit of work to a hidden CHILD turn of this specification, in a chosen contextType. Returns { threadId, summary } — a concise summary, never the transcript. At most one child in flight at a time; the call blocks until the child finishes, and further calls in the same turn are allowed once the previous one has returned.',
+      'Delegate a unit of work to a turn in a DELEGATED thread of this specification, in a chosen contextType: the first call founds a top-level thread whose delegation marker points at the calling thread (visible on the lists); a continuation (threadId) runs the next turn in that same delegated thread and returns its id — binding, plan mode, config and session stay the same. Returns { threadId, summary } — a concise summary, never the transcript; a failure after the thread was founded carries its id. At most one delegation in flight at a time; the call blocks until the delegated turn finishes, and further calls in the same turn are allowed once the previous one has returned.',
     scope: 'project',
     mediation: 'direct',
     opClass: 'turn',
     inputSchema: {
       contextType: z
-        .enum(['chat', 'patch'])
-        .describe("For a continuation it must equal the referenced banka's context type."),
+        .string()
+        .optional()
+        .describe(
+          "A dispatch value of the project's context type registry; omitted means the default row. For a continuation it must equal the delegated thread's context type.",
+        ),
       message: z.string(),
       payload: z
         .record(z.string(), z.unknown())
         .optional()
-        .describe('Ignored on continuation, where the binding comes from the referenced banka.'),
+        .describe("Keys of the value's Thread column. Ignored on continuation, where the binding is the delegated thread's own."),
       planMode: z
         .boolean()
         .optional()
         .describe(
-          'Open the child in plan mode (read-only builtins). Top-level, not a payload key — payload is per-contextType, plan_mode is a generic chat_thread column. Ignored on continuation, where the new child takes plan mode from the referenced banka, and never inherited from the parent thread.',
+          'Open the delegated thread in plan mode (read-only builtins). Top-level, not a payload key — payload is per-contextType, plan_mode is a generic chat_thread column. Ignored on continuation, where the thread keeps its own plan mode, and never inherited from the calling thread.',
         ),
       threadId: z
         .string()
         .optional()
         .describe(
-          "Id of an existing banka whose session to resume. The call creates a new child thread of the current thread, which inherits the banka's binding: context type, artifact path, plan mode and locked session config. The referenced thread is not modified. Omit to spawn a fresh banka.",
+          'Id of a delegated thread of the calling project to continue: the next turn runs in that same thread, with its binding, plan mode, locked session config and session, and the same id is returned. Omit to found a new delegated thread.',
         ),
     },
     // 2.1.26 — the `run-turn` record adds NOT_FOUND: a continuation thread
@@ -2652,15 +2657,16 @@ export function registerCoreOperations(): void {
      * The record names no tool of its own, so the row carries no `renderings`.
      */
     channels: {
+      // 2.1.193 (M46 `4sbakmtp`) — the record's `powody`, verbatim.
       internal: via(
         'spawn_child_turn',
-        'agent wbudowany osiąga bieg tury wyłącznie zakładając wątek podrzędny; tury najwyższego poziomu z wnętrza własnej tury nie zleca',
+        'agent wbudowany osiąga bieg tury zleconej wyłącznie przez zlecenie tury; turę, którą prowadzi we własnym wątku, prowadzi bez tej operacji',
       ),
-      cli: na('brak powierzchni CLI — turę-dziecko zakłada się wyłącznie z wnętrza tury'),
+      cli: na('brak powierzchni CLI — turę zleconą zakłada się wyłącznie z wnętrza tury'),
       mcp: na(
-        'połączenie zewnętrzne nie jest turą: serwer zakładający turę-dziecko montuje się tylko w wątku czatu najwyższego poziomu, nigdy na zewnątrz',
+        'połączenie zewnętrzne nie jest turą: serwer zlecający turę montuje się tylko w wątku czatu najwyższego poziomu, który nie jest wątkiem zleconym, nigdy na zewnątrz',
       ),
-      rest: na('brak powierzchni REST — jedynym wołającym jest tura-rodzic'),
+      rest: na('brak powierzchni REST — jedynym wołającym jest tura zleceniodawcy'),
     },
   });
 
@@ -2693,16 +2699,21 @@ export function registerCoreOperations(): void {
    */
   registerRow({
     name: 'spawn_child_turn',
+    // 2.1.193 (M46 `4sbakmtp`, `tr4ndisp`): one path for every `project` value — a
+    // delegated top-level thread with `delegated_by`, continued in the same row.
     summary:
-      'Found a new hidden child thread of this specification on every call and run one turn in it: sets parent_thread_id and spawned_by_tool_use_id; a spawn binds the per-contextType artifact addressed by payload (patchPath required for patch, planPath optional for chat) and plan_mode, a continuation (threadId) copies the referenced banka\'s binding, plan_mode, config snapshot and session and resumes it. A contextType outside the closed branch set (chat, patch), or of that set but absent from the project\'s context type registry, is INVALID_ARGS before anything is founded. At most one child in flight at a time; sequential calls in one parent turn are allowed. Returns only { threadId } of the new row and a summary.',
+      'Delegate a turn to a delegated thread, in the current project or — with cross-project-transagent — in another project of the workspace: a new call founds a top-level thread with delegated_by = the caller\'s <workspace>/<project>/<threadId>, binding the artifact addressed by payload (keys of the value\'s Thread column) and plan_mode; a continuation (threadId) runs the next turn in that same thread. Refusals (PROJECT_DELEGATION_DENIED, the target\'s context release, INVALID_ARGS for a value or payload key outside the rule, NOT_FOUND, STREAM_IN_PROGRESS, RESUME_CONFIG_LOCKED, PLAN_MODE_UNAVAILABLE) land before anything is founded. Background tasks are off. At most one delegation in flight at a time; sequential calls in one turn are allowed. Returns { project, threadId, turnMessageId, summary, artifact }.',
     scope: 'project',
     mediation: 'agent-mediated',
     opClass: 'turn',
     inputSchema: {
-      contextType: z.enum(['chat', 'patch']),
+      contextType: z.string().optional(),
       message: z.string(),
+      project: z.string().optional(),
       payload: z.record(z.string(), z.unknown()).optional(),
       planMode: z.boolean().optional(),
+      model: z.string().optional(),
+      effort: z.string().optional(),
       threadId: z.string().optional(),
     },
     errorCodes: [
@@ -2714,6 +2725,8 @@ export function registerCoreOperations(): void {
       'NOT_FOUND',
       'STREAM_IN_PROGRESS',
       'RESUME_CONFIG_LOCKED',
+      'PLAN_MODE_UNAVAILABLE',
+      'PROJECT_DELEGATION_DENIED',
     ],
     sideEffects: ['file', 'db', 'ui-notify'],
     contentInput: 'n/a',
@@ -2723,9 +2736,9 @@ export function registerCoreOperations(): void {
     channels: {
       internal: direct(),
       cli: na('operacja wewnętrzna — osiągalna wyłącznie przez `run_turn` z wnętrza tury'),
-      mcp: na('operacja wewnętrzna; połączenie zewnętrzne nie jest turą, więc nie ma tury, której wątek byłby dzieckiem'),
+      mcp: na('operacja wewnętrzna; połączenie zewnętrzne nie jest turą, więc nie ma tury, z której wątek byłby zlecony'),
       rest: na(
-        'operacja wewnętrzna bez powierzchni REST; wątek-dziecko jest wykluczony z listy wątków, więc z zewnątrz nie ma adresu',
+        'operacja wewnętrzna: zleca ją agent w biegu własnej tury, więc żądanie z zewnątrz nie ma tury, z której by ją wykonać',
       ),
     },
     renderings: { internal: ['transagent-tools.runTransagent'] },
@@ -2987,7 +3000,7 @@ export function registerCoreOperations(): void {
    */
   releaseOp(
     'release_diff',
-    'What changed between two releases — or, with `toReleaseName: "current"`, between a release and the working tree (committed and uncommitted work since the latest release) — per entity type and page root; a page entry carries `rootId` next to `path`. The filters narrow what is read, not only the answer: they become the git pathspecs, and each file in that scope is read, parsed and migrated at most once per side of the window. `paths` narrows the pages to single pages by full key `<rootId>/<relPath>`; with exactly one path, the sections of that page are addressed positionally by the section window `sectionOffset` / `sectionLimit`, not by anchor (a window without exactly one path is refused). The light map (`summaryOnly`) carries `sections` and `size` per page. An entity whose payload upgrade is refused comes back with its file-shaped payload and `rejected: { fromVersion, toVersion, reason }` — never skipped. An item cut by the response budget comes back `truncated: true` (an entity without `before`/`after`, a section with `content` cut as text) and the envelope carries `truncationHint`.',
+    'What changed between two releases — or, with `toReleaseName: "current"`, between a release and the working tree (committed and uncommitted work since the latest release) — per entity type and page root; a page entry carries `rootId` next to `path`. The filters narrow what is read, not only the answer: they become the git pathspecs, and each file in that scope is read, parsed and migrated at most once per side of the window. `paths` narrows the pages to single pages by full key `<rootId>/<relPath>`; with exactly one path, the sections of that page are addressed positionally by the section window `sectionOffset` / `sectionLimit`, not by anchor (a window without exactly one path is refused). The light map (`summaryOnly`) carries `sections` and `size` per page. An entity whose payload upgrade is refused comes back with its file-shaped payload and `rejected: { fromVersion, toVersion, reason }` — never skipped. An entity with `op: \'update\'` comes back as `hunks` `{ path, content }` (its changed lines with 3 lines of context), or with `entityView: \'full\'` as both full states; an update differing only in `createdAt`/`updatedAt` is not in the delta. An item cut by the response budget comes back `truncated: true` (an entity without `before`/`after` or with `hunks` cut from the end, a section with `content` cut as text) and the envelope carries `truncationHint`.',
     'read',
     {
       fromReleaseName: z.union([z.string(), z.null()]),
@@ -3010,6 +3023,10 @@ export function registerCoreOperations(): void {
       offset: z.number().optional(),
       sectionOffset: z.number().optional().describe('Section window start in the ONE page named by `paths`; positional.'),
       sectionLimit: z.number().optional().describe('Section window size; requires exactly one element in `paths`.'),
+      entityView: z
+        .enum(['changes', 'full'])
+        .optional()
+        .describe("2.1.193 — how an entity with `op: 'update'` is carried: `changes` (default) as `hunks`, `full` as `before`/`after`."),
     },
     ['none'],
     [
@@ -3421,8 +3438,10 @@ export function registerCoreOperations(): void {
     idempotent: false,
     channels: {
       internal: direct(),
-      cli: na('Remote Run zleca agent wątku czatu najwyższego poziomu albo okno miejsca startu silnika workflow; wiersz poleceń nie ma ani wątku, ani tego okna'),
-      mcp: na('Remote Run zleca agent wątku czatu najwyższego poziomu albo okno projektu; konsument zewnętrzny nie zleca pracy na cudzej maszynie'),
+      // 2.1.193 (M55 `7afo6tc0`, cli-command `run-remote`): `c4s run-remote`, delegating to `POST /api/runs`.
+      cli: direct(),
+      mcp: na('konsument zewnętrzny nie zleca pracy na cudzej maszynie'),
+      // 2.1.193: one REST route, `post-api-runs`, for the first order and the continuation.
       rest: direct(),
     },
     renderings: { internal: ['run-tools.run_remote'] },
@@ -3453,8 +3472,8 @@ export function registerCoreOperations(): void {
     idempotent: true,
     channels: {
       internal: direct(),
-      cli: na('operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Remote Run zlecił'),
-      mcp: na('operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Remote Run zlecił'),
+      cli: na('odczyt stanu z terminala nie ma jeszcze komendy: stan Remote Runu pokazuje jego strona, a komenda jest otwartym rozszerzeniem, nie wykluczeniem'),
+      mcp: na('konsument zewnętrzny nie zleca pracy na cudzej maszynie, więc nie ma własnych Remote Runów do odczytania'),
       // 2.1.111: the reason is the record's new `powody.rest`; 2.1.124: the UI reads the state through `list_runs`.
       rest: na('stan dla UI podaje `list_runs`, także dla jednego Remote Runu (filtr `runId`), więc osobna trasa nie miałaby konsumenta'),
     },
@@ -3490,8 +3509,8 @@ export function registerCoreOperations(): void {
     idempotent: 'conditional',
     channels: {
       internal: direct(),
-      cli: na('operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okien aplikacji'),
-      mcp: na('operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okien aplikacji'),
+      cli: na('anulowanie z terminala nie ma jeszcze komendy: operator anuluje Remote Run z ekranów Remote Runów, a komenda jest otwartym rozszerzeniem, nie wykluczeniem'),
+      mcp: na('konsument zewnętrzny nie zleca pracy na cudzej maszynie, więc nie ma własnych Remote Runów do anulowania'),
       // restEndpoints: `post-api-runs-run-id-cancel`, `post-api-workspace-runs-run-id-cancel`.
       rest: direct(),
     },
@@ -3505,7 +3524,8 @@ export function registerCoreOperations(): void {
    * `GET /api/workspace/runs` (endpoint `get-api-workspace-runs`) for the
    * `workspace-runs` screen. Workspace scope, direct mediation, effect `none`,
    * idempotent; a refused row is the row's `readError`, never a refusal of the
-   * list, so its one code is `INVALID_ARGS`. The `n/a` reasons are the
+   * list: `INVALID_ARGS` refuses the list, and 2.1.193 `RUN_RECORD_PENDING` —
+   * declared by this operation — is a row's code only. The `n/a` reasons are the
    * record's `powody`, verbatim.
    */
   registerRow({
@@ -3552,11 +3572,14 @@ export function registerCoreOperations(): void {
     idempotent: false,
     contentInput: 'n/a',
     channels: {
-      internal: na('agent w wątku nie startuje ani nie wznawia przebiegu workflow; robi to człowiek z aplikacji albo z terminala, a w Runie proces komendą'),
+      // 2.1.193 (M66 `vk0kul02`, `8icfbtzp`): `internal` direct — `dispatch-tools.run_workflow`,
+      // with an explicit `project` (the dispatch variant of `project-addressing`).
+      internal: direct(),
       cli: direct(),
-      mcp: na('konsument zewnętrzny nie startuje przebiegu workflow; robi to człowiek z aplikacji albo z terminala, a w Runie proces komendą'),
+      mcp: na('konsument zewnętrzny nie startuje przebiegu workflow; robi to człowiek z aplikacji albo z terminala, a w Remote Runie proces komendą'),
       rest: direct(),
     },
+    renderings: { internal: ['dispatch-tools.run_workflow'] },
   });
   /**
    * 2.1.114 — `stop_workflow` (record `stop-workflow`, M66 `wkck84tf`): sets
@@ -3577,11 +3600,13 @@ export function registerCoreOperations(): void {
     sideEffects: ['db'],
     idempotent: true,
     channels: {
-      internal: na('agent w wątku nie zatrzymuje przebiegu workflow; robi to człowiek z wątku workflow albo z terminala'),
+      // 2.1.193 (M66 `vk0kul02`): `internal` direct — `dispatch-tools.stop_workflow`.
+      internal: direct(),
       cli: direct(),
       mcp: na('konsument zewnętrzny nie zatrzymuje przebiegu workflow; robi to człowiek z wątku workflow albo z terminala'),
       rest: direct(),
     },
+    renderings: { internal: ['dispatch-tools.stop_workflow'] },
   });
 
   registerCodeRootOperations();

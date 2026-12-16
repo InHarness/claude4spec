@@ -25,8 +25,10 @@
  *   built-in groups is exempt from the hard-sandbox requirement (M05), so a
  *   workflow sub-thread of this value runs on a host without bubblewrap or
  *   seatbelt.
- * - `Klasy operacji: read` — the only class; the step-pin gate (removing `turn`
- *   and `peer`) has nothing to take away.
+ * - `Klasy operacji: read` — the only class; the step-pin gate (removing `turn`,
+ *   M44 `3f5ej79s`) has nothing to take away. A workflow sub-thread of this value
+ *   has no `ask`: the row has neither the class `peer` nor the server `c4s-tools`
+ *   (2.1.193, M62 `m62ctxreg`).
  * - `Zadania w tle: wyłączone` — the turn keeps no built-in group, so nothing
  *   starts background work.
  */
@@ -51,6 +53,7 @@ export const CODE_READER_ROW: ContextTypeRow = {
   builtinGroups: 'none',
   operationClasses: ['read'],
   subagent: null,
+  pluginSubagents: 'rejects',
   backgroundTasks: 'disabled',
   // `Reguły domenowe` — M62 `zx2g02js`, the body of `<interaction_context
   // type="code_reader">` (`szablon-interaction-context-code-reader`).

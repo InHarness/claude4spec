@@ -106,8 +106,7 @@ function settingProblem(s: WorkflowSettingView, v: unknown): string | null {
  * - The workflows of `GET /api/workflows?kind=<input.kind>` (`['workflows',
  *   projectId, kind]`, read at every opening), each with its Workflow project's
  *   name and its `description` sentence. An unavailable one is greyed with its
- *   reason in English (`WORKFLOW_UNAVAILABLE` names the node and the missing
- *   value); `WORKFLOW_NOT_RELEASED` carries `Open releases` → the Workflow
+ *   reason in English; `WORKFLOW_NOT_RELEASED` carries `Open releases` → the Workflow
  *   project's releases list. An empty list is an empty state with `Create
  *   Workflow project` → `/create-project?type=workflow`.
  * - Choosing an available workflow shows its settings form, filled with the

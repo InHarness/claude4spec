@@ -340,11 +340,12 @@ export interface ResolveSubagentsOptions {
   /** 0.2.87: the run's reachable surface; omitted = no intersection (legacy callers/tests). */
   surface?: SubagentRunSurface;
   /**
-   * 2.1.128 (M45 `uomqh1pu`): the turn's registry row has `Subagent: —`. Such a value gets
-   * no plugin contribution either — one whose `contextTypes` names it is skipped there with a
-   * warning, and enters normally in the other values it names. Omitted = the row has one.
+   * M45 `uomqh1pu`: the turn's registry row has `Subagenci pluginów: nie przyjmuje`. Such a
+   * value gets no plugin contribution — one whose `contextTypes` names it is skipped there
+   * with a warning, and enters normally in the other values it names. A row with
+   * `Subagent: —` always rejects. Omitted = the row accepts.
    */
-  rowWithoutSubagent?: boolean;
+  rowRejectsPluginSubagents?: boolean;
   warn?: SubagentWarn;
 }
 
@@ -358,7 +359,7 @@ export interface ResolveSubagentsOptions {
  * here, ahead of dispatch, and NO PATH IN THIS FUNCTION THROWS.
  */
 export function resolvePluginSubagents(opts: ResolveSubagentsOptions): SubagentDefinition[] {
-  const { contextType, contributions, hasSkillSlug, taken, surface, rowWithoutSubagent = false, warn = defaultWarn } = opts;
+  const { contextType, contributions, hasSkillSlug, taken, surface, rowRejectsPluginSubagents = false, warn = defaultWarn } = opts;
   const out: SubagentDefinition[] = [];
   const seen = new Set<string>();
 
@@ -375,8 +376,9 @@ export function resolvePluginSubagents(opts: ResolveSubagentsOptions): SubagentD
       continue;
     }
 
-    // The SELECTOR, not an error: omission means ['chat'], never "everywhere". A malformed
-    // value is neither — `.includes` on a non-array throws, so it is rejected loudly rather
+    // The SELECTOR, not an error: omission means ['chat'], never "everywhere", and an explicit
+    // `[]` means "nowhere" (M13 `irsmg4jn`) — it names no value, so it is skipped silently
+    // below without a warning. A malformed value is neither — `.includes` on a non-array throws, so it is rejected loudly rather
     // than silently widened to every context.
     if (c.contextTypes !== undefined && !Array.isArray(c.contextTypes)) {
       warn(`[subagents] subagent "${name}" declares a non-array contextTypes; skipping this contribution`);
@@ -384,12 +386,12 @@ export function resolvePluginSubagents(opts: ResolveSubagentsOptions): SubagentD
     }
     const contextTypes = c.contextTypes ?? ['chat'];
     if (!(contextTypes as readonly string[]).includes(contextType)) continue;
-    // The row, not the contribution, decides whether a value takes subagents at all: the
-    // `delegation` group and `subagentsExclusive` are computed from the row alone, so a
-    // contribution landing in a value without one would have nothing to be spawned through.
+    // The row, not the contribution, has the last word (M45 `uomqh1pu`): its `Subagenci
+    // pluginów` column may reject plugin subagents. One cause of the warning only — "the row
+    // does not accept plugin subagents" — of which a row with `Subagent: —` is a special case.
     // Named by value, so the warn-once memo still says it once per value it skips.
-    if (rowWithoutSubagent) {
-      warn(`[subagents] subagent "${name}" lists context type "${contextType}", whose registry row carries no subagent (Subagent: —); skipping this contribution in "${contextType}" threads`);
+    if (rowRejectsPluginSubagents) {
+      warn(`[subagents] subagent "${name}" lists context type "${contextType}", whose registry row does not accept plugin subagents; skipping this contribution in "${contextType}" threads`);
       continue;
     }
 

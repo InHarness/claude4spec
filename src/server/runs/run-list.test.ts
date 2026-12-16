@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { listRuns, RunListError, shadowStatusOf, type RunListDeps, type RunListGit, type RunListHostRecord } from './run-list.js';
+import {
+  listRuns,
+  RUN_RECORD_PENDING_MESSAGE,
+  RunListError,
+  shadowStatusOf,
+  ulidTimeMs,
+  type RunListDeps,
+  type RunListGit,
+  type RunListHostRecord,
+} from './run-list.js';
 import { GitService, type GitRepoRoot } from '../services/git.js';
 import net, { type AddressInfo } from 'node:net';
 import { getRun, RUN_UNTRACEABLE_MESSAGE } from './run-read.js';
@@ -139,6 +148,8 @@ describe('list_runs (spec-operation list-runs)', () => {
       runIdOf(req.url) === OLD
         ? { status: 404, body: { code: 'run_not_found', message: 'no such run' } }
         : { status: 200, body: runBody(runIdOf(req.url)) };
+    // A fetch that ended `fetched` after the dispatch settles the row without a record (2.1.193).
+    expect((await fx.git.fetch()).status).toBe('fetched');
     const result = await listRuns(deps, { limit: 10 });
     expect(result.runs[0]).toMatchObject({ runId: NEW, state: 'running' });
     expect(result.runs[1]!.readError).toEqual({ code: 'RUN_UNTRACEABLE', message: RUN_UNTRACEABLE_MESSAGE });
@@ -208,10 +219,12 @@ describe('list_runs (spec-operation list-runs)', () => {
   it('[entity:list-runs] a Run the host no longer knows is read from its record, with the handoff runState and the record times', async () => {
     register(NEW);
     await fx.pushRunRecord(NEW, record(NEW), { 'ws/app/pages/run.md': '# run\n' });
+    // 2.1.193: the list reads the record from the local refs; an earlier fetch brought it.
+    expect((await fx.git.fetch()).status).toBe('fetched');
     stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
     const fetch = vi.spyOn(fx.git, 'fetch');
     const [row] = (await listRuns(deps, { limit: 10 })).runs;
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).not.toHaveBeenCalled();
     expect(row).toMatchObject({
       state: 'finished',
       outcome: 'done',
@@ -263,6 +276,7 @@ describe('list_runs (spec-operation list-runs)', () => {
     register(OLD);
     register(NEW);
     await fx.pushRunRecord(NEW, record(NEW, { task: undefined }), { 'ws/app/pages/run.md': '# run\n' });
+    expect((await fx.git.fetch()).status).toBe('fetched');
     // NEW: a record without a readable task; OLD: neither the host nor git knows it.
     stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
     const result = await listRuns(deps, { limit: 10 });
@@ -274,6 +288,7 @@ describe('list_runs (spec-operation list-runs)', () => {
   it('[ac:ac-po-usunieciu-wiersza-remote-run-outco] after its stored row is deleted, a Run the record still knows has the same state as before (2.1.158)', async () => {
     register(NEW);
     await fx.pushRunRecord(NEW, record(NEW), { 'ws/app/pages/run.md': '# run\n' });
+    expect((await fx.git.fetch()).status).toBe('fetched');
     stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
     const [before] = (await listRuns(deps, { limit: 10 })).runs;
     expect(fx.registry.getOutcome(NEW)).toMatchObject({ source: 'record', outcome: 'done' });
@@ -366,6 +381,82 @@ describe('list_runs (spec-operation list-runs)', () => {
       vi.spyOn(fx.git, 'fetchNonBlocking').mockResolvedValue({ status: 'no-upstream' });
       const [row] = (await listRuns(deps, { limit: 10 })).runs;
       expect(row!.shadow).toEqual({ status: 'missing' });
+    });
+
+    it('[ac:ac-wiersz-remote-runu-bez-rekordu-w-loka] [ac:ac-wiersz-remote-runu-ktorego-host-nie-z] a row without a record in the local refs is RUN_RECORD_PENDING until a decisive fetch, then gets the final refusal (2.1.193)', async () => {
+      register(NEW);
+      stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
+      const fetch = vi.spyOn(fx.git, 'fetch');
+      // No fetch yet: the call's non-blocking fetch starts one in the background, so the row is not settled.
+      const [row] = (await listRuns(deps, { limit: 10 })).runs;
+      expect(fetch).not.toHaveBeenCalled();
+      expect(row!.readError).toEqual({ code: 'RUN_RECORD_PENDING', message: RUN_RECORD_PENDING_MESSAGE });
+      expect(row).not.toHaveProperty('state');
+      await fetchedAfter(null);
+      const [after] = (await listRuns(deps, { limit: 10 })).runs;
+      expect(after!.readError).toEqual({ code: 'RUN_UNTRACEABLE', message: RUN_UNTRACEABLE_MESSAGE });
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('[entity:list-runs] a record pushed but not fetched yet: RUN_RECORD_PENDING, then the row from the record after the background fetch (2.1.193)', async () => {
+      register(NEW);
+      await fx.pushRunRecord(NEW, record(NEW), { 'ws/app/pages/run.md': '# run\n' });
+      stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
+      const [row] = (await listRuns(deps, { limit: 10 })).runs;
+      expect(row!.readError?.code).toBe('RUN_RECORD_PENDING');
+      await fetchedAfter(null);
+      const [after] = (await listRuns(deps, { limit: 10 })).runs;
+      expect(after).toMatchObject({ state: 'finished', outcome: 'done' });
+      expect(after).not.toHaveProperty('readError');
+    });
+
+    it('[ac:ac-jeden-odczyt-listy-remote-runow-z-kil] pending rows and rows without a record in one read force one fetch together (2.1.193)', async () => {
+      register(OLD);
+      register(NEW);
+      stub.reply = (req) =>
+        runIdOf(req.url) === OLD
+          ? { status: 404, body: { code: 'run_not_found', message: 'gone' } }
+          : { status: 200, body: runBody(NEW, { state: 'finished', outcome: 'done', resultSha: UNKNOWN_SHA, finishedAt: '2026-12-07T10:40:00Z' }) };
+      // Nothing ever fetched and the call's own fetch starts nothing: both rows want a forced fetch.
+      const nonBlocking = vi.spyOn(fx.git, 'fetchNonBlocking').mockResolvedValue({ status: 'fresh' });
+      vi.spyOn(fx.git, 'fetchMarkers').mockResolvedValue({ lastStartedAt: null, lastFetchedAt: null });
+      const result = await listRuns(deps, { limit: 10 });
+      const byId = Object.fromEntries(result.runs.map((r) => [r.runId, r]));
+      expect(byId[NEW]!.shadow).toEqual({ status: 'pending' });
+      expect(byId[OLD]!.readError?.code).toBe('RUN_RECORD_PENDING');
+      expect(nonBlocking.mock.calls.filter(([opts]) => opts?.force === true)).toHaveLength(1);
+    });
+
+    it('[ac:ac-wiersz-remote-runu-bez-rekordu-w-loka] a fetch that ended `fetched` after the dispatch but whose start is unknown (a later start ended otherwise) is not decisive: the row stays RUN_RECORD_PENDING (2.1.193)', async () => {
+      register(NEW);
+      stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
+      const dispatched = ulidTimeMs(NEW)!;
+      // The `fetched` fetch began before the dispatch and ended after it; a later fetch began after the dispatch
+      // and ended `error` — so `lastStartedAt > lastFetchedAt`, both after the dispatch.
+      vi.spyOn(fx.git, 'fetchNonBlocking').mockResolvedValue({ status: 'fresh' });
+      vi.spyOn(fx.git, 'fetchMarkers').mockResolvedValue({
+        lastStartedAt: new Date(dispatched + 3_000).toISOString(),
+        lastFetchedAt: new Date(dispatched + 2_000).toISOString(),
+      });
+      const [row] = (await listRuns(deps, { limit: 10 })).runs;
+      expect(row!.readError).toEqual({ code: 'RUN_RECORD_PENDING', message: RUN_RECORD_PENDING_MESSAGE });
+    });
+
+    it('[ac:ac-odczyt-okna-get-api-workspace-workflo] without shadows (the workspace workflow-runs window): no shadow list, no blocking fetch, no fetch forced for pending rows (2.1.193)', async () => {
+      register(NEW);
+      stub.reply = (req) => ({
+        status: 200,
+        body: runBody(runIdOf(req.url), { state: 'finished', outcome: 'done', resultSha: UNKNOWN_SHA, finishedAt: '2026-12-07T10:40:00Z' }),
+      });
+      const fetch = vi.spyOn(fx.git, 'fetch');
+      const nonBlocking = vi.spyOn(fx.git, 'fetchNonBlocking');
+      const list = vi.spyOn(fx.git, 'listShadows');
+      const [row] = (await listRuns(deps, { limit: 10 }, { shadows: false })).runs;
+      expect(row).toMatchObject({ state: 'finished', resultSha: UNKNOWN_SHA });
+      expect(row).not.toHaveProperty('shadow');
+      expect(fetch).not.toHaveBeenCalled();
+      expect(list).not.toHaveBeenCalled();
+      expect(nonBlocking.mock.calls.filter(([opts]) => opts?.force === true)).toHaveLength(0);
     });
 
     it('[ac:ac-lista-remote-runow-nie-pyta-hosta-o-r] a row with a stored final state does not ask its host', async () => {
@@ -496,7 +587,7 @@ describe('list_runs (spec-operation list-runs)', () => {
       }
     });
 
-    it.each([1, 50])('[entity:list-runs] %i row(s) on the record path (host 404 run_not_found): one probe, one homeRel, one fetch; every read with the repository', async (n) => {
+    it.each([1, 50])('[entity:list-runs] %i row(s) on the record path (host 404 run_not_found): one probe, one homeRel, no blocking fetch; every read with the repository', async (n) => {
       const { git, calls } = countingGit(new Set());
       for (let i = 0; i < n; i++) register(runIdAt(i));
       stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
@@ -504,7 +595,8 @@ describe('list_runs (spec-operation list-runs)', () => {
       expect(result.runs).toHaveLength(n);
       expect(calls.probeRepo).toBeLessThanOrEqual(1);
       expect(calls.workspaceHomePath).toBeLessThanOrEqual(1);
-      expect(calls.fetch).toBeLessThanOrEqual(1);
+      expect(calls.fetch).toBe(0);
+      expect(calls.fetchNonBlocking).toBeLessThanOrEqual(2);
       expect(calls.withoutRepo).toBe(0);
     });
 
@@ -563,7 +655,7 @@ describe('list_runs (spec-operation list-runs)', () => {
       stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url)) });
     };
 
-    it('[entity:list-runs] a host that accepts TCP but sends no headers: its row RUN_HOST_UNREACHABLE within ~3.5 s, the other rows complete; get_run on it keeps the 15 s budget', async () => {
+    it('[ac:ac-wolny-host-zatrzymuje-odpowiedz-listy] a host that accepts TCP but sends no headers: its row RUN_HOST_UNREACHABLE within ~3.5 s, the other rows complete; get_run on it keeps the 15 s budget', async () => {
       const silent = await silentHost();
       try {
         fx.hosts.push(host('b', silent.url));

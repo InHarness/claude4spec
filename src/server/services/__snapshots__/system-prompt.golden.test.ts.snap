@@ -27,7 +27,7 @@ Answering:
 
 Defect triage:
   - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.
-  - In a workflow sub-thread there is no triage: ask is not in this turn, and the node prompt says what to do.
+  - In a workflow sub-thread there is no triage: the node prompt says what to do.
   - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.
   - With several code roots, a report that names a behaviour but no root is narrowed with search_code without rootId, which searches every root; do not ask which root.
   - With several declared specifications, name the one the report concerns; when that is unclear, ask.
@@ -114,6 +114,7 @@ This brief is SCOPED to specific page roots of the origin specification: pages, 
 
 <current_brief path="0-1-0-to-0-2-0.md" origin_spec="my-spec" origin_from="0.1.0" origin_to="0.2.0" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
+This brief is your work order, not a source of truth: what the specification says is stated only by its released content.
 </current_brief>
 
 <annotations>
@@ -153,7 +154,7 @@ Answering:
 
 Defect triage:
   - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.
-  - In a workflow sub-thread there is no triage: ask is not in this turn, and the node prompt says what to do.
+  - In a workflow sub-thread there is no triage: the node prompt says what to do.
   - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.
   - With several code roots, a report that names a behaviour but no root is narrowed with search_code without rootId, which searches every root; do not ask which root.
   - With several declared specifications, name the one the report concerns; when that is unclear, ask.
@@ -240,6 +241,7 @@ This brief is SCOPED to specific page roots of the origin specification: pages, 
 
 <current_brief path="0-1-0-to-0-2-0.md" origin_spec="my-spec" origin_from="0.1.0" origin_to="0.2.0" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
+This brief is your work order, not a source of truth: what the specification says is stated only by its released content.
 </current_brief>
 
 <annotations>
@@ -279,7 +281,7 @@ Answering:
 
 Defect triage:
   - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.
-  - In a workflow sub-thread there is no triage: ask is not in this turn, and the node prompt says what to do.
+  - In a workflow sub-thread there is no triage: the node prompt says what to do.
   - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.
   - With several code roots, a report that names a behaviour but no root is narrowed with search_code without rootId, which searches every root; do not ask which root.
   - With several declared specifications, name the one the report concerns; when that is unclear, ask.
@@ -366,6 +368,7 @@ This brief is SCOPED to specific page roots of the origin specification: pages, 
 
 <current_brief path="0-1-0-to-0-2-0.md" origin_spec="my-spec" origin_from="0.1.0" origin_to="0.2.0" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
+This brief is your work order, not a source of truth: what the specification says is stated only by its released content.
 </current_brief>
 
 <annotations>
@@ -426,7 +429,7 @@ Answering:
 
 Defect triage:
   - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.
-  - In a workflow sub-thread there is no triage: ask is not in this turn, and the node prompt says what to do.
+  - In a workflow sub-thread there is no triage: the node prompt says what to do.
   - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.
   - With several code roots, a report that names a behaviour but no root is narrowed with search_code without rootId, which searches every root; do not ask which root.
   - With several declared specifications, name the one the report concerns; when that is unclear, ask.
@@ -513,6 +516,7 @@ This brief is SCOPED to specific page roots of the origin specification: pages, 
 
 <current_brief path="0-1-0-to-0-2-0.md" origin_spec="my-spec" origin_from="0.1.0" origin_to="0.2.0" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
+This brief is your work order, not a source of truth: what the specification says is stated only by its released content.
 </current_brief>"
 `;
 
@@ -543,7 +547,7 @@ Answering:
 
 Defect triage:
   - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.
-  - In a workflow sub-thread there is no triage: ask is not in this turn, and the node prompt says what to do.
+  - In a workflow sub-thread there is no triage: the node prompt says what to do.
   - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.
   - With several code roots, a report that names a behaviour but no root is narrowed with search_code without rootId, which searches every root; do not ask which root.
   - With several declared specifications, name the one the report concerns; when that is unclear, ask.
@@ -658,7 +662,7 @@ Answering:
 
 Defect triage:
   - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.
-  - In a workflow sub-thread there is no triage: ask is not in this turn, and the node prompt says what to do.
+  - In a workflow sub-thread there is no triage: the node prompt says what to do.
   - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.
   - With several code roots, a report that names a behaviour but no root is narrowed with search_code without rootId, which searches every root; do not ask which root.
   - With several declared specifications, name the one the report concerns; when that is unclear, ask.
@@ -741,6 +745,7 @@ This brief is SCOPED to specific page roots of the origin specification: pages, 
 
 <current_brief path="0-1-0-to-0-2-0.md" origin_spec="my-spec" origin_from="0.1.0" origin_to="0.2.0" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
+This brief is your work order, not a source of truth: what the specification says is stated only by its released content.
 </current_brief>
 
 <annotations>
@@ -780,7 +785,7 @@ Answering:
 
 Defect triage:
   - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.
-  - In a workflow sub-thread there is no triage: ask is not in this turn, and the node prompt says what to do.
+  - In a workflow sub-thread there is no triage: the node prompt says what to do.
   - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.
   - With several code roots, a report that names a behaviour but no root is narrowed with search_code without rootId, which searches every root; do not ask which root.
   - With several declared specifications, name the one the report concerns; when that is unclear, ask.
@@ -865,6 +870,7 @@ This brief is SCOPED to specific page roots of the origin specification: pages, 
 
 <current_brief path="0-1-0-to-0-2-0.md" origin_spec="my-spec" origin_from="0.1.0" origin_to="0.2.0" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
+This brief is your work order, not a source of truth: what the specification says is stated only by its released content.
 </current_brief>
 
 <annotations>
@@ -904,7 +910,7 @@ Answering:
 
 Defect triage:
   - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.
-  - In a workflow sub-thread there is no triage: ask is not in this turn, and the node prompt says what to do.
+  - In a workflow sub-thread there is no triage: the node prompt says what to do.
   - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.
   - With several code roots, a report that names a behaviour but no root is narrowed with search_code without rootId, which searches every root; do not ask which root.
   - With several declared specifications, name the one the report concerns; when that is unclear, ask.
@@ -984,6 +990,7 @@ Always communicate with the user in Deutsch, regardless of the language they wri
 
 <current_brief path="0-1-0-to-0-2-0.md" origin_spec="my-spec" origin_from="(initial)" origin_to="0.2.0">
 The brief's content is NOT in this prompt — read it with get_brief.
+This brief is your work order, not a source of truth: what the specification says is stated only by its released content.
 </current_brief>
 
 <annotations>
@@ -1023,7 +1030,7 @@ Answering:
 
 Defect triage:
   - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.
-  - In a workflow sub-thread there is no triage: ask is not in this turn, and the node prompt says what to do.
+  - In a workflow sub-thread there is no triage: the node prompt says what to do.
   - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.
   - With several code roots, a report that names a behaviour but no root is narrowed with search_code without rootId, which searches every root; do not ask which root.
   - With several declared specifications, name the one the report concerns; when that is unclear, ask.
@@ -1110,6 +1117,7 @@ This brief is SCOPED to specific page roots of the origin specification: adr. It
 
 <current_brief path="0-1-0-to-0-2-0.md" origin_spec="my-spec" origin_from="0.1.0" origin_to="0.2.0" roots="adr">
 The brief's content is NOT in this prompt — read it with get_brief.
+This brief is your work order, not a source of truth: what the specification says is stated only by its released content.
 </current_brief>
 
 <annotations>
@@ -1149,7 +1157,7 @@ Answering:
 
 Defect triage:
   - Triage only a REPORTED DEFECT. A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.
-  - In a workflow sub-thread there is no triage: ask is not in this turn, and the node prompt says what to do.
+  - In a workflow sub-thread there is no triage: the node prompt says what to do.
   - A report that points at no concrete behaviour or place ends with a request to narrow it down, not with a survey of the whole code.
   - With several code roots, a report that names a behaviour but no root is narrowed with search_code without rootId, which searches every root; do not ask which root.
   - With several declared specifications, name the one the report concerns; when that is unclear, ask.
@@ -1229,6 +1237,7 @@ Always communicate with the user in Deutsch, regardless of the language they wri
 
 <current_brief path="0-1-0-to-0-2-0.md" origin_spec="my-spec" origin_from="0.1.0" origin_to="0.2.0">
 The brief's content is NOT in this prompt — read it with get_brief.
+This brief is your work order, not a source of truth: what the specification says is stated only by its released content.
 </current_brief>
 
 <annotations>
@@ -1417,6 +1426,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -1613,6 +1623,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -1815,6 +1826,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -2012,6 +2024,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -2211,6 +2224,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -2406,6 +2420,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -2607,6 +2622,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -2905,6 +2921,7 @@ Always communicate with the user in Deutsch, regardless of the language they wri
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -3100,6 +3117,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -3301,6 +3319,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -3500,6 +3519,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -3692,6 +3712,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -3887,6 +3908,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -4077,6 +4099,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -4278,6 +4301,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -4479,6 +4503,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -4680,6 +4705,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -4881,6 +4907,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -5082,6 +5109,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -5283,6 +5311,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -5484,6 +5513,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -5678,6 +5708,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -5879,6 +5910,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -6080,6 +6112,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -6281,6 +6314,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>"
 `;
 
@@ -6462,6 +6496,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -6663,6 +6698,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -6997,6 +7033,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -7315,6 +7352,8 @@ specification. Its content is NOT in this prompt — read it with get_patch,
 then apply its findings to the specification (edit the relevant
 pages/entities).
 \`applied\` says whether this patch was already folded into the spec once.
+This patch is a proposal, not a source of truth: what the specification says
+now is stated only by its content, and what it said by its releases.
 </current_patch>
 
 <current_page path="modules/m01.md" root="pages" total_lines="45"/>
@@ -7340,6 +7379,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -7674,6 +7714,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -7880,6 +7921,8 @@ specification. Its content is NOT in this prompt — read it with get_patch,
 then apply its findings to the specification (edit the relevant
 pages/entities).
 \`applied\` says whether this patch was already folded into the spec once.
+This patch is a proposal, not a source of truth: what the specification says
+now is stated only by its content, and what it said by its releases.
 </current_patch>
 
 <current_page path="modules/m01.md" root="pages" total_lines="45"/>
@@ -7905,6 +7948,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>
@@ -8091,6 +8135,8 @@ specification. Its content is NOT in this prompt — read it with get_patch,
 then apply its findings to the specification (edit the relevant
 pages/entities).
 \`applied\` says whether this patch was already folded into the spec once.
+This patch is a proposal, not a source of truth: what the specification says
+now is stated only by its content, and what it said by its releases.
 </current_patch>
 
 <current_page path="modules/m01.md" root="pages" total_lines="45"/>
@@ -8116,6 +8162,7 @@ Do NOT paste an annotation's \`text\` into \`textEdits.find\`. That text is the 
 
 <current_plan path="add-dark-mode.md" version="3">
 The plan's content is NOT in this prompt — read it with get_plan.
+This plan is a working document, not a source of truth: what the system does now is stated only by the specification, and what it did by its releases.
 </current_plan>
 
 <claude4spec_plan_mode>

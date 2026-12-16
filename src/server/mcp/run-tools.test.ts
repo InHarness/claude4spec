@@ -47,14 +47,14 @@ const RUN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
         type: 'string',
         required: false,
         description:
-          'Id of a finished Remote Run to continue; resumes its workflow run from its result. Not together with `workflow`, `artifact`, `settings`, `projectId` or `new`.',
+          'Id of a finished Remote Run to continue; resumes its workflow run from its result. Only a run whose chain was dispatched from this project. Not together with `workflow`, `artifact`, `settings`, `projectId` or `new`.',
       },
       {
         name: 'instruction',
         type: 'string',
         required: false,
         description:
-          "The human's answer to the question the parent's workflow run is waiting on. Only when the parent's `handoff.runState` is `waiting`; omit it for an interrupted run, which resumes without an answer. Only with `fromRunId`.",
+          "The answer to the question the parent's workflow run is waiting on. Only when the parent's `handoff.runState` is `waiting`; omit it for an interrupted run, which resumes without an answer. Only with `fromRunId`.",
       },
       {
         name: 'new',
@@ -246,7 +246,8 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
     const url = fx.hosts[0]!.url;
     fx.hosts.length = 0;
     fx.hosts.push(host('a', url, { capabilities: ['runs', 'run-continuation'] }));
-    fx.registry.insert({ runId: PARENT, hostId: 'h_a' });
+    // 2.1.193 (`a7zq1uuk`): a chain ordered from a thread of this project.
+    fx.registry.insert({ runId: PARENT, hostId: 'h_a', threadId: 't0', threadProjectId: 'app' });
     const sha = await fx.pushRunRecord(
       PARENT,
       {
@@ -273,6 +274,9 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
       'wr-parent',
       '--answer',
       'finish it',
+      // 2.1.193 (`1ebjftvg`): the agent's channel answers as `agent`.
+      '--answered-by',
+      'agent',
       '--wait',
       '--project',
       'app',
@@ -282,6 +286,35 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
     const bad = await call(client, { instruction: 'finish it' });
     expect(bad.isError).toBe(true);
     expect(bad.body.code).toBe('INVALID_ARGS');
+    // The calling thread is written to the child's row (the agent's channel).
+    expect(fx.fullRow(ok.body.runId as string)).toMatchObject({ thread_id: 't1', thread_project_id: 'app' });
+  });
+
+  it('[ac:ac-kanal-agenta-odmawia-kontynuacji-lanc] [entity:run-tools-run-remote] a continuation of a chain ordered from another project (or from a window) is RUN_NOT_DISPATCHED — no row, no PUT', async () => {
+    const url = fx.hosts[0]!.url;
+    fx.hosts.length = 0;
+    fx.hosts.push(host('a', url, { capabilities: ['runs', 'run-continuation'] }));
+    const record = (runId: string) => ({
+      runId,
+      hostId: 'h_a',
+      outcome: 'partial',
+      task: { version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } },
+      handoff: { id: 'wr-parent', runState: 'interrupted', summary: 'Stopped.', decisions: [], conflicts: [], commits: [] },
+    });
+    const FOREIGN = '01jforeignparent0000000000';
+    fx.registry.insert({ runId: FOREIGN, hostId: 'h_a', threadId: 't-docs', threadProjectId: 'docs' });
+    await fx.pushRunRecord(FOREIGN, record(FOREIGN), { 'ws/app/pages/f.md': '# f\n' });
+    const WINDOW = '01jwindowparent00000000000';
+    fx.registry.insert({ runId: WINDOW, hostId: 'h_a' });
+    await fx.pushRunRecord(WINDOW, record(WINDOW), { 'ws/app/pages/w.md': '# w\n' });
+    const { client } = await connectTo(fx.deps(), fx.readDeps())();
+    for (const fromRunId of [FOREIGN, WINDOW]) {
+      const res = await call(client, { fromRunId });
+      expect(res.isError, fromRunId).toBe(true);
+      expect(res.body.code, fromRunId).toBe('RUN_NOT_DISPATCHED');
+    }
+    expect(fx.rows()).toHaveLength(2);
+    expect(stub.requests).toHaveLength(0);
   });
 
   /** 2.1.116 (M55 `ffb3rhrs`): brief-implementation is ordered on the agent's channel like any workflow. */
@@ -639,11 +672,20 @@ describe('run-tools · get_run and cancel_run (mcp-tools run-tools-get-run, run-
   });
 });
 
-const GET_RUN_CHANNEL_REASON = 'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Remote Run zlecił';
-// 2.1.111: cancel_run has the REST channel of the project window too (`post-api-runs-run-id-cancel`);
-// 2.1.124: and of the workspace Remote Runs screen (`post-api-workspace-runs-run-id-cancel`).
-const CANCEL_RUN_CHANNEL_REASON =
-  'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okien aplikacji';
+// 2.1.193 (spec-operations `get-run`, `cancel-run`): the cli reasons name an open extension, the mcp
+// reasons the external consumer that orders no work on another machine.
+const CHANNEL_REASONS: Record<'get_run' | 'cancel_run', { cli: string; mcp: string }> = {
+  get_run: {
+    cli: 'odczyt stanu z terminala nie ma jeszcze komendy: stan Remote Runu pokazuje jego strona, a komenda jest otwartym rozszerzeniem, nie wykluczeniem',
+    mcp: 'konsument zewnętrzny nie zleca pracy na cudzej maszynie, więc nie ma własnych Remote Runów do odczytania',
+  },
+  // 2.1.111: cancel_run has the REST channel of the project window too (`post-api-runs-run-id-cancel`);
+  // 2.1.124: and of the workspace Remote Runs screen (`post-api-workspace-runs-run-id-cancel`).
+  cancel_run: {
+    cli: 'anulowanie z terminala nie ma jeszcze komendy: operator anuluje Remote Run z ekranów Remote Runów, a komenda jest otwartym rozszerzeniem, nie wykluczeniem',
+    mcp: 'konsument zewnętrzny nie zleca pracy na cudzej maszynie, więc nie ma własnych Remote Runów do anulowania',
+  },
+};
 
 const READ_ROW = (nazwa: 'get_run' | 'cancel_run', tool: string, rest: string | null): OperationRecord => ({
   nazwa,
@@ -651,8 +693,8 @@ const READ_ROW = (nazwa: 'get_run' | 'cancel_run', tool: string, rest: string | 
   mediacja: 'direct',
   channels: {
     internal: { kind: 'direct' },
-    cli: { kind: 'na', reason: nazwa === 'get_run' ? GET_RUN_CHANNEL_REASON : CANCEL_RUN_CHANNEL_REASON },
-    mcp: { kind: 'na', reason: nazwa === 'get_run' ? GET_RUN_CHANNEL_REASON : CANCEL_RUN_CHANNEL_REASON },
+    cli: { kind: 'na', reason: CHANNEL_REASONS[nazwa].cli },
+    mcp: { kind: 'na', reason: CHANNEL_REASONS[nazwa].mcp },
     rest: rest === null ? { kind: 'direct' } : { kind: 'na', reason: rest },
   },
   // 2.1.82 — get_run declares `none` (`brak`) (rebuilding the derived registry row is no state change); cancel_run keeps `db`.
@@ -711,7 +753,7 @@ describe('the catalog rows get_run and cancel_run (spec-operations get-run, canc
 });
 
 describe('the catalog row run_remote (spec-operation run-remote)', () => {
-  it('[entity:run-remote] run_remote: workspace, agent-mediated, internal direct rendered by run-tools.run_remote, rest direct (2.1.109, POST /api/runs), cli/mcp n/a with the record\'s reasons, effect db, not idempotent, the record\'s 28 codes (RUN_PROJECT_NOT_FOUND, RUN_HOST_WITHOUT_CONTINUATION and the five RUN_PARENT_* in, RUN_HOST_GATEWAY_UNAVAILABLE out), rules error-code-once/echo-free/explicit-addressing', () => {
+  it('[entity:run-remote] run_remote: workspace, agent-mediated, internal direct rendered by run-tools.run_remote, rest direct (POST /api/runs), 2.1.193: cli direct (c4s run-remote), mcp n/a with the record\'s reason, effect db, not idempotent, the record\'s codes (RUN_NOT_DISPATCHED in), rules error-code-once/echo-free/explicit-addressing', () => {
     const op = expectOperationMatchesRecord(
       {
         nazwa: 'run_remote',
@@ -719,14 +761,8 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
         mediacja: 'agent-mediated',
         channels: {
           internal: { kind: 'direct' },
-          cli: {
-            kind: 'na',
-            reason: 'Remote Run zleca agent wątku czatu najwyższego poziomu albo okno miejsca startu silnika workflow; wiersz poleceń nie ma ani wątku, ani tego okna',
-          },
-          mcp: {
-            kind: 'na',
-            reason: 'Remote Run zleca agent wątku czatu najwyższego poziomu albo okno projektu; konsument zewnętrzny nie zleca pracy na cudzej maszynie',
-          },
+          cli: { kind: 'direct' },
+          mcp: { kind: 'na', reason: 'konsument zewnętrzny nie zleca pracy na cudzej maszynie' },
           rest: { kind: 'direct' },
         },
         efekty: ['db'],
@@ -745,6 +781,7 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
           'RUN_HOST_WITHOUT_RUNS',
           'RUN_HOST_WITHOUT_CONTINUATION',
           'RUN_PARENT_NOT_FOUND',
+          'RUN_NOT_DISPATCHED',
           'RUN_PARENT_WITHOUT_RESULT',
           'RUN_PARENT_RECIPE_MODIFIED',
           'RUN_PARENT_SUPERSEDED',
@@ -757,7 +794,6 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
           'WORKFLOW_NOT_RELEASED',
           'RELEASE_CONTENT_UNAVAILABLE',
           'WORKFLOW_DESCRIPTION_INVALID',
-          'WORKFLOW_UNAVAILABLE',
           'RUN_WORKFLOW_RELEASE_NOT_PUSHED',
           'RUN_C4S_VERSION_INCOMPATIBLE',
           'INVALID_ARGS',
