@@ -10,7 +10,7 @@ import type { TrustExport } from '../workspace/trust-transfer.js';
  * the specification project `specProjectId`.
  */
 export type RunInput =
-  | { kind: 'plan'; projectId: string; path: string }
+  | { kind: 'plans'; projectId: string; path: string }
   | { kind: 'brief'; projectId: string; specProjectId: string; path: string };
 
 /**

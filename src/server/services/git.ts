@@ -413,6 +413,27 @@ export type GitCommitPathsResult =
   | { status: 'error'; message: string };
 
 /**
+ * 2.1.199 (M28 `j679fh8k`, code-snippet `git-service-projectless-contract`):
+ * the result of `commitWorkspaceComposition` — the statuses of the release
+ * family, without `recovery` (no repair window follows a composition change).
+ * `gitPush` is `null` whenever `gitSync` is not `committed`.
+ */
+export type GitWorkspaceCompositionResult = {
+  gitSync:
+    | { status: 'committed'; sha: string; branch: string }
+    | { status: 'nothing-to-commit' }
+    | { status: 'skipped' }
+    | { status: 'error'; message: string };
+  gitPush:
+    | { status: 'pushed' }
+    | { status: 'nothing-to-push' }
+    | { status: 'skipped' }
+    | { status: 'no-upstream' }
+    | { status: 'error'; message: string }
+    | null;
+};
+
+/**
  * 2.1.112 (M28 52pqopcf): the second part of the `gitService` contract. Every
  * operation takes a directory or a repository root as a parameter, reads no
  * project `cwd`, has no `detect()` gate and never throws — a git failure is an
@@ -424,6 +445,12 @@ export interface GitServiceProjectless {
   movePaths(root: string, moves: GitMove[]): Promise<GitMovePathsResult>;
   commitPaths(root: string, opts: GitCommitPathsOptions): Promise<GitCommitPathsResult>;
   initRepo(dir: string, identity?: GitIdentity): Promise<GitInitRepoResult>;
+  /**
+   * 2.1.199 (M28 `j679fh8k`): commit and push of the workspace composition —
+   * a gate without the "at least one project" condition, no `busy` refusal
+   * on a turn or a run, no recovery; never throws.
+   */
+  commitWorkspaceComposition(root: string, opts: GitCommitPathsOptions): Promise<GitWorkspaceCompositionResult>;
 }
 
 /** The branch `initRepo` creates and the subject of its single empty commit. */
@@ -816,7 +843,192 @@ export const projectlessGit: GitServiceProjectless = {
   movePaths: movePathsIn,
   commitPaths: commitPathsIn,
   initRepo: initRepoIn,
+  commitWorkspaceComposition: commitWorkspaceCompositionIn,
 };
+
+/**
+ * 2.1.199 (M28 `7y1m7skv`, M49 `7xmafzkd`): the git services of the
+ * workspace's built projects, read per call — the rooms
+ * `commitWorkspaceComposition` sends `git:status-changed` to (the same routing
+ * as fetch, sync and the GIT page's push: every project whose repository root
+ * is the operation's). Wired by the process; unwired: no room is told.
+ */
+let workspaceGitServices: () => readonly GitService[] = () => [];
+
+/** 2.1.199: wire the git services of the workspace's built projects (see `workspaceGitServices`). */
+export function setWorkspaceGitServices(services: () => readonly GitService[]): void {
+  workspaceGitServices = services;
+}
+
+/**
+ * 2.1.199 (M49 `7xmafzkd`): `git:status-changed { headChanged }` once to the
+ * room of every built project lying in the repository at `root` (compared by
+ * realpath). Never throws.
+ */
+async function fanOutStatusChangedToRepo(root: string, headChanged: boolean): Promise<void> {
+  try {
+    const services = [...new Set(workspaceGitServices())];
+    const probed = await Promise.all(services.map((svc) => svc.probeRepo().catch(() => null)));
+    services.forEach((svc, i) => {
+      const rootPath = probed[i]?.rootPath;
+      if (!rootPath || !sameRealDir(rootPath, root)) return;
+      try {
+        svc.notifyStatusChanged(headChanged);
+      } catch (err) {
+        console.warn('[git] git:status-changed broadcast failed:', errMessage(err));
+      }
+    });
+  } catch (err) {
+    console.warn('[git] git:status-changed fan-out failed:', errMessage(err));
+  }
+}
+
+/**
+ * 2.1.10 (M28 h8tvjbdd): run a NETWORK git command (`fetch`, `push`,
+ * `ls-remote`) non-interactively with a time limit — no terminal prompt
+ * (`GIT_TERMINAL_PROMPT=0`), no askpass helper (`GIT_ASKPASS`/`SSH_ASKPASS`
+ * empty), no interactive credential manager (`GCM_INTERACTIVE=never`), SSH in
+ * batch mode (`-o BatchMode=yes` appended to the user's own ssh command).
+ * Non-interactive credential helpers (keychain, store) keep working. A
+ * timeout rejects with a git-style message in `stderr`. The single copy of
+ * these rules: `GitService.gitNetwork` and the projectless composition push
+ * both run through it.
+ */
+async function runGitNetworkIn(args: string[], dir: string): Promise<{ stdout: string; stderr: string }> {
+  const configuredSsh = await runGitIn(dir, ['config', '--get', 'core.sshCommand'])
+    .then((r) => r.stdout.trim())
+    .catch(() => '');
+  const sshBase = process.env.GIT_SSH_COMMAND || configuredSsh || 'ssh';
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_ASKPASS: '',
+    SSH_ASKPASS: '',
+    SSH_ASKPASS_REQUIRE: 'never',
+    GCM_INTERACTIVE: 'never',
+    GIT_SSH_COMMAND: `${sshBase} -o BatchMode=yes`,
+  };
+  try {
+    return await pexec('git', args, { cwd: dir, env, timeout: GIT_NETWORK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+  } catch (err) {
+    const e = err as { killed?: boolean; signal?: string | null; stderr?: string };
+    if (e && (e.killed || e.signal === 'SIGTERM')) {
+      const partial = (e.stderr ?? '').trim();
+      const timeoutMsg = `git ${args[0]} timed out after ${GIT_NETWORK_TIMEOUT_MS / 1000} s`;
+      throw Object.assign(new Error(timeoutMsg), {
+        stderr: partial ? `${partial}\n${timeoutMsg}` : timeoutMsg,
+        timedOut: true,
+      });
+    }
+    throw err;
+  }
+}
+
+/**
+ * The upstream of `branch` in the repository at `root`: its remote
+ * (`branch.<b>.remote`) and the remote ref it merges (`branch.<b>.merge`,
+ * e.g. `refs/heads/main`) — `null` when either is unset. Read from config
+ * rather than `@{upstream}`, which fails until the remote-tracking ref has
+ * been fetched once.
+ */
+async function branchUpstreamIn(root: string, branch: string): Promise<{ remote: string; merge: string } | null> {
+  const get = (key: string) =>
+    runGitIn(root, ['config', '--get', key])
+      .then((r) => r.stdout.trim() || null)
+      .catch(() => null);
+  const [remote, merge] = await Promise.all([get(`branch.${branch}.remote`), get(`branch.${branch}.merge`)]);
+  return remote && merge ? { remote, merge } : null;
+}
+
+/**
+ * (M28 sw1u84nn, h8tvjbdd): the push core shared by `GitService.push` and
+ * the projectless composition push — pushes `branch` of the repository at
+ * `root` to its upstream (`git push <remote> refs/heads/<branch>:<merge>`),
+ * non-interactively. No upstream → `no-upstream`; git's "Everything
+ * up-to-date" → `nothing-to-push`. Takes no lock. THROWS on a network
+ * failure or a rejection — the caller maps the error.
+ */
+async function pushBranchToUpstreamIn(
+  root: string,
+  branch: string,
+): Promise<{ status: 'no-upstream' } | { status: 'nothing-to-push' } | { status: 'pushed' }> {
+  const upstream = await branchUpstreamIn(root, branch);
+  if (!upstream) return { status: 'no-upstream' };
+  const { stdout, stderr } = await runGitNetworkIn(
+    ['push', upstream.remote, `refs/heads/${branch}:${upstream.merge}`],
+    root,
+  );
+  if (/Everything up-to-date/i.test(`${stdout}\n${stderr}`)) return { status: 'nothing-to-push' };
+  return { status: 'pushed' };
+}
+
+/**
+ * 2.1.199 (M28 `7y1m7skv`, `sw1u84nn`): push `branch` of the repository at
+ * `dir` to its upstream, under a FRESH repository lock keyed by `lockKey`,
+ * waiting for it. No upstream → the silent `no-upstream`; a failure → `error`
+ * with git's message and no recovery. Never throws.
+ */
+async function pushCompositionBranch(
+  lockKey: string,
+  dir: string,
+  branch: string,
+): Promise<NonNullable<GitWorkspaceCompositionResult['gitPush']>> {
+  try {
+    return await lockForKey(lockKey).run(() => pushBranchToUpstreamIn(dir, branch));
+  } catch (err) {
+    return { status: 'error', message: errMessage(err) };
+  }
+}
+
+/**
+ * 2.1.199 (M28 `j679fh8k`, `1w5c8rak`, `7y1m7skv`, `p668uh3f`): commit the
+ * workspace composition files in the workspace's repository and push the
+ * current branch.
+ *
+ * Gate: `root` is the root of a repository (by realpath) and HEAD is on a
+ * named branch — no "at least one project of the workspace" condition, since
+ * the first added and the last detached project change the composition too.
+ * Not met (also an unborn or detached HEAD) → `skipped`, `gitPush: null`.
+ *
+ * The commit is `commitPaths` (waits for the lock, no hooks, other changes
+ * untouched). After `committed`: the push of the commit's branch under a fresh
+ * lock, then `git:status-changed { headChanged: false }` to every project room
+ * of the repository, whatever the push's result. No `busy` refusal on an agent
+ * turn or a workflow run, no `recovery`. Never throws.
+ */
+async function commitWorkspaceCompositionIn(
+  root: string,
+  opts: GitCommitPathsOptions,
+): Promise<GitWorkspaceCompositionResult> {
+  try {
+    const where = await worktreeTopOf(root);
+    if (where.status !== 'root' || !sameRealDir(root, where.root)) {
+      return { gitSync: { status: 'skipped' }, gitPush: null };
+    }
+    let real: string;
+    try {
+      real = fs.realpathSync(root);
+    } catch {
+      return { gitSync: { status: 'skipped' }, gitPush: null };
+    }
+    const branch = await runGitIn(real, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
+      .then((r) => r.stdout.trim() || null)
+      .catch(() => null);
+    const hasCommit = await runGitIn(real, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])
+      .then((r) => r.stdout.trim() !== '')
+      .catch(() => false);
+    if (!branch || !hasCommit) return { gitSync: { status: 'skipped' }, gitPush: null };
+
+    const commit = await commitPathsIn(real, opts);
+    if (commit.status !== 'committed') return { gitSync: commit, gitPush: null };
+
+    const gitPush = await pushCompositionBranch(where.root, real, branch);
+    await fanOutStatusChangedToRepo(real, false);
+    return { gitSync: { status: 'committed', sha: commit.sha, branch }, gitPush };
+  } catch (err) {
+    return { gitSync: { status: 'error', message: errMessage(err) }, gitPush: null };
+  }
+}
 
 /**
  * 2.1.46: the part of a `detect()` result the read-only primitives below
@@ -1011,42 +1223,11 @@ export class GitService {
   }
 
   /**
-   * 2.1.10 (M28 h8tvjbdd): run a NETWORK git command (`fetch`, `push`)
-   * non-interactively with a time limit — no terminal prompt
-   * (`GIT_TERMINAL_PROMPT=0`), no askpass helper (`GIT_ASKPASS`/`SSH_ASKPASS`
-   * empty), no interactive credential manager (`GCM_INTERACTIVE=never`), SSH in
-   * batch mode (`-o BatchMode=yes` appended to the user's own ssh command).
-   * Non-interactive credential helpers (keychain, store) keep working. A
-   * timeout rejects with a git-style message in `stderr`.
+   * 2.1.10 (M28 h8tvjbdd): a NETWORK git command, non-interactive and
+   * time-limited — see {@link runGitNetworkIn}, the single copy of the rules.
    */
   private async gitNetwork(args: string[], dir: string): Promise<{ stdout: string; stderr: string }> {
-    const configuredSsh = await this.git(['config', '--get', 'core.sshCommand'], dir)
-      .then((r) => r.stdout.trim())
-      .catch(() => '');
-    const sshBase = process.env.GIT_SSH_COMMAND || configuredSsh || 'ssh';
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_ASKPASS: '',
-      SSH_ASKPASS: '',
-      SSH_ASKPASS_REQUIRE: 'never',
-      GCM_INTERACTIVE: 'never',
-      GIT_SSH_COMMAND: `${sshBase} -o BatchMode=yes`,
-    };
-    try {
-      return await this.git(args, dir, env, GIT_NETWORK_TIMEOUT_MS);
-    } catch (err) {
-      const e = err as { killed?: boolean; signal?: string | null; stderr?: string };
-      if (e && (e.killed || e.signal === 'SIGTERM')) {
-        const partial = (e.stderr ?? '').trim();
-        const timeoutMsg = `git ${args[0]} timed out after ${GIT_NETWORK_TIMEOUT_MS / 1000} s`;
-        throw Object.assign(new Error(timeoutMsg), {
-          stderr: partial ? `${partial}\n${timeoutMsg}` : timeoutMsg,
-          timedOut: true,
-        });
-      }
-      throw err;
-    }
+    return runGitNetworkIn(args, dir);
   }
 
   /** 2.1.10: the lock of the repository this service's page roots live in (keyed by worktree root). */
@@ -1631,17 +1812,12 @@ export class GitService {
     if (!target) return { status: 'skipped', message: 'detached HEAD' };
 
     try {
-      const upstream = await this.branchUpstream(root, target);
       // 2.1.158 (M28 sw1u84nn): a branch without an upstream ends the push
       // with the silent `no-upstream` result — no recovery, no window.
-      if (!upstream) return { status: 'no-upstream' };
-      const args = ['push', upstream.remote, `refs/heads/${target}:${upstream.merge}`];
-      // 2.1.10 (M28 h8tvjbdd): non-interactive, time-limited.
-      const { stdout, stderr } = await this.gitNetwork(args, root);
-      if (/Everything up-to-date/i.test(`${stdout}\n${stderr}`)) {
-        return { status: 'nothing-to-push', branch: target };
-      }
-      return { status: 'pushed', branch: target };
+      // 2.1.10 (M28 h8tvjbdd): the push itself is non-interactive, time-limited.
+      const pushed = await pushBranchToUpstreamIn(root, target);
+      if (pushed.status === 'no-upstream') return pushed;
+      return { status: pushed.status, branch: target };
     } catch (err) {
       // 2.1.10 (M28 sw1u84nn): a non-fast-forward rejection is told apart from
       // other push failures — the recovery window offers `sync()` for it.
@@ -2971,12 +3147,7 @@ export class GitService {
    * until the remote-tracking ref has been fetched once.
    */
   private async branchUpstream(root: string, branch: string): Promise<{ remote: string; merge: string } | null> {
-    const get = (key: string) =>
-      this.git(['config', '--get', key], root)
-        .then((r) => r.stdout.trim() || null)
-        .catch(() => null);
-    const [remote, merge] = await Promise.all([get(`branch.${branch}.remote`), get(`branch.${branch}.merge`)]);
-    return remote && merge ? { remote, merge } : null;
+    return branchUpstreamIn(root, branch);
   }
 
   // --- 2.1.64 (M28): handing work to another machine — a path on the upstream,

@@ -1514,6 +1514,9 @@ export async function runAgentTurn(
           abortSignal: turnAbort.signal,
           // A headless caller has nobody to answer its delegated turn's questions.
           callerHeadless: input.headless === true,
+          // 2.1.199 (M05 `snotvxlk`, M46 `tr4ndisp`): the turn's effective plan
+          // mode, fixed once above — not the live `chat_thread.plan_mode`.
+          callerPlanMode: planMode,
         })
       : null;
     /**
@@ -1991,7 +1994,7 @@ export async function runAgentTurn(
             : null,
         // 2.1.193 (M66 `8icfbtzp`) dispatch-tools: top-level, undelegated, with `workflow-dispatch`
         // (its owner's condition), for a value whose row names it; the thread is the dispatcher.
-        [DISPATCH_TOOLS_SERVER]: () => (deps.dispatchTools ? deps.dispatchTools.build(thread.id) : null),
+        [DISPATCH_TOOLS_SERVER]: () => (deps.dispatchTools ? deps.dispatchTools.build(thread.id, planMode) : null),
         // 0.2.13 workspace-tools — base set. Absent only in hand-rolled rigs without a workspace.
         'workspace-tools': () =>
           deps.listWorkspaceProjects ? buildWorkspaceToolsServer(deps.listWorkspaceProjects) : null,

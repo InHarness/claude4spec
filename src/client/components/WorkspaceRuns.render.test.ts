@@ -523,6 +523,66 @@ describe('/workspace/runs — row labels and actions (2.1.124)', () => {
     expect(row.querySelector('[data-testid="run-workflow"]')?.textContent).toBe('');
     expect(row.querySelector('[data-testid="run-input"]')?.textContent).toBe('');
   });
+
+  it('[entity:workspace-runs] a patch input links to its patch page in a new tab (2.1.199)', async () => {
+    windows[''] = {
+      status: 200,
+      body: { data: [run('r-pa', { artifact: { kind: 'patches', projectId: 'docs', path: 'sub/2.1.199-x.md' } })], total: 1 },
+    };
+    await mount();
+    const link = rowOf('r-pa')!.querySelector<HTMLAnchorElement>('[data-testid="run-input"] a')!;
+    expect(link.getAttribute('href')).toBe('/p/docs/patches/sub/2.1.199-x.md');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.textContent).toBe('sub/2.1.199-x.md');
+  });
+
+  it('[entity:workspace-runs] [section:9n0avtp1] in a project without the capability `pages` a patch input is its path without a link; the row stays (2.1.199)', async () => {
+    const base = fetchMock.getMockImplementation() as (url: string) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string) =>
+      String(url) === '/api/workspace'
+        ? json({
+            name: 'w',
+            kind: 'home',
+            lastOpenedProject: null,
+            projects: [
+              { id: 'docs', name: 'Docs', cwd: '/w/docs', live: true, projectType: 'codebase', projectTypeName: 'Codebase', capabilities: ['code-root'] },
+            ],
+          })
+        : base(url),
+    );
+    windows[''] = {
+      status: 200,
+      body: { data: [run('r-pa', { artifact: { kind: 'patches', projectId: 'docs', path: 'sub/2.1.199-x.md' } })], total: 1 },
+    };
+    await mount();
+    const row = rowOf('r-pa');
+    expect(row).not.toBeNull();
+    const cell = row!.querySelector<HTMLElement>('[data-testid="run-input"]')!;
+    expect(cell.querySelector('a')).toBeNull();
+    expect(cell.textContent).toBe('sub/2.1.199-x.md');
+  });
+
+  it('[entity:workspace-runs] a `plans` input links to its plan page in a new tab', async () => {
+    windows[''] = {
+      status: 200,
+      body: { data: [run('r-pl', { artifact: { kind: 'plans', projectId: 'docs', path: 'p1.md' } })], total: 1 },
+    };
+    await mount();
+    const link = rowOf('r-pl')!.querySelector<HTMLAnchorElement>('[data-testid="run-input"] a')!;
+    expect(link.getAttribute('href')).toBe('/p/docs/plans/p1');
+    expect(link.getAttribute('target')).toBe('_blank');
+  });
+
+  it('[entity:workspace-runs] an input of another kind is its path as plain text, without a link', async () => {
+    windows[''] = {
+      status: 200,
+      body: { data: [run('r-br', { artifact: { kind: 'briefs', projectId: 'app', path: 'b1.md' } })], total: 1 },
+    };
+    await mount();
+    const cell = rowOf('r-br')!.querySelector<HTMLElement>('[data-testid="run-input"]')!;
+    expect(cell.querySelector('a')).toBeNull();
+    expect(cell.textContent).toBe('b1.md');
+  });
 });
 
 describe('/workspace/runs — Cancel (2.1.124)', () => {

@@ -35,6 +35,7 @@ import { z } from 'zod';
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
 import { toolFailure, toolSuccess } from '../operations/envelope.js';
 import { DomainError } from '../services/tags.js';
+import { PLAN_MODE_DELEGATION_DENIED } from '../operations/error-codes.js';
 import { WORKFLOW_DISPATCH_CAPABILITY_NAME } from '../project-types/capabilities.js';
 import type { DispatchTarget } from '../workspace/project-addressing.js';
 import type { AgentWorkflowStartRequest, WorkflowRunsAgentChannel } from '../workflows/run-agent-channel.js';
@@ -73,6 +74,13 @@ export interface DispatchToolsContext {
   ownRuns: WorkflowRunsAgentChannel | null;
   /** `get_run_overview`'s response budget in characters (default: the discovery core's). */
   overviewBudgetChars?: number;
+  /**
+   * 2.1.199 (M05 `snotvxlk`): the EFFECTIVE plan mode of the turn the server is
+   * built for, fixed once at the turn's start by the turn handler. Every
+   * decision by the turn's plan mode reads this value, never the live
+   * `chat_thread.plan_mode` column. Absent (rigs) = `false`.
+   */
+  turnPlanMode?: boolean;
 }
 
 /** The workflow runs of the target project, or the refusal for a project that has none. */
@@ -86,6 +94,19 @@ function runsOf(ctx: DispatchToolsContext, target: DispatchTarget): WorkflowRuns
     );
   }
   return runs;
+}
+
+/**
+ * `run_workflow` from a turn in effective plan mode (fixed at the turn's
+ * start, {@link DispatchToolsContext.turnPlanMode}) → `PLAN_MODE_DELEGATION_DENIED`.
+ */
+function assertNotPlanModeTurn(ctx: DispatchToolsContext): void {
+  if (ctx.turnPlanMode !== true) return;
+  throw new DomainError(
+    PLAN_MODE_DELEGATION_DENIED,
+    'this turn runs in plan mode and a workflow run has no plan mode, so run_workflow starts, resumes and answers no run from it (rule plan-mode-delegation)',
+    'tell the user; a workflow run is started, resumed or answered after leaving plan mode',
+  );
 }
 
 const projectArg = (args: Record<string, unknown>): string | undefined =>
@@ -187,6 +208,13 @@ export function buildDispatchToolsServer(ctx: DispatchToolsContext): CapturedMcp
       })
       .loose() as unknown as Record<string, unknown>,
     guarded('run_workflow', async (args) => {
+      // 2.1.199 (M66 `35o2s4hr`, `brh9rhj1`; M05 `snotvxlk`): from a turn in
+      // effective plan mode every start, resume and answer is refused first —
+      // before argument resolution, project addressing (`PROJECT_NOT_READY`),
+      // the dispatch check (`WORKFLOW_RUN_NOT_DISPATCHED`), the description
+      // read and the loop lock. A workflow thread has no plan mode, so no run
+      // dispatched from such a turn may go through. `internal` channel only.
+      assertNotPlanModeTurn(ctx);
       const request = runWorkflowRequest(args);
       return ctx.dispatchIn(projectArg(args), async (target) => {
         const runs = runsOf(ctx, target);
@@ -278,5 +306,9 @@ export function dispatchToolsMountCondition(turn: {
 
 /** What a project context hands the turn: a fresh `dispatch-tools` server for one top-level thread. */
 export interface DispatchToolsFactory {
-  build(threadId: string): CapturedMcpServer;
+  /**
+   * `turnPlanMode` — the turn's effective plan mode, fixed at the turn's start
+   * (M05 `snotvxlk`), handed on to {@link DispatchToolsContext.turnPlanMode}.
+   */
+  build(threadId: string, turnPlanMode: boolean): CapturedMcpServer;
 }

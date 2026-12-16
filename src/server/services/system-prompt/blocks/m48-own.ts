@@ -366,13 +366,34 @@ const PLAN_MODE_TOOL_POLICY = PLAN_MODE_TOOL_POLICY_OR_NULL;
  * catalog does not know the effects of a plugin's operations. An operation that
  * hands work to another executor (a turn, a child thread, a Run, a peer)
  * declares that trace in its effects and is never `['none']`, which is what
- * keeps `runTransagent` / `run_remote` on the list despite their `transagent` /
- * `runs` class.
+ * keeps `run_remote` / `run_workflow` on the list despite their `runs` class.
+ * (2.1.199: `runTransagent` meets the condition too, but its record cites
+ * `plan-mode-delegation`, so it stands on the "Call only with planMode: true"
+ * line instead.)
  */
 const PLAN_MODE_EXEMPT_HOST_CLASSES: ReadonlySet<string> = new Set(['read', 'plan', 'peer']);
 
-function planModeMutatingTools(inventory: readonly McpInventoryEntry[]): string[] {
+/**
+ * 2.1.199 (M48 `cza7dl76`, M43 `j9aeyfam`) — a host record that cites the rule
+ * `plan-mode-delegation` without an exclusion: its tool may be called from a
+ * plan-mode turn only so that the delegated turn runs in plan mode, and the
+ * server refuses any other call. The line reads the citation from the record —
+ * the prompt builder keeps no list of tool names of its own.
+ */
+function citesPlanModeDelegation(record: { readonly rules?: readonly { readonly id: string; readonly exclusion?: string }[] }): boolean {
+  return record.rules?.some((r) => r.id === 'plan-mode-delegation' && r.exclusion === undefined) === true;
+}
+
+interface PlanModeToolLines {
+  /** The "Do not call" line. */
+  readonly doNotCall: string[];
+  /** The "Call only with planMode: true" line. */
+  readonly planModeOnly: string[];
+}
+
+function planModeToolLines(inventory: readonly McpInventoryEntry[]): PlanModeToolLines {
   const names = new Set<string>();
+  const planModeOnly = new Set<string>();
   for (const server of inventory) {
     const plugin = server.plugin === true;
     const overlay = server.overlay === true;
@@ -402,21 +423,31 @@ function planModeMutatingTools(inventory: readonly McpInventoryEntry[]): string[
       /**
        * 2.1.83 (M44) — the effects come from the record found by the ONE
        * definition the gate classified by (`resolveHostToolRecord`: by name,
-       * else by a declared `internal` rendering): `transagent-tools.runTransagent`,
-       * with no row of its own name, is listed from `spawn_child_turn` (`transagent`,
-       * effects `file`·`db`·`ui-notify`).
+       * else by a declared `internal` rendering). 2.1.199 (M48 `cza7dl76`): a
+       * tool whose record cites `plan-mode-delegation` meets the list's
+       * condition but stands on its own line, "Call only with planMode: true":
+       * `transagent-tools.runTransagent`, with no row of its own name, goes there
+       * from `spawn_child_turn` (`transagent`, effects `file`·`db`·`ui-notify`),
+       * which cites the rule. `run_workflow` cites no such rule and stays listed.
        */
       const record = resolveHostToolRecord(tool, { server: server.name, channel: 'internal' })!;
       const effects = record.sideEffects;
       if (effects.length === 1 && effects[0] === 'none') continue;
+      if (citesPlanModeDelegation(record)) {
+        planModeOnly.add(tool);
+        continue;
+      }
       names.add(tool);
     }
   }
-  return [...names].sort();
+  return { doNotCall: [...names].sort(), planModeOnly: [...planModeOnly].sort() };
 }
 
+const noneMounted = (tools: readonly string[]): string =>
+  tools.length > 0 ? tools.join(', ') : '(none mounted this turn)';
+
 function buildPlanMode(inventory: readonly McpInventoryEntry[], callableBuiltins: readonly string[]): string {
-  const mutating = planModeMutatingTools(inventory);
+  const { doNotCall, planModeOnly } = planModeToolLines(inventory);
   return `<claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
@@ -427,7 +458,8 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
   - Available: ${callableBuiltins.join(', ')}
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
-  - Do not call: ${mutating.length > 0 ? mutating.join(', ') : '(none mounted this turn)'}
+  - Do not call: ${noneMounted(doNotCall)}
+  - Call only with planMode: true: ${noneMounted(planModeOnly)}. The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.

@@ -340,7 +340,10 @@ describe('M31 workspace routes — workspace with a home and registry workspace 
     const res = await request(app).post('/api/workspace/projects').send({ cwd: billing, projectType: 'spec' });
 
     expect(res.status).toBe(201);
-    expect(res.body).toEqual({ projectId: 'billing' });
+    // 2.1.199 (M31): the answer is additive — `gitSync`/`gitPush` of the composition commit
+    // ride next to `projectId` (both `null` when the home lies in no git repository).
+    expect(res.body).toMatchObject({ projectId: 'billing' });
+    expect(Object.keys(res.body).sort()).toEqual(['gitPush', 'gitSync', 'projectId']);
     expect(readWorkspaceJson().projects).toEqual([
       { id: 'api', path: 'services/api' },
       // The new-project path keeps a copy of the type in the record (M31 m31-new-project-type-copy-in-workspace-record).

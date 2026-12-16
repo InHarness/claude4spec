@@ -77,12 +77,13 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
 
   const storeOf = (deps: AgentTurnDeps): Store => (deps === target.deps ? target : caller);
 
-  const makeDispatcher = (opts: { abortSignal?: AbortSignal } = {}): TransagentDispatcher =>
+  const makeDispatcher = (opts: { abortSignal?: AbortSignal; callerPlanMode?: boolean } = {}): TransagentDispatcher =>
     new TransagentDispatcher(caller.deps, {
       model: 'claude-opus-5' as never,
       architectureConfig: {},
       takeToolUseId: async () => 'tu_1',
       ...(opts.abortSignal ? { abortSignal: opts.abortSignal } : {}),
+      ...(opts.callerPlanMode !== undefined ? { callerPlanMode: opts.callerPlanMode } : {}),
       runTurn: (deps: AgentTurnDeps, input: AgentTurnInput) => {
         const store = storeOf(deps);
         // `runAgentTurn` writes the turn's first message row before its first await.
@@ -101,13 +102,25 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
   const run = (input: Partial<TransagentRunInput> & { callerThreadId: string }) =>
     makeDispatcher().run({ message: 'do the thing', ...input } as TransagentRunInput);
 
-  const toolFor = (callerThreadId: string, extra: { crossProjectTransagent?: boolean } = {}) =>
-    buildTransagentToolsServer({ parentThreadId: callerThreadId, dispatcher: makeDispatcher(), ...extra }).tools.find(
+  /** A run from a calling turn in effective plan mode (fixed at its start, M05 `snotvxlk`). */
+  const runInPlanMode = (input: Partial<TransagentRunInput> & { callerThreadId: string }) =>
+    makeDispatcher({ callerPlanMode: true }).run({ message: 'do the thing', ...input } as TransagentRunInput);
+
+  const toolFor = (
+    callerThreadId: string,
+    extra: { crossProjectTransagent?: boolean } = {},
+    dispatcherOpts: { callerPlanMode?: boolean } = {},
+  ) =>
+    buildTransagentToolsServer({ parentThreadId: callerThreadId, dispatcher: makeDispatcher(dispatcherOpts), ...extra }).tools.find(
       (t) => t.name === 'runTransagent',
     )!;
 
-  const callTool = async (callerThreadId: string, args: Record<string, unknown>) => {
-    const res = (await toolFor(callerThreadId, { crossProjectTransagent: true }).handler({ message: 'go', ...args })) as {
+  const callTool = async (
+    callerThreadId: string,
+    args: Record<string, unknown>,
+    dispatcherOpts: { callerPlanMode?: boolean } = {},
+  ) => {
+    const res = (await toolFor(callerThreadId, { crossProjectTransagent: true }, dispatcherOpts).handler({ message: 'go', ...args })) as {
       isError?: boolean;
       content: Array<{ text: string }>;
     };
@@ -358,13 +371,26 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
       expect(target.chat.getThreadMeta(there.threadId)!.planMode).toBe(true);
     });
 
-    it('[ac:ac-pominiety-planmode-w-wywolaniu-runtra] [ac:ac-banka-context-type-patch-spawnowana-z] without planMode the thread has plan_mode false, whatever the caller\'s', async () => {
-      const callerId = callerThread(true);
+    it('[ac:ac-pominiety-planmode-w-wywolaniu-runtra] without planMode, from a turn outside plan mode, the thread has plan_mode false', async () => {
+      const callerId = callerThread();
       patches.add('p.md');
       const chat = await run({ callerThreadId: callerId });
-      const patch = await run({ callerThreadId: callerId, contextType: 'patch', payload: { patchPath: 'p.md' } });
+      const patch = await makeDispatcher({ callerPlanMode: false }).run({
+        callerThreadId: callerId,
+        message: 'do the thing',
+        contextType: 'patch',
+        payload: { patchPath: 'p.md' },
+      });
       expect(caller.chat.getThreadMeta(chat.threadId)!.planMode).toBe(false);
       expect(caller.chat.getThreadMeta(patch.threadId)!.planMode).toBe(false);
+      expect(turnInputs.map((i) => i.thread.planMode)).toEqual([false, false]);
+    });
+
+    it('[section:snotvxlk] the decision reads the turn-start plan mode, not the caller thread\'s live plan_mode column', async () => {
+      // The caller's thread was toggled into plan mode mid-turn; the turn started outside it.
+      const callerId = callerThread(true);
+      const { threadId } = await makeDispatcher({ callerPlanMode: false }).run({ callerThreadId: callerId, message: 'go' });
+      expect(caller.chat.getThreadMeta(threadId)!.planMode).toBe(false);
     });
 
     it('[ac:ac-runtransagent-z-project-i-planmode-tr-2] planMode: true for a value with posture niedostępna is PLAN_MODE_UNAVAILABLE, with project and without', async () => {
@@ -395,6 +421,113 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
       await run({ callerThreadId: callerId, model: 'sonnet-5', effort: 'high' });
       expect(turnInputs[0]!.model).toBe('sonnet-5');
       expect(turnInputs[0]!.architectureConfig).toMatchObject(reasoningToArchitectureConfig('high', 'sonnet-5'));
+    });
+  });
+
+  describe('from a turn in plan mode (rule plan-mode-delegation, 2.1.199)', () => {
+    const withChatPosture = async (posture: unknown, body: () => Promise<void>): Promise<void> => {
+      const row = CONTEXT_TYPE_REGISTRY.chat as { posture: unknown };
+      const saved = row.posture;
+      row.posture = posture;
+      try {
+        await body();
+      } finally {
+        row.posture = saved;
+      }
+    };
+
+    it('[ac:ac-wywolanie-runtransagent-z-planmode-tr] planMode: true founds the delegated thread with plan_mode true, with project and without', async () => {
+      const callerId = callerThread(true);
+      const here = await runInPlanMode({ callerThreadId: callerId, planMode: true });
+      const there = await runInPlanMode({ callerThreadId: callerId, project: TARGET_PROJECT, planMode: true });
+      expect(caller.chat.getThreadMeta(here.threadId)!.planMode).toBe(true);
+      expect(target.chat.getThreadMeta(there.threadId)!.planMode).toBe(true);
+      expect(turnInputs.map((i) => i.thread.planMode)).toEqual([true, true]);
+    });
+
+    it('[ac:ac-wywolanie-runtransagent-bez-planmode] [ac:ac-wywolanie-runtransagent-bez-planmode-2] without planMode: true the call is PLAN_MODE_DELEGATION_DENIED and founds no thread, binding or turn', async () => {
+      const callerId = callerThread(true);
+      patches.add('p.md');
+      const callerRows = rowCount(caller.db);
+      const plan = { callerPlanMode: true };
+      for (const args of [
+        {},
+        { planMode: false },
+        { contextType: 'patch', payload: { patchPath: 'p.md' } },
+        { project: TARGET_PROJECT },
+        { project: TARGET_PROJECT, planMode: false },
+      ]) {
+        expect(await callTool(callerId, args, plan), JSON.stringify(args)).toMatchObject({
+          isError: true,
+          body: { code: 'PLAN_MODE_DELEGATION_DENIED' },
+        });
+      }
+      expect(rowCount(caller.db)).toBe(callerRows);
+      expect(rowCount(target.db)).toBe(0);
+      expect(turnInputs).toHaveLength(0);
+    });
+
+    it('[ac:ac-wywolanie-runtransagent-bez-planmode-3] in a value with posture niedostępna: without planMode PLAN_MODE_DELEGATION_DENIED, with planMode: true PLAN_MODE_UNAVAILABLE', async () => {
+      const callerId = callerThread(true);
+      await withChatPosture({ kind: 'unavailable', reason: 'test' }, async () => {
+        const plan = { callerPlanMode: true };
+        expect(await callTool(callerId, {}, plan)).toMatchObject({ body: { code: 'PLAN_MODE_DELEGATION_DENIED' } });
+        expect(await callTool(callerId, { project: TARGET_PROJECT }, plan)).toMatchObject({
+          body: { code: 'PLAN_MODE_DELEGATION_DENIED' },
+        });
+        expect(await callTool(callerId, { planMode: true }, plan)).toMatchObject({ body: { code: 'PLAN_MODE_UNAVAILABLE' } });
+        expect(rowCount(target.db)).toBe(0);
+        expect(turnInputs).toHaveLength(0);
+      });
+    });
+
+    it('a value whose posture is pinned on true founds the thread without planMode', async () => {
+      const callerId = callerThread(true);
+      await withChatPosture({ kind: 'pinned', planMode: true }, async () => {
+        const { threadId } = await runInPlanMode({ callerThreadId: callerId });
+        expect(caller.chat.getThreadMeta(threadId)).toBeTruthy();
+        expect(turnInputs).toHaveLength(1);
+      });
+    });
+
+    it('[ac:ac-kontynuacja-przez-runtransagent-watku] [ac:ac-kontynuacja-przez-runtransagent-watku-2] continuing a delegated thread outside plan mode is PLAN_MODE_DELEGATION_DENIED and runs no turn in it', async () => {
+      const callerId = callerThread(true);
+      const here = await run({ callerThreadId: callerId });
+      const there = await run({ callerThreadId: callerId, project: TARGET_PROJECT });
+      const hereBefore = caller.chat.latestMessageId(here.threadId);
+      const thereBefore = target.chat.latestMessageId(there.threadId);
+      const plan = { callerPlanMode: true };
+      expect(await callTool(callerId, { threadId: here.threadId, planMode: true }, plan)).toMatchObject({
+        isError: true,
+        body: { code: 'PLAN_MODE_DELEGATION_DENIED' },
+      });
+      expect(await callTool(callerId, { project: TARGET_PROJECT, threadId: there.threadId }, plan)).toMatchObject({
+        isError: true,
+        body: { code: 'PLAN_MODE_DELEGATION_DENIED' },
+      });
+      expect(turnInputs).toHaveLength(2);
+      expect(caller.chat.latestMessageId(here.threadId)).toBe(hereBefore);
+      expect(target.chat.latestMessageId(there.threadId)).toBe(thereBefore);
+      expect(caller.chat.getThreadMeta(here.threadId)!.planMode).toBe(false);
+    });
+
+    it('[ac:ac-kontynuacja-przez-runtransagent-watku-3] continuing a delegated thread in plan mode runs its turn in plan mode, the mode the check read', async () => {
+      const callerId = callerThread(true);
+      const { threadId } = await runInPlanMode({ callerThreadId: callerId, planMode: true });
+      const again = await runInPlanMode({ callerThreadId: callerId, threadId });
+      expect(again.threadId).toBe(threadId);
+      expect(turnInputs).toHaveLength(2);
+      expect(turnInputs[1]!.thread.id).toBe(threadId);
+      expect(turnInputs[1]!.thread.planMode).toBe(true);
+    });
+
+    it('a turn in flight in the delegated thread is still STREAM_IN_PROGRESS', async () => {
+      const callerId = callerThread(true);
+      const { threadId } = await runInPlanMode({ callerThreadId: callerId, planMode: true });
+      caller.deps.activeAdapters.set(threadId, {} as never);
+      expect(await callTool(callerId, { threadId }, { callerPlanMode: true })).toMatchObject({
+        body: { code: 'STREAM_IN_PROGRESS' },
+      });
     });
   });
 

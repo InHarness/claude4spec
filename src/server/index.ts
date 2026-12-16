@@ -68,7 +68,7 @@ import { shadowFileDiffRouter } from './routes/shadow-file-diff.js';
 import { shadowRejectRouter } from './routes/shadow-reject.js';
 import { shadowAcceptRouter } from './routes/shadow-accept.js';
 import { workspaceShadowRepos } from './routes/shadow-repo.js';
-import type { GitService } from './services/git.js';
+import { setWorkspaceGitServices, type GitService } from './services/git.js';
 import { runHostsFromSupervisor } from './runs/run-remote.js';
 import { RemoteAuthService } from './services/remote-auth.js';
 import { remoteAccountRouter } from './routes/remote-account.js';
@@ -485,6 +485,9 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       const git = cache.getLive(p.id)?.gitService;
       return git ? [git] : [];
     });
+  // 2.1.199 (M28 `7y1m7skv`, M49 `7xmafzkd`): the commit of the workspace composition tells
+  // every project room of its repository by `git:status-changed`, like fetch, sync and push.
+  setWorkspaceGitServices(() => liveGitServices());
   /**
    * 2.1.193 (M66 `1o5r047d`, `0inanmbo`, `zy9c8p6x`; L10 `stke4n4t`): the
    * dispatch index of workflow runs — one per process, over the workspace DB.

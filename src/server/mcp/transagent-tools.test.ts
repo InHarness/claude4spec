@@ -230,6 +230,78 @@ describe('runTransagent — continuation contract (2.1.193)', () => {
 });
 
 /**
+ * 2.1.199 (M46 `iab5mauq`, `dk7owafc`, rule `plan-mode-delegation`): from a turn
+ * in plan mode a delegation must run in plan mode. The tool texts are where the
+ * caller agent learns it; the refusal reaches it under its own code.
+ */
+describe('runTransagent — delegation from a plan-mode turn (2.1.199)', () => {
+  const tool = (opts: { crossProjectTransagent?: boolean; err?: unknown } = {}) => {
+    const dispatcher = {
+      run: async () => {
+        if (opts.err) throw opts.err;
+        return { threadId: 'c', summary: '' };
+      },
+    } as unknown as TransagentDispatcher;
+    const server = buildTransagentToolsServer({
+      parentThreadId: 'parent_1',
+      dispatcher,
+      ...(opts.crossProjectTransagent ? { crossProjectTransagent: true } : {}),
+    });
+    const t = server.tools.find((x) => x.name === 'runTransagent');
+    if (!t) throw new Error('runTransagent not registered');
+    return t;
+  };
+  const paramDescription = (name: string, opts: { crossProjectTransagent?: boolean } = {}): string =>
+    ((tool(opts).inputSchema as Record<string, { description?: string }>)[name]?.description ?? '');
+
+  it('[entity:transagent-tools-runtransagent] planMode states the plan-mode requirement, the pinned exception and both refusal codes', () => {
+    const text = paramDescription('planMode');
+    expect(text).toMatch(/When this turn runs in plan mode, a new delegated thread requires `planMode: true`/);
+    expect(text).toMatch(/unless the chosen value is pinned to plan mode/);
+    expect(text).toMatch(/PLAN_MODE_DELEGATION_DENIED` before anything is created/);
+    expect(text).toMatch(/use `ask`/);
+    expect(text).toMatch(/PLAN_MODE_UNAVAILABLE/);
+    expect(text).toMatch(/never inherited from this thread/);
+  });
+
+  it('[entity:transagent-tools-runtransagent] planMode carries the specification text verbatim', () => {
+    expect(paramDescription('planMode')).toBe(
+      'Plan mode of a new delegated thread: its turns run with the plan-mode tool posture and get a plan-mode section in their system prompt; the posture is described in one place, not here. ' +
+        "Ignored on continuation, where the thread keeps its own plan mode, and never inherited from this thread: the delegated turn is a separate run, and keeping that boundary is a claude4spec decision, not the adapter library's. " +
+        'When this turn runs in plan mode, a new delegated thread requires `planMode: true` (unless the chosen value is pinned to plan mode); ' +
+        'otherwise the call is refused with `PLAN_MODE_DELEGATION_DENIED` before anything is created — to consult a project, use `ask`. ' +
+        "Honoured when the chosen value's row allows the plan posture; otherwise `planMode: true` is refused with `PLAN_MODE_UNAVAILABLE`.",
+    );
+    expect(paramDescription('planMode')).not.toMatch(/Top-level rather than part of `payload`/);
+  });
+
+  it('[entity:transagent-tools-runtransagent] threadId states that from a plan-mode turn only a delegated thread in plan mode can be continued', () => {
+    const text = paramDescription('threadId');
+    expect(text).toMatch(/only a delegated thread in plan mode can be continued; any other is refused with `PLAN_MODE_DELEGATION_DENIED`/);
+    expect(text).toMatch(/not delegated from this project, or that is busy, is refused/);
+    expect(text).not.toMatch(/same `project`/);
+    expect(paramDescription('threadId', { crossProjectTransagent: true })).toMatch(/with the same `project` when it lives elsewhere/);
+  });
+
+  it('[entity:transagent-tools-runtransagent] the description lists PLAN_MODE_DELEGATION_DENIED among the refusals', () => {
+    const text = tool().description ?? '';
+    expect(text).toMatch(/- PLAN_MODE_DELEGATION_DENIED — this turn runs in plan mode and the delegated turn would not/);
+    expect(text).toMatch(/When THIS turn runs in plan mode, only a delegated thread in plan mode can be continued/);
+    expect(text).toMatch(/When THIS turn runs in plan mode, a new delegated thread requires\s+`planMode: true`/);
+  });
+
+  it('[ac:ac-wywolanie-runtransagent-bez-planmode] surfaces the dispatcher refusal as isError PLAN_MODE_DELEGATION_DENIED with its hint and no thread id', async () => {
+    const t = tool({ err: new DomainError('PLAN_MODE_DELEGATION_DENIED', 'caller in plan mode', 'pass planMode: true') });
+    const res = (await t.handler({ message: 'go' })) as { isError?: boolean; content: Array<{ text: string }> };
+    expect(res.isError).toBe(true);
+    const body = JSON.parse(res.content[0]!.text) as Record<string, unknown>;
+    expect(body.code).toBe('PLAN_MODE_DELEGATION_DENIED');
+    expect(body.hint).toBe('pass planMode: true');
+    expect(body).not.toHaveProperty('threadId');
+  });
+});
+
+/**
  * 2.1.18 (M44 `3f5ej79s`, M23 `jbcb06l2`) — the tool's contract as registered, and
  * the mount boundary its `logic` names: "tool only in a top-level 'chat' thread".
  * The boundary is held by the mount (the registry's declared `transagentTools`

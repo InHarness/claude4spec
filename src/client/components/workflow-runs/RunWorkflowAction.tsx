@@ -20,7 +20,8 @@
  *   ({@link useCancelRemoteRun}): `POST /api/runs/:runId/cancel`, the list of
  *   workflow runs invalidated; a refusal is a toast with the route's message.
  * - {@link ArtifactWorkflowRunBadges}: the one badge and `Cancel` as one
- *   piece, shared by the brief list and the plan page, so the rule of a badge
+ *   piece, shared by the brief list, the plan page and (2.1.199) the patch
+ *   page, so the rule of a badge
  *   click lives in one place.
  */
 import { useState } from 'react';
@@ -48,7 +49,7 @@ import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 
 /** An artifact of the current screen: the kinds its run input may carry, its project and its path. */
 export interface ArtifactRef {
-  /** The artifact kind key (`briefs`, `plans`) and, for older run files, the declaration's kind (`brief`, `plan`). */
+  /** The artifact kind key (`briefs`, `plans`, `patches`) and, for older run files, the declaration's kind (`brief`, `plan`, `patch`). */
   kinds: readonly string[];
   projectId: string;
   path: string;
@@ -241,6 +242,9 @@ export function useCancelRemoteRun(): { cancel: (runId: string) => Promise<void>
   return { cancel, cancelling };
 }
 
+/** The screen a badge stands on, as its data attributes name it (2.1.199: and the patch page). */
+export type ArtifactDataPrefix = 'brief' | 'plan' | 'patch';
+
 const BADGE_CLASS = 'inline-flex items-center rounded-full font-mono font-semibold tracking-wide';
 
 /**
@@ -265,7 +269,7 @@ export function ArtifactWorkflowRunBadges({
 }: {
   lastRun: WorkflowRunListRow | null;
   run: WorkflowInputRunRow | null;
-  dataPrefix: 'brief' | 'plan';
+  dataPrefix: ArtifactDataPrefix;
 }) {
   const openThread = useOpenThreadInAgentPanel();
   const { cancel, cancelling } = useCancelRemoteRun();
@@ -308,7 +312,7 @@ function LocalRunBadge({
   onOpen,
 }: {
   lastRun: WorkflowRunListRow;
-  p: 'brief' | 'plan';
+  p: ArtifactDataPrefix;
   onOpen: (threadId: string) => void;
 }) {
   return (
@@ -354,7 +358,7 @@ function RemoteRunBadge({
 }: {
   run: WorkflowInputRunRow;
   threadId: string | undefined;
-  p: 'brief' | 'plan';
+  p: ArtifactDataPrefix;
   onOpenThread: (threadId: string) => void;
 }) {
   return (

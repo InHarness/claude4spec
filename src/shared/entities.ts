@@ -1725,7 +1725,7 @@ export interface WorkflowRunRow {
   workflowProject?: string;
   /** A draft run; local runs only. */
   draft?: boolean;
-  /** The run's input (`kind` = artifact kind key); absent for a Remote Run without an artifact. */
+  /** The run's input (`kind` = artifact kind key: `plans`, `briefs` or `patches`); absent for a Remote Run without an artifact. */
   input?: { kind: string; projectId: string; path: string };
   /**
    * `running | waiting | interrupted | done` — local: the derived state; remote

@@ -1428,7 +1428,8 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(await fx.upstreamTip()).toBe(tipBefore);
     expect(await git(['rev-parse', 'HEAD'], fx.repo)).toBe(headBefore);
     expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/app/plans/p1.md');
-    expect(taskOf(put().body).artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
+    // The parent's legacy `plan` is written as `plans` (M56 `1kvkuthm`).
+    expect(taskOf(put().body).artifact).toEqual({ kind: 'plans', projectId: 'app', path: 'p1.md' });
   });
 
   it('[ac:ac-wiersz-rejestru-runu-kontynuacji-nies] the registry row of a continuation Run carries the runId of the parent; a Run without a parent carries none', async () => {
@@ -1473,7 +1474,8 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
       thread_project_id: 'app',
       project_id: 'docs',
       workflow: 'plan-execution',
-      artifact_kind: 'plan',
+      // The parent's legacy `plan` is written as `plans` (M56 `1kvkuthm`).
+      artifact_kind: 'plans',
       artifact_project_id: 'docs',
       artifact_path: 'q7.md',
       resume_id: RESUME,
@@ -1745,7 +1747,8 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(none.message).toContain('`workflow`');
     const result = await run(fx.deps(), { fromRunId: PARENT });
     expect(put().url).toBe(`/runs/${result.runId}`);
-    expect(taskOf(put().body).artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
+    // The parent's legacy `plan` is written as `plans` (M56 `1kvkuthm`).
+    expect(taskOf(put().body).artifact).toEqual({ kind: 'plans', projectId: 'app', path: 'p1.md' });
   });
 
   it('[entity:run-remote] a parent already accepted (its tip an ancestor of HEAD) is no refusal: the continuation starts from its result', async () => {
@@ -1779,7 +1782,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     const { body } = put();
     expect(put().url).toBe(`/runs/${result.runId}`);
     expect(body.baseSha).toBe(resultSha);
-    expect(taskOf(body).artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
+    expect(taskOf(body).artifact).toEqual({ kind: 'plans', projectId: 'app', path: 'p1.md' });
     expect(body.continuation).toEqual({ parentRunId: PARENT });
     // The plan at the base sha is the parent's plan, the flag being its only change.
     expect(await git(['show', `${resultSha}:${PLAN_REL}`], fx.repo)).toBe(MARKED_PLAN.trimEnd());

@@ -25,12 +25,12 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { RUNNER_HOSTS_QUERY_KEY, runnerHostsApi } from '../../lib/runner-hosts.js';
 import { formatServerDate } from '../../lib/server-time.js';
 import { workspaceRunsApi, type RemoteRunRow, type WorkspaceRunsPage as RunsWindow } from '../../lib/workspace-runs-api.js';
-import { isPlanArtifactKind } from '../../../shared/runs.js';
 import { type WorkspaceRunsShow, shortRunId, workspaceRunHref } from '../../lib/workspace-shadows.js';
 import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { openModal } from '../../ui/events.js';
 import { CopyRunIdButton } from './CopyRunIdButton.js';
+import { useWorkspace } from '../../hooks/useWorkspace.js';
 import {
   ANSWER_RUN_LABEL,
   CANCEL_RUN_LABEL,
@@ -53,8 +53,9 @@ import {
   isWaitingHandoff,
   matchesRunsShow,
   parentsWithContinuationInProgress,
+  projectHasPages,
   remoteRunContinueProps,
-  remoteRunPlanHref,
+  remoteRunInputHref,
   remoteRunShadowHref,
   remoteRunsPollInterval,
   remoteRunsWindowKey,
@@ -339,14 +340,21 @@ function RunIdCell({ row }: { row: RemoteRunRow }) {
   );
 }
 
-/** The input cell: a plan is a link to its plan page in a new tab, any other artifact its path. */
+/**
+ * The input cell: a plan is a link to its plan page and (2.1.199) a patch a
+ * link to its patch page, both in a new tab; any other artifact its path.
+ * M66 `9n0avtp1`: in a project without the capability `pages` the patch page
+ * is no target — the path stays plain text, the row stays.
+ */
 function InputCell({ row }: { row: RemoteRunRow }) {
+  const projects = useWorkspace().data?.projects;
   const artifact = row.artifact;
   if (!artifact) return <div data-testid="run-input" />;
-  if (isPlanArtifactKind(artifact.kind)) {
+  const href = remoteRunInputHref(artifact, { pages: projectHasPages(projects, artifact.projectId) });
+  if (href) {
     return (
       <div className="break-all" data-testid="run-input">
-        <a href={remoteRunPlanHref(artifact)} target="_blank" rel="noopener noreferrer" style={LINK_STYLE}>
+        <a href={href} target="_blank" rel="noopener noreferrer" style={LINK_STYLE}>
           {artifact.path}
         </a>
       </div>

@@ -35,7 +35,11 @@ export function useWorkflowTemplates() {
   });
 }
 
-/** `Runs on plans` / `Runs on briefs` — the card's line for the template's input kind. */
+/**
+ * `Runs on plans` / `Runs on briefs` / `Runs on patches` (2.1.199, M69
+ * `3f8ryy7d`) — the card's line for the template's input kind, the
+ * artifact-kind key of `WorkflowTemplateRow.inputKind` as given.
+ */
 export function inputKindLabel(inputKind: string): string {
   return `Runs on ${inputKind}`;
 }

@@ -105,6 +105,15 @@ describe('the empty state of the workflow graph (M69)', () => {
     expect(host.textContent).toContain('Other projects run this workflow only after you release this project.');
   });
 
+  it('[section:3f8ryy7d] a template whose input kind is `patches` has the line „Runs on patches” (2.1.199)', async () => {
+    state.templates = [
+      ...TEMPLATES,
+      { template: 'patch-application', description: 'Apply one patch with verification rounds.', inputKind: 'patches' },
+    ];
+    await render();
+    expect(card('patch-application')!.textContent).toContain('Runs on patches');
+  });
+
   it('[ac:ac-stan-pusty-grafu-ma-akcje-empty-workf] has the action „Empty workflow”, the last card — also with an empty catalog', async () => {
     state.templates = [];
     await render();

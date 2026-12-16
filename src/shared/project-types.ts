@@ -53,7 +53,52 @@ export interface AddProjectRequest {
   projectType?: string;
 }
 
-/** dto `add-project-response`: the stored id the UI navigates to (`/p/<projectId>/`). */
+/**
+ * 2.1.199 (M31 `xrgmq6y3`): the best-effort commit of `workspace.json` after a
+ * composition change from the interface — the statuses of the release's
+ * `gitSync`, without `recovery`. `skipped` = the workspace repository's gate
+ * did not pass (unborn or detached HEAD).
+ */
+export type WorkspaceCompositionGitSync = {
+  status: 'committed' | 'nothing-to-commit' | 'skipped' | 'error';
+  sha?: string;
+  branch?: string;
+  message?: string;
+};
+
+/**
+ * 2.1.199 (M31 `xrgmq6y3`): the best-effort push of the current branch after
+ * the composition commit — the statuses of the release's `gitPush`, without
+ * `recovery`; it follows only a `committed` `gitSync`.
+ */
+export type WorkspaceCompositionGitPush = {
+  status: 'pushed' | 'nothing-to-push' | 'skipped' | 'no-upstream' | 'error';
+  branch?: string;
+  message?: string;
+};
+
+/**
+ * dto `add-project-response`: the stored id the UI navigates to
+ * (`/p/<projectId>/`). 2.1.199: `gitSync`/`gitPush` — the commit and push of
+ * `workspace.json`; `null` without a workspace repository. Additive.
+ */
 export interface AddProjectResponse {
   projectId: string;
+  gitSync?: WorkspaceCompositionGitSync | null;
+  gitPush?: WorkspaceCompositionGitPush | null;
+}
+
+/**
+ * dto `remove-project-response`: the answer of `DELETE
+ * /api/workspace/projects/:id`, the same for detach and purge — the projects
+ * left (the UI listing's rows: `id`, `name`, the directory, …; its contract is
+ * deferred with the switcher API), the suggested redirect target and
+ * (2.1.199) the commit and push of `workspace.json`; `null` without a
+ * workspace repository.
+ */
+export interface RemoveProjectResponse {
+  projects: Array<{ id: string; name: string } & Record<string, unknown>>;
+  redirectProjectId: string | null;
+  gitSync?: WorkspaceCompositionGitSync | null;
+  gitPush?: WorkspaceCompositionGitPush | null;
 }

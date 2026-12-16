@@ -19,6 +19,11 @@ export interface WorkspaceProject {
    */
   projectType: string;
   projectTypeName: string | null;
+  /**
+   * 2.1.199 (M66 `9n0avtp1`): the capability set of the project's type — `null`
+   * when the version does not know the slug; absent from an older server.
+   */
+  capabilities?: string[] | null;
 }
 
 /**

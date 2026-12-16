@@ -61,6 +61,7 @@ import { REASONING_LEVELS } from '../../core/agent/models.js';
 import { CATALOG, HUMAN_DECISION_TAG, direct, na, via, type ContentInputMode, type OperationDeclaration } from './catalog.js';
 import { HUMAN_DECISION_OPERATIONS } from './human-decision.js';
 import { OPERATION_RULES } from './operation-rules.js';
+import { PLAN_MODE_DELEGATION_DENIED } from './error-codes.js';
 import { RUN_REMOTE_ERROR_CODES } from '../runs/run-remote.js';
 import { RUN_REMOTE_INPUT_SCHEMA, RUN_REMOTE_SUMMARY } from '../runs/run-remote-schema.js';
 import { GET_RUN_ERROR_CODES, RUN_READ_ERROR_CODES } from '../runs/run-read.js';
@@ -2732,6 +2733,8 @@ export function registerCoreOperations(): void {
       'STREAM_IN_PROGRESS',
       'RESUME_CONFIG_LOCKED',
       'PLAN_MODE_UNAVAILABLE',
+      // 2.1.199 (M43 `j9aeyfam`): rule `plan-mode-delegation`.
+      PLAN_MODE_DELEGATION_DENIED,
       'PROJECT_DELEGATION_DENIED',
     ],
     sideEffects: ['file', 'db', 'ui-notify'],

@@ -6,7 +6,11 @@ import { useConfig } from '../hooks/useConfig.js';
 import { hasPagesCapability } from '../lib/capabilities.js';
 import { formatServerDate } from '../lib/server-time.js';
 import { AcceptedShadowLine } from './release/AcceptedShadowLine.js';
-import { groupPatchesByRelease, ReleasePatchesBlock, ReleaseUnknownPatches } from './release/ReleasePatches.js';
+import {
+  groupPatchesByRelease,
+  ReleasePatchesBlock,
+  ReleaseUnknownPatches,
+} from './release/ReleasePatches.js';
 
 interface Props {
   /** 0.1.122: "+ Create release" now lives in the shared ReleasesPage header
@@ -94,7 +98,7 @@ export function ReleasesList({ onCreateClick }: Props) {
                   <AcceptedShadowLine acceptedShadow={r.acceptedShadow} className="mt-1" />
                 </div>
               </Link>
-              {/* Outside the card's link: a patch row carries its own "Open" link. */}
+              {/* Outside the card's link: a patch row carries its own "Open" link and run actions. */}
               <ReleasePatchesBlock patches={patchesByRelease.get(r.name) ?? []} />
             </div>
           ))}
@@ -104,4 +108,3 @@ export function ReleasesList({ onCreateClick }: Props) {
     </div>
   );
 }
-

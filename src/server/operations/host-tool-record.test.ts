@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CATALOG } from './catalog.js';
 import { registerCoreOperations } from './core-operations.js';
-import { resolveHostToolRecord } from './host-tool-record.js';
+import { hostToolClass, resolveHostToolRecord } from './host-tool-record.js';
 import { effectiveToolClass, gateServer, toolAdmittedByProfile } from './profile-gate.js';
 import { buildTransagentToolsServer, type TransagentDispatcher } from '../mcp/transagent-tools.js';
 import { createEntityToolsServer } from '../mcp/entity-tools.js';
@@ -70,6 +70,7 @@ describe('M44 — the profile gate classifies host tools by the shared record (2
     expect(record?.name).toBe('spawn_child_turn');
     expect(effectiveToolClass(decl!, { server: 'transagent-tools', channel: 'internal' })).toBe('transagent');
     expect(record?.opClass).toBe('transagent');
+    expect(hostToolClass(decl!, { server: 'transagent-tools', channel: 'internal' })).toBe('transagent');
     // `chat` admits `transagent`, so the tool stays in the chat turn after the gate.
     expect(PROFILES.chat.operationClasses.has('transagent')).toBe(true);
     const gated = gateServer('chat', 'transagent-tools', server);
@@ -138,6 +139,33 @@ describe('M44 — the profile gate classifies host tools by the shared record (2
     expect(op?.renderings?.mcp ?? []).not.toContain('transagent-tools.runTransagent');
     expect(effectiveToolClass('runTransagent', { server: 'transagent-tools', channel: 'mcp' })).toBeUndefined();
     expect(effectiveToolClass('runTransagent', { server: 'transagent-tools', channel: 'internal' })).toBe('transagent');
+  });
+
+  /*
+   * 2.1.198 (M44 `3f5ej79s`, L3 `g8adono9`) — the gate takes the class from the
+   * record's `klasa`; a record without it is treated as no record: no effective
+   * class, let through. The plan-mode list still finds the record.
+   */
+  it('[section:3f5ej79s] a host record without `klasa` gives no effective class and the gate lets the tool through', () => {
+    const name = 'zz_fixture_classless_probe';
+    expect(CATALOG.has(name)).toBe(false);
+    CATALOG.register({
+      name,
+      summary: 'fixture',
+      scope: 'project',
+      mediation: 'direct',
+      inputSchema: {},
+      errorCodes: [],
+      sideEffects: ['db'],
+      idempotent: true,
+      channels: { internal: { kind: 'direct' }, cli: { kind: 'direct' }, mcp: { kind: 'direct' }, rest: { kind: 'direct' } },
+    });
+    expect(resolveHostToolRecord(name, { server: 'scratch-tools' })?.name).toBe(name);
+    expect(hostToolClass(name, { server: 'scratch-tools' })).toBeUndefined();
+    expect(effectiveToolClass(name, { server: 'scratch-tools' })).toBeUndefined();
+    for (const profile of Object.keys(PROFILES) as Array<keyof typeof PROFILES>) {
+      expect(toolAdmittedByProfile(profile, name, { server: 'scratch-tools' }), profile).toBe(true);
+    }
   });
 });
 

@@ -22,6 +22,17 @@ import type { AgentTurnErrorCode } from '../../shared/agent-turn.js';
 
 import type { DiscoveryErrorCode } from '../discovery/errors.js';
 
+/**
+ * 2.1.199 (M43 `j9aeyfam`, rule `plan-mode-delegation`) — from a turn in
+ * effective plan mode, an operation founding a turn in another thread founds
+ * only a plan-mode turn and refuses any other with this code, before anything
+ * is founded (`spawn_child_turn`, `run_workflow` in channel `internal`).
+ *
+ * Declared here as a catalog code only: it carries no message of its own and
+ * has no entry in {@link STATUS_FOR_CODE} — no channel renders it over HTTP.
+ */
+export const PLAN_MODE_DELEGATION_DENIED = 'PLAN_MODE_DELEGATION_DENIED' as const;
+
 /** The discovery core's catalogue, mapped onto HTTP. */
 export const STATUS_FOR_DISCOVERY_CODE: Record<DiscoveryErrorCode, number> = {
   ENTITY_NOT_FOUND: 404,

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   CATALOG,
   HUMAN_DECISION_TAG,
+  auditCatalog,
   OperationCatalog,
   OperationCatalogError,
   direct,
@@ -20,7 +21,7 @@ import { registerCoreOperations } from './core-operations.js';
 import { KNOWN_OPERATION_CLASSES, PROFILES, mcpServerSetForProfile, profileAdmits } from './profiles.js';
 import { pluginServerNamesFor, toolAdmittedByProfile, withheldTools } from './profile-gate.js';
 import { toolError, toolSuccess } from './envelope.js';
-import { STATUS_FOR_CODE, httpStatusForCode } from './error-codes.js';
+import { PLAN_MODE_DELEGATION_DENIED, STATUS_FOR_CODE, httpStatusForCode } from './error-codes.js';
 import { OPERATION_RULES } from './operation-rules.js';
 import { HUMAN_DECISION_OPERATIONS } from './human-decision.js';
 import { markBriefImplementedCommand } from '../../bin/c4s/commands/mark-brief-implemented.js';
@@ -83,6 +84,26 @@ describe('operation catalog — declaration rules', () => {
   it('leaves operations with no file side effect free of the requirement', () => {
     const cat = new OperationCatalog();
     expect(() => cat.register(decl({ sideEffects: ['db'] }))).not.toThrow();
+  });
+
+  /**
+   * 2.1.198 (L3 `g8adono9`, M44 `3f5ej79s`) — `klasa` is optional in the
+   * record's type schema: a row without it registers, the audit reports it as
+   * `missing-klasa`, and the profile gate treats it as a tool without a record.
+   */
+  it('[section:g8adono9] [section:3f5ej79s] accepts a row without `klasa`, audits it as missing-klasa and lets it through every profile', () => {
+    const cat = new OperationCatalog();
+    const { opClass: _dropped, ...rest } = decl({ name: 'get_classless' });
+    const classless: OperationDeclaration = rest;
+    expect(() => cat.register(classless)).not.toThrow();
+    cat.register(decl({ name: 'get_classed' }));
+    // A plugin row is not audited for `klasa`: the gate never reads its class.
+    const { opClass: _pluginDropped, ...pluginRest } = decl({ name: 'link_thing', contributedBy: 'plugin' });
+    cat.register(pluginRest);
+    expect(auditCatalog(cat)).toEqual([{ code: 'missing-klasa', operation: 'get_classless' }]);
+    for (const profile of Object.keys(PROFILES) as Array<keyof typeof PROFILES>) {
+      expect(profileAdmits(profile, classless), profile).toBe(true);
+    }
   });
 
   /**
@@ -364,8 +385,17 @@ describe('the seeded catalog', () => {
 
   it('every declared opClass is one the profile registry knows', () => {
     for (const op of CATALOG.list()) {
-      expect(KNOWN_OPERATION_CLASSES).toContain(op.opClass);
+      if (op.opClass !== undefined) expect(KNOWN_OPERATION_CLASSES).toContain(op.opClass);
     }
+  });
+
+  it('[section:g8adono9] the host catalog audits without findings: every host row carries its `klasa`', () => {
+    expect(auditCatalog(CATALOG)).toEqual([]);
+  });
+
+  it('[section:l3route0] the host catalog knows seven classes: `turn` is split into `transagent` and `runs`', () => {
+    expect([...KNOWN_OPERATION_CLASSES].sort()).toEqual(['brief', 'peer', 'plan', 'read', 'runs', 'transagent', 'write']);
+    expect(KNOWN_OPERATION_CLASSES as readonly string[]).not.toContain('turn');
   });
 
   it('`list_projects` is workspace-scoped and declares its REST gap rather than claiming parity', () => {
@@ -423,7 +453,7 @@ describe('context profiles', () => {
     expect(profileAdmits('brief_implementation', CATALOG.require('create_patch'))).toBe(true);
     expect(profileAdmits('brief_implementation', CATALOG.require('mark_brief_implemented'))).toBe(true);
     expect(profileAdmits('brief_implementation', CATALOG.require('get_code_file'))).toBe(true);
-    // No `turn`, `plan` or `peer`: a node thread founds no turn and consults no peer.
+    // No `transagent`, `runs`, `plan` or `peer`: a node thread founds no turn and consults no peer.
     expect(profileAdmits('brief_implementation', CATALOG.require('spawn_child_turn'))).toBe(false);
     expect(profileAdmits('brief_implementation', CATALOG.require('ask'))).toBe(false);
     expect(profileAdmits('brief_implementation', CATALOG.require('create_plan'))).toBe(false);
@@ -1728,7 +1758,7 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
     );
   });
 
-  it('[entity:spawn-child-turn] spawn_child_turn: project, agent-mediated, internal direct rendered by transagent-tools-runtransagent, cli/mcp/rest n/a, file/db/ui-notify, not idempotent, no content input, its ten codes', () => {
+  it('[entity:spawn-child-turn] spawn_child_turn: project, agent-mediated, internal direct rendered by transagent-tools-runtransagent, cli/mcp/rest n/a, file/db/ui-notify, not idempotent, no content input, its eleven codes', () => {
     expectOperationMatchesRecord(
       {
         nazwa: 'spawn_child_turn',
@@ -1759,12 +1789,29 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
           'STREAM_IN_PROGRESS',
           'RESUME_CONFIG_LOCKED',
           'PLAN_MODE_UNAVAILABLE',
+          'PLAN_MODE_DELEGATION_DENIED',
           'PROJECT_DELEGATION_DENIED',
         ],
         narzedzia: { internal: ['transagent-tools-runtransagent'] },
       },
       TOOLS,
     );
+  });
+
+  it('[entity:spawn-child-turn] [section:j9aeyfam] spawn_child_turn: PLAN_MODE_DELEGATION_DENIED between PLAN_MODE_UNAVAILABLE and PROJECT_DELEGATION_DENIED, and `plan-mode-delegation` cited last', () => {
+    const op = CATALOG.require('spawn_child_turn');
+    expect(op.errorCodes.slice(-3)).toEqual(['PLAN_MODE_UNAVAILABLE', 'PLAN_MODE_DELEGATION_DENIED', 'PROJECT_DELEGATION_DENIED']);
+    expect(op.rules).toEqual([
+      { id: 'echo-free' },
+      { id: 'error-code-once' },
+      { id: 'explicit-addressing' },
+      {
+        id: 'project-addressing',
+        exclusion:
+          'operacja tury, nie odczytu; projekt celu rozstrzyga wydanie kontekstu dla zlecenia (M31), bez kroku dopuszczalności odczytu',
+      },
+      { id: 'plan-mode-delegation' },
+    ]);
   });
 });
 
@@ -1854,6 +1901,8 @@ describe("the catalogue against the window's 80 records", () => {
     'destructive-declared',
     'batch-required',
     'rename-heading-only',
+    // 2.1.199 — "Zlecenie z trybu planowania" (`j9aeyfam`), the last subsection of the binding rules.
+    'plan-mode-delegation',
     'error-code-once',
     'explicit-addressing',
     'operation-only-write',
@@ -2731,9 +2780,18 @@ describe('workflow run — the fourth form of a turn (2.1.114)', () => {
         'WORKFLOW_RUN_UNSUPPORTED',
         'WORKFLOW_INPUT_NOT_FOUND',
         'WORKFLOW_RUN_NOT_DISPATCHED',
+        'PLAN_MODE_DELEGATION_DENIED',
       ].sort(),
     );
+    // 2.1.199 (M43 `j9aeyfam`): the record's last code; the record cites no `plan-mode-delegation`.
+    expect(op.errorCodes.at(-1)).toBe('PLAN_MODE_DELEGATION_DENIED');
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }]);
+  });
+
+  it('[section:j9aeyfam] PLAN_MODE_DELEGATION_DENIED is a catalog code with no HTTP mapping of its own', () => {
+    expect(PLAN_MODE_DELEGATION_DENIED).toBe('PLAN_MODE_DELEGATION_DENIED');
+    expect(STATUS_FOR_CODE).not.toHaveProperty('PLAN_MODE_DELEGATION_DENIED');
+    expect(httpStatusForCode(PLAN_MODE_DELEGATION_DENIED)).toBe(400);
   });
 
   it('[section:l3admit0] [entity:stop-workflow] stop_workflow: project, direct, class runs, cli and rest direct, internal direct (dispatch-tools.stop_workflow), mcp n/a, effect db, idempotent, codes WORKFLOW_RUN_NOT_FOUND and WORKFLOW_RUN_NOT_DISPATCHED', () => {

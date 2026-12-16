@@ -1440,6 +1440,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -1637,6 +1638,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -1840,6 +1842,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -2038,6 +2041,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -2238,6 +2242,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -2434,6 +2439,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -2636,6 +2642,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -2935,6 +2942,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -3131,6 +3139,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -3333,6 +3342,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -3533,6 +3543,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_tag, delete_entities, link_dto, tag_entity, unlink_dto, update_entities
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -3726,6 +3737,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -3922,6 +3934,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -4113,6 +4126,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -4315,6 +4329,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -4517,6 +4532,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -4719,6 +4735,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -4921,6 +4938,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -5123,6 +5141,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -5325,6 +5344,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -5527,6 +5547,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -5722,6 +5743,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -5924,6 +5946,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -6126,6 +6149,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -6510,6 +6534,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -6712,6 +6737,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -7047,6 +7073,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -7393,6 +7420,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, mark_patch_applied, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -7728,6 +7756,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, mark_patch_applied, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -7962,6 +7991,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, mark_patch_applied, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
@@ -8176,6 +8206,7 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: create_entities, create_page, create_tag, delete_entities, delete_page, link_dto, mark_patch_applied, tag_entity, unlink_dto, update_entities, update_page, update_sections
+  - Call only with planMode: true: (none mounted this turn). The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
   - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.

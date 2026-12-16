@@ -72,7 +72,7 @@ const T = {
     "You are a specification writing assistant for project \"{projectName}\". The user is editing a specification that consists of markdown pages on disk. What you can call is listed in the tooling block below, and what each tool does is in the tool's own description.",
     "</claude4spec_identity>",
   ].join('\n'),
-  /** `szablon-claude4spec-plan-mode` — as the record states it at 2.1.128: "Denied" is the preset groups' members, "Available" the `<builtin>` line of the same turn (2.1.121: the plan conforms to the skill named in `<binding_skill/>`; 2.1.82 changed the "Do not call" placeholder's description). */
+  /** `szablon-claude4spec-plan-mode` — as the record states it at 2.1.128: "Denied" is the preset groups' members, "Available" the `<builtin>` line of the same turn (2.1.121: the plan conforms to the skill named in `<binding_skill/>`; 2.1.82 changed the "Do not call" placeholder's description; 2.1.199 added the "Call only with planMode: true" line and its exception on "Do not call"). */
   CLAUDE4SPEC_PLAN_MODE: [
     "<claude4spec_plan_mode>",
     "Plan Mode is ACTIVE. Investigate and propose — do not modify.",
@@ -84,7 +84,8 @@ const T = {
     "  - Available: {narzędzia wbudowane dozwolone w tej turze — te same pozycje co linia <builtin> bloku <tooling>}",
     "",
     "The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:",
-    "  - Do not call: {narzędzia z inwentarza tury, których wywołanie ma skutek niedopuszczalny w trybie planowania: narzędzia hosta z klasą efektywną inną niż `read`, `plan` i `peer` oraz z efektami innymi niż `brak`; narzędzia pluginów z klasą efektywną inną niż `read` — albo „(none mounted this turn)\"}",
+    "  - Do not call: {narzędzia z inwentarza tury, których wywołanie ma skutek niedopuszczalny w trybie planowania: narzędzia hosta z klasą efektywną inną niż `read`, `plan` i `peer` oraz z efektami innymi niż `brak`, z wyjątkiem narzędzi z linii „Call only with planMode: true”; narzędzia pluginów z klasą efektywną inną niż `read` — albo „(none mounted this turn)\"}",
+    "  - Call only with planMode: true: {narzędzia hosta, których rekord operacji cytuje w `reguly` regułę `plan-mode-delegation` — albo „(none mounted this turn)\"}. The delegated turn must run in plan mode; the server refuses any other call of these from this turn.",
     "  - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.",
     "",
     "End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.",
@@ -546,18 +547,40 @@ describe('M48 — the frame blocks', () => {
     const builtins = /<builtin note="[^"]*">([^<]+)<\/builtin>/.exec(block(out, 'tooling'))?.[1] ?? '';
     expect(available).not.toBe('');
     expect(available).toBe(builtins);
-    const withPolicy = (doNotCall: string): string =>
+    const NONE = '(none mounted this turn)';
+    const withPolicy = (doNotCall: string, planModeOnly: string = NONE): string =>
       fill(T.CLAUDE4SPEC_PLAN_MODE, [
         ['{narzędzia wbudowane grup odbieranych przez preset trybu planowania — nazwy z katalogu grup adaptera}', denied],
         ['{narzędzia wbudowane dozwolone w tej turze — te same pozycje co linia <builtin> bloku <tooling>}', available],
-        ['{narzędzia z inwentarza tury, których wywołanie ma skutek niedopuszczalny w trybie planowania: narzędzia hosta z klasą efektywną inną niż `read`, `plan` i `peer` oraz z efektami innymi niż `brak`; narzędzia pluginów z klasą efektywną inną niż `read` — albo „(none mounted this turn)"}', doNotCall],
+        ['{narzędzia z inwentarza tury, których wywołanie ma skutek niedopuszczalny w trybie planowania: narzędzia hosta z klasą efektywną inną niż `read`, `plan` i `peer` oraz z efektami innymi niż `brak`, z wyjątkiem narzędzi z linii „Call only with planMode: true”; narzędzia pluginów z klasą efektywną inną niż `read` — albo „(none mounted this turn)"}', doNotCall],
+        ['{narzędzia hosta, których rekord operacji cytuje w `reguly` regułę `plan-mode-delegation` — albo „(none mounted this turn)"}', planModeOnly],
       ]);
     // 2.1.82 — `ask` (class `peer`) is off the list.
     expect(b).toBe(withPolicy('create_entities, update_entities, update_page'));
-    expect(block(build({ planMode: true, mcpInventory: [] }), 'claude4spec_plan_mode')).toBe(
-      withPolicy('(none mounted this turn)'),
+    expect(block(build({ planMode: true, mcpInventory: [] }), 'claude4spec_plan_mode')).toBe(withPolicy(NONE));
+    // 2.1.199 (M48 `cza7dl76`) — `runTransagent` (record `spawn_child_turn`, citing
+    // `plan-mode-delegation`) is on its own line, not on "Do not call".
+    const withTransagent = [...INVENTORY, { name: 'transagent-tools', tools: ['runTransagent'] }];
+    expect(block(build({ planMode: true, mcpInventory: withTransagent }), 'claude4spec_plan_mode')).toBe(
+      withPolicy('create_entities, update_entities, update_page', 'runTransagent'),
     );
     expect(build({ planMode: false })).not.toContain('<claude4spec_plan_mode>');
+  });
+
+  it('[ac:ac-w-turze-w-trybie-planowania-z-zamonto] [ac:ac-w-turze-w-trybie-planowania-z-zamonto-2] with `runTransagent` mounted, it is not on "Do not call" and is on "Call only with planMode: true"', () => {
+    const b = block(
+      build({ planMode: true, mcpInventory: [...INVENTORY, { name: 'transagent-tools', tools: ['runTransagent'] }] }),
+      'claude4spec_plan_mode',
+    );
+    const doNotCall = (/^ {2}- Do not call: (.+)$/m.exec(b)?.[1] ?? '').split(', ');
+    const planModeOnly = /^ {2}- Call only with planMode: true: (.+?)\. The delegated turn/m.exec(b)?.[1] ?? '';
+    expect(doNotCall).not.toContain('runTransagent');
+    expect(planModeOnly.split(', ')).toEqual(['runTransagent']);
+    // The line follows "Do not call" and precedes the plan-tools line.
+    const lines = b.split('\n');
+    const at = (prefix: string) => lines.findIndex((l) => l.startsWith(prefix));
+    expect(at('  - Call only with planMode: true:')).toBe(at('  - Do not call:') + 1);
+    expect(at('  - plan-tools are the exception')).toBe(at('  - Call only with planMode: true:') + 1);
   });
 });
 

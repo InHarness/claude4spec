@@ -210,6 +210,8 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
       exclusion:
         'operacja tury, nie odczytu; projekt celu rozstrzyga wydanie kontekstu dla zlecenia (M31), bez kroku dopuszczalności odczytu',
     },
+    // 2.1.199 (M43 `j9aeyfam`) — the delegation is refused from a turn in effective plan mode.
+    { id: 'plan-mode-delegation' },
   ],
   tag_entity: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],
   unlink_dto: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],

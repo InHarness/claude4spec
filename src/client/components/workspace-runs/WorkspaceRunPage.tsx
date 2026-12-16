@@ -28,11 +28,11 @@ import { useQuery } from '@tanstack/react-query';
 import { RUNNER_HOSTS_QUERY_KEY, runnerHostsApi } from '../../lib/runner-hosts.js';
 import { formatServerDate } from '../../lib/server-time.js';
 import { workspaceRunsApi, type RemoteRunRow } from '../../lib/workspace-runs-api.js';
-import { isPlanArtifactKind } from '../../../shared/runs.js';
 import { shortRunId, workspaceRunHref, workspaceRunsHref } from '../../lib/workspace-shadows.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { openModal } from '../../ui/events.js';
 import { CopyRunIdButton } from './CopyRunIdButton.js';
+import { useWorkspace } from '../../hooks/useWorkspace.js';
 import {
   CANCEL_RUN_LABEL,
   ANSWER_RUN_LABEL,
@@ -51,10 +51,12 @@ import {
   isCancellable,
   isContinuable,
   isInterruptedHandoff,
+  isPatchArtifactKind,
   isStateUnknown,
+  projectHasPages,
   remoteRunContinueProps,
   remoteRunKey,
-  remoteRunPlanHref,
+  remoteRunInputHref,
   remoteRunShadowHref,
   remoteRunsPollInterval,
   stopLabelOf,
@@ -229,6 +231,12 @@ function RunDetails({ row, hostLabel }: { row: RemoteRunRow; hostLabel: string }
   };
   const handoff = row.handoff;
   const superseded = row.shadow?.status === 'superseded' ? (row.shadow.supersededBy ?? []) : [];
+  // 2.1.199: a plan input links to its plan page, a patch input to its patch page —
+  // M66 `9n0avtp1`: unless the artifact's project lacks the capability `pages`.
+  const projects = useWorkspace().data?.projects;
+  const inputHref = row.artifact
+    ? remoteRunInputHref(row.artifact, { pages: projectHasPages(projects, row.artifact.projectId) })
+    : undefined;
 
   return (
     <div className="flex flex-col gap-3" data-testid="run-details">
@@ -309,14 +317,14 @@ function RunDetails({ row, hostLabel }: { row: RemoteRunRow; hostLabel: string }
         {row.artifact && (
           <div className="flex flex-wrap gap-2" data-testid="run-input">
             <span style={MUTED_STYLE}>Input</span>
-            {isPlanArtifactKind(row.artifact.kind) ? (
+            {inputHref ? (
               <a
-                href={remoteRunPlanHref(row.artifact)}
+                href={inputHref}
                 target="_blank"
                 rel="noopener noreferrer"
                 style={LINK_STYLE}
                 className="break-all"
-                data-testid="run-plan-link"
+                data-testid={isPatchArtifactKind(row.artifact.kind) ? 'run-patch-link' : 'run-plan-link'}
               >
                 {row.artifact.path}
               </a>

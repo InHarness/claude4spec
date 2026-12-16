@@ -18,13 +18,19 @@
  *    through, it is never `write`: that rule is for plugin servers only), and
  *    the plan-mode list does not name it.
  *
+ * 2.1.198 (M44 `3f5ej79s`, L3 `g8adono9`): the gate's class is the record's
+ * `klasa` field (`opClass`). A record found here WITHOUT a class still answers
+ * the plan-mode question (its effects are declared), but the gate treats the
+ * tool as one without a record — no effective class, let through — and the
+ * catalog audit reports the row as `missing-klasa` ({@link hostToolClass}).
+ *
  * A row a plugin contributed (`link_dto` / `unlink_dto`) never speaks for a
  * host tool, by name or by rendering. Only HOST-server tools are resolved here:
  * a plugin server's tool takes its class from its own `operationClass`
  * declaration, never from the host catalog.
  */
 
-import { CATALOG, type OperationDeclaration } from './catalog.js';
+import { CATALOG, type OperationClass, type OperationDeclaration } from './catalog.js';
 import { registerCoreOperations } from './core-operations.js';
 
 // Idempotent — an unseeded catalog would resolve every host tool to `undefined`.
@@ -85,4 +91,16 @@ export function resolveHostToolRecord(
   return CATALOG.list().find(
     (op) => op.contributedBy !== 'plugin' && op.renderings?.[channel]?.includes(rendered) === true,
   );
+}
+
+/**
+ * 2.1.198 (M44 `3f5ej79s`) — the class the profile gate reads for a host-server
+ * tool: the `klasa` of its record. `undefined` both for a tool without a record
+ * and for a record without `klasa` — the gate lets either through.
+ */
+export function hostToolClass(
+  tool: string | { readonly name: string },
+  where: HostToolLocation = {},
+): OperationClass | undefined {
+  return resolveHostToolRecord(tool, where)?.opClass;
 }

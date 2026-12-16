@@ -27,6 +27,11 @@
  *   4. render hints on the caller's stream (`transagent_started` /
  *      `transagent_completed`).
  * Every refusal of steps 1–2 lands before the turn: no thread, no binding.
+ * 2.1.199 (`tr4ndisp` steps 3–5): when founding, after the target's posture
+ * (`PLAN_MODE_UNAVAILABLE`) comes the caller's mode — from a turn in effective
+ * plan mode the new thread must be in plan mode, else
+ * `PLAN_MODE_DELEGATION_DENIED`; a continuation checks the delegated thread's
+ * effective plan mode in the same step as the in-flight check (`dk7owafc`).
  *
  * A continuation (`threadId`) skips the value resolution — the thread has its
  * binding — but not the permission; it runs the next turn IN THE SAME ROW and
@@ -70,7 +75,15 @@ import type {
   Model,
 } from '../routes/agent-turn.js';
 import { DomainError } from './tags.js';
-import { assertPlanModeAvailable, contextTypeRowOf, dispatchRowsOf, rowsOfRegistry } from './context-types/registry.js';
+import {
+  assertPlanModeAvailable,
+  contextTypeRowOf,
+  dispatchRowsOf,
+  effectivePlanMode,
+  rowOfValue,
+  rowsOfRegistry,
+} from './context-types/registry.js';
+import { PLAN_MODE_DELEGATION_DENIED } from '../operations/error-codes.js';
 import type { ContextTypeRow } from './context-types/row.js';
 import { checkResumeConfigLock, isSessionInFlight, type ResumeConfigLockError } from '../routes/resume-lock.js';
 import { checkSelectableModel } from '../routes/models.js';
@@ -241,6 +254,14 @@ export interface TransagentDispatcherOpts {
    * (`input.headless`: "a transagent child must not be made interactive by it").
    */
   callerHeadless?: boolean;
+  /**
+   * 2.1.199 (M05 `snotvxlk`, M46 `tr4ndisp` step 4): the EFFECTIVE plan mode of
+   * the calling turn, fixed once at its start by the turn handler. Every
+   * decision by the caller's plan mode reads this value, never the live
+   * `chat_thread.plan_mode` column: toggling the caller's thread mid-turn
+   * changes nothing until the next turn. Absent (rigs) = `false`.
+   */
+  callerPlanMode?: boolean;
 }
 
 export class TransagentDispatcher {
@@ -389,6 +410,16 @@ export class TransagentDispatcher {
       const row = this.resolveRow(targetDeps, input.contextType);
       const binding = await this.resolveBinding(targetDeps, row, input.payload ?? {});
       assertPlanModeAvailable(row.value, input.planMode);
+      // 4. The caller's mode (`tr4ndisp` step 4, `iab5mauq`): from a turn in
+      //    effective plan mode the new thread is founded only in plan mode —
+      //    `planMode: true` or a value whose posture is pinned on `true`.
+      if (this.opts.callerPlanMode === true && !effectivePlanMode(row, input.planMode === true)) {
+        throw new DomainError(
+          PLAN_MODE_DELEGATION_DENIED,
+          `the calling turn is in plan mode, so a new delegated thread must be founded in plan mode — '${row.value}' without planMode: true would not be (rule plan-mode-delegation)`,
+          'pass planMode: true, or consult the project with `ask`; a thread outside plan mode is founded by the user or after leaving plan mode',
+        );
+      }
       turnConfig = this.resolveTurnConfig(input, null);
       const title =
         binding.patchPath !== undefined
@@ -574,7 +605,12 @@ export class TransagentDispatcher {
    *      sub-thread and a thread delegated from another project fail it;
    *   3. the thread's patch file still exists (`NOT_FOUND`); a dangling
    *      `plan_path` passes;
-   *   4. no turn runs in the thread (`STREAM_IN_PROGRESS`), not queued;
+   *   4. no turn runs in the thread (`STREAM_IN_PROGRESS`), not queued, and —
+   *      for a caller in effective plan mode — the thread is in effective plan
+   *      mode (`PLAN_MODE_DELEGATION_DENIED`, rule `plan-mode-delegation`). The
+   *      returned row is the one this step checked, and the turn runs on it
+   *      (its plan mode comes from that row), so toggling the thread between
+   *      the check and the turn start opens no race;
    *   5. the turn config matches the thread's snapshot (`RESUME_CONFIG_LOCKED`).
    */
   private async validateContinuation(
@@ -601,6 +637,17 @@ export class TransagentDispatcher {
         'STREAM_IN_PROGRESS',
         `delegated thread '${threadId}' has a turn in flight — wait for it to finish; the call is not queued`,
       );
+    }
+    if (this.opts.callerPlanMode === true) {
+      const row = rowOfValue(thread.contextType);
+      const threadPlanMode = row ? effectivePlanMode(row, thread.planMode) : thread.planMode;
+      if (!threadPlanMode) {
+        throw new DomainError(
+          PLAN_MODE_DELEGATION_DENIED,
+          `the calling turn is in plan mode and delegated thread '${threadId}' is not — it cannot be continued from here (rule plan-mode-delegation)`,
+          'delegate a new thread with planMode: true, or consult the project with `ask`',
+        );
+      }
     }
 
     const snapshotJson = targetDeps.chatService.getInitialArchitectureConfig(thread.id);

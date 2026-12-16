@@ -189,7 +189,12 @@ describe('M48 — <claude4spec_plan_mode> "Do not call" by class and effects (2.
     expect(doNotCall(build('chat', [mounted('run-tools', RUN_TOOLS)]))).toContain('run_remote');
   });
 
-  it('[ac:ac-m48-do-not-call-runtransagent-na-liscie] top-level chat thread: `runTransagent` is on the list from the `spawn_child_turn` record its declared renderings point at (class `transagent`, effects `file`·`db`·`ui-notify`)', () => {
+  /*
+   * 2.1.199 (M48 `cza7dl76`) — `spawn_child_turn` cites `plan-mode-delegation`, so
+   * `runTransagent` stands on the "Call only with planMode: true" line instead;
+   * the criterion `ac-m48-do-not-call-runtransagent-na-liscie` is retired.
+   */
+  it('top-level chat thread: `runTransagent`, resolved to the `spawn_child_turn` record its declared renderings point at (class `transagent`, effects `file`·`db`·`ui-notify`), is off the list and on the "Call only with planMode: true" line', () => {
     expect(TRANSAGENT_TOOLS.tools.map((t) => t.name)).toContain('runTransagent');
     // 2.1.83 — the record comes from the ONE definition the gate uses too.
     const record = resolveHostToolRecord('runTransagent', { server: 'transagent-tools', channel: 'internal' });
@@ -204,11 +209,14 @@ describe('M48 — <claude4spec_plan_mode> "Do not call" by class and effects (2.
     expect(spawn.map((op) => op.name)).toEqual(['spawn_child_turn']);
     expect(spawn[0]!.opClass).toBe('transagent');
     expect(spawn[0]!.sideEffects).not.toContain('none');
-    const list = doNotCall(build('chat', TOP_CHAT_INVENTORY));
-    expect(list).toContain('runTransagent');
-    // The whole top-level chat list: the two delegating tools, the cancel and (2.1.198) `get_run`,
-    // which writes a derived index; nothing whose effects are `none`.
-    expect(list).toEqual(['cancel_run', 'get_run', 'runTransagent', 'run_remote']);
+    expect(spawn[0]!.rules?.some((r) => r.id === 'plan-mode-delegation' && r.exclusion === undefined)).toBe(true);
+    const prompt = build('chat', TOP_CHAT_INVENTORY);
+    const list = doNotCall(prompt);
+    expect(list).not.toContain('runTransagent');
+    // The whole top-level chat list: the remote delegation, the cancel and the
+    // Run read that writes the registry index (2.1.198: `get_run` effect `db`).
+    expect(list).toEqual(['cancel_run', 'get_run', 'run_remote']);
+    expect(/^ {2}- Call only with planMode: true: (.+?)\. /m.exec(prompt)?.[1]).toBe('runTransagent');
   });
 
   it('[ac:ac-m48-do-not-call-plugin-read-baza-poza-lista] a plugin tool from a base-layer envelope declaring `operationClass: \'read\'` is not on the list', () => {

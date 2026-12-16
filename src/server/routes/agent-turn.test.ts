@@ -92,7 +92,28 @@ const hoisted = vi.hoisted(() => ({
   pathScopeCapability: null as boolean | null,
   /** 2.1.89: how many times the turn called `adapter.abort()`. */
   aborts: 0,
+  /**
+   * 2.1.199 (M05 `snotvxlk`): the opts of every `TransagentDispatcher` built in
+   * this file, in order — the turn builds its dispatcher internally, so this is
+   * the only window onto what it handed over (`callerPlanMode`).
+   */
+  dispatcherOpts: [] as Array<Record<string, unknown>>,
 }));
+
+/**
+ * The real dispatcher, subclassed only to record its opts; its behaviour is the
+ * original's, so every test driving the real dispatcher here is unaffected.
+ */
+vi.mock('../services/transagent-dispatcher.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/transagent-dispatcher.js')>();
+  class RecordingTransagentDispatcher extends actual.TransagentDispatcher {
+    constructor(...args: ConstructorParameters<typeof actual.TransagentDispatcher>) {
+      super(...args);
+      hoisted.dispatcherOpts.push(args[1] as unknown as Record<string, unknown>);
+    }
+  }
+  return { ...actual, TransagentDispatcher: RecordingTransagentDispatcher };
+});
 
 vi.mock('@inharness-ai/agent-adapters', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@inharness-ai/agent-adapters')>();
@@ -187,6 +208,7 @@ afterEach(() => {
   hoisted.pathScopeCapability = null;
   hoisted.aborts = 0;
   hoisted.executes = [];
+  hoisted.dispatcherOpts = [];
   hoisted.onExecute = null;
   hoisted.beforeEvent = null;
 });
@@ -437,6 +459,9 @@ describe('runTransagent banka — plan mode through the shared turn policy (2.1.
         model: 'claude-opus-5' as never,
         architectureConfig: {},
         takeToolUseId: async () => 'tu_1',
+        // The caller's turn mode, as agent-turn.ts hands it: a plan-mode parent
+        // is a plan-mode caller (M46 `iab5mauq`).
+        callerPlanMode: opts.parentPlanMode,
         runTurn: (_deps: AgentTurnDeps, input: AgentTurnInput) => {
           turnInputs.push(input);
           return runAgentTurn(turnDeps, input);
@@ -504,15 +529,16 @@ describe('runTransagent banka — plan mode through the shared turn policy (2.1.
     const on = await spawn({ parentPlanMode: false, contextType: 'chat', planMode: true });
     expect(on.prompt).toContain('<claude4spec_plan_mode>');
 
-    // The section follows the banka's own flag, not the parent's.
-    const off = await spawn({ parentPlanMode: true, contextType: 'chat' });
+    // The section follows the banka's own flag: a banka founded without
+    // planMode by a caller outside plan mode has none.
+    const off = await spawn({ parentPlanMode: false, contextType: 'chat' });
     expect(off.prompt).not.toContain('<claude4spec_plan_mode>');
   });
 
-  it('[ac:ac-banka-context-type-patch-spawnowana-z] the turn of a patch banka founded without planMode by a plan-mode parent runs without the planMode preset and keeps file-write and shell', async () => {
-    const { parentId, threadId, exec, prompt } = await spawn({ parentPlanMode: true, contextType: 'patch' });
+  it('[ac:ac-pominiety-planmode-w-wywolaniu-runtra] the turn of a patch banka founded without planMode by a caller outside plan mode runs without the planMode preset and keeps file-write and shell', async () => {
+    const { parentId, threadId, exec, prompt } = await spawn({ parentPlanMode: false, contextType: 'patch' });
 
-    expect(planModeOf(parentId)).toBe(1);
+    expect(planModeOf(parentId)).toBe(0);
     expect(planModeOf(threadId)).toBe(0);
     expect(exec.planMode).toBe(false);
     expect(exec).not.toHaveProperty('disallowedToolGroups');
@@ -7721,4 +7747,72 @@ describe('runAgentTurn — queue checked after generator exhaustion (2.1.118)', 
     expect(hoisted.executes[1]!.prompt).toBe('queued during the hold');
     expect(hoisted.executes[1]!.resumeSessionId).toBe('s-final');
   });
+});
+
+/**
+ * 2.1.199 (M05 `snotvxlk`, M46 `tr4ndisp`): the turn's EFFECTIVE plan mode is
+ * fixed once at the turn's start and handed to the owners of the servers that
+ * decide by it — the transagent dispatcher (`callerPlanMode`) and the
+ * `dispatch-tools` factory (`build(threadId, turnPlanMode)`). Toggling the
+ * thread's plan mode mid-turn changes nothing until the next turn.
+ */
+describe('runAgentTurn — turn-start effective plan mode to the dispatcher and dispatch-tools (2.1.199)', () => {
+  async function toggledMidTurn(startPlanMode: boolean) {
+    hoisted.events = [{ type: 'text_delta', text: 'ok' }, { type: 'result', sessionId: 's1' }];
+    const { deps } = makeDeps();
+    // A drained follow-up batch: the turn runs a second execute AFTER the toggle,
+    // so a fresh `dispatch-tools` build happens with the thread already flipped.
+    let drained = false;
+    (deps.chatService as unknown as { popAllQueued: () => Array<{ prompt: string }> }).popAllQueued = () => {
+      if (drained) return [];
+      drained = true;
+      return [{ prompt: 'queued follow-up' }];
+    };
+    const builds: Array<{ threadId: string; turnPlanMode: unknown; argCount: number }> = [];
+    (deps as unknown as { dispatchTools: { build: (...args: unknown[]) => unknown } }).dispatchTools = {
+      build: (...args: unknown[]) => {
+        builds.push({ threadId: String(args[0]), turnPlanMode: args[1], argCount: args.length });
+        return createMcpServer({ name: 'dispatch-tools', tools: [] });
+      },
+    };
+    const input = makeInput();
+    const thread = input.thread as unknown as { planMode: boolean; parentThreadId: null; delegatedBy: null };
+    thread.planMode = startPlanMode;
+    thread.parentThreadId = null;
+    thread.delegatedBy = null;
+    // The user toggles the caller's thread mid-turn: the thread the turn holds
+    // (the same object the turn was handed) now says the opposite.
+    hoisted.beforeEvent = () => {
+      thread.planMode = !startPlanMode;
+    };
+
+    await runAgentTurn(deps, input);
+    return { builds, thread };
+  }
+
+  for (const start of [false, true]) {
+    it(`[ac:ac-przelaczenie-trybu-planowania-watku-w] a turn started with plan mode ${start} hands ${start} to the transagent dispatcher and to every dispatch-tools build, though the thread is toggled mid-turn`, async () => {
+      const { builds, thread } = await toggledMidTurn(start);
+
+      // The toggle did happen, and the turn ran a query after it.
+      expect(thread.planMode).toBe(!start);
+      expect(hoisted.executes).toHaveLength(2);
+
+      // The turn's dispatcher was built once, with the turn-start value.
+      expect(hoisted.dispatcherOpts).toHaveLength(1);
+      expect(hoisted.dispatcherOpts[0]!.callerPlanMode).toBe(start);
+
+      // dispatch-tools is built per query; every build — also the one after the
+      // toggle — gets the thread and the turn-start value as its second argument.
+      expect(builds).toHaveLength(2);
+      for (const b of builds) {
+        expect(b.argCount).toBe(2);
+        expect(b.threadId).toBe('t1');
+        expect(b.turnPlanMode).toBe(start);
+      }
+
+      // The turn's own plan-mode preset stays the turn-start value, too.
+      expect(hoisted.executes.map((e) => e.planMode)).toEqual([start, start]);
+    });
+  }
 });

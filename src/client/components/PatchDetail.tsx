@@ -11,6 +11,7 @@ import { ArtifactThreadsPanel } from './ArtifactThreadsPanel.js';
 import { FileVersionHistory } from './FileVersionHistory.js';
 import { AppliedBadge } from './AppliedBadge.js';
 import { Badge } from '../host-ui-kit/actions/Badge.js';
+import { PatchRunWorkflowAction, PatchWorkflowRunBadges } from './workflow-runs/PatchWorkflowRunActions.js';
 
 interface Props {
   patchPath: string;
@@ -34,6 +35,11 @@ type ViewTab = 'artifact' | 'threads' | 'history';
  * release detail, or "Release unknown" when the field is absent (a legacy
  * patch with `brief` included) or names no release of this project. No link
  * to a brief: the relation patch↔brief is gone.
+ *
+ * 2.1.199 (ui-view `patch-page`, M66 `k4f5501k`) — the places of the workflow
+ * engine's fragment: `Run workflow…` beside „Change spec according to patch”
+ * and, in the header, the badge of the patch's last run with `Cancel`
+ * (`PatchWorkflowRunActions`; gone without the capability `pages`).
  */
 export function PatchDetail({ patchPath }: Props) {
   const { data: patch, isLoading } = usePatch(patchPath);
@@ -95,6 +101,7 @@ export function PatchDetail({ patchPath }: Props) {
           {/* 2.1.40: `patch_kind` is a value — the catalog `Badge`. */}
           <Badge label={String(fm.patch_kind ?? 'patch')} mono small foreground="var(--c-muted)" />
           <AppliedBadge applied={applied} />
+          <PatchWorkflowRunBadges patchPath={patchPath} />
         </div>
         <span className="flex-1" />
         {release !== null && (
@@ -198,6 +205,7 @@ export function PatchDetail({ patchPath }: Props) {
               style={{ borderTop: '1px solid var(--c-hair)', background: 'var(--c-bg)' }}
             >
               <div className="flex-1" />
+              <PatchRunWorkflowAction patchPath={patchPath} />
               <button
                 onClick={handleNewThread}
                 disabled={createThread.isPending}

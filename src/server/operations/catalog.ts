@@ -170,6 +170,13 @@ export type SideEffect = 'none' | 'file' | 'db' | 'ui-notify';
  * What the operation is ABOUT — the axis a context profile filters on.
  * See `profiles.ts`: a profile admits a set of these, and an operation whose
  * class is not admitted never reaches `tools/list`.
+ *
+ * 2.1.198 (M43 `l3route0`, L3 `g8adono9`): the class is the record's `klasa`
+ * field, and the host catalog knows seven classes — `turn` is split into
+ * `transagent` (agent turns and threads) and `runs` (Remote Runs, ordering and
+ * stopping a workflow run; reads of a workflow run are `read`). `plan`,
+ * `brief`, `transagent`, `runs` and `peer` are given by the host catalog only,
+ * to its own operations; a plugin declares only `read` or `write`.
  */
 export type OperationClass =
   /** Writes nothing: its effects change neither the specification content nor the project content. */
@@ -214,7 +221,16 @@ export interface OperationDeclaration {
   readonly summary: string;
   readonly scope: OperationScope;
   readonly mediation: OperationMediation;
-  readonly opClass: OperationClass;
+  /**
+   * The record's `klasa` (L3 `g8adono9`) — one for every channel; the profile
+   * gate picks the operation's membership by it.
+   *
+   * 2.1.198: OPTIONAL, as the field is in the record's type schema. A row
+   * without it is accepted by `register()`, reported by {@link auditCatalog}
+   * as `missing-klasa`, and treated by the profile gate as a host tool without
+   * a record (M44 `3f5ej79s`): no effective class, let through.
+   */
+  readonly opClass?: OperationClass;
   /**
    * Zod RAW SHAPE, not `z.object(...)` — the third argument of
    * `mcpTool(name, description, zodShape, handler)`. Keeping the raw shape is
@@ -400,6 +416,33 @@ export class OperationCatalog {
   has(name: string): boolean {
     return this.byName.has(name);
   }
+}
+
+/**
+ * 2.1.198 (L3 `g8adono9`) — a finding of the catalog audit. The record's type
+ * schema leaves `klasa` optional, but a row without it is a specification gap:
+ * the series of record writes does not end without findings while the class is
+ * missing. `missing-klasa` is the only code the host catalog audits here; the
+ * other record codes (`direct-without-tool`, `dangling-via`, …) are checked by
+ * `audit_spec_operations` on the records themselves.
+ */
+export interface CatalogAuditFinding {
+  readonly code: 'missing-klasa';
+  readonly operation: string;
+}
+
+/**
+ * Audit the catalog's rows for the gaps the type schema lets through. A row a
+ * plugin contributed is not audited for `klasa`: the gate never reads its class
+ * (a plugin tool takes its class from its own `operationClass` declaration).
+ */
+export function auditCatalog(catalog: OperationCatalog): CatalogAuditFinding[] {
+  const findings: CatalogAuditFinding[] = [];
+  for (const op of catalog.list()) {
+    if (op.contributedBy === 'plugin') continue;
+    if (op.opClass === undefined) findings.push({ code: 'missing-klasa', operation: op.name });
+  }
+  return findings;
 }
 
 /** The process-wide catalog. Seeded by `registerCoreOperations()` in `core-operations.ts`. */

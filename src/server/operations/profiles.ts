@@ -140,6 +140,8 @@ const ALL_CLASSES: readonly OperationClass[] = ['read', 'write', 'plan', 'brief'
 /**
  * `chat` and `patch` admit every class EXCEPT `brief`: the built-in chat agent
  * applies patches, it never files them, and brief authoring is its own context.
+ * Both `transagent` and `runs` are in: whether the turn actually gets
+ * `transagent-tools` or `run-tools` is the declared server columns' decision.
  */
 const CHAT_CLASSES: readonly OperationClass[] = ALL_CLASSES.filter((c) => c !== 'brief');
 
@@ -189,6 +191,7 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
   // 2.1.121 (M62 `m62ctxreg`): `read, write, turn` and `+ transagent-tools` — a
   // change in the code only ends in a brief banka (`runTransagent`). A peer turn
   // loses `turn` through the same gate, so a consultation founds no banka.
+  // (2.1.198: `turn` is split into `transagent` and `runs`; the row admits neither.)
   // 2.1.151 (M62 `m62ctxreg`): `read` only — the light value of workflow nodes. No
   // `spec-skill-tools`, no `transagent-tools`; skills, briefs and the code chat
   // moved to `codebase_chat` (M74).
@@ -224,8 +227,15 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
 /** An external connection that names no profile gets this one. */
 export const DEFAULT_PROFILE: ChatContextType = 'chat';
 
-/** Does this profile admit the operation? The single predicate every gate uses. */
+/**
+ * Does this profile admit the operation? The single predicate every gate uses.
+ *
+ * 2.1.198 (M44 `3f5ej79s`): a row without `klasa` is treated as no record —
+ * no effective class, let through (the gap is reported by the catalog audit as
+ * `missing-klasa`, never turned into `write` here).
+ */
 export function profileAdmits(profile: ChatContextType, op: OperationDeclaration): boolean {
+  if (op.opClass === undefined) return true;
   return PROFILES[profile].operationClasses.has(op.opClass);
 }
 

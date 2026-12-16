@@ -335,6 +335,10 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
     const rows = res.body.projects as Array<{ id: string; projectType: string; projectTypeName: string | null }>;
     expect(rows.find((r) => r.id === skill.body.projectId)).toMatchObject({ projectType: 'skill', projectTypeName: 'Skill' });
     expect(rows.find((r) => r.id === spec.body.projectId)).toMatchObject({ projectType: 'spec', projectTypeName: 'Specification' });
+    // 2.1.199 (M66 `9n0avtp1`): each row carries its type's capability set.
+    const caps = (id: string) => (rows.find((r) => r.id === id) as { capabilities?: string[] | null } | undefined)?.capabilities;
+    expect(caps(spec.body.projectId)).toContain('pages');
+    expect(caps(skill.body.projectId)).toContain('skill-exposure');
   });
 
   it('[ac:ac-projekt-z-nieznana-wartoscia-projectt-2] a project whose record carries a `projectType` the current version does not know stays on the workspace listing, its slug as is and no type name', async () => {
@@ -346,7 +350,7 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
     const res = await request(appFor('team').app).get('/api/workspace');
     expect(res.status).toBe(200);
     expect(res.body.projects).toHaveLength(1);
-    expect(res.body.projects[0]).toMatchObject({ id: 'future', projectType: 'novel', projectTypeName: null });
+    expect(res.body.projects[0]).toMatchObject({ id: 'future', projectType: 'novel', projectTypeName: null, capabilities: null });
   });
 
   it('[ac:ac-katalog-wskazany-w-modalu-welcome-i-z] a directory confirmed through POST /api/workspace/projects (as the /create-project page sends it) becomes a project of the workspace listing', async () => {

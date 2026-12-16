@@ -28,6 +28,11 @@
  *
  * 2.1.116: the Run agent definitions that copied it by name (M55, M67 `prompt-execution`)
  * are gone; a Remote Run executes a workflow run. The agent in the container does not read the catalog.
+ *
+ * 2.1.199 (M43 `rp99fpc1`, M75 `wytv5mty`): the catalog is read by the author of the prompts that
+ * list its operations by name — the executor, fixer and closing nodes of `plan-execution` and the
+ * `applier` and `fixer` nodes of `patch-application` (`../patch-application/patch-application.json`).
+ * Those lists must name exactly the keys of {@link HUMAN_DECISION_OPERATIONS}.
  */
 
 /** The premises of M43 `rp99fpc1`, one of which a tagged row meets. */

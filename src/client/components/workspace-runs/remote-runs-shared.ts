@@ -9,6 +9,10 @@ import { runnerHostName, type RunnerHostResponse } from '../../lib/runner-hosts.
 import type { RemoteRunRow } from '../../lib/workspace-runs-api.js';
 import type { WorkspaceRunsShow } from '../../lib/workspace-shadows.js';
 import { workspaceShadowsHref } from '../../lib/workspace-shadows.js';
+import { isPlanArtifactKind } from '../../../shared/runs.js';
+import { encodeArtifactPath } from '../../lib/artifact-path.js';
+import { hasPagesCapability } from '../../lib/capabilities.js';
+import type { WorkspaceProject } from '../../lib/workspace.js';
 
 /** The prefix of every Remote Runs query (invalidated after a cancel). */
 export const REMOTE_RUNS_QUERY_KEY = ['remote-runs'] as const;
@@ -234,6 +238,48 @@ export function remoteRunShadowHref(runId: string): string {
 export function remoteRunPlanHref(artifact: { projectId: string; path: string }): string {
   const slug = artifact.path.replace(/\.md$/, '');
   return `/p/${encodeURIComponent(artifact.projectId)}/plans/${encodeURIComponent(slug)}`;
+}
+
+/** 2.1.199 — whether a Remote Run's input artifact is a patch (artifact-kind key `patches`). */
+export function isPatchArtifactKind(kind: string | null | undefined): boolean {
+  return kind === 'patches';
+}
+
+/**
+ * 2.1.199 (ui-views `workspace-runs`, `workspace-run`) — the absolute address of
+ * a patch input, `/p/{projectId}/patches/{path}` with `path` = `artifact.path`
+ * (relative to the `patches` root), each segment percent-encoded and `/` kept.
+ */
+export function remoteRunPatchHref(artifact: { projectId: string; path: string }): string {
+  return `/p/${encodeURIComponent(artifact.projectId)}/patches/${encodeArtifactPath(artifact.path)}`;
+}
+
+/**
+ * 2.1.199 (M66 `9n0avtp1`) — whether project `projectId` has the capability
+ * `pages`, read from the workspace listing's capability set of its type. The
+ * listing not read yet, a project it does not name, or a type it reports no
+ * set for count as present — the fallback of {@link hasPagesCapability}.
+ */
+export function projectHasPages(projects: readonly WorkspaceProject[] | undefined, projectId: string): boolean {
+  const project = projects?.find((p) => p.id === projectId);
+  return hasPagesCapability(project?.capabilities);
+}
+
+/**
+ * 2.1.199 — the address the input of a Remote Run links to, opened in a new
+ * tab: the plan page for `plans` (and the legacy `plan`), the patch page for
+ * `patches`; `undefined` for any other kind (the path stays plain text).
+ * M66 `9n0avtp1`: without the capability `pages` in the artifact's project
+ * (`pages: false`) the patch page is no target — the path stays plain text and
+ * the row stays.
+ */
+export function remoteRunInputHref(
+  artifact: { kind: string; projectId: string; path: string },
+  opts: { pages?: boolean } = {},
+): string | undefined {
+  if (isPlanArtifactKind(artifact.kind)) return remoteRunPlanHref(artifact);
+  if (isPatchArtifactKind(artifact.kind)) return opts.pages === false ? undefined : remoteRunPatchHref(artifact);
+  return undefined;
 }
 
 /** A duration as `1h 02m`, `3m 05s` or `12s`; a negative one counts as zero. */

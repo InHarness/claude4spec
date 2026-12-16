@@ -34,6 +34,8 @@ import {
 // 2.1.129 (M65 `zz8f1kjj`, M63 `bvz0j1vx`): the template files the workflow modules contribute.
 import BRIEF_IMPLEMENTATION_TEMPLATE_FILE from '../implementations/brief-implementation.json' with { type: 'json' };
 import PLAN_EXECUTION_TEMPLATE_FILE from '../plan-execution/plan-execution.json' with { type: 'json' };
+// 2.1.199 (M75 `p0mu1od9`): the template of the patch-application module.
+import PATCH_APPLICATION_TEMPLATE_FILE from '../patch-application/patch-application.json' with { type: 'json' };
 
 /** A template file a workflow module contributes: its slug and its exact text. */
 export interface WorkflowTemplateSource {
@@ -48,7 +50,7 @@ export interface WorkflowTemplate {
   template: string;
   /** The template's `description` field. */
   description: string;
-  /** The key of the artifact kind of the template's input (`plans`, `briefs`). */
+  /** The key of the artifact kind of the template's input (`plans`, `briefs`, `patches`). */
   inputKind: string;
   /** The exact text the import copies. */
   content: string;
@@ -93,11 +95,16 @@ export function templateText(file: unknown): string {
  *  - `brief-implementation` — M65 `zz8f1kjj` (code-snippet `opis-workflow-brief-implementation`);
  *  - `plan-execution` — M63 `bvz0j1vx` (code-snippet `opis-workflow-plan-execution`; since
  *    2.1.193 its prompts live in the snippets `opis-workflow-plan-execution-prompt-<node>` and the
- *    file inlines each in place of its `@prompt:<slug>` marker, as `brief-implementation` does).
+ *    file inlines each in place of its `@prompt:<slug>` marker, as `brief-implementation` does);
+ *  - `patch-application` — M75 `p0mu1od9` (code-snippet `opis-workflow-patch-application`; its
+ *    prompts live in the snippets `opis-workflow-patch-application-prompt-<node>` and the file
+ *    inlines each in place of its `@prompt:<slug>` marker; the human-decision operations the
+ *    `applier` and `fixer` prompts list by name are the keys of `HUMAN_DECISION_OPERATIONS`).
  */
 export const WORKFLOW_TEMPLATE_SOURCES: readonly WorkflowTemplateSource[] = [
   { template: 'brief-implementation', content: templateText(BRIEF_IMPLEMENTATION_TEMPLATE_FILE) },
   { template: 'plan-execution', content: templateText(PLAN_EXECUTION_TEMPLATE_FILE) },
+  { template: 'patch-application', content: templateText(PATCH_APPLICATION_TEMPLATE_FILE) },
 ];
 
 /** Every reason `source` cannot enter the catalog; `[]` when it can. */

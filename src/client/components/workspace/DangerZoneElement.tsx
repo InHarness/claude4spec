@@ -11,21 +11,38 @@ interface DeleteResponse {
 }
 
 /**
+ * M31 `m31l5001` Okna — in a workspace with a home directory the project leaves
+ * the committed `workspace.json`; the server commits and pushes that change.
+ */
+const HOME_COMPOSITION_NOTE =
+  'The project leaves workspace.json. The server commits and pushes the change when the repository allows it — ' +
+  'after pulling, it disappears for everyone working on this repository. Restore it with git or by adding the project again.';
+
+/**
  * M31 `m31l5001` Okna — the `project-detach` text depends on the workspace's
  * kind: a registry workspace keeps the slot on disk; a workspace with a home
  * directory drops the project from the committed `workspace.json`.
  */
 function detachBody(projectName: string, kind: WorkspaceResponse['kind']): string {
   if (kind === 'home') {
-    return (
-      `Detach ${projectName} from the workspace? The project leaves workspace.json — once committed, ` +
-      'it disappears for everyone working on this repository. Restore it with git or by adding the project again.'
-    );
+    return `Detach ${projectName} from the workspace? ${HOME_COMPOSITION_NOTE}`;
   }
   return (
     `Detach ${projectName} from the workspace? c4s data (index, chats, plans, releases) ` +
     'stays on disk — registering the same directory again restores it.'
   );
+}
+
+/**
+ * M31 `m31l5001` Okna — the `project-purge` text: the same for both kinds, and in a
+ * workspace with a home directory followed by the `workspace.json` paragraph.
+ */
+function purgeBody(kind: WorkspaceResponse['kind']): string {
+  const base =
+    'Chats, plans, releases and sessions of this project will be lost permanently. ' +
+    'config.json, pages (pages/) and entities in the project directory stay untouched — ' +
+    'registering it again recreates the project with an empty runtime and a fresh index.';
+  return kind === 'home' ? `${base} ${HOME_COMPOSITION_NOTE}` : base;
 }
 
 /**
@@ -122,13 +139,11 @@ export function DangerZoneElement() {
   }
 
   async function handlePurge(): Promise<void> {
+    if (!workspace) return;
     await confirmDestructive('project-purge', {
       action: () => remove(true),
       title: 'Delete project & c4s data',
-      body:
-        'Chats, plans, releases and sessions of this project will be lost permanently. ' +
-        'config.json, pages (pages/) and entities in the project directory stay untouched — ' +
-        'registering it again recreates the project with an empty runtime and a fresh index.',
+      body: purgeBody(workspace.kind),
       requireText: projectName,
       confirmLabel: 'Delete data',
       danger: true,
@@ -161,7 +176,7 @@ export function DangerZoneElement() {
         >
           <button
             type="button"
-            disabled={!config}
+            disabled={!config || !workspace}
             onClick={() => void handlePurge()}
             className="rounded-md px-3 py-1.5 text-[12px] font-medium disabled:opacity-50"
             style={{ background: 'var(--c-red, #c45a3b)', color: '#fff' }}

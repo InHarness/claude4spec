@@ -84,6 +84,53 @@ export function workspaceFilePath(home: string): string {
 }
 
 /**
+ * 2.1.199 (M31 `xrgmq6y3`): the user action in the interface that changes the
+ * workspace composition — the value of the `C4s-Workspace` trailer.
+ */
+export type WorkspaceCompositionAction = 'add' | 'detach' | 'purge';
+
+const COMPOSITION_SUBJECT_VERB: Record<WorkspaceCompositionAction, string> = {
+  add: 'dodano',
+  detach: 'odłączono',
+  purge: 'usunięto',
+};
+
+/**
+ * 2.1.199 (M31 `xrgmq6y3`): the subject and trailer of the commit of a
+ * composition change — `Workspace: dodano|odłączono|usunięto projekt <name>
+ * (<id>)` with `C4s-Workspace: add|detach|purge`, verbatim.
+ */
+export function workspaceCompositionMessage(
+  action: WorkspaceCompositionAction,
+  name: string,
+  id: string,
+): { subject: string; trailers: Record<string, string> } {
+  return {
+    subject: `Workspace: ${COMPOSITION_SUBJECT_VERB[action]} projekt ${name} (${id})`,
+    trailers: { 'C4s-Workspace': action },
+  };
+}
+
+/**
+ * 2.1.199 (M31 `xrgmq6y3`): the path of the home's `workspace.json` relative to
+ * `repoRoot`, in `/` form — the only path a composition commit carries. Both
+ * sides are compared by realpath (git reports the root resolved); `null` when
+ * the file does not lie under the root.
+ */
+export function workspaceFileRepoPath(home: string, repoRoot: string): string | null {
+  const real = (p: string) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const rel = path.relative(real(repoRoot), path.join(real(homeConfigDir(home)), 'workspace.json'));
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  return rel.split(path.sep).join('/');
+}
+
+/**
  * The git-ignored part: the workspace's slots directory, the lock file and the
  * workspace database `workspace.sqlite`.
  */

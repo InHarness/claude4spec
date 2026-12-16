@@ -3,6 +3,7 @@ import { FileWarning } from 'lucide-react';
 import { encodePatchPath, type PatchListItemView } from '../../lib/patches-api.js';
 import { AppliedBadge } from '../AppliedBadge.js';
 import { Badge } from '../../host-ui-kit/actions/Badge.js';
+import { PatchWorkflowRunBadges } from '../workflow-runs/PatchWorkflowRunActions.js';
 
 /**
  * 2.1.121 (M23 `m23ui01`, `m23rel01`) — the patches' contribution to
@@ -88,6 +89,13 @@ export function ReleaseUnknownPatches({ patches }: { patches: readonly PatchList
 /**
  * One patch row: Title, the `patch_kind` badge, the Applied badge (`applied ✅`
  * / `pending ⏳`, a missing field reads `pending`) and "Open" → the patch page.
+ *
+ * 2.1.199 (ui-view `releases-list`, M66 `k4f5501k`): the row keeps the place
+ * for the workflow engine's fragment — the badge of the patch's last run
+ * (local or Remote Run, M66 `nw105qb4`) and `Cancel` beside a Remote Run in a
+ * state that is not final, the same component as on the patch page. The row
+ * renders at once; the fragment appears when the run list answers, and is
+ * gone without the capability `pages`.
  */
 function ReleasePatchRow({ patch }: { patch: PatchListItemView }) {
   return (
@@ -101,6 +109,7 @@ function ReleasePatchRow({ patch }: { patch: PatchListItemView }) {
       </span>
       <Badge label={patch.patchKind} mono small foreground="var(--c-muted)" />
       <AppliedBadge applied={patch.applied} small />
+      <PatchWorkflowRunBadges patchPath={patch.path} />
       <Link
         to="/patches/$path"
         params={{ path: encodePatchPath(patch.path) }}

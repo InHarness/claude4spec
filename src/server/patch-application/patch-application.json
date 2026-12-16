@@ -1,0 +1,81 @@
+{
+  "$schema": "c4s-workflow/1",
+  "description": "Wdraża jeden patch w specyfikacji, weryfikuje zmianę w rundach poprawek, oznacza patch jako zastosowany i zostawia w raporcie rozstrzygnięcie.",
+  "settings": { "verify": { "type": "boolean", "default": true }, "maxRounds": { "type": "integer", "default": 2, "minimum": 1, "maximum": 10 } },
+  "inputs": { "patch": { "type": "artifact", "kind": "patches" } },
+  "commitRepository": "spec",
+  "entry": "applier",
+  "nodes": {
+    "applier": {
+      "type": "context-agent", "contextType": "patch", "args": { "patchPath": "{{input.patch}}" }, "planMode": false,
+      "prompt": "Wdrażasz patch `{{input.patch}}` w specyfikacji (przebieg `{{run.id}}`). Treść patcha czytasz `get_patch`. Reguły wdrożenia i oznaczenia patcha są regułami domenowymi tego wątku i obowiązują bez zmian; ten prompt dokłada tylko wynik i zakaz pytań.\n\nRozstrzygnij patch jedną wartością `resolution`, z powodem w `reason`:\n- `applied` — wdrażasz to, co niesie patch, wąsko, i jako ostatni krok wołasz `mark_patch_applied`;\n- `already-applied` — specyfikacja już mówi to, co patch zgłasza, także jako skutek innego patcha; treści nie zapisujesz, wołasz tylko `mark_patch_applied`;\n- `deferred` — patch zostawia punkt, którego sam nie rozstrzyga, a wybór należy do człowieka; nic nie zapisujesz i nie wołasz `mark_patch_applied`;\n- `rejected` — patch jest sprzeczny ze specyfikacją w sposób, którego sam nie rozstrzyga; nic nie zapisujesz i nie wołasz `mark_patch_applied`.\n\nZasady:\n- nie pytasz: spór oddajesz w `conflicts` (`at`, `detail`, `resolution`), przy `deferred` z `question` i `options`, przy `rejected` ze sprzecznością w `detail`;\n- pierwszy wpis `decisions` to rozstrzygnięcie: `at` to `{{input.patch}}`, `decision` to wartość `resolution`, `why` to powód; przy `already-applied` `why` wskazuje miejsce w specyfikacji, a przy duplikacie także patch, który to wniósł; kolejne wpisy to decyzje podjęte za człowieka;\n- operacji decyzji człowieka (`release_create`, `release_update`, `release_restore`, `delete_thread`, `accept_shadow`, `reject_shadow`) ani zapisu w innym projekcie nie wykonujesz; punkt, który by ich wymagał, oddajesz w `conflicts`, z projektem docelowym;\n- nie zapisujesz w korzeniu wydań i nie zmieniasz patcha poza flagą `applied`;\n- nie commitujesz.\n\nWynik oddaj przez `submit_result`.",
+      "result": {"type":"object","required":["resolution","reason","decisions","conflicts"],"properties":{
+        "resolution":{"enum":["applied","already-applied","deferred","rejected"]},
+        "reason":{"type":"string"},
+        "decisions":{"type":"array","minItems":1,"items":{"type":"object","required":["at","decision","why"]}},
+        "conflicts":{"type":"array","items":{"type":"object","required":["at","detail"],"properties":{
+          "at":{"type":"string"},"detail":{"type":"string"},"resolution":{"enum":["deferred","rejected"]},
+          "question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}}}}
+    },
+    "applyCommit": { "type": "commit", "subject": "Apply patch {{input.patch}}", "exceptKinds": ["releases"] },
+    "verifyOn": { "type": "branch", "predicate": { "path": "settings.verify", "equals": true } },
+    "verify": {
+      "type": "loop", "max": "settings.maxRounds",
+      "body": {
+        "entry": "firstPass",
+        "nodes": {
+          "firstPass": { "type": "branch", "predicate": { "path": "loop.round", "equals": 0 } },
+          "fixer": {
+            "type": "context-agent", "contextType": "patch", "args": { "patchPath": "{{input.patch}}" }, "planMode": false,
+            "prompt": "Poprawiasz wdrożenie patcha `{{input.patch}}` (przebieg `{{run.id}}`, przejście {{loop.round}}), rozstrzygniętego jako `{{nodes.applier.resolution}}`, według uwag ostatniej oceny:\n{{previous.nodes.verifier.findings}}\nPoprawiasz tylko te uwagi. Treść patcha czytasz `get_patch`, zmianę przebiegu dają `get_run_diff` i `get_run_overview`. Reguły wdrożenia i oznaczenia patcha są regułami domenowymi tego wątku i obowiązują bez zmian.\n\nZasady:\n- nie pytasz: decyzję podjętą za człowieka zapisujesz w `decisions`; uwagę, której nie poprawisz bez rozstrzygnięcia człowieka, oddajesz w `conflicts` (`at`, `detail`, `question`, `options`);\n- operacji decyzji człowieka (`release_create`, `release_update`, `release_restore`, `delete_thread`, `accept_shadow`, `reject_shadow`) ani zapisu w innym projekcie nie wykonujesz; punkt, który by ich wymagał, oddajesz w `conflicts`, z projektem docelowym;\n- `mark_patch_applied` wołasz tylko przy rozstrzygnięciu `applied` albo `already-applied`, jako ostatni krok; przy `deferred` i `rejected` go nie wołasz;\n- nie zapisujesz w korzeniu wydań i nie zmieniasz patcha poza flagą `applied`;\n- nie commitujesz.\n\nWynik oddaj przez `submit_result`.",
+            "result": {"type":"object","required":["decisions","conflicts"],"properties":{
+              "decisions":{"type":"array","items":{"type":"object","required":["at","decision","why"]}},
+              "conflicts":{"type":"array","items":{"type":"object","required":["at","detail"],"properties":{
+                "at":{"type":"string"},"detail":{"type":"string"},"resolution":{"enum":["deferred","rejected"]},
+                "question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}}}}
+          },
+          "fixCommit": { "type": "commit", "subject": "Patch verification fixes {{loop.round}}", "exceptKinds": ["releases"] },
+          "verifier": {
+            "type": "context-agent", "contextType": "patch", "args": { "patchPath": "{{input.patch}}" }, "planMode": true,
+            "prompt": "Weryfikujesz wdrożenie patcha `{{input.patch}}` (przebieg `{{run.id}}`, przejście {{loop.round}}). Pracujesz w trybie planu tylko do odczytu: nie wołaj `update_plan`, `create_plan` ani `mark_patch_applied`, niczego nie zapisuj, wynik oddaj przez `submit_result`.\n\nRozstrzygnięcie wdrażającego: `{{nodes.applier.resolution}}` — {{nodes.applier.reason}}\nSpory wdrażającego:\n{{nodes.applier.conflicts}}\n\nTreść patcha czytasz `get_patch`, zmianę przebiegu `get_run_diff` bez `scope`. Oceniasz według rozstrzygnięcia:\n- `applied`: zmiana pokrywa każdy punkt patcha, nie wychodzi poza niego, a flaga `applied` patcha jest `true`;\n- `already-applied`: zmiana to co najwyżej flaga `applied`, specyfikacja już mówi to, co patch zgłasza, a flaga jest `true`;\n- `deferred` i `rejected`: zmiana jest pusta, flaga zostaje `false`, a każdy spór jest rzeczowy: wskazuje miejsce, przy `deferred` niesie pytanie i opcje, przy `rejected` sprzeczność.\n\nWerdykt `confirmed`, gdy ocena nie ma uwag; inaczej `gaps`, a każda uwaga w `findings` (`at`, `text`) wskazuje miejsce i to, co ma być zamiast.",
+            "result": {"type":"object","required":["verdict","findings"],"properties":{
+              "verdict":{"enum":["confirmed","gaps"]},
+              "findings":{"type":"array","items":{"type":"object","required":["at","text"]}}}}
+          },
+          "verdict": { "type": "branch", "predicate": { "path": "nodes.verifier.verdict", "equals": "confirmed" } }
+        },
+        "edges": [
+          {"from":"firstPass","port":"true","to":"verifier"},
+          {"from":"firstPass","port":"false","to":"fixer"},
+          {"from":"fixer","port":"next","to":"fixCommit"},
+          {"from":"fixCommit","port":"next","to":"verifier"},
+          {"from":"fixCommit","port":"empty","to":"verifier"},
+          {"from":"verifier","port":"next","to":"verdict"},
+          {"from":"verdict","port":"true","to":"@break"},
+          {"from":"verdict","port":"false","to":"@continue"}
+        ]
+      }
+    },
+    "gaps": {
+      "type": "context-agent", "contextType": "patch", "args": { "patchPath": "{{input.patch}}" }, "planMode": true,
+      "prompt": "Rozliczasz uwagi weryfikacji patcha `{{input.patch}}` (przebieg `{{run.id}}`), której limit rund się wyczerpał. Uwagi ze wszystkich ocen:\n{{all.nodes.verifier.findings}}\n\nPracujesz w trybie planu tylko do odczytu: nie wołaj `update_plan`, `create_plan` ani `mark_patch_applied`, niczego nie zapisuj.\n\nKażdą uwagę sprawdź wobec stanu po całym przebiegu (`get_run_diff` bez `scope`, `get_patch`), a nie wobec oceny, która ją zgłosiła. Uwagę już poprawioną pomijasz, powtórzenia tej samej sprawy scalasz w jedną pozycję. Do `conflicts` (`at`, `detail`) oddajesz tylko uwagi nadal aktualne, każdą z miejscem i tym, co ma być zamiast.\n\nWynik oddaj przez `submit_result`.",
+      "result": {"type":"object","required":["conflicts"],"properties":{
+        "conflicts":{"type":"array","items":{"type":"object","required":["at","detail"]}}}}
+    },
+    "done": { "type": "end" }
+  },
+  "edges": [
+    {"from":"applier","port":"next","to":"applyCommit"},
+    {"from":"applyCommit","port":"next","to":"verifyOn"},
+    {"from":"applyCommit","port":"empty","to":"verifyOn"},
+    {"from":"verifyOn","port":"true","to":"verify"},
+    {"from":"verifyOn","port":"false","to":"done"},
+    {"from":"verify","port":"next","to":"done"},
+    {"from":"verify","port":"exhausted","to":"gaps"},
+    {"from":"gaps","port":"next","to":"done"}
+  ],
+  "outputs": {
+    "decisions": ["all.nodes.applier.decisions", "all.nodes.fixer.decisions"],
+    "conflicts": ["all.nodes.applier.conflicts", "all.nodes.fixer.conflicts", "all.nodes.gaps.conflicts"]
+  }
+}

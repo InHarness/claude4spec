@@ -2401,10 +2401,12 @@ async function buildInner(
   let workflowRunsAgentChannel: WorkflowRunsAgentChannel | undefined;
   const dispatchTools: DispatchToolsFactory | undefined = deps.workflowDispatch
     ? {
-        build: (threadId: string) =>
+        build: (threadId: string, turnPlanMode: boolean) =>
           buildDispatchToolsServer({
             projectId,
             threadId,
+            // 2.1.199 (M05 `snotvxlk`): the turn's effective plan mode, fixed at its start.
+            turnPlanMode,
             dispatchIn: (project, call) => crossProjectReader.dispatch(project, call),
             ownRuns: workflowRunsAgentChannel ?? null,
           }),

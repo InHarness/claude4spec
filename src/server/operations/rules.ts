@@ -20,6 +20,11 @@ export const RULE_IDS = [
   'destructive-declared',
   'batch-required',
   'rename-heading-only',
+  // 2.1.199 (M43 `j9aeyfam`, "Zlecenie z trybu planowania") — the last subsection
+  // of "Reguły wiążące operację": from a turn in effective plan mode, an
+  // operation founding a turn in another thread founds only a plan-mode turn
+  // and refuses any other with `PLAN_MODE_DELEGATION_DENIED`.
+  'plan-mode-delegation',
   'error-code-once',
   'explicit-addressing',
   'operation-only-write',

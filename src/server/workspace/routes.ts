@@ -10,7 +10,15 @@ import { workspaceMcpRouter } from '../routes/mcp.js';
 import { readPackageVersion } from '../../bin/c4s/package-version.js';
 import { ProjectPathModeError, WorkspaceHomeNotProjectError } from './bootstrap.js';
 import { ProjectTypeError } from '../project-types/resolve.js';
-import { canonicalPath, isInsideBoundary, ProjectPathError } from './home-workspace.js';
+import {
+  canonicalPath,
+  isInsideBoundary,
+  ProjectPathError,
+  workspaceCompositionMessage,
+  workspaceFileRepoPath,
+  type WorkspaceCompositionAction,
+} from './home-workspace.js';
+import { projectlessGit } from '../services/git.js';
 import type {
   CreateDirectoryResponse,
   DirectoryEntry,
@@ -22,7 +30,13 @@ import { httpStatusForCode } from '../operations/error-codes.js';
 import type { WorkspaceResponse } from '../../shared/workspace-response.js';
 import type { WorkspaceNotReadyError, WorkspaceReadinessResponse } from '../../shared/workspace-readiness.js';
 import { workspaceReadiness } from './readiness.js';
-import type { AddProjectResponse, ProjectTypeListResponse } from '../../shared/project-types.js';
+import type {
+  AddProjectResponse,
+  ProjectTypeListResponse,
+  RemoveProjectResponse,
+  WorkspaceCompositionGitPush,
+  WorkspaceCompositionGitSync,
+} from '../../shared/project-types.js';
 import { hostProjectTypeRegistry, type ProjectTypeRegistry } from '../project-types/registry.js';
 import { compareProjectNames } from '../../shared/project-order.js';
 
@@ -93,14 +107,56 @@ export function workspaceRouter(deps: WorkspaceRoutesDeps): Router {
     const states = cache.readStates();
     return ws.projects.map((p) => {
       const projectType = p.projectType ?? 'spec';
+      const entry = types.get(projectType);
       return {
         ...p,
         name: readPeerConfigSummary(p.cwd).name ?? p.id,
         live: states.get(p.id) === 'ready',
         projectType,
-        projectTypeName: types.get(projectType)?.name ?? null,
+        projectTypeName: entry?.name ?? null,
+        // 2.1.199 (M66 `9n0avtp1`): the type's capability set, so a workspace
+        // screen (Remote Runs) can drop a link to a project screen the project
+        // has no capability for; `null` for a slug the version does not know.
+        capabilities: entry ? [...entry.capabilities] : null,
       };
     });
+  };
+
+  /**
+   * 2.1.199 (M31 `xrgmq6y3`, `xukg6b31`): the commit and push of the
+   * composition change a user action in the interface made (add, detach,
+   * purge) — called after the registry write, once its file lock is released.
+   * Only a workspace whose home lies in a git repository (the workspace
+   * repository, M28 `bd8ffw6w`); otherwise both fields are `null`. The commit
+   * carries `workspace.json` alone, with the verbatim subject and the
+   * `C4s-Workspace` trailer. Best-effort: never throws, never undoes the
+   * registry operation — the outcome rides the answer.
+   */
+  const commitComposition = async (
+    action: WorkspaceCompositionAction,
+    project: ProjectRecord,
+    name: string,
+  ): Promise<{ gitSync: WorkspaceCompositionGitSync | null; gitPush: WorkspaceCompositionGitPush | null }> => {
+    const home = workspace.home;
+    if (home === undefined) return { gitSync: null, gitPush: null };
+    try {
+      const found = await projectlessGit.repoRoot(home);
+      if (found.status === 'not-a-repo') return { gitSync: null, gitPush: null };
+      if (found.status === 'error') return { gitSync: { status: 'error', message: found.message }, gitPush: null };
+      const file = workspaceFileRepoPath(home, found.root);
+      if (file === null) return { gitSync: null, gitPush: null };
+      const result = await projectlessGit.commitWorkspaceComposition(found.root, {
+        paths: [file],
+        ...workspaceCompositionMessage(action, name, project.id),
+      });
+      const branch = result.gitSync.status === 'committed' ? result.gitSync.branch : undefined;
+      return {
+        gitSync: result.gitSync,
+        gitPush: result.gitPush === null ? null : { ...result.gitPush, ...(branch !== undefined ? { branch } : {}) },
+      };
+    } catch (err) {
+      return { gitSync: { status: 'error', message: err instanceof Error ? err.message : String(err) }, gitPush: null };
+    }
   };
 
   router.get('/health', (_req, res) => {
@@ -317,7 +373,11 @@ export function workspaceRouter(deps: WorkspaceRoutesDeps): Router {
       // 2.1.60 (M31 `m31boot01`): the registered project joins the background
       // build queue — it builds without waiting for a request.
       cache.enqueue(project);
-      const body: AddProjectResponse = { projectId: project.id };
+      // 2.1.199 (M31 `xrgmq6y3`): the registry write and its lock are done —
+      // commit and push `workspace.json`, best-effort. The project's
+      // `config.json` written by the activation is not part of this commit.
+      const git = await commitComposition('add', project, readPeerConfigSummary(project.cwd).name ?? project.id);
+      const body: AddProjectResponse = { projectId: project.id, gitSync: git.gitSync, gitPush: git.gitPush };
       res.status(201).json(body);
     } catch (err) {
       // 2.1.77: every refusal falls before the registry is written.
@@ -373,25 +433,38 @@ export function workspaceRouter(deps: WorkspaceRoutesDeps): Router {
           error: { code: 'PROJECT_BUSY', message: 'project has an in-flight agent turn' },
         });
       }
+      // The served name, read before the project leaves the view (its files
+      // stay untouched in both modes).
+      const name = readPeerConfigSummary(project.cwd).name ?? project.id;
       registry.removeProject(workspace, id);
-      if (purge) {
-        // Await dispose (releases this context's db reference) before removing
-        // the slot dir — a build in progress ends first and its result is
-        // disposed then (M31 `7fgfpqzf`, 2.1.60). `retire` no longer guarantees the handle is CLOSED — a
-        // retired predecessor may still hold a reference to the same slot — so
-        // the map entry is dropped explicitly: without it, re-registering this
-        // cwd would reuse a handle onto the deleted file. See `forgetDbSlot`.
-        await cache.retire(id);
-        const slot = registry.slotDir(workspace, id);
-        forgetDbSlot(slot);
-        fs.rmSync(slot, { recursive: true, force: true });
-      } else {
-        // The project leaves the queue and its waiting requests are refused; a
-        // ready context is disposed (after its turn, if one is in flight), a
-        // build in progress is disposed when it ends. The DB slot stays on disk
-        // (re-register = same index).
-        cache.remove(id);
+      // 2.1.199 (M31 `xrgmq6y3`): the registry is written; a failure of the
+      // cleanup below must not skip the composition commit, so it is held and
+      // rethrown after the commit.
+      let cleanupError: unknown = null;
+      try {
+        if (purge) {
+          // Await dispose (releases this context's db reference) before removing
+          // the slot dir — a build in progress ends first and its result is
+          // disposed then (M31 `7fgfpqzf`, 2.1.60). `retire` no longer guarantees the handle is CLOSED — a
+          // retired predecessor may still hold a reference to the same slot — so
+          // the map entry is dropped explicitly: without it, re-registering this
+          // cwd would reuse a handle onto the deleted file. See `forgetDbSlot`.
+          await cache.retire(id);
+          const slot = registry.slotDir(workspace, id);
+          forgetDbSlot(slot);
+          fs.rmSync(slot, { recursive: true, force: true });
+        } else {
+          // The project leaves the queue and its waiting requests are refused; a
+          // ready context is disposed (after its turn, if one is in flight), a
+          // build in progress is disposed when it ends. The DB slot stays on disk
+          // (re-register = same index).
+          cache.remove(id);
+        }
+      } catch (err) {
+        cleanupError = err ?? new Error('project cleanup failed');
       }
+      const git = await commitComposition(purge ? 'purge' : 'detach', project, name);
+      if (cleanupError !== null) throw cleanupError;
       const fresh = registry.getWorkspace(workspace.name) ?? workspace;
       const projects = serializeProjects(fresh);
       // M31 `h23797ko`: the workspace's last opened project when it is still in
@@ -403,7 +476,8 @@ export function workspaceRouter(deps: WorkspaceRoutesDeps): Router {
         (lastOpened !== undefined && projects.some((p) => p.id === lastOpened) ? lastOpened : undefined) ??
         [...projects].sort((a, b) => compareProjectNames(a, b))[0]?.id ??
         null;
-      res.json({ projects, redirectProjectId });
+      const body: RemoveProjectResponse = { projects, redirectProjectId, gitSync: git.gitSync, gitPush: git.gitPush };
+      res.json(body);
     } catch (err) {
       // rev-0021: the stored entry is gone — refused like the registration,
       // before the context is retired or the slot purged.

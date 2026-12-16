@@ -58,6 +58,17 @@ import { AgentTurnError } from '../../shared/agent-turn.js';
 import { moduleMounted } from '../project-types/module-requirements.js';
 import { REASONING_LEVELS, type ReasoningLevel } from '../../core/agent/models.js';
 
+/**
+ * 2.1.199 (M46, rule `plan-mode-delegation`) — the `planMode` parameter text of
+ * `runTransagent`, verbatim from the specification.
+ */
+export const PLAN_MODE_PARAM_DESCRIPTION =
+  'Plan mode of a new delegated thread: its turns run with the plan-mode tool posture and get a plan-mode section in their system prompt; the posture is described in one place, not here. ' +
+  "Ignored on continuation, where the thread keeps its own plan mode, and never inherited from this thread: the delegated turn is a separate run, and keeping that boundary is a claude4spec decision, not the adapter library's. " +
+  'When this turn runs in plan mode, a new delegated thread requires `planMode: true` (unless the chosen value is pinned to plan mode); ' +
+  'otherwise the call is refused with `PLAN_MODE_DELEGATION_DENIED` before anything is created — to consult a project, use `ask`. ' +
+  "Honoured when the chosen value's row allows the plan posture; otherwise `planMode: true` is refused with `PLAN_MODE_UNAVAILABLE`.";
+
 /** Tool name as the SDK reports it (`mcp__<server>__<tool>`) — used by the
  *  agent-turn loop to correlate the tool_use event with the dispatcher. */
 export const TRANSAGENT_TOOL_FULL_NAME = 'mcp__transagent-tools__runTransagent';
@@ -130,6 +141,7 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       'Resumable: pass `threadId` to run the next turn in the same delegated thread; the same id comes',
       'back. Only a thread delegated from this project can be continued (with the same `project` when',
       'it lives elsewhere). `contextType`, `payload` and `planMode` are ignored on a continuation.',
+      'When THIS turn runs in plan mode, only a delegated thread in plan mode can be continued.',
       'Depth is capped at one — a delegated thread never receives this tool — and only one delegation is',
       'in flight at a time, because the call blocks; further calls in the same turn are allowed once',
       'the previous one has returned. A series — for example every unapplied patch of one release — is',
@@ -137,7 +149,8 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       '`hasMore: false`), make one call per item, and re-list after each return to report what was',
       'done. A delegation that ends `isError` does not end your turn; you decide whether the series goes on.',
       '`planMode: true` opens a NEW delegated thread in plan mode — a top-level field, NOT a payload key,',
-      'never inherited from this thread.',
+      'never inherited from this thread. When THIS turn runs in plan mode, a new delegated thread requires',
+      '`planMode: true` (unless the chosen value is pinned to plan mode) — to consult a project, use `ask`.',
       '`model` (an alias) and `effort` (off | low | medium | high | max) set the model and reasoning',
       "level of a NEW delegated thread. Omit them and it runs on the server's defaults — NOT on your",
       'model or level. On a continuation omit them: a different value is refused with',
@@ -157,6 +170,9 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       '  - RESUME_CONFIG_LOCKED — the model, reasoning or filesystem scope differs from the thread\'s',
       '    session; delegate a new thread (omit `threadId`) to work with the current config.',
       '  - PLAN_MODE_UNAVAILABLE — `planMode: true` for a value whose plan posture is unavailable.',
+      '  - PLAN_MODE_DELEGATION_DENIED — this turn runs in plan mode and the delegated turn would not:',
+      '    a new thread without `planMode: true`, or a `threadId` of a thread not in plan mode; nothing is',
+      '    created and no turn runs.',
       '  - PROJECT_DELEGATION_DENIED / PROJECT_NOT_IN_WORKSPACE / PROJECT_NOT_READY — `project` cannot',
       '    receive the turn; nothing is created.',
       '  - INTERNAL — this server faulted; not a delegated-turn outcome, and not retryable as-is.',
@@ -192,8 +208,8 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
         .optional()
         .default(false)
         .describe(
-          'Plan mode of a NEW delegated thread. Ignored on continuation, where the thread keeps its own, and never inherited from this thread. ' +
-            'For a value whose plan posture is unavailable, `planMode: true` is refused with `PLAN_MODE_UNAVAILABLE`.',
+          // 2.1.199 (M46) — the parameter text, verbatim.
+          PLAN_MODE_PARAM_DESCRIPTION,
         ),
       model: z
         .string()
@@ -215,7 +231,11 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
         .string()
         .optional()
         .describe(
-          'Id of a delegated thread to continue, previously delegated from this project. The turn runs in that same thread and its id is returned. Omit to create a new delegated thread.',
+          'Id of a delegated thread to continue, previously delegated from this project' +
+            (ctx.crossProjectTransagent ? ' (with the same `project` when it lives elsewhere)' : '') +
+            '. The turn runs in that same thread and its id is returned. A thread that was not delegated from this project, or that is busy, is refused. ' +
+            'When this turn runs in plan mode, only a delegated thread in plan mode can be continued; any other is refused with `PLAN_MODE_DELEGATION_DENIED`. ' +
+            'Omit to create a new delegated thread.',
         ),
     },
     async (input) => {

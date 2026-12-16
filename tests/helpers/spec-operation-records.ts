@@ -1426,8 +1426,11 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       { id: 'error-code-once' },
       { id: 'explicit-addressing' },
       { id: 'project-addressing', wykluczenie: 'operacja tury, nie odczytu; projekt celu rozstrzyga wydanie kontekstu dla zlecenia (M31), bez kroku dopuszczalności odczytu' },
+      // 2.1.199 (M43 `j9aeyfam`): the delegation is refused from a turn in effective plan mode.
+      { id: 'plan-mode-delegation' },
     ],
-    kodyBledow: ['AGENT_ERROR', 'TIMEOUT', 'IDLE_TIMEOUT', 'ABORTED', 'INVALID_ARGS', 'NOT_FOUND', 'STREAM_IN_PROGRESS', 'RESUME_CONFIG_LOCKED', 'PLAN_MODE_UNAVAILABLE', 'PROJECT_DELEGATION_DENIED'],
+    // 2.1.199 (M43 `j9aeyfam`): `PLAN_MODE_DELEGATION_DENIED` between `PLAN_MODE_UNAVAILABLE` and `PROJECT_DELEGATION_DENIED`.
+    kodyBledow: ['AGENT_ERROR', 'TIMEOUT', 'IDLE_TIMEOUT', 'ABORTED', 'INVALID_ARGS', 'NOT_FOUND', 'STREAM_IN_PROGRESS', 'RESUME_CONFIG_LOCKED', 'PLAN_MODE_UNAVAILABLE', 'PLAN_MODE_DELEGATION_DENIED', 'PROJECT_DELEGATION_DENIED'],
     narzedzia: { internal: ['transagent-tools-runtransagent'] },
   },
   {
@@ -1798,6 +1801,15 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       'ANSWER_NOT_EXPECTED',
       'WORKFLOW_RUN_NOT_FOUND',
       'WORKFLOW_RUN_NOT_DISPATCHED',
+      // 2.1.129 (M66 `1rjdg8u6`): the registry's availability reasons, the settings and the file version.
+      'WORKFLOW_NOT_RELEASED',
+      'RELEASE_CONTENT_UNAVAILABLE',
+      'WORKFLOW_DESCRIPTION_INVALID',
+      'WORKFLOW_SETTING_INVALID',
+      'WORKFLOW_RUN_UNSUPPORTED',
+      'WORKFLOW_INPUT_NOT_FOUND',
+      // 2.1.199 (M43 `j9aeyfam`): the record's last code — the `internal` channel refuses every call from a plan-mode turn.
+      'PLAN_MODE_DELEGATION_DENIED',
     ],
     narzedzia: { internal: ['dispatch-tools-run-workflow'] },
   },

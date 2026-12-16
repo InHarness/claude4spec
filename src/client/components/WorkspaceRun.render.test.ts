@@ -206,6 +206,65 @@ describe('/workspace/runs/:runId — reading the row (ui-view workspace-run, 2.1
     expect(q('run-project', task)!.textContent).toContain('docs');
   });
 
+  it('[entity:workspace-run] the task: a `plans` input links to its plan page in a new tab', async () => {
+    answer = one(run(FULL, { workflow: 'plan-execution', artifact: { kind: 'plans', projectId: 'docs', path: 'p1.md' }, projectId: 'docs' }));
+    await mount();
+    const task = q('run-task')!;
+    const link = q<HTMLAnchorElement>('run-plan-link', task)!;
+    expect(link.getAttribute('href')).toBe('/p/docs/plans/p1');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(q('run-patch-link', task)).toBeNull();
+  });
+
+  it('[entity:workspace-run] the task: a patch input links to its patch page in a new tab (2.1.199)', async () => {
+    answer = one(
+      run(FULL, { workflow: 'patch-application', artifact: { kind: 'patches', projectId: 'docs', path: 'sub/2.1.199-x.md' }, projectId: 'docs' }),
+    );
+    await mount();
+    const task = q('run-task')!;
+    const link = q<HTMLAnchorElement>('run-patch-link', task)!;
+    expect(link.getAttribute('href')).toBe('/p/docs/patches/sub/2.1.199-x.md');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.textContent).toBe('sub/2.1.199-x.md');
+    expect(q('run-plan-link', task)).toBeNull();
+  });
+
+  it('[entity:workspace-run] [section:9n0avtp1] the task: in a project without the capability `pages` a patch input stays plain text (2.1.199)', async () => {
+    const base = fetchMock.getMockImplementation() as (url: string) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string) =>
+      String(url) === '/api/workspace'
+        ? json({
+            name: 'w',
+            kind: 'home',
+            lastOpenedProject: null,
+            projects: [
+              { id: 'docs', name: 'Docs', cwd: '/w/docs', live: true, projectType: 'codebase', projectTypeName: 'Codebase', capabilities: ['code-root'] },
+            ],
+          })
+        : base(url),
+    );
+    answer = one(
+      run(FULL, { workflow: 'patch-application', artifact: { kind: 'patches', projectId: 'docs', path: 'sub/2.1.199-x.md' }, projectId: 'docs' }),
+    );
+    await mount();
+    const task = q('run-task')!;
+    expect(q('run-patch-link', task)).toBeNull();
+    const input = q('run-input', task)!;
+    expect(input.querySelector('a')).toBeNull();
+    expect(input.textContent).toContain('sub/2.1.199-x.md');
+  });
+
+  it('[entity:workspace-run] the task: an input of another kind stays plain text, without a link', async () => {
+    answer = one(run(FULL, { artifact: { kind: 'briefs', projectId: 'app', path: 'b1.md' } }));
+    await mount();
+    const task = q('run-task')!;
+    expect(q('run-plan-link', task)).toBeNull();
+    expect(q('run-patch-link', task)).toBeNull();
+    const input = q('run-input', task)!;
+    expect(input.querySelector('a')).toBeNull();
+    expect(input.textContent).toContain('b1.md');
+  });
+
   it('[entity:workspace-run] the host label and the times', async () => {
     answer = one(run(FULL, { startedAt: '2026-12-01T10:01:00.000Z', finishedAt: '2026-12-01T10:05:00.000Z', deadline: '2026-12-01T11:00:00.000Z' }));
     await mount();

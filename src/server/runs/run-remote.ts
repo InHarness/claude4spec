@@ -5,7 +5,7 @@ import { STEP_START, TRAILER_STEP, TRAILER_WORKFLOW_RUN } from '../../shared/wor
 import { newWorkflowRunIdOf, workflowRunBaseId } from '../workflows/start.js';
 import type { GitRepoRoot } from '../services/git.js';
 import type { RunnerHostStatus } from '../../shared/runner-hosts.js';
-import { REMOTE_RUN_TASK_VERSION, type RemoteRunTask, type RemoteRunTaskArtifact } from '../../shared/runs.js';
+import { REMOTE_RUN_TASK_VERSION, taskArtifactKindOf, type RemoteRunTask, type RemoteRunTaskArtifact } from '../../shared/runs.js';
 import { ARTIFACT_ROOT_KIND, type ArtifactKind } from '../services/artifact-registry.js';
 import { resolveWorkflowInput, WorkflowInputRefusalError } from '../workflows/input-resolution.js';
 import type { WorkflowDescriptionSource } from '../workflows/workflow-candidates.js';
@@ -741,14 +741,16 @@ export function firstOrderCommand(opts: {
 /**
  * 2.1.116 (dto `remote-run-task`): the `task` of an order — the Remote Run's
  * project, the workflow and the artifact; for a continuation (`1ebjftvg`) also
- * `resumeId`, the `id` of the parent's workflow run it resumes.
+ * `resumeId`, the `id` of the parent's workflow run it resumes. A plan's kind
+ * is always written as `plans`, also when the parent's task carries the legacy
+ * `plan` (M56 `1kvkuthm`).
  */
 export function remoteRunTaskOf(projectId: string, workflow: string, artifact: RemoteRunTaskArtifact, resumeId?: string): RemoteRunTask {
   return {
     version: REMOTE_RUN_TASK_VERSION,
     projectId,
     workflow,
-    artifact: { ...artifact },
+    artifact: { ...artifact, kind: taskArtifactKindOf(artifact.kind) },
     ...(resumeId !== undefined ? { resumeId } : {}),
   };
 }

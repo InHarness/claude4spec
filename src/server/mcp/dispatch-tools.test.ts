@@ -348,6 +348,50 @@ describe('M66 dispatch-tools — calls', () => {
     expect(code.overviews).toEqual([{ runId: 'r1', turnProjectId: 'spec' }]);
   });
 
+  it('[ac:ac-wywolanie-run-workflow-z-tury-w-trybi] [ac:ac-wywolanie-run-workflow-z-tury-w-trybi-2] [section:35o2s4hr] [section:brh9rhj1] from a plan-mode turn every start, resume and answer is PLAN_MODE_DELEGATION_DENIED and no run is created', async () => {
+    const own = fakeRuns('spec');
+    const code = fakeRuns('code', WORKFLOW_RUN_NOT_DISPATCHED);
+    const addressed: Array<string | undefined> = [];
+    const base = context(own, { code });
+    const ctx: DispatchToolsContext = {
+      ...base,
+      turnPlanMode: true,
+      dispatchIn: (project, fn) => {
+        addressed.push(project);
+        return base.dispatchIn(project, fn);
+      },
+    };
+    const client = await connect(ctx);
+    for (const args of [
+      { workflowProject: 'wf', input: { path: 'a.md' } },
+      { project: 'code', workflowProject: 'wf', input: { path: 'a.md' } },
+      { runId: 'r1' },
+      { runId: 'r1', answer: 'go on' },
+      // Before any other refusal: a malformed call and a run not dispatched from here.
+      { workflowProject: 'wf', input: { path: 'a.md' }, draft: true },
+      { project: 'code', runId: 'r1', answer: 'x' },
+      { project: 'absent', runId: 'r1' },
+    ]) {
+      const res = await call(client, 'run_workflow', args);
+      expect(res.isError, JSON.stringify(args)).toBe(true);
+      expect(res.body.code, JSON.stringify(args)).toBe('PLAN_MODE_DELEGATION_DENIED');
+    }
+    expect(own.starts).toEqual([]);
+    expect(code.starts).toEqual([]);
+    expect(addressed).toEqual([]);
+  });
+
+  it('[section:vk0kul02] [entity:dispatch-tools-run-workflow] a plan-mode turn leaves stop_workflow and get_run_overview as they are; outside plan mode run_workflow starts', async () => {
+    const own = fakeRuns('spec');
+    const client = await connect({ ...context(own), turnPlanMode: true });
+    expect((await call(client, 'stop_workflow', { runId: 'r1' })).body).toEqual({ project: 'spec', runId: 'r1', state: 'interrupted' });
+    expect((await call(client, 'get_run_overview', { runId: 'r1' })).body).toMatchObject({ project: 'spec', id: 'r1' });
+    const free = fakeRuns('spec');
+    const outside = await connect({ ...context(free), turnPlanMode: false });
+    expect((await call(outside, 'run_workflow', { runId: 'r1' })).isError).toBe(false);
+    expect(free.starts).toHaveLength(1);
+  });
+
   it('[entity:dispatch-tools-run-workflow] a project without workflow runs is refused', async () => {
     const client = await connect(context(null));
     const res = await call(client, 'stop_workflow', { runId: 'r1' });

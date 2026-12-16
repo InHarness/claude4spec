@@ -171,14 +171,14 @@ describe('Danger zone — remove project (M31 h23797ko)', () => {
     expect(nav.hrefs).toEqual(['/']);
   });
 
-  it('[section:m31l5001] project-detach in a workspace with a home directory: the text says the project leaves the committed workspace.json; [Detach] sends purgeData=false', async () => {
+  it('[section:m31l5001] project-detach in a workspace with a home directory: the text says the project leaves workspace.json and the server commits and pushes the change; [Detach] sends purgeData=false', async () => {
     ws.kind = 'home';
     await render();
     await click(button('Detach project'));
 
     expect(confirmWindow()?.getAttribute('data-modal-kind')).toBe('project-detach');
     expect(confirmWindow()?.textContent).toBe(
-      'Detach alpha from the workspace? The project leaves workspace.json — once committed, it disappears for everyone working on this repository. Restore it with git or by adding the project again.',
+      'Detach alpha from the workspace? The project leaves workspace.json. The server commits and pushes the change when the repository allows it — after pulling, it disappears for everyone working on this repository. Restore it with git or by adding the project again.',
     );
     expect(confirmWindow()?.textContent).not.toContain('stays on disk');
 
@@ -212,6 +212,26 @@ describe('Danger zone — remove project (M31 h23797ko)', () => {
 
     await typeInto(nameInput()!, 'alpha');
     expect((button('Delete data') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('[section:m31l5001] project-purge in a workspace with a home directory: the purge text is followed by the workspace.json commit/push paragraph; buttons and type-to-confirm unchanged', async () => {
+    ws.kind = 'home';
+    await render();
+    await click(button('Delete project and c4s data'));
+
+    expect(confirmWindow()?.getAttribute('data-modal-kind')).toBe('project-purge');
+    expect(confirmWindow()?.textContent).toBe(
+      'Chats, plans, releases and sessions of this project will be lost permanently. config.json, pages (pages/) and entities in the project directory stay untouched — registering it again recreates the project with an empty runtime and a fresh index. ' +
+        'The project leaves workspace.json. The server commits and pushes the change when the repository allows it — after pulling, it disappears for everyone working on this repository. Restore it with git or by adding the project again.',
+    );
+    expect(button('Cancel')).not.toBeNull();
+    expect(nameInput()).not.toBeNull();
+    expect((button('Delete data') as HTMLButtonElement).disabled).toBe(true);
+
+    await typeInto(nameInput()!, 'alpha');
+    expect((button('Delete data') as HTMLButtonElement).disabled).toBe(false);
+    await click(button('Delete data'));
+    expect(requests).toEqual([{ url: '/api/workspace/projects/alpha?purgeData=true', method: 'DELETE' }]);
   });
 
   it('project-purge refused with 409 PROJECT_BUSY: an error toast, the window stays open, no navigation', async () => {
