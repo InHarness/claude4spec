@@ -30,6 +30,7 @@ export const CODE_MIGRATIONS: Readonly<
   '067_chat_thread_kind': makeChatThreadContextTypeNullable,
   '069_chat_thread_kind_repair': repairChatThreadKind,
   '076_chat_thread_delegated_by': migrateLegacyDelegations,
+  '078_chat_thread_delegated_by_repair': repairChatThreadDelegatedBy,
 };
 
 /**
@@ -172,6 +173,22 @@ function repairChatThreadKind(db: Database.Database): void {
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_thread_workflow_run_path ON chat_thread(json_extract(workflow_run_pin, '$.runPath'))`,
   );
   makeChatThreadContextTypeNullable(db);
+}
+
+/**
+ * M05 (`oxnbtn9p`) — restore 076's `delegated_by` where the plan cutover's
+ * rebuild dropped it (a database created fresh after 076: the baseline had it,
+ * `backfillPlansToFilesystem` rebuilt `chat_thread` from a column list without
+ * it, and the ledger still says 076). A no-op on a database that has the
+ * column. Otherwise the column is added as 076 adds it; existing rows read NULL.
+ */
+function repairChatThreadDelegatedBy(db: Database.Database): void {
+  const names = new Set(
+    (db.prepare('PRAGMA table_info(chat_thread)').all() as Array<{ name: string }>).map((c) => c.name),
+  );
+  if (names.size === 0) throw new Error('[078] chat_thread does not exist');
+  if (names.has('delegated_by')) return;
+  db.exec('ALTER TABLE chat_thread ADD COLUMN delegated_by TEXT');
 }
 
 /**

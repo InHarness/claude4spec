@@ -1,0 +1,14 @@
+-- M05 („Znacznik zlecenia”, `oxnbtn9p`), database-table `chat-thread` — repair
+-- of `delegated_by` on databases that lost it.
+--
+-- Until this version the plan cutover (`workspace/plan-migration.ts`) rebuilt
+-- `chat_thread` from a hard-coded column list without 076's `delegated_by`.
+-- Every database created fresh after 076 (baseline → cutover) therefore lost
+-- the column while the ledger recorded 076 as applied: `no such column:
+-- delegated_by`.
+--
+-- No SQL here: the code step `078_chat_thread_delegated_by_repair`
+-- (code-migrations.ts) checks the table and, only where `delegated_by` is
+-- missing, adds it as 076 does (`TEXT`, nullable, no FK, no index). Existing
+-- rows read NULL. A healthy database is left untouched. 076 stays as it is.
+SELECT 1;
