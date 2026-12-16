@@ -7,6 +7,7 @@
 import type { ChatContextType, ChatPlanPosture } from '../../../shared/entities.js';
 import { DomainError } from '../tags.js';
 import type { OperationClass } from '../../operations/catalog.js';
+import { KNOWN_OPERATION_CLASSES } from '../../operations/profiles.js';
 import { CHAT_ROW } from './rows/chat.js';
 import { CODE_READER_ROW } from './rows/code-reader.js';
 import { CODEBASE_CHAT_ROW } from './rows/codebase-chat.js';
@@ -16,8 +17,12 @@ import { PATCH_ROW } from './rows/patch.js';
 import { WORKFLOW_EDITOR_ROW } from './rows/workflow-editor.js';
 import { rowRequiredCapabilities, type ContextTypeRow, type KeepableGroup } from './row.js';
 
-/** All operation classes the host catalog knows (M43 `l3route0`) — what `Klasy operacji: wszystkie` stands for. */
-const ALL_OPERATION_CLASSES: readonly OperationClass[] = ['read', 'write', 'brief', 'plan', 'turn', 'peer'];
+/**
+ * All operation classes the host catalog knows (M43 `l3route0`) — what `Klasy
+ * operacji: wszystkie` stands for. Derived from the profile registry's single
+ * copy of the vocabulary, not written out again.
+ */
+const ALL_OPERATION_CLASSES: readonly OperationClass[] = KNOWN_OPERATION_CLASSES;
 
 /**
  * The consultation server (M11). 2.1.151 (M74 `t6h0l0p3`, M44 `3f5ej79s`): a value
@@ -170,7 +175,9 @@ export const PEER_TURN_OPERATION_CLASSES: readonly OperationClass[] = ['read', '
  * the thread's origin, not its value) the row's classes are narrowed, beyond the
  * row's declaration, to their intersection with {`read`, `plan`, `brief`}. The
  * narrowing adds nothing: a row without `plan` or `brief` does not get it in a peer
- * turn, and it cuts `peer`, so a peer turn consults no further peer.
+ * turn, and it cuts `peer`, so a peer turn consults no further peer. In a workflow
+ * sub-thread (a thread with `workflow_step_pin`) the classes
+ * {@link WORKFLOW_STEP_WITHHELD_CLASSES} are taken away on top of that.
  */
 export function turnOperationClasses(
   row: ContextTypeRow,
@@ -185,15 +192,20 @@ export function turnOperationClasses(
 }
 
 /**
- * M44 (`3f5ej79s`) — what the profile gate takes away, beyond the row, in a
- * workflow sub-thread (a thread with `workflow_step_pin`), in every value: `turn`
- * only (the run's graph is its only orchestrator, so the node opens no threads
- * and no Remote Runs). 2.1.193: `peer` is no longer withheld — the sub-thread has
- * it exactly where its row has it (`ask` in `chat` and `codebase_chat`); a
+ * 2.1.198 (M44 `3f5ej79s`) — what the profile gate takes away, beyond the row, in
+ * a workflow sub-thread (a thread with `workflow_step_pin`), in every value: the
+ * classes `transagent` and `runs`. The run's graph is the only orchestrator of the
+ * run, so the node's context agent opens no threads (`runTransagent`), no Remote
+ * Runs (`run_remote`) and no workflow runs. The guarantee lives here, not in the
+ * rows, so it does not depend on a row remembering it.
+ *
+ * `peer` is NOT withheld: the sub-thread has it exactly where its row has it (`ask`
+ * of `c4s-tools` in `chat` and `codebase_chat`, none in `code_reader`). A
  * consultation acts only at the peer, and a resumed node repeats it in a fresh
- * sub-thread at the cost of one more consultation thread (M66 `8icfbtzp`).
+ * sub-thread at the cost of one more consultation thread at the peer, without
+ * changing the run's state (M66 `8icfbtzp`).
  */
-export const WORKFLOW_STEP_WITHHELD_CLASSES: readonly OperationClass[] = ['turn'];
+export const WORKFLOW_STEP_WITHHELD_CLASSES: readonly OperationClass[] = ['transagent', 'runs'];
 
 /**
  * 2.1.128 (L15 `6jkqb2h4`, M44 `3f5ej79s`) — `Grupy wbudowane` as the groups the

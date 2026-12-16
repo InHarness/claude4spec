@@ -20,10 +20,13 @@
  * in the operation catalog or a record of class `read`, so a value whose row
  * admits no write gets no write through it.
  *
- * The tools are outside the operation catalog and pass the turn's profile gate
- * as tools without a record (M44 `3f5ej79s`); `get_run_diff` and
- * `get_run_overview` are the `internal` channel of the two catalog operations.
- * They read the run file from the working tree, from the root of the
+ * 2.1.198 (M66 `vk0kul02`): `get_run_overview` and `get_run_diff` are the
+ * `internal` renderings of the catalog operations of the same names, class
+ * `read`, so the profile gate classes them `read`; the other four tools
+ * (`get_my_step`, `validate_result`, `submit_result`, `get_run_input`) have no
+ * record and pass the gate as tools without a record (M44 `3f5ej79s`).
+ *
+ * All six tools read the run file from the working tree, from the root of the
  * `workflow-runs` kind resolved from the registry BY KIND (M66 `0funew1v`);
  * none writes it — the loop is its only writer, through the content-write
  * primitive (M66 `vhzwphy5`, M42 `544jcpq5`): every write is an atomic swap,
@@ -72,6 +75,7 @@ import { runDiff } from '../workflows/run-diff.js';
 import { overviewScope, runOverview } from '../workflows/run-overview.js';
 import { workflowRunState } from '../workflows/run-state.js';
 import { workflowRunReportOf } from '../workflows/loop.js';
+import { GET_RUN_DIFF_INPUT_SCHEMA, GET_RUN_OVERVIEW_INPUT_SCHEMA } from '../workflows/operation-schema.js';
 
 export { SCOPE_NOT_FOUND } from '../workflows/run-diff.js';
 export { INVALID_ARGUMENT } from '../workflows/run-overview.js';
@@ -88,9 +92,8 @@ export const SUBMIT_RESULT_DESCRIPTION =
   "Hand your node's result to the workflow engine. This is the only way your work is recorded. The result must match the JSON Schema given in your first message plus `status: finished|stopped-early`; on error you get every problem at once — fix the result and call again in the same turn. Use `stopped-early` only when you could not fit the work into this turn: the engine then repeats your node in a fresh thread. If you cannot do what you were asked, ask your question instead of submitting.";
 export const GET_RUN_OVERVIEW_DESCRIPTION =
   "Read the run your node belongs to. Start with `stat: true`: every node instance in execution order with its `path`, `status` and `size` (characters of its own content), without results. Then read what you need with `scope` — one instance path or a list of them, for example `waves[0]/units[2]`. Without parameters you get the run header and all instances, with content filled in execution order until the response budget is spent; instances past the budget come back without content, marked `truncated: true`, and `truncationHint` gives the ready `scope` list to read them next. A container's frozen `items` list comes back only when `scope` is exactly the container's path.";
-/** The `scope` parameter's text, verbatim from the record. */
-export const GET_RUN_OVERVIEW_SCOPE_DESCRIPTION =
-  'Instance path prefix, or a list of them, e.g. `waves[0]/units[2]`. An instance is in scope when its path equals the prefix or continues it with `/` or `[`, so `stages[1]` does not cover `stages[10]` and `review` does not cover `reviewOn`. Returns the instances in scope of any prefix, with the run header cut down to `id`, `state` and `cursor`. The list holds at most `MAX_ANCHORS_PER_CALL` prefixes; an empty list or a longer one is refused with `INVALID_ARGUMENT`, whose message states the limit. Omit for the whole run.';
+/** The `scope` parameter's text, verbatim from the record — declared with the operation's input schema. */
+export { GET_RUN_OVERVIEW_SCOPE_DESCRIPTION } from '../workflows/operation-schema.js';
 export const GET_RUN_INPUT_DESCRIPTION =
   'Read the input artifact of the workflow run this thread belongs to (the plan, brief or other artifact the run was started on), as it stood when the run started. Use it instead of looking the artifact up by path.';
 export const GET_RUN_DIFF_DESCRIPTION =
@@ -456,14 +459,7 @@ export function buildWorkflowToolsServer(ctx: WorkflowToolsContext): CapturedMcp
     get_run_overview: mcpTool(
       'get_run_overview',
       GET_RUN_OVERVIEW_DESCRIPTION,
-      {
-        scope: z.union([z.string(), z.array(z.string())]).optional().describe(GET_RUN_OVERVIEW_SCOPE_DESCRIPTION),
-        stat: z
-          .boolean()
-          .optional()
-          .default(false)
-          .describe('Return only the instance rows (`path`, `status`, `size`, counters) without their content.'),
-      },
+      GET_RUN_OVERVIEW_INPUT_SCHEMA,
       guarded('get_run_overview', async (args) => {
         const file = readPinnedRun(ctx);
         const scope = typeof args.scope === 'string' || Array.isArray(args.scope) ? (args.scope as string | string[]) : undefined;
@@ -484,19 +480,7 @@ export function buildWorkflowToolsServer(ctx: WorkflowToolsContext): CapturedMcp
     get_run_diff: mcpTool(
       'get_run_diff',
       GET_RUN_DIFF_DESCRIPTION,
-      {
-        scope: z
-          .string()
-          .optional()
-          .describe(
-            'Instance path prefix, e.g. `waves[0]/units[2]`. Limits the diff to the run\'s commits made inside that instance and, while the run is still inside it, the uncommitted changes. Omit for the whole run.',
-          ),
-        stat: z.boolean().optional().default(false).describe('Return only `files[]` with line counts, without the diff text.'),
-        fromPath: z
-          .string()
-          .optional()
-          .describe('Continue a truncated diff from this file — the `nextPath` of the previous answer.'),
-      },
+      GET_RUN_DIFF_INPUT_SCHEMA,
       guarded('get_run_diff', async (args) => {
         const file = readPinnedRun(ctx);
         // The commit repository comes from the loop holding the thread.

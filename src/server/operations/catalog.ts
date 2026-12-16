@@ -180,12 +180,18 @@ export type OperationClass =
    * belongs to none of the classes below.
    */
   | 'write'
-  /** Brief and patch artifacts. */
-  | 'brief'
   /** Plan artifacts. */
   | 'plan'
-  /** Agent turns — spawning, aborting. */
-  | 'turn'
+  /** Brief and patch artifacts. */
+  | 'brief'
+  /** Agent turns and threads — running, spawning, aborting; creating, deleting, listing threads. */
+  | 'transagent'
+  /**
+   * Remote Runs, and ordering and stopping a workflow run (M43 `l3route0`). The
+   * reads of a workflow run are `read`. Like `brief`, the class picks profile
+   * membership for one kind of operation, not whether it writes.
+   */
+  | 'runs'
   /** Cross-spec peer consultation. */
   | 'peer';
 

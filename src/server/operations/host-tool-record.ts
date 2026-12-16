@@ -12,7 +12,7 @@
  * 2. failing that, the row whose declared renderings (`renderings`, each
  *    `'<server>.<tool>'`) name this tool in its channel — for a turn's tools the
  *    channel is `internal`. So `transagent-tools.runTransagent` resolves to
- *    `spawn_child_turn` (`turn`) and `entity-tools.describe_entity_type` to
+ *    `spawn_child_turn` (`transagent`) and `entity-tools.describe_entity_type` to
  *    `describe_types` (`read`);
  * 3. neither: `undefined` — no effective class (the gate passes the tool
  *    through, it is never `write`: that rule is for plugin servers only), and
@@ -52,8 +52,12 @@ export interface HostToolLocation {
  * gone — the engine's `get_run_input` reads the input brief.)
  * ASSUMPTION:catalog-free-host-servers (dev-0011).
  *
- * M66 (`vk0kul02`): the tools of `workflow-tools` are outside the catalog too and
- * pass the turn's profile gate as tools without a record.
+ * 2.1.198 (M66 `vk0kul02`, `8icfbtzp`): `workflow-tools` is NOT one of them.
+ * Every tool of that server has no record or a record of class `read`:
+ * `get_run_overview` and `get_run_diff` resolve to their `read` rows (whose
+ * `internal` renderings name them), and `get_my_step`, `validate_result`,
+ * `submit_result` and `get_run_input` have no row of their name or rendering,
+ * so they pass the turn's profile gate as tools without a record.
  *
  * 2.1.134 (M65 `g6kq8zug`, `pj3hrslu`): `implementation-tools` is NOT one of
  * them any more. M65 is the core of the four code write operations, so
@@ -65,7 +69,7 @@ export interface HostToolLocation {
  * `brief_implementation` thread calls which tool is still said by the
  * description's prompts (M65 `1zgve19j`).
  */
-export const CATALOG_FREE_HOST_SERVERS: ReadonlySet<string> = new Set(['workflow-tools']);
+export const CATALOG_FREE_HOST_SERVERS: ReadonlySet<string> = new Set<string>();
 
 export function resolveHostToolRecord(
   tool: string | { readonly name: string },

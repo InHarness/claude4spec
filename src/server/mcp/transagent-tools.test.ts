@@ -288,7 +288,7 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     // mounts the server for `chat` only; `patch` lost it in 2.1.18, `code_reader`
     // in 2.1.151 (M62 `m62ctxreg`: the light value of workflow nodes), `pages_reader` (formerly `ask`) never had it.
     expect(CONTEXT_TYPE_REGISTRY.chat.servers).toContain('transagent-tools');
-    expect(PROFILES.code_reader.operationClasses.has('turn')).toBe(false);
+    expect(PROFILES.code_reader.operationClasses.has('transagent')).toBe(false);
     expect(PROFILES.code_reader.transagentTools).toBe(false);
     for (const ct of ['patch', 'codebase_chat', 'pages_reader', 'code_reader', 'brief_implementation'] as const) {
       expect(CONTEXT_TYPE_REGISTRY[ct].servers, ct).not.toContain('transagent-tools');
@@ -306,8 +306,8 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     // Refusal: a contextType outside the set is stopped by the input schema.
     expect(() => (t!.inputSchema as Record<string, { parse(v: unknown): unknown }>).contextType!.parse('pages_reader')).toThrow();
     expect(() => (t!.inputSchema as Record<string, { parse(v: unknown): unknown }>).contextType!.parse('brief')).toThrow();
-    // Declared, not derived: `patch` admits the `turn` class and still does not mount it.
-    expect(PROFILES.patch.operationClasses.has('turn')).toBe(true);
+    // Declared, not derived: `patch` admits the `transagent` class and still does not mount it.
+    expect(PROFILES.patch.operationClasses.has('transagent')).toBe(true);
     expect(PROFILES.patch.transagentTools).toBe(false);
   });
 

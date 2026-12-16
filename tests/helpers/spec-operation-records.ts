@@ -1,5 +1,5 @@
 /**
- * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`; 98 since 2.1.121 replaced `list-spec-project-briefs` and `get-spec-project-brief` with `get-spec-project-scope`; 99 since 2.1.124 added `list-runs`; 100 since 2.1.129 added `get-workflow-description`, 2.1.129 also `list-workflows` and `update-workflow-description`; 108 since 2.1.134 added M65's `write-code-file`, `smart-replace`, `move-code-file` and `delete-code-file`; 109 since 2.1.149 added M66's `list-workflow-node-types`), as `release-diff --from
+ * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`; 98 since 2.1.121 replaced `list-spec-project-briefs` and `get-spec-project-brief` with `get-spec-project-scope`; 99 since 2.1.124 added `list-runs`; 100 since 2.1.129 added `get-workflow-description`, 2.1.129 also `list-workflows` and `update-workflow-description`; 108 since 2.1.134 added M65's `write-code-file`, `smart-replace`, `move-code-file` and `delete-code-file`; 109 since 2.1.149 added M66's `list-workflow-node-types`; 111 since 2.1.198 gave the catalog M66's `get-run-overview` and `get-run-diff`; 114 since 2.1.198 also gave it M70's `get-workflow-overview`, `get-workflow-nodes` and `edit-workflow-description`), as `release-diff --from
  * initial --to 2.1.26` returns them, in the fields a catalog row answers for:
  * `nazwa`, scope, mediation, the four channel values with the channel entries of
  * `powody`, `efekty`, `idempotencja`, `opisTresci`, `reguly`, `kodyBledow` and
@@ -11,6 +11,12 @@
  * to the `reguly` of the fifteen `c4s-reader` reads (an exclusion with its reason for
  * `check-consistency`); `list-plans` does not cite it. The whole-catalogue tests in
  * `src/server/operations/catalog.test.ts` hold every row against this list.
+ * 2.1.198 gave every record the `klasa` field (L3 `g8adono9`) — the class of the
+ * operation from M43's seven (`l3route0`): `read`, `write`, `plan`, `brief`,
+ * `transagent`, `runs`, `peer`; the old `turn` split into `transagent` (agent
+ * turns and threads) and `runs` (Remote Runs, ordering and stopping a workflow
+ * run). Every other field of the 109 earlier records is as in 2.1.197; the
+ * catalog row's `opClass` is held against `klasa`.
  *
  * `CATALOGUE_TOOL_RECORDS` resolves every slug a record's `narzedzia` names to
  * the `<server>.<tool>` of its mcp-tool record: the per-module helpers' records,
@@ -33,6 +39,12 @@ export interface SpecOperationRecord {
   nazwa: string;
   zasieg: 'project' | 'workspace';
   mediacja: 'direct' | 'agent-mediated' | 'human-mediated';
+  /**
+   * 2.1.198 (L3 `g8adono9`, M43 `l3route0`) — the operation class from the
+   * host catalog's seven: the profile gate picks membership by it, and the
+   * catalog row's `opClass` carries it.
+   */
+  klasa: 'read' | 'write' | 'plan' | 'brief' | 'transagent' | 'runs' | 'peer';
   internal: RecordChannel;
   cli: RecordChannel;
   mcp: RecordChannel;
@@ -56,6 +68,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'abort-turn',
     nazwa: 'abort_turn',
+    klasa: 'transagent',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'n/a',
@@ -77,6 +90,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'accept-shadow',
     nazwa: 'accept_shadow',
+    klasa: 'write',
     zasieg: 'workspace',
     mediacja: 'direct',
     internal: 'n/a',
@@ -123,6 +137,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'ask',
     nazwa: 'ask',
+    klasa: 'peer',
     zasieg: 'workspace',
     mediacja: 'agent-mediated',
     internal: 'direct',
@@ -140,6 +155,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'check-consistency',
     nazwa: 'check_consistency',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -165,6 +181,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'create-brief',
     nazwa: 'create_brief',
+    klasa: 'brief',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'n/a',
@@ -182,6 +199,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'create-entities',
     nazwa: 'create_entities',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -199,6 +217,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'create-page',
     nazwa: 'create_page',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -216,6 +235,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'create-patch',
     nazwa: 'create_patch',
+    klasa: 'brief',
     zasieg: 'project',
     mediacja: 'direct',
     // 2.1.121 (M23 `m23mcp01`): `internal` direct, rendered by `implementation-tools · create_patch`.
@@ -234,6 +254,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'create-plan',
     nazwa: 'create_plan',
+    klasa: 'plan',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -251,6 +272,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'create-tag',
     nazwa: 'create_tag',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -268,6 +290,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'create-thread',
     nazwa: 'create_thread',
+    klasa: 'transagent',
     zasieg: 'project',
     mediacja: 'human-mediated',
     internal: 'n/a',
@@ -285,6 +308,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'delete-entities',
     nazwa: 'delete_entities',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -302,6 +326,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'delete-page',
     nazwa: 'delete_page',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -319,6 +344,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'delete-tag',
     nazwa: 'delete_tag',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -336,6 +362,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'delete-thread',
     nazwa: 'delete_thread',
+    klasa: 'transagent',
     zasieg: 'project',
     mediacja: 'human-mediated',
     internal: 'n/a',
@@ -353,6 +380,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'describe-types',
     nazwa: 'describe_types',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -370,6 +398,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'execute-plan',
     nazwa: 'execute_plan',
+    klasa: 'plan',
     zasieg: 'project',
     mediacja: 'human-mediated',
     internal: 'n/a',
@@ -387,6 +416,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'find-references',
     nazwa: 'find_references',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -404,6 +434,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'fork-writing-style',
     nazwa: 'fork_writing_style',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'human-mediated',
     internal: 'n/a',
@@ -421,6 +452,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-brief',
     nazwa: 'get_brief',
+    klasa: 'brief',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -438,6 +470,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-brief-version',
     nazwa: 'get_brief_version',
+    klasa: 'brief',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -458,6 +491,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-entities',
     nazwa: 'get_entities',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -475,6 +509,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-field-content',
     nazwa: 'get_field_content',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -492,6 +527,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-page',
     nazwa: 'get_page',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -509,6 +545,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-page-link-counts',
     nazwa: 'get_page_link_counts',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'n/a',
@@ -526,6 +563,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-page-outline',
     nazwa: 'get_page_outline',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -543,6 +581,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-patch',
     nazwa: 'get_patch',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -560,6 +599,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-plan',
     nazwa: 'get_plan',
+    klasa: 'plan',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -578,6 +618,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-plan-version',
     nazwa: 'get_plan_version',
+    klasa: 'plan',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -595,6 +636,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-sections',
     nazwa: 'get_sections',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -612,6 +654,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-static-file',
     nazwa: 'get_static_file',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'n/a',
@@ -629,6 +672,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-todo-counts',
     nazwa: 'get_todo_counts',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'n/a',
@@ -646,6 +690,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'link-dto',
     nazwa: 'link_dto',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -663,6 +708,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-brief-versions',
     nazwa: 'list_brief_versions',
+    klasa: 'brief',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -683,6 +729,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-briefs',
     nazwa: 'list_briefs',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -704,6 +751,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-entities',
     nazwa: 'list_entities',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -721,6 +769,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-exposed-projects',
     nazwa: 'list_exposed_projects',
+    klasa: 'read',
     zasieg: 'workspace',
     mediacja: 'direct',
     internal: 'n/a',
@@ -738,6 +787,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-page-links',
     nazwa: 'list_page_links',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'n/a',
@@ -755,6 +805,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-pages',
     nazwa: 'list_pages',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -772,6 +823,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-patches',
     nazwa: 'list_patches',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -793,6 +845,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-plan-versions',
     nazwa: 'list_plan_versions',
+    klasa: 'plan',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -810,6 +863,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-plans',
     nazwa: 'list_plans',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -831,6 +885,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-projects',
     nazwa: 'list_projects',
+    klasa: 'read',
     zasieg: 'workspace',
     mediacja: 'direct',
     internal: 'direct',
@@ -848,6 +903,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-skills',
     nazwa: 'list_skills',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'n/a',
@@ -865,6 +921,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-tags',
     nazwa: 'list_tags',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -882,6 +939,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-threads',
     nazwa: 'list_threads',
+    klasa: 'transagent',
     zasieg: 'project',
     mediacja: 'human-mediated',
     internal: 'n/a',
@@ -899,6 +957,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-todos',
     nazwa: 'list_todos',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'n/a',
@@ -916,6 +975,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'load-skill-file',
     nazwa: 'load_skill_file',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -933,6 +993,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'mark-brief-implemented',
     nazwa: 'mark_brief_implemented',
+    klasa: 'brief',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -950,6 +1011,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'mark-patch-applied',
     nazwa: 'mark_patch_applied',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -967,6 +1029,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'mark-plan-applied',
     nazwa: 'mark_plan_applied',
+    klasa: 'plan',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -984,6 +1047,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'move-page',
     nazwa: 'move_page',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1001,6 +1065,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'overview',
     nazwa: 'overview',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'n/a',
@@ -1018,6 +1083,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'release-create',
     nazwa: 'release_create',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1035,6 +1101,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'release-diff',
     nazwa: 'release_diff',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1052,6 +1119,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'release-list',
     nazwa: 'release_list',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1069,6 +1137,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'release-restore',
     nazwa: 'release_restore',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'human-mediated',
     internal: 'n/a',
@@ -1086,6 +1155,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'release-show',
     nazwa: 'release_show',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1103,6 +1173,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'release-update',
     nazwa: 'release_update',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1121,6 +1192,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'reject-shadow',
     nazwa: 'reject_shadow',
+    klasa: 'write',
     // 2.1.121 (M56 `34mexgqd`): the subject is the repository.
     zasieg: 'workspace',
     mediacja: 'direct',
@@ -1152,6 +1224,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'resolve-identity',
     nazwa: 'resolve_identity',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1169,6 +1242,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'restore-entity-version',
     nazwa: 'restore_entity_version',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'human-mediated',
     internal: 'n/a',
@@ -1186,6 +1260,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'run-turn',
     nazwa: 'run_turn',
+    klasa: 'transagent',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'via',
@@ -1205,6 +1280,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'search-entities',
     nazwa: 'search_entities',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1222,6 +1298,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'search-link-targets',
     nazwa: 'search_link_targets',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'via',
@@ -1242,6 +1319,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'search-pages',
     nazwa: 'search_pages',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1260,6 +1338,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'shadow-file-diff',
     nazwa: 'shadow_file_diff',
+    klasa: 'read',
     // 2.1.121 (M56 `34mexgqd`): the subject is the repository.
     zasieg: 'workspace',
     mediacja: 'direct',
@@ -1283,6 +1362,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'shadow-conflict',
     nazwa: 'shadow_conflict',
+    klasa: 'read',
     // 2.1.121 (M56 `34mexgqd`): the subject is the repository.
     zasieg: 'workspace',
     mediacja: 'direct',
@@ -1306,6 +1386,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'shadow-diff',
     nazwa: 'shadow_diff',
+    klasa: 'read',
     // 2.1.121 (M56 `34mexgqd`): the subject is the repository.
     zasieg: 'workspace',
     mediacja: 'direct',
@@ -1328,6 +1409,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'spawn-child-turn',
     nazwa: 'spawn_child_turn',
+    klasa: 'transagent',
     zasieg: 'project',
     mediacja: 'agent-mediated',
     internal: 'direct',
@@ -1351,6 +1433,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'tag-entity',
     nazwa: 'tag_entity',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1368,6 +1451,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'unlink-dto',
     nazwa: 'unlink_dto',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1385,6 +1469,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'untag-entity',
     nazwa: 'untag_entity',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1402,6 +1487,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'update-brief',
     nazwa: 'update_brief',
+    klasa: 'brief',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1422,6 +1508,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'update-entities',
     nazwa: 'update_entities',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1441,6 +1528,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'update-page',
     nazwa: 'update_page',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1458,6 +1546,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'update-plan',
     nazwa: 'update_plan',
+    klasa: 'plan',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1475,6 +1564,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'update-sections',
     nazwa: 'update_sections',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1492,6 +1582,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'update-skill-file',
     nazwa: 'update_skill_file',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'agent-mediated',
     internal: 'direct',
@@ -1509,6 +1600,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'update-tag',
     nazwa: 'update_tag',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1526,6 +1618,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'run-remote',
     nazwa: 'run_remote',
+    klasa: 'runs',
     zasieg: 'workspace',
     mediacja: 'agent-mediated',
     internal: 'direct',
@@ -1587,6 +1680,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-run',
     nazwa: 'get_run',
+    klasa: 'runs',
     zasieg: 'workspace',
     mediacja: 'direct',
     internal: 'direct',
@@ -1599,7 +1693,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       // 2.1.111: the record's new `powody.rest`; 2.1.124: the UI reads the state through `list_runs` (filter `runId`).
       rest: 'stan dla UI podaje `list_runs`, także dla jednego Remote Runu (filtr `runId`), więc osobna trasa nie miałaby konsumenta',
     },
-    efekty: ['brak'], // 2.1.82 — was ['db']: restoring the registry row rebuilds a derived index
+    efekty: ['db'], // 2.1.198 — was ['brak'] (2.1.82): restoring the registry row and remembering the final state write a derived index in the workspace database
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
@@ -1620,6 +1714,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'cancel-run',
     nazwa: 'cancel_run',
+    klasa: 'runs',
     zasieg: 'workspace',
     mediacja: 'direct',
     internal: 'direct',
@@ -1655,6 +1750,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-runs',
     nazwa: 'list_runs',
+    klasa: 'read',
     zasieg: 'workspace',
     mediacja: 'direct',
     internal: 'n/a',
@@ -1677,6 +1773,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'run-workflow',
     nazwa: 'run_workflow',
+    klasa: 'runs',
     zasieg: 'project',
     mediacja: 'agent-mediated',
     // 2.1.193 (M66 `vk0kul02`): `internal` direct — `dispatch-tools-run-workflow`.
@@ -1707,6 +1804,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'stop-workflow',
     nazwa: 'stop_workflow',
+    klasa: 'runs',
     zasieg: 'project',
     mediacja: 'direct',
     // 2.1.193 (M66 `vk0kul02`): `internal` direct — `dispatch-tools-stop-workflow`.
@@ -1723,10 +1821,68 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }],
     kodyBledow: ['WORKFLOW_RUN_NOT_FOUND', 'WORKFLOW_RUN_NOT_DISPATCHED'],
     narzedzia: { internal: ['dispatch-tools-stop-workflow'] },
+  },
+  // 2.1.198 (M66 `vk0kul02`) — the two reads of a workflow run, class `read`.
+  {
+    slug: 'get-run-overview',
+    nazwa: 'get_run_overview',
+    klasa: 'read',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'direct',
+    mcp: 'n/a',
+    rest: 'direct',
+    powody: {
+      mcp: 'konsument zewnętrzny nie czyta przebiegów workflow; człowiek czyta przegląd z terminala albo z aplikacji',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [
+      { id: 'error-code-once' },
+      { id: 'echo-free' },
+      {
+        id: 'explicit-addressing',
+        wykluczenie:
+          'narzędzie workflow-tools bierze przebieg z przypięcia kroku wątku, bo agent kontekstowy węzła pracuje dokładnie w jednym przebiegu; narzędzie dispatch-tools adresuje przebieg jawnie',
+      },
+      { id: 'project-addressing' },
+    ],
+    kodyBledow: ['WORKFLOW_RUN_NOT_FOUND', 'WORKFLOW_RUN_NOT_DISPATCHED', 'SCOPE_NOT_FOUND', 'INVALID_ARGUMENT', 'PROJECT_NOT_READY'],
+    narzedzia: { internal: ['workflow-tools-get-run-overview', 'dispatch-tools-get-run-overview'] },
+  },
+  {
+    slug: 'get-run-diff',
+    nazwa: 'get_run_diff',
+    klasa: 'read',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'direct',
+    mcp: 'n/a',
+    rest: 'direct',
+    powody: {
+      mcp: 'konsument zewnętrzny nie czyta przebiegów workflow; człowiek czyta różnicę z terminala albo z aplikacji',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [
+      { id: 'error-code-once' },
+      { id: 'echo-free' },
+      {
+        id: 'explicit-addressing',
+        wykluczenie: 'kanał internal bierze przebieg z przypięcia kroku wątku, bo agent kontekstowy węzła pracuje dokładnie w jednym przebiegu',
+      },
+    ],
+    kodyBledow: ['WORKFLOW_RUN_NOT_FOUND', 'SCOPE_NOT_FOUND'],
+    narzedzia: { internal: ['workflow-tools-get-run-diff'] },
   },  // 2.1.89 (M62 `m62l3ops`)
   {
     slug: 'list-code-tree',
     nazwa: 'list_code_tree',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1745,6 +1901,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-code-file',
     nazwa: 'get_code_file',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1763,6 +1920,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'search-code',
     nazwa: 'search_code',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1781,6 +1939,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-code-refs',
     nazwa: 'list_code_refs',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1799,6 +1958,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-code-commits',
     nazwa: 'list_code_commits',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1817,6 +1977,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-code-commit',
     nazwa: 'get_code_commit',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1835,6 +1996,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-code-diff',
     nazwa: 'get_code_diff',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1853,6 +2015,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-code-blame',
     nazwa: 'get_code_blame',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1871,6 +2034,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-code-spec-projects',
     nazwa: 'list_code_spec_projects',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'n/a',
@@ -1897,6 +2061,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-spec-project-scope',
     nazwa: 'get_spec_project_scope',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1917,6 +2082,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'spec-project-release-diff',
     nazwa: 'spec_project_release_diff',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1952,6 +2118,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'spec-project-release-show',
     nazwa: 'spec_project_release_show',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -1986,6 +2153,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'save-external-skills-locally',
     nazwa: 'save_external_skills_locally',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'human-mediated',
     internal: 'n/a',
@@ -2008,6 +2176,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'get-workflow-description',
     nazwa: 'get_workflow_description',
+    klasa: 'read',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -2029,6 +2198,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'update-workflow-description',
     nazwa: 'update_workflow_description',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'agent-mediated',
     internal: 'direct',
@@ -2047,10 +2217,86 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     kodyBledow: ['WORKFLOW_DESCRIPTION_CONFLICT', 'WORKFLOW_DESCRIPTION_NOT_JSON', 'INVALID_ARGUMENT'],
     narzedzia: { internal: ['workflow-description-tools-update-workflow-description'] },
   },
+  // 2.1.198 (M70 `robuufo2`) — the partial read and the point edit of the workflow description.
+  {
+    slug: 'get-workflow-overview',
+    nazwa: 'get_workflow_overview',
+    klasa: 'read',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'opis czyta człowiek na grafie, a agent narzędziem w wątku edytora workflowu',
+      mcp: 'zewnętrzny harness nie pracuje z opisem workflowu w v1',
+      rest: 'widok grafu czyta pełny opis trasą odczytu pełnego i rysuje cały graf',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'echo-free', wykluczenie: 'nie mutuje' }],
+    kodyBledow: ['n/d'],
+    narzedzia: { internal: ['workflow-description-tools-get-workflow-overview'] },
+  },
+  {
+    slug: 'get-workflow-nodes',
+    nazwa: 'get_workflow_nodes',
+    klasa: 'read',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'opis czyta człowiek na grafie, a agent narzędziem w wątku edytora workflowu',
+      mcp: 'zewnętrzny harness nie pracuje z opisem workflowu w v1',
+      rest: 'widok grafu czyta pełny opis trasą odczytu pełnego i rysuje cały graf',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'echo-free', wykluczenie: 'nie mutuje' }],
+    kodyBledow: ['INVALID_ARGUMENT', 'WORKFLOW_DESCRIPTION_NOT_JSON', 'WORKFLOW_NODE_NOT_FOUND'],
+    narzedzia: { internal: ['workflow-description-tools-get-workflow-nodes'] },
+  },
+  {
+    slug: 'edit-workflow-description',
+    nazwa: 'edit_workflow_description',
+    klasa: 'write',
+    zasieg: 'project',
+    mediacja: 'agent-mediated',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'opis zmienia agent w wątku edytora workflowu, a nie człowiek w terminalu',
+      mcp: 'zewnętrzny harness nie edytuje opisu workflowu w v1',
+      rest: 'graf jest tylko do odczytu, a edycja opisu z interfejsu jest odłożona',
+    },
+    efekty: ['plik'],
+    idempotencja: 'warunkowa',
+    opisTresci: 'obydwa',
+    reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'destructive-declared' }, { id: 'operation-only-write' }],
+    kodyBledow: [
+      'WORKFLOW_DESCRIPTION_CONFLICT',
+      'WORKFLOW_DESCRIPTION_NOT_JSON',
+      'INVALID_ARGUMENT',
+      'WORKFLOW_EDIT_TARGET_NOT_FOUND',
+      'WORKFLOW_EDIT_NODE_EXISTS',
+      'WORKFLOW_EDIT_EDGE_EXISTS',
+      'WORKFLOW_EDIT_MATCH_MISMATCH',
+    ],
+    narzedzia: { internal: ['workflow-description-tools-edit-workflow-description'] },
+  },
   // 2.1.129 (M66 `j50xaclv`) — the list of the workspace's workflows.
   {
     slug: 'list-workflows',
     nazwa: 'list_workflows',
+    klasa: 'read',
     zasieg: 'workspace',
     mediacja: 'direct',
     internal: 'n/a',
@@ -2073,6 +2319,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-workflow-templates',
     nazwa: 'list_workflow_templates',
+    klasa: 'read',
     zasieg: 'workspace',
     mediacja: 'direct',
     internal: 'n/a',
@@ -2095,6 +2342,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'list-workflow-node-types',
     nazwa: 'list_workflow_node_types',
+    klasa: 'read',
     zasieg: 'workspace',
     mediacja: 'direct',
     internal: 'n/a',
@@ -2117,6 +2365,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'import-workflow-template',
     nazwa: 'import_workflow_template',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'human-mediated',
     internal: 'n/a',
@@ -2140,6 +2389,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'write-code-file',
     nazwa: 'write_code_file',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -2161,6 +2411,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'smart-replace',
     nazwa: 'smart_replace',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -2206,6 +2457,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'move-code-file',
     nazwa: 'move_code_file',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -2227,6 +2479,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'delete-code-file',
     nazwa: 'delete_code_file',
+    klasa: 'write',
     zasieg: 'project',
     mediacja: 'direct',
     internal: 'direct',
@@ -2278,8 +2531,16 @@ export const CATALOGUE_TOOL_RECORDS: Readonly<Record<string, { server: string; n
   'code-tools-spec-project-release-show': { server: 'code-tools', name: 'spec_project_release_show' },
   'workflow-description-tools-get-workflow-description': { server: 'workflow-description-tools', name: 'get_workflow_description' },
   'workflow-description-tools-update-workflow-description': { server: 'workflow-description-tools', name: 'update_workflow_description' },
+  // 2.1.198 (M70 `robuufo2`): the renderings of the partial read and the point edit.
+  'workflow-description-tools-get-workflow-overview': { server: 'workflow-description-tools', name: 'get_workflow_overview' },
+  'workflow-description-tools-get-workflow-nodes': { server: 'workflow-description-tools', name: 'get_workflow_nodes' },
+  'workflow-description-tools-edit-workflow-description': { server: 'workflow-description-tools', name: 'edit_workflow_description' },
   'implementation-tools-write-code-file': { server: 'implementation-tools', name: 'write_code_file' },
   'implementation-tools-smart-replace': { server: 'implementation-tools', name: 'smart_replace' },
   'implementation-tools-move-code-file': { server: 'implementation-tools', name: 'move_code_file' },
   'implementation-tools-delete-code-file': { server: 'implementation-tools', name: 'delete_code_file' },
+  // 2.1.198 (M66 `vk0kul02`): the renderings of `get_run_overview` / `get_run_diff`.
+  'workflow-tools-get-run-overview': { server: 'workflow-tools', name: 'get_run_overview' },
+  'workflow-tools-get-run-diff': { server: 'workflow-tools', name: 'get_run_diff' },
+  'dispatch-tools-get-run-overview': { server: 'dispatch-tools', name: 'get_run_overview' },
 };

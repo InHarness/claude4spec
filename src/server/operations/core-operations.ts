@@ -79,6 +79,12 @@ import {
   STOP_WORKFLOW_ERROR_CODES,
   STOP_WORKFLOW_INPUT_SCHEMA,
   STOP_WORKFLOW_SUMMARY,
+  GET_RUN_DIFF_ERROR_CODES,
+  GET_RUN_DIFF_INPUT_SCHEMA,
+  GET_RUN_DIFF_SUMMARY,
+  GET_RUN_OVERVIEW_ERROR_CODES,
+  GET_RUN_OVERVIEW_INPUT_SCHEMA,
+  GET_RUN_OVERVIEW_SUMMARY,
 } from '../workflows/operation-schema.js';
 
 /**
@@ -2612,7 +2618,7 @@ export function registerCoreOperations(): void {
       'Delegate a unit of work to a turn in a DELEGATED thread of this specification, in a chosen contextType: the first call founds a top-level thread whose delegation marker points at the calling thread (visible on the lists); a continuation (threadId) runs the next turn in that same delegated thread and returns its id — binding, plan mode, config and session stay the same. Returns { threadId, summary } — a concise summary, never the transcript; a failure after the thread was founded carries its id. At most one delegation in flight at a time; the call blocks until the delegated turn finishes, and further calls in the same turn are allowed once the previous one has returned.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'turn',
+    opClass: 'transagent',
     inputSchema: {
       contextType: z
         .string()
@@ -2705,7 +2711,7 @@ export function registerCoreOperations(): void {
       'Delegate a turn to a delegated thread, in the current project or — with cross-project-transagent — in another project of the workspace: a new call founds a top-level thread with delegated_by = the caller\'s <workspace>/<project>/<threadId>, binding the artifact addressed by payload (keys of the value\'s Thread column) and plan_mode; a continuation (threadId) runs the next turn in that same thread. Refusals (PROJECT_DELEGATION_DENIED, the target\'s context release, INVALID_ARGS for a value or payload key outside the rule, NOT_FOUND, STREAM_IN_PROGRESS, RESUME_CONFIG_LOCKED, PLAN_MODE_UNAVAILABLE) land before anything is founded. Background tasks are off. At most one delegation in flight at a time; sequential calls in one turn are allowed. Returns { project, threadId, turnMessageId, summary, artifact }.',
     scope: 'project',
     mediation: 'agent-mediated',
-    opClass: 'turn',
+    opClass: 'transagent',
     inputSchema: {
       contextType: z.string().optional(),
       message: z.string(),
@@ -2768,7 +2774,7 @@ export function registerCoreOperations(): void {
       'Abort the running turn of a thread, addressed by threadId or by the running turn\'s request id. Answers a CONFIRMATION — { aborted, clearedTexts } — not the thread\'s state. Idempotent: nothing running is a no-op, not an error; an unknown thread is THREAD_NOT_FOUND, a workflow thread (it has no turns) WORKFLOW_THREAD_NO_TURN, a request-id abort without the id VALIDATION. Cascades to child turns and clears the queue.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'turn',
+    opClass: 'transagent',
     inputSchema: {
       threadId: z.string().optional().describe('The thread whose running turn to abort.'),
       requestId: z.string().optional().describe('The request id of the running turn, instead of the thread.'),
@@ -2810,7 +2816,7 @@ export function registerCoreOperations(): void {
       'Found a new conversation thread with the agent, at the user\'s request in the UI. It founds an agent thread only: a workflow thread is founded solely by the server process running a workflow run, and no request asks for one. A context other than chat or pages_reader is refused with VALIDATION: a brief or patch thread needs an existing artifact file, so the artifact kind\'s owner or the bubble dispatcher founds it, not this operation.',
     scope: 'project',
     mediation: 'human-mediated',
-    opClass: 'turn',
+    opClass: 'transagent',
     inputSchema: {
       title: z.string().optional(),
       context_type: z.string().optional().describe("'chat' (default) or 'pages_reader'; any other value is VALIDATION."),
@@ -2827,7 +2833,7 @@ export function registerCoreOperations(): void {
       'Delete the named conversation thread, at the user\'s request in the UI. A repeat hits a thread that no longer exists and is NOT_FOUND. Deleting a thread does not stop a turn running in it — abort_turn does.',
     scope: 'project',
     mediation: 'human-mediated',
-    opClass: 'turn',
+    opClass: 'transagent',
     inputSchema: {
       threadId: z.string(),
     },
@@ -2844,7 +2850,7 @@ export function registerCoreOperations(): void {
       'It carries the top-level threads of both kinds, conversations and workflow threads, side by side; child threads (a transagent banka, a workflow sub-thread) never.',
     scope: 'project',
     mediation: 'human-mediated',
-    opClass: 'turn',
+    opClass: 'transagent',
     inputSchema: {
       limit: z.number().int().positive().optional().describe('Default 20.'),
       offset: z.number().int().nonnegative().optional(),
@@ -3431,7 +3437,7 @@ export function registerCoreOperations(): void {
     summary: RUN_REMOTE_SUMMARY,
     scope: 'workspace',
     mediation: 'agent-mediated',
-    opClass: 'turn',
+    opClass: 'runs',
     inputSchema: RUN_REMOTE_INPUT_SCHEMA,
     errorCodes: [...RUN_REMOTE_ERROR_CODES],
     sideEffects: ['db'],
@@ -3455,20 +3461,23 @@ export function registerCoreOperations(): void {
    * `run-tools.get_run`. Workspace scope, direct mediation, idempotent. The
    * `n/a` reasons are the record's `powody`, verbatim.
    *
-   * 2.1.82 — effect `none` (was `db`): restoring the registry row from the Run
-   * record in git rebuilds a derived index; it changes neither the Run's state,
-   * nor a thread, nor the specification. Class stays `turn`.
+   * 2.1.198 — effect `db` (was `none`): restoring the registry row from the
+   * Run record and remembering the final state write a derived index in the
+   * workspace database; neither the Run's state, nor a thread, nor the
+   * specification change. So `get_run` stands on the plan-mode „Do not call”
+   * list (M48 `ka8jtted`), which reads this row. 2.1.198 (M43 `l3route0`):
+   * class `runs` (was `turn`).
    */
   registerRow({
     name: 'get_run',
     summary: GET_RUN_SUMMARY,
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'turn',
+    opClass: 'runs',
     inputSchema: RUN_ID_INPUT_SCHEMA,
     // 2.1.116: `RUN_RECORD_UNREADABLE` joins the codes of `get-run` only.
     errorCodes: [...GET_RUN_ERROR_CODES],
-    sideEffects: ['none'],
+    sideEffects: ['db'],
     idempotent: true,
     channels: {
       internal: direct(),
@@ -3502,7 +3511,7 @@ export function registerCoreOperations(): void {
     summary: CANCEL_RUN_SUMMARY,
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'turn',
+    opClass: 'runs',
     inputSchema: RUN_ID_INPUT_SCHEMA,
     errorCodes: [...RUN_READ_ERROR_CODES],
     sideEffects: ['db'],
@@ -3565,7 +3574,7 @@ export function registerCoreOperations(): void {
     summary: RUN_WORKFLOW_SUMMARY,
     scope: 'project',
     mediation: 'agent-mediated',
-    opClass: 'turn',
+    opClass: 'runs',
     inputSchema: RUN_WORKFLOW_INPUT_SCHEMA,
     errorCodes: [...RUN_WORKFLOW_ERROR_CODES],
     sideEffects: ['file', 'db', 'ui-notify'],
@@ -3594,7 +3603,7 @@ export function registerCoreOperations(): void {
     summary: STOP_WORKFLOW_SUMMARY,
     scope: 'project',
     mediation: 'direct',
-    opClass: 'turn',
+    opClass: 'runs',
     inputSchema: STOP_WORKFLOW_INPUT_SCHEMA,
     errorCodes: [...STOP_WORKFLOW_ERROR_CODES],
     sideEffects: ['db'],
@@ -3607,6 +3616,68 @@ export function registerCoreOperations(): void {
       rest: direct(),
     },
     renderings: { internal: ['dispatch-tools.stop_workflow'] },
+  });
+  /**
+   * 2.1.198 — `get_run_overview` (record `get-run-overview`, M66 `vk0kul02`):
+   * the overview of a workflow run — its node instances with status and size,
+   * their results within a path scope, explicit truncation over the budget.
+   * Owning core: `runOverview` (`src/server/workflows/run-overview.ts`). Class
+   * `read` — a read of a workflow run is `read`, not `runs` (M43 `l3route0`) —
+   * so the tool of `workflow-tools` keeps M66's guarantee (`8icfbtzp`): every
+   * tool of that server has no record or a record of class `read`. Project
+   * scope, direct, effect `none`, idempotent, single-target. `internal` direct
+   * (`workflow-tools.get_run_overview`, the run from the step pin), `cli` direct
+   * (`c4s run-overview`), `rest` direct (`GET /api/workflow-runs/:id`, endpoint
+   * `get-api-workflow-runs-id`); `mcp` `n/a` with the record's reason, verbatim.
+   * `internal` also renders as `dispatch-tools.get_run_overview` (explicit
+   * `project` and run; its codes `WORKFLOW_RUN_NOT_DISPATCHED` and
+   * `PROJECT_NOT_READY`).
+   */
+  registerRow({
+    name: 'get_run_overview',
+    summary: GET_RUN_OVERVIEW_SUMMARY,
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: GET_RUN_OVERVIEW_INPUT_SCHEMA,
+    errorCodes: [...GET_RUN_OVERVIEW_ERROR_CODES],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: direct(),
+      cli: direct(),
+      mcp: na('konsument zewnętrzny nie czyta przebiegów workflow; człowiek czyta przegląd z terminala albo z aplikacji'),
+      rest: direct(),
+    },
+    renderings: { internal: ['workflow-tools.get_run_overview', 'dispatch-tools.get_run_overview'] },
+  });
+  /**
+   * 2.1.198 — `get_run_diff` (record `get-run-diff`, M66 `vk0kul02`): the
+   * change a workflow run brought to the commit repository, whole or for one
+   * node instance. Owning core: `runDiff` (`src/server/workflows/run-diff.ts`).
+   * Class `read`, project scope, direct, effect `none`, idempotent,
+   * single-target. `internal` direct (`workflow-tools.get_run_diff`, the run
+   * from the step pin), `cli` direct (`c4s run-diff`), `rest` direct
+   * (`GET /api/workflow-runs/:id/diff`, endpoint
+   * `get-api-workflow-runs-id-diff`); `mcp` `n/a` with the record's reason.
+   */
+  registerRow({
+    name: 'get_run_diff',
+    summary: GET_RUN_DIFF_SUMMARY,
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: GET_RUN_DIFF_INPUT_SCHEMA,
+    errorCodes: [...GET_RUN_DIFF_ERROR_CODES],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: direct(),
+      cli: direct(),
+      mcp: na('konsument zewnętrzny nie czyta przebiegów workflow; człowiek czyta różnicę z terminala albo z aplikacji'),
+      rest: direct(),
+    },
+    renderings: { internal: ['workflow-tools.get_run_diff'] },
   });
 
   registerCodeRootOperations();
@@ -3806,6 +3877,94 @@ function registerWorkflowDescriptionOperations(): void {
       rest: na('graf jest tylko do odczytu, a edycja opisu z interfejsu jest odłożona'),
     },
     renderings: { internal: [`${WFD.WORKFLOW_DESCRIPTION_TOOLS_SERVER}.update_workflow_description`] },
+  });
+
+  /**
+   * 2.1.198 (M70 `robuufo2`, `xcty4v13`, spec-operation `get-workflow-overview`)
+   * — the overview of the description: its shape without the node fields'
+   * values, with the hash and the rule errors assigned to nodes. Class `read`,
+   * project scope, direct, effect `none`, idempotent, single-target (the project
+   * has exactly one description), no code of its own (`n/d`), the rule
+   * `echo-free` excluded (it does not mutate). Rendered in `internal` alone
+   * (`workflow-description-tools`); `cli`, `mcp` and `rest` are `n/a` with the
+   * record's `powody`, verbatim. The tool's adapter is not implemented yet:
+   * `buildWorkflowDescriptionToolsServer` leaves the rendering out.
+   */
+  registerRow({
+    name: 'get_workflow_overview',
+    summary: WFD.GET_WORKFLOW_OVERVIEW_SUMMARY,
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: WFD.GET_WORKFLOW_OVERVIEW_INPUT_SCHEMA,
+    errorCodes: [...WFD.GET_WORKFLOW_OVERVIEW_ERROR_CODES],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: direct(),
+      cli: na('opis czyta człowiek na grafie, a agent narzędziem w wątku edytora workflowu'),
+      mcp: na('zewnętrzny harness nie pracuje z opisem workflowu w v1'),
+      rest: na('widok grafu czyta pełny opis trasą odczytu pełnego i rysuje cały graf'),
+    },
+    renderings: { internal: [`${WFD.WORKFLOW_DESCRIPTION_TOOLS_SERVER}.get_workflow_overview`] },
+  });
+
+  /**
+   * 2.1.198 (M70 `robuufo2`, `9lmguown`, spec-operation `get-workflow-nodes`) —
+   * the full content of the named nodes, with the file's hash. Class `read`,
+   * project scope, direct, effect `none`, idempotent, batch over a list of node
+   * ids; the rule `echo-free` excluded (it does not mutate). Rendered in
+   * `internal` alone; `cli`, `mcp` and `rest` are `n/a` with the record's
+   * `powody`, verbatim. The tool's adapter is not implemented yet.
+   */
+  registerRow({
+    name: 'get_workflow_nodes',
+    summary: WFD.GET_WORKFLOW_NODES_SUMMARY,
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: WFD.GET_WORKFLOW_NODES_INPUT_SCHEMA,
+    errorCodes: [...WFD.GET_WORKFLOW_NODES_ERROR_CODES],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: direct(),
+      cli: na('opis czyta człowiek na grafie, a agent narzędziem w wątku edytora workflowu'),
+      mcp: na('zewnętrzny harness nie pracuje z opisem workflowu w v1'),
+      rest: na('widok grafu czyta pełny opis trasą odczytu pełnego i rysuje cały graf'),
+    },
+    renderings: { internal: [`${WFD.WORKFLOW_DESCRIPTION_TOOLS_SERVER}.get_workflow_nodes`] },
+  });
+
+  /**
+   * 2.1.198 (M70 `robuufo2`, `xcty4v13`, `9lmguown`, spec-operation
+   * `edit-workflow-description`) — the point edit: a transactional batch of
+   * operations addressed by node id, field path, container and edge. Class
+   * `write`, project scope, agent-mediated, effect `file`, guard `expectedHash`
+   * required, batch, content literal (`set`, `addNode`) and differential
+   * (`textEdit`) — `literal+diff`. Idempotence is conditional: the batch is as
+   * idempotent as its operations (record `powody.idempotencja`). Rendered in
+   * `internal` alone; `cli`, `mcp` and `rest` are `n/a` with the record's
+   * `powody`, verbatim. The tool's adapter is not implemented yet.
+   */
+  registerRow({
+    name: 'edit_workflow_description',
+    summary: WFD.EDIT_WORKFLOW_DESCRIPTION_SUMMARY,
+    scope: 'project',
+    mediation: 'agent-mediated',
+    opClass: 'write',
+    inputSchema: WFD.EDIT_WORKFLOW_DESCRIPTION_INPUT_SCHEMA,
+    errorCodes: [...WFD.EDIT_WORKFLOW_DESCRIPTION_ERROR_CODES],
+    sideEffects: ['file'],
+    contentInput: 'literal+diff',
+    idempotent: 'conditional',
+    channels: {
+      internal: direct(),
+      cli: na('opis zmienia agent w wątku edytora workflowu, a nie człowiek w terminalu'),
+      mcp: na('zewnętrzny harness nie edytuje opisu workflowu w v1'),
+      rest: na('graf jest tylko do odczytu, a edycja opisu z interfejsu jest odłożona'),
+    },
+    renderings: { internal: [`${WFD.WORKFLOW_DESCRIPTION_TOOLS_SERVER}.edit_workflow_description`] },
   });
 }
 

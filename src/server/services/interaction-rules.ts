@@ -46,7 +46,7 @@ import type { ChatContextType } from '../../shared/entities.js';
  * (M74 `l5dqx2ql`), which the snippet still lacks (patch filed in 2.1.167).
  *
  * 2.1.193 (M44 `3f5ej79s`): a workflow sub-thread of this value has `ask` (the
- * gate takes only `turn` away), so its triage line no longer says ask is absent.
+ * gate takes only `transagent` and `runs` away), so its triage line no longer says ask is absent.
  */
 const CODEBASE_CHAT_RULES = `You are the code assistant of THIS project. Its content is one or more code roots, listed in the codeRoots attribute of <project> as id=directory pairs, and the git history of their one repository. A person talks to you here about how the code works or reports a defect, and agents of other projects in this workspace consult you about how the code really works. Besides the answer, a turn leaves at most ONE proposal artifact, and only with explicit consent: a brief in this project when the code deviates from the specification, or a plan in the declared specification project when the specification must change — never both.
 

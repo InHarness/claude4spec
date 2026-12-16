@@ -25,7 +25,7 @@
  *   built-in groups is exempt from the hard-sandbox requirement (M05), so a
  *   workflow sub-thread of this value runs on a host without bubblewrap or
  *   seatbelt.
- * - `Klasy operacji: read` — the only class; the step-pin gate (removing `turn`,
+ * - `Klasy operacji: read` — the only class; the step-pin gate (removing `transagent` and `runs`,
  *   M44 `3f5ej79s`) has nothing to take away. A workflow sub-thread of this value
  *   has no `ask`: the row has neither the class `peer` nor the server `c4s-tools`
  *   (2.1.193, M62 `m62ctxreg`).

@@ -106,6 +106,8 @@ export function toCliOverviewHint(hint: string): string {
 export const runOverviewCommand: CliCommandContribution = {
   name: 'run-overview',
   executionMode: 'server-delegating',
+  // 2.1.198 (M66 `vk0kul02`): the `cli` channel of the catalog operation `get_run_overview`.
+  operation: 'get_run_overview',
   output: {
     unit: 'one workflow run: its header and its node instances in execution order',
     fields: ['id', 'state', 'cursor', 'nodes', 'truncated', 'truncationHint'],

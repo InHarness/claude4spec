@@ -22,7 +22,7 @@ import { resolveHostToolRecord } from '../../../operations/host-tool-record.js';
  * the tools whose call would change something plan mode does not allow:
  *
  * - a host tool with a catalog record: class not `read` / `plan` / `peer` AND
- *   effects not `['none']`;
+ *   effects not `['none']` (2.1.198: `get_run` declares `db`, so it is listed);
  * - a host tool with no record: never;
  * - a plugin tool: effective class (`effectiveToolClass`) not `read` — an
  *   overlay envelope gives `write` whatever it declares.
@@ -145,11 +145,18 @@ describe('M48 — <claude4spec_plan_mode> "Do not call" by class and effects (2.
     expect(doNotCall(prompt)).toContain('update_brief');
   });
 
-  it('[ac:ac-m48-do-not-call-get-run-poza-lista] top-level chat thread: `get_run` (class `turn`, effects `none`) is not on the list', () => {
+  // 2.1.198: `get_run` declares `db` (it writes a derived index in the workspace database),
+  // so the retired `ac-m48-do-not-call-get-run-poza-lista` is replaced by its opposite.
+  it('[ac:ac-m48-do-not-call-get-run-na-liscie] a plan-mode turn with `run-tools` mounted: `get_run` (class `runs`, effects `db`) is on the "Do not call" list of <claude4spec_plan_mode>', () => {
     expect(RUN_TOOLS.tools.map((t) => t.name)).toContain('get_run');
-    expect(row('get_run').opClass).toBe('turn');
-    expect(row('get_run').sideEffects).toEqual(['none']);
-    expect(doNotCall(build('chat', TOP_CHAT_INVENTORY))).not.toContain('get_run');
+    expect(row('get_run').opClass).toBe('runs');
+    expect(row('get_run').sideEffects).toEqual(['db']);
+    expect(effectiveToolClass('get_run', { server: 'run-tools', channel: 'internal' })).toBe('runs');
+    const prompt = build('chat', TOP_CHAT_INVENTORY);
+    expect(prompt).toContain('<claude4spec_plan_mode>');
+    expect(doNotCall(prompt)).toContain('get_run');
+    // The same with only `run-tools` mounted.
+    expect(doNotCall(build('chat', [mounted('run-tools', RUN_TOOLS)]))).toContain('get_run');
   });
 
   it('`list_briefs` of `brief-tools` (effects `none`) is not on the list (2.1.151: no longer on transagent-tools)', () => {
@@ -169,32 +176,39 @@ describe('M48 — <claude4spec_plan_mode> "Do not call" by class and effects (2.
     expect(doNotCall(buildBlock(inventory))).not.toContain('list_briefs');
   });
 
-  it('[ac:ac-m48-do-not-call-run-remote-na-liscie] top-level chat thread: `run_remote` (class `turn`, effects `db`) is on the list', () => {
+  it('[ac:ac-m48-do-not-call-run-remote-na-liscie] a plan-mode turn with `run-tools` mounted: `run_remote` (class `runs`, effects `db`) is on the "Do not call" list of <claude4spec_plan_mode>', () => {
     expect(RUN_TOOLS.tools.map((t) => t.name)).toContain('run_remote');
-    expect(row('run_remote').opClass).toBe('turn');
+    expect(row('run_remote').opClass).toBe('runs');
     expect(row('run_remote').sideEffects).toEqual(['db']);
-    expect(doNotCall(build('chat', TOP_CHAT_INVENTORY))).toContain('run_remote');
+    // `runs` is not one of the exempt classes (`read`, `plan`, `peer`), and the effects are not `none`.
+    expect(effectiveToolClass('run_remote', { server: 'run-tools', channel: 'internal' })).toBe('runs');
+    const prompt = build('chat', TOP_CHAT_INVENTORY);
+    expect(prompt).toContain('<claude4spec_plan_mode>');
+    expect(doNotCall(prompt)).toContain('run_remote');
+    // The same with only `run-tools` mounted.
+    expect(doNotCall(build('chat', [mounted('run-tools', RUN_TOOLS)]))).toContain('run_remote');
   });
 
-  it('[ac:ac-m48-do-not-call-runtransagent-na-liscie] top-level chat thread: `runTransagent` is on the list from the `spawn_child_turn` record its declared renderings point at (class `turn`, effects `file`·`db`·`ui-notify`)', () => {
+  it('[ac:ac-m48-do-not-call-runtransagent-na-liscie] top-level chat thread: `runTransagent` is on the list from the `spawn_child_turn` record its declared renderings point at (class `transagent`, effects `file`·`db`·`ui-notify`)', () => {
     expect(TRANSAGENT_TOOLS.tools.map((t) => t.name)).toContain('runTransagent');
     // 2.1.83 — the record comes from the ONE definition the gate uses too.
     const record = resolveHostToolRecord('runTransagent', { server: 'transagent-tools', channel: 'internal' });
     expect(record?.name).toBe('spawn_child_turn');
-    expect(record?.opClass).toBe('turn');
+    expect(record?.opClass).toBe('transagent');
     expect(record?.sideEffects).toEqual(['file', 'db', 'ui-notify']);
-    expect(effectiveToolClass('runTransagent', { server: 'transagent-tools' })).toBe('turn');
+    expect(effectiveToolClass('runTransagent', { server: 'transagent-tools' })).toBe('transagent');
     // `runTransagent` has no row of its own name: it is the declared `internal`
     // rendering of `spawn_child_turn`, and that row carries its class and effects.
     expect(CATALOG.has('runTransagent')).toBe(false);
     const spawn = CATALOG.list().filter((op) => op.renderings?.internal?.includes('transagent-tools.runTransagent'));
     expect(spawn.map((op) => op.name)).toEqual(['spawn_child_turn']);
-    expect(spawn[0]!.opClass).toBe('turn');
+    expect(spawn[0]!.opClass).toBe('transagent');
     expect(spawn[0]!.sideEffects).not.toContain('none');
     const list = doNotCall(build('chat', TOP_CHAT_INVENTORY));
     expect(list).toContain('runTransagent');
-    // The whole top-level chat list: the two delegating tools and the cancel, nothing that only reads.
-    expect(list).toEqual(['cancel_run', 'runTransagent', 'run_remote']);
+    // The whole top-level chat list: the two delegating tools, the cancel and (2.1.198) `get_run`,
+    // which writes a derived index; nothing whose effects are `none`.
+    expect(list).toEqual(['cancel_run', 'get_run', 'runTransagent', 'run_remote']);
   });
 
   it('[ac:ac-m48-do-not-call-plugin-read-baza-poza-lista] a plugin tool from a base-layer envelope declaring `operationClass: \'read\'` is not on the list', () => {
@@ -224,7 +238,7 @@ describe('M48 — <claude4spec_plan_mode> "Do not call" by class and effects (2.
 });
 
 describe('the catalog — effects of operations that hand work on (2.1.82)', () => {
-  it('`none` never combines with another effect, and no operation of class `turn` that delegates (spawn_child_turn, run_turn, run_remote) or `ask` declares `none`', () => {
+  it('`none` never combines with another effect, and no operation of class `transagent` or `runs` that delegates (spawn_child_turn, run_turn, run_remote) or `ask` declares `none`', () => {
     for (const op of CATALOG.list()) {
       if (op.sideEffects.includes('none')) expect(op.sideEffects, op.name).toEqual(['none']);
     }

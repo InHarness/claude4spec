@@ -61,7 +61,7 @@ import type { OperationClass, OperationDeclaration } from './catalog.js';
  * `specSkillTools` (2.1.9) is declared rather than derived: whether a type may
  * write the project's skill packages is a row of the context-type registry, not
  * a consequence of it admitting writes. `transagentTools` (2.1.18) is declared
- * for the same reason: `patch` admits the `turn` class and still does not mount it.
+ * for the same reason: `patch` admits the `transagent` class and still does not mount it.
  *
  * 2.1.88 (M45 `iqiwak31`, M21 `m21ctxreg`): which servers of the plugin pool a
  * profile takes is NOT a member here any more. There is no fixed whitelist of
@@ -74,7 +74,7 @@ export interface McpServerSet {
   c4sTools: boolean;
   /**
    * 2.1.18 (M44 `3f5ej79s`, M23 `jbcb06l2`) — `transagent-tools` (`runTransagent`).
-   * DECLARED per profile, never derived from the `turn` class: only `chat` names
+   * DECLARED per profile, never derived from the `transagent` class: only `chat` names
    * it. `patch` admits every class `chat` does (its `mcp`-channel rendering
    * degenerates to `chat`) and still does not get it — a patch thread neither
    * orchestrates nor lists — and a new context type does not inherit it even by
@@ -86,7 +86,7 @@ export interface McpServerSet {
    * 2.1.64 (M44 `3f5ej79s`, M55 `7bo43wak`) — `run-tools` (`run_remote`,
    * `get_run`, `cancel_run`: ordering, reading and cancelling a Run on a runner
    * host). DECLARED per profile under the same rule as `transagentTools`: only
-   * `chat` names it — `patch` admits the `turn` class and still does not get it,
+   * `chat` names it — `patch` admits the `runs` class and still does not get it,
    * and a new context type does not inherit it, not even by declaring "the full
    * `chat` set". The per-thread half (`parent_thread_id IS NULL`) is applied by
    * the turn builder on top. Plan mode does not touch it: the plan-mode posture
@@ -116,7 +116,7 @@ export interface ProfileDefinition {
   readonly specSkillTools: boolean;
   /**
    * 2.1.18 (M44 `3f5ej79s`) — whether the turn mounts `transagent-tools`. Declared,
-   * not derived from the `turn` class (see `McpServerSet.transagentTools`): `chat`
+   * not derived from the `transagent` class (see `McpServerSet.transagentTools`): `chat`
    * only (2.1.151, M62 `m62ctxreg`: `code_reader` lost it). Orchestration belongs
    * to a top-level `chat` thread alone.
    */
@@ -130,13 +130,18 @@ export interface ProfileDefinition {
   readonly runTools: boolean;
 }
 
-const ALL_CLASSES: readonly OperationClass[] = ['read', 'write', 'brief', 'plan', 'turn', 'peer'];
+/**
+ * Every class of the host catalog, in the order of M43 `l3route0`. The single
+ * runtime copy of the {@link OperationClass} vocabulary: other lists of "all
+ * classes" derive from {@link KNOWN_OPERATION_CLASSES} rather than repeat it.
+ */
+const ALL_CLASSES: readonly OperationClass[] = ['read', 'write', 'plan', 'brief', 'transagent', 'runs', 'peer'];
 
 /**
  * `chat` and `patch` admit every class EXCEPT `brief`: the built-in chat agent
  * applies patches, it never files them, and brief authoring is its own context.
  */
-const CHAT_CLASSES: readonly OperationClass[] = ['read', 'write', 'plan', 'turn', 'peer'];
+const CHAT_CLASSES: readonly OperationClass[] = ALL_CLASSES.filter((c) => c !== 'brief');
 
 export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
   chat: {
@@ -165,7 +170,8 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
   // 2.1.176 (M44 `3f5ej79s`): `pages_reader` replaces the retired value `ask`.
   pages_reader: {
     // A consulted peer reads and may leave a plan. It cannot mutate the spec, and
-    // it cannot consult onward (`peer`) or delegate (`turn`) — the recursion
+    // it cannot consult onward (`peer`), delegate (`transagent`) or order Runs
+    // and workflow runs (`runs`) — the recursion
     // guard is a property of the profile, so no channel can route around it.
     // 2.1.78 (M44) — `read` here also admits the tools of base-layer plugin
     // servers DECLARED `operationClass: 'read'` (`get_range`, `get_overview`,

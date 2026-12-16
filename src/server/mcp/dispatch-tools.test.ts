@@ -257,19 +257,19 @@ describe('M66 dispatch-tools — the prompt (<workflow_dispatch>, <tooling>, pla
     expect(prompt(inventory)).toContain('  <mcp name="dispatch-tools">run_workflow, stop_workflow, get_run_overview</mcp>');
   });
 
-  it('[ac:ac-m48-do-not-call-dispatch-run-workflow-na-liscie] run_workflow (internal rendering of run_workflow, class turn, effects other than none) is on the plan-mode list', () => {
+  it('[ac:ac-m48-do-not-call-dispatch-run-workflow-na-liscie] run_workflow (internal rendering of run_workflow, class runs, effects other than none) is on the plan-mode list', () => {
     const record = resolveHostToolRecord('run_workflow', { server: DISPATCH_TOOLS_SERVER, channel: 'internal' });
     expect(record?.name).toBe('run_workflow');
-    expect(record?.opClass).toBe('turn');
+    expect(record?.opClass).toBe('runs');
     expect(record?.sideEffects).not.toContain('none');
     expect(CATALOG.require('run_workflow').renderings?.internal).toContain('dispatch-tools.run_workflow');
     expect(doNotCall(prompt(inventory, true))).toContain('run_workflow');
   });
 
-  it('[ac:ac-m48-do-not-call-dispatch-stop-workflow-na-liscie] stop_workflow (class turn, effects db) is on the plan-mode list', () => {
+  it('[ac:ac-m48-do-not-call-dispatch-stop-workflow-na-liscie] stop_workflow (class runs, effects db) is on the plan-mode list', () => {
     const record = resolveHostToolRecord('stop_workflow', { server: DISPATCH_TOOLS_SERVER, channel: 'internal' });
     expect(record?.name).toBe('stop_workflow');
-    expect(record?.opClass).toBe('turn');
+    expect(record?.opClass).toBe('runs');
     expect(record?.sideEffects).toEqual(['db']);
     expect(doNotCall(prompt(inventory, true))).toContain('stop_workflow');
   });

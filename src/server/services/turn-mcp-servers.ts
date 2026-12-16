@@ -17,8 +17,9 @@
  *   drops a server left with no tools. In a peer turn (2.1.96) those classes are
  *   first narrowed to their intersection with {`read`, `plan`, `brief`}
  *   ({@link turnOperationClasses}), so a write tool is cut whatever the row says.
- *   In a workflow sub-thread (`workflow_step_pin`) the gate takes `turn` away,
- *   and only `turn`: `peer` (`ask`) stays where the row has it (2.1.193).
+ *   In a workflow sub-thread (`workflow_step_pin`) the gate takes `transagent`
+ *   and `runs` away, and only those: `peer` (`ask`) stays where the row has it
+ *   (2.1.193).
  *
  * Pure: one function, one result, shared by the `<tooling>` inventory and by
  * every `adapter.execute`, so the set the model is told about and the set it is
@@ -69,7 +70,7 @@ export interface TurnMountContext {
   /**
    * M66 (`8icfbtzp`): the turn's thread has `workflow_step_pin` — a workflow
    * sub-thread. `workflow-tools` is mounted only then, and the profile gate
-   * takes the class `turn` away (M44 `3f5ej79s`). Absent = no pin.
+   * takes the classes `transagent` and `runs` away (M44 `3f5ej79s`). Absent = no pin.
    */
   workflowStep?: boolean;
 }

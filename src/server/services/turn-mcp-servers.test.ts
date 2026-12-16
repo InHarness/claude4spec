@@ -13,6 +13,7 @@ import {
   rowOperationClasses,
   turnOperationClasses,
   validateContextTypeRegistry,
+  WORKFLOW_STEP_WITHHELD_CLASSES,
 } from './context-types/registry.js';
 import { POOL, type ContextTypeRow } from './context-types/row.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../project-types/entries.js';
@@ -24,6 +25,7 @@ import {
   type TurnServerEntry,
 } from './turn-mcp-servers.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
+import { resolveHostToolRecord } from '../operations/host-tool-record.js';
 
 /**
  * M44 `317cwhlj` / `3f5ej79s` — the three steps of the turn argument, on the pure
@@ -113,8 +115,8 @@ function tools(entries: readonly TurnServerEntry[], name: string): string[] | un
 /**
  * 2.1.169 (M74 `t6h0l0p3`, M44 `3f5ej79s`, M66 `8icfbtzp`) — a workflow node working
  * in `codebase_chat`: the row names `workflow-tools`, mounted only in a thread with
- * `workflow_step_pin`; there the profile gate takes `turn` away. 2.1.193: only
- * `turn` — `peer` stays where the row has it, so `c4s-tools` keeps `ask`.
+ * `workflow_step_pin`; there the profile gate takes `transagent` and `runs` away
+ * (2.1.198). `peer` stays where the row has it, so `c4s-tools` keeps `ask`.
  */
 describe('codebase_chat as the value of a workflow node (M74 2.1.169)', () => {
   const row = CONTEXT_TYPE_REGISTRY.codebase_chat;
@@ -156,15 +158,65 @@ describe('codebase_chat as the value of a workflow node (M74 2.1.169)', () => {
     expect(turnOperationClasses(codeReader, { workflowStep: true }).has('peer')).toBe(false);
   });
 
-  it('[section:3f5ej79s] in a workflow sub-thread the gate takes only turn away, in every value', () => {
+  /**
+   * 2.1.198 (M44 `3f5ej79s`) — a `chat` workflow sub-thread: the real tool names of
+   * `transagent-tools` and `run-tools` as the fixtures, so the gate classifies them
+   * by their catalog records (`spawn_child_turn` → `transagent`, `run_remote` →
+   * `runs`). Checked twice: as the sub-thread really is (parent set — the owners'
+   * strip also applies) and with the pin alone (no parent), where only the gate
+   * can take the tool away.
+   */
+  const chatWorkflowHandlers = {
+    ...handlers,
+    'transagent-tools': () => server('transagent-tools', ['list_plans', 'runTransagent']),
+    'run-tools': () => server('run-tools', ['run_remote', 'get_run', 'cancel_run']),
+  };
+  const allTools = (out: readonly TurnServerEntry[]) => out.flatMap((e) => (e.server.tools ?? []).map((t) => t.name));
+
+  it('[ac:ac-m44-podwatek-workflow-chat-bez-klasy-transagent] a chat workflow sub-thread has no transagent-class tool (runTransagent) in its turn', () => {
     const chat = CONTEXT_TYPE_REGISTRY.chat;
+    // Outside a workflow sub-thread the chat turn has it.
+    expect(allTools(assemble(chat, { handlers: chatWorkflowHandlers }).out)).toContain('runTransagent');
+    const sub = assemble(chat, { parent: 'run-thread', workflowStep: true, handlers: chatWorkflowHandlers }).out;
+    expect(allTools(sub)).not.toContain('runTransagent');
+    // The gate alone takes it away, without the parent strip of the server's owner.
+    const pinOnly = assemble(chat, { workflowStep: true, handlers: chatWorkflowHandlers }).out;
+    expect(allTools(pinOnly)).not.toContain('runTransagent');
+    expect(turnOperationClasses(chat, { workflowStep: true }).has('transagent')).toBe(false);
+  });
+
+  it('[ac:ac-m44-podwatek-workflow-chat-bez-klasy-runs] a chat workflow sub-thread has no runs-class tool (run_remote) in its turn', () => {
+    const chat = CONTEXT_TYPE_REGISTRY.chat;
+    expect(allTools(assemble(chat, { handlers: chatWorkflowHandlers }).out)).toContain('run_remote');
+    const sub = assemble(chat, { parent: 'run-thread', workflowStep: true, handlers: chatWorkflowHandlers }).out;
+    expect(allTools(sub)).not.toContain('run_remote');
+    const pinOnly = assemble(chat, { workflowStep: true, handlers: chatWorkflowHandlers }).out;
+    expect(allTools(pinOnly)).not.toContain('run_remote');
+    // Every tool of run-tools is of class `runs`, so the gate drops the server.
+    expect(names(pinOnly)).not.toContain('run-tools');
+    expect(turnOperationClasses(chat, { workflowStep: true }).has('runs')).toBe(false);
+  });
+
+  it('[section:3f5ej79s] [section:t6h0l0p3] a codebase_chat workflow sub-thread keeps c4s-tools.ask (peer is not withheld)', () => {
+    expect(WORKFLOW_STEP_WITHHELD_CLASSES).not.toContain('peer');
+    expect(row.servers).toContain('c4s-tools');
+    expect(turnOperationClasses(row, { workflowStep: true }).has('peer')).toBe(true);
+    expect(tools(subThread(), 'c4s-tools')).toEqual(['ask']);
+  });
+
+  it('[section:3f5ej79s] in a workflow sub-thread the gate takes only transagent and runs away, in every value', () => {
+    expect([...WORKFLOW_STEP_WITHHELD_CLASSES].sort()).toEqual(['runs', 'transagent']);
+    const chat = CONTEXT_TYPE_REGISTRY.chat;
+    expect(turnOperationClasses(chat).has('transagent')).toBe(true);
+    expect(turnOperationClasses(chat).has('runs')).toBe(true);
     const classes = turnOperationClasses(chat, { workflowStep: true });
-    expect(classes.has('turn')).toBe(false);
+    expect(classes.has('transagent')).toBe(false);
+    expect(classes.has('runs')).toBe(false);
     expect(classes.has('peer')).toBe(true);
     expect([...classes].sort()).toEqual(['brief', 'peer', 'plan', 'read', 'write']);
     for (const row of CONTEXT_TYPE_ROWS) {
       const withPin = turnOperationClasses(row, { workflowStep: true });
-      const without = new Set([...turnOperationClasses(row)].filter((c) => c !== 'turn'));
+      const without = new Set([...turnOperationClasses(row)].filter((c) => c !== 'transagent' && c !== 'runs'));
       expect([...withPin].sort(), row.value).toEqual([...without].sort());
     }
   });
@@ -192,6 +244,27 @@ describe('workflow-tools from the pin, in every value (M66 2.1.176)', () => {
     for (const row of CONTEXT_TYPE_ROWS) {
       expect(turnServerNames(row, { parentThreadId: 'p', workflowStep: true }).has('workflow-tools'), row.value).toBe(true);
       expect(turnServerNames(row, { parentThreadId: null }).has('workflow-tools'), row.value).toBe(false);
+    }
+  });
+
+  /**
+   * 2.1.198 (M66 `vk0kul02`, `8icfbtzp`): `get_run_overview` and `get_run_diff`
+   * resolve to their catalog rows of class `read`; every row admits `read` and
+   * the sub-thread withholds only `transagent` and `runs`, so both tools stay —
+   * also in the narrowest rows, `code_reader` and `brief_implementation`.
+   */
+  it('[ac:ac-m66-podwatek-workflow-ma-get-run-overview] a workflow sub-thread of every registry value has get_run_overview and get_run_diff of workflow-tools', () => {
+    for (const tool of ['get_run_overview', 'get_run_diff']) {
+      expect(resolveHostToolRecord(tool, { server: 'workflow-tools' })?.opClass, tool).toBe('read');
+    }
+    for (const tool of ['get_my_step', 'validate_result', 'submit_result', 'get_run_input']) {
+      expect(resolveHostToolRecord(tool, { server: 'workflow-tools' }), tool).toBeUndefined();
+    }
+    const values = CONTEXT_TYPE_ROWS.map((r) => r.value);
+    expect(values).toEqual(expect.arrayContaining(['code_reader', 'brief_implementation']));
+    for (const row of CONTEXT_TYPE_ROWS) {
+      const out = assemble(row, { parent: 'run-thread', workflowStep: true, handlers: engine }).out;
+      expect(tools(out, 'workflow-tools'), row.value).toEqual(expect.arrayContaining(['get_run_overview', 'get_run_diff']));
     }
   });
 });

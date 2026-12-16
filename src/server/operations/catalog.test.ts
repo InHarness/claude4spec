@@ -453,7 +453,7 @@ describe('context profiles', () => {
       specSkillTools: true,
     });
     // 2.1.18 (M44 `3f5ej79s`): `patch` is `chat`'s set WITHOUT transagent-tools —
-    // declared per profile, so admitting the `turn` class does not mount it.
+    // declared per profile, so admitting the `transagent` class does not mount it.
     // 2.1.64 (M44 `3f5ej79s`): and without run-tools, under the same declared rule.
     expect(mcpServerSetForProfile('patch')).toEqual({
       ...mcpServerSetForProfile('chat'),
@@ -533,7 +533,7 @@ describe('the profile gate', () => {
     // `runTransagent` is the TOOL name, and stays without a row of its own name on
     // purpose: the OPERATION it renders is `spawn_child_turn` (2.1.26 — its
     // `renderings`). Since 2.1.83 that rendering IS its record in the gate, so it
-    // is no longer an undeclared pass-through: `turn`, which `codebase_chat` withholds
+    // is no longer an undeclared pass-through: `transagent`, which `codebase_chat` withholds
     // (and `codebase_chat` never mounts `transagent-tools` anyway).
     expect(CATALOG.has('runTransagent')).toBe(false);
     expect(toolAdmittedByProfile('codebase_chat', 'runTransagent', { server: 'transagent-tools' })).toBe(false);
@@ -550,7 +550,7 @@ describe('the profile gate', () => {
      * recorded as the rendering of `spawn_child_turn`, the `via` target.
      */
     const row = CATALOG.require('run_turn');
-    expect(row.opClass).toBe('turn');
+    expect(row.opClass).toBe('transagent');
     expect(row.idempotent).toBe(false);
     expect(row.channels.mcp.kind).toBe('na');
     expect(CATALOG.require('spawn_child_turn').renderings).toEqual({ internal: ['transagent-tools.runTransagent'] });
@@ -1629,7 +1629,7 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
     expect(new Set(op.errorCodes).size).toBe(op.errorCodes.length);
     expect([...op.errorCodes].sort()).toEqual(['THREAD_NOT_FOUND', 'VALIDATION', 'WORKFLOW_THREAD_NO_TURN']);
     expect(op.renderings ?? {}).toEqual({});
-    expect(op.opClass).toBe('turn');
+    expect(op.opClass).toBe('transagent');
     expect(Object.keys(op.inputSchema).sort()).toEqual(['requestId', 'threadId']);
     expect(optional('abort_turn', 'threadId')).toBe(true);
     expect(optional('abort_turn', 'requestId')).toBe(true);
@@ -1877,6 +1877,21 @@ describe("the catalogue against the window's 80 records", () => {
    * at a tool.
    */
   const RECORD_DIRECT_WITHOUT_TOOL: string[] = [];
+  /**
+   * 2.1.198 (M70 `robuufo2`) — the renderings the catalog declares before their
+   * tool lands: the rows of the partial read and the point edit name their
+   * `workflow-description-tools` tools as the records do, but the server has no
+   * adapter for them yet and leaves them out. Each must still be absent from its
+   * server, so the entry goes away with the adapter that brings the tool.
+   * `dispatch-tools.get_run_overview`, the other rendering the 2.1.198 records
+   * name before this unit, is not pending: `src/server/mcp/dispatch-tools.ts`
+   * registers it, so the check holds it like any landed tool.
+   */
+  const RENDERINGS_WITHOUT_ADAPTER: readonly string[] = [
+    'workflow-description-tools.get_workflow_overview',
+    'workflow-description-tools.get_workflow_nodes',
+    'workflow-description-tools.edit_workflow_description',
+  ];
 
   /** Source files whose tool registrations make up each server a rendering may name. */
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -1894,8 +1909,10 @@ describe("the catalogue against the window's 80 records", () => {
     'spec-skill-tools': ['src/server/mcp/spec-skill-tools.ts'],
     'workspace-tools': ['src/server/mcp/workspace-tools.ts'],
     'run-tools': ['src/server/mcp/run-tools.ts'],
-    // 2.1.193 (M66 `vk0kul02`): `run_workflow`, `stop_workflow`.
+    // 2.1.193 (M66 `vk0kul02`): `run_workflow`, `stop_workflow`; 2.1.198: `get_run_overview`.
     'dispatch-tools': ['src/server/mcp/dispatch-tools.ts'],
+    // 2.1.198 (M66 `vk0kul02`): `get_run_overview`, `get_run_diff`.
+    'workflow-tools': ['src/server/mcp/workflow-tools.ts'],
     // 2.1.134 (M65 `g6kq8zug`): the code writes, `create_patch` and `mark_brief_implemented`.
     'implementation-tools': ['src/server/mcp/implementation-tools.ts'],
     // The server name is a constant of the schema module (`CODE_TOOLS_SERVER`).
@@ -1942,9 +1959,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 109 records has its row (2.1.149: list_workflow_node_types; 2.1.129: list_workflow_templates, import_workflow_template; 2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs; 2.1.129: get_workflow_description, list_workflows, update_workflow_description; 2.1.134: write_code_file, smart_replace, move_code_file, delete_code_file), and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(109);
-    expect(byName.size).toBe(109);
+  it('every one of the 114 records has its row (2.1.198: get_run_overview, get_run_diff, get_workflow_overview, get_workflow_nodes, edit_workflow_description; 2.1.149: list_workflow_node_types; 2.1.129: list_workflow_templates, import_workflow_template; 2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs; 2.1.129: get_workflow_description, list_workflows, update_workflow_description; 2.1.134: write_code_file, smart_replace, move_code_file, delete_code_file), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(114);
+    expect(byName.size).toBe(114);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))
@@ -1954,11 +1971,13 @@ describe("the catalogue against the window's 80 records", () => {
     for (const name of withoutRecord) expect(CATALOG.require(name).contributedBy, name).toBe('plugin');
   });
 
-  it('every row answers for its record: scope, mediation, the four channel values (a via / n/a with the record\'s reason), effects, idempotence, error codes once each', () => {
+  it('every row answers for its record: scope, mediation, class, the four channel values (a via / n/a with the record\'s reason), effects, idempotence, error codes once each', () => {
     for (const record of SPEC_OPERATION_RECORDS) {
       const op = CATALOG.require(record.nazwa);
       expect(op.scope, record.nazwa).toBe(record.zasieg);
       expect(op.mediation, record.nazwa).toBe(record.mediacja);
+      // 2.1.198 (L3 `g8adono9`, M43 `l3route0`): the class is the record's `klasa`.
+      expect(op.opClass, `${record.nazwa} class`).toBe(record.klasa);
       for (const channel of CHANNELS) {
         const cell = op.channels[channel];
         expect(RECORD_CHANNEL[cell.kind], `${record.nazwa}.${channel}`).toBe(record[channel]);
@@ -2196,8 +2215,11 @@ describe("the catalogue against the window's 80 records", () => {
         } else {
           expect(named, `${op.name}.${channel} is not direct but names a rendering`).toEqual([]);
         }
-        // Every named rendering is a tool its server registers.
-        for (const rendering of named) expect(toolExists(rendering), rendering).toBe(true);
+        // Every named rendering is a tool its server registers — but the ones
+        // whose adapter has not landed yet, which the server must not carry.
+        for (const rendering of named) {
+          expect(toolExists(rendering), rendering).toBe(!RENDERINGS_WITHOUT_ADAPTER.includes(rendering));
+        }
       }
     }
     // The only direct cells without a tool are the records' own (see RECORD_DIRECT_WITHOUT_TOOL).
@@ -2594,12 +2616,12 @@ describe('the 2.1.97 reject_shadow row', () => {
 describe('Run on a runner host — the third form of a turn (2.1.64)', () => {
   registerCoreOperations();
 
-  it('[section:l3admit0] the catalog has the three turn forms as rows of class `turn`: run_turn (child), ask (peer) and run_remote (Run on a runner host), with get_run and cancel_run', () => {
-    expect(CATALOG.require('run_turn').opClass).toBe('turn');
+  it('[section:l3admit0] the catalog has the three turn forms as rows: run_turn (child, class `transagent`), ask (peer, class `peer`) and run_remote (Run on a runner host, class `runs`), with get_run and cancel_run (class `runs`)', () => {
+    expect(CATALOG.require('run_turn').opClass).toBe('transagent');
     expect(CATALOG.require('ask').opClass).toBe('peer');
     for (const name of ['run_remote', 'get_run', 'cancel_run']) {
       const row = CATALOG.require(name);
-      expect(row.opClass).toBe('turn');
+      expect(row.opClass).toBe('runs');
       // A Run reads the workspace composition (scope `workspace`); its write scope is the Run's project (2.1.106, M43 `l3admit0`).
       expect(row.scope).toBe('workspace');
       // Ordered from inside a turn: the internal channel, rendered on run-tools.
@@ -2630,9 +2652,9 @@ describe('Run on a runner host — the third form of a turn (2.1.64)', () => {
       expect(PROFILES[p].runTools).toBe(false);
       expect(mcpServerSetForProfile(p).runTools).toBe(false);
     }
-    // `patch` admits the `turn` class of the three run rows and still does not mount the server.
+    // `patch` admits the `runs` class of the three run rows and still does not mount the server.
     expect(profileAdmits('patch', CATALOG.require('run_remote'))).toBe(true);
-    // The profile gate lets the three tools through in `chat` (class `turn`), so the mount alone decides.
+    // The profile gate lets the three tools through in `chat` (class `runs`), so the mount alone decides.
     for (const name of ['run_remote', 'get_run', 'cancel_run']) {
       expect(toolAdmittedByProfile('chat', name)).toBe(true);
     }
@@ -2672,7 +2694,7 @@ describe('Run on a runner host — the third form of a turn (2.1.64)', () => {
 /**
  * 2.1.114 (M43 `l3admit0`, M66 `vk0kul02`) — a workflow run is the fourth form
  * of an agent turn ordered as an operation: its start and its stop are catalog
- * rows of class `turn`, shared by every workflow.
+ * rows of class `runs`, shared by every workflow.
  */
 describe('workflow run — the fourth form of a turn (2.1.114)', () => {
   registerCoreOperations();
@@ -2681,9 +2703,9 @@ describe('workflow run — the fourth form of a turn (2.1.114)', () => {
     return [c.internal.kind, c.cli.kind, c.mcp.kind, c.rest.kind].map((k) => ({ direct: 'D', via: 'V', na: 'N' })[k]).join('/');
   };
 
-  it('[section:l3admit0] [entity:run-workflow] run_workflow: project, agent-mediated, class turn, cli and rest direct, internal and mcp n/a with the record\'s reasons, effects file·db·ui-notify, not idempotent, the record\'s nine codes', () => {
+  it('[section:l3admit0] [entity:run-workflow] run_workflow: project, agent-mediated, class runs, cli and rest direct, internal and mcp n/a with the record\'s reasons, effects file·db·ui-notify, not idempotent, the record\'s nine codes', () => {
     const op = CATALOG.require('run_workflow');
-    expect(op.opClass).toBe('turn');
+    expect(op.opClass).toBe('runs');
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('agent-mediated');
     // 2.1.193 (M66 `vk0kul02`): `internal` direct — `dispatch-tools.run_workflow`.
@@ -2714,9 +2736,9 @@ describe('workflow run — the fourth form of a turn (2.1.114)', () => {
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }]);
   });
 
-  it('[section:l3admit0] [entity:stop-workflow] stop_workflow: project, direct, class turn, cli and rest direct, internal direct (dispatch-tools.stop_workflow), mcp n/a, effect db, idempotent, codes WORKFLOW_RUN_NOT_FOUND and WORKFLOW_RUN_NOT_DISPATCHED', () => {
+  it('[section:l3admit0] [entity:stop-workflow] stop_workflow: project, direct, class runs, cli and rest direct, internal direct (dispatch-tools.stop_workflow), mcp n/a, effect db, idempotent, codes WORKFLOW_RUN_NOT_FOUND and WORKFLOW_RUN_NOT_DISPATCHED', () => {
     const op = CATALOG.require('stop_workflow');
-    expect(op.opClass).toBe('turn');
+    expect(op.opClass).toBe('runs');
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('direct');
     expect(op.channels.internal).toEqual(direct());

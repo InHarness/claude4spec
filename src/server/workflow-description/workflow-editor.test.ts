@@ -373,8 +373,55 @@ describe('M70 — update_workflow_description (2.1.129)', () => {
     expect(op.channels.internal.kind).toBe('direct');
     for (const ch of ['cli', 'mcp', 'rest'] as const) expect(op.channels[ch].kind).toBe('na');
     expect(op.renderings).toEqual({ internal: ['workflow-description-tools.update_workflow_description'] });
-    expect(workflowDescriptionToolsOperations().map((o) => o.tool)).toEqual(['get_workflow_description', 'update_workflow_description']);
+    // 2.1.198: the partial read and the point edit render on the same server, in catalog order.
+    expect(workflowDescriptionToolsOperations().map((o) => o.tool)).toEqual([
+      'get_workflow_description',
+      'update_workflow_description',
+      'get_workflow_overview',
+      'get_workflow_nodes',
+      'edit_workflow_description',
+    ]);
     expect(STATUS_FOR_CODE[WORKFLOW_DESCRIPTION_CONFLICT]).toBe(409);
+  });
+
+  it('[entity:get-workflow-overview] [entity:get-workflow-nodes] [entity:edit-workflow-description] the catalog rows of the partial read and the point edit (2.1.198): internal on workflow-description-tools only, and the server leaves them out until their adapters land', () => {
+    const overview = CATALOG.require('get_workflow_overview');
+    expect([overview.opClass, overview.scope, overview.mediation, overview.idempotent]).toEqual(['read', 'project', 'direct', true]);
+    expect(overview.sideEffects).toEqual(['none']);
+    expect(Object.keys(overview.inputSchema)).toEqual([]);
+    expect(overview.errorCodes).toEqual([]);
+
+    const nodes = CATALOG.require('get_workflow_nodes');
+    expect([nodes.opClass, nodes.scope, nodes.mediation, nodes.idempotent]).toEqual(['read', 'project', 'direct', true]);
+    expect(Object.keys(nodes.inputSchema)).toEqual(['ids']);
+    expect(nodes.errorCodes).toEqual(['INVALID_ARGUMENT', WORKFLOW_DESCRIPTION_NOT_JSON, 'WORKFLOW_NODE_NOT_FOUND']);
+
+    const edit = CATALOG.require('edit_workflow_description');
+    expect([edit.opClass, edit.scope, edit.mediation, edit.idempotent]).toEqual(['write', 'project', 'agent-mediated', 'conditional']);
+    expect(edit.sideEffects).toEqual(['file']);
+    expect(edit.contentInput).toBe('literal+diff');
+    expect(Object.keys(edit.inputSchema).sort()).toEqual(['expectedHash', 'operations']);
+    expect(edit.errorCodes).toEqual([
+      WORKFLOW_DESCRIPTION_CONFLICT,
+      WORKFLOW_DESCRIPTION_NOT_JSON,
+      'INVALID_ARGUMENT',
+      'WORKFLOW_EDIT_TARGET_NOT_FOUND',
+      'WORKFLOW_EDIT_NODE_EXISTS',
+      'WORKFLOW_EDIT_EDGE_EXISTS',
+      'WORKFLOW_EDIT_MATCH_MISMATCH',
+    ]);
+
+    for (const op of [overview, nodes, edit]) {
+      expect(op.channels.internal.kind, op.name).toBe('direct');
+      for (const ch of ['cli', 'mcp', 'rest'] as const) expect(op.channels[ch].kind, `${op.name}.${ch}`).toBe('na');
+      expect(op.renderings, op.name).toEqual({ internal: [`workflow-description-tools.${op.name}`] });
+    }
+    const server = buildWorkflowDescriptionToolsServer({
+      reader: workflowDescriptionReader(cwd, root),
+      writer: workflowDescriptionWriter(cwd, root),
+      projectId: 'p',
+    });
+    expect(server.tools.map((t) => t.name)).toEqual(['get_workflow_description', 'update_workflow_description']);
   });
 
   it('[ac:ac-update-workflow-description-zapisuje] saves a description that breaks a registry rule and answers its errors', async () => {

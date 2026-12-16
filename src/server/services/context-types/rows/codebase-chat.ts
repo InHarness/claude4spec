@@ -17,7 +17,7 @@
  *   child threads. 2.1.169: `workflow-tools` is, for the workflow nodes working in
  *   this value; its mount condition (a thread with `workflow_step_pin`) is its
  *   owner's (M66 `8icfbtzp`). In such a sub-thread the profile gate takes away
- *   `turn` only (M44 `3f5ej79s`, 2.1.193), so `c4s-tools` keeps `ask` there — the
+ *   `transagent` and `runs` only (M44 `3f5ej79s`, 2.1.193), so `c4s-tools` keeps `ask` there — the
  *   row has the class `peer` and the server `c4s-tools` — and background tasks
  *   are off as in every child thread.
  * - `Postura: niedostępna` — the agent changes no code; the brief and the plan

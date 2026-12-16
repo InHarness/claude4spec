@@ -345,9 +345,9 @@ const PLAN_MODE_TOOL_POLICY = PLAN_MODE_TOOL_POLICY_OR_NULL;
  *
  * 2.1.82 (M48) — the list names only the tools whose CALL would change
  * something plan mode does not allow. The profile gate asks a different
- * question (is the tool in the turn at all) and picks by class; the `brief` and
- * `turn` classes group writing operations with reading ones (`get_brief`,
- * `get_run`, `list_threads`), so the class alone over-lists. Both questions are
+ * question (is the tool in the turn at all) and picks by class; the `brief`,
+ * `transagent` and `runs` classes group writing operations with reading ones
+ * (`get_brief`, `list_threads`), so the class alone over-lists. Both questions are
  * answered from one source — the host catalog record (`opClass` +
  * `sideEffects`), and for a plugin its `operationClass` declaration; no list of
  * tool names lives here.
@@ -366,7 +366,8 @@ const PLAN_MODE_TOOL_POLICY = PLAN_MODE_TOOL_POLICY_OR_NULL;
  * catalog does not know the effects of a plugin's operations. An operation that
  * hands work to another executor (a turn, a child thread, a Run, a peer)
  * declares that trace in its effects and is never `['none']`, which is what
- * keeps `runTransagent` / `run_remote` on the list despite their `turn` class.
+ * keeps `runTransagent` / `run_remote` on the list despite their `transagent` /
+ * `runs` class.
  */
 const PLAN_MODE_EXEMPT_HOST_CLASSES: ReadonlySet<string> = new Set(['read', 'plan', 'peer']);
 
@@ -402,7 +403,7 @@ function planModeMutatingTools(inventory: readonly McpInventoryEntry[]): string[
        * 2.1.83 (M44) — the effects come from the record found by the ONE
        * definition the gate classified by (`resolveHostToolRecord`: by name,
        * else by a declared `internal` rendering): `transagent-tools.runTransagent`,
-       * with no row of its own name, is listed from `spawn_child_turn` (`turn`,
+       * with no row of its own name, is listed from `spawn_child_turn` (`transagent`,
        * effects `file`·`db`·`ui-notify`).
        */
       const record = resolveHostToolRecord(tool, { server: server.name, channel: 'internal' })!;

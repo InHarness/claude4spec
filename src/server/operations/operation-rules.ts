@@ -64,6 +64,10 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
   get_workflow_description: [{ id: 'echo-free', exclusion: 'nie mutuje' }],
   // 2.1.129 (M70 `robuufo2`) — the write of the workflow description.
   update_workflow_description: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'destructive-declared' }, { id: 'operation-only-write' }],
+  // 2.1.198 (M70 `robuufo2`) — the partial read and the point edit of the workflow description.
+  get_workflow_overview: [{ id: 'echo-free', exclusion: 'nie mutuje' }],
+  get_workflow_nodes: [{ id: 'echo-free', exclusion: 'nie mutuje' }],
+  edit_workflow_description: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'destructive-declared' }, { id: 'operation-only-write' }],
   // 2.1.129 (M66 `j50xaclv`) — the list of the workspace's workflows.
   list_workflows: [{ id: 'echo-free' }, { id: 'explicit-addressing' }],
   // 2.1.129 (M69 `30fesxaa`) — the workflow template catalog and the import.
@@ -167,6 +171,25 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
   // `dispatch-tools` takes `project` — the dispatch variant of `project-addressing`.
   run_workflow: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }],
   stop_workflow: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }],
+  // 2.1.198 (M66 `vk0kul02`) — the two reads of a workflow run, class `read`.
+  get_run_overview: [
+    { id: 'error-code-once' },
+    { id: 'echo-free' },
+    {
+      id: 'explicit-addressing',
+      exclusion:
+        'narzędzie workflow-tools bierze przebieg z przypięcia kroku wątku, bo agent kontekstowy węzła pracuje dokładnie w jednym przebiegu; narzędzie dispatch-tools adresuje przebieg jawnie',
+    },
+    { id: 'project-addressing' },
+  ],
+  get_run_diff: [
+    { id: 'error-code-once' },
+    { id: 'echo-free' },
+    {
+      id: 'explicit-addressing',
+      exclusion: 'kanał internal bierze przebieg z przypięcia kroku wątku, bo agent kontekstowy węzła pracuje dokładnie w jednym przebiegu',
+    },
+  ],
   run_turn: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
   search_entities: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'project-addressing' }],
   search_link_targets: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],

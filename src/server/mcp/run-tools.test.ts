@@ -697,8 +697,8 @@ const READ_ROW = (nazwa: 'get_run' | 'cancel_run', tool: string, rest: string | 
     mcp: { kind: 'na', reason: CHANNEL_REASONS[nazwa].mcp },
     rest: rest === null ? { kind: 'direct' } : { kind: 'na', reason: rest },
   },
-  // 2.1.82 — get_run declares `none` (`brak`) (rebuilding the derived registry row is no state change); cancel_run keeps `db`.
-  efekty: nazwa === 'get_run' ? ['none'] : ['db'],
+  // 2.1.198 — both declare `db`: get_run writes a derived index in the workspace database (the registry row, the final state).
+  efekty: ['db'],
   // 2.1.116 (M55 `92k7635u`): the two-phase cancel is `warunkowa`.
   idempotencja: nazwa === 'get_run' ? true : 'conditional',
   opisTresci: undefined,
@@ -720,7 +720,7 @@ const READ_ROW = (nazwa: 'get_run' | 'cancel_run', tool: string, rest: string | 
 });
 
 describe('the catalog rows get_run and cancel_run (spec-operations get-run, cancel-run)', () => {
-  it('[entity:get-run] get_run: workspace, direct, internal direct rendered by run-tools.get_run, cli/mcp/rest n/a with the record\'s reasons, effect none (2.1.82), idempotent, the record\'s 9 codes (2.1.116: RUN_RECORD_UNREADABLE), rules error-code-once/echo-free/explicit-addressing', () => {
+  it('[entity:get-run] get_run: workspace, direct, internal direct rendered by run-tools.get_run, cli/mcp/rest n/a with the record\'s reasons, effect db (2.1.198), idempotent, the record\'s 9 codes (2.1.116: RUN_RECORD_UNREADABLE), rules error-code-once/echo-free/explicit-addressing', () => {
     const op = expectOperationMatchesRecord(
       READ_ROW(
         'get_run',
@@ -816,7 +816,7 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
     // The row's input is the tool's wire contract.
     expect(Object.keys(op.inputSchema).sort()).toEqual(RUN_TOOL_RECORDS['run-tools-run-remote']!.params.map((p) => p.name).sort());
-    expect(CATALOG.require('run_remote').opClass).toBe('turn');
+    expect(CATALOG.require('run_remote').opClass).toBe('runs');
   });
 });
 

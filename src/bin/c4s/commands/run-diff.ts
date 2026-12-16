@@ -43,6 +43,8 @@ export async function runRunDiff(args: ParsedArgs): Promise<void> {
 export const runDiffCommand: CliCommandContribution = {
   name: 'run-diff',
   executionMode: 'server-delegating',
+  // 2.1.198 (M66 `vk0kul02`): the `cli` channel of the catalog operation `get_run_diff`.
+  operation: 'get_run_diff',
   output: {
     unit: 'the diff of one workflow run, or of its instances in scope',
     fields: ['diff', 'files', 'truncated', 'nextPath'],

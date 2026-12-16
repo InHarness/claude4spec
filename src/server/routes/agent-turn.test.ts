@@ -6253,7 +6253,8 @@ describe('runAgentTurn — plugin tool classes in a pages_reader thread (2.1.78)
 /**
  * 2.1.83 (M44) — the profiles' tool inventory, pinned. The brief that unified
  * the host-tool record lookup (gate and plan-mode list find a host tool's record
- * by name, then by declared rendering) gave `runTransagent` (`turn`) and
+ * by name, then by declared rendering) gave `runTransagent` (`turn`; 2.1.198:
+ * `transagent`) and
  * `entity-tools.describe_entity_type` (`read`) a class in the gate where they
  * had none. That must not change any profile's SET of tools: this snapshot was
  * recorded on the code before the change and must hold after it. A diff here is

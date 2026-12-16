@@ -94,3 +94,64 @@ export const RUN_WORKFLOW_ERROR_CODES = [
 
 /** The codes of `stop_workflow`, as its record lists them (2.1.193: and the agent channel's refusal). */
 export const STOP_WORKFLOW_ERROR_CODES = ['WORKFLOW_RUN_NOT_FOUND', 'WORKFLOW_RUN_NOT_DISPATCHED'] as const;
+
+/**
+ * 2.1.198 (M66 `vk0kul02`) — the two reads of a workflow run, records
+ * `get-run-overview` and `get-run-diff`, class `read`. Their summaries are the
+ * records' `podsumowanie`, verbatim.
+ */
+export const GET_RUN_OVERVIEW_SUMMARY =
+  'Zwraca przegląd przebiegu workflow: spis instancji węzłów ze statusami i rozmiarem, ich wyniki w zakresie ścieżki i jawne ucięcie ponad budżet.';
+
+export const GET_RUN_DIFF_SUMMARY =
+  'Zwraca różnicę, którą przebieg workflow wniósł do repozytorium commitów, w całości albo dla jednej instancji węzła.';
+
+/** The `scope` parameter's text of `get_run_overview`, verbatim from the record. */
+export const GET_RUN_OVERVIEW_SCOPE_DESCRIPTION =
+  'Instance path prefix, or a list of them, e.g. `waves[0]/units[2]`. An instance is in scope when its path equals the prefix or continues it with `/` or `[`, so `stages[1]` does not cover `stages[10]` and `review` does not cover `reviewOn`. Returns the instances in scope of any prefix, with the run header cut down to `id`, `state` and `cursor`. The list holds at most `MAX_ANCHORS_PER_CALL` prefixes; an empty list or a longer one is refused with `INVALID_ARGUMENT`, whose message states the limit. Omit for the whole run.';
+
+/**
+ * `get_run_overview`: the shape `workflow-tools.get_run_overview` takes — the
+ * tool passes this very object, so the row and the tool share one schema. The
+ * run is no argument here — in `internal` it comes from the thread's step pin,
+ * on `rest` / `cli` from the route / the positional argument.
+ */
+export const GET_RUN_OVERVIEW_INPUT_SCHEMA = {
+  scope: z.union([z.string(), z.array(z.string())]).optional().describe(GET_RUN_OVERVIEW_SCOPE_DESCRIPTION),
+  stat: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe('Return only the instance rows (`path`, `status`, `size`, counters) without their content.'),
+};
+
+/**
+ * `get_run_diff`: the shape `workflow-tools.get_run_diff` takes — the tool
+ * passes this very object; the run as for `get_run_overview`.
+ */
+export const GET_RUN_DIFF_INPUT_SCHEMA = {
+  scope: z
+    .string()
+    .optional()
+    .describe(
+      'Instance path prefix, e.g. `waves[0]/units[2]`. Limits the diff to the run\'s commits made inside that instance and, while the run is still inside it, the uncommitted changes. Omit for the whole run.',
+    ),
+  stat: z.boolean().optional().default(false).describe('Return only `files[]` with line counts, without the diff text.'),
+  fromPath: z.string().optional().describe('Continue a truncated diff from this file — the `nextPath` of the previous answer.'),
+};
+
+/**
+ * The codes of `get_run_overview`, as its record lists them: every code of any
+ * channel — `WORKFLOW_RUN_NOT_DISPATCHED` and `PROJECT_NOT_READY` are the
+ * `dispatch-tools` rendering's (explicit run and `project`).
+ */
+export const GET_RUN_OVERVIEW_ERROR_CODES = [
+  'WORKFLOW_RUN_NOT_FOUND',
+  'WORKFLOW_RUN_NOT_DISPATCHED',
+  'SCOPE_NOT_FOUND',
+  'INVALID_ARGUMENT',
+  'PROJECT_NOT_READY',
+] as const;
+
+/** The codes of `get_run_diff`, as its record lists them. */
+export const GET_RUN_DIFF_ERROR_CODES = ['WORKFLOW_RUN_NOT_FOUND', 'SCOPE_NOT_FOUND'] as const;

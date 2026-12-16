@@ -269,18 +269,14 @@ export interface CliCommandContribution {
  * (2.1.114: `apply-plan` of 2.1.113 left the list together with the command —
  * a workflow run is now ordered by `run-workflow`, which renders the catalog
  * operation `run_workflow`. 2.1.115: `implement` of 2.1.103 left it the same
- * way — a brief is implemented by `run-workflow brief-implementation`.)
+ * way — a brief is implemented by `run-workflow brief-implementation`.
+ * 2.1.198: `run-overview` and `run-diff` of 2.1.134 left it — the catalog
+ * carries `get_run_overview` and `get_run_diff`, which they render.)
  */
 const NON_CATALOG_DELEGATING = new Set([
   'agent',
   'resolve',
   'plugins',
-  // 2.1.134 (M66) — the `cli` channels of the overview and the diff of a workflow
-  // run. Both render the engine's own readers (`get_run_overview` /
-  // `get_run_diff`, the workflow tools), which the operations catalog does not
-  // carry; the routes they call are the engine's (`GET /api/workflow-runs/:id`).
-  'run-overview',
-  'run-diff',
 ]);
 
 /**

@@ -52,3 +52,85 @@ export const UPDATE_WORKFLOW_DESCRIPTION_ERROR_CODES: readonly string[] = [
   WORKFLOW_DESCRIPTION_NOT_JSON,
   'INVALID_ARGUMENT',
 ];
+
+/*
+ * 2.1.198 (M70 `robuufo2`, `xcty4v13`, `9lmguown`) — the partial read and the
+ * point edit: `get_workflow_overview`, `get_workflow_nodes` and
+ * `edit_workflow_description`. Their catalog rows and `internal` renderings
+ * are declared here; the tools' adapters are not implemented yet, so
+ * `buildWorkflowDescriptionToolsServer` leaves the three renderings out.
+ */
+
+/** spec-operation `get-workflow-overview` — `podsumowanie`, verbatim. */
+export const GET_WORKFLOW_OVERVIEW_SUMMARY =
+  'Wydaje kształt opisu workflowu projektu bez treści pól węzłów, z hashem i błędami reguł przypisanymi do węzłów.';
+
+/** No parameters: the project has exactly one description (single-target, record `powody.krotnosc`). */
+export const GET_WORKFLOW_OVERVIEW_INPUT_SCHEMA: z.ZodRawShape = {};
+
+/** `kodyBledow: n/d` — the overview answers with no code of its own. */
+export const GET_WORKFLOW_OVERVIEW_ERROR_CODES: readonly string[] = [];
+
+/** spec-operation `get-workflow-nodes` — `podsumowanie`, verbatim. */
+export const GET_WORKFLOW_NODES_SUMMARY =
+  'Wydaje pełną treść wskazanych węzłów opisu workflowu projektu, wraz z hashem pliku.';
+
+/**
+ * Batch: the record's `adresowanie` is a list of node ids — a node is addressed
+ * by its id alone, also inside a container's `body` (M70 `9lmguown`). An empty
+ * list or one longer than the discovery core's input-list bound is the
+ * operation's own `INVALID_ARGUMENT` refusal, stating the bound, so the shape
+ * does not cut the list itself.
+ */
+export const GET_WORKFLOW_NODES_INPUT_SCHEMA: z.ZodRawShape = {
+  ids: z.array(z.string()).describe('The ids of the nodes to read, unique across the whole description.'),
+};
+
+/** A requested node id that is not in the description — returned in its own slot, never a refusal of the whole call. */
+export const WORKFLOW_NODE_NOT_FOUND = 'WORKFLOW_NODE_NOT_FOUND';
+
+/** spec-operation `get-workflow-nodes` — `kodyBledow`. */
+export const GET_WORKFLOW_NODES_ERROR_CODES: readonly string[] = [
+  'INVALID_ARGUMENT',
+  WORKFLOW_DESCRIPTION_NOT_JSON,
+  WORKFLOW_NODE_NOT_FOUND,
+];
+
+/** spec-operation `edit-workflow-description` — `podsumowanie`, verbatim. */
+export const EDIT_WORKFLOW_DESCRIPTION_SUMMARY =
+  'Zmienia opis workflowu projektu partią operacji adresowanych po węźle, ścieżce pola, kontenerze i krawędzi, bez przepisywania całego pliku.';
+
+/**
+ * Batch, guard required: `expectedHash` is the hash of the file on disk (a
+ * missing file is a conflict too — a new description arises only from the full
+ * write), and `operations` is the transactional batch, each operation
+ * addressed by node id, field path, container and edge (M70 `9lmguown`). The
+ * shape of one operation is left to the operation's own validation, which
+ * answers an unaddressable field or a malformed id with `INVALID_ARGUMENT`.
+ */
+export const EDIT_WORKFLOW_DESCRIPTION_INPUT_SCHEMA: z.ZodRawShape = {
+  expectedHash: z.string().describe('The `hash` of the description file as last read.'),
+  operations: z
+    .array(z.record(z.string(), z.unknown()))
+    .describe('The batch of edits, applied in order to a copy of the description; one refused edit saves nothing.'),
+};
+
+/** The node an edit addresses (or its parent, container or edge) does not exist. */
+export const WORKFLOW_EDIT_TARGET_NOT_FOUND = 'WORKFLOW_EDIT_TARGET_NOT_FOUND';
+/** `addNode` / `renameNode` onto an id already taken. */
+export const WORKFLOW_EDIT_NODE_EXISTS = 'WORKFLOW_EDIT_NODE_EXISTS';
+/** `addEdge` of an edge that already exists. */
+export const WORKFLOW_EDIT_EDGE_EXISTS = 'WORKFLOW_EDIT_EDGE_EXISTS';
+/** `textEdit` whose `find` hit a different number of times than expected. */
+export const WORKFLOW_EDIT_MATCH_MISMATCH = 'WORKFLOW_EDIT_MATCH_MISMATCH';
+
+/** spec-operation `edit-workflow-description` — `kodyBledow`. */
+export const EDIT_WORKFLOW_DESCRIPTION_ERROR_CODES: readonly string[] = [
+  WORKFLOW_DESCRIPTION_CONFLICT,
+  WORKFLOW_DESCRIPTION_NOT_JSON,
+  'INVALID_ARGUMENT',
+  WORKFLOW_EDIT_TARGET_NOT_FOUND,
+  WORKFLOW_EDIT_NODE_EXISTS,
+  WORKFLOW_EDIT_EDGE_EXISTS,
+  WORKFLOW_EDIT_MATCH_MISMATCH,
+];

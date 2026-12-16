@@ -59,19 +59,41 @@ describe('resolveHostToolRecord — the one host-tool record definition (2.1.83)
 });
 
 describe('M44 — the profile gate classifies host tools by the shared record (2.1.83)', () => {
-  it("[ac:ac-m44-bramka-runtransagent-klasa-turn] in a context_type='chat' thread with parent_thread_id IS NULL the gate gives runTransagent the `turn` class from the spawn_child_turn record its declared renderings point at", () => {
-    // `transagent-tools` is the server a top-level chat thread mounts (M44 `3f5ej79s`);
-    // `parentThreadId` here is that thread's own id, the parent of the children it spawns.
+  it("[ac:ac-m44-bramka-runtransagent-klasa-turn] in a context_type='chat' thread with parent_thread_id IS NULL and delegated_by IS NULL the gate gives runTransagent the `transagent` class from the spawn_child_turn record its declared renderings point at", () => {
+    // `transagent-tools` is the server a top-level, non-delegated chat thread mounts
+    // (M44 `3f5ej79s`); `parentThreadId` here is that thread's own id, the parent
+    // of the children it spawns.
     const server = buildTransagentToolsServer({ parentThreadId: 't-chat', dispatcher: {} as TransagentDispatcher });
     const decl = server.tools.find((t) => t.name === 'runTransagent');
     expect(decl).toBeDefined();
     const record = resolveHostToolRecord(decl!, { server: 'transagent-tools', channel: 'internal' });
     expect(record?.name).toBe('spawn_child_turn');
-    expect(effectiveToolClass(decl!, { server: 'transagent-tools', channel: 'internal' })).toBe('turn');
-    expect(record?.opClass).toBe('turn');
-    // `chat` admits `turn`, so the tool stays in the chat turn after the gate.
+    expect(effectiveToolClass(decl!, { server: 'transagent-tools', channel: 'internal' })).toBe('transagent');
+    expect(record?.opClass).toBe('transagent');
+    // `chat` admits `transagent`, so the tool stays in the chat turn after the gate.
+    expect(PROFILES.chat.operationClasses.has('transagent')).toBe(true);
     const gated = gateServer('chat', 'transagent-tools', server);
     expect(gated?.tools?.map((t) => t.name)).toContain('runTransagent');
+  });
+
+  it('[ac:ac-m44-list-plans-transagent-tools-klasa-read] the gate gives list_plans of transagent-tools the `read` class from the list-plans record', () => {
+    registerCoreOperations();
+    const plans = { listPlans: () => ({ items: [], hasMore: false }) } as never;
+    const server = buildTransagentToolsServer({
+      parentThreadId: 't-chat',
+      dispatcher: {} as TransagentDispatcher,
+      plans,
+      hasPlans: true,
+    });
+    const decl = server.tools.find((t) => t.name === 'list_plans');
+    expect(decl).toBeDefined();
+    const record = resolveHostToolRecord(decl!, { server: 'transagent-tools', channel: 'internal' });
+    expect(record?.name).toBe('list_plans');
+    expect(record?.opClass).toBe('read');
+    expect(record?.renderings?.internal).toContain('transagent-tools.list_plans');
+    expect(effectiveToolClass(decl!, { server: 'transagent-tools', channel: 'internal' })).toBe('read');
+    // `read` — not the `transagent` class of its sibling runTransagent: the chat gate keeps it.
+    expect(gateServer('chat', 'transagent-tools', server)?.tools?.map((t) => t.name)).toContain('list_plans');
   });
 
   it('[ac:ac-m44-bramka-describe-entity-type-klasa-read] the gate gives describe_entity_type of entity-tools the `read` class from the describe_types record its declared renderings point at', () => {
@@ -115,7 +137,7 @@ describe('M44 — the profile gate classifies host tools by the shared record (2
     expect(op?.renderings?.internal).toContain('transagent-tools.runTransagent');
     expect(op?.renderings?.mcp ?? []).not.toContain('transagent-tools.runTransagent');
     expect(effectiveToolClass('runTransagent', { server: 'transagent-tools', channel: 'mcp' })).toBeUndefined();
-    expect(effectiveToolClass('runTransagent', { server: 'transagent-tools', channel: 'internal' })).toBe('turn');
+    expect(effectiveToolClass('runTransagent', { server: 'transagent-tools', channel: 'internal' })).toBe('transagent');
   });
 });
 
