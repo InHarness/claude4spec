@@ -68,6 +68,14 @@ describe('backfillPlansToFilesystem — chat_thread rebuild on a fresh slot', ()
         { id: 't-agent', thread_kind: 'agent' },
         { id: 't-wf', thread_kind: 'workflow' },
       ]);
+
+      // M05 (076): the delegation marker survives the cutover.
+      db.prepare(
+        `INSERT INTO chat_thread (id, context_type, delegated_by) VALUES ('t-delegated', 'chat', 'ws/proj/t-caller')`,
+      ).run();
+      expect(db.prepare(`SELECT delegated_by FROM chat_thread WHERE id = 't-delegated'`).get()).toEqual({
+        delegated_by: 'ws/proj/t-caller',
+      });
     } finally {
       close();
     }
@@ -97,6 +105,27 @@ describe('backfillPlansToFilesystem — chat_thread rebuild on a fresh slot', ()
 
       db.prepare(`DELETE FROM chat_thread WHERE id = 't-read'`).run();
       expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_thread_read`).get()).toEqual({ n: 0 });
+    } finally {
+      close();
+    }
+  });
+
+  it('refuses to drop a chat_thread column it does not know and leaves the legacy tables intact', async () => {
+    const { handle: db, close } = openDbAt(path.join(dir, 'db.sqlite'));
+    try {
+      db.exec(`ALTER TABLE chat_thread ADD COLUMN extra_marker TEXT`);
+
+      const plansPages = new MarkdownFileStore({ cwd: dir, dir: 'plans', rootId: systemRootId('plans'), kind: 'plans' });
+      await expect(backfillPlansToFilesystem({ db, plansPages, backupDb: () => {} })).rejects.toThrow(
+        '[plan-migration] chat_thread rebuild would drop column(s): extra_marker',
+      );
+
+      const table = (name: string) =>
+        db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`).get(name);
+      expect(table('plan')).toEqual({ name: 'plan' });
+      expect(table('plan_version')).toEqual({ name: 'plan_version' });
+      expect(table('chat_thread_new')).toBeUndefined();
+      expect(columns(db).map((c) => c.name)).toContain('extra_marker');
     } finally {
       close();
     }

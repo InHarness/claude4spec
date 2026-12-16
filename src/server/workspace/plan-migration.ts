@@ -41,6 +41,9 @@ async function findExistingMigratedFile(
   return null;
 }
 
+/** chat_thread columns the plan cutover drops on purpose. */
+const LEGACY_CHAT_THREAD_COLUMNS = new Set(['plan_id', 'last_seen_plan_version']);
+
 function hasLegacyPlanTable(db: Database.Database): boolean {
   return db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='plan'`).get() !== undefined;
 }
@@ -181,6 +184,13 @@ export async function backfillPlansToFilesystem(params: {
       // `chat_thread_read` references `chat_thread(id) ON DELETE CASCADE`: the
       // DROP below runs with foreign keys OFF (asserted above), so it deletes
       // no read-state row, and the FK re-binds by name after the RENAME.
+      // M05 (076): `delegated_by` is carried over. Leaving it out stripped the
+      // delegation marker from every project created after 076; migration 078
+      // repairs the slots already hit. The copy list below is no longer a second
+      // literal: it is every column of chat_thread_new that chat_thread has, and
+      // a chat_thread column the rebuild would lose (other than the legacy
+      // `plan_id`/`last_seen_plan_version`) aborts the transaction, so the
+      // legacy tables stay intact.
       // plan-migration.test.ts pins this table to the baseline's definition.
       db.exec(`
         CREATE TABLE chat_thread_new (
@@ -205,22 +215,24 @@ export async function backfillPlansToFilesystem(params: {
           workflow_step_pin                TEXT,
           thread_kind                      TEXT NOT NULL DEFAULT 'agent',
           workflow_run_pin                 TEXT,
-          last_settled_at                  TEXT
+          last_settled_at                  TEXT,
+          delegated_by                     TEXT
         );
+      `);
 
-        INSERT INTO chat_thread_new (
-          id, title, last_session_id, created_at, updated_at, current_todo_items,
-          plan_mode, initial_system_prompt, last_usage_json, last_context_size,
-          context_type, brief_path, patch_path, plan_path,
-          initial_architecture_config_json, parent_thread_id, spawned_by_tool_use_id,
-          consultation, workflow_step_pin, thread_kind, workflow_run_pin, last_settled_at
-        )
-        SELECT
-          id, title, last_session_id, created_at, updated_at, current_todo_items,
-          plan_mode, initial_system_prompt, last_usage_json, last_context_size,
-          context_type, brief_path, patch_path, plan_path,
-          initial_architecture_config_json, parent_thread_id, spawned_by_tool_use_id,
-          consultation, workflow_step_pin, thread_kind, workflow_run_pin, last_settled_at
+      const columnNames = (table: string) =>
+        (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
+      const newColumns = new Set(columnNames('chat_thread_new'));
+      const oldColumns = columnNames('chat_thread').filter((name) => !LEGACY_CHAT_THREAD_COLUMNS.has(name));
+      const dropped = oldColumns.filter((name) => !newColumns.has(name));
+      if (dropped.length > 0) {
+        throw new Error(`[plan-migration] chat_thread rebuild would drop column(s): ${dropped.join(', ')}`);
+      }
+      const copyList = oldColumns.map((name) => `"${name}"`).join(', ');
+
+      db.exec(`
+        INSERT INTO chat_thread_new (${copyList})
+        SELECT ${copyList}
         FROM chat_thread;
 
         DROP TABLE chat_thread;
