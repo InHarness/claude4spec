@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.1.194] - 2026-12-16
+## [2.1.199] - 2026-12-16
 
-Covers 2.1.193–2.1.199.
+Covers 2.1.194–2.1.199: the intermediate versions were never published to npm.
 
 ### Added
 
@@ -765,5 +765,6 @@ Initial public release.
 [2.1.125]: https://github.com/InHarness/claude4spec/compare/v2.1.111...v2.1.125
 [2.1.130]: https://github.com/InHarness/claude4spec/compare/v2.1.125...v2.1.130
 [2.1.193]: https://github.com/InHarness/claude4spec/compare/v2.1.169...v2.1.193
+[2.1.199]: https://github.com/InHarness/claude4spec/compare/v2.1.193...v2.1.199
 [2.1.169]: https://github.com/InHarness/claude4spec/compare/v2.1.158...v2.1.169
 [2.1.158]: https://github.com/InHarness/claude4spec/compare/v2.1.130...v2.1.158
