@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.200] - 2026-12-17
+
+### Fixed
+- Agents on claude-code can ask you a question (`AskUserQuestion`) under soft path-scope too, and a question left unanswered no longer ends the turn after 10 minutes. This comes from `@inharness-ai/agent-adapters` 0.20.1, which the app now depends on (was 0.20.0).
+
 ## [2.1.199] - 2026-12-16
 
 Covers 2.1.194–2.1.199: the intermediate versions were never published to npm.
@@ -765,6 +770,7 @@ Initial public release.
 [2.1.125]: https://github.com/InHarness/claude4spec/compare/v2.1.111...v2.1.125
 [2.1.130]: https://github.com/InHarness/claude4spec/compare/v2.1.125...v2.1.130
 [2.1.193]: https://github.com/InHarness/claude4spec/compare/v2.1.169...v2.1.193
+[2.1.200]: https://github.com/InHarness/claude4spec/compare/v2.1.199...v2.1.200
 [2.1.199]: https://github.com/InHarness/claude4spec/compare/v2.1.193...v2.1.199
 [2.1.169]: https://github.com/InHarness/claude4spec/compare/v2.1.158...v2.1.169
 [2.1.158]: https://github.com/InHarness/claude4spec/compare/v2.1.130...v2.1.158
