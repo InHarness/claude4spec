@@ -7,6 +7,7 @@ import { registerCoreOperations } from '../../../operations/core-operations.js';
 // 2.1.79 (M44/M48) — the one classifier the profile gate uses; this block keeps none of its own.
 import { effectiveToolClass } from '../../../operations/profile-gate.js';
 import { resolveHostToolRecord } from '../../../operations/host-tool-record.js';
+import { isPinMountedServer } from '../../pin-mounted-servers.js';
 import { attrs, selfClose } from '../glue.js';
 import type { McpInventoryEntry, PromptBlock } from '../types.js';
 
@@ -395,6 +396,15 @@ function planModeToolLines(inventory: readonly McpInventoryEntry[]): PlanModeToo
   const names = new Set<string>();
   const planModeOnly = new Set<string>();
   for (const server of inventory) {
+    /**
+     * 2.2.10 (M44 `7q3ny9bb`, M66 `8icfbtzp`) — the servers of the step pin
+     * (`workflow-tools`) are mounted outside the row's cells, and their tools
+     * read or write only the run the node works in, never the project content.
+     * A node in plan mode hands its result with `submit_result` (`write`,
+     * effect `file` — the loop writes it into the run file), so none of them
+     * is named here.
+     */
+    if (isPinMountedServer(server.name)) continue;
     const plugin = server.plugin === true;
     const overlay = server.overlay === true;
     for (const tool of server.tools ?? []) {

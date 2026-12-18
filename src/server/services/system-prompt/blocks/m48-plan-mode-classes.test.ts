@@ -80,11 +80,12 @@ describe('M48 — <claude4spec_plan_mode> "Do not call" by effective class (2.1.
     // catalog itself is untouched.
     const hostTool = 'zz_fixture_host_probe';
     expect(CATALOG.has(hostTool)).toBe(false);
-    // The gate's own rule: no class for an unrecorded host tool, `write` for an
+    // The gate's own rule: no class for an unrecorded host tool (so no cell, and
+    // the gate does not admit it — M44 `3f5ej79s`, 2.2.10), `write` for an
     // undeclared plugin tool.
     expect(gate.effectiveToolClass(hostTool)).toBeUndefined();
     expect(gate.effectiveToolClass('frobnicate_grid', { plugin: true })).toBe('write');
-    expect(gate.toolAdmittedByProfile('pages_reader', hostTool)).toBe(true);
+    expect(gate.toolAdmittedByProfile('pages_reader', hostTool)).toBe(false);
 
     const spy = vi.mocked(gate.effectiveToolClass);
     spy.mockClear();

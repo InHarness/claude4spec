@@ -203,13 +203,22 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
   });
 
   describe('get-brief', () => {
-    it('[ac:ac-c4s-read-brief-brief-path-zwraca] prints frontmatter, body and content — the three fields it always answered with', async () => {
-      reply = { data: { path: 'x.md', frontmatter: { type: 'brief' }, body: 'B', content: 'C', hash: 'h' } };
+    it('[ac:ac-c4s-read-brief-brief-path-zwraca] prints the get_brief payload as served — the header, the view and truncated, no body or content', async () => {
+      const payload = {
+        path: 'x.md',
+        hash: 'h',
+        frontmatter: { type: 'brief' },
+        lines: 5,
+        chars: 40,
+        windows: [{ range: { start: 4, end: 5 }, content: 'B' }],
+        truncated: false,
+      };
+      reply = { data: payload };
       await runGetBrief(args('get-brief', 'sub/x.md'));
       expect(seen[0]!.url).toMatch(/\/artifacts\/brief\/sub\/x\.md\?view=operation$/);
-      // `hash` and `path` are dropped: a caller piping this into `jq '.body'`
-      // must not have to change, and neither field was ever in the answer.
-      expect(printed()).toEqual({ frontmatter: { type: 'brief' }, body: 'B', content: 'C' });
+      expect(printed()).toEqual(payload);
+      expect(printed()).not.toHaveProperty('body');
+      expect(printed()).not.toHaveProperty('content');
     });
 
     it('[ac:ac-c4s-read-brief-brief-path-c4s-fil] turns the route\'s generic NOT_FOUND into BRIEF_NOT_FOUND', async () => {
@@ -256,7 +265,8 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
     it('[entity:cli-command/get-brief] reads the operation projection (view=operation), sends --range as written, cuts nothing and passes truncated + a runnable --range hint through', async () => {
       // The bin validates no window: a value the server will refuse still
       // reaches the server, untouched.
-      reply = { data: { path: 'sub/x.md', frontmatter: { type: 'brief' }, body: 'B', content: 'C', hash: 'h' } };
+      const header = { path: 'sub/x.md', hash: 'h', frontmatter: { type: 'brief' }, lines: 2, chars: 1 };
+      reply = { data: { ...header, windows: [{ range: { start: 1, end: 1 }, content: 'C' }], truncated: false } };
       await runGetBrief(args('get-brief', 'sub/x.md', '--range', 'abc'));
       expect(seen).toHaveLength(1);
       expect(seen[0]!.method).toBe('GET');
@@ -265,31 +275,141 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       // The bin computes no budget: a content longer than it is printed whole
       // when the server did not cut it.
       const long = `${'y'.repeat(DEFAULT_BUDGET_CHARS + 500)}\nEND`;
-      reply = { data: { path: 'sub/x.md', frontmatter: { type: 'brief' }, body: long, content: long, hash: 'h' } };
+      const whole = { ...header, windows: [{ range: { start: 1, end: 2 }, content: long }], truncated: false };
+      reply = { data: whole };
       stdout = '';
       await runGetBrief(args('get-brief', 'sub/x.md'));
-      expect(printed()).toEqual({ frontmatter: { type: 'brief' }, body: long, content: long });
+      expect(printed()).toEqual(whole);
 
       // A cut answer: `truncated` passes through, and the route's query spelling
       // becomes a `c4s get-brief` call — the only call this channel can make.
       reply = {
         data: {
-          path: 'sub/x.md',
-          frontmatter: { type: 'brief' },
-          body: 'B',
-          content: 'C',
-          hash: 'h',
+          ...header,
+          outline: [],
+          windows: [{ range: { start: 1, end: 900 }, content: 'C', truncated: true }],
           truncated: true,
-          truncationHint: "brief 'sub/x.md' was truncated by the response budget — read it in windows with ?view=operation&range=1-400 and advance (the file has 900 lines).",
+          truncationHint: "brief 'sub/x.md' was cut by the response budget — the outline maps it; read on with ?view=operation&range=2-900",
         },
       };
       stdout = '';
       await runGetBrief(args('get-brief', 'sub/x.md'));
       expect(printed().truncated).toBe(true);
       expect(printed().truncationHint).toBe(
-        "brief 'sub/x.md' was truncated by the response budget — read it in windows with c4s get-brief sub/x.md --range 1-400 and advance (the file has 900 lines).",
+        "brief 'sub/x.md' was cut by the response budget — the outline maps it; read on with c4s get-brief sub/x.md --range 2-900",
       );
-      expect(printed().content).toBe('C');
+      expect((printed().windows as Array<{ content: string }>)[0]!.content).toBe('C');
+    });
+
+    const header = { path: 'sub/x.md', hash: 'h', frontmatter: { type: 'brief' }, lines: 2, chars: 1 };
+    const queryOf = (url: string) => new URL(url, 'http://x').searchParams;
+
+    it('[entity:cli-command/get-brief] declares the seven contract flags and CONTENT_CHANGED', () => {
+      expect(getBriefCommand.flags).toEqual(['range', 'stat', 'query', 'regex', 'limit', 'offset', 'hash']);
+      expect(getBriefCommand.errorCodes).toContain('CONTENT_CHANGED');
+    });
+
+    it('[entity:cli-command/get-brief] passes every contract flag raw into the route query, validating none (stat as stat=true)', async () => {
+      reply = { data: { ...header, outline: [], truncated: false } };
+      // Values the server refuses (stat with a pattern, a nonsense limit) still
+      // reach it untouched: the bin is not the contract's judge.
+      await runGetBrief(
+        args(
+          'get-brief', 'sub/x.md',
+          '--range', 'x-y,9-1',
+          '--stat',
+          '--query', 'to do & more',
+          '--regex', 'INPUT_(NOT|ANY)_FOUND',
+          '--limit', 'many',
+          '--offset', '-3',
+          '--hash', 'not-a-hash',
+        ),
+      );
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.url).toMatch(/\/artifacts\/brief\/sub\/x\.md\?/);
+      const q = queryOf(seen[0]!.url);
+      expect(Object.fromEntries(q)).toEqual({
+        view: 'operation',
+        range: 'x-y,9-1',
+        stat: 'true',
+        query: 'to do & more',
+        regex: 'INPUT_(NOT|ANY)_FOUND',
+        limit: 'many',
+        offset: '-3',
+        hash: 'not-a-hash',
+      });
+    });
+
+    it('[entity:cli-command/get-brief] the examples of the record: no flags, --stat, --range 1-400,900-960, --regex INPUT_NOT_FOUND', async () => {
+      reply = { data: { ...header, windows: [], truncated: false } };
+      const call = async (...flags: string[]) => {
+        seen = [];
+        await runGetBrief(args('get-brief', 'sub/x.md', ...flags));
+        return Object.fromEntries(queryOf(seen[0]!.url));
+      };
+      expect(await call()).toEqual({ view: 'operation' });
+      expect(await call('--stat')).toEqual({ view: 'operation', stat: 'true' });
+      expect(await call('--range', '1-400,900-960')).toEqual({ view: 'operation', range: '1-400,900-960' });
+      expect(await call('--regex', 'INPUT_NOT_FOUND')).toEqual({ view: 'operation', regex: 'INPUT_NOT_FOUND' });
+      // A window with a character offset (taken from a hint) goes as written too.
+      expect(await call('--range', '12:340-40,90-120')).toEqual({ view: 'operation', range: '12:340-40,90-120' });
+      // --stat=false leaves the parameter out.
+      expect(await call('--stat=false')).toEqual({ view: 'operation' });
+    });
+
+    it('[entity:cli-command/get-brief] rewrites the hint into a runnable call with the contract flags — content, outline and hits views', async () => {
+      const hintOf = async (truncationHint: string, ...flags: string[]) => {
+        reply = { data: { ...header, truncated: true, truncationHint } };
+        stdout = '';
+        await runGetBrief(args('get-brief', 'sub/x.md', ...flags));
+        return printed().truncationHint as string;
+      };
+      // Content view: a list of windows, an offset window, several calls.
+      expect(
+        await hintOf(
+          "brief 'sub/x.md' was cut by the response budget — the outline maps it; read on with ?view=operation&range=12:340-40,90-120, then with ?view=operation&range=200-260",
+        ),
+      ).toBe(
+        "brief 'sub/x.md' was cut by the response budget — the outline maps it; read on with c4s get-brief sub/x.md --range 12:340-40,90-120, then with c4s get-brief sub/x.md --range 200-260",
+      );
+      // Outline view: --stat with its range.
+      expect(
+        await hintOf(
+          "brief 'sub/x.md' was cut by the response budget — the outline was cut at the heading 'B' (line 50) — read the rest of it with ?view=operation&stat=true&range=50-900,950-990, then the remaining 3 windows",
+          '--stat',
+        ),
+      ).toBe(
+        "brief 'sub/x.md' was cut by the response budget — the outline was cut at the heading 'B' (line 50) — read the rest of it with c4s get-brief sub/x.md --stat --range 50-900,950-990, then the remaining 3 windows",
+      );
+      // Hits view: the pattern decoded and kept, the scope, --limit and the next --offset.
+      expect(
+        await hintOf(
+          `7 more hits after offset 20 (27 in total) — read on with ?view=operation&regex=${encodeURIComponent('INPUT_(NOT|ANY) FOUND')}&range=1-400&limit=20&offset=20`,
+          '--regex', 'INPUT_(NOT|ANY) FOUND', '--limit', '20',
+        ),
+      ).toBe(
+        "7 more hits after offset 20 (27 in total) — read on with c4s get-brief sub/x.md --regex 'INPUT_(NOT|ANY) FOUND' --range 1-400 --limit 20 --offset 20",
+      );
+      expect(
+        await hintOf('2 more hits after offset 5 (7 in total) — read on with ?view=operation&query=TODO&offset=5', '--query', 'TODO'),
+      ).toBe('2 more hits after offset 5 (7 in total) — read on with c4s get-brief sub/x.md --query TODO --offset 5');
+    });
+
+    it('[entity:cli-command/get-brief] a 409 CONTENT_CHANGED passes through with its code, its hint rewritten into the --stat call', async () => {
+      status = 409;
+      reply = {
+        error: {
+          code: 'CONTENT_CHANGED',
+          message: "brief 'sub/x.md' changed since the hash h0 — the current hash is h1",
+          hint: "start again with ?view=operation&stat=true — the outline's line numbers are stale",
+        },
+      };
+      const err = await runGetBrief(args('get-brief', 'sub/x.md', '--range', '1-2', '--hash', 'h0')).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(CliError);
+      expect((err as CliError).code).toBe('CONTENT_CHANGED');
+      expect((err as CliError).message).toContain('h1');
+      expect((err as CliError).hint).toBe("start again with c4s get-brief sub/x.md --stat — the outline's line numbers are stale");
+      expect(Object.fromEntries(queryOf(seen[0]!.url))).toEqual({ view: 'operation', range: '1-2', hash: 'h0' });
     });
   });
 
@@ -323,8 +443,11 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       await runGetBrief(args('get-brief', 'big.md'));
       const cut = printed();
       expect(cut.truncated).toBe(true);
-      expect(cut.content as string).not.toContain(LAST);
-      expect((cut.content as string).length).toBeLessThan(file.length);
+      expect(cut).not.toHaveProperty('content');
+      expect(cut).not.toHaveProperty('body');
+      const served = (cut.windows as Array<{ content: string }>).map((w) => w.content).join('\n');
+      expect(served).not.toContain(LAST);
+      expect(served.length).toBeLessThan(file.length);
       const hint = cut.truncationHint as string;
       expect(hint).not.toContain('?view=operation');
       const m = /c4s get-brief big\.md --range (\d+)-(\d+)/.exec(hint);
@@ -334,8 +457,8 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       stdout = '';
       await runGetBrief(args('get-brief', 'big.md', '--range', `${m![1]}-${m![2]}`));
       const retry = printed();
-      expect(retry.truncated).toBeUndefined();
-      expect(retry.content as string).toBe(
+      expect(retry.truncated).toBe(false);
+      expect((retry.windows as Array<{ content: string }>)[0]!.content).toBe(
         file.split('\n').slice(Number(m![1]) - 1, Number(m![2])).join('\n'),
       );
       expect(seen.at(-1)!.url).toMatch(/\/artifacts\/brief\/big\.md\?view=operation&range=\d+-\d+$/);
@@ -348,10 +471,13 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
 
       await runGetBrief(args('get-brief', 'r.md', '--range', '1-10'));
       const out = printed();
-      const content = out.content as string;
+      const windows = out.windows as Array<{ range: { start: number; end: number }; content: string }>;
+      expect(windows).toHaveLength(1);
+      expect(windows[0]!.range).toEqual({ start: 1, end: 10 });
+      const content = windows[0]!.content;
       expect(content.split('\n')).toEqual(file.split('\n').slice(0, 10));
       expect(content).not.toContain(file.split('\n')[10]!);
-      expect(out.truncated).toBeUndefined();
+      expect(out.truncated).toBe(false);
     });
   });
 

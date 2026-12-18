@@ -44,7 +44,8 @@ import { invalidArgument } from '../errors.js';
 import type { PageSource } from '../page-source.js';
 import { DEFAULT_LIMITS, resolvePageRequest } from '../pagination.js';
 import { fitToBudget, MAX_HUNK_CHARS } from '../budget.js';
-import { assertPatternWithinLimit, startSearchBudget } from './guards.js';
+import { startSearchBudget } from './guards.js';
+import { compileLineRegex, lineQueryLocator } from './line-pattern.js';
 import type { RootSet } from '../roots.js';
 import type { SearchPageHit, SearchPagesInput, SearchPagesResult } from '../types.js';
 
@@ -373,20 +374,13 @@ function buildMatcher(input: SearchPagesInput): (line: string) => boolean {
     );
   }
   if (input.regex) {
-    // LENGTH first, and before the probes below: running three backtracking
-    // probes over a 200 kB pattern is itself the cost the ceiling exists to
-    // refuse, and so is compiling it.
-    assertPatternWithinLimit(input.regex, 'search_pages');
-    assertMatchableWithinOneLine(input.regex);
-    let re: RegExp;
-    try {
-      re = new RegExp(input.regex, 'i');
-    } catch (err) {
-      throw invalidArgument(
-        `invalid regex: ${(err as Error).message}`,
-        'pass a JavaScript regular expression body without delimiters, e.g. "^## M\\\\d+"',
-      );
-    }
+    // The line dialect (M39 `dd1hre2r`, `natn4nos`) is compiled in ONE place,
+    // shared with the hits view of the artifact read contract: length ceiling
+    // first, then the line-crossing probes, then compilation with `i`.
+    const re = compileLineRegex(input.regex, {
+      operation: 'search_pages',
+      acrossHint: 'search for one line alone, then follow the anchor with get_sections to read across the boundary',
+    });
     return (line) => re.test(line);
   }
   const query = input.query?.trim();
@@ -396,65 +390,8 @@ function buildMatcher(input: SearchPagesInput): (line: string) => boolean {
       'search_pages({ query: "checkout" }) or search_pages({ regex: "POST /orders" })',
     );
   }
-  const lower = query.toLowerCase();
-  return (line) => line.toLowerCase().includes(lower);
-}
-
-/** Constructs that can only ever match ACROSS a line boundary — see below. */
-const LINE_CROSSING: ReadonlyArray<{ probe: RegExp; what: string }> = [
-  { probe: /\\n/, what: 'a newline escape' },
-  { probe: /\[\\s\\S\]|\[\\S\\s\]/, what: 'the [\\s\\S] any-character idiom' },
-  // Matches `(?i)`, `(?s:...)`, `(?-m:...)`; deliberately NOT `(?:`, `(?=`,
-  // `(?!`, `(?<name>`, none of which reach the flag letter before the `)`/`:`.
-  { probe: /\(\?[a-zA-Z-]*[imsxu][a-zA-Z-]*[):]/, what: 'an inline flag group' },
-];
-
-/**
- * Refuse a pattern that cannot match anything, rather than returning nothing.
- *
- * THE ASYMMETRY WITH `search_entities`, which accepts exactly these patterns:
- * there the unit of matching is the whole value of a field, and a field value
- * crossing a line is ordinary, so `[\s\S]` is a legitimate request rather than
- * an impossible one. Nothing below is shared with that operation — see the header
- * of `./entity-search.ts`, which states the same boundary from its side.
- *
- * This operation matches LINE BY LINE, so a pattern spanning a line boundary is
- * not a narrow search — it is a search that cannot succeed. Answering it with
- * zero hits is a false negative dressed as a fact: the caller concludes the term
- * does not appear in the specification, which is the most expensive wrong answer
- * this operation can give, because nothing downstream will contradict it. A
- * silent false negative is worse than an error, so it is made one.
- */
-function assertMatchableWithinOneLine(pattern: string): void {
-  if (pattern.includes('\n')) {
-    throw invalidArgument(
-      'regex contains a literal newline, which cannot match: search_pages matches one LINE at a time',
-      'search for the first line alone, then follow the anchor with get_sections to read across it',
-    );
-  }
-  const probeSource = neutralise(pattern);
-  for (const { probe, what } of LINE_CROSSING) {
-    if (!probe.test(probeSource)) continue;
-    throw invalidArgument(
-      `regex contains ${what}, which cannot match: search_pages matches one LINE at a time, so a pattern spanning a line boundary silently finds nothing`,
-      'search for one line alone, then follow the anchor with get_sections to read across the boundary',
-    );
-  }
-}
-
-/**
- * Strip the two constructs that make a `\n` in the source harmless, so the
- * probes above only fire on a pattern that really reaches for a line boundary.
- *
- * A NEGATED class is the reason this exists: `[^\n]` is the standard idiom for
- * "anything WITHIN this line", so refusing `^[^\n]*TODO` rejects the most
- * line-oriented pattern there is — a guard against false negatives producing a
- * false refusal instead. An ESCAPED BACKSLASH is the other: in `\\n` the `n` is
- * a literal letter, and the pattern is searching prose for a backslash-n
- * sequence, which appears on one line like any other text.
- */
-function neutralise(pattern: string): string {
-  return pattern.replace(/\\\\/g, '').replace(/\[\^(?:\\.|[^\]\\])*\]/g, '');
+  const locate = lineQueryLocator(query);
+  return (line) => locate(line) !== null;
 }
 
 async function safeList(pages: PageSource, rootId: string): Promise<string[]> {

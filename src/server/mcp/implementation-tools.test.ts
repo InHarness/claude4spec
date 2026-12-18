@@ -27,8 +27,10 @@
  * `internal` by this server and take the same input schema the tools take
  * (`implementations/code-write-schema.ts`). The value's profile gate admits
  * `read`, `write` and `brief`: the code writes pass it by their records,
- * `create_patch` and `mark_brief_implemented` by `brief`, and the command tools
- * (with `get_dependencies`) as tools without a record.
+ * `create_patch` and `mark_brief_implemented` by `brief`. 2.2.10 (M43
+ * `p3th8bt4`, M44 `3f5ej79s`): the command tools and `get_dependencies` have
+ * their rows too (`list_commands`, `get_dependencies` `read`, `run_command`
+ * `write`) — a host tool without a record has no cell and is not admitted.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
@@ -1848,7 +1850,7 @@ describe('implementation-tools — the posture of the brief_implementation type 
     }
   });
 
-  it('[section:g6kq8zug] [section:pj3hrslu] 2.1.134: each code write tool is the `internal` rendering of its `write`-class catalog row, with the row\'s input schema; the command tools have no row', () => {
+  it('[section:g6kq8zug] [section:pj3hrslu] [section:3f5ej79s] each code write tool is the `internal` rendering of its `write`-class catalog row, with the row\'s input schema; 2.2.10: the command tools and get_dependencies are the `internal` renderings of their rows', () => {
     registerCoreOperations();
     const schemas: Record<string, object> = {
       write_code_file: CODE_WRITE.WRITE_CODE_FILE_INPUT_SCHEMA,
@@ -1862,7 +1864,16 @@ describe('implementation-tools — the posture of the brief_implementation type 
       expect(op.renderings, name).toEqual({ internal: [`${IMPLEMENTATION_TOOLS_SERVER}.${name}`] });
       expect(op.inputSchema, name).toBe(schema);
     }
-    for (const name of ['list_commands', 'run_command', 'get_dependencies']) expect(CATALOG.has(name), name).toBe(false);
+    const classes = { list_commands: 'read', run_command: 'write', get_dependencies: 'read' } as const;
+    for (const [name, cls] of Object.entries(classes)) {
+      const op = CATALOG.require(name);
+      expect(op.opClass, name).toBe(cls);
+      expect(op.renderings, name).toEqual({ internal: [`${IMPLEMENTATION_TOOLS_SERVER}.${name}`] });
+      expect(op.channels.internal.kind, name).toBe('direct');
+      for (const channel of ['cli', 'mcp', 'rest'] as const) expect(op.channels[channel].kind, `${name}.${channel}`).toBe('na');
+    }
+    expect(CATALOG.require('run_command').errorCodes).toEqual(['COMMAND_NOT_FOUND']);
+    expect(Object.keys(CATALOG.require('run_command').inputSchema)).toEqual(['id']);
   });
 
   it('[ac:ac-get-dependencies-zwraca-sha-commitu-k] get_dependencies returns the commit SHA of every committed unit it depends on, found by the engine\'s pair of trailers (`C4s-Workflow-Run` + `C4s-Step`) — not the commit of the same unit id of another run, nor the engine\'s own commits', async () => {

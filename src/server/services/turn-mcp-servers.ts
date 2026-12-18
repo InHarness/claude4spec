@@ -19,7 +19,8 @@
  *   ({@link turnOperationClasses}), so a write tool is cut whatever the row says.
  *   In a workflow sub-thread (`workflow_step_pin`) the gate takes `transagent`
  *   and `runs` away, and only those: `peer` (`ask`) stays where the row has it
- *   (2.1.193).
+ *   (2.1.193). The servers of the pin (`workflow-tools`) are not gated: the pin
+ *   mounts them outside the row's cells (2.2.10, M44 `7q3ny9bb`).
  *
  * Pure: one function, one result, shared by the `<tooling>` inventory and by
  * every `adapter.execute`, so the set the model is told about and the set it is
@@ -27,7 +28,8 @@
  */
 
 import type { McpServerFactory } from '../../shared/plugin-host/mcp.js';
-import { gateServers } from '../operations/profile-gate.js';
+import { gateServer } from '../operations/profile-gate.js';
+import { isPinMountedServer, PIN_MOUNTED_SERVERS } from './pin-mounted-servers.js';
 import { RUN_TOOLS_SERVER, runToolsMountCondition } from '../mcp/run-tools.js';
 import { TRANSAGENT_TOOLS_SERVER, transagentToolsMountCondition } from '../mcp/transagent-tools.js';
 import { PLAN_TOOLS_SERVER, planToolsMountCondition } from '../mcp/plan-tools.js';
@@ -102,8 +104,11 @@ export const SERVER_MOUNT_CONDITIONS: Readonly<Record<string, (turn: TurnMountCo
  * from the row: `workflow-tools` is part of the workflow sub-thread's base set,
  * mounted in every value of the registry, under its owner's only condition —
  * the thread has `workflow_step_pin`. A row naming it changes nothing.
+ * 2.2.10 (M44 `7q3ny9bb`): mounted outside the row's cells — the profile gate
+ * of {@link assembleTurnMcpServers} does not filter their tools. Declared in a
+ * leaf module (`./pin-mounted-servers.ts`) for the prompt composition (M48).
  */
-export const PIN_MOUNTED_SERVERS: readonly string[] = [WORKFLOW_TOOLS_SERVER];
+export { PIN_MOUNTED_SERVERS };
 
 /**
  * The servers a turn of this row may mount, by name: the base set, the servers
@@ -170,5 +175,23 @@ export function assembleTurnMcpServers(args: {
     ...args.buildPool(poolSelector(args.row, named, new Set([...handlerNames, ...blocked]))),
     ...handlerEntries,
   ];
-  return gateServers(turnOperationClasses(args.row, args.turn), merged, args.pluginServerNames, args.overlayServerNames);
+  /**
+   * 2.2.10 (M44 `7q3ny9bb`, M66 `8icfbtzp`) — a server of the pin
+   * ({@link PIN_MOUNTED_SERVERS}) is mounted outside the row's cells: its tools
+   * pass whatever the row's classes, though each has an operation record
+   * (`submit_result` is `write`). A value without a cell of the runs gets the
+   * whole set in a workflow sub-thread; its mount condition (the pin) was
+   * applied above. Every other server goes through the profile gate.
+   */
+  const classes = turnOperationClasses(args.row, args.turn);
+  const out: TurnServerEntry[] = [];
+  for (const { name, server } of merged) {
+    if (isPinMountedServer(name)) {
+      out.push({ name, server });
+      continue;
+    }
+    const gated = gateServer(classes, name, server, args.pluginServerNames, args.overlayServerNames);
+    if (gated) out.push({ name, server: gated });
+  }
+  return out;
 }

@@ -33,6 +33,7 @@ import { toolError, toolFailure, toolSuccess } from '../operations/envelope.js';
 import { DomainError } from '../services/tags.js';
 import { applyTextEdits, type MatchPosition, type PositionResolver, type TextEdit } from '../services/text-edits.js';
 import { bodyPositionResolver } from '../services/section-text.js';
+import type { ArtifactReadArgs } from '../services/artifact-read.js';
 import { addressingParam, artifactAddressingShape } from '../operations/addressing.js';
 import { DEFAULT_LIMITS, paginate } from '../discovery/pagination.js';
 
@@ -49,28 +50,48 @@ const BRIEF_PATH_SCHEMA = z
   .describe('Path of the brief relative to the briefs root, e.g. `0-2-12-to-0-2-13.md`.');
 
 /**
- * The read window, shared shape with `get_page.range` — 1-based, inclusive.
+ * 2.2.10 (mcp-tool `brief-tools-get-brief`, M36 `9ughe5kw`) — the seven
+ * parameters of the artifact read contract, each with the record's description
+ * verbatim: `range` (one window `{ start, end, offset? }` or a list of them),
+ * `stat`, `query`, `regex`, `limit`, `offset`, `hash`.
  *
  * Unconditionally allowed, with no `sectionIndexed` gate: a brief never enters
  * `section_index`, so `get_page_outline` + `get_sections` is not a second way to
- * resume a large read the way it is for a page. `range` is the only one, which
- * is exactly why it had to exist — before it, a brief past the response budget
- * simply could not be read through.
+ * resume a large read the way it is for a page. The contract is the only one.
  *
- * 2.1.13 — the description is the `brief-tools-get-brief` entity's, verbatim.
+ * The bounds are NOT in the schema (2.1.26): a non-integer window, a start below
+ * 1, an end before the start, an empty list or one longer than
+ * `MAX_ANCHORS_PER_CALL`, a bad `offset` and `stat` together with a pattern are
+ * the contract's `INVALID_ARGUMENT` (`readArtifact`); a schema bound would
+ * answer them with the transport's input-validation error instead of the code.
  */
-/*
- * 2.1.26 — the bounds are NOT in the schema: the record's logic refuses a
- * non-integer window, a start below 1 or an end before the start with
- * `INVALID_ARGUMENT` (`applyArtifactRange`), and a schema bound would answer
- * those with the transport's input-validation error instead of the code.
- */
-const BRIEF_RANGE_ARG = {
+const BRIEF_READ_WINDOW = z.object({ start: z.number(), end: z.number(), offset: z.number().optional() });
+
+const BRIEF_READ_ARGS = {
   range: z
-    .object({ start: z.number(), end: z.number() })
+    .union([BRIEF_READ_WINDOW, z.array(BRIEF_READ_WINDOW)])
     .optional()
     .describe(
-      'Line window { start, end }, 1-based and inclusive. Use it to read a long brief in parts or to fetch the rest after a truncated response. A start past the end of the file is refused with the file size.',
+      'Scope: one window { start, end, offset? } or a list of windows, 1-based and inclusive, counted over the whole file including frontmatter. It narrows every view — content, outline and hits. Overlapping windows are merged. Take `offset` only from `truncationHint`. A start past the end of the file is refused with the file size.',
+    ),
+  stat: z
+    .boolean()
+    .optional()
+    .describe('Return the outline of the scope instead of its content. Not together with `query` or `regex`.'),
+  query: z.string().optional().describe('Case-insensitive phrase; returns hits instead of content.'),
+  regex: z
+    .string()
+    .optional()
+    .describe(
+      'Regular expression matched per line, case-insensitively; returns hits instead of content. A pattern that can only match across lines is refused.',
+    ),
+  limit: z.number().optional().describe('Page size of the hit list.'),
+  offset: z.number().optional().describe('Position in the hit list; take the next one from `truncationHint`.'),
+  hash: z
+    .string()
+    .optional()
+    .describe(
+      '`hash` from an earlier response. If the brief changed since, the call is refused with CONTENT_CHANGED carrying the current hash.',
     ),
 };
 
@@ -92,8 +113,9 @@ const LIST_BRIEFS_DESCRIPTION = [
   'Paged: `limit` / `offset`, answered with `total` (counted after the filter) and `hasMore`.',
 ].join('\n');
 
+/** `brief-tools-get-brief`'s description, verbatim (2.2.10 — the artifact read contract). */
 const THREAD_GET_BRIEF_DESCRIPTION =
-  "Read the brief this thread is anchored in — content, frontmatter and hash. This is the ONLY way to the brief's content: the system prompt carries the brief's path and frontmatter, never its body and never its hash. There is no `path` parameter: the tool is scoped to the brief of this thread and cannot reach another one. For a long brief, or when a response comes back truncated, read it in windows with `range`. The returned `hash` is what arms `expectedHash` on the next `update_brief`, so this read is the entry point of every write. Call it before editing, and again after a system reminder says the file changed underneath you.";
+  "Read the brief this thread is anchored in. This is the ONLY way to the brief's content: the system prompt carries the brief's path and frontmatter, never its body and never its hash. There is no `path` parameter: the tool is scoped to the brief of this thread and cannot reach another one. Work in this order: call it with no parameters first — a short brief comes back whole. When the response is truncated it also carries `outline` (headings with line ranges and sizes): read only the sections you need by passing their ranges in `range`, several windows in one call. Use `stat: true` for the outline alone, and `regex` (or `query`) to find where something is — every hit carries the `section` range to read next. On truncation, call again with the arguments `truncationHint` gives. The returned `hash` arms `expectedHash` on the next `update_brief`; pass it as `hash` while reading in parts, and on CONTENT_CHANGED start again with `stat`. Call it before editing, and again after a system reminder says the file changed underneath you.";
 
 /** `brief-tools-update-brief`'s description, verbatim (2.1.151 — with the founding call). */
 const THREAD_UPDATE_BRIEF_DESCRIPTION = [
@@ -234,15 +256,30 @@ export function buildBriefToolsServer(
    * pointing at `range` — `BriefService.getBrief`), `readOnlyHint`, and the
    * row's two codes: an unknown path is `BRIEF_NOT_FOUND`, a window starting past
    * the end (or a malformed one) `INVALID_ARGUMENT`.
+   *
+   * 2.2.10 (spec-operation `get-brief`) — the answer is the service's payload of
+   * the artifact read contract as is: the header (`path`, `hash`, `frontmatter`,
+   * `lines`, `chars`), one view and `truncated` — no `body`, no `content`.
+   *
+   * 2.2.10 (mcp-tool `brief-tools-get-brief`) — the seven contract parameters
+   * go to the service as given, with the `tool` channel, so every hint is
+   * spelled as this tool's arguments.
    */
   const getBrief = mcpTool(
     'get_brief',
     THREAD_GET_BRIEF_DESCRIPTION,
-    { ...pathParam, ...BRIEF_RANGE_ARG },
+    { ...pathParam, ...BRIEF_READ_ARGS },
     async (args) => {
       try {
-        const range = args.range as { start: number; end: number } | undefined;
-        const brief = await briefService.getBrief(resolveBrief(args), { range });
+        const readArgs: ArtifactReadArgs = {};
+        if (args.range !== undefined) readArgs.range = args.range as ArtifactReadArgs['range'];
+        if (typeof args.stat === 'boolean') readArgs.stat = args.stat;
+        if (typeof args.query === 'string') readArgs.query = args.query;
+        if (typeof args.regex === 'string') readArgs.regex = args.regex;
+        if (typeof args.limit === 'number') readArgs.limit = args.limit;
+        if (typeof args.offset === 'number') readArgs.offset = args.offset;
+        if (typeof args.hash === 'string') readArgs.hash = args.hash;
+        const brief = await briefService.getBrief(resolveBrief(args), { ...readArgs, channel: 'tool' });
         return ok(brief, 'get_brief');
       } catch (err) {
         return fail(err);

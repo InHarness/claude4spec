@@ -13,6 +13,27 @@
 
 import type { WriteToolRecord } from './write-tool-records.js';
 
+/**
+ * 2.2.10 — the seven artifact-read-contract parameters both `get_plan`
+ * records (`plan-tools-get-plan`, `plan-tools-get-plan-explicit`) declare,
+ * with the same descriptions.
+ */
+const GET_PLAN_READ_PARAMS: WriteToolRecord['params'] = [
+  { name: "range", type: "object | object[]", required: false, description:
+      "Scope: one window { start, end, offset? } or a list of windows, 1-based and inclusive, counted over the whole file including frontmatter. It narrows every view — content, outline and hits. Overlapping windows are merged. Take `offset` only from `truncationHint`. A start past the end of the file is refused with the file size." },
+  { name: "stat", type: "boolean", required: false, description:
+      "Return the outline of the scope instead of its content. Not together with `query` or `regex`." },
+  { name: "query", type: "string", required: false, description:
+      "Case-insensitive phrase; returns hits instead of content." },
+  { name: "regex", type: "string", required: false, description:
+      "Regular expression matched per line, case-insensitively; returns hits instead of content. A pattern that can only match across lines is refused." },
+  { name: "limit", type: "number", required: false, description: "Page size of the hit list." },
+  { name: "offset", type: "number", required: false, description:
+      "Position in the hit list; take the next one from `truncationHint`." },
+  { name: "hash", type: "string", required: false, description:
+      "`hash` from an earlier response. If the plan changed since, the call is refused with CONTENT_CHANGED carrying the current hash." },
+];
+
 export const PLAN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
   "plan-tools-create-plan-explicit": {
     server: "plan-tools",
@@ -42,12 +63,11 @@ export const PLAN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: "plan-tools",
     name: "get_plan",
     description:
-      "Read a plan by path — latest content, version and hash. An unknown path is PLAN_NOT_FOUND; use list_plans to find one. The returned `hash` is what arms `expectedHash` on the next `update_plan`. For a long plan, or when a response comes back truncated, read it in windows with `range`.",
+      "Read a plan by path. An unknown path is PLAN_NOT_FOUND; use list_plans to find one. Work in this order: call it with only `path` first — a short plan comes back whole. When the response is truncated it also carries `outline` (headings with line ranges, sizes and section anchors): read only the sections you need by passing their ranges in `range`, several windows in one call. Use `stat: true` for the outline alone, and `regex` (or `query`) to find where something is — every hit carries the `section` range to read next. On truncation, call again with the arguments `truncationHint` gives. The returned `hash` arms `expectedHash` on the next `update_plan`; pass it as `hash` while reading in parts, and on CONTENT_CHANGED start again with `stat`.",
     params: [
       { name: "path", type: "string", required: true, description:
           "Plan path relative to the plans root (.claude4spec/plans), from list_plans." },
-      { name: "range", type: "object", required: false, description:
-          "1-based inclusive line window { start, end } onto the plan. Always allowed. A start past the end of the file is refused with the file size." },
+      ...GET_PLAN_READ_PARAMS,
     ],
   },
   "plan-tools-get-plan-version-explicit": {
@@ -74,11 +94,8 @@ export const PLAN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: "plan-tools",
     name: "get_plan",
     description:
-      "Get the current plan for this thread — latest content, version and hash. Returns null when the thread has no plan yet. This is the ONLY way to the plan's content: the system prompt carries the plan's path and version, never its body. Use it to inspect plan state before updating, especially when a system reminder notes the plan was edited in another thread. The returned `hash` is what arms `expectedHash` on the next `update_plan`, so this read is the entry point of every write. For a long plan, or when a response comes back truncated, read it in windows with `range`.",
-    params: [
-      { name: "range", type: "object", required: false, description:
-          "1-based inclusive line window { start, end } onto the plan. Always allowed. A start past the end of the file is refused with the file size." },
-    ],
+      "Read the plan pinned to this thread. Returns null when the thread has no plan yet. This is the ONLY way to the plan's content: the system prompt carries the plan's path and version, never its body. Work in this order: call it with no parameters first — a short plan comes back whole. When the response is truncated it also carries `outline` (headings with line ranges, sizes and section anchors): read only the sections you need by passing their ranges in `range`, several windows in one call. Use `stat: true` for the outline alone, and `regex` (or `query`) to find where something is — every hit carries the `section` range to read next. On truncation, call again with the arguments `truncationHint` gives. Outline anchors let you address a section without reading the whole plan. The returned `hash` arms `expectedHash` on the next `update_plan`; pass it as `hash` while reading in parts, and on CONTENT_CHANGED start again with `stat`.",
+    params: [...GET_PLAN_READ_PARAMS],
   },
   "plan-tools-list-plan-versions-explicit": {
     server: "plan-tools",

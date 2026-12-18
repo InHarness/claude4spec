@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
 import { toolFailure, toolSuccess } from '../operations/envelope.js';
 import type { PatchService } from '../services/patch.js';
+import type { ArtifactReadArgs } from '../services/artifact-read.js';
 import { addressingParam, artifactAddressingShape } from '../operations/addressing.js';
 
 /**
@@ -42,6 +43,53 @@ const PATH_ARG = addressingParam(
   z.string().describe('Patch path relative to the patches directory.'),
 );
 
+/**
+ * 2.2.10 (mcp-tool `patch-tools-get-patch`, M36 `9ughe5kw`) — the seven
+ * parameters of the artifact read contract, each with the record's description
+ * verbatim: `range` (one window `{ start, end, offset? }` or a list of them),
+ * `stat`, `query`, `regex`, `limit`, `offset`, `hash`. A patch never enters
+ * `section_index` (M23 `m23mcp01`), so the contract is the only way to read the
+ * rest of a long patch.
+ *
+ * The bounds are NOT in the schema: a bad window, an empty or too long list, a
+ * bad `offset` and `stat` together with a pattern are the contract's
+ * `INVALID_ARGUMENT` (`readArtifact`), not the transport's input-validation
+ * error.
+ */
+const PATCH_READ_WINDOW = z.object({ start: z.number(), end: z.number(), offset: z.number().optional() });
+
+const PATCH_READ_ARGS = {
+  range: z
+    .union([PATCH_READ_WINDOW, z.array(PATCH_READ_WINDOW)])
+    .optional()
+    .describe(
+      'Scope: one window { start, end, offset? } or a list of windows, 1-based and inclusive, counted over the whole file including frontmatter. It narrows every view — content, outline and hits. Overlapping windows are merged. Take `offset` only from `truncationHint`. A start past the end of the file is refused with the file size.',
+    ),
+  stat: z
+    .boolean()
+    .optional()
+    .describe('Return the outline of the scope instead of its content. Not together with `query` or `regex`.'),
+  query: z.string().optional().describe('Case-insensitive phrase; returns hits instead of content.'),
+  regex: z
+    .string()
+    .optional()
+    .describe(
+      'Regular expression matched per line, case-insensitively; returns hits instead of content. A pattern that can only match across lines is refused.',
+    ),
+  limit: z.number().optional().describe('Page size of the hit list.'),
+  offset: z.number().optional().describe('Position in the hit list; take the next one from `truncationHint`.'),
+  hash: z
+    .string()
+    .optional()
+    .describe(
+      '`hash` from an earlier response. If the patch changed since, the call is refused with CONTENT_CHANGED carrying the current hash.',
+    ),
+};
+
+/** `patch-tools-get-patch`'s description, verbatim (2.2.10 — the artifact read contract). */
+const GET_PATCH_DESCRIPTION =
+  "Read the patch this thread is anchored in. This is the ONLY way to the patch's content: the system prompt carries the patch's path and frontmatter, never its body. There is no `path` parameter: the tool is scoped to the patch of this thread and cannot reach another one. Work in this order: call it with no parameters first — a short patch comes back whole. When the response is truncated it also carries `outline` (headings with line ranges and sizes, one entry per finding): read only the sections you need by passing their ranges in `range`, several windows in one call. Use `stat: true` for the outline alone, and `regex` (or `query`) to find where something is — every hit carries the `section` range to read next. On truncation, call again with the arguments `truncationHint` gives.";
+
 export function buildPatchToolsServer(
   ctx: PatchThreadToolsContext,
   projectId: string | null = null,
@@ -59,34 +107,27 @@ export function buildPatchToolsServer(
 
   const getPatch = mcpTool(
     'get_patch',
-    "Read the patch this thread is anchored in — content, frontmatter and hash. This is the ONLY way to the patch's content: the system prompt carries the patch's path and frontmatter, never its body. There is no `path` parameter: the tool is scoped to the patch of this thread and cannot reach another one. For a long patch, or when a response comes back truncated, read it in windows with `range`.",
-    {
-      ...PATH_ARG,
-      range: z
-        .object({ start: z.number().int().positive(), end: z.number().int().positive() })
-        .optional()
-        .describe(
-          'Line window, 1-based and inclusive. Use it to read a long patch in parts or to fetch the rest after a truncated response. A `start` past the end of the file is refused with the file size.',
-        ),
-    },
+    GET_PATCH_DESCRIPTION,
+    { ...PATH_ARG, ...PATCH_READ_ARGS },
     async (args) => {
       try {
-        const range = args.range as { start: number; end: number } | undefined;
-        const patch = await patchService.getPatch(resolvePath(), { range });
-        return ok(
-          {
-            path: patch.path,
-            frontmatter: {
-              patch_kind: patch.frontmatter.patch_kind,
-              applied: patch.frontmatter.applied === true,
-              ...(typeof patch.frontmatter.brief === 'string' ? { brief: patch.frontmatter.brief } : {}),
-            },
-            content: patch.content,
-            hash: patch.hash,
-            ...(patch.truncated ? { truncated: patch.truncated, truncationHint: patch.truncationHint } : {}),
-          },
-          'get_patch',
-        );
+        // 2.2.10 (spec-operation `get-patch`) — the answer is the service's
+        // payload of the artifact read contract as is: the header (`path`,
+        // `hash`, `frontmatter` with `patch_kind` / `applied` / `brief`, `lines`,
+        // `chars`), one view and `truncated` — no `body`, no `content`.
+        // 2.2.10 (mcp-tool `patch-tools-get-patch`) — the seven contract
+        // parameters go to the service as given, with the `tool` channel, so
+        // every hint is spelled as this tool's arguments.
+        const readArgs: ArtifactReadArgs = {};
+        if (args.range !== undefined) readArgs.range = args.range as ArtifactReadArgs['range'];
+        if (typeof args.stat === 'boolean') readArgs.stat = args.stat;
+        if (typeof args.query === 'string') readArgs.query = args.query;
+        if (typeof args.regex === 'string') readArgs.regex = args.regex;
+        if (typeof args.limit === 'number') readArgs.limit = args.limit;
+        if (typeof args.offset === 'number') readArgs.offset = args.offset;
+        if (typeof args.hash === 'string') readArgs.hash = args.hash;
+        const patch = await patchService.getPatch(resolvePath(), { ...readArgs, channel: 'tool' });
+        return ok(patch, 'get_patch');
       } catch (err) {
         return fail(err);
       }

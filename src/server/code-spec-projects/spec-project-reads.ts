@@ -53,8 +53,8 @@ import type {
   SpecProjectScopeResponse,
   SpecProjectScopeRoot,
 } from '../../shared/code-spec-projects.js';
-import { CURRENT_RELEASE_NAME, type Brief } from '../../shared/entities.js';
-import type { BriefService } from '../services/brief.js';
+import { CURRENT_RELEASE_NAME } from '../../shared/entities.js';
+import type { BriefReadPayload, BriefService } from '../services/brief.js';
 import {
   releaseDiffOperation,
   releaseListOperation,
@@ -476,9 +476,13 @@ async function assertInsideBriefsRoot(rootDir: string, rel: string): Promise<voi
  * leaving it through a link `BRIEF_NOT_FOUND`; both before the file is opened.
  * 2.1.121: internal only — the `get_spec_project_brief` tool and operation are
  * gone (M64 reads no briefs); the loop keeps this until it reads briefs of the
- * code project.
+ * code project. 2.2.10: it answers the `get_brief` payload of the artifact read
+ * contract (header, one view, `truncated`), never `body` or `content`.
  */
-export async function readSpecProjectBrief(deps: SpecProjectReadsDeps, args: ReadSpecProjectBriefArgs): Promise<Brief> {
+export async function readSpecProjectBrief(
+  deps: SpecProjectReadsDeps,
+  args: ReadSpecProjectBriefArgs,
+): Promise<BriefReadPayload> {
   const rel = typeof args.path === 'string' ? args.path.trim() : '';
   if (rel === '' || lexicallyOutsideRoot(rel)) {
     throw new DomainError('INVALID_ARGUMENT', `path '${String(args.path)}' is not a path inside the briefs root`);

@@ -489,8 +489,11 @@ describe('plugin tools cannot shadow host operations', () => {
     // name (no declaration) is a write.
     expect(toolAdmittedByProfile('pages_reader', { name: 'get_overview', operationClass: 'read' }, { plugin: true })).toBe(true);
     expect(toolAdmittedByProfile('pages_reader', 'get_overview', { plugin: true })).toBe(false);
-    // …and a plugin's declaration says nothing about a HOST server's tool of that name.
-    expect(toolAdmittedByProfile('pages_reader', 'get_overview', { plugin: false })).toBe(true);
+    // …and a plugin's declaration says nothing about a HOST server's tool of that
+    // name: on a host server `get_overview` has no record, so no cell, and the
+    // gate does not admit it (M44 `3f5ej79s`, 2.2.10) — whatever it declares.
+    expect(toolAdmittedByProfile('pages_reader', 'get_overview', { plugin: false })).toBe(false);
+    expect(toolAdmittedByProfile('pages_reader', { name: 'get_overview', operationClass: 'read' }, { plugin: false })).toBe(false);
   });
 });
 

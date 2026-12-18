@@ -16,15 +16,24 @@
  * mounted in every thread with `workflow_step_pin`, in every value of the
  * registry, as part of the workflow sub-thread's base set — the pin is the only
  * condition ({@link workflowToolsMountCondition}); the row's `Serwery` neither
- * adds it nor takes it away (2.1.176). Every tool of the server has no record
- * in the operation catalog or a record of class `read`, so a value whose row
- * admits no write gets no write through it.
+ * adds it nor takes it away (2.1.176).
  *
- * 2.1.198 (M66 `vk0kul02`): `get_run_overview` and `get_run_diff` are the
- * `internal` renderings of the catalog operations of the same names, class
- * `read`, so the profile gate classes them `read`; the other four tools
- * (`get_my_step`, `validate_result`, `submit_result`, `get_run_input`) have no
- * record and pass the gate as tools without a record (M44 `3f5ej79s`).
+ * The engine's tools never leave the run (M66 `8icfbtzp`): every tool of this
+ * server, a future one included, reads or writes only the run its node works
+ * in, never the project content. The only write an engine tool gives a node's
+ * agent is its own instance's result in the run file (`submit_result`, cell
+ * `workflow-runs:write`), never a write of project content beyond its row.
+ * The run's input, read from the start commit (`get_run_input`), belongs to
+ * the run, not to the project's current content. The guarantee stands here,
+ * at the server's owner, and binds every new tool before it joins the set.
+ *
+ * Every tool has an operation record (M43 `p3th8bt4`, no exception for the
+ * engine): each is the `internal` rendering of its catalog row —
+ * `get_my_step`, `validate_result`, `get_run_input`, `get_run_overview` and
+ * `get_run_diff` of class `read`, `submit_result` of class `write` (record
+ * `submit-result`). But the pin mounts them, outside the cells (M44
+ * `7q3ny9bb`): the record's cell does not decide presence, so a value whose
+ * row has no cell of workflow runs gets the whole set too.
  *
  * All six tools read the run file from the working tree, from the root of the
  * `workflow-runs` kind resolved from the registry BY KIND (M66 `0funew1v`);
@@ -41,7 +50,6 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { z } from 'zod';
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
 import { toolFailure, toolSuccess } from '../operations/envelope.js';
 import { DomainError } from '../services/tags.js';
@@ -75,7 +83,15 @@ import { runDiff } from '../workflows/run-diff.js';
 import { overviewScope, runOverview } from '../workflows/run-overview.js';
 import { workflowRunState } from '../workflows/run-state.js';
 import { workflowRunReportOf } from '../workflows/loop.js';
-import { GET_RUN_DIFF_INPUT_SCHEMA, GET_RUN_OVERVIEW_INPUT_SCHEMA } from '../workflows/operation-schema.js';
+import {
+  GET_RUN_DIFF_INPUT_SCHEMA,
+  GET_RUN_INPUT_INPUT_SCHEMA,
+  GET_RUN_OVERVIEW_INPUT_SCHEMA,
+  SUBMIT_RESULT_INPUT_SCHEMA,
+  VALIDATE_RESULT_INPUT_SCHEMA,
+} from '../workflows/operation-schema.js';
+import { readArtifact, type ArtifactReadArgs, type ArtifactReadHeader, type ArtifactReadResult } from '../services/artifact-read.js';
+import { ARTIFACT_KIND_OF_ROOT_KIND, type ArtifactKind, type ArtifactRootKind } from '../services/artifact-registry.js';
 
 export { SCOPE_NOT_FOUND } from '../workflows/run-diff.js';
 export { INVALID_ARGUMENT } from '../workflows/run-overview.js';
@@ -95,7 +111,7 @@ export const GET_RUN_OVERVIEW_DESCRIPTION =
 /** The `scope` parameter's text, verbatim from the record — declared with the operation's input schema. */
 export { GET_RUN_OVERVIEW_SCOPE_DESCRIPTION } from '../workflows/operation-schema.js';
 export const GET_RUN_INPUT_DESCRIPTION =
-  'Read the input artifact of the workflow run this thread belongs to (the plan, brief or other artifact the run was started on), as it stood when the run started. Use it instead of looking the artifact up by path.';
+  "Read the input artifact of the workflow run this thread belongs to (the plan, brief or other artifact the run was started on), as it stood when the run started. Use it instead of looking the artifact up by path. Work in this order: call it with no parameters first — a short artifact comes back whole. When the response is truncated it also carries `outline` (headings with line ranges and sizes): read only the sections you need by passing their ranges in `range`, several windows in one call. Use `stat: true` for the outline alone, and `regex` (or `query`) to find where something is — every hit carries the `section` range to read next. On truncation, call again with the arguments `truncationHint` gives. The content is the version from the run's start, so its `hash` never changes during the run.";
 export const GET_RUN_DIFF_DESCRIPTION =
   'Read the changes the workflow run made, without the run file itself. Pass `scope` with the instance path your prompt gives you (for example `waves[0]/units[2]`) to see only what that part of the run changed; omit it to see everything the run changed since its base commit. Pass `stat: true` first to get only the list of files with line counts. A diff over the response budget ends on a whole file with `truncated: true` and `nextPath`; call again with `fromPath` set to it to read the rest.';
 
@@ -355,13 +371,50 @@ function inputFileAbs(ctx: WorkflowToolsContext, input: WorkflowRunInput): strin
   return path.join(dir, systemRootDir(input.kind as SystemRootKind), input.path);
 }
 
+/** `get_run_input`'s answer: the contract's header with the kind's fields `kind`, `projectId`, `baseSha`, then one view and `truncated`. */
+export type RunInputRead = ArtifactReadHeader & WorkflowRunInput & { baseSha: string } & Omit<ArtifactReadResult, 'header'>;
+
+/**
+ * The input's name in the contract's refusals and hints: the artifact kind of
+ * an artifact root kind (`brief`, `plan`, …), else the neutral `input
+ * artifact` (an input of a system root, e.g. `workflows`). It names the
+ * artifact only; the operation the refusals cite is `get_run_input`.
+ */
+function contractNameOf(kind: string): ArtifactKind | 'input artifact' {
+  return (ARTIFACT_KIND_OF_ROOT_KIND as Record<string, ArtifactKind | undefined>)[kind as ArtifactRootKind] ?? 'input artifact';
+}
+
+/** The contract's seven parameters, as given. */
+function runInputReadArgs(args: Record<string, unknown>): ArtifactReadArgs {
+  const read: ArtifactReadArgs = {};
+  if (args.range !== undefined) read.range = args.range as ArtifactReadArgs['range'];
+  if (typeof args.stat === 'boolean') read.stat = args.stat;
+  if (typeof args.query === 'string') read.query = args.query;
+  if (typeof args.regex === 'string') read.regex = args.regex;
+  if (typeof args.limit === 'number') read.limit = args.limit;
+  if (typeof args.offset === 'number') read.offset = args.offset;
+  if (typeof args.hash === 'string') read.hash = args.hash;
+  return read;
+}
+
 /**
  * `get_run_input`'s read (mcp-tool `workflow-tools-get-run-input`): the
  * input artifact's text, front matter included, as the commit `baseSha` of
  * the run holds it — also when the artifact lies in another project than the
  * run. An artifact absent at `baseSha` refuses `INPUT_NOT_FOUND`.
+ *
+ * 2.2.10 (M36 `0htz88vj`): the text is read under the artifact read contract
+ * (`readArtifact`, channel `tool`) — range, views, budget, hint and the
+ * refusals `INVALID_ARGUMENT` / `CONTENT_CHANGED` are the contract's; the tool
+ * adds no code and no cut of its own. The header carries the kind's fields
+ * `kind`, `projectId` and `baseSha`; `hash` is computed from the text at
+ * `baseSha`, so it never changes during the run (M36 `7ssg1zgg`).
  */
-export async function readRunInput(ctx: WorkflowToolsContext, file: WorkflowRunFile): Promise<WorkflowRunInput & { content: string }> {
+export async function readRunInput(
+  ctx: WorkflowToolsContext,
+  file: WorkflowRunFile,
+  args: Record<string, unknown> = {},
+): Promise<RunInputRead> {
   const input = { kind: file.input.kind, projectId: file.input.projectId, path: file.input.path };
   const notFound = () =>
     new DomainError(INPUT_NOT_FOUND, `the input artifact '${input.path}' of project '${input.projectId}' is not in the run's start commit ${file.baseSha}`);
@@ -381,7 +434,13 @@ export async function readRunInput(ctx: WorkflowToolsContext, file: WorkflowRunF
   if (rel.startsWith('..') || path.isAbsolute(rel)) throw notFound();
   const content = await gitRead(top, ['show', `${file.baseSha}:${rel}`]);
   if (content === null) throw notFound();
-  return { ...input, content };
+  const { header, ...view } = readArtifact(content, runInputReadArgs(args), {
+    kind: contractNameOf(input.kind),
+    path: input.path,
+    operation: 'get_run_input',
+    channel: 'tool',
+  });
+  return { ...header, kind: input.kind, projectId: input.projectId, baseSha: file.baseSha, ...view };
 }
 
 /** The commit repository of a registered sub-thread: the first part of its key (`workflowPinKey`). */
@@ -404,6 +463,15 @@ export function buildWorkflowToolsServer(ctx: WorkflowToolsContext): CapturedMcp
     new DomainError('NOT_FOUND', 'no workflow node instance waits for a result of this thread', 'the instance is over — end your turn');
 
   const all: Record<WorkflowToolName, ReturnType<typeof mcpTool>> = {
+    /**
+     * mcp-tool `workflow-tools-get-my-step` — the `internal` channel of the
+     * catalog operation `get_my_step` (spec-operation `get-my-step`, class
+     * `read`, M66 `vk0kul02`). It reads the run file from the working tree at
+     * the pin's `runPath` and answers the pinned instance `path` with the
+     * elements of the frozen `forEach` lists around it; it writes nothing.
+     * No parameters: the pin is the address (rule `explicit-addressing`
+     * excluded), and without a pin the tool is not mounted (M66 `8icfbtzp`).
+     */
     get_my_step: mcpTool(
       'get_my_step',
       GET_MY_STEP_DESCRIPTION,
@@ -417,12 +485,7 @@ export function buildWorkflowToolsServer(ctx: WorkflowToolsContext): CapturedMcp
     validate_result: mcpTool(
       'validate_result',
       VALIDATE_RESULT_DESCRIPTION,
-      {
-        result: z
-          .object({})
-          .passthrough()
-          .describe('Draft result, in the same shape you would pass to submit_result.'),
-      },
+      VALIDATE_RESULT_INPUT_SCHEMA,
       guarded('validate_result', (args) => {
         const reg = registered(ctx);
         if (!reg) throw noLoop();
@@ -430,17 +493,20 @@ export function buildWorkflowToolsServer(ctx: WorkflowToolsContext): CapturedMcp
       }),
       READ_HINTS,
     ),
+    /**
+     * mcp-tool `workflow-tools-submit-result` — the `internal` channel of the
+     * catalog operation `submit_result` (spec-operation `submit-result`, class
+     * `write`, cell `workflow-runs:write`, effect `file`, M66 `vk0kul02`). It
+     * hands the valid result to the loop in the server's memory; the loop
+     * writes it into the run file after the turn. A second valid result in the
+     * same turn is refused with `RESULT_ALREADY_SUBMITTED` and the first stays;
+     * a result against the schema is `{ accepted: false, problems }`. The pin
+     * is the address (rule `explicit-addressing` excluded).
+     */
     submit_result: mcpTool(
       'submit_result',
       SUBMIT_RESULT_DESCRIPTION,
-      {
-        result: z
-          .object({})
-          .passthrough()
-          .describe(
-            "Your node's result: `status` (`finished` | `stopped-early`) plus the fields of the result schema from your first message.",
-          ),
-      },
+      SUBMIT_RESULT_INPUT_SCHEMA,
       guarded('submit_result', (args) => {
         const reg = registered(ctx);
         if (!reg) throw noLoop();
@@ -452,8 +518,8 @@ export function buildWorkflowToolsServer(ctx: WorkflowToolsContext): CapturedMcp
     get_run_input: mcpTool(
       'get_run_input',
       GET_RUN_INPUT_DESCRIPTION,
-      {},
-      guarded('get_run_input', async () => readRunInput(ctx, readPinnedRun(ctx))),
+      GET_RUN_INPUT_INPUT_SCHEMA,
+      guarded('get_run_input', async (args) => readRunInput(ctx, readPinnedRun(ctx), args)),
       READ_HINTS,
     ),
     get_run_overview: mcpTool(

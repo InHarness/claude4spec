@@ -1370,14 +1370,13 @@ export interface Plan {
   body: string;
   /** Full file content (frontmatter + body, byte-faithful) — mirrors Brief/Patch. */
   content: string;
-  /** sha256 hex of the WHOLE file — used for optimistic concurrency, unaffected by `range`. */
+  /** sha256 hex of the WHOLE file — used for optimistic concurrency. */
   hash: string;
   /**
-   * 0.2.40 — present IFF `content` was cut by the response budget (the artifact
-   * read family's shared marker). `truncationHint` always points at `range`.
+   * 2.2.10 (spec-operation `get-plan`) — `Plan` is the WHOLE-file read
+   * (`{ full: true }`): never windowed, never budgeted, so it has no
+   * `truncated`. The `get_plan` read answers `PlanReadPayload` (services/plan.ts).
    */
-  truncated?: true;
-  truncationHint?: string;
   /** Derived from `file_version` (MAX(version) for this path under rootId='plans'), not a stored column. */
   currentVersion: number;
   createdAt: string;

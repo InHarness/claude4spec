@@ -68,7 +68,9 @@ export function plansRouter(plan: PlanService): Router {
 
   router.get('/by-thread/:threadId', async (req, res, next) => {
     try {
-      const row = await plan.getByThread(req.params.threadId);
+      // The client's plan view reads the whole file (`body`, `content`), not
+      // the `get_plan` payload — the editor's read, as on the detail route.
+      const row = await plan.getByThread(req.params.threadId, { full: true });
       res.json({ data: row });
     } catch (err) {
       next(err);

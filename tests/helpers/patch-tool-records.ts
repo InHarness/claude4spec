@@ -52,10 +52,23 @@ export const PATCH_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: "patch-tools",
     name: "get_patch",
     description:
-      "Read the patch this thread is anchored in — content, frontmatter and hash. This is the ONLY way to the patch's content: the system prompt carries the patch's path and frontmatter, never its body. There is no `path` parameter: the tool is scoped to the patch of this thread and cannot reach another one. For a long patch, or when a response comes back truncated, read it in windows with `range`.",
+      "Read the patch this thread is anchored in. This is the ONLY way to the patch's content: the system prompt carries the patch's path and frontmatter, never its body. There is no `path` parameter: the tool is scoped to the patch of this thread and cannot reach another one. Work in this order: call it with no parameters first — a short patch comes back whole. When the response is truncated it also carries `outline` (headings with line ranges and sizes, one entry per finding): read only the sections you need by passing their ranges in `range`, several windows in one call. Use `stat: true` for the outline alone, and `regex` (or `query`) to find where something is — every hit carries the `section` range to read next. On truncation, call again with the arguments `truncationHint` gives.",
+    // 2.2.10 — the seven parameters of the artifact read contract (M36 `9ughe5kw`).
     params: [
-      { name: "range", type: "object", required: false, description:
-          "Line window `{ start, end }`, 1-based and inclusive. Use it to read a long patch in parts or to fetch the rest after a truncated response. A `start` past the end of the file is refused with the file size." },
+      { name: "range", type: "object | object[]", required: false, description:
+          "Scope: one window { start, end, offset? } or a list of windows, 1-based and inclusive, counted over the whole file including frontmatter. It narrows every view — content, outline and hits. Overlapping windows are merged. Take `offset` only from `truncationHint`. A start past the end of the file is refused with the file size." },
+      { name: "stat", type: "boolean", required: false, description:
+          "Return the outline of the scope instead of its content. Not together with `query` or `regex`." },
+      { name: "query", type: "string", required: false, description:
+          "Case-insensitive phrase; returns hits instead of content." },
+      { name: "regex", type: "string", required: false, description:
+          "Regular expression matched per line, case-insensitively; returns hits instead of content. A pattern that can only match across lines is refused." },
+      { name: "limit", type: "number", required: false, description:
+          "Page size of the hit list." },
+      { name: "offset", type: "number", required: false, description:
+          "Position in the hit list; take the next one from `truncationHint`." },
+      { name: "hash", type: "string", required: false, description:
+          "`hash` from an earlier response. If the patch changed since, the call is refused with CONTENT_CHANGED carrying the current hash." },
     ],
     hints: { readOnlyHint: true, destructiveHint: null, idempotentHint: null, openWorldHint: null },
   },

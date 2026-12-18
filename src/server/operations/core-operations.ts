@@ -56,6 +56,7 @@
  */
 
 import { z } from 'zod';
+import { MAX_ANCHORS_PER_CALL } from '../discovery/budget.js';
 import { PATCH_KINDS } from '../../core/briefs/types.js';
 import { REASONING_LEVELS } from '../../core/agent/models.js';
 import { CATALOG, HUMAN_DECISION_TAG, direct, na, via, type ContentInputMode, type OperationDeclaration } from './catalog.js';
@@ -83,9 +84,20 @@ import {
   GET_RUN_DIFF_ERROR_CODES,
   GET_RUN_DIFF_INPUT_SCHEMA,
   GET_RUN_DIFF_SUMMARY,
+  GET_MY_STEP_ERROR_CODES,
+  GET_MY_STEP_SUMMARY,
+  GET_RUN_INPUT_ERROR_CODES,
+  GET_RUN_INPUT_INPUT_SCHEMA,
+  GET_RUN_INPUT_SUMMARY,
   GET_RUN_OVERVIEW_ERROR_CODES,
   GET_RUN_OVERVIEW_INPUT_SCHEMA,
   GET_RUN_OVERVIEW_SUMMARY,
+  SUBMIT_RESULT_ERROR_CODES,
+  SUBMIT_RESULT_INPUT_SCHEMA,
+  SUBMIT_RESULT_SUMMARY,
+  VALIDATE_RESULT_ERROR_CODES,
+  VALIDATE_RESULT_INPUT_SCHEMA,
+  VALIDATE_RESULT_SUMMARY,
 } from '../workflows/operation-schema.js';
 
 /**
@@ -126,6 +138,42 @@ const selectParam = {
 const paging = {
   limit: z.number().int().positive().optional(),
   offset: z.number().int().nonnegative().optional(),
+};
+
+/**
+ * 2.2.10 (M36 `0htz88vj`, `9ughe5kw`) — the seven parameters of the artifact
+ * read contract, the same on every `get_<kind>` row: `range` (one window or a
+ * list of 1…`MAX_ANCHORS_PER_CALL` windows, 1-based and inclusive over the
+ * whole file, `offset` only from a `truncationHint`), the view (`stat` for the
+ * outline, `query` / `regex` for the hits, the hit list paged by `limit` /
+ * `offset`) and the version guard `hash`.
+ */
+const artifactReadWindow = z.object({
+  start: z.number().int().positive(),
+  end: z.number().int().positive(),
+  offset: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe('Character position on the window\'s first line — take it only from a truncationHint.'),
+});
+const artifactReadContractInput = {
+  range: z
+    .union([artifactReadWindow, z.array(artifactReadWindow).min(1).max(MAX_ANCHORS_PER_CALL)])
+    .optional()
+    .describe(
+      `Scope of the read: one window { start, end, offset? } or a list of 1 to ${MAX_ANCHORS_PER_CALL} windows, 1-based and inclusive, counted over the whole file with its frontmatter. It narrows every view. Omit for the whole file.`,
+    ),
+  stat: z.boolean().optional().describe('true — the outline view: headings with their line ranges, no content.'),
+  query: z.string().optional().describe('The hits view: a case-insensitive literal matched per line. Not together with stat or regex.'),
+  regex: z.string().optional().describe('The hits view: a regular expression matched per line. Not together with stat or query.'),
+  limit: z.number().int().positive().optional().describe('Page size of the hit list.'),
+  offset: z.number().int().nonnegative().optional().describe('Offset of the hit list — take the next one from truncationHint.'),
+  hash: z
+    .string()
+    .optional()
+    .describe('Version guard: the hash of the whole file as last read. A mismatch is CONTENT_CHANGED with the current hash.'),
 };
 
 /**
@@ -867,7 +915,7 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'get_patch',
     summary:
-      'Read a patch: path, frontmatter (patch_kind, applied, release), markdown content and sha256 hash, optionally through a 1-based inclusive line window (`range`). A patch over the response budget comes back `truncated: true` with a `truncationHint` pointing at `range`.',
+      'Returns the caller the header of one patch and, per the artifact read contract, its content, outline or hits.',
     scope: 'project',
     mediation: 'direct',
     opClass: 'read',
@@ -875,18 +923,19 @@ export function registerCoreOperations(): void {
       // 2.1.193 (M23 `m23mcp01`): M23 declares thread isolation — `path` is absent
       // from the internal rendering (`OWNER_THREAD_ISOLATION.patch`).
       path: z.string().optional().describe('Patch path relative to the patches root (.claude4spec/patches). Required on every external channel; absent from the internal rendering (isolation).'),
-      range: z
-        .object({ start: z.number().int().positive(), end: z.number().int().positive() })
-        .optional()
-        .describe('1-based inclusive line window; no `sectionIndexed` gate. A `start` past the end of the file is INVALID_ARGUMENT stating the size.'),
+      // 2.2.10 (spec-operation `get-patch`, M36 `0htz88vj`) — the seven
+      // parameters of the artifact read contract; the payload is the header,
+      // one view and `truncated` — never `body` or `content`.
+      ...artifactReadContractInput,
     },
     /**
-     * 2.1.26 — the `get-patch` record's three codes: PATCH_NOT_FOUND for an
-     * unknown path, INVALID_ARGUMENT for a window starting past the end (stating
-     * the size), PATCH_INVALID_FRONTMATTER for a file in the patches root whose
-     * frontmatter does not mark a patch (`PatchService.getPatch`).
+     * 2.2.10 — the `get-patch` record's four codes: PATCH_NOT_FOUND for an
+     * unknown path, INVALID_ARGUMENT and CONTENT_CHANGED cited from the artifact
+     * read contract (M36 `0htz88vj`, `7ssg1zgg`), PATCH_INVALID_FRONTMATTER for
+     * a file in the patches root whose frontmatter does not mark a patch
+     * (`PatchService.getPatch`).
      */
-    errorCodes: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER'],
+    errorCodes: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED', 'PATCH_INVALID_FRONTMATTER'],
     sideEffects: ['none'],
     idempotent: true,
     channels: {
@@ -1661,26 +1710,28 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'get_plan',
     summary:
-      "Read a plan: content, frontmatter, version number and hash, optionally through a 1-based inclusive line window (`range`). A thread with no plan pinned reads `plan: null`; an unknown `path` is PLAN_NOT_FOUND. A plan over the response budget comes back `truncated: true` with a `truncationHint` pointing at `range`.",
+      'Returns the caller the header of one plan and, per the artifact read contract, its content, outline or hits.',
     scope: 'project',
     mediation: 'direct',
     opClass: 'plan',
     inputSchema: {
       path: z.string().optional().describe(PLAN_PATH_DESC),
-      range: z
-        .object({ start: z.number().int().positive(), end: z.number().int().positive() })
-        .optional()
-        .describe(
-          '1-based inclusive line window. Unconditionally allowed — a plan never enters `section_index`. A `start` past the end of the file is INVALID_ARGUMENT stating the size.',
-        ),
+      ...artifactReadContractInput,
     },
     /**
-     * 2.1.26 — the `get-plan` record's four codes: PLAN_NOT_FOUND for an unknown
+     * 2.1.26 — the `get-plan` record's codes: PLAN_NOT_FOUND for an unknown
      * explicit `path`, NOT_FOUND for a pinned plan whose file is gone,
      * PLAN_INVALID_FRONTMATTER for a file that is not a plan, INVALID_ARGUMENT for
-     * a malformed window or one starting past the end.
+     * a malformed scope, an empty `path` or a refused view.
+     *
+     * 2.2.10 (spec-operation `get-plan`, M36 `0htz88vj`) — the row applies the
+     * artifact read contract: the seven contract parameters next to `path`, and
+     * `CONTENT_CHANGED` for a `hash` that no longer matches the whole file. The
+     * payload is the header (with the plan's `title`, `applied`,
+     * `currentVersion`, `createdAt`, `updatedAt`), one view and `truncated` —
+     * never `content` or `body`.
      */
-    errorCodes: ['PLAN_NOT_FOUND', 'INVALID_ARGUMENT', 'NOT_FOUND', 'PLAN_INVALID_FRONTMATTER'],
+    errorCodes: ['PLAN_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED', 'NOT_FOUND', 'PLAN_INVALID_FRONTMATTER'],
     sideEffects: ['none'],
     idempotent: true,
     channels: {
@@ -2180,7 +2231,7 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'get_brief',
     summary:
-      'Read a brief: frontmatter, body and hash, optionally through a 1-based inclusive line window (`range`). A brief over the response budget comes back `truncated: true` with a `truncationHint` pointing at `range`.',
+      'Returns the caller the header of one brief and, per the artifact read contract, its content, outline or hits.',
     scope: 'project',
     mediation: 'direct',
     opClass: 'brief',
@@ -2203,17 +2254,17 @@ export function registerCoreOperations(): void {
      * thread mount (`brief-tools-get-brief`, internal). 2.1.121 (M12
      * `ecawzsbr`): the threadless `brief-tools-get-brief-explicit` (mcp) is gone —
      * `mcp` is `n/a` with the record's reason.
+     *
+     * 2.2.10 (spec-operation `get-brief`, M36 `0htz88vj`) — the row applies the
+     * artifact read contract: the seven contract parameters next to `path`, and
+     * `CONTENT_CHANGED` for a `hash` that no longer matches the whole file. The
+     * payload is the header, one view and `truncated` — never `body`.
      */
     inputSchema: {
       path: z.string().optional().describe('Brief path relative to the briefs root (.claude4spec/briefs). Required on every external channel; absent from the internal rendering (isolation).'),
-      range: z
-        .object({ start: z.number().int().positive(), end: z.number().int().positive() })
-        .optional()
-        .describe(
-          '0.2.40 — 1-based inclusive line window. Unconditionally allowed: an artifact never enters `section_index`, so there is no `sectionIndexed` gate and no second way to resume a large read. A `start` past the end of the file is INVALID_ARGUMENT stating the size.',
-        ),
+      ...artifactReadContractInput,
     },
-    errorCodes: ['BRIEF_NOT_FOUND', 'INVALID_ARGUMENT', 'BRIEF_INVALID_FRONTMATTER'],
+    errorCodes: ['BRIEF_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED', 'BRIEF_INVALID_FRONTMATTER'],
     sideEffects: ['none'],
     idempotent: true,
     channels: { ...fullParity(), mcp: na(MCP_NA_BRIEF) },
@@ -3625,9 +3676,10 @@ export function registerCoreOperations(): void {
    * the overview of a workflow run — its node instances with status and size,
    * their results within a path scope, explicit truncation over the budget.
    * Owning core: `runOverview` (`src/server/workflows/run-overview.ts`). Class
-   * `read` — a read of a workflow run is `read`, not `runs` (M43 `l3route0`) —
-   * so the tool of `workflow-tools` keeps M66's guarantee (`8icfbtzp`): every
-   * tool of that server has no record or a record of class `read`. Project
+   * `read` — a read of a workflow run is `read`, not `runs` (M43 `l3route0`).
+   * Every tool of `workflow-tools` has its row (M43 `p3th8bt4`, no exception
+   * for the pin-mounted engine tools); M66's guarantee (`8icfbtzp`) is that
+   * none leaves the run: this one reads only the node's run. Project
    * scope, direct, effect `none`, idempotent, single-target. `internal` direct
    * (`workflow-tools.get_run_overview`, the run from the step pin), `cli` direct
    * (`c4s run-overview`), `rest` direct (`GET /api/workflow-runs/:id`, endpoint
@@ -3635,6 +3687,13 @@ export function registerCoreOperations(): void {
    * `internal` also renders as `dispatch-tools.get_run_overview` (explicit
    * `project` and run; its codes `WORKFLOW_RUN_NOT_DISPATCHED` and
    * `PROJECT_NOT_READY`).
+   *
+   * Response budget (M66 `vk0kul02`, 2.2.10): every run operation that
+   * returns content — `get-run-overview`, `get-run-diff`, `get-run-input` and
+   * `get-my-step` — is under the core read budget rule (M39 `b7dg3xq2`,
+   * `m39budg01`). The cut of this row is its own record's; `get_run_input`
+   * applies the artifact read contract's (M36 `0htz88vj`); `get_my_step` has
+   * none yet (see its row).
    */
   registerRow({
     name: 'get_run_overview',
@@ -3663,6 +3722,10 @@ export function registerCoreOperations(): void {
    * from the step pin), `cli` direct (`c4s run-diff`), `rest` direct
    * (`GET /api/workflow-runs/:id/diff`, endpoint
    * `get-api-workflow-runs-id-diff`); `mcp` `n/a` with the record's reason.
+   *
+   * Response budget (M66 `vk0kul02`, 2.2.10): like `get-run-overview`,
+   * `get-run-input` and `get-my-step`, under the core read budget rule (M39
+   * `b7dg3xq2`, `m39budg01`); the cut is this record's own.
    */
   registerRow({
     name: 'get_run_diff',
@@ -3682,9 +3745,166 @@ export function registerCoreOperations(): void {
     },
     renderings: { internal: ['workflow-tools.get_run_diff'] },
   });
+  /**
+   * 2.2.10 — `get_run_input` (record `get-run-input`, M66 `vk0kul02`): the
+   * header of the run's input artifact and — by the artifact read contract —
+   * its content, outline or hits, read at the run's start commit (`baseSha`),
+   * so its `hash` never changes during the run. Class `read`, project scope,
+   * direct, effect `none`, idempotent, single-target. `internal` direct
+   * (`workflow-tools.get_run_input`, the run and its input from the step pin);
+   * `mcp`, `rest` and `cli` `n/a` with the record's reasons, verbatim. The
+   * input schema is the tool's own (the seven parameters of the contract). Its
+   * response budget is the artifact read contract's (M36 `0htz88vj`) — no cut
+   * of its own.
+   */
+  registerRow({
+    name: 'get_run_input',
+    summary: GET_RUN_INPUT_SUMMARY,
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: GET_RUN_INPUT_INPUT_SCHEMA,
+    errorCodes: [...GET_RUN_INPUT_ERROR_CODES],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: direct(),
+      cli: na(
+        'wejście przebiegu czyta agent węzła, a przebieg bierze z przypięcia, które ma tylko podwątek węzła; człowiek czyta artefakt wejścia odczytem jego kindu',
+      ),
+      mcp: na('wejście przebiegu czyta agent węzła, a przebieg bierze z przypięcia, które ma tylko podwątek węzła'),
+      rest: na(
+        'wejście przebiegu czyta agent węzła, a przebieg bierze z przypięcia, które ma tylko podwątek węzła; aplikacja czyta artefakt wejścia trasą jego kindu',
+      ),
+    },
+    renderings: { internal: ['workflow-tools.get_run_input'] },
+  });
+  /**
+   * 2.2.10 — `get_my_step` (record `get-my-step`, M66 `vk0kul02`): the node's
+   * own instance — its path, the node, the elements of the enclosing `forEach`
+   * lists, the loop round and the latest accepted result. The run and the
+   * instance come from the thread's step pin; the run file is read from the
+   * working tree. Class `read`, project scope, direct, effect `none`,
+   * idempotent, single-target, no parameters, no error code (`n/d`: without the
+   * pin the tool is not in the turn — M66 `8icfbtzp`). `internal` direct
+   * (`workflow-tools.get_my_step`); `mcp`, `rest` and `cli` `n/a` with the
+   * record's reasons, verbatim.
+   *
+   * Response budget (M66 `vk0kul02`): `get-my-step` is one of the run
+   * operations under the core read budget rule (M39 `b7dg3xq2`, `m39budg01`),
+   * with `get-run-overview`, `get-run-diff` and `get-run-input`.
+   * ASSUMPTION/TODO (M66 `vk0kul02`): the cut of `get_my_step` when the
+   * previous attempt's result is over the budget awaits a human decision in the
+   * specification, so no cut is implemented here.
+   */
+  registerRow({
+    name: 'get_my_step',
+    summary: GET_MY_STEP_SUMMARY,
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: {},
+    errorCodes: [...GET_MY_STEP_ERROR_CODES],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: direct(),
+      cli: na(
+        'przydział czyta agent węzła, a instancję bierze z przypięcia, które ma tylko podwątek węzła; człowiek czyta instancję przeglądem przebiegu',
+      ),
+      mcp: na('przydział czyta agent węzła, a instancję bierze z przypięcia, które ma tylko podwątek węzła'),
+      rest: na(
+        'przydział czyta agent węzła, a instancję bierze z przypięcia, które ma tylko podwątek węzła; aplikacja czyta instancję przeglądem przebiegu',
+      ),
+    },
+    renderings: { internal: ['workflow-tools.get_my_step'] },
+  });
+  /**
+   * 2.2.10 — `submit_result` (record `submit-result`, M66 `vk0kul02`): the
+   * node's hand-over of its instance's result, which the run's loop writes into
+   * the run file after the turn. Project scope, direct, effect `file`, not
+   * idempotent, content `literal` (`dosłowny`), single-target. The instance and
+   * the result schema come from the thread's step pin. A result against the
+   * schema is no refusal (`{ accepted: false, problems }`); a second valid
+   * result in the same turn is `RESULT_ALREADY_SUBMITTED` and the result
+   * accepted before stays as it was (`../workflows/role-results.ts`).
+   * `internal` direct (`workflow-tools.submit_result`); `mcp`, `rest` and `cli`
+   * `n/a` with the record's reasons, verbatim.
+   *
+   * Class: the record has the cell `workflow-runs:write` (subject
+   * `workflow-runs`, action `write`), which the catalog's {@link OperationClass}
+   * does not spell. DECISION: the row is of class `write` — the record's action
+   * — which covers the instance's result in the run file. It is not `runs`
+   * (that class orders and stops a run, and the sub-thread withholds it), and
+   * the class never decides whether the tool is in the turn: `workflow-tools`
+   * is mounted by the pin outside the row's cells (M44 `7q3ny9bb`), so the
+   * profile gate and the plan-mode list exempt it
+   * (`../services/pin-mounted-servers.ts`). The engine tool writes only the
+   * run, never the project content (M66 `8icfbtzp`).
+   */
+  registerRow({
+    name: 'submit_result',
+    summary: SUBMIT_RESULT_SUMMARY,
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'write',
+    inputSchema: SUBMIT_RESULT_INPUT_SCHEMA,
+    errorCodes: [...SUBMIT_RESULT_ERROR_CODES],
+    sideEffects: ['file'],
+    idempotent: false,
+    contentInput: 'literal',
+    channels: {
+      internal: direct(),
+      cli: na('wynik oddaje agent węzła w swojej turze, a instancję bierze z przypięcia, które ma tylko podwątek węzła'),
+      mcp: na('wynik oddaje agent węzła w swojej turze, a instancję bierze z przypięcia, które ma tylko podwątek węzła'),
+      rest: na('wynik oddaje agent węzła w swojej turze, a instancję bierze z przypięcia, które ma tylko podwątek węzła'),
+    },
+    renderings: { internal: ['workflow-tools.submit_result'] },
+  });
+  /**
+   * 2.2.10 — `validate_result` (record `validate-result`, M66 `vk0kul02`): the
+   * node's check of a draft result against the same schema `submit_result`
+   * uses — the one of the node instance's pin — without handing it over. It
+   * answers every problem at once; an empty list means `submit_result` will
+   * accept the draft. A draft against the schema is the operation's result,
+   * not a refusal, and without the pin the tool is not in the turn (M66
+   * `8icfbtzp`), so the row has no error code (`n/d`). The call never ends the
+   * node and writes nothing: class `read`, direct, effect `none`, idempotent,
+   * single-target. `internal` direct (`workflow-tools.validate_result`);
+   * `mcp`, `rest` and `cli` `n/a` with the record's reasons, verbatim.
+   *
+   * Scope: the record says `workspace` (subject `host`); DECISION: the row is
+   * `project`, as the brief and the other engine tools of `workflow-tools` —
+   * the node's pin names one run in one project (patch filed to the record).
+   */
+  registerRow({
+    name: 'validate_result',
+    summary: VALIDATE_RESULT_SUMMARY,
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: VALIDATE_RESULT_INPUT_SCHEMA,
+    errorCodes: [...VALIDATE_RESULT_ERROR_CODES],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: direct(),
+      cli: na(
+        'szkic wyniku sprawdza agent węzła przed oddaniem wyniku, a schemat bierze z przypięcia, które ma tylko podwątek węzła',
+      ),
+      mcp: na(
+        'szkic wyniku sprawdza agent węzła przed oddaniem wyniku, a schemat bierze z przypięcia, które ma tylko podwątek węzła',
+      ),
+      rest: na(
+        'szkic wyniku sprawdza agent węzła przed oddaniem wyniku, a schemat bierze z przypięcia, które ma tylko podwątek węzła',
+      ),
+    },
+    renderings: { internal: ['workflow-tools.validate_result'] },
+  });
 
   registerCodeRootOperations();
   registerCodeWriteOperations();
+  registerImplementationToolOperations();
   registerCodeSpecProjectsOperations();
   registerWorkflowDescriptionOperations();
   registerWorkflowListOperation();
@@ -4223,4 +4443,75 @@ function registerCodeWriteOperations(): void {
     'n/a',
     true,
   );
+}
+
+/**
+ * 2.2.10 (M43 `p3th8bt4`, M44 `3f5ej79s`) — the rows of the last host tools
+ * that had none: `implementation-tools`'s `list_commands`, `run_command` and
+ * `get_dependencies`. Every host `mcp-tool` record is pointed at by a
+ * `spec-operation` record, with no exception, and a host tool without a record
+ * has no cell, so the profile gate does not admit it (`profile-gate.ts`).
+ * Without these rows the gate would drop the command tools and
+ * `get_dependencies` from every `brief_implementation` node.
+ *
+ * DECISION (no `spec-operation` record names them in the release 2.2.10 —
+ * patch filed): the rows follow the tools' `mcp-tool` records and the code.
+ * - `list_commands` — the run's command set from its run file's `settings`;
+ *   class `read`, effect `none`, idempotent, no code.
+ * - `get_dependencies` — the units the pinned unit depends on, with the SHA
+ *   of a committed one; class `read`, effect `none`, idempotent, codes
+ *   `PIN_MISSING`, `PIN_INVALID`, `WORKFLOW_RUN_NOT_FOUND`
+ *   (ASSUMPTION:implementation-tools-refusals).
+ * - `run_command` — runs one command of the granted set in the project
+ *   directory; a command may change the project's files, so class `write`,
+ *   effect `file` (content `n/a`), not idempotent, code `COMMAND_NOT_FOUND`
+ *   (ASSUMPTION:run-command-refusal).
+ * All `project` scope, `direct` mediation, rendered in `internal` alone by
+ * `implementation-tools` (the pin of a `brief_implementation` node);
+ * `cli`, `mcp` and `rest` are `n/a`. The profile of `brief_implementation`
+ * (`read`, `write`, `brief`) admits all three.
+ */
+function registerImplementationToolOperations(): void {
+  const PIN = 'narzędzie bierze przebieg z przypięcia węzła, które ma tylko podwątek węzła przebiegu brief-implementation';
+  const channels = { internal: direct(), cli: na(PIN), mcp: na(PIN), rest: na(PIN) };
+  registerRow({
+    name: 'list_commands',
+    summary: 'Zwraca węzłowi komendy projektu, które wolno mu uruchomić: zestaw komend jego przebiegu.',
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: {},
+    errorCodes: [],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels,
+    renderings: { internal: ['implementation-tools.list_commands'] },
+  });
+  registerRow({
+    name: 'run_command',
+    summary: 'Uruchamia jedną komendę z zestawu komend przebiegu w katalogu projektu i zwraca jej kod wyjścia i wyjście.',
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'write',
+    inputSchema: { id: z.string().describe('Id of a command returned by `list_commands`.') },
+    errorCodes: ['COMMAND_NOT_FOUND'],
+    sideEffects: ['file'],
+    contentInput: 'n/a',
+    idempotent: false,
+    channels,
+    renderings: { internal: ['implementation-tools.run_command'] },
+  });
+  registerRow({
+    name: 'get_dependencies',
+    summary: 'Zwraca węzłowi unity, od których zależy jego unit, z SHA commitu każdego zacommitowanego.',
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: {},
+    errorCodes: ['PIN_MISSING', 'PIN_INVALID', 'WORKFLOW_RUN_NOT_FOUND'],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels,
+    renderings: { internal: ['implementation-tools.get_dependencies'] },
+  });
 }

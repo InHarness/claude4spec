@@ -1319,7 +1319,7 @@ export async function runAgentTurn(
     let briefSnapshot: Brief | null = null;
     if (rowNamesServer(ctx, 'brief-tools') && thread.briefPath) {
       try {
-        briefSnapshot = await deps.briefService.getBrief(thread.briefPath);
+        briefSnapshot = await deps.briefService.getBrief(thread.briefPath, { full: true });
       } catch (err) {
         console.warn(`[chat] brief read failed for ${thread.briefPath}:`, (err as Error).message);
       }
@@ -1332,7 +1332,7 @@ export async function runAgentTurn(
     let patchSnapshot: PatchDetail | null = null;
     if (thread.patchPath) {
       try {
-        patchSnapshot = await deps.patchService.getPatch(thread.patchPath);
+        patchSnapshot = await deps.patchService.getPatch(thread.patchPath, { full: true });
       } catch (err) {
         console.warn(`[chat] patch read failed for ${thread.patchPath}:`, (err as Error).message);
       }
@@ -1384,7 +1384,7 @@ export async function runAgentTurn(
     let currentPlan: Plan | null = null;
     if (carriesCurrentPlan && turnMounts('M10')) {
       try {
-        currentPlan = await deps.planService.getByThread(thread.id);
+        currentPlan = await deps.planService.getByThread(thread.id, { full: true });
       } catch (err) {
         console.warn(`[chat] plan read failed for thread ${thread.id}:`, (err as Error).message);
       }

@@ -123,6 +123,14 @@ describe('pending results keyed by the pin { runPath, node, path } (M66 4wjznbrz
     expect(store.has('t1')).toBe(false);
     expect(submitWorkflowResult('t1', key, ok, store)).toEqual({ accepted: true });
     expect(() => submitWorkflowResult('t1', key, ok, store)).toThrow(expect.objectContaining({ code: RESULT_ALREADY_SUBMITTED }));
+    // 2.2.10 (spec-operation `submit-result`): another valid result is refused too, and the accepted one stays.
+    const other = { status: 'stopped-early', verdict: 'changes', findings: [] };
+    expect(() => submitWorkflowResult('t1', key, other, store)).toThrow(expect.objectContaining({ code: RESULT_ALREADY_SUBMITTED }));
+    // A result against the schema is no refusal, also after one was accepted.
+    expect(submitWorkflowResult('t1', key, { verdict: 'approve', findings: [] }, store)).toEqual({
+      accepted: false,
+      problems: [{ path: 'result.status', message: 'required' }],
+    });
     expect(store.take('t1')).toEqual({ node: 'reviewer', path: 'units[0]/reviewer', status: 'finished', result: ok });
     expect(store.take('t1')).toBeUndefined();
   });

@@ -92,7 +92,7 @@ export function briefsRouter(briefs: BriefService, chat: ChatService): Router {
         // osobne pole na id watku nie istnieje. `c4s create-brief` bierze z
         // odpowiedzi tylko `path` i `hash`; `runAgent` briefu nie zaklada
         // (2.1.151), wiec tej trasy nie wola.
-        const brief = await briefs.getBrief(briefPath);
+        const brief = await briefs.getBrief(briefPath, { full: true });
         const listed = chat.listThreadsByArtifact({
           threadColumn: artifactEntry('brief').binding.threadColumn as ArtifactThreadColumn,
           path: briefPath,

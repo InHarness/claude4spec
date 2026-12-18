@@ -36,8 +36,13 @@ import type { ChatService } from './chat.js';
 import type { ReleaseService } from './release.js';
 import type { PagesFrontmatterIndexer } from './pages-frontmatter-indexer.js';
 import { DomainError } from './tags.js';
-import { readArtifactWindow, windowBody, type ArtifactRange, type ArtifactReadChannel } from './artifact-read.js';
-import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
+import {
+  readArtifact,
+  type ArtifactReadArgs,
+  type ArtifactReadChannel,
+  type ArtifactReadHeader,
+  type ArtifactReadResult,
+} from './artifact-read.js';
 import { compareBriefsByGeneratedAt } from '../../core/briefs/order.js';
 import { briefFileBase } from '../../core/briefs/file-name.js';
 import { readBriefOrigin } from '../../core/briefs/origin.js';
@@ -179,6 +184,27 @@ export interface BriefListItem {
   hash: string;
 }
 
+/**
+ * 2.2.10 (spec-operation `get-brief`, M36 `0htz88vj`) — the arguments of the
+ * `get_brief` read: the artifact read contract (`range`, `stat`, `query` /
+ * `regex`, `limit` / `offset`, `hash`) plus the channel whose spelling the
+ * hints use. `budgetChars` lowers the response budget in a test.
+ */
+export interface BriefReadOpts extends ArtifactReadArgs {
+  channel?: ArtifactReadChannel;
+  budgetChars?: number;
+  full?: false;
+}
+
+/**
+ * The `get_brief` payload: the contract's header (`path`, `hash` of the whole
+ * file, `frontmatter`, `lines`, `chars` — a brief has no header fields of its
+ * own) as the first fields, then one view (`windows` | `outline` | `hits`) and
+ * `truncated`, always present. No `content` and no `body` at the top level
+ * (`echo-free`): the text is carried only by `windows[].content`.
+ */
+export type BriefReadPayload = ArtifactReadHeader & Omit<ArtifactReadResult, 'header'>;
+
 function generatedAtIso(value: unknown): string {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? '' : value.toISOString();
   return String(value ?? '');
@@ -221,29 +247,25 @@ export class BriefService {
   // ─── Reads ───────────────────────────────────────────────────────────────
 
   /**
-   * 0.2.40 — `range` is a line window onto the brief's raw content, and the
-   * response budget applies on top of it.
+   * 2.2.10 (spec-operation `get-brief`, M21 `01ytpznn`) — the `get_brief` read
+   * under the artifact read contract of M36 (`0htz88vj`): the header, ONE view
+   * (content windows, outline with `stat`, hits with `query` / `regex`) and
+   * `truncated`, with a `truncationHint` whenever something was cut. The range,
+   * the views, the budget with its degradation order and the refusals
+   * `INVALID_ARGUMENT` / `CONTENT_CHANGED` are `readArtifact`'s, without a
+   * variant of the kind; this method declares only the address and its
+   * refusals (`BRIEF_NOT_FOUND`, `BRIEF_INVALID_FRONTMATTER`).
    *
-   * There is NO `sectionIndexed` gate, unlike `get_page`: a brief never enters
-   * `section_index`, so the second way of resuming a large read
-   * (`get_page_outline` + `get_sections`) does not exist for it and `range` is the
-   * only one. That is also why the hint is unconditional — there is no other
-   * call it could propose.
+   * The payload carries no `body` and no `content` next to the windows: the
+   * text would come back twice (`echo-free`). A brief never enters
+   * `section_index`, so the contract is the only way to read on through a long
+   * brief.
    *
-   * `hash` stays the digest of the WHOLE file, exactly as `get_page` hashes
-   * before narrowing: it is what `update_brief` compares `expectedHash`
-   * against, so a hash of a window would fail every write that used it, and the
-   * caller could not tell from the value which of the two it holds.
-   *
-   * The content budget is HALF the response budget because the payload carries
-   * the text twice — `content` is the file, `body` is the same text with the
-   * frontmatter removed. That duplication predates this window; halving the
-   * budget is what keeps the envelope inside it anyway.
+   * `{ full: true }` is the WRITER's read and keeps the old `Brief` shape.
    */
-  async getBrief(
-    path: string,
-    opts?: { range?: ArtifactRange; full?: boolean; channel?: ArtifactReadChannel },
-  ): Promise<Brief> {
+  async getBrief(path: string, opts: { full: true }): Promise<Brief>;
+  async getBrief(path: string, opts?: BriefReadOpts): Promise<BriefReadPayload>;
+  async getBrief(path: string, opts?: BriefReadOpts | { full: true }): Promise<Brief | BriefReadPayload> {
     await this.assertBriefExists(path);
     const abs = this.absPath(path);
     const content = await fs.readFile(abs, 'utf-8');
@@ -272,31 +294,16 @@ export class BriefService {
     if (opts?.full === true) {
       return { path, frontmatter, body: parsed.content, content, hash };
     }
-    const windowed = readArtifactWindow(
-      content,
-      opts?.range,
-      { kind: 'brief', path, channel: opts?.channel },
-      Math.floor(DEFAULT_BUDGET_CHARS / 2),
-    );
-    if (windowed.content === content) {
-      return { path, frontmatter, body: parsed.content, content, hash };
-    }
-    /*
-     * The window is NOT re-parsed — see `windowBody`. `frontmatter` above stays
-     * parsed from the whole file: it is small, always useful, and a caller
-     * reading the tail of a brief should not lose the answer to "which brief is
-     * this".
-     */
-    return {
+    const { channel, budgetChars, ...args } = (opts ?? {}) as BriefReadOpts;
+    // The header leads the payload, its fields first and whole; the view and
+    // `truncated` follow (M36 `1qphdsdz`).
+    const { header, ...view } = readArtifact(content, args, {
+      kind: 'brief',
       path,
-      frontmatter,
-      body: windowBody(content, windowed.content, opts?.range?.start ?? 1),
-      content: windowed.content,
-      hash,
-      ...(windowed.truncated
-        ? { truncated: windowed.truncated, truncationHint: windowed.truncationHint }
-        : {}),
-    };
+      ...(channel !== undefined ? { channel } : {}),
+      ...(budgetChars !== undefined ? { budgetChars } : {}),
+    });
+    return { ...header, ...view };
   }
 
   /**
@@ -640,7 +647,7 @@ export class BriefService {
      * value the file already holds is a no-op — no write, no `file_version` row,
      * no event. It used to re-stringify the file and record an empty version.
      */
-    if (summaries.length === 0) return this.getBrief(opts.path);
+    if (summaries.length === 0) return this.getBrief(opts.path, { full: true });
     /*
      * 2.1.102 (M36 `k2c1ehy4`) — only the bytes of the frontmatter block are
      * replaced; the body (final newline, CRLF, BOM) is the file's as read. The
@@ -659,7 +666,7 @@ export class BriefService {
       summaries.length > 0 ? summaries.join('; ') : null,
     );
     await this.deps.frontmatterIndexer.indexPage(this.rootId, opts.path);
-    return this.getBrief(opts.path);
+    return this.getBrief(opts.path, { full: true });
   }
 
   /**

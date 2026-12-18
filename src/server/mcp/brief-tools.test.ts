@@ -28,7 +28,7 @@ import { DIRECT_FILESYSTEM_DENY_GROUPS, resolveAgentToolGroups } from '../servic
 import { FileWatchRuntime } from '../fs/watcher.js';
 import { artifactSource, boundWriter } from '../fs/sources.js';
 import { systemRootId } from '../../shared/root-kinds.js';
-import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
+import { DEFAULT_BUDGET_CHARS, MAX_ANCHORS_PER_CALL } from '../discovery/budget.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { BRIEF_TOOL_RECORDS } from '../../../tests/helpers/brief-tool-records.js';
@@ -196,13 +196,16 @@ describe('update_brief — the guard is the operation\'s, not the caller\'s disc
 describe('get_brief — the read window (0.2.40)', () => {
   const FILE = ['---', 'type: brief', '---', '# Brief', '', 'alpha', 'beta', 'gamma'].join('\n');
   let seenRange: unknown;
+  let seenOpts: unknown;
   let client: Client;
 
   beforeEach(async () => {
     seenRange = 'NOT_CALLED';
+    seenOpts = 'NOT_CALLED';
     const briefService = {
       getBrief: async (path: string, opts?: { range?: { start: number; end: number } }) => {
         seenRange = opts?.range;
+        seenOpts = opts;
         const range = opts?.range;
         const lines = FILE.split('\n');
         if (range && range.start > lines.length) {
@@ -211,8 +214,18 @@ describe('get_brief — the read window (0.2.40)', () => {
             `range starts at line ${range.start} but brief '${path}' has ${lines.length} lines`,
           );
         }
-        const content = range ? lines.slice(range.start - 1, range.end).join('\n') : FILE;
-        return { path, frontmatter: { type: 'brief' }, body: content, content, hash: 'h'.repeat(64) };
+        // 2.2.10 — the service answers the artifact read contract's payload.
+        const window = range ?? { start: 4, end: lines.length };
+        const content = lines.slice(window.start - 1, window.end).join('\n');
+        return {
+          path,
+          hash: 'h'.repeat(64),
+          frontmatter: { type: 'brief' },
+          lines: lines.length,
+          chars: FILE.length,
+          windows: [{ range: window, content }],
+          truncated: false,
+        };
       },
     } as unknown as BriefService;
 
@@ -234,7 +247,8 @@ describe('get_brief — the read window (0.2.40)', () => {
     return get({ path: 'b.md', range: { start: 6, end: 7 } }).then(({ isError, body }) => {
       expect(isError).toBe(false);
       expect(seenRange).toEqual({ start: 6, end: 7 });
-      expect(body.content).toBe('alpha\nbeta');
+      expect(body.windows[0].content).toBe('alpha\nbeta');
+      expect(body).not.toHaveProperty('content');
     });
   });
 
@@ -245,11 +259,12 @@ describe('get_brief — the read window (0.2.40)', () => {
     expect(body.error).toContain('8 lines');
   });
 
-  it('omitting range reads the whole brief, as it always did', async () => {
+  it('omitting range reads the whole brief body, after the frontmatter', async () => {
     const { isError, body } = await get({ path: 'b.md' });
     expect(isError).toBe(false);
     expect(seenRange).toBeUndefined();
-    expect(body.content).toBe(FILE);
+    expect(body.windows[0].content).toBe(FILE.split('\n').slice(3).join('\n'));
+    expect(body.truncated).toBe(false);
   });
 
   /**
@@ -259,10 +274,29 @@ describe('get_brief — the read window (0.2.40)', () => {
   it('[section:ecawzsbr] reads the thread\'s brief with no `path` at all — there is no threadless mount any more', async () => {
     const { tools } = await client.listTools();
     const getBrief = tools.find((t) => t.name === 'get_brief')!;
-    expect(Object.keys(getBrief.inputSchema.properties ?? {})).toEqual(['range']);
+    // 2.2.10 — the seven parameters of the artifact read contract, still no `path`.
+    expect(Object.keys(getBrief.inputSchema.properties ?? {})).toEqual([
+      'range',
+      'stat',
+      'query',
+      'regex',
+      'limit',
+      'offset',
+      'hash',
+    ]);
     const { isError, body } = await get({});
     expect(isError).toBe(false);
     expect(body.path).toBe('b.md');
+  });
+
+  it('[entity:brief-tools-get-brief] hands every contract argument to BriefService.getBrief as given, with the `tool` channel', async () => {
+    const range = [{ start: 4, end: 5 }, { start: 7, end: 8, offset: 2 }];
+    await get({ range, regex: 'al.ha', limit: 3, offset: 1, hash: 'h'.repeat(64) });
+    expect(seenOpts).toEqual({ range, regex: 'al.ha', limit: 3, offset: 1, hash: 'h'.repeat(64), channel: 'tool' });
+    await get({ stat: true, query: 'beta' });
+    expect(seenOpts).toEqual({ stat: true, query: 'beta', channel: 'tool' });
+    await get({});
+    expect(seenOpts).toEqual({ channel: 'tool' });
   });
 });
 
@@ -959,39 +993,48 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(thread.briefPath).toBe(briefPath);
   });
 
-  it('get_brief on brief-tools: `range` (object, optional) with the entity\'s description, readOnlyHint only, the entity\'s description verbatim; no `path` (M21 thread isolation) — and the logic: thread-resolved address, content + frontmatter + hash, a missing pinned file and a window past the file refused with the operation\'s codes', async () => {
+  it('get_brief on brief-tools: the seven contract parameters (all optional) with the entity\'s descriptions, readOnlyHint only, the entity\'s description verbatim; no `path` (M21 thread isolation) — and the logic: thread-resolved address, header + windows, a missing pinned file and a window past the file refused with the operation\'s codes', async () => {
     const int = await toolOf(internal, 'get_brief');
     // The thread mount has no `path` at all: M21 declares thread isolation (01ytpznn).
     expect(artifactAddressingShape('brief', 'internal')).toBe('absent');
-    expect(props(int)).toEqual(['range']);
+    expect(props(int)).toEqual(['hash', 'limit', 'offset', 'query', 'range', 'regex', 'stat']);
     expect(int.inputSchema.required ?? []).toEqual([]);
-    for (const tool of [int]) {
-      const range = (tool.inputSchema.properties as Record<string, { type?: string; description?: string }>).range!;
-      expect(range.type).toBe('object');
-      expect(range.description).toBe(
-        'Line window { start, end }, 1-based and inclusive. Use it to read a long brief in parts or to fetch the rest after a truncated response. A start past the end of the file is refused with the file size.',
-      );
-      expect(tool.annotations?.readOnlyHint).toBe(true);
-      expect(tool.annotations?.destructiveHint).toBeUndefined();
-      expect(tool.annotations?.idempotentHint).toBeUndefined();
-      expect(tool.annotations?.openWorldHint).toBeUndefined();
-    }
-    expect(int.description).toBe(
-      "Read the brief this thread is anchored in — content, frontmatter and hash. This is the ONLY way to the brief's content: the system prompt carries the brief's path and frontmatter, never its body and never its hash. There is no `path` parameter: the tool is scoped to the brief of this thread and cannot reach another one. For a long brief, or when a response comes back truncated, read it in windows with `range`. The returned `hash` is what arms `expectedHash` on the next `update_brief`, so this read is the entry point of every write. Call it before editing, and again after a system reminder says the file changed underneath you.",
+    const record = BRIEF_TOOL_RECORDS['brief-tools-get-brief']!;
+    const properties = int.inputSchema.properties as Record<string, { description?: string; anyOf?: Array<{ type?: string }> }>;
+    for (const param of record.params) expect(properties[param.name]!.description, param.name).toBe(param.description);
+    // `range`: one window or a list of windows.
+    expect(properties.range!.anyOf!.map((s) => s.type)).toEqual(['object', 'array']);
+    expect(properties.hash!.description).toBe(
+      '`hash` from an earlier response. If the brief changed since, the call is refused with CONTENT_CHANGED carrying the current hash.',
     );
+    expect(int.annotations?.readOnlyHint).toBe(true);
+    expect(int.annotations?.destructiveHint).toBeUndefined();
+    expect(int.annotations?.idempotentHint).toBeUndefined();
+    expect(int.annotations?.openWorldHint).toBeUndefined();
+    expect(int.description).toBe(record.description);
+    expect((int.description ?? '').startsWith('Read the brief this thread is anchored in.')).toBe(true);
+    expect(int.description).toContain('on CONTENT_CHANGED start again with `stat`');
+    // The old budget sentence is gone: the contract states its own degradation.
+    expect(int.description).not.toMatch(/25[ ,]?000/);
     // A `path` sent to the thread mount is not a way out of the thread's brief.
     const other = await service.createBrief({ origin: { specProjectId: 'spec-a', fromReleaseName: 'v1', toReleaseName: 'v2' }, content: '# Other\n\nother brief\n', suffix: 'other' });
     const pinned = await call(internal, 'get_brief', { path: other.briefPath });
     expect(pinned.body.path).toBe(briefPath);
-    expect(pinned.body.content).not.toContain('other brief');
+    expect(JSON.stringify(pinned.body.windows)).not.toContain('other brief');
 
     // No `path` is not an error: the thread's brief is resolved.
     const read = await call(internal, 'get_brief', {});
     expect(read.isError).toBe(false);
     const bytes = await fileBytes(briefPath);
     expect(read.body.path).toBe(briefPath);
-    expect(read.body.content).toBe(bytes);
-    expect(read.body.body).toContain('alpha body');
+    // 2.2.10 — the payload of the read contract: no `content`, no `body`; the
+    // text after the frontmatter comes in one window.
+    expect(read.body).not.toHaveProperty('content');
+    expect(read.body).not.toHaveProperty('body');
+    expect(read.body.windows).toHaveLength(1);
+    expect(read.body.windows[0].content).toBe(matter(bytes).content);
+    expect(read.body.windows[0].content).toContain('alpha body');
+    expect(read.body.truncated).toBe(false);
     expect(read.body.frontmatter).toMatchObject({ type: 'brief', origin: { spec: 'spec-a', from: 'v1', to: 'v2' }, implemented: false });
     expect(read.body.hash).toBe(sha256(bytes));
 
@@ -1092,20 +1135,22 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     return 'not-a-brief.md';
   }
 
-  it('[entity:brief-tools-get-brief] brief-tools · get_brief (thread mount): the record\'s name, description, `range` only (no `path`), readOnlyHint — the thread\'s brief fixed at build time, a missing file BRIEF_NOT_FOUND, a non-brief file BRIEF_INVALID_FRONTMATTER, a non-integer window, a start below 1, an end before the start or a start past the file INVALID_ARGUMENT, the content cut at 25 000 characters with the frontmatter still parsed from the whole file', async () => {
+  it('[entity:brief-tools-get-brief] brief-tools · get_brief (thread mount): the record\'s name, description, `range` only (no `path`), readOnlyHint — the thread\'s brief fixed at build time, a missing file BRIEF_NOT_FOUND, a non-brief file BRIEF_INVALID_FRONTMATTER, a non-integer window, a start below 1, an end before the start or a start past the file INVALID_ARGUMENT, the content cut by the response budget with the frontmatter still parsed from the whole file', async () => {
     expectToolMatchesToolRecord(threadDeclared().find((t) => t.name === 'get_brief'), recordOf('brief-tools-get-brief'));
 
     // The brief is the thread's, fixed when the server was built: a `path` does not move it.
     const other = await service.createBrief({ origin: { specProjectId: 'spec-a', fromReleaseName: 'v1', toReleaseName: 'v2' }, content: '# Other\n\nother brief\n', suffix: 'other' });
     const pinned = await call(internal, 'get_brief', { path: other.briefPath });
     expect(pinned.body.path).toBe(briefPath);
-    expect(pinned.body.content).not.toContain('other brief');
+    expect(JSON.stringify(pinned.body.windows)).not.toContain('other brief');
     const read = await call(internal, 'get_brief', {});
     const bytes = await fileBytes(briefPath);
     expect(read.isError).toBe(false);
-    expect(Object.keys(read.body).sort()).toEqual(['body', 'content', 'frontmatter', 'hash', 'path']);
-    expect(read.body.content).toBe(bytes);
-    expect(read.body.body).toBe(matter(bytes).content);
+    // 2.2.10 — the header, one view and `truncated`; no `body`, no `content`.
+    expect(Object.keys(read.body).sort()).toEqual(['chars', 'frontmatter', 'hash', 'lines', 'path', 'truncated', 'windows']);
+    expect(read.body.windows[0].content).toBe(matter(bytes).content);
+    expect(read.body.lines).toBe(bytes.split('\n').length);
+    expect(read.body.chars).toBe(bytes.length);
     expect(read.body.hash).toBe(sha256(bytes));
 
     // Window refusals, each INVALID_ARGUMENT from the operation (not a transport error).
@@ -1116,13 +1161,16 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       expect(refused.body.code, JSON.stringify(range)).toBe('INVALID_ARGUMENT');
     }
 
-    // The 25 000-character content budget; the frontmatter is parsed from the whole file.
+    // The response budget; the frontmatter is parsed from the whole file.
     const big = await bigBrief();
     const bigThread = await connect({ threadId, briefPath: big, briefService: service });
     const cut = await call(bigThread, 'get_brief', {});
     expect(cut.body.truncated).toBe(true);
     expect(cut.body.truncationHint).toContain('range');
-    expect(cut.body.content.length).toBe(25_000);
+    expect(JSON.stringify(cut.body).length).toBeLessThanOrEqual(DEFAULT_BUDGET_CHARS);
+    expect(cut.body.outline).toBeDefined();
+    expect(cut.body.windows[0].truncated).toBe(true);
+    expect(cut.body).not.toHaveProperty('content');
     expect(cut.body.frontmatter).toMatchObject({ type: 'brief', origin: { spec: 'spec-a', from: 'v1', to: 'v2' } });
     expect(cut.body.hash).toBe(sha256(await fileBytes(big)));
 
@@ -1135,13 +1183,117 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(gone.body.code).toBe('BRIEF_NOT_FOUND');
   });
 
+  /** The windows of the FIRST call a content `truncationHint` proposes, as `range` arguments. */
+  function hintRange(hint: string): { start: number; end: number; offset?: number } | Array<{ start: number; end: number; offset?: number }> {
+    const first = hint.split('read on with ')[1]!.split(', then with ')[0]!;
+    const windows = [...first.matchAll(/\{ start: (\d+), end: (\d+)(?:, offset: (\d+))? \}/g)].map((m) => ({
+      start: Number(m[1]),
+      end: Number(m[2]),
+      ...(m[3] !== undefined ? { offset: Number(m[3]) } : {}),
+    }));
+    expect(windows.length, hint).toBeGreaterThan(0);
+    return first.startsWith('range: [') ? windows : windows[0]!;
+  }
+
+  it('[entity:brief-tools-get-brief] the artifact read contract through the tool: a short brief whole without outline, a long one with outline and a truncationHint ready to retry, a list of windows, `stat`, `regex` hits with `section.range`, a stale `hash` CONTENT_CHANGED, the contract\'s INVALID_ARGUMENT refusals', async () => {
+    const bytes = await fileBytes(briefPath);
+    const lines = bytes.split('\n');
+    const hash = sha256(bytes);
+
+    // A short brief: header + the whole body in one window, no outline.
+    const short = await call(internal, 'get_brief', {});
+    expect(short.isError).toBe(false);
+    expect(short.body.truncated).toBe(false);
+    expect(short.body).not.toHaveProperty('outline');
+    expect(short.body).not.toHaveProperty('truncationHint');
+    expect(short.body.windows).toHaveLength(1);
+    expect(short.body.windows[0].content).toBe(matter(bytes).content);
+
+    // A list of windows: each returned with its range, in line order.
+    const alpha = lines.indexOf('## Alpha') + 1;
+    const beta = lines.indexOf('## Beta') + 1;
+    const list = await call(internal, 'get_brief', { range: [{ start: beta, end: beta + 2 }, { start: alpha, end: alpha + 2 }], hash });
+    expect(list.isError).toBe(false);
+    expect(list.body.windows).toEqual([
+      { range: { start: alpha, end: alpha + 2 }, content: lines.slice(alpha - 1, alpha + 2).join('\n') },
+      { range: { start: beta, end: beta + 2 }, content: lines.slice(beta - 1, beta + 2).join('\n') },
+    ]);
+    expect(list.body.hash).toBe(hash);
+
+    // `stat`: the outline alone, with the anchors and subtree ranges.
+    const stat = await call(internal, 'get_brief', { stat: true });
+    expect(stat.isError).toBe(false);
+    expect(stat.body).not.toHaveProperty('windows');
+    const top = stat.body.outline as Array<{ heading: string; children: Array<{ heading: string; anchor?: string; range: { start: number; end: number } }> }>;
+    expect(top.map((e) => e.heading)).toEqual(['Brief: v1 → v2']);
+    expect(top[0]!.children.map((c) => [c.heading, c.anchor])).toEqual([
+      ['Alpha', 'aaaa1111'],
+      ['Beta', 'bbbb2222'],
+    ]);
+    const [alphaEntry, betaEntry] = top[0]!.children;
+    expect(alphaEntry!.range.start).toBeLessThanOrEqual(alpha);
+    expect(alphaEntry!.range.end).toBeLessThan(betaEntry!.range.start);
+    expect(betaEntry!.range.start).toBeLessThanOrEqual(beta);
+
+    // `regex`: hits, each with the `section` range to read next.
+    const hits = await call(internal, 'get_brief', { regex: 'BETA\\s+body' });
+    expect(hits.isError).toBe(false);
+    expect(hits.body).not.toHaveProperty('windows');
+    expect(hits.body.hits).toHaveLength(1);
+    const hit = hits.body.hits[0];
+    expect(hit.line).toBe(lines.indexOf('beta body') + 1);
+    expect(hit.section).toMatchObject({ anchor: 'bbbb2222' });
+    expect(hit.section.range.start).toBeLessThanOrEqual(hit.line);
+    expect(hit.section.range.end).toBeGreaterThanOrEqual(hit.line);
+    const section = await call(internal, 'get_brief', { range: hit.section.range });
+    expect(section.body.windows[0].content).toContain('beta body');
+    expect((await call(internal, 'get_brief', { query: 'ALPHA BODY' })).body.hits[0].line).toBe(lines.indexOf('alpha body') + 1);
+
+    // A stale `hash`: CONTENT_CHANGED carrying the current hash.
+    const stale = await call(internal, 'get_brief', { stat: true, hash: 'f'.repeat(64) });
+    expect(stale.isError).toBe(true);
+    expect(stale.body.code).toBe('CONTENT_CHANGED');
+    expect(stale.body.error).toContain(hash);
+
+    // The contract's refusals: INVALID_ARGUMENT, not a transport error.
+    const many = Array.from({ length: MAX_ANCHORS_PER_CALL + 1 }, () => ({ start: 1, end: 1 }));
+    for (const args of [
+      { stat: true, regex: 'alpha' },
+      { query: 'alpha', regex: 'alpha' },
+      { range: [] },
+      { range: many },
+      { range: { start: lines.length + 1, end: lines.length + 4 } },
+    ]) {
+      const refused = await call(internal, 'get_brief', args);
+      expect(refused.isError, JSON.stringify(args).slice(0, 80)).toBe(true);
+      expect(refused.body.code, JSON.stringify(args).slice(0, 80)).toBe('INVALID_ARGUMENT');
+    }
+
+    // A long brief: cut, with the outline and a hint whose arguments read on.
+    const big = await bigBrief();
+    const whole = await fileBytes(big);
+    const bigThread = await connect({ threadId, briefPath: big, briefService: service });
+    const cut = await call(bigThread, 'get_brief', {});
+    expect(cut.isError).toBe(false);
+    expect(cut.body.truncated).toBe(true);
+    expect(cut.body.outline).toBeDefined();
+    expect(JSON.stringify(cut.body).length).toBeLessThanOrEqual(DEFAULT_BUDGET_CHARS);
+    const firstEnd = cut.body.windows[0].range.start + (cut.body.windows[0].content as string).split('\n').length - 1;
+    const next = hintRange(cut.body.truncationHint as string);
+    const retry = await call(bigThread, 'get_brief', { range: next, hash: cut.body.hash });
+    expect(retry.isError).toBe(false);
+    const resumed = (Array.isArray(next) ? next : [next])[0]!;
+    expect(resumed.start).toBe(firstEnd + 1);
+    expect(retry.body.windows[0].content.split('\n')[0]).toBe(whole.split('\n')[firstEnd]);
+  });
+
   it('[section:ecawzsbr] 2.1.121: the records of the threadless twins (`brief-tools-*-explicit`) are gone; a window of the thread\'s brief still parses the frontmatter from the whole file', async () => {
     for (const slug of Object.keys(BRIEF_TOOL_RECORDS)) expect(slug).not.toMatch(/-explicit$/);
     const bytes = await fileBytes(briefPath);
     const lines = bytes.split('\n');
     const window = await call(internal, 'get_brief', { range: { start: lines.length - 3, end: lines.length - 2 } });
     expect(window.isError).toBe(false);
-    expect(window.body.content).toBe(lines.slice(lines.length - 4, lines.length - 2).join('\n'));
+    expect(window.body.windows[0].content).toBe(lines.slice(lines.length - 4, lines.length - 2).join('\n'));
     expect(window.body.frontmatter).toMatchObject({ type: 'brief', origin: { spec: 'spec-a', from: 'v1', to: 'v2' }, implemented: false });
     // The hash is the WHOLE file's, also for a window.
     expect(window.body.hash).toBe(sha256(bytes));
@@ -1271,12 +1423,12 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     const beta = lines.indexOf('beta body') + 1;
     const windowed = await call(internal, 'get_brief', { range: { start: alpha, end: beta } });
     expect(windowed.isError).toBe(false);
-    expect(windowed.body.content).toBe(lines.slice(alpha - 1, beta).join('\n'));
-    expect(windowed.body.content.startsWith('alpha body')).toBe(true);
-    expect(windowed.body.content.endsWith('beta body')).toBe(true);
+    expect(windowed.body.windows).toEqual([{ range: { start: alpha, end: beta }, content: lines.slice(alpha - 1, beta).join('\n') }]);
+    expect(windowed.body.windows[0].content.startsWith('alpha body')).toBe(true);
+    expect(windowed.body.windows[0].content.endsWith('beta body')).toBe(true);
     // The hash stays the WHOLE file's, so the window still arms update_brief.
     expect(windowed.body.hash).toBe(sha256(bytes));
-    expect(windowed.body.truncated).toBeUndefined();
+    expect(windowed.body.truncated).toBe(false);
 
     const big = await bigBrief();
     const whole = await fileBytes(big);
@@ -1285,12 +1437,12 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(over.isError).toBe(false);
     expect(over.body.truncated).toBe(true);
     expect(over.body.truncationHint).toMatch(/range/);
-    expect((over.body.content as string).length).toBeLessThan(whole.length);
+    expect((over.body.windows[0].content as string).length).toBeLessThan(whole.length);
     // Following the hint — a window — reads the rest.
     const tail = await call(bigThread, 'get_brief', { range: { start: 3, end: 5 } });
     expect(tail.isError).toBe(false);
-    expect(tail.body.truncated).toBeUndefined();
-    expect(tail.body.content).toBe(whole.split('\n').slice(2, 5).join('\n'));
+    expect(tail.body.truncated).toBe(false);
+    expect(tail.body.windows[0].content).toBe(whole.split('\n').slice(2, 5).join('\n'));
   });
 
   it('[ac:ac-w-trybie-editorial-nowy-watek-przeciw] a new thread against the same brief gets the current content through get_brief, MCPReleaseDiff through release_diff and the version history, and applies its changes incrementally through update_brief (replace / append / insert_after_section)', async () => {
@@ -1311,7 +1463,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     // Current content — including the first thread's edit.
     const current = await call(editorial, 'get_brief', {});
     expect(current.isError).toBe(false);
-    expect(current.body.content).toContain('first thread wrote this');
+    expect(current.body.windows[0].content).toContain('first thread wrote this');
     expect(current.body.hash).toBe(edited.body.newHash);
 
     // Version history: the creation and the first thread's edit.
@@ -1394,7 +1546,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     // The loser recovers: get_brief returns the winner's state and hash, the retry lands on top of it.
     const reread = await call(b, 'get_brief', {});
     expect(reread.body.hash).toBe(won.body.newHash);
-    expect(reread.body.content).toContain('thread A wrote first');
+    expect(reread.body.windows[0].content).toContain('thread A wrote first');
     const retried = await call(b, 'update_brief', { action: 'append', content: 'thread B wrote second', expectedHash: reread.body.hash });
     expect(retried.isError).toBe(false);
     bytes = await fileBytes(briefPath);
@@ -1452,7 +1604,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
 
     // The content is handed over in-memory, in the result of get_brief.
     const read = await call(internal, 'get_brief', {});
-    expect(read.body.content).toBe(await fileBytes(briefPath));
+    expect(read.body.windows[0].content).toBe(matter(await fileBytes(briefPath)).content);
   });
 
   // ── spec-operation records (2.1.26) ──────────────────────────────────────
@@ -1502,18 +1654,23 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     reason: 'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma',
   };
 
-  it('[entity:get-brief] get_brief as its record declares it: project, direct, internal/cli/rest direct, mcp n/a with the record\'s reason (2.1.121), no effects, idempotent, `path` + read window `range?`, codes BRIEF_NOT_FOUND, INVALID_ARGUMENT, BRIEF_INVALID_FRONTMATTER, rendered by brief-tools · get_brief (internal thread mount) — a non-brief file BRIEF_INVALID_FRONTMATTER, a window past the end INVALID_ARGUMENT with the file size, content over the response budget truncated: true with a truncationHint pointing at the line window', async () => {
+  it('[entity:get-brief] get_brief as its record declares it: project, direct, internal/cli/rest direct, mcp n/a with the record\'s reason (2.1.121), no effects, idempotent, `path` + the seven parameters of the artifact read contract, codes BRIEF_NOT_FOUND, INVALID_ARGUMENT, CONTENT_CHANGED, BRIEF_INVALID_FRONTMATTER, rendered by brief-tools · get_brief (internal thread mount) — a non-brief file BRIEF_INVALID_FRONTMATTER, a window past the end INVALID_ARGUMENT with the file size, a stale hash CONTENT_CHANGED, no body or content next to the windows, content over the response budget truncated: true with a truncationHint carrying the next call\'s arguments', async () => {
     const op = expectOperationRecord({
       nazwa: 'get_brief',
       channels: { internal: D, cli: D, mcp: NO_MCP_SURFACE, rest: D },
       efekty: ['none'],
       idempotencja: true,
       opisTresci: undefined,
-      kodyBledow: ['BRIEF_NOT_FOUND', 'INVALID_ARGUMENT', 'BRIEF_INVALID_FRONTMATTER'],
+      kodyBledow: ['BRIEF_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED', 'BRIEF_INVALID_FRONTMATTER'],
       narzedzia: { internal: ['brief-tools-get-brief'] },
     });
     expect(op.opClass).toBe('brief');
-    expect(Object.keys(op.inputSchema).sort()).toEqual(['path', 'range']);
+    // The record's order of codes: CONTENT_CHANGED third.
+    expect(op.errorCodes).toEqual(['BRIEF_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED', 'BRIEF_INVALID_FRONTMATTER']);
+    expect(op.summary).toBe(
+      'Returns the caller the header of one brief and, per the artifact read contract, its content, outline or hits.',
+    );
+    expect(Object.keys(op.inputSchema).sort()).toEqual(['hash', 'limit', 'offset', 'path', 'query', 'range', 'regex', 'stat']);
     // explicit-addressing: every external channel requires `path`; the internal
     // rendering carries none (M21 thread isolation).
     for (const channel of ['cli', 'rest'] as const) expect(artifactAddressingShape('brief', channel)).toBe('required');
@@ -1530,9 +1687,15 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       message: expect.stringContaining(`has ${lines} lines`),
     });
     await expect(service.getBrief('nope.md')).rejects.toMatchObject({ code: 'BRIEF_NOT_FOUND' });
-    // echo-free read: the answer is the brief, no envelope noise.
+    // The version guard of the read contract.
+    const current = sha256(await fileBytes(briefPath));
+    await expect(service.getBrief(briefPath, { hash: 'f'.repeat(64) })).rejects.toMatchObject({
+      code: 'CONTENT_CHANGED',
+      message: expect.stringContaining(current),
+    });
+    // echo-free read: the header, one view and `truncated` — no `body`, no `content`.
     const ok = await call(internal, 'get_brief', {});
-    expect(Object.keys(ok.body).sort()).toEqual(['body', 'content', 'frontmatter', 'hash', 'path']);
+    expect(Object.keys(ok.body).sort()).toEqual(['chars', 'frontmatter', 'hash', 'lines', 'path', 'truncated', 'windows']);
 
     // 2.1.48 — content over the response budget comes back cut, flagged
     // `truncated: true`, with a `truncationHint` pointing at the line window.
@@ -1544,7 +1707,8 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(cut.isError).toBe(false);
     expect(cut.body.truncated).toBe(true);
     expect(cut.body.truncationHint).toMatch(/range: \{ start: \d+, end: \d+ \}/);
-    expect(cut.body.content).not.toContain(lastLine);
+    expect(JSON.stringify(cut.body.windows)).not.toContain(lastLine);
+    expect(cut.body).not.toHaveProperty('content');
     expect(cut.body.hash).toBe(sha256(whole));
   });
 

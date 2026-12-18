@@ -3,11 +3,17 @@ import { delegateGet } from '../delegate.js';
 import { AgentError, encodeArtifactPath } from '../../../core/agent/http.js';
 import { CliError, type CliErrorCode } from '../errors.js';
 import { writeOutput } from '../output.js';
-import { optionalString } from '../args.js';
+import { optionalRawString } from '../args.js';
 import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registry.js';
+import { booleanFlag } from './run-overview.js';
 
 /**
- *   c4s get-brief <brief-path> [--range <start>-<end>] [--format json|text]
+ * Wypisuje nagłówek jednego briefu oraz jego treść, konspekt albo trafienia
+ * według kontraktu odczytu artefaktu.
+ *
+ *   c4s get-brief <brief-path> [--range <start>-<end>[,<start>-<end>…]] [--stat]
+ *                 [--query <fraza> | --regex <wzorzec>] [--limit <n>] [--offset <n>]
+ *                 [--hash <hash>] [--format json|text]
  *
  * `<brief-path>` is relative to the `briefs` root's dir — parity with the `--brief` argument
  * elsewhere.
@@ -27,6 +33,17 @@ import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registr
  * budget cut the answer, `truncated` + `truncationHint` pass through, the hint
  * rewritten from the route's query spelling into a runnable `c4s get-brief`
  * call with `--range`.
+ *
+ * 2.2.10 (cli-command `get-brief`, M21 `01ytpznn`, M36 `r2nekhf5`) — the
+ * flags are the artifact read contract's seven parameters: `--range` (a list
+ * of windows, the route's `<start>:<offset>-<end>` included), `--stat`,
+ * `--query` / `--regex` with the hit list's `--limit` / `--offset`, and the
+ * version guard `--hash`. Each value goes RAW into the route's query (`--stat`
+ * as `stat=true`); the bin validates none of them — `stat` with a pattern, a
+ * window past the end, a stale hash (409 `CONTENT_CHANGED`) are the server's
+ * refusals, passed through with their code. The hint of a cut answer or of a
+ * refusal is rewritten into a `c4s get-brief` call carrying every contract
+ * parameter the route's spelling named.
  */
 export async function runGetBrief(args: ParsedArgs): Promise<void> {
   const briefPath = args.positional[0];
@@ -55,30 +72,24 @@ export async function runGetBrief(args: ParsedArgs): Promise<void> {
    */
   try {
     const encoded = encodeArtifactPath(briefPath);
-    const range = optionalString(args, 'range');
-    const brief = (await delegateGet(args, `/artifacts/brief/${encoded}`, {
-      view: 'operation',
-      ...(range !== undefined ? { range } : {}),
-    })) as {
-      frontmatter: unknown;
-      body: string;
-      content: string;
-      truncated?: true;
+    const query: Record<string, string> = { view: 'operation' };
+    for (const flag of RAW_CONTRACT_FLAGS) {
+      const value = optionalRawString(args, flag);
+      if (value !== undefined) query[flag] = value;
+    }
+    if (booleanFlag(args, 'stat')) query.stat = 'true';
+    const brief = (await delegateGet(args, `/artifacts/brief/${encoded}`, query)) as Record<string, unknown> & {
       truncationHint?: string;
     };
-    // The same three fields the filesystem reader answered with, in the same
-    // order: a caller piping this into `jq '.body'` must not have to change.
-    // `truncated`/`truncationHint` join them only when something was cut — a
-    // reader that never hits the budget sees the payload it always saw.
+    // 2.2.10 (spec-operation `get-brief`) — the operation projection answers
+    // the payload of the artifact read contract: the header (`path`, `hash`,
+    // `frontmatter`, `lines`, `chars`), one view and `truncated`, never `body`
+    // or `content`. The command prints it as served; only the hint is rewritten
+    // into a call this channel can make.
     writeOutput(
-      {
-        frontmatter: brief.frontmatter,
-        body: brief.body,
-        content: brief.content,
-        ...(brief.truncated
-          ? { truncated: brief.truncated, truncationHint: toCliHint(brief.truncationHint, briefPath) }
-          : {}),
-      },
+      typeof brief.truncationHint === 'string'
+        ? { ...brief, truncationHint: toCliHint(brief.truncationHint, briefPath) }
+        : brief,
       args,
     );
   } catch (raw) {
@@ -110,17 +121,61 @@ export async function runGetBrief(args: ParsedArgs): Promise<void> {
 }
 
 /**
- * The route writes its window as `?view=operation&range=<start>-<end>` — a call
- * this channel cannot make. The same window as a `c4s get-brief` invocation is
- * one the caller can run as written (`n9qp5ja7`: never propose a call the
- * channel cannot make). Prose around it is left alone.
+ * The contract parameters whose value travels as written — the flag name is
+ * the query parameter's. `stat` is the boolean one, sent as `stat=true`.
+ */
+const RAW_CONTRACT_FLAGS = ['range', 'query', 'regex', 'limit', 'offset', 'hash'] as const;
+
+/**
+ * One `&<param>=<value>` of the route's read-on spelling. Each value has the
+ * shape the server writes it in, so the prose after it (`, then with …`, `, or
+ * omit …`) is never swallowed: a window list (or a `<placeholder>`), `stat`'s
+ * boolean, a count, and an encoded pattern or hash — `encodeURIComponent`
+ * leaves no raw `&`, `,` or space in it.
+ */
+const ROUTE_PARAM =
+  '&(?:range=(?:<[^>\\s]+>|\\d+(?::\\d+)?-\\d+(?:,\\d+(?::\\d+)?-\\d+)*)' +
+  '|stat=(?:true|false)' +
+  '|(?:limit|offset)=\\d+' +
+  '|(?:query|regex|hash)=[^&\\s,]+)';
+const ROUTE_CALL = new RegExp(`\\?view=operation((?:${ROUTE_PARAM})*)`, 'g');
+
+/**
+ * The route writes its read-on call in its query spelling
+ * (`?view=operation&range=a-b,c-d`, `a:off-b`, `&stat=true`, `&regex=…&offset=n`)
+ * — a call this channel cannot make. The same call as a `c4s get-brief`
+ * invocation with the contract's flags is one the caller can run as written
+ * (`n9qp5ja7`: never propose a call the channel cannot make): `--range` with
+ * the whole list, `--stat`, `--query` / `--regex` with the pattern decoded,
+ * `--limit`, `--offset`, `--hash`. Prose around it is left alone.
  */
 function toCliHint(hint: string | undefined, briefPath: string): string | undefined {
   if (hint === undefined) return undefined;
-  return hint.replace(
-    /\?view=operation&range=(\d+)-(\d+)/g,
-    (_whole, start: string, end: string) => `c4s get-brief ${shellWord(briefPath)} --range ${start}-${end}`,
-  );
+  return hint.replace(ROUTE_CALL, (whole, params: string) => {
+    const flags: string[] = [];
+    for (const pair of params.split('&').slice(1)) {
+      const eq = pair.indexOf('=');
+      const name = pair.slice(0, eq);
+      const raw = pair.slice(eq + 1);
+      if (name === 'stat') {
+        if (raw === 'true') flags.push('--stat');
+        continue;
+      }
+      let value: string;
+      try {
+        value = decodeURIComponent(raw);
+      } catch {
+        return whole;
+      }
+      flags.push(`--${name} ${isPlaceholder(value) ? value : shellWord(value)}`);
+    }
+    return [`c4s get-brief ${shellWord(briefPath)}`, ...flags].join(' ');
+  });
+}
+
+/** A value the hint names rather than gives (`<section.range>`, `…`) — left as written. */
+function isPlaceholder(value: string): boolean {
+  return /^<[^>]+>$/.test(value) || value === '…';
 }
 
 /** A path as one shell word, so the hint runs as written even with a space in the name. */
@@ -132,7 +187,7 @@ export const getBriefCommand: CliCommandContribution = {
   name: 'get-brief',
   operation: 'get_brief',
   executionMode: 'server-delegating',
-  flags: ['range'],
-  errorCodes: [...SERVER_DELEGATING_CODES, 'INVALID_ARGS', 'INVALID_ARGUMENT', 'BRIEF_NOT_FOUND'],
+  flags: ['range', 'stat', 'query', 'regex', 'limit', 'offset', 'hash'],
+  errorCodes: [...SERVER_DELEGATING_CODES, 'INVALID_ARGS', 'INVALID_ARGUMENT', 'BRIEF_NOT_FOUND', 'CONTENT_CHANGED'],
   handler: runGetBrief,
 };

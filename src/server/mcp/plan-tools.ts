@@ -1,6 +1,6 @@
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
 import { z } from 'zod';
-import type { PlanService } from '../services/plan.js';
+import type { PlanService, PlanReadOpts } from '../services/plan.js';
 import type { PlanSectionEdit } from '../services/plan-write.js';
 import type { TextEdit } from '../services/text-edits.js';
 import type { FileVersionService } from '../services/file-version.js';
@@ -95,23 +95,46 @@ export function buildPlanToolsServer(
     z.string().describe('Plan path relative to the plans root (.claude4spec/plans), from list_plans.'),
   );
   /**
-   * 0.2.40 — the artifact read family's window, identical in shape to
-   * `get_brief`'s and to `get_page.range`, and — like `get_brief`'s —
-   * unconditionally allowed, because a plan never enters `section_index`.
+   * 2.2.10 (mcp-tools `plan-tools-get-plan` / `plan-tools-get-plan-explicit`,
+   * M36 `9ughe5kw`) — the seven parameters of the artifact read contract, each
+   * with the records' description verbatim: `range` (one window
+   * `{ start, end, offset? }` or a list of them), `stat`, `query`, `regex`,
+   * `limit`, `offset`, `hash`. Identical on both mounts; the explicit one adds
+   * the required `path`. Unconditionally allowed: a plan never enters
+   * `section_index`, so the contract is the only way to read it in parts.
+   *
+   * The bounds are NOT in the schema (2.1.26): a non-integer window, a start
+   * below 1, an end before the start, an empty or too long list, a bad `offset`
+   * and `stat` together with a pattern are the contract's `INVALID_ARGUMENT`
+   * (`readArtifact`); a schema bound would answer them with the transport's
+   * input-validation error instead of the code.
    */
-  /*
-   * 2.1.26 — the bounds are NOT in the schema: `plan-tools-get-plan`'s logic
-   * refuses a non-integer window, a start below 1 or an end before the start
-   * with `INVALID_ARGUMENT` (`applyArtifactRange`), and a schema bound would
-   * answer those with the transport's input-validation error instead of the code.
-   * Same shape as `get_brief`'s window.
-   */
-  const rangeParam = {
+  const readWindow = z.object({ start: z.number(), end: z.number(), offset: z.number().optional() });
+  const readParams = {
     range: z
-      .object({ start: z.number(), end: z.number() })
+      .union([readWindow, z.array(readWindow)])
       .optional()
       .describe(
-        '1-based inclusive line window { start, end } onto the plan. Always allowed. A start past the end of the file is refused with the file size.',
+        'Scope: one window { start, end, offset? } or a list of windows, 1-based and inclusive, counted over the whole file including frontmatter. It narrows every view — content, outline and hits. Overlapping windows are merged. Take `offset` only from `truncationHint`. A start past the end of the file is refused with the file size.',
+      ),
+    stat: z
+      .boolean()
+      .optional()
+      .describe('Return the outline of the scope instead of its content. Not together with `query` or `regex`.'),
+    query: z.string().optional().describe('Case-insensitive phrase; returns hits instead of content.'),
+    regex: z
+      .string()
+      .optional()
+      .describe(
+        'Regular expression matched per line, case-insensitively; returns hits instead of content. A pattern that can only match across lines is refused.',
+      ),
+    limit: z.number().optional().describe('Page size of the hit list.'),
+    offset: z.number().optional().describe('Position in the hit list; take the next one from `truncationHint`.'),
+    hash: z
+      .string()
+      .optional()
+      .describe(
+        '`hash` from an earlier response. If the plan changed since, the call is refused with CONTENT_CHANGED carrying the current hash.',
       ),
   };
   const requirePath = (raw: unknown): string => {
@@ -133,43 +156,40 @@ export function buildPlanToolsServer(
     toolSuccess(data, { operation, channel: 'mcp', project: projectId });
   const fail = toolFailure;
 
+  /**
+   * 2.2.10 — the descriptions of `plan-tools-get-plan` (thread mount) and
+   * `plan-tools-get-plan-explicit`, verbatim.
+   */
+  const getPlanDescription = explicit
+    ? 'Read a plan by path. An unknown path is PLAN_NOT_FOUND; use list_plans to find one. Work in this order: call it with only `path` first — a short plan comes back whole. When the response is truncated it also carries `outline` (headings with line ranges, sizes and section anchors): read only the sections you need by passing their ranges in `range`, several windows in one call. Use `stat: true` for the outline alone, and `regex` (or `query`) to find where something is — every hit carries the `section` range to read next. On truncation, call again with the arguments `truncationHint` gives. The returned `hash` arms `expectedHash` on the next `update_plan`; pass it as `hash` while reading in parts, and on CONTENT_CHANGED start again with `stat`.'
+    : "Read the plan pinned to this thread. Returns null when the thread has no plan yet. This is the ONLY way to the plan's content: the system prompt carries the plan's path and version, never its body. Work in this order: call it with no parameters first — a short plan comes back whole. When the response is truncated it also carries `outline` (headings with line ranges, sizes and section anchors): read only the sections you need by passing their ranges in `range`, several windows in one call. Use `stat: true` for the outline alone, and `regex` (or `query`) to find where something is — every hit carries the `section` range to read next. On truncation, call again with the arguments `truncationHint` gives. Outline anchors let you address a section without reading the whole plan. The returned `hash` arms `expectedHash` on the next `update_plan`; pass it as `hash` while reading in parts, and on CONTENT_CHANGED start again with `stat`.";
+
   const getPlan = mcpTool(
     'get_plan',
-    explicit
-      ? 'Read a plan by path — latest content, version and hash. An unknown path is PLAN_NOT_FOUND; use list_plans to find one. The returned `hash` is what arms `expectedHash` on the next `update_plan`. For a long plan, or when a response comes back truncated, read it in windows with `range`.'
-      : "Get the current plan for this thread — latest content, version and hash. Returns null when the thread has no plan yet. This is the ONLY way to the plan's content: the system prompt carries the plan's path and version, never its body. Use it to inspect plan state before updating, especially when a system reminder notes the plan was edited in another thread. The returned `hash` is what arms `expectedHash` on the next `update_plan`, so this read is the entry point of every write. For a long plan, or when a response comes back truncated, read it in windows with `range`.",
-    { ...pathParam, ...rangeParam },
+    getPlanDescription,
+    { ...pathParam, ...readParams },
     async (args) => {
       try {
-        const range = args.range as { start: number; end: number } | undefined;
         // Internal: the thread's pinned plan, or `plan: null` — nothing pinned is
         // a state of the thread, not a wrong address. External: PLAN_NOT_FOUND
-        // for an unknown `path`, and only then.
+        // for an unknown `path`, and only then. The seven contract parameters go
+        // to the service as given, with the `tool` channel, so every hint is
+        // spelled as this tool's arguments.
+        const read: PlanReadOpts = { channel: 'tool' };
+        if (args.range !== undefined) read.range = args.range as PlanReadOpts['range'];
+        if (typeof args.stat === 'boolean') read.stat = args.stat;
+        if (typeof args.query === 'string') read.query = args.query;
+        if (typeof args.regex === 'string') read.regex = args.regex;
+        if (typeof args.limit === 'number') read.limit = args.limit;
+        if (typeof args.offset === 'number') read.offset = args.offset;
+        if (typeof args.hash === 'string') read.hash = args.hash;
+        // 2.2.10 (spec-operation `get-plan`) — the payload of the artifact read
+        // contract: the header (with `hash`, which arms `update_plan`'s
+        // `expectedHash`, and the plan's own fields), one view and `truncated`.
         const plan = explicit
-          ? await planService.getByAddress(requirePath(args.path), { range })
-          : await planService.getByThread(threadId, { range });
-        if (!plan) return ok({ plan: null }, 'get_plan');
-        return ok({
-          plan: {
-            path: plan.path,
-            title: plan.frontmatter.title,
-            content: plan.body,
-            applied: plan.frontmatter.applied ?? false,
-            currentVersion: plan.currentVersion,
-            /**
-             * 0.2.15 — `hash` is here because `update_plan` now REQUIRES it, and
-             * this is the only way to obtain one before the first edit of a
-             * session. A read operation that cannot arm the write operation's
-             * guard leaves the caller no legal first move.
-             */
-            hash: plan.hash,
-            createdAt: plan.createdAt,
-            updatedAt: plan.updatedAt,
-            ...(plan.truncated
-              ? { truncated: plan.truncated, truncationHint: plan.truncationHint }
-              : {}),
-          },
-        }, 'get_plan');
+          ? await planService.getByAddress(requirePath(args.path), read)
+          : await planService.getByThread(threadId, read);
+        return ok({ plan }, 'get_plan');
       } catch (err) {
         return fail(err);
       }
@@ -410,7 +430,9 @@ export function buildPlanToolsServer(
    * half that answers confidently.
    */
   const resolvePlan = async (raw: unknown) =>
-    explicit ? planService.getByAddress(requirePath(raw)) : planService.getByThread(threadId);
+    explicit
+      ? planService.getByAddress(requirePath(raw), { full: true })
+      : planService.getByThread(threadId, { full: true });
 
   const listPlanVersions = mcpTool(
     'list_plan_versions',

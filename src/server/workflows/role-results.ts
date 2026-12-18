@@ -161,11 +161,13 @@ function noInstance(): DomainError {
 }
 
 /**
- * `submit_result` of a sub-thread: validates against the node's schema with
- * the base `status` and hands the result to the loop under the thread id.
- * Refusals other than `problems[]` are `DomainError`s
- * (`RESULT_ALREADY_SUBMITTED`, `NOT_FOUND` when no loop instance waits for
- * this pin).
+ * `submit_result` of a sub-thread (spec-operation `submit-result`): validates
+ * against the node's schema with the base `status` and hands the result to the
+ * loop under the thread id. A result against the schema is no refusal — it
+ * answers `problems[]`, also after a result was accepted. Refusals are
+ * `DomainError`s: `RESULT_ALREADY_SUBMITTED` for a second VALID result in the
+ * same turn (the result accepted before stays as it was), `NOT_FOUND` when no
+ * loop instance waits for this pin.
  */
 export function submitWorkflowResult(
   threadId: string,
@@ -175,11 +177,9 @@ export function submitWorkflowResult(
 ): SubmitWorkflowResultAnswer {
   const thread = store.threadOf(key);
   if (!thread) throw noInstance();
-  if (store.has(threadId)) {
-    throw new DomainError(RESULT_ALREADY_SUBMITTED, 'a valid result was already submitted in this turn', 'your result is recorded — end your turn');
-  }
   const v = validateWorkflowResult(thread.resultSchema, raw);
   if (!v.ok) return { accepted: false, problems: v.problems };
+  // `store.submit` refuses a second valid result; the pending one is left untouched.
   store.submit(threadId, { node: thread.pin.node, path: thread.pin.path, status: v.status, result: v.result });
   return { accepted: true };
 }

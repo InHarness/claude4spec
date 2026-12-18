@@ -533,7 +533,7 @@ describe('POST /api/artifacts/plan/:path/threads (the `c4s agent --plan` attach)
 
     // The turn runtime asks exactly this (`agent-turn.ts`: planService.getByThread)
     // and hands the result to M10's block.
-    const plan = await t.mcpSurfaceDeps('chat').planService.getByThread(threadId);
+    const plan = await t.mcpSurfaceDeps('chat').planService.getByThread(threadId, { full: true });
     expect(plan?.path).toBe(planPath);
     const block = M10_PROMPT_BLOCKS.find((b) => b.name === 'current_plan')!;
     const rendered = block.render({ currentPlan: plan } as unknown as PromptContext);

@@ -190,6 +190,49 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
       exclusion: 'kanał internal bierze przebieg z przypięcia kroku wątku, bo agent kontekstowy węzła pracuje dokładnie w jednym przebiegu',
     },
   ],
+  // 2.2.10 (spec-operation `get-run-input`, M66 `vk0kul02`) — the read of the run's input.
+  get_run_input: [
+    { id: 'echo-free' },
+    { id: 'error-code-once' },
+    { id: 'reachable-error-code' },
+    { id: 'error-navigation' },
+    {
+      id: 'explicit-addressing',
+      exclusion:
+        'przebieg i jego wejście bierze z przypięcia kroku wątku, bo agent kontekstowy węzła pracuje dokładnie w jednym przebiegu o jednym wejściu',
+    },
+    { id: 'project-addressing', exclusion: 'projekt wejścia zapisał start przebiegu w jego pliku; wołający go nie wskazuje' },
+  ],
+  // 2.2.10 (spec-operation `get-my-step`, M66 `vk0kul02`) — the node's read of its instance.
+  get_my_step: [
+    { id: 'echo-free' },
+    { id: 'error-code-once' },
+    { id: 'reachable-error-code' },
+    { id: 'error-navigation' },
+    {
+      id: 'explicit-addressing',
+      exclusion: 'instancję bierze z przypięcia kroku wątku, bo agent kontekstowy węzła wykonuje dokładnie jedną instancję',
+    },
+  ],
+  // 2.2.10 (spec-operation `submit-result`, M66 `vk0kul02`) — the node's hand-over of its result.
+  // `echo-free` is not cited: the record does not cite it.
+  submit_result: [
+    { id: 'error-code-once' },
+    { id: 'reachable-error-code' },
+    { id: 'error-navigation' },
+    {
+      id: 'explicit-addressing',
+      exclusion: 'instancję bierze z przypięcia kroku wątku, bo agent kontekstowy węzła oddaje wynik dokładnie jednej instancji',
+    },
+  ],
+  // 2.2.10 (spec-operation `validate-result`, M66 `vk0kul02`) — the node's check of a draft
+  // result, the same schema as `submit_result`, without handing it over.
+  validate_result: [
+    { id: 'error-code-once' },
+    { id: 'reachable-error-code' },
+    { id: 'error-navigation' },
+    { id: 'echo-free', exclusion: 'nie mutuje' },
+  ],
   run_turn: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
   search_entities: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'project-addressing' }],
   search_link_targets: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],

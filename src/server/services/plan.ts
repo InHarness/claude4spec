@@ -59,7 +59,13 @@ import { spliceFrontmatter, type FileSerializer } from './file-serializer.js';
 import type { ChatService } from './chat.js';
 import type { PagesFrontmatterIndexer } from './pages-frontmatter-indexer.js';
 import { DomainError } from './tags.js';
-import { readArtifactWindow, windowBody, type ArtifactRange, type ArtifactReadChannel } from './artifact-read.js';
+import {
+  readArtifact,
+  type ArtifactReadArgs,
+  type ArtifactReadChannel,
+  type ArtifactReadHeader,
+  type ArtifactReadResult,
+} from './artifact-read.js';
 import { bindingAddress } from './artifact-registry.js';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
 import { ConflictError } from './brief.js';
@@ -79,14 +85,40 @@ import { bodyPositionResolver } from './section-text.js';
 import { KeyedQueue } from '../fs/keyed-queue.js';
 import { planCarrierContextType } from './context-types/registry.js';
 
-/** How a plan is read: a window + the budget (default), or the whole file (`full`). */
-export interface PlanReadOpts {
-  range?: ArtifactRange;
-  /** The whole file: no window, no budget, never `truncated`. */
-  full?: boolean;
-  /** The rendering the budget's `truncationHint` is written for. */
+/**
+ * 2.2.10 (spec-operation `get-plan`, M36 `0htz88vj`) — the arguments of the
+ * `get_plan` read: the artifact read contract (`range`, `stat`, `query` /
+ * `regex`, `limit` / `offset`, `hash`) plus the channel whose spelling the
+ * hints use. `budgetChars` lowers the response budget in a test.
+ *
+ * The WHOLE file (no window, no budget) is `{ full: true }` — the writer's
+ * read and the editor's projection — and keeps the `Plan` shape.
+ */
+export interface PlanReadOpts extends ArtifactReadArgs {
+  /** The rendering the `truncationHint` is written for. */
   channel?: ArtifactReadChannel;
+  budgetChars?: number;
+  full?: false;
 }
+
+/** The header fields of the `plan` kind (spec-operation `get-plan`, M10 `m10mcp00`). */
+export interface PlanReadKindFields {
+  title: string | null;
+  applied: boolean;
+  currentVersion: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * The `get_plan` payload: the contract's header (`path`, `hash` of the whole
+ * file, `frontmatter`, `lines`, `chars`) with the plan's own header fields
+ * (`title`, `applied`, `currentVersion`, `createdAt`, `updatedAt`) as the
+ * first fields, then ONE view (`windows` | `outline` | `hits`) and
+ * `truncated`, always present. No `content` and no `body` at the top level
+ * (`echo-free`): the text is carried only by `windows[].content`.
+ */
+export type PlanReadPayload = ArtifactReadHeader & PlanReadKindFields & Omit<ArtifactReadResult, 'header'>;
 
 export interface PlanServiceDeps {
   plansPages: MarkdownFileStore;
@@ -305,16 +337,27 @@ export class PlanService {
   // ─── Reads ───────────────────────────────────────────────────────────────
 
   /**
-   * 0.2.40 — the artifact read family's window: `range` is a 1-based inclusive
-   * line window, unconditionally allowed (no `sectionIndexed` gate — a plan never
-   * enters `section_index`), and a `start` past the end of the file is
-   * `INVALID_ARGUMENT` STATING the size. The mechanism is shared with brief and
-   * plan in `artifact-read.ts`; this kind declares a value for it, it does not
-   * implement a variant of it.
+   * 2.2.10 (spec-operation `get-plan`, M10 `m10mcp00`) — the `get_plan` read
+   * under the artifact read contract of M36 (`0htz88vj`): the header, ONE view
+   * (content windows, outline with `stat`, hits with `query` / `regex`) and
+   * `truncated`, with a `truncationHint` whenever something was cut. The range,
+   * the views, the budget with its degradation order and the refusals
+   * `INVALID_ARGUMENT` / `CONTENT_CHANGED` are `readArtifact`'s, without a
+   * variant of the kind; this kind declares only the address, its refusals and
+   * its header fields (`title`, `applied`, `currentVersion`, `createdAt`,
+   * `updatedAt`). A plan's headings carry anchors, so its outline names the
+   * anchor of every section.
    *
-   * `hash` stays the digest of the whole file — see `readArtifactWindow`.
+   * The payload carries no `body` and no `content` next to the windows: the
+   * text would come back twice (`echo-free`).
+   *
+   * `{ full: true }` — the whole file, no window, no budget: every write path
+   * (see {@link readForWrite}) and the editor's default projection of the detail
+   * route (2.1.48, M36 `r2nekhf5`). It keeps the `Plan` shape.
    */
-  async getByPath(planPath: string, opts?: PlanReadOpts): Promise<Plan> {
+  async getByPath(planPath: string, opts: { full: true }): Promise<Plan>;
+  async getByPath(planPath: string, opts?: PlanReadOpts): Promise<PlanReadPayload>;
+  async getByPath(planPath: string, opts?: PlanReadOpts | { full: true }): Promise<Plan | PlanReadPayload> {
     const { raw, parsed, frontmatter } = await this.loadFile(planPath);
     const meta = {
       currentVersion: this.currentVersionFor(planPath),
@@ -323,44 +366,52 @@ export class PlanService {
         this.deps.pageVersions.getLatestForPath(planPath, undefined, this.rootId)?.createdAt ??
         toIso(frontmatter.created_at),
     };
-    // `full` — the whole file, no window, no budget: every write path (see
-    // {@link readForWrite}) and the editor's default projection of the detail
-    // route (2.1.48, M36 `r2nekhf5`).
     if (opts?.full === true) {
       return { path: planPath, frontmatter, body: parsed.content, content: raw, hash: hashContent(raw), ...meta };
     }
-    const windowed = readArtifactWindow(
-      raw,
-      opts?.range,
-      { kind: 'plan', path: planPath, channel: opts?.channel },
-      Math.floor(DEFAULT_BUDGET_CHARS / 2),
-    );
-    return {
-      path: planPath,
-      frontmatter,
-      body:
-        windowed.content === raw
-          ? parsed.content
-          : windowBody(raw, windowed.content, opts?.range?.start ?? 1),
-      content: windowed.content,
-      hash: hashContent(raw),
-      ...(windowed.truncated
-        ? { truncated: windowed.truncated, truncationHint: windowed.truncationHint }
-        : {}),
+    const kindFields: PlanReadKindFields = {
+      title: typeof frontmatter.title === 'string' ? frontmatter.title : null,
+      applied: frontmatter.applied === true,
       ...meta,
     };
+    const { channel, budgetChars, ...args } = (opts ?? {}) as PlanReadOpts;
+    /*
+     * The core's full response budget (M39 `b7dg3xq2`), less what the kind's
+     * own header fields take: they ride in the header, which the contract
+     * returns whole, so the response as a whole stays inside the budget.
+     */
+    const budget = (budgetChars ?? DEFAULT_BUDGET_CHARS) - JSON.stringify(kindFields).length;
+    const { header, ...view } = readArtifact(raw, args, {
+      kind: 'plan',
+      path: planPath,
+      ...(channel !== undefined ? { channel } : {}),
+      budgetChars: budget,
+    });
+    // The header leads the payload, its fields first and whole; the view and
+    // `truncated` follow (M36 `1qphdsdz`).
+    return { ...header, ...kindFields, ...view };
   }
 
   /**
    * 2.1.13 (M10 `m10mcp00`) — the read of an EXTERNALLY addressed plan: the same
-   * window and budget as {@link getByPath}, but a `path` nothing resolves to is
-   * `PLAN_NOT_FOUND` carrying this project's plans — the code M10 keeps for an
-   * unknown `path`, and only for that. A thread with nothing pinned is not an
-   * unknown address (see {@link getByThread}: `null`).
+   * read as {@link getByPath}, but an empty `path` is `INVALID_ARGUMENT` naming
+   * `list_plans`, and a `path` nothing resolves to is `PLAN_NOT_FOUND` carrying
+   * this project's plans — the code M10 keeps for an unknown `path`, and only
+   * for that. A thread with nothing pinned is not an unknown address (see
+   * {@link getByThread}: `null`).
    */
-  async getByAddress(planPath: string, opts?: PlanReadOpts): Promise<Plan> {
+  async getByAddress(planPath: string, opts: { full: true }): Promise<Plan>;
+  async getByAddress(planPath: string, opts?: PlanReadOpts): Promise<PlanReadPayload>;
+  async getByAddress(planPath: string, opts?: PlanReadOpts | { full: true }): Promise<Plan | PlanReadPayload> {
+    if (typeof planPath !== 'string' || planPath === '') {
+      throw new DomainError(
+        'INVALID_ARGUMENT',
+        'path is required — there is no thread to take the plan from',
+        'list the plans with list_plans, then pass one of their paths',
+      );
+    }
     await this.assertAddressedPlan(planPath);
-    return this.getByPath(planPath, opts);
+    return opts?.full === true ? this.getByPath(planPath, { full: true }) : this.getByPath(planPath, opts as PlanReadOpts | undefined);
   }
 
   /**
@@ -423,10 +474,12 @@ export class PlanService {
    * M10 thread isolation: no `path` in `internal`). Nothing pinned is a state of
    * the thread, not a wrong address, so it answers `null`, never PLAN_NOT_FOUND.
    */
-  async getByThread(threadId: string, opts?: PlanReadOpts): Promise<Plan | null> {
+  async getByThread(threadId: string, opts: { full: true }): Promise<Plan | null>;
+  async getByThread(threadId: string, opts?: PlanReadOpts): Promise<PlanReadPayload | null>;
+  async getByThread(threadId: string, opts?: PlanReadOpts | { full: true }): Promise<Plan | PlanReadPayload | null> {
     const planPath = this.pinnedPlanPath(threadId);
     if (!planPath) return null;
-    return this.getByPath(planPath, opts);
+    return opts?.full === true ? this.getByPath(planPath, { full: true }) : this.getByPath(planPath, opts as PlanReadOpts | undefined);
   }
 
   /**
@@ -555,7 +608,7 @@ export class PlanService {
     // reported NOT_FOUND here even though it's fully readable on disk.
     // 2.1.13 — `execute_plan`'s rest rendering: an unknown plan is PLAN_NOT_FOUND
     // (catalog row `katalog-operacji-m10#execute_plan`), not the generic NOT_FOUND.
-    const plan = await this.getByAddress(planPath);
+    const plan = await this.getByAddress(planPath, { full: true });
     // 2.1.74 — `ArtifactThreadCreateRequest.name`, when given, titles the
     // thread; absent, the plan's own title (or its path) does.
     const title = name ?? (typeof plan.frontmatter.title === 'string' ? plan.frontmatter.title : planPath);
@@ -774,7 +827,7 @@ export class PlanService {
           return {
             planPath: allocated,
             version: this.currentVersionFor(allocated),
-            plan: await this.getByPath(allocated),
+            plan: await this.getByPath(allocated, { full: true }),
             finalContent: injected,
           };
         });
@@ -923,7 +976,7 @@ export class PlanService {
       args.changeSummary,
     );
     await this.deps.frontmatterIndexer.indexPage(this.rootId, args.planPath);
-    return { version: this.currentVersionFor(args.planPath), plan: await this.getByPath(args.planPath) };
+    return { version: this.currentVersionFor(args.planPath), plan: await this.getByPath(args.planPath, { full: true }) };
   }
 
   /**
@@ -937,7 +990,7 @@ export class PlanService {
    */
   private async requirePlan(planPath: string): Promise<Plan> {
     await this.assertAddressedPlan(planPath);
-    return this.getByPath(planPath);
+    return this.getByPath(planPath, { full: true });
   }
 
   /**
@@ -1116,7 +1169,7 @@ export class PlanService {
         'write the plan first with update_plan (title required on the first call)',
       );
     }
-    const current = await this.getByPath(planPath);
+    const current = await this.getByPath(planPath, { full: true });
     // No-op on a repeat: no write, no version, no event.
     if ((current.frontmatter.applied === true) === input.applied) {
       return { path: planPath, applied: input.applied };

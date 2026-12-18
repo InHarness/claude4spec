@@ -144,6 +144,47 @@ export const GET_RUN_DIFF_INPUT_SCHEMA = {
 };
 
 /**
+ * 2.2.10 (mcp-tool `workflow-tools-get-run-input`, M36 `9ughe5kw`) — the
+ * shape `workflow-tools.get_run_input` takes: the seven parameters of the
+ * artifact read contract, each with the record's description verbatim. The
+ * catalog row of `get_run_input` takes this very object, so the row and the
+ * tool share one schema. The run and its input are no argument: they come
+ * from the thread's step pin.
+ *
+ * The bounds are NOT in the schema: a bad window, an empty or too long list,
+ * a bad `offset` and `stat` together with a pattern are the contract's
+ * `INVALID_ARGUMENT` (`readArtifact`), not the transport's input-validation
+ * error.
+ */
+const GET_RUN_INPUT_WINDOW = z.object({ start: z.number(), end: z.number(), offset: z.number().optional() });
+
+export const GET_RUN_INPUT_INPUT_SCHEMA = {
+  range: z
+    .union([GET_RUN_INPUT_WINDOW, z.array(GET_RUN_INPUT_WINDOW)])
+    .optional()
+    .describe(
+      'Scope: one window { start, end, offset? } or a list of windows, 1-based and inclusive, counted over the whole file including frontmatter. It narrows every view — content, outline and hits. Overlapping windows are merged. Take `offset` only from `truncationHint`. A start past the end of the file is refused with the file size.',
+    ),
+  stat: z
+    .boolean()
+    .optional()
+    .describe('Return the outline of the scope instead of its content. Not together with `query` or `regex`.'),
+  query: z.string().optional().describe('Case-insensitive phrase; returns hits instead of content.'),
+  regex: z
+    .string()
+    .optional()
+    .describe(
+      'Regular expression matched per line, case-insensitively; returns hits instead of content. A pattern that can only match across lines is refused.',
+    ),
+  limit: z.number().optional().describe('Page size of the hit list.'),
+  offset: z.number().optional().describe('Position in the hit list; take the next one from `truncationHint`.'),
+  hash: z
+    .string()
+    .optional()
+    .describe('`hash` from an earlier response. If the content differs, the call is refused with CONTENT_CHANGED carrying the current hash.'),
+};
+
+/**
  * The codes of `get_run_overview`, as its record lists them: every code of any
  * channel — `WORKFLOW_RUN_NOT_DISPATCHED` and `PROJECT_NOT_READY` are the
  * `dispatch-tools` rendering's (explicit run and `project`).
@@ -158,3 +199,91 @@ export const GET_RUN_OVERVIEW_ERROR_CODES = [
 
 /** The codes of `get_run_diff`, as its record lists them. */
 export const GET_RUN_DIFF_ERROR_CODES = ['WORKFLOW_RUN_NOT_FOUND', 'SCOPE_NOT_FOUND'] as const;
+
+/**
+ * 2.2.10 (spec-operation `get-run-input`, M66 `vk0kul02`) — the read of a
+ * run's input artifact, class `read`. The summary is the record's
+ * `podsumowanie`, verbatim.
+ */
+export const GET_RUN_INPUT_SUMMARY =
+  'Zwraca węzłowi nagłówek artefaktu wejścia jego przebiegu i — według kontraktu odczytu artefaktu — jego treść, konspekt albo trafienia.';
+
+/**
+ * The codes of `get_run_input`, as its record lists them: `INPUT_NOT_FOUND`
+ * (the artifact is absent from the run's start commit) and the artifact read
+ * contract's `INVALID_ARGUMENT` and `CONTENT_CHANGED` (M36 `0htz88vj`).
+ */
+export const GET_RUN_INPUT_ERROR_CODES = ['INPUT_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED'] as const;
+
+/**
+ * 2.2.10 (spec-operation `get-my-step`, M66 `vk0kul02`) — the node's read of
+ * its own instance, class `read`. The summary is the record's `podsumowanie`,
+ * verbatim.
+ */
+export const GET_MY_STEP_SUMMARY =
+  'Zwraca węzłowi jego instancję: ścieżkę, węzeł, elementy obejmujących list `forEach`, rundę pętli i ostatni przyjęty wynik.';
+
+/**
+ * The codes of `get_my_step`: none — the record's `kodyBledow` is `n/d`. The
+ * run and the instance come from the thread's step pin, and a thread without
+ * the pin has no such tool in its turn (M66 `8icfbtzp`), so the operation has
+ * no state in which it refuses.
+ */
+export const GET_MY_STEP_ERROR_CODES: readonly string[] = [];
+
+/**
+ * 2.2.10 (spec-operation `submit-result`, M66 `vk0kul02`) — the node's hand-over
+ * of its instance's result, which the run's loop writes into the run file. The
+ * summary is the record's `podsumowanie`, verbatim.
+ */
+export const SUBMIT_RESULT_SUMMARY =
+  'Oddaje silnikowi wynik instancji węzła, który pętla przebiegu zapisuje w pliku przebiegu.';
+
+/**
+ * `submit_result`'s input: the result, `status` plus the fields of the node's
+ * result schema. The instance and its schema come from the thread's step pin
+ * (rule `explicit-addressing` excluded), so no address is a parameter.
+ */
+export const SUBMIT_RESULT_INPUT_SCHEMA = {
+  result: z
+    .object({})
+    .passthrough()
+    .describe(
+      "Your node's result: `status` (`finished` | `stopped-early`) plus the fields of the result schema from your first message.",
+    ),
+};
+
+/**
+ * The codes of `submit_result`, as its record lists them: a second valid
+ * result in the same turn is `RESULT_ALREADY_SUBMITTED`, and the result
+ * accepted before stays as it was. A result against the schema is no refusal:
+ * it answers `{ accepted: false, problems }` (M66 `4wjznbrz`).
+ */
+export const SUBMIT_RESULT_ERROR_CODES = ['RESULT_ALREADY_SUBMITTED'] as const;
+
+/**
+ * 2.2.10 (spec-operation `validate-result`, M66 `vk0kul02`) — the node's check
+ * of a draft result against the schema `submit_result` uses, without handing
+ * it over. The summary is the record's `podsumowanie`, verbatim.
+ */
+export const VALIDATE_RESULT_SUMMARY =
+  'Sprawdza szkic wyniku węzła wobec schematu, którego użyje oddanie wyniku, bez oddawania go.';
+
+/**
+ * `validate_result`'s input: the draft, in the shape `submit_result` takes. The
+ * schema comes from the instance's step pin, so no address is a parameter.
+ */
+export const VALIDATE_RESULT_INPUT_SCHEMA = {
+  result: z
+    .object({})
+    .passthrough()
+    .describe('Draft result, in the same shape you would pass to submit_result.'),
+};
+
+/**
+ * The codes of `validate_result`: none — the record's `kodyBledow` is `n/d`. A
+ * draft against the schema is the operation's result (every problem at once),
+ * not a refusal, and a thread without the pin has no such tool in its turn
+ * (M66 `8icfbtzp`), so the operation has no state in which it refuses.
+ */
+export const VALIDATE_RESULT_ERROR_CODES: readonly string[] = [];

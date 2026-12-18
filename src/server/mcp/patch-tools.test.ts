@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,6 +24,7 @@ import type { WsEmitter } from '../ws/project-emitter.js';
 import { createPatch } from '../services/patch-write.js';
 import { expectPatchOperationRecord, PATCH_TOOL_RECORDS } from '../../../tests/helpers/patch-tool-records.js';
 import { expectToolMatchesToolRecord } from '../../../tests/helpers/write-tool-records.js';
+import { DEFAULT_BUDGET_CHARS, MAX_ANCHORS_PER_CALL } from '../discovery/budget.js';
 
 /**
  * 2.1.4 (M23) — `patch-tools`, the patch thread's own server: `get_patch` and
@@ -168,17 +170,46 @@ describe('patch-tools (thread-bound)', () => {
     const res = await call('get_patch', {});
     expect(res.isError).toBe(false);
     expect(res.body.path).toBe('p.md');
-    expect(res.body.frontmatter).toEqual({ patch_kind: 'drift', applied: false, brief: 'b.md' });
-    expect(res.body.content).toContain('line B');
+    // 2.2.10 — the header's frontmatter is parsed from the whole file.
+    expect(res.body.frontmatter).toEqual({ type: 'patch', patch_kind: 'drift', applied: false, brief: 'b.md' });
+    expect(res.body).not.toHaveProperty('content');
+    expect(res.body).not.toHaveProperty('body');
+    expect(res.body.windows[0].content).toContain('line B');
     expect(res.body.hash).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('get_patch with range returns the line window, no sectionIndexed gate', async () => {
-    const all = (await call('get_patch', {})).body.content.split('\n');
+    const all = (await fs.readFile(path.join(cwd, 'patches', 'p.md'), 'utf-8')).split('\n');
     const lineB = all.indexOf('line B') + 1;
     const res = await call('get_patch', { range: { start: lineB, end: lineB } });
     expect(res.isError).toBe(false);
-    expect(res.body.content.trim()).toBe('line B');
+    expect(res.body.windows[0].content.trim()).toBe('line B');
+  });
+
+  it('[entity:get-patch] PatchService.getPatch without `full` answers the artifact read contract: the header first (path, hash, frontmatter with patch_kind/applied/brief, lines, chars), one view, `truncated` always present, no `content`/`body`; a stale `hash` is CONTENT_CHANGED carrying the current hash; `{ full: true }` keeps the writer\'s shape', async () => {
+    const read = await service.getPatch('p.md');
+    expect(Object.keys(read).slice(0, 5)).toEqual(['path', 'hash', 'frontmatter', 'lines', 'chars']);
+    expect(read.frontmatter).toMatchObject({ patch_kind: 'drift', applied: false, brief: 'b.md' });
+    expect(read).not.toHaveProperty('content');
+    expect(read).not.toHaveProperty('body');
+    expect(read.truncated).toBe(false);
+    expect(read.windows?.[0]?.content).toContain('line B');
+
+    // `stat` is the outline view — one view only.
+    const outline = await service.getPatch('p.md', { stat: true });
+    expect(outline.outline).toBeDefined();
+    expect(outline).not.toHaveProperty('windows');
+
+    // The version guard: the hash of the whole file.
+    const full = await service.getPatch('p.md', { full: true });
+    expect(full.hash).toBe(read.hash);
+    expect(full.content).toContain('line B');
+    expect(await service.getPatch('p.md', { hash: read.hash })).toMatchObject({ hash: read.hash });
+    await fs.writeFile(path.join(cwd, 'patches', 'p.md'), patchFile(false, '# Patch\n\nline A\nline C'), 'utf-8');
+    const err = await service.getPatch('p.md', { hash: read.hash }).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe('CONTENT_CHANGED');
+    const current = (await service.getPatch('p.md', { full: true })).hash;
+    expect((err as Error).message).toContain(current);
   });
 
   it('[ac:ac-get-patch-z-range-poza-koncem-pliku-w] get_patch with range past the end is INVALID_ARGUMENT stating the file size', async () => {
@@ -360,6 +391,149 @@ describe('patch-tools (thread-bound)', () => {
     expect(onDisk).toContain('line 19999 ');
   });
 
+  // ── mcp-tool `patch-tools-get-patch` (2.2.10) — the artifact read contract ──
+
+  const sha256 = (s: string) => createHash('sha256').update(s, 'utf-8').digest('hex');
+  const codeOf = (res: { raw: Record<string, any> }) => res.raw.error?.code ?? res.raw.code;
+
+  /** A patch with one `##` heading per finding. */
+  const findingsPatch = (findings: number, bodyLines: number) =>
+    patchFile(
+      false,
+      [
+        '# Patch',
+        '',
+        ...Array.from({ length: findings }, (_, f) => [
+          `## Finding ${f + 1}`,
+          '',
+          ...Array.from({ length: bodyLines }, (_, i) => `finding ${f + 1} line ${i} ${'x'.repeat(20)}`),
+          '',
+        ]).flat(),
+      ].join('\n'),
+    );
+
+  type OutlineEntry = { heading: string; range: { start: number; end: number }; children?: OutlineEntry[] };
+  const flatten = (entries: OutlineEntry[]): OutlineEntry[] => entries.flatMap((e) => [e, ...flatten(e.children ?? [])]);
+
+  /** The windows of the FIRST call a content `truncationHint` proposes, as `range` arguments. */
+  function hintRange(hint: string): { start: number; end: number; offset?: number } | Array<{ start: number; end: number; offset?: number }> {
+    const first = hint.split('read on with ')[1]!.split(', then with ')[0]!;
+    const windows = [...first.matchAll(/\{ start: (\d+), end: (\d+)(?:, offset: (\d+))? \}/g)].map((m) => ({
+      start: Number(m[1]),
+      end: Number(m[2]),
+      ...(m[3] !== undefined ? { offset: Number(m[3]) } : {}),
+    }));
+    expect(windows.length, hint).toBeGreaterThan(0);
+    return first.startsWith('range: [') ? windows : windows[0]!;
+  }
+
+  it('[entity:patch-tools-get-patch] patch-tools · get_patch matches its record: name, description verbatim (outline "one entry per finding", no expectedHash sentence, no budget sentence), the seven contract parameters with the record\'s descriptions, no `path`, readOnlyHint', async () => {
+    const record = PATCH_TOOL_RECORDS['patch-tools-get-patch'];
+    expect(record).toBeDefined();
+    const declared = buildPatchToolsServer({ threadId: 't-1', patchPath: 'p.md', patchService: service }).tools;
+    expectToolMatchesToolRecord(declared.find((t) => t.name === 'get_patch'), record!);
+    const tool = (await client.listTools()).tools.find((t) => t.name === 'get_patch')!;
+    expect(tool.description).toContain('one entry per finding');
+    expect(tool.description).not.toContain('expectedHash');
+    expect(Object.keys((tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {}).sort()).toEqual(
+      ['hash', 'limit', 'offset', 'query', 'range', 'regex', 'stat'],
+    );
+  });
+
+  it('[entity:patch-tools-get-patch] the artifact read contract through the tool: a short patch whole, a finding read by its outline range, a list of windows, `stat`, `regex` hits with `section.range`, a stale `hash` CONTENT_CHANGED, a window past the end refused with the file size, a long patch cut with outline and a hint ready to retry', async () => {
+    await fs.writeFile(path.join(cwd, 'patches', 'f.md'), findingsPatch(3, 3), 'utf-8');
+    await connect('f.md');
+    const bytes = await fs.readFile(path.join(cwd, 'patches', 'f.md'), 'utf-8');
+    const lines = bytes.split('\n');
+    const hash = sha256(bytes);
+
+    // A short patch: the header and the whole file in one window, no outline.
+    const short = await call('get_patch', {});
+    expect(short.isError).toBe(false);
+    expect(Object.keys(short.body).slice(0, 5)).toEqual(['path', 'hash', 'frontmatter', 'lines', 'chars']);
+    expect(short.body.hash).toBe(hash);
+    expect(short.body.truncated).toBe(false);
+    expect(short.body).not.toHaveProperty('outline');
+    expect(short.body).not.toHaveProperty('content');
+    expect(short.body).not.toHaveProperty('body');
+    expect(short.body.windows).toHaveLength(1);
+
+    // `stat`: the outline alone, one entry per finding with its line range.
+    const stat = await call('get_patch', { stat: true });
+    expect(stat.isError).toBe(false);
+    expect(stat.body).not.toHaveProperty('windows');
+    const entries = flatten(stat.body.outline as OutlineEntry[]);
+    const findings = entries.filter((e) => /^Finding \d$/.test(e.heading));
+    expect(findings.map((e) => e.heading)).toEqual(['Finding 1', 'Finding 2', 'Finding 3']);
+
+    // A finding read by the range its outline entry carries.
+    const second = findings[1]!;
+    const one = await call('get_patch', { range: second.range, hash });
+    expect(one.isError).toBe(false);
+    expect(one.body.windows[0].content).toContain('finding 2 line 0');
+    expect(one.body.windows[0].content).not.toContain('finding 1 line');
+    expect(one.body.windows[0].content).not.toContain('finding 3 line');
+
+    // A list of windows: each returned with its range, in line order.
+    const f1 = lines.indexOf('## Finding 1') + 1;
+    const f3 = lines.indexOf('## Finding 3') + 1;
+    const list = await call('get_patch', { range: [{ start: f3, end: f3 + 2 }, { start: f1, end: f1 + 2 }] });
+    expect(list.isError).toBe(false);
+    expect(list.body.windows).toEqual([
+      { range: { start: f1, end: f1 + 2 }, content: lines.slice(f1 - 1, f1 + 2).join('\n') },
+      { range: { start: f3, end: f3 + 2 }, content: lines.slice(f3 - 1, f3 + 2).join('\n') },
+    ]);
+
+    // `regex`: hits, each with the `section` range to read next.
+    const hits = await call('get_patch', { regex: 'FINDING 3 LINE\\s+1' });
+    expect(hits.isError).toBe(false);
+    expect(hits.body).not.toHaveProperty('windows');
+    expect(hits.body.hits).toHaveLength(1);
+    const hit = hits.body.hits[0];
+    expect(hit.line).toBe(lines.findIndex((l) => l.startsWith('finding 3 line 1 ')) + 1);
+    expect(hit.section.range.start).toBeLessThanOrEqual(hit.line);
+    expect(hit.section.range.end).toBeGreaterThanOrEqual(hit.line);
+    const section = await call('get_patch', { range: hit.section.range });
+    expect(section.body.windows[0].content).toContain('finding 3 line 1');
+
+    // A stale `hash`: CONTENT_CHANGED carrying the current hash.
+    const stale = await call('get_patch', { stat: true, hash: 'f'.repeat(64) });
+    expect(stale.isError).toBe(true);
+    expect(codeOf(stale)).toBe('CONTENT_CHANGED');
+    expect(JSON.stringify(stale.raw)).toContain(hash);
+
+    // A window past the end of the file: INVALID_ARGUMENT stating the file size.
+    const past = await call('get_patch', { range: { start: lines.length + 3, end: lines.length + 9 } });
+    expect(past.isError).toBe(true);
+    expect(codeOf(past)).toBe('INVALID_ARGUMENT');
+    expect(JSON.stringify(past.raw)).toContain(String(lines.length));
+
+    // The contract's other refusals: INVALID_ARGUMENT, not a transport error.
+    const many = Array.from({ length: MAX_ANCHORS_PER_CALL + 1 }, () => ({ start: 1, end: 1 }));
+    for (const args of [{ stat: true, regex: 'finding' }, { range: [] }, { range: many }, { range: { start: 5, end: 2 } }]) {
+      const refused = await call('get_patch', args);
+      expect(refused.isError, JSON.stringify(args).slice(0, 80)).toBe(true);
+      expect(codeOf(refused), JSON.stringify(args).slice(0, 80)).toBe('INVALID_ARGUMENT');
+    }
+
+    // A long patch: cut, with the outline and a hint whose arguments read on.
+    await fs.writeFile(path.join(cwd, 'patches', 'long.md'), findingsPatch(40, 400), 'utf-8');
+    await connect('long.md');
+    const whole = await fs.readFile(path.join(cwd, 'patches', 'long.md'), 'utf-8');
+    const cut = await call('get_patch', {});
+    expect(cut.isError).toBe(false);
+    expect(cut.body.truncated).toBe(true);
+    expect(flatten(cut.body.outline as OutlineEntry[]).filter((e) => /^Finding \d+$/.test(e.heading))).toHaveLength(40);
+    expect(JSON.stringify(cut.body).length).toBeLessThanOrEqual(DEFAULT_BUDGET_CHARS);
+    const firstEnd = cut.body.windows[0].range.start + (cut.body.windows[0].content as string).split('\n').length - 1;
+    const next = hintRange(cut.body.truncationHint as string);
+    const retry = await call('get_patch', { range: next, hash: cut.body.hash });
+    expect(retry.isError).toBe(false);
+    const resumed = (Array.isArray(next) ? next : [next])[0]!;
+    expect(resumed.start).toBe(firstEnd + 1);
+    expect(retry.body.windows[0].content.split('\n')[0]).toBe(whole.split('\n')[firstEnd]);
+  });
+
   // ── spec-operation records (2.1.26) ──────────────────────────────────────
   //
   // The M23 operations as their `spec-operation` records declare them at 2.1.26:
@@ -427,14 +601,21 @@ describe('patch-tools (thread-bound)', () => {
       efekty: ['none'],
       idempotencja: true,
       opisTresci: undefined,
-      kodyBledow: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER'],
+      kodyBledow: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED', 'PATCH_INVALID_FRONTMATTER'],
       narzedzia: { internal: ['patch-tools-get-patch'] },
     });
-    expect(Object.keys(op.inputSchema).sort()).toEqual(['path', 'range']);
+    // 2.2.10 — the record's order of codes: CONTENT_CHANGED third.
+    expect(op.errorCodes).toEqual(['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED', 'PATCH_INVALID_FRONTMATTER']);
+    expect(op.summary).toBe(
+      'Returns the caller the header of one patch and, per the artifact read contract, its content, outline or hits.',
+    );
+    // `path` + the seven parameters of the artifact read contract.
+    expect(Object.keys(op.inputSchema).sort()).toEqual(['hash', 'limit', 'offset', 'path', 'query', 'range', 'regex', 'stat']);
 
     const read = await call('get_patch', {});
     expect(read.isError).toBe(false);
-    expect(read.body.content).toContain('line B');
+    expect(read.body).not.toHaveProperty('content');
+    expect(read.body.windows[0].content).toContain('line B');
     expect(read.body.path).toBe('p.md');
     expect(read.body.frontmatter).toMatchObject({ patch_kind: 'drift', brief: 'b.md' });
     expect(read.body.hash).toMatch(/^[0-9a-f]{64}$/);
@@ -463,7 +644,7 @@ describe('patch-tools (thread-bound)', () => {
     expect(cut.isError).toBe(false);
     expect(cut.body.truncated).toBe(true);
     expect(cut.body.truncationHint).toMatch(/range: \{ start: \d+, end: \d+ \}/);
-    expect(cut.body.content).not.toContain('LAST LINE');
+    expect(cut.body.windows[0].content).not.toContain('LAST LINE');
   });
 
   it('[entity:mark-patch-applied] mark_patch_applied as its record declares it: project, direct, internal direct, cli/mcp n/a and rest direct with the record\'s reasons, file+ui-notify (2.1.102: no db), idempotent, no content, addressed by `path`, codes PATCH_NOT_FOUND, INVALID_ARGUMENT, PATCH_INVALID_FRONTMATTER, rendered by patch-tools · mark_patch_applied (internal) — frontmatter only, no version added to a versioned patch, a repeat a no-op, an unknown path PATCH_NOT_FOUND, `false` INVALID_ARGUMENT, a non-patch file PATCH_INVALID_FRONTMATTER', async () => {

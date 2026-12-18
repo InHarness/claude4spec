@@ -1,7 +1,7 @@
 import { Router } from 'express';
-import type { BriefService } from '../services/brief.js';
-import type { PatchService } from '../services/patch.js';
-import type { PlanService } from '../services/plan.js';
+import type { BriefReadPayload, BriefService } from '../services/brief.js';
+import type { PatchReadPayload, PatchService } from '../services/patch.js';
+import type { PlanReadPayload, PlanService } from '../services/plan.js';
 import type { FileVersionService, FileVersionListItem, FileVersionDetail } from '../services/file-version.js';
 import type { ChatService, ArtifactThreadColumn } from '../services/chat.js';
 import { artifactEntry, artifactHeaderContract, artifactRootId, type ArtifactKind } from '../services/artifact-registry.js';
@@ -14,17 +14,19 @@ import type {
   ArtifactThreadCreateRequest,
 } from '../../shared/entities.js';
 import { DomainError } from '../services/tags.js';
-import type { ArtifactRange } from '../services/artifact-read.js';
+import type { ArtifactReadArgs, ArtifactReadWindowArg } from '../services/artifact-read.js';
 
 /**
  * 2.1.48 (M36 `r2nekhf5`) — what the detail route asks a kind's service for.
  * The editor projection is `{ full: true }`; the operation projection is the
- * `get_<kind>` read in the `rest` channel (window + budget, hint in the route's
- * spelling). Passed to the services as is.
+ * `get_<kind>` read in the `rest` channel: the artifact read contract's
+ * arguments (2.2.10, M36 `9ughe5kw` — `range`, `stat`, `query` / `regex`,
+ * `limit` / `offset`, `hash`), parsed from the query, plus the channel whose
+ * spelling the hints use. Passed to the services as is.
  */
 type ArtifactDetailRead =
   | { full: true }
-  | { range: ArtifactRange | undefined; channel: 'rest' };
+  | { args: ArtifactReadArgs; channel: 'rest' };
 
 /**
  * M36 — generic REST family replacing the per-kind `/api/briefs/*`/`/api/patches/*`
@@ -63,8 +65,15 @@ interface ArtifactListResult {
 interface ArtifactKindAdapter {
   /** Called only with a query {@link assertDeclaredListQuery} admitted for the kind. */
   list(query: Record<string, unknown>): ArtifactListResult;
-  /** The detail route's read — see {@link parseDetailProjection} for the two projections. */
-  get(path: string, read: ArtifactDetailRead): Promise<ArtifactResponse>;
+  /**
+   * The detail route's read — see {@link parseDetailProjection} for the two
+   * projections. 2.2.10: a kind on the artifact read contract (brief) answers
+   * the operation projection with the contract's payload of its `get_<kind>`.
+   */
+  get(
+    path: string,
+    read: ArtifactDetailRead,
+  ): Promise<ArtifactResponse | BriefReadPayload | PatchReadPayload | PlanReadPayload>;
   updateContent(path: string, content: string, expectedHash: string): Promise<ArtifactWriteResponse>;
   updateFrontmatter(path: string, frontmatter: Record<string, unknown>): Promise<ArtifactWriteResponse>;
   createThread(path: string, name?: string | null): Promise<{ threadId: string }>;
@@ -203,19 +212,19 @@ function buildBriefAdapter(deps: ArtifactsRouterDeps & { brief: BriefService }):
       return { rows: rows.slice(offset, offset + limit) };
     },
     async get(path, read) {
-      const b = await briefs.getBrief(path, read);
-      return {
-        path: b.path,
-        frontmatter: b.frontmatter,
-        body: b.body,
-        content: b.content,
-        hash: b.hash,
-        ...(b.truncated ? { truncated: b.truncated, truncationHint: b.truncationHint } : {}),
-      };
+      if ('full' in read) {
+        // The editor projection: the whole file, as before.
+        const b = await briefs.getBrief(path, { full: true });
+        return { path: b.path, frontmatter: b.frontmatter, body: b.body, content: b.content, hash: b.hash };
+      }
+      // 2.2.10 (spec-operation `get-brief`) — the operation projection is the
+      // `rest` rendering of `get_brief`: the payload of the artifact read
+      // contract (header, one view, `truncated`), with no `body` or `content`.
+      return briefs.getBrief(path, { ...read.args, channel: read.channel });
     },
     async updateContent(path, content, expectedHash) {
       await briefs.updateContent({ path, content, expectedHash, changedBy: 'user' });
-      const b = await briefs.getBrief(path);
+      const b = await briefs.getBrief(path, { full: true });
       return { path: b.path, frontmatter: b.frontmatter, hash: b.hash };
     },
     async updateFrontmatter(path, frontmatter) {
@@ -242,7 +251,7 @@ function buildBriefAdapter(deps: ArtifactsRouterDeps & { brief: BriefService }):
       // z samej sciezki, a `agent-turn` polyka pozniejszy NOT_FOUND w warn — wiec
       // literowka w `--brief` konczyla sie zielona, platna tura bez snapshotu.
       // `getBrief` przywraca 404 zanim cokolwiek powstanie.
-      await briefs.getBrief(path);
+      await briefs.getBrief(path, { full: true });
       return briefs.createThreadForBrief({ path, name: name ?? null });
     },
   };
@@ -267,15 +276,15 @@ function buildPatchAdapter(deps: ArtifactsRouterDeps & { patch: PatchService }):
       };
     },
     async get(path, read) {
-      const p = await patches.getPatch(path, read);
-      return {
-        path: p.path,
-        frontmatter: p.frontmatter,
-        body: p.body,
-        content: p.content,
-        hash: p.hash,
-        ...(p.truncated ? { truncated: p.truncated, truncationHint: p.truncationHint } : {}),
-      };
+      if ('full' in read) {
+        // The editor projection: the whole file, as before.
+        const p = await patches.getPatch(path, { full: true });
+        return { path: p.path, frontmatter: p.frontmatter, body: p.body, content: p.content, hash: p.hash };
+      }
+      // 2.2.10 (spec-operation `get-patch`) — the operation projection is the
+      // `rest` rendering of `get_patch`: the payload of the artifact read
+      // contract (header, one view, `truncated`), with no `body` or `content`.
+      return patches.getPatch(path, { ...read.args, channel: read.channel });
     },
     async updateContent(path, content, expectedHash) {
       const p = await patches.updateContent({ path, content, expectedHash });
@@ -343,20 +352,21 @@ function buildPlanAdapter(deps: ArtifactsRouterDeps & { plan: PlanService }): Ar
     },
     async get(path, read) {
       // 2.1.13 — the rest rendering of `get_plan`: an unknown path is PLAN_NOT_FOUND.
-      const p = await plans.getByAddress(path, read);
-      return {
-        path: p.path,
-        frontmatter: p.frontmatter,
-        body: p.body,
-        content: p.content,
-        hash: p.hash,
-        ...(p.truncated ? { truncated: p.truncated, truncationHint: p.truncationHint } : {}),
-      };
+      if ('full' in read) {
+        // The editor projection: the whole file, as before.
+        const p = await plans.getByAddress(path, { full: true });
+        return { path: p.path, frontmatter: p.frontmatter, body: p.body, content: p.content, hash: p.hash };
+      }
+      // 2.2.10 (spec-operation `get-plan`) — the operation projection is the
+      // `rest` rendering of `get_plan`: the payload of the artifact read
+      // contract (header with the plan's fields, one view, `truncated`), with
+      // no `body` or `content`.
+      return plans.getByAddress(path, { ...read.args, channel: read.channel });
     },
     async updateContent(path, content, expectedHash) {
       await address(path);
       await plans.updateContent({ path, content, expectedHash, changedBy: 'user' });
-      const p = await plans.getByPath(path);
+      const p = await plans.getByPath(path, { full: true });
       return { path: p.path, frontmatter: p.frontmatter, hash: p.hash };
     },
     async updateFrontmatter(path, frontmatter) {
@@ -453,23 +463,34 @@ function extractPath(params: unknown): string {
  *   window, never `truncated`. The editor saves by full replacement guarded by
  *   the whole file's `expectedHash`; content cut by the budget would pass that
  *   guard and overwrite the file with its fragment.
- * - `view=operation` — the `rest` rendering of `get_<kind>`: the line window
- *   `range=<start>-<end>` (1-based, inclusive), the response budget and its
- *   explicit degradation (`truncated` + a `truncationHint` retrying with
- *   `range` under the same `view=operation`).
+ * - `view=operation` — the `rest` rendering of `get_<kind>`: the artifact read
+ *   contract's parameters in the query (2.2.10, M36 `9ughe5kw`, endpoint
+ *   `get-api-artifacts-kind-path`) — `range` (a comma-separated list of
+ *   windows `<start>-<end>`, a window with a character offset on its first
+ *   line `<start>:<offset>-<end>`), `stat=true`, `query` / `regex` with the
+ *   hit list's `limit` / `offset`, and `hash` — the response budget and its
+ *   explicit degradation (`truncated` + a `truncationHint` retrying in the same
+ *   query spelling under the same `view=operation`).
  *
- * Any other `view`, and a `range` without `view=operation`, is a 400
- * INVALID_ARGUMENT naming `view=operation` — never a silent fall back to the
- * default projection, which would hand a caller asking for a window the very
- * whole file it was avoiding.
+ * The route parses only the SYNTAX. The number of windows, a window past the
+ * end, an offset outside its first line, `stat` with a pattern and the
+ * pattern itself are the contract core's refusals (`readArtifact`), one for
+ * every channel.
+ *
+ * Any other `view`, and any contract parameter without `view=operation`, is a
+ * 400 INVALID_ARGUMENT naming `view=operation` — never a silent fall back to
+ * the default projection, which would hand a caller asking for a window the
+ * very whole file it was avoiding.
  */
 function parseDetailProjection(query: Record<string, unknown>): ArtifactDetailRead {
-  const { view, range } = query;
+  const { view } = query;
   if (view === undefined) {
-    if (range !== undefined) {
+    const given = CONTRACT_QUERY_PARAMS.filter((name) => query[name] !== undefined);
+    if (given.length > 0) {
       throw new DomainError(
         'INVALID_ARGUMENT',
-        '?range is a parameter of the operation projection — pass it with ?view=operation',
+        `${given.map((name) => `?${name}`).join(', ')} ${given.length === 1 ? 'is a parameter' : 'are parameters'} ` +
+          'of the operation projection — pass with ?view=operation (omit them for the whole file)',
         'e.g. ?view=operation&range=1-400',
       );
     }
@@ -482,26 +503,101 @@ function parseDetailProjection(query: Record<string, unknown>): ArtifactDetailRe
       'e.g. ?view=operation&range=1-400',
     );
   }
-  return { range: parseRangeQuery(range), channel: 'rest' };
+  const args: ArtifactReadArgs = {};
+  const range = parseRangeQuery(query.range);
+  if (range !== undefined) args.range = range;
+  const stat = parseStatQuery(query.stat);
+  if (stat !== undefined) args.stat = stat;
+  const q = singleStringQuery(query.query, 'query');
+  if (q !== undefined) args.query = q;
+  const regex = singleStringQuery(query.regex, 'regex');
+  if (regex !== undefined) args.regex = regex;
+  const limit = parseCountQuery(query.limit, 'limit');
+  if (limit !== undefined) args.limit = limit;
+  const offset = parseCountQuery(query.offset, 'offset');
+  if (offset !== undefined) args.offset = offset;
+  const hash = singleStringQuery(query.hash, 'hash');
+  if (hash !== undefined) args.hash = hash;
+  return { args, channel: 'rest' };
+}
+
+/** The seven parameters of the artifact read contract (M36 `9ughe5kw`), as the query names them. */
+const CONTRACT_QUERY_PARAMS = ['range', 'stat', 'query', 'regex', 'limit', 'offset', 'hash'] as const;
+
+/** A parameter given once, as a single value; given twice Express hands over an array. */
+function singleStringQuery(raw: unknown, name: string): string | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string') {
+    throw new DomainError(
+      'INVALID_ARGUMENT',
+      `?${name} must be given once, as a single value`,
+      `e.g. ?view=operation&${name}=…`,
+    );
+  }
+  return raw;
+}
+
+/** `stat=true` — the outline view; `stat=false` is the same as omitting it. */
+function parseStatQuery(raw: unknown): boolean | undefined {
+  const value = singleStringQuery(raw, 'stat');
+  if (value === undefined) return undefined;
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  throw new DomainError(
+    'INVALID_ARGUMENT',
+    `?stat must be 'true' or 'false', got ${JSON.stringify(value)}`,
+    'e.g. ?view=operation&stat=true',
+  );
 }
 
 /**
- * `range=<start>-<end>` — the artifact read family's line window. Rejected
- * loudly rather than ignored: a window silently dropped would answer with the
- * whole file, and a caller asking for a window because the file is too big
- * would get exactly the response it was trying to avoid.
+ * `limit` / `offset` of the hit list — a non-negative integer. Only the syntax
+ * is checked here; the ceiling of `limit` is the core's paging rule.
  */
-function parseRangeQuery(raw: unknown): ArtifactRange | undefined {
-  if (raw === undefined) return undefined;
-  const m = typeof raw === 'string' ? /^(\d+)-(\d+)$/.exec(raw) : null;
-  if (!m) {
+function parseCountQuery(raw: unknown, name: 'limit' | 'offset'): number | undefined {
+  const value = singleStringQuery(raw, name);
+  if (value === undefined) return undefined;
+  if (!/^\d+$/.test(value)) {
     throw new DomainError(
       'INVALID_ARGUMENT',
-      `?range must be '<start>-<end>' (1-based, inclusive), got ${JSON.stringify(raw)}`,
-      'e.g. ?view=operation&range=1-400',
+      `?${name} must be a non-negative integer, got ${JSON.stringify(value)}`,
+      `e.g. ?view=operation&query=TODO&${name}=${name === 'limit' ? 20 : 0}`,
     );
   }
-  return { start: Number(m[1]), end: Number(m[2]) };
+  return Number(value);
+}
+
+/**
+ * `range=<start>-<end>[,<start>-<end>…]` — the contract's list of windows, a
+ * window with a character offset on its first line spelled
+ * `<start>:<offset>-<end>` (taken only from a `truncationHint`). Rejected
+ * loudly rather than ignored: a window silently dropped would answer with the
+ * whole file, and a caller asking for a window because the file is too big
+ * would get exactly the response it was trying to avoid. The list is handed
+ * over as is: its length, its bounds against the file and the offset against
+ * the first line are the core's to refuse.
+ */
+function parseRangeQuery(raw: unknown): ArtifactReadWindowArg[] | undefined {
+  const value = singleStringQuery(raw, 'range');
+  if (value === undefined) return undefined;
+  const windows: ArtifactReadWindowArg[] = [];
+  for (const part of value.split(',')) {
+    const m = /^(\d+)(?::(\d+))?-(\d+)$/.exec(part.trim());
+    if (!m) {
+      throw new DomainError(
+        'INVALID_ARGUMENT',
+        `?range must be a comma-separated list of windows '<start>-<end>' (1-based, inclusive), ` +
+          `a window with an offset '<start>:<offset>-<end>', got ${JSON.stringify(value)}`,
+        'e.g. ?view=operation&range=10-40,90-120',
+      );
+    }
+    windows.push(
+      m[2] !== undefined
+        ? { start: Number(m[1]), end: Number(m[3]), offset: Number(m[2]) }
+        : { start: Number(m[1]), end: Number(m[3]) },
+    );
+  }
+  return windows;
 }
 
 /** `?limit`/`?offset` with the family's defaults; anything non-numeric is a 400. */
@@ -683,8 +779,8 @@ export function artifactsRouter(deps: ArtifactsRouterDeps): Router {
     }
   });
 
-  // GET /api/artifacts/:kind/<path>[?view=operation[&range=a-b]] — detail, in
-  // two projections (2.1.48, see parseDetailProjection). Must be LAST so the
+  // GET /api/artifacts/:kind/<path>[?view=operation[&range=a-b,c-d&stat&query|regex&limit&offset&hash]]
+  // — detail, in two projections (2.1.48, 2.2.10; see parseDetailProjection). Must be LAST so the
   // more specific /versions, /content, /frontmatter, /threads routes match first.
   router.get('/:kind/*', async (req, res, next) => {
     try {

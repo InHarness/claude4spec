@@ -236,7 +236,11 @@ export type CliErrorCode =
   // project of the home's repository ended in a failed build or with a negative
   // overlay verdict. The envelope carries every project and its state. Not in
   // the command's own `errorCodes`; the generic exit 1.
-  | 'WORKSPACE_NOT_READY';
+  | 'WORKSPACE_NOT_READY'
+  // 2.2.10 (cli-command `get-brief`, M36 `7ssg1zgg`) — HTTP 409 of the artifact
+  // detail route's `view=operation`: `--hash` no longer matches the whole file.
+  // Passed through 1:1 with the current hash in the message; the generic exit 1.
+  | 'CONTENT_CHANGED';
 
 export class CliError extends Error {
   /**

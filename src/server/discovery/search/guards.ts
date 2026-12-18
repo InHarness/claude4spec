@@ -21,6 +21,15 @@ import { invalidArgument, searchBudgetExceeded } from '../errors.js';
 export type SearchOperation = 'search_pages' | 'search_entities';
 
 /**
+ * 2.2.10 (M36 `1qphdsdz`) — every operation that accepts a pattern, so the
+ * length ceiling can name the one it refused for. Beside the two scans, the
+ * hits view of the artifact read contract (`get_<kind>`) quotes the line
+ * dialect of M39 and therefore its ceiling too. Only the two scans run under
+ * the time budget, which is why `startSearchBudget` keeps `SearchOperation`.
+ */
+export type PatternOperation = SearchOperation | `get_${string}`;
+
+/**
  * Barrier 1 — the pattern LENGTH ceiling, and it must run before the pattern is
  * compiled.
  *
@@ -29,7 +38,7 @@ export type SearchOperation = 'search_pages' | 'search_entities';
  * refuse. `message` quotes the boundary, because "too long" without the number
  * leaves the caller shortening by guesswork.
  */
-export function assertPatternWithinLimit(pattern: string, operation: SearchOperation): void {
+export function assertPatternWithinLimit(pattern: string, operation: PatternOperation): void {
   if (pattern.length <= MAX_PATTERN_CHARS) return;
   throw invalidArgument(
     `regex is ${pattern.length} characters; ${operation} accepts at most ${MAX_PATTERN_CHARS}`,

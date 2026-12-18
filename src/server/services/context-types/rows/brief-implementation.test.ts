@@ -86,16 +86,17 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     expect(rowKeptGroups(BRIEF_IMPLEMENTATION_ROW)).toEqual([]);
   });
 
-  it('[section:pj3hrslu] [section:g6kq8zug] `Klasy operacji: read, write, brief`: the code-write tools pass with the class `write` of their records, create_patch and mark_brief_implemented with `brief`, the command tools as tools without a record', () => {
+  it('[section:pj3hrslu] [section:g6kq8zug] [section:3f5ej79s] `Klasy operacji: read, write, brief`: the code-write tools pass with the class `write` of their records, create_patch and mark_brief_implemented with `brief`; 2.2.10: list_commands and get_dependencies with `read`, run_command with `write`', () => {
     for (const name of ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file']) {
       expect(effectiveToolClass(name, { server: 'implementation-tools' }), name).toBe('write');
     }
     for (const name of ['create_patch', 'mark_brief_implemented']) {
       expect(effectiveToolClass(name, { server: 'implementation-tools' }), name).toBe('brief');
     }
-    for (const name of ['list_commands', 'run_command', 'get_dependencies']) {
-      expect(effectiveToolClass(name, { server: 'implementation-tools' }), name).toBeUndefined();
+    for (const name of ['list_commands', 'get_dependencies']) {
+      expect(effectiveToolClass(name, { server: 'implementation-tools' }), name).toBe('read');
     }
+    expect(effectiveToolClass('run_command', { server: 'implementation-tools' })).toBe('write');
   });
 
   it('[section:k3gkrn09] the code map has the entry, and every row has one value of `Grupy wbudowane`: none branches on anything else', () => {

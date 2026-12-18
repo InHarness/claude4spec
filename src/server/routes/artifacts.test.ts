@@ -259,8 +259,12 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         const windowed = await request(app).get('/api/artifacts/brief/long.md?view=operation&range=1-4');
 
         expect(windowed.status).toBe(200);
-        expect(windowed.body.data.content.split('\n')).toHaveLength(4);
-        expect(windowed.body.data.content.length).toBeLessThan(whole.body.data.content.length);
+        // 2.2.10 — the get_brief payload: the window is in `windows[]`, no `content` beside it.
+        expect(windowed.body.data).not.toHaveProperty('content');
+        expect(windowed.body.data.windows).toHaveLength(1);
+        expect(windowed.body.data.windows[0].range).toEqual({ start: 1, end: 4 });
+        expect(windowed.body.data.windows[0].content.split('\n')).toHaveLength(4);
+        expect(windowed.body.data.windows[0].content.length).toBeLessThan(whole.body.data.content.length);
       });
 
       it('the hash stays the WHOLE file’s, so a windowed read still arms expectedHash', async () => {
@@ -300,9 +304,10 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
 
         const res = await request(app).get(`/api/artifacts/brief/sep.md?view=operation&range=${breakLine}-${breakLine + 3}`);
         expect(res.status).toBe(200);
-        expect(res.body.data.content.split('\n')[0]).toBe('---');
-        // The body is the window itself — no line silently eaten as frontmatter.
-        expect(res.body.data.body).toContain('a: b: c');
+        expect(res.body.data.windows[0].content.split('\n')[0]).toBe('---');
+        // The window is served as is — no line silently eaten as frontmatter.
+        expect(res.body.data.windows[0].content).toContain('a: b: c');
+        expect(res.body.data).not.toHaveProperty('body');
       });
 
       it('a malformed ?range is refused rather than ignored', async () => {
@@ -716,7 +721,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         expect(past.body.error.code).toBe('INVALID_ARGUMENT');
         const ok = await request(app).get('/api/artifacts/brief/v1-to-v2.md?view=operation&range=1-2');
         expect(ok.status).toBe(200);
-        expect(ok.body.data.content.split('\n')).toHaveLength(2);
+        expect(ok.body.data.windows[0].content.split('\n')).toHaveLength(2);
       });
 
       it('[entity:katalog-operacji-m21#list_briefs] rest rendering: GET /api/artifacts/brief pages with ?limit/?offset AFTER the implemented filter; a non-numeric one is VALIDATION', async () => {
@@ -1442,7 +1447,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       expect(onDisk.data.implemented).toBe(true);
 
       // Plan: the same race.
-      const pl = await plans.getByPath(planPath);
+      const pl = await plans.getByPath(planPath, { full: true });
       await Promise.all([
         plans.updateContent({ path: planPath, content: pl.content.replace('original', 'edited by the user'), expectedHash: pl.hash, changedBy: 'user' }),
         plans.updateFrontmatter({ path: planPath, patch: { applied: true }, changedBy: 'user', threadId: null }),
@@ -1532,6 +1537,17 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       { kind: 'plan', file: path.join(plansDir, 'big-plan.md'), url: '/api/artifacts/plan/big-plan.md' },
     ] as const;
     const onDisk = (file: string) => fs.readFile(path.join(cwd, file), 'utf-8');
+    /**
+     * 2.2.10 (spec-operation `get-brief`) — the text a `view=operation` answer
+     * carries: a brief and (spec-operation `get-patch`) a patch answer the
+     * artifact read contract's payload, whose text is only in
+     * `windows[].content`; (spec-operation `get-plan`) so does a plan, whose
+     * header also carries the plan's own fields.
+     */
+    const opText = (_kind: string, data: Record<string, any>): string =>
+      (data.windows as Array<{ content: string }>).map((w) => w.content).join('\n');
+    const CONTRACT_KEYS = ['chars', 'frontmatter', 'hash', 'lines', 'outline', 'path', 'truncated', 'truncationHint', 'windows'];
+    const PLAN_KIND_KEYS = ['applied', 'createdAt', 'currentVersion', 'title', 'updatedAt'];
 
     beforeEach(async () => {
       await writeArtifact(
@@ -1560,17 +1576,17 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         expect(editor.body.data.body, kind).toContain(LAST);
         expect(editor.body.data.hash, kind).toBe(sha256(bytes));
 
-        // Operation projection: the same fields, cut at the budget and flagged.
+        // Operation projection: the get_<kind> payload, cut at the budget and flagged.
         const op = await request(app).get(`${url}?view=operation`);
         expect(op.status, kind).toBe(200);
         expect(Object.keys(op.body.data).sort(), kind).toEqual(
-          ['body', 'content', 'frontmatter', 'hash', 'path', 'truncated', 'truncationHint'],
+          (kind === 'plan' ? [...CONTRACT_KEYS, ...PLAN_KIND_KEYS] : CONTRACT_KEYS).sort(),
         );
         expect(op.body.data.truncated, kind).toBe(true);
         expect(op.body.data.hash, kind).toBe(sha256(bytes));
         const windowed = await request(app).get(`${url}?view=operation&range=2-4`);
         expect(windowed.status, kind).toBe(200);
-        expect(windowed.body.data.content, kind).toBe(bytes.split('\n').slice(1, 4).join('\n'));
+        expect(opText(kind, windowed.body.data), kind).toBe(bytes.split('\n').slice(1, 4).join('\n'));
 
         // The refusals.
         for (const bad of [`${url}?view=raw`, `${url}?range=1-4`]) {
@@ -1600,8 +1616,8 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         const res = await request(app).get(`${url}?view=operation`);
         expect(res.status, kind).toBe(200);
         expect(res.body.data.truncated, kind).toBe(true);
-        expect(res.body.data.content.length, kind).toBeLessThan(bytes.length);
-        expect(res.body.data.content, kind).not.toContain(LAST);
+        expect(opText(kind, res.body.data).length, kind).toBeLessThan(bytes.length);
+        expect(opText(kind, res.body.data), kind).not.toContain(LAST);
       }
     });
 
@@ -1633,7 +1649,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         const whole = await request(app).get(url);
         const windowed = await request(app).get(`${url}?view=operation&range=3-7`);
         expect(windowed.status, kind).toBe(200);
-        expect(windowed.body.data.content.split('\n'), kind).toHaveLength(5);
+        expect(opText(kind, windowed.body.data).split('\n'), kind).toHaveLength(5);
         expect(windowed.body.data.hash, kind).toBe(whole.body.data.hash);
         // The cut read (no window) carries the same whole-file hash too.
         const cut = await request(app).get(`${url}?view=operation`);
@@ -1654,7 +1670,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         expect(m, kind).not.toBeNull();
         const retry = await request(app).get(`${url}?view=operation&range=${m![1]}-${m![2]}`);
         expect(retry.status, kind).toBe(200);
-        expect(retry.body.data.content.split('\n')[0], kind).toBe(lines[Number(m![1]) - 1]);
+        expect(opText(kind, retry.body.data).split('\n')[0], kind).toBe(lines[Number(m![1]) - 1]);
       }
     });
 
@@ -1698,6 +1714,168 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       // Nothing was overwritten: same bytes, no new file_version row.
       expect(await fs.readFile(file, 'utf-8')).toBe(foreign);
       expect((await request(app).get(`${url}/versions`)).body.data.length).toBe(versionsBefore);
+    });
+  });
+
+  /**
+   * 2.2.10 (M36 `r2nekhf5`, `9ughe5kw`, `7ssg1zgg`; endpoint
+   * `get-api-artifacts-kind-path`) — `view=operation` takes the artifact read
+   * contract's parameters in the query, for all three kinds at once.
+   */
+  describe('view=operation takes the read contract\'s parameters (2.2.10)', () => {
+    const LONG = `a long line ${'y'.repeat(40)}`;
+    const body = ['# Title', 'intro', '## Alpha', 'TODO one', LONG, '## Beta', 'TODO two', 'TODO three', 'tail'].join('\n') + '\n';
+    const sha256 = (text: string) => crypto.createHash('sha256').update(text, 'utf-8').digest('hex');
+    const KINDS = [
+      { kind: 'brief', file: path.join(briefsDir, 'small.md'), url: '/api/artifacts/brief/small.md' },
+      { kind: 'patch', file: path.join(patchesDir, 'small.md'), url: '/api/artifacts/patch/small.md' },
+      { kind: 'plan', file: path.join(plansDir, 'small-plan.md'), url: '/api/artifacts/plan/small-plan.md' },
+    ] as const;
+    const linesOf = async (file: string) => (await fs.readFile(path.join(cwd, file), 'utf-8')).split('\n');
+    const lineOf = (lines: string[], text: string) => lines.indexOf(text) + 1;
+
+    beforeEach(async () => {
+      await writeArtifact(
+        'brief',
+        'small.md',
+        { type: 'brief', from_release: null, to_release: null, generated_at: '2026-01-01T00:00:00.000Z', implemented: false },
+        body,
+      );
+      await writeArtifact('patch', 'small.md', { type: 'patch', patch_kind: 'drift', brief: 'small.md', applied: false }, body);
+      const made = await plans.create({ title: 'Small Plan', content: body, changedBy: 'agent' });
+      expect(made.planPath).toBe('small-plan.md');
+    });
+
+    it('[entity:get-api-artifacts-kind-path] range is a comma-separated list of windows, each served with its own range', async () => {
+      for (const { kind, file, url } of KINDS) {
+        const lines = await linesOf(file);
+        const alpha = lineOf(lines, '## Alpha');
+        const beta = lineOf(lines, '## Beta');
+        const res = await request(app).get(`${url}?view=operation&range=${alpha}-${alpha + 1},${beta}-${beta + 2}`);
+        expect(res.status, kind).toBe(200);
+        expect(res.body.data.windows, kind).toEqual([
+          { range: { start: alpha, end: alpha + 1 }, content: lines.slice(alpha - 1, alpha + 1).join('\n') },
+          { range: { start: beta, end: beta + 2 }, content: lines.slice(beta - 1, beta + 2).join('\n') },
+        ]);
+        expect(res.body.data.truncated, kind).toBe(false);
+      }
+    });
+
+    it('[entity:get-api-artifacts-kind-path] a window <start>:<offset>-<end> starts its content at that character of its first line', async () => {
+      for (const { kind, file, url } of KINDS) {
+        const lines = await linesOf(file);
+        const long = lineOf(lines, LONG);
+        const res = await request(app).get(`${url}?view=operation&range=${long}:4-${long + 1}`);
+        expect(res.status, kind).toBe(200);
+        expect(res.body.data.windows, kind).toHaveLength(1);
+        expect(res.body.data.windows[0].range, kind).toEqual({ start: long, end: long + 1, offset: 4 });
+        expect(res.body.data.windows[0].content, kind).toBe([LONG.slice(4), lines[long]].join('\n'));
+        // An offset outside the window's first line is the core's refusal.
+        const outside = await request(app).get(`${url}?view=operation&range=${long}:999-${long}`);
+        expect(outside.status, kind).toBe(400);
+        expect(outside.body.error.code, kind).toBe('INVALID_ARGUMENT');
+      }
+    });
+
+    it('[entity:get-api-artifacts-kind-path] stat=true answers the outline view, without windows', async () => {
+      for (const { kind, file, url } of KINDS) {
+        const lines = await linesOf(file);
+        const res = await request(app).get(`${url}?view=operation&stat=true`);
+        expect(res.status, kind).toBe(200);
+        expect(res.body.data.windows, kind).toBeUndefined();
+        type Entry = { heading: string; range: { start: number }; children: Entry[] };
+        const flat = (entries: Entry[]): Entry[] => entries.flatMap((e) => [e, ...flat(e.children)]);
+        const entries = flat(res.body.data.outline as Entry[]);
+        expect(entries.map((e) => e.heading), kind).toEqual(expect.arrayContaining(['Alpha', 'Beta']));
+        expect(entries.find((e) => e.heading === 'Alpha')!.range.start, kind).toBe(lineOf(lines, '## Alpha'));
+        // stat together with a pattern is the core's refusal: the view is one.
+        const both = await request(app).get(`${url}?view=operation&stat=true&query=TODO`);
+        expect(both.status, kind).toBe(400);
+        expect(both.body.error.code, kind).toBe('INVALID_ARGUMENT');
+      }
+    });
+
+    it('[entity:get-api-artifacts-kind-path] regex answers the hits view, paged by limit and offset, with a truncationHint in the query spelling under view=operation', async () => {
+      for (const { kind, file, url } of KINDS) {
+        const lines = await linesOf(file);
+        const res = await request(app).get(url).query({ view: 'operation', regex: '^TODO', limit: '1', offset: '1' });
+        expect(res.status, kind).toBe(200);
+        expect(res.body.data.hits, kind).toHaveLength(1);
+        expect(res.body.data.hits[0].line, kind).toBe(lineOf(lines, 'TODO two'));
+        expect(res.body.data.hits[0].section.range.start, kind).toBe(lineOf(lines, '## Beta'));
+        expect(res.body.data.truncated, kind).toBe(true);
+        const hint: string = res.body.data.truncationHint;
+        expect(hint, kind).toContain('?view=operation&regex=');
+        expect(hint, kind).toContain('limit=1');
+        expect(hint, kind).toContain('offset=2');
+        // The hint's call is served and finishes the list.
+        const next = /\?view=operation&\S+/.exec(hint)![0];
+        const retry = await request(app).get(`${url}${next}`);
+        expect(retry.status, kind).toBe(200);
+        expect(retry.body.data.hits.map((h: { line: number }) => h.line), kind).toEqual([lineOf(lines, 'TODO three')]);
+        expect(retry.body.data.truncated, kind).toBe(false);
+      }
+    });
+
+    it('[entity:get-api-artifacts-kind-path] hash: the current one is served, a stale one is 409 CONTENT_CHANGED carrying the current hash', async () => {
+      for (const { kind, file, url } of KINDS) {
+        const current = sha256(await fs.readFile(path.join(cwd, file), 'utf-8'));
+        const ok = await request(app).get(`${url}?view=operation&range=1-2&hash=${current}`);
+        expect(ok.status, kind).toBe(200);
+        expect(ok.body.data.hash, kind).toBe(current);
+        const stale = await request(app).get(`${url}?view=operation&range=1-2&hash=${'0'.repeat(64)}`);
+        expect(stale.status, kind).toBe(409);
+        expect(stale.body.error.code, kind).toBe('CONTENT_CHANGED');
+        expect(stale.body.error.message, kind).toContain(current);
+        expect(stale.body.data, kind).toBeUndefined();
+      }
+    });
+
+    it('[entity:get-api-artifacts-kind-path] each of the seven contract parameters without view=operation is 400 INVALID_ARGUMENT naming view=operation', async () => {
+      const params = ['range=1-2', 'stat=true', 'query=TODO', 'regex=TODO', 'limit=1', 'offset=1', `hash=${'0'.repeat(64)}`];
+      for (const { kind, url } of KINDS) {
+        for (const param of params) {
+          const res = await request(app).get(`${url}?${param}`);
+          expect(res.status, `${kind} ${param}`).toBe(400);
+          expect(res.body.error.code, `${kind} ${param}`).toBe('INVALID_ARGUMENT');
+          expect(res.body.error.message, `${kind} ${param}`).toContain('view=operation');
+          expect(res.body.error.message, `${kind} ${param}`).toContain(`?${param.split('=')[0]}`);
+        }
+        const unknown = await request(app).get(`${url}?view=lines&range=1-2`);
+        expect(unknown.status, kind).toBe(400);
+        expect(unknown.body.error.code, kind).toBe('INVALID_ARGUMENT');
+        expect(unknown.body.error.message, kind).toContain('view=operation');
+      }
+    });
+
+    it('[entity:get-api-artifacts-kind-path] a window past the end of the file and an unreadable range/limit/offset are 400 INVALID_ARGUMENT', async () => {
+      for (const { kind, file, url } of KINDS) {
+        const lines = await linesOf(file);
+        for (const bad of [
+          `range=${lines.length + 5}-${lines.length + 9}`,
+          'range=1-2,x',
+          'range=1-2,',
+          'range=1:-2',
+          'limit=abc',
+          'offset=-1',
+          'stat=yes',
+        ]) {
+          const res = await request(app).get(`${url}?view=operation&${bad}`);
+          expect(res.status, `${kind} ${bad}`).toBe(400);
+          expect(res.body.error.code, `${kind} ${bad}`).toBe('INVALID_ARGUMENT');
+        }
+      }
+    });
+
+    it('[entity:get-api-artifacts-kind-path] the default projection is unchanged: the whole file as ArtifactResponse, no budget, window or truncated', async () => {
+      for (const { kind, file, url } of KINDS) {
+        const bytes = await fs.readFile(path.join(cwd, file), 'utf-8');
+        const res = await request(app).get(url);
+        expect(res.status, kind).toBe(200);
+        expect(Object.keys(res.body.data).sort(), kind).toEqual(['body', 'content', 'frontmatter', 'hash', 'path']);
+        expect(res.body.data.content, kind).toBe(bytes);
+        expect(res.body.data.hash, kind).toBe(sha256(bytes));
+      }
     });
   });
 

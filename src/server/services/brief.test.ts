@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BriefService, composeBriefBody, type BriefServiceDeps } from './brief.js';
 import { DomainError } from './tags.js';
 import { toolFailure } from '../operations/envelope.js';
-import { BRIEF_IMMUTABLE_FRONTMATTER_KEYS } from '../../shared/entities.js';
+import { BRIEF_IMMUTABLE_FRONTMATTER_KEYS, type BriefFrontmatter } from '../../shared/entities.js';
 import { BRIEF_HEADER } from '../../shared/root-kinds.js';
 import { MarkdownFileStore } from './pages.js';
 import { hashContent } from './artifact-content.js';
@@ -376,7 +376,7 @@ describe('BriefService — legacy briefs carrying source / generator_version', (
 
   it('lets an agent drop the retired keys — they are no longer immutable', async () => {
     const service = makeService();
-    const current = await service.getBrief('legacy.md');
+    const current = await service.getBrief('legacy.md', { full: true });
     const rewritten = [
       '---',
       'type: brief',
@@ -402,7 +402,7 @@ describe('BriefService — legacy briefs carrying source / generator_version', (
 
   it('[ac:ac-update-brief-odrzuca-probe-zmiany-kto] refuses content whose frontmatter changes any of the three immutable fields, with IMMUTABLE_FIELD, before writing — adding `origin` to a brief from a conversation included', async () => {
     const service = makeService();
-    const current = await service.getBrief('legacy.md');
+    const current = await service.getBrief('legacy.md', { full: true });
     const changes: Array<[string, string]> = [
       ['type', current.content.replace('type: brief', 'type: plan')],
       ['origin', current.content.replace('implemented: false', 'implemented: false\norigin:\n  spec: s\n  from: r1\n  to: r2')],
@@ -429,7 +429,7 @@ describe('BriefService — legacy briefs carrying source / generator_version', (
 
   it('[ac:ac-update-brief-blokuje-zmiane-implement] refuses an `implemented` change smuggled in the content when the agent writes; PATCH frontmatter is the way to the field', async () => {
     const service = makeService();
-    const current = await service.getBrief('legacy.md');
+    const current = await service.getBrief('legacy.md', { full: true });
     const flipped = current.content.replace('implemented: false', 'implemented: true');
 
     const err = await service
@@ -484,7 +484,7 @@ describe('BriefService — the `origin.roots` scope and the immutable origin', (
     expect(whole.briefPath).toBe('v1-to-v2.md');
     expect(empty.briefPath).toBe('v1-to-v2-2.md');
     for (const p of [whole.briefPath, empty.briefPath]) {
-      const fm = (await service.getBrief(p)).frontmatter;
+      const fm = (await service.getBrief(p)).frontmatter as BriefFrontmatter;
       expect(fm.origin).toEqual({ spec: 'shop-spec', from: 'v1', to: 'v2' });
       expect(fm.origin).not.toHaveProperty('roots');
     }
@@ -494,7 +494,7 @@ describe('BriefService — the `origin.roots` scope and the immutable origin', (
     const scoped = await service.createBrief({ origin: { ...origin, roots: ['docs', 'skills'] } });
     expect(scoped.briefPath).toBe('v1-to-v2-docs-skills.md');
     expect(await fs.readdir(path.join(cwd, 'briefs'))).toHaveLength(3);
-    const brief = await service.getBrief(scoped.briefPath);
+    const brief = await service.getBrief(scoped.briefPath, { full: true });
     expect(brief.frontmatter.origin?.roots).toEqual(['docs', 'skills']);
 
     // Immutable for the agent, as a whole: a root dropped, the roots removed, an
@@ -511,7 +511,7 @@ describe('BriefService — the `origin.roots` scope and the immutable origin', (
         service.updateContent({ path: scoped.briefPath, content, expectedHash: brief.hash, changedBy: 'agent' }),
       ).rejects.toMatchObject({ code: 'IMMUTABLE_FIELD' });
     }
-    expect((await service.getBrief(scoped.briefPath)).frontmatter.origin?.roots).toEqual(['docs', 'skills']);
+    expect(((await service.getBrief(scoped.briefPath)).frontmatter as BriefFrontmatter).origin?.roots).toEqual(['docs', 'skills']);
   });
 });
 
@@ -524,7 +524,7 @@ describe('BriefService — the `origin.roots` scope and the immutable origin', (
  */
 describe('BriefService.getBrief — `full` is the writer’s read', () => {
   let cwd: string;
-  // Comfortably past DEFAULT_BUDGET_CHARS / 2, so the window really cuts.
+  // Comfortably past DEFAULT_BUDGET_CHARS, so the read really cuts.
   const BIG = ['---', 'type: brief', 'from_release: r1', 'to_release: r2', 'implemented: false', '---', '# Brief', '']
     .join('\n') + 'x'.repeat(200_000) + '\nTAIL MARKER\n';
 
@@ -555,13 +555,64 @@ describe('BriefService.getBrief — `full` is the writer’s read', () => {
     await fs.rm(cwd, { recursive: true, force: true });
   });
 
-  it('cuts a long brief for a plain read, and says so', async () => {
+  it('cuts a long brief for a plain read, and says so: the header, the outline and the cut windows', async () => {
     const brief = await makeService().getBrief('big.md');
     expect(brief.truncated).toBe(true);
-    expect(brief.content).not.toContain('TAIL MARKER');
-    // The hash is still the WHOLE file's — which is exactly what made composing
-    // from this body pass the `expectedHash` guard.
-    expect(brief.hash).toHaveLength(64);
+    // The read goes on from the first line not returned, to the end of the file.
+    expect(brief.truncationHint).toContain(`range: { start: 8, end: ${BIG.split('\n').length} }`);
+    // The header: the whole file's hash, frontmatter, lines and chars.
+    expect(brief.path).toBe('big.md');
+    expect(brief.hash).toBe(hashContent(BIG));
+    expect(brief.frontmatter).toMatchObject({ type: 'brief', implemented: false });
+    expect(brief.lines).toBe(BIG.split('\n').length);
+    expect(brief.chars).toBe(BIG.length);
+    // The outline comes with the cut.
+    expect(brief.outline).toEqual([
+      expect.objectContaining({ level: 1, heading: 'Brief', range: expect.objectContaining({ start: 7 }) }),
+    ]);
+    // One window from the first line after the frontmatter, cut by the budget.
+    expect(brief.windows).toHaveLength(1);
+    expect(brief.windows![0]!.range.start).toBe(7);
+    expect(brief.windows![0]!.truncated).toBe(true);
+    expect(brief.windows![0]!.content).toBe('# Brief');
+  });
+
+  it('[entity:get-brief] carries no `content` and no `body` next to the windows (echo-free)', async () => {
+    const service = makeService();
+    await fs.writeFile(path.join(cwd, 'briefs', 'small.md'), '---\ntype: brief\n---\n# Small\n\nbody text\n', 'utf-8');
+    const brief = await service.getBrief('small.md');
+    expect(brief).not.toHaveProperty('content');
+    expect(brief).not.toHaveProperty('body');
+    // A short brief comes back whole, without an outline, in one window that
+    // starts after the frontmatter.
+    expect(brief.truncated).toBe(false);
+    expect(brief.outline).toBeUndefined();
+    expect(brief.windows).toEqual([{ range: { start: 4, end: 7 }, content: '# Small\n\nbody text\n' }]);
+    // `stat` gives the outline alone.
+    const outline = await service.getBrief('small.md', { stat: true });
+    expect(outline.windows).toBeUndefined();
+    expect(outline.outline).toEqual([
+      expect.objectContaining({ level: 1, heading: 'Small', range: expect.objectContaining({ start: 4 }) }),
+    ]);
+    expect(outline).not.toHaveProperty('content');
+    expect(outline).not.toHaveProperty('body');
+  });
+
+  it('[entity:get-brief] refuses a stale `hash` with CONTENT_CHANGED carrying the current hash, and accepts the current one', async () => {
+    const service = makeService();
+    const current = hashContent(BIG);
+    const err = await service.getBrief('big.md', { hash: 'f'.repeat(64), stat: true }).then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(DomainError);
+    expect((err as DomainError).code).toBe('CONTENT_CHANGED');
+    expect((err as Error).message).toContain(current);
+    await expect(service.getBrief('big.md', { hash: current, stat: true })).resolves.toMatchObject({ hash: current });
+  });
+
+  it('[entity:get-brief] answers BRIEF_NOT_FOUND for an unknown path and BRIEF_INVALID_FRONTMATTER for a file that is not a brief', async () => {
+    const service = makeService();
+    await expect(service.getBrief('nope.md')).rejects.toMatchObject({ code: 'BRIEF_NOT_FOUND' });
+    await fs.writeFile(path.join(cwd, 'briefs', 'plan.md'), '---\ntype: plan\n---\n# Plan\n', 'utf-8');
+    await expect(service.getBrief('plan.md')).rejects.toMatchObject({ code: 'BRIEF_INVALID_FRONTMATTER' });
   });
 
   it('returns the whole body under `full`, so an edit cannot amputate the tail', async () => {

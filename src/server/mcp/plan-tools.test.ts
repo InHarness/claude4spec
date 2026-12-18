@@ -28,6 +28,34 @@ import { expectToolMatchesToolRecord } from '../../../tests/helpers/write-tool-r
 import { createPlanCommand } from '../../bin/c4s/commands/create-plan.js';
 
 /**
+ * 2.2.10 (spec-operation `get-plan`) — the text a `get_plan` answer carries:
+ * the payload of the artifact read contract has no `content` at the top level,
+ * the text is only in `windows[].content`.
+ */
+function planText(plan: Record<string, any>): string {
+  return ((plan.windows ?? []) as Array<{ content: string }>).map((w) => w.content).join('\n');
+}
+
+/** 2.2.10 — the seven parameters of the artifact read contract `get_plan` takes, sorted. */
+const GET_PLAN_READ_PARAMS = ['hash', 'limit', 'offset', 'query', 'range', 'regex', 'stat'];
+
+/** The header and view keys of a `get_plan` content-view answer that fits the budget. */
+const GET_PLAN_KEYS = [
+  'applied',
+  'chars',
+  'createdAt',
+  'currentVersion',
+  'frontmatter',
+  'hash',
+  'lines',
+  'path',
+  'title',
+  'truncated',
+  'updatedAt',
+  'windows',
+];
+
+/**
  * 0.2.43 — `update_plan` over its MCP adapter.
  *
  * The engine has its own tests (`services/plan-write.test.ts`) and so does the
@@ -94,7 +122,7 @@ describe('plan-tools — update_plan', () => {
     });
     expect(created.isError).toBe(false);
     const read = await call('get_plan', {});
-    const body = read.body.plan.content as string;
+    const body = planText(read.body.plan);
     return {
       anchors: [...body.matchAll(/<!-- anchor: ([a-z0-9]{8}) -->/g)].map((m) => m[1]!),
       hash: created.body.hash as string,
@@ -178,7 +206,7 @@ describe('plan-tools — update_plan', () => {
     expect('previousHeading' in res.body.results[1]).toBe(false);
 
     const read = await call('get_plan', {});
-    const body = read.body.plan.content as string;
+    const body = planText(read.body.plan);
     expect(body).toContain('## Alpha, renamed');
     // Level, anchor and body all survive the rename.
     expect(body).toContain(`<!-- anchor: ${anchors[0]} -->`);
@@ -187,7 +215,7 @@ describe('plan-tools — update_plan', () => {
 
   it('[ac:ac-rename-w-paczce-update-plan-na-anchor] answers SECTION_NOT_FOUND for an anchor the plan does not carry', async () => {
     const { hash } = await createPlan();
-    const before = ((await call('get_plan', {})).body.plan.content as string);
+    const before = planText((await call('get_plan', {})).body.plan);
 
     const res = await call('update_plan', {
       expectedHash: hash,
@@ -199,7 +227,7 @@ describe('plan-tools — update_plan', () => {
     expect(res.body.code).toBe('SECTION_NOT_FOUND');
     // NEVER an append at the end: a rename with an unresolved target has no
     // second reading, and writing the heading somewhere else is a different act.
-    const after = ((await call('get_plan', {})).body.plan.content as string);
+    const after = planText((await call('get_plan', {})).body.plan);
     expect(after).toBe(before);
     expect(after).not.toContain('Nowhere');
   });
@@ -413,9 +441,9 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
 
   // ── behaviour of the thread mount (2.1.13) ───────────────────────────────
 
-  it('get_plan on the thread mount: only `range` in the schema (no path, no threadId) — thread-resolved, null when nothing is pinned, window, refusal past the end', async () => {
+  it('get_plan on the thread mount: the seven contract parameters in the schema (no path, no threadId) — thread-resolved, null when nothing is pinned, window, refusal past the end', async () => {
     const tool = await toolOf(internal, 'get_plan');
-    expect(props(tool)).toEqual(['range']);
+    expect(props(tool)).toEqual(GET_PLAN_READ_PARAMS);
     expect(tool.inputSchema.required ?? []).toEqual([]);
 
     // No plan pinned → `plan: null`, not an error.
@@ -426,23 +454,23 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     const created = await pinPlanToT1();
     const read = await call(internal, 'get_plan', {});
     expect(read.isError).toBe(false);
-    expect(Object.keys(read.body.plan).sort()).toEqual(
-      ['applied', 'content', 'createdAt', 'currentVersion', 'hash', 'path', 'title', 'updatedAt'].sort(),
-    );
+    expect(Object.keys(read.body.plan).sort()).toEqual(GET_PLAN_KEYS);
     expect(read.body.plan).not.toHaveProperty('threadId');
+    expect(read.body.plan).not.toHaveProperty('content');
+    expect(read.body.plan).not.toHaveProperty('body');
     expect(read.body.plan.path).toBe(created.path);
     expect(read.body.plan.title).toBe('Pinned plan');
     expect(read.body.plan.applied).toBe(false);
     expect(read.body.plan.currentVersion).toBe(1);
     expect(read.body.plan.hash).toBe(created.hash);
-    expect(read.body.plan.content).toContain('alpha body');
+    expect(planText(read.body.plan)).toContain('alpha body');
 
     // Window: 1-based inclusive line range over the file.
     const fileLines = (await fileOf(created.path)).split('\n');
     const alphaLine = fileLines.findIndex((l) => l === 'alpha body') + 1;
     const windowed = await call(internal, 'get_plan', { range: { start: alphaLine, end: alphaLine } });
     expect(windowed.isError).toBe(false);
-    expect(windowed.body.plan.content).toBe('alpha body');
+    expect(planText(windowed.body.plan)).toBe('alpha body');
     // The hash stays the digest of the whole plan.
     expect(windowed.body.plan.hash).toBe(created.hash);
 
@@ -453,7 +481,7 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     expect(past.body.error).toContain(`has ${fileLines.length} lines`);
   });
 
-  it('get_plan: a plan over the response budget comes back truncated: true with a truncationHint pointing at `range`', async () => {
+  it('get_plan: a plan over the response budget comes back truncated: true with the outline and a truncationHint pointing at `range`', async () => {
     const line = 'x'.repeat(60);
     const big = Array.from({ length: Math.ceil(DEFAULT_BUDGET_CHARS / 30) }, (_, i) => `${i} ${line}`).join('\n');
     await pinPlanToT1(`## Big\n\n${big}\n`);
@@ -461,7 +489,8 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     expect(read.isError).toBe(false);
     expect(read.body.plan.truncated).toBe(true);
     expect(read.body.plan.truncationHint).toMatch(/range/);
-    expect((read.body.plan.content as string).length).toBeLessThan(big.length);
+    expect(read.body.plan.outline).toBeDefined();
+    expect(planText(read.body.plan).length).toBeLessThan(big.length);
   });
 
   it('create_plan on the thread mount: title (required) + content (optional), no path / threadId — slug once from slugify(title), three effects in one call, refusals leave none of them', async () => {
@@ -633,15 +662,74 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     expect(edited.body.path).toBe('hand-on.md');
   });
 
-  it('[entity:plan-tools-get-plan] plan-tools · get_plan (thread mount): the record\'s name, description, `range` only, no hints — `{ plan: null }` with nothing pinned, NOT_FOUND for a pinned file that is gone, PLAN_INVALID_FRONTMATTER for a non-plan, INVALID_ARGUMENT for a non-integer window, a start below 1, an end before the start or a start past the end, content cut at 25 000 characters, the hash of the whole file under a window', async () => {
+  it('[entity:plan-tools-get-plan] plan-tools · get_plan (thread mount): the record\'s name, description and the seven contract parameters, no hints — `{ plan: null }` with nothing pinned, a short plan whole without outline, a list of windows, `stat` with section anchors, `regex` hits with `section`, a stale `hash` CONTENT_CHANGED, a long plan cut with outline and truncationHint, NOT_FOUND for a pinned file that is gone, PLAN_INVALID_FRONTMATTER for a non-plan, INVALID_ARGUMENT for a bad window, the hash of the whole file under a window', async () => {
     expectToolMatchesToolRecord(await declOf('thread', 'get_plan'), PLAN_TOOL_RECORDS['plan-tools-get-plan']!);
+    const description = (await toolOf(internal, 'get_plan')).description ?? '';
+    expect(description).toContain('Outline anchors let you address a section without reading the whole plan.');
+    expect(description).not.toMatch(/25[ ,]?000/);
 
     expect((await call(internal, 'get_plan', {})).body).toEqual({ plan: null });
     const created = await pinPlanToT1('## Alpha\n\nalpha body\n\n## Beta\n\nbeta body\n');
+    const bytes = await fileOf(created.path);
+    const lines = bytes.split('\n');
+    const anchors = [...bytes.matchAll(/<!-- anchor: ([a-z0-9]{8}) -->/g)].map((m) => m[1]!);
+    expect(anchors).toHaveLength(2);
+
+    // A short plan: header + the whole body in one window, no outline.
     const read = await call(internal, 'get_plan', {});
     expect(Object.keys(read.body)).toEqual(['plan']);
-    // `content` is the body without frontmatter.
-    expect(read.body.plan.content).not.toContain('type: plan');
+    expect(read.body.plan.truncated).toBe(false);
+    expect(read.body.plan).not.toHaveProperty('outline');
+    expect(read.body.plan).not.toHaveProperty('truncationHint');
+    expect(read.body.plan.windows).toHaveLength(1);
+    expect(read.body.plan.windows[0].content).toBe(matter(bytes).content);
+    // The default window starts after the frontmatter (it is in the header).
+    expect(planText(read.body.plan)).not.toContain('type: plan');
+    expect(read.body.plan.frontmatter).toMatchObject({ type: 'plan' });
+
+    // A list of windows: each returned with its range, in line order, merged where they touch.
+    const alpha = lines.indexOf('## Alpha') + 1;
+    const beta = lines.indexOf('## Beta') + 1;
+    const list = await call(internal, 'get_plan', { range: [{ start: beta, end: beta + 2 }, { start: alpha, end: alpha + 2 }], hash: created.hash });
+    expect(list.isError).toBe(false);
+    expect(list.body.plan.windows).toEqual([
+      { range: { start: alpha, end: alpha + 2 }, content: lines.slice(alpha - 1, alpha + 2).join('\n') },
+      { range: { start: beta, end: beta + 2 }, content: lines.slice(beta - 1, beta + 2).join('\n') },
+    ]);
+
+    // `stat`: the outline alone, every section carrying its anchor.
+    const stat = await call(internal, 'get_plan', { stat: true });
+    expect(stat.isError).toBe(false);
+    expect(stat.body.plan).not.toHaveProperty('windows');
+    const outline = stat.body.plan.outline as Array<{ heading: string; anchor?: string; range: { start: number; end: number } }>;
+    expect(outline.map((e) => [e.heading, e.anchor])).toEqual([
+      ['Alpha', anchors[0]],
+      ['Beta', anchors[1]],
+    ]);
+
+    // `regex`: hits, each with the `section` range (and anchor) to read next.
+    const hits = await call(internal, 'get_plan', { regex: 'BETA\\s+body' });
+    expect(hits.isError).toBe(false);
+    expect(hits.body.plan).not.toHaveProperty('windows');
+    expect(hits.body.plan.hits).toHaveLength(1);
+    const hit = hits.body.plan.hits[0];
+    expect(hit.line).toBe(lines.indexOf('beta body') + 1);
+    expect(hit.section).toMatchObject({ anchor: anchors[1] });
+    const section = await call(internal, 'get_plan', { range: hit.section.range });
+    expect(planText(section.body.plan)).toContain('beta body');
+    expect((await call(internal, 'get_plan', { query: 'ALPHA BODY' })).body.plan.hits[0].line).toBe(lines.indexOf('alpha body') + 1);
+
+    // A stale `hash`: CONTENT_CHANGED carrying the current hash.
+    const stale = await call(internal, 'get_plan', { stat: true, hash: 'f'.repeat(64) });
+    expect(stale.isError).toBe(true);
+    expect(stale.body.code).toBe('CONTENT_CHANGED');
+    expect(stale.body.error).toContain(created.hash);
+
+    // The contract's refusals: INVALID_ARGUMENT, not a transport error.
+    for (const args of [{ stat: true, regex: 'alpha' }, { query: 'alpha', regex: 'alpha' }, { range: [] }]) {
+      const refused = await call(internal, 'get_plan', args);
+      expect(refused.body.code, JSON.stringify(args)).toBe('INVALID_ARGUMENT');
+    }
     for (const range of [{ start: 1.5, end: 3 }, { start: 0, end: 2 }, { start: 4, end: 2 }, { start: 999, end: 1000 }]) {
       const bad = await call(internal, 'get_plan', { range });
       expect(bad.body.code, JSON.stringify(range)).toBe('INVALID_ARGUMENT');
@@ -649,18 +737,21 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     const windowed = await call(internal, 'get_plan', { range: { start: 1, end: 2 } });
     expect(windowed.body.plan.hash).toBe(created.hash);
 
-    // The budget: 25 000 characters of content.
+    // The budget: the core's full response budget.
     const big = 'y'.repeat(80) + '\n';
     const update = await call(internal, 'update_plan', {
       expectedHash: created.hash,
-      content: `## Big\n\n${big.repeat(400)}`,
+      content: `## Big\n\n${big.repeat(Math.ceil(DEFAULT_BUDGET_CHARS / 40))}`,
       changeSummary: 'big',
     });
     expect(update.isError).toBe(false);
     const cut = await call(internal, 'get_plan', {});
     expect(cut.body.plan.truncated).toBe(true);
-    expect((cut.body.plan.content as string).length).toBeLessThanOrEqual(25_000);
+    expect(JSON.stringify(cut.body.plan).length).toBeLessThanOrEqual(DEFAULT_BUDGET_CHARS);
     expect(cut.body.plan.hash).toBe(update.body.hash);
+    // Cut: the outline (with the section anchors) and a hint to read on.
+    expect(cut.body.plan.outline).toEqual([expect.objectContaining({ heading: 'Big', anchor: expect.stringMatching(/^[a-z0-9]{8}$/) })]);
+    expect(cut.body.plan.truncationHint).toMatch(/range/);
 
     await makeNotAPlan(created.path);
     expect((await call(internal, 'get_plan', {})).body.code).toBe('PLAN_INVALID_FRONTMATTER');
@@ -668,7 +759,7 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     expect((await call(internal, 'get_plan', {})).body.code).toBe('NOT_FOUND');
   });
 
-  it('[entity:plan-tools-get-plan-explicit] plan-tools · get_plan (explicit): the record\'s name, description, `path` (required) + `range`, no hints — `{ plan }` of the named plan, an empty path INVALID_ARGUMENT with a hint to take one from list_plans, an unknown path PLAN_NOT_FOUND', async () => {
+  it('[entity:plan-tools-get-plan-explicit] plan-tools · get_plan (explicit): the record\'s name, description, `path` (required) + the seven contract parameters, no hints — `{ plan }` of the named plan, an empty path INVALID_ARGUMENT with a hint to take one from list_plans, an unknown path PLAN_NOT_FOUND', async () => {
     expectToolMatchesToolRecord(await declOf('explicit', 'get_plan'), PLAN_TOOL_RECORDS['plan-tools-get-plan-explicit']!);
 
     const empty = await call(external, 'get_plan', { path: '' });
@@ -679,10 +770,80 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     const created = await pinPlanToT1();
     const read = await call(external, 'get_plan', { path: created.path });
     expect(Object.keys(read.body)).toEqual(['plan']);
-    expect(Object.keys(read.body.plan).sort()).toEqual(
-      ['applied', 'content', 'createdAt', 'currentVersion', 'hash', 'path', 'title', 'updatedAt'].sort(),
+    expect(Object.keys(read.body.plan).sort()).toEqual(GET_PLAN_KEYS);
+    expect(read.body.plan).toMatchObject({ path: created.path, title: 'Pinned plan', applied: false, currentVersion: 1, hash: created.hash, truncated: false });
+    const tool = await toolOf(external, 'get_plan');
+    expect(props(tool)).toEqual([...GET_PLAN_READ_PARAMS, 'path'].sort());
+    expect(tool.inputSchema.required).toEqual(['path']);
+    expect(tool.description ?? '').not.toMatch(/25[ ,]?000/);
+
+    // The same contract by path: `stat` with anchors, and CONTENT_CHANGED on a stale hash.
+    const stat = await call(external, 'get_plan', { path: created.path, stat: true });
+    expect((stat.body.plan.outline as Array<{ anchor?: string }>).every((e) => typeof e.anchor === 'string')).toBe(true);
+    const stale = await call(external, 'get_plan', { path: created.path, hash: 'f'.repeat(64) });
+    expect(stale.body.code).toBe('CONTENT_CHANGED');
+  });
+
+  it('[ac:ac-get-plan-ze-stat-true-zwraca-w-outlin] get_plan with `stat: true` returns the plan\'s section anchors in `outline` — on the thread mount and the explicit one, each entry the anchor of its heading and the range of its whole subtree, and a read by that range returns the section', async () => {
+    // A plan founded through the service: every `##`–`####` heading gets its anchor systematically.
+    const created = await pinPlanToT1(
+      '## Alpha\n\nalpha body\n\n### Alpha one\n\nalpha one body\n\n## Beta\n\nbeta body\n',
     );
-    expect(read.body.plan).toMatchObject({ path: created.path, title: 'Pinned plan', applied: false, currentVersion: 1, hash: created.hash });
+    const bytes = await fileOf(created.path);
+    const lines = bytes.split('\n');
+    const anchorLine = (anchor: string) => lines.indexOf(`<!-- anchor: ${anchor} -->`) + 1;
+    /** The anchor standing over a heading: the nearest anchor comment above its line. */
+    const anchorOver = (heading: string) => {
+      const at = lines.indexOf(heading);
+      for (let i = at - 1; i >= 0; i--) {
+        const m = /^<!-- anchor: ([a-z0-9]{8}) -->$/.exec(lines[i]!);
+        if (m) return m[1]!;
+        if (lines[i]!.trim() !== '') break;
+      }
+      throw new Error(`no anchor over ${heading}`);
+    };
+    const alpha = anchorOver('## Alpha');
+    const alphaOne = anchorOver('### Alpha one');
+    const beta = anchorOver('## Beta');
+    expect(new Set([alpha, alphaOne, beta]).size).toBe(3);
+
+    // The subtree of a section: its heading line up to the line before the next
+    // section of the same or a higher level (its anchor line), or the end of the file.
+    const alphaRange = { start: lines.indexOf('## Alpha') + 1, end: anchorLine(beta) - 1 };
+    const alphaOneRange = { start: lines.indexOf('### Alpha one') + 1, end: anchorLine(beta) - 1 };
+    const betaRange = { start: lines.indexOf('## Beta') + 1, end: lines.length };
+
+    type Entry = { level: number; heading: string; anchor?: string; range: { start: number; end: number }; children: Entry[] };
+    const mounts: Array<[string, Client, Record<string, unknown>]> = [
+      ['thread', internal, {}],
+      ['explicit', external, { path: created.path }],
+    ];
+    for (const [mode, client, address] of mounts) {
+      const stat = await call(client, 'get_plan', { ...address, stat: true });
+      expect(stat.isError, mode).toBe(false);
+      expect(stat.body.plan, mode).not.toHaveProperty('windows');
+      const outline = stat.body.plan.outline as Entry[];
+      expect(
+        outline.map((e) => ({ heading: e.heading, anchor: e.anchor, range: e.range, children: e.children.map((c) => ({ heading: c.heading, anchor: c.anchor, range: c.range })) })),
+        mode,
+      ).toEqual([
+        { heading: 'Alpha', anchor: alpha, range: alphaRange, children: [{ heading: 'Alpha one', anchor: alphaOne, range: alphaOneRange }] },
+        { heading: 'Beta', anchor: beta, range: betaRange, children: [] },
+      ]);
+
+      // A read by `outline[i].range` returns that section — its whole subtree, nothing of the next one.
+      const first = await call(client, 'get_plan', { ...address, range: outline[0]!.range });
+      expect(first.isError, mode).toBe(false);
+      expect(first.body.plan.windows, mode).toEqual([
+        { range: alphaRange, content: lines.slice(alphaRange.start - 1, alphaRange.end).join('\n') },
+      ]);
+      expect(planText(first.body.plan), mode).toContain('alpha one body');
+      expect(planText(first.body.plan), mode).not.toContain('Beta');
+      const second = await call(client, 'get_plan', { ...address, range: outline[1]!.range });
+      expect(second.isError, mode).toBe(false);
+      expect(planText(second.body.plan), mode).toBe(lines.slice(betaRange.start - 1, betaRange.end).join('\n'));
+      expect(planText(second.body.plan), mode).toContain('beta body');
+    }
   });
 
   it('[entity:plan-tools-get-plan-version] plan-tools · get_plan_version (thread mount): the record\'s name, description, `version` (integer, required) only, no hints — a planless thread INVALID_ARGUMENT with an update_plan hint, NOT_FOUND for a pinned file that is gone, PLAN_INVALID_FRONTMATTER for a non-plan, a number off the history (0 included) INVALID_ARGUMENT with the available range', async () => {
@@ -941,7 +1102,7 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
 
     // 2.1.102 — the returned `version` is the one written or, when the write left
     // the body as it was, the last one: the same body again adds no row.
-    const settled = (await call(internal, 'get_plan', {})).body.plan.content as string;
+    const settled = planText((await call(internal, 'get_plan', {})).body.plan);
     events.length = 0;
     const same = await call(internal, 'update_plan', { expectedHash: second.body.hash, content: settled, changeSummary: 'same' });
     expect(same.isError).toBe(false);
@@ -958,7 +1119,7 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     expect(first.isError).toBe(false);
     expect(first.body.version).toBe(2);
     // The body as it now stands (anchors injected by the first write) is the write to repeat.
-    const settled = (await call(internal, 'get_plan', {})).body.plan.content as string;
+    const settled = planText((await call(internal, 'get_plan', {})).body.plan);
     const again = await call(internal, 'update_plan', { expectedHash: first.body.hash, content: settled, changeSummary: 'again' });
     expect(again.isError).toBe(false);
     const history = (await call(internal, 'list_plan_versions', {})).body.versions as Array<{ version: number }>;
@@ -1133,22 +1294,25 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_message`).get()).toEqual({ n: 0 });
   });
 
-  it('[entity:get-plan] get_plan as its record declares it: project, direct, internal/mcp/rest direct, cli n/a with the record\'s reason, no effects, idempotent, `path` + window `range`, codes PLAN_NOT_FOUND, INVALID_ARGUMENT, NOT_FOUND, PLAN_INVALID_FRONTMATTER, rendered by plan-tools · get_plan (internal thread mount, mcp explicit) — an unknown explicit path PLAN_NOT_FOUND, a pinned file that is gone NOT_FOUND, a non-plan PLAN_INVALID_FRONTMATTER, a window past the end INVALID_ARGUMENT, content over the response budget truncated: true with a truncationHint pointing at the line window', async () => {
+  it('[entity:get-plan] get_plan as its record declares it: project, direct, internal/mcp/rest direct, cli n/a with the record\'s reason, no effects, idempotent, `path` + the seven parameters of the artifact read contract, codes PLAN_NOT_FOUND, INVALID_ARGUMENT, CONTENT_CHANGED, NOT_FOUND, PLAN_INVALID_FRONTMATTER, rendered by plan-tools · get_plan (internal thread mount, mcp explicit) — an unknown explicit path PLAN_NOT_FOUND, a pinned file that is gone NOT_FOUND, a non-plan PLAN_INVALID_FRONTMATTER, a window past the end INVALID_ARGUMENT, content over the response budget truncated: true with a truncationHint pointing at the line window', async () => {
     const op = expectOperationRecord({
       nazwa: 'get_plan',
       channels: { internal: D, cli: GET_PLAN_NO_CLI, mcp: D, rest: D },
       efekty: ['none'],
       idempotencja: true,
       opisTresci: undefined,
-      kodyBledow: ['PLAN_NOT_FOUND', 'INVALID_ARGUMENT', 'NOT_FOUND', 'PLAN_INVALID_FRONTMATTER'],
+      kodyBledow: ['PLAN_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED', 'NOT_FOUND', 'PLAN_INVALID_FRONTMATTER'],
       narzedzia: { internal: ['plan-tools-get-plan'], mcp: ['plan-tools-get-plan-explicit'] },
     });
     expect(op.opClass).toBe('plan');
-    expect(Object.keys(op.inputSchema).sort()).toEqual(['path', 'range']);
+    expect(op.summary).toBe(
+      'Returns the caller the header of one plan and, per the artifact read contract, its content, outline or hits.',
+    );
+    expect(Object.keys(op.inputSchema).sort()).toEqual(['hash', 'limit', 'offset', 'path', 'query', 'range', 'regex', 'stat']);
     // explicit-addressing: required externally, absent in internal (M10 declares isolation).
     expect(artifactAddressingShape('plan', 'internal')).toBe('absent');
     expect(artifactAddressingShape('plan', 'mcp')).toBe('required');
-    expect(props(await toolOf(internal, 'get_plan'))).toEqual(['range']);
+    expect(props(await toolOf(internal, 'get_plan'))).toEqual(GET_PLAN_READ_PARAMS);
     expect((await toolOf(external, 'get_plan')).inputSchema.required).toEqual(['path']);
 
     await expect(service.getByAddress('no-such-plan.md')).rejects.toMatchObject({ code: 'PLAN_NOT_FOUND' });
@@ -1158,6 +1322,7 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     await expect(service.getByThread('t-1')).rejects.toMatchObject({ code: 'PLAN_INVALID_FRONTMATTER' });
     pinT1To('gone.md');
     await expect(service.getByThread('t-1')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(service.getByAddress('')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
 
     // 2.1.48 — content over the response budget comes back cut, flagged
     // `truncated: true`, with a `truncationHint` pointing at the line window.
@@ -1167,7 +1332,7 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     expect(cut.isError).toBe(false);
     expect(cut.body.plan.truncated).toBe(true);
     expect(cut.body.plan.truncationHint).toMatch(/range: \{ start: \d+, end: \d+ \}/);
-    expect(cut.body.plan.content).not.toContain('LAST LINE');
+    expect(planText(cut.body.plan)).not.toContain('LAST LINE');
   });
 
   it('[entity:update-plan] update_plan as its record declares it: project, direct, internal/mcp/rest direct, cli n/a with the record\'s reason, file+db+ui-notify, conditionally idempotent, content both ways, a required guard, its thirteen codes, rendered by plan-tools · update_plan (internal thread mount, mcp explicit) — the guard over the whole plan, PLAN_CONFLICT for a stale hash, PLAN_NOT_FOUND for an unknown explicit path, SECTION_NOT_FOUND / FIND_NOT_FOUND / MATCH_COUNT_MISMATCH in the batch and the substitutions, `content` idempotent by content while `append` is not', async () => {
@@ -1222,7 +1387,7 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
 
     // Conditional idempotence: the same `content` twice leaves the same text; `append` twice does not.
     const c1 = await call(internal, 'update_plan', { expectedHash: created.hash, content: '## Same\n\nsame\n', changeSummary: 'c1' });
-    const settled = (await call(internal, 'get_plan', {})).body.plan.content as string;
+    const settled = planText((await call(internal, 'get_plan', {})).body.plan);
     const c2 = await call(internal, 'update_plan', { expectedHash: c1.body.hash, content: settled, changeSummary: 'c2' });
     const c3 = await call(internal, 'update_plan', { expectedHash: c2.body.hash, content: settled, changeSummary: 'c3' });
     expect(c3.isError).toBe(false);

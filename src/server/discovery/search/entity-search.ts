@@ -12,7 +12,7 @@
  * WHERE THE TWO OPERATIONS DIVERGE, and it is one thing with consequences
  * everywhere: the unit of matching. `search_pages` matches a LINE, so a pattern
  * reaching across a newline could only ever match nothing and is refused
- * (`assertMatchableWithinOneLine` in `page-search.ts`). This operation matches
+ * (`assertMatchableWithinOneLine` in `line-pattern.ts`). This operation matches
  * the FULL VALUE of a field, so `\n` and `[\s\S]` are not merely allowed, they
  * are the point — a field value crossing a line is ordinary. Hence no import of
  * that guard, and no line concept anywhere below: hunk windows are measured in

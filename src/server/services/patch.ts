@@ -37,8 +37,13 @@ import { spliceFrontmatter, type FileSerializer } from './file-serializer.js';
 import type { ChatService } from './chat.js';
 import type { PagesFrontmatterIndexer } from './pages-frontmatter-indexer.js';
 import { DomainError } from './tags.js';
-import { readArtifactWindow, windowBody, type ArtifactRange, type ArtifactReadChannel } from './artifact-read.js';
-import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
+import {
+  readArtifact,
+  type ArtifactReadArgs,
+  type ArtifactReadChannel,
+  type ArtifactReadHeader,
+  type ArtifactReadResult,
+} from './artifact-read.js';
 import { ConflictError } from './brief.js';
 import { KeyedQueue } from '../fs/keyed-queue.js';
 
@@ -129,13 +134,28 @@ export interface PatchDetail {
    * KNOWN in this project; `null` when the field is absent or names no release.
    */
   release: string | null;
-  /**
-   * 0.2.40 — present IFF `content` was cut by the response budget (the artifact
-   * read family's shared marker). `truncationHint` always points at `range`.
-   */
-  truncated?: true;
-  truncationHint?: string;
 }
+
+/**
+ * 2.2.10 (spec-operation `get-patch`, M36 `0htz88vj`) — the arguments of the
+ * `get_patch` read: the artifact read contract (`range`, `stat`, `query` /
+ * `regex`, `limit` / `offset`, `hash`) plus the channel whose spelling the
+ * hints use. `budgetChars` lowers the response budget in a test.
+ */
+export interface PatchReadOpts extends ArtifactReadArgs {
+  channel?: ArtifactReadChannel;
+  budgetChars?: number;
+  full?: false;
+}
+
+/**
+ * The `get_patch` payload: the contract's header (`path`, `hash` of the whole
+ * file, `frontmatter` — carrying `patch_kind`, `applied` and `brief` — `lines`,
+ * `chars`; a patch has no header fields of its own) as the first fields, then
+ * one view (`windows` | `outline` | `hits`) and `truncated`, always present.
+ * No `content` and no `body` at the top level (`echo-free`).
+ */
+export type PatchReadPayload = ArtifactReadHeader & Omit<ArtifactReadResult, 'header'>;
 
 /**
  * Internal list-item shape for `listPatches()`. Was previously the shared
@@ -186,19 +206,22 @@ export class PatchService {
   // ─── Reads ───────────────────────────────────────────────────────────────
 
   /**
-   * 0.2.40 — the artifact read family's window: `range` is a 1-based inclusive
-   * line window, unconditionally allowed (no `sectionIndexed` gate — a patch never
-   * enters `section_index`), and a `start` past the end of the file is
-   * `INVALID_ARGUMENT` STATING the size. The mechanism is shared with brief and
-   * plan in `artifact-read.ts`; this kind declares a value for it, it does not
-   * implement a variant of it.
+   * 2.2.10 (spec-operation `get-patch`, M23 `m23mcp01`) — the `get_patch` read
+   * under the artifact read contract of M36 (`0htz88vj`): the header, ONE view
+   * (content windows, outline with `stat`, hits with `query` / `regex`) and
+   * `truncated`, with a `truncationHint` whenever something was cut. The range,
+   * the views, the budget with its degradation order and the refusals
+   * `INVALID_ARGUMENT` / `CONTENT_CHANGED` are `readArtifact`'s, without a
+   * variant of the kind; this method declares only the address and its
+   * refusals (`PATCH_NOT_FOUND`, `PATCH_INVALID_FRONTMATTER`). A patch never
+   * enters `section_index`, so the contract is the only way to read on through
+   * a long patch.
    *
-   * `hash` stays the digest of the whole file — see `readArtifactWindow`.
+   * `{ full: true }` is the WRITER's read and keeps the `PatchDetail` shape.
    */
-  async getPatch(
-    relPath: string,
-    opts?: { range?: ArtifactRange; full?: boolean; channel?: ArtifactReadChannel },
-  ): Promise<PatchDetail> {
+  async getPatch(relPath: string, opts: { full: true }): Promise<PatchDetail>;
+  async getPatch(relPath: string, opts?: PatchReadOpts): Promise<PatchReadPayload>;
+  async getPatch(relPath: string, opts?: PatchReadOpts | { full: true }): Promise<PatchDetail | PatchReadPayload> {
     if (!(await this.deps.patchesPages.exists(relPath))) {
       // 2.1.4 (M23): the named wire code of the patch family, not a bare NOT_FOUND.
       throw new DomainError('PATCH_NOT_FOUND', `patch '${relPath}' not found`);
@@ -213,8 +236,6 @@ export class PatchService {
         `file '${relPath}' is not a patch (frontmatter.type=${JSON.stringify(frontmatter.type)})`,
       );
     }
-    const hash = hashContent(content);
-    const release = this.resolveRelease(frontmatter, this.knownReleaseNames());
     // `full` is the WRITER's read — see BriefService.getBrief: a writer that
     // recomposes the file from a budget-cut body would delete the rest of it.
     if (opts?.full === true) {
@@ -224,32 +245,20 @@ export class PatchService {
         frontmatter,
         body: parsed.content,
         content,
-        hash,
-        release,
+        hash: hashContent(content),
+        release: this.resolveRelease(frontmatter, this.knownReleaseNames()),
       };
     }
-    const windowed = readArtifactWindow(
-      content,
-      opts?.range,
-      { kind: 'patch', path: relPath, channel: opts?.channel },
-      Math.floor(DEFAULT_BUDGET_CHARS / 2),
-    );
-    const body =
-      windowed.content === content
-        ? parsed.content
-        : windowBody(content, windowed.content, opts?.range?.start ?? 1);
-    return {
+    const { channel, budgetChars, ...args } = (opts ?? {}) as PatchReadOpts;
+    // The header leads the payload, its fields first and whole; the view and
+    // `truncated` follow (M36 `1qphdsdz`).
+    const { header, ...view } = readArtifact(content, args, {
+      kind: 'patch',
       path: relPath,
-      title: extractTitle(parsed.content, frontmatter, relPath),
-      frontmatter,
-      body,
-      content: windowed.content,
-      hash,
-      release,
-      ...(windowed.truncated
-        ? { truncated: windowed.truncated, truncationHint: windowed.truncationHint }
-        : {}),
-    };
+      ...(channel !== undefined ? { channel } : {}),
+      ...(budgetChars !== undefined ? { budgetChars } : {}),
+    });
+    return { ...header, ...view };
   }
 
   listPatches(opts: PatchListOpts = {}): PatchListItem[] {
@@ -320,7 +329,7 @@ export class PatchService {
   }
 
   private async updateContentLocked(opts: PatchUpdateContentOpts): Promise<PatchDetail> {
-    const current = await this.getPatch(opts.path);
+    const current = await this.getPatch(opts.path, { full: true });
     if (typeof opts.expectedHash === 'string' && opts.expectedHash !== current.hash) {
       throw new ConflictError('PATCH_CONFLICT', 'patch changed since last read', current.hash, current.content);
     }
@@ -354,7 +363,7 @@ export class PatchService {
       this.deps.patchesPages.rootId,
     );
     await this.deps.frontmatterIndexer.indexPage(this.deps.patchesPages.rootId, opts.path);
-    return this.getPatch(opts.path);
+    return this.getPatch(opts.path, { full: true });
   }
 
   /**
@@ -366,7 +375,7 @@ export class PatchService {
     return this.locks.run(opts.path, async () => {
       const current = await this.getPatch(opts.path, { full: true });
       await this.writeApplied(current, opts.applied, opts.changedBy ?? 'user');
-      return this.getPatch(opts.path);
+      return this.getPatch(opts.path, { full: true });
     });
   }
 

@@ -315,7 +315,7 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
       { rootId: 'briefs', op: 'update', changedBy: 'agent', version: 2 },
       { rootId: 'briefs', op: 'update', changedBy: 'agent', version: 3 },
     ]);
-    expect((await briefService.getBrief('b.md')).body).toContain('second draft');
+    expect((await briefService.getBrief('b.md', { full: true })).body).toContain('second draft');
     // Still `file_version` only — the brief has no table of its own.
     const briefTables = db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%brief%'")
@@ -364,7 +364,7 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
     // The modal's brief starts as frontmatter + its heading only.
     const { db, briefService } = await boundArtifactRoots();
     const { briefPath } = await briefService.createBrief({ origin: { specProjectId: 'spec-a', fromReleaseName: 'v1', toReleaseName: 'v2' } });
-    const fresh = await briefService.getBrief(briefPath);
+    const fresh = await briefService.getBrief(briefPath, { full: true });
     expect(fresh.body.trim()).toBe('# Brief: v1 → v2');
 
     // The first turn's write: replace with the narrative distilled from release_diff.
@@ -374,7 +374,7 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
     const res = await call('update_brief', { action: 'replace', content: narrative, expectedHash: read.body.hash });
     expect(res.isError).toBe(false);
 
-    const after = await briefService.getBrief(briefPath);
+    const after = await briefService.getBrief(briefPath, { full: true });
     expect(after.body).toBe(narrative);
     expect(after.frontmatter).toMatchObject({ type: 'brief', origin: { spec: 'spec-a', from: 'v1', to: 'v2' }, implemented: false });
     expect(rows(db, briefPath).map((r) => [r.op, r.changedBy])).toEqual([

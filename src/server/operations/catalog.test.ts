@@ -457,8 +457,14 @@ describe('context profiles', () => {
     expect(profileAdmits('brief_implementation', CATALOG.require('spawn_child_turn'))).toBe(false);
     expect(profileAdmits('brief_implementation', CATALOG.require('ask'))).toBe(false);
     expect(profileAdmits('brief_implementation', CATALOG.require('create_plan'))).toBe(false);
-    // The command tools have no record: they pass the gate as tools without one.
-    for (const name of ['list_commands', 'run_command', 'get_dependencies']) expect(CATALOG.has(name), name).toBe(false);
+    // 2.2.10 (M43 `p3th8bt4`, M44 `3f5ej79s`): the command tools and get_dependencies
+    // have their rows — a host tool without one would have no cell.
+    expect(CATALOG.require('list_commands').opClass).toBe('read');
+    expect(CATALOG.require('get_dependencies').opClass).toBe('read');
+    expect(CATALOG.require('run_command').opClass).toBe('write');
+    for (const name of ['list_commands', 'run_command', 'get_dependencies']) {
+      expect(profileAdmits('brief_implementation', CATALOG.require(name)), name).toBe(true);
+    }
   });
 
   it('the mounted server set is DERIVED from the admitted classes, not written beside them', () => {
@@ -550,15 +556,16 @@ describe('the profile gate', () => {
     expect(withheldTools('chat', entityTools)).toEqual([]);
   });
 
-  it('passes through an undeclared tool on a HOST-owned server', () => {
-    // Declaring an operation must be what NARROWS access, never what accidentally
-    // grants it — so an undeclared name on a surface this repo ships stays
-    // governed by the coarse server gate.
+  it('[section:3f5ej79s] does not admit an undeclared tool on a HOST-owned server', () => {
+    // 2.2.10 (M43 `p3th8bt4`, M44 `3f5ej79s`): every host tool has an operation
+    // record, and a host tool without one has no cell, so no profile admits it.
     //
     // "Undeclared" means no record at all — neither a row of the tool's name nor
     // a row whose declared renderings name it (2.1.83, M44): a fixture name.
     expect(CATALOG.has('zz_fixture_host_probe')).toBe(false);
-    expect(toolAdmittedByProfile('codebase_chat', 'zz_fixture_host_probe', { server: 'transagent-tools' })).toBe(true);
+    for (const profile of Object.keys(PROFILES) as Array<keyof typeof PROFILES>) {
+      expect(toolAdmittedByProfile(profile, 'zz_fixture_host_probe', { server: 'transagent-tools' }), profile).toBe(false);
+    }
 
     // `runTransagent` is the TOOL name, and stays without a row of its own name on
     // purpose: the OPERATION it renders is `spawn_child_turn` (2.1.26 — its
@@ -722,12 +729,13 @@ describe('the profile gate', () => {
     // tomorrow. Guessing "probably a read" is what made this a hole.
     const unknown = [{ name: 'obliterate_everything', description: '', inputSchema: {}, handler: async () => ({}) }];
     expect(withheldTools('pages_reader', unknown, { plugin: true })).toEqual(['obliterate_everything']);
-    // …but a write-admitting profile still gets it, and the same tool on a
-    // host-owned server is still passed through.
+    // …but a write-admitting profile still gets it; the same tool on a
+    // host-owned server has no record, so no profile admits it (2.2.10, M44 `3f5ej79s`).
     expect(withheldTools('chat', unknown, { plugin: true })).toEqual([]);
     // 2.1.151: `codebase_chat` admits `write`, so it is a write-admitting profile too.
     expect(withheldTools('codebase_chat', unknown, { plugin: true })).toEqual([]);
-    expect(withheldTools('pages_reader', unknown)).toEqual([]);
+    expect(withheldTools('pages_reader', unknown)).toEqual(['obliterate_everything']);
+    expect(withheldTools('chat', unknown)).toEqual(['obliterate_everything']);
   });
 
   it('derives plugin server names the same way the host mounts them', () => {
@@ -1894,6 +1902,14 @@ describe("the catalogue against the window's 80 records", () => {
   // `mcpTool(..., operationClass)` declaration, so the rows that existed only
   // to classify plugin tools for the gate are gone.
   const PLUGIN_ROWS_WITHOUT_RECORD: string[] = [];
+  /**
+   * 2.2.10 (M43 `p3th8bt4`, M44 `3f5ej79s`) — the host rows the window carries
+   * no `spec-operation` record for: every host tool must resolve to a row (a
+   * host tool without one has no cell and the gate does not admit it), and the
+   * release names no operation for these three `implementation-tools` tools
+   * (patch filed). They are host rows, rendered by their own tools.
+   */
+  const HOST_ROWS_WITHOUT_RECORD = ['get_dependencies', 'list_commands', 'run_command'];
   /** The identifiers of M43's domain section (`ke1jxhqh`), as the page declares them. */
   const M43_RULE_IDS = [
     'echo-free',
@@ -1904,6 +1920,9 @@ describe("the catalogue against the window's 80 records", () => {
     // 2.1.199 — "Zlecenie z trybu planowania" (`j9aeyfam`), the last subsection of the binding rules.
     'plan-mode-delegation',
     'error-code-once',
+    // 2.2.10 — `reachable-error-code` (`2pqs0xky`) and `error-navigation` (`izpfwu3d`) of "Reguły osiągalności i taksonomii błędu".
+    'reachable-error-code',
+    'error-navigation',
     'explicit-addressing',
     'operation-only-write',
     // 2.1.166 — "Adresowanie projektu" (`r7tzdg5b`), the last subsection of the reachability rules.
@@ -1960,7 +1979,7 @@ describe("the catalogue against the window's 80 records", () => {
     'run-tools': ['src/server/mcp/run-tools.ts'],
     // 2.1.193 (M66 `vk0kul02`): `run_workflow`, `stop_workflow`; 2.1.198: `get_run_overview`.
     'dispatch-tools': ['src/server/mcp/dispatch-tools.ts'],
-    // 2.1.198 (M66 `vk0kul02`): `get_run_overview`, `get_run_diff`.
+    // 2.1.198 (M66 `vk0kul02`): `get_run_overview`, `get_run_diff`; 2.2.10: `get_run_input`, `get_my_step`, `submit_result`, `validate_result`.
     'workflow-tools': ['src/server/mcp/workflow-tools.ts'],
     // 2.1.134 (M65 `g6kq8zug`): the code writes, `create_patch` and `mark_brief_implemented`.
     'implementation-tools': ['src/server/mcp/implementation-tools.ts'],
@@ -2008,15 +2027,20 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 114 records has its row (2.1.198: get_run_overview, get_run_diff, get_workflow_overview, get_workflow_nodes, edit_workflow_description; 2.1.149: list_workflow_node_types; 2.1.129: list_workflow_templates, import_workflow_template; 2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs; 2.1.129: get_workflow_description, list_workflows, update_workflow_description; 2.1.134: write_code_file, smart_replace, move_code_file, delete_code_file), and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(114);
-    expect(byName.size).toBe(114);
+  it('every one of the 118 records has its row (2.2.10: get_run_input, get_my_step, submit_result, validate_result; 2.1.198: get_run_overview, get_run_diff, get_workflow_overview, get_workflow_nodes, edit_workflow_description; 2.1.149: list_workflow_node_types; 2.1.129: list_workflow_templates, import_workflow_template; 2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs; 2.1.129: get_workflow_description, list_workflows, update_workflow_description; 2.1.134: write_code_file, smart_replace, move_code_file, delete_code_file), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(118);
+    expect(byName.size).toBe(118);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
-      .filter((op) => !byName.has(op.name))
+      .filter((op) => !byName.has(op.name) && !HOST_ROWS_WITHOUT_RECORD.includes(op.name))
       .map((op) => op.name)
       .sort();
     expect(withoutRecord).toEqual(PLUGIN_ROWS_WITHOUT_RECORD);
+    for (const name of HOST_ROWS_WITHOUT_RECORD) {
+      const op = CATALOG.require(name);
+      expect(op.contributedBy, name).not.toBe('plugin');
+      expect(op.renderings, name).toEqual({ internal: [`implementation-tools.${name}`] });
+    }
     for (const name of withoutRecord) expect(CATALOG.require(name).contributedBy, name).toBe('plugin');
   });
 

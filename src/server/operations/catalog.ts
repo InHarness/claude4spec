@@ -184,7 +184,11 @@ export type OperationClass =
   /**
    * Writes the specification content (entities, pages, sections, tags) or the
    * project content (2.1.134, M43 `l3route0`: e.g. the code writes of M65) and
-   * belongs to none of the classes below.
+   * belongs to none of the classes below. 2.2.10 (spec-operation
+   * `submit-result`, cell `workflow-runs:write`): it also covers a node
+   * instance's result, which the run's loop writes into the run file — the
+   * catalog spells no subject:action cells, so the record's action picks the
+   * class.
    */
   | 'write'
   /** Plan artifacts. */

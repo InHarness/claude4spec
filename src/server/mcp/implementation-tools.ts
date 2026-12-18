@@ -43,8 +43,10 @@
  * `implementations/code-write-schema.ts`). The value's profile gate admits the
  * classes `read`, `write` and `brief`: the code-write tools pass it with the
  * class `write` of their records, `create_patch` and `mark_brief_implemented`
- * with `brief`, and the command tools (and `get_dependencies`) have no record
- * and pass it as tools without a record (M44 `3f5ej79s`). The run file is read from the working tree, from
+ * with `brief`; 2.2.10 (M43 `p3th8bt4`, M44 `3f5ej79s`): the command tools
+ * and `get_dependencies` pass it by their rows too (`list_commands` and
+ * `get_dependencies` `read`, `run_command` `write`) — a host tool without a
+ * record has no cell and the gate does not admit it. The run file is read from the working tree, from
  * the root of the `workflow-runs` kind resolved from the registry BY KIND;
  * nothing here writes it — the engine is its only writer.
  *

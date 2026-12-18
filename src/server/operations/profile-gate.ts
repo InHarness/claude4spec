@@ -18,12 +18,17 @@
  * - **Host-owned servers** (`entity-tools`, `reference-tools`, `page-tools`,
  *   `release-tools`, `plan-tools`, `brief-tools`, `c4s-tools`,
  *   `workspace-tools`, `transagent-tools`) — the class is the host catalog's
- *   row. An undeclared tool passes through, governed by the coarse per-server
- *   dimensions (`McpServerSet`) exactly as before. Their surface ships in this
- *   repo and is reviewed with it, so "undeclared" means "nobody has written the
- *   catalog row yet", not "unknown". Withholding those would turn every future
- *   catalog entry into a regression in an unrelated profile: declaring an
- *   operation must be what NARROWS access, never what accidentally grants it.
+ *   row. Every host `mcp-tool` record is pointed at by a `spec-operation`
+ *   record, with no exception — every tool of `workflow-tools` included (M43
+ *   `p3th8bt4`) — and a host tool without a record has no cell, so the gate
+ *   does not admit it (M44 `3f5ej79s`): a host tool that resolves to no row,
+ *   or to a row without `klasa`, is withheld from every profile. 2.2.10:
+ *   `implementation-tools`'s `list_commands`, `run_command` and
+ *   `get_dependencies` have their rows (`core-operations.ts`), so no host
+ *   tool is left without one; a tool added to a host server without its row
+ *   is not in any turn until the row is written. That `workflow-tools` is in every workflow sub-thread is not this gate's
+ *   doing: the step pin mounts it outside the cells
+ *   (`../services/pin-mounted-servers.ts`, M44 `7q3ny9bb`).
  *
  * - **Plugin servers** (`${type}-tools`, and any server a plugin registered
  *   while mounting) — the class is the PLUGIN'S OWN DECLARATION, never the host
@@ -70,9 +75,8 @@ import { PROFILES } from './profiles.js';
  *
  * Done here, at module init, because this is the module whose answers are WRONG
  * rather than merely absent on an unseeded catalog: `toolAdmittedByProfile`
- * treats "no declaration" on a host server as "not gated", so an unseeded catalog
- * would silently pass every host write tool through to every profile — a
- * security-shaped failure that no test of the gate's own logic would catch.
+ * withholds a host tool without a record (M44 `3f5ej79s`), so an unseeded
+ * catalog would silently strip every host tool from every profile.
  * `registerCoreOperations` is idempotent, so importing this from several places
  * is safe.
  */
@@ -116,8 +120,10 @@ export function pluginToolClass(
  *   The rendering step needs `opts.server`; without it only the name applies.
  *
  * `undefined` means a host tool with no record (neither by name nor by a
- * declared rendering) — the gate passes it through, never as `write`, and the
- * plan-mode list does not name it (see the module comment).
+ * declared rendering). No tool of `workflow-tools` is one: each resolves to
+ * its row in the `internal` channel (M43 `p3th8bt4`). M44 `3f5ej79s` gives
+ * such a tool no cell, so the gate does not admit it, and the plan-mode list
+ * does not name it (see the module comment).
  * `annotations.readOnlyHint` is never an input.
  */
 export function effectiveToolClass(
@@ -141,8 +147,12 @@ export function effectiveToolClass(
 
 /**
  * Does this profile admit the tool? The profile picks by the tool's effective
- * class alone ({@link effectiveToolClass}); an undeclared host tool passes
- * through.
+ * class alone ({@link effectiveToolClass}). There is no exception for the
+ * engine's tools: every tool of `workflow-tools` has a record and is classed
+ * by it (that the pin mounts the server outside the cells is the turn
+ * assembly's, `../services/pin-mounted-servers.ts`, not this gate's). A host
+ * tool without a record (or whose record has no class) has no cell and is not
+ * admitted (M44 `3f5ej79s`, see the module comment).
  */
 export function toolAdmittedByProfile(
   profile: GateProfile,
@@ -150,8 +160,8 @@ export function toolAdmittedByProfile(
   opts: { plugin?: boolean; overlay?: boolean; server?: string; channel?: HostToolChannel } = {},
 ): boolean {
   const cls = effectiveToolClass(tool, opts);
-  // Undeclared on a host-owned server: pass-through (see the module comment).
-  if (cls === undefined) return true;
+  // A host tool without a record has no cell: not admitted (M44 3f5ej79s).
+  if (cls === undefined) return false;
   return profileClasses(profile).has(cls);
 }
 

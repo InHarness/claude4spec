@@ -88,11 +88,18 @@ export interface ArtifactBinding {
 export interface ArtifactReadFamily {
   /** Paginated listing, filtered by the execution flag of the root kind's header contract. */
   list: string;
-  /** Content + frontmatter + hash, plus a `range` line window that is always allowed. */
-  getWithWindow: string;
+  /**
+   * `get_<kind>` with the artifact read contract (M36 `0htz88vj`): header
+   * (frontmatter, hash, kind fields) + `range` × view — content, outline or
+   * hits — with the `hash` version guard; the 7 contract parameters.
+   */
+  getWithReadContract: string;
   /** Content search; a hit's identity is `(rootId, path, line)`, with no anchor. */
   search: string;
-  /** `truncated` per item, `truncationHint` per envelope. */
+  /**
+   * `truncated` per item, `truncationHint` per envelope; degradation order
+   * header → outline → windows/hits (M36 `wdrh3hm0`).
+   */
   responseBudget: string;
   /**
    * 2.1.193 (M36 `9p8nltkf`, L3 `vdf5esgb`) — thread isolation: whether, in
@@ -197,34 +204,48 @@ export function bindingAddress(kind: ArtifactKind, thread: ThreadArtifactPointer
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
+/** Shared description of the artifact read contract (M36 0htz88vj) for get_<kind>. */
+const READ_CONTRACT =
+  'read contract (M36 0htz88vj): header (frontmatter, hash, kind fields) + range × view — content, outline (stat) or hits (query/regex) — ' +
+  'with the hash version guard (CONTENT_CHANGED); 7 parameters range, stat, query, regex, limit, offset, hash; ' +
+  'range always allowed in every view (an artifact has no section index)';
+
+/** Shared response budget position: the degradation order (M36 wdrh3hm0). */
+const RESPONSE_BUDGET =
+  'truncated per item + truncationHint per envelope (M39 b7dg3xq2); degradation order (M36 wdrh3hm0): header, then outline, then windows or hits — ' +
+  'later windows keep their range, lose their content and are marked truncated, none disappears; ' +
+  'truncationHint carries ready arguments of the same read contract (range/offset) of the same operation';
+
 /**
- * 0.2.40 / 2.1.193 — the five positions of the artifact read family, per kind. Documentation
+ * 0.2.40 / 2.1.193 / 2.2.10 — the five positions of the artifact read family, per kind. Documentation
  * with a test behind it; nothing branches on these strings.
  */
 export const ARTIFACT_READ_FAMILY: Readonly<Record<ArtifactKind, ArtifactReadFamily>> = {
   brief: {
     list: 'list_briefs (internal — brief-tools, every codebase_chat thread; M39 window) + c4s list-briefs (cli) + GET /api/artifacts/brief (rest), filtered by frontmatter.implemented',
-    getWithWindow: 'get_brief({ path?, range? }) — line window, always allowed (an artifact has no section index)',
+    getWithReadContract: `get_brief({ path?, range?, stat?, query?, regex?, limit?, offset?, hash? }) — ${READ_CONTRACT}`,
     search:
       'n/a — no search operation exists for briefs in any channel; a named GAP, not a decision. ' +
       'search_briefs and the mcp coverage of list_briefs are an open <todo> for a separate plan.',
-    responseBudget: 'truncated: true per item + truncationHint pointing unconditionally at range',
+    responseBudget: RESPONSE_BUDGET,
     threadIsolation: threadIsolationPosition('brief'),
   },
   patch: {
     list: 'GET /api/artifacts/patch (rest), filtered by frontmatter.applied',
-    getWithWindow:
-      "get_patch({ range? }) (internal — patch-tools, patch threads only, the thread's pinned patch, no path: M23 thread isolation) + GET /api/artifacts/patch/<path> (rest) — the same range window",
+    getWithReadContract:
+      "get_patch({ range?, stat?, query?, regex?, limit?, offset?, hash? }) (internal — patch-tools, patch threads only, the thread's pinned patch, no path: M23 thread isolation) + GET /api/artifacts/patch/<path>?view=operation (rest) — " +
+      READ_CONTRACT,
     search: 'n/a — no search operation exists for patches in any channel; same gap as brief.',
-    responseBudget: 'truncated: true per item + truncationHint pointing unconditionally at range',
+    responseBudget: RESPONSE_BUDGET,
     threadIsolation: threadIsolationPosition('patch'),
   },
   plan: {
     list: 'list_plans (internal — transagent-tools, top-level chat only; created_at asc, tie path, M39 window) + list_plans (mcp) + GET /api/artifacts/plan (rest), filtered by frontmatter.applied',
-    getWithWindow:
-      "get_plan({ range? }) (internal — the thread's pinned plan, no path: M10 thread isolation) + get_plan({ path, range? }) (mcp) + GET /api/artifacts/plan/<path> (rest) — the same range window",
+    getWithReadContract:
+      "get_plan({ range?, stat?, query?, regex?, limit?, offset?, hash? }) (internal — the thread's pinned plan, no path: M10 thread isolation) + get_plan({ path, range?, stat?, query?, regex?, limit?, offset?, hash? }) (mcp) + GET /api/artifacts/plan/<path>?view=operation (rest) — " +
+      READ_CONTRACT,
     search: 'n/a — no search operation exists for plans in any channel; same gap as brief.',
-    responseBudget: 'truncated: true per item + truncationHint pointing unconditionally at range',
+    responseBudget: RESPONSE_BUDGET,
     threadIsolation: threadIsolationPosition('plan'),
   },
 };

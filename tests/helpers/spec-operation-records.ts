@@ -1,5 +1,5 @@
 /**
- * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`; 98 since 2.1.121 replaced `list-spec-project-briefs` and `get-spec-project-brief` with `get-spec-project-scope`; 99 since 2.1.124 added `list-runs`; 100 since 2.1.129 added `get-workflow-description`, 2.1.129 also `list-workflows` and `update-workflow-description`; 108 since 2.1.134 added M65's `write-code-file`, `smart-replace`, `move-code-file` and `delete-code-file`; 109 since 2.1.149 added M66's `list-workflow-node-types`; 111 since 2.1.198 gave the catalog M66's `get-run-overview` and `get-run-diff`; 114 since 2.1.198 also gave it M70's `get-workflow-overview`, `get-workflow-nodes` and `edit-workflow-description`), as `release-diff --from
+ * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`; 98 since 2.1.121 replaced `list-spec-project-briefs` and `get-spec-project-brief` with `get-spec-project-scope`; 99 since 2.1.124 added `list-runs`; 100 since 2.1.129 added `get-workflow-description`, 2.1.129 also `list-workflows` and `update-workflow-description`; 108 since 2.1.134 added M65's `write-code-file`, `smart-replace`, `move-code-file` and `delete-code-file`; 109 since 2.1.149 added M66's `list-workflow-node-types`; 111 since 2.1.198 gave the catalog M66's `get-run-overview` and `get-run-diff`; 114 since 2.1.198 also gave it M70's `get-workflow-overview`, `get-workflow-nodes` and `edit-workflow-description`; 115 since 2.2.10 added M66's `get-run-input`, 116 since 2.2.10 also added M66's `get-my-step`, 117 since 2.2.10 also added M66's `submit-result`, 118 since 2.2.10 also added M66's `validate-result` — its mirror carries `zasieg: project` instead of the release's `workspace` until the filed patch is accepted), as `release-diff --from
  * initial --to 2.1.26` returns them, in the fields a catalog row answers for:
  * `nazwa`, scope, mediation, the four channel values with the channel entries of
  * `powody`, `efekty`, `idempotencja`, `opisTresci`, `reguly`, `kodyBledow` and
@@ -464,7 +464,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'project-addressing', wykluczenie: 'odczyt artefaktu związanego z pracą wątku; artefakt innego projektu nie jest z nią związany (M36)' }],
-    kodyBledow: ['BRIEF_NOT_FOUND', 'INVALID_ARGUMENT', 'BRIEF_INVALID_FRONTMATTER'],
+    kodyBledow: ['BRIEF_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED', 'BRIEF_INVALID_FRONTMATTER'],
     narzedzia: { internal: ['brief-tools-get-brief'] },
   },
   {
@@ -593,7 +593,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'project-addressing', wykluczenie: 'odczyt artefaktu związanego z pracą wątku; artefakt innego projektu nie jest z nią związany (M36)' }],
-    kodyBledow: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER'],
+    kodyBledow: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED', 'PATCH_INVALID_FRONTMATTER'],
     narzedzia: { internal: ['patch-tools-get-patch'] },
   },
   {
@@ -612,7 +612,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'project-addressing', wykluczenie: 'odczyt artefaktu związanego z pracą wątku; artefakt innego projektu nie jest z nią związany (M36)' }],
-    kodyBledow: ['PLAN_NOT_FOUND', 'INVALID_ARGUMENT', 'NOT_FOUND', 'PLAN_INVALID_FRONTMATTER'],
+    kodyBledow: ['PLAN_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED', 'NOT_FOUND', 'PLAN_INVALID_FRONTMATTER'],
     narzedzia: { internal: ['plan-tools-get-plan'], mcp: ['plan-tools-get-plan-explicit'] },
   },
   {
@@ -1890,7 +1890,136 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     ],
     kodyBledow: ['WORKFLOW_RUN_NOT_FOUND', 'SCOPE_NOT_FOUND'],
     narzedzia: { internal: ['workflow-tools-get-run-diff'] },
-  },  // 2.1.89 (M62 `m62l3ops`)
+  },
+  // 2.2.10 (M66 `vk0kul02`) — the read of the run's input artifact, class `read`.
+  {
+    slug: 'get-run-input',
+    nazwa: 'get_run_input',
+    klasa: 'read',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'wejście przebiegu czyta agent węzła, a przebieg bierze z przypięcia, które ma tylko podwątek węzła; człowiek czyta artefakt wejścia odczytem jego kindu',
+      mcp: 'wejście przebiegu czyta agent węzła, a przebieg bierze z przypięcia, które ma tylko podwątek węzła',
+      rest: 'wejście przebiegu czyta agent węzła, a przebieg bierze z przypięcia, które ma tylko podwątek węzła; aplikacja czyta artefakt wejścia trasą jego kindu',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [
+      { id: 'echo-free' },
+      { id: 'error-code-once' },
+      { id: 'reachable-error-code' },
+      { id: 'error-navigation' },
+      {
+        id: 'explicit-addressing',
+        wykluczenie:
+          'przebieg i jego wejście bierze z przypięcia kroku wątku, bo agent kontekstowy węzła pracuje dokładnie w jednym przebiegu o jednym wejściu',
+      },
+      { id: 'project-addressing', wykluczenie: 'projekt wejścia zapisał start przebiegu w jego pliku; wołający go nie wskazuje' },
+    ],
+    kodyBledow: ['INPUT_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED'],
+    narzedzia: { internal: ['workflow-tools-get-run-input'] },
+  },
+  // 2.2.10 (M66 `vk0kul02`) — the node's read of its own instance, class `read`.
+  {
+    slug: 'get-my-step',
+    nazwa: 'get_my_step',
+    klasa: 'read',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'przydział czyta agent węzła, a instancję bierze z przypięcia, które ma tylko podwątek węzła; człowiek czyta instancję przeglądem przebiegu',
+      mcp: 'przydział czyta agent węzła, a instancję bierze z przypięcia, które ma tylko podwątek węzła',
+      rest: 'przydział czyta agent węzła, a instancję bierze z przypięcia, które ma tylko podwątek węzła; aplikacja czyta instancję przeglądem przebiegu',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [
+      { id: 'echo-free' },
+      { id: 'error-code-once' },
+      { id: 'reachable-error-code' },
+      { id: 'error-navigation' },
+      {
+        id: 'explicit-addressing',
+        wykluczenie: 'instancję bierze z przypięcia kroku wątku, bo agent kontekstowy węzła wykonuje dokładnie jedną instancję',
+      },
+    ],
+    kodyBledow: ['n/d'],
+    narzedzia: { internal: ['workflow-tools-get-my-step'] },
+  },
+  // 2.2.10 (M66 `vk0kul02`) — the node's hand-over of its result; the record's cell
+  // `workflow-runs:write` is the catalog's class `write`.
+  {
+    slug: 'submit-result',
+    nazwa: 'submit_result',
+    klasa: 'write',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'wynik oddaje agent węzła w swojej turze, a instancję bierze z przypięcia, które ma tylko podwątek węzła',
+      mcp: 'wynik oddaje agent węzła w swojej turze, a instancję bierze z przypięcia, które ma tylko podwątek węzła',
+      rest: 'wynik oddaje agent węzła w swojej turze, a instancję bierze z przypięcia, które ma tylko podwątek węzła',
+    },
+    efekty: ['plik'],
+    idempotencja: 'nie',
+    opisTresci: 'dosłowny',
+    reguly: [
+      { id: 'error-code-once' },
+      { id: 'reachable-error-code' },
+      { id: 'error-navigation' },
+      {
+        id: 'explicit-addressing',
+        wykluczenie: 'instancję bierze z przypięcia kroku wątku, bo agent kontekstowy węzła oddaje wynik dokładnie jednej instancji',
+      },
+    ],
+    kodyBledow: ['RESULT_ALREADY_SUBMITTED'],
+    narzedzia: { internal: ['workflow-tools-submit-result'] },
+  },
+  // 2.2.10 (M66 `vk0kul02`) — the node's check of a draft result, class `read`. The
+  // release's record says `zasieg: workspace`; the row is `project` like the other
+  // engine tools (patch filed to the record), so this mirror carries `project`.
+  {
+    slug: 'validate-result',
+    nazwa: 'validate_result',
+    klasa: 'read',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'szkic wyniku sprawdza agent węzła przed oddaniem wyniku, a schemat bierze z przypięcia, które ma tylko podwątek węzła',
+      mcp: 'szkic wyniku sprawdza agent węzła przed oddaniem wyniku, a schemat bierze z przypięcia, które ma tylko podwątek węzła',
+      rest: 'szkic wyniku sprawdza agent węzła przed oddaniem wyniku, a schemat bierze z przypięcia, które ma tylko podwątek węzła',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [
+      { id: 'error-code-once' },
+      { id: 'reachable-error-code' },
+      { id: 'error-navigation' },
+      { id: 'echo-free', wykluczenie: 'nie mutuje' },
+    ],
+    kodyBledow: ['n/d'],
+    narzedzia: { internal: ['workflow-tools-validate-result'] },
+  },
+  // 2.1.89 (M62 `m62l3ops`)
   {
     slug: 'list-code-tree',
     nazwa: 'list_code_tree',
@@ -2554,5 +2683,9 @@ export const CATALOGUE_TOOL_RECORDS: Readonly<Record<string, { server: string; n
   // 2.1.198 (M66 `vk0kul02`): the renderings of `get_run_overview` / `get_run_diff`.
   'workflow-tools-get-run-overview': { server: 'workflow-tools', name: 'get_run_overview' },
   'workflow-tools-get-run-diff': { server: 'workflow-tools', name: 'get_run_diff' },
+  'workflow-tools-get-run-input': { server: 'workflow-tools', name: 'get_run_input' },
+  'workflow-tools-get-my-step': { server: 'workflow-tools', name: 'get_my_step' },
+  'workflow-tools-submit-result': { server: 'workflow-tools', name: 'submit_result' },
+  'workflow-tools-validate-result': { server: 'workflow-tools', name: 'validate_result' },
   'dispatch-tools-get-run-overview': { server: 'dispatch-tools', name: 'get_run_overview' },
 };

@@ -9,11 +9,14 @@ import { newWorkflowRunFile, writeWorkflowRunFile } from '../workflows/run-file.
 import { CONTEXT_TYPE_REGISTRY, rowOperationClasses } from '../services/context-types/registry.js';
 import { turnServerNames } from '../services/turn-mcp-servers.js';
 import { effectiveToolClass, gateServers } from '../operations/profile-gate.js';
+import { resolveHostToolRecord } from '../operations/host-tool-record.js';
 import { PendingWorkflowResults, workflowPinKey } from '../workflows/role-results.js';
 import type { WorkflowRunFile, WorkflowStepPin } from '../../shared/workflow-runs.js';
 import * as workflowTools from './workflow-tools.js';
 import { inRunScope } from '../workflows/run-diff.js';
-import { MAX_ANCHORS_PER_CALL } from '../discovery/budget.js';
+import { MAX_ANCHORS_PER_CALL, MAX_PATTERN_CHARS } from '../discovery/budget.js';
+import { hashContent } from '../services/artifact-content.js';
+import { GET_RUN_INPUT_INPUT_SCHEMA } from '../workflows/operation-schema.js';
 import {
   buildWorkflowToolsServer,
   INPUT_NOT_FOUND,
@@ -124,11 +127,27 @@ describe('workflow-tools (M66)', () => {
     expect(turnServerNames(chat, { parentThreadId: 'p', workflowStep: true }).has(WORKFLOW_TOOLS_SERVER)).toBe(true);
   });
 
-  it('[section:vk0kul02] the tools have no catalog record and pass the profile gate', () => {
-    for (const name of WORKFLOW_TOOLS) expect(effectiveToolClass(name, { server: WORKFLOW_TOOLS_SERVER }), name).toBeUndefined();
+  it('[section:vk0kul02] the engine tools resolve to their rows (submit_result of class write) and the chat gate keeps all six', () => {
+    // 2.1.198 / 2.2.10: the reads are `read`; 2.2.10 (spec-operation `submit-result`): `submit_result` is `write`.
+    for (const name of ['get_my_step', 'get_run_input', 'get_run_overview', 'get_run_diff']) {
+      expect(effectiveToolClass(name, { server: WORKFLOW_TOOLS_SERVER }), name).toBe('read');
+    }
+    expect(effectiveToolClass('submit_result', { server: WORKFLOW_TOOLS_SERVER })).toBe('write');
     const server = buildWorkflowToolsServer({ threadId: 't', pin: { runPath: 'r.json', node: 'x', path: 'x' }, projectId: 'p', projectDir: '/p', roots });
     const [gated] = gateServers(rowOperationClasses(CONTEXT_TYPE_REGISTRY.chat), [{ name: WORKFLOW_TOOLS_SERVER, server }]);
     expect(gated?.server.tools?.map((t) => t.name)).toEqual([...WORKFLOW_TOOLS]);
+  });
+
+  it('[mcp-tool:workflow-tools-submit-result] is the internal channel of the catalog operation submit_result: the row of class write, the input schema shared', () => {
+    const record = resolveHostToolRecord('submit_result', { server: WORKFLOW_TOOLS_SERVER, channel: 'internal' });
+    expect(record?.name).toBe('submit_result');
+    expect(record?.opClass).toBe('write');
+    expect(record?.sideEffects).toEqual(['file']);
+    expect(record?.errorCodes).toEqual(['RESULT_ALREADY_SUBMITTED']);
+    expect(record?.renderings?.internal).toEqual(['workflow-tools.submit_result']);
+    const server = buildWorkflowToolsServer({ threadId: 't', pin: { runPath: 'r.json', node: 'x', path: 'x' }, projectId: 'p', projectDir: '/p', roots });
+    const tool = server.tools.find((t) => t.name === 'submit_result');
+    expect(Object.keys(tool?.inputSchema ?? {})).toEqual(Object.keys(record?.inputSchema ?? {}));
   });
 
   it('[section:8icfbtzp] a thread pinned to a context-agent node instance mounts all six tools; the role helpers are gone', () => {
@@ -172,6 +191,53 @@ describe('workflow-tools (M66)', () => {
       loop: { round: 2 },
       result: { status: 'stopped-early', note: 'half' },
     });
+  });
+
+  it('[mcp-tool:workflow-tools-get-my-step] is the internal channel of the catalog operation get_my_step: the row of class read, the contract unchanged', () => {
+    const record = resolveHostToolRecord('get_my_step', { server: WORKFLOW_TOOLS_SERVER, channel: 'internal' });
+    expect(record?.name).toBe('get_my_step');
+    expect(record?.opClass).toBe('read');
+    expect(record?.renderings?.internal).toEqual(['workflow-tools.get_my_step']);
+    expect(workflowTools.GET_MY_STEP_DESCRIPTION).toBe(
+      'Read the node instance this thread runs: its instance path, the node id, the element of every `forEach` you are inside (under its `as` name), the current loop round and the latest accepted result of this instance, if any. Call it when you need to re-read your assignment.',
+    );
+    const server = buildWorkflowToolsServer({ threadId: 't', pin: { runPath: 'r.json', node: 'x', path: 'x' }, projectId: 'p', projectDir: '/p', roots });
+    const tool = server.tools.find((t) => t.name === 'get_my_step');
+    expect(tool?.description).toBe(workflowTools.GET_MY_STEP_DESCRIPTION);
+    expect(Object.keys(tool?.inputSchema ?? {})).toEqual([]);
+    expect(tool?.annotations).toMatchObject({ readOnlyHint: true, idempotentHint: true });
+  });
+
+  it('[mcp-tool:workflow-tools-validate-result] is the internal channel of the catalog operation validate_result: the row of class read, the contract unchanged', () => {
+    const record = resolveHostToolRecord('validate_result', { server: WORKFLOW_TOOLS_SERVER, channel: 'internal' });
+    expect(record?.name).toBe('validate_result');
+    expect(record?.opClass).toBe('read');
+    expect(record?.renderings?.internal).toEqual(['workflow-tools.validate_result']);
+    expect(workflowTools.VALIDATE_RESULT_DESCRIPTION).toBe(
+      "Check a draft of your node's result before you submit it, against the same schema submit_result uses. Returns every problem at once; an empty list means submit_result will accept it. Calling it never finishes your node.",
+    );
+    const server = buildWorkflowToolsServer({ threadId: 't', pin: { runPath: 'r.json', node: 'x', path: 'x' }, projectId: 'p', projectDir: '/p', roots });
+    const tool = server.tools.find((t) => t.name === 'validate_result');
+    expect(tool?.description).toBe(workflowTools.VALIDATE_RESULT_DESCRIPTION);
+    expect(Object.keys(tool?.inputSchema ?? {})).toEqual(['result']);
+    expect(Object.keys(tool?.inputSchema ?? {})).toEqual(Object.keys(record?.inputSchema ?? {}));
+    expect(tool?.annotations).toMatchObject({ readOnlyHint: true, idempotentHint: true });
+  });
+
+  it('[mcp-tool:workflow-tools-validate-result] returns the list of problems and never finishes the node', async () => {
+    const results = new PendingWorkflowResults();
+    const ctx = runIn(() => {}, { results });
+    results.register(workflowPinKey(dir, ctx.pin), {
+      pin: ctx.pin,
+      projectDir: dir,
+      resultSchema: { type: 'object', required: ['summary'], properties: { summary: { type: 'string' } } },
+    });
+    const bad = await call(ctx, 'validate_result', { result: { status: 'done' } });
+    expect(bad.isError).toBe(false);
+    expect(bad.body.problems.length).toBeGreaterThanOrEqual(2);
+    const good = await call(ctx, 'validate_result', { result: { status: 'finished', summary: 's' } });
+    expect(good.body).toEqual({ problems: [] });
+    expect(results.has('t')).toBe(false);
   });
 
   it('[mcp-tool:workflow-tools-get-my-step] outside any container: no items, no $index, no loop, result null; a draft run reads its own copy', async () => {
@@ -490,11 +556,23 @@ describe('workflow-tools (M66)', () => {
     expect(good.body).toEqual({ problems: [] });
     expect(results.has('t')).toBe(false);
 
+    // The tool resolves to the catalog row of submit_result, of the write class.
+    const record = resolveHostToolRecord('submit_result', { server: 'workflow-tools', channel: 'internal' });
+    expect(record?.name).toBe('submit_result');
+    expect(record?.opClass).toBe('write');
+
+    // A result against the schema is the operation's answer, not a refusal.
     const refused = await call(ctx, 'submit_result', { result: { status: 'finished' } });
+    expect(refused.isError).toBe(false);
     expect(refused.body.accepted).toBe(false);
     expect(refused.body.problems.length).toBeGreaterThan(0);
     const accepted = await call(ctx, 'submit_result', { result: { status: 'finished', summary: 's' } });
     expect(accepted.body).toEqual({ accepted: true });
+
+    // A second valid result in the same turn is refused; the first one stays.
+    const second = await call(ctx, 'submit_result', { result: { status: 'stopped-early', summary: 'other' } });
+    expect(second.isError).toBe(true);
+    expect(second.body.code).toBe('RESULT_ALREADY_SUBMITTED');
     expect(results.take('t')).toEqual({ node: 'builder', path: BUILDER_PATH, status: 'finished', result: { status: 'finished', summary: 's' } });
 
     // No loop holds the thread: nothing to hand the result to.
@@ -520,7 +598,39 @@ describe('workflow-tools (M66)', () => {
     });
     const res = await call(ctx, 'get_run_input');
     expect(res.isError).toBe(false);
-    expect(res.body).toEqual({ kind: 'briefs', projectId: 'code', path: 'b.md', content: '---\nimplemented: false\n---\n# Brief v1\n' });
+    // The contract's answer (M36 `1qphdsdz`): no `content` at the top, the header with the kind's fields,
+    // one window from the first line after the frontmatter, `truncated` always present.
+    const startText = '---\nimplemented: false\n---\n# Brief v1\n';
+    expect(res.body).toEqual({
+      path: 'b.md',
+      hash: hashContent(startText),
+      frontmatter: { implemented: false },
+      lines: 5,
+      chars: startText.length,
+      kind: 'briefs',
+      projectId: 'code',
+      baseSha,
+      windows: [{ range: { start: 4, end: 5 }, content: '# Brief v1\n' }],
+      truncated: false,
+    });
+    expect(res.body).not.toHaveProperty('content');
+
+    // The hash is the start commit's: a change of the tree does not move it, and passing it back is accepted.
+    fs.writeFileSync(path.join(briefs, 'b.md'), '---\nimplemented: true\n---\n# Brief v3\n');
+    const again = await call(ctx, 'get_run_input', { hash: res.body.hash });
+    expect(again.isError).toBe(false);
+    expect(again.body.hash).toBe(res.body.hash);
+
+    // A hash that does not match is the contract's CONTENT_CHANGED, carrying the current hash.
+    const stale = await call(ctx, 'get_run_input', { hash: 'f'.repeat(64) });
+    expect(stale.isError).toBe(true);
+    expect(stale.body.code).toBe('CONTENT_CHANGED');
+    expect(JSON.stringify(stale.body)).toContain(res.body.hash);
+
+    // The contract's INVALID_ARGUMENT: one view only.
+    const twoViews = await call(ctx, 'get_run_input', { stat: true, regex: 'brief' });
+    expect(twoViews.isError).toBe(true);
+    expect(twoViews.body.code).toBe(INVALID_ARGUMENT);
 
     // An artifact absent from the start commit is INPUT_NOT_FOUND.
     const missing = runIn((f) => {
@@ -530,6 +640,45 @@ describe('workflow-tools (M66)', () => {
     const refused = await call(missing, 'get_run_input');
     expect(refused.isError).toBe(true);
     expect(refused.body.code).toBe(INPUT_NOT_FOUND);
+  });
+
+  it('[ac:ac-get-run-input-zwraca-ten-sam-hash-prz] get_run_input answers the same hash before and after the input artifact changes in the working tree', async () => {
+    git(dir, 'init', '-q');
+    const briefs = path.join(dir, '.claude4spec/briefs');
+    fs.mkdirSync(briefs, { recursive: true });
+    const startText = '---\nimplemented: false\n---\n# Brief at start\n';
+    fs.writeFileSync(path.join(briefs, 'b.md'), startText);
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', 'start');
+    const baseSha = git(dir, 'rev-parse', 'HEAD').trim();
+    const ctx = runIn((f) => {
+      f.baseSha = baseSha;
+    });
+
+    const first = await call(ctx, 'get_run_input');
+    expect(first.isError).toBe(false);
+    const h = first.body.hash as string;
+    expect(h).toBe(hashContent(startText));
+
+    // The input changes in the working tree only (M36 `7ssg1zgg`): the hash stays the start commit's.
+    fs.writeFileSync(path.join(briefs, 'b.md'), '---\nimplemented: true\n---\n# Brief edited in the tree\n');
+    const afterEdit = await call(ctx, 'get_run_input');
+    expect(afterEdit.isError).toBe(false);
+    expect(afterEdit.body.hash).toBe(h);
+    expect(afterEdit.body.windows).toEqual([{ range: { start: 4, end: 5 }, content: '# Brief at start\n' }]);
+    expect(afterEdit.body.frontmatter).toEqual({ implemented: false });
+    const pinnedAfterEdit = await call(ctx, 'get_run_input', { hash: h });
+    expect(pinnedAfterEdit.isError).toBe(false);
+    expect(pinnedAfterEdit.body.code).not.toBe('CONTENT_CHANGED');
+    expect(pinnedAfterEdit.body.hash).toBe(h);
+
+    // The change is committed too: still the start commit's hash and text, and `hash: H` is never refused.
+    git(dir, 'commit', '-q', '-am', 'later');
+    const afterCommit = await call(ctx, 'get_run_input', { hash: h });
+    expect(afterCommit.isError).toBe(false);
+    expect(afterCommit.body.code).not.toBe('CONTENT_CHANGED');
+    expect(afterCommit.body.hash).toBe(h);
+    expect(afterCommit.body.windows).toEqual([{ range: { start: 4, end: 5 }, content: '# Brief at start\n' }]);
   });
 
   it('[ac:ac-get-run-input-zwraca-tresc-artefaktu] get_run_input reads an input of another project of the workspace at the start commit', async () => {
@@ -566,8 +715,74 @@ describe('workflow-tools (M66)', () => {
       'get_run_input',
     );
     expect(res.isError).toBe(false);
-    expect(res.body.content).toBe('# X at start\n');
-    expect(res.body.projectId).toBe('spec');
+    expect(res.body).not.toHaveProperty('content');
+    expect(res.body).toMatchObject({ kind: 'briefs', projectId: 'spec', path: 'x.md', baseSha, frontmatter: {}, truncated: false });
+    expect(res.body.windows).toEqual([{ range: { start: 1, end: 2 }, content: '# X at start\n' }]);
+  });
+
+  it('[mcp-tool:workflow-tools-get-run-input] get_run_input takes the seven contract parameters: stat gives the outline, regex gives hits', async () => {
+    git(dir, 'init', '-q');
+    const briefs = path.join(dir, '.claude4spec/briefs');
+    fs.mkdirSync(briefs, { recursive: true });
+    const text = '---\ntitle: t\n---\n# Top\n\n<!-- anchor: alpha001 -->\n## Alpha\nfirst needle\n\n## Beta\nsecond line\n';
+    fs.writeFileSync(path.join(briefs, 'b.md'), text);
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', 'start');
+    const baseSha = git(dir, 'rev-parse', 'HEAD').trim();
+    const ctx = runIn((f) => {
+      f.baseSha = baseSha;
+    });
+
+    const stat = await call(ctx, 'get_run_input', { stat: true });
+    expect(stat.isError).toBe(false);
+    expect(stat.body).toMatchObject({ kind: 'briefs', projectId: 'code', baseSha, truncated: false });
+    expect(stat.body).not.toHaveProperty('windows');
+    type Entry = { heading: string; anchor?: string; range: { start: number; end: number }; children: Entry[] };
+    const top = stat.body.outline as Entry[];
+    expect(top.map((e) => e.heading)).toEqual(['Top']);
+    const [alpha, beta] = top[0]!.children;
+    expect(alpha).toMatchObject({ heading: 'Alpha', anchor: 'alpha001' });
+    expect(beta!.heading).toBe('Beta');
+    expect(beta).not.toHaveProperty('anchor');
+    expect(top[0]).not.toHaveProperty('anchor');
+
+    const hits = await call(ctx, 'get_run_input', { regex: 'need.e' });
+    expect(hits.isError).toBe(false);
+    expect(hits.body.truncated).toBe(false);
+    expect(hits.body.hits).toHaveLength(1);
+    expect(hits.body.hits[0]).toMatchObject({ line: 8, section: { range: alpha!.range, anchor: 'alpha001' } });
+
+    const window = await call(ctx, 'get_run_input', { range: alpha!.range });
+    expect(window.body.windows).toEqual([{ range: alpha!.range, content: text.split('\n').slice(alpha!.range.start - 1, alpha!.range.end).join('\n') }]);
+
+    // The contract's pattern refusals name the tool the caller called, never get_brief (M36 n9qp5ja7).
+    const across = await call(ctx, 'get_run_input', { query: 'a\nb' });
+    expect(across.isError).toBe(true);
+    expect(across.body.code).toBe('INVALID_ARGUMENT');
+    expect(across.body.message).toContain('get_run_input');
+    expect(across.body.message).not.toContain('get_brief');
+    const long = await call(ctx, 'get_run_input', { regex: 'x'.repeat(MAX_PATTERN_CHARS + 1) });
+    expect(long.body.code).toBe('INVALID_ARGUMENT');
+    expect(long.body.message).toContain('get_run_input');
+    expect(long.body.message).not.toContain('get_brief');
+  });
+
+  it('[mcp-tool:workflow-tools-get-run-input] get_run_input declares the seven parameters of the read contract', async () => {
+    const server = buildWorkflowToolsServer({ threadId: 't', pin: { runPath: 'r.json', node: 'x', path: 'x' }, projectId: 'p', projectDir: '/p', roots });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.server.connect(st);
+    await client.connect(ct);
+    const { tools } = await client.listTools();
+    const tool = tools.find((t) => t.name === 'get_run_input')!;
+    expect(Object.keys(tool.inputSchema.properties ?? {}).sort()).toEqual(['hash', 'limit', 'offset', 'query', 'range', 'regex', 'stat']);
+    expect(tool.inputSchema.required ?? []).toEqual([]);
+    expect(Object.keys(GET_RUN_INPUT_INPUT_SCHEMA).sort()).toEqual(['hash', 'limit', 'offset', 'query', 'range', 'regex', 'stat']);
+    expect((tool.inputSchema.properties as Record<string, { description?: string }>).hash!.description).toBe(
+      '`hash` from an earlier response. If the content differs, the call is refused with CONTENT_CHANGED carrying the current hash.',
+    );
+    expect(tool.description).toBe(workflowTools.GET_RUN_INPUT_DESCRIPTION);
+    expect(tool.description).toMatch(/so its `hash` never changes during the run\.$/);
   });
 
   /** A repository at `dir` with a start commit; returns its sha. */

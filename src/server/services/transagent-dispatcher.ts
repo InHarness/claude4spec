@@ -586,10 +586,10 @@ export class TransagentDispatcher {
         await assertArtifactExists('plan', raw, () => targetDeps.planService.assertPlanExists(raw), true);
         return { planPath: raw };
       case 'patch_path':
-        await assertArtifactExists('patch', raw, () => targetDeps.patchService.getPatch(raw));
+        await assertArtifactExists('patch', raw, () => targetDeps.patchService.getPatch(raw, { full: true }));
         return { patchPath: raw };
       case 'brief_path':
-        await assertArtifactExists('brief', raw, () => targetDeps.briefService.getBrief(raw));
+        await assertArtifactExists('brief', raw, () => targetDeps.briefService.getBrief(raw, { full: true }));
         return { briefPath: raw };
       default:
         return {};
@@ -629,7 +629,7 @@ export class TransagentDispatcher {
 
     if (thread.patchPath) {
       const patchPath = thread.patchPath;
-      await assertArtifactExists('patch', patchPath, () => targetDeps.patchService.getPatch(patchPath));
+      await assertArtifactExists('patch', patchPath, () => targetDeps.patchService.getPatch(patchPath, { full: true }));
     }
 
     if (isSessionInFlight(targetDeps.activeAdapters, thread.id, thread.lastSessionId) || targetDeps.activeAdapters.has(thread.id)) {

@@ -18,6 +18,7 @@ import {
 import { POOL, type ContextTypeRow } from './context-types/row.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../project-types/entries.js';
 import {
+  PIN_MOUNTED_SERVERS,
   SERVER_MOUNT_CONDITIONS,
   assembleTurnMcpServers,
   turnServerNames,
@@ -26,6 +27,7 @@ import {
 } from './turn-mcp-servers.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
 import { resolveHostToolRecord } from '../operations/host-tool-record.js';
+import { WORKFLOW_TOOLS, WORKFLOW_TOOLS_SERVER } from '../mcp/workflow-tools.js';
 
 /**
  * M44 `317cwhlj` / `3f5ej79s` — the three steps of the turn argument, on the pure
@@ -257,15 +259,72 @@ describe('workflow-tools from the pin, in every value (M66 2.1.176)', () => {
     for (const tool of ['get_run_overview', 'get_run_diff']) {
       expect(resolveHostToolRecord(tool, { server: 'workflow-tools' })?.opClass, tool).toBe('read');
     }
-    for (const tool of ['get_my_step', 'validate_result', 'submit_result', 'get_run_input']) {
-      expect(resolveHostToolRecord(tool, { server: 'workflow-tools' }), tool).toBeUndefined();
-    }
     const values = CONTEXT_TYPE_ROWS.map((r) => r.value);
     expect(values).toEqual(expect.arrayContaining(['code_reader', 'brief_implementation']));
     for (const row of CONTEXT_TYPE_ROWS) {
       const out = assemble(row, { parent: 'run-thread', workflowStep: true, handlers: engine }).out;
       expect(tools(out, 'workflow-tools'), row.value).toEqual(expect.arrayContaining(['get_run_overview', 'get_run_diff']));
     }
+  });
+
+  /**
+   * 2.2.10 (M43 `p3th8bt4`, M44 `7q3ny9bb`, M66 `8icfbtzp`): every host
+   * `mcp-tool` record is pointed at by a `spec-operation` record, with no
+   * exception — the engine's tools, mounted from the pin outside the cells,
+   * included: a different mount condition changes the server, not the
+   * existence of the operation record. Each tool of `workflow-tools` resolves,
+   * in its `internal` channel, to the catalog row whose `internal` renderings
+   * name `workflow-tools.<tool>`; all of class `read`, `submit_result` the one
+   * write (cell `workflow-runs:write`). The record does not decide presence:
+   * the whole set is still mounted in every value of the registry, also in
+   * one whose row has no cell of workflow runs.
+   */
+  it('[ac:ac-kazdy-rekord-mcp-tool-hosta-jest-wska] every tool of workflow-tools resolves to a catalog row that renders it, and the pin still mounts the whole set in every value', () => {
+    expect(WORKFLOW_TOOLS).toHaveLength(6);
+    for (const tool of WORKFLOW_TOOLS) {
+      const record = resolveHostToolRecord(tool, { server: WORKFLOW_TOOLS_SERVER, channel: 'internal' });
+      expect(record, tool).toBeDefined();
+      expect(record!.renderings?.internal, tool).toContain(`${WORKFLOW_TOOLS_SERVER}.${tool}`);
+      expect(record!.opClass, tool).toBe(tool === 'submit_result' ? 'write' : 'read');
+    }
+    for (const row of CONTEXT_TYPE_ROWS) {
+      const out = assemble(row, { parent: 'run-thread', workflowStep: true, handlers: engine }).out;
+      expect(tools(out, WORKFLOW_TOOLS_SERVER), row.value).toEqual([...WORKFLOW_TOOLS]);
+    }
+  });
+
+  /**
+   * 2.2.10 (M44 `7q3ny9bb`, M66 `8icfbtzp`): the pin mounts `workflow-tools`
+   * outside the row's cells — the exemption covers every tool of the server,
+   * though `submit_result` has a record of class `write`. A value whose row
+   * admits no write (`pages_reader`, `code_reader`) and the narrowest
+   * (`brief_implementation`) get the whole set in a workflow sub-thread, and
+   * so does every value of the registry; a write tool of another server is
+   * still cut by the same gate.
+   */
+  it('[section:7q3ny9bb] the pin mounts the whole set outside the cells: pages_reader, code_reader, brief_implementation and every value have submit_result in a workflow sub-thread', () => {
+    expect([...PIN_MOUNTED_SERVERS]).toEqual([WORKFLOW_TOOLS_SERVER]);
+    const all = ['get_my_step', 'validate_result', 'submit_result', 'get_run_input', 'get_run_overview', 'get_run_diff'];
+    for (const value of ['pages_reader', 'code_reader', 'brief_implementation'] as const) {
+      const row = CONTEXT_TYPE_REGISTRY[value];
+      const out = assemble(row, { parent: 'run-thread', workflowStep: true, handlers: engine }).out;
+      expect(tools(out, 'workflow-tools'), value).toEqual(all);
+    }
+    for (const row of CONTEXT_TYPE_ROWS) {
+      const out = assemble(row, { parent: 'run-thread', workflowStep: true, handlers: engine }).out;
+      expect(tools(out, 'workflow-tools'), row.value).toEqual(expect.arrayContaining(['submit_result']));
+    }
+    // The exemption is the pin's, not the class's: `pages_reader` admits no `write`,
+    // and a write tool of a gated server is still cut in the same sub-thread.
+    const pagesReader = CONTEXT_TYPE_REGISTRY.pages_reader;
+    expect(turnOperationClasses(pagesReader, { workflowStep: true }).has('write')).toBe(false);
+    const out = assemble(pagesReader, {
+      parent: 'run-thread',
+      workflowStep: true,
+      handlers: { ...engine, 'workspace-tools': () => server('workspace-tools', ['find_references', 'create_tag']) },
+    }).out;
+    expect(tools(out, 'workspace-tools')).toEqual(['find_references']);
+    expect(tools(out, 'workflow-tools')).toEqual(all);
   });
 });
 

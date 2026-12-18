@@ -14,14 +14,19 @@
  *    channel is `internal`. So `transagent-tools.runTransagent` resolves to
  *    `spawn_child_turn` (`transagent`) and `entity-tools.describe_entity_type` to
  *    `describe_types` (`read`);
- * 3. neither: `undefined` — no effective class (the gate passes the tool
- *    through, it is never `write`: that rule is for plugin servers only), and
- *    the plan-mode list does not name it.
+ * 3. neither: `undefined` — a host tool without a record. M43 `p3th8bt4` /
+ *    M44 `3f5ej79s` say such a tool should not exist (every host `mcp-tool`
+ *    record is pointed at by a `spec-operation` record, no exception) and that
+ *    it has no cell, so `toolAdmittedByProfile` does not admit it. Every tool
+ *    of `workflow-tools` has its row, and 2.2.10 gave `implementation-tools`'s
+ *    `list_commands`, `run_command` and `get_dependencies` theirs, so no host
+ *    tool of this repo falls here. The plan-mode list does not name such a
+ *    tool.
  *
  * 2.1.198 (M44 `3f5ej79s`, L3 `g8adono9`): the gate's class is the record's
  * `klasa` field (`opClass`). A record found here WITHOUT a class still answers
  * the plan-mode question (its effects are declared), but the gate treats the
- * tool as one without a record — no effective class, let through — and the
+ * tool as one without a record — no effective class, not admitted — and the
  * catalog audit reports the row as `missing-klasa` ({@link hostToolClass}).
  *
  * A row a plugin contributed (`link_dto` / `unlink_dto`) never speaks for a
@@ -58,22 +63,26 @@ export interface HostToolLocation {
  * gone — the engine's `get_run_input` reads the input brief.)
  * ASSUMPTION:catalog-free-host-servers (dev-0011).
  *
- * 2.1.198 (M66 `vk0kul02`, `8icfbtzp`): `workflow-tools` is NOT one of them.
- * Every tool of that server has no record or a record of class `read`:
- * `get_run_overview` and `get_run_diff` resolve to their `read` rows (whose
- * `internal` renderings name them), and `get_my_step`, `validate_result`,
- * `submit_result` and `get_run_input` have no row of their name or rendering,
- * so they pass the turn's profile gate as tools without a record.
+ * 2.2.10 (M43 `p3th8bt4`, M66 `8icfbtzp`): `workflow-tools` is NOT one of
+ * them, and none of its tools is a tool without a record: every one resolves
+ * to the row whose `internal` renderings name it — `get_run_overview`,
+ * `get_run_diff`, `get_run_input`, `get_my_step` and `validate_result` to
+ * their `read` rows, `submit_result` to its `write` row (record
+ * `submit-result`, cell `workflow-runs:write`). The engine's tools are no
+ * exception to "every host tool has an operation record": a different mount
+ * condition changes the server, not the existence of the record. The record
+ * does not decide whether such a tool is in the turn: the pin mounts the
+ * server outside the row's cells (M44 `7q3ny9bb`,
+ * `../services/pin-mounted-servers.ts`).
  *
  * 2.1.134 (M65 `g6kq8zug`, `pj3hrslu`): `implementation-tools` is NOT one of
  * them any more. M65 is the core of the four code write operations, so
  * `write_code_file`, `smart_replace`, `move_code_file` and `delete_code_file`
  * resolve to their `write`-class rows; `create_patch` and
- * `mark_brief_implemented` resolve to their `brief`-class rows; the command
- * tools (`list_commands`, `run_command`) and `get_dependencies` have no row and
- * pass the gate as tools without a record. Which node of a
- * `brief_implementation` thread calls which tool is still said by the
- * description's prompts (M65 `1zgve19j`).
+ * `mark_brief_implemented` resolve to their `brief`-class rows; 2.2.10: the
+ * command tools (`list_commands` `read`, `run_command` `write`) and
+ * `get_dependencies` (`read`) resolve to their rows too. Which node of a `brief_implementation` thread calls which tool is still
+ * said by the description's prompts (M65 `1zgve19j`).
  */
 export const CATALOG_FREE_HOST_SERVERS: ReadonlySet<string> = new Set<string>();
 
@@ -96,7 +105,7 @@ export function resolveHostToolRecord(
 /**
  * 2.1.198 (M44 `3f5ej79s`) — the class the profile gate reads for a host-server
  * tool: the `klasa` of its record. `undefined` both for a tool without a record
- * and for a record without `klasa` — the gate lets either through.
+ * and for a record without `klasa` — the gate admits neither.
  */
 export function hostToolClass(
   tool: string | { readonly name: string },

@@ -96,7 +96,7 @@ async function teardown(h: Harness): Promise<void> {
 async function soleStoredBody(h: Harness): Promise<string> {
   const files = await h.plansPages.listMarkdownFiles();
   expect(files).toHaveLength(1);
-  const plan = await h.service.getByPath(files[0]!);
+  const plan = await h.service.getByPath(files[0]!, { full: true });
   return plan.body;
 }
 
@@ -325,8 +325,8 @@ describe('PlanService.update — a plan larger than the read budget', () => {
       changedBy: 'agent',
     });
 
-    // Raw bytes, not `soleStoredBody` — that helper reads through `getByPath`,
-    // whose answer is budgeted and would hide the very truncation under test.
+    // Raw bytes, not `soleStoredBody` — the file itself, not any read of it,
+    // is what the truncation under test would have damaged.
     const files = await h.plansPages.listMarkdownFiles();
     const saved = await readPlanFile(h, files[0]!);
     expect(saved).toContain('NEEDLE FOUND');
@@ -559,8 +559,8 @@ describe('PlanService.update — concurrent first-time creation (regression)', (
 
     // Each thread's own content survived under its own path, unmodified by
     // the other thread's concurrent write.
-    const planA = (await h.service.getByThread('thread-a'))!;
-    const planB = (await h.service.getByThread('thread-b'))!;
+    const planA = (await h.service.getByThread('thread-a', { full: true }))!;
+    const planB = (await h.service.getByThread('thread-b', { full: true }))!;
     expect(planA.body.trim()).toBe('content from thread A');
     expect(planB.body.trim()).toBe('content from thread B');
   });
@@ -589,7 +589,7 @@ describe('PlanService.updateContent — broadcasts plan:updated with changedBy u
       });
       broadcast.mockClear(); // drop the create-time plan:updated call — only asserting on updateContent below
 
-      const plan = (await h.service.getByThread('thread-1'))!;
+      const plan = (await h.service.getByThread('thread-1', { full: true }))!;
       await h.service.updateContent({
         path: plan.path,
         content: plan.content.replace('original body', 'edited body'),
@@ -1104,5 +1104,92 @@ describe('PlanService.update — three input variants', () => {
         changedBy: 'agent',
       }),
     ).rejects.toMatchObject({ code: 'PLAN_NOT_FOUND' });
+  });
+});
+
+/**
+ * 2.2.10 (spec-operation `get-plan`, M36 `0htz88vj`) — the `get_plan` read of
+ * the service is the artifact read contract's payload: the header with the
+ * plan's own fields, one view, `truncated` always present, and no `content` or
+ * `body` at the top level. `{ full: true }` stays the writer's whole-file read.
+ */
+describe('PlanService — get_plan on the artifact read contract', () => {
+  let h: Harness;
+
+  beforeEach(async () => {
+    h = await setup();
+  });
+
+  afterEach(async () => {
+    await teardown(h);
+  });
+
+  it('answers the header with title, applied, currentVersion, createdAt and updatedAt, one window after the frontmatter, and no content or body', async () => {
+    seedThread(h.db, 't-read');
+    await h.service.update({
+      threadId: 't-read',
+      title: 'Contract read plan',
+      content: '## Alpha\n\nalpha body\n',
+      changedBy: 'agent',
+    });
+    const read = (await h.service.getByThread('t-read'))!;
+    const whole = (await h.service.getByThread('t-read', { full: true }))!;
+
+    expect(Object.keys(read).slice(0, 10)).toEqual([
+      'path',
+      'hash',
+      'frontmatter',
+      'lines',
+      'chars',
+      'title',
+      'applied',
+      'currentVersion',
+      'createdAt',
+      'updatedAt',
+    ]);
+    expect(read).toMatchObject({
+      path: whole.path,
+      hash: whole.hash,
+      title: 'Contract read plan',
+      applied: false,
+      currentVersion: 1,
+      createdAt: whole.createdAt,
+      updatedAt: whole.updatedAt,
+      lines: whole.content.split('\n').length,
+      chars: whole.content.length,
+      truncated: false,
+    });
+    expect(read).not.toHaveProperty('content');
+    expect(read).not.toHaveProperty('body');
+    expect(read).not.toHaveProperty('outline');
+    // One window, from the first line after the frontmatter, counted over the whole file.
+    const fmLines = whole.content.split('\n').indexOf('---', 1) + 1;
+    expect(read.windows).toHaveLength(1);
+    expect(read.windows![0]!.range).toEqual({ start: fmLines + 1, end: whole.content.split('\n').length });
+    expect(read.windows![0]!.content).toContain('alpha body');
+    expect(read.windows![0]!.content).not.toContain('type: plan');
+
+    // `stat` — the outline carries the anchor of the plan's section.
+    const stat = (await h.service.getByThread('t-read', { stat: true }))!;
+    expect(stat.outline?.[0]).toMatchObject({ heading: 'Alpha' });
+    const anchor = stat.outline?.[0]?.anchor;
+    expect(typeof anchor).toBe('string');
+    expect(whole.content).toContain(`<!-- anchor: ${anchor} -->`);
+    expect(stat).not.toHaveProperty('windows');
+
+    // `hash` guard — a stale hash is CONTENT_CHANGED.
+    await expect(h.service.getByPath(read.path, { hash: 'stale' })).rejects.toMatchObject({ code: 'CONTENT_CHANGED' });
+  });
+
+  it('answers null for a thread with no plan, NOT_FOUND for a pinned plan whose file is gone, INVALID_ARGUMENT naming list_plans for an empty path, PLAN_NOT_FOUND for an unknown one', async () => {
+    seedThread(h.db, 't-none');
+    expect(await h.service.getByThread('t-none')).toBeNull();
+    h.db.prepare(`UPDATE chat_thread SET plan_path = ? WHERE id = ?`).run('gone.md', 't-none');
+    await expect(h.service.getByThread('t-none')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(h.service.getByAddress('')).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+      hint: expect.stringMatching(/list_plans/),
+    });
+    await expect(h.service.getByAddress('no-such-plan.md')).rejects.toMatchObject({ code: 'PLAN_NOT_FOUND' });
   });
 });

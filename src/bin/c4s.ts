@@ -377,10 +377,15 @@ Brief/patch (M11 — server-delegating, like every read above):
                                     origin.roots. Prints briefPath + hash
   list-briefs [--limit N] [--offset M] [--status implemented|pending]
                                     newest generated_at first, ties by path
-  get-brief <brief-path> [--range <start>-<end>]
-                                    <brief-path> relative to the briefs root (.claude4spec/briefs); --range is a 1-based
-                                    inclusive line window, sent as written — the server judges it. A cut answer carries
-                                    truncated + truncationHint, the hint a runnable get-brief call with --range
+  get-brief <brief-path> [--range <start>-<end>[,<start>-<end>…]] [--stat] [--query <fraza> | --regex <wzorzec>]
+            [--limit <n>] [--offset <n>] [--hash <hash>]
+                                    Wypisuje nagłówek jednego briefu oraz jego treść, konspekt albo trafienia według
+                                    kontraktu odczytu artefaktu. <brief-path> relative to the briefs root
+                                    (.claude4spec/briefs); --range is a list of 1-based inclusive line windows
+                                    (<start>:<offset>-<end> from a hint), --stat the outline, --query/--regex the hits
+                                    paged by --limit/--offset, --hash the version guard (CONTENT_CHANGED). Every value
+                                    is sent as written — the server judges it. A cut answer carries truncated +
+                                    truncationHint, the hint a runnable get-brief call with the contract's flags
   create-patch --release <name> --desc <s> [--kind drift|missing|incorrect|clarification]
              [--body-file <f>]      body from --body-file or stdin; --release names the release of
                                     the specification the implementation read (RELEASE_NOT_FOUND

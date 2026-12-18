@@ -215,6 +215,13 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   // M36 chat artifacts (brief/patch/plan, shared)
   IMMUTABLE_FIELD: 400,
   UNKNOWN_ARTIFACT_KIND: 404,
+  /**
+   * 2.2.10 (M36 `7ssg1zgg`, endpoint `get-api-artifacts-kind-path`) — the
+   * artifact read contract's version guard: a `hash` that no longer matches the
+   * whole file, refused with the current hash in the message. 409 like
+   * `PAGE_CONFLICT`: server state moved, and re-reading (`stat`) succeeds.
+   */
+  CONTENT_CHANGED: 409,
   // 0.1.127 M10 Plans (filesystem-backed)
   PLAN_CONFLICT: 409,
   /**
@@ -258,6 +265,13 @@ export const STATUS_FOR_CODE: Record<string, number> = {
    * stream opens and before anything is written.
    */
   WORKFLOW_THREAD_NO_TURN: 409,
+  /**
+   * 2.2.10 (spec-operation `submit-result`, M66 `vk0kul02`) — a second valid
+   * result of a node instance in the same turn; the result accepted before
+   * stays as it was. A state of the turn, hence 409. The operation is rendered
+   * only in `internal`, so no channel renders it over HTTP today.
+   */
+  RESULT_ALREADY_SUBMITTED: 409,
   /**
    * 2.1.88 (M05 `6vum1iqz`) — `POST /api/threads` with `entry: "consultation"`
    * on a project whose context-type registry has no value with `Wejście:

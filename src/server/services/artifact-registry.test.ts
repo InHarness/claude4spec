@@ -193,7 +193,7 @@ describe('M36 artifactRegistry — keyed by root kind (2.1.8)', () => {
       expect(artifactEntry(kind)).toBe(artifactRegistry[rootKind]);
       expect(artifactHeaderContract(kind)).toBe(contract);
       expect(Object.keys(ARTIFACT_READ_FAMILY[kind]).sort()).toEqual([
-        'getWithWindow',
+        'getWithReadContract',
         'list',
         'responseBudget',
         'search',

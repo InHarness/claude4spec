@@ -245,6 +245,28 @@ describe('M48 — <claude4spec_plan_mode> "Do not call" by class and effects (2.
   });
 });
 
+/*
+ * 2.2.10 (M44 `7q3ny9bb`, M66 `8icfbtzp`, spec-operation `submit-result`) — the
+ * servers of the step pin are mounted outside the row's cells: a node in plan
+ * mode hands its result with `submit_result` (class `write`, effect `file`), so
+ * no tool of `workflow-tools` is on the "Do not call" line; a write tool of
+ * another host server still is.
+ */
+describe('M48 — the tools of the step pin are not on the "Do not call" list (2.2.10)', () => {
+  it('[section:7q3ny9bb] `submit_result` of `workflow-tools` (class `write`, effect `file`) is not listed in a plan-mode turn', () => {
+    expect(row('submit_result').opClass).toBe('write');
+    expect(row('submit_result').sideEffects).toEqual(['file']);
+    expect(resolveHostToolRecord('submit_result', { server: 'workflow-tools', channel: 'internal' })?.name).toBe('submit_result');
+    const inventory: Inventory = [
+      { name: 'workflow-tools', tools: ['get_my_step', 'validate_result', 'submit_result', 'get_run_input', 'get_run_overview', 'get_run_diff'] },
+      mounted('brief-tools', BRIEF_TOOLS),
+    ];
+    const list = doNotCall(buildBlock(inventory));
+    expect(list).not.toContain('submit_result');
+    expect(list).toContain('update_brief');
+  });
+});
+
 describe('the catalog — effects of operations that hand work on (2.1.82)', () => {
   it('`none` never combines with another effect, and no operation of class `transagent` or `runs` that delegates (spawn_child_turn, run_turn, run_remote) or `ask` declares `none`', () => {
     for (const op of CATALOG.list()) {

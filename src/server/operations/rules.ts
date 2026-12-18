@@ -26,6 +26,10 @@ export const RULE_IDS = [
   // and refuses any other with `PLAN_MODE_DELEGATION_DENIED`.
   'plan-mode-delegation',
   'error-code-once',
+  // 2.2.10 (M43 `bpejzx03`, `2pqs0xky`, `izpfwu3d`) — the reachability and
+  // error-taxonomy rules the records cite (first: `get-run-input`).
+  'reachable-error-code',
+  'error-navigation',
   'explicit-addressing',
   'operation-only-write',
   // 2.1.166 (M43 `r7tzdg5b`, "Adresowanie projektu") — the optional `project`
