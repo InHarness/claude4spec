@@ -15,6 +15,12 @@
  * The capability set and the type list are the host registry's own entries
  * (`HOST_PROJECT_TYPE_ENTRIES`), as `GET /api/config` (`capabilities`, derived
  * from the type by the context factory) and the type-list route serve them.
+ *
+ * 2.2.8 (M50 `0p15a2js`, brief §14): sidebar items drop out by subject, never
+ * by project type. The subject cases below (`projectWithSubjects`) pair a
+ * subject set with a project type whose own subjects differ, so a gate read
+ * from the type would fail them. The type-based case "spec OTHERS has no
+ * Plans / Releases" is retired.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement, type ReactNode } from 'react';
@@ -69,6 +75,7 @@ vi.mock('./ProjectSwitcher.js', () => ({
 
 import { Sidebar } from './Sidebar.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../../server/project-types/entries.js';
+import { typeItemsOf } from '../../server/project-types/registry.js';
 import { workspaceNavigation } from '../lib/workspace-shadows.js';
 
 const RUNNER_HOSTS_URL = '/api/workspace/runner-hosts?limit=200';
@@ -88,7 +95,15 @@ const HOST_CARDS: ProjectTypeCard[] = HOST_PROJECT_TYPE_ENTRIES.map((e) => ({
 function projectOfType(slug: string): { projectType: string; capabilities: string[] } {
   const entry = HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === slug);
   if (!entry) throw new Error(`no host type ${slug}`);
-  return { projectType: slug, capabilities: [...entry.capabilities] };
+  return { projectType: slug, capabilities: typeItemsOf(entry) };
+}
+
+/**
+ * A project with exactly these subjects (`capabilities` of `GET /api/config`).
+ * `projectType` is `spec` on purpose: the sidebar must not read it.
+ */
+function projectWithSubjects(subjects: string[]): { projectType: string; capabilities: string[] } {
+  return { projectType: 'spec', capabilities: subjects };
 }
 
 let host: HTMLDivElement;
@@ -196,15 +211,28 @@ async function othersItems(): Promise<Array<{ label: string; href: string }>> {
 }
 
 describe('M50 shell by project type — sidebar composition from capabilities', () => {
-  it('[ac:m50-no-elements-without-entities] in a `skill` project the sidebar has no section headed `ELEMENTS` — no heading, no list, no "no types configured" message', async () => {
-    h.config = projectOfType('skill');
-    await renderSidebar();
-    const { heading, list } = elementsSection();
-    expect(heading).toBeNull();
-    expect(list).toBeNull();
-    expect(host.textContent).not.toContain('No entity types configured.');
+  it('[ac:m50-no-elements-without-entities] in a project without the subject `entities` the sidebar has no section headed `ELEMENTS` — no heading, no list, no "no types configured" message', async () => {
+    for (const subjects of [['pages', 'plans', 'briefs'], ['pages', 'plans'], ['sources', 'briefs']]) {
+      h.config = projectWithSubjects(subjects);
+      await renderSidebar();
+      const { heading, list } = elementsSection();
+      expect(heading).toBeNull();
+      expect(list).toBeNull();
+      expect(host.textContent).not.toContain('No entity types configured.');
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
     // The sidebar goes from the page-tree slot straight to the OTHERS link.
+    h.config = projectWithSubjects(['pages', 'plans', 'briefs']);
+    await renderSidebar();
     expect(host.textContent).toContain('OTHERS');
+  });
+
+  it('[section:0p15a2js] with the subject `entities` the ELEMENTS section stands, whatever the project type', async () => {
+    h.config = { projectType: 'skill', capabilities: ['pages', 'entities'] };
+    await renderSidebar();
+    expect(elementsSection().heading).not.toBeNull();
+    expect(elementsSection().list).not.toBeNull();
   });
 
   it('[ac:m50-no-tags-in-others-without-entities] in a `skill` project the OTHERS section has no "Tags" item (neither in the menu nor a /tags route)', async () => {
@@ -224,8 +252,8 @@ describe('M50 shell by project type — sidebar composition from capabilities', 
     expect(host.querySelector('a[href="/briefs"]')).toBeNull();
   });
 
-  it('[ac:ac-w-projekcie-typu-skill-w-workspace-be-2] in a `skill` project, in a workspace without a runner host record, the OTHERS menu shows TODOs, Links in that order', async () => {
-    h.config = projectOfType('skill');
+  it('[ac:ac-w-projekcie-typu-skill-w-workspace-be-2] in a project with `pages` and without `entities`, in a workspace without a runner host record, the OTHERS menu shows TODOs, Links in that order', async () => {
+    h.config = projectWithSubjects(['pages', 'plans', 'briefs']);
     h.runnerHosts = [];
     await renderSidebar();
     const items = await othersItems();
@@ -264,15 +292,27 @@ describe('M50 shell by project type — sidebar composition from capabilities', 
     expect(items.map((i) => i.label)).toEqual(['TODOs', 'Tags', 'Links']);
   });
 
-  it('[ac:ac-w-projekcie-typu-spec-menu-others-sid] [ac:ac-w-projekcie-typu-spec-menu-others-sid-2] in a spec project the OTHERS menu has neither "Plans" nor "Releases"', async () => {
-    h.config = projectOfType('spec');
+  it('[section:0p15a2js] Tags needs `entities`, TODOs and Links need `pages`: a project with `entities` and without `pages` has only Tags in OTHERS', async () => {
+    h.config = projectWithSubjects(['entities', 'plans']);
     await renderSidebar();
     const items = await othersItems();
-    expect(items.map((i) => i.label)).not.toContain('Plans');
-    expect(items.map((i) => i.label)).not.toContain('Releases');
+    expect(items).toEqual([{ label: 'Tags', href: '/tags' }]);
   });
 
-  it('[ac:ac-w-projekcie-typu-workflow-sidebar-nie] in a Workflow project the sidebar has no "Plans" link', async () => {
+  it('[section:0p15a2js] a project without `pages` and `entities`, in a workspace without a runner host record, has no OTHERS link', async () => {
+    h.config = projectWithSubjects(['sources', 'briefs']);
+    h.runnerHosts = [];
+    await renderSidebar();
+    expect(host.textContent).not.toContain('OTHERS');
+  });
+
+  it('[ac:ac-w-projekcie-typu-workflow-sidebar-nie] in a project without the subject `plans` the sidebar has no "Plans" link', async () => {
+    h.config = projectWithSubjects(['pages', 'entities', 'briefs']);
+    await renderSidebar();
+    expect(host.querySelector('a[href="/plans"]')).toBeNull();
+    expect(shortcutLinks().map((l) => l.label)).toEqual(['Briefs', 'Releases']);
+    act(() => root.unmount());
+    root = createRoot(host);
     h.config = projectOfType('workflow');
     await renderSidebar();
     expect(host.querySelector('a[href="/plans"]')).toBeNull();
@@ -315,8 +355,8 @@ describe('M50 `Skróty` slot (2.1.193)', () => {
     ]);
   });
 
-  it('[ac:ac-w-projekcie-typu-codebase-slot-skroty] [ac:ac-w-projekcie-z-mozliwoscia-briefs-slot] [ac:ac-w-projekcie-typu-codebase-menu-others] a Codebase project shows Briefs → /briefs, Releases and no OTHERS "Briefs"', async () => {
-    h.config = projectOfType('codebase');
+  it('[ac:ac-w-projekcie-typu-codebase-slot-skroty] [ac:ac-w-projekcie-z-mozliwoscia-briefs-slot] a project with `briefs` and without `plans` shows Briefs → /briefs, Releases — the only /briefs link', async () => {
+    h.config = projectWithSubjects(['pages', 'briefs']);
     await renderSidebar();
     expect(shortcutLinks().map((l) => [l.label, l.href])).toEqual([
       ['Briefs', '/briefs'],
@@ -325,8 +365,8 @@ describe('M50 `Skróty` slot (2.1.193)', () => {
     expect(host.querySelectorAll('a[href="/briefs"]').length).toBe(1);
   });
 
-  it('[ac:ac-w-projekcie-typu-skill-slot-skroty-po] a `skill` project shows Plans, Releases', async () => {
-    h.config = projectOfType('skill');
+  it('[ac:ac-w-projekcie-typu-skill-slot-skroty-po] a project with `plans` and without `briefs` shows Plans, Releases', async () => {
+    h.config = projectWithSubjects(['pages', 'entities', 'plans']);
     await renderSidebar();
     expect(shortcutLinks().map((l) => l.label)).toEqual(['Plans', 'Releases']);
   });

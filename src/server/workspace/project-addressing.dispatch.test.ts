@@ -24,7 +24,7 @@ import { projectCapabilitySet } from '../project-types/capabilities.js';
 
 const TYPES: Record<string, readonly string[]> = {
   spec: ['pages', 'entities'],
-  'no-pages': ['code-root'],
+  'no-pages': ['sources'],
 };
 const capabilitiesOfCopy = (copy: string | undefined) => {
   const caps = TYPES[copy ?? 'spec'];

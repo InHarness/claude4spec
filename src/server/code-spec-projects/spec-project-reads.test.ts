@@ -42,6 +42,7 @@ import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { pageStateSections, type ReleaseStateRead } from '../services/release-read.js';
 import type { Root } from '../../shared/types.js';
 import { briefImplementationSpec } from '../implementations/brief-spec-reads.js';
+import { SPEC_PROJECTS_PACKAGE, type AccessConfig } from '../config.js';
 
 /**
  * 2.1.95 — M64 `ygpbjnpf`, `nom564wa`, `x55i1srr`: the reads of the code
@@ -221,10 +222,12 @@ type Outcome = 'ready' | 'needs-activation' | 'failed' | 'building';
 /**
  * A code project `code` in a workspace of spec projects: `spec-a` and `spec-b`
  * ready, `spec-n` «needs activation», `spec-f` failed, `spec-q` building (its
- * build held open — last in the queue, so the others finish). `spec-gone` is a
- * declared id outside the workspace.
+ * build held open — last in the queue, so the others finish). `spec-gone` is an
+ * id outside the workspace. 2.2.8: the code project's `access` relation holds
+ * the `#spec-projects` package toward each of them unless `opts.access` says
+ * otherwise; it is read at every call (`w.config.access` may be changed).
  */
-async function world(opts: { specProjects?: string[] } = {}) {
+async function world(opts: { access?: AccessConfig } = {}) {
   const outcomes: Record<string, Outcome> = {
     'spec-a': 'ready',
     'spec-b': 'ready',
@@ -307,13 +310,19 @@ async function world(opts: { specProjects?: string[] } = {}) {
   expect(cache.readStates().get('spec-q')).toBe('building');
 
   const types = hostProjectTypeRegistry();
-  const config = { specProjects: opts.specProjects ?? ['spec-a', 'spec-b', 'spec-n', 'spec-f', 'spec-q', 'spec-gone'] };
+  const config: { access: AccessConfig } = {
+    access:
+      opts.access ??
+      Object.fromEntries(
+        ['spec-a', 'spec-b', 'spec-n', 'spec-f', 'spec-q', 'spec-gone'].map((id) => [id, { allow: [...SPEC_PROJECTS_PACKAGE] }]),
+      ),
+  };
   /** Runs once inside the released context, before the read — the window in which a test releases it. */
   let beforeRead: ((id: string) => Promise<void>) | null = null;
 
   const deps: SpecProjectReadsDeps = {
     currentProjectId: 'code',
-    readSpecProjects: () => config.specProjects,
+    readAccess: () => config.access,
     workspaceProjects: () => composition,
     states: () => cache.readStates(),
     readyName: (id) => (cache.getLive(id) ? `Spec ${id}` : null),
@@ -396,9 +405,15 @@ describe('M64 — validateBriefOrigin, the origin of a brief against the attache
     expect(await refusal(validateBriefOrigin(w.deps, { spec: 'spec-a', from: 'v1', to: 'current' }))).toBe('VALIDATION');
   });
 
-  it('[section:m21srvct] a specification not declared, outside the workspace or not ready ends with the readiness code of M64', async () => {
+  it('[section:m21srvct] [section:evyvs198] a specification without releases:read is ACCESS_DENIED; outside the workspace or not ready ends with the readiness code of M64', async () => {
     const w = await world();
-    expect(await refusal(validateBriefOrigin(w.deps, { spec: 'spec-x', from: null, to: 'v1' }))).toBe('SPEC_PROJECT_NOT_DECLARED');
+    expect(await refusal(validateBriefOrigin(w.deps, { spec: 'spec-x', from: null, to: 'v1' }))).toBe('ACCESS_DENIED');
+    // releases:read alone (not connected) reads the origin.
+    w.config.access = { 'spec-a': { allow: ['releases:read'] } };
+    await expect(validateBriefOrigin(w.deps, { spec: 'spec-a', from: 'v1', to: 'v2' })).resolves.toBeUndefined();
+    w.config.access = { 'spec-a': { allow: ['patches:write'] } };
+    expect(await refusal(validateBriefOrigin(w.deps, { spec: 'spec-a', from: 'v1', to: 'v2' }))).toBe('ACCESS_DENIED');
+    w.config.access = Object.fromEntries(['spec-gone', 'spec-n', 'spec-f', 'spec-q'].map((id) => [id, { allow: ['releases:read'] }]));
     for (const spec of ['spec-gone', 'spec-n', 'spec-f', 'spec-q']) {
       expect(await refusal(validateBriefOrigin(w.deps, { spec, from: null, to: 'v1' })), spec).toBe('SPEC_PROJECT_UNAVAILABLE');
     }
@@ -469,15 +484,52 @@ describe('M64 — get_spec_project_scope (2.1.121)', () => {
     }
   });
 
-  it('[ac:m64-scope-not-declared] with `specProject` outside the list ends with SPEC_PROJECT_NOT_DECLARED', async () => {
-    const w = await world({ specProjects: ['spec-b'] });
+  it('[criterion:7.3-07] [section:ygpbjnpf] [section:3wkpfj2n] without releases:read toward `specProject` ends with ACCESS_DENIED, its details and the #spec-projects hint', async () => {
+    const w = await world({ access: { 'spec-b': { allow: [...SPEC_PROJECTS_PACKAGE] }, 'spec-a': { allow: ['patches:write'] } } });
     const res = await w.call('get_spec_project_scope', { specProject: 'spec-a' });
     expect(res.isError).toBe(true);
-    expect(res.body.code).toBe('SPEC_PROJECT_NOT_DECLARED');
-    expect(res.body.declaredSpecProjects).toEqual(['spec-b']);
-    // The current project's own id is never declared.
+    expect(res.body.code).toBe('ACCESS_DENIED');
+    expect(res.body.details).toMatchObject({ level: 2, cell: 'releases:read', target: 'spec-a' });
+    expect(res.body.hint).toContain('#spec-projects');
+    expect(res.body).not.toHaveProperty('declaredSpecProjects');
+    // No release was read.
+    expect(w.sources.get('spec-a')!.diffCalls).toEqual([]);
+    // The current project's own id is no spec project either.
     const own = await w.call('get_spec_project_scope', { specProject: 'code' });
-    expect(own.body.code).toBe('SPEC_PROJECT_NOT_DECLARED');
+    expect(own.body.code).toBe('ACCESS_DENIED');
+  });
+
+  it('[section:88s95dfu] [section:ygpbjnpf] an entry with releases:read alone (not connected) reads; the relation is read at every call', async () => {
+    const w = await world({ access: { 'spec-a': { allow: ['releases:read'] } } });
+    const res = await w.call('get_spec_project_scope', { specProject: 'spec-a' });
+    expect(res.isError, JSON.stringify(res.body)).toBe(false);
+    expect(res.body.releases.map((r: { name: string }) => r.name)).toEqual(['v2', 'v1']);
+    w.config.access = { 'spec-b': { allow: ['releases:read'] } };
+    expect((await w.call('get_spec_project_scope', { specProject: 'spec-a' })).body.code).toBe('ACCESS_DENIED');
+    // A "*" entry with releases:read gives access too.
+    w.config.access = { '*': { allow: ['releases:read'] } };
+    expect((await w.call('get_spec_project_scope', { specProject: 'spec-a' })).isError).toBe(false);
+  });
+
+  it('[section:ygpbjnpf] [section:x55i1srr] the order of checks: ACCESS_DENIED before the workspace and the status, then not-in-workspace, then the status', async () => {
+    const w = await world({ access: {} });
+    for (const id of ['spec-gone', 'spec-n', 'spec-f', 'spec-q', 'spec-x']) {
+      for (const [tool, args] of [
+        ['get_spec_project_scope', {}],
+        ['spec_project_release_diff', { fromReleaseName: 'v1', toReleaseName: 'v2' }],
+        ['spec_project_release_show', { releaseName: 'v2' }],
+      ] as const) {
+        const res = await w.call(tool, { specProject: id, ...args });
+        expect(res.body.code, `${tool} ${id}`).toBe('ACCESS_DENIED');
+      }
+    }
+    w.config.access = { 'spec-gone': { allow: ['releases:read'] }, 'spec-n': { allow: ['releases:read'] } };
+    const gone = await w.call('get_spec_project_scope', { specProject: 'spec-gone' });
+    expect([gone.body.code, gone.body.status]).toEqual(['SPEC_PROJECT_UNAVAILABLE', 'not-in-workspace']);
+    const sleepy = await w.call('get_spec_project_scope', { specProject: 'spec-n' });
+    expect([sleepy.body.code, sleepy.body.status]).toEqual(['SPEC_PROJECT_UNAVAILABLE', 'needs-activation']);
+    // Nothing was activated by a refused read.
+    expect(w.activated).toEqual([]);
   });
 
   it('[ac:m64-scope-no-releases-unavailable] on a project in status `no-releases` ends with SPEC_PROJECT_UNAVAILABLE', async () => {
@@ -599,10 +651,15 @@ describe('M64 — spec_project_release_diff (2.1.95)', () => {
     expect(w.sources.get('spec-b')!.diffCalls).toHaveLength(1);
   });
 
-  it('[ac:m64-agent-diff-not-declared] with `specProject` outside the list ends with SPEC_PROJECT_NOT_DECLARED', async () => {
-    const w = await world({ specProjects: ['spec-b'] });
+  it('[criterion:7.3-07] [section:ygpbjnpf] without releases:read toward `specProject` ends with ACCESS_DENIED, before any read', async () => {
+    const w = await world({ access: { 'spec-b': { allow: [...SPEC_PROJECTS_PACKAGE] } } });
     const res = await w.call('spec_project_release_diff', { specProject: 'spec-a', ...WINDOW });
-    expect(res.body.code).toBe('SPEC_PROJECT_NOT_DECLARED');
+    expect(res.body.code).toBe('ACCESS_DENIED');
+    expect(res.body.details).toMatchObject({ cell: 'releases:read', target: 'spec-a' });
+    expect(w.sources.get('spec-a')!.diffCalls).toEqual([]);
+    // releases:read alone reads the delta.
+    w.config.access = { 'spec-a': { allow: ['releases:read'] } };
+    expect((await w.call('spec_project_release_diff', { specProject: 'spec-a', ...WINDOW })).isError).toBe(false);
   });
 
   it('[ac:m64-agent-diff-current-refused] `toReleaseName: "current"` ends with VALIDATION, before any read', async () => {
@@ -730,13 +787,14 @@ describe('M64 — spec_project_release_show (2.1.118)', () => {
     expect(ids.body).toEqual({ release: null, total: { pages: 2 }, pages: [{ path: 'kept.md' }, { path: 'new.md' }] });
   });
 
-  it('[ac:m64-agent-show-not-declared] for a project that is not declared ends with SPEC_PROJECT_NOT_DECLARED', async () => {
-    const w = await world({ specProjects: ['spec-b'] });
+  it('[criterion:7.3-07] [section:ygpbjnpf] without releases:read toward `specProject` ends with ACCESS_DENIED and the #spec-projects hint', async () => {
+    const w = await world({ access: { 'spec-b': { allow: [...SPEC_PROJECTS_PACKAGE] }, 'spec-a': { allow: ['patches:write'] } } });
     for (const args of [{ releaseName: 'v2' }, { releaseName: 'v1', include: ['pages'] }]) {
       const res = await w.call('spec_project_release_show', { specProject: 'spec-a', ...args });
       expect(res.isError).toBe(true);
-      expect(res.body.code).toBe('SPEC_PROJECT_NOT_DECLARED');
-      expect(res.body.declaredSpecProjects).toEqual(['spec-b']);
+      expect(res.body.code).toBe('ACCESS_DENIED');
+      expect(res.body.details).toMatchObject({ level: 2, cell: 'releases:read', target: 'spec-a' });
+      expect(res.body.hint).toContain('#spec-projects');
     }
     // Refused before any read of the spec project.
     expect(w.sources.get('spec-a')!.showCalls).toEqual([]);

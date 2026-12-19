@@ -1,20 +1,17 @@
-import type { ComponentType, ReactNode } from 'react';
+import { createElement, type ComponentType, type ReactNode } from 'react';
 import type { ChatThread, ThreadKind } from '../../shared/entities.js';
-import {
-  WorkflowThreadPanel,
-  WorkflowThreadRowDecoration,
-  WorkflowThreadRowStatusIcon,
-} from '../components/workflow-runs/WorkflowThreadPanel.js';
+import { WorkflowThreadPanel } from '../components/workflow-runs/WorkflowThreadPanel.js';
 import {
   WORKFLOW_RUNS_TAB_ID,
   WORKFLOW_RUNS_TAB_LABEL,
   WorkspaceWorkflowRunsTab,
 } from '../components/workflow-runs/WorkspaceWorkflowRunsTab.js';
+import { WorkflowRunScreen, WorkflowRunScreenTitle } from '../components/workflow-runs/WorkflowRunScreen.js';
 
 /**
- * M53 (`9fg6yjcp`, `m7finw6e`) — the contribution points of the `Overlay
- * czatu` slot: two keyed by thread kind (below) and the list tab, which is not
- * (`ChatListTabContribution`).
+ * M53 (`9fg6yjcp`, `oder1nd8`, `m7finw6e`) — the two contribution points of
+ * the `Overlay czatu` slot: the panel body, keyed by thread kind (below), and
+ * the list tab, which is not (`ChatListTabContribution`).
  *
  * The shell branches on `ChatThread.kind` BEFORE it reaches for the
  * context-type registry row: kind `agent` keeps the conversation composition
@@ -25,13 +22,9 @@ import {
  *
  * - `PanelBody` — everything under the header of an open thread of that kind,
  *   its input field and the route it writes to included, if the kind has one.
- * - `RowDecoration` — what the thread-list row of that kind shows next to the
- *   title. Without it the row looks like a conversation row.
- * - `RowStatusIcon` — part of the row decoration: it may override the status
- *   icon at the start of the row (M53 `d9gykwf8`), since `isLive` of a thread
- *   of a kind other than `agent` is always false. It gets the icon the shell
- *   would show (`shellIcon`) and may render it back. Without it the row keeps
- *   the shell's icon.
+ *
+ * 2.2.8: there is no list-row decoration by kind any more — the thread list
+ * holds only `agent` threads (M53 `2xghiewo`).
  *
  * A module fills them with one row here, whose `kind` is its visibility
  * condition. A thread of a kind without a row gets an empty panel body under
@@ -39,43 +32,57 @@ import {
  *
  * 2.1.114 (M66 `k4f5501k` „Sloty”): M66 fills the `workflow` kind — the panel
  * body of a workflow thread (the run's step tree, its sub-threads, the
- * `waiting` question with the answer field, „Resume” and „Stop”) and the
- * decoration of its row (workflow, input, state).
+ * `waiting` question with the answer field, „Resume” and „Stop”).
  */
 export interface ThreadKindContributionProps {
   thread: ChatThread;
-}
-
-export interface ThreadKindRowStatusIconProps extends ThreadKindContributionProps {
-  /** The status icon the shell would put at the start of the row. */
-  shellIcon: ReactNode;
 }
 
 export interface ThreadKindContribution {
   /** The thread kind the row is visible for — never `agent`, which the shell composes itself. */
   kind: Exclude<ThreadKind, 'agent'>;
   PanelBody?: ComponentType<ThreadKindContributionProps>;
-  RowDecoration?: ComponentType<ThreadKindContributionProps>;
-  /** Overrides the status icon at the start of the row; see {@link ThreadKindRowStatusIconProps}. */
-  RowStatusIcon?: ComponentType<ThreadKindRowStatusIconProps>;
 }
 
 /** The contribution rows of the `Overlay czatu` slot, one per non-`agent` thread kind. */
 export const THREAD_KIND_CONTRIBUTIONS: readonly ThreadKindContribution[] = [
-  {
-    kind: 'workflow',
-    PanelBody: WorkflowThreadPanel,
-    RowDecoration: WorkflowThreadRowDecoration,
-    RowStatusIcon: WorkflowThreadRowStatusIcon,
-  },
+  { kind: 'workflow', PanelBody: WorkflowThreadPanel },
 ];
 
 /**
- * M53 (`oder1nd8`, `dw2o8n3x`) — the third contribution point of the `Overlay
+ * M53 (`oder1nd8`) — props of the body of a list tab's item screen.
+ */
+export interface ChatTabItemScreenProps {
+  /** The key of the item open on the screen (`chatTabItem.key`). */
+  itemKey: string;
+  /**
+   * Tells the shell the item is unknown (e.g. gone after F5); the overlay then
+   * opens the list screen on the same tab.
+   */
+  onMissing(): void;
+}
+
+/**
+ * M53 (`oder1nd8`) — the optional item screen of a contributed list tab: part of
+ * the „Zakładka listy” point, not a point of its own. The shell sets the header
+ * with the back arrow above it; the body, its data and actions are the
+ * contributing module's.
+ */
+export interface ChatTabItemScreenContribution {
+  Body: ComponentType<ChatTabItemScreenProps>;
+  /** Title of the shell header for an item; omitted = the tab's label. */
+  title?: (itemKey: string) => ReactNode;
+  /** The module's visibility condition of the item screen; omitted = always visible. */
+  visible?: () => boolean;
+}
+
+/**
+ * M53 (`oder1nd8`, `dw2o8n3x`) — the second contribution point of the `Overlay
  * czatu` slot: a tab of the thread list screen, set in the header switcher next
  * to „Conversations”. It is NOT keyed by thread kind: a module fills it with a
  * row here and its own visibility condition (`visible`, always visible without
- * one). Its label and body are the contributing module's fact.
+ * one). Its label and body are the contributing module's fact; so is its
+ * optional item screen (`ItemScreen`), opened with `openTabItem(id, key)`.
  */
 export interface ChatListTabContribution {
   /** Stable id, persisted as `chatListTab`; never `conversations`. */
@@ -84,6 +91,8 @@ export interface ChatListTabContribution {
   Body: ComponentType;
   /** The module's visibility condition; omitted = always visible. */
   visible?: () => boolean;
+  /** The tab's item screen (`chatScreen` = `tab-item`); omitted = the tab has none. */
+  ItemScreen?: ChatTabItemScreenContribution;
 }
 
 /**
@@ -91,9 +100,19 @@ export interface ChatListTabContribution {
  *
  * 2.1.161 (M66 `k4f5501k` „Sloty”): M66 contributes „Workflow runs” — the
  * workflow runs of the whole workspace; always visible.
+ * 2.2.8 (Brief §12.4): its item screen is the run screen (`WorkflowRunScreen`),
+ * the header's title the run's workflow, status icon, state and time.
  */
 export const CHAT_LIST_TAB_CONTRIBUTIONS: readonly ChatListTabContribution[] = [
-  { id: WORKFLOW_RUNS_TAB_ID, label: WORKFLOW_RUNS_TAB_LABEL, Body: WorkspaceWorkflowRunsTab },
+  {
+    id: WORKFLOW_RUNS_TAB_ID,
+    label: WORKFLOW_RUNS_TAB_LABEL,
+    Body: WorkspaceWorkflowRunsTab,
+    ItemScreen: {
+      Body: WorkflowRunScreen,
+      title: (itemKey) => createElement(WorkflowRunScreenTitle, { itemKey }),
+    },
+  },
 ];
 
 /** The contributed list tabs that are visible now, in registry order. */
@@ -101,6 +120,21 @@ export function chatListTabContributions(
   rows: readonly ChatListTabContribution[] = CHAT_LIST_TAB_CONTRIBUTIONS,
 ): readonly ChatListTabContribution[] {
   return rows.filter((r) => r.id !== 'conversations' && (r.visible ? r.visible() : true));
+}
+
+/**
+ * The visible item screen of a contributed list tab; `null` when the tab is not
+ * contributed (or not visible) or has no visible item screen — then the
+ * `tab-item` screen falls back to the list.
+ */
+export function chatTabItemScreen(
+  tab: string,
+  rows: readonly ChatListTabContribution[] = CHAT_LIST_TAB_CONTRIBUTIONS,
+): { tab: ChatListTabContribution; screen: ChatTabItemScreenContribution } | null {
+  const row = chatListTabContributions(rows).find((r) => r.id === tab);
+  const screen = row?.ItemScreen;
+  if (!row || !screen || (screen.visible && !screen.visible())) return null;
+  return { tab: row, screen };
 }
 
 /** The contribution row of a thread kind; `null` for `agent` and for a kind no module fills. */

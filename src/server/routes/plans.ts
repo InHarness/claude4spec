@@ -8,9 +8,11 @@ import { DomainError } from '../services/tags.js';
  * `/api/artifacts/plan/*` family (routes/artifacts.ts) — `GET /api/plans`,
  * `GET/PUT/PATCH /api/plans/:planId`, `GET /api/plans/:planId/versions[/:version]`,
  * `GET /api/plans/:planId/blame` are all GONE. What stays here is plan's
- * bespoke thread-binding behavior (`binding.mode: 'attach'`):
- * `create-thread` attaches the plan by `plan_path` (the generic
- * `POST .../threads` has no such binding), and `last-thread`/`by-thread`/
+ * plan-specific thread routes. 2.2.8 (M36 `m36bind01`, brief §6):
+ * `create-thread` is the one pin mode — `PlanService.attachThreadToPlan`
+ * delegates to `pinArtifactThread`, the same function as
+ * `POST /api/artifacts/plan/<path>/threads` (a NEW thread, `plan_path` set at
+ * insert, its value from the row cells); `last-thread`/`by-thread`/
  * `by-anchor` are plan-specific queries with no generic-family equivalent.
  * Note `CreateThreadFromPlanRequest.initialMessage` is part of the documented
  * wire shape but is deliberately NOT acted on here — the backend sends no

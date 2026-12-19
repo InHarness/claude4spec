@@ -686,6 +686,22 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       ).rejects.toMatchObject({ code: 'BRIEF_WINDOW_REVERSED' });
     });
 
+    it('[section:xqksf67f] [section:3wkpfj2n] propagates ACCESS_DENIED (no releases:read toward --spec) from the server; SPEC_PROJECT_NOT_DECLARED is no code of the command', async () => {
+      status = 403;
+      reply = {
+        error: {
+          code: 'ACCESS_DENIED',
+          message: 'This project is not connected to project s for releases:read.',
+          hint: "Connect project s on the #spec-projects card of this project's settings.",
+        },
+      };
+      await expect(
+        runCreateBrief(args('create-brief', '--body-file', writeBody('x'), '--spec', 's', '--from', 'r1', '--to', 'r2')),
+      ).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+      expect(createBriefCommand.errorCodes).toContain('ACCESS_DENIED');
+      expect(createBriefCommand.errorCodes).not.toContain('SPEC_PROJECT_NOT_DECLARED');
+    });
+
     it('[ac:ac-c4s-create-brief-bez-body-file-zaklad] without --body-file sends no `content` (a brief with the heading only) and prints its briefPath', async () => {
       reply = { data: { path: 'heading-only.md', hash: 'h0' } };
       await runCreateBrief(args('create-brief'));

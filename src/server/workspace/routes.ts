@@ -37,7 +37,7 @@ import type {
   WorkspaceCompositionGitPush,
   WorkspaceCompositionGitSync,
 } from '../../shared/project-types.js';
-import { hostProjectTypeRegistry, type ProjectTypeRegistry } from '../project-types/registry.js';
+import { hostProjectTypeRegistry, typeItemsOf, type ProjectTypeRegistry } from '../project-types/registry.js';
 import { compareProjectNames } from '../../shared/project-order.js';
 
 const pexec = promisify(execFile);
@@ -117,7 +117,9 @@ export function workspaceRouter(deps: WorkspaceRoutesDeps): Router {
         // 2.1.199 (M66 `9n0avtp1`): the type's capability set, so a workspace
         // screen (Remote Runs) can drop a link to a project screen the project
         // has no capability for; `null` for a slug the version does not know.
-        capabilities: entry ? [...entry.capabilities] : null,
+        // 2.2.8: the type's subjects and switches (`capabilities.subjects` +
+        // `capabilities.switches`), as before the reshape of the entry.
+        capabilities: entry ? typeItemsOf(entry) : null,
       };
     });
   };

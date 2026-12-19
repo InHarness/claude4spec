@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createMcpServer, mcpTool } from '../plugin-runtime/index.js';
-import type { McpServerFactory } from '../../shared/plugin-host/mcp.js';
+import type { McpServerFactory, McpToolOperationClass } from '../../shared/plugin-host/mcp.js';
+import type { CellMode } from '../../shared/project-types.js';
 import { CONTEXT_TYPE_REGISTRY } from './chat-context.js';
 import {
   CONTEXT_TYPE_ROWS,
@@ -10,56 +11,61 @@ import {
   effectivePlanMode,
   projectContextTypeRows,
   rowKeptGroups,
-  rowOperationClasses,
-  turnOperationClasses,
   validateContextTypeRegistry,
-  WORKFLOW_STEP_WITHHELD_CLASSES,
 } from './context-types/registry.js';
-import { POOL, type ContextTypeRow } from './context-types/row.js';
+import type { ContextTypeRow } from './context-types/row.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../project-types/entries.js';
+import { projectCapabilitySet } from '../project-types/capabilities.js';
 import {
   PIN_MOUNTED_SERVERS,
-  SERVER_MOUNT_CONDITIONS,
   assembleTurnMcpServers,
-  turnServerNames,
+  turnOperationPresent,
   type PoolSelector,
+  type TurnMountContext,
   type TurnServerEntry,
 } from './turn-mcp-servers.js';
-import { projectCapabilitySet } from '../project-types/capabilities.js';
-import { resolveHostToolRecord } from '../operations/host-tool-record.js';
+import { hostOperationCells, pluginToolCell, turnToolCell } from '../operations/profile-gate.js';
+import { CATALOG } from '../operations/catalog.js';
 import { WORKFLOW_TOOLS, WORKFLOW_TOOLS_SERVER } from '../mcp/workflow-tools.js';
+import { markBriefImplementedCommand } from '../../bin/c4s/commands/mark-brief-implemented.js';
 
 /**
- * M44 `317cwhlj` / `3f5ej79s` — the three steps of the turn argument, on the pure
- * assembly the turn handler calls. The fixtures are real `createMcpServer`
- * handles whose tool names are real catalog rows (`list_tags` / `find_references`
- * read-class, `create_tag` write-class), so the profile gate classifies them the
- * way it classifies the production servers.
+ * 2.2.8 (brief §3.2, M44 `317cwhlj` / `3f5ej79s` / `7q3ny9bb` / `sf7rtxwi`, M77
+ * `n9aokqj2`) — the turn's tools in five steps, on the pure assembly the turn
+ * handler calls. The fixtures are real `createMcpServer` handles whose tool
+ * names are real catalog rows, so the cell filter finds their records the way
+ * it finds the production servers' records.
  */
-function server(name: string, tools: string[]): McpServerFactory {
+function server(name: string, tools: Array<string | [string, McpToolOperationClass]>): McpServerFactory {
   return createMcpServer({
     name,
-    tools: tools.map((t) =>
-      mcpTool(t, `${t} fixture`, { x: z.string().optional() }, async () => ({
-        content: [{ type: 'text' as const, text: t }],
-      })),
-    ),
+    tools: tools.map((t) => {
+      const [toolName, operationClass] = typeof t === 'string' ? [t, undefined] : t;
+      return mcpTool(
+        toolName,
+        `${toolName} fixture`,
+        { x: z.string().optional() },
+        async () => ({ content: [{ type: 'text' as const, text: toolName }] }),
+        undefined,
+        operationClass,
+      );
+    }),
   }) as unknown as McpServerFactory;
 }
 
 /** The host pool's factories, by name — each call builds a fresh server. */
 const POOL_FACTORIES: ReadonlyArray<readonly [string, string[]]> = [
-  ['entity-tools', ['find_references']],
+  ['entity-tools', ['find_references', 'describe_entity_type']],
   ['reference-tools', ['list_tags', 'create_tag']],
-  ['release-tools', ['list_tags']],
+  ['release-tools', ['release_list', 'release_create']],
 ];
 
 /**
  * The host pool as `ProjectPluginHost.buildMcpServers({ include })` hands it
- * over: the selector is applied BEFORE a factory runs, exactly as the real host
- * does, and `built` records every factory that ran.
+ * over: the selector is applied BEFORE a factory runs, and `built` records
+ * every factory that ran.
  */
-function hostPool(extra: ReadonlyArray<readonly [string, string[]]> = []) {
+function hostPool(extra: ReadonlyArray<readonly [string, Array<string | [string, McpToolOperationClass]>]> = []) {
   const built: string[] = [];
   const buildPool = (include: PoolSelector): TurnServerEntry[] =>
     [...POOL_FACTORIES, ...extra]
@@ -71,631 +77,930 @@ function hostPool(extra: ReadonlyArray<readonly [string, string[]]> = []) {
   return { built, buildPool };
 }
 
-type Ct = 'chat' | 'codebase_chat' | 'patch' | 'pages_reader';
-
-/** Every handler server the turn can build, each a real fixture (read-class tools). */
-const HANDLER_NAMES = [
-  'plan-tools', 'brief-tools', 'patch-tools', 'c4s-tools', 'transagent-tools',
-  'spec-skill-tools', 'run-tools', 'workspace-tools', 'skill-tools',
-];
+/** The handler's host servers, each with real tool names of its catalog rows. */
+const HANDLERS: Record<string, string[]> = {
+  'plan-tools': ['get_plan', 'update_plan'],
+  'brief-tools': ['list_briefs', 'get_brief', 'update_brief', 'list_brief_versions', 'get_brief_version'],
+  'patch-tools': ['get_patch', 'mark_patch_applied'],
+  'c4s-tools': ['ask'],
+  'transagent-tools': ['runTransagent', 'list_plans', 'list_patches'],
+  'spec-skill-tools': ['update_skill_file'],
+  'run-tools': ['run_remote', 'get_run', 'cancel_run'],
+  'code-tools': ['get_code_file', 'spec_project_release_diff'],
+  'workspace-tools': ['list_projects'],
+  'skill-tools': ['list_skills', 'load_skill_file'],
+  [WORKFLOW_TOOLS_SERVER]: [...WORKFLOW_TOOLS],
+};
 function handlerServers(): Record<string, () => McpServerFactory> {
-  return Object.fromEntries(HANDLER_NAMES.map((n) => [n, () => server(n, ['find_references'])]));
+  return Object.fromEntries(Object.entries(HANDLERS).map(([n, tools]) => [n, () => server(n, tools)]));
 }
 
-function assemble(
-  row: ContextTypeRow,
-  opts: {
-    parent?: string | null;
-    extra?: ReadonlyArray<readonly [string, string[]]>;
-    plugin?: string[];
-    capabilities?: ReadonlySet<string>;
-    peerTurn?: boolean;
-    workflowStep?: boolean;
-    handlers?: Record<string, () => McpServerFactory>;
-  } = {},
-) {
-  const pool = hostPool(opts.extra);
+/** A Specification project: pages, entities, plans, patches (the every-type subjects are added by the assembly). */
+const SPEC_CAPS = projectCapabilitySet(['pages', 'entities', 'plans', 'patches']);
+/** A Codebase project. */
+const CODE_CAPS = projectCapabilitySet(['sources', 'briefs', 'commands']);
+/** The type's modes toward others (as the host entries give them). */
+const OTHERS: Readonly<Record<string, CellMode>> = {
+  'consultations:dispatch': 'open',
+  'threads:dispatch': 'open',
+  'pages:read': 'open',
+  'entities:read': 'open',
+  'releases:read': 'pick',
+  'patches:write': 'pick',
+  'skills:read': 'pick',
+};
+
+type TurnOpts = Partial<TurnMountContext> & {
+  extra?: ReadonlyArray<readonly [string, Array<string | [string, McpToolOperationClass]>]>;
+  plugin?: string[];
+  overlay?: string[];
+  /** Handler servers replacing those of {@link HANDLERS}, by name; `null` = the builder mounts nothing. */
+  handlers?: Record<string, string[] | null>;
+};
+
+function assemble(row: ContextTypeRow, opts: TurnOpts = {}) {
+  const { extra, plugin, overlay, handlers, ...turn } = opts;
+  const pool = hostPool(extra);
   const out = assembleTurnMcpServers({
     row,
-    turn: { parentThreadId: opts.parent ?? null, capabilities: opts.capabilities, peerTurn: opts.peerTurn, workflowStep: opts.workflowStep },
+    turn: { parentThreadId: null, capabilities: SPEC_CAPS, others: OTHERS, projectId: 'p1', ...turn },
     buildPool: pool.buildPool,
-    handlerServers: { ...handlerServers(), ...opts.handlers },
-    pluginServerNames: new Set(opts.plugin ?? []),
+    handlerServers: {
+      ...handlerServers(),
+      ...Object.fromEntries(Object.entries(handlers ?? {}).map(([n, t]) => [n, () => (t ? server(n, t) : null)])),
+    },
+    pluginServerNames: new Set([...(plugin ?? []), ...(overlay ?? [])]),
+    overlayServerNames: new Set(overlay ?? []),
   });
   return { out, built: pool.built };
 }
-const mounted = (ct: Ct, opts: Parameters<typeof assemble>[1] = {}) => names(assemble(CONTEXT_TYPE_REGISTRY[ct], opts).out);
 
-function names(entries: readonly TurnServerEntry[]): string[] {
-  return entries.map((e) => e.name).sort();
-}
+const names = (entries: readonly TurnServerEntry[]) => entries.map((e) => e.name).sort();
+const tools = (entries: readonly TurnServerEntry[], name: string) =>
+  entries.find((e) => e.name === name)?.server.tools?.map((t) => t.name);
+const allTools = (entries: readonly TurnServerEntry[]) => entries.flatMap((e) => (e.server.tools ?? []).map((t) => t.name));
+const rowSelfHas = (row: ContextTypeRow, cell: string) => (row.cells.self as readonly string[]).includes(cell);
 
-function tools(entries: readonly TurnServerEntry[], name: string): string[] | undefined {
-  return entries.find((e) => e.name === name)?.server.tools?.map((t) => t.name);
-}
+const chat = CONTEXT_TYPE_REGISTRY.chat;
+const pagesReader = CONTEXT_TYPE_REGISTRY.pages_reader;
+const codebaseChat = CONTEXT_TYPE_REGISTRY.codebase_chat;
+const codeReader = CONTEXT_TYPE_REGISTRY.code_reader;
 
-/**
- * 2.1.169 (M74 `t6h0l0p3`, M44 `3f5ej79s`, M66 `8icfbtzp`) — a workflow node working
- * in `codebase_chat`: the row names `workflow-tools`, mounted only in a thread with
- * `workflow_step_pin`; there the profile gate takes `transagent` and `runs` away
- * (2.1.198). `peer` stays where the row has it, so `c4s-tools` keeps `ask`.
- */
-describe('codebase_chat as the value of a workflow node (M74 2.1.169)', () => {
-  const row = CONTEXT_TYPE_REGISTRY.codebase_chat;
-  const handlers = {
-    'c4s-tools': () => server('c4s-tools', ['ask']),
-    'workflow-tools': () => server('workflow-tools', ['get_my_step', 'validate_result', 'submit_result']),
-    'brief-tools': () => server('brief-tools', ['get_brief', 'update_brief']),
-  };
-  const subThread = () => assemble(row, { parent: 'run-thread', workflowStep: true, handlers }).out;
-
-  it('[ac:ac-podwatek-workflow-wartosci-codebase-c-3] a codebase_chat workflow sub-thread has the submit_result tool', () => {
-    expect(row.servers).toContain('workflow-tools');
-    expect(tools(subThread(), 'workflow-tools')).toEqual(expect.arrayContaining(['submit_result']));
-    // Outside a workflow sub-thread (a conversation) the owner's condition keeps it off.
-    expect(names(assemble(row, { handlers }).out)).not.toContain('workflow-tools');
+describe('step 1 — a tool is in the turn when its cell passes presence (brief §3.2)', () => {
+  it('[section:3f5ej79s] a host tool with a record whose cell the row passes is present', () => {
+    const out = assemble(chat).out;
+    expect(tools(out, 'reference-tools')).toEqual(['list_tags', 'create_tag']);
+    expect(tools(out, 'entity-tools')).toEqual(['find_references', 'describe_entity_type']);
   });
 
-  it('[ac:ac-podwatek-workflow-wartosci-codebase-c-4] a codebase_chat workflow sub-thread has the ask tool', () => {
-    const out = subThread();
-    expect(tools(out, 'c4s-tools')).toEqual(['ask']);
-    expect([...turnOperationClasses(row, { workflowStep: true })].sort()).toEqual(['brief', 'peer', 'read', 'write']);
-    // The brief tools stay too.
-    expect(tools(out, 'brief-tools')).toEqual(['get_brief', 'update_brief']);
+  it('[section:3f5ej79s] a host tool without a catalog record has no cell and is not let through (fail closed)', () => {
+    expect(CATALOG.get('zz_unrecorded_probe')).toBeUndefined();
+    const out = assemble(chat, { extra: [['scratch-tools', ['zz_unrecorded_probe']], ['mixed-tools', ['list_tags', 'zz_unrecorded_probe']]] }).out;
+    expect(names(out)).not.toContain('scratch-tools');
+    expect(tools(out, 'mixed-tools')).toEqual(['list_tags']);
   });
 
-  it('[ac:ac-podwatek-workflow-wartosci-chat-ma-w] a chat workflow sub-thread has the ask tool', () => {
-    const out = assemble(CONTEXT_TYPE_REGISTRY.chat, { parent: 'run-thread', workflowStep: true, handlers }).out;
-    expect(tools(out, 'c4s-tools')).toEqual(['ask']);
+  it('[section:3f5ej79s] a host row missing przedmiot or dzialanie has no cell record', () => {
+    const cells = hostOperationCells();
+    for (const op of CATALOG.list()) {
+      if (op.contributedBy === 'plugin') continue;
+      expect(cells[op.name] !== undefined, op.name).toBe(op.przedmiot !== undefined && op.dzialanie !== undefined);
+    }
   });
 
-  it('[ac:ac-podwatek-workflow-w-wartosci-ktorej-w] a workflow sub-thread of a value whose row has no class peer has no peer-class tool', () => {
-    // A row that names c4s-tools but whose `Klasy operacji` have no `peer`.
-    const noPeer: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, operationClasses: ['read', 'write', 'plan'] };
-    const out = assemble(noPeer, { parent: 'run-thread', workflowStep: true, handlers }).out;
-    expect(names(out)).not.toContain('c4s-tools');
-    expect(out.flatMap((e) => (e.server.tools ?? []).map((t) => t.name))).not.toContain('ask');
-    // code_reader: no class peer and no c4s-tools in its row (M62 `m62ctxreg`).
-    const codeReader = CONTEXT_TYPE_REGISTRY.code_reader;
-    expect(turnOperationClasses(codeReader, { workflowStep: true }).has('peer')).toBe(false);
+  it('[ac:ac-m44-bramka-describe-entity-type-klasa-read] 3.6-01: describe_entity_type of entity-tools takes entities:read from the describe_types record and is in a pages_reader turn', () => {
+    // No row of its own name: the record is the one whose `internal` renderings name it.
+    expect(CATALOG.get('describe_entity_type')).toBeUndefined();
+    const record = CATALOG.get('describe_types');
+    expect([record?.przedmiot, record?.dzialanie]).toEqual(['entities', 'read']);
+    expect(record?.renderings?.internal).toContain('entity-tools.describe_entity_type');
+    expect(turnToolCell({ name: 'describe_entity_type' }, { server: 'entity-tools' })).toMatchObject({
+      przedmiot: 'entities',
+      dzialanie: 'read',
+    });
+    // pages_reader passes entities:read and no entities:write: the read stays, no class or overlay rule involved.
+    const out = assemble(pagesReader).out;
+    expect(tools(out, 'entity-tools')).toEqual(['find_references', 'describe_entity_type']);
+    // The rendering speaks only for its own server: the same name elsewhere has no record and no cell.
+    const elsewhere = assemble(pagesReader, { extra: [['entity-tools-x', ['describe_entity_type']]] }).out;
+    expect(names(elsewhere)).not.toContain('entity-tools-x');
   });
 
-  /**
-   * 2.1.198 (M44 `3f5ej79s`) — a `chat` workflow sub-thread: the real tool names of
-   * `transagent-tools` and `run-tools` as the fixtures, so the gate classifies them
-   * by their catalog records (`spawn_child_turn` → `transagent`, `run_remote` →
-   * `runs`). Checked twice: as the sub-thread really is (parent set — the owners'
-   * strip also applies) and with the pin alone (no parent), where only the gate
-   * can take the tool away.
-   */
-  const chatWorkflowHandlers = {
-    ...handlers,
-    'transagent-tools': () => server('transagent-tools', ['list_plans', 'runTransagent']),
-    'run-tools': () => server('run-tools', ['run_remote', 'get_run', 'cancel_run']),
-  };
-  const allTools = (out: readonly TurnServerEntry[]) => out.flatMap((e) => (e.server.tools ?? []).map((t) => t.name));
-
-  it('[ac:ac-m44-podwatek-workflow-chat-bez-klasy-transagent] a chat workflow sub-thread has no transagent-class tool (runTransagent) in its turn', () => {
-    const chat = CONTEXT_TYPE_REGISTRY.chat;
-    // Outside a workflow sub-thread the chat turn has it.
-    expect(allTools(assemble(chat, { handlers: chatWorkflowHandlers }).out)).toContain('runTransagent');
-    const sub = assemble(chat, { parent: 'run-thread', workflowStep: true, handlers: chatWorkflowHandlers }).out;
-    expect(allTools(sub)).not.toContain('runTransagent');
-    // The gate alone takes it away, without the parent strip of the server's owner.
-    const pinOnly = assemble(chat, { workflowStep: true, handlers: chatWorkflowHandlers }).out;
-    expect(allTools(pinOnly)).not.toContain('runTransagent');
-    expect(turnOperationClasses(chat, { workflowStep: true }).has('transagent')).toBe(false);
+  it('3.6-01 / 3.6-03: describe_types takes entities:read, list_plans takes plans:read', () => {
+    const cells = hostOperationCells();
+    expect(cells.describe_types).toMatchObject({ przedmiot: 'entities', dzialanie: 'read' });
+    expect(cells.list_plans).toMatchObject({ przedmiot: 'plans', dzialanie: 'read' });
   });
 
-  it('[ac:ac-m44-podwatek-workflow-chat-bez-klasy-runs] a chat workflow sub-thread has no runs-class tool (run_remote) in its turn', () => {
-    const chat = CONTEXT_TYPE_REGISTRY.chat;
-    expect(allTools(assemble(chat, { handlers: chatWorkflowHandlers }).out)).toContain('run_remote');
-    const sub = assemble(chat, { parent: 'run-thread', workflowStep: true, handlers: chatWorkflowHandlers }).out;
-    expect(allTools(sub)).not.toContain('run_remote');
-    const pinOnly = assemble(chat, { workflowStep: true, handlers: chatWorkflowHandlers }).out;
-    expect(allTools(pinOnly)).not.toContain('run_remote');
-    // Every tool of run-tools is of class `runs`, so the gate drops the server.
-    expect(names(pinOnly)).not.toContain('run-tools');
-    expect(turnOperationClasses(chat, { workflowStep: true }).has('runs')).toBe(false);
+  it('[section:m10mcp00] 3.6-03: list_plans of transagent-tools takes plans:read from its record — its own cell decides, beside the dispatch it serves', () => {
+    // No row of its own server: the record `list_plans` names the rendering in `internal`.
+    const record = CATALOG.get('list_plans');
+    expect([record?.przedmiot, record?.dzialanie]).toEqual(['plans', 'read']);
+    expect(record?.renderings?.internal).toContain('transagent-tools.list_plans');
+    expect(turnToolCell({ name: 'list_plans' }, { server: 'transagent-tools' })).toMatchObject({
+      przedmiot: 'plans',
+      dzialanie: 'read',
+    });
+    // The orchestrator's chat turn passes plans:read: the list is there with runTransagent.
+    expect(tools(assemble(chat).out, 'transagent-tools')).toEqual(expect.arrayContaining(['runTransagent', 'list_plans']));
+    // Level 1: a project without `plans` — plans:read fails, runTransagent stays alone.
+    const noPlans = assemble(chat, { capabilities: projectCapabilitySet(['pages', 'entities', 'patches']) }).out;
+    expect(tools(noPlans, 'transagent-tools')).toEqual(['runTransagent', 'list_patches']);
+    // Level 4: a row whose self passes threads:dispatch but not plans:read — the list goes, the dispatch stays.
+    const withoutPlansRead: ContextTypeRow = {
+      ...chat,
+      cells: { ...chat.cells, self: ['pages:read', 'patches:read', 'entities:read', 'threads:dispatch'] },
+    };
+    expect(tools(assemble(withoutPlansRead).out, 'transagent-tools')).toEqual(['runTransagent', 'list_patches']);
+    // Companion of spawn_child_turn (record list-plans, brief §5.4): without threads:dispatch the list does not
+    // reach the turn — not in a delegated chat thread, not in pages_reader, though both pass plans:read.
+    const delegated = assemble(chat, { parentThreadId: null, delegatedBy: 'ws/p0/t1' }).out;
+    expect(allTools(delegated)).not.toContain('list_plans');
+    expect(names(delegated)).not.toContain('transagent-tools');
+    const reader = assemble(pagesReader).out;
+    expect(tools(reader, 'transagent-tools')).toBeUndefined();
   });
 
-  it('[section:3f5ej79s] [section:t6h0l0p3] a codebase_chat workflow sub-thread keeps c4s-tools.ask (peer is not withheld)', () => {
-    expect(WORKFLOW_STEP_WITHHELD_CLASSES).not.toContain('peer');
-    expect(row.servers).toContain('c4s-tools');
-    expect(turnOperationClasses(row, { workflowStep: true }).has('peer')).toBe(true);
-    expect(tools(subThread(), 'c4s-tools')).toEqual(['ask']);
+  it('[section:exchr4q9] [section:sf7rtxwi] [section:mt47zj15] 3.6-02: in a top-level, undelegated chat thread runTransagent takes threads:dispatch from spawn_child_turn', () => {
+    // The cell comes from the record its rendering points at: runTransagent has no row of its own name.
+    expect(CATALOG.get('runTransagent')).toBeUndefined();
+    expect(CATALOG.get('spawn_child_turn')?.renderings?.internal).toContain('transagent-tools.runTransagent');
+    expect(turnToolCell({ name: 'runTransagent' }, { server: 'transagent-tools' })).toMatchObject({
+      przedmiot: 'threads',
+      dzialanie: 'dispatch',
+    });
+    // chat's self passes threads:dispatch.
+    expect(chat.cells.self).toContain('threads:dispatch');
+
+    // parent_thread_id IS NULL and delegated_by IS NULL: present, through the assembly alone.
+    const top = assemble(chat, { parentThreadId: null, delegatedBy: null }).out;
+    expect(tools(top, 'transagent-tools')).toEqual(expect.arrayContaining(['runTransagent']));
+    expect(turnOperationPresent(chat, { parentThreadId: null, capabilities: SPEC_CAPS }, 'spawn_child_turn')).toBe(true);
+
+    // Delegated thread (the depth guard) and workflow sub-thread: the modifiers subtract threads:dispatch.
+    const delegated = assemble(chat, { parentThreadId: null, delegatedBy: 'ws/p0/t1' }).out;
+    expect(allTools(delegated)).not.toContain('runTransagent');
+    expect(names(delegated)).not.toContain('transagent-tools');
+    const subThread = assemble(chat, { parentThreadId: 'run', workflowStep: true }).out;
+    expect(allTools(subThread)).not.toContain('runTransagent');
+    expect(names(subThread)).not.toContain('transagent-tools');
+
+    // codebase_chat has no threads:dispatch cell: no runTransagent, no transagent-tools (brief §3.1).
+    expect(codebaseChat.cells.self).not.toContain('threads:dispatch');
+    const codebase = assemble(codebaseChat, { capabilities: CODE_CAPS }).out;
+    expect(allTools(codebase)).not.toContain('runTransagent');
+    expect(names(codebase)).not.toContain('transagent-tools');
+    expect(turnOperationPresent(codebaseChat, { parentThreadId: null, capabilities: CODE_CAPS }, 'spawn_child_turn')).toBe(false);
   });
 
-  it('[section:3f5ej79s] in a workflow sub-thread the gate takes only transagent and runs away, in every value', () => {
-    expect([...WORKFLOW_STEP_WITHHELD_CLASSES].sort()).toEqual(['runs', 'transagent']);
-    const chat = CONTEXT_TYPE_REGISTRY.chat;
-    expect(turnOperationClasses(chat).has('transagent')).toBe(true);
-    expect(turnOperationClasses(chat).has('runs')).toBe(true);
-    const classes = turnOperationClasses(chat, { workflowStep: true });
-    expect(classes.has('transagent')).toBe(false);
-    expect(classes.has('runs')).toBe(false);
-    expect(classes.has('peer')).toBe(true);
-    expect([...classes].sort()).toEqual(['brief', 'peer', 'plan', 'read', 'write']);
+  it('[section:01ytpznn] [section:m21ctxreg] 3.6-04: a host tool with a briefs:write record is in a value whose self passes briefs:write', () => {
+    const BRIEF_TOOLS = ['list_briefs', 'get_brief', 'update_brief', 'list_brief_versions', 'get_brief_version'];
+    // The write tool takes briefs:write from the record its `internal` rendering names.
+    const record = CATALOG.get('update_brief');
+    expect([record?.przedmiot, record?.dzialanie]).toEqual(['briefs', 'write']);
+    expect(record?.renderings?.internal).toContain('brief-tools.update_brief');
+    expect(turnToolCell({ name: 'update_brief' }, { server: 'brief-tools' })).toMatchObject({
+      przedmiot: 'briefs',
+      dzialanie: 'write',
+    });
+
+    // codebase_chat of a Codebase project passes briefs:write: brief-tools carries its five tools, the write one included.
+    expect(codebaseChat.cells.self).toContain('briefs:write');
+    const codebase = assemble(codebaseChat, { capabilities: CODE_CAPS }).out;
+    expect(tools(codebase, 'brief-tools')).toEqual(BRIEF_TOOLS);
+    expect(turnOperationPresent(codebaseChat, { parentThreadId: null, capabilities: CODE_CAPS }, 'update_brief')).toBe(true);
+    // mark_brief_implemented (briefs:write too) is not a brief-tools position: codebase_chat's except leaves it out.
+    const withImpl = assemble(codebaseChat, {
+      capabilities: CODE_CAPS,
+      extra: [['implementation-tools', ['mark_brief_implemented']]],
+    }).out;
+    expect(allTools(withImpl)).not.toContain('mark_brief_implemented');
+
+    // code_reader passes no briefs:write (nor briefs:read): no brief tool, no brief-tools server.
+    expect(rowSelfHas(codeReader, 'briefs:write')).toBe(false);
+    const reader = assemble(codeReader, { capabilities: CODE_CAPS }).out;
+    expect(names(reader)).not.toContain('brief-tools');
+    for (const t of BRIEF_TOOLS) expect(allTools(reader)).not.toContain(t);
+    expect(turnOperationPresent(codeReader, { parentThreadId: null, capabilities: CODE_CAPS }, 'update_brief')).toBe(false);
+
+    // brief_implementation passes briefs:write: mark_brief_implemented of implementation-tools is in its turn.
+    const impl = CONTEXT_TYPE_REGISTRY.brief_implementation;
+    expect(impl.cells.self).toContain('briefs:write');
+    const implOut = assemble(impl, {
+      capabilities: CODE_CAPS,
+      parentThreadId: 'run',
+      workflowStep: true,
+      extra: [['implementation-tools', ['mark_brief_implemented']]],
+    }).out;
+    expect(tools(implOut, 'implementation-tools')).toEqual(['mark_brief_implemented']);
+
+    // The consultation turn keeps briefs:write: the brief write tool stays in a peer turn of codebase_chat.
+    const peer = assemble(codebaseChat, { capabilities: CODE_CAPS, peerTurn: true }).out;
+    expect(tools(peer, 'brief-tools')).toEqual(BRIEF_TOOLS);
+    expect(turnOperationPresent(codebaseChat, { parentThreadId: null, capabilities: CODE_CAPS, peerTurn: true }, 'update_brief')).toBe(true);
+
+    // A Codebase project without `briefs` (level 1): the cell fails presence, brief-tools is not mounted.
+    const noBriefs = assemble(codebaseChat, { capabilities: projectCapabilitySet(['sources', 'commands']) }).out;
+    expect(names(noBriefs)).not.toContain('brief-tools');
+  });
+
+  it('[section:n9aokqj2] [section:v11xnvt3] 3.6-06: a host tool whose cell fails presence in the project (level 1) or in the row (level 4) is not in the turn', () => {
+    // Level 1: a Codebase project has no `pages`/`plans`, so plan-tools has nothing left.
+    expect(names(assemble(codebaseChat, { capabilities: CODE_CAPS }).out)).not.toContain('plan-tools');
+    // Level 4: pages_reader passes no entities:write.
+    expect(tools(assemble(pagesReader).out, 'reference-tools')).toEqual(['list_tags']);
+  });
+
+  it('[section:n9aokqj2] [section:v11xnvt3] 3.6-06 level 1: plan tools are absent in a project without plans', () => {
+    const cells = hostOperationCells();
+    expect(cells.get_plan).toMatchObject({ przedmiot: 'plans', dzialanie: 'read' });
+    expect(cells.update_plan).toMatchObject({ przedmiot: 'plans', dzialanie: 'write' });
+    // The same chat row passes plans:read and plans:write: with `plans` the server carries both tools.
+    expect(tools(assemble(chat).out, 'plan-tools')).toEqual(['get_plan', 'update_plan']);
+    expect(turnOperationPresent(chat, { parentThreadId: null, capabilities: SPEC_CAPS }, 'update_plan')).toBe(true);
+    // A Specification project without `plans`: the project lacks the subject, no plan tool, no plan-tools server.
+    const noPlansCaps = projectCapabilitySet(['pages', 'entities', 'patches']);
+    const out = assemble(chat, { capabilities: noPlansCaps }).out;
+    expect(names(out)).not.toContain('plan-tools');
+    for (const t of ['get_plan', 'update_plan', 'list_plans']) expect(allTools(out), t).not.toContain(t);
+    for (const op of ['get_plan', 'update_plan']) {
+      expect(turnOperationPresent(chat, { parentThreadId: null, capabilities: noPlansCaps }, op), op).toBe(false);
+    }
+    // The rest of the turn is untouched: the level-1 cut is per subject.
+    expect(tools(out, 'reference-tools')).toEqual(['list_tags', 'create_tag']);
+  });
+
+  it('[section:n9aokqj2] [section:v11xnvt3] 3.6-06 level 1: sources tools are absent in a project without sources', () => {
+    expect(hostOperationCells().get_code_file).toMatchObject({ przedmiot: 'sources', dzialanie: 'read' });
+    // code_reader passes sources:read: with `sources` the code read is in the turn.
+    expect(tools(assemble(codeReader, { capabilities: CODE_CAPS }).out, 'code-tools')).toContain('get_code_file');
+    expect(turnOperationPresent(codeReader, { parentThreadId: null, capabilities: CODE_CAPS }, 'get_code_file')).toBe(true);
+    // The same row in a project without `sources`: the subject is missing, the sources tool is not in the turn.
+    const noSourcesCaps = projectCapabilitySet(['briefs', 'commands']);
+    const out = assemble(codeReader, { capabilities: noSourcesCaps }).out;
+    expect(allTools(out)).not.toContain('get_code_file');
+    expect(turnOperationPresent(codeReader, { parentThreadId: null, capabilities: noSourcesCaps }, 'get_code_file')).toBe(false);
+    // A Specification project has no `sources` either: no sources tool in its chat turn.
+    expect(allTools(assemble(chat).out)).not.toContain('get_code_file');
+    expect(turnOperationPresent(chat, { parentThreadId: null, capabilities: SPEC_CAPS }, 'get_code_file')).toBe(false);
+  });
+
+  it('[section:n9aokqj2] [section:v11xnvt3] 3.6-06 level 4: a write tool is absent in code_reader though the project has its subject', () => {
+    // Every subject the write tools need is in the project: only the row decides.
+    const allCaps = projectCapabilitySet(['pages', 'entities', 'plans', 'patches', 'sources', 'briefs', 'commands']);
+    const WRITES = ['update_brief', 'update_plan', 'update_skill_file', 'create_tag'] as const;
+    const cells = hostOperationCells();
+    for (const op of WRITES) expect(cells[op]?.dzialanie, op).toBe('write');
+    // codebase_chat passes briefs:write and skills:write in the same project: those writes are there.
+    const codebase = allTools(assemble(codebaseChat, { capabilities: allCaps }).out);
+    expect(codebase).toEqual(expect.arrayContaining(['update_brief', 'update_skill_file']));
+    // code_reader's self is only sources:read: no write tool passes the row.
+    expect(codeReader.cells.self.some((c) => c.endsWith(':write'))).toBe(false);
+    const out = assemble(codeReader, { capabilities: allCaps }).out;
+    for (const op of WRITES) {
+      expect(allTools(out), op).not.toContain(op);
+      expect(turnOperationPresent(codeReader, { parentThreadId: null, capabilities: allCaps }, op), op).toBe(false);
+    }
+    expect(names(out)).not.toContain('brief-tools');
+    expect(names(out)).not.toContain('plan-tools');
+    expect(names(out)).not.toContain('spec-skill-tools');
+    // Whatever stays is a read.
+    for (const entry of out) {
+      for (const t of entry.server.tools ?? []) expect(cells[t.name]?.dzialanie, `${entry.name}.${t.name}`).toBe('read');
+    }
+  });
+
+  it('3.6-07: a server left with no tool after the filter is not mounted', () => {
+    const out = assemble(pagesReader, { extra: [['writes-only', ['create_tag']]] }).out;
+    expect(names(out)).not.toContain('writes-only');
+    expect(names(out)).not.toContain('spec-skill-tools');
+  });
+
+  it('[section:xrpcvap9] [section:hdkx97wq] [section:sf7rtxwi] 3.6-08: spec-skill-tools is mounted where the row passes skills:write, outside a peer turn', () => {
+    // The package write takes skills:write from its record (M52 hdkx97wq): the cell alone decides the mount.
+    expect(hostOperationCells().update_skill_file).toMatchObject({ przedmiot: 'skills', dzialanie: 'write' });
+
+    // chat passes skills:write through *:write: the server is mounted with its write tool.
+    expect(chat.cells.self).toContain('*:write');
+    expect(tools(assemble(chat).out, 'spec-skill-tools')).toEqual(['update_skill_file']);
+    expect(turnOperationPresent(chat, { parentThreadId: null, capabilities: SPEC_CAPS }, 'update_skill_file')).toBe(true);
+
+    // codebase_chat names skills:write explicitly: mounted in a Codebase project too.
+    expect(codebaseChat.cells.self).toContain('skills:write');
+    expect(tools(assemble(codebaseChat, { capabilities: CODE_CAPS }).out, 'spec-skill-tools')).toEqual(['update_skill_file']);
+    expect(turnOperationPresent(codebaseChat, { parentThreadId: null, capabilities: CODE_CAPS }, 'update_skill_file')).toBe(true);
+
+    // pages_reader passes no skills:write: the server is left with no tool and is not mounted.
+    expect(rowSelfHas(pagesReader, 'skills:write') || rowSelfHas(pagesReader, '*:write')).toBe(false);
+    expect(names(assemble(pagesReader).out)).not.toContain('spec-skill-tools');
+
+    // The consultation-turn modifier keeps only *:read, plans:write, briefs:write (M44 sf7rtxwi): skills:write goes,
+    // whatever the row passes — in chat (via *:write) and in codebase_chat (named), where briefs:write stays.
+    const chatPeer = assemble(chat, { peerTurn: true }).out;
+    expect(names(chatPeer)).not.toContain('spec-skill-tools');
+    expect(allTools(chatPeer)).not.toContain('update_skill_file');
+    expect(tools(chatPeer, 'plan-tools')).toEqual(['get_plan', 'update_plan']);
+    expect(turnOperationPresent(chat, { parentThreadId: null, capabilities: SPEC_CAPS, peerTurn: true }, 'update_skill_file')).toBe(false);
+    const codebasePeer = assemble(codebaseChat, { capabilities: CODE_CAPS, peerTurn: true }).out;
+    expect(names(codebasePeer)).not.toContain('spec-skill-tools');
+    expect(allTools(codebasePeer)).toContain('update_brief');
+    expect(turnOperationPresent(codebaseChat, { parentThreadId: null, capabilities: CODE_CAPS, peerTurn: true }, 'update_skill_file')).toBe(false);
+
+    // The skill read (skills:read, a base cell) stays in a peer turn: only the write is cut.
+    expect(names(chatPeer)).toContain('skill-tools');
+    expect(names(codebasePeer)).toContain('skill-tools');
+  });
+
+  it('[section:7q3ny9bb] the base cells: skill-tools and workspace-tools are in every value', () => {
     for (const row of CONTEXT_TYPE_ROWS) {
-      const withPin = turnOperationClasses(row, { workflowStep: true });
-      const without = new Set([...turnOperationClasses(row)].filter((c) => c !== 'transagent' && c !== 'runs'));
-      expect([...withPin].sort(), row.value).toEqual([...without].sort());
+      const out = assemble(row, { capabilities: undefined }).out;
+      expect(names(out), row.value).toEqual(expect.arrayContaining(['skill-tools', 'workspace-tools']));
+    }
+  });
+
+  it('[section:7q3ny9bb] code-tools mounts through sources:read, or releases:read toward others, only with sources', () => {
+    expect(tools(assemble(codeReader, { capabilities: CODE_CAPS }).out, 'code-tools')).toEqual([
+      'get_code_file',
+      'spec_project_release_diff',
+    ]);
+    // Without `sources` no sources:read tool passes (the factory itself exists only with `sources`).
+    expect(tools(assemble(chat).out, 'code-tools') ?? []).not.toContain('get_code_file');
+  });
+
+  it('[section:7q3ny9bb] the host server wins a name collision: its pool factory is never built', () => {
+    const { out, built } = assemble(chat, { extra: [['plan-tools', ['list_tags']]] });
+    expect(out.filter((e) => e.name === 'plan-tools')).toHaveLength(1);
+    expect(tools(out, 'plan-tools')).toEqual(['get_plan', 'update_plan']);
+    expect(built).not.toContain('plan-tools');
+  });
+
+  it('[section:3f5ej79s] no row has remote-runs:dispatch: no turn has run_remote, nor its companion get_run', () => {
+    for (const row of CONTEXT_TYPE_ROWS) {
+      const all = allTools(assemble(row, { capabilities: undefined }).out);
+      expect(all, row.value).not.toContain('run_remote');
+      expect(all, row.value).not.toContain('get_run');
     }
   });
 });
 
-/**
- * 2.1.176 (M66 `8icfbtzp`): `workflow-tools` comes from the pin, not from the row —
- * mounted in every value of the registry in a thread with `workflow_step_pin`, a
- * value whose row names no such server (`pages_reader`) included; its tools pass
- * the gate of a read-only row.
- */
-describe('workflow-tools from the pin, in every value (M66 2.1.176)', () => {
-  const engine = { 'workflow-tools': () => server('workflow-tools', ['get_my_step', 'validate_result', 'submit_result', 'get_run_input', 'get_run_overview', 'get_run_diff']) };
+describe('3.6-07 — a server left with no tool after the cell filter is not mounted (M44 7q3ny9bb, M43 p3th8bt4)', () => {
+  /** Every tool the catalog renders on `srv` in the `internal` channel: the server's real tool set. */
+  const renderedOn = (srv: string): string[] => [
+    ...new Set(
+      CATALOG.list().flatMap((op) =>
+        (op.renderings?.internal ?? []).filter((r) => r.startsWith(`${srv}.`)).map((r) => r.slice(srv.length + 1)),
+      ),
+    ),
+  ];
+  const RUN_TOOLS = renderedOn('run-tools');
+  const DISPATCH_TOOLS = renderedOn('dispatch-tools');
+  const CODE_TOOLS = renderedOn('code-tools');
 
-  it('[ac:ac-podwatek-workflow-wartosci-pages-read] a pages_reader workflow sub-thread has the submit_result tool', () => {
-    const row = CONTEXT_TYPE_REGISTRY.pages_reader;
-    expect(row.servers).not.toContain('workflow-tools');
-    const out = assemble(row, { parent: 'run-thread', workflowStep: true, handlers: engine }).out;
-    expect(tools(out, 'workflow-tools')).toEqual(['get_my_step', 'validate_result', 'submit_result', 'get_run_input', 'get_run_overview', 'get_run_diff']);
-    // Without the pin (a consultation, a conversation) it is not mounted.
-    expect(names(assemble(row, { handlers: engine }).out)).not.toContain('workflow-tools');
+  /** The turn shapes a shipped value runs in: top-level, plan mode, peer, delegated, workflow sub-thread. */
+  const TURNS: ReadonlyArray<readonly [string, Partial<TurnMountContext>]> = [
+    ['top-level', {}],
+    ['plan mode', { planMode: true }],
+    ['peer turn', { peerTurn: true }],
+    ['delegated', { delegatedBy: 'ws/p0/t1' }],
+    ['workflow sub-thread', { parentThreadId: 'run', workflowStep: true }],
+  ];
+
+  it('[section:7q3ny9bb] [section:p3th8bt4] the fixtures carry the servers\' real tool sets', () => {
+    expect([...RUN_TOOLS].sort()).toEqual(['cancel_run', 'get_run', 'run_remote']);
+    expect([...DISPATCH_TOOLS].sort()).toEqual(['get_run_overview', 'run_workflow', 'stop_workflow']);
+    expect(CODE_TOOLS).toEqual(expect.arrayContaining(['get_code_file', 'spec_project_release_diff']));
   });
 
-  it('[section:8icfbtzp] every value of the registry mounts workflow-tools with the pin, and only with it', () => {
+  it('[section:7q3ny9bb] run-tools and dispatch-tools are mounted in no shipped value, in no turn shape', () => {
     for (const row of CONTEXT_TYPE_ROWS) {
-      expect(turnServerNames(row, { parentThreadId: 'p', workflowStep: true }).has('workflow-tools'), row.value).toBe(true);
-      expect(turnServerNames(row, { parentThreadId: null }).has('workflow-tools'), row.value).toBe(false);
+      for (const [shape, turn] of TURNS) {
+        const out = assemble(row, {
+          capabilities: undefined,
+          ...turn,
+          handlers: { 'run-tools': RUN_TOOLS },
+          extra: [['dispatch-tools', DISPATCH_TOOLS]],
+        }).out;
+        expect(names(out), `${row.value} / ${shape}`).not.toContain('run-tools');
+        expect(names(out), `${row.value} / ${shape}`).not.toContain('dispatch-tools');
+        for (const t of [...RUN_TOOLS, 'run_workflow', 'stop_workflow']) {
+          expect(allTools(out), `${row.value} / ${shape}: ${t}`).not.toContain(t);
+        }
+      }
     }
+  });
+
+  it('[section:7q3ny9bb] code-tools is not mounted in a project without sources, in any shipped value', () => {
+    const SOURCES_READS = CODE_TOOLS.filter((t) => hostOperationCells()[t]?.przedmiot === 'sources');
+    expect(SOURCES_READS).toContain('get_code_file');
+    const withoutSources = [
+      SPEC_CAPS,
+      projectCapabilitySet(['pages', 'entities', 'plans', 'patches', 'briefs', 'commands']),
+    ];
+    for (const capabilities of withoutSources) {
+      expect(capabilities.has('sources')).toBe(false);
+      for (const row of CONTEXT_TYPE_ROWS) {
+        for (const [shape, turn] of TURNS) {
+          // As the project wires it: without `sources` the code-tools builder returns null (M62 `hi30kf0r`).
+          const out = assemble(row, { capabilities, ...turn, handlers: { 'code-tools': null } }).out;
+          expect(names(out), `${row.value} / ${shape}`).not.toContain('code-tools');
+          // And a built server keeps none of its sources reads there: the cell fails level 1.
+          const built = assemble(row, { capabilities, ...turn, handlers: { 'code-tools': SOURCES_READS } }).out;
+          expect(names(built), `${row.value} / ${shape}: sources reads only`).not.toContain('code-tools');
+        }
+      }
+    }
+    // The contrast: with `sources` the same server mounts in code_reader.
+    const reader = assemble(codeReader, { capabilities: CODE_CAPS, handlers: { 'code-tools': CODE_TOOLS } }).out;
+    expect(names(reader)).toContain('code-tools');
+  });
+
+  it('[section:7q3ny9bb] a plugin server with only write tools is not mounted in pages_reader', () => {
+    const extra: TurnOpts['extra'] = [['notes-tools', [['notes_create', 'write'], 'notes_update']]];
+    for (const [shape, turn] of TURNS) {
+      const out = assemble(pagesReader, { ...turn, extra, plugin: ['notes-tools'] }).out;
+      expect(names(out), shape).not.toContain('notes-tools');
+      expect(allTools(out), shape).not.toContain('notes_create');
+    }
+    // The contrast: a value passing entities:write mounts it whole.
+    expect(tools(assemble(chat, { extra, plugin: ['notes-tools'] }).out, 'notes-tools')).toEqual(['notes_create', 'notes_update']);
+  });
+
+  it('[section:p3th8bt4] a server emptied by the filter leaves no entry: the prompt inventory reads the same result', () => {
+    // `<tooling>` is built from the entries the assembly returns: an emptied server has no entry, so no line.
+    const out = assemble(pagesReader, { extra: [['notes-tools', ['notes_update']], ['writes-only', ['create_tag']]], plugin: ['notes-tools'] }).out;
+    for (const entry of out) expect((entry.server.tools ?? []).length, entry.name).toBeGreaterThan(0);
+    expect(names(out)).not.toContain('notes-tools');
+    expect(names(out)).not.toContain('writes-only');
+  });
+});
+
+describe('plugin tools — the cell entities:<action> from mcpTool operationClass (brief §3.2)', () => {
+  /** One plugin tool built by the facade's `mcpTool`, as a plugin registers it. */
+  const pluginTool = (name: string, annotations?: { readOnlyHint?: boolean }, operationClass?: McpToolOperationClass) =>
+    createMcpServer({
+      name: 'notes-tools',
+      tools: [
+        mcpTool(name, `${name} fixture`, {}, async () => ({ content: [{ type: 'text' as const, text: name }] }), annotations, operationClass),
+      ],
+    }).tools[0]!;
+
+  it('[section:sxzegart] an undeclared plugin tool is entities:write', () => {
+    expect(turnToolCell(pluginTool('notes_list'), { server: 'notes-tools', plugin: true })).toEqual({
+      przedmiot: 'entities',
+      dzialanie: 'write',
+    });
+  });
+
+  it('[section:sxzegart] a base-envelope declaration \'read\' is entities:read', () => {
+    expect(turnToolCell(pluginTool('notes_list', undefined, 'read'), { server: 'notes-tools', plugin: true })).toEqual({
+      przedmiot: 'entities',
+      dzialanie: 'read',
+    });
+    expect(pluginToolCell({ operationClass: 'write' })).toEqual({ przedmiot: 'entities', dzialanie: 'write' });
+  });
+
+  it('[section:h5dn8blq] an overlay envelope\'s declaration \'read\' is entities:write (consent does not make it honoured)', () => {
+    expect(
+      turnToolCell(pluginTool('notes_list', undefined, 'read'), { server: 'notes-tools', plugin: true, overlay: true }),
+    ).toEqual({ przedmiot: 'entities', dzialanie: 'write' });
+  });
+
+  it('[section:yyq2ywp9] readOnlyHint alone is not gate input: entities:write', () => {
+    const tool = pluginTool('notes_list', { readOnlyHint: true });
+    expect(tool.annotations?.readOnlyHint).toBe(true);
+    expect(turnToolCell(tool, { server: 'notes-tools', plugin: true })).toEqual({ przedmiot: 'entities', dzialanie: 'write' });
+    // … and the turn does not get it where entities:write does not pass.
+    const out = assembleTurnMcpServers({
+      row: pagesReader,
+      turn: { parentThreadId: null, capabilities: SPEC_CAPS, others: OTHERS, projectId: 'p1' },
+      buildPool: (include) =>
+        include('notes-tools')
+          ? [{ name: 'notes-tools', server: createMcpServer({ name: 'notes-tools', tools: [
+              mcpTool('notes_list', 'fixture', {}, async () => ({ content: [] }), { readOnlyHint: true }),
+            ] }) as unknown as McpServerFactory }]
+          : [],
+      handlerServers: {},
+      pluginServerNames: new Set(['notes-tools']),
+      overlayServerNames: new Set(),
+    });
+    expect(names(out)).not.toContain('notes-tools');
+  });
+
+  it('[section:sxzegart] a plugin never declares dispatch: mcpTool refuses it, and any other value gives entities:write', () => {
+    expect(() => pluginTool('notes_run', undefined, 'dispatch' as unknown as McpToolOperationClass)).toThrow(TypeError);
+    expect(pluginToolCell({ operationClass: 'dispatch' })).toEqual({ przedmiot: 'entities', dzialanie: 'write' });
+  });
+
+  it('[section:7q3ny9bb] the globally registered reference-tools and release-tools are host tools: cells from their records', () => {
+    const cells = hostOperationCells();
+    expect(turnToolCell({ name: 'create_tag' }, { server: 'reference-tools' })).toEqual({
+      przedmiot: cells.create_tag!.przedmiot,
+      dzialanie: cells.create_tag!.dzialanie,
+    });
+    expect(turnToolCell({ name: 'release_list' }, { server: 'release-tools' })).toEqual({
+      przedmiot: cells.release_list!.przedmiot,
+      dzialanie: cells.release_list!.dzialanie,
+    });
+    expect(cells.release_list!.przedmiot).not.toBe('entities');
+  });
+
+  it('3.6-11: pages_reader — a plugin tool without operationClass, an overlay read declaration, a non-${type}-tools server without one are unavailable', () => {
+    const out = assemble(pagesReader, {
+      extra: [
+        ['notes-tools', ['notes_list']],
+        ['overlay-tools', [['notes_peek', 'read']]],
+        ['custom-surface', ['notes_list']],
+      ],
+      plugin: ['notes-tools', 'custom-surface'],
+      overlay: ['overlay-tools'],
+    }).out;
+    expect(names(out)).not.toContain('notes-tools');
+    expect(names(out)).not.toContain('overlay-tools');
+    expect(names(out)).not.toContain('custom-surface');
+  });
+
+  it('3.6-11: a base-envelope plugin tool declaring read is available (entities:read)', () => {
+    const out = assemble(pagesReader, { extra: [['notes-tools', [['notes_list', 'read'], 'notes_write']]], plugin: ['notes-tools'] }).out;
+    expect(tools(out, 'notes-tools')).toEqual(['notes_list']);
+    expect(tools(assemble(chat, { extra: [['notes-tools', ['notes_write']]], plugin: ['notes-tools'] }).out, 'notes-tools')).toEqual([
+      'notes_write',
+    ]);
+  });
+});
+
+describe('step 2 — the row\'s except', () => {
+  it('3.6-05: a tool whose operation is in the row\'s except is not in the turn, though its cell fits self', () => {
+    // chat passes *:read and *:write, yet leaves get_patch / mark_patch_applied out.
+    expect(names(assemble(chat).out)).not.toContain('patch-tools');
+    expect(names(assemble(CONTEXT_TYPE_REGISTRY.patch).out)).toContain('patch-tools');
+    // brief_implementation passes briefs:write, yet leaves update_brief out.
+    expect(turnOperationPresent(CONTEXT_TYPE_REGISTRY.brief_implementation, { parentThreadId: null, capabilities: CODE_CAPS }, 'update_brief')).toBe(false);
+    expect(turnOperationPresent(CONTEXT_TYPE_REGISTRY.brief_implementation, { parentThreadId: null, capabilities: CODE_CAPS }, 'mark_brief_implemented')).toBe(true);
   });
 
   /**
-   * 2.1.198 (M66 `vk0kul02`, `8icfbtzp`): `get_run_overview` and `get_run_diff`
-   * resolve to their catalog rows of class `read`; every row admits `read` and
-   * the sub-thread withholds only `transagent` and `runs`, so both tools stay —
-   * also in the narrowest rows, `code_reader` and `brief_implementation`.
+   * The shipped excepts (M44 `3f5ej79s`: the row lets a tool through when its
+   * cell fits `self` / `others` AND its operation is not in `except`). Each case
+   * names the row, the turn it runs in, the excepted operations with the server
+   * that renders them; the server's other tools of the same turn must stay.
    */
-  it('[ac:ac-m66-podwatek-workflow-ma-get-run-overview] a workflow sub-thread of every registry value has get_run_overview and get_run_diff of workflow-tools', () => {
-    for (const tool of ['get_run_overview', 'get_run_diff']) {
-      expect(resolveHostToolRecord(tool, { server: 'workflow-tools' })?.opClass, tool).toBe('read');
-    }
-    const values = CONTEXT_TYPE_ROWS.map((r) => r.value);
-    expect(values).toEqual(expect.arrayContaining(['code_reader', 'brief_implementation']));
-    for (const row of CONTEXT_TYPE_ROWS) {
-      const out = assemble(row, { parent: 'run-thread', workflowStep: true, handlers: engine }).out;
-      expect(tools(out, 'workflow-tools'), row.value).toEqual(expect.arrayContaining(['get_run_overview', 'get_run_diff']));
-    }
+  const IMPL_TOOLS = ['list_commands', 'mark_brief_implemented', 'get_dependencies'] as const;
+  const EXCEPT_CASES: ReadonlyArray<{
+    row: ContextTypeRow;
+    opts: TurnOpts;
+    excepted: readonly string[];
+    server: string;
+  }> = [
+    { row: chat, opts: {}, excepted: ['get_patch', 'mark_patch_applied'], server: 'patch-tools' },
+    { row: pagesReader, opts: {}, excepted: ['get_patch'], server: 'patch-tools' },
+    {
+      row: codebaseChat,
+      opts: { capabilities: CODE_CAPS, extra: [['implementation-tools', [...IMPL_TOOLS]]] },
+      excepted: ['list_commands', 'mark_brief_implemented', 'get_dependencies'],
+      server: 'implementation-tools',
+    },
+    {
+      row: CONTEXT_TYPE_REGISTRY.brief_implementation,
+      opts: { capabilities: CODE_CAPS, parentThreadId: 'run', workflowStep: true },
+      excepted: ['update_brief'],
+      server: 'brief-tools',
+    },
+    {
+      row: codeReader,
+      opts: { capabilities: CODE_CAPS, parentThreadId: 'run', workflowStep: true, extra: [['implementation-tools', [...IMPL_TOOLS]]] },
+      excepted: ['get_dependencies'],
+      server: 'implementation-tools',
+    },
+  ];
+
+  for (const c of EXCEPT_CASES) {
+    it(`[section:3f5ej79s] 3.6-05: ${c.row.value} leaves ${c.excepted.join(' / ')} out by except, though the cell fits`, () => {
+      // The row ships exactly these operations in its except, each with a reason.
+      const exceptOps = c.row.cells.except.map((e) => e.operation);
+      expect([...exceptOps].sort(), c.row.value).toEqual([...c.excepted].sort());
+      for (const e of c.row.cells.except) expect(e.reason.trim(), e.operation).not.toBe('');
+
+      // The turn as `assemble` builds it (the fixture's `extra` is no context field and is ignored).
+      const turn: TurnMountContext = { parentThreadId: null, capabilities: SPEC_CAPS, others: OTHERS, projectId: 'p1', ...c.opts };
+      // The same row without its except: every excepted tool passes presence — its cell fits.
+      const noExcept: ContextTypeRow = { ...c.row, cells: { ...c.row.cells, except: [] } };
+      const open = assemble(noExcept, c.opts).out;
+      for (const op of c.excepted) {
+        expect(hostOperationCells()[op], op).toBeDefined();
+        expect(turnOperationPresent(noExcept, turn, op), `${c.row.value} without except: ${op}`).toBe(true);
+        expect(tools(open, c.server), `${c.row.value} without except: ${op}`).toContain(op);
+      }
+
+      // The shipped row: the excepted tools are not in the turn, the rest of the server is.
+      const kept = (tools(open, c.server) ?? []).filter((t) => !c.excepted.includes(t));
+      const out = assemble(c.row, c.opts).out;
+      for (const op of c.excepted) {
+        expect(turnOperationPresent(c.row, turn, op), `${c.row.value}: ${op}`).toBe(false);
+        expect(allTools(out), `${c.row.value}: ${op}`).not.toContain(op);
+      }
+      if (kept.length === 0) expect(names(out), c.row.value).not.toContain(c.server);
+      else expect(tools(out, c.server), c.row.value).toEqual(kept);
+    });
+  }
+});
+
+describe('step 3 — the turn modifiers (M44 sf7rtxwi)', () => {
+  it('plan mode keeps *:read, plans:write, consultations:dispatch, threads:dispatch', () => {
+    const out = assemble(chat, { planMode: true }).out;
+    expect(tools(out, 'reference-tools')).toEqual(['list_tags']);
+    expect(tools(out, 'plan-tools')).toEqual(['get_plan', 'update_plan']);
+    expect(tools(out, 'c4s-tools')).toEqual(['ask']);
+    expect(allTools(out)).toContain('runTransagent');
+    expect(names(out)).not.toContain('spec-skill-tools');
   });
 
-  /**
-   * 2.2.10 (M43 `p3th8bt4`, M44 `7q3ny9bb`, M66 `8icfbtzp`): every host
-   * `mcp-tool` record is pointed at by a `spec-operation` record, with no
-   * exception — the engine's tools, mounted from the pin outside the cells,
-   * included: a different mount condition changes the server, not the
-   * existence of the operation record. Each tool of `workflow-tools` resolves,
-   * in its `internal` channel, to the catalog row whose `internal` renderings
-   * name `workflow-tools.<tool>`; all of class `read`, `submit_result` the one
-   * write (cell `workflow-runs:write`). The record does not decide presence:
-   * the whole set is still mounted in every value of the registry, also in
-   * one whose row has no cell of workflow runs.
-   */
-  it('[ac:ac-kazdy-rekord-mcp-tool-hosta-jest-wska] every tool of workflow-tools resolves to a catalog row that renders it, and the pin still mounts the whole set in every value', () => {
-    expect(WORKFLOW_TOOLS).toHaveLength(6);
-    for (const tool of WORKFLOW_TOOLS) {
-      const record = resolveHostToolRecord(tool, { server: WORKFLOW_TOOLS_SERVER, channel: 'internal' });
-      expect(record, tool).toBeDefined();
-      expect(record!.renderings?.internal, tool).toContain(`${WORKFLOW_TOOLS_SERVER}.${tool}`);
-      expect(record!.opClass, tool).toBe(tool === 'submit_result' ? 'write' : 'read');
+  it('[section:sf7rtxwi] [section:zny60twi] [section:c9fiknse] [section:t6h0l0p3] 3.6-10: a peer turn cuts ask and pages:write, keeps plans:write, and briefs:write in codebase_chat', () => {
+    const cells = hostOperationCells();
+    expect(cells.ask).toMatchObject({ przedmiot: 'consultations', dzialanie: 'dispatch' });
+    expect(cells.update_plan).toMatchObject({ przedmiot: 'plans', dzialanie: 'write' });
+    expect(cells.update_brief).toMatchObject({ przedmiot: 'briefs', dzialanie: 'write' });
+
+    // The control: outside a peer turn the rows pass consultations:dispatch toward others, so ask is in the turn.
+    expect(chat.cells.others).toContain('consultations:dispatch');
+    expect(codebaseChat.cells.others).toContain('consultations:dispatch');
+    expect(tools(assemble(chat).out, 'c4s-tools')).toEqual(['ask']);
+    expect(tools(assemble(codebaseChat, { capabilities: CODE_CAPS }).out, 'c4s-tools')).toEqual(['ask']);
+
+    // In a peer turn the consultation-turn modifier cuts ask although the row has the cell —
+    // the only stop of consultation chaining (M11 zny60twi); c4s-tools keeps no tool and is not mounted.
+    const out = assemble(chat, { peerTurn: true }).out;
+    expect(allTools(out)).not.toContain('ask');
+    expect(names(out)).not.toContain('c4s-tools');
+    expect(turnOperationPresent(chat, { parentThreadId: null, capabilities: SPEC_CAPS, peerTurn: true }, 'ask')).toBe(false);
+
+    // plans:write passes the row (chat: *:write) and the modifier keeps it.
+    expect(tools(out, 'plan-tools')).toEqual(['get_plan', 'update_plan']);
+    expect(turnOperationPresent(chat, { parentThreadId: null, capabilities: SPEC_CAPS, peerTurn: true }, 'update_plan')).toBe(true);
+
+    // A pages:write tool is in chat outside a peer turn and cut in it.
+    const pagesWrites = Object.entries(cells)
+      .filter(([, c]) => c?.przedmiot === 'pages' && c?.dzialanie === 'write')
+      .map(([op]) => op)
+      .filter((op) => turnOperationPresent(chat, { parentThreadId: null, capabilities: SPEC_CAPS }, op));
+    expect(pagesWrites.length).toBeGreaterThan(0);
+    for (const op of pagesWrites) {
+      expect(turnOperationPresent(chat, { parentThreadId: null, capabilities: SPEC_CAPS, peerTurn: true }, op), op).toBe(false);
     }
+    // Other writes go with it (entities:write here).
+    expect(allTools(out)).not.toContain('create_tag');
+
+    // In a Codebase project the brief write stays in a codebase_chat peer turn, ask does not.
+    const codebase = assemble(codebaseChat, { capabilities: CODE_CAPS, peerTurn: true }).out;
+    expect(tools(codebase, 'brief-tools')).toEqual(expect.arrayContaining(['update_brief']));
+    expect(turnOperationPresent(codebaseChat, { parentThreadId: null, capabilities: CODE_CAPS, peerTurn: true }, 'update_brief')).toBe(true);
+    expect(allTools(codebase)).not.toContain('ask');
+    expect(names(codebase)).not.toContain('c4s-tools');
+  });
+
+  it('3.6-09: a workflow sub-thread — no runTransagent in chat, ask only where the row passes consultations:dispatch, code_reader only reads', () => {
+    const sub = assemble(chat, { parentThreadId: 'run', workflowStep: true }).out;
+    expect(allTools(sub)).not.toContain('runTransagent');
+    expect(tools(sub, 'c4s-tools')).toEqual(['ask']);
+    const codebase = assemble(codebaseChat, { capabilities: CODE_CAPS, parentThreadId: 'run', workflowStep: true }).out;
+    expect(tools(codebase, 'c4s-tools')).toEqual(['ask']);
+    const reader = assemble(codeReader, { capabilities: CODE_CAPS, parentThreadId: 'run', workflowStep: true }).out;
+    expect(allTools(reader)).not.toContain('ask');
+    const cells = hostOperationCells();
+    for (const entry of reader) {
+      if (entry.name === WORKFLOW_TOOLS_SERVER) continue;
+      for (const t of entry.server.tools ?? []) expect(cells[t.name]?.dzialanie, `${entry.name}.${t.name}`).toBe('read');
+    }
+    // The engine tools of the pin stay mounted, whole, in each of these sub-threads.
+    for (const out of [sub, codebase, reader]) expect(tools(out, WORKFLOW_TOOLS_SERVER)).toEqual([...WORKFLOW_TOOLS]);
+  });
+
+  it('[section:sf7rtxwi] [section:7bo43wak] 3.6-09: a workflow sub-thread of a value passing remote-runs:dispatch has no run_remote (synthetic row)', () => {
+    // No shipped row has remote-runs:dispatch (M55 7bo43wak): a synthetic one stands in for it.
+    const remote: ContextTypeRow = {
+      ...chat,
+      value: 'remote_fixture',
+      cells: { ...chat.cells, self: [...chat.cells.self, 'remote-runs:dispatch'] } as ContextTypeRow['cells'],
+    };
+    // The control: at top level the row's cell passes — run_remote, cancel_run and the companion get_run are in the turn.
+    const top = assemble(remote, { capabilities: undefined }).out;
+    expect(tools(top, 'run-tools')).toEqual(['run_remote', 'get_run', 'cancel_run']);
+    // The workflow sub-thread modifier subtracts remote-runs:dispatch; the companion goes with it, and run-tools is not mounted.
+    const sub = assemble(remote, { capabilities: undefined, parentThreadId: 'run', workflowStep: true }).out;
+    expect(allTools(sub)).not.toContain('run_remote');
+    expect(allTools(sub)).not.toContain('cancel_run');
+    expect(allTools(sub)).not.toContain('get_run');
+    expect(names(sub)).not.toContain('run-tools');
+    // The engine tools of the pin stay.
+    expect(tools(sub, WORKFLOW_TOOLS_SERVER)).toEqual([...WORKFLOW_TOOLS]);
+  });
+
+  it('a delegated thread subtracts the dispatch cells in every turn', () => {
+    expect(allTools(assemble(chat, { delegatedBy: 'ws/p0/t1' }).out)).not.toContain('runTransagent');
+    expect(turnOperationPresent(chat, { parentThreadId: null, capabilities: SPEC_CAPS, delegatedBy: 'ws/p0/t1' }, 'spawn_child_turn')).toBe(false);
+  });
+});
+
+describe('step 4 — companion operations follow their dispatch', () => {
+  it('list_plans / list_patches stay with runTransagent in plan mode, and go with it in a delegated thread', () => {
+    expect(tools(assemble(chat, { planMode: true }).out, 'transagent-tools')).toEqual(['runTransagent', 'list_plans', 'list_patches']);
+    expect(names(assemble(chat, { delegatedBy: 'ws/p0/t1' }).out)).not.toContain('transagent-tools');
+    // A row without threads:dispatch has no companion either.
+    expect(names(assemble(pagesReader).out)).not.toContain('transagent-tools');
+  });
+});
+
+describe('step 5 — the engine tools of the pin (M44 7q3ny9bb, M66 8icfbtzp)', () => {
+  it('[section:7q3ny9bb] workflow-tools is mounted with the pin in every value, whole, outside the cells', () => {
+    expect([...PIN_MOUNTED_SERVERS]).toEqual([WORKFLOW_TOOLS_SERVER]);
     for (const row of CONTEXT_TYPE_ROWS) {
-      const out = assemble(row, { parent: 'run-thread', workflowStep: true, handlers: engine }).out;
+      const out = assemble(row, { capabilities: undefined, parentThreadId: 'run', workflowStep: true }).out;
       expect(tools(out, WORKFLOW_TOOLS_SERVER), row.value).toEqual([...WORKFLOW_TOOLS]);
     }
   });
 
-  /**
-   * 2.2.10 (M44 `7q3ny9bb`, M66 `8icfbtzp`): the pin mounts `workflow-tools`
-   * outside the row's cells — the exemption covers every tool of the server,
-   * though `submit_result` has a record of class `write`. A value whose row
-   * admits no write (`pages_reader`, `code_reader`) and the narrowest
-   * (`brief_implementation`) get the whole set in a workflow sub-thread, and
-   * so does every value of the registry; a write tool of another server is
-   * still cut by the same gate.
-   */
-  it('[section:7q3ny9bb] the pin mounts the whole set outside the cells: pages_reader, code_reader, brief_implementation and every value have submit_result in a workflow sub-thread', () => {
-    expect([...PIN_MOUNTED_SERVERS]).toEqual([WORKFLOW_TOOLS_SERVER]);
-    const all = ['get_my_step', 'validate_result', 'submit_result', 'get_run_input', 'get_run_overview', 'get_run_diff'];
-    for (const value of ['pages_reader', 'code_reader', 'brief_implementation'] as const) {
-      const row = CONTEXT_TYPE_REGISTRY[value];
-      const out = assemble(row, { parent: 'run-thread', workflowStep: true, handlers: engine }).out;
-      expect(tools(out, 'workflow-tools'), value).toEqual(all);
-    }
+  it('[section:7q3ny9bb] without the pin it is not mounted, not even from the pool', () => {
     for (const row of CONTEXT_TYPE_ROWS) {
-      const out = assemble(row, { parent: 'run-thread', workflowStep: true, handlers: engine }).out;
-      expect(tools(out, 'workflow-tools'), row.value).toEqual(expect.arrayContaining(['submit_result']));
+      const { out, built } = assemble(row, { capabilities: undefined, extra: [[WORKFLOW_TOOLS_SERVER, ['get_my_step']]] });
+      expect(names(out), row.value).not.toContain(WORKFLOW_TOOLS_SERVER);
+      expect(built, row.value).not.toContain(WORKFLOW_TOOLS_SERVER);
     }
-    // The exemption is the pin's, not the class's: `pages_reader` admits no `write`,
-    // and a write tool of a gated server is still cut in the same sub-thread.
-    const pagesReader = CONTEXT_TYPE_REGISTRY.pages_reader;
-    expect(turnOperationClasses(pagesReader, { workflowStep: true }).has('write')).toBe(false);
-    const out = assemble(pagesReader, {
-      parent: 'run-thread',
-      workflowStep: true,
-      handlers: { ...engine, 'workspace-tools': () => server('workspace-tools', ['find_references', 'create_tag']) },
-    }).out;
-    expect(tools(out, 'workspace-tools')).toEqual(['find_references']);
-    expect(tools(out, 'workflow-tools')).toEqual(all);
   });
 });
 
-describe('assembleTurnMcpServers — base set ∪ the row\'s Serwery, owner conditions, profile gate (M44 2.1.88)', () => {
-  it('[ac:ac-serwer-skill-tools-jest-zamontowany-w] skill-tools is mounted in every value of the registry', () => {
+/**
+ * 2.2.8 (M36 `0p52z5yk`, brief §6) — the agent channel of an execution flag
+ * follows the row's cells, not the subject: the flag is a write of the
+ * artifact's subject, so its tool is in a turn whose row passes that write
+ * cell and does not except the operation. Checked for every shipped value in
+ * every host project type whose registry carries it.
+ */
+describe('execution-flag tools placed per row cells (M36 0p52z5yk)', () => {
+  /** Every (value, project type) pair the host can run a turn of. */
+  const pairs = HOST_PROJECT_TYPE_ENTRIES.flatMap((entry) => {
+    const caps = projectCapabilitySet(entry.capabilities.subjects);
+    return projectContextTypeRows(caps).map((row) => ({ row, entry, caps }));
+  });
+  const turnFor = (p: (typeof pairs)[number], over: Partial<TurnMountContext> = {}): TurnMountContext => ({
+    parentThreadId: null,
+    capabilities: p.caps,
+    others: p.entry.capabilities.others,
+    projectId: 'p1',
+    ...over,
+  });
+  const VALUES_WITH_PLANS_WRITE = ['chat', 'patch', 'pages_reader'];
+
+  it('the sweep covers every shipped value', () => {
+    expect([...new Set(pairs.map((p) => p.row.value))].sort()).toEqual(CONTEXT_TYPE_ROWS.map((r) => r.value).sort());
+  });
+
+  it('[section:m10opappl] [section:0p52z5yk] mark_plan_applied is in every value with plans:write, in and out of plan mode; no row excepts it', () => {
+    expect(hostOperationCells().mark_plan_applied).toMatchObject({ przedmiot: 'plans', dzialanie: 'write' });
     for (const row of CONTEXT_TYPE_ROWS) {
-      expect(names(assemble(row).out), row.value).toContain('skill-tools');
-      expect(names(assemble(row, { parent: 'p' }).out), `${row.value} child`).toContain('skill-tools');
+      expect(row.cells.except.map((e) => e.operation), row.value).not.toContain('mark_plan_applied');
     }
-  });
-
-  it('[ac:ac-serwer-spec-skill-tools-jest-zamontow] spec-skill-tools is mounted in a thread of a value whose row names it, and in no other — outside a peer turn', () => {
-    // The real server's only tool, `update_skill_file`, is a write-class catalog row.
-    const handlers = { 'spec-skill-tools': () => server('spec-skill-tools', ['update_skill_file']) };
-    for (const row of CONTEXT_TYPE_ROWS) {
-      expect(names(assemble(row, { handlers }).out).includes('spec-skill-tools'), row.value).toBe(row.servers.includes('spec-skill-tools'));
+    for (const p of pairs) {
+      const expected = p.caps.has('plans') && VALUES_WITH_PLANS_WRITE.includes(p.row.value);
+      const label = `${p.row.value}/${p.entry.slug}`;
+      expect(turnOperationPresent(p.row, turnFor(p), 'mark_plan_applied'), label).toBe(expected);
+      expect(turnOperationPresent(p.row, turnFor(p, { planMode: true }), 'mark_plan_applied'), `${label} plan mode`).toBe(expected);
+      // The presence follows the write cell of the subject, not a per-subject switch.
+      expect(turnOperationPresent(p.row, turnFor(p), 'update_plan'), label).toBe(expected);
     }
-    expect(mounted('chat', { handlers })).toContain('spec-skill-tools');
-    expect(mounted('patch', { handlers })).toContain('spec-skill-tools');
-    // A fresh value whose row names it gets it (when its classes admit the write); without the name it does not.
-    const fresh: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, servers: ['spec-skill-tools'] };
-    expect(names(assemble(fresh, { handlers }).out)).toContain('spec-skill-tools');
-    // In a peer turn the same rows do not mount it: the gate leaves it no tool and drops it.
-    for (const ct of ['chat', 'patch'] as const) {
-      expect(mounted(ct, { handlers, peerTurn: true }), `${ct} peer`).not.toContain('spec-skill-tools');
+    // The plan-tools server of a chat turn carries the flag beside the other plan tools.
+    const out = assemble(chat, { handlers: { 'plan-tools': ['get_plan', 'update_plan', 'mark_plan_applied'] } }).out;
+    expect(tools(out, 'plan-tools')).toEqual(['get_plan', 'update_plan', 'mark_plan_applied']);
+  });
+
+  it('[section:m23mcp01] [section:jbcb06l2] [section:0p52z5yk] mark_patch_applied is only in patch; every other value with patches:write excepts it', () => {
+    expect(hostOperationCells().mark_patch_applied).toMatchObject({ przedmiot: 'patches', dzialanie: 'write' });
+    for (const p of pairs) {
+      const label = `${p.row.value}/${p.entry.slug}`;
+      expect(turnOperationPresent(p.row, turnFor(p), 'mark_patch_applied'), label).toBe(p.row.value === 'patch');
+      // A value whose self passes patches:write without the except would have it: the except is what keeps it out.
+      if (p.row.value !== 'patch' && p.caps.has('patches')) {
+        const open: ContextTypeRow = { ...p.row, cells: { ...p.row.cells, except: [] } };
+        if (turnOperationPresent(open, turnFor(p), 'mark_patch_applied')) {
+          expect(p.row.cells.except.map((e) => e.operation), label).toContain('mark_patch_applied');
+        }
+      }
     }
-    expect(names(assemble(fresh, { handlers, peerTurn: true }).out)).not.toContain('spec-skill-tools');
+    expect(tools(assemble(CONTEXT_TYPE_REGISTRY.patch).out, 'patch-tools')).toEqual(['get_patch', 'mark_patch_applied']);
   });
 
-  it('[ac:ac-w-turze-peera-narzedzie-klasy-write-j] in a peer turn a write-class tool is cut, although the row admits that class', () => {
-    const chat = CONTEXT_TYPE_REGISTRY.chat;
-    expect(rowOperationClasses(chat).has('write')).toBe(true);
-    // Outside a peer turn the row's `wszystkie` lets the write through …
-    expect(tools(assemble(chat).out, 'reference-tools')).toEqual(['list_tags', 'create_tag']);
-    // … in a peer turn of the same value it is cut, the read stays.
-    const peer = assemble(chat, { peerTurn: true, extra: [['writes-only', ['create_tag']]] }).out;
-    expect(tools(peer, 'reference-tools')).toEqual(['list_tags']);
-    expect(names(peer)).not.toContain('writes-only');
-    expect(peer.flatMap((e) => (e.server.tools ?? []).map((t) => t.name))).not.toContain('create_tag');
-    // The same for a plugin tool without an `operationClass` declaration (class `write`).
-    const plugin = assemble(chat, { peerTurn: true, extra: [['notes-tools', ['notes_list']]], plugin: ['notes-tools'] }).out;
-    expect(names(plugin)).not.toContain('notes-tools');
-    // The effective classes themselves: the intersection with {read, plan}.
-    expect([...turnOperationClasses(chat, { peerTurn: true })].sort()).toEqual(['plan', 'read']);
-    expect(turnOperationClasses(chat, { peerTurn: false })).toEqual(rowOperationClasses(chat));
-  });
-
-  it('[ac:ac-w-turze-peera-narzedzie-klasy-plan-je] in a peer turn a plan-class tool is available when the row admits that class — and the narrowing adds nothing', () => {
-    const handlers = { 'plan-tools': () => server('plan-tools', ['list_tags', 'update_plan']) };
-    // chat (`wszystkie`) and pages_reader (`read`, `plan`) admit `plan`: the tool survives the peer gate.
-    for (const ct of ['chat', 'pages_reader'] as const) {
-      const out = assemble(CONTEXT_TYPE_REGISTRY[ct], { handlers, peerTurn: true }).out;
-      expect(tools(out, 'plan-tools'), ct).toEqual(expect.arrayContaining(['update_plan']));
+  it('[section:01ytpznn] [section:m21ctxreg] [section:0p52z5yk] mark_brief_implemented is in brief_implementation and the CLI; codebase_chat excepts it', () => {
+    expect(hostOperationCells().mark_brief_implemented).toMatchObject({ przedmiot: 'briefs', dzialanie: 'write' });
+    for (const p of pairs) {
+      const label = `${p.row.value}/${p.entry.slug}`;
+      const expected = p.row.value === 'brief_implementation';
+      expect(turnOperationPresent(p.row, turnFor(p), 'mark_brief_implemented'), label).toBe(expected);
+      expect(
+        turnOperationPresent(p.row, turnFor(p, { parentThreadId: 'run', workflowStep: true }), 'mark_brief_implemented'),
+        `${label} workflow sub-thread`,
+      ).toBe(expected);
     }
-    // A row without `plan` does not get it in a peer turn: the server keeps only its read tool.
-    const readOnly: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, operationClasses: ['read'] };
-    expect(tools(assemble(readOnly, { handlers, peerTurn: true }).out, 'plan-tools')).toEqual(['list_tags']);
-    expect([...turnOperationClasses(readOnly, { peerTurn: true })]).toEqual(['read']);
-  });
-
-  it('[ac:ac-serwer-spoza-zestawu-bazowego-ktorego] a server outside the base set that the row does not name is not mounted — a new value gets the base set only', () => {
-    const bare: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, servers: [] };
-    const { out, built } = assemble(bare);
-    expect(names(out)).toEqual(['skill-tools', 'workspace-tools']);
-    expect(built).toEqual([]); // no pool factory ran
-    // pages_reader names neither c4s-tools, transagent-tools, run-tools nor spec-skill-tools.
-    const ask = mounted('pages_reader');
-    for (const n of ['c4s-tools', 'transagent-tools', 'run-tools', 'spec-skill-tools', 'brief-tools', 'patch-tools']) {
-      expect(ask, n).not.toContain(n);
-    }
-    // patch names neither transagent-tools nor run-tools.
-    expect(mounted('patch')).not.toContain('transagent-tools');
-    expect(mounted('patch')).not.toContain('run-tools');
-  });
-
-  it('[ac:ac-watek-brief-nie-ma-serwera-release-to] [section:t6h0l0p3] a codebase_chat thread mounts exactly brief-tools, c4s-tools, code-tools, skill-tools, spec-skill-tools and workspace-tools — no release-tools, no transagent-tools', () => {
-    const handlers = { 'code-tools': () => server('code-tools', ['spec_project_release_diff']) };
-    const { out, built } = assemble(CONTEXT_TYPE_REGISTRY.codebase_chat, {
-      extra: [['notes-tools', ['find_references']]],
-      handlers,
-      capabilities: new Set(['code-root', 'briefs']),
-    });
-    expect(names(out)).toEqual(['brief-tools', 'c4s-tools', 'code-tools', 'skill-tools', 'spec-skill-tools', 'workspace-tools']);
-    expect(built).toEqual([]); // 2.1.121: the row names no pool server, so no pool factory ran
-  });
-
-  it('[section:7q3ny9bb] pula takes the whole pool, and a row-named or base-set server wins a name collision — its pool factory is never built', () => {
-    const { out, built } = assemble(CONTEXT_TYPE_REGISTRY.chat, { extra: [['plan-tools', ['list_tags']]] });
-    expect(names(out)).toEqual(expect.arrayContaining(['entity-tools', 'reference-tools', 'release-tools']));
-    expect(out.filter((e) => e.name === 'plan-tools')).toHaveLength(1);
-    expect(tools(out, 'plan-tools')).toEqual(['find_references']);
-    expect(built).not.toContain('plan-tools');
-  });
-
-  it('[section:exchr4q9] transagent-tools and run-tools follow their owners\' condition: top-level only, even where the row names them', () => {
-    expect(mounted('chat')).toEqual(expect.arrayContaining(['transagent-tools', 'run-tools']));
-    const child = mounted('chat', { parent: 'parent-1' });
-    expect(child).not.toContain('transagent-tools');
-    expect(child).not.toContain('run-tools');
-    // A pool entry under the name does not slip past the condition either.
-    expect(mounted('chat', { parent: 'p', extra: [['run-tools', ['find_references']]] })).not.toContain('run-tools');
-  });
-
-  it('[section:exchr4q9] [section:m62ctxreg] 2.1.151: transagent-tools needs no `pages` — chat mounts it top-level with any capability set, a child does not; the code_reader row (code-tools, workflow-tools) names no transagent-tools, top-level or child', () => {
-    const codebase = projectCapabilitySet(['code-root', 'code-write', 'briefs']);
-    const noPages = projectCapabilitySet([]);
-    const withPages = projectCapabilitySet(['pages']);
-    expect(mounted('chat', { capabilities: withPages })).toContain('transagent-tools');
-    expect(mounted('chat', { capabilities: noPages })).toContain('transagent-tools');
-    expect(mounted('chat', { capabilities: noPages, parent: 'p' })).not.toContain('transagent-tools');
-    // The dispatcher's decision reads the same names (agent-turn: `turnServerNames(...).has(...)`).
-    expect(turnServerNames(CONTEXT_TYPE_REGISTRY.chat, { parentThreadId: null, capabilities: noPages }).has('transagent-tools')).toBe(true);
-    expect(turnServerNames(CONTEXT_TYPE_REGISTRY.chat, { parentThreadId: 'p', capabilities: noPages }).has('transagent-tools')).toBe(false);
-    const codeReader = CONTEXT_TYPE_REGISTRY.code_reader;
-    expect(names(assemble(codeReader, { capabilities: codebase }).out)).not.toContain('transagent-tools');
-    expect(names(assemble(codeReader, { capabilities: codebase, parent: 'p' }).out)).not.toContain('transagent-tools');
-    expect(turnServerNames(codeReader, { parentThreadId: null, capabilities: codebase }).has('transagent-tools')).toBe(false);
-    expect(turnServerNames(codeReader, { parentThreadId: 'p', capabilities: codebase }).has('transagent-tools')).toBe(false);
-  });
-
-  it('[section:m62ctxreg] the code_reader row mounts no transagent-tools even with a handler for it, in its own turn or a peer turn', () => {
-    const codebase = projectCapabilitySet(['code-root', 'code-write', 'briefs']);
-    const handlers = { 'transagent-tools': () => server('transagent-tools', ['runTransagent', 'list_briefs']) };
-    const codeReader = CONTEXT_TYPE_REGISTRY.code_reader;
-    expect(names(assemble(codeReader, { capabilities: codebase, handlers }).out)).not.toContain('transagent-tools');
-    expect(names(assemble(codeReader, { capabilities: codebase, handlers, peerTurn: true }).out)).not.toContain('transagent-tools');
-  });
-
-  it('[goal:plans-capability] M10 `xb00jvp3`: without `plans` no turn mounts plan-tools (chat, pages_reader); with it both do', () => {
-    const noPages = projectCapabilitySet([]);
-    const pagesOnly = projectCapabilitySet(['pages']);
-    const withPlans = projectCapabilitySet(['pages', 'plans']);
-    for (const ct of ['chat', 'pages_reader'] as const) {
-      expect(mounted(ct, { capabilities: noPages }), ct).not.toContain('plan-tools');
-      expect(mounted(ct, { capabilities: pagesOnly }), ct).not.toContain('plan-tools');
-      expect(mounted(ct, { capabilities: withPlans }), ct).toContain('plan-tools');
-      expect(turnServerNames(CONTEXT_TYPE_REGISTRY[ct], { parentThreadId: null, capabilities: noPages }).has('plan-tools')).toBe(false);
-    }
-    // Rigs without a capability set keep the server.
-    expect(mounted('chat')).toContain('plan-tools');
-  });
-
-  it('[ac:ac-narzedzie-klasy-spoza-klasy-operacji] a tool whose class is outside the row\'s Klasy operacji is cut in a thread of that value', () => {
-    const ask = assemble(CONTEXT_TYPE_REGISTRY.pages_reader, { extra: [['writes-only', ['create_tag']]] }).out;
-    expect(tools(ask, 'reference-tools')).toEqual(['list_tags']);
-    expect(names(ask)).not.toContain('writes-only');
-    const chat = assemble(CONTEXT_TYPE_REGISTRY.chat).out;
-    expect(tools(chat, 'reference-tools')).toEqual(['list_tags', 'create_tag']);
-    // Any row: narrowing the column to `read` cuts the write.
-    const readOnly: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, operationClasses: ['read'] };
-    expect(tools(assemble(readOnly).out, 'reference-tools')).toEqual(['list_tags']);
-  });
-
-  it('[ac:ac-w-watku-context-type-pages-reader-nar-2] in a pages_reader thread a plugin server tool without an operationClass declaration is not available', () => {
-    const out = assemble(CONTEXT_TYPE_REGISTRY.pages_reader, { extra: [['notes-tools', ['notes_list']]], plugin: ['notes-tools'] }).out;
-    expect(names(out)).not.toContain('notes-tools');
-    expect(names(assemble(CONTEXT_TYPE_REGISTRY.chat, { extra: [['notes-tools', ['notes_list']]], plugin: ['notes-tools'] }).out)).toContain('notes-tools');
-  });
-
-  it('[ac:ac-w-watku-context-type-pages-reader-nar-5] in a pages_reader thread a plugin server registered under a name other than ${type}-tools, without operationClass, is not available', () => {
-    const out = assemble(CONTEXT_TYPE_REGISTRY.pages_reader, { extra: [['custom-surface', ['notes_list']]], plugin: ['custom-surface'] }).out;
-    expect(names(out)).not.toContain('custom-surface');
-  });
-
-  it('[ac:ac-wywolanie-w-profilu-pages-reader-narz] in the pages_reader profile a spec-mutating tool is not mounted, so calling it is an unknown tool', () => {
-    const out = assemble(CONTEXT_TYPE_REGISTRY.pages_reader).out;
-    const all = out.flatMap((e) => (e.server.tools ?? []).map((t) => t.name));
-    expect(all).not.toContain('create_tag');
-    expect(all).toContain('list_tags');
+    // codebase_chat passes briefs:write: only its except keeps the flag out.
+    expect(codebaseChat.cells.self).toContain('briefs:write');
+    expect(codebaseChat.cells.except.map((e) => e.operation)).toContain('mark_brief_implemented');
+    // The CLI renders the same operation.
+    expect(markBriefImplementedCommand).toMatchObject({ operation: 'mark_brief_implemented' });
+    expect(CATALOG.require('mark_brief_implemented').renderings?.internal).toEqual(['implementation-tools.mark_brief_implemented']);
   });
 });
 
-describe('context-type registry rows (M44 2.1.88)', () => {
-  it('[ac:ac-wartosc-wymagajaca-mozliwosci-nieobec] a value requiring a capability the project lacks is not in that project\'s registry', () => {
-    // 2.1.89: `chat` and `pages_reader` require `pages` (M05 `iatop5pj`, M02 `6exnmup9`), `code_reader` inherits M62's `code-root`.
-    const without = projectContextTypeRows(new Set<string>()).map((r) => r.value);
-    expect(without).toEqual([]);
-    // 2.1.176: `patch` requires `entities` on top of M23's `pages` (see `rows/patch.ts`),
-    // so a project with `pages` alone (skill, writing-style) has no `patch`.
-    const withPages = projectContextTypeRows(new Set(['pages'])).map((r) => r.value);
-    expect(withPages).toEqual(['chat', 'pages_reader']);
-    const withEntities = projectContextTypeRows(new Set(['pages', 'entities'])).map((r) => r.value);
-    expect(withEntities).toEqual(['chat', 'patch', 'pages_reader']);
-    // 2.1.151 (M74 `b5gyjl4w`): `codebase_chat` (which replaces `brief`) requires `code-root` and `briefs`.
-    const withBriefs = projectContextTypeRows(new Set(['pages', 'briefs'])).map((r) => r.value);
-    expect(withBriefs).toEqual(['chat', 'pages_reader']);
-    const codebaseWithBriefs = projectContextTypeRows(new Set(['code-root', 'briefs'])).map((r) => r.value);
-    expect(codebaseWithBriefs).toEqual(['codebase_chat', 'code_reader']);
-    expect(codebaseWithBriefs).not.toContain('brief');
-    const withCodeRoot = projectContextTypeRows(new Set(['code-root'])).map((r) => r.value);
-    expect(withCodeRoot).toEqual(['code_reader']);
-    const extra: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, value: 'chat', entry: [], requiresCapabilities: ['multi-root'] };
-    expect(projectContextTypeRows(new Set(['briefs']), [extra])).toEqual([]);
-    expect(projectContextTypeRows(new Set(['multi-root']), [extra])).toEqual([extra]);
+describe('context-type registry rows (M44)', () => {
+  it('3.6-13: a value requiring a subject the project lacks is not in that project\'s registry', () => {
+    expect(projectContextTypeRows(new Set<string>()).map((r) => r.value)).toEqual([]);
+    expect(projectContextTypeRows(new Set(['pages'])).map((r) => r.value)).toEqual(['chat', 'pages_reader']);
+    expect(projectContextTypeRows(new Set(['pages', 'patches'])).map((r) => r.value)).toEqual(['chat', 'patch', 'pages_reader']);
+    expect(projectContextTypeRows(new Set(['sources', 'briefs'])).map((r) => r.value)).toEqual(['codebase_chat', 'code_reader']);
+    expect(projectContextTypeRows(new Set(['sources'])).map((r) => r.value)).toEqual(['code_reader']);
   });
 
   it('[ac:ac-watek-wartosci-z-przypieta-postura-tr] a value with a pinned plan-mode posture runs every turn with planMode true whatever the thread flag', () => {
-    expect(effectivePlanMode(CONTEXT_TYPE_REGISTRY.pages_reader, false)).toBe(true);
-    expect(effectivePlanMode(CONTEXT_TYPE_REGISTRY.pages_reader, true)).toBe(true);
-    expect(effectivePlanMode(CONTEXT_TYPE_REGISTRY.chat, false)).toBe(false);
-    expect(effectivePlanMode(CONTEXT_TYPE_REGISTRY.chat, true)).toBe(true);
-    expect(effectivePlanMode({ ...CONTEXT_TYPE_REGISTRY.chat, posture: { kind: 'unavailable', reason: 'x' } }, true)).toBe(false);
-    // 2.1.176: the posture column decides, not the value — any value whose row
-    // pins plan mode runs with planMode true, whatever its name.
-    const pinned = { ...CONTEXT_TYPE_REGISTRY.chat, posture: { kind: 'pinned', planMode: true, reason: 'x' } } as const;
-    expect(effectivePlanMode(pinned, false)).toBe(true);
-    expect(effectivePlanMode({ ...CONTEXT_TYPE_REGISTRY.patch, posture: pinned.posture }, false)).toBe(true);
+    expect(effectivePlanMode(pagesReader, false)).toBe(true);
+    expect(effectivePlanMode(chat, false)).toBe(false);
+    expect(effectivePlanMode(chat, true)).toBe(true);
+    expect(effectivePlanMode({ ...chat, posture: { kind: 'unavailable', reason: 'x' } }, true)).toBe(false);
   });
 
   it('[section:zvy49ysg] a thread opened without a type gets the value with Wejście: domyślny', () => {
     expect(defaultContextType()).toBe('chat');
-    expect(defaultContextType(new Set(['pages']))).toBe('chat');
-    // 2.1.151 (M74 `t6h0l0p3`): the default of a Codebase project is `codebase_chat`, not `code_reader`.
-    expect(defaultContextType(new Set(['code-root', 'briefs']))).toBe('codebase_chat');
+    expect(defaultContextType(new Set(['sources', 'briefs']))).toBe('codebase_chat');
   });
 
-  it('[section:3f5ej79s] Grupy wbudowane (2.1.128): the groups each row keeps', () => {
-    expect(rowKeptGroups(CONTEXT_TYPE_REGISTRY.chat)).toEqual(['shell', 'file-read', 'file-write', 'web', 'delegation']);
-    for (const ct of ['patch', 'pages_reader'] as const) {
-      expect(rowKeptGroups(CONTEXT_TYPE_REGISTRY[ct]), ct).toEqual(['shell', 'file-read', 'file-write', 'delegation']);
-    }
-    expect(rowKeptGroups(CONTEXT_TYPE_REGISTRY.codebase_chat)).toEqual(['delegation']);
-    // M62 `m62ctxreg`, M65 `pj3hrslu`: the core only.
-    expect(rowKeptGroups(CONTEXT_TYPE_REGISTRY.code_reader)).toEqual([]);
-    expect(rowKeptGroups(CONTEXT_TYPE_REGISTRY.brief_implementation)).toEqual([]);
-  });
-
-  it('[section:3f5ej79s] a row keeps delegation exactly when it brings a subagent (2.1.92: brief lost Agent/Task and could not reach diff-explore)', () => {
+  it('[section:3f5ej79s] a row keeps delegation exactly when it brings a subagent', () => {
     for (const row of Object.values(CONTEXT_TYPE_REGISTRY)) {
       expect(rowKeptGroups(row).includes('delegation'), row.value).toBe(row.subagent !== null);
     }
   });
 
-  it('[section:8rnqx0vu] start-up validation passes for the host project types and refuses each broken invariant', () => {
+  it('[section:8rnqx0vu] start-up validation passes for the host project types and refuses a second default', () => {
     expect(() => validateContextTypeRegistry(HOST_PROJECT_TYPE_ENTRIES)).not.toThrow();
-    // `code-root` too: the `codebase_chat` row exists only with it. It is used below without its
-    // entries, so that `chat` and `ask` stay the one default and the one consultation value.
-    const types = [{ slug: 't', capabilities: ['pages', 'briefs', 'code-root'] }];
-    const rows = (...r: ContextTypeRow[]) => r;
-    const chat = CONTEXT_TYPE_REGISTRY.chat;
-    const ask = CONTEXT_TYPE_REGISTRY.pages_reader;
-    expect(() => validateContextTypeRegistry(types, rows(ask))).toThrow(ContextTypeRegistryError); // no default
-    expect(() => validateContextTypeRegistry(types, rows(chat, { ...chat, value: 'patch' }))).toThrow(/exactly one/);
-    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...ask, value: 'patch' }))).toThrow(/at most one/);
-    // 2.1.96 — a consultation value whose `Klasy operacji` reach beyond {read, plan} is no longer refused:
-    // the peer-turn gate narrows them at run time.
-    expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, operationClasses: 'all' }))).not.toThrow();
-    expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, operationClasses: ['read', 'write'] }))).not.toThrow();
-    // 2.1.151 (M74 `t6h0l0p3`, M44 `3f5ej79s`) — a consultation value may name `c4s-tools` (as `codebase_chat` does):
-    // its pinned/unavailable posture meets the condition, and the peer-turn gate stops the consultation chain.
-    expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, servers: ['c4s-tools'] }))).not.toThrow();
-    expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, servers: ['c4s-tools'], posture: { kind: 'unavailable', reason: 'test' } }))).not.toThrow();
-    expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, posture: { kind: 'follow-thread' } }))).toThrow(/pinned or unavailable/);
-    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...CONTEXT_TYPE_REGISTRY.codebase_chat, entry: [], promptComposition: { own: [] } }))).toThrow(/no recipe/);
-    // 2.1.128 — a row with a subagent keeps `delegation`; a row without one does not.
-    const brief: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.codebase_chat, entry: [] };
-    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, builtinGroups: 'none' }))).toThrow(/must keep the delegation group/);
-    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, builtinGroups: ['web'] }))).toThrow(/must keep the delegation group/);
-    expect(() => validateContextTypeRegistry(types, rows(chat, ask, brief))).not.toThrow();
-    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, subagent: null }))).toThrow(/must not keep the delegation group/);
-    // A row without a subagent may keep only the core (as `code_reader` does).
-    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, subagent: null, builtinGroups: 'none' }))).not.toThrow();
-    // M45 `uomqh1pu` — `Subagenci pluginów: przyjmuje` only on a row that brings a subagent;
-    // the column is a mandatory declaration.
-    expect(() =>
-      validateContextTypeRegistry(types, rows(chat, ask, { ...brief, subagent: null, builtinGroups: 'none', pluginSubagents: 'accepts' })),
-    ).toThrow(/must reject plugin subagents/);
-    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, pluginSubagents: 'accepts' }))).not.toThrow();
-    expect(() =>
-      validateContextTypeRegistry(types, rows(chat, ask, { ...brief, pluginSubagents: undefined as never })),
-    ).toThrow(/Subagenci pluginów/);
-    // 2.1.193 (M44 `8rnqx0vu`) — a consultation value rejects plugin subagents, even with a subagent of its own.
-    expect(ask.subagent).not.toBeNull();
-    expect(ask.pluginSubagents).toBe('rejects');
-    expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, pluginSubagents: 'accepts' }))).toThrow(
-      /consultation value "pages_reader" accepts plugin subagents/,
-    );
-    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.pluginSubagents).toBe('rejects');
-  });
-});
-
-describe('the code_reader row (M62 m62ctxreg, 2.1.89)', () => {
-  it('[section:m62ctxreg] [section:7q3ny9bb] code_reader: inherits code-root, no entry, code-tools and workflow-tools as row positions (no pool), posture unavailable, no built-in group kept, class read only, no subagent, no background tasks (2.1.151)', () => {
-    const row = CONTEXT_TYPE_REGISTRY.code_reader;
-    expect(row.owner).toBe('M62');
-    expect(row.requiresCapabilities).toEqual([]);
-    expect(row.moduleRequires).toEqual(['code-root']);
-    // 2.1.151 (M44 `3f5ej79s`, M74 `t6h0l0p3`): the default and consultation value of a Codebase project is `codebase_chat`.
-    expect(row.entry).toEqual([]);
-    // 2.1.151 (M62 `m62ctxreg`): `+ code-tools + workflow-tools` — the light value of workflow nodes;
-    // `workflow-tools` is mounted only with a step pin. No consultation, skill-write, banka or brief server.
-    expect(row.servers).toEqual(['code-tools', 'workflow-tools']);
-    for (const server of ['c4s-tools', 'spec-skill-tools', 'transagent-tools', 'brief-tools']) expect(row.servers).not.toContain(server);
-    expect(turnServerNames(row, { parentThreadId: null }).has('workflow-tools')).toBe(false);
-    expect(turnServerNames(row, { parentThreadId: 'p', workflowStep: true }).has('workflow-tools')).toBe(true);
-    expect(row.servers).not.toContain('implementation-tools');
-    expect(row.servers).not.toContain('pool');
-    expect(row.uiChrome).toBe('overlay');
-    expect(row.posture.kind).toBe('unavailable');
-    expect(effectivePlanMode(row, true)).toBe(false);
-    expect(rowKeptGroups(row)).toEqual([]);
-    // 2.1.151: `read` only — neither the peer gate nor the step-pin gate has anything to take away.
-    expect(row.operationClasses).toEqual(['read']);
-    expect([...turnOperationClasses(row, { peerTurn: true })]).toEqual(['read']);
-    expect(row.subagent).toBeNull();
-    expect(row.backgroundTasks).toBe('disabled');
-    expect(row.threadArtifact).toBeNull();
-    // A type pairing `pages` with `code-root` and `briefs` would have two `domyślny` values (`chat`, `codebase_chat`) — refused at start-up.
-    expect(() => validateContextTypeRegistry([{ slug: 'both', capabilities: ['pages', 'code-root', 'briefs'] }])).toThrow(/exactly one/);
-    // In a Codebase project the row stands next to `codebase_chat`, the one default and consultation value.
-    expect(() =>
-      validateContextTypeRegistry([{ slug: 'codebase', capabilities: ['code-root', 'briefs'] }], [CONTEXT_TYPE_REGISTRY.codebase_chat, row]),
-    ).not.toThrow();
-  });
-
-  it('[ac:ac-podwatek-workflow-wartosci-code-reade-4] a workflow sub-thread of code_reader has no tool of a class other than read in its turn', () => {
-    const row = CONTEXT_TYPE_REGISTRY.code_reader;
-    // The step-pinned turn mounts the row's two servers, nothing that writes, consults or founds a banka.
-    const names = turnServerNames(row, { parentThreadId: 'p', workflowStep: true });
-    expect(names.has('code-tools')).toBe(true);
-    expect(names.has('workflow-tools')).toBe(true);
-    for (const server of ['c4s-tools', 'spec-skill-tools', 'transagent-tools', 'brief-tools', 'implementation-tools']) {
-      expect(names.has(server), server).toBe(false);
-    }
-    // The profile gate admits `read` alone, in a plain turn and in a peer turn alike.
-    expect([...turnOperationClasses(row)]).toEqual(['read']);
-    expect([...turnOperationClasses(row, { peerTurn: true })]).toEqual(['read']);
-    // And no built-in tool (no group kept), so nothing outside the catalog writes either.
-    expect(rowKeptGroups(row)).toEqual([]);
+    const types = [{ slug: 't', capabilities: { subjects: ['pages', 'briefs', 'sources'], switches: [] } }];
+    expect(() => validateContextTypeRegistry(types, [pagesReader])).toThrow(ContextTypeRegistryError);
+    expect(() => validateContextTypeRegistry(types, [chat, { ...chat, value: 'patch' }])).toThrow(/exactly one/);
   });
 });
 
 /**
- * 2.1.193 (M57 `rdztxzb8`, M43 `cvxpoeqm`) — a server whose owner conditions its
- * mount on a capability is not mounted in a turn of a project without it: not
- * from the row, not from the pool. The dispatching tools with `project` (M46
- * `cross-project-transagent`, M66 `workflow-dispatch`) ride on exactly this
- * gate — a tool exists only where its server is mounted.
+ * 2.2.8 (brief §10.1, M55 `7bo43wak`, M44 `sf7rtxwi`, M43 `1bym2p10`, M77
+ * `n9aokqj2`) — `run-tools` by the cell `remote-runs:dispatch` and the turn
+ * modifiers alone. No row has the cell today, so a test row carries it: the
+ * `chat` row with `remote-runs:dispatch` added to `self`.
  */
-describe('capability-gated server mounts (M57 rdztxzb8, M43 cvxpoeqm)', () => {
-  const allCapabilities = projectCapabilitySet([...new Set(HOST_PROJECT_TYPE_ENTRIES.flatMap((t) => [...t.capabilities]))]);
-  const none = projectCapabilitySet([]);
-  const turnWith = (capabilities: ReadonlySet<string>) => ({ parentThreadId: null, workflowStep: true, capabilities });
-  /** The servers whose owner's condition holds with every capability and fails with none. */
-  const gated = Object.entries(SERVER_MOUNT_CONDITIONS)
-    .filter(([, condition]) => condition(turnWith(allCapabilities)) && !condition(turnWith(none)))
-    .map(([name]) => name);
+describe('run-tools: run_remote and cancel_run by remote-runs:dispatch and the turn modifiers, get_run as companion', () => {
+  const withRuns = {
+    ...chat,
+    cells: { ...chat.cells, self: [...(chat.cells.self as readonly string[]), 'remote-runs:dispatch'] },
+  } as unknown as ContextTypeRow;
+  const RUN_TOOLS = ['run_remote', 'get_run', 'cancel_run'];
 
-  it('[ac:ac-serwer-narzedzi-renderujacy-operacje] [ac:ac-w-kanale-internal-narzedzie-zlecajace] a capability-gated server is mounted only in a turn of a project with its capability — from the row and from the pool alike', () => {
-    expect(gated.length).toBeGreaterThan(0);
-    expect(gated).toContain('code-tools');
-    const row: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, servers: [...gated] };
-    for (const name of gated) {
-      expect(turnServerNames(row, turnWith(allCapabilities)).has(name), name).toBe(true);
-      expect(turnServerNames(row, turnWith(none)).has(name), name).toBe(false);
+  it('[section:7bo43wak] 10.1-03: a top-level non-delegated turn outside plan mode whose row has the cell has run_remote, get_run and cancel_run; run-tools is mounted', () => {
+    const out = assemble(withRuns).out;
+    expect(names(out)).toContain('run-tools');
+    expect(tools(out, 'run-tools')).toEqual(RUN_TOOLS);
+    for (const op of RUN_TOOLS) {
+      expect(turnOperationPresent(withRuns, { parentThreadId: null, capabilities: SPEC_CAPS, others: OTHERS, projectId: 'p1' }, op), op).toBe(true);
     }
-    // The pool does not bring it back: a pool factory under a gated name is never built without the capability.
-    const poolRow: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, servers: [POOL] };
-    const extra = gated.map((name): [string, string[]] => [name, ['find_references']]);
-    const { out, built } = assemble(poolRow, { capabilities: none, workflowStep: true, extra, handlers: {} });
-    for (const name of gated) {
-      expect(built, name).not.toContain(name);
-      expect(names(out), name).not.toContain(name);
+  });
+
+  it('[section:7bo43wak] [section:sf7rtxwi] 10.1-01 / 10.1-02: a plan-mode turn has no run_remote nor cancel_run, and — its row having the cell — keeps get_run as the companion', () => {
+    const out = assemble(withRuns, { planMode: true }).out;
+    expect(tools(out, 'run-tools')).toEqual(['get_run']);
+    expect(allTools(out)).not.toContain('run_remote');
+    expect(allTools(out)).not.toContain('cancel_run');
+    // Plan mode on a row without the cell: nothing of run-tools, the server is not mounted.
+    const bare = assemble(chat, { planMode: true }).out;
+    expect(names(bare)).not.toContain('run-tools');
+  });
+
+  it('[section:7bo43wak] 10.1-04: a delegated thread has no run_remote (nor cancel_run, nor its companion get_run), even when its row has the cell', () => {
+    const out = assemble(withRuns, { delegatedBy: 'ws/p0/t1' }).out;
+    for (const op of RUN_TOOLS) expect(allTools(out), op).not.toContain(op);
+    expect(names(out)).not.toContain('run-tools');
+  });
+
+  it('[section:7bo43wak] the consultation turn and the workflow sub-thread subtract run_remote and cancel_run too', () => {
+    for (const turn of [{ peerTurn: true }, { workflowStep: true }] as const) {
+      const out = assemble(withRuns, turn).out;
+      expect(allTools(out), JSON.stringify(turn)).not.toContain('run_remote');
+      expect(allTools(out), JSON.stringify(turn)).not.toContain('cancel_run');
     }
-    // Per host type: the server is mounted exactly where its owner's condition holds for that type's capabilities.
-    for (const type of HOST_PROJECT_TYPE_ENTRIES) {
-      const caps = projectCapabilitySet([...type.capabilities]);
-      for (const name of gated) {
-        expect(turnServerNames(row, turnWith(caps)).has(name), `${type.slug}/${name}`).toBe(
-          SERVER_MOUNT_CONDITIONS[name]!(turnWith(caps)),
-        );
+  });
+
+  it('[section:7bo43wak] 10.1-05: a top-level chat thread of a Spec project has no run_remote — its row has no remote-runs:dispatch, and run-tools is not mounted', () => {
+    expect(rowSelfHas(chat, 'remote-runs:dispatch')).toBe(false);
+    const out = assemble(chat).out;
+    for (const op of RUN_TOOLS) expect(allTools(out), op).not.toContain(op);
+    expect(names(out)).not.toContain('run-tools');
+  });
+
+  it('[section:7bo43wak] no row of the registry has remote-runs:dispatch, so no value has run_remote or cancel_run (the module names no value)', () => {
+    for (const row of Object.values(CONTEXT_TYPE_REGISTRY)) {
+      for (const caps of [SPEC_CAPS, CODE_CAPS]) {
+        const turn = { parentThreadId: null, capabilities: caps, others: OTHERS, projectId: 'p1' };
+        expect(turnOperationPresent(row, turn, 'run_remote'), row.value).toBe(false);
+        expect(turnOperationPresent(row, turn, 'cancel_run'), row.value).toBe(false);
       }
     }
   });

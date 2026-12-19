@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import { operationClassOf } from '../operations/profiles.js';
+import { turnToolCell, type ToolCell } from '../operations/profile-gate.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import {
   buildDispatchToolsServer,
-  dispatchToolsMountCondition,
   DISPATCH_TOOLS,
   DISPATCH_TOOLS_SERVER,
   INVALID_ARGS,
   runWorkflowRequest,
   type DispatchToolsContext,
 } from './dispatch-tools.js';
-import { WORKFLOW_DISPATCH_CAPABILITY_NAME } from '../project-types/capabilities.js';
 import type { DispatchTarget } from '../workspace/project-addressing.js';
 import type { ProjectContext } from '../workspace/project-context.js';
 import type { AgentWorkflowStartRequest, WorkflowRunsAgentChannel } from '../workflows/run-agent-channel.js';
@@ -19,14 +19,21 @@ import { DomainError } from '../services/tags.js';
 import { WORKFLOW_RUN_NOT_DISPATCHED } from '../workflows/run-dispatch.js';
 import type { WorkflowRunOverviewResponse } from '../../shared/workflow-runs.js';
 import { CONTEXT_TYPE_REGISTRY, buildSystemPrompt, type SystemPromptInput } from '../services/chat-context.js';
-import { turnServerNames } from '../services/turn-mcp-servers.js';
+import { turnOperationPresent } from '../services/turn-mcp-servers.js';
+import { registerCoreOperations } from '../operations/core-operations.js';
 import { WORKFLOW_DISPATCH_BLOCK } from '../services/system-prompt/blocks/m66-workflow-dispatch.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { CATALOG } from '../operations/catalog.js';
 import { resolveHostToolRecord } from '../operations/host-tool-record.js';
 import { resolveProjectType } from '../project-types/resolve.js';
-import { RUN_TOOLS_SERVER, runToolsMountCondition } from './run-tools.js';
 import { REMOTE_RUNS_BLOCK } from '../services/system-prompt/blocks/m55-runs.js';
+import { createCrossProjectReader } from '../workspace/project-addressing.js';
+import { projectCapabilitySet } from '../project-types/capabilities.js';
+import type { RowCells } from '../services/context-types/row.js';
+import type { AccessConfig } from '../config.js';
+import { toolPresent, type AccessSource } from '../access/evaluate.js';
+import { turnCellFilter, type ConcreteCell, type TurnModifierFacts } from '../access/turn-modifiers.js';
+import { OPERATION_CELLS } from '../operations/operation-cells.js';
 
 /**
  * 2.1.193 — M66 `dispatch-tools` (`vk0kul02`, `8icfbtzp`, `drq85i8v`;
@@ -135,71 +142,24 @@ describe('M66 dispatch-tools — run_workflow arguments', () => {
   });
 });
 
-describe('M66 dispatch-tools — mount condition', () => {
-  const caps = new Set([WORKFLOW_DISPATCH_CAPABILITY_NAME]);
-
-  it('[ac:ac-w-watku-z-niepustym-delegated-by-serw-3] [section:8icfbtzp] a thread with a non-empty delegated_by gets no dispatch-tools', () => {
-    expect(dispatchToolsMountCondition({ parentThreadId: null, delegatedBy: 'caller-thread', capabilities: caps })).toBe(false);
-    expect(dispatchToolsMountCondition({ parentThreadId: null, delegatedBy: null, capabilities: caps })).toBe(true);
-  });
-
-  it('[ac:ac-podwatek-workflow-nie-ma-zadnego-narz] [section:8icfbtzp] a sub-thread (parent_thread_id set, e.g. a workflow sub-thread) gets no dispatch-tools', () => {
-    expect(dispatchToolsMountCondition({ parentThreadId: 'wf-thread', delegatedBy: null, capabilities: caps })).toBe(false);
-  });
-
-  it('[ac:ac-w-turze-projektu-ktorego-typ-nie-ma-m] [section:qys4shys] a project whose type lacks workflow-dispatch gets no dispatch-tools', () => {
-    expect(dispatchToolsMountCondition({ parentThreadId: null, delegatedBy: null, capabilities: new Set<string>() })).toBe(false);
-  });
-
-  it('[ac:ac-w-watku-z-niepustym-delegated-by-serw-3] [ac:ac-podwatek-workflow-nie-ma-zadnego-narz] [ac:ac-w-turze-projektu-ktorego-typ-nie-ma-m] the chat row names dispatch-tools; a turn mounts it only top-level, undelegated, with workflow-dispatch', () => {
-    const chat = CONTEXT_TYPE_REGISTRY.chat;
-    expect(chat.servers).toContain(DISPATCH_TOOLS_SERVER);
-    expect(turnServerNames(chat, { parentThreadId: null, capabilities: caps }).has(DISPATCH_TOOLS_SERVER)).toBe(true);
-    expect(turnServerNames(chat, { parentThreadId: null, delegatedBy: 'caller', capabilities: caps }).has(DISPATCH_TOOLS_SERVER)).toBe(false);
-    expect(turnServerNames(chat, { parentThreadId: 'wf', workflowStep: true, capabilities: caps }).has(DISPATCH_TOOLS_SERVER)).toBe(false);
-    expect(turnServerNames(chat, { parentThreadId: null, capabilities: new Set(['code-root']) }).has(DISPATCH_TOOLS_SERVER)).toBe(false);
-  });
-
-  it('[ac:ac-w-watku-najwyzszego-poziomu-bez-deleg] [ac:ac-w-watku-z-niepustym-delegated-by-serw-2] [section:7bo43wak] run-tools: a top-level thread without delegated_by, in a chat row naming it, with workflow-dispatch mounts it; a non-empty delegated_by does not', () => {
-    const chat = CONTEXT_TYPE_REGISTRY.chat;
-    expect(chat.servers).toContain(RUN_TOOLS_SERVER);
-    expect(runToolsMountCondition({ parentThreadId: null, delegatedBy: null, capabilities: caps })).toBe(true);
-    expect(runToolsMountCondition({ parentThreadId: null, delegatedBy: 'ws/proj/caller-thread', capabilities: caps })).toBe(false);
-    expect(turnServerNames(chat, { parentThreadId: null, delegatedBy: null, capabilities: caps }).has(RUN_TOOLS_SERVER)).toBe(true);
-    expect(turnServerNames(chat, { parentThreadId: null, delegatedBy: 'ws/proj/caller-thread', capabilities: caps }).has(RUN_TOOLS_SERVER)).toBe(false);
-  });
-
-  it('[section:qys4shys] [section:8icfbtzp] through the real type registry: a top-level chat turn of every host type but Spec mounts dispatch-tools and run-tools', () => {
-    const chat = CONTEXT_TYPE_REGISTRY.chat;
-    for (const slug of ['codebase', 'skill', 'writing-style', 'workflow']) {
+describe('M66 dispatch-tools — presence by cells (2.2.8)', () => {
+  it('[section:8icfbtzp] [section:7bo43wak] no row has `workflow-runs:dispatch` or `remote-runs:dispatch`: no turn of any value, in any host type, has run_workflow, stop_workflow, run_remote or cancel_run', () => {
+    registerCoreOperations();
+    for (const slug of ['spec', 'codebase', 'skill', 'writing-style', 'workflow']) {
       const { capabilities } = resolveProjectType({ fileType: slug });
-      expect(capabilities.has(WORKFLOW_DISPATCH_CAPABILITY_NAME), slug).toBe(true);
-      const names = turnServerNames(chat, { parentThreadId: null, delegatedBy: null, capabilities });
-      expect(names.has(DISPATCH_TOOLS_SERVER), slug).toBe(true);
-      expect(names.has(RUN_TOOLS_SERVER), slug).toBe(true);
+      expect(capabilities.has('workflow-runs'), slug).toBe(true);
+      expect(capabilities.has('remote-runs'), slug).toBe(true);
+      for (const row of Object.values(CONTEXT_TYPE_REGISTRY)) {
+        for (const op of ['run_workflow', 'stop_workflow', 'run_remote', 'cancel_run']) {
+          const turn = { parentThreadId: null, delegatedBy: null, capabilities };
+          expect(turnOperationPresent(row, turn, op), `${slug} / ${row.value} / ${op}`).toBe(false);
+        }
+      }
     }
   });
 
-  it('[ac:ac-watek-chat-najwyzszego-poziomu-projek] [section:7bo43wak] a top-level chat thread of a Spec project has no run-tools mounted', () => {
-    const chat = CONTEXT_TYPE_REGISTRY.chat;
-    for (const fileType of ['spec', undefined]) {
-      const { capabilities } = resolveProjectType({ fileType });
-      expect(capabilities.has(WORKFLOW_DISPATCH_CAPABILITY_NAME), String(fileType)).toBe(false);
-      expect(runToolsMountCondition({ parentThreadId: null, delegatedBy: null, capabilities }), String(fileType)).toBe(false);
-      const names = turnServerNames(chat, { parentThreadId: null, delegatedBy: null, capabilities });
-      expect(names.has(RUN_TOOLS_SERVER), String(fileType)).toBe(false);
-    }
-  });
-
-  it('[ac:ac-w-turze-projektu-ktorego-typ-nie-ma-m] [section:qys4shys] without workflow-dispatch run-tools is not mounted either, and <remote_runs> is not rendered', () => {
-    const chat = CONTEXT_TYPE_REGISTRY.chat;
-    expect(runToolsMountCondition({ parentThreadId: null, capabilities: new Set(['pages', 'plans']) })).toBe(false);
-    expect(runToolsMountCondition({ parentThreadId: null, capabilities: caps })).toBe(true);
-    expect(runToolsMountCondition({ parentThreadId: 'parent', capabilities: caps })).toBe(false);
-    expect(runToolsMountCondition({ parentThreadId: null })).toBe(true);
-    const without = turnServerNames(chat, { parentThreadId: null, capabilities: new Set(['pages', 'entities', 'plans']) });
-    expect(without.has(RUN_TOOLS_SERVER)).toBe(false);
-    expect(without.has(DISPATCH_TOOLS_SERVER)).toBe(false);
+  it('[section:qys4shys] without the servers mounted <remote_runs> and <workflow_dispatch> are not rendered', () => {
+    const without = new Set<string>();
     const prompt = buildSystemPrompt({
       host: { listEntities: () => [] } as unknown as ProjectPluginHost,
       projectName: 'My Spec',
@@ -225,7 +185,20 @@ describe('M66 dispatch-tools — mount condition', () => {
 
 describe('M66 dispatch-tools — the prompt (<workflow_dispatch>, <tooling>, plan mode)', () => {
   const SERVER = buildDispatchToolsServer(context(fakeRuns('spec')));
-  const inventory: NonNullable<SystemPromptInput['mcpInventory']> = [{ name: DISPATCH_TOOLS_SERVER, tools: SERVER.tools.map((t) => t.name) }];
+  // 2.2.8 (M66 `k9z3melm`): the inventory carries each tool's cell as the turn's
+  // cell filter computes it (`turnToolCell`) — the block reads the cell from there.
+  const inventory: NonNullable<SystemPromptInput['mcpInventory']> = [
+    {
+      name: DISPATCH_TOOLS_SERVER,
+      tools: SERVER.tools.map((t) => t.name),
+      toolCells: Object.fromEntries(
+        SERVER.tools.flatMap((t) => {
+          const cell = turnToolCell(t, { server: DISPATCH_TOOLS_SERVER });
+          return cell ? [[t.name, cell] as const] : [];
+        }),
+      ) as Record<string, ToolCell>,
+    },
+  ];
 
   function prompt(mcpInventory: NonNullable<SystemPromptInput['mcpInventory']>, planMode = false): string {
     return buildSystemPrompt({
@@ -241,43 +214,53 @@ describe('M66 dispatch-tools — the prompt (<workflow_dispatch>, <tooling>, pla
     });
   }
 
-  function doNotCall(text: string): string[] {
-    const line = /^ {2}- Do not call: (.*)$/m.exec(text)?.[1];
-    expect(line, 'the plan-mode block carries a "Do not call:" line').toBeDefined();
-    if (line === '(none mounted this turn)') return [];
-    return line!.split(',').map((t) => t.trim());
-  }
-
-  it('[entity:szablon-workflow-dispatch] the <workflow_dispatch> block is emitted verbatim with dispatch-tools mounted, and never without it', () => {
+  it('[section:k9z3melm] the <workflow_dispatch> block is emitted verbatim when the turn has `workflow-runs:dispatch`, and never without it', () => {
+    expect(inventory[0]!.toolCells?.run_workflow).toEqual({ przedmiot: 'workflow-runs', dzialanie: 'dispatch' });
     expect(prompt(inventory)).toContain(WORKFLOW_DISPATCH_BLOCK);
     expect(prompt([])).not.toContain('<workflow_dispatch>');
+  });
+
+  it('[section:k9z3melm] the condition is the cell, not the server name: dispatch-tools mounted with only get_run_overview, or without cells, gives no block', () => {
+    const overviewOnly = [{ name: DISPATCH_TOOLS_SERVER, tools: ['get_run_overview'], toolCells: { get_run_overview: inventory[0]!.toolCells!.get_run_overview! } }];
+    expect(prompt(overviewOnly)).not.toContain('<workflow_dispatch>');
+    expect(prompt([{ name: DISPATCH_TOOLS_SERVER, tools: SERVER.tools.map((t) => t.name) }])).not.toContain('<workflow_dispatch>');
+  });
+
+  it('[section:k9z3melm] the block does not depend on the runner-host registry', () => {
+    const noHosts = buildSystemPrompt({
+      host: { listEntities: () => [] } as unknown as ProjectPluginHost,
+      projectName: 'My Spec',
+      cwd: '/tmp/my-spec',
+      roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
+      currentPagePath: null,
+      currentPageBody: null,
+      contextType: 'chat',
+      runnerHostCount: 0,
+      mcpInventory: inventory,
+    });
+    expect(noHosts).toContain(WORKFLOW_DISPATCH_BLOCK);
   });
 
   it('[entity:szablon-tooling-dispatch-tools] the <tooling> line names the server and its three tools in order', () => {
     expect(prompt(inventory)).toContain('  <mcp name="dispatch-tools">run_workflow, stop_workflow, get_run_overview</mcp>');
   });
 
-  it('[ac:ac-m48-do-not-call-dispatch-run-workflow-na-liscie] run_workflow (internal rendering of run_workflow, class runs, effects other than none) is on the plan-mode list', () => {
+  /*
+   * 2.2.8 (M48 `n7gxj8yo`, brief §9): the plan-mode block lists no "Do not
+   * call" tools — the turn's cell filter already narrowed the MCP tools. The
+   * dispatch tools' records cite no `plan-mode-delegation`, so none of them is
+   * on the "Call only with planMode: true" line either.
+   */
+  it('[section:cza7dl76] in plan mode no dispatch tool is named by <claude4spec_plan_mode>: no "Do not call" line, and none cites plan-mode-delegation', () => {
     const record = resolveHostToolRecord('run_workflow', { server: DISPATCH_TOOLS_SERVER, channel: 'internal' });
     expect(record?.name).toBe('run_workflow');
-    expect(record?.opClass).toBe('runs');
-    expect(record?.sideEffects).not.toContain('none');
+    expect(operationClassOf(record)).toBe('runs');
     expect(CATALOG.require('run_workflow').renderings?.internal).toContain('dispatch-tools.run_workflow');
-    expect(doNotCall(prompt(inventory, true))).toContain('run_workflow');
-  });
-
-  it('[ac:ac-m48-do-not-call-dispatch-stop-workflow-na-liscie] stop_workflow (class runs, effects db) is on the plan-mode list', () => {
-    const record = resolveHostToolRecord('stop_workflow', { server: DISPATCH_TOOLS_SERVER, channel: 'internal' });
-    expect(record?.name).toBe('stop_workflow');
-    expect(record?.opClass).toBe('runs');
-    expect(record?.sideEffects).toEqual(['db']);
-    expect(doNotCall(prompt(inventory, true))).toContain('stop_workflow');
-  });
-
-  it('[ac:ac-m48-do-not-call-dispatch-get-run-overview-poza-lista] get_run_overview is not on the plan-mode list', () => {
-    const list = doNotCall(prompt(inventory, true));
-    expect(list).not.toContain('get_run_overview');
-    expect(list).toEqual(['run_workflow', 'stop_workflow']);
+    expect(record?.rules?.some((r) => r.id === 'plan-mode-delegation') ?? false).toBe(false);
+    const text = prompt(inventory, true);
+    expect(text).toContain('<claude4spec_plan_mode>');
+    expect(text).not.toContain('Do not call');
+    expect(text).toContain('  - Call only with planMode: true: (none mounted this turn).');
   });
 });
 
@@ -397,5 +380,172 @@ describe('M66 dispatch-tools — calls', () => {
     const res = await call(client, 'stop_workflow', { runId: 'r1' });
     expect(res.isError).toBe(true);
     expect(res.body.code).toBe('WORKFLOW_NOT_FOUND');
+  });
+});
+
+/**
+ * 2.2.8 (brief §10.2; M66 `8icfbtzp`, `drq85i8v`, `35o2s4hr`; M77 `n9aokqj2`,
+ * `3wkpfj2n`) — the call checks of the dispatch tools through the access
+ * evaluation: `workflowProject` → `workflow:dispatch` toward the Workflow
+ * project, a foreign `project` → `workflow-runs:dispatch` (start, resume,
+ * stop) or `workflow-runs:read` (a read of a foreign run). The refusal is
+ * ACCESS_DENIED, before the admissibility step of the target project (the
+ * project addressing) and before the dispatcher check. The turn's row is a
+ * test row carrying the cells.
+ */
+describe('M66 dispatch-tools — call checks (ACCESS_DENIED before admissibility and the dispatcher check)', () => {
+  const ROW: RowCells = {
+    self: ['*:read', 'workflow-runs:dispatch'],
+    others: ['workflow:dispatch', 'workflow-runs:dispatch', 'workflow-runs:read'],
+    except: [],
+  };
+
+  /** The turn's call check, as the turn handler binds it, over the project's relation `access`. */
+  function admitCallOf(access: AccessConfig): NonNullable<DispatchToolsContext['admitCall']> {
+    const reader = createCrossProjectReader({
+      currentProjectId: 'spec',
+      currentCapabilities: projectCapabilitySet(['pages', 'entities', 'plans', 'patches']),
+      currentOthers: { 'workflow:dispatch': 'pick', 'workflow-runs:dispatch': 'pick', 'workflow-runs:read': 'pick' },
+      readAccess: () => access,
+      workspaceProjects: () => [],
+      capabilitiesOfCopy: () => null,
+    });
+    return (operation, args) => reader.admitOperationCall(operation, args, { row: ROW, modifiers: null });
+  }
+
+  /** A checked server whose project addressing (the admissibility step) is recorded. */
+  function checked(access: AccessConfig, code: FakeRuns = fakeRuns('code')) {
+    const own = fakeRuns('spec');
+    const addressed: Array<string | undefined> = [];
+    const base = context(own, { code });
+    const ctx: DispatchToolsContext = {
+      ...base,
+      admitCall: admitCallOf(access),
+      dispatchIn: (project, fn) => {
+        addressed.push(project);
+        return base.dispatchIn(project, fn);
+      },
+    };
+    return { ctx, own, code, addressed };
+  }
+
+  it('[section:8icfbtzp] [section:35o2s4hr] [section:3wkpfj2n] a `workflowProject` the relation does not connect is ACCESS_DENIED (workflow:dispatch) — before the project addressing and any start', async () => {
+    const fx = checked({});
+    const client = await connect(fx.ctx);
+    const res = await call(client, 'run_workflow', { workflowProject: 'wf', input: { path: 'a.md' } });
+    expect(res.isError).toBe(true);
+    expect(res.body.code).toBe('ACCESS_DENIED');
+    expect(res.body.details).toMatchObject({ level: 2, cell: 'workflow:dispatch', target: 'wf' });
+    expect(fx.addressed).toEqual([]);
+    expect(fx.own.starts).toEqual([]);
+  });
+
+  it('[section:8icfbtzp] [section:drq85i8v] a foreign `project` the relation does not connect is ACCESS_DENIED (workflow-runs:dispatch) for a start, a resume and a stop — before admissibility and the dispatcher check', async () => {
+    const fx = checked({ wf: { allow: ['workflow:dispatch'] } }, fakeRuns('code', WORKFLOW_RUN_NOT_DISPATCHED));
+    const client = await connect(fx.ctx);
+    for (const [name, args] of [
+      ['run_workflow', { project: 'code', workflowProject: 'wf', input: { path: 'a.md' } }],
+      ['run_workflow', { project: 'code', runId: 'r1', answer: 'x' }],
+      ['stop_workflow', { project: 'code', runId: 'r1' }],
+    ] as const) {
+      const res = await call(client, name, args);
+      expect(res.isError, name).toBe(true);
+      expect(res.body.code, name).toBe('ACCESS_DENIED');
+      expect(res.body.details, name).toMatchObject({ level: 2, cell: 'workflow-runs:dispatch', target: 'code' });
+    }
+    expect(fx.addressed).toEqual([]);
+    expect(fx.code.starts).toEqual([]);
+    expect(fx.code.stops).toEqual([]);
+  });
+
+  it('[section:drq85i8v] [section:3wkpfj2n] a read of a run of a foreign project the relation does not connect is ACCESS_DENIED (workflow-runs:read) — before admissibility and the dispatcher check', async () => {
+    const fx = checked({ code: { allow: ['workflow-runs:dispatch'] } }, fakeRuns('code', WORKFLOW_RUN_NOT_DISPATCHED));
+    const client = await connect(fx.ctx);
+    const res = await call(client, 'get_run_overview', { project: 'code', runId: 'r1' });
+    expect(res.isError).toBe(true);
+    expect(res.body.code).toBe('ACCESS_DENIED');
+    expect(res.body.details).toMatchObject({ level: 2, cell: 'workflow-runs:read', target: 'code' });
+    expect(fx.addressed).toEqual([]);
+    expect(fx.code.overviews).toEqual([]);
+  });
+
+  it('[section:drq85i8v] with the cells passing, WORKFLOW_RUN_NOT_DISPATCHED is unchanged: a run not dispatched from here is refused by the run project under its own code', async () => {
+    const access: AccessConfig = { code: { allow: ['workflow-runs:dispatch', 'workflow-runs:read'] } };
+    const fx = checked(access, fakeRuns('code', WORKFLOW_RUN_NOT_DISPATCHED));
+    const client = await connect(fx.ctx);
+    for (const [name, args] of [
+      ['run_workflow', { project: 'code', runId: 'r1', answer: 'x' }],
+      ['stop_workflow', { project: 'code', runId: 'r1' }],
+      ['get_run_overview', { project: 'code', runId: 'r1' }],
+    ] as const) {
+      const res = await call(client, name, args);
+      expect(res.isError, name).toBe(true);
+      expect(res.body.code, name).toBe(WORKFLOW_RUN_NOT_DISPATCHED);
+    }
+    expect(fx.addressed).toEqual(['code', 'code', 'code']);
+  });
+
+  it('[section:8icfbtzp] a connected Workflow project and a foreign run project pass: the run starts there', async () => {
+    const fx = checked({ wf: { allow: ['workflow:dispatch'] }, code: { allow: ['workflow-runs:dispatch'] } });
+    const client = await connect(fx.ctx);
+    const res = await call(client, 'run_workflow', { project: 'code', workflowProject: 'wf', input: { path: 'a.md' } });
+    expect(res.isError).toBe(false);
+    expect(res.body).toMatchObject({ project: 'code', runId: 'run-new' });
+    expect(fx.code.starts).toHaveLength(1);
+  });
+
+  it('[section:drq85i8v] a read of a run of the turn\'s own project names no target and needs no relation', async () => {
+    const fx = checked({});
+    const client = await connect(fx.ctx);
+    const res = await call(client, 'get_run_overview', { runId: 'r1' });
+    expect(res.isError).toBe(false);
+    expect(res.body).toMatchObject({ project: 'spec', id: 'r1' });
+  });
+});
+
+/**
+ * 2.2.8 (M66 `8icfbtzp`, `vk0kul02`; M77 `n9aokqj2`; M44 `sf7rtxwi`) — presence:
+ * `run_workflow` and `stop_workflow` take `workflow-runs:dispatch`, which the
+ * plan-mode, workflow sub-thread and delegated-thread modifiers subtract;
+ * `get_run_overview` is the companion of `run_workflow` and stays in plan mode
+ * where the row passes `workflow-runs:read`.
+ */
+describe('M66 dispatch-tools — presence with a row carrying `workflow-runs:dispatch`', () => {
+  const NO_MODIFIERS: TurnModifierFacts = {
+    effectivePlanMode: false,
+    consultationTurn: false,
+    workflowSubThread: false,
+    delegatedThread: false,
+  };
+  const lookup = (name: string): ConcreteCell | undefined => OPERATION_CELLS[name];
+  const filter = (facts: Partial<TurnModifierFacts> = {}) => turnCellFilter({ ...NO_MODIFIERS, ...facts }, lookup);
+  const SOURCE: AccessSource = { id: 'spec', capabilities: new Set(['pages', 'workflow-runs', 'workflow', 'projects', 'host']), others: {} };
+  const WITH_DISPATCH: RowCells = { self: ['*:read', 'workflow-runs:dispatch'], others: [], except: [] };
+  const at = (row: RowCells, facts: Partial<TurnModifierFacts> = {}) => ({ source: SOURCE, row, modifiers: filter(facts) });
+
+  it('[section:8icfbtzp] outside every modifier the row with the cell has all three tools', () => {
+    for (const op of DISPATCH_TOOLS) expect(toolPresent(op, at(WITH_DISPATCH)), op).toBe(true);
+  });
+
+  it('[section:8icfbtzp] [section:vk0kul02] [section:n9aokqj2] in plan mode run_workflow and stop_workflow go, get_run_overview stays where the row passes workflow-runs:read', () => {
+    const plan = at(WITH_DISPATCH, { effectivePlanMode: true });
+    expect(toolPresent('run_workflow', plan)).toBe(false);
+    expect(toolPresent('stop_workflow', plan)).toBe(false);
+    expect(toolPresent('get_run_overview', plan)).toBe(true);
+    // Without `workflow-runs:read` in the row the companion goes too.
+    const noRead: RowCells = { self: ['workflow-runs:dispatch'], others: [], except: [] };
+    expect(toolPresent('get_run_overview', at(noRead, { effectivePlanMode: true }))).toBe(false);
+  });
+
+  it('[section:8icfbtzp] a workflow sub-thread and a delegated thread have none of the dispatch tools', () => {
+    for (const facts of [{ workflowSubThread: true }, { delegatedThread: true }]) {
+      expect(toolPresent('run_workflow', at(WITH_DISPATCH, facts)), JSON.stringify(facts)).toBe(false);
+      expect(toolPresent('stop_workflow', at(WITH_DISPATCH, facts)), JSON.stringify(facts)).toBe(false);
+    }
+  });
+
+  it('[section:8icfbtzp] without the cell in the row no dispatch tool is present, the companion included', () => {
+    const readOnly: RowCells = { self: ['*:read'], others: [], except: [] };
+    for (const op of DISPATCH_TOOLS) expect(toolPresent(op, at(readOnly)), op).toBe(false);
   });
 });

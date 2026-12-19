@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { operationClassOf } from '../operations/profiles.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { buildWorkspaceToolsServer } from './workspace-tools.js';
@@ -143,7 +144,7 @@ describe('workspace-tools', () => {
         },
         SKILL_TOOL_RECORDS,
       );
-      expect(op.opClass).toBe('read');
+      expect(operationClassOf(op)).toBe('read');
       // The caller does not name the workspace: it is the server process's.
       expect(op.inputSchema).toEqual({});
     });

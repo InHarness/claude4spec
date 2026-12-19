@@ -14,6 +14,7 @@
  */
 
 import { DomainError } from './tags.js';
+import { accessDenied, relationHint } from '../access/access-denied.js';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
 import type { ChatContextType } from '../../shared/entities.js';
 import type {
@@ -156,6 +157,19 @@ function answerUnresolved(registry: SkillRegistry, slug: string, file: string | 
     // M37 `vsa4f54s`: a slug no source delivers is refused WITH its reason — the
     // registry's own (`outside-registry`) or the one a source reported.
     const unresolved = registry.unresolvedReason(slug) ?? { slug, reason: 'outside-registry' as const };
+    // 2.2.8 (M37 `vsa4f54s` reason 4, M77 `3wkpfj2n`): the slug of an exposed
+    // project this one is not connected to is an ACCESS refusal — the skill
+    // exists, `skills:read` toward its project does not pass.
+    if (unresolved.reason === 'project-not-connected') {
+      const target = unresolved.target ?? null;
+      throw accessDenied({
+        level: 2,
+        cell: 'skills:read',
+        target,
+        message: `Skill "${slug}" belongs to project ${target ?? '(unknown)'}, which this project is not connected to for skills:read.`,
+        hint: relationHint(target ?? 'the provider', 'skills'),
+      });
+    }
     const known = Array.from(new Set(registry.list().map((m) => m.slug)));
     throw new DomainError(
       'SKILL_NOT_FOUND',
@@ -284,7 +298,9 @@ function describeUnresolved(reason: SkillUnresolvedReason, detail?: string): str
     case 'outside-registry':
       return 'outside the registry: no source of this project delivers it';
     case 'provider-unreachable':
-      return `known but unresolved: the provider of this skill attachment is unreachable${detail ? ` (${detail})` : ''}`;
+      return `known but unresolved: attached provider unreachable${detail ? ` (${detail})` : ''}`;
+    case 'project-not-connected':
+      return `known but unresolved: project not connected${detail ? ` (${detail})` : ''}`;
   }
 }
 

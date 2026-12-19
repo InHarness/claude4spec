@@ -7,10 +7,10 @@
  * record whose `internal` rendering is a `workflow-description-tools-…` tool —
  * a rendering `workflow-description-tools.<tool>` in the catalog
  * ({@link workflowDescriptionToolsOperations}). It is registered OUTSIDE the
- * pool, as a position of the `workflow_editor` row (M70 `spsrlmu3`), and the
- * registration exists only in a project with the `workflow` capability
- * ({@link workflowDescriptionToolsMountCondition}; the project context builds
- * the factory only when the registry has a root of kind `workflow`).
+ * pool and mounts through its tools' cells — `workflow:read` /
+ * `workflow:write` (2.2.8, M44 `7q3ny9bb`); the registration exists only in a
+ * project with the subject `workflow` (the project context builds the factory
+ * only when the registry has a root of kind `workflow`).
  *
  * The rendering is a pure adapter: each tool maps its wire arguments onto the
  * one function of its operation and its result or refusal back.
@@ -30,7 +30,6 @@ import {
   WORKFLOW_DESCRIPTION_TOOLS_SERVER,
 } from '../workflow-description/workflow-description-tools-schema.js';
 import { DomainError } from '../services/tags.js';
-import { WORKFLOW_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 
 registerCoreOperations();
 
@@ -117,16 +116,6 @@ export function buildWorkflowDescriptionToolsServer(opts: WorkflowDescriptionToo
     ];
   });
   return createMcpServer({ name: WORKFLOW_DESCRIPTION_TOOLS_SERVER, tools });
-}
-
-/**
- * M70 `eaej3gkh`, `oo6ingwv` — the mount condition of
- * `workflow-description-tools`, held by its owner: the server exists only in a
- * project with the `workflow` capability. A turn without a capability set
- * (hand-built rigs) mounts it.
- */
-export function workflowDescriptionToolsMountCondition(turn: { capabilities?: ReadonlySet<string> }): boolean {
-  return turn.capabilities === undefined || turn.capabilities.has(WORKFLOW_CAPABILITY_NAME);
 }
 
 /** What a project context hands the turn: a fresh `workflow-description-tools` server per query. */

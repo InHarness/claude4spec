@@ -25,7 +25,7 @@
  */
 
 import { entityNotFound, invalidArgument, invalidType } from '../errors.js';
-import { contentBytes, type FieldNode } from '../../../shared/plugin-host/data-schema.js';
+import { columnOf, contentBytes, type FieldNode } from '../../../shared/plugin-host/data-schema.js';
 import type { DiscoveryDeps, GetFieldContentInput, GetFieldContentResult } from '../types.js';
 
 /** The fields under the flag for a type, for the error message and for `describe`. */
@@ -66,7 +66,9 @@ export function getFieldContent(
   const raw = deps.reader.getEntity(input.type, input.slug);
   if (!raw) throw entityNotFound(input.type, input.slug, deps.reader.listSlugs(input.type));
 
-  const value = raw.data[input.field] ?? raw.data[node.column ?? input.field];
+  // `raw.data` is keyed by COLUMN, and the column is the identifier rule's
+  // output (`opisTresci` → `opis_tresci`), not the field name.
+  const value = raw.data[columnOf(input.field, node)] ?? raw.data[input.field];
   const content = typeof value === 'string' ? value : value == null ? '' : String(value);
   return {
     type: input.type,

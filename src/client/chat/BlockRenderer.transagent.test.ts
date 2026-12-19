@@ -202,6 +202,8 @@ describe('transagentDisplayStatus — interrupted when the parent turn closed', 
       }),
     );
     expect(html).toContain('data-status="abandoned"');
+    expect(html).toMatch(/data-status="abandoned"[^>]*>\s*interrupted\s*</);
+    expect(html).not.toContain('przerwana');
     expect(html).not.toContain('dot-pulse');
   });
 });

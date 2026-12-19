@@ -24,6 +24,7 @@ import {
   IDENTITY_FIELDS,
   RESERVED_TITLE_FIELD,
   collectionCountKey,
+  columnOf,
   contentBearingKeys,
   contentBytes,
   contentOperationOf,
@@ -181,7 +182,8 @@ export function project(
        * not, makes both paths agree.
        */
       const keys = contentBearingKeys(name);
-      const source = name in row ? row[name] : stored?.[name] ?? stored?.[node.column ?? name];
+      // `stored` is the raw row, keyed by the column the identifier rule derived.
+      const source = name in row ? row[name] : stored?.[columnOf(name, node)] ?? stored?.[name];
       const bytes = source !== undefined ? contentBytes(source) : Number(row[keys.bytes] ?? 0);
       out[keys.has] = bytes > 0;
       out[keys.bytes] = bytes;

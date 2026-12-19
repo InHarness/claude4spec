@@ -29,6 +29,7 @@ import { buildSystemPrompt } from './chat-context.js';
 import { exposedScopeOf, listExposedProjectRows, listExposedProjects, type WorkspaceProjectRef } from './exposed-projects.js';
 import { ProjectExposedSkillSource, workspaceExposedSkillAccess } from './project-exposed-skills.js';
 import { SkillRegistry, SkillResolver } from './skill-registry.js';
+import { loadSkillFileLive } from './skill-operations.js';
 
 const tmpDirs: string[] = [];
 afterEach(() => {
@@ -43,7 +44,8 @@ function dir(): string {
 }
 
 /** The capability sets of the host's types (M58 / M59 / M60). */
-const SPEC_CAPS = projectCapabilitySet(['pages', 'briefs', 'entities', 'multi-root']);
+// 2.2.8 (brief §3.1): the `patch` row requires the subject `patches`.
+const SPEC_CAPS = projectCapabilitySet(['pages', 'briefs', 'entities', 'patches', 'multi-root']);
 const PROVIDER_CAPS = projectCapabilitySet(['pages', 'skill-exposure']);
 
 /**
@@ -55,7 +57,9 @@ const PROVIDER_CAPS = projectCapabilitySet(['pages', 'skill-exposure']);
  */
 function workspace() {
   const cwds = { app: dir(), style: dir(), team: dir(), odd: dir(), spec: dir() };
-  writeConfig(cwds.app, { name: 'App', skill: { uses: ['house-style', 'team-skill', 'odd-skill', 'spec-skill'] } });
+  // 2.2.8 (file v6): the attachments are `access` connections with `skills:read`.
+  const skillsRead = { allow: ['skills:read'] };
+  writeConfig(cwds.app, { name: 'App', access: { style: skillsRead, team: skillsRead, odd: skillsRead, spec: skillsRead } });
   writeConfig(cwds.style, { name: 'Style', projectType: 'writing-style', skill: { name: 'house-style', description: 'The house writing style.' } });
   writeConfig(cwds.team, { name: 'Team', projectType: 'skill', skill: { name: 'team-skill', description: 'How the team works.' } });
   writeConfig(cwds.odd, { name: 'Odd', projectType: 'future-type', skill: { name: 'odd-skill', description: 'From a newer version.' } });
@@ -73,27 +77,37 @@ function workspace() {
       'app',
       workspaceExposedSkillAccess({
         consumerId: 'app',
-        readOwnSkill: () => normalizeSkillConfig(readConfig(cwds.app)),
+        readOwnAccess: () => readConfig(cwds.app).access,
         readWorkspaceProjects: () => projects,
         readProvider: async (id) => ({ entry: 'index.md', content: `# ${id}\n`, files: {} }),
       }),
     ),
   );
   const app = express().use(express.json()).use(configRouter({ cwd: cwds.app, skillRegistry: registry, capabilities: SPEC_CAPS }));
-  return { cwds, projects, registry, app, resolver: new SkillResolver(registry, cwds.app) };
+  // 2.2.8: the rows of the #skills list over the relation, keyed by the providers' ids.
+  const rows = () => listExposedProjectRows({ consumerId: 'app', access: readConfig(cwds.app).access, projects, warn: () => {} });
+  return { cwds, projects, registry, app, rows, resolver: new SkillResolver(registry, cwds.app) };
 }
 
 const host = { listEntities: () => [] } as unknown as ProjectPluginHost;
 
 describe('the provider\'s type decides its entry (M37 r8sajsmk, M52 8zu57gsf, 2.1.77)', () => {
-  it('[ac:ac-styl-podpietego-projektu-typu-writing] the style of an attached Writing Style project is a position of listSelectable() and of the GET /api/writing-styles answer with source "project-exposed"', async () => {
+  it('[criterion:8.4-05] [ac:ac-styl-podpietego-projektu-typu-writing] the style of a Writing Style project with skills:read is a position of listSelectable() and of the GET /api/writing-styles answer with source "project-exposed"; without skills:read it is neither', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { registry, app } = workspace();
+    const { registry, app, cwds } = workspace();
     const selectable = registry.listSelectable().find((m) => m.slug === 'house-style');
     expect(selectable).toMatchObject({ slug: 'house-style', scope: 'writing-style', source: 'project-exposed', project: 'style' });
     const res = await request(app).get('/writing-styles');
     expect(res.status).toBe(200);
     expect(res.body.available).toContainEqual(expect.objectContaining({ slug: 'house-style', source: 'project-exposed' }));
+
+    // The entry loses skills:read (the other connections stay): the style is no selectable position any more.
+    const skillsRead = { allow: ['skills:read'] };
+    writeConfig(cwds.app, { access: { style: null, team: skillsRead, odd: skillsRead, spec: skillsRead } } as never);
+    expect(registry.listSelectable().map((m) => m.slug)).not.toContain('house-style');
+    expect(registry.unresolvedReason('house-style')).toMatchObject({ reason: 'project-not-connected', target: 'style' });
+    const after = await request(app).get('/writing-styles');
+    expect((after.body.available as Array<{ slug: string }>).map((s) => s.slug)).not.toContain('house-style');
   });
 
   it('[ac:ac-wpis-podpietego-projektu-typu-skill-n] the entry of an attached Skill project is not a position of listSelectable() — it is a contextual entry of list()', () => {
@@ -132,7 +146,7 @@ describe('the provider\'s type decides its entry (M37 r8sajsmk, M52 8zu57gsf, 2.
     expect(exposedScopeOf('writing-style')).toBe('writing-style');
   });
 
-  it('[ac:ac-podpiety-projekt-typu-skill-jest-pozy] an attached Skill project is a position of the consumer\'s <available_skills> in a `chat` turn', () => {
+  it('[criterion:8.4-02] [ac:ac-podpiety-projekt-typu-skill-jest-pozy] an attached Skill project is a position of the consumer\'s <available_skills> in a `chat` turn', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { resolver } = workspace();
     const { listing } = resolver.resolveForContext('chat', { writingStyle: null });
@@ -153,22 +167,115 @@ describe('the provider\'s type decides its entry (M37 r8sajsmk, M52 8zu57gsf, 2.
     expect(block).not.toContain('slug="house-style"');
   });
 
-  it('a Specification with exposure keys in its file is no provider: no entry, no row; a provider without skill.description is none either', () => {
+  it('[criterion:8.4-03] a Specification with exposure keys in its file is no provider: its skills:read entry gives no item, no entry, only an unavailable row; a provider without skill.description is none either', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { registry, projects, cwds } = workspace();
+    const { registry, projects, cwds, resolver, rows } = workspace();
     expect(registry.has('spec-skill')).toBe(false);
+    expect(resolver.resolveForContext('chat', { writingStyle: null }).listing.map((l) => l.slug)).not.toContain('spec-skill');
     expect(listExposedProjects(projects).map((p) => p.name).sort()).toEqual(['house-style', 'team-skill']);
     // M52 `rkbsi6ky` #17: a Skill project without a description is no listing entry and no row.
     writeConfig(cwds.team, { skill: { description: null } });
     expect(registry.has('team-skill')).toBe(false);
-    const rows = listExposedProjectRows('app', ['team-skill'], listExposedProjects(projects));
-    // The described Skill project's name is no `ok` row any more: only the attachment's `unavailable` row is left.
-    expect(rows.find((r) => r.name === 'team-skill')).toEqual({ name: 'team-skill', uses: true, status: 'unavailable' });
+    const list = rows();
+    // The described Skill project is no `ok` row any more: only the entry's `unavailable` row is left, named by the target id.
+    expect(list.find((r) => r.projectId === 'team')).toEqual({ name: 'team', projectId: 'team', uses: true, status: 'unavailable' });
     // The other provider (the Writing Style project, which has its description) keeps its row.
-    expect(rows.map((r) => [r.name, r.status])).toEqual([
+    expect(list.map((r) => [r.name, r.status])).toEqual([
       ['house-style', 'ok'],
-      ['team-skill', 'unavailable'],
+      ['odd', 'unavailable'],
+      ['spec', 'unavailable'],
+      ['team', 'unavailable'],
     ]);
+  });
+});
+
+/** The `<available_skills>` block of a turn of `contextType` over `listing`. */
+function availableSkillsOf(listing: ReturnType<SkillResolver['resolveForContext']>['listing'], contextType: 'chat' | 'pages_reader' = 'chat'): string {
+  const text = buildSystemPrompt({
+    host,
+    projectName: 'App',
+    cwd: '/tmp/app',
+    roots: [{ id: 'pages', name: 'pages', dir: 'pages', kind: 'pages', builtin: true }],
+    currentPagePath: null,
+    currentPageBody: null,
+    contextType,
+    availableSkills: listing,
+  });
+  return /<available_skills>[\s\S]*?<\/available_skills>/.exec(text)?.[0] ?? '';
+}
+
+describe('the attachment map decides the item, not the access (M37 m37attach / llz6o66a, M52 6evgp041, M77 9tul0ejb, 2.2.8)', () => {
+  it('[criterion:8.4-04] a provider whose attachment map does not cover the turn\'s value is not an item there, yet load_skill_file still opens it in that value', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { cwds, registry, resolver } = workspace();
+    const skillsRead = { allow: ['skills:read'] };
+    writeConfig(cwds.app, {
+      access: { style: skillsRead, team: { allow: { 'skills:read': ['pages_reader'] } }, odd: skillsRead, spec: skillsRead },
+    } as never);
+
+    // Outside the map (`chat`): no item, no exposed-project line.
+    const chat = resolver.resolveForContext('chat', { writingStyle: null }).listing;
+    expect(chat.map((l) => l.slug)).not.toContain('team-skill');
+    expect(availableSkillsOf(chat)).not.toContain('slug="team-skill"');
+    expect(availableSkillsOf(chat)).not.toContain('origin="project-exposed"');
+    // The map is no access gate: the skill opens in the chat turn all the same.
+    const open = await loadSkillFileLive(registry, 'team-skill');
+    expect(open.source).toBe('project-exposed');
+    expect(open.content).toBe('# team\n');
+
+    // Inside the map (`pages_reader`): an item carrying the provider id.
+    const reader = resolver.resolveForContext('pages_reader', { writingStyle: null }).listing;
+    expect(reader).toContainEqual({ slug: 'team-skill', description: 'How the team works.', origin: 'project-exposed', project: 'team' });
+    expect(availableSkillsOf(reader, 'pages_reader')).toContain('origin="project-exposed" project="team"');
+
+    // An empty map keeps the access without any attachment.
+    writeConfig(cwds.app, { access: { team: { allow: { 'skills:read': [] } } } } as never);
+    for (const ct of ['chat', 'patch', 'pages_reader'] as const) {
+      expect(resolver.resolveForContext(ct, { writingStyle: null }).listing.map((l) => l.slug), ct).not.toContain('team-skill');
+    }
+    expect((await loadSkillFileLive(registry, 'team-skill')).content).toBe('# team\n');
+  });
+});
+
+describe('a project is never an item of its own turns (M37 m37attach, M52 z22iidmi, M15 m15edg001, 2.2.8)', () => {
+  it('[criterion:8.4-08] an exposed project is not an item of <available_skills> in its own turns, not even under a "*" entry with skills:read; a Writing Style project does not list its own style', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { cwds, projects } = workspace();
+    const everything = { '*': { allow: ['skills:read'] } };
+    writeConfig(cwds.team, { access: everything } as never);
+    writeConfig(cwds.style, { access: everything } as never);
+    const own = (id: string, cwd: string) => {
+      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      registry.registerSource(
+        new ProjectExposedSkillSource(
+          id,
+          workspaceExposedSkillAccess({
+            consumerId: id,
+            readOwnAccess: () => readConfig(cwd).access,
+            readWorkspaceProjects: () => projects,
+            readProvider: async (p) => ({ entry: 'index.md', content: `# ${p}\n`, files: {} }),
+          }),
+        ),
+      );
+      return { registry, resolver: new SkillResolver(registry, cwd) };
+    };
+
+    // The Skill project `team`: the other providers reach it, its own skill does not.
+    const team = own('team', cwds.team);
+    for (const ct of ['chat', 'pages_reader'] as const) {
+      const listing = team.resolver.resolveForContext(ct, { writingStyle: null }).listing;
+      expect(listing.map((l) => l.slug), ct).not.toContain('team-skill');
+      expect(availableSkillsOf(listing, ct)).not.toContain('project="team"');
+    }
+    expect(team.registry.has('team-skill')).toBe(false);
+    expect(team.registry.listSelectable().map((m) => m.slug)).toContain('house-style');
+
+    // The Writing Style project `style`: its own style is no selectable position, while the Skill project is an item.
+    const style = own('style', cwds.style);
+    expect(style.registry.listSelectable().map((m) => m.slug)).not.toContain('house-style');
+    const listing = style.resolver.resolveForContext('chat', { writingStyle: null }).listing;
+    expect(listing).toContainEqual({ slug: 'team-skill', description: 'How the team works.', origin: 'project-exposed', project: 'team' });
+    expect(listing.map((l) => l.project)).not.toContain('style');
   });
 });
 
@@ -177,13 +284,14 @@ describe('a Writing Style project cannot select the style it exposes itself (M15
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const styleCwd = dir();
     const appCwd = dir();
-    // The Writing Style project exposes `house-style` — and attaches its own name.
+    // The Writing Style project exposes `house-style`. 2.2.8 (file v6): a
+    // connection to itself is no `access` entry (own id refused), so only `app` connects.
     writeConfig(styleCwd, {
       name: 'Style',
       projectType: 'writing-style',
-      skill: { name: 'house-style', description: 'The house writing style.', uses: ['house-style'] },
+      skill: { name: 'house-style', description: 'The house writing style.' },
     });
-    writeConfig(appCwd, { name: 'App', skill: { uses: ['house-style'] } });
+    writeConfig(appCwd, { name: 'App', access: { style: { allow: ['skills:read'] } } });
     const projects: WorkspaceProjectRef[] = [
       { id: 'style', cwd: styleCwd, projectType: 'writing-style' },
       { id: 'app', cwd: appCwd },
@@ -195,7 +303,7 @@ describe('a Writing Style project cannot select the style it exposes itself (M15
           id,
           workspaceExposedSkillAccess({
             consumerId: id,
-            readOwnSkill: () => normalizeSkillConfig(readConfig(cwd)),
+            readOwnAccess: () => readConfig(cwd).access,
             readWorkspaceProjects: () => projects,
             readProvider: async () => ({ entry: 'index.md', content: '# House style\n', files: {} }),
           }),
@@ -226,7 +334,7 @@ describe('a Writing Style project cannot select the style it exposes itself (M15
 describe('without skill-exposure the exposure keys are gone (M52 0ay8qh6u, wqvq1esb, rkbsi6ky #18, 2.1.77)', () => {
   it('[ac:ac-get-api-config-projektu-typu-specyfik] GET /api/config of a Specification project does not return the key `skill.name`, even when the config file carries it', async () => {
     const cwd = dir();
-    writeConfig(cwd, { name: 'Spec', skill: { name: 'copied-skill', description: 'Copied by hand.', uses: ['billing-rules'] } });
+    writeConfig(cwd, { name: 'Spec', skill: { name: 'copied-skill', description: 'Copied by hand.' } });
     const raw = JSON.parse(fs.readFileSync(configPath(cwd), 'utf8')) as { skill: Record<string, unknown> };
     expect(raw.skill.name).toBe('copied-skill');
     const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
@@ -235,8 +343,8 @@ describe('without skill-exposure the exposure keys are gone (M52 0ay8qh6u, wqvq1
     expect(res.status).toBe(200);
     expect(res.body.skill).not.toHaveProperty('name');
     expect(res.body.skill).not.toHaveProperty('description');
-    // `skill.uses` exists in every type.
-    expect(res.body.skill.uses).toEqual(['billing-rules']);
+    // 2.2.8 (file v6): `skill.uses` is no key any more — the attachments are `access` entries.
+    expect(res.body.skill ?? {}).not.toHaveProperty('uses');
     // The file keeps the key untouched.
     expect(JSON.parse(fs.readFileSync(configPath(cwd), 'utf8')).skill.name).toBe('copied-skill');
     // A project whose type has `skill-exposure` returns it.
@@ -244,16 +352,17 @@ describe('without skill-exposure the exposure keys are gone (M52 0ay8qh6u, wqvq1
     expect((await request(skill).get('/config')).body.skill.name).toBe('copied-skill');
   });
 
-  it('the four exposure keys require skill-exposure; the exposure toggle and the scope key are no keys of the registry any more', () => {
-    for (const key of ['skill.name', 'skill.description', 'skill.entry', 'skill.contextTypes']) {
+  it('the three exposure keys require skill-exposure; the exposure toggle, the scope key, skill.uses and skill.contextTypes are no keys of the registry any more', () => {
+    for (const key of ['skill.name', 'skill.description', 'skill.entry']) {
       expect(STATIC_FIELD_REGISTRY.get(key)?.requires, key).toEqual(['skill-exposure']);
     }
-    expect(STATIC_FIELD_REGISTRY.get('skill.uses')?.requires).toBeUndefined();
+    // 2.2.8 (M52 `wqvq1esb`, M77 `m5rt1n64`, file v6).
+    expect(STATIC_FIELD_REGISTRY.get('skill.uses')).toBeUndefined();
+    expect(STATIC_FIELD_REGISTRY.get('skill.contextTypes')).toBeUndefined();
     expect(STATIC_FIELD_REGISTRY.get('skill.exposed')).toBeUndefined();
     expect(STATIC_FIELD_REGISTRY.get('skill.scope')).toBeUndefined();
     expect(STATIC_FIELD_REGISTRY.crossFieldRules().map((r) => r.id)).not.toContain('skill-exposure-required-fields');
     expect(STATIC_FIELD_REGISTRY.inactiveKeys(SPEC_CAPS).filter((k) => k.startsWith('skill.')).sort()).toEqual([
-      'skill.contextTypes',
       'skill.description',
       'skill.entry',
       'skill.name',
@@ -269,24 +378,23 @@ describe('without skill-exposure the exposure keys are gone (M52 0ay8qh6u, wqvq1
 });
 
 describe('a row carries its provider\'s type (M52, 2.1.86)', () => {
-  it('[ac:ac-get-api-spec-skills-exposed-projects] an ok row carries the type slug from the record copy; a provider of an unknown type is a dangling row with none', () => {
-    const { projects } = workspace();
-    const uses = ['house-style', 'team-skill', 'odd-skill', 'spec-skill'];
-    const rows = listExposedProjectRows('app', uses, listExposedProjects(projects));
+  it('[ac:ac-get-api-spec-skills-exposed-projects] an ok row carries the type slug from the record copy; an entry toward a provider of an unknown type is an unavailable row with none, named by its id', () => {
+    const { rows: rowsOf } = workspace();
+    const rows = rowsOf();
     expect(rows.map((r) => [r.name, r.status, r.projectType])).toEqual([
       ['house-style', 'ok', 'writing-style'],
-      ['odd-skill', 'unavailable', undefined],
-      ['spec-skill', 'unavailable', undefined],
+      ['odd', 'unavailable', undefined],
+      ['spec', 'unavailable', undefined],
       ['team-skill', 'ok', 'skill'],
     ]);
     for (const row of rows.filter((r) => r.status !== 'ok')) expect(row).not.toHaveProperty('projectType');
   });
 });
 
-describe('skill.contextTypes against the project registry (M52 wqvq1esb, 1osy2o5r, 2.1.88)', () => {
-  it('defaults to every value of the project registry, accepts a subset of it, refuses a value outside it, and GET /config hands the registry values to the multiselect', async () => {
+describe('the project registry\'s context types; skill.contextTypes is gone (M52 wqvq1esb, 1osy2o5r; 2.2.8 file v6)', () => {
+  it('GET /config hands the registry values; a PATCH of skill.contextTypes writes nothing — the key is no field any more', async () => {
     const cwd = dir();
-    writeConfig(cwd, { name: 'Team skill', skill: { name: 'team-skill', description: 'Team procedures.', uses: [] } });
+    writeConfig(cwd, { name: 'Team skill', skill: { name: 'team-skill', description: 'Team procedures.' } });
     const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
     // A Skill project (`skill-exposure`, no `briefs`, no `entities`): its registry is chat + pages_reader.
     const app = express().use(express.json()).use(configRouter({ cwd, skillRegistry: registry, capabilities: PROVIDER_CAPS }));
@@ -294,19 +402,12 @@ describe('skill.contextTypes against the project registry (M52 wqvq1esb, 1osy2o5
     const got = await request(app).get('/config');
     expect(got.status).toBe(200);
     expect(got.body.contextTypes).toEqual(['chat', 'pages_reader']);
-    // The default is no literal list: the key stays absent, i.e. every value of the registry.
     expect(got.body.skill.contextTypes).toBeUndefined();
-    expect(STATIC_FIELD_REGISTRY.get('skill.contextTypes')?.default).toBe('all values of the project context type registry');
 
-    // `codebase_chat` is a registry value (of a Codebase project), but not one of this project's registry.
-    const outside = await request(app).patch('/config').send({ skill: { contextTypes: ['chat', 'codebase_chat'] } });
-    expect(outside.status).toBe(400);
-    expect(JSON.stringify(outside.body)).toContain('expected one of chat, pages_reader');
-    expect(normalizeSkillConfig(readConfig(cwd)).contextTypes).toBeUndefined();
-
-    const subset = await request(app).patch('/config').send({ skill: { contextTypes: ['pages_reader'] } });
-    expect(subset.status).toBe(200);
-    expect(normalizeSkillConfig(readConfig(cwd)).contextTypes).toEqual(['pages_reader']);
+    // 2.2.8: an undeclared key is dropped by the PATCH, so the file never gets it.
+    await request(app).patch('/config').send({ skill: { contextTypes: ['pages_reader'] } });
+    const raw = JSON.parse(fs.readFileSync(configPath(cwd), 'utf8')) as { skill?: Record<string, unknown> };
+    expect(raw.skill ?? {}).not.toHaveProperty('contextTypes');
 
     // A Specification project has patch on top of chat and pages_reader — no brief since 2.1.121 (the row requires `code-root`).
     const specCwd = dir();
@@ -323,14 +424,14 @@ describe('GET /config hands the chat shell its registry rows (M53 64xb1u7b, 2.1.
     writeConfig(specCwd, { name: 'Spec' });
     const spec = express().use(express.json()).use(configRouter({ cwd: specCwd, skillRegistry: registry, capabilities: SPEC_CAPS }));
     expect((await request(spec).get('/config')).body.contextTypeRows).toEqual([
-      { value: 'chat', thread: { column: 'plan_path', artifactKind: 'plan' }, shell: 'overlay' },
+      { value: 'chat', thread: { column: 'plan_path', artifactKind: 'plan', anchoring: 'optional' }, shell: 'overlay' },
       // 2.1.121: no `brief` row in a project without `code-root`.
-      { value: 'patch', thread: { column: 'patch_path', artifactKind: 'patch' }, shell: 'overlay' },
+      { value: 'patch', thread: { column: 'patch_path', artifactKind: 'patch', anchoring: 'required' }, shell: 'overlay' },
       { value: 'pages_reader', thread: null, shell: 'overlay' },
     ]);
     // A project without `briefs` has no brief/patch rows — the shell knows no such value there.
     const cwd = dir();
-    writeConfig(cwd, { name: 'Team skill', skill: { name: 'team-skill', description: 'Team procedures.', uses: [] } });
+    writeConfig(cwd, { name: 'Team skill', skill: { name: 'team-skill', description: 'Team procedures.' } });
     const skill = express().use(express.json()).use(configRouter({ cwd, skillRegistry: registry, capabilities: PROVIDER_CAPS }));
     expect((await request(skill).get('/config')).body.contextTypeRows.map((r: { value: string }) => r.value)).toEqual(['chat', 'pages_reader']);
   });

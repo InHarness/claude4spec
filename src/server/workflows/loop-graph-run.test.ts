@@ -230,6 +230,71 @@ describe('a failed stop commit of a `waiting` (M66 g7e2ozoz)', () => {
   });
 });
 
+describe('`finishedAt` of the run file (M66 vhzwphy5, st109le9, vig1wpm2)', () => {
+  const CLOSED_AT = new Date('2026-12-19T10:00:00.000Z');
+
+  /** An agent turn that changes `a.ts` and hands the result of `work`. */
+  function working(results: PendingWorkflowResults, after?: () => void): WorkflowLoopDeps['runTurn'] {
+    return async (input) => {
+      turns.push(input);
+      const threadId = `sub-${turns.length}`;
+      fs.writeFileSync(path.join(dir, 'a.ts'), 'export const a = 2;\n');
+      results.submit(threadId, { node: 'work', path: 'work', status: 'finished', result: { status: 'finished' } });
+      after?.();
+      return { threadId, outcome: { status: 'completed' } };
+    };
+  }
+
+  it('the closing writes `finishedAt` together with `done: true` and `endReason`, and the close commit carries it', async () => {
+    const results = new PendingWorkflowResults();
+    const started = await startWorkflowRun(
+      project(AGENT_COMMIT_END),
+      { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT },
+      deps({ results, now: () => CLOSED_AT, runTurn: working(results) }),
+    );
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    const file = readWorkflowRunFile(runsRoot(), RUN_ID)!;
+    expect(file).toMatchObject({ $schemaVersion: 3, done: true, endReason: 'finished', finishedAt: CLOSED_AT.toISOString() });
+    expect(gitIn('log', '-1', '--format=%B')).toContain(`${TRAILER_STEP}: ${STEP_CLOSE}`);
+    expect(committedRunFile()).toMatchObject({ done: true, endReason: 'finished', finishedAt: CLOSED_AT.toISOString() });
+  });
+
+  it('`waiting` leaves it absent', async () => {
+    const started = await startWorkflowRun(project(WAIT_DESCRIPTION), { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT }, deps({ now: () => CLOSED_AT }));
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'confirm' });
+    const file = readWorkflowRunFile(runsRoot(), RUN_ID)!;
+    expect(file.done).toBe(false);
+    expect(file).not.toHaveProperty('finishedAt');
+    expect(committedRunFile()).not.toHaveProperty('finishedAt');
+  });
+
+  it('a stop (`interrupted` with its stop commit) leaves it absent', async () => {
+    const results = new PendingWorkflowResults();
+    const started = await startWorkflowRun(
+      project(AGENT_COMMIT_END),
+      { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT },
+      deps({ results, now: () => CLOSED_AT, runTurn: working(results, () => requestLoopRunStop(dir, RUN_ID)) }),
+    );
+    await expect(started.run).resolves.toMatchObject({ state: 'interrupted', stopped: 'stop' });
+    const file = readWorkflowRunFile(runsRoot(), RUN_ID)!;
+    expect(file.done).toBe(false);
+    expect(file).not.toHaveProperty('finishedAt');
+  });
+
+  it('`interrupted` after an error leaves it absent', async () => {
+    const started = await startWorkflowRun(
+      project(AGENT_COMMIT_END),
+      { kind: 'new', workflowProject: DECL.workflow.name, input: INPUT },
+      deps({ now: () => CLOSED_AT, runTurn: async () => { throw new Error('the turn broke'); } }),
+    );
+    const end = await started.run;
+    expect(end.state).not.toBe('done');
+    const file = readWorkflowRunFile(runsRoot(), RUN_ID)!;
+    expect(file.done).toBe(false);
+    expect(file).not.toHaveProperty('finishedAt');
+  });
+});
+
 describe('resume on the same machine after a restart of the server (M66 surkms5e, vhzwphy5)', () => {
   async function snapshot(): Promise<Record<string, string>> {
     const taken = await takeTreeSnapshot({ runFile: RUN_FILE, excluded: [] }, dir);

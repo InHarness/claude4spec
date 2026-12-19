@@ -41,14 +41,36 @@ export interface AppConfigResponse {
     // 2.1.167 (M05 `5xehv8t2`): no `pathScopeStrength`, no `hardSandboxRequired`.
   };
   // 2.1.158 (M28): no `git` — git sync has no settings.
+  /**
+   * 2.2.8 (M77 `q7663nq1`, `m5rt1n64`): the access relation — one entry per
+   * target (a project id or `"*"`), in the order the entries were appended.
+   * Default `{}`; required: no capability gates it, so it is in the response in
+   * every project type. An entry for a project outside the workspace is kept
+   * as the file holds it — its status is computed on read by the cards
+   * (`src/server/access/entry-status.ts`), never by this response.
+   */
+  access: AppConfigAccess;
   /** Derived from `config.onboardingCompleted`. */
   onboarding: { completed: boolean };
-  /** Current config file version (`4`). */
+  /** Current config file version (`6`, 2.2.8). */
   $schemaVersion: number;
 }
 
+/**
+ * 2.2.8 (M77 `q7663nq1`): one entry of the access relation — `allow`: cells of
+ * effective mode `pick` (a list, `"*"`, or the attachment map cell → context
+ * types | `"*"`); `deny`: cells of effective mode `open`.
+ */
+export interface AppConfigAccessEntry {
+  allow?: string[] | Record<string, string[] | '*'> | '*';
+  deny?: string[];
+}
+
+/** 2.2.8 (M77 `m5rt1n64`): target id (or `"*"`) → entry, in insertion order. */
+export type AppConfigAccess = Record<string, AppConfigAccessEntry>;
+
 /** The fields of `AppConfigResponse` present in every project type. */
-export const APP_CONFIG_RESPONSE_REQUIRED = ['name', 'configHash', 'onboarding', '$schemaVersion'] as const satisfies readonly (keyof AppConfigResponse)[];
+export const APP_CONFIG_RESPONSE_REQUIRED = ['name', 'configHash', 'access', 'onboarding', '$schemaVersion'] as const satisfies readonly (keyof AppConfigResponse)[];
 
 /** Every field `AppConfigResponse` names — required or capability-dependent. */
 export const APP_CONFIG_RESPONSE_FIELDS = [
@@ -62,6 +84,7 @@ export const APP_CONFIG_RESPONSE_FIELDS = [
   'entities',
   'elementsMenu',
   'agent',
+  'access',
   'onboarding',
   '$schemaVersion',
 ] as const satisfies readonly (keyof AppConfigResponse)[];

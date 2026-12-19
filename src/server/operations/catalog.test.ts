@@ -18,7 +18,7 @@ import {
 } from './catalog.js';
 import { FIELD_CLOSED_RULES, RULE_IDS, type RuleCitation, type RuleId } from './rules.js';
 import { registerCoreOperations } from './core-operations.js';
-import { KNOWN_OPERATION_CLASSES, PROFILES, mcpServerSetForProfile, profileAdmits } from './profiles.js';
+import { KNOWN_OPERATION_CLASSES, PROFILES, classOfCell, mcpServerSetForProfile, operationClassOf, profileAdmits } from './profiles.js';
 import { pluginServerNamesFor, toolAdmittedByProfile, withheldTools } from './profile-gate.js';
 import { toolError, toolSuccess } from './envelope.js';
 import { PLAN_MODE_DELEGATION_DENIED, STATUS_FOR_CODE, httpStatusForCode } from './error-codes.js';
@@ -58,7 +58,10 @@ const decl = (over: Partial<OperationDeclaration> = {}): OperationDeclaration =>
   summary: 'x',
   scope: 'project',
   mediation: 'direct',
-  opClass: 'read',
+  przedmiot: 'pages',
+  dzialanie: 'read',
+  cele: [],
+  towarzyszy: null,
   inputSchema: {},
   errorCodes: [],
   sideEffects: ['none'],
@@ -76,7 +79,7 @@ describe('operation catalog — declaration rules', () => {
    */
   it('rejects a file-writing declaration that does not declare contentInput', () => {
     const cat = new OperationCatalog();
-    const broken = decl({ name: 'update_thing', opClass: 'write', sideEffects: ['file', 'db'] });
+    const broken = decl({ name: 'update_thing', dzialanie: 'write', sideEffects: ['file', 'db'] });
     expect(() => cat.register(broken)).toThrow(OperationCatalogError);
     expect(() => cat.register(broken)).toThrow(/does not declare 'contentInput'/);
   });
@@ -87,23 +90,110 @@ describe('operation catalog — declaration rules', () => {
   });
 
   /**
-   * 2.1.198 (L3 `g8adono9`, M44 `3f5ej79s`) — `klasa` is optional in the
-   * record's type schema: a row without it registers, the audit reports it as
-   * `missing-klasa`, and the profile gate treats it as a tool without a record.
+   * 2.2.8 (L3 `g8adono9`, M44 `3f5ej79s`) — `przedmiot` and `dzialanie` are
+   * optional in the record's type schema: a row without them registers, the
+   * audit reports `missing-przedmiot` / `missing-dzialanie`, and the profile
+   * gate treats a row without `dzialanie` as a tool without a record. The
+   * former `missing-klasa` category is gone with `klasa`.
    */
-  it('[section:g8adono9] [section:3f5ej79s] accepts a row without `klasa`, audits it as missing-klasa and lets it through every profile', () => {
+  it('[section:g8adono9] [section:3f5ej79s] accepts a row without przedmiot or dzialanie, audits each as missing and admits a cell-less row to no profile', () => {
     const cat = new OperationCatalog();
-    const { opClass: _dropped, ...rest } = decl({ name: 'get_classless' });
-    const classless: OperationDeclaration = rest;
-    expect(() => cat.register(classless)).not.toThrow();
-    cat.register(decl({ name: 'get_classed' }));
-    // A plugin row is not audited for `klasa`: the gate never reads its class.
-    const { opClass: _pluginDropped, ...pluginRest } = decl({ name: 'link_thing', contributedBy: 'plugin' });
+    const { przedmiot: _p, dzialanie: _d, ...rest } = decl({ name: 'get_cellless' });
+    const cellless: OperationDeclaration = rest;
+    expect(() => cat.register(cellless)).not.toThrow();
+    const { przedmiot: _p2, ...noSubject } = decl({ name: 'get_subjectless' });
+    cat.register(noSubject);
+    cat.register(decl({ name: 'get_celled' }));
+    // A plugin row is not audited for przedmiot / dzialanie.
+    const { przedmiot: _p3, dzialanie: _d3, ...pluginRest } = decl({ name: 'link_thing', contributedBy: 'plugin' });
     cat.register(pluginRest);
-    expect(auditCatalog(cat)).toEqual([{ code: 'missing-klasa', operation: 'get_classless' }]);
+    expect(auditCatalog(cat)).toEqual([
+      { code: 'missing-przedmiot', operation: 'get_cellless' },
+      { code: 'missing-dzialanie', operation: 'get_cellless' },
+      { code: 'missing-przedmiot', operation: 'get_subjectless' },
+    ]);
+    expect(auditCatalog(cat).some((f) => (f.code as string) === 'missing-klasa')).toBe(false);
+    // 2.2.8 (M12 `ecawzsbr`, M44 `3f5ej79s`): the profile counts cells, and a
+    // row without its cell has none — it fails closed.
     for (const profile of Object.keys(PROFILES) as Array<keyof typeof PROFILES>) {
-      expect(profileAdmits(profile, classless), profile).toBe(true);
+      expect(profileAdmits(profile, cellless), profile).toBe(false);
     }
+  });
+
+  /**
+   * 2.2.8 (L3 `g8adono9`, M43 `l3route0`) — the read-effect rule: `dzialanie`
+   * `read` admits the effect `none` or a DB write marked as a derived index
+   * (`db`); any other effect beside `read` is a record error.
+   */
+  it('[section:g8adono9] [section:l3route0] rejects a read row whose effects are anything but none or a derived-index db', () => {
+    const cat = new OperationCatalog();
+    expect(() => cat.register(decl({ name: 'get_plain' }))).not.toThrow();
+    expect(() => cat.register(decl({ name: 'get_indexed', sideEffects: ['db'] }))).not.toThrow();
+    expect(() => cat.register(decl({ name: 'get_notifying', sideEffects: ['ui-notify'] }))).toThrow(
+      /dzialanie 'read' but declares 'ui-notify'/,
+    );
+    expect(() =>
+      cat.register(decl({ name: 'get_writing', sideEffects: ['file', 'db'], contentInput: 'n/a' })),
+    ).toThrow(/dzialanie 'read' but declares 'file'/);
+    // The same effects are legal on a write and on a dispatch.
+    expect(() =>
+      cat.register(decl({ name: 'update_thing', dzialanie: 'write', sideEffects: ['file', 'ui-notify'], contentInput: 'literal' })),
+    ).not.toThrow();
+    expect(() =>
+      cat.register(decl({ name: 'run_thing', przedmiot: 'threads', dzialanie: 'dispatch', sideEffects: ['file', 'db', 'ui-notify'], contentInput: 'n/a' })),
+    ).not.toThrow();
+  });
+
+  it('[section:l3route0] every host row with dzialanie read declares only none or db', () => {
+    for (const op of CATALOG.list()) {
+      if (op.dzialanie !== 'read') continue;
+      for (const effect of op.sideEffects) expect(['none', 'db'], op.name).toContain(effect);
+    }
+  });
+
+  /**
+   * 2.2.8 (M43 `1bym2p10`, `k0ddfllq`) — `companion-operation`: the record's
+   * `towarzyszy` closes it, and a non-null value names a registered operation
+   * whose `dzialanie` is `dispatch`.
+   */
+  it('[section:1bym2p10] audits a towarzyszy that does not name a registered dispatch operation', () => {
+    const cat = new OperationCatalog();
+    cat.register(decl({ name: 'run_thing', przedmiot: 'threads', dzialanie: 'dispatch', sideEffects: ['db'] }));
+    cat.register(decl({ name: 'get_thing_state', towarzyszy: 'run_thing' }));
+    cat.register(decl({ name: 'get_by_read', towarzyszy: 'get_thing_state' }));
+    cat.register(decl({ name: 'get_by_nothing', towarzyszy: 'no_such_op' }));
+    expect(() => cat.register(decl({ name: 'get_self', towarzyszy: 'get_self' }))).toThrow(/names itself/);
+    const findings = auditCatalog(cat).filter((f) => f.code === 'companion-not-dispatch');
+    expect(findings.map((f) => f.operation)).toEqual(['get_by_read', 'get_by_nothing']);
+    expect(findings[0]!.detail).toMatch(/not 'dispatch'/);
+    expect(findings[1]!.detail).toMatch(/not a registered operation/);
+  });
+
+  it('[section:k0ddfllq] companion-operation is the fourth field-closed rule and is never cited', () => {
+    expect(RULE_IDS).toContain('companion-operation');
+    expect([...FIELD_CLOSED_RULES].sort()).toEqual(
+      ['batch-required', 'companion-operation', 'diff-mode-declared', 'guard-declared'],
+    );
+    const cat = new OperationCatalog();
+    expect(() => cat.register(decl({ rules: [{ id: 'companion-operation' }] }))).toThrow(/closed by a record field/);
+  });
+
+  /**
+   * 2.2.8 — the temporary adapter of the turn gating: the old class read back
+   * from the cell through the class-to-cell table of the brief (§4.1).
+   */
+  it('derives the old class from the cell through the class-to-cell table', () => {
+    expect(classOfCell('pages', 'read')).toBe('read');
+    expect(classOfCell('briefs', 'read')).toBe('read');
+    expect(classOfCell('plans', 'write')).toBe('plan');
+    expect(classOfCell('briefs', 'write')).toBe('brief');
+    expect(classOfCell('consultations', 'dispatch')).toBe('peer');
+    expect(classOfCell('threads', 'dispatch')).toBe('transagent');
+    for (const s of ['remote-runs', 'workflow', 'workflow-runs']) expect(classOfCell(s, 'dispatch')).toBe('runs');
+    expect(classOfCell('entities', 'write')).toBe('write');
+    expect(classOfCell('workflow-runs', 'write')).toBe('write');
+    expect(classOfCell('commands', 'dispatch')).toBe('write');
+    expect(operationClassOf({})).toBeUndefined();
   });
 
   /**
@@ -218,7 +308,7 @@ describe('the seeded catalog', () => {
       expect(op, name).toBeDefined();
       expect(op!.scope).toBe('project');
       expect(op!.mediation).toBe('direct');
-      expect(op!.opClass).toBe('read');
+      expect(operationClassOf(op!)).toBe('read');
       expect(op!.sideEffects).toEqual(['none']);
       for (const channel of CHANNELS) {
         expect(op!.channels[channel].kind, `${name}.${channel}`).toBe('direct');
@@ -357,7 +447,7 @@ describe('the seeded catalog', () => {
     expect(op.name).toBe('get_field_content');
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('direct');
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     for (const channel of CHANNELS) expect(op.channels[channel].kind, channel).toBe('direct');
     expect(op.sideEffects).toEqual(['none']);
     expect(op.idempotent).toBe(true);
@@ -383,14 +473,53 @@ describe('the seeded catalog', () => {
     expect(op.renderings).toEqual({ internal: ['entity-tools.get_field_content'], mcp: ['c4s-reader.get_field_content'] });
   });
 
-  it('every declared opClass is one the profile registry knows', () => {
+  it('every class derived from a row\'s cell is one the profile registry knows', () => {
     for (const op of CATALOG.list()) {
-      if (op.opClass !== undefined) expect(KNOWN_OPERATION_CLASSES).toContain(op.opClass);
+      const cls = operationClassOf(op);
+      if (cls !== undefined) expect(KNOWN_OPERATION_CLASSES).toContain(cls);
     }
   });
 
-  it('[section:g8adono9] the host catalog audits without findings: every host row carries its `klasa`', () => {
+  /**
+   * 2.2.8 — every host row carries its `przedmiot` and `dzialanie` (the gate
+   * needs a cell), filled per operation by the record table (brief §4.2,
+   * `operation-cells.ts`), and no row names a companion that is not a
+   * registered dispatch.
+   */
+  it('[section:g8adono9] [section:1bym2p10] the host catalog audits without missing-przedmiot, missing-dzialanie or companion findings', () => {
     expect(auditCatalog(CATALOG)).toEqual([]);
+  });
+
+  /**
+   * 2.2.8 (brief §4.2, M43 `1bym2p10`) — the companion reads and lists name
+   * the dispatching operation they serve, and every other row names none.
+   */
+  it('[section:1bym2p10] the companion operations of the full catalog: get_run → run_remote, list_patches and list_plans → spawn_child_turn, get_run_overview → run_workflow', () => {
+    const companions = Object.fromEntries(
+      CATALOG.list()
+        .filter((op) => op.towarzyszy !== null)
+        .map((op) => [op.name, op.towarzyszy]),
+    );
+    expect(companions).toEqual({
+      get_run: 'run_remote',
+      list_patches: 'spawn_child_turn',
+      list_plans: 'spawn_child_turn',
+      get_run_overview: 'run_workflow',
+    });
+    for (const dispatcher of Object.values(companions)) {
+      expect(CATALOG.require(dispatcher!).dzialanie, dispatcher!).toBe('dispatch');
+    }
+  });
+
+  /**
+   * 2.2.8 (L3 `g8adono9`, M43 `l3route0`) — the read-effect rule holds on the
+   * full catalog: a `read` row declares only `none` or a derived-index `db`.
+   */
+  it('[section:g8adono9] every read row of the full catalog declares only the effect none or a derived-index db', () => {
+    for (const op of CATALOG.list()) {
+      if (op.dzialanie !== 'read') continue;
+      for (const effect of op.sideEffects) expect(['none', 'db'], `${op.name}: ${effect}`).toContain(effect);
+    }
   });
 
   it('[section:l3route0] the host catalog knows seven classes: `turn` is split into `transagent` and `runs`', () => {
@@ -433,13 +562,16 @@ describe('context profiles', () => {
     expect(profileAdmits('pages_reader', CATALOG.require('abort_turn'))).toBe(false);
   });
 
-  it('[section:t6h0l0p3] the `codebase_chat` profile (2.1.151: replaces the retired `brief`) admits read, write, brief and peer — no plan, no turn', () => {
+  it('[section:t6h0l0p3] the `codebase_chat` profile (2.1.151: replaces the retired `brief`) admits by its `self` cells — reads, brief writes, skill writes; no plan, no turn', () => {
     expect(Object.keys(PROFILES)).not.toContain('brief');
     expect([...PROFILES.codebase_chat.operationClasses].sort()).toEqual(['brief', 'peer', 'read', 'write']);
     expect(profileAdmits('codebase_chat', CATALOG.require('get_brief'))).toBe(true);
-    expect(profileAdmits('codebase_chat', CATALOG.require('create_patch'))).toBe(true);
+    expect(profileAdmits('codebase_chat', CATALOG.require('create_brief'))).toBe(true);
     expect(profileAdmits('codebase_chat', CATALOG.require('list_entities'))).toBe(true);
-    expect(profileAdmits('codebase_chat', CATALOG.require('ask'))).toBe(true);
+    // 2.2.8 (M77 `nwxg2305`): a connection profile counts `self` only —
+    // `patches:write` and `consultations:dispatch` are in the row's `others`.
+    expect(profileAdmits('codebase_chat', CATALOG.require('create_patch'))).toBe(false);
+    expect(profileAdmits('codebase_chat', CATALOG.require('ask'))).toBe(false);
     expect(profileAdmits('codebase_chat', CATALOG.require('create_plan'))).toBe(false);
     expect(profileAdmits('codebase_chat', CATALOG.require('spawn_child_turn'))).toBe(false);
   });
@@ -447,10 +579,11 @@ describe('context profiles', () => {
   it('[section:pj3hrslu] [section:g6kq8zug] 2.1.134: the `brief_implementation` profile admits `read`, `write` and `brief` — the code writes by the class `write` of their records, `create_patch` and `mark_brief_implemented` by `brief`', () => {
     expect([...PROFILES.brief_implementation.operationClasses].sort()).toEqual(['brief', 'read', 'write']);
     for (const name of ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file']) {
-      expect(CATALOG.require(name).opClass, name).toBe('write');
+      expect(operationClassOf(CATALOG.require(name)), name).toBe('write');
       expect(profileAdmits('brief_implementation', CATALOG.require(name)), name).toBe(true);
     }
-    expect(profileAdmits('brief_implementation', CATALOG.require('create_patch'))).toBe(true);
+    // 2.2.8: `create_patch` (`patches:write`) is not in the row's `self`.
+    expect(profileAdmits('brief_implementation', CATALOG.require('create_patch'))).toBe(false);
     expect(profileAdmits('brief_implementation', CATALOG.require('mark_brief_implemented'))).toBe(true);
     expect(profileAdmits('brief_implementation', CATALOG.require('get_code_file'))).toBe(true);
     // No `transagent`, `runs`, `plan` or `peer`: a node thread founds no turn and consults no peer.
@@ -459,43 +592,38 @@ describe('context profiles', () => {
     expect(profileAdmits('brief_implementation', CATALOG.require('create_plan'))).toBe(false);
     // 2.2.10 (M43 `p3th8bt4`, M44 `3f5ej79s`): the command tools and get_dependencies
     // have their rows — a host tool without one would have no cell.
-    expect(CATALOG.require('list_commands').opClass).toBe('read');
-    expect(CATALOG.require('get_dependencies').opClass).toBe('read');
-    expect(CATALOG.require('run_command').opClass).toBe('write');
+    expect(operationClassOf(CATALOG.require('list_commands'))).toBe('read');
+    expect(operationClassOf(CATALOG.require('get_dependencies'))).toBe('read');
+    expect(operationClassOf(CATALOG.require('run_command'))).toBe('write');
     for (const name of ['list_commands', 'run_command', 'get_dependencies']) {
       expect(profileAdmits('brief_implementation', CATALOG.require(name)), name).toBe(true);
     }
   });
 
-  it('the mounted server set is DERIVED from the admitted classes, not written beside them', () => {
-    // These four reproduce the pre-0.2.13 hand-written registry rows exactly —
-    // the derivation is behaviour-preserving, which is what makes it safe.
-    // 2.1.9: `specSkillTools` is DECLARED per profile rather than derived
-    // (M44 `3f5ej79s`); 2.1.18: so is `transagentTools`.
+  it('[section:ecawzsbr] 2.2.8: the server set of an external connection is DERIVED from the profile\'s cells over the operations the `mcp` channel renders', () => {
+    // A server is mounted when an operation the `mcp` channel renders on it
+    // passes the profile's `self`. `brief-tools`, `transagent-tools`,
+    // `run-tools` and `spec-skill-tools` render nothing in `mcp`; `ask`
+    // (`c4s-tools`) needs `consultations:dispatch` in `self`, which no row has.
     expect(mcpServerSetForProfile('chat')).toEqual({
       planTools: true,
       briefTools: false,
-      c4sTools: true,
-      transagentTools: true,
-      runTools: true,
-      specSkillTools: true,
+      c4sTools: false,
+      transagentTools: false,
+      runTools: false,
+      specSkillTools: false,
     });
     expect(mcpServerSetForProfile('codebase_chat')).toEqual({
-      planTools: false,
-      briefTools: true,
-      c4sTools: true,
+      planTools: true,
+      briefTools: false,
+      c4sTools: false,
       transagentTools: false,
       runTools: false,
-      specSkillTools: true,
+      specSkillTools: false,
     });
-    // 2.1.18 (M44 `3f5ej79s`): `patch` is `chat`'s set WITHOUT transagent-tools —
-    // declared per profile, so admitting the `transagent` class does not mount it.
-    // 2.1.64 (M44 `3f5ej79s`): and without run-tools, under the same declared rule.
-    expect(mcpServerSetForProfile('patch')).toEqual({
-      ...mcpServerSetForProfile('chat'),
-      transagentTools: false,
-      runTools: false,
-    });
+    expect(mcpServerSetForProfile('patch')).toEqual(mcpServerSetForProfile('chat'));
+    // A project without `plans`: the plan tools fail the Capability Model.
+    expect(mcpServerSetForProfile('chat', { capabilities: new Set(['pages']) }).planTools).toBe(false);
     expect(mcpServerSetForProfile('pages_reader')).toEqual({
       planTools: true,
       briefTools: false,
@@ -587,7 +715,7 @@ describe('the profile gate', () => {
      * recorded as the rendering of `spawn_child_turn`, the `via` target.
      */
     const row = CATALOG.require('run_turn');
-    expect(row.opClass).toBe('transagent');
+    expect(operationClassOf(row)).toBe('transagent');
     expect(row.idempotent).toBe(false);
     expect(row.channels.mcp.kind).toBe('na');
     expect(CATALOG.require('spawn_child_turn').renderings).toEqual({ internal: ['transagent-tools.runTransagent'] });
@@ -860,7 +988,7 @@ describe('the M39 read rows as their 2.1.26 records declare them', () => {
     expect(op.name).toBe(record.nazwa);
     expect(op.scope).toBe(record.zasieg);
     expect(op.mediation).toBe(record.mediacja);
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     for (const channel of CHANNELS) {
       const cell = op.channels[channel];
       expect(cell.kind, `${record.nazwa}.${channel}`).toBe(record.channels[channel]);
@@ -1120,7 +1248,7 @@ describe('the M13 mutation rows as their 2.1.26 records declare them', () => {
     expect(op.name).toBe(record.nazwa);
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe(record.mediacja);
-    expect(op.opClass).toBe('write');
+    expect(operationClassOf(op)).toBe('write');
     for (const channel of CHANNELS) {
       expect(op.channels[channel], `${record.nazwa}.${channel}`).toEqual(record.channels[channel]);
     }
@@ -1264,7 +1392,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
   type Cell = { kind: 'direct' } | { kind: 'via'; operation: string; reason: string } | { kind: 'na'; reason: string };
   interface PageRecord {
     nazwa: string;
-    opClass: 'write' | 'read';
+    dzialanie: 'write' | 'read';
     channels: Record<ChannelName, Cell>;
     efekty: string[];
     idempotencja: boolean | 'conditional';
@@ -1289,7 +1417,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
     expect(op.name).toBe(record.nazwa);
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('direct');
-    expect(op.opClass).toBe(record.opClass);
+    expect(op.dzialanie).toBe(record.dzialanie);
     for (const channel of CHANNELS) {
       expect(op.channels[channel], `${record.nazwa}.${channel}`).toEqual(record.channels[channel]);
     }
@@ -1326,7 +1454,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
   it('[entity:create-page] create_page: project, direct, internal/mcp/rest direct and cli n/a, file/db/ui-notify, not idempotent, literal, codes PAGE_EXISTS, ROOT_NOT_FOUND, ROOT_NOT_WRITABLE, INVALID_ARGUMENT, VALIDATION, rendered by page-tools · create_page, addressed by (rootId, path), no guard', () => {
     expectRecordRow({
       nazwa: 'create_page',
-      opClass: 'write',
+      dzialanie: 'write',
       channels: NO_CLI(CLI_NA_PAGES),
       efekty: PAGE_EFFECTS,
       idempotencja: false,
@@ -1343,7 +1471,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
   it('[entity:update-page] update_page: project, direct, internal/mcp/rest direct and cli n/a, file/db/ui-notify, conditionally idempotent, literal+diff, codes PAGE_CONFLICT, ROOT_NOT_FOUND, ROOT_NOT_WRITABLE, INVALID_ARGUMENT, FIND_NOT_FOUND, MATCH_COUNT_MISMATCH, ANCHOR_LOSS, VALIDATION, rendered by page-tools · update_page, required guard', () => {
     expectRecordRow({
       nazwa: 'update_page',
-      opClass: 'write',
+      dzialanie: 'write',
       channels: NO_CLI(CLI_NA_PAGES),
       efekty: PAGE_EFFECTS,
       idempotencja: 'conditional',
@@ -1360,7 +1488,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
   it('[entity:delete-page] delete_page: project, direct, internal/mcp/rest direct and cli n/a, file/db/ui-notify, idempotent, no content input, codes ROOT_NOT_FOUND, ROOT_NOT_WRITABLE, PAGE_CONFLICT, VALIDATION, rendered by page-tools · delete_page, optional guard', () => {
     expectRecordRow({
       nazwa: 'delete_page',
-      opClass: 'write',
+      dzialanie: 'write',
       channels: NO_CLI(CLI_NA_PAGES),
       efekty: PAGE_EFFECTS,
       idempotencja: true,
@@ -1376,7 +1504,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
   it('[entity:move-page] move_page: project, direct, internal/mcp/rest direct and cli n/a, file/db/ui-notify, not idempotent, no content input, codes PAGE_CONFLICT, PAGE_EXISTS, NOT_FOUND, ROOT_NOT_FOUND, ROOT_NOT_WRITABLE, INVALID_ARGUMENT, NOT_IMPLEMENTED, rendered by page-tools · move_page, addressed by (rootId, from → to), required guard', () => {
     expectRecordRow({
       nazwa: 'move_page',
-      opClass: 'write',
+      dzialanie: 'write',
       channels: NO_CLI(CLI_NA_PAGES),
       efekty: PAGE_EFFECTS,
       idempotencja: false,
@@ -1391,7 +1519,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
   it('[entity:update-sections] update_sections: project, direct, all four channels direct, file/db/ui-notify, conditionally idempotent, literal+diff, codes SECTION_NOT_FOUND, INVALID_ARGUMENT, FIND_NOT_FOUND, MATCH_COUNT_MISMATCH, ANCHOR_LOSS, ANCHOR_DUPLICATE, INDEX_STALE, PAGE_CONFLICT, ROOT_NOT_FOUND, VALIDATION, rendered by page-tools · update_sections, addressed by anchor, a batch under one required guard', () => {
     expectRecordRow({
       nazwa: 'update_sections',
-      opClass: 'write',
+      dzialanie: 'write',
       channels: NO_CLI(CLI_NA_SECTION),
       efekty: PAGE_EFFECTS,
       idempotencja: 'conditional',
@@ -1428,7 +1556,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
   it('[entity:get-todo-counts] get_todo_counts: project, direct, internal/cli/mcp n/a with the record\'s reasons, rest direct, no effects, idempotent, no codes, no renderings, no target', () => {
     expectRecordRow({
       nazwa: 'get_todo_counts',
-      opClass: 'read',
+      dzialanie: 'read',
       channels: uiRouteOnly(),
       efekty: ['none'],
       idempotencja: true,
@@ -1442,7 +1570,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
   it('[entity:list-todos] list_todos: project, direct, internal/cli/mcp n/a with the record\'s reasons, rest direct, no effects, idempotent, no codes, no renderings, the whole project at once (no window parameters)', () => {
     expectRecordRow({
       nazwa: 'list_todos',
-      opClass: 'read',
+      dzialanie: 'read',
       channels: uiRouteOnly(),
       efekty: ['none'],
       idempotencja: true,
@@ -1457,7 +1585,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
   it('[entity:get-page-link-counts] get_page_link_counts: project, direct, internal/cli/mcp n/a with the record\'s reasons, rest direct, no effects, idempotent, no codes, no renderings, no target', () => {
     expectRecordRow({
       nazwa: 'get_page_link_counts',
-      opClass: 'read',
+      dzialanie: 'read',
       channels: uiRouteOnly(),
       efekty: ['none'],
       idempotencja: true,
@@ -1471,7 +1599,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
   it('[entity:list-page-links] list_page_links: project, direct, internal/cli/mcp n/a with the record\'s reasons, rest direct, no effects, idempotent, no codes, no renderings, the whole project at once (no window parameters)', () => {
     expectRecordRow({
       nazwa: 'list_page_links',
-      opClass: 'read',
+      dzialanie: 'read',
       channels: uiRouteOnly(),
       efekty: ['none'],
       idempotencja: true,
@@ -1488,7 +1616,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
       'podpowiadanie pod kursor jest potrzebą edytora, a agent adresuje strony pełną ścieżką i sięga po `pathInclude`';
     expectRecordRow({
       nazwa: 'search_link_targets',
-      opClass: 'read',
+      dzialanie: 'read',
       channels: {
         internal: viaSearch(agentReason),
         cli: viaSearch(
@@ -1516,7 +1644,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
     const agentReason = 'wynikiem są bajty pod render w iframe; treść spec agent czyta operacjami rdzenia M39';
     expectRecordRow({
       nazwa: 'get_static_file',
-      opClass: 'read',
+      dzialanie: 'read',
       channels: {
         internal: { kind: 'na', reason: agentReason },
         cli: { kind: 'na', reason: 'plik jest adresowalny wprost URL-em, więc komenda nie dodaje nic ponad pobranie bajtów' },
@@ -1632,13 +1760,15 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
           'TIMEOUT',
           'ABORTED',
           'RESUME_CONFIG_LOCKED',
+          // 2.2.8 (M77 `3wkpfj2n`): the access evaluation's refusal toward the peer.
+          'ACCESS_DENIED',
         ],
         narzedzia: { internal: ['c4s-tools-ask'], mcp: ['c4s-tools-ask'] },
       },
       TOOLS,
     );
-    expect(op.errorCodes).toHaveLength(19);
-    expect(op.opClass).toBe('peer');
+    expect(op.errorCodes).toHaveLength(20);
+    expect(operationClassOf(op)).toBe('peer');
     // The peer's context is fixed, not a parameter: no contextType / brief input.
     expect(Object.keys(op.inputSchema).sort()).toEqual(
       ['effort', 'message', 'model', 'project', 'server', 'threadId', 'workspace'].sort(),
@@ -1667,7 +1797,7 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
     expect(new Set(op.errorCodes).size).toBe(op.errorCodes.length);
     expect([...op.errorCodes].sort()).toEqual(['THREAD_NOT_FOUND', 'VALIDATION', 'WORKFLOW_THREAD_NO_TURN']);
     expect(op.renderings ?? {}).toEqual({});
-    expect(op.opClass).toBe('transagent');
+    expect(operationClassOf(op)).toBe('transagent');
     expect(Object.keys(op.inputSchema).sort()).toEqual(['requestId', 'threadId']);
     expect(optional('abort_turn', 'threadId')).toBe(true);
     expect(optional('abort_turn', 'requestId')).toBe(true);
@@ -1796,9 +1926,10 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
           'NOT_FOUND',
           'STREAM_IN_PROGRESS',
           'RESUME_CONFIG_LOCKED',
+          // 2.2.8 (M77 `3wkpfj2n`): `threads:dispatch` refused toward another project.
+          'ACCESS_DENIED',
           'PLAN_MODE_UNAVAILABLE',
           'PLAN_MODE_DELEGATION_DENIED',
-          'PROJECT_DELEGATION_DENIED',
         ],
         narzedzia: { internal: ['transagent-tools-runtransagent'] },
       },
@@ -1806,12 +1937,16 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
     );
   });
 
-  it('[entity:spawn-child-turn] [section:j9aeyfam] spawn_child_turn: PLAN_MODE_DELEGATION_DENIED between PLAN_MODE_UNAVAILABLE and PROJECT_DELEGATION_DENIED, and `plan-mode-delegation` cited last', () => {
+  it('[entity:spawn-child-turn] [section:j9aeyfam] spawn_child_turn: PLAN_MODE_DELEGATION_DENIED after PLAN_MODE_UNAVAILABLE closes the codes (2.2.8: no PROJECT_DELEGATION_DENIED), and `plan-mode-delegation` cited last', () => {
     const op = CATALOG.require('spawn_child_turn');
-    expect(op.errorCodes.slice(-3)).toEqual(['PLAN_MODE_UNAVAILABLE', 'PLAN_MODE_DELEGATION_DENIED', 'PROJECT_DELEGATION_DENIED']);
+    expect(op.errorCodes.slice(-2)).toEqual(['PLAN_MODE_UNAVAILABLE', 'PLAN_MODE_DELEGATION_DENIED']);
+    expect(op.errorCodes).not.toContain('PROJECT_DELEGATION_DENIED');
+    expect(op.errorCodes).toContain('ACCESS_DENIED');
     expect(op.rules).toEqual([
       { id: 'echo-free' },
       { id: 'error-code-once' },
+      { id: 'reachable-error-code' },
+      { id: 'error-navigation' },
       { id: 'explicit-addressing' },
       {
         id: 'project-addressing',
@@ -1851,26 +1986,26 @@ describe('the M18 tag write rows as their 2.1.26 records declare them', () => {
 
   it('[entity:create-tag] create_tag: project, direct, all four channels direct, file/db/ui-notify, not idempotent, no content input, codes VALIDATION, SLUG_CONFLICT, rendered by reference-tools · create_tag, no address (the slug is derived, never supplied)', () => {
     const op = tagRow('create_tag', 'reference-tools-create-tag', false, ['VALIDATION', 'SLUG_CONFLICT']);
-    expect(op.opClass).toBe('write');
+    expect(operationClassOf(op)).toBe('write');
     expect(keys('create_tag')).toEqual(['color', 'description', 'name']);
     expect(op.errorCodes).not.toContain('NOT_FOUND');
   });
 
   it('[entity:update-tag] update_tag: project, direct, all four channels direct, file/db/ui-notify, idempotent, no content input, codes VALIDATION, NOT_FOUND, SLUG_CONFLICT, rendered by reference-tools · update_tag, addressed by the tag slug', () => {
     const op = tagRow('update_tag', 'reference-tools-update-tag', true, ['VALIDATION', 'NOT_FOUND', 'SLUG_CONFLICT']);
-    expect(op.opClass).toBe('write');
+    expect(operationClassOf(op)).toBe('write');
     expect(keys('update_tag')).toEqual(['data', 'slug']);
   });
 
   it('[entity:delete-tag] delete_tag: project, direct, all four channels direct, file/db/ui-notify, idempotent, no content input, codes VALIDATION, NOT_FOUND, rendered by reference-tools · delete_tag, addressed by the tag slug', () => {
     const op = tagRow('delete_tag', 'reference-tools-delete-tag', true, ['VALIDATION', 'NOT_FOUND']);
-    expect(op.opClass).toBe('write');
+    expect(operationClassOf(op)).toBe('write');
     expect(keys('delete_tag')).toEqual(['slug']);
   });
 
   it('[entity:tag-entity] tag_entity: project, direct, all four channels direct, file/db/ui-notify, idempotent, no content input, codes VALIDATION, NOT_FOUND (no INACTIVE_TYPE / ENTITY_NOT_FOUND), rendered by reference-tools · tag_entity, addressed by (type, slug) plus the tag list', () => {
     const op = tagRow('tag_entity', 'reference-tools-tag-entity', true, ['VALIDATION', 'NOT_FOUND']);
-    expect(op.opClass).toBe('write');
+    expect(operationClassOf(op)).toBe('write');
     expect(op.errorCodes).not.toContain('INACTIVE_TYPE');
     expect(op.errorCodes).not.toContain('ENTITY_NOT_FOUND');
     expect(keys('tag_entity')).toEqual(['slug', 'tags', 'type']);
@@ -1878,7 +2013,7 @@ describe('the M18 tag write rows as their 2.1.26 records declare them', () => {
 
   it('[entity:untag-entity] untag_entity: project, direct, all four channels direct, file/db/ui-notify, idempotent, no content input, codes VALIDATION, NOT_FOUND (no INACTIVE_TYPE / ENTITY_NOT_FOUND), rendered by reference-tools · untag_entity, addressed by (type, slug) plus the tag list', () => {
     const op = tagRow('untag_entity', 'reference-tools-untag-entity', true, ['VALIDATION', 'NOT_FOUND']);
-    expect(op.opClass).toBe('write');
+    expect(operationClassOf(op)).toBe('write');
     expect(op.errorCodes).not.toContain('INACTIVE_TYPE');
     expect(op.errorCodes).not.toContain('ENTITY_NOT_FOUND');
     expect(keys('untag_entity')).toEqual(['slug', 'tags', 'type']);
@@ -1902,14 +2037,6 @@ describe("the catalogue against the window's 80 records", () => {
   // `mcpTool(..., operationClass)` declaration, so the rows that existed only
   // to classify plugin tools for the gate are gone.
   const PLUGIN_ROWS_WITHOUT_RECORD: string[] = [];
-  /**
-   * 2.2.10 (M43 `p3th8bt4`, M44 `3f5ej79s`) — the host rows the window carries
-   * no `spec-operation` record for: every host tool must resolve to a row (a
-   * host tool without one has no cell and the gate does not admit it), and the
-   * release names no operation for these three `implementation-tools` tools
-   * (patch filed). They are host rows, rendered by their own tools.
-   */
-  const HOST_ROWS_WITHOUT_RECORD = ['get_dependencies', 'list_commands', 'run_command'];
   /** The identifiers of M43's domain section (`ke1jxhqh`), as the page declares them. */
   const M43_RULE_IDS = [
     'echo-free',
@@ -1919,6 +2046,8 @@ describe("the catalogue against the window's 80 records", () => {
     'rename-heading-only',
     // 2.1.199 — "Zlecenie z trybu planowania" (`j9aeyfam`), the last subsection of the binding rules.
     'plan-mode-delegation',
+    // 2.2.8 — "Operacja towarzysząca" (`1bym2p10`), closed by the record's `towarzyszy`.
+    'companion-operation',
     'error-code-once',
     // 2.2.10 — `reachable-error-code` (`2pqs0xky`) and `error-navigation` (`izpfwu3d`) of "Reguły osiągalności i taksonomii błędu".
     'reachable-error-code',
@@ -2027,20 +2156,15 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 118 records has its row (2.2.10: get_run_input, get_my_step, submit_result, validate_result; 2.1.198: get_run_overview, get_run_diff, get_workflow_overview, get_workflow_nodes, edit_workflow_description; 2.1.149: list_workflow_node_types; 2.1.129: list_workflow_templates, import_workflow_template; 2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs; 2.1.129: get_workflow_description, list_workflows, update_workflow_description; 2.1.134: write_code_file, smart_replace, move_code_file, delete_code_file), and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(118);
-    expect(byName.size).toBe(118);
+  it('every one of the 121 records has its row (2.2.8: get_dependencies, list_commands, run_command; 2.2.10: get_run_input, get_my_step, submit_result, validate_result; 2.1.198: get_run_overview, get_run_diff, get_workflow_overview, get_workflow_nodes, edit_workflow_description; 2.1.149: list_workflow_node_types; 2.1.129: list_workflow_templates, import_workflow_template; 2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs; 2.1.129: get_workflow_description, list_workflows, update_workflow_description; 2.1.134: write_code_file, smart_replace, move_code_file, delete_code_file), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(121);
+    expect(byName.size).toBe(121);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
-      .filter((op) => !byName.has(op.name) && !HOST_ROWS_WITHOUT_RECORD.includes(op.name))
+      .filter((op) => !byName.has(op.name))
       .map((op) => op.name)
       .sort();
     expect(withoutRecord).toEqual(PLUGIN_ROWS_WITHOUT_RECORD);
-    for (const name of HOST_ROWS_WITHOUT_RECORD) {
-      const op = CATALOG.require(name);
-      expect(op.contributedBy, name).not.toBe('plugin');
-      expect(op.renderings, name).toEqual({ internal: [`implementation-tools.${name}`] });
-    }
     for (const name of withoutRecord) expect(CATALOG.require(name).contributedBy, name).toBe('plugin');
   });
 
@@ -2049,8 +2173,11 @@ describe("the catalogue against the window's 80 records", () => {
       const op = CATALOG.require(record.nazwa);
       expect(op.scope, record.nazwa).toBe(record.zasieg);
       expect(op.mediation, record.nazwa).toBe(record.mediacja);
-      // 2.1.198 (L3 `g8adono9`, M43 `l3route0`): the class is the record's `klasa`.
-      expect(op.opClass, `${record.nazwa} class`).toBe(record.klasa);
+      // 2.2.8 (brief §4.2): the row carries the record's cell and targets, field for field.
+      expect(op.przedmiot, `${record.nazwa} przedmiot`).toBe(record.przedmiot);
+      expect(op.dzialanie, `${record.nazwa} dzialanie`).toBe(record.dzialanie);
+      expect(op.cele, `${record.nazwa} cele`).toEqual(record.cele);
+      expect(op.towarzyszy, `${record.nazwa} towarzyszy`).toBe(record.towarzyszy);
       for (const channel of CHANNELS) {
         const cell = op.channels[channel];
         expect(RECORD_CHANNEL[cell.kind], `${record.nazwa}.${channel}`).toBe(record[channel]);
@@ -2186,7 +2313,7 @@ describe("the catalogue against the window's 80 records", () => {
   });
 
   it('[ac:ac-deklaracje-narzedzi-klasy-write-w-kan] no `write`-class operation rendered in `internal` declares a `project` parameter', () => {
-    const writes = CATALOG.list().filter((op) => op.opClass === 'write' && op.channels.internal.kind === 'direct');
+    const writes = CATALOG.list().filter((op) => operationClassOf(op) === 'write' && op.channels.internal.kind === 'direct');
     expect(writes.length).toBeGreaterThan(0);
     for (const op of writes) expect(Object.keys(op.inputSchema), op.name).not.toContain('project');
   });
@@ -2196,8 +2323,8 @@ describe("the catalogue against the window's 80 records", () => {
     // the peer consultation (`ask`, addressed through the registry, M11).
     const dispatching = CATALOG.list().filter(
       (op) =>
-        op.opClass !== 'read' &&
-        op.opClass !== 'peer' &&
+        operationClassOf(op) !== 'read' &&
+        operationClassOf(op) !== 'peer' &&
         op.channels.internal.kind === 'direct' &&
         Object.prototype.hasOwnProperty.call(op.inputSchema, 'project'),
     );
@@ -2431,13 +2558,13 @@ describe('the 2.1.46 shadow_diff row', () => {
     const reason = 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)';
     expect(op.scope).toBe('workspace');
     expect(op.mediation).toBe('direct');
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     expect(op.channels).toEqual({ internal: na(reason), cli: na(reason), mcp: na(reason), rest: direct() });
     expect(op.sideEffects).toEqual(['none']);
     expect(op.idempotent).toBe(true);
     expect(op.contentInput).toBeUndefined();
     expect([...op.errorCodes].sort()).toEqual(['GIT_UNAVAILABLE', 'SHADOW_NOT_FOUND', 'VALIDATION']);
-    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
     expect(op.renderings).toBeUndefined();
     expect(Object.keys(op.inputSchema)).toEqual(['repoRoot', 'ref']);
     // The REST rendering of its two own codes.
@@ -2461,12 +2588,12 @@ describe('the 2.1.98 shadow_conflict row', () => {
     const reason = 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)';
     expect(op.scope).toBe('workspace');
     expect(op.mediation).toBe('direct');
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     expect(op.channels).toEqual({ internal: na(reason), cli: na(reason), mcp: na(reason), rest: direct() });
     expect(op.sideEffects).toEqual(['none']);
     expect(op.idempotent).toBe(true);
     expect(op.contentInput).toBeUndefined();
-    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
     expect(op.renderings).toBeUndefined();
     // `adresowanie`: the repository, the shadow id and the conflicted file's path; `krotnosc`: one target.
     expect(Object.keys(op.inputSchema)).toEqual(['repoRoot', 'ref', 'path']);
@@ -2499,12 +2626,12 @@ describe('the 2.1.106 shadow_file_diff row', () => {
     const reason = 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)';
     expect(op.scope).toBe('workspace');
     expect(op.mediation).toBe('direct');
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     expect(op.channels).toEqual({ internal: na(reason), cli: na(reason), mcp: na(reason), rest: direct() });
     expect(op.sideEffects).toEqual(['none']);
     expect(op.idempotent).toBe(true);
     expect(op.contentInput).toBeUndefined();
-    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
     expect(op.renderings).toBeUndefined();
     // `adresowanie`: the shadow id and the path of a file outside the specification; `krotnosc`: one target.
     expect(Object.keys(op.inputSchema)).toEqual(['repoRoot', 'ref', 'path']);
@@ -2539,7 +2666,7 @@ describe('the 2.1.47 accept_shadow row', () => {
     const reason = 'w tej iteracji wyłącznie interfejs; kanał agenta i wiersz poleceń odłożone (przegląd otwarty)';
     expect(op.scope).toBe('workspace');
     expect(op.mediation).toBe('direct');
-    expect(op.opClass).toBe('write');
+    expect(operationClassOf(op)).toBe('write');
     expect(op.channels).toEqual({ internal: na(reason), cli: na(reason), mcp: na(reason), rest: direct() });
     expect([...op.sideEffects].sort()).toEqual(['db', 'file', 'ui-notify']);
     expect(op.idempotent).toBe(false);
@@ -2559,6 +2686,8 @@ describe('the 2.1.47 accept_shadow row', () => {
       { id: 'destructive-declared' },
       { id: 'operation-only-write', exclusion: 'pliki zmienia scalenie gita, nie zapis operacji; capture i reindeks domyka sekwencja in-band' },
       { id: 'error-code-once' },
+      { id: 'reachable-error-code' },
+      { id: 'error-navigation' },
       { id: 'echo-free' },
     ]);
     const statuses: Record<string, number> = {
@@ -2601,7 +2730,7 @@ describe('the 2.1.101 mark_brief_implemented row', () => {
     const op = CATALOG.require('mark_brief_implemented');
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('direct');
-    expect(op.opClass).toBe('brief');
+    expect(operationClassOf(op)).toBe('brief');
     expect(op.channels).toEqual({
       // 2.1.121: rendered by the run role's `implementation-tools` tool.
       internal: direct(),
@@ -2629,6 +2758,8 @@ describe('the 2.1.101 mark_brief_implemented row', () => {
     expect(op.rules).toEqual([
       { id: 'echo-free' },
       { id: 'error-code-once' },
+      { id: 'reachable-error-code' },
+      { id: 'error-navigation' },
       { id: 'explicit-addressing' },
       { id: 'operation-only-write' },
     ]);
@@ -2650,14 +2781,14 @@ describe('the 2.1.97 reject_shadow row', () => {
     const reason = 'w tej iteracji wyłącznie interfejs; kanał agenta i wiersz poleceń odłożone (przegląd otwarty)';
     expect(op.scope).toBe('workspace');
     expect(op.mediation).toBe('direct');
-    expect(op.opClass).toBe('write');
+    expect(operationClassOf(op)).toBe('write');
     expect(op.channels).toEqual({ internal: na(reason), cli: na(reason), mcp: na(reason), rest: direct() });
     expect([...op.sideEffects].sort()).toEqual(['file', 'ui-notify']);
     expect(op.idempotent).toBe(false);
     expect(op.contentInput).toBe('n/a');
     expect(op.renderings).toBeUndefined();
     expect(Object.keys(op.inputSchema)).toEqual(['repoRoot', 'ref', 'expectedTipSha', 'expectedRejectSet']);
-    expect(op.rules).toEqual([{ id: 'destructive-declared' }, { id: 'error-code-once' }, { id: 'echo-free' }]);
+    expect(op.rules).toEqual([{ id: 'destructive-declared' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free' }]);
     expect(op.tags).toEqual([HUMAN_DECISION_TAG]);
     expect(HUMAN_DECISION_OPERATIONS.reject_shadow).toBe('irreversible');
     // `zachowanie`: the lock refuses, no release mutex, agent turns and the Runs registry are not consulted.
@@ -2689,12 +2820,23 @@ describe('the 2.1.97 reject_shadow row', () => {
 describe('Run on a runner host — the third form of a turn (2.1.64)', () => {
   registerCoreOperations();
 
-  it('[section:l3admit0] the catalog has the three turn forms as rows: run_turn (child, class `transagent`), ask (peer, class `peer`) and run_remote (Run on a runner host, class `runs`), with get_run and cancel_run (class `runs`)', () => {
-    expect(CATALOG.require('run_turn').opClass).toBe('transagent');
-    expect(CATALOG.require('ask').opClass).toBe('peer');
-    for (const name of ['run_remote', 'get_run', 'cancel_run']) {
+  it('[section:l3admit0] the catalog has the three turn forms as rows: run_turn (child, class `transagent`), ask (peer, class `peer`) and run_remote (Run on a runner host, class `runs`), with cancel_run (class `runs`) and its companion read get_run (`remote-runs:read`)', () => {
+    // 2.2.8 (brief §4.2): the rows carry cells; `get_run` is the companion read of `run_remote`.
+    const run_turn = CATALOG.require('run_turn');
+    expect([run_turn.przedmiot, run_turn.dzialanie]).toEqual(['threads', 'dispatch']);
+    expect(operationClassOf(run_turn)).toBe('transagent');
+    const ask = CATALOG.require('ask');
+    expect([ask.przedmiot, ask.dzialanie]).toEqual(['consultations', 'dispatch']);
+    expect(operationClassOf(ask)).toBe('peer');
+    const CELLS = {
+      run_remote: ['remote-runs', 'dispatch', null],
+      get_run: ['remote-runs', 'read', 'run_remote'],
+      cancel_run: ['remote-runs', 'dispatch', null],
+    } as const;
+    for (const name of ['run_remote', 'get_run', 'cancel_run'] as const) {
       const row = CATALOG.require(name);
-      expect(row.opClass).toBe('runs');
+      expect([row.przedmiot, row.dzialanie, row.towarzyszy], name).toEqual([...CELLS[name]]);
+      expect(operationClassOf(row), name).toBe(name === 'get_run' ? 'read' : 'runs');
       // A Run reads the workspace composition (scope `workspace`); its write scope is the Run's project (2.1.106, M43 `l3admit0`).
       expect(row.scope).toBe('workspace');
       // Ordered from inside a turn: the internal channel, rendered on run-tools.
@@ -2714,20 +2856,23 @@ describe('Run on a runner host — the third form of a turn (2.1.64)', () => {
     const names = CATALOG.list().map((op) => op.name);
     const gitNamed = names.filter((n) => /(^|_)(git|commit|push|publish_file)(_|$)/.test(n));
     expect(gitNamed).toEqual(['get_code_commit']);
-    expect(CATALOG.require('get_code_commit').opClass).toBe('read');
+    expect(operationClassOf(CATALOG.require('get_code_commit'))).toBe('read');
     expect(CATALOG.require('get_code_commit').sideEffects).toEqual(['none']);
   });
 
   it('[section:3f5ej79s] run-tools is a declared registry column: chat only — patch, ask and brief never, whatever classes they admit', () => {
     expect(PROFILES.chat.runTools).toBe(true);
-    expect(mcpServerSetForProfile('chat').runTools).toBe(true);
     for (const p of ['patch', 'pages_reader', 'codebase_chat'] as const) {
       expect(PROFILES[p].runTools).toBe(false);
+    }
+    // 2.2.8 (M12 `ecawzsbr`): the `mcp` channel renders no run operation, so no
+    // external connection mounts `run-tools`; and `remote-runs:dispatch` is in
+    // no row's `self` of the table.
+    for (const p of ['chat', 'patch', 'pages_reader', 'codebase_chat'] as const) {
       expect(mcpServerSetForProfile(p).runTools).toBe(false);
     }
-    // `patch` admits the `runs` class of the three run rows and still does not mount the server.
-    expect(profileAdmits('patch', CATALOG.require('run_remote'))).toBe(true);
-    // The profile gate lets the three tools through in `chat` (class `runs`), so the mount alone decides.
+    expect(profileAdmits('patch', CATALOG.require('run_remote'))).toBe(false);
+    // The profile gate lets the three tools through in `chat` (classes `runs` and, for get_run, `read`), so the mount alone decides.
     for (const name of ['run_remote', 'get_run', 'cancel_run']) {
       expect(toolAdmittedByProfile('chat', name)).toBe(true);
     }
@@ -2745,7 +2890,7 @@ describe('Run on a runner host — the third form of a turn (2.1.64)', () => {
     expect(op.sideEffects).toEqual(['none']);
     expect(op.idempotent).toBe(true);
     expect([...op.errorCodes]).toEqual(['INVALID_ARGS', 'RUN_RECORD_PENDING']);
-    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
     expect(Object.keys(op.inputSchema).sort()).toEqual(['before', 'limit', 'runId']);
   });
 
@@ -2778,7 +2923,7 @@ describe('workflow run — the fourth form of a turn (2.1.114)', () => {
 
   it('[section:l3admit0] [entity:run-workflow] run_workflow: project, agent-mediated, class runs, cli and rest direct, internal and mcp n/a with the record\'s reasons, effects file·db·ui-notify, not idempotent, the record\'s nine codes', () => {
     const op = CATALOG.require('run_workflow');
-    expect(op.opClass).toBe('runs');
+    expect(operationClassOf(op)).toBe('runs');
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('agent-mediated');
     // 2.1.193 (M66 `vk0kul02`): `internal` direct — `dispatch-tools.run_workflow`.
@@ -2809,7 +2954,7 @@ describe('workflow run — the fourth form of a turn (2.1.114)', () => {
     );
     // 2.1.199 (M43 `j9aeyfam`): the record's last code; the record cites no `plan-mode-delegation`.
     expect(op.errorCodes.at(-1)).toBe('PLAN_MODE_DELEGATION_DENIED');
-    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }]);
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }]);
   });
 
   it('[section:j9aeyfam] PLAN_MODE_DELEGATION_DENIED is a catalog code with no HTTP mapping of its own', () => {
@@ -2820,7 +2965,7 @@ describe('workflow run — the fourth form of a turn (2.1.114)', () => {
 
   it('[section:l3admit0] [entity:stop-workflow] stop_workflow: project, direct, class runs, cli and rest direct, internal direct (dispatch-tools.stop_workflow), mcp n/a, effect db, idempotent, codes WORKFLOW_RUN_NOT_FOUND and WORKFLOW_RUN_NOT_DISPATCHED', () => {
     const op = CATALOG.require('stop_workflow');
-    expect(op.opClass).toBe('runs');
+    expect(operationClassOf(op)).toBe('runs');
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('direct');
     expect(op.channels.internal).toEqual(direct());
@@ -2894,7 +3039,7 @@ describe('the human-decision tag (M43 rp99fpc1)', () => {
       const premise = HUMAN_DECISION_OPERATIONS[op.name];
       expect(premise, op.name).toBeDefined();
       // Every premise is about an act that changes state: none of them is a read.
-      expect(op.opClass, op.name).not.toBe('read');
+      expect(operationClassOf(op), op.name).not.toBe('read');
       expect(op.sideEffects, op.name).not.toContain('none');
       switch (premise) {
         case 'freezes-or-replaces-shared-state':
@@ -2946,7 +3091,7 @@ describe('the human-decision tag (M43 rp99fpc1)', () => {
     // 2.1.102 — `efekty: [plik, ui-notify]`: frontmatter only, no version row, so no `db`.
     expect(op.sideEffects).toEqual(['file', 'ui-notify']);
     expect(op.errorCodes).toEqual(['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER']);
-    expect(op.rules?.map((r) => r.id)).toEqual(['echo-free', 'error-code-once', 'explicit-addressing', 'operation-only-write']);
+    expect(op.rules?.map((r) => r.id)).toEqual(['echo-free', 'error-code-once', 'reachable-error-code', 'error-navigation', 'explicit-addressing', 'operation-only-write']);
     expect(op.renderings?.internal).toEqual(['patch-tools.mark_patch_applied']);
   });
 
@@ -3059,9 +3204,9 @@ describe('2.1.89 — M62 code-root operations', () => {
         CATALOGUE_TOOL_RECORDS,
       );
       expect(op.summary).toBe(r.podsumowanie);
-      expect(op.opClass).toBe('read');
+      expect(operationClassOf(op)).toBe('read');
       expect(op.renderings).toEqual({ internal: [`code-tools.${r.nazwa}`] });
-      expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
+      expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
       expect(op.contributedBy ?? 'host').toBe('host');
       expect(Object.keys(op.inputSchema).sort()).toEqual([...r.params].sort());
     });
@@ -3105,9 +3250,9 @@ describe('2.1.93 — M64 list_code_spec_projects', () => {
     );
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('direct');
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     expect(op.renderings).toBeUndefined();
-    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
     expect(op.contributedBy ?? 'host').toBe('host');
     expect(Object.keys(op.inputSchema)).toEqual([]);
     expect(op.tags).toBeUndefined();
@@ -3135,7 +3280,7 @@ describe('2.1.95 — M64 the agent reads of the declared spec projects', () => {
       slug: 'get-spec-project-scope',
       summary: "Zwraca release'y i korzenie stron zadeklarowanego projektu specyfikacji, z których wołający buduje okno briefu.",
       params: ['specProject', 'from', 'to', 'limit', 'offset'],
-      rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+      rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }],
     },
     {
       slug: 'spec-project-release-diff',
@@ -3156,14 +3301,14 @@ describe('2.1.95 — M64 the agent reads of the declared spec projects', () => {
         'sectionLimit',
         'entityView',
       ],
-      rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+      rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }],
     },
     // 2.1.118 — the fourth agent read.
     {
       slug: 'spec-project-release-show',
       summary: 'Stan stron i encji zadeklarowanego projektu specyfikacji w jednym wydaniu.',
       params: ['specProject', 'releaseName', 'include', 'entityTypes', 'slugs', 'paths', 'projection', 'limit', 'offset'],
-      rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+      rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }],
     },
   ];
 
@@ -3190,7 +3335,7 @@ describe('2.1.95 — M64 the agent reads of the declared spec projects', () => {
       expect(op.summary).toBe(r.summary);
       expect(op.scope).toBe('project');
       expect(op.mediation).toBe('direct');
-      expect(op.opClass).toBe('read');
+      expect(operationClassOf(op)).toBe('read');
       expect(op.renderings).toEqual({ internal: [`code-tools.${record.nazwa}`] });
       expect(op.rules).toEqual(r.rules);
       expect(op.contributedBy ?? 'host').toBe('host');
@@ -3236,9 +3381,9 @@ describe('2.1.99 — M22 save_external_skills_locally', () => {
     expect(op.summary).toBe(
       'Zapisuje wyrenderowane skille zewnętrzne jako pakiety korzenia `skills` bieżącego projektu, na żądanie użytkownika z karty ustawień.',
     );
-    expect(op.opClass).toBe('write');
+    expect(operationClassOf(op)).toBe('write');
     expect(op.renderings).toBeUndefined();
-    expect(op.rules).toEqual([{ id: 'echo-free' }, { id: 'error-code-once' }]);
+    expect(op.rules).toEqual([{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }]);
     expect(op.contributedBy ?? 'host').toBe('host');
     expect(op.tags).toBeUndefined();
     // Multiplicity batch: one optional selection of several skills, no other input.
@@ -3307,7 +3452,7 @@ describe('the 2.1.118 release_diff row', () => {
       },
       RELEASE_TOOL_RECORDS,
     );
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     // `adresowanie`: the from / to pair.
     expect(Object.keys(op.inputSchema)).toEqual(expect.arrayContaining(['fromReleaseName', 'toReleaseName']));
     // `zachowanie` 2.1.118.
@@ -3357,7 +3502,7 @@ describe('the 2.1.118 release_show row', () => {
       },
       RELEASE_TOOL_RECORDS,
     );
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     // `adresowanie`: `releaseName`.
     expect(Object.keys(op.inputSchema).sort()).toEqual(
       ['entityTypes', 'include', 'limit', 'offset', 'paths', 'projection', 'releaseName', 'slugs'],

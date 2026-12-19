@@ -22,12 +22,16 @@ import { projectTypesRouter, workspaceRouter } from './workspace/routes.js';
 import type { ProjectRecord, WorkspaceRecord } from './workspace/types.js';
 import { resolveSpaRoute, spaDocument, type SpaResolution } from './workspace/spa-route.js';
 import { PluginRegistryImpl } from './core/plugin-host/registry.js';
-import { hostCapabilityRegistry } from './project-types/capabilities.js';
+import { hostCapabilityRegistry, hostSubjectRegistry } from './project-types/capabilities.js';
+import { assertHostRootKindSubjects } from './roots/kind-subjects.js';
 import { hostProjectTypeRegistry, type ProjectTypeRegistry } from './project-types/registry.js';
 import { DEFAULT_PROJECT_TYPE } from './config.js';
-import { validateContextTypeRegistry } from './services/context-types/registry.js';
+import { CONTEXT_TYPE_ROWS, validateContextTypeRegistry } from './services/context-types/registry.js';
+import { assertRequirementDeclarations } from './project-types/module-requirements.js';
 import { validateWorkflowNodeTypeRegistry } from './workflows/node-types.js';
 import { BUILTIN_SUBAGENTS } from './services/chat-context.js';
+import { CATALOG } from './operations/catalog.js';
+import { registerCoreOperations } from './operations/core-operations.js';
 import { installInactiveConfigKeys } from './settings/inactive-config-keys.js';
 import { logRefRegistrationWarnings, refRegistrationWarnings } from './core/plugin-host/ref-warnings.js';
 import { loadBuiltinEnvelopes, loadWorkspacePlugins } from './core/plugin-host/loader.js';
@@ -285,15 +289,27 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // migrated the registry, selected the workspace and opened its view before
   // calling here — nothing of it is read again.
   const { registry, workspace } = opts;
-  // 2.1.77 (M57 `wd9engvy`, `rgkqgr2b`): the capability registry is built and
-  // validated at process start, BEFORE the project-type registry and before
-  // anything listens. A faulty declaration (duplicate, undeclared dependency,
-  // cycle) throws `PROJECT_TYPE_REGISTRY_INVALID` and the server does not start.
+  // 2.2.8 (M77 `5vfx9tqw`, `v7127atc`): the subject registry is built and
+  // validated first, before the root, switch, project-type and context-type
+  // registries and before anything listens; a faulty subject throws
+  // `SUBJECT_REGISTRY_INVALID`. Then (M57 `wd9engvy`, `rgkqgr2b`) the switch
+  // registry over it: a duplicate, a name colliding with a subject id, an
+  // undeclared requirement or a cycle throws `PROJECT_TYPE_REGISTRY_INVALID`.
+  // The server does not start either way.
+  hostSubjectRegistry();
+  // 2.2.8 (brief §1.3, L13 `l13slice0`): the root kinds against it — every
+  // kind names one declared subject, never shared; `ROOT_REGISTRY_INVALID`.
+  assertHostRootKindSubjects();
   hostCapabilityRegistry();
   // 2.1.77 (M57 `5j5aunoy`, `91ci7cqx`): then the project-type registry — the
   // entries of M58/M59/M60, each validated against the capability registry and
   // the settings layer. A faulty entry throws `PROJECT_TYPE_REGISTRY_INVALID`.
   const projectTypes = hostProjectTypeRegistry();
+  // 2.2.8 (M57 `rgkqgr2b`, brief §1.5): the context-type values' requirements
+  // name only subjects and switches (the modules' and the settings fields' were
+  // checked with the type registry); a violation throws
+  // `PROJECT_TYPE_REGISTRY_INVALID` and the server does not start.
+  assertRequirementDeclarations(hostCapabilityRegistry(), { contextTypeRows: CONTEXT_TYPE_ROWS });
   // 2.1.88 (M44 `8rnqx0vu`): then the context-type registry, against the capability
   // set of every project type — exactly one `default` value, at most one
   // `consultation` value (pinned or unavailable posture; 2.1.151, M74 `t6h0l0p3`:
@@ -301,7 +317,14 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // blocks the chain), every own composition naming a recipe; 2.1.128 (M45
   // `uomqh1pu`): every row's `Subagent` naming a built-in definition of the host.
   // A violation throws `CONTEXT_TYPE_REGISTRY_INVALID` and the server does not start.
-  validateContextTypeRegistry(projectTypes.list(), undefined, Object.keys(BUILTIN_SUBAGENTS));
+  // 2.2.8 (M44 `8rnqx0vu`, brief §3.4): every cell of `self` / `others` names a
+  // declared subject and an action or a wildcard, every `except` entry a catalog
+  // operation with a reason, `Wymaga` only subjects and switches; two cases are
+  // logged as warnings, not thrown.
+  registerCoreOperations();
+  validateContextTypeRegistry(projectTypes.list(), undefined, Object.keys(BUILTIN_SUBAGENTS), {
+    operationNames: CATALOG.list().map((op) => op.name),
+  });
   // 2.1.142 (M66 `1et8bjvv`): the registry of workflow node types — every index row
   // with an entry and back, ports unique per type and none on a type of kind end,
   // a body on containers only, fragments closed and without `type`, waiting reasons

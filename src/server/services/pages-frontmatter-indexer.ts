@@ -9,7 +9,8 @@
  * triple; 2.1.8: that `rootId` is the registry entry's id (a pages root, or the
  * system roots `plans`/`briefs`/`patches`).
  * M36: the artifact-specific WS broadcast (briefs:changed/patches:changed) is
- * driven by a caller-supplied rootId → event map (`artifactRegistry`-derived),
+ * driven by a caller-supplied rootId → event map (derived from the subjects
+ * with `artifact: yes`, `chat-artifacts.ts`),
  * not a hardcoded per-kind if/else — see `broadcastRootChange`.
  * 0.2.10 (M40): fed by one `projection` subscription per mounted source instead
  * of by every root's own watcher.
@@ -52,7 +53,8 @@ export class PagesFrontmatterIndexer implements WatchSubscriber {
    * @param roots resolver from rootId → MarkdownFileStore, covering every registry
    *   root whose kind selects `m02-frontmatter-indexer`.
    * @param artifactEvents M36: rootId → WS event kind to broadcast on change,
-   *   built by the caller from `artifactRegistry` (`e.rootId -> e.changedEvent`).
+   *   built by the caller from the subjects with `artifact: yes`
+   *   (`chat-artifacts.ts`: the subject's root → `ARTIFACT_CHANGED_EVENT[kind]`).
    *   A rootId absent from this map (e.g. an ordinary page root) broadcasts
    *   nothing extra here — only the shared `pages:frontmatter-changed` event.
    */

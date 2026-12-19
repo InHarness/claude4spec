@@ -24,7 +24,7 @@ export const PATCH_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     description:
       "File a patch when the release of a declared spec project you implemented against is wrong: silent on something the code needs, assuming an API or behaviour that does not exist, contradicting the code or itself, ambiguous, or infeasible. Never file work you did not finish or that was out of your scope — that is not a patch. One patch per call; it lands in the spec project for its author to apply. Name the spec project and the release you read, describe what is wrong in one line, and put the details in the body.",
     params: [
-      { name: "specProject", type: "string", required: true, description: "The `id` of a spec project declared by this codebase." },
+      { name: "specProject", type: "string", required: true, description: "id of the spec project; this code project needs patch access to it" },
       { name: "release", type: "string", required: true, description: "Name of the release of that spec project you read while implementing." },
       { name: "desc", type: "string", required: true, description: "One-line description of the deviation; it also shapes the file name." },
       { name: "patchKind", type: "enum(drift, missing, incorrect, clarification)", required: false, description:

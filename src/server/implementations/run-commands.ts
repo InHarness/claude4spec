@@ -46,11 +46,12 @@ export const RUN_COMMANDS_SETTINGS_KEY = 'commands';
 export const RUN_CHECKS_SETTINGS_KEY = 'implementation.checks';
 
 /**
- * ASSUMPTION:run-command-refusal — the record says the tool refuses an `id`
- * outside the granted set without naming the code; `COMMAND_NOT_FOUND`, with
- * the ids of the set in the refusal.
+ * 2.2.8 (spec-operation `run-command`, M68 `vojvlrvo`) — the refusal of an `id`
+ * outside the granted set, with the ids of the set in the refusal. A command
+ * whose program the shell does not find is no refusal: it is the result's
+ * `exitCode` 127.
  */
-export const COMMAND_NOT_FOUND = 'COMMAND_NOT_FOUND';
+export const COMMAND_NOT_AVAILABLE = 'COMMAND_NOT_AVAILABLE';
 
 export class RunCommandError extends Error {
   constructor(
@@ -94,6 +95,10 @@ const isKind = (k: unknown): k is ProjectCommandKind =>
  * The command set granted to the tools: the run's own, from the `settings` of
  * its run file, in registry order. Entries that are not commands are skipped;
  * an empty or absent set is an empty list.
+ *
+ * 2.2.8 (M66 `9n0avtp1`): a project without the subject `commands` freezes
+ * an empty registry at start (`readCommands` of the project context), so its
+ * run has no command set — an empty `commands` wins over the checks key.
  */
 export function runCommandSet(settings: Record<string, unknown> | null | undefined): ProjectCommand[] {
   if (!settings) return [];
@@ -145,7 +150,7 @@ export interface RunGrantedCommandOptions {
 
 /**
  * Runs the command `id` of the granted set, exactly as registered. Refuses an
- * `id` outside the set with {@link COMMAND_NOT_FOUND}; otherwise never
+ * `id` outside the set with {@link COMMAND_NOT_AVAILABLE}; otherwise never
  * rejects: the executor resolves every run, a killed one with `exitCode: null`.
  */
 export async function runGrantedCommand(
@@ -157,7 +162,7 @@ export async function runGrantedCommand(
   if (!command) {
     const ids = commands.map((c) => c.id);
     throw new RunCommandError(
-      COMMAND_NOT_FOUND,
+      COMMAND_NOT_AVAILABLE,
       `command '${id}' is not in this run's command set`,
       ids.length > 0 ? 'call list_commands and pass one of its ids' : 'this run has no commands to run',
       { ids },

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPluginTestApp, type PluginTestApp } from '../../../tests/helpers/plugin-test-setup.js';
-import { hostProjectTypeRegistry } from '../project-types/registry.js';
+import { hostProjectTypeRegistry, typeItemsOf } from '../project-types/registry.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
 import { KNOWN_CONTEXT_TYPES, subagentsFor } from './chat-context.js';
 import type { ChatContextType } from '../../shared/entities.js';
@@ -17,7 +17,7 @@ import type { ChatContextType } from '../../shared/entities.js';
 describe('M45 subagents in a `skill` project (2.1.77)', () => {
   let skill: PluginTestApp;
   let spec: PluginTestApp;
-  const capsOf = (slug: string) => projectCapabilitySet(hostProjectTypeRegistry().get(slug)!.capabilities);
+  const capsOf = (slug: string) => projectCapabilitySet(typeItemsOf(hostProjectTypeRegistry().get(slug)!));
 
   beforeAll(async () => {
     skill = await createPluginTestApp([], { projectType: 'skill' });
@@ -85,5 +85,27 @@ describe('M45 subagents in a `skill` project (2.1.77)', () => {
     expect(subagentsFor('codebase_chat', spec.host, false, () => true, undefined, capsOf('spec')).map((s) => s.name)).toContain(
       'diff-explore',
     );
+  });
+
+  /**
+   * 2.2.8 (M45 `vof0iiji`, `45ftkn3d`): `project` is a field of the read tools
+   * `spec-explore` already names, so a turn whose read tools declare it gets the
+   * same allow-list — with or without `entities`; only the prompt widens.
+   */
+  it('[section:vof0iiji] reading another project adds no name to the spec-explore allow-list', () => {
+    for (const [app, slug] of [
+      [skill, 'skill'],
+      [spec, 'spec'],
+    ] as const) {
+      const caps = capsOf(slug);
+      const explore = (readsOthers: boolean) =>
+        subagentsFor('chat', app.host, false, () => true, undefined, caps, readsOthers).find(
+          (s) => s.name === 'spec-explore',
+        )!;
+      expect(explore(true).tools, slug).toEqual(explore(false).tools);
+      const names = (readsOthers: boolean) =>
+        subagentsFor('chat', app.host, false, () => true, undefined, caps, readsOthers).map((s) => s.name);
+      expect(names(true), slug).toEqual(names(false));
+    }
   });
 });

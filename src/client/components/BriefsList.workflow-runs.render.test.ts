@@ -79,7 +79,7 @@ const withRuns = (runs: WorkflowInputRunRow[]) => {
 };
 
 beforeEach(() => {
-  capabilities = ['code-root', 'briefs', 'code-write'];
+  capabilities = ['sources', 'briefs', 'commands'];
   workflowRuns = { data: [], total: 0, runs: [], dirIgnored: false, unignoreLine: WF_UNIGNORE };
   workflowRunsReads = 0;
   useChatStore.setState({ chatThreadId: null, chatOpen: false });
@@ -209,8 +209,8 @@ describe('/briefs — `Run workflow…` (M66 k4f5501k)', () => {
     expect(router.state.location.pathname).toBe('/briefs');
   });
 
-  it('[section:k4f5501k] `Run workflow…` stands without `code-write` too — it does not depend on which workflow runs', async () => {
-    capabilities = ['code-root', 'briefs'];
+  it('[section:k4f5501k] `Run workflow…` stands without brief implementation (`commands`) too — it does not depend on which workflow runs', async () => {
+    capabilities = ['sources', 'briefs'];
     await renderView();
     expect(runWorkflowButton('b-00.md')).toBeTruthy();
   });

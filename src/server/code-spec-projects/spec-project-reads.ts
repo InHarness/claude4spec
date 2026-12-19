@@ -13,11 +13,17 @@
  * of the spec project's briefs (`list_spec_project_briefs`,
  * `get_spec_project_brief`) — the module reads no briefs.
  *
- * ## Declared (all three)
+ * ## Access first (all three, and the scope route)
  *
- * `specProject` must be on `code.specProjects` after deduplication and without
- * the current project's id — the list of `listCodeSpecProjects`, in file order
- * — otherwise `SPEC_PROJECT_NOT_DECLARED` with the declared ids.
+ * 2.2.8 (M64 `ygpbjnpf`, M77 `sk51nzdg`, `3wkpfj2n`): the first step is ONE
+ * call of the access evaluation (`access/evaluate.ts`) of the cell
+ * `releases:read` toward `specProject`, over the code project's relation
+ * `access` as it is at the call — before the workspace and the status are
+ * looked at. A refusal is `ACCESS_DENIED` (REST 403) with `{ level, cell,
+ * target, hint }`; the hint names the `#spec-projects` card. The read is
+ * decided by `releases:read` alone: an entry with only that cell (not
+ * connected, M64 `88s95dfu`) still reads. `SPEC_PROJECT_NOT_DECLARED` is gone.
+ * The loop's patch write ({@link specProjectWrite}) evaluates `patches:write`.
  *
  * ## The order of the further checks
  *
@@ -48,7 +54,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
-  CodeSpecProjectRow,
   CodeSpecProjectStatus,
   SpecProjectScopeResponse,
   SpecProjectScopeRoot,
@@ -97,7 +102,13 @@ import {
   type ProjectBuildState,
   type ReleasedCall,
 } from '../workspace/context-cache.js';
-import { listCodeSpecProjects, type ListCodeSpecProjectsInput } from './list-code-spec-projects.js';
+import type { ListCodeSpecProjectsInput } from './list-code-spec-projects.js';
+import type { AccessConfig } from '../config.js';
+import type { CellAction, CellMode } from '../../shared/project-types.js';
+import { evaluateAccess } from '../access/evaluate.js';
+import { accessDenied, relationHint, type AccessCell } from '../access/access-denied.js';
+import { accessEntryStatus } from '../access/entry-status.js';
+import { PAGES } from '../project-types/resolve.js';
 
 /**
  * What the reads take from a spec project's released context: its releases and
@@ -158,10 +169,20 @@ export interface SpecProjectWriteSource {
 
 /** Everything the three reads read — each source as it stands at the call, none waited for. */
 export interface SpecProjectReadsDeps {
-  /** The current (code) project's id — never a declared spec project. */
+  /** The current (code) project's id — never a spec project of its own. */
   currentProjectId: string;
-  /** `code.specProjects` of the code project's config file, read per call (`per-operacja`). */
-  readSpecProjects: () => readonly string[];
+  /**
+   * 2.2.8 (M77 `tz2eshcu`, `n9aokqj2`): the code project's relation `access`
+   * as its config file holds it, read at every call (`per-operacja`) — a
+   * change reaches the next call. Absent = no entry.
+   */
+  readAccess: () => AccessConfig | undefined;
+  /**
+   * 2.2.8 (M77 `v11xnvt3`, level 1): the code project's type modes toward
+   * others. Default {@link CODE_PROJECT_SPEC_MODES} — the Codebase type's
+   * modes of the two cells these operations evaluate.
+   */
+  typeOthers?: Readonly<Record<string, CellMode>>;
   /** The workspace's composition, read per call. */
   workspaceProjects: () => ListCodeSpecProjectsInput['workspaceProjects'];
   /** The read of the workspace's project states (M31 `m31ctx001`) — no request to any project. */
@@ -182,7 +203,7 @@ export interface SpecProjectReadsDeps {
   ) => Promise<ReleasedCall<T>>;
 }
 
-/** A refusal of a spec-project read, with the fields that are its remedy (`status`, the declared ids). */
+/** A refusal of a spec-project read, with the field that is its remedy (`status`). */
 export class SpecProjectReadError extends DomainError {
   constructor(
     code: string,
@@ -201,29 +222,72 @@ export const SPEC_PROJECT_RELEASE_SHOW = 'spec_project_release_show';
 
 // --- the gate --------------------------------------------------------------------
 
-/** The declared entries, as the list of specification projects reads them now. */
-function declaredRows(deps: SpecProjectReadsDeps): CodeSpecProjectRow[] {
-  return listCodeSpecProjects({
-    currentProjectId: deps.currentProjectId,
-    specProjects: deps.readSpecProjects(),
-    workspaceProjects: deps.workspaceProjects(),
-    states: deps.states(),
-    readyName: deps.readyName,
-    ...(deps.readyReleaseCount ? { readyReleaseCount: deps.readyReleaseCount } : {}),
-    capabilitiesOfCopy: deps.capabilitiesOfCopy,
-  }).projects;
+/**
+ * 2.2.8 — the Codebase type's modes toward others of the two cells evaluated
+ * here (`project-types/entries.ts`): both `pick`, so a target needs an entry.
+ */
+export const CODE_PROJECT_SPEC_MODES: Readonly<Record<string, CellMode>> = {
+  'releases:read': 'pick',
+  'patches:write': 'pick',
+};
+
+/** The cell a spec-project operation evaluates toward its target. */
+type SpecProjectCell = { subject: 'releases'; action: Extract<CellAction, 'read'> } | { subject: 'patches'; action: Extract<CellAction, 'write'> };
+
+const RELEASES_READ: SpecProjectCell = { subject: 'releases', action: 'read' };
+const PATCHES_WRITE: SpecProjectCell = { subject: 'patches', action: 'write' };
+
+/**
+ * 2.2.8 (M64 `ygpbjnpf`, M77 `sk51nzdg`, `n9aokqj2`, `3wkpfj2n`) — ONE call of
+ * the access evaluation of `cell` toward `specProject` (levels 1–3; the turn's
+ * levels 4 and 5 decided the tool's presence), over the relation as it is now.
+ * A refusal throws `ACCESS_DENIED`; a relation refusal's hint names the
+ * `#spec-projects` card. The code project itself is no target: its own id is
+ * refused at the relation level, as an entry for it is refused on write.
+ */
+function admitAccess(deps: SpecProjectReadsDeps, specProject: string, cell: SpecProjectCell): void {
+  const name = `${cell.subject}:${cell.action}` as AccessCell;
+  if (specProject === deps.currentProjectId) {
+    throw accessDenied({
+      level: 2,
+      cell: name,
+      target: specProject,
+      message: `Project ${specProject} is this code project itself, not a spec project it has ${name} toward.`,
+      hint: `Pass the id of another project; connect it on the #spec-projects card of this project's settings.`,
+    });
+  }
+  const decision = evaluateAccess({
+    source: {
+      id: deps.currentProjectId,
+      capabilities: new Set<string>(),
+      others: deps.typeOthers ?? CODE_PROJECT_SPEC_MODES,
+      access: deps.readAccess(),
+    },
+    toward: { kind: 'others', projectId: specProject },
+    subject: cell.subject,
+    action: cell.action,
+    row: null,
+    modifiers: null,
+    mode: 'call',
+  });
+  if (decision.pass) return;
+  if (decision.level === 2) {
+    // The card that connects a spec project, whatever the cell.
+    throw accessDenied({ level: 2, cell: name, target: specProject, hint: relationHint(specProject, 'spec-projects') });
+  }
+  throw decision.refusal;
 }
 
-function notDeclared(specProject: string, rows: readonly CodeSpecProjectRow[]): SpecProjectReadError {
-  const declared = rows.map((r) => r.id);
-  return new SpecProjectReadError(
-    'SPEC_PROJECT_NOT_DECLARED',
-    `spec project '${specProject}' is not declared by this code project`,
-    declared.length > 0
-      ? `declared spec projects: ${declared.join(', ')} — pass one of them as specProject`
-      : 'this code project declares no spec projects (its code.specProjects is empty)',
-    { declaredSpecProjects: declared },
-  );
+/** The status of `specProject` (M64 `d6q5w2hz`), read now — the access relation's shared chain, subject `pages`, a release needed. */
+function statusOf(deps: SpecProjectReadsDeps, specProject: string): CodeSpecProjectStatus {
+  return accessEntryStatus(specProject, {
+    workspaceProjects: deps.workspaceProjects(),
+    states: deps.states(),
+    capabilitiesOfCopy: deps.capabilitiesOfCopy,
+    subject: PAGES,
+    // Not known for any project ⇒ no release (2.1.121).
+    readyReleaseCount: deps.readyReleaseCount ?? (() => null),
+  });
 }
 
 /**
@@ -234,7 +298,7 @@ function notDeclared(specProject: string, rows: readonly CodeSpecProjectRow[]): 
 type UnavailableStatus = CodeSpecProjectStatus | ContextReleaseRefusal;
 
 const UNAVAILABLE_HINT: Record<UnavailableStatus, string> = {
-  'not-in-workspace': 'it is not a project of this workspace (any more); its entry stays in code.specProjects',
+  'not-in-workspace': 'it is not a project of this workspace (any more); its access entry stays in the config file',
   'no-releases': 'the spec project has no release yet, or it is not a specification project (its type has no pages)',
   building: 'it is queued or being built — try again later; this read does not wait for it',
   // 2.1.116 (M64 `ygpbjnpf`, `nom564wa`): two paths activate a spec project —
@@ -259,19 +323,20 @@ function unavailable(specProject: string, status: UnavailableStatus): SpecProjec
 
 /** The status read again after the release answered otherwise than ready (or let go mid-call). */
 function statusNow(deps: SpecProjectReadsDeps, specProject: string): CodeSpecProjectStatus {
-  const status = declaredRows(deps).find((r) => r.id === specProject)?.status ?? 'not-in-workspace';
+  const status = statusOf(deps, specProject);
   // The context just was not served: a fresh `ready` is the next build, not this call's.
   return status === 'ready' ? 'building' : status;
 }
 
-/** Declared → in the workspace → ready, in this order (M64 `ygpbjnpf`). */
-function gate(deps: SpecProjectReadsDeps, specProject: string): CodeSpecProjectRow {
-  const rows = declaredRows(deps);
-  const row = rows.find((r) => r.id === specProject);
-  if (!row) throw notDeclared(specProject, rows);
-  if (row.status === 'not-in-workspace') throw unavailable(specProject, 'not-in-workspace');
-  if (row.status !== 'ready') throw unavailable(specProject, row.status);
-  return row;
+/**
+ * Access (`releases:read`, or `patches:write` for the loop's patch) → in the
+ * workspace → ready, in this order (M64 `ygpbjnpf`).
+ */
+function gate(deps: SpecProjectReadsDeps, specProject: string, cell: SpecProjectCell = RELEASES_READ): void {
+  admitAccess(deps, specProject, cell);
+  const status = statusOf(deps, specProject);
+  if (status === 'not-in-workspace') throw unavailable(specProject, 'not-in-workspace');
+  if (status !== 'ready') throw unavailable(specProject, status);
 }
 
 /**
@@ -400,9 +465,10 @@ export interface BriefOriginToValidate {
  * 2.1.121 (M21 `m21srvct`) — the validation of a brief's `origin` against the
  * attached specification, run by `createBrief` before the file is allocated:
  *
- *  1. the specification is declared, in the workspace and ready — the same gate
- *     and the same refusals as the three reads (`SPEC_PROJECT_NOT_DECLARED`,
- *     `SPEC_PROJECT_UNAVAILABLE` with the status);
+ *  1. the code project has `releases:read` toward the specification, which is
+ *     in the workspace and ready — the same gate and the same refusals as the
+ *     three reads (2.2.8: `ACCESS_DENIED`, then `SPEC_PROJECT_UNAVAILABLE` with
+ *     the status);
  *  2. `to` and a non-null `from` are RELEASED releases of that specification
  *     (`RELEASE_NOT_FOUND`, `to` first) — `"current"` is not a release;
  *  3. `from` later than `to` on the specification's release axis →
@@ -742,15 +808,17 @@ async function readCurrentState(
 
 /**
  * 2.1.103 (M65 `q1eqh2kp`) — one write of the brief implementation loop in a
- * declared spec project, through the same gate as the reads (declared → in the
- * workspace → ready) and over its context released for this call.
+ * spec project, over its context released for this call. 2.2.8 (M23
+ * `m23mcp01`): the gate evaluates `patches:write` toward `specProject` first
+ * (`ACCESS_DENIED`), then the workspace and the readiness; the release is the
+ * write's own check (`RELEASE_NOT_FOUND`).
  */
 export async function specProjectWrite<T>(
   deps: SpecProjectReadsDeps,
   specProject: string,
   call: (writes: SpecProjectWriteSource) => Promise<T>,
 ): Promise<T> {
-  gate(deps, specProject);
+  gate(deps, specProject, PATCHES_WRITE);
   return overReleased(deps, specProject, async (source) => {
     if (!source.writes) {
       throw new SpecProjectReadError('SPEC_PROJECT_UNAVAILABLE', `spec project '${specProject}' takes no writes of the loop`, undefined, {

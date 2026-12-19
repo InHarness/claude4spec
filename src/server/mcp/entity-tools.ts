@@ -29,6 +29,7 @@ import type { EntityCrudService } from '../core/plugin-host/entity-crud-service.
 import type { BackendModule, ProjectPluginHost } from '../core/plugin-host/types.js';
 import { getEntitiesAll, isDiscoveryError, type DiscoveryCore } from '../discovery/index.js';
 import { ProjectAddressingError, type CrossProjectReader } from '../workspace/project-addressing.js';
+import { AccessDeniedError } from '../access/access-denied.js';
 import { foreignIndexStale, PROJECT_PARAM_DESCRIPTION } from './reference-tools.js';
 import { resolveSearchFields } from '../discovery/search/fields.js';
 import { buildCreateShape, buildUpdateShape } from '../core/plugin-host/crud-schema-gen.js';
@@ -69,12 +70,15 @@ export interface EntityToolsDeps {
   versionService?: VersionService;
   /**
    * 2.1.167 (M13 `gpp6cy0t`, `pmm7cm4c`; M43 `r7tzdg5b` rule `project-addressing`):
-   * the executor the read tools of this project's turns share. The six reads
-   * (`get_entities`, `list_entities`, `search_entities`, `get_field_content`,
-   * `describe_entity_type`, `resolve_identity`) declare `project` only when it
-   * is `enabled` (the project's type has `cross-project-read`); the mutations
-   * never. Absent ⇒ no `project` anywhere and every read is the current
-   * project's.
+   * the executor the read tools of this project's turns share. With it the six
+   * reads (`get_entities`, `list_entities`, `search_entities`,
+   * `get_field_content`, `describe_entity_type`, `resolve_identity`) carry
+   * `project` as their records state it; the mutations never. 2.2.8 (M77
+   * `n9aokqj2`, brief §5.1): whether a TURN keeps it is decided by presence
+   * evaluation of `entities:read` toward others when the turn's servers are
+   * assembled (`gateServerByCells`); where it is not declared a `project`
+   * passed anyway is refused. Absent ⇒ no `project` anywhere and every read is
+   * the current project's.
    */
   crossProjectReader?: CrossProjectReader;
 }
@@ -118,22 +122,19 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
   const fail = (code: string, message: string): FailResponse => toolError(code, message) as FailResponse;
 
   const reader = deps.crossProjectReader;
-  /** `project` is declared on the six reads only in a project whose type has `cross-project-read`. */
-  const projectShape: { project?: z.ZodOptional<z.ZodString> } =
-    reader?.enabled === true ? { project: z.string().optional().describe(PROJECT_PARAM_DESCRIPTION) } : {};
   /**
-   * The input schema of a read that may take `project` — the same decision as
-   * `reference-tools`: with `cross-project-read` the bare shape declares it;
-   * without it the declaration has no `project`, but a LOOSE object lets a
-   * `project` passed anyway reach the handler (the SDK would strip it from a
-   * bare shape and the call would silently read the CURRENT project), where
-   * the admissibility step refuses it (`PROJECT_READ_DENIED`). With no reader
-   * at all (a rig outside a project context) the bare shape stays.
+   * `project` on the six reads, as their records declare it, whenever the
+   * server has a reader — the same decision as `reference-tools`. 2.2.8 (M43
+   * `r7tzdg5b`, M77 `n9aokqj2`): a turn keeps it only where presence
+   * evaluation of `entities:read` toward others passes; elsewhere the turn's
+   * assembly withdraws it and refuses a `project` passed anyway
+   * (`withoutProjectParam`, `operations/addressing.ts`).
    */
-  const readSchema = (shape: Record<string, unknown>): Record<string, unknown> =>
-    reader && reader.enabled !== true
-      ? (z.object(shape as z.ZodRawShape).loose() as unknown as Record<string, unknown>)
-      : shape;
+  const projectShape: { project?: z.ZodOptional<z.ZodString> } = reader
+    ? { project: z.string().optional().describe(PROJECT_PARAM_DESCRIPTION) }
+    : {};
+  /** The input of a read under rule `project-addressing`: its own shape plus `project`. */
+  const readSchema = (shape: Record<string, unknown>): Record<string, unknown> => shape;
 
   /** The read side of the current project — the one this server was built for. */
   const ownSide: EntityReadSide = { host: deps.host, discovery: deps.discovery };
@@ -144,8 +145,10 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
    * (M31 `bblc0pf2`) — the TARGET's host and core inside its released context.
    * The type check runs inside `call`, so a type's existence and activity are
    * the target's (`INVALID_TYPE` / `INACTIVE_TYPE` there). A refusal of the
-   * addressing path answers with its envelope, its remedy (`projects`,
-   * `state`) included; `INDEX_STALE` of the target's projection names the
+   * addressing path answers with its envelope, its remedy (`state`) included;
+   * 2.2.8 (M31 `bblc0pf2`, M77 `3wkpfj2n`): a read the access evaluation of
+   * `entities:read` toward the target refuses answers `ACCESS_DENIED` with its
+   * `details { level, cell, target, hint }`; `INDEX_STALE` of the target's projection names the
    * target and offers no rebuild path. Other core errors pass through uncaught,
    * as on the current project.
    */
@@ -170,6 +173,7 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
       if (err instanceof ProjectAddressingError) {
         return toolError(err.code, err.message, err.hint, err.extra ? { ...err.extra } : undefined) as FailResponse;
       }
+      if (err instanceof AccessDeniedError) return toolFailure(err) as FailResponse;
       throw err;
     }
   };

@@ -9,7 +9,7 @@ import {
   ownerDeclaresThreadIsolation,
 } from './addressing.js';
 import type { ChannelName } from './catalog.js';
-import type { ArtifactKind } from '../services/artifact-registry.js';
+import type { ArtifactKind } from '../services/chat-artifacts.js';
 
 /**
  * 2.1.13 — M43 `explicit-addressing` with its isolation exception (bpejzx03).

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BriefCreateRequest } from '../../shared/entities.js';
 import { bodyOf } from '../lib/artifact-frontmatter.js';
+import { ApiError } from '../lib/api-core.js';
 import { briefsApi, type BriefDetailResponse } from '../lib/briefs-api.js';
 import { beginOwnWrite } from '../lib/own-writes.js';
 import { artifactVersionsKey } from './useArtifactVersions.js';
@@ -24,6 +25,9 @@ export function useBrief(briefPath: string | null) {
     enabled: !!briefPath,
     queryKey: keys.detail(briefPath ?? ''),
     queryFn: () => briefsApi.get(briefPath as string),
+    // 2.2.8 (M36 `m36bind01`): a missing brief (404) is a state — the chat's
+    // missing-artifact banner — not a flake: no retry.
+    retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 3,
   });
 }
 

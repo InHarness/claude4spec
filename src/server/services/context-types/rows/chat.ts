@@ -11,25 +11,34 @@
  *   `delegation` because the row brings `spec-explore`.
  */
 import { INTERACTION_RULES } from '../../interaction-rules.js';
-import { POOL, type ContextTypeRow } from '../row.js';
+import type { ContextTypeRow } from '../row.js';
 
 export const CHAT_ROW: ContextTypeRow = {
   value: 'chat',
   owner: 'M05',
   moduleRequires: [],
   // 2.1.89 (M05 `iatop5pj`): the value exists in projects with pages. Without them
-  // the `domyślny` value comes from another capability's module (M62 `code_reader`).
-  requiresCapabilities: ['pages'],
+  // the `domyślny` value comes from another module (`codebase_chat`, `workflow_editor`).
+  // 2.2.8 — deliberate deviation from brief §3.1 (`requires: —`): M05 requires
+  // nothing (brief §1.5), so an empty `requires` would put `chat` into the
+  // Codebase and Workflow registries next to their own `Wejście: domyślny` value,
+  // and the start-up check (exactly one default per type, M44 `8rnqx0vu`) would
+  // stop the host. Reported to the specification as a patch.
+  requires: ['pages'],
+  // 2.2.8 (brief §3.1): `get_patch` and `mark_patch_applied` work only on a patch
+  // pinned to a `patch` thread.
+  cells: {
+    self: ['*:read', '*:write', 'threads:dispatch'],
+    others: ['*:read', 'threads:dispatch', 'consultations:dispatch'],
+    except: [
+      { operation: 'get_patch', reason: 'works only on the patch pinned to a `patch` thread' },
+      { operation: 'mark_patch_applied', reason: 'works only on the patch pinned to a `patch` thread' },
+    ],
+  },
   entry: ['default'],
-  // M66 (`8icfbtzp`): `workflow-tools` — its mount condition (only a thread with
-  // `workflow_step_pin`) is held by the server's owner.
-  // 2.1.193 (M66 `8icfbtzp`): `dispatch-tools` — its mount condition (top-level, undelegated,
-  // `workflow-dispatch`) is held by the server's owner.
-  servers: [POOL, 'plan-tools', 'c4s-tools', 'spec-skill-tools', 'transagent-tools', 'run-tools', 'workflow-tools', 'dispatch-tools'],
   uiChrome: 'overlay',
   posture: { kind: 'follow-thread' },
   builtinGroups: ['shell', 'file-read', 'file-write', 'web', 'delegation'],
-  operationClasses: 'all',
   subagent: 'spec-explore',
   pluginSubagents: 'accepts',
   backgroundTasks: 'allowed',

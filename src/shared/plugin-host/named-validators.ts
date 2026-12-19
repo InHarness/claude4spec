@@ -30,7 +30,10 @@ export type ValidatorKind = 'sql-identifier' | 'non-empty';
 export type ValidatorFailure = 'shape' | 'reserved';
 
 /**
- * A letter or underscore, then letters, digits or underscores.
+ * An ASCII letter (`A–Z`, `a–z`) or underscore, then ASCII letters, digits or
+ * underscores. ASCII ONLY: `zasięg` is refused — a non-ASCII letter is not a bare
+ * SQL identifier, and transliterating it is the derivation rule's job, never a
+ * shape check's.
  *
  * CASE-INSENSITIVE ON PURPOSE, and this is the one rule most likely to be
  * "corrected" by a later reader. Two rules meet on the field this validator
@@ -51,7 +54,7 @@ interface NamedValidator {
 const VALIDATORS: Readonly<Record<ValidatorKind, NamedValidator>> = {
   'sql-identifier': {
     describe:
-      'a letter or underscore, then letters, digits or underscores, and never a reserved SQL word',
+      'an ASCII letter or underscore, then ASCII letters, digits or underscores, and never a reserved SQL word',
     check(value) {
       if (!SQL_IDENTIFIER_RE.test(value)) return 'shape';
       /**

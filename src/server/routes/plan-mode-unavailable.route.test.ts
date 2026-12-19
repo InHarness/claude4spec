@@ -13,6 +13,7 @@ import { ChatService } from '../services/chat.js';
 import { runMigrations } from '../db/migrate.js';
 import { contextTypesFor } from '../services/chat-context.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../project-types/entries.js';
+import { typeItemsOf } from '../project-types/registry.js';
 import { validateContextTypeRegistry } from '../services/context-types/registry.js';
 import type { ChatThread } from '../../shared/entities.js';
 
@@ -151,24 +152,24 @@ describe('plan mode refused for posture `niedostępna` (2.1.89)', () => {
     expect(detail.body.data.planMode).toBe(false);
   });
 
-  it('[ac:ac-rejestr-typow-kontekstu-projektu-spec] [ac:ac-w-projekcie-typu-skill-rejestr-typow] [ac:ac-w-projekcie-typu-writing-style-rejest] [section:3f5ej79s] the Specification registry is chat, patch, pages_reader; skill: chat, pages_reader; writing-style carries pages_reader; no registry has ask', () => {
+  it('[ac:ac-rejestr-typow-kontekstu-projektu-spec] [ac:ac-w-projekcie-typu-skill-rejestr-typow] [ac:ac-w-projekcie-typu-writing-style-rejest] [section:3f5ej79s] the Specification registry is chat, patch, pages_reader; skill: chat, patch, pages_reader; writing-style carries pages_reader; no registry has ask', () => {
     const registryOf = (slug: string) => {
       const type = HOST_PROJECT_TYPE_ENTRIES.find((t) => t.slug === slug)!;
       expect(type, slug).toBeDefined();
-      return contextTypesFor(new Set(type.capabilities));
+      return contextTypesFor(new Set(typeItemsOf(type)));
     };
     // 2.1.176 (M44 `3f5ej79s`): `pages_reader` replaces the retired `ask`, without an alias.
     expect(registryOf('spec')).toEqual(['chat', 'patch', 'pages_reader']);
-    // The skill registry is exactly `chat` and `pages_reader`: the `patch` row
-    // requires `entities` on top of `pages` (see `rows/patch.ts`).
-    expect(registryOf('skill')).toEqual(['chat', 'pages_reader']);
+    // 2.2.8 (brief §1.4, §3.1): the `patch` row requires `patches`, which the
+    // skill type has, so the skill registry carries `patch` too.
+    expect(registryOf('skill')).toEqual(['chat', 'patch', 'pages_reader']);
     expect(registryOf('writing-style')).toContain('pages_reader');
     for (const type of HOST_PROJECT_TYPE_ENTRIES) {
-      expect(contextTypesFor(new Set(type.capabilities)) as string[], type.slug).not.toContain('ask');
+      expect(contextTypesFor(new Set(typeItemsOf(type))) as string[], type.slug).not.toContain('ask');
     }
     // 2.1.89: only the Codebase type (M61) carries `code-root`; every other host registry stays without `code_reader`.
     for (const type of HOST_PROJECT_TYPE_ENTRIES.filter((t) => t.slug !== 'codebase')) {
-      expect(contextTypesFor(new Set(type.capabilities)), type.slug).not.toContain('code_reader');
+      expect(contextTypesFor(new Set(typeItemsOf(type))), type.slug).not.toContain('code_reader');
     }
     expect(() => validateContextTypeRegistry(HOST_PROJECT_TYPE_ENTRIES)).not.toThrow();
   });

@@ -133,7 +133,8 @@ export const createBriefCommand: CliCommandContribution = {
     'IMMUTABLE_FIELD',
     'BRIEF_SAME_RELEASE',
     'BRIEF_WINDOW_REVERSED',
-    'SPEC_PROJECT_NOT_DECLARED',
+    // 2.2.8 (M77 `3wkpfj2n`): `origin.spec` is read through `releases:read`.
+    'ACCESS_DENIED',
     'SPEC_PROJECT_UNAVAILABLE',
     'RELEASE_NOT_FOUND',
   ],

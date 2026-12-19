@@ -17,13 +17,13 @@
  * agent instructions) nor `pages_reader` (a consultation answers, it does not
  * write the project). The gate is the context-type registry's DECLARED
  * column `specSkillTools` (M44 `3f5ej79s`): a new context type does not inherit
- * it. The operation's `opClass: 'write'` additionally keeps it out of every
+ * it. The operation's `dzialanie: 'write'` (class `write`) additionally keeps it out of every
  * profile that admits no writes. Not on the external surface: the row's `mcp`
  * cell is `n/a` (writing skills from outside is out of v1).
  *
- * Plan mode does not gate it: an MCP tool is outside the built-in posture, and
- * the prohibition is the prompt's, of the same strength as for every other
- * mutating MCP tool (M52 `rkbsi6ky` #1).
+ * Plan mode narrows it out (2.2.8, M44 `sf7rtxwi`, M05): the plan-mode
+ * modifier of the turn's cell filter drops `skills:write` from a plan-mode
+ * turn, so the tool is not in it.
  *
  * ## Lifecycle (M52 L10 `1v62dbhb`)
  *

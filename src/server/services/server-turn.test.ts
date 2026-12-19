@@ -33,7 +33,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
       pendingInputs: new Map(),
       cwd: dir,
       roots: [],
-      capabilities: new Set(['code-root', 'code-write']),
+      capabilities: new Set(['sources', 'commands', 'briefs']),
       contextTypes: ['code_reader', 'brief_implementation'],
     }) as unknown as AgentTurnDeps;
 
@@ -405,7 +405,7 @@ describe('createWorkflowThread (M05 c11y42w7)', () => {
     });
   });
 
-  it('[entity:chat-thread-meta] the list carries both kinds side by side with kind and parentThreadId; a workflow thread has messageCount 0 and its sub-threads are not listed', () => {
+  it('[entity:chat-thread-meta] the list carries only agent threads: neither a workflow thread nor its sub-threads are listed', () => {
     const wf = createWorkflowThread(chat, { workflowRunPin: runPin });
     const agent = chat.createThread('talk', { contextType: 'chat' });
     const sub = chat.createThread('step', {
@@ -414,8 +414,7 @@ describe('createWorkflowThread (M05 c11y42w7)', () => {
       workflowStepPin: { runPath: runPin.runPath, node: 'builder', path: 'builder' },
     });
     const rows = chat.listThreads(50, 0);
-    expect(rows.map((r) => r.id).sort()).toEqual([agent.id, wf].sort());
-    expect(rows.find((r) => r.id === wf)).toMatchObject({ kind: 'workflow', parentThreadId: null, messageCount: 0, planPosture: null });
+    expect(rows.map((r) => r.id)).toEqual([agent.id]);
     expect(rows.find((r) => r.id === agent.id)).toMatchObject({ kind: 'agent', parentThreadId: null, planPosture: 'tracks' });
     // The detail of the sub-thread carries its kind and its parent.
     expect(chat.getThreadMeta(sub.id)).toMatchObject({ kind: 'agent', parentThreadId: wf });
@@ -450,7 +449,7 @@ describe('openThreadAndRunTurn with endTurnOnQuestion (M66 4wjznbrz)', () => {
       pendingInputs: new Map(),
       cwd: dir,
       roots: [],
-      capabilities: new Set(['code-root', 'code-write']),
+      capabilities: new Set(['sources', 'commands', 'briefs']),
       contextTypes: ['code_reader'],
     }) as unknown as AgentTurnDeps;
 

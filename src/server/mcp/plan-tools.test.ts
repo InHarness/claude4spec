@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { operationClassOf } from '../operations/profiles.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createTestDb } from '../../../tests/helpers/test-db.js';
@@ -1275,7 +1276,9 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
       kodyBledow: ['PLAN_ALREADY_EXISTS', 'INVALID_ARGUMENT'],
       narzedzia: { internal: ['plan-tools-create-plan'], mcp: ['plan-tools-create-plan-explicit'] },
     });
-    expect(op.opClass).toBe('plan');
+    // 2.2.8 (brief §4.2): the cell `plans:write`, no targets, no companion.
+    expect([op.przedmiot, op.dzialanie, op.cele, op.towarzyszy]).toEqual(['plans', 'write', [], null]);
+    expect(operationClassOf(op)).toBe('plan');
     // 2.1.110 — the record lists every channel explicitly, with no change of
     // behaviour: internal `plan-tools-create-plan`, cli `create-plan`, mcp
     // `plan-tools-create-plan-explicit`, rest `post-api-plans` (POST /api/plans,
@@ -1304,7 +1307,9 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
       kodyBledow: ['PLAN_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED', 'NOT_FOUND', 'PLAN_INVALID_FRONTMATTER'],
       narzedzia: { internal: ['plan-tools-get-plan'], mcp: ['plan-tools-get-plan-explicit'] },
     });
-    expect(op.opClass).toBe('plan');
+    // 2.2.8 (brief §4.2): a plan read is `plans:read` — the class adapter reads it as `read`.
+    expect([op.przedmiot, op.dzialanie, op.cele, op.towarzyszy]).toEqual(['plans', 'read', [], null]);
+    expect(operationClassOf(op)).toBe('read');
     expect(op.summary).toBe(
       'Returns the caller the header of one plan and, per the artifact read contract, its content, outline or hits.',
     );
@@ -1414,7 +1419,9 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
       narzedzia: { internal: ['transagent-tools-list-plans'], mcp: ['plan-tools-list-plans-explicit'] },
     });
     // A read: the class `chat` admits, where its internal rendering lives.
-    expect(op.opClass).toBe('read');
+    // 2.2.8 (brief §4.2): `plans:read`, the companion list of `spawn_child_turn`.
+    expect([op.przedmiot, op.dzialanie, op.cele, op.towarzyszy]).toEqual(['plans', 'read', [], 'spawn_child_turn']);
+    expect(operationClassOf(op)).toBe('read');
     expect(Object.keys(op.inputSchema).sort()).toEqual(['applied', 'limit', 'offset']);
     expect((await internal.listTools()).tools.map((t) => t.name)).not.toContain('list_plans');
     expect((await external.listTools()).tools.map((t) => t.name)).toContain('list_plans');
@@ -1437,7 +1444,8 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
       kodyBledow: ['PLAN_NOT_FOUND', 'INVALID_ARGUMENT', 'NOT_FOUND', 'PLAN_INVALID_FRONTMATTER'],
       narzedzia: { internal: ['plan-tools-list-plan-versions'], mcp: ['plan-tools-list-plan-versions-explicit'] },
     });
-    expect(op.opClass).toBe('plan');
+    expect([op.przedmiot, op.dzialanie, op.cele, op.towarzyszy]).toEqual(['plans', 'read', [], null]);
+    expect(operationClassOf(op)).toBe('read');
     expect(Object.keys(op.inputSchema).sort()).toEqual(['limit', 'offset', 'path']);
     expect(props(await toolOf(internal, 'list_plan_versions'))).toEqual(['limit', 'offset']);
     expect((await toolOf(external, 'list_plan_versions')).inputSchema.required).toEqual(['path']);
@@ -1459,7 +1467,8 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
       kodyBledow: ['PLAN_NOT_FOUND', 'INVALID_ARGUMENT'],
       narzedzia: { internal: ['plan-tools-get-plan-version'], mcp: ['plan-tools-get-plan-version-explicit'] },
     });
-    expect(op.opClass).toBe('plan');
+    expect([op.przedmiot, op.dzialanie, op.cele, op.towarzyszy]).toEqual(['plans', 'read', [], null]);
+    expect(operationClassOf(op)).toBe('read');
     expect(Object.keys(op.inputSchema).sort()).toEqual(['path', 'version']);
     expect(props(await toolOf(internal, 'get_plan_version'))).toEqual(['version']);
     expect([...((await toolOf(external, 'get_plan_version')).inputSchema.required ?? [])].sort()).toEqual(['path', 'version']);
@@ -1487,12 +1496,15 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
       // (the former `narzedzia`), `cliCommands: []` (cli n/a above), no `*Via`.
       narzedzia: { internal: ['plan-tools-mark-plan-applied'], mcp: ['plan-tools-mark-plan-applied-explicit'] },
     });
-    expect(op.opClass).toBe('plan');
+    expect([op.przedmiot, op.dzialanie, op.cele, op.towarzyszy]).toEqual(['plans', 'write', [], null]);
+    expect(operationClassOf(op)).toBe('plan');
     // No `*Via` on any channel: every cell is `direct` or `n/a`, none `via`.
     for (const channel of ['internal', 'cli', 'mcp', 'rest'] as const) expect(op.channels[channel].kind).not.toBe('via');
     expect(op.rules).toEqual([
       { id: 'echo-free' },
       { id: 'error-code-once' },
+      { id: 'reachable-error-code' },
+      { id: 'error-navigation' },
       { id: 'explicit-addressing' },
       { id: 'operation-only-write' },
     ]);
@@ -1532,7 +1544,9 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
       kodyBledow: ['PLAN_NOT_FOUND', 'INVALID_ARGUMENT'],
       narzedzia: {},
     });
-    expect(op.opClass).toBe('plan');
+    // 2.2.8 (brief §4.2): opening a thread over a plan is `threads:write`; no tool renders it.
+    expect([op.przedmiot, op.dzialanie, op.cele, op.towarzyszy]).toEqual(['threads', 'write', [], null]);
+    expect(operationClassOf(op)).toBe('write');
     expect(Object.keys(op.inputSchema)).toEqual(['planId']);
     for (const client of [internal, external]) {
       expect((await client.listTools()).tools.map((t) => t.name)).not.toContain('execute_plan');

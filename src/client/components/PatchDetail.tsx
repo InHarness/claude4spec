@@ -39,7 +39,7 @@ type ViewTab = 'artifact' | 'threads' | 'history';
  * 2.1.199 (ui-view `patch-page`, M66 `k4f5501k`) — the places of the workflow
  * engine's fragment: `Run workflow…` beside „Change spec according to patch”
  * and, in the header, the badge of the patch's last run with `Cancel`
- * (`PatchWorkflowRunActions`; gone without the capability `pages`).
+ * (`PatchWorkflowRunActions`; 2.2.8: gone without the subject `patches`).
  */
 export function PatchDetail({ patchPath }: Props) {
   const { data: patch, isLoading } = usePatch(patchPath);

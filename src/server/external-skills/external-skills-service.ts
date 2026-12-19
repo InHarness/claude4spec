@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { ProjectRecord } from '../workspace/types.js';
 import { effectivePublicUrl, type WorkspaceNetwork } from '../../core/workspace/network.js';
 import type { ExternalSkillContext, ExternalSkillSummary, FileSet, SkillSlug } from './types.js';
-import { hostProjectTypeRegistry } from '../project-types/registry.js';
+import { hostProjectTypeRegistry, typeItemsOf } from '../project-types/registry.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
 import { DEFAULT_PROJECT_TYPE } from '../config.js';
 import { SPEC_PROJECT_TYPE } from '../project-types/entries.js';
@@ -43,7 +43,7 @@ export type { ExternalSkillContext, ExternalSkillSummary, FileSet, SkillSlug } f
  * without `briefs`, which moved to the `codebase` type (M21). 2.1.176: derived
  * from the registry entry, so it never drifts from it (`plans` included).
  */
-export const SPEC_CAPABILITIES: ReadonlySet<string> = projectCapabilitySet(SPEC_PROJECT_TYPE.capabilities);
+export const SPEC_CAPABILITIES: ReadonlySet<string> = projectCapabilitySet(typeItemsOf(SPEC_PROJECT_TYPE));
 
 /** 2.1.121 (M22 `8tvwx2ry`): the capability of the CURRENT project that brings the implementers and `codebase`. */
 export const BRIEFS_CAPABILITY_NAME = 'briefs';
@@ -86,7 +86,7 @@ export function codebaseOf(
  */
 export function capabilitiesOfProjectType(slug: string | undefined): ReadonlySet<string> | null {
   const entry = hostProjectTypeRegistry().get(slug ?? DEFAULT_PROJECT_TYPE);
-  return entry ? projectCapabilitySet(entry.capabilities) : null;
+  return entry ? projectCapabilitySet(typeItemsOf(entry)) : null;
 }
 
 export function renderSpecReaderSkill(ctx: ExternalSkillContext): string {

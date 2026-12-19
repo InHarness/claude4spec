@@ -26,16 +26,22 @@ import { confirmDestructive } from '../ui/events.js';
 import { CHAT_PREFILL_EVENT, type ChatPrefillDetail } from './chatPrefill.js';
 import { usePlan } from '../hooks/usePlan.js';
 import { useConfig } from '../hooks/useConfig.js';
-import { contextLinkLabel, contextLinkOf, rowOfThread } from './contextLinkBar.js';
+import { contextLinkBlocksTurns, contextLinkLabel, contextLinkOf, rowOfThread } from './contextLinkBar.js';
 import { useBrief } from '../hooks/useBriefs.js';
 import { usePatch } from '../hooks/usePatches.js';
 import { encodeBriefPath } from '../lib/briefs-api.js';
 import { encodePatchPath } from '../lib/patches-api.js';
 import { StreamingBubble, streamingBubbleVisible } from './StreamingBubble.js';
 import { chatConfigApi, type ChatModelInfo, type SessionResumeConstraint } from '../lib/api.js';
-import { chatListTabContributions, threadKindContribution } from './threadKindContributions.js';
+import { chatListTabContributions, chatTabItemScreen, threadKindContribution } from './threadKindContributions.js';
 import { ThreadStatusIcon, shellThreadRowStatus } from './ThreadStatusIcon.js';
-import { groupThreadsByDate, type ThreadArtifactKind } from './threadListGroups.js';
+import {
+  groupThreadList,
+  type ThreadArtifact,
+  type ThreadArtifactKind,
+  type ThreadListGroup,
+  type ThreadListRowEntry,
+} from './threadListGroups.js';
 import { formatRelative } from '../lib/server-time.js';
 import { THREAD_CHANGED_EVENT, type ThreadChangedDetail } from './useThreadList.js';
 import { DelegatedByLabel } from './DelegatedBy.js';
@@ -322,9 +328,12 @@ export function ChatOverlay() {
   const { data: activePatch, error: activePatchError } = usePatch(contextLink?.kind === 'patch' ? contextLink.path : null);
   const contextLinkError =
     contextLink?.kind === 'plan' ? activePlanError : contextLink?.kind === 'brief' ? activeBriefError : activePatchError;
-  // 0.2.104 — an artifact file moved or deleted outside the app leaves the thread's
-  // reference dangling; say so in the bar instead of a bare kind name.
+  // 2.2.8 (M36 `m36bind01`, the one vanish rule): an artifact file moved or deleted
+  // leaves the thread's reference in place; the bar becomes the missing-artifact
+  // banner for any subject. Its state is the row's `Wątek` column (which artifact,
+  // which anchoring) plus the artifact's absence (the detail read answers 404).
   const contextLinkMissing = !!contextLink && contextLinkError instanceof ApiError && contextLinkError.status === 404;
+  const contextLinkBlocksTurn = contextLinkBlocksTurns(contextLink, contextLinkMissing);
   const contextLinkTitle = (() => {
     const t =
       contextLink?.kind === 'plan'
@@ -779,7 +788,9 @@ export function ChatOverlay() {
         {/* 2.1.28 (M53 rehyxchp): the chat-aware EditorBridge — chips in the
             message tree call the editorBridge singleton, which reaches it. */}
         <ChatEditorBridgeProvider>
-        {chatScreen === 'list' ? (
+        {chatScreen === 'tab-item' ? (
+          <TabItemScreen onClose={() => setChatOpen(false)} />
+        ) : chatScreen === 'list' ? (
           <ThreadListScreen
             threads={threadList.threads}
             activeId={chatThreadId}
@@ -825,7 +836,7 @@ export function ChatOverlay() {
             </span>
             {/* M53 (`wraq0g4h`): a delegated thread is a plain conversation; its
                 header names the delegator — a link to the caller's thread here, a
-                new tab in another project, „wątek usunięty” when it is gone. */}
+                new tab in another project, "deleted thread" when it is gone. */}
             {activeThread?.delegatedBy && (
               <DelegatedByLabel
                 marker={activeThread.delegatedBy}
@@ -1053,6 +1064,8 @@ export function ChatOverlay() {
               icon={<ContextLinkIcon kind={contextLink.kind} />}
               label={contextLinkLabel(contextLink, contextLinkTitle, contextLinkMissing)}
               title={contextLinkTitle ?? `Open ${contextLink.kind}`}
+              missing={contextLinkMissing}
+              blocksTurn={contextLinkBlocksTurn}
               onClick={openContextLink}
             />
           )}
@@ -1279,18 +1292,72 @@ interface ThreadListScreenProps {
   onClose(): void;
 }
 
+/**
+ * M53 (`9fg6yjcp`, `oder1nd8`, `dw2o8n3x`): the item screen of a contributed list
+ * tab (`chatScreen` = `tab-item`). The shell sets the header — a back arrow to the
+ * list screen on the same tab (`openThreadList`, `chatListTab` unchanged), the
+ * title and „Close chat” — and under it the body the tab's module contributes for
+ * `chatTabItem.key`. A `chatTabItem` whose tab no longer contributes an item
+ * screen (e.g. after F5, once the contribution is gone), or whose item the body
+ * reports missing, falls back to the list screen.
+ */
+function TabItemScreen({ onClose }: { onClose(): void }) {
+  const chatTabItem = useChatStore((s) => s.chatTabItem);
+  const openThreadList = useChatStore((s) => s.openThreadList);
+  const resolved = chatTabItem ? chatTabItemScreen(chatTabItem.tab) : null;
+
+  useEffect(() => {
+    if (!resolved) openThreadList();
+  }, [resolved, openThreadList]);
+
+  if (!resolved || !chatTabItem) return null;
+  const { tab, screen } = resolved;
+  const ItemBody = screen.Body;
+  const title = screen.title ? screen.title(chatTabItem.key) : tab.label;
+  return (
+    <div data-chat-tab-item-screen={tab.id} data-chat-tab-item-key={chatTabItem.key} className="flex-1 flex flex-col min-h-0">
+      <div
+        className="flex items-center gap-1 px-2.5 py-2"
+        style={{ borderBottom: '1px solid var(--c-hair)' }}
+      >
+        <IconBtn icon={ArrowLeft} title={`Back to ${tab.label}`} onClick={openThreadList} />
+        <div
+          data-chat-tab-item-title=""
+          className="flex-1 px-2 py-1 text-[12.5px] font-medium truncate min-w-0"
+          style={{ color: 'var(--c-ink)' }}
+        >
+          {title}
+        </div>
+        <IconBtn icon={X} title="Close chat" onClick={onClose} />
+      </div>
+      <div data-chat-tab-item-body={tab.id} className="flex-1 min-h-0 flex flex-col">
+        <ItemBody key={`${tab.id}::${chatTabItem.key}`} itemKey={chatTabItem.key} onMissing={openThreadList} />
+      </div>
+    </div>
+  );
+}
+
 /** The artifact group sub-header's kind label. */
 const ARTIFACT_KIND_LABEL: Record<ThreadArtifactKind, string> = { plan: 'Plan', brief: 'Brief', patch: 'Patch' };
 
 /** Distance from the list's bottom (px) at which the next page is pulled. */
 const LOAD_MORE_AT_PX = 120;
 
+/** Data attribute of a row's muted artifact file name, by kind. */
+const ARTIFACT_PATH_ATTR: Record<ThreadArtifactKind, string> = {
+  plan: 'data-thread-row-plan-path',
+  brief: 'data-thread-row-brief-path',
+  patch: 'data-thread-row-patch-path',
+};
+
 /**
  * M53 (`2xghiewo`): the thread list screen — fills the overlay; a header with the
- * title and „New conversation”, rows of every loaded page under light date-group
- * headers by `listedAt` (one header per group, however many pages it spans), rows
- * of one artifact in a date group under one sub-header (`rnubecji`), further pages
- * pulled on scroll, and „No previous conversations” with „Start new” when empty.
+ * title and „New conversation”, rows of every loaded page by `listedAt`
+ * descending, without date headers (`oyurq3w7`), in artifact groups and the
+ * group „No plan” (`afokek5k`), each with one sub-header however many pages it
+ * spans (`q0yssmvc`), delegated rows nested under their caller (`5i204gx8`),
+ * further pages pulled on scroll (`xic0vonb`), and „No previous conversations”
+ * with „Start new” when empty.
  *
  * M53 (`dw2o8n3x`): when a module contributes a list tab, the header has a
  * switcher with „Conversations” and the contributed tabs; without one there is
@@ -1329,7 +1396,20 @@ function ThreadListScreen({
   // M53 (`wraq0g4h`): the list holds top-level threads of every kind — the list
   // route does not return child threads; a stray one is not shown either.
   const rows = useMemo(() => threads.filter((t) => t.parentThreadId == null), [threads]);
-  const groups = useMemo(() => groupThreadsByDate(rows), [rows]);
+  const groups = useMemo(() => groupThreadList(rows), [rows]);
+
+  // M53 (`pqxmtss0`): a click on an artifact sub-header opens the artifact's
+  // screen; the overlay stays open (navigation does not touch `chatOpen`). A
+  // plan deleted from disk lands in the plan screen's `plan-not-found` state.
+  const navigate = useNavigate();
+  const openArtifact = useCallback(
+    (a: ThreadArtifact) => {
+      if (a.kind === 'plan') void navigate({ to: '/plans/$planPath', params: { planPath: a.path } });
+      else if (a.kind === 'brief') void navigate({ to: '/briefs/$path', params: { path: encodeBriefPath(a.path) } });
+      else void navigate({ to: '/patches/$path', params: { path: encodePatchPath(a.path) } });
+    },
+    [navigate],
+  );
 
   // A first page shorter than the viewport leaves nothing to scroll: keep pulling
   // pages until the list overflows or there are none left. The active tab is a
@@ -1414,55 +1494,14 @@ function ThreadListScreen({
             </div>
           )}
           {groups.map((g) => (
-            <div key={g.label} data-thread-group={g.label}>
-              <div
-                data-thread-group-header=""
-                className="px-3 pt-2.5 pb-1 text-[10.5px] font-mono uppercase tracking-wider"
-                style={{ color: 'var(--c-subtle)' }}
-              >
-                {g.label}
-              </div>
-              {g.items.map((item) =>
-                item.type === 'row' ? (
-                  <ThreadListRow
-                    key={item.thread.id}
-                    thread={item.thread}
-                    active={item.thread.id === activeId}
-                    onSelect={onSelect}
-                    onDelete={onDelete}
-                  />
-                ) : (
-                  // M53 (`rnubecji` „Grupa artefaktu”): a sub-header with the kind,
-                  // file name and thread count, the group's rows indented under it.
-                  // The group does not collapse.
-                  <div key={item.key} data-thread-artifact-group={item.key}>
-                    <div
-                      data-thread-artifact-header=""
-                      className="px-3 pt-1.5 pb-0.5 text-[11px] flex items-center gap-1.5 min-w-0"
-                      style={{ color: 'var(--c-muted)' }}
-                      title={item.artifact.path}
-                    >
-                      <span className="shrink-0 font-medium">{ARTIFACT_KIND_LABEL[item.artifact.kind]}</span>
-                      <span className="truncate font-mono">{planFileName(item.artifact.path)}</span>
-                      <span className="shrink-0 font-mono" style={{ color: 'var(--c-subtle)' }}>
-                        {item.threads.length}
-                      </span>
-                    </div>
-                    <div className="pl-3">
-                      {item.threads.map((t) => (
-                        <ThreadListRow
-                          key={t.id}
-                          thread={t}
-                          active={t.id === activeId}
-                          onSelect={onSelect}
-                          onDelete={onDelete}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                ),
-              )}
-            </div>
+            <ThreadListGroupView
+              key={g.key}
+              group={g}
+              activeId={activeId}
+              onSelect={onSelect}
+              onDelete={onDelete}
+              onOpenArtifact={openArtifact}
+            />
           ))}
           {loadingMore && (
             <div
@@ -1479,34 +1518,123 @@ function ThreadListScreen({
   );
 }
 
+/**
+ * M53 (`pqxmtss0`, `5i204gx8`): one group of the conversations list. An
+ * artifact group has a sub-header with the kind, the file name and the thread
+ * count (nested rows included) that opens the artifact's screen, and a thin
+ * muted rail running down along its rows; „No plan” has only the label and the
+ * count, no rail and no click. Groups do not collapse. A family stands as its
+ * caller's row with the delegated rows one level deeper under it, joined to it
+ * by a short connector.
+ */
+function ThreadListGroupView({
+  group: g,
+  activeId,
+  onSelect,
+  onDelete,
+  onOpenArtifact,
+}: {
+  group: ThreadListGroup;
+  activeId: string | null;
+  onSelect(id: string): void;
+  onDelete(id: string): void;
+  onOpenArtifact(artifact: ThreadArtifact): void;
+}) {
+  const artifact = g.artifact;
+  const row = (entry: ThreadListRowEntry) => (
+    <ThreadListRow
+      key={entry.thread.id}
+      entry={entry}
+      active={entry.thread.id === activeId}
+      onSelect={onSelect}
+      onDelete={onDelete}
+    />
+  );
+  return (
+    <div data-thread-artifact-group={g.key} className="pt-1">
+      {artifact ? (
+        <button
+          type="button"
+          data-thread-artifact-header=""
+          onClick={() => onOpenArtifact(artifact)}
+          className="w-full px-3 pt-1.5 pb-0.5 text-[11px] flex items-center gap-1.5 min-w-0 text-left hover:underline"
+          style={{ color: 'var(--c-muted)' }}
+          title={artifact.path}
+        >
+          <span className="shrink-0 font-medium">{ARTIFACT_KIND_LABEL[artifact.kind]}</span>
+          <span className="truncate font-mono">{planFileName(artifact.path)}</span>
+          <span data-thread-group-count="" className="shrink-0 font-mono" style={{ color: 'var(--c-subtle)' }}>
+            {g.count}
+          </span>
+        </button>
+      ) : (
+        <div
+          data-thread-artifact-header=""
+          className="px-3 pt-1.5 pb-0.5 text-[11px] flex items-center gap-1.5 min-w-0"
+          style={{ color: 'var(--c-muted)' }}
+        >
+          <span className="shrink-0 font-medium">No plan</span>
+          <span data-thread-group-count="" className="shrink-0 font-mono" style={{ color: 'var(--c-subtle)' }}>
+            {g.count}
+          </span>
+        </div>
+      )}
+      <div
+        data-thread-group-rail={artifact ? '' : undefined}
+        className={artifact ? 'ml-3.5' : undefined}
+        style={artifact ? { borderLeft: '1px solid var(--c-hair)' } : undefined}
+      >
+        {g.families.map((f) => (
+          <div key={f.caller.thread.id} data-thread-family={f.caller.thread.id}>
+            {row(f.caller)}
+            {f.delegated.length > 0 && (
+              <div data-thread-family-nested="" className="ml-5" style={{ borderLeft: '1px solid var(--c-hair)' }}>
+                {f.delegated.map((d) => (
+                  <div key={d.thread.id} className="relative">
+                    <span
+                      data-thread-connector=""
+                      aria-hidden="true"
+                      className="absolute"
+                      style={{ left: 0, top: 15, width: 8, borderTop: '1px solid var(--c-hair)' }}
+                    />
+                    {row(d)}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function ThreadListRow({
-  thread: t,
+  entry,
   active,
   onSelect,
   onDelete,
 }: {
-  thread: ChatThreadMeta;
+  entry: ThreadListRowEntry;
   active: boolean;
   onSelect(id: string): void;
   onDelete(id: string): void;
 }) {
-  // A row of a kind other than `agent` gets the decoration its kind's module
-  // contributes next to the title; without one it looks like a conversation row.
-  const contribution = threadKindContribution(t.kind ?? 'agent');
-  const RowDecoration = contribution?.RowDecoration ?? null;
+  const t = entry.thread;
+  const foreign = entry.foreignArtifact;
   // M53 (`d9gykwf8`): one status icon at the start of the row, before the
-  // title; the row decoration of a non-`agent` kind may override it.
-  const RowStatusIcon = contribution?.RowStatusIcon ?? null;
+  // title. 2.2.8: no row decoration by kind — the list holds `agent` threads only.
   const shellIcon = <ThreadStatusIcon status={shellThreadRowStatus(t)} />;
   return (
     <div
       data-thread-kind={t.kind ?? 'agent'}
       data-thread-row={t.id}
+      data-thread-row-nested={entry.nested ? '' : undefined}
       data-active={active ? 'true' : undefined}
       className="w-full text-left px-3 py-2 flex items-start gap-2 transition"
       style={{ background: active ? 'var(--c-accent-soft)' : 'transparent' }}
     >
-      {RowStatusIcon ? <RowStatusIcon thread={t} shellIcon={shellIcon} /> : shellIcon}
+      {shellIcon}
       <button onClick={() => onSelect(t.id)} className="flex-1 min-w-0 text-left">
         <div className="flex items-center gap-1.5 min-w-0">
           <div
@@ -1515,7 +1643,6 @@ function ThreadListRow({
           >
             {t.title ?? '(untitled)'}
           </div>
-          {RowDecoration && <RowDecoration thread={t} />}
           {t.planMode && (
             <span
               data-thread-row-plan=""
@@ -1533,38 +1660,28 @@ function ThreadListRow({
           <span>{formatRelative(t.listedAt)}</span>
           <span>·</span>
           <span>{t.messageCount} msgs</span>
-          {t.planPath && (
+          {foreign && (
             <>
               <span>·</span>
-              {/* The pointer has no FK — the file may be gone; the row shows just its name. */}
-              <span data-thread-row-plan-path="" className="truncate" title={t.planPath} style={{ color: 'var(--c-muted)' }}>
-                {planFileName(t.planPath)}
+              {/* M53 (`d9gykwf8`): the artifact's file name, muted, only on a row that
+                  does not stand in that artifact's group — in practice a delegated row
+                  under a caller of another group. The pointer has no FK: just the name. */}
+              <span
+                {...{ [ARTIFACT_PATH_ATTR[foreign.kind]]: '' }}
+                className="truncate"
+                title={foreign.path}
+                style={{ color: 'var(--c-muted)' }}
+              >
+                {planFileName(foreign.path)}
               </span>
             </>
           )}
-          {t.briefPath && (
+          {t.delegatedBy && !entry.nested && (
             <>
               <span>·</span>
-              {/* M53 (`2xghiewo`): a pinned brief shows its file name, muted like the plan's. */}
-              <span data-thread-row-brief-path="" className="truncate" title={t.briefPath} style={{ color: 'var(--c-muted)' }}>
-                {planFileName(t.briefPath)}
-              </span>
-            </>
-          )}
-          {t.patchPath && (
-            <>
-              <span>·</span>
-              {/* M53 (`d9gykwf8`): a patch thread shows the patch file name, muted like the plan's. */}
-              <span data-thread-row-patch-path="" className="truncate" title={t.patchPath} style={{ color: 'var(--c-muted)' }}>
-                {planFileName(t.patchPath)}
-              </span>
-            </>
-          )}
-          {t.delegatedBy && (
-            <>
-              <span>·</span>
-              {/* M53 (`d9gykwf8`): a delegated thread names its delegator, muted;
-                  „wątek usunięty” once the caller is gone. Not a link — the row is. */}
+              {/* M53 (`d9gykwf8`): a delegated thread not standing under its caller
+                  names its delegator, muted; „deleted thread” once the caller is
+                  gone. Not a link — the row is. */}
               <DelegatedByLabel marker={t.delegatedBy} className="truncate" />
             </>
           )}
@@ -1876,19 +1993,26 @@ function ContextLinkBar({
   badge,
   title,
   onClick,
+  missing = false,
+  blocksTurn = false,
 }: {
   icon: ReactNode;
   label: string;
   badge?: ReactNode;
   title: string;
   onClick: () => void;
+  /** M36 `m36bind01`: the artifact is gone — the bar is the missing-artifact banner. */
+  missing?: boolean;
+  /** The row's anchoring is required: the thread takes no new turn until the file is back. */
+  blocksTurn?: boolean;
 }) {
   return (
     <button
       onClick={onClick}
       data-testid="context-link-bar"
+      {...(missing ? { role: 'alert', 'data-missing-artifact': blocksTurn ? 'blocks-turns' : 'turns' } : {})}
       className="mb-2 w-full inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-mono btn-ghost min-w-0 transition-colors"
-      style={{ border: '1px solid var(--c-hair)' }}
+      style={{ border: `1px solid ${missing ? 'var(--c-hair-strong)' : 'var(--c-hair)'}` }}
       title={title}
     >
       {icon}

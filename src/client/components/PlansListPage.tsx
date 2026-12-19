@@ -8,7 +8,7 @@ import { AppliedBadge } from './AppliedBadge.js';
 import { formatRelative } from '../lib/server-time.js';
 import { useWorkflowRunsList } from './workflow-runs/WorkflowRunsList.js';
 import { ArtifactWorkflowRunBadges, artifactRemoteRun, lastArtifactRun } from './workflow-runs/RunWorkflowAction.js';
-import { planArtifact } from './workflow-runs/PlanWorkflowRunActions.js';
+import { planArtifact, useHasPlanWorkflowRuns } from './workflow-runs/PlanWorkflowRunActions.js';
 
 /** 0.2.14: three states, `all` by default. `all` is the ABSENCE of the wire
  *  parameter, not a value of it — see `usePlans`. */
@@ -54,7 +54,9 @@ export function PlansListPage() {
   const unfiltered = usePlans({}, { enabled: filtered && !isLoading && !firstWindowFailed && plans.length === 0 });
   const projectHasNoPlans = !filtered || (unfiltered.data !== undefined && unfiltered.plans.length === 0);
 
-  const workflowRuns = useWorkflowRunsList();
+  // 2.2.8 (M66 `9n0avtp1`): no badge and no `Cancel` without the subject `plans`.
+  const hasPlanWorkflowRuns = useHasPlanWorkflowRuns();
+  const workflowRuns = useWorkflowRunsList(hasPlanWorkflowRuns);
   const setChatThreadId = useChatStore((s) => s.setChatThreadId);
   const setChatOpen = useChatStore((s) => s.setChatOpen);
   const createThread = useCreateThreadFromPlan();
@@ -247,7 +249,7 @@ export function PlansListPage() {
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {(lastRun || run) && (
+                      {hasPlanWorkflowRuns && (lastRun || run) && (
                         <span data-plan-workflow-runs={p.path} className="inline-flex items-center gap-2 shrink-0">
                           <ArtifactWorkflowRunBadges lastRun={lastRun} run={run} dataPrefix="plan" />
                         </span>

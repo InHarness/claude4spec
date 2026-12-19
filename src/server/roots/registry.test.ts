@@ -285,7 +285,8 @@ describe('2.1.89 — M62 fxwttx2v: the `sources` kind declaration', () => {
     const decl = KIND_DECLARATIONS.sources;
     expect(decl.source).toBe('config');
     expect(decl.dir).toBeUndefined();
-    expect(decl.capability).toBeUndefined();
+    expect(decl.subject).toBe('sources');
+    expect(decl.onlyWithSubject).toBeUndefined();
     expect(isSystemRootId('sources')).toBe(false);
     expect(decl.sidebar).toBe('accordion');
     expect(decl.fileMap).toEqual([
@@ -300,14 +301,14 @@ describe('2.1.89 — M62 fxwttx2v: the `sources` kind declaration', () => {
     expect(decl.reactions).toEqual([]);
     // The registry: the capability alone registers no `sources` root — only `roots[]` entries do.
     const pagesOnly = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true }];
-    expect(new RootRegistry(pagesOnly, { capabilities: new Set(['code-root']) }).byKind('sources')).toEqual([]);
+    expect(new RootRegistry(pagesOnly, { capabilities: new Set(['sources']) }).byKind('sources')).toEqual([]);
     expect(SYSTEM_ROOTS.some((r) => r.kind === 'sources')).toBe(false);
     const withCode = new RootRegistry(
       [
         { id: 'api', name: 'API', dir: 'api', kind: 'sources' as const },
         { id: 'frontend', name: 'Frontend', dir: 'frontend', kind: 'sources' as const },
       ],
-      { capabilities: new Set(['code-root', 'multi-root']) },
+      { capabilities: new Set(['sources', 'multi-root']) },
     );
     expect(withCode.byKind('sources')).toEqual([
       { id: 'api', name: 'API', dir: 'api', kind: 'sources', builtin: false },
@@ -334,10 +335,10 @@ describe('2.1.89 — M62 fxwttx2v: the `sources` kind declaration', () => {
 describe('2.1.115 — M65: the `implementations` kind is gone', () => {
   const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true }];
 
-  it('no declaration of the kind; a code-write project registers no root beyond a code-root one, and nothing under the id `implementations`', () => {
+  it('no declaration of the kind; a project that admits brief implementation (`sources` + `commands` + `briefs`) registers no root beyond one with the subject `sources` alone, and nothing under the id `implementations`', () => {
     expect(Object.keys(KIND_DECLARATIONS)).not.toContain('implementations');
     expect(SYSTEM_ROOTS.some((r) => (r.kind as string) === 'implementations')).toBe(false);
-    const reg = new RootRegistry(userRoots, { capabilities: new Set(['code-root', 'code-write']) });
+    const reg = new RootRegistry(userRoots, { capabilities: new Set(['sources', 'commands', 'briefs']) });
     expect(reg.get('implementations')).toBeUndefined();
     expect(reg.withFlag('zapis', false).map((r) => r.id)).toEqual(['workflow-runs']);
     expect(reg.withFlag('agentDirectFs', false).map((r) => r.id)).not.toContain('implementations');
@@ -350,6 +351,7 @@ describe('M66 zqxu0hmm: the `workflow-runs` kind declaration', () => {
   it('one root from code, reserved id `workflow-runs`, fixed .claude4spec/workflow-runs; hidden; *.json on track none; the dot rule; every flag `nie`; no reactions', () => {
     expect(KIND_DECLARATIONS['workflow-runs']).toEqual({
       kind: 'workflow-runs',
+      subject: 'workflow-runs',
       source: 'code',
       name: 'Workflow runs',
       sidebar: 'hidden',
@@ -357,7 +359,7 @@ describe('M66 zqxu0hmm: the `workflow-runs` kind declaration', () => {
       flags: { release: false, references: false, agentDirectFs: false, zapis: false },
       reactions: [],
     });
-    expect(KIND_DECLARATIONS['workflow-runs'].capability).toBeUndefined();
+    expect(KIND_DECLARATIONS['workflow-runs'].onlyWithSubject).toBeUndefined();
     expect(KIND_DECLARATIONS['workflow-runs'].exclusions).toBeUndefined();
     expect(KIND_DECLARATIONS['workflow-runs'].dir).toBeUndefined();
     expect(fileMapEntryOf('workflow-runs', 'run-1.json')).toMatchObject({ format: 'json', track: 'none' });
@@ -370,7 +372,7 @@ describe('M66 zqxu0hmm: the `workflow-runs` kind declaration', () => {
     expect(SYSTEM_ROOTS.filter((r) => r.kind === 'workflow-runs')).toHaveLength(1);
     for (const reg of [
       new RootRegistry(userRoots),
-      new RootRegistry(userRoots, { capabilities: new Set(['code-root', 'code-write']) }),
+      new RootRegistry(userRoots, { capabilities: new Set(['sources', 'commands', 'briefs']) }),
     ]) {
       expect(reg.system('workflow-runs')).toEqual({
         id: 'workflow-runs',

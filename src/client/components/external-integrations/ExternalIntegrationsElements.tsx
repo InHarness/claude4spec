@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { apiFetch, PROJECT_ID } from '../../lib/api-core.js';
 import { toast } from '../../ui/events.js';
 import { SettingsCheckboxRow } from '../settings/SettingsCheckboxRow.js';
+import { accessTargetsAllowing } from '../code-spec-projects/codeSpecProjectsSettings.js';
+import { SOURCES_SUBJECT } from '../../../shared/subjects.js';
 import type { McpConfigResponse } from '../../../shared/mcp-config.js';
 import type { ElementContext, SettingsContribution } from '../settings/registry.js';
 
@@ -94,7 +96,7 @@ export const EXTERNAL_SKILLS_SETTINGS: SettingsContribution = {
 /** M22 L17 `Teksty pomocnicze` — the helper of "Agent skills". */
 export const AGENT_SKILLS_HELPER =
   "Overwrites these skills in this project's skills folder. Previous versions stay in the file history.";
-/** M22 `stegqpdx` — empty state without any assigned specification entry. */
+/** M22 `stegqpdx` — empty state without any `access` entry carrying `releases:read`. */
 export const AGENT_SKILLS_EMPTY_UNASSIGNED = 'Assign a spec project to generate skills.';
 /** M22 `stegqpdx` — empty state with entries, none of them usable. */
 export const AGENT_SKILLS_EMPTY_UNUSABLE = 'None of the assigned spec projects can be used to generate skills.';
@@ -199,9 +201,13 @@ function SkillsBlock({ config }: ElementContext) {
   }
 
   const sourceProject = data?.sourceProject ?? null;
-  // The empty state exists only with `code-root` (M22 `stegqpdx`, L19 `8tvwx2ry`).
-  const codeRoot = config.capabilities?.includes('code-root') ?? false;
-  const empty = data !== undefined && data.skills.length === 0 && sourceProject === null && codeRoot;
+  // The empty state exists only with the subject `sources` (M22 `stegqpdx`,
+  // L19 `8tvwx2ry`); without it an empty set has no source to assign. Unlike
+  // the readers of capabilities.ts, `capabilities` absent (an older server) =
+  // absent here: the empty state pointing to `#spec-projects` is never shown
+  // on a guess.
+  const withSources = config.capabilities?.includes(SOURCES_SUBJECT) ?? false;
+  const empty = data !== undefined && data.skills.length === 0 && sourceProject === null && withSources;
   const busy = !data || selected.size === 0 || downloading || save.kind === 'saving';
 
   return (
@@ -210,7 +216,10 @@ function SkillsBlock({ config }: ElementContext) {
       {empty ? (
         <p className="text-[12px]" style={{ color: 'var(--c-subtle)' }} data-testid="external-skills-empty">
           <a href="#spec-projects" style={{ color: 'var(--c-accent)' }}>
-            {(config.code?.specProjects.length ?? 0) === 0 ? AGENT_SKILLS_EMPTY_UNASSIGNED : AGENT_SKILLS_EMPTY_UNUSABLE}
+            {/* 2.2.8 (M22 `stegqpdx`, `8tvwx2ry`): the candidates are the concrete `access` entries whose `allow` holds `releases:read`; an entry keyed by the current project never designates a source. */}
+            {accessTargetsAllowing(config.access, ['releases:read']).filter((id) => id !== PROJECT_ID).length === 0
+              ? AGENT_SKILLS_EMPTY_UNASSIGNED
+              : AGENT_SKILLS_EMPTY_UNUSABLE}
           </a>
         </p>
       ) : (

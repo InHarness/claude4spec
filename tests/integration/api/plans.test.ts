@@ -348,7 +348,8 @@ describe('PUT /api/artifacts/plan/:path/content', () => {
 // 0.1.139: `GET /api/plans/:slug/threads` is GONE — listing an artifact's
 // threads is generic across brief/patch/plan (one endpoint, one
 // `ChatService.listThreadsByArtifact` query resolved through
-// `artifactRegistry[kind].binding.threadColumn`).
+// `chatArtifact(kind).threadColumn`, derived from the subjects with
+// `artifact: yes` in `chat-artifacts.ts`).
 describe('GET /api/artifacts/plan/:path/threads', () => {
   let t: TestApp;
 

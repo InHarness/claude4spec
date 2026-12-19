@@ -93,12 +93,88 @@ describe('chat store', () => {
     expect(withoutThread.useChatStore.getState().chatScreen).toBe('list');
   });
 
-  it('[section:m7finw6e] the persisted fields are chatOpen, chatWidth, chatScreen, chatListTab, chatThreadId, model and thinking — never the annotation buffer', async () => {
+  it('[section:m7finw6e] the persisted fields are chatOpen, chatWidth, chatScreen, chatListTab, chatTabItem, chatThreadId, model and thinking — never the annotation buffer', async () => {
     const s = await freshPage('proj-c');
     s.useChatStore.getState().addAnnotation({ id: 'a1', text: 'x', comment: '', page: 'p.md' });
     s.useChatStore.getState().setModel('opus-5.5', true);
     const saved = JSON.parse(window.localStorage.getItem('c4s:m05:chat-store::proj-c')!) as { state: Record<string, unknown> };
-    expect(Object.keys(saved.state).sort()).toEqual(['chatListTab', 'chatOpen', 'chatScreen', 'chatThreadId', 'chatWidth', 'model', 'thinking']);
+    expect(Object.keys(saved.state).sort()).toEqual([
+      'chatListTab',
+      'chatOpen',
+      'chatScreen',
+      'chatTabItem',
+      'chatThreadId',
+      'chatWidth',
+      'model',
+      'thinking',
+    ]);
+  });
+
+  it('[section:m7finw6e] openTabItem sets the tab-item screen and chatTabItem, keeping chatListTab; it survives F5', async () => {
+    const s = await freshPage('proj-k');
+    s.useChatStore.getState().setChatListTab('workflow-runs');
+    s.useChatStore.getState().openTabItem('workflow-runs', 'run-1');
+    let st = s.useChatStore.getState();
+    expect(st.chatScreen).toBe('tab-item');
+    expect(st.chatTabItem).toEqual({ tab: 'workflow-runs', key: 'run-1' });
+    expect(st.chatListTab).toBe('workflow-runs');
+
+    const reloaded = await freshPage('proj-k');
+    st = reloaded.useChatStore.getState();
+    expect(st.chatScreen).toBe('tab-item');
+    expect(st.chatTabItem).toEqual({ tab: 'workflow-runs', key: 'run-1' });
+    expect(st.chatListTab).toBe('workflow-runs');
+  });
+
+  it('[section:m7finw6e] thread-opening actions keep chatListTab and chatTabItem; openThreadList clears chatTabItem', async () => {
+    const { useChatStore } = await freshPage('proj-l');
+    useChatStore.getState().setChatListTab('workflow-runs');
+    useChatStore.getState().openTabItem('workflow-runs', 'run-2');
+    useChatStore.getState().setChatThreadId('t-5');
+    expect(useChatStore.getState().chatScreen).toBe('thread');
+    expect(useChatStore.getState().chatListTab).toBe('workflow-runs');
+    expect(useChatStore.getState().chatTabItem).toEqual({ tab: 'workflow-runs', key: 'run-2' });
+    useChatStore.getState().startSeededThread('go');
+    expect(useChatStore.getState().chatTabItem).toEqual({ tab: 'workflow-runs', key: 'run-2' });
+    expect(useChatStore.getState().chatListTab).toBe('workflow-runs');
+
+    useChatStore.getState().openThreadList();
+    expect(useChatStore.getState().chatScreen).toBe('list');
+    expect(useChatStore.getState().chatTabItem).toBeNull();
+    expect(useChatStore.getState().chatListTab).toBe('workflow-runs');
+  });
+
+  it('[section:m7finw6e] a version-3 value of the key (store version 7, without chatTabItem) is read as is', async () => {
+    const key = 'c4s:m05:chat-store::proj-m';
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({
+        state: { chatOpen: true, chatWidth: 500, chatScreen: 'thread', chatListTab: 'workflow-runs', chatThreadId: 't-4', model: 'opus-5.5', thinking: 'high' },
+        version: 7,
+      }),
+    );
+    const st = (await freshPage('proj-m')).useChatStore.getState();
+    expect(st.chatScreen).toBe('thread');
+    expect(st.chatListTab).toBe('workflow-runs');
+    expect(st.chatThreadId).toBe('t-4');
+    expect(st.chatWidth).toBe(500);
+    expect(st.model).toBe('opus-5.5');
+    expect(st.thinking).toBe('high');
+    expect(st.chatTabItem).toBeNull();
+  });
+
+  it('[section:m7finw6e] a stored tab-item screen without a valid item reads as the list', async () => {
+    const key = 'c4s:m05:chat-store::proj-n';
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({
+        state: { chatOpen: true, chatWidth: 420, chatScreen: 'tab-item', chatListTab: 'workflow-runs', chatTabItem: { tab: 42 }, chatThreadId: null, model: null, thinking: null },
+        version: 7,
+      }),
+    );
+    const st = (await freshPage('proj-n')).useChatStore.getState();
+    expect(st.chatScreen).toBe('list');
+    expect(st.chatTabItem).toBeNull();
   });
 
   it('[ac:ac-po-f5-ekran-listy-wraca-na-ostatnio-w] after F5 the list screen returns to the last chosen tab', async () => {

@@ -37,6 +37,15 @@
  * Path notation is dotted, with `[]` for collections and `$key`/`$value` for a
  * record's two halves: `fields[].description`, `columns[].name`,
  * `verifies[].slug`, `groups[].tokens[].value.$value`.
+ *
+ * 2.2.8 (brief §13.2) — every segment, the FIRST included, is spelled as the
+ * logical schema spells the key (`opisTresci`, `zasięg`, `designSystemSlug`),
+ * never as the SQLite column it projects to. `searchableFields`, `fields` and
+ * the `searchedFields` echo share that one spelling, so a path read out of
+ * `describe` and passed back in `fields` finds the text stored in that field.
+ * The column identifier (M29 rule, `columnOf`) is an internal detail: the
+ * search reads a row through {@link searchRecordOf}, which keys it by schema
+ * name, and no column name ever reaches the caller.
  */
 
 import {
@@ -127,8 +136,8 @@ export function hostDefaultFields(module: BackendModule | null): SearchableField
    * them, and every entity can carry them. That is why moving the derivation off
    * `createSchema` silently dropped them — each core `createSchema` listed
    * `tags: z.array(z.string())` by hand, so the old route picked them up as an
-   * ordinary schema field, and the new one has no field to find. `searchEntities`
-   * still builds its record as `{ ...data, slug, tags }`, so without this line
+   * ordinary schema field, and the new one has no field to find. {@link searchRecordOf}
+   * adds `tags` to every record a search resolves against, so without this line
    * that key is simply dead and an AC tagged `billing` stops answering a
    * `billing` query.
    */
@@ -144,15 +153,17 @@ export function hostDefaultFields(module: BackendModule | null): SearchableField
  *
  * Everything else here is about the one rule this module cannot break: a path in
  * `searchedFields` must be a path that can match. The record a search resolves
- * against is `{ ...RawEntity.data, slug, tags }`, and `RawEntity.data` is the
- * entity ROW — so what is reachable is decided by the projection, not by the
- * declaration alone:
+ * against is `searchRecordOf(schema, raw)`: the projection row re-keyed by
+ * schema name, plus `slug` and `tags`. Projection-table collections and
+ * `transientInput`, `localSurrogate` and `systemManaged` fields never reach it —
+ * so what is reachable is decided by the projection, not by the declaration
+ * alone:
  *
- *   - **The first segment is the COLUMN name**, because `hydrate` copies the row
- *     verbatim. `ui-view` declares `designSystemSlug` and stores
- *     `design_system_slug`; emitting the payload name advertises a path that
- *     resolves to nothing. Segments BELOW the first stay payload names — they
- *     address JSON content, which the snapshot writes under declared names.
+ *   - **Every segment is the SCHEMA name**, the first one included. The row is
+ *     keyed by column (`design_system_slug`), but the search never reads it
+ *     directly: {@link searchRecordOf} re-keys it by schema name first, so
+ *     `designSystemSlug` resolves. Segments below the first address JSON
+ *     content, which the snapshot writes under declared names anyway.
  *   - **A collection with its own projection table is skipped entirely.** Its
  *     rows live in another table and never reach `data`; `endpoint.linkedDtos`
  *     would otherwise advertise `linkedDtos[].dto` on a record where that key is
@@ -224,8 +235,8 @@ function textPathsOfSchema(schema: DataDeclaration['schema']): SearchableField[]
 
   try {
     for (const [name, node] of Object.entries(schema)) {
-      // Top level only: the row's column name is what `hydrate` produced.
-      visit(node, columnOf(name, node), 0);
+      // The schema key, never the column: `searchRecordOf` does the mapping.
+      visit(node, name, 0);
     }
   } catch {
     // A declaration that will not walk (a getter that throws mid-traversal) must
@@ -233,6 +244,36 @@ function textPathsOfSchema(schema: DataDeclaration['schema']): SearchableField[]
     return [];
   }
   return out;
+}
+
+/**
+ * The record a search path resolves against: the projection row re-keyed by
+ * SCHEMA name, plus the two envelope keys every entity has (`slug`, `tags`).
+ *
+ * This is where the schema spelling of a path meets the SQLite identifier of
+ * W13-01: each declared top-level field is read from its column (`columnOf` —
+ * `opisTresci` from `opis_tresci`, `zasięg` from `zasieg`) and stored under its
+ * declared key. A field the row does not carry under its column falls back to
+ * the declared key, the same tolerance `project.ts` applies to a stored row.
+ *
+ * Only declared fields are carried over. A column name that is not also a
+ * schema key (`opis_tresci`) therefore selects nothing — a search path is the
+ * schema's spelling or no path at all, so a caller cannot come to depend on the
+ * internal identifier.
+ */
+export function searchRecordOf(
+  schema: Readonly<Record<string, FieldNode>>,
+  raw: { slug: string; data: Readonly<Record<string, unknown>>; tags: readonly string[] },
+): Record<string, unknown> {
+  const record: Record<string, unknown> = {};
+  for (const [name, node] of Object.entries(schema)) {
+    const column = columnOf(name, node);
+    const value = column in raw.data ? raw.data[column] : raw.data[name];
+    if (value !== undefined) record[name] = value;
+  }
+  record.slug = raw.slug;
+  record.tags = raw.tags;
+  return record;
 }
 
 /**

@@ -15,8 +15,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { RootRegistry } from '../../../src/server/roots/registry.js';
+import { SOURCES_SUBJECT } from '../../../src/shared/subjects.js';
 import {
-  CODE_ROOT_CAPABILITY_NAME,
   CODE_ROOT_KINDS,
   KIND_DECLARATIONS,
   SYSTEM_ROOT_KINDS,
@@ -98,9 +98,9 @@ describe('2.1.8 — L13: per-file behaviour is gated by kind or kind flag', () =
       expect(renamed.system(kind).kind).toBe(kind);
       expect(registryRootKindOf(renamed.system(kind).id, renamedUserRoots)).toBe(kind);
     }
-    // A capability-gated code kind (`sources`, M62) is found by its kind too —
-    // its root exists only with the capability, beside the same system roots.
-    const caps = new Set([CODE_ROOT_CAPABILITY_NAME]);
+    // A subject-gated code kind (`sources`, M62) is found by its kind too —
+    // its root exists only with the subject, beside the same system roots.
+    const caps = new Set<string>([SOURCES_SUBJECT]);
     const withCode = new RootRegistry(renamedUserRoots, { capabilities: caps });
     for (const kind of CODE_ROOT_KINDS) {
       expect(withCode.system(kind).kind).toBe(kind);

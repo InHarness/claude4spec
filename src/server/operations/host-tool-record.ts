@@ -2,8 +2,8 @@
  * 2.1.83 (M44 "Klasa narzędzia dla bramki profilu", L15) — the ONE definition of
  * a host-server tool's operation record, shared by both questions asked about
  * such a tool: the profile gate (is the tool in the turn — `effectiveToolClass`)
- * and the plan-mode "Do not call" list (would calling it change something —
- * M48 `<claude4spec_plan_mode>`). Before 2.1.83 the two looked the record up two
+ * and the "Call only with planMode: true" line of `<claude4spec_plan_mode>`
+ * (M48), which reads the record's `plan-mode-delegation` citation. Before 2.1.83 the two looked the record up two
  * ways (the gate by name only, the list by name then by rendering), so
  * `runTransagent` had a record for the list and none for the gate.
  *
@@ -19,15 +19,19 @@
  *    record is pointed at by a `spec-operation` record, no exception) and that
  *    it has no cell, so `toolAdmittedByProfile` does not admit it. Every tool
  *    of `workflow-tools` has its row, and 2.2.10 gave `implementation-tools`'s
- *    `list_commands`, `run_command` and `get_dependencies` theirs, so no host
- *    tool of this repo falls here. The plan-mode list does not name such a
+ *    `list_commands`, `run_command` and `get_dependencies` theirs (2.2.8:
+ *    aligned to their `spec-operation` records `list-commands`,
+ *    `run-command`, `get-dependencies`), so no host tool of this repo falls
+ *    here. The plan-mode list does not name such a
  *    tool.
  *
- * 2.1.198 (M44 `3f5ej79s`, L3 `g8adono9`): the gate's class is the record's
- * `klasa` field (`opClass`). A record found here WITHOUT a class still answers
- * the plan-mode question (its effects are declared), but the gate treats the
- * tool as one without a record — no effective class, not admitted — and the
- * catalog audit reports the row as `missing-klasa` ({@link hostToolClass}).
+ * 2.2.8 (M44 `3f5ej79s`, L3 `g8adono9`): the record carries no class any more;
+ * the gate's class is derived from the record's cell `przedmiot:dzialanie`
+ * (`operationClassOf` in `profiles.ts`, a temporary adapter). A record found
+ * here WITHOUT `dzialanie` still answers the plan-mode question (its effects
+ * are declared), but the gate treats the tool as one without a record — no
+ * effective class, not admitted — and the catalog audit reports the row as
+ * `missing-dzialanie` ({@link hostToolClass}).
  *
  * A row a plugin contributed (`link_dto` / `unlink_dto`) never speaks for a
  * host tool, by name or by rendering. Only HOST-server tools are resolved here:
@@ -35,8 +39,9 @@
  * declaration, never from the host catalog.
  */
 
-import { CATALOG, type OperationClass, type OperationDeclaration } from './catalog.js';
+import { CATALOG, type OperationDeclaration } from './catalog.js';
 import { registerCoreOperations } from './core-operations.js';
+import { operationClassOf, type OperationClass } from './profiles.js';
 
 // Idempotent — an unseeded catalog would resolve every host tool to `undefined`.
 registerCoreOperations();
@@ -80,8 +85,9 @@ export interface HostToolLocation {
  * `write_code_file`, `smart_replace`, `move_code_file` and `delete_code_file`
  * resolve to their `write`-class rows; `create_patch` and
  * `mark_brief_implemented` resolve to their `brief`-class rows; 2.2.10: the
- * command tools (`list_commands` `read`, `run_command` `write`) and
- * `get_dependencies` (`read`) resolve to their rows too. Which node of a `brief_implementation` thread calls which tool is still
+ * command tools and `get_dependencies` resolve to their rows too — 2.2.8: the
+ * rows of their records, cells `commands:read` (`list_commands`),
+ * `commands:dispatch` (`run_command`) and `sources:read` (`get_dependencies`). Which node of a `brief_implementation` thread calls which tool is still
  * said by the description's prompts (M65 `1zgve19j`).
  */
 export const CATALOG_FREE_HOST_SERVERS: ReadonlySet<string> = new Set<string>();
@@ -103,13 +109,15 @@ export function resolveHostToolRecord(
 }
 
 /**
- * 2.1.198 (M44 `3f5ej79s`) — the class the profile gate reads for a host-server
- * tool: the `klasa` of its record. `undefined` both for a tool without a record
- * and for a record without `klasa` — the gate admits neither.
+ * 2.2.8 (M44 `3f5ej79s`) — the class the profile gate reads for a host-server
+ * tool: derived from the cell of its record. `undefined` both for a tool
+ * without a record and for a record without `dzialanie` — the gate admits
+ * neither.
  */
 export function hostToolClass(
   tool: string | { readonly name: string },
   where: HostToolLocation = {},
 ): OperationClass | undefined {
-  return resolveHostToolRecord(tool, where)?.opClass;
+  const record = resolveHostToolRecord(tool, where);
+  return record ? operationClassOf(record) : undefined;
 }

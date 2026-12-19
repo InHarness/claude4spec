@@ -32,11 +32,15 @@ import {
 import { invalidArgument } from '../errors.js';
 import { DEFAULT_LIMITS, resolvePageRequest } from '../pagination.js';
 import { compareRanked, relevance } from '../ranking.js';
-import { resolveSearchFields, valuesAtPath, type SearchableField } from './fields.js';
+import {
+  resolveSearchFields,
+  searchRecordOf,
+  valuesAtPath,
+  type SearchableField,
+} from './fields.js';
 import { assertPatternWithinLimit, startSearchBudget } from './guards.js';
 import { requireActiveType, titleOf } from '../ops/entities.js';
 import {
-  columnOf,
   contentFieldsOf,
   IDENTITY_FIELDS,
   selectableFieldsOf,
@@ -68,6 +72,11 @@ export function searchEntities(
   const mode = input.mode ?? 'map';
   const matcher = buildEntityMatcher(input);
   const budget = startSearchBudget('search_entities', deps.searchBudgetMs);
+  /**
+   * 2.2.8 — the paths are in the schema's spelling, the row in the column's;
+   * every record below is re-keyed by `searchRecordOf` against this schema.
+   */
+  const schema = safeSchema(deps, input.type);
 
   /**
    * The same declarative filter `list_entities` applies, ANDed with the search.
@@ -143,7 +152,7 @@ export function searchEntities(
     if (tagged && !tagged.has(slug)) continue;
     const raw = deps.reader.getEntity(input.type, slug);
     if (!raw) continue;
-    const record = recordOf(raw);
+    const record = searchRecordOf(schema, raw);
 
     let matchCount = 0;
     let score = 0;
@@ -204,7 +213,7 @@ export function searchEntities(
    */
   const { limit, offset } = resolvePageRequest(input, DEFAULT_LIMITS.searchEntities);
   const window = hits.slice(offset, offset + limit);
-  const evidence = mode === 'hits' ? makeEvidenceBuilder(deps, input.type, fields, matcher) : null;
+  const evidence = mode === 'hits' ? makeEvidenceBuilder(schema, fields, matcher) : null;
   const rows: SearchEntityHit[] = window.map((hit) => {
     const raw = deps.reader.getEntity(input.type, hit.slug);
     const row: SearchEntityHit = {
@@ -224,10 +233,6 @@ export function searchEntities(
   return mode === 'hits'
     ? { ...page, mode: 'hits', searchedFields }
     : { ...page, mode: 'map', searchedFields };
-}
-
-function recordOf(raw: RawEntity): Record<string, unknown> {
-  return { ...raw.data, slug: raw.slug, tags: raw.tags };
 }
 
 function emptyResult(
@@ -360,20 +365,15 @@ function escapeRegExp(literal: string): string {
  * number and no `context`: a field value has no line structure to count.
  */
 function makeEvidenceBuilder(
-  deps: DiscoveryDeps,
-  type: string,
+  schema: Readonly<Record<string, FieldNode>>,
   fields: readonly SearchableField[],
   matcher: EntityMatcher,
 ): (raw: RawEntity | null | undefined) => { hunks: SearchEntityHunk[]; omittedChars: number } {
-  const schema: Readonly<Record<string, FieldNode>> = safeSchema(deps, type);
   /**
-   * The search path's first segment is the COLUMN name (`fields.ts` derives it
-   * with `columnOf`), while `select` takes the PAYLOAD name. There is no inverse
-   * of `columnOf`, so build one per call — `design_system_slug` → `designSystemSlug`.
+   * Since 2.2.8 the search path's first segment IS the schema name, which is
+   * also what `select` takes — so a hunk's `field` is the path's head as it
+   * stands, with no column-to-payload mapping in between.
    */
-  const payloadNameOf = new Map(
-    Object.entries(schema).map(([name, node]) => [columnOf(name, node), name] as const),
-  );
   const selectable = new Set<string>([...IDENTITY_FIELDS, ...selectableFieldsOf(schema)]);
   /**
    * `contentBearing` fields are out of the EVIDENCE as of 0.2.95, not only out
@@ -387,8 +387,8 @@ function makeEvidenceBuilder(
    * the default path is guarded twice and the explicit path is guarded here.
    *
    * A match in such a field DOES still count toward `matchCount` — a
-   * `contentBearing` field has a row column like any other, so `valuesAtPath`
-   * finds it and counts it. The asymmetry is deliberate and is the whole point:
+   * `contentBearing` field has a row column like any other, so `searchRecordOf`
+   * carries it and `valuesAtPath` finds it and counts it. The asymmetry is deliberate and is the whole point:
    * `map` may tell you an entity matched twice in `body` (a strength signal,
    * carrying no content), while `hits` declines to quote it. Do not "fix" it by
    * dropping the count — that would make `fields: ['body']` answer zero and look
@@ -398,12 +398,12 @@ function makeEvidenceBuilder(
 
   return (raw) => {
     if (!raw) return { hunks: [], omittedChars: 0 };
-    const record = recordOf(raw);
+    const record = searchRecordOf(schema, raw);
     const hunks: SearchEntityHunk[] = [];
     let omittedChars = 0;
 
     for (const field of fields) {
-      const name = selectNameOf(field.path, payloadNameOf, selectable);
+      const name = selectNameOf(field.path, selectable);
       if (name === null || contentBearing.has(name)) continue;
       for (const value of valuesAtPath(record, field.path)) {
         for (const window of windowsOf(matcher.spans(value), value.length)) {
@@ -483,15 +483,10 @@ function windowsOf(
  * to exactly `{ field, text, matches }`, so there is no second key to carry the
  * rest of the path, and the hunk text shows which item matched.
  */
-function selectNameOf(
-  path: string,
-  payloadNameOf: ReadonlyMap<string, string>,
-  selectable: ReadonlySet<string>,
-): string | null {
+function selectNameOf(path: string, selectable: ReadonlySet<string>): string | null {
   const head = (path.split('.')[0] ?? '').replace(/\[\]$/, '');
   if (!head) return null;
-  const name = payloadNameOf.get(head) ?? head;
-  return selectable.has(name) ? name : null;
+  return selectable.has(head) ? head : null;
 }
 
 /**

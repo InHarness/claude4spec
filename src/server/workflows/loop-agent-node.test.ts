@@ -112,6 +112,7 @@ function project(description: Record<string, unknown>): WorkflowStartProject {
     projectId: 'p',
     projectDir: dir,
     roots,
+    // The project's Capability Model: every subject and switch.
     capabilities: { has: () => true },
     repoRootFor: () => dir,
     readSetting: () => undefined,

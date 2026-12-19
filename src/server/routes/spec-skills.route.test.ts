@@ -4,10 +4,11 @@ import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
+import { operationClassOf } from '../operations/profiles.js';
 import { readConfig, writeConfig, type SkillConfig } from '../config.js';
 import { registerCoreOperations } from '../operations/core-operations.js';
 import { expectOperationMatchesRecord } from '../../../tests/helpers/operation-records.js';
-import { listExposedProjectRows, listExposedProjects } from '../services/exposed-projects.js';
+import { listExposedProjectRows } from '../services/exposed-projects.js';
 import { specSkillsRouter } from './spec-skills.js';
 
 /**
@@ -17,8 +18,13 @@ import { specSkillsRouter } from './spec-skills.js';
  *
  * The rig is a workspace of real project directories with real `config.json`
  * files; the route is bound to the current project exactly as the project
- * context binds it (its id, its `skill.uses` read per call, the workspace's
+ * context binds it (its id, its attachments read per call, the workspace's
  * exposed projects read per call).
+ *
+ * 2.2.8 (file v6): `skill.uses` left the file — the connections are `access`
+ * entries with `skills:read`, keyed by the provider's project id; the rows are
+ * read from the relation, one per project id, never grouped by name, and their
+ * status is `ok` or `unavailable` (DTO `exposed-project-row`).
  */
 
 registerCoreOperations();
@@ -40,10 +46,11 @@ function project(name: string, skill: SkillConfig, projectType?: string): string
   return cwd;
 }
 
-/** A workspace: `shop` (current) attaches `billing-rules`, `ghost` (dangling) and `docs` (ambiguous). */
-function workspace() {
+/** A workspace: `shop` (current) connects `billing`, `ghost` (outside the workspace) and both `docs` providers. */
+function workspace(opts: { isReady?: (id: string) => boolean } = {}) {
+  const skillsRead = { allow: ['skills:read'] };
   const projects = [
-    { id: 'shop', projectType: 'skill', cwd: project('Shop', { name: 'shop-skill', description: 'The shop.', uses: ['billing-rules', 'ghost', 'docs', 'shop-skill'] }, 'skill') },
+    { id: 'shop', projectType: 'skill', cwd: project('Shop', { name: 'shop-skill', description: 'The shop.' }, 'skill') },
     { id: 'billing', projectType: 'skill', cwd: project('Billing', { name: 'billing-rules', description: 'How billing works.' }, 'skill') },
     { id: 'docs-a', projectType: 'skill', cwd: project('Docs A', { name: 'docs', description: 'Docs A.' }, 'skill') },
     { id: 'docs-b', projectType: 'skill', cwd: project('Docs B', { name: 'docs', description: 'Docs B.' }, 'skill') },
@@ -52,10 +59,18 @@ function workspace() {
     { id: 'hidden', cwd: project('Hidden', { name: 'hidden-skill', description: 'Not exposed.' }) },
   ];
   const shop = projects[0]!.cwd;
+  writeConfig(shop, { access: { billing: skillsRead, ghost: skillsRead, 'docs-a': skillsRead, 'docs-b': skillsRead } } as never);
   const app = express().use(
     '/api/spec-skills',
     specSkillsRouter({
-      listExposedProjects: () => listExposedProjectRows('shop', readConfig(shop).skill?.uses ?? [], listExposedProjects(projects)),
+      listExposedProjects: () =>
+        listExposedProjectRows({
+          consumerId: 'shop',
+          access: readConfig(shop).access,
+          projects,
+          warn: () => {},
+          ...(opts.isReady ? { isReady: opts.isReady } : {}),
+        }),
     }),
   );
   return { app, shop, projects };
@@ -71,6 +86,7 @@ describe('GET /api/spec-skills/exposed-projects (M52 L4, 2.1.9)', () => {
     expect((res.body.data as Array<{ name: string }>).map((r) => r.name)).toEqual([
       'billing-rules',
       'docs',
+      'docs',
       'ghost',
       'legal-terms',
     ]);
@@ -80,7 +96,7 @@ describe('GET /api/spec-skills/exposed-projects (M52 L4, 2.1.9)', () => {
     expect((await request(app).post('/api/spec-skills/exposed-projects').send({})).status).toBe(404);
   });
 
-  it('[ac:ac-get-api-spec-skills-exposed-projects] a provider row with status ok carries the slug of its project type from the record copy; unavailable and ambiguous rows carry none (2.1.86)', async () => {
+  it('[ac:ac-get-api-spec-skills-exposed-projects] a provider row with status ok carries the slug of its project type from the record copy; unavailable rows carry none (2.1.86)', async () => {
     const { app } = workspace();
     const rows = (await request(app).get('/api/spec-skills/exposed-projects')).body.data as Array<Record<string, unknown>>;
     for (const row of rows) {
@@ -91,39 +107,86 @@ describe('GET /api/spec-skills/exposed-projects (M52 L4, 2.1.9)', () => {
     expect(rows.some((r) => r.status !== 'ok')).toBe(true);
   });
 
-  it('[entity:exposed-project-row] each row carries name, description?, projectId?, projectType?, uses and status (ok | unavailable | ambiguous) — no confirmation field (2.1.116)', async () => {
+  it('[entity:exposed-project-row] each row carries name, description?, projectId, projectType?, uses and status (ok | unavailable) — one row per provider id, no ambiguity, no confirmation field', async () => {
     const { app } = workspace();
     const res = await request(app).get('/api/spec-skills/exposed-projects');
     expect(res.body.data).toEqual([
       { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok' },
-      // Ambiguous: two projects expose `docs` — no projectId, no description.
-      { name: 'docs', uses: true, status: 'ambiguous' },
-      // Dangling: nobody exposes `ghost` — the name written in skill.uses, no description, no projectId.
-      { name: 'ghost', uses: true, status: 'unavailable' },
+      // Two providers share the name `docs`: two rows, keyed by their ids — no ambiguity.
+      { name: 'docs', description: 'Docs A.', projectId: 'docs-a', projectType: 'skill', uses: true, status: 'ok' },
+      { name: 'docs', description: 'Docs B.', projectId: 'docs-b', projectType: 'skill', uses: true, status: 'ok' },
+      // An entry toward a project outside the workspace: named by its id, unavailable.
+      { name: 'ghost', projectId: 'ghost', uses: true, status: 'unavailable' },
       // Exposed, not attached.
       { name: 'legal-terms', description: 'Terms.', projectId: 'legal', projectType: 'skill', uses: false, status: 'ok' },
     ]);
     for (const row of res.body.data as Array<Record<string, unknown>>) {
       expect(Object.keys(row).every((k) => ['name', 'description', 'projectId', 'projectType', 'uses', 'status'].includes(k))).toBe(true);
+      // `projectId` is required — the key of the access entry.
+      expect(typeof row.projectId).toBe('string');
       expect(row).not.toHaveProperty('confirmed');
       expect(typeof row.name).toBe('string');
       expect(typeof row.uses).toBe('boolean');
-      expect(['ok', 'unavailable', 'ambiguous']).toContain(row.status);
+      expect(['ok', 'unavailable']).toContain(row.status);
     }
-    // The current project never has a row — not even by its own name sitting in its `uses`.
+    // The current project never has a row.
     expect(JSON.stringify(res.body.data)).not.toContain('shop');
   });
 
   it('[ac:m52-dangling-attachment-marked-unavailable] a dangling attachment comes back with status `unavailable` — the #skills card marks it Unavailable', async () => {
     const { app, projects } = workspace();
     const ghost = (await request(app).get('/api/spec-skills/exposed-projects')).body.data.find((r: { name: string }) => r.name === 'ghost');
-    expect(ghost).toEqual({ name: 'ghost', uses: true, status: 'unavailable' });
-    // The provider of `billing-rules` clears its `skill.name`: that attachment is dangling now, too.
+    expect(ghost).toEqual({ name: 'ghost', projectId: 'ghost', uses: true, status: 'unavailable' });
+    // The provider `billing` clears its `skill.name`: that connection is unavailable now, too (named by its id).
     writeConfig(projects[1]!.cwd, { skill: { name: null } });
     const billing = (await request(app).get('/api/spec-skills/exposed-projects')).body.data.find(
-      (r: { name: string }) => r.name === 'billing-rules',
+      (r: { projectId?: string }) => r.projectId === 'billing',
     );
-    expect(billing).toEqual({ name: 'billing-rules', uses: true, status: 'unavailable' });
+    expect(billing).toEqual({ name: 'billing', projectId: 'billing', uses: true, status: 'unavailable' });
+  });
+
+  it('[criterion:8.4-07] an entry with skills:read toward an unavailable project is a row with status unavailable, named by the target id, with no description and no type — outside the workspace, not ready, without skill-exposure, without skill.description', async () => {
+    const notReady = new Set<string>();
+    const { app, shop, projects } = workspace({ isReady: (id) => !notReady.has(id) });
+    const skillsRead = { allow: ['skills:read'] };
+    // `hidden` (a Specification, no `skill-exposure`) and `legal` get an entry too.
+    writeConfig(shop, { access: { hidden: skillsRead, legal: skillsRead } } as never);
+    // `docs-b` loses its description; `billing` is not ready.
+    writeConfig(projects[3]!.cwd, { skill: { description: null } });
+    notReady.add('billing');
+    const rows = (await request(app).get('/api/spec-skills/exposed-projects')).body.data as Array<Record<string, unknown>>;
+    expect(rows).toEqual([
+      { name: 'billing', projectId: 'billing', uses: true, status: 'unavailable' },
+      { name: 'docs', description: 'Docs A.', projectId: 'docs-a', projectType: 'skill', uses: true, status: 'ok' },
+      { name: 'docs-b', projectId: 'docs-b', uses: true, status: 'unavailable' },
+      { name: 'ghost', projectId: 'ghost', uses: true, status: 'unavailable' },
+      { name: 'hidden', projectId: 'hidden', uses: true, status: 'unavailable' },
+      { name: 'legal-terms', description: 'Terms.', projectId: 'legal', projectType: 'skill', uses: true, status: 'ok' },
+    ]);
+  });
+
+  it('[entity:exposed-project-row] an unavailable entry is logged as a warning, not an error; a provider without description and without an entry has no row', () => {
+    const warnings: string[] = [];
+    const { shop, projects } = workspace();
+    writeConfig(projects[4]!.cwd, { skill: { description: null } });
+    const rows = listExposedProjectRows({ consumerId: 'shop', access: readConfig(shop).access, projects, warn: (m) => warnings.push(m) });
+    expect(rows.map((r) => r.projectId)).not.toContain('legal');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('"ghost"');
+    expect(warnings[0]).toContain('unavailable');
+  });
+
+  it('[entity:exposed-project-row] `uses` is the `allow` of the entry toward the provider: a "*" entry with skills:read ticks no row, and the current project never has a row', () => {
+    const { shop, projects } = workspace();
+    writeConfig(shop, { access: { billing: null, ghost: null, 'docs-a': null, 'docs-b': null } } as never);
+    writeConfig(shop, { access: { '*': { allow: ['skills:read'] }, shop: { allow: ['skills:read'] } } } as never);
+    const rows = listExposedProjectRows({ consumerId: 'shop', access: readConfig(shop).access, projects, warn: () => {} });
+    expect(rows.map((r) => [r.projectId, r.uses, r.status])).toEqual([
+      ['billing', false, 'ok'],
+      ['docs-a', false, 'ok'],
+      ['docs-b', false, 'ok'],
+      ['legal', false, 'ok'],
+    ]);
   });
 
   /**
@@ -151,7 +214,7 @@ describe('GET /api/spec-skills/exposed-projects (M52 L4, 2.1.9)', () => {
       },
       {},
     );
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     // Addressed by the current project (its attachments), not by an argument; no paging.
     expect(op.inputSchema).toEqual({});
     // Observable: the read has no guard — it answers, and answers the same twice.
@@ -345,7 +408,7 @@ describe('POST /api/spec-skills/style-forks (M52 L4, 2.1.9)', () => {
       },
       {},
     );
-    expect(op.opClass).toBe('write');
+    expect(operationClassOf(op)).toBe('write');
     expect(Object.keys(op.inputSchema)).toEqual(['slug']);
     // Addressing: the slug of a plugin writing style — any, not only the active one.
     expect(op.summary).toContain('not only the active one');
@@ -503,7 +566,10 @@ describe('POST /api/spec-skills/style-forks (M52 L4, 2.1.9)', () => {
  */
 describe('no attachment confirmation (M52 qtq9iusb, 2.1.116)', () => {
   function rig() {
-    const shop = project('Shop', { uses: ['billing-rules', 'legal-terms'] });
+    const shop = project('Shop', {});
+    const state: { access: Record<string, { allow: string[] }> } = {
+      access: { billing: { allow: ['skills:read'] }, legal: { allow: ['skills:read'] } },
+    };
     const billing = project('Billing', { name: 'billing-rules', description: 'How billing works.' }, 'skill');
     const projects = () => [
       { id: 'shop', cwd: shop },
@@ -512,10 +578,11 @@ describe('no attachment confirmation (M52 qtq9iusb, 2.1.116)', () => {
     const app = express().use(
       '/api/spec-skills',
       specSkillsRouter({
-        listExposedProjects: () => listExposedProjectRows('shop', readConfig(shop).skill?.uses ?? [], listExposedProjects(projects())),
+        listExposedProjects: () =>
+          listExposedProjectRows({ consumerId: 'shop', access: state.access, projects: projects(), warn: () => {} }),
       }),
     );
-    return { app, shop };
+    return { app, shop, state };
   }
 
   it('[section:qtq9iusb] the router has no confirmation write — PUT, GET and POST on /uses-confirmation are 404, and the config stays untouched', async () => {
@@ -527,14 +594,14 @@ describe('no attachment confirmation (M52 qtq9iusb, 2.1.116)', () => {
     expect(fs.readFileSync(path.join(r.shop, '.claude4spec', 'config.json'), 'utf8')).toBe(before);
   });
 
-  it('[section:qtq9iusb] an attachment added to skill.uses by a commit shows as committed — resolved when exposed, unavailable when not; unticking it removes its row only if nobody exposes it', async () => {
+  it('[section:qtq9iusb] a connection added to access by a commit shows as committed — resolved when exposed, unavailable when not; removing it removes its row only if nobody exposes it', async () => {
     const r = rig();
     const rows = async () => (await request(r.app).get('/api/spec-skills/exposed-projects')).body.data;
     expect(await rows()).toEqual([
       { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok' },
-      { name: 'legal-terms', uses: true, status: 'unavailable' },
+      { name: 'legal', projectId: 'legal', uses: true, status: 'unavailable' },
     ]);
-    writeConfig(r.shop, { skill: { uses: [] } });
+    r.state.access = {};
     expect(await rows()).toEqual([
       { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: false, status: 'ok' },
     ]);

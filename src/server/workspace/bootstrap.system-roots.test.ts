@@ -31,10 +31,10 @@ describe('bootstrapProject — system roots', () => {
 
   it('[ac:ac-swiezy-bootstrap-tworzy-katalogi-wszy] a fresh bootstrap creates the fixed directory from the kind declaration of every root with source `code` in the root registry', () => {
     // The set comes from the registry — the kinds whose declaration says
-    // `source: 'code'` (and needs no capability) — not from a list kept by
-    // bootstrap or by this test.
+    // `source: 'code'` (and is not gated by its subject) — not from a list kept
+    // by bootstrap or by this test.
     const codeKinds = (Object.keys(KIND_DECLARATIONS) as RootKind[]).filter(
-      (k) => KIND_DECLARATIONS[k].source === 'code' && KIND_DECLARATIONS[k].capability === undefined,
+      (k) => KIND_DECLARATIONS[k].source === 'code' && KIND_DECLARATIONS[k].onlyWithSubject !== true,
     );
     const codeRoots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]).codeRoots();
     expect(codeRoots.map((r) => r.kind)).toEqual(codeKinds);
@@ -58,7 +58,7 @@ describe('bootstrapProject — system roots', () => {
         { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
         { id: 'code', name: 'Code', dir: '.', kind: 'sources' },
       ],
-      { capabilities: new Set(['pages', 'code-root', 'entities', 'briefs']) },
+      { capabilities: new Set(['pages', 'sources', 'entities', 'briefs']) },
     );
     const codeRoots = registry.codeRoots();
     for (const root of codeRoots) expect(root.dir, root.kind).toBe(systemRootDir(root.kind as SystemRootKind));
@@ -74,7 +74,7 @@ describe('bootstrapProject — system roots', () => {
     }) as typeof fs.mkdirSync);
     let created: string[];
     try {
-      created = createRegistryRootDirs(fresh, registry.list(), new Set(['pages', 'code-root', 'entities', 'briefs']));
+      created = createRegistryRootDirs(fresh, registry.list(), new Set(['pages', 'sources', 'entities', 'briefs']));
     } finally {
       spy.mockRestore();
     }

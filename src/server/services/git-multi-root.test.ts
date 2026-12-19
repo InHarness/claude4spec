@@ -1,6 +1,7 @@
 /**
  * 2.1.89 (M28 mm4bidri / dj6r1sam / 43k2laa1 / q0ez9vkq) — `detect()` over the
- * roots of kind `pages` plus the root of kind `sources`; the history-read
+ * roots of kind `pages` plus, read from the subject `sources` (2.2.8, M28
+ * `9k88kd4v`), the roots of kind `sources`; the history-read
  * primitives (`log`, `showCommit`, `blame`, `diffText`, `readFileAtRef`,
  * `listRefs`); 2.1.111: every gate of the service is a detected repository —
  * a legacy `git.enabled = false` is ignored, with or without `pages`.
@@ -62,8 +63,8 @@ afterEach(() => {
   fs.rmSync(base, { recursive: true, force: true });
 });
 
-describe('detect() — the roots of kind pages and the root of kind sources (M28 mm4bidri)', () => {
-  it('[ac:ac-detect-wykrywa-repozytorium-gdy-w-wor] detect() finds the repository when only the root of kind `sources` lies in a worktree', async () => {
+describe('detect() — the roots of kind pages and, with the subject sources, the roots of kind sources (M28 mm4bidri, 9k88kd4v)', () => {
+  it('[ac:ac-detect-wykrywa-repozytorium-gdy-w-wor] detect() of a project with the subject `sources` finds the repository when only its root of kind `sources` lies in a worktree', async () => {
     // The project dir is a worktree (the `sources` root, dir `.`); the page
     // root lives outside any worktree.
     const project = path.join(base, 'project');
@@ -81,7 +82,7 @@ describe('detect() — the roots of kind pages and the root of kind sources (M28
     expect(fs.realpathSync(info.rootPath!)).toBe(fs.realpathSync(project));
     expect(info.branch).toBe('main');
 
-    // Control: the same page root without the `sources` root — no repository.
+    // Control: the same page root without the subject `sources` (no `sources` root) — no repository.
     const pagesOnly = new GitService(project, [pagesOutside]);
     expect((await pagesOnly.detect()).detected).toBe(false);
   });

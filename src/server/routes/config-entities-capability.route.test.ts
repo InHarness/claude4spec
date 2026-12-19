@@ -15,10 +15,10 @@ import { configPath, readConfig } from '../config.js';
 import { configRouter } from './config.js';
 import type { SkillRegistry } from '../services/skill-registry.js';
 import { installInactiveConfigKeys } from '../settings/inactive-config-keys.js';
-import { hostProjectTypeRegistry } from '../project-types/registry.js';
+import { hostProjectTypeRegistry, typeItemsOf } from '../project-types/registry.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
 
-const capsOf = (type: string) => projectCapabilitySet(hostProjectTypeRegistry().get(type)!.capabilities);
+const capsOf = (type: string) => projectCapabilitySet(typeItemsOf(hostProjectTypeRegistry().get(type)!));
 
 /** The entity-capability keys as a hand-edited file carries them — odd spacing of values is irrelevant, the parsed values are compared. */
 const ENTITY_KEYS = {

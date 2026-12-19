@@ -19,7 +19,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { hostDefaultFields, resolveSearchFields, valuesAtPath } from './fields.js';
+import { hostDefaultFields, resolveSearchFields, searchRecordOf, valuesAtPath } from './fields.js';
 import { acFixtureData as acData } from '../../../../tests/helpers/ac-fixture.js';
 import type { BackendModule } from '../../core/plugin-host/types.js';
 import type { DataDeclaration } from '../../../shared/plugin-host/data-schema.js';
@@ -164,6 +164,49 @@ describe('hostDefaultFields', () => {
       },
     } as unknown as BackendModule;
     expect(hostDefaultFields(broken).map((f) => f.path)).toEqual(['slug', 'tags[]']);
+  });
+});
+
+describe('schema spelling of search paths (2.2.8)', () => {
+  const schema: DataDeclaration['schema'] = {
+    title: { type: 'string', required: true, maxLength: 200, default: 'Untitled' },
+    opisTresci: { type: 'string' },
+    'zasięg': { type: 'string' },
+    designSystemSlug: { type: 'string', column: 'ds_slug' },
+    metaDane: { type: 'object', fields: { autorPracy: { type: 'string' } } },
+  };
+
+  it('derives paths in the schema spelling, never the SQLite column', () => {
+    const out = paths({ schema });
+    expect(out).toEqual(
+      expect.arrayContaining(['opisTresci', 'zasięg', 'designSystemSlug', 'metaDane.autorPracy']),
+    );
+    for (const column of ['opis_tresci', 'zasieg', 'ds_slug', 'meta_dane.autorPracy']) {
+      expect(out).not.toContain(column);
+    }
+  });
+
+  it('searchRecordOf re-keys a row by schema name, so a schema path resolves', () => {
+    const record = searchRecordOf(schema, {
+      slug: 'n1',
+      tags: ['t'],
+      data: {
+        title: 'T',
+        opis_tresci: 'opis',
+        zasieg: 'krajowy',
+        ds_slug: 'brand',
+        meta_dane: { autorPracy: 'Kowalska' },
+      },
+    });
+    expect(valuesAtPath(record, 'opisTresci')).toEqual(['opis']);
+    expect(valuesAtPath(record, 'zasięg')).toEqual(['krajowy']);
+    expect(valuesAtPath(record, 'designSystemSlug')).toEqual(['brand']);
+    expect(valuesAtPath(record, 'metaDane.autorPracy')).toEqual(['Kowalska']);
+    expect(valuesAtPath(record, 'slug')).toEqual(['n1']);
+    expect(valuesAtPath(record, 'tags[]')).toEqual(['t']);
+    // A column name is not a search path.
+    expect(valuesAtPath(record, 'opis_tresci')).toEqual([]);
+    expect(valuesAtPath(record, 'zasieg')).toEqual([]);
   });
 });
 

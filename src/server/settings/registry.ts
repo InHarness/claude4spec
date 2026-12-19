@@ -10,6 +10,7 @@ import { PROJECT_TYPE_SETTINGS_FIELDS } from '../project-types/project-type-sett
 import { CODE_SPEC_PROJECTS_SETTINGS_FIELDS } from '../code-spec-projects/code-spec-projects-settings-fields.js';
 import { IMPLEMENTATION_SETTINGS_FIELDS } from './implementation-checks-field.js';
 import { PROJECT_COMMANDS_SETTINGS_FIELDS } from '../project-commands/project-commands-settings-fields.js';
+import { ACCESS_SETTINGS_FIELDS } from './access-settings-field.js';
 
 export interface BuildFieldRegistryInput {
   /** Entity types the host knows, for the `entities` unknown-slug warning. */
@@ -41,6 +42,8 @@ export function buildFieldRegistry(input: BuildFieldRegistryInput = {}): FieldRe
       // `implementation.gates|review|maxRounds` — a workflow's settings are not the project's.
       // 2.1.117 (M68 `v38b9gxj`): `commands`, the project's command registry.
       ...PROJECT_COMMANDS_SETTINGS_FIELDS,
+      // 2.2.8 (M77 `m5rt1n64`): `access`, the project's access relation.
+      ...ACCESS_SETTINGS_FIELDS,
     )
     // 2.1.131 (M28 `fxcropku`): no `git.commitTarget` rule — the keys are retired.
     .registerCrossFieldRule(ROOTS_OVERLAP_RULE);

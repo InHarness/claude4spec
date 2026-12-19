@@ -21,7 +21,7 @@ import { configPath } from '../config.js';
 import { configRouter } from '../routes/config.js';
 import { writeStarterContent } from './bootstrap.js';
 import { SKILL_PROJECT_TYPE, WRITING_STYLE_PROJECT_TYPE } from '../project-types/entries.js';
-import type { ProjectTypeEntry } from '../project-types/registry.js';
+import { typeItemsOf, type ProjectTypeEntry } from '../project-types/registry.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
 import type { SkillRegistry } from '../services/skill-registry.js';
 
@@ -66,7 +66,7 @@ const app = (entry: ProjectTypeEntry) =>
       configRouter({
         cwd,
         skillRegistry: { isSelectable: () => true, unselectableReason: () => '' } as unknown as SkillRegistry,
-        capabilities: projectCapabilitySet(entry.capabilities),
+        capabilities: projectCapabilitySet(typeItemsOf(entry)),
         onOnboardingCompleted: (dir) => writeStarterContent(cwd, dir, entry),
       }),
     );

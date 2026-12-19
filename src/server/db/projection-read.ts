@@ -25,6 +25,7 @@
 import type { Database } from 'better-sqlite3';
 import {
   columnOf,
+  quoteIdent as q,
   type CollectionNode,
   type FieldNode,
 } from '../../shared/plugin-host/data-schema.js';
@@ -105,7 +106,7 @@ export function countProjectionCollection(
   const binding = bindingColumnOf(module);
   try {
     const row = db
-      .prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${binding} = ?`)
+      .prepare(`SELECT COUNT(*) AS n FROM ${q(table)} WHERE ${q(binding)} = ?`)
       .get(slug) as { n: number } | undefined;
     return row?.n ?? 0;
   } catch (err) {
@@ -130,7 +131,9 @@ export function readProjectionCollection(
   let rows: Array<Record<string, unknown>>;
   try {
     rows = db
-      .prepare(`SELECT ${columns.join(', ')} FROM ${table} WHERE ${binding} = ? ORDER BY rowid`)
+      .prepare(
+        `SELECT ${columns.map(q).join(', ')} FROM ${q(table)} WHERE ${q(binding)} = ? ORDER BY rowid`,
+      )
       .all(slug) as Array<Record<string, unknown>>;
   } catch (err) {
     /**

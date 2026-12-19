@@ -4,8 +4,6 @@ import type { Root } from '../../../../shared/types.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
 import { DEFAULT_PROJECT_TYPE } from '../../../config.js';
 import { registerCoreOperations } from '../../../operations/core-operations.js';
-// 2.1.79 (M44/M48) — the one classifier the profile gate uses; this block keeps none of its own.
-import { effectiveToolClass } from '../../../operations/profile-gate.js';
 import { resolveHostToolRecord } from '../../../operations/host-tool-record.js';
 import { isPinMountedServer } from '../../pin-mounted-servers.js';
 import { attrs, selfClose } from '../glue.js';
@@ -16,9 +14,9 @@ import type { McpInventoryEntry, PromptBlock } from '../types.js';
  * the prompt itself, the agent's identity and the posture it works in, and the
  * writing conventions no single module owns.
  *
- * `<claude4spec_plan_mode>` classifies each mounted tool by its catalog
- * `opClass`, and on an unseeded catalog every tool looks alike — so the catalog
- * is seeded here too. Idempotent.
+ * `<claude4spec_plan_mode>` reads each mounted host tool's catalog record for
+ * the `plan-mode-delegation` citation, and on an unseeded catalog no tool has
+ * a record — so the catalog is seeded here too. Idempotent.
  */
 registerCoreOperations();
 
@@ -317,62 +315,18 @@ if (!PLAN_MODE_TOOL_POLICY_OR_NULL) {
 const PLAN_MODE_TOOL_POLICY = PLAN_MODE_TOOL_POLICY_OR_NULL;
 
 /**
- * 0.2.50 — the MCP half of this block is reframed, and the reframing is the fix.
+ * 2.2.8 (M48 `n7gxj8yo`, brief §9) — the block lists no MCP tool the model must
+ * not call. Plan mode is a HARD modifier of the turn for MCP tools (M44
+ * `sf7rtxwi`): the turn's cell filter already leaves out every tool plan mode
+ * does not allow, so a tool that is in the turn is a tool the turn may call.
+ * The "Do not call" line, the sentence that plan mode does not gate MCP tools
+ * and the plan-tools exception line are gone with that: they described a turn
+ * in which mutations were mounted and only a sentence held them back, and that
+ * turn no longer exists.
  *
- * It used to head a list of MCP tools "Forbidden (mutating)", beside the
- * built-in list under the same heading. For the built-ins that word is exact:
- * `planMode` desugars to `disallowedToolGroups: ['file-write','shell']` and the
- * adapter enforces it. For MCP it is false, and not by oversight. `gateServers`
- * takes `thread.contextType` and has never taken `planMode`; `profile-gate`'s
- * own doc comment says twice that forced plan mode "does not apply to MCP at
- * all"; the specification says the same in three separate places. The axes are
- * deliberately split — read-only is what the `ask` PROFILE buys, and a profile
- * is fixed for the life of a thread, while plan mode is a per-turn switch.
- *
- * So every entity, page and tag mutation IS mounted and callable here. Saying
- * "forbidden" about tools that answer when called is the exact thing
- * `profiles.ts` warns against, from the wrong side: "a gate, not a sentence in a
- * prompt asking the model not to". This block is a sentence asking the model not
- * to, and it should say so — a model that discovers one "forbidden" tool working
- * has been taught what the other prohibitions are worth.
- *
- * The list is generated rather than written. The old pattern
- * (`create_*`/`update_*`/`delete_*`/`link_*`/`unlink_*`) missed everything not
- * named that way: `create_patch`, `run_turn`, `abort_turn`, `release_create`,
- * `release_update`, and `ask`, which spends a whole turn in another project.
- * Deriving it from the mounted set and each tool's catalog `opClass` means it
- * cannot go stale or be partial. `plan`-class tools stay exempt by construction:
- * persisting the plan is the point of the mode.
- *
- * 2.1.82 (M48) — the list names only the tools whose CALL would change
- * something plan mode does not allow. The profile gate asks a different
- * question (is the tool in the turn at all) and picks by class; the `brief`,
- * `transagent` and `runs` classes group writing operations with reading ones
- * (`get_brief`, `list_threads`), so the class alone over-lists. Both questions are
- * answered from one source — the host catalog record (`opClass` +
- * `sideEffects`), and for a plugin its `operationClass` declaration; no list of
- * tool names lives here.
- *
- * - host tool with a record: listed when its class is not `read`, `plan` or
- *   `peer` AND its effects are not `['none']`;
- * - host tool with no record (neither by name nor by a declared rendering):
- *   never listed;
- * - plugin tool: listed when its effective class is not `read` (the gate's
- *   `effectiveToolClass`: no declaration and an overlay envelope give `write`).
- *
- * Why the exemptions: `plan` is the result plan mode exists to produce; `peer`
- * (`ask` on `c4s-tools`) consults another specification and leaves this one
- * untouched — its trace is the peer thread, and M44 admits the consultation in
- * plan mode; a plugin tool is decided by its class alone, because the host
- * catalog does not know the effects of a plugin's operations. An operation that
- * hands work to another executor (a turn, a child thread, a Run, a peer)
- * declares that trace in its effects and is never `['none']`, which is what
- * keeps `run_remote` / `run_workflow` on the list despite their `runs` class.
- * (2.1.199: `runTransagent` meets the condition too, but its record cites
- * `plan-mode-delegation`, so it stands on the "Call only with planMode: true"
- * line instead.)
+ * One kind of tool stays in the turn with a condition: the one whose record
+ * cites `plan-mode-delegation` — see {@link planModeDelegationTools}.
  */
-const PLAN_MODE_EXEMPT_HOST_CLASSES: ReadonlySet<string> = new Set(['read', 'plan', 'peer']);
 
 /**
  * 2.1.199 (M48 `cza7dl76`, M43 `j9aeyfam`) — a host record that cites the rule
@@ -385,15 +339,17 @@ function citesPlanModeDelegation(record: { readonly rules?: readonly { readonly 
   return record.rules?.some((r) => r.id === 'plan-mode-delegation' && r.exclusion === undefined) === true;
 }
 
-interface PlanModeToolLines {
-  /** The "Do not call" line. */
-  readonly doNotCall: string[];
-  /** The "Call only with planMode: true" line. */
-  readonly planModeOnly: string[];
-}
-
-function planModeToolLines(inventory: readonly McpInventoryEntry[]): PlanModeToolLines {
-  const names = new Set<string>();
+/**
+ * 2.2.8 (M48 `cza7dl76`) — the tools of the "Call only with planMode: true"
+ * line: the turn's mounted host tools whose operation record — found by the
+ * same definition the turn's cell filter uses (`resolveHostToolRecord`, in the
+ * `internal` channel) — cites `plan-mode-delegation` without an exclusion.
+ * The plan-mode modifier keeps the cell `threads:dispatch` only for a
+ * delegation in plan mode (M44 `sf7rtxwi`), so such a tool is in the turn but
+ * may be called only so that the delegated turn runs in plan mode. Today:
+ * `transagent-tools.runTransagent`, through `spawn_child_turn`'s renderings.
+ */
+function planModeDelegationTools(inventory: readonly McpInventoryEntry[]): string[] {
   const planModeOnly = new Set<string>();
   for (const server of inventory) {
     /**
@@ -405,59 +361,21 @@ function planModeToolLines(inventory: readonly McpInventoryEntry[]): PlanModeToo
      * is named here.
      */
     if (isPinMountedServer(server.name)) continue;
-    const plugin = server.plugin === true;
-    const overlay = server.overlay === true;
+    // A plugin's tool never speaks for a host record (`host-tool-record.ts`).
+    if (server.plugin === true || server.overlay === true) continue;
     for (const tool of server.tools ?? []) {
-      /**
-       * The class is the profile gate's `effectiveToolClass`, fed the same facts
-       * the gate gets (plugin server or not, its layer, the tool's declared
-       * class, and — 2.1.83 — the server it is on and its channel), so the
-       * prompt cannot drift from what the gate admits.
-       */
-      const cls = effectiveToolClass(
-        { name: tool, operationClass: server.operationClasses?.[tool] },
-        { plugin, overlay, server: server.name, channel: 'internal' },
-      );
-      if (plugin || overlay) {
-        // A plugin's `spec-operation` record changes nothing here, as in the gate.
-        if (cls !== 'read') names.add(tool);
-        continue;
-      }
-      /**
-       * No record — a HOST tool the catalog knows neither by name nor by
-       * rendering — has no class and is not listed. Over-listing is not caution
-       * here, it is a false prohibition, and a model that finds one "forbidden"
-       * tool working learns what the rest of the prohibitions are worth.
-       */
-      if (cls === undefined || PLAN_MODE_EXEMPT_HOST_CLASSES.has(cls)) continue;
-      /**
-       * 2.1.83 (M44) — the effects come from the record found by the ONE
-       * definition the gate classified by (`resolveHostToolRecord`: by name,
-       * else by a declared `internal` rendering). 2.1.199 (M48 `cza7dl76`): a
-       * tool whose record cites `plan-mode-delegation` meets the list's
-       * condition but stands on its own line, "Call only with planMode: true":
-       * `transagent-tools.runTransagent`, with no row of its own name, goes there
-       * from `spawn_child_turn` (`transagent`, effects `file`·`db`·`ui-notify`),
-       * which cites the rule. `run_workflow` cites no such rule and stays listed.
-       */
-      const record = resolveHostToolRecord(tool, { server: server.name, channel: 'internal' })!;
-      const effects = record.sideEffects;
-      if (effects.length === 1 && effects[0] === 'none') continue;
-      if (citesPlanModeDelegation(record)) {
-        planModeOnly.add(tool);
-        continue;
-      }
-      names.add(tool);
+      const record = resolveHostToolRecord(tool, { server: server.name, channel: 'internal' });
+      if (record && citesPlanModeDelegation(record)) planModeOnly.add(tool);
     }
   }
-  return { doNotCall: [...names].sort(), planModeOnly: [...planModeOnly].sort() };
+  return [...planModeOnly].sort();
 }
 
 const noneMounted = (tools: readonly string[]): string =>
   tools.length > 0 ? tools.join(', ') : '(none mounted this turn)';
 
 function buildPlanMode(inventory: readonly McpInventoryEntry[], callableBuiltins: readonly string[]): string {
-  const { doNotCall, planModeOnly } = planModeToolLines(inventory);
+  const planModeOnly = planModeDelegationTools(inventory);
   return `<claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
@@ -467,10 +385,8 @@ The built-in file and shell tools are GATED OFF for this turn — not discourage
   - Denied: ${PLAN_MODE_TOOL_POLICY.deny.join(', ')}
   - Available: ${callableBuiltins.join(', ')}
 
-The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
-  - Do not call: ${noneMounted(doNotCall)}
+The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:
   - Call only with planMode: true: ${noneMounted(planModeOnly)}. The delegated turn must run in plan mode; the server refuses any other call of these from this turn.
-  - plan-tools are the exception, and the point: persist the plan with update_plan rather than writing it out as prose in your reply.
 
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
 </claude4spec_plan_mode>`;
@@ -503,6 +419,12 @@ End your response with a concrete, numbered plan the user can review and approve
  * (`turnCallableBuiltins`, computed once per turn in the composer). A tool of a
  * group the turn does not keep is not in the model's catalog, so it is not on
  * the line either.
+ *
+ * 2.2.8 (M48 `kaasgyj8`, brief §9) — an operation is on an `<mcp>` line iff it
+ * passed the turn's cell filter: the inventory is the output of
+ * `assembleTurnMcpServers` (the same call that builds the turn's mount), whose
+ * servers carry only the tools the filter kept and exist only when one is
+ * kept. No server list and no class is consulted here.
  */
 function buildTooling(inventory: readonly McpInventoryEntry[], callableBuiltins: readonly string[]): string {
   /**

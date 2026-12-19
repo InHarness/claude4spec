@@ -33,7 +33,7 @@
  * workflow registry and by the description read of M70. No agent tool exposes it.
  * Pure functions: no I/O.
  */
-import { ARTIFACT_KIND_OF_ROOT_KIND } from '../services/artifact-registry.js';
+import { ARTIFACT_KIND_OF_ROOT_KIND } from '../services/chat-artifacts.js';
 import { contextTypeRowOf } from '../services/context-types/registry.js';
 import {
   nodeContainer,

@@ -1,7 +1,7 @@
 import { customAlphabet } from 'nanoid';
 import { ANCHOR_PATTERN_SOURCE } from '../../shared/anchor-pattern.js';
 import { insertAnchorLines, parseSections } from '../../shared/section-parser.js';
-import { ARTIFACT_ROOT_KIND, type ArtifactKind } from './artifact-registry.js';
+import { ARTIFACT_ROOT_KIND, type ArtifactKind } from './chat-artifacts.js';
 import {
   anchorHeadingLevels,
   INJECTION_ONLY_HEADING_LEVELS,

@@ -73,7 +73,7 @@ const SNIPPET_TOOLING_LINE =
 /** The spec-project sources of a code project with nothing declared — enough to build the server. */
 const NO_SPEC_PROJECTS: SpecProjectReadsDeps = {
   currentProjectId: 'p1',
-  readSpecProjects: () => [],
+  readAccess: () => ({}),
   workspaceProjects: () => [],
   states: () => new Map(),
   readyName: () => null,

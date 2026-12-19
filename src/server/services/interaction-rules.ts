@@ -160,7 +160,7 @@ No chaining:
 
 /**
  * 2.1.167 (M11 `onjle434`, `yc1hokya`; 2.1.176: M02 `onjle434`, `rmykknrt`) —
- * added to the `pages_reader` body only in a project whose type has `cross-project-read`: the consultation may read another
+ * added to the `pages_reader` body only when the turn's read tools may read other projects (2.2.8: the capability `cross-project-read` is gone): the consultation may read another
  * project of the workspace with the read tools' `project`, and an answer built on
  * such a read names that project next to what it took from it. Reading is not a
  * consultation of a further peer, so the no-chaining rule does not cover it.
@@ -297,11 +297,15 @@ Turn invariant:
  */
 export function interactionRulesForTurn(
   contextType: ChatContextType,
-  /** 2.1.167 (M11 `yc1hokya`; 2.1.176: M02 `rmykknrt`): the project's capability set; only `cross-project-read` is read. */
-  capabilities?: { has(name: string): boolean },
+  /**
+   * 2.1.167 (M11 `yc1hokya`; 2.1.176: M02 `rmykknrt`): whether the turn's read
+   * tools may read other projects (the turn's `CrossProjectReader.enabled`).
+   * 2.2.8: replaces the removed capability `cross-project-read`. Absent = no.
+   */
+  opts?: { readsOtherProjects?: boolean },
 ): string {
   const rules = INTERACTION_RULES[contextType];
-  if (contextType === 'pages_reader' && capabilities?.has('cross-project-read')) {
+  if (contextType === 'pages_reader' && opts?.readsOtherProjects === true) {
     return `${rules}\n\n${PAGES_READER_CROSS_PROJECT_READ_RULES}`;
   }
   return rules;

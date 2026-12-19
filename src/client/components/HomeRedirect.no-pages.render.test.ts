@@ -39,6 +39,7 @@ vi.mock('../hooks/usePages.js', () => ({
 import { HomeRedirect } from './HomeRedirect.js';
 import { HOME_EMPTY_CTA, HOME_NO_PAGES_MESSAGE } from './HomeEmptyState.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../../server/project-types/entries.js';
+import { typeItemsOf } from '../../server/project-types/registry.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -50,7 +51,8 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
-  h.capabilities = [...HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'codebase')!.capabilities];
+  const codebase = HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'codebase')!;
+  h.capabilities = typeItemsOf(codebase);
   h.configLoading = false;
   h.lastPage = null;
   h.trees = { code: CODE_TREE };
@@ -102,7 +104,8 @@ describe('landing in a project without `pages` (2.1.89)', () => {
   });
 
   it('[entity:home-redirect-empty-state] with `pages` an empty tree still renders the "Create your first page" state (step 5)', () => {
-    h.capabilities = [...HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'spec')!.capabilities];
+    const spec = HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'spec')!;
+    h.capabilities = typeItemsOf(spec);
     render();
     expect(host.textContent).toContain(HOME_EMPTY_CTA);
     expect(host.querySelector('[data-testid="home-no-pages-state"]')).toBeNull();

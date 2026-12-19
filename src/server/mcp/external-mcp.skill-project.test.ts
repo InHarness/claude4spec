@@ -71,11 +71,15 @@ describe('external MCP of a `skill` project (2.1.77)', () => {
       }),
     });
 
-  it('the project table (2.1.121): three profiles with `pages` (`chat`, `pages_reader`, `patch`), two (`chat`, `pages_reader`) without; never `codebase_chat`', () => {
-    expect(mcpChannelProfilesFor(new Set(['pages']))).toEqual(['chat', 'pages_reader', 'patch']);
-    expect(mcpChannelProfilesFor(new Set(['pages', 'briefs']))).toEqual(['chat', 'pages_reader', 'patch']);
-    expect(mcpChannelProfilesFor(new Set())).toEqual(['chat', 'pages_reader']);
-    expect(mcpChannelProfilesFor(new Set(['pages', 'code-root', 'briefs']))).not.toContain('codebase_chat' as never);
+  it('the project table (2.2.8, M44 `tug9fzdn`): a row of the closed table is there when the value\'s own row is in the project registry; never `codebase_chat`', () => {
+    // `chat` and `pages_reader` require `pages`; `patch` requires `pages` and `patches`.
+    expect(mcpChannelProfilesFor(new Set(['pages', 'patches']))).toEqual(['chat', 'pages_reader', 'patch']);
+    expect(mcpChannelProfilesFor(new Set(['pages', 'plans', 'patches', 'briefs']))).toEqual(['chat', 'pages_reader', 'patch']);
+    expect(mcpChannelProfilesFor(new Set(['pages']))).toEqual(['chat', 'pages_reader']);
+    // The module requires `pages`: without it no profile of the table exists.
+    expect(mcpChannelProfilesFor(new Set())).toEqual([]);
+    expect(mcpChannelProfilesFor(new Set(['sources', 'briefs', 'commands']))).toEqual([]);
+    expect(mcpChannelProfilesFor(new Set(['pages', 'sources', 'briefs']))).not.toContain('codebase_chat' as never);
   });
 
   it('[ac:ac-polaczenie-zewnetrznego-mcp-z-profile] a connection of the external MCP with the profile `codebase_chat` is refused at set-up, before any catalog — in a `skill` and in a `spec` project alike', async () => {

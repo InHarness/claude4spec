@@ -171,7 +171,15 @@ import {
   type ToolGroup,
 } from '@inharness-ai/agent-adapters';
 import { KEEPABLE_GROUPS } from '../services/context-types/row.js';
-import { abortChildTurns, runAgentTurn, type ActiveAdapter, type AgentTurnDeps, type AgentTurnInput } from './agent-turn.js';
+import {
+  abortChildTurns,
+  missingRequiredArtifact,
+  runAgentTurn,
+  type ActiveAdapter,
+  type AgentTurnDeps,
+  type AgentTurnInput,
+} from './agent-turn.js';
+import { DomainError } from '../services/tags.js';
 import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { PROFILES, mcpServerSetForProfile } from '../operations/profiles.js';
 import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
@@ -181,7 +189,9 @@ import { buildC4sToolsServer } from '../mcp/c4s-tools.js';
 import { createMcpServer, mcpTool } from '../plugin-runtime/index.js';
 import { z } from 'zod';
 import { CONTEXT_TYPE_REGISTRY } from '../services/chat-context.js';
-import { consultationContextType, turnOperationClasses, validateContextTypeRegistry } from '../services/context-types/registry.js';
+import { consultationContextType, rowSelfPasses, validateContextTypeRegistry } from '../services/context-types/registry.js';
+import { turnOperationPresent } from '../services/turn-mcp-servers.js';
+import { turnToolCell } from '../operations/profile-gate.js';
 import { ChatService } from '../services/chat.js';
 import { runMigrations } from '../db/migrate.js';
 import { TransagentDispatcher } from '../services/transagent-dispatcher.js';
@@ -1626,7 +1636,7 @@ describe('runAgentTurn — M37 per-context skill injection', () => {
     const { deps } = makeDeps();
     Object.assign(deps, fakeSkillDeps({}));
     const PATCH_PATH = 'nested/v1-to-v2-drift.md';
-    // The thread exactly as the attach route founds it (PatchService.createThreadForPatch):
+    // The thread exactly as the pin founds it (pinArtifactThread, POST /api/artifacts/patch/:path/threads):
     // context_type='patch', patch_path = the --patch path, no system prompt yet.
     const real = new ChatService((() => { const d = new Database(':memory:'); runMigrations(d); return d; })());
     const founded = real.createThread(`Patch: ${PATCH_PATH}`, { contextType: 'patch', patchPath: PATCH_PATH });
@@ -3713,11 +3723,11 @@ describe('runAgentTurn — spec-skill-tools mounting (M52, 2.1.9)', () => {
     expect(mounted).toContain('skill-tools');
   });
 
-  it('the gate is a declared registry column, not inherited: chat, patch and codebase_chat name it, ask does not', () => {
-    expect(CONTEXT_TYPE_REGISTRY.chat.servers).toContain('spec-skill-tools');
-    expect(CONTEXT_TYPE_REGISTRY.patch.servers).toContain('spec-skill-tools');
-    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).toContain('spec-skill-tools');
-    expect(CONTEXT_TYPE_REGISTRY.pages_reader.servers).not.toContain('spec-skill-tools');
+  it('2.2.8: the gate is the cell `skills:write` of the row: chat, patch and codebase_chat pass it, pages_reader does not', () => {
+    for (const ct of ['chat', 'patch', 'codebase_chat'] as const) {
+      expect(rowSelfPasses(CONTEXT_TYPE_REGISTRY[ct], 'skills', 'write'), ct).toBe(true);
+    }
+    expect(rowSelfPasses(CONTEXT_TYPE_REGISTRY.pages_reader, 'skills', 'write')).toBe(false);
   });
 
   it('M52 L10: once the context disposed its element, a turn mounts no spec-skill-tools', async () => {
@@ -5220,8 +5230,8 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
   it('[ac:ac-mcp-server-c4s-tools-jest-whitelistowa] in a peer turn the ask tool is cut, although the value\'s row names c4s-tools', async () => {
     const consultationValue = consultationContextType();
     expect(consultationValue).not.toBeNull();
-    // 2.1.151 (M74 `t6h0l0p3`): the consultation value of a code project names c4s-tools …
-    expect(CONTEXT_TYPE_REGISTRY[consultationValue!].servers).toContain('c4s-tools');
+    // 2.1.151 (M74 `t6h0l0p3`): the consultation value of a code project has `consultations:dispatch` …
+    expect(CONTEXT_TYPE_REGISTRY[consultationValue!].cells.others).toContain('consultations:dispatch');
     const asPeer = (deps: AgentTurnDeps) => {
       (deps.chatService as unknown as { isConsultationThread: (id: string) => boolean }).isConsultationThread = () => true;
     };
@@ -5280,21 +5290,6 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     // A chat turn, by contrast, builds the whole pool.
     const chat = await turnFor('chat');
     expect(new Set(chat.built)).toEqual(new Set(['entity-tools', 'reference-tools', 'release-tools']));
-  });
-
-  it('[section:3f5ej79s] the pool narrowing is driven by the registry row (its Serwery column), not by a second table', async () => {
-    const row = CONTEXT_TYPE_REGISTRY.chat as { servers: readonly string[] };
-    const original = row.servers;
-    row.servers = ['release-tools'];
-    try {
-      const { built, mounted } = await turnFor('chat');
-      expect(new Set(built)).toEqual(new Set(['release-tools']));
-      expect(mounted).not.toContain('entity-tools');
-      expect(mounted).not.toContain('reference-tools');
-      expect(mounted).toContain('release-tools');
-    } finally {
-      row.servers = original;
-    }
   });
 
   /**
@@ -5646,10 +5641,78 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     // The registry refuses at start-up a row that injects a subagent and denies delegation.
     expect(() =>
       validateContextTypeRegistry(
-        [{ slug: 't', capabilities: ['code-root', 'briefs'] }],
+        [{ slug: 't', capabilities: { subjects: ['sources', 'briefs'], switches: [] } }],
         [{ ...CONTEXT_TYPE_REGISTRY.codebase_chat, builtinGroups: 'none' }],
       ),
     ).toThrow(/must keep the delegation group/);
+  });
+
+  /**
+   * 2.2.8 (M45 `37ogwcgx`) — the turn assembly reads the project's subjects: without
+   * `briefs` no turn's `subagents` carries `diff-explore`; without `entities` the
+   * `spec-explore` allow-list keeps only the `reference-tools` reads of the definition
+   * table (and the skill channel), no entity-server tool.
+   */
+  it('[section:37ogwcgx] without the subject briefs no turn carries diff-explore; without entities spec-explore names no entity-server tool', async () => {
+    hoisted.agent = { disableDirectFilesystemAccess: false };
+    const noBriefs = (deps: AgentTurnDeps) => {
+      deps.hasBriefs = false;
+    };
+    // The same opts as the positive cases: the negative case differs from them only in `hasBriefs`.
+    const cases: Array<[string, { patchPath?: string; briefPath?: string }]> = [
+      ['chat', {}],
+      ['patch', { patchPath: 'p.md' }],
+      ['codebase_chat', { briefPath: 'b.md' }],
+    ];
+    for (const [ct, opts] of cases) {
+      hoisted.lastExecute = null;
+      await turnFor(ct, { ...opts, setup: noBriefs });
+      // This turn really ran — the assertion below does not read a previous turn's list.
+      expect(hoisted.lastExecute, ct).not.toBeNull();
+      const names = ((hoisted.lastExecute?.subagents ?? []) as { name: string }[]).map((s) => s.name);
+      expect(names, ct).not.toContain('diff-explore');
+      if (ct === 'codebase_chat') expect(names, ct).toContain('spec-explore');
+    }
+    // Control: with the subject the brief row's turn carries it.
+    await turnFor('codebase_chat', { briefPath: 'b.md' });
+    expect(((hoisted.lastExecute?.subagents ?? []) as { name: string }[]).map((s) => s.name)).toContain('diff-explore');
+
+    const specExploreTools = () =>
+      ((hoisted.lastExecute?.subagents ?? []) as { name: string; tools?: string[] }[]).find(
+        (s) => s.name === 'spec-explore',
+      )?.tools ?? [];
+    const specExploreDef = () =>
+      ((hoisted.lastExecute?.subagents ?? []) as { name: string; tools?: string[] }[]).find(
+        (s) => s.name === 'spec-explore',
+      );
+    hoisted.lastExecute = null;
+    await turnFor('chat', {
+      setup: (deps) => {
+        deps.hasEntities = false;
+      },
+    });
+    expect(hoisted.lastExecute).not.toBeNull();
+    expect(specExploreDef()).toBeDefined();
+    const without = specExploreTools();
+    expect(without.filter((t) => t.startsWith('mcp__entity-tools__'))).toEqual([]);
+    expect(without).not.toContain('mcp__reference-tools__find_references');
+    expect(without.filter((t) => t.startsWith('mcp__'))).toEqual([
+      'mcp__reference-tools__check_consistency',
+      'mcp__reference-tools__get_page_outline',
+      'mcp__reference-tools__list_pages',
+      'mcp__reference-tools__search_pages',
+      'mcp__reference-tools__get_page',
+      'mcp__reference-tools__get_sections',
+      'mcp__skill-tools__load_skill_file',
+    ]);
+    // Control: with `entities` the allow-list reads the entity graph.
+    hoisted.lastExecute = null;
+    await turnFor('chat');
+    expect(hoisted.lastExecute).not.toBeNull();
+    expect(specExploreDef()).toBeDefined();
+    expect(specExploreTools()).toEqual(
+      expect.arrayContaining(['mcp__entity-tools__get_entities', 'mcp__reference-tools__find_references']),
+    );
   });
 
   it('[ac:ac-liczba-encji-mcp-tool-serwera-brief-t] the number of brief-tools mcp-tool entities equals the number of tools mounted in a codebase_chat thread — with a brief and without one', async () => {
@@ -5682,18 +5745,16 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     const tools = await listMounted(servers, 'patch-tools');
     expect(tools).toHaveLength(PATCH_TOOL_ENTITIES.length);
     expect(PATCH_TOOL_ENTITIES.map((slug) => slug.replace(/^patch-tools-/, '').replace(/-/g, '_')).sort()).toEqual([...tools].sort());
-    // The server is mounted exactly where the row names it — the patch row, and no other.
+    // 2.2.8: the server is mounted only where a tool of it is left — the patch row, and no other.
     for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
-      const names = CONTEXT_TYPE_REGISTRY[ct].servers.includes('patch-tools');
-      expect(names, ct).toBe(ct === 'patch');
       const turn = await turnFor(ct, { patchPath: 'p.md', briefPath: ct === 'codebase_chat' ? 'b.md' : null });
-      expect(turn.mounted.includes('patch-tools'), ct).toBe(names);
+      expect(turn.mounted.includes('patch-tools'), ct).toBe(ct === 'patch');
     }
   });
 
   it('[ac:ac-watek-dziecko-w-typie-ktorego-wiersz] a delegated thread of a type whose row names the orchestrator (chat) has transagent-tools stripped — delegated_by describes the thread, and the thread marker wins over the row', async () => {
-    // The row: chat names transagent-tools.
-    expect(CONTEXT_TYPE_REGISTRY.chat.servers).toContain('transagent-tools');
+    // The row: chat has the cell `threads:dispatch`.
+    expect(CONTEXT_TYPE_REGISTRY.chat.cells.self).toContain('threads:dispatch');
     const top = await turnFor('chat', { parentThreadId: null });
     expect(top.mounted).toContain('transagent-tools');
     // The thread: a delegated top-level thread of the same type does not get it.
@@ -6064,82 +6125,123 @@ describe('runAgentTurn — run-tools only on a top-level chat thread (2.1.64)', 
     expect(patch.mounted).not.toContain('run-tools');
   });
 
-  it('[section:3f5ej79s] the run-tools gate is the registry column plus the per-thread rule: only the chat row declares it', () => {
-    expect(CONTEXT_TYPE_REGISTRY.chat.servers).toContain('run-tools');
-    for (const t of ['patch', 'pages_reader', 'codebase_chat'] as const) expect(CONTEXT_TYPE_REGISTRY[t].servers).not.toContain('run-tools');
+  it('[section:7bo43wak] 2.2.8: run_remote and cancel_run take `remote-runs:dispatch`, which no row has', () => {
+    for (const row of Object.values(CONTEXT_TYPE_REGISTRY)) {
+      expect([...row.cells.self, ...row.cells.others], row.value).not.toContain('remote-runs:dispatch');
+      expect(rowSelfPasses(row, 'remote-runs', 'dispatch'), row.value).toBe(false);
+    }
   });
 });
 
 /**
  * 2.1.70 (M55, L16) — `<remote_runs>` (2.1.121; formerly `<remote_execution>`) in the composed prompt of a real turn.
- * Emitted iff the workspace has ≥ 1 runner-host record (M54) AND `run-tools` is
- * mounted in this turn — whatever the hosts' connection status.
+ * 2.2.8 (M55 `0mkhmlts`): emitted iff the workspace has ≥ 1 runner-host record (M54)
+ * AND the turn has the cell `remote-runs:dispatch` — read from the turn's own mount,
+ * whatever the hosts' connection status. No shipped row has that cell, so a case
+ * that needs it gives the `chat` row the cell for the duration of the turn.
  */
 describe('runAgentTurn — <remote_runs> (M55, 2.1.70)', () => {
   type HostFixture = { id: string; status: RunnerHostStatus; capabilities: string[] };
 
-  async function promptFor(opts: { hosts: HostFixture[]; runToolsMounted: boolean }): Promise<string> {
+  async function promptFor(opts: { hosts: HostFixture[]; dispatchCell: boolean }): Promise<string> {
     hoisted.events = [{ type: 'text_delta', text: 'ok' }, { type: 'result', sessionId: 's1' }];
     const { deps } = makeDeps();
     const extra = deps as unknown as { runTools?: RunToolsFactory; runnerHosts?: () => readonly unknown[] };
     extra.runnerHosts = () => opts.hosts;
-    if (opts.runToolsMounted) {
-      extra.runTools = {
-        build: (threadId) =>
-          buildRunToolsServer({
-            deps: {} as unknown as Parameters<typeof buildRunToolsServer>[0]['deps'],
-            readDeps: {} as unknown as Parameters<typeof buildRunToolsServer>[0]['readDeps'],
-            threadId,
-          }),
-      };
-    }
+    extra.runTools = {
+      build: (threadId) =>
+        buildRunToolsServer({
+          deps: {} as unknown as Parameters<typeof buildRunToolsServer>[0]['deps'],
+          readDeps: {} as unknown as Parameters<typeof buildRunToolsServer>[0]['readDeps'],
+          threadId,
+        }),
+    };
     const input = makeInput();
     const thread = input.thread as unknown as { contextType: string; parentThreadId: string | null };
     thread.contextType = 'chat';
     thread.parentThreadId = null;
-    await runAgentTurn(deps, input);
+    const registry = CONTEXT_TYPE_REGISTRY as unknown as Record<string, (typeof CONTEXT_TYPE_REGISTRY)['chat']>;
+    const original = registry.chat!;
+    if (opts.dispatchCell) {
+      registry.chat = {
+        ...original,
+        cells: {
+          ...original.cells,
+          self: [...original.cells.self, 'remote-runs:dispatch' as (typeof original.cells.self)[number]],
+        },
+      };
+    }
+    try {
+      await runAgentTurn(deps, input);
+    } finally {
+      registry.chat = original;
+    }
     const mounted = Object.keys((hoisted.lastExecute?.mcpServers ?? {}) as Record<string, unknown>);
-    expect(mounted.includes('run-tools')).toBe(opts.runToolsMounted);
+    expect(mounted.includes('run-tools')).toBe(opts.dispatchCell);
     return String(hoisted.lastExecute?.systemPrompt);
   }
 
   const connected: HostFixture = { id: 'h1', status: 'connected', capabilities: ['run'] };
 
-  it('[ac:ac-przy-co-najmniej-jednym-rekordzie-hos] with ≥ 1 runner-host record and run-tools mounted, the prompt carries <remote_runs> verbatim', async () => {
-    const prompt = await promptFor({ hosts: [connected], runToolsMounted: true });
+  it('[ac:ac-przy-co-najmniej-jednym-rekordzie-hos] with ≥ 1 runner-host record and the cell remote-runs:dispatch, the prompt carries <remote_runs> verbatim', async () => {
+    const prompt = await promptFor({ hosts: [connected], dispatchCell: true });
     expect(prompt).toContain(REMOTE_RUNS_BLOCK);
   });
 
-  it('[ac:ac-bez-rekordu-hosta-runnera-prompt-tury] with no runner-host record, a turn with run-tools mounted has no <remote_runs>', async () => {
-    const prompt = await promptFor({ hosts: [], runToolsMounted: true });
+  it('[ac:ac-bez-rekordu-hosta-runnera-prompt-tury] with no runner-host record, a turn with remote-runs:dispatch has no <remote_runs>', async () => {
+    const prompt = await promptFor({ hosts: [], dispatchCell: true });
     expect(prompt).toMatch(/<mcp name="run-tools"/);
     expect(prompt).not.toContain('<remote_runs>');
   });
 
-  it('[ac:ac-przy-rekordzie-hosta-runnera-bez-zamo] with a runner-host record but run-tools not mounted, the prompt has no <remote_runs>', async () => {
-    const prompt = await promptFor({ hosts: [connected], runToolsMounted: false });
+  it('[section:0mkhmlts] with a runner-host record but no remote-runs:dispatch (every shipped row), the prompt has no <remote_runs>', async () => {
+    const prompt = await promptFor({ hosts: [connected], dispatchCell: false });
     expect(prompt).not.toContain('<remote_runs>');
+    expect(prompt).not.toContain('<workflow_dispatch>');
+    // `<tooling>` lists only what passed the turn's cell filter: no run-tools line.
+    expect(prompt).not.toMatch(/<mcp name="run-tools"/);
+    expect(prompt).not.toContain('run_remote');
   });
 
   it('[ac:ac-blok-remote-execution-jest-w-prompcie] the block is there even when the only runner-host record is not connected (no status/capabilities filter)', async () => {
     for (const status of ['unreachable', 'stopped', 'token-rejected'] as const) {
-      const prompt = await promptFor({ hosts: [{ id: 'h1', status, capabilities: [] }], runToolsMounted: true });
+      const prompt = await promptFor({ hosts: [{ id: 'h1', status, capabilities: [] }], dispatchCell: true });
       expect(prompt, status).toContain(REMOTE_RUNS_BLOCK);
     }
   });
 });
 
 /**
- * 2.1.78 (M44, M13 `sxzegart`) — in a `pages_reader` thread (2.1.176; formerly `ask`) a plugin server's tool is
- * available only when a BASE-layer envelope declared it `operationClass: 'read'`.
- * The class comes from the plugin's `mcpTool` registration, never from the host
- * catalog and never from `readOnlyHint`; a project-local overlay's declaration
- * is ignored. Each case runs a real `pages_reader` turn and reads what the adapter got.
+ * 2.2.8 (criterion 3.6-11; M02 `6exnmup9`, M13 `yyq2ywp9`, M33 `sxzegart`) — in a
+ * `pages_reader` thread (2.1.176; formerly `ask`) a plugin tool is in the turn
+ * when its CELL passes the row: a plugin tool's cell is `entities:<action>`, the
+ * action being what a BASE-layer envelope declared with
+ * `mcpTool(..., operationClass)`. The `pages_reader` row's `self` passes
+ * `entities:read` and not `entities:write`, so:
+ * - no declaration → `entities:write` → unavailable;
+ * - a project-local overlay declaring `read` → `entities:write` → unavailable;
+ * - `readOnlyHint: true` alone → `entities:write` (annotations are no gate input) → unavailable;
+ * - a server not named `${type}-tools`, tool without a declaration → `entities:write` → unavailable;
+ * - a base envelope declaring `read` → `entities:read` → available.
+ * Each case runs a real `pages_reader` turn, reads what the adapter got, and
+ * pins the cell the tool got from the one cell definition (`turnToolCell`).
  */
-describe('runAgentTurn — plugin tool classes in a pages_reader thread (2.1.78)', () => {
+describe('runAgentTurn — plugin tool cells in a pages_reader thread (2.2.8, criterion 3.6-11)', () => {
   const handler = async () => ({ content: [{ type: 'text' as const, text: 'ok' }] });
   const shape = { slug: z.string().optional() };
   type Tools = NonNullable<Parameters<typeof createMcpServer>[0]['tools']>;
+  type Tool = Tools[number];
+
+  /** The cell the turn's filter reads for a tool of a plugin server of the given layer. */
+  function cellOf(tool: Tool, layer: 'base' | 'overlay', server = 'sheet-tools'): string {
+    const cell = turnToolCell(tool, { server, plugin: true, overlay: layer === 'overlay' });
+    return cell ? `${cell.przedmiot}:${cell.dzialanie}` : 'none';
+  }
+
+  it('the pages_reader row passes entities:read and not entities:write', () => {
+    expect(rowSelfPasses(CONTEXT_TYPE_REGISTRY.pages_reader, 'entities', 'read')).toBe(true);
+    expect(rowSelfPasses(CONTEXT_TYPE_REGISTRY.pages_reader, 'entities', 'write')).toBe(false);
+  });
 
   async function askTurnWith(
     tools: Tools,
@@ -6170,17 +6272,19 @@ describe('runAgentTurn — plugin tool classes in a pages_reader thread (2.1.78)
     const servers = (hoisted.lastExecute?.mcpServers ?? {}) as Record<string, unknown>;
     const prompt = String(hoisted.lastExecute?.systemPrompt);
     const line = new RegExp(`<mcp name="${serverName}">([^<]*)</mcp>`).exec(prompt);
-    const doNotCall = /Do not call: ([^\n]*)/.exec(prompt)?.[1] ?? '';
     return {
       mounted: Object.keys(servers),
       tools: line ? line[1]!.split(',').map((t) => t.trim()) : [],
-      doNotCall: doNotCall.split(',').map((t) => t.trim()),
       prompt,
     };
   }
 
   it('[ac:ac-w-watku-context-type-pages-reader-nar-5] a tool of a plugin server registered under a name other than ${type}-tools, without operationClass, is not available to the agent (2.1.79)', async () => {
     // `acme-insights` is no `${type}-tools`: an escape-hatch `registerMcpServer`.
+    expect(cellOf(mcpTool('poke_insights', 'Undeclared.', shape, handler), 'base', 'acme-insights')).toBe('entities:write');
+    expect(cellOf(mcpTool('peek_insights', 'Declared read.', shape, handler, undefined, 'read'), 'base', 'acme-insights')).toBe(
+      'entities:read',
+    );
     const out = await askTurnWith(
       [
         mcpTool('peek_insights', 'Declared read.', shape, handler, undefined, 'read'),
@@ -6197,7 +6301,8 @@ describe('runAgentTurn — plugin tool classes in a pages_reader thread (2.1.78)
 
   it('[ac:ac-w-watku-context-type-pages-reader-nar-6] a plugin tool without operationClass whose operation has a spec-operation record with no write effects is not available to the agent (2.1.79)', async () => {
     // `release_list` has a host `spec-operation` record (effects: none, class
-    // `read`). On a PLUGIN server the record is not an input: undeclared → write.
+    // `read`). On a PLUGIN server the record is not an input: undeclared → entities:write.
+    expect(cellOf(mcpTool('release_list', 'Plugin tool.', shape, handler), 'base', 'acme-insights')).toBe('entities:write');
     const out = await askTurnWith(
       [
         mcpTool('read_cells', 'Declared read.', shape, handler, undefined, 'read'),
@@ -6209,38 +6314,36 @@ describe('runAgentTurn — plugin tool classes in a pages_reader thread (2.1.78)
     expect(out.tools).toEqual(['read_cells']);
   });
 
-  it('[ac:ac-w-turze-prowadzonej-w-trybie-planowan] in a plan-mode turn a plugin server tool without operationClass is on the "Do not call" list of <claude4spec_plan_mode> (2.1.79)', async () => {
+  /*
+   * 2.2.8 (M48 `n7gxj8yo`, brief §9): the "Do not call" list is retired — plan
+   * mode narrows the turn's MCP tools through its modifier, so the block names
+   * no plugin tool at all.
+   */
+  it('[section:n7gxj8yo] in a plan-mode turn <claude4spec_plan_mode> names no plugin tool and carries no "Do not call" line', async () => {
     const out = await askTurnWith(
       [
         mcpTool('read_cells', 'Declared read.', shape, handler, undefined, 'read'),
         mcpTool('poke_cells', 'Undeclared.', shape, handler),
-        mcpTool('release_list', 'Plugin tool under a recorded read name.', shape, handler),
       ],
       'base',
       { serverName: 'acme-insights', contextType: 'chat', planMode: true },
     );
-    expect(out.prompt).toContain('<claude4spec_plan_mode>');
-    // Classified by the gate's own rule: undeclared plugin tools are mutating,
-    // the declared read is not — the same answer the gate gives.
-    expect(out.doNotCall).toContain('poke_cells');
-    expect(out.doNotCall).toContain('release_list');
-    expect(out.doNotCall).not.toContain('read_cells');
-    // An overlay's declaration does not count either.
-    const overlay = await askTurnWith(
-      [mcpTool('read_cells', 'Declared read.', shape, handler, undefined, 'read')],
-      'overlay',
-      { serverName: 'acme-insights', contextType: 'chat', planMode: true },
-    );
-    expect(overlay.doNotCall).toContain('read_cells');
+    const block = /<claude4spec_plan_mode>[\s\S]*?<\/claude4spec_plan_mode>/.exec(out.prompt)?.[0] ?? '';
+    expect(block).not.toBe('');
+    expect(block).not.toContain('Do not call');
+    expect(block).not.toContain('read_cells');
+    expect(block).not.toContain('poke_cells');
   });
 
-  it('[ac:ac-w-watku-context-type-pages-reader-nar] a base-envelope plugin tool declared operationClass: read is available to the agent', async () => {
+  it('[ac:ac-w-watku-context-type-pages-reader-nar] a base-envelope plugin tool declared operationClass: read (entities:read) is available to the agent', async () => {
+    expect(cellOf(mcpTool('read_cells', 'Read cells.', shape, handler, undefined, 'read'), 'base')).toBe('entities:read');
     const out = await askTurnWith([mcpTool('read_cells', 'Read cells.', shape, handler, undefined, 'read')], 'base');
     expect(out.mounted).toContain('sheet-tools');
     expect(out.tools).toEqual(['read_cells']);
   });
 
-  it('[ac:ac-w-watku-context-type-pages-reader-nar-2] a plugin tool with no operationClass declaration is not available to the agent', async () => {
+  it('[ac:ac-w-watku-context-type-pages-reader-nar-2] a plugin tool with no operationClass declaration (entities:write) is not available to the agent', async () => {
+    expect(cellOf(mcpTool('poke_cells', 'Undeclared.', shape, handler), 'base')).toBe('entities:write');
     const out = await askTurnWith(
       [
         mcpTool('read_cells', 'Read cells.', shape, handler, undefined, 'read'),
@@ -6254,7 +6357,8 @@ describe('runAgentTurn — plugin tool classes in a pages_reader thread (2.1.78)
     expect(only.mounted).not.toContain('sheet-tools');
   });
 
-  it('[ac:ac-w-watku-context-type-pages-reader-nar-3] a project-local overlay plugin tool declared operationClass: read is not available to the agent', async () => {
+  it('[ac:ac-w-watku-context-type-pages-reader-nar-3] a project-local overlay plugin tool declared operationClass: read (entities:write) is not available to the agent', async () => {
+    expect(cellOf(mcpTool('read_cells', 'Read cells.', shape, handler, undefined, 'read'), 'overlay')).toBe('entities:write');
     const out = await askTurnWith([mcpTool('read_cells', 'Read cells.', shape, handler, undefined, 'read')], 'overlay');
     expect(out.mounted).not.toContain('sheet-tools');
     expect(out.tools).toEqual([]);
@@ -6263,7 +6367,8 @@ describe('runAgentTurn — plugin tool classes in a pages_reader thread (2.1.78)
     expect(base.tools).toEqual(['read_cells']);
   });
 
-  it('[ac:ac-w-watku-context-type-pages-reader-nar-4] a plugin tool annotated readOnlyHint: true with no operationClass is not available to the agent', async () => {
+  it('[ac:ac-w-watku-context-type-pages-reader-nar-4] a plugin tool annotated readOnlyHint: true with no operationClass (entities:write) is not available to the agent', async () => {
+    expect(cellOf(mcpTool('hinted_read', 'Hinted only.', shape, handler, { readOnlyHint: true }), 'base')).toBe('entities:write');
     const out = await askTurnWith(
       [
         mcpTool('read_cells', 'Read cells.', shape, handler, undefined, 'read'),
@@ -6368,7 +6473,7 @@ describe('runAgentTurn — base on the deny-list, soft scope only (2.1.167)', ()
   const exemptTurn = () => {
     expect(CONTEXT_TYPE_REGISTRY.code_reader.builtinGroups).toBe('none');
     const made = makeDeps();
-    (made.deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(['code-root']);
+    (made.deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(['sources']);
     (made.deps as { contextTypes?: string[] }).contextTypes = ['code_reader'];
     const input = makeInput();
     (input.thread as { contextType: string }).contextType = 'code_reader';
@@ -6521,10 +6626,10 @@ describe('runAgentTurn — base on the deny-list, soft scope only (2.1.167)', ()
   const turnOfRow = (contextType: 'code_reader' | 'brief_implementation' | 'workflow_editor' | 'codebase_chat') => {
     const made = makeDeps();
     const setup: Record<typeof contextType, { capabilities: string[]; contextTypes: string[] }> = {
-      code_reader: { capabilities: ['code-root'], contextTypes: ['code_reader'] },
-      brief_implementation: { capabilities: ['code-root', 'code-write'], contextTypes: ['code_reader', 'brief_implementation'] },
+      code_reader: { capabilities: ['sources'], contextTypes: ['code_reader'] },
+      brief_implementation: { capabilities: ['sources', 'commands', 'briefs'], contextTypes: ['code_reader', 'brief_implementation'] },
       workflow_editor: { capabilities: ['workflow'], contextTypes: ['workflow_editor'] },
-      codebase_chat: { capabilities: ['code-root', 'briefs'], contextTypes: ['code_reader', 'codebase_chat'] },
+      codebase_chat: { capabilities: ['sources', 'briefs'], contextTypes: ['code_reader', 'codebase_chat'] },
     };
     (made.deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(setup[contextType].capabilities);
     (made.deps as { contextTypes?: string[] }).contextTypes = setup[contextType].contextTypes;
@@ -6638,7 +6743,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
   };
   const codeRootDeps = () => {
     const made = makeDeps();
-    (made.deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(['code-root']);
+    (made.deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(['sources']);
     (made.deps as { contextTypes?: string[] }).contextTypes = ['code_reader'];
     return made;
   };
@@ -6689,6 +6794,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     const os = await import('node:os');
     const { writeConfig } = await import('../config.js');
     const { CODEBASE_PROJECT_TYPE } = await import('../project-types/entries.js');
+    const { typeItemsOf } = await import('../project-types/registry.js');
     const { projectCapabilitySet } = await import('../project-types/capabilities.js');
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-code-reader-style-'));
     try {
@@ -6705,7 +6811,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
       const { deps } = codeRootDeps();
       (deps as unknown as { cwd: string }).cwd = cwd;
       (deps as unknown as { skillResolver: unknown }).skillResolver = { resolveForContext };
-      (deps as { capabilities?: ReadonlySet<string> }).capabilities = projectCapabilitySet(CODEBASE_PROJECT_TYPE.capabilities);
+      (deps as { capabilities?: ReadonlySet<string> }).capabilities = projectCapabilitySet(typeItemsOf(CODEBASE_PROJECT_TYPE));
       await runAgentTurn(deps, codeReaderInput());
       expect(hoisted.executes).toHaveLength(1);
       // The turn hands the resolver no style, and the prompt carries no style block.
@@ -6814,7 +6920,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     const { deps } = codeRootDeps();
     const specProjects = {
       currentProjectId: 'p1',
-      readSpecProjects: () => [],
+      readAccess: () => ({}),
       workspaceProjects: () => [],
       states: () => new Map(),
       readyName: () => null,
@@ -6868,7 +6974,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     const { buildCodeToolsServer } = await import('../mcp/code-tools.js');
     const specProjects = {
       currentProjectId: 'p1',
-      readSpecProjects: () => [],
+      readAccess: () => ({}),
       workspaceProjects: () => [],
       states: () => new Map(),
       readyName: () => null,
@@ -6898,7 +7004,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     hoisted.executes = [];
     hoisted.pathScopeCapability = true;
     const { deps } = codeRootDeps();
-    (deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(['code-root', 'briefs']);
+    (deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(['sources', 'briefs']);
     (deps as { contextTypes?: string[] }).contextTypes = ['code_reader', 'codebase_chat'];
     let built = null as ReturnType<SpecSkillTools['build']>;
     const element = new SpecSkillTools({ skillsRoot: () => undefined }, 'p1');
@@ -6908,7 +7014,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     const { buildCodeToolsServer } = await import('../mcp/code-tools.js');
     const specProjects = {
       currentProjectId: 'p1',
-      readSpecProjects: () => [],
+      readAccess: () => ({}),
       workspaceProjects: () => [],
       states: () => new Map(),
       readyName: () => null,
@@ -6951,9 +7057,9 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
   it('[ac:ac-tura-code-reader-nie-ma-narzedzia-upd] a code_reader turn has no update_skill_file tool', async () => {
     for (const peer of [false, true]) {
       const { servers, prompt, availableSkills, built } = await codeReaderSkillTurn(peer);
-      // The row names no skill-write server and admits no `write` class …
-      expect(CONTEXT_TYPE_REGISTRY.code_reader.servers).not.toContain('spec-skill-tools');
-      expect(CONTEXT_TYPE_REGISTRY.code_reader.operationClasses).toEqual(['read']);
+      // The row has no write cell …
+      const cr = CONTEXT_TYPE_REGISTRY.code_reader.cells;
+      expect([...cr.self, ...cr.others].filter((c) => !c.endsWith(':read'))).toEqual([]);
       expect(PROFILES.code_reader.specSkillTools).toBe(false);
       // … so the turn never builds nor mounts it, and no line names the tool.
       expect(built(), `peer=${peer}`).toBeNull();
@@ -6971,8 +7077,8 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
 
   it('[ac:ac-tura-code-reader-nie-ma-zadnego-narze] a code_reader turn has no tool of the brief-tools server', async () => {
     const { servers, prompt } = await codeReaderSkillTurn(false);
-    // No `brief` class in the row, so the derived server set has no brief-tools …
-    expect(CONTEXT_TYPE_REGISTRY.code_reader.operationClasses).not.toContain('brief');
+    // No `briefs:write` cell in the row, so no brief tool …
+    expect(rowSelfPasses(CONTEXT_TYPE_REGISTRY.code_reader, 'briefs', 'write')).toBe(false);
     expect(mcpServerSetForProfile('code_reader').briefTools).toBe(false);
     // … and the turn mounts and announces none — nor runTransagent.
     expect(Object.keys(servers)).not.toContain('brief-tools');
@@ -6984,8 +7090,8 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
 
   it('[ac:ac-w-turze-code-reader-poza-tura-peera-n] in a codebase_chat turn outside a peer turn the update_skill_file tool is available', async () => {
     const { servers, prompt, built } = await codebaseChatSkillTurn(false);
-    // The row names the server and admits its class …
-    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).toContain('spec-skill-tools');
+    // The row passes the cell `skills:write` …
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.cells.self).toContain('skills:write');
     // … so the turn mounts it, and the mounted server really exposes the tool.
     expect(Object.keys(servers)).toContain('spec-skill-tools');
     expect(built()).not.toBeNull();
@@ -7018,10 +7124,10 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
 
   /**
    * 2.1.151 (M74 `t6h0l0p3`, M44 `3f5ej79s`) — the tool posture of `codebase_chat`:
-   * the row names `code-tools`, `brief-tools`, `spec-skill-tools` and `c4s-tools`,
-   * never `transagent-tools` nor `implementation-tools`. A peer turn narrows the
-   * classes to {`read`, `plan`, `brief`} ∩ row: `ask` and `update_skill_file` go,
-   * the brief tools and the spec-project reads stay.
+   * 2.2.8: the row's cells give it the code reads, the brief tools, `update_skill_file`
+   * and `ask`, never `runTransagent` nor the code writes. The consultation-turn
+   * modifier keeps `*:read`, `plans:write`, `briefs:write`: `ask` and
+   * `update_skill_file` go, the brief tools and the spec-project reads stay.
    */
   const SPEC_PROJECT_READS = ['get_spec_project_scope', 'spec_project_release_diff', 'spec_project_release_show'];
   const toolingOf = (prompt: string, server: string): string[] | null => {
@@ -7041,7 +7147,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
 
   it('[ac:ac-w-turze-code-reader-poza-tura-peera-n-3] in a codebase_chat turn outside a peer turn the ask tool is available', async () => {
     const { servers, prompt } = await codebaseChatSkillTurn(false);
-    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).toContain('c4s-tools');
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.cells.others).toContain('consultations:dispatch');
     expect(Object.keys(servers)).toContain('c4s-tools');
     expect(await listedTools(servers['c4s-tools']!.instance!)).toEqual(['ask']);
     expect(prompt).toContain('<mcp name="c4s-tools">ask</mcp>');
@@ -7049,7 +7155,8 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
 
   it('[ac:ac-w-turze-peera-projektu-codebase-narze-3] in a peer codebase_chat turn the ask tool is unavailable', async () => {
     const { servers, prompt } = await codebaseChatSkillTurn(true);
-    // The peer-turn gate cuts the `peer` class, so the server keeps no tool and is not mounted.
+    // The consultation-turn modifier (M44 sf7rtxwi) keeps only *:read, plans:write and briefs:write, so
+    // consultations:dispatch goes although the row has it: c4s-tools keeps no tool and is not mounted.
     expect(Object.keys(servers)).not.toContain('c4s-tools');
     expect(prompt).not.toContain('<mcp name="c4s-tools"');
     for (const name of Object.keys(servers)) {
@@ -7059,7 +7166,8 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
   });
 
   it('[ac:ac-w-turze-peera-projektu-codebase-narze-4] in a peer turn of a Codebase project a brief-class tool is available in codebase_chat', async () => {
-    expect([...turnOperationClasses(CONTEXT_TYPE_REGISTRY.codebase_chat, { peerTurn: true })].sort()).toEqual(['brief', 'read']);
+    expect(turnOperationPresent(CONTEXT_TYPE_REGISTRY.codebase_chat, { parentThreadId: null, peerTurn: true }, 'update_brief')).toBe(true);
+    expect(turnOperationPresent(CONTEXT_TYPE_REGISTRY.codebase_chat, { parentThreadId: null, peerTurn: true }, 'ask')).toBe(false);
     const { servers, prompt } = await codebaseChatSkillTurn(true);
     expect(Object.keys(servers)).toContain('brief-tools');
     const line = toolingOf(prompt, 'brief-tools');
@@ -7068,7 +7176,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
   });
 
   it('[ac:ac-tura-codebase-chat-nie-ma-narzedzia-r] a codebase_chat turn has no runTransagent tool', async () => {
-    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).not.toContain('transagent-tools');
+    expect([...CONTEXT_TYPE_REGISTRY.codebase_chat.cells.self, ...CONTEXT_TYPE_REGISTRY.codebase_chat.cells.others]).not.toContain('threads:dispatch');
     expect(PROFILES.codebase_chat.transagentTools).toBe(false);
     for (const peer of [false, true]) {
       const { servers, prompt } = await codebaseChatSkillTurn(peer);
@@ -7083,7 +7191,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
 
   it('[ac:ac-watek-brief-nie-ma-narzedzi-zapisu-ko] [ac:ac-watek-brief-nie-ma-narzedzia-mark-bri] a codebase_chat thread has no code-write tools and no mark_brief_implemented', async () => {
     const CODE_WRITES = ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file'];
-    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).not.toContain('implementation-tools');
+    expect(rowSelfPasses(CONTEXT_TYPE_REGISTRY.codebase_chat, 'sources', 'write')).toBe(false);
     for (const peer of [false, true]) {
       const { servers, prompt } = await codebaseChatSkillTurn(peer);
       expect(Object.keys(servers), `peer=${peer}`).not.toContain('implementation-tools');
@@ -7132,7 +7240,7 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
 
   async function roleTurn(
     role: 'planner' | 'builder' | 'verifier' | 'reviewer' | 'fixer' | 'finalize',
-    capabilities = ['code-root', 'code-write'],
+    capabilities = ['sources', 'commands', 'briefs'],
     turnOpts: {
       blockDirectFs?: boolean;
       codeRoot?: string;
@@ -7186,7 +7294,7 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
           projectId: 'p1',
           specProjects: {
             currentProjectId: 'p1',
-            readSpecProjects: () => [],
+            readAccess: () => ({}),
             workspaceProjects: () => [],
             states: () => new Map(),
             readyName: () => null,
@@ -7322,12 +7430,12 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     expect(contextTypeOf('builder')).toBe('brief_implementation');
   });
 
-  it('[section:pj3hrslu] completes implementation-data: without code-write the turn mounts no implementation-tools', async () => {
-    // The value itself does not exist without `code-write` (its row inherits M65's requirement) …
+  it('[section:pj3hrslu] completes implementation-data: without brief implementation (`sources` + `commands` + `briefs`) the turn mounts no implementation-tools', async () => {
+    // The value itself does not exist without them (its row inherits M65's requirement) …
     const { projectContextTypeRows } = await import('../services/context-types/registry.js');
-    expect(projectContextTypeRows(new Set(['code-root'])).map((r) => r.value)).not.toContain('brief_implementation');
+    expect(projectContextTypeRows(new Set(['sources'])).map((r) => r.value)).not.toContain('brief_implementation');
     // … and the server's owner condition withholds the mount on its own.
-    const without = await roleTurn('builder', ['code-root']);
+    const without = await roleTurn('builder', ['sources']);
     expect(without.servers).not.toContain('implementation-tools');
     expect(without.prompt).not.toContain('<mcp name="implementation-tools"');
   });
@@ -7815,4 +7923,126 @@ describe('runAgentTurn — turn-start effective plan mode to the dispatcher and 
       expect(hoisted.executes.map((e) => e.planMode)).toEqual([start, start]);
     });
   }
+});
+
+/**
+ * 2.2.8 (M36 `m36bind01`, criterion 6-01) — the one vanish rule on the turn:
+ * the reference stays; a thread whose row declares REQUIRED anchoring (only
+ * `patch`) takes no new turn while its file is missing and turns again once it
+ * is back; optional anchoring (`plan`, `brief`) keeps turning without it.
+ */
+describe('the one vanish rule — required anchoring blocks turns (2.2.8)', () => {
+  const patchDetail = (p: string) => ({
+    path: p,
+    title: 'drift',
+    frontmatter: { type: 'patch', patch_kind: 'drift', release: 'v2', applied: false },
+    body: 'b',
+    content: 'b',
+    hash: 'h',
+    release: 'v2',
+  });
+
+  it('[section:m36bind01] a patch thread whose file is missing refuses a new turn (ARTIFACT_MISSING, nothing persisted) and turns again once the file is back', async () => {
+    hoisted.events = [{ type: 'text_delta', text: 'ok' }, { type: 'result', sessionId: 's1' }];
+    hoisted.executes = [];
+    const { deps, messages } = makeDeps();
+    let present = false;
+    (deps as unknown as { patchService: unknown }).patchService = {
+      getPatch: async (p: string) => {
+        if (!present) throw new DomainError('PATCH_NOT_FOUND', `patch '${p}' not found`);
+        return patchDetail(p);
+      },
+    };
+    const input = makeInput();
+    Object.assign(input.thread as object, { contextType: 'patch', patchPath: 'gone.md' });
+    const emitted: Array<Record<string, unknown>> = [];
+    input.onEvent = (e) => emitted.push(e);
+
+    await expect(runAgentTurn(deps, input)).rejects.toMatchObject({ code: 'ARTIFACT_MISSING' });
+    // Refusal to START: no adapter call, no user row, one `error` then `done`.
+    expect(hoisted.executes).toHaveLength(0);
+    expect(messages).toEqual([]);
+    const errors = emitted.filter((e) => e.type === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ code: 'ARTIFACT_MISSING' });
+    expect(String(errors[0]!.error)).toContain("'gone.md'");
+    expect(String(errors[0]!.error)).toContain('until the file is back');
+    expect(emitted.at(-1)).toEqual({ type: 'done' });
+    // The reference stays on the thread.
+    expect((input.thread as unknown as { patchPath: string }).patchPath).toBe('gone.md');
+    const { STATUS_FOR_TURN_ERROR } = await import('../operations/error-codes.js');
+    expect(STATUS_FOR_TURN_ERROR.ARTIFACT_MISSING).toBe(409);
+
+    // The file is back at the same path: the thread turns again.
+    present = true;
+    emitted.length = 0;
+    await runAgentTurn(deps, input);
+    expect(hoisted.executes).toHaveLength(1);
+    expect(emitted.some((e) => e.type === 'error')).toBe(false);
+    expect(messages.some((m) => m.role === 'user')).toBe(true);
+  });
+
+  it('[section:m36bind01] a plan thread whose plan file was moved or deleted still turns, without <current_plan>', async () => {
+    hoisted.events = [{ type: 'text_delta', text: 'ok' }, { type: 'result', sessionId: 's1' }];
+    hoisted.executes = [];
+    const { deps } = makeDeps();
+    (deps as unknown as { planService: unknown }).planService = {
+      getByThread: async () => {
+        throw new DomainError('NOT_FOUND', "plan 'gone.md' not found");
+      },
+      assertPlanExists: async () => {
+        throw new DomainError('PLAN_NOT_FOUND', "plan 'gone.md' not found");
+      },
+    };
+    const input = makeInput();
+    Object.assign(input.thread as object, { contextType: 'chat', planPath: 'gone.md' });
+    const emitted: Array<Record<string, unknown>> = [];
+    input.onEvent = (e) => emitted.push(e);
+
+    const result = await runAgentTurn(deps, input);
+
+    expect(hoisted.executes).toHaveLength(1);
+    expect(emitted.some((e) => e.type === 'error')).toBe(false);
+    expect(result.answer).toBe('ok');
+    expect(String(hoisted.lastExecute?.systemPrompt)).not.toContain('<current_plan');
+  });
+
+  it('[section:m36bind01] the block follows the row\'s anchoring: only `patch` (required) blocks, `plan` and `brief` (optional) never do', async () => {
+    const gone = async () => {
+      throw new DomainError('NOT_FOUND', 'gone');
+    };
+    const deps = {
+      planService: { assertPlanExists: gone },
+      briefService: { getBrief: gone },
+      patchService: { getPatch: gone },
+    } as unknown as AgentTurnDeps;
+    const thread = { planPath: 'p.md', briefPath: 'b.md', patchPath: 'x.md' };
+
+    expect(CONTEXT_TYPE_REGISTRY.patch!.threadAnchoring).toBe('required');
+    expect(await missingRequiredArtifact(deps, CONTEXT_TYPE_REGISTRY.patch!, thread)).toEqual({ column: 'patch_path', path: 'x.md' });
+    expect(await missingRequiredArtifact(deps, CONTEXT_TYPE_REGISTRY.chat!, thread)).toBeNull();
+    expect(await missingRequiredArtifact(deps, CONTEXT_TYPE_REGISTRY.codebase_chat!, thread)).toBeNull();
+    expect(await missingRequiredArtifact(deps, CONTEXT_TYPE_REGISTRY.pages_reader!, thread)).toBeNull();
+
+    // A read failure other than a missing file (the file exists) does not block.
+    const malformed = {
+      ...deps,
+      patchService: {
+        getPatch: async () => {
+          throw new DomainError('PATCH_INVALID_FRONTMATTER', 'bad');
+        },
+      },
+    } as unknown as AgentTurnDeps;
+    expect(await missingRequiredArtifact(malformed, CONTEXT_TYPE_REGISTRY.patch!, thread)).toBeNull();
+    // A file missing at the OS level (ENOENT) blocks as well.
+    const enoent = {
+      ...deps,
+      patchService: {
+        getPatch: async () => {
+          throw Object.assign(new Error('no such file'), { code: 'ENOENT' });
+        },
+      },
+    } as unknown as AgentTurnDeps;
+    expect(await missingRequiredArtifact(enoent, CONTEXT_TYPE_REGISTRY.patch!, thread)).toEqual({ column: 'patch_path', path: 'x.md' });
+  });
 });

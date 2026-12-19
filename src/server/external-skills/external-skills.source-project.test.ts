@@ -96,11 +96,17 @@ describe('M22 source project in a Codebase project (2.1.99)', () => {
     fs.writeFileSync(configPath(dir), JSON.stringify({ name, ...(projectType ? { projectType } : {}) }));
     return registry.registerProject(registry.getWorkspace(workspace.name) ?? workspace, dir, projectType).id;
   };
+  // 2.2.8 (file v6): a spec project is an `access` entry with the `#spec-projects` package, in append order.
   const assign = (ids: string[]) =>
+    writeAccess(Object.fromEntries(ids.map((id) => [id, { allow: ['releases:read', 'patches:write'] }])));
+  const writeAccess = (access: Record<string, unknown>) =>
     fs.writeFileSync(
       configPath(codeDir),
-      JSON.stringify({ name: 'Shop Code', projectType: 'codebase', code: { specProjects: ids } }),
+      JSON.stringify({ $schemaVersion: 6, name: 'Shop Code', projectType: 'codebase', access }),
     );
+  /** 2.2.8 (M22 `8tvwx2ry`): entries carrying `releases:read` alone — not the whole package. */
+  const grantReleases = (ids: string[]) =>
+    writeAccess(Object.fromEntries(ids.map((id) => [id, { allow: ['releases:read'] }])));
   const resolver = () =>
     sourceProjectResolver({
       registry,
@@ -250,17 +256,78 @@ describe('M22 source project in a Codebase project (2.1.99)', () => {
       ['spec-reader'],
     );
     expect(two).toBe(expected.get('c4s-spec-reader/SKILL.md'));
-    // Without `code-root` the source is the current project itself (when it has `pages`).
+    // Without the subject `sources` the source is the current project itself (when it has `pages`).
     expect(
       resolveSourceProject({
         current: { id: 'cur', name: 'Cur', capabilities: SPEC_CAPABILITIES },
         specProjects: () => {
-          throw new Error('not read without code-root');
+          throw new Error('not read without sources');
         },
         capabilitiesOfCopy: () => null,
         nameOf: () => null,
       }),
     ).toEqual({ id: 'cur', name: 'Cur', capabilities: SPEC_CAPABILITIES });
+  });
+
+  it('[section:8tvwx2ry] 7.4-01: the first `releases:read` entry outside the workspace is skipped; the skills render for the second', async () => {
+    const shop = addProject('Shop Spec', 'spec');
+    grantReleases(['not-in-this-workspace', shop]);
+    const body = (await request(app()).get('/')).body as ExternalSkillsListResponse;
+    expect(body.sourceProject).toEqual({ id: shop, name: 'Shop Spec' });
+    expect(body.skills.map((s) => s.slug)).toEqual(['spec-reader', 'brief-implementer', 'refactor', 'workflow-implementer']);
+    const files = readZip((await fetchZip(app(), '/bundle?skills=spec-reader')).body as Buffer);
+    expect(files.get('c4s-spec-reader/SKILL.md')).toContain(`--project '${shop}'`);
+    expect(files.get('c4s-spec-reader/SKILL.md')).not.toContain('not-in-this-workspace');
+  });
+
+  it('[section:8tvwx2ry] 7.4-02: a first `releases:read` entry with status `failed` still renders the skills for it', async () => {
+    const broken = addProject('Broken Spec', 'spec');
+    const shop = addProject('Shop Spec', 'spec');
+    grantReleases([broken, shop]);
+    states.set(broken, 'failed');
+    states.set(shop, 'ready');
+    const body = (await request(app()).get('/')).body as ExternalSkillsListResponse;
+    expect(body.sourceProject?.id).toBe(broken);
+    expect(body.skills).toHaveLength(4);
+    const files = readZip((await fetchZip(app(), '/bundle?skills=spec-reader')).body as Buffer);
+    expect(files.get('c4s-spec-reader/SKILL.md')).toContain(`--project '${broken}'`);
+  });
+
+  it('[section:8tvwx2ry] 7.4-03: with two `releases:read` entries `c4s-brief-implementer` gets `--project` equal to the first target', async () => {
+    const first = addProject('First Spec', 'spec');
+    const second = addProject('Second Spec', 'spec');
+    grantReleases([first, second]);
+    const files = readZip((await fetchZip(app(), '/bundle?skills=brief-implementer')).body as Buffer);
+    const implementer = files.get('c4s-brief-implementer/SKILL.md')!;
+    const projects = new Set([...implementer.matchAll(/--project '([^']+)'/g)].map((m) => m[1]));
+    // Specification commands address the first target; brief commands the codebase project.
+    expect(projects).toEqual(new Set([first, codeId]));
+    expect(implementer).not.toContain(`--project '${second}'`);
+  });
+
+  it('[section:8tvwx2ry] 7.4-04: with one `releases:read` entry `GET /api/external-skills` returns `c4s-workflow-implementer`', async () => {
+    const shop = addProject('Shop Spec', 'spec');
+    grantReleases([shop]);
+    const body = (await request(app()).get('/')).body as ExternalSkillsListResponse;
+    expect(body.sourceProject?.id).toBe(shop);
+    expect(body.skills.map((s) => s.name)).toContain('c4s-workflow-implementer');
+  });
+
+  it('[section:8tvwx2ry] only a concrete entry allowing `releases:read` designates the source: not `"*"`, not an entry without the cell or with it denied', async () => {
+    const shop = addProject('Shop Spec', 'spec');
+    const empty = { skills: [], sourceProject: null };
+    writeAccess({ '*': { allow: ['releases:read', 'patches:write'] } });
+    expect((await request(app()).get('/')).body).toEqual(empty);
+    writeAccess({ [shop]: { allow: ['patches:write'] } });
+    expect((await request(app()).get('/')).body).toEqual(empty);
+    writeAccess({ [shop]: { allow: ['releases:read'], deny: ['releases:read'] } });
+    expect((await request(app()).get('/')).body).toEqual(empty);
+    // An entry keyed by the current project never designates it.
+    writeAccess({ [codeId]: { allow: ['releases:read'] } });
+    expect((await request(app()).get('/')).body).toEqual(empty);
+    // The `"*"` entry before a concrete one: the concrete target is the source.
+    writeAccess({ '*': { allow: ['releases:read'] }, [shop]: { allow: ['releases:read'] } });
+    expect(((await request(app()).get('/')).body as ExternalSkillsListResponse).sourceProject?.id).toBe(shop);
   });
 
   it('[entity:get-api-external-skills] GET /api/external-skills answers 200 with the ExternalSkillsListResponse of the source project', async () => {
@@ -400,7 +467,10 @@ describe('M22 on real project contexts (2.1.99)', () => {
     fs.mkdirSync(path.dirname(configPath(specDir)), { recursive: true });
     fs.writeFileSync(configPath(specDir), JSON.stringify({ name: 'Ctx Spec' }));
     const specId = registry.registerProject(ws, specDir).id;
-    const patch = await request(code.app).patch(`${code.baseUrl}/config`).send({ code: { specProjects: [specId] } });
+    // 2.2.8 (file v6): a spec project is an `access` entry with the `#spec-projects` package.
+    const patch = await request(code.app)
+      .patch(`${code.baseUrl}/config`)
+      .send({ access: { [specId]: { allow: ['releases:read', 'patches:write'] } } });
     expect(patch.status).toBe(200);
 
     const list = await request(code.app).get(`${code.baseUrl}/external-skills`);

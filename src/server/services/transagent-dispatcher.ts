@@ -9,17 +9,24 @@
  * lies in the project the turn runs in and stands on its lists like every
  * conversation. The cases differ only in:
  *
- *   - **permission** — another project requires the caller's capability
- *     `cross-project-transagent` (else `PROJECT_DELEGATION_DENIED`), then the
- *     release of the target's context (M31 `bblc0pf2`); the current project
- *     requires nothing;
+ *   - **permission** — another project requires that the access evaluation
+ *     of the cell `threads:dispatch` toward the target passes (`call` mode,
+ *     levels 1–5 of `access/evaluate.ts`; level 3 is the target's dispatch
+ *     value, `access/target-level.ts`; else `ACCESS_DENIED` and nothing is
+ *     created), and only then the release of the target's context (M31
+ *     `bblc0pf2`, which evaluates nothing itself); the current project
+ *     requires nothing. 2.2.8 (brief §5.4): `PROJECT_DELEGATION_DENIED` is gone,
+ *     a project that may not dispatch toward the target is level 1 or 2 of the
+ *     evaluation;
  *   - **magazine** — the thread is founded and its turn runs on the turn deps
  *     of the project it lies in.
  *
  * The dispatcher's four jobs, in this order (`tr4ndisp`):
- *   1. resolve the target — the project, and when founding the value of the
- *      discriminator and the `payload` keys (`exchr4q9`);
- *   2. permission (another project only);
+ *   1. permission — the target project and, for another project, the access
+ *      evaluation of `threads:dispatch` toward it, then the release of its
+ *      context;
+ *   2. when founding, the value of the discriminator and the `payload` keys
+ *      (`exchr4q9`);
  *   3. run the turn — first message, the value with its artifact pin,
  *      `planMode`, model and level, background tasks off, the caller's abort
  *      signal, the delegation marker and the consumer (every delegation has a
@@ -34,7 +41,8 @@
  * effective plan mode in the same step as the in-flight check (`dk7owafc`).
  *
  * A continuation (`threadId`) skips the value resolution — the thread has its
- * binding — but not the permission; it runs the next turn IN THE SAME ROW and
+ * binding — but not the permission: a thread in another project is evaluated
+ * again on every continuation; it runs the next turn IN THE SAME ROW and
  * returns the same id (`dk7owafc`). `contextType`, `payload` and `planMode` are
  * ignored there; the row gets no new pins and `delegated_by` does not change.
  *
@@ -84,6 +92,7 @@ import {
   rowsOfRegistry,
 } from './context-types/registry.js';
 import { PLAN_MODE_DELEGATION_DENIED } from '../operations/error-codes.js';
+import type { DispatchTurnLevels } from '../workspace/project-addressing.js';
 import type { ContextTypeRow } from './context-types/row.js';
 import { checkResumeConfigLock, isSessionInFlight, type ResumeConfigLockError } from '../routes/resume-lock.js';
 import { checkSelectableModel } from '../routes/models.js';
@@ -105,12 +114,6 @@ export type TransagentContextType = ContextTypeRow['value'];
 export const TRANSAGENT_CONTEXT_TYPES: readonly TransagentContextType[] = dispatchRowsOf(rowsOfRegistry(undefined)).map(
   (r) => r.value,
 );
-
-/** The capability that lets a project delegate a turn to another project (M46 `3aj4w178`). */
-export const CROSS_PROJECT_TRANSAGENT = 'cross-project-transagent';
-
-/** M46 `qq84x14h`: `project` other than the current one without `cross-project-transagent`. */
-export const PROJECT_DELEGATION_DENIED = 'PROJECT_DELEGATION_DENIED';
 
 /**
  * 2.1.193 (M46 `exchr4q9`) — the values the dispatcher accepts in ONE project:
@@ -262,6 +265,13 @@ export interface TransagentDispatcherOpts {
    * changes nothing until the next turn. Absent (rigs) = `false`.
    */
   callerPlanMode?: boolean;
+  /**
+   * 2.2.8 (M46 `tr4ndisp` step 1, M77 `v11xnvt3`): the calling turn's levels 4
+   * and 5 — its row cells and modifier filter — for the evaluation of
+   * `threads:dispatch` toward another project. Absent (rigs) = those levels
+   * are not asked.
+   */
+  callerAccess?: DispatchTurnLevels;
 }
 
 export class TransagentDispatcher {
@@ -335,20 +345,16 @@ export class TransagentDispatcher {
         : null;
     if (target === null) return this.runIn(this.deps, currentProject, input, toolUseId);
 
-    // 2. Permission (M46 `4sbakmtp`, `qq84x14h`): first the capability, then the
-    //    release of the target's context. Both refuse before anything is founded.
-    //    Capabilities absent (rigs) = every capability.
-    if (this.deps.capabilities && !this.deps.capabilities.has(CROSS_PROJECT_TRANSAGENT)) {
-      throw new DomainError(
-        PROJECT_DELEGATION_DENIED,
-        `project '${target}' is not the current project, and this project cannot delegate a turn to another project (no '${CROSS_PROJECT_TRANSAGENT}')`,
-        'omit `project` to delegate in this project',
-      );
-    }
+    // 1. Permission (M46 `tr4ndisp` step 1, `4sbakmtp`, `dk7owafc`): first ONE
+    //    access evaluation of `threads:dispatch` toward the target (`call` mode,
+    //    `ACCESS_DENIED`), on founding and on every continuation alike; only
+    //    then the release of the target's context, which evaluates nothing.
+    //    Both refuse before anything is founded.
     const reader = this.deps.crossProjectReader;
     if (!reader) {
       throw new DomainError('PROJECT_NOT_READY', `the context of project '${target}' cannot be released here`);
     }
+    reader.admitDispatch(target, 'threads', this.opts.callerAccess);
     // The release signal fires when the target's context leaves service during
     // the call (`PROJECT_NOT_READY` / `disposed`): it aborts the delegated turn,
     // so no turn keeps running on a disposed project's deps. `forDelegatedTurn`

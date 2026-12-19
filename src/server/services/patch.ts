@@ -433,20 +433,6 @@ export class PatchService {
     return { path: input.path, applied: true };
   }
 
-  async createThreadForPatch(
-    relPath: string,
-    name?: string | null,
-  ): Promise<{ threadId: string }> {
-    if (!(await this.deps.patchesPages.exists(relPath))) {
-      throw new DomainError('PATCH_NOT_FOUND', `patch '${relPath}' not found`);
-    }
-    const thread = this.deps.chatService.createThread(name ?? `Patch: ${relPath}`, {
-      contextType: 'patch',
-      patchPath: relPath,
-    });
-    return { threadId: thread.id };
-  }
-
   // ─── Internals ──────────────────────────────────────────────────────────
 
   private absPath(relPath: string): string {

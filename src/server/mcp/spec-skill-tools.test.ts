@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import matter from 'gray-matter';
 import { afterEach, describe, expect, it } from 'vitest';
+import { operationClassOf } from '../operations/profiles.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { FileWatchRuntime } from '../fs/watcher.js';
@@ -237,7 +238,7 @@ describe('spec-skill-tools · update_skill_file (M52, 2.1.9)', () => {
       },
       { 'spec-skill-tools-update-skill-file': { server: SPEC_SKILL_TOOLS_SERVER, name: 'update_skill_file' } },
     );
-    expect(row.opClass).toBe('write');
+    expect(operationClassOf(row)).toBe('write');
     // Addressing (slug, file) and the REQUIRED guard live in the input shape.
     expect(Object.keys(row.inputSchema).sort()).toEqual(['content', 'expectedHash', 'file', 'slug', 'textEdits'].sort());
     const expectedHash = row.inputSchema.expectedHash as { safeParse(v: unknown): { success: boolean } };
@@ -274,12 +275,21 @@ describe('spec-skill-tools · update_skill_file (M52, 2.1.9)', () => {
     registerProjectRootedSkills(skillRegistry, roots, cwd);
     skillRegistry.registerSource(
       new ProjectExposedSkillSource('p1', {
-        own: () => ({ uses: ['billing-rules'], name: null }),
-        workspace: () => ({
-          confirmed: ['billing-rules'],
-          listExposed: () => [
-            { projectId: 'billing', name: 'billing-rules', description: 'How billing works.', entry: 'index.md', scope: 'contextual', contextTypes: undefined },
+        // 2.2.8: one connection (`skills:read` toward `billing`).
+        connections: () => ({
+          connected: [
+            {
+              projectId: 'billing',
+              name: 'billing-rules',
+              description: 'How billing works.',
+              entry: 'index.md',
+              projectType: 'skill',
+              scope: 'contextual',
+              contextTypes: undefined,
+            },
           ],
+          unavailable: [],
+          notConnected: [],
         }),
         readProvider: async () => ({ entry: 'index.md', content: '# Billing\n', files: toPackageFiles({}) }),
       }),
@@ -295,6 +305,9 @@ describe('spec-skill-tools · update_skill_file (M52, 2.1.9)', () => {
       expect(res.body.code).toBe('SKILL_READ_ONLY');
       expect(String(res.body.error)).toContain('read-only');
       expect(String(res.body.error)).toContain('ask({ project: "billing" })');
+      // 2.2.8 (record `update-skill-file`): the hint tells to ask the provider.
+      expect(String(res.body.hint)).toContain('ask(');
+      expect(String(res.body.hint)).toContain('provider');
     }
     expect(fs.existsSync(abs('billing-rules'))).toBe(false);
 

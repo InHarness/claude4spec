@@ -1,7 +1,7 @@
 /**
  * 2.1.109 — `implementation.checks`: its row in the field registry, its
- * default, its rule, and its absence in a project without `code-write`
- * (M65 `kku0ujzx`).
+ * default, its rule, and its absence in a project that does not admit brief
+ * implementation (`sources` + `commands` + `briefs`; M65 `kku0ujzx`).
  *
  * 2.1.129 (M65 `t7fw7nwq`, M63 `kxc054ww`): the module's `Project Settings (L17)`
  * section is gone — `implementation.gates`, `.review`, `.maxRounds` and
@@ -36,7 +36,7 @@ describe('M65 / M63 — no project settings of the workflow templates (2.1.129)'
 });
 
 describe('M65 — the `implementation.checks` row (2.1.109)', () => {
-  it('`implementation.checks`: a list of { name, run, timeoutSeconds }, default [], per-operation, no resume lock, NOT API-writable, requiring `code-write`', () => {
+  it('`implementation.checks`: a list of { name, run, timeoutSeconds }, default [], per-operation, no resume lock, NOT API-writable, requiring `sources` + `commands` + `briefs` (2.2.8; `code-write` is gone)', () => {
     const row = STATIC_FIELD_REGISTRY.get('implementation.checks')!;
     expect([row.type, row.default, row.effect, row.resumeLock, row.apiWritable, row.requires]).toEqual([
       'object',
@@ -44,9 +44,9 @@ describe('M65 — the `implementation.checks` row (2.1.109)', () => {
       'per-operation',
       false,
       false,
-      ['code-write'],
+      ['sources', 'commands', 'briefs'],
     ]);
-    expect(STATIC_FIELD_REGISTRY.inactiveKeys(projectCapabilitySet(['code-root']))).toContain('implementation.checks');
+    expect(STATIC_FIELD_REGISTRY.inactiveKeys(projectCapabilitySet(['sources']))).toContain('implementation.checks');
   });
 
   it('the checks rule: `name` unique and non-empty, `run` non-empty, `timeoutSeconds` 1..3600', () => {
@@ -118,7 +118,7 @@ describe('M65 — GET / PATCH /config with `implementation.checks`', () => {
   });
 
   it('[section:t7fw7nwq] a Codebase project answers `implementation` with `checks` alone', async () => {
-    expect(caps.has('code-write')).toBe(true);
+    expect(['sources', 'commands', 'briefs'].every((s) => caps.has(s))).toBe(true);
     const got = await request(app(caps)).get('/config');
     expect(got.status).toBe(200);
     expect(got.body.implementation).toEqual({ checks: [] });
@@ -152,8 +152,8 @@ describe('M65 — GET / PATCH /config with `implementation.checks`', () => {
     expect(() => readConfig(cwd)).toThrow(/implementation\.checks\[0\]\.timeoutSeconds/);
   });
 
-  it('[section:kku0ujzx] a project without `code-write` does not have the key: GET does not answer it', async () => {
-    const without = projectCapabilitySet(['code-root']);
+  it('[section:kku0ujzx] a project without brief implementation (`sources` alone) does not have the key: GET does not answer it', async () => {
+    const without = projectCapabilitySet(['sources']);
     const got = await request(app(without)).get('/config');
     expect(got.status).toBe(200);
     expect(got.body).not.toHaveProperty('implementation');

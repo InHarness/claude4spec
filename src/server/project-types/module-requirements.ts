@@ -1,22 +1,38 @@
 /**
  * 2.1.89 — the `Moduł wymaga` lists of the modules (L19 `5r0h4h6i`): a module
- * exists in a project only when the project has every capability it names, and
- * every layer section of the module inherits that requirement. Each requiring
- * module has a dependency record to the capability's owner (`m<NN>-requires-m02`
- * for `pages`, M02 `6h6zkenb`).
+ * exists in a project only when the project's Capability Model has every
+ * subject and switch it names, and every layer section of the module inherits
+ * that requirement. Each requiring module has a dependency record to the
+ * owner of the subject or switch (`m<NN>-requires-m02` for `pages`, M02
+ * `6h6zkenb`).
+ *
+ * 2.2.8 (brief §1.5, M57 `rgkqgr2b`): a requirement names ONLY subjects and
+ * switches — never a cell (`subject:action`), an access entry or a subject in
+ * every type. {@link assertRequirementDeclarations} checks it at process start
+ * for the modules, the settings fields and the context-type values; a
+ * violation is `PROJECT_TYPE_REGISTRY_INVALID`.
  *
  * The project context factory (M31 `m31ctx001`, M57 `rdztxzb8`) reads the
- * project's capability set once, at build, through {@link moduleMounted}: a
- * module whose requirement is not met has no route, no MCP server and no
- * service in the context — it is not merely hidden (M57 `4cvc2ecm`).
+ * project's Capability Model once, at build, through {@link moduleMounted}: it
+ * builds only the modules whose requirements the type meets — a module whose
+ * requirement is not met has no route, no MCP server and no service in the
+ * context; it is not merely hidden (M57 `4cvc2ecm`).
  */
-import { BRIEFS_CAPABILITY, PAGES_CAPABILITY, PLANS_CAPABILITY } from './capabilities.js';
 import { satisfies } from '../../shared/project-types.js';
-import { CODE_ROOT_CAPABILITY_NAME, CODE_WRITE_CAPABILITY_NAME, WORKFLOW_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+import {
+  BRIEFS_SUBJECT,
+  BRIEF_IMPLEMENTATION_REQUIRES,
+  COMMANDS_SUBJECT,
+  PAGES_SUBJECT,
+  PLANS_SUBJECT,
+  SOURCES_SUBJECT,
+  WORKFLOW_SUBJECT,
+} from '../../shared/subjects.js';
+import type { CapabilityRegistry } from './capabilities.js';
 
-const PAGES = PAGES_CAPABILITY.name;
-const BRIEFS = BRIEFS_CAPABILITY.name;
-const PLANS = PLANS_CAPABILITY.name;
+const PAGES = PAGES_SUBJECT;
+const BRIEFS = BRIEFS_SUBJECT;
+const PLANS = PLANS_SUBJECT;
 
 /**
  * 2.1.121 — the modules whose `Moduł wymaga` names ALTERNATIVES: the module exists
@@ -31,10 +47,14 @@ export const MODULE_REQUIREMENT_ALTERNATIVES: Readonly<Record<string, readonly s
   M06: [PAGES, BRIEFS, PLANS], // Anchors & Section Index — `5w73z01e`
 });
 
-/** Module → its `Moduł wymaga` list. A module absent here exists in every type. */
+/**
+ * Module → its `Moduł wymaga` list (subjects and switches only). A module
+ * absent here exists in every type — 2.2.8 (brief §1.5): M22, M36, M46, M55,
+ * M63 and M77 require nothing.
+ */
 export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   M08: [PAGES], // TODOs — `gtd0pqa1`
-  // 2.1.176 (M10 `xb00jvp3`): Plans requires its own capability `plans`, not `pages`.
+  // 2.1.176 (M10 `xb00jvp3`): Plans requires its own subject `plans`, not `pages`.
   M10: [PLANS], // Plans — `xb00jvp3`
   M12: [PAGES], // External MCP — `umup8tps`
   M14: [PAGES], // Page Links — `89kxcfga`
@@ -43,32 +63,79 @@ export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = 
   // 2.1.121 (M23 `iifnvhtu`): Patches requires `pages` (no longer `briefs`) — a
   // patch proposes a change of the specification, applied to its pages and entities.
   M23: [PAGES],
-  // 2.1.99 (M22 `me0mgrms` removed): External Skills requires no capability —
+  // 2.1.99 (M22 `me0mgrms` removed): External Skills requires nothing —
   // it exists in every type; its set follows the SOURCE project (`8tvwx2ry`).
-  // 2.1.121 (M36 `z89ez33c`): Chat Artifacts requires nothing — each entry of its
-  // registry is gated by its own capability (`artifactKindsFor`, `ff7ootuy`).
+  // 2.1.121 (M36 `z89ez33c`): Chat Artifacts requires nothing — its kinds are the
+  // project's subjects with `artifact: yes` (`artifactKindsInProject`, `ff7ootuy`).
   // 2.1.121 (M46 `tu1lzvra` removed): Transagent requires nothing — it exists in
   // every type; each branch of the dispatcher and each list of its server is gated
-  // by its own capability (`qq84x14h`).
+  // by its own subject (`qq84x14h`).
+  // 2.2.8 (brief §1.5): M55 (Remote Runs) and M77 (Access Model) require nothing.
   M56: [PAGES], // Shadows — `ss25x10l`
   // 2.1.129 (M63 `cgkfbaha`): Plan Execution Template requires nothing — all it
   // brings is a template, and the template catalog is process-wide.
   // 2.1.93 (M64 `mj4u0rz8`): Code Spec Projects exists only in a project with
-  // `code-root` (owner M62, `m64-requires-m62`).
-  M64: [CODE_ROOT_CAPABILITY_NAME],
-  // 2.1.103 (M65 `kku0ujzx`): Brief Implementation exists only in a project with
-  // `code-write` (its own capability, which depends on `code-root`).
-  M65: [CODE_WRITE_CAPABILITY_NAME],
+  // the subject `sources` (owner M62, `m64-requires-m62`).
+  M64: [SOURCES_SUBJECT],
+  // 2.2.8 (brief §1.1, §1.5): Brief Implementation exists only in a project with
+  // the subjects `sources` + `commands` + `briefs` (the capability `code-write` is gone).
+  M65: BRIEF_IMPLEMENTATION_REQUIRES,
+  // 2.2.8 (brief §1.5): Project Commands exists only in a project with the
+  // subject `commands` (the former capability `run-commands`) — its `commands`
+  // key, its `#commands` card and the command executor go with it.
+  M68: [COMMANDS_SUBJECT],
   // 2.1.129 (M70 `ihwrqlz4`): Workflow Description exists only in a project with
-  // `workflow` (its own capability).
-  M70: [WORKFLOW_CAPABILITY_NAME],
+  // the subject `workflow`.
+  M70: [WORKFLOW_SUBJECT],
+  // 2.2.8 (brief §1.5): the codebase chat (M74, the `codebase_chat` value)
+  // exists only in a project with the subjects `sources` + `briefs`.
+  M74: [SOURCES_SUBJECT, BRIEFS_SUBJECT],
 });
 
-/** `true` when the project's capability set meets the module's `Moduł wymaga` list. */
+/** `true` when the project's Capability Model meets the module's `Moduł wymaga` list. */
 export function moduleMounted(capabilities: ReadonlySet<string>, module: string): boolean {
   const anyOf = MODULE_REQUIREMENT_ALTERNATIVES[module];
   if (anyOf) return anyOf.some((c) => capabilities.has(c));
   return satisfies(capabilities, MODULE_REQUIREMENTS[module]);
+}
+
+/** What {@link assertRequirementDeclarations} checks besides the module lists. */
+export interface RequirementDeclarations {
+  /** Settings fields — their `requires` (the L17 `Wymaga` column). */
+  fields?: ReadonlyArray<{ key: string; requires?: readonly string[] }>;
+  /** Context-type values — the module's and the row's own requirements. */
+  contextTypeRows?: ReadonlyArray<{
+    value: string;
+    moduleRequires: readonly string[];
+    requires: readonly string[];
+  }>;
+}
+
+/**
+ * 2.2.8 (M57 `rgkqgr2b`, brief §1.5): the start check of every requirement —
+ * the modules' `Moduł wymaga` lists (alternatives included), the settings
+ * fields' `Wymaga` and the context-type values' requirements name only
+ * declared subjects and switches. A cell (`pages:read`), an access entry or a
+ * subject in every type as an item of a requirement throws
+ * `ProjectTypeRegistryError` (`PROJECT_TYPE_REGISTRY_INVALID`) naming the
+ * faulty declaration; the server does not start.
+ */
+export function assertRequirementDeclarations(
+  vocabulary: CapabilityRegistry,
+  declarations: RequirementDeclarations = {},
+): void {
+  for (const [module, requires] of Object.entries(MODULE_REQUIREMENTS)) {
+    vocabulary.assertRequirement(module, requires);
+  }
+  for (const [module, anyOf] of Object.entries(MODULE_REQUIREMENT_ALTERNATIVES)) {
+    vocabulary.assertRequirement(module, anyOf);
+  }
+  for (const field of declarations.fields ?? []) {
+    vocabulary.assertRequirement(`settings field ${field.key}`, field.requires ?? []);
+  }
+  for (const row of declarations.contextTypeRows ?? []) {
+    vocabulary.assertRequirement(`context type ${row.value}`, [...row.moduleRequires, ...row.requires]);
+  }
 }
 
 /**
@@ -82,7 +149,7 @@ export function reactionModule(reactionId: string): string | null {
 
 /**
  * 2.1.89 (L19 `Moduł wymaga`, L7) — a binder that drops the reactions of a module
- * the capability set does not mount: M06's anchor injection and section index,
+ * the Capability Model does not mount: M06's anchor injection and section index,
  * M08's TODO index, M14's link index and rename sync are not bound on any root
  * of a project without `pages`. Every other reaction goes to `binder` unchanged.
  */

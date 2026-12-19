@@ -60,7 +60,7 @@ const fakeFileSerializer = {
   snapshotFromContent: (_path: string, content: string) => ({ content }),
 } as unknown as FileSerializer;
 
-const skillHasEntities = () => hostProjectTypeRegistry().get('skill')!.capabilities.includes('entities');
+const skillHasEntities = () => hostProjectTypeRegistry().get('skill')!.capabilities.subjects.includes('entities');
 
 describe('releases in a project of type `skill` — pages only (2.1.77, M17 `tutwwt5x`)', () => {
   let db: Database.Database;

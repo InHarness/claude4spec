@@ -6,7 +6,7 @@ import {
   bindingSkillProblem,
   validateContextTypeRegistry,
 } from './registry.js';
-import { BASE_SERVER_SET, type ContextTypeRow } from './row.js';
+import { BASE_CELLS, type ContextTypeRow } from './row.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../../project-types/entries.js';
 
 /**
@@ -44,13 +44,14 @@ describe('the `Wiążący skill` column of the context-type registry (L15 6jkqb2
     }
   });
 
-  it('[section:3f5ej79s] skill-tools stays in the base set, so a binding skill can always be opened', () => {
-    expect(BASE_SERVER_SET).toContain('skill-tools');
+  it('[section:7q3ny9bb] `skills:read` stays among the base cells, so a binding skill can always be opened', () => {
+    expect(BASE_CELLS.self).toContain('skills:read');
+    expect(BASE_CELLS.others).toContain('skills:read');
   });
 
   it('[section:6jkqb2h4] the start-up check passes for the host project types and refuses a malformed declaration', () => {
     expect(() => validateContextTypeRegistry(HOST_PROJECT_TYPE_ENTRIES)).not.toThrow();
-    const types = [{ slug: 't', capabilities: ['pages', 'briefs'] }];
+    const types = [{ slug: 't', capabilities: { subjects: ['pages', 'briefs'], switches: [] } }];
     const chat = CONTEXT_TYPE_REGISTRY.chat;
     const ask = CONTEXT_TYPE_REGISTRY.pages_reader;
     const withDecl = (decl: unknown): ContextTypeRow => ({ ...CONTEXT_TYPE_REGISTRY.patch, bindingSkill: decl } as ContextTypeRow);

@@ -1,6 +1,12 @@
-import { setInactiveConfigPaths, setProjectTypeCapabilities, setRegisteredConfigPaths } from '../config.js';
-import { hostProjectTypeRegistry } from '../project-types/registry.js';
+import {
+  setInactiveConfigPaths,
+  setProjectTypeAccessFacts,
+  setProjectTypeCapabilities,
+  setRegisteredConfigPaths,
+} from '../config.js';
+import { hostProjectTypeRegistry, typeItemsOf } from '../project-types/registry.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
+import { contextTypesFor } from '../services/chat-context.js';
 import { fieldPath } from './field-registry.js';
 import { STATIC_FIELD_REGISTRY } from './registry.js';
 
@@ -26,7 +32,15 @@ export function installInactiveConfigKeys(): void {
   // the capabilities of the project's type — an unknown type leaves them unknown.
   setProjectTypeCapabilities((projectType) => {
     const entry = hostProjectTypeRegistry().get(projectType);
-    return entry ? projectCapabilitySet(entry.capabilities) : undefined;
+    return entry ? projectCapabilitySet(typeItemsOf(entry)) : undefined;
+  });
+  // 2.2.8 (M77 `m5rt1n64`): the `access` rules applied on load — the type's
+  // modes toward others and its context-type registry (from its Capability Model).
+  setProjectTypeAccessFacts((projectType) => {
+    const types = hostProjectTypeRegistry();
+    const entry = types.get(projectType);
+    if (!entry) return undefined;
+    return { others: entry.capabilities.others, contextTypes: contextTypesFor(types.readingOf(entry).capabilities) };
   });
   const cache = new Map<string, readonly (readonly string[])[]>();
   setInactiveConfigPaths((projectType) => {
@@ -34,7 +48,7 @@ export function installInactiveConfigKeys(): void {
     if (hit) return hit;
     const entry = hostProjectTypeRegistry().get(projectType);
     const paths = entry
-      ? STATIC_FIELD_REGISTRY.inactiveKeys(projectCapabilitySet(entry.capabilities)).map((key) =>
+      ? STATIC_FIELD_REGISTRY.inactiveKeys(projectCapabilitySet(typeItemsOf(entry))).map((key) =>
           fieldPath(STATIC_FIELD_REGISTRY.get(key)!),
         )
       : [];

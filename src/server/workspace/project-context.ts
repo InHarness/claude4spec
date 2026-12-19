@@ -6,13 +6,14 @@ import {
   configMigrationPending,
   migrateConfigToV4,
   migrateConfigToV5,
-  normalizeCodeConfig,
+  migrateConfigToV6,
   normalizeCommandsConfig,
   normalizeSkillConfig,
   readConfig,
   validateRootDirs,
 } from '../config.js';
 import { readRenameJournal, recoverPendingRootRename, rootIdChain, readRootRenames } from '../root-renames.js';
+import { accessDenied } from '../access/access-denied.js';
 import type { ContextInvalidation, Root } from '../../shared/types.js';
 import { resolveAgentTurnScope } from '../services/agent-execution-scope.js';
 import type { PageRootRuntime } from '../routes/pages.js';
@@ -50,7 +51,6 @@ import { SectionsService } from '../services/sections.js';
 // `todo`) are registered once per process, before any project context parses.
 import '../../shared/xml-markup/host-tags.js';
 import { SUPPORTED_LANGUAGES, isSupportedLanguage } from '../../shared/languages.js';
-import { slugify } from '../../shared/slug.js';
 import { PlanService } from '../services/plan.js';
 import { artifactAnchorInjectionSubscriber } from '../services/anchor-injection.js';
 import { plansRouter } from '../routes/plans.js';
@@ -79,9 +79,9 @@ import { FileVersionService } from '../services/file-version.js';
 import {
   ARTIFACT_CHANGED_EVENT,
   ARTIFACT_KIND_OF_ROOT_KIND,
-  artifactKindsFor,
+  artifactKindsInProject,
   type ArtifactRootKind,
-} from '../services/artifact-registry.js';
+} from '../services/chat-artifacts.js';
 import { RawEntityReader } from '../discovery/raw-entity-reader.js';
 import { createDiscoveryCore, findReferencesAll } from '../discovery/index.js';
 import type { DiscoveryCore } from '../discovery/types.js';
@@ -114,12 +114,8 @@ import { kindSelects, PAGES_KIND, SYSTEM_ROOTS, type RegistryRoot, type RootKind
 import { FileVersionCapture } from '../services/file-version-capture.js';
 import { EntityStore } from '../services/entity-store.js';
 import { EntityIndexerService } from '../services/entity-indexer.js';
-import {
-  ReleaseFileStore,
-  toReleaseFileData,
-  type AcceptedShadowColumns,
-  type ReleaseFileData,
-} from '../services/release-store.js';
+import { ReleaseFileStore, type ReleaseFileData } from '../services/release-store.js';
+import { backfillReleaseFiles } from '../services/release-backfill.js';
 import { RecordStore } from '../fs/record-store.js';
 import type { SnapshotData } from '../serialization/types.js';
 import {
@@ -134,8 +130,8 @@ import { createEntityToolsServer, type EntityReadSide } from '../mcp/entity-tool
 import { SkillRegistry, SkillResolver, findSkillsRoots } from '../services/skill-registry.js';
 import { registerProjectRootedSkills, SKILLS_ROOT_KIND } from '../services/project-rooted-skills.js';
 import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
-import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
-import { buildDispatchToolsServer, type DispatchToolsFactory } from '../mcp/dispatch-tools.js';
+import { buildRunToolsServer, type RunToolsFactory, type RunToolsTurn } from '../mcp/run-tools.js';
+import { buildDispatchToolsServer, type DispatchToolsFactory, type DispatchToolsTurn } from '../mcp/dispatch-tools.js';
 import { buildWorkflowToolsServer, type WorkflowToolsFactory } from '../mcp/workflow-tools.js';
 import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.js';
 import { buildImplementationToolsServer, implementationSources, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
@@ -177,7 +173,12 @@ import { buildWorkflowDescriptionToolsServer, type WorkflowDescriptionToolsFacto
 import { workflowsRouter } from '../routes/workflows.js';
 import { workflowTemplatesRouter } from '../routes/workflow-templates.js';
 import { workflowTemplates } from '../workflow-templates/workflow-templates.js';
-import { workflowCandidates, workflowDescriptionSource, type WorkflowCandidateSourceDeps } from '../workflows/workflow-candidates.js';
+import {
+  admitWorkflowDispatch,
+  workflowCandidates,
+  workflowDescriptionSource,
+  type WorkflowCandidateSourceDeps,
+} from '../workflows/workflow-candidates.js';
 import { resolveResumedRunDescription } from '../workflows/run-description.js';
 import { codeSpecProjectsRouter } from '../routes/code-spec-projects.js';
 import { runsRouter } from '../routes/runs.js';
@@ -207,7 +208,8 @@ import {
   workspaceExposedSkillAccess,
   type ExposedSkillPackage,
 } from '../services/project-exposed-skills.js';
-import { listExposedProjectRows, listExposedProjects } from '../services/exposed-projects.js';
+import { listExposedProjectRows } from '../services/exposed-projects.js';
+import { v6MigrationInput } from './config-v6-input.js';
 import { specSkillsRouter } from '../routes/spec-skills.js';
 import { forkWritingStyle } from '../services/style-fork.js';
 import { checkWritingStyleAtStart } from '../services/writing-style-start.js';
@@ -237,6 +239,7 @@ import { abortAllTurns, abortChildTurns } from '../routes/agent-turn.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
 import { writeStarterContent, ProjectNeedsActivationError, settleProjectType } from './bootstrap.js';
 import { BRIEFS, ENTITIES, PAGES, multiRootViolation, userRootsFor } from '../project-types/resolve.js';
+import { SOURCES_SUBJECT, WORKFLOW_SUBJECT } from '../../shared/subjects.js';
 import type { ProjectCapabilities } from '../project-types/capabilities.js';
 import { moduleGatedBinder, moduleMounted } from '../project-types/module-requirements.js';
 import type { WorkspaceRegistry } from './registry.js';
@@ -672,6 +675,7 @@ function nextContextInstance(): number {
 /** 2.1.60 (M01 `dsh8ezbz` step 8): the migrations to text, as a build error names them. */
 const MIGRATION_DB_ONLY_ENTITIES = 'entities held only in the database';
 const MIGRATION_RELEASES_WITHOUT_SLUG = 'releases without a slug';
+const MIGRATION_RELEASES_WITHOUT_FILE = 'releases without a release file';
 const MIGRATION_UNSTAMPED_ENTITIES = 'entity files without createdAt/updatedAt';
 
 export async function buildProjectContext(deps: ProjectContextDeps): Promise<ProjectContext> {
@@ -745,6 +749,9 @@ async function buildInner(
     migrateConfigToV4(cwd, migrateV4);
     // 2.1.117 (M26 `hozcm4w5`): the step `4 → 5` (`implementation.checks` → `commands`).
     migrateConfigToV5(cwd);
+    // 2.2.8 (M77 `m5rt1n64`): the step `5 → 6` (`code.specProjects`, `skill.uses`
+    // → `access`), before the file is validated by the read below.
+    migrateConfigToV6(cwd, v6MigrationInput(projectId, () => registry.getWorkspace(workspace.name)?.projects ?? []));
   }
   const bootConfig = readConfig(cwd);
   // 0.1.96: page roots come from config.roots[] — the file and the defaults
@@ -775,16 +782,21 @@ async function buildInner(
   // the registry (the writing-style check at start included: a project-rooted
   // style ranks first in its chain).
   const projectRootedSkills = registerProjectRootedSkills(skillRegistry, rootRegistry, cwd);
-  // 2.1.9 (M52 `ybbal0vf`, `1v62dbhb`): the `project-exposed` source — this
-  // project's attachments (`skill.uses`) resolved live against the projects of
-  // the workspace exposed as a skill. It keeps no provider context: it asks the
-  // M31 cache (`deps.providerContext`) for one on every read.
+  // 2.1.9 (M52 `ybbal0vf`, `1v62dbhb`): the `project-exposed` source — 2.2.8:
+  // this project's connections (`access` entries whose `skills:read` passes the
+  // access evaluation, keyed by the provider's id) resolved live against the
+  // projects of the workspace exposed as a skill. It keeps no provider context:
+  // it asks the M31 cache (`deps.providerContext`) for one on every read.
   const workspaceProjects = () => registry.getWorkspace(workspace.name)?.projects ?? [];
   // 2.1.167 (M31 `bblc0pf2`): capabilities of another project from its record's type copy, never its context.
   // Built here, before the tool servers, because `reference-tools` (M19, M39) reads `project` through it.
   const crossProjectReader = createCrossProjectReader({
     currentProjectId: projectId,
     currentCapabilities: capabilities,
+    // 2.2.8 (M31 `bblc0pf2`, M77 `v11xnvt3`): step 1 is one access evaluation — the
+    // type's modes toward others (level 1) and the relation read anew per call (level 2).
+    currentOthers: projectTypeResolved.entry.capabilities.others,
+    readAccess: () => readConfig(cwd).access,
     workspaceProjects,
     capabilitiesOfCopy: (copy) => hostProjectTypeRegistry().capabilitiesOfCopy(copy),
     ...(deps.withReleasedContext ? { withReleasedContext: deps.withReleasedContext } : {}),
@@ -798,22 +810,27 @@ async function buildInner(
       return normalizeSkillConfig({});
     }
   };
-  skillRegistry.registerSource(
-    new ProjectExposedSkillSource(
-      projectId,
-      // 2.1.116 (M52 `ybbal0vf`): an attachment needs no confirmation on the machine.
-      workspaceExposedSkillAccess({
-        consumerId: projectId,
-        readOwnSkill: readOwnSkillConfig,
-        readWorkspaceProjects: () => workspaceProjects(),
-        readProvider: async (providerId) => {
-          if (!deps.providerContext) throw new Error('no provider context is reachable from this process');
-          const provider = await deps.providerContext(providerId);
-          return provider.readExposedSkill();
-        },
-      }),
-    ),
-  );
+  // The relation as committed (M52 `ybbal0vf`): an entry appended by a commit
+  // works from the next query, without confirmation or API call.
+  const readOwnAccess = () => {
+    try {
+      return readConfig(cwd).access;
+    } catch {
+      return undefined;
+    }
+  };
+  const exposedSkillAccess = workspaceExposedSkillAccess({
+    consumerId: projectId,
+    readOwnAccess,
+    others: projectTypeResolved.entry.capabilities.others,
+    readWorkspaceProjects: () => workspaceProjects(),
+    readProvider: async (providerId) => {
+      if (!deps.providerContext) throw new Error('no provider context is reachable from this process');
+      const provider = await deps.providerContext(providerId);
+      return provider.readExposedSkill();
+    },
+  });
+  skillRegistry.registerSource(new ProjectExposedSkillSource(projectId, exposedSkillAccess));
   const patchesRootDir = rootRegistry.system('patches').dir;
   const entitiesRootDir = rootRegistry.system('entities').dir;
   const releasesRootDir = rootRegistry.system('releases').dir;
@@ -1102,12 +1119,42 @@ async function buildInner(
       return undefined;
     }
   };
+  /**
+   * W13-11 (criterion 13.3-08, M29 `m29edge1`) — the context build touches the
+   * files of ACTIVE types only. A type switched off keeps its files byte for
+   * byte (the rebuild does not read them, the timestamp backfill does not
+   * rewrite them); the build that reactivates it stamps and indexes them.
+   */
+  const isActiveEntityType = (type: string): boolean => pluginHost.getEntity(type) != null;
   const releasesWithoutSlugPending = (): boolean =>
     db.handle.prepare(`SELECT 1 FROM spec_release WHERE slug IS NULL LIMIT 1`).get() !== undefined;
+  // 0.1.118: the on-disk release-identity store. Constructed here (it touches
+  // nothing on disk) because the pending-migration check below reads it; its
+  // record store and indexer are wired with the rest of the releases triad.
+  const releaseFileStore = new ReleaseFileStore(cwd, releasesRootDir, boundSuppress(w, RELEASES_SOURCE));
+  /**
+   * W13-14 (brief §13.4, M17 `m17reldisk`): a `spec_release` row that has a
+   * slug but no `<slug>.json` in the `releases` root — the release backfill
+   * writes its file, so it is a write into the project still due. A slug the
+   * store refuses as a path is left to the backfill, which reports it failed.
+   */
+  const releasesWithoutFilePending = (): boolean => {
+    const slugs = db.handle
+      .prepare(`SELECT slug FROM spec_release WHERE slug IS NOT NULL`)
+      .all() as Array<{ slug: string }>;
+    return slugs.some(({ slug }) => {
+      try {
+        return !releaseFileStore.exists(slug);
+      } catch {
+        return false;
+      }
+    });
+  };
   /**
    * The migrations to text still due in this project — each one a write into
    * the project directory: entities held only in the database (the DB→text
-   * export), legacy releases without a slug (their files), entity files
+   * export), legacy releases without a slug and releases whose file is
+   * missing (their files), entity files
    * without timestamps (the 0.2.4 backfill). Legacy plan rows are checked at
    * their own cutover above. Empty when none is due.
    */
@@ -1118,7 +1165,8 @@ async function buildInner(
       pending.push(MIGRATION_DB_ONLY_ENTITIES);
     }
     if (releasesWithoutSlugPending()) pending.push(MIGRATION_RELEASES_WITHOUT_SLUG);
-    if (capabilities.has(ENTITIES) && entityTimestampsPending(entityStore)) pending.push(MIGRATION_UNSTAMPED_ENTITIES);
+    if (releasesWithoutFilePending()) pending.push(MIGRATION_RELEASES_WITHOUT_FILE);
+    if (capabilities.has(ENTITIES) && entityTimestampsPending(entityStore, isActiveEntityType)) pending.push(MIGRATION_UNSTAMPED_ENTITIES);
     return pending;
   };
   let entityBootCounts: ReturnType<typeof readEntityBootCounts> | undefined;
@@ -1239,7 +1287,6 @@ async function buildInner(
   // the entities triad above exactly (its own registry root, atomic file store,
   // upsert-by-slug indexer keeping spec_release.id stable — see
   // ReleaseIndexerService's header comment for why it must NOT delete-all).
-  const releaseFileStore = new ReleaseFileStore(cwd, releasesRootDir, boundSuppress(w, RELEASES_SOURCE));
   releaseFileStore.records = new RecordStore({
     registrar: w,
     source: RELEASES_SOURCE,
@@ -1501,7 +1548,8 @@ async function buildInner(
       ws,
       entityStore,
       entities: hasEntities,
-      // 2.1.167 (M43 `r7tzdg5b`): `project` on the read tools, only with `cross-project-read`.
+      // 2.1.167 (M43 `r7tzdg5b`): `project` on the read tools; 2.2.8 (M77 `n9aokqj2`): a turn
+      // keeps it only where presence evaluation declares it (`gateServerByCells`).
       crossProjectReader,
     }),
   );
@@ -1514,7 +1562,7 @@ async function buildInner(
    * `mcp/surface.ts` already read, so one registration reaches the internal turn
    * and the external MCP mount with no edit to either. The gating then falls out
    * of machinery that already exists — all four operations declare
-   * `opClass: 'write'`, so `gateServer` withholds them from `ask` and drops this
+   * `dzialanie: 'write'` (class `write`), so `gateServer` withholds them from `ask` and drops this
    * server once it is left empty, while `brief`'s release-only plugin pool never
    * offers it at all.
    *
@@ -1653,7 +1701,8 @@ async function buildInner(
       tagsService,
       entityStore,
       versionService,
-      // 2.1.167 (M13 `gpp6cy0t`, `pmm7cm4c`): `project` on the six reads, only with `cross-project-read`.
+      // 2.1.167 (M13 `gpp6cy0t`, `pmm7cm4c`): `project` on the six reads; 2.2.8 (M77 `n9aokqj2`):
+      // a turn keeps it only where presence evaluation declares it (`gateServerByCells`).
       crossProjectReader,
     }),
   );
@@ -1728,9 +1777,12 @@ async function buildInner(
       const source = sourceByRootId.get(root.id);
       return source ? [{ source, dir: rootDirAbs(cwd, root), rootId: root.id }] : [];
     });
-  // 2.1.89 (M28 mm4bidri / q0ez9vkq): `detect()` also probes the root of kind
-  // `sources` (present only with `code-root`). 2.1.111 (M28): every gate of
-  // the service is a detected repository, with or without `pages`.
+  // 2.2.8 (M28 `mm4bidri`, `9k88kd4v`): the `sources` and `workflow` branches
+  // of `detect()` are readings of the project's subjects — with the subject
+  // `sources`, `detect()` also probes the roots of kind `sources`; with the
+  // subject `workflow`, the root of kind `workflow` (a Workflow project has no
+  // `pages`). 2.1.111 (M28): every gate of the service is a detected
+  // repository, with or without `pages`.
   const gitService = new GitService(
     cwd,
     pagesKindRootDirs,
@@ -1738,13 +1790,12 @@ async function buildInner(
     ws,
     headChangeOriginMarker(w, () => headChangeMounts),
     {
-      sourceRootDirs: rootRegistry
-        .list()
-        .filter((root) => root.kind === 'sources')
-        .map((root) => rootDirAbs(cwd, root)),
-      // 2.1.129 (M28 `mm4bidri`, `9k88kd4v`): with the `workflow` capability,
-      // `detect()` also probes the root of kind `workflow` (a Workflow project has no `pages`).
-      workflowRootDirs: rootRegistry.byKind('workflow').map((root) => rootDirAbs(cwd, root)),
+      sourceRootDirs: capabilities.has(SOURCES_SUBJECT)
+        ? rootRegistry.byKind('sources').map((root) => rootDirAbs(cwd, root))
+        : [],
+      workflowRootDirs: capabilities.has(WORKFLOW_SUBJECT)
+        ? rootRegistry.byKind('workflow').map((root) => rootDirAbs(cwd, root))
+        : [],
       hasPages,
     },
   );
@@ -1843,12 +1894,14 @@ async function buildInner(
     // further down; the validator reads them at call time.
     originValidator: (origin) => {
       if (!specProjectReads) {
-        throw new SpecProjectReadError(
-          'SPEC_PROJECT_NOT_DECLARED',
-          `spec project '${origin.spec}' is not declared by this project`,
-          'a brief with an origin is created in a Codebase project that declares the specification in code.specProjects',
-          { declaredSpecProjects: [] },
-        );
+        // 2.2.8 (M77 `3wkpfj2n`): a project without the M64 reads has no
+        // `releases:read` toward any specification.
+        throw accessDenied({
+          level: 1,
+          cell: 'releases:read',
+          target: origin.spec,
+          hint: 'a brief with an origin is created in a Codebase project connected to the specification on its #spec-projects card',
+        });
       }
       return validateBriefOrigin(specProjectReads, origin);
     },
@@ -1884,6 +1937,8 @@ async function buildInner(
     ws,
     // 2.1.176 (M10 `85oghrzh`): the carrier value of this project's registry.
     carrierContextType: planCarrierContextType(capabilities),
+    // 2.2.8 (M36 `m36bind01`): `create-thread` pins with this registry's row cells.
+    contextTypes,
   });
 
   /**
@@ -1914,6 +1969,8 @@ async function buildInner(
         writeStarterContent(cwd, effectivePagesDir, projectTypeResolved.entry),
       // 2.1.77 (M57 `rdztxzb8`): the project's set — the active keys of /config.
       capabilities,
+      // 2.2.8 (M77 `m5rt1n64`): an `access` entry keyed by the own id is refused.
+      projectId,
       /**
        * 0.2.77 (M26) + 0.2.113: `/_meta/index-status` is the settings module's, and
        * rides with its router — mounted here, at a LONGER path than `metaRouter`
@@ -2188,7 +2245,9 @@ async function buildInner(
         const release = deps.withReleasedContext;
         return {
           currentProjectId: projectId,
-          readSpecProjects: () => normalizeCodeConfig(readConfig(cwd)).specProjects,
+          // 2.2.8 (M64 `ygpbjnpf`, M77 `n9aokqj2`): the relation, read at every call.
+          readAccess: () => readConfig(cwd).access,
+          typeOthers: projectTypeResolved.entry.capabilities.others,
           workspaceProjects,
           states: () => deps.projectStates?.states() ?? new Map(),
           readyName: (id: string) => deps.projectStates?.readyName(id) ?? null,
@@ -2383,11 +2442,13 @@ async function buildInner(
     : undefined;
   const runTools: RunToolsFactory | undefined = runSources && runRemoteDeps && runReadDeps
     ? {
-        build: (threadId: string) =>
+        // 2.2.8 (M55 `7bo43wak`): the turn hands its call check of `run_remote`'s target parameters.
+        build: (threadId: string, turn?: RunToolsTurn) =>
           buildRunToolsServer({
             deps: runRemoteDeps,
             readDeps: runReadDeps,
             threadId,
+            ...(turn?.admitCall ? { admitCall: turn.admitCall } : {}),
           }),
       }
     : undefined;
@@ -2401,12 +2462,14 @@ async function buildInner(
   let workflowRunsAgentChannel: WorkflowRunsAgentChannel | undefined;
   const dispatchTools: DispatchToolsFactory | undefined = deps.workflowDispatch
     ? {
-        build: (threadId: string, turnPlanMode: boolean) =>
+        build: (threadId: string, turnPlanMode: boolean, turn?: DispatchToolsTurn) =>
           buildDispatchToolsServer({
             projectId,
             threadId,
             // 2.1.199 (M05 `snotvxlk`): the turn's effective plan mode, fixed at its start.
             turnPlanMode,
+            // 2.2.8 (M66 `drq85i8v`): the turn's call check of the target parameters.
+            ...(turn?.admitCall ? { admitCall: turn.admitCall } : {}),
             dispatchIn: (project, call) => crossProjectReader.dispatch(project, call),
             ownRuns: workflowRunsAgentChannel ?? null,
           }),
@@ -2544,8 +2607,17 @@ async function buildInner(
   router.use(
     '/spec-skills',
     specSkillsRouter({
+      // 2.2.8 (M52 `qtq9iusb`, DTO `exposed-project-row`): the rows over this
+      // project's relation — every exposed project of the workspace and every
+      // entry with `skills:read`, unavailable ones included. A project whose
+      // M31 build failed is not ready.
       listExposedProjects: () =>
-        listExposedProjectRows(projectId, readOwnSkillConfig().uses, listExposedProjects(workspaceProjects())),
+        listExposedProjectRows({
+          consumerId: projectId,
+          access: readOwnAccess(),
+          projects: workspaceProjects(),
+          isReady: (id) => deps.projectStates?.states().get(id) !== 'failed',
+        }),
       // 2.1.9 (M52 row 3): `fork_writing_style` over this context's registry and
       // the facade of its root of kind `skills`; `config.writingStyle` untouched.
       forkWritingStyle: (input) =>
@@ -2595,6 +2667,18 @@ async function buildInner(
       nameOf: (ctx) => readPeerConfigSummary(ctx.cwd).name ?? null,
       ...(deps.withReleasedContext ? { withReleasedContext: deps.withReleasedContext } : {}),
       ...(deps.providerContext ? { providerContext: deps.providerContext } : {}),
+      // 2.2.8 (M66 `j50xaclv`, `35o2s4hr`; brief §10.2): the list and a new start
+      // keep only the Workflow projects toward which `workflow:dispatch` passes —
+      // the type's modes toward others and the relation read anew per call.
+      dispatchSource: () => {
+        const access = readOwnAccess();
+        return {
+          id: projectId,
+          capabilities,
+          others: projectTypeResolved.entry.capabilities.others,
+          ...(access ? { access } : {}),
+        };
+      },
     };
   })();
   router.use(
@@ -2613,7 +2697,8 @@ async function buildInner(
       '/code-spec-projects',
       codeSpecProjectsRouter({
         currentProjectId: projectId,
-        readSpecProjects: () => normalizeCodeConfig(readConfig(cwd)).specProjects,
+        // 2.2.8 (M64 `88s95dfu`): the list reads the `access` relation itself.
+        readAccess: () => readConfig(cwd).access,
         workspaceProjects,
         states: () => deps.projectStates?.states() ?? new Map(),
         readyName: (id) => deps.projectStates?.readyName(id) ?? null,
@@ -2654,7 +2739,7 @@ async function buildInner(
   if (workflowRunsRootOfProject !== null && runRemoteDeps) {
     router.use('/runs', runsRouter(runRemoteDeps, mounted('M64') ? runReadDeps : undefined));
   }
-  if (hasBriefs) router.use('/briefs', briefsRouter(briefService, chatService));
+  if (hasBriefs) router.use('/briefs', briefsRouter(briefService, chatService, contextTypes));
   // 2.1.113 (M66 `zr4pu38c`): `/api/workflow-runs` — the module's own router,
   // where the registry holds a root of the `workflow-runs` kind (resolved by kind).
   if (workflowRunsRootOfProject) {
@@ -2685,8 +2770,12 @@ async function buildInner(
       // 2.1.129 (M66 `1rjdg8u6`, `1pt9rpzs`): the description of a Workflow project — its latest
       // release's marker, an explicit marker, or its working tree (a draft run).
       workflowSource: workflowDescriptionSource(workflowSourceDeps),
+      // 2.2.8 (M66 `35o2s4hr`): `403 ACCESS_DENIED` before the registry's availability conditions.
+      admitWorkflowDispatch: (workflowProject) => admitWorkflowDispatch(workflowSourceDeps, workflowProject),
       // 2.1.129 (M66 `vhzwphy5`): the command registry (M68), frozen in `settings.commands` at start.
-      readCommands: () => normalizeCommandsConfig(readConfig(cwd)),
+      // 2.2.8 (brief §1.5): M68 requires the subject `commands` — without it the
+      // project has no command registry, and a run starts with none.
+      readCommands: () => (mounted('M68') ? normalizeCommandsConfig(readConfig(cwd)) : []),
     };
     // 2.1.113 (`get-api-workflow-runs`): the Runs with a workflow input of this project, read in
     // process — the registry and the host's state, never the REST channel; finished ones kept.
@@ -2812,11 +2901,10 @@ async function buildInner(
       }),
     );
   }
-  // 2.1.121 (M36 `z89ez33c`): M36 exists in every type and requires nothing; each
-  // registry entry is gated by its own capability (`ff7ootuy`) — `plan`/`patch`
-  // by `pages`, `brief` by `briefs`. A kind outside the project's set answers
-  // `404 UNKNOWN_ARTIFACT_KIND` like any unregistered kind.
-  const artifactKinds = new Set(artifactKindsFor(capabilities));
+  // 2.2.8 (M36 `ff7ootuy`, `u2lce1e8`): the artifact kinds are the singulars of
+  // the project's subjects with `artifact: yes`. A kind outside that set answers
+  // `404 UNKNOWN_ARTIFACT_KIND` like any unknown kind.
+  const artifactKinds = new Set(artifactKindsInProject(capabilities));
   if (artifactKinds.size > 0) router.use(
     '/artifacts',
     artifactsRouter({
@@ -2825,6 +2913,8 @@ async function buildInner(
       ...(artifactKinds.has('plan') ? { plan: planService } : {}),
       pageVersions,
       chat: chatService,
+      // 2.2.8 (M36 `m36bind01`): a pin's context-type value comes from this registry's row cells.
+      contextTypes,
     }),
   );
   // 2.1.158 (M05 `vazt6j8g`): the project's key from the transitional slot-DB
@@ -3138,7 +3228,7 @@ async function buildInner(
     // file lacked its timestamps, so there is nothing to stamp.
     if (!noProjectWrites && capabilities.has(ENTITIES)) {
       try {
-        const { unwritten } = backfillEntityTimestamps(db.handle, entityStore, cwd, entitiesRootDir);
+        const { unwritten } = backfillEntityTimestamps(db.handle, entityStore, cwd, entitiesRootDir, isActiveEntityType);
         if (unwritten > 0) incompleteMigrations.push(MIGRATION_UNSTAMPED_ENTITIES);
       } catch (err) {
         // Logged here; the files it left unstamped fail this build further down
@@ -3173,60 +3263,31 @@ async function buildInner(
   // After indexAll, so the index is consistent before any listener reads it.
   referencesService.setPluginHost(pluginHost);
 
-  // 0.1.119: Migration C — backfill on-disk release files for pre-slug
-  // spec_release rows (created before 0.1.118 added `<slug>.json` in the `releases` root).
-  // MUST run before releaseIndexer.indexAll() just below, so a backfilled row
-  // is picked up as a normal file-backed release on first rebuild rather than
-  // treated as a DB row with no file. `roots` isn't a spec_release column —
-  // reuse the CURRENT pagesKindRootIds as a best-effort snapshot, there is no
-  // historical source. Per-row try/catch so one bad row can't block the rest
-  // or the release-indexer rebuild that follows.
-  try {
-    const legacyReleases = db.handle
-      .prepare(`SELECT * FROM spec_release WHERE slug IS NULL`)
-      .all() as Array<
-        { id: number; name: string; description: string; created_by: string; created_at: string } & AcceptedShadowColumns
-      >;
-    if (legacyReleases.length > 0) {
-      console.log(`[m29] backfilling ${legacyReleases.length} release(s) DB→disk into ${releasesRootDir} ...`);
-      backupDbBeforeMigration(dbSlotDir);
-      const setSlug = db.handle.prepare(`UPDATE spec_release SET slug = ? WHERE id = ?`);
-      for (const row of legacyReleases) {
-        try {
-          // Two legacy names can slugify to the same string (e.g. differing
-          // only by case/punctuation). Unlike `createRelease()`'s live-path
-          // conflict check (which can reject a user's request outright), a
-          // boot migration must make progress for every row — disambiguate
-          // with a numeric suffix instead of leaving the loser's slug NULL
-          // forever (which the old skip-with-warning behavior did).
-          const baseSlug = slugify(row.name);
-          let slug = baseSlug;
-          let attempt = 1;
-          while (releaseFileStore.exists(slug)) {
-            const existing = releaseFileStore.read(slug);
-            const matches =
-              existing.name === row.name &&
-              existing.description === row.description &&
-              existing.createdAt === row.created_at &&
-              existing.createdBy === row.created_by;
-            if (matches) break; // idempotent re-run of a prior backfill for THIS row
-            attempt++;
-            if (attempt > 50) {
-              throw new Error(`no free slug for '${row.name}' after ${attempt - 1} attempts`);
-            }
-            slug = `${baseSlug}-${attempt}`;
-          }
-          if (!releaseFileStore.exists(slug)) {
-            releaseFileStore.write(slug, toReleaseFileData(row, slug, pagesKindRootIds));
-          }
-          setSlug.run(slug, row.id);
-        } catch (err) {
-          console.error(`[m29] release backfill failed for release id=${row.id}:`, err);
-        }
-      }
+  // W13-14 (brief §13.4; 0.1.119 Migration C before it): every spec_release row
+  // without its `<slug>.json` in the `releases` root — a legacy row without a
+  // slug, or a row whose file is missing — gets its file from the row
+  // (`release-backfill.ts`). MUST run before releaseIndexer.indexAll() just
+  // below, so a backfilled row is picked up as a normal file-backed release.
+  // Idempotent (a later activation changes no file), never overwrites a file
+  // that differs from its row (it warns), never touches `release_id` on
+  // entity_version / file_version. The background build writes nothing into
+  // the project, so it leaves this to the activation.
+  /** Rows the backfill could not handle (logged); an unexpected throw counts as one. */
+  let releaseBackfillFailed = false;
+  if (!noProjectWrites) {
+    try {
+      const report = backfillReleaseFiles({
+        db: db.handle,
+        store: releaseFileStore,
+        pagesKindRootIds,
+        backupDb: () => backupDbBeforeMigration(dbSlotDir),
+      });
+      // Conflicts are not failures: the file exists and is kept on purpose.
+      releaseBackfillFailed = report.failed.length > 0;
+    } catch (err) {
+      releaseBackfillFailed = true;
+      console.error('[release-backfill] boot migration failed:', err);
     }
-  } catch (err) {
-    console.error('[release-backfill] boot migration failed:', err);
   }
   /**
    * 2.1.60 (carried U3 rev-0001): the build with writes leaves no migration to
@@ -3242,9 +3303,17 @@ async function buildInner(
   if (!noProjectWrites) {
     // A release row the backfill above left without a slug — one cheap SELECT.
     if (releasesWithoutSlugPending()) incompleteMigrations.push(MIGRATION_RELEASES_WITHOUT_SLUG);
+    // A slugged row whose file the backfill could not write (its report), or
+    // any row still without its file.
+    if (
+      (releaseBackfillFailed && !incompleteMigrations.includes(MIGRATION_RELEASES_WITHOUT_SLUG)) ||
+      releasesWithoutFilePending()
+    ) {
+      incompleteMigrations.push(MIGRATION_RELEASES_WITHOUT_FILE);
+    }
     // The timestamp backfill never ran (the entity boot broke off before it):
     // only then is its outcome unknown and the store walked to learn it.
-    if (!timestampBackfillRan && capabilities.has(ENTITIES) && entityTimestampsPending(entityStore)) {
+    if (!timestampBackfillRan && capabilities.has(ENTITIES) && entityTimestampsPending(entityStore, isActiveEntityType)) {
       incompleteMigrations.push(MIGRATION_UNSTAMPED_ENTITIES);
     }
     if (incompleteMigrations.length > 0) {
@@ -3438,6 +3507,12 @@ async function buildInner(
       // pool) and other contexts' mounts are untouched. This also closes the
       // pre-0.2.10 gap where `releasesWatcher` was never closed on dispose.
       await w.dispose();
+      // Criterion 13.3-06 (M29 `m29l10001`): the fire-and-forget boot passes
+      // (sidebar rebuild, section/todos/link indexers, baselines) write through
+      // the slot handle too. They settle before `db.close()` below, so no pass
+      // reaches the index db after dispose — once dispose resolves, nothing of
+      // this context touches the file and it (with its -wal/-shm) can be deleted.
+      await Promise.allSettled(bootWork);
       pluginHost.clearMcpFactories();
       // An open MCP connection holds the surface composed from this context
       // until its next request — dropped here, so an idle session does not

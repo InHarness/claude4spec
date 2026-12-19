@@ -5,11 +5,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 /**
- * 2.1.193 (M53 `wraq0g4h`, `d9gykwf8`; M46 `l9e7uepe`) — „Zlecony z: <wątek>”:
+ * 2.1.193 (M53 `wraq0g4h`, `d9gykwf8`; M46 `l9e7uepe`) — "Delegated from: <thread>" (2.2.8, English):
  * the delegator of a delegated thread, read through the detail route of the
  * project it lies in. In this project the caller is a button that opens it in
  * the overlay; in another project a link to a new tab under that project's
- * prefix; a caller that is gone (`404`) reads „wątek usunięty”, without a link.
+ * prefix; a caller that is gone (`404`) reads "deleted thread", without a link.
  */
 const h = vi.hoisted(() => ({
   local: [] as string[],
@@ -97,7 +97,8 @@ describe('DelegatedByLabel', () => {
     const opened: string[] = [];
     const label = await renderLabel('ws/here/caller-1', (id) => opened.push(id));
     expect(h.local).toEqual(['/api/threads/caller-1']);
-    expect(label?.textContent).toBe('Zlecony z: Title of caller-1');
+    expect(label?.textContent).toBe('Delegated from: Title of caller-1');
+    expect(label?.getAttribute('title')).toBe('Delegated from: Title of caller-1');
     expect(label!.querySelector('a')).toBeNull();
     await act(async () => {
       label!.querySelector('button')!.click();
@@ -117,17 +118,18 @@ describe('DelegatedByLabel', () => {
     expect(opened).toEqual([]);
   });
 
-  it('[ac:ac-naglowek-watku-zleconego-ktorego-wola] a caller that is gone (404) reads „wątek usunięty” without a link', async () => {
+  it('[ac:ac-naglowek-watku-zleconego-ktorego-wola] a caller that is gone (404) reads "deleted thread" without a link', async () => {
     h.status['gone-1'] = 404;
     const label = await renderLabel('ws/other/gone-1', () => {});
-    expect(label?.textContent).toBe('Zlecony z: wątek usunięty');
+    expect(label?.textContent).toBe('Delegated from: deleted thread');
+    expect(label?.getAttribute('title')).toBe('Delegated from: deleted thread');
     expect(label!.querySelector('a, button')).toBeNull();
     expect(label!.querySelector('[data-delegated-by-deleted]')).not.toBeNull();
   });
 
   it('[ac:ac-wiersz-listy-watku-z-niepustym-delega] without onOpenThread (the list row) the delegator is plain text, not a link', async () => {
     const label = await renderLabel('ws/other/caller-3');
-    expect(label?.textContent).toBe('Zlecony z: other / Title of caller-3');
+    expect(label?.textContent).toBe('Delegated from: other / Title of caller-3');
     expect(label!.querySelector('a, button')).toBeNull();
   });
 

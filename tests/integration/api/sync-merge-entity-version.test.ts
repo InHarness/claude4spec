@@ -161,7 +161,7 @@ describe('entity changes merged by sync() do not enter entity_version (M17 ry0bx
     await t.runWatchChain(ENTITIES_SOURCE, `gadget/${slug}.json`, 'server');
     expect(
       t.broadcasts.some(
-        (e) => e.kind === 'entity:indexed' && e.type === 'gadget' && e.slug === slug && e.op === 'upsert',
+        (e) => e.kind === 'entity:indexed' && e.type === 'gadget' && e.slug === slug,
       ),
     ).toBe(true);
     const indexed = await request(t.app).get(`${t.baseUrl}/gadgets/${slug}`);

@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseArgs } from '../args.js';
 import { runAsk_cli } from './ask.js';
+import { CliError, codeToExit } from '../errors.js';
+import { writeError } from '../output.js';
 import path from 'node:path';
 import { consultationContextType, projectContextTypeRows } from '../../../server/services/context-types/registry.js';
 import { CODEBASE_PROJECT_TYPE } from '../../../server/project-types/entries.js';
+import { typeItemsOf } from '../../../server/project-types/registry.js';
 import { startConsultationPeer, type ConsultationPeer } from '../../../../tests/helpers/consultation-peer.js';
 
 /**
@@ -117,6 +120,123 @@ describe('c4s ask — --effort / --model without own defaults (2.1.108)', () => 
 });
 
 /**
+ * 2.2.8 (M11 `g24dkd8t`, `c9fiknse`; M77 `3wkpfj2n`) — `ACCESS_DENIED` is a code
+ * of the turn engine: `c4s ask` renders it in the usual stderr envelope
+ * `{ error: { code, message, hint? } }`, with the generic non-zero exit (the
+ * code has no entry in the exit map), and no turn runs.
+ */
+describe('c4s ask — ACCESS_DENIED in the stderr envelope (2.2.8)', () => {
+  const run = (argv: string[]) => runAsk_cli(parseArgs(argv));
+  const CONFIG = { name: 'peer', $schemaVersion: 4, configHash: 'sha256:peer', onboarding: { completed: true } };
+  let turnCalls: number;
+  let stderr: string[];
+  let spies: Array<{ mockRestore: () => void }> = [];
+
+  beforeEach(() => {
+    turnCalls = 0;
+    stderr = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const reply = (status: number, b: unknown) => ({ status, ok: status < 300, json: async () => b });
+        if (String(url).endsWith('/config')) return reply(200, CONFIG);
+        if (String(url).endsWith('/threads')) {
+          return reply(403, {
+            error: {
+              code: 'ACCESS_DENIED',
+              message: 'This project is not connected to project peer for consultations:dispatch.',
+              hint: 'Connect project peer on the #access card of this project\'s settings.',
+            },
+          });
+        }
+        turnCalls += 1;
+        return reply(200, { threadId: 'T1', answer: 'done' });
+      }),
+    );
+    spies = [
+      vi.spyOn(process.stdout, 'write').mockImplementation(() => true),
+      vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: unknown) => {
+        stderr.push(String(chunk));
+        return true;
+      }) as typeof process.stderr.write),
+    ];
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const s of spies) s.mockRestore();
+  });
+
+  it('[section:g24dkd8t] [section:3wkpfj2n] renders ACCESS_DENIED as { error: { code, message, hint } } on stderr, exits non-zero, and runs no turn', async () => {
+    const err = await run(['ask', 'msg', '--server', 'http://localhost:9999', '--project', 'peer']).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(CliError);
+    const cliErr = err as CliError;
+    expect(cliErr.code).toBe('ACCESS_DENIED');
+    expect(turnCalls).toBe(0);
+
+    writeError(cliErr);
+    const envelope = JSON.parse(stderr.join('')) as { error: Record<string, unknown> };
+    expect(envelope).toEqual({
+      error: {
+        code: 'ACCESS_DENIED',
+        message: 'This project is not connected to project peer for consultations:dispatch.',
+        hint: 'Connect project peer on the #access card of this project\'s settings.',
+      },
+    });
+    // No entry in the exit map: the generic non-zero exit.
+    expect(codeToExit('ACCESS_DENIED')).toBe(1);
+  });
+
+  /**
+   * 2.2.8 (M11 `m11askdsc`) — a continuation (`--thread`): `c4s ask` hands the
+   * server's ACCESS_DENIED envelope on unchanged and does nothing after it — it
+   * founds no thread and prints nothing. The deny entry is evaluated by the
+   * caller; the case with a deny entry is covered in c4s-tools.consultation.test.ts.
+   */
+  it('[section:m11askdsc] a continuation (`--thread`) hands the ACCESS_DENIED envelope on unchanged: no thread is founded, nothing on stdout', async () => {
+    const DENIED = {
+      code: 'ACCESS_DENIED',
+      message: 'This project is not connected to project peer for consultations:dispatch.',
+      hint: 'Connect project peer on the #access card of this project\'s settings.',
+    };
+    const requests: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const reply = (status: number, b: unknown) => ({ status, ok: status < 300, json: async () => b });
+        const u = String(url);
+        if (u.endsWith('/config')) return reply(200, CONFIG);
+        requests.push(u.replace(/^https?:\/\/[^/]+/, ''));
+        if (u.endsWith('/threads/T1/ask')) return reply(403, { error: DENIED });
+        return reply(200, { threadId: 'T1', answer: 'done' });
+      }),
+    );
+    const err = await run(['ask', 'msg', '--server', 'http://localhost:9999', '--project', 'peer', '--thread', 'T1']).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(CliError);
+    const cliErr = err as CliError;
+    expect(cliErr.code).toBe('ACCESS_DENIED');
+    expect(cliErr.message).toBe(DENIED.message);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatch(/\/threads\/T1\/ask$/);
+    expect(requests.some((r) => /\/threads$/.test(r))).toBe(false);
+    expect(process.stdout.write).not.toHaveBeenCalled();
+
+    writeError(cliErr);
+    expect(JSON.parse(stderr.join(''))).toEqual({ error: DENIED });
+  });
+
+  it('[section:g24dkd8t] `c4s ask` declares ACCESS_DENIED among its codes', async () => {
+    const { askCommand } = await import('./ask.js');
+    expect(askCommand.errorCodes).toContain('ACCESS_DENIED');
+  });
+});
+
+/**
  * 2.1.88 (M11 `m11dcore`) — `c4s ask` names no value: the peer founds a
  * consultation thread through `POST /api/threads` with `entry: "consultation"`,
  * picks its `Wejście: konsultacja` value and records the origin. A live peer
@@ -214,7 +334,7 @@ describe('c4s ask — a Codebase peer (2.1.89)', () => {
   let stdout: string[];
   let writeSpy: ReturnType<typeof vi.spyOn> | undefined;
   const codebaseRegistry = () =>
-    projectContextTypeRows(new Set(CODEBASE_PROJECT_TYPE.capabilities)).map((r) => r.value);
+    projectContextTypeRows(new Set(typeItemsOf(CODEBASE_PROJECT_TYPE))).map((r) => r.value);
 
   beforeEach(() => {
     turnMock.mockClear();

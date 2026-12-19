@@ -8,6 +8,7 @@ import { runMigrations } from '../db/migrate.js';
 import { ChatService } from '../services/chat.js';
 import { contextTypesFor } from '../services/chat-context.js';
 import { CODEBASE_PROJECT_TYPE, SKILL_PROJECT_TYPE, SPEC_PROJECT_TYPE } from '../project-types/entries.js';
+import { typeItemsOf } from '../project-types/registry.js';
 
 /**
  * 2.1.77 (M46 `qq84x14h`) — `transagent-tools` in a `skill` project, a
@@ -25,9 +26,9 @@ import { CODEBASE_PROJECT_TYPE, SKILL_PROJECT_TYPE, SPEC_PROJECT_TYPE } from '..
  * so the dispatcher has no branch there and every call is refused before
  * anything is founded (the server itself is mounted on no Codebase turn).
  */
-const skillCaps = new Set(SKILL_PROJECT_TYPE.capabilities);
-const specCaps = new Set(SPEC_PROJECT_TYPE.capabilities);
-const codebaseCaps = new Set(CODEBASE_PROJECT_TYPE.capabilities);
+const skillCaps = new Set<string>(typeItemsOf(SKILL_PROJECT_TYPE));
+const specCaps = new Set<string>(typeItemsOf(SPEC_PROJECT_TYPE));
+const codebaseCaps = new Set<string>(typeItemsOf(CODEBASE_PROJECT_TYPE));
 
 describe('transagent-tools in a `skill` project (2.1.77) and a Codebase project (2.1.151)', () => {
   let db: Database.Database;
@@ -165,8 +166,8 @@ describe('transagent-tools in a `skill` project (2.1.77) and a Codebase project 
     // 2.1.193 (M46 `exchr4q9`): the admitted set is the rows of the project registry
     // with `Wejście: zlecenie`, explicitly (`patch`) or through `domyślny`.
     expect(admittedTransagentContextTypes(contextTypesFor(specCaps))).toEqual(['chat', 'patch']);
-    // 2.1.176: the skill registry is `chat` and `pages_reader` only — no `patch` row there.
-    expect(admittedTransagentContextTypes(contextTypesFor(skillCaps))).toEqual(['chat']);
+    // 2.2.8 (brief §1.4, §3.1): the skill type has `patches`, so its registry carries `patch` too.
+    expect(admittedTransagentContextTypes(contextTypesFor(skillCaps))).toEqual(['chat', 'patch']);
     // A code project admits its default value: a delegation from another project lands there.
     expect(admittedTransagentContextTypes(contextTypesFor(codebaseCaps))).toEqual(['codebase_chat']);
     expect(admittedTransagentContextTypes(undefined)).toEqual(['chat', 'patch']);

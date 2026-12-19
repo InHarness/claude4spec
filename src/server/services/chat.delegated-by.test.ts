@@ -118,7 +118,7 @@ describe('openThreadAndRunTurn with a delegation marker (M05 nue74ncb)', () => {
       pendingInputs: new Map(),
       cwd: dir,
       roots: [],
-      capabilities: new Set(['code-root', 'code-write']),
+      capabilities: new Set(['sources', 'commands', 'briefs']),
       contextTypes: ['code_reader', 'brief_implementation'],
     }) as unknown as AgentTurnDeps;
 
@@ -227,6 +227,7 @@ describe('migration of the old delegations onto the marker (076, M05 woc2expg)',
       VERSION,
       '077_chat_dispatch_event',
       '078_chat_thread_delegated_by_repair',
+      '079_chat_thread_listed_at_index_agent_only',
     ]);
 
     const after = db.prepare(`SELECT * FROM chat_thread WHERE id = 'banka'`).get() as Record<string, unknown>;

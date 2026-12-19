@@ -42,12 +42,31 @@ export interface ProjectListItem {
   name?: string;
   /** Display description from `config.json`. Absent when unset or unreadable. */
   description?: string;
+  /**
+   * 2.2.8 (M31 `2y6f9py8`, brief §5.3): the turn's cells toward this project —
+   * literals `subject:action` passing levels 1, 2, 4 and 5 of the access
+   * evaluation (M77 `v11xnvt3`). `[]` = the turn has no connection with the
+   * project. Carried ONLY in the `internal` channel (a turn); REST and the
+   * external MCP channel have no turn and never carry the field.
+   */
+  cells?: string[];
 }
 
 export interface ListProjectsResult {
   /** The workspace served by THIS server instance. */
   workspace: string;
   projects: ProjectListItem[];
+}
+
+/**
+ * 2.2.8 (M31 `2y6f9py8`): the `internal` rendering of `list_projects` — the same
+ * whole workspace, every project carrying `cells`, the turn's cells toward it.
+ */
+export function withTurnCells(
+  result: ListProjectsResult,
+  cellsToward: (projectId: string) => string[],
+): ListProjectsResult {
+  return { ...result, projects: result.projects.map((p) => ({ ...p, cells: cellsToward(p.id) })) };
 }
 
 export function listProjects(workspace: WorkspaceRecord): ListProjectsResult {

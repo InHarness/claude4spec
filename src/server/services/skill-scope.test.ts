@@ -27,15 +27,15 @@ import type { PluginManifest, PluginSkillContribution } from '../../shared/plugi
 
 const host = { listEntities: () => [] } as unknown as ProjectPluginHost;
 
-/** The code capabilities a spec project lacks. */
-const NO_CODE = new Set(['code-root', 'code-write']);
+/** The code subjects a spec project lacks (2.2.8: `code-root` → `sources`; `code-write` gone, brief implementation needs `commands`). */
+const NO_CODE = new Set(['sources', 'commands']);
 
 /** The two project registries every criterion is checked in. */
 const REGISTRIES: Array<{ name: string; values: ChatContextType[] }> = [
-  // 2.1.89: a spec project has every capability but `code-root` (no host type pairs it with `pages`).
-  // 2.1.103: nor `code-write`, which depends on `code-root` and only the Codebase type carries
-  // (M65 `hjyxv7m3`); without it the registry has no `brief_implementation` (M44 `k3gkrn09`).
-  { name: 'spec project (every capability but code-root)', values: contextTypesFor({ has: (c) => !NO_CODE.has(c) }) },
+  // 2.1.89: a spec project has every subject but `sources` (no host type pairs it with `pages`).
+  // 2.1.103: nor `commands`, without which brief implementation (`sources` + `commands` + `briefs`)
+  // is not admitted (M65 `hjyxv7m3`); the registry then has no `brief_implementation` (M44 `k3gkrn09`).
+  { name: 'spec project (every capability but sources and commands)', values: contextTypesFor({ has: (c) => !NO_CODE.has(c) }) },
   { name: 'project without briefs', values: contextTypesFor({ has: (c) => c !== 'briefs' && !NO_CODE.has(c) }) },
 ];
 
@@ -183,10 +183,10 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
     it('[ac:ac-plugin-wnoszacy-contributes-skills-ze] a plugin skill with scope contextual and no contextTypes is an <available_skills> row in every value of the project registry that belongs to the ContextType set of the plugin\'s declared Host API version', () => {
       const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
       // Declared set narrower than the full registry: chat + pages_reader (2.1.151: `brief` is retired, and
-      // its successor `codebase_chat` needs `code-root`, which neither registry has).
+      // its successor `codebase_chat` needs the subject `sources`, which neither registry has).
       fanned(registry, [{ skill: contextual('scoped-by-version'), declaredContextTypes: ['chat', 'pages_reader'] }]);
       const expected: Record<string, ChatContextType[]> = {
-        'spec project (every capability but code-root)': ['chat', 'pages_reader'],
+        'spec project (every capability but sources and commands)': ['chat', 'pages_reader'],
         'project without briefs': ['chat', 'pages_reader'],
       };
       for (const { name, values } of REGISTRIES) {

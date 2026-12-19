@@ -93,7 +93,9 @@ export { runAsk_cli as runAsk };
  * with the shared resolver set): the shared resolver/server set plus
  * `INVALID_ARGS` and `RESUME_CONFIG_LOCKED` — 2.1.88: and the peer's
  * `PROJECT_WITHOUT_CONSULTATION`, eighteen; M05: and the peer's
- * `WORKFLOW_THREAD_NO_TURN` (a `--thread` naming a workflow thread), nineteen.
+ * `WORKFLOW_THREAD_NO_TURN` (a `--thread` naming a workflow thread), nineteen;
+ * 2.2.8 (M11 `g24dkd8t`, M77 `3wkpfj2n`): and `ACCESS_DENIED`, the access
+ * evaluation's refusal of `consultations:dispatch`, twenty.
  */
 export const askCommand: CliCommandContribution = {
   name: 'ask',
@@ -106,6 +108,7 @@ export const askCommand: CliCommandContribution = {
     'RESUME_CONFIG_LOCKED',
     'PROJECT_WITHOUT_CONSULTATION',
     'WORKFLOW_THREAD_NO_TURN',
+    'ACCESS_DENIED',
   ],
   handler: runAsk_cli,
 };

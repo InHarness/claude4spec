@@ -14,9 +14,9 @@ import {
   type SkillSlug,
 } from '../../../server/external-skills/external-skills-service.js';
 import type { CliCommandContribution } from '../registry.js';
-import { PAGES_CAPABILITY } from '../../../server/project-types/capabilities.js';
+import { PAGES_SUBJECT } from '../../../shared/subjects.js';
 
-const PAGES = PAGES_CAPABILITY.name;
+const PAGES = PAGES_SUBJECT;
 
 /**
  * 0.1.104 M22 — writes the on-demand external skills into a CODE repo's

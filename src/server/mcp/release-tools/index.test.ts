@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
+import { operationClassOf } from '../../operations/profiles.js';
 import { createReleaseToolsServer } from './index.js';
 import { resolveEntityView } from '../../services/release-operations.js';
 import { bindProjectPerCall } from '../surface.js';
@@ -1528,7 +1529,7 @@ describe('release-tools — the 2.1.26 spec-operation records of M17', () => {
       },
       {},
     );
-    expect(op.opClass).toBe('write');
+    expect(operationClassOf(op)).toBe('write');
     expect(Object.keys(op.inputSchema)).toEqual(['releaseName']);
     expect(registered.has('release_restore')).toBe(false);
   });

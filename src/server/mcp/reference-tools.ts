@@ -10,7 +10,7 @@ import type { EntityType } from '../../shared/entities.js';
 import type { EntityStore } from '../services/entity-store.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { DiscoveryError, isDiscoveryError, type DiscoveryCore } from '../discovery/index.js';
-import { ProjectAddressingError, type CrossProjectReader } from '../workspace/project-addressing.js';
+import { ProjectAddressingError, type CrossProjectReader, type ReadSubject } from '../workspace/project-addressing.js';
 import {
   GET_PAGE_OUTLINE_RETURN,
   GET_SECTIONS_DESCRIPTION,
@@ -63,11 +63,16 @@ export interface ReferenceToolsDeps {
   entities?: boolean;
   /**
    * 2.1.167 (M43 `r7tzdg5b` rule `project-addressing`, M31 `bblc0pf2`): the
-   * executor the read tools of this project's turns share. The page reads
-   * declare `project` only when it is `enabled` (the project's type has
-   * `cross-project-read`); a `project` other than the current one runs the
-   * read in that project's context, through the admissibility step. Absent ⇒
-   * no `project` anywhere and every read is the current project's.
+   * executor the read tools of this project's turns share. With it the seven
+   * reads carry `project` in their declaration as their records state it; a
+   * `project` other than the current one runs the read in that project's
+   * context, through the admissibility step. 2.2.8 (M77 `n9aokqj2`, brief
+   * §5.1): whether a TURN keeps that `project` is decided by presence
+   * evaluation of the read's cell toward others, when the turn's servers are
+   * assembled (`gateServerByCells`, `operations/profile-gate.ts`): where it is
+   * not declared the turn gets the read without it, and a `project` passed
+   * anyway is refused. Absent ⇒ no `project` anywhere and every read is the
+   * current project's.
    */
   crossProjectReader?: CrossProjectReader;
 }
@@ -121,23 +126,19 @@ export function foreignReadEnvelope(payload: unknown, project: string): unknown 
 export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMcpServer {
   const pluginHost = deps.pluginHost;
   const reader = deps.crossProjectReader;
-  /** `project` is declared only in a project whose type has `cross-project-read`. */
-  const projectShape: { project?: z.ZodOptional<z.ZodString> } =
-    reader?.enabled === true ? { project: z.string().optional().describe(PROJECT_PARAM_DESCRIPTION) } : {};
   /**
-   * The input schema of a read that may take `project`. With `cross-project-read`
-   * the bare shape declares it. Without it the shape has no `project`, and the
-   * SDK would strip an undeclared key from a bare shape before the handler ran —
-   * a `project` passed anyway would silently read the CURRENT project. A LOOSE
-   * object keeps the declaration free of `project` yet lets it reach the
-   * handler, where the admissibility step refuses it (PROJECT_READ_DENIED).
-   * With no reader at all (a builder outside a project context) there is no
-   * step to refuse it, so the bare shape stays.
+   * `project` on the seven reads, as their records declare it, whenever the
+   * server has a reader. 2.2.8 (M43 `r7tzdg5b`, M77 `n9aokqj2`): a turn keeps
+   * it only where presence evaluation of the read's cell toward others passes;
+   * the turn's assembly withdraws it elsewhere and refuses a `project` passed
+   * anyway (`withoutProjectParam`, `operations/addressing.ts`). Never on
+   * `check_consistency` and never on a write.
    */
-  const readSchema = (shape: Record<string, unknown>): Record<string, unknown> =>
-    reader && reader.enabled !== true
-      ? (z.object(shape as z.ZodRawShape).loose() as unknown as Record<string, unknown>)
-      : shape;
+  const projectShape: { project?: z.ZodOptional<z.ZodString> } = reader
+    ? { project: z.string().optional().describe(PROJECT_PARAM_DESCRIPTION) }
+    : {};
+  /** The input of a read under rule `project-addressing`: its own shape plus `project`. */
+  const readSchema = (shape: Record<string, unknown>): Record<string, unknown> => shape;
   /**
    * Runs one page read on the core of the project `project` names: the current
    * project's when absent or equal to it, else the target's own core inside its
@@ -147,14 +148,20 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
    * never expands it. `call` gets the target's id as `foreignProject` on a
    * foreign read, so a core that shapes a continuation (`get_page`) can put
    * `project` into the calls it proposes and leave out the write.
+   *
+   * 2.2.8 (M31 `bblc0pf2`): `subject` is the read's cell toward the target —
+   * `pages:read` for the page reads, `entities:read` for `list_tags` and
+   * `find_references`, which need the target's entities. A read the access
+   * evaluation refuses answers `ACCESS_DENIED` with its details.
    */
   const readPages = async (
     project: unknown,
     call: (core: DiscoveryCore, foreignProject?: string) => Promise<unknown> | unknown,
+    subject: ReadSubject = 'pages',
   ): Promise<unknown> => {
     const named = project === undefined || project === null ? undefined : String(project);
     if (!reader || named === undefined) return call(deps.discovery);
-    return reader.read(named, 'pages', async (target) => {
+    return reader.read(named, subject, async (target) => {
       if (!target.foreign) return call(deps.discovery);
       const core = target.context.specProjectReads?.current?.discovery;
       if (!core) throw new Error(`project '${target.projectId}' exposes no page read core`);
@@ -181,8 +188,8 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
     // discovery error and a domain error come out the same shape — which is what
     // the branch below used to spell twice, differently.
     // 2.1.167 (M31 `bblc0pf2`): a refusal of the project-addressing path keeps
-    // its remedy — `projects` (the ids this tool can read) or `state` (the
-    // release's refusal state) — as `entity-tools` answers it.
+    // its remedy (e.g. `state`, the release's refusal state) — as
+    // `entity-tools` answers it.
     if (err instanceof ProjectAddressingError) {
       return toolError(err.code, err.message, err.hint, err.extra ? { ...err.extra } : undefined);
     }
@@ -294,14 +301,17 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
       try {
         // With a foreign `project` the tags are counted in the TARGET.
         return ok(
-          await readPages(args.project, (core) =>
-            core.listTags({
-              withCounts: args.withCounts === true,
-              minCount: args.minCount as number | undefined,
-              coOccurringWith: args.coOccurringWith as string | undefined,
-              limit: args.limit as number | undefined,
-              offset: args.offset as number | undefined,
-            }),
+          await readPages(
+            args.project,
+            (core) =>
+              core.listTags({
+                withCounts: args.withCounts === true,
+                minCount: args.minCount as number | undefined,
+                coOccurringWith: args.coOccurringWith as string | undefined,
+                limit: args.limit as number | undefined,
+                offset: args.offset as number | undefined,
+              }),
+            'entities',
           ),
         );
       } catch (err) {
@@ -399,18 +409,21 @@ export function createReferenceToolsServer(deps: ReferenceToolsDeps): CapturedMc
         // 2.1.167: with a foreign `project` the root, the type and the swept
         // roots resolve in the TARGET project.
         return ok(
-          await readPages(args.project, (core) =>
-            core.findReferences({
-              target: args.target,
-              type: args.type === undefined ? undefined : String(args.type),
-              slug: args.slug === undefined ? undefined : String(args.slug),
-              anchor: args.anchor === undefined ? undefined : String(args.anchor),
-              rootId: args.rootId === undefined ? undefined : String(args.rootId),
-              path: args.path === undefined ? undefined : String(args.path),
-              includeTagMatches: args.includeTagMatches === true,
-              limit: args.limit as number | undefined,
-              offset: args.offset as number | undefined,
-            } as Parameters<DiscoveryCore['findReferences']>[0]),
+          await readPages(
+            args.project,
+            (core) =>
+              core.findReferences({
+                target: args.target,
+                type: args.type === undefined ? undefined : String(args.type),
+                slug: args.slug === undefined ? undefined : String(args.slug),
+                anchor: args.anchor === undefined ? undefined : String(args.anchor),
+                rootId: args.rootId === undefined ? undefined : String(args.rootId),
+                path: args.path === undefined ? undefined : String(args.path),
+                includeTagMatches: args.includeTagMatches === true,
+                limit: args.limit as number | undefined,
+                offset: args.offset as number | undefined,
+              } as Parameters<DiscoveryCore['findReferences']>[0]),
+            'entities',
           ),
         );
       } catch (err) {

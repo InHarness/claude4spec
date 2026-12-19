@@ -44,6 +44,11 @@ export interface RemoteRunRow {
   resumeId: string | null;
   /** `task.version` — the version of the task shape the row was filled from. */
   taskVersion: number | null;
+  /**
+   * The column `created_at`: the moment of the entry (the dispatch, or the
+   * restoration from the record). The dispatch moment of dto `remote-run-row`
+   * comes from the runId instead (`run-list.ts` `dispatchedAtOf`, M55 `j8svkkoq`).
+   */
   createdAt: string;
 }
 

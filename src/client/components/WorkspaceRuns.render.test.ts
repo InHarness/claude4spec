@@ -545,7 +545,7 @@ describe('/workspace/runs — row labels and actions (2.1.124)', () => {
             kind: 'home',
             lastOpenedProject: null,
             projects: [
-              { id: 'docs', name: 'Docs', cwd: '/w/docs', live: true, projectType: 'codebase', projectTypeName: 'Codebase', capabilities: ['code-root'] },
+              { id: 'docs', name: 'Docs', cwd: '/w/docs', live: true, projectType: 'codebase', projectTypeName: 'Codebase', capabilities: ['sources'] },
             ],
           })
         : base(url),

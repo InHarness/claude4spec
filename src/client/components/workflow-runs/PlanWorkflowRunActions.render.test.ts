@@ -4,7 +4,8 @@
  * the workflow engine's fragment on the plan page: `Run workflow…` (the
  * `workflow-run-place` window with `{ input }`, `input.kind` = `plans`), the
  * badge of the plan's last run of any workflow (local or Remote Run) and
- * `Cancel` beside a Remote Run that is not final.
+ * `Cancel` beside a Remote Run that is not final. 2.2.8 (M66 `9n0avtp1`):
+ * without the subject `plans` all three are gone.
  *
  * The real `PlanWorkflowRunBadges` and `useRunWorkflow` run; the window is
  * answered through the modal event; the fetch stub answers the workflow runs
@@ -23,7 +24,7 @@ import { UI_EVENTS, type ModalRequest, type ModalResult, type ToastRequest } fro
 import type { WorkflowInputRunRow, WorkflowRunListRow, WorkflowRunsListResponse } from '../../../shared/workflow-runs.js';
 import { useChatStore } from '../../state/chat.js';
 import { workspaceNavigation, workspaceRunHref } from '../../lib/workspace-shadows.js';
-import { PlanWorkflowRunBadges, planWorkflowInput } from './PlanWorkflowRunActions.js';
+import { PlanWorkflowRunBadges, planWorkflowInput, useHasPlanWorkflowRuns } from './PlanWorkflowRunActions.js';
 import { pickArtifactRun, runIdOrderedAt, useRunWorkflow } from './RunWorkflowAction.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -34,6 +35,8 @@ let host: HTMLDivElement;
 let root: Root;
 let list: WorkflowRunsListResponse;
 let listReads: number;
+/** The project's capabilities the config route answers; `undefined` = not given (present). */
+let capabilities: string[] | undefined;
 let modals: ModalRequest[];
 let modalAnswer: ModalResult<'workflow-run-place'> | null;
 let toasts: ToastRequest[];
@@ -73,6 +76,7 @@ const runRow = (runId: string, state: string, outcome?: string, path = 'rollout.
 beforeEach(() => {
   list = { data: [], total: 0, runs: [], dirIgnored: false, unignoreLine: '!.claude4spec/workflow-runs/' };
   listReads = 0;
+  capabilities = undefined;
   modals = [];
   modalAnswer = null;
   toasts = [];
@@ -85,6 +89,9 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const u = new URL(String(input), 'http://localhost');
+      if (u.pathname === '/api/projects/app/config') {
+        return json(200, capabilities ? { capabilities, roots: [] } : {});
+      }
       if (/^\/api\/projects\/app\/runs\/[^/]+\/cancel$/.test(u.pathname)) {
         cancels.push({ url: u.pathname, method: init?.method });
         return json(cancelAnswer.status, cancelAnswer.body);
@@ -110,9 +117,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** `Run workflow…` as the plan page wires it: `useRunWorkflow` with the plan's input. */
+/**
+ * `Run workflow…` as the plan page wires it: `useRunWorkflow` with the plan's
+ * input, present only with the subject `plans` (`useHasPlanWorkflowRuns`).
+ */
 function RunWorkflowHarness({ planPath }: { planPath: string }) {
   const { runWorkflow } = useRunWorkflow();
+  if (!useHasPlanWorkflowRuns()) return null;
   return createElement(
     'button',
     { type: 'button', 'data-run-workflow': true, onClick: () => void runWorkflow(planWorkflowInput(planPath)) },
@@ -165,13 +176,17 @@ describe('plan page — `Run workflow…` (M66 k4f5501k)', () => {
     expect(useChatStore.getState().chatOpen).toBe(true);
   });
 
-  it('[section:k4f5501k] a local start invalidates [workflow-runs] and [workspace-workflow-runs] right after the route answers', async () => {
+  it('[section:k4f5501k] a local start invalidates only [workflow-runs] and [workspace-workflow-runs] right after the route answers, not the thread list', async () => {
     modalAnswer = { place: 'local', started: { id: 'rollout', threadId: 'wf-1', state: 'running' } };
     await render();
     const invalidate = vi.spyOn(qc, 'invalidateQueries');
+    const refetch = vi.spyOn(qc, 'refetchQueries');
     await click(host.querySelector('[data-run-workflow]'));
     const keys = invalidate.mock.calls.map(([f]) => (f as { queryKey: unknown[] }).queryKey);
-    expect(keys).toEqual(expect.arrayContaining([['workflow-runs'], ['workspace-workflow-runs']]));
+    expect(keys).toEqual([['workflow-runs'], ['workspace-workflow-runs']]);
+    expect(keys).not.toContainEqual(['threads']);
+    expect(refetch).not.toHaveBeenCalled();
+    expect(useChatStore.getState().chatThreadId).toBe('wf-1');
   });
 });
 
@@ -252,6 +267,33 @@ describe('plan page — the badge of the plan\'s last run and `Cancel` (M66 k4f5
     await render();
     await click(cancelButton());
     expect(toasts).toEqual([expect.objectContaining({ variant: 'error', message: 'the runner host does not answer' })]);
+  });
+});
+
+describe('plan page without the subject `plans` (M66 9n0avtp1)', () => {
+  it('[section:9n0avtp1] no `Run workflow…`, no badge and no `Cancel`, even with a run and a Remote Run that is not final', async () => {
+    capabilities = ['pages', 'entities', 'briefs', 'patches'];
+    list = {
+      ...list,
+      data: [wfRow('rollout', 'waiting', 'wf-1')],
+      runs: [runRow('01jrunnew', 'running')],
+      total: 1,
+    };
+    await render();
+    expect(host.querySelector('[data-run-workflow]')).toBeNull();
+    expect(host.querySelector('[data-plan-workflow-runs]')).toBeNull();
+    expect(localBadge()).toBeNull();
+    expect(remoteBadge()).toBeNull();
+    expect(cancelButton()).toBeNull();
+  });
+
+  it('[section:9n0avtp1] with the subject `plans` the same plan has its action and badge', async () => {
+    capabilities = ['pages', 'plans'];
+    list = { ...list, runs: [runRow('01jrunnew', 'running')] };
+    await render();
+    expect(host.querySelector('[data-run-workflow]')).toBeTruthy();
+    expect(remoteBadge()!.getAttribute('data-plan-run-id')).toBe('01jrunnew');
+    expect(cancelButton()).toBeTruthy();
   });
 });
 

@@ -104,11 +104,14 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
         : { data: undefined },
 }));
 
-const route = vi.hoisted(() => ({ matches: [] as unknown[] }));
+const route = vi.hoisted(() => ({ matches: [] as unknown[], navigated: [] as unknown[] }));
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-router')>()),
   useMatches: () => route.matches,
-  useNavigate: () => () => Promise.resolve(),
+  useNavigate: () => (to: unknown) => {
+    route.navigated.push(to);
+    return Promise.resolve();
+  },
 }));
 
 const api = vi.hoisted(() => ({ calls: [] as Array<{ url: string; init?: RequestInit }>, systemPrompt: 'SYSTEM <prompt/>' }));
@@ -126,23 +129,33 @@ vi.mock('./ChatEditorBridge.js', () => ({
   ChatEditorBridgeProvider: ({ children }: { children: unknown }) => children,
 }));
 // The artifact detail reads behind the bar's label: a title per kind, asked only for the path the bar names.
-const artifacts = vi.hoisted(() => ({ asked: [] as string[] }));
+// 2.2.8 (M36 `m36bind01`): a path in `missing` answers 404, as the detail route does for a moved or deleted file.
+const artifacts = vi.hoisted(() => ({ asked: [] as string[], missing: new Set<string>() }));
+const missingRead = async (key: string) => {
+  if (!artifacts.missing.has(key)) return null;
+  const { ApiError } = await import('../lib/api-core.js');
+  return new ApiError('NOT_FOUND', `${key} not found`, 404);
+};
+const missingErrors = vi.hoisted(() => new Map<string, unknown>());
 vi.mock('../hooks/usePlan.js', () => ({
   usePlan: (p: string | null) => {
     if (p) artifacts.asked.push(`plan:${p}`);
-    return { data: p ? { frontmatter: { title: 'Cleanup auth' } } : undefined, error: null };
+    const error = p ? (missingErrors.get(`plan:${p}`) ?? null) : null;
+    return { data: p && !error ? { frontmatter: { title: 'Cleanup auth' } } : undefined, error };
   },
 }));
 vi.mock('../hooks/useBriefs.js', () => ({
   useBrief: (p: string | null) => {
     if (p) artifacts.asked.push(`brief:${p}`);
-    return { data: p ? { frontmatter: { title: 'Release notes' } } : undefined };
+    const error = p ? (missingErrors.get(`brief:${p}`) ?? null) : null;
+    return { data: p && !error ? { frontmatter: { title: 'Release notes' } } : undefined, error };
   },
 }));
 vi.mock('../hooks/usePatches.js', () => ({
   usePatch: (p: string | null) => {
     if (p) artifacts.asked.push(`patch:${p}`);
-    return { data: p ? { title: 'Drift fix' } : undefined };
+    const error = p ? (missingErrors.get(`patch:${p}`) ?? null) : null;
+    return { data: p && !error ? { title: 'Drift fix' } : undefined, error };
   },
 }));
 // M53 `9fg6yjcp`: the contribution rows of the `Overlay czatu` slot, keyed by thread kind —
@@ -156,6 +169,8 @@ vi.mock('./threadKindContributions.js', async (importOriginal) => {
     ...actual,
     chatListTabContributions: () =>
       actual.chatListTabContributions(listTabs.rows as unknown as Parameters<typeof actual.chatListTabContributions>[0]),
+    chatTabItemScreen: (tab: string) =>
+      actual.chatTabItemScreen(tab, listTabs.rows as unknown as Parameters<typeof actual.chatTabItemScreen>[1]),
     threadKindContribution: (kind: Parameters<typeof actual.threadKindContribution>[0]) =>
       actual.threadKindContribution(kind, kinds.rows as unknown as Parameters<typeof actual.threadKindContribution>[1]),
   };
@@ -174,6 +189,8 @@ import { NARROW_OVERLAY_Z, NARROW_WINDOW_QUERY } from '../hooks/useNarrowWindow.
 import { CHAT_EDGE_WIDTH } from '../components/ChatEdgeAffordance.js';
 import { TYPE_RAIL_WIDTH } from '../components/workspace/TypeRail.js';
 import { contextTypeShellRowsFor } from '../../server/services/chat-context.js';
+import { encodeBriefPath } from '../lib/briefs-api.js';
+import { encodePatchPath } from '../lib/patches-api.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -305,11 +322,13 @@ beforeEach(() => {
   kinds.rows = [];
   listTabs.rows = [];
   route.matches = [];
+  route.navigated = [];
   api.calls = [];
   useChatStore.setState({
     chatOpen: true,
     chatScreen: 'thread',
     chatListTab: 'conversations',
+    chatTabItem: null,
     chatThreadId: 't1',
     annotations: [],
     model: null,
@@ -368,7 +387,10 @@ describe('thread list screen', () => {
     d.setHours(hour, 0, 0, 0);
     return d.toISOString();
   };
-  const groupHeaders = () => [...host.querySelectorAll('[data-thread-group-header]')].map((h) => h.textContent);
+  const rowsOrder = () => [...host.querySelectorAll('[data-thread-row]')].map((r) => r.getAttribute('data-thread-row'));
+  const groupRows = (key: string) =>
+    [...host.querySelectorAll(`[data-thread-artifact-group="${key}"] [data-thread-row]`)].map((r) => r.getAttribute('data-thread-row'));
+  const groupHeader = (key: string) => host.querySelector(`[data-thread-artifact-group="${key}"] [data-thread-artifact-header]`);
 
   it('[ac:ac-overlay-czatu-pokazuje-ekran-listy-wa] the list screen fills the overlay, with "New conversation" in its header, and no thread composition under it', async () => {
     useChatStore.setState({ chatScreen: 'list' });
@@ -415,6 +437,87 @@ describe('thread list screen', () => {
     expect(byTitle('New conversation')).not.toBeNull();
   });
 
+  /** A contributed tab with an item screen: its body opens items by `openTabItem`. */
+  const contributeTabWithItems = (over: Record<string, unknown> = {}) => {
+    listTabs.rows = [
+      {
+        id: 'workflow-runs',
+        label: 'Workflow runs',
+        Body: () =>
+          createElement(
+            'button',
+            { 'data-fake-open-item': '', onClick: () => useChatStore.getState().openTabItem('workflow-runs', 'run-7') },
+            'open run-7',
+          ),
+        ItemScreen: {
+          Body: ({ itemKey, onMissing }: { itemKey: string; onMissing(): void }) =>
+            itemKey === 'gone'
+              ? createElement('button', { 'data-fake-item-missing': '', onClick: onMissing }, 'missing')
+              : createElement('div', { 'data-fake-item-body': itemKey }, `Run ${itemKey}`),
+          title: (key: string) => `Run ${key}`,
+        },
+        ...over,
+      },
+    ];
+  };
+
+  it('[section:oder1nd8] a contributed tab opens its item screen: a shell header with a back arrow and the title, the module\'s body under it; the arrow returns to the same tab', async () => {
+    contributeTabWithItems();
+    useChatStore.setState({ chatScreen: 'list', chatListTab: 'workflow-runs' });
+    render();
+    await click(host.querySelector('[data-fake-open-item]'));
+    expect(useChatStore.getState().chatScreen).toBe('tab-item');
+    expect(useChatStore.getState().chatTabItem).toEqual({ tab: 'workflow-runs', key: 'run-7' });
+    expect(useChatStore.getState().chatListTab).toBe('workflow-runs');
+    const screen = host.querySelector('[data-chat-tab-item-screen="workflow-runs"]');
+    expect(screen).not.toBeNull();
+    expect(host.querySelector('[data-thread-list-screen]')).toBeNull();
+    expect(host.querySelector('[data-composer]')).toBeNull();
+    expect(host.querySelector('[data-chat-tab-item-title]')?.textContent).toBe('Run run-7');
+    expect(host.querySelector('[data-chat-tab-item-body] [data-fake-item-body="run-7"]')).not.toBeNull();
+    expect(byTitle('Close chat')).not.toBeNull();
+
+    await click(byTitle('Back to Workflow runs'));
+    expect(useChatStore.getState().chatScreen).toBe('list');
+    expect(useChatStore.getState().chatTabItem).toBeNull();
+    expect(useChatStore.getState().chatListTab).toBe('workflow-runs');
+    expect(host.querySelector('[data-chat-list-tab="workflow-runs"]')!.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('[section:dw2o8n3x] a thread opened from a contributed tab keeps the tab; its back arrow opens the list on that tab', async () => {
+    contributeTabWithItems();
+    useChatStore.setState({ chatScreen: 'list', chatListTab: 'workflow-runs' });
+    render();
+    act(() => useChatStore.getState().setChatThreadId('t1'));
+    expect(useChatStore.getState().chatListTab).toBe('workflow-runs');
+    await click(byTitle('Back to thread list'));
+    expect(useChatStore.getState().chatScreen).toBe('list');
+    expect(host.querySelector('[data-chat-list-tab="workflow-runs"]')!.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('[section:m7finw6e] a tab-item screen whose tab contributes no item screen (e.g. after F5) falls back to the list', () => {
+    useChatStore.setState({ chatScreen: 'tab-item', chatListTab: 'workflow-runs', chatTabItem: { tab: 'gone-tab', key: 'x' } });
+    render();
+    expect(useChatStore.getState().chatScreen).toBe('list');
+    expect(useChatStore.getState().chatTabItem).toBeNull();
+    expect(host.querySelector('[data-thread-list-screen]')).not.toBeNull();
+
+    // A contributed tab without an item screen falls back too.
+    contributeTabWithItems({ ItemScreen: undefined });
+    useChatStore.setState({ chatScreen: 'tab-item', chatTabItem: { tab: 'workflow-runs', key: 'run-7' } });
+    rerender();
+    expect(useChatStore.getState().chatScreen).toBe('list');
+  });
+
+  it('[section:m7finw6e] an item the tab\'s body reports unknown falls back to the list on the same tab', async () => {
+    contributeTabWithItems();
+    useChatStore.setState({ chatScreen: 'tab-item', chatListTab: 'workflow-runs', chatTabItem: { tab: 'workflow-runs', key: 'gone' } });
+    render();
+    await click(host.querySelector('[data-fake-item-missing]'));
+    expect(useChatStore.getState().chatScreen).toBe('list');
+    expect(useChatStore.getState().chatListTab).toBe('workflow-runs');
+  });
+
   it('[section:dw2o8n3x] without a contributed list tab the list header has no switcher', () => {
     useChatStore.setState({ chatScreen: 'list' });
     render();
@@ -452,26 +555,27 @@ describe('thread list screen', () => {
     expect(host.textContent).toContain('First thread');
   });
 
-  it('[ac:ac-wiersze-listy-watkow-sa-pogrupowane-p] rows stand under date headers of their listedAt: Today, Yesterday, Previous 7 days, Previous 30 days, then the month', () => {
+  it('[section:oyurq3w7] rows stand by listedAt descending, not updatedAt, with no date headers', () => {
     useChatStore.setState({ chatScreen: 'list' });
     const old = new Date(new Date().getFullYear() - 1, 2, 15, 12).toISOString();
-    // `updatedAt` points elsewhere on purpose: the groups follow `listedAt` only.
+    // `updatedAt` points elsewhere on purpose: the order follows `listedAt` only.
     const touched = isoDaysAgo(0);
     threads.value = threadList([
-      thread({ id: 'a', title: 'today', listedAt: isoDaysAgo(0), updatedAt: old }),
-      thread({ id: 'b', title: 'yesterday', listedAt: isoDaysAgo(1), updatedAt: touched }),
       thread({ id: 'c', title: 'this week', listedAt: isoDaysAgo(4), updatedAt: touched }),
-      thread({ id: 'd', title: 'this month', listedAt: isoDaysAgo(20), updatedAt: touched }),
+      thread({ id: 'a', title: 'today', listedAt: isoDaysAgo(0), updatedAt: old }),
       thread({ id: 'e', title: 'last year', listedAt: old, updatedAt: touched }),
+      thread({ id: 'b', title: 'yesterday', listedAt: isoDaysAgo(1), updatedAt: touched }),
     ]);
     render();
-    expect(groupHeaders()).toEqual(['Today', 'Yesterday', 'Previous 7 days', 'Previous 30 days', `March ${new Date().getFullYear() - 1}`]);
-    expect(host.querySelector('[data-thread-group="Yesterday"] [data-thread-row="b"]')).not.toBeNull();
+    expect(rowsOrder()).toEqual(['a', 'b', 'c', 'e']);
+    for (const label of ['Today', 'Yesterday', 'Previous 7 days', 'Previous 30 days', 'March']) {
+      expect(host.querySelector('[data-thread-list]')!.textContent).not.toContain(label);
+    }
+    expect(host.querySelector('[data-thread-group]')).toBeNull();
   });
 
-  it('[ac:ac-wiersz-watku-w-ktorym-trwa-tura-zosta] a working thread keeps its row and date group while the agent writes messages', () => {
+  it('[section:oyurq3w7] a working thread keeps its place while the agent writes messages', () => {
     useChatStore.setState({ chatScreen: 'list' });
-    const rowsOrder = () => [...host.querySelectorAll('[data-thread-row]')].map((r) => r.getAttribute('data-thread-row'));
     const a = thread({ id: 'a', title: 'newer', listedAt: isoDaysAgo(0, 14) });
     const live = thread({ id: 'live', title: 'working', isLive: true, listedAt: isoDaysAgo(1, 10), updatedAt: isoDaysAgo(1, 10) });
     threads.value = threadList([a, live]);
@@ -481,10 +585,9 @@ describe('thread list screen', () => {
     threads.value = threadList([a, { ...live, updatedAt: new Date().toISOString(), messageCount: 9 }]);
     rerender();
     expect(rowsOrder()).toEqual(['a', 'live']);
-    expect(host.querySelector('[data-thread-group="Yesterday"] [data-thread-row="live"]')).not.toBeNull();
   });
 
-  it('[ac:ac-dwa-watki-jednego-planu-w-tej-samej-g] two threads of one plan in a date group stand indented under a sub-header with the plan file name and the count', () => {
+  it('[section:pqxmtss0] threads of one plan stand on a muted rail under a sub-header with the kind, the file name and the count', () => {
     useChatStore.setState({ chatScreen: 'list' });
     threads.value = threadList([
       thread({ id: 'p1', title: 'plan one', listedAt: isoDaysAgo(0, 14), planPath: 'dir/my-plan.md' }),
@@ -492,17 +595,39 @@ describe('thread list screen', () => {
       thread({ id: 'p2', title: 'plan two', listedAt: isoDaysAgo(0, 12), planPath: 'dir/my-plan.md' }),
     ]);
     render();
-    const group = host.querySelector('[data-thread-artifact-group="plan:dir/my-plan.md"]')!;
-    expect(group).not.toBeNull();
-    const header = group.querySelector('[data-thread-artifact-header]')!.textContent ?? '';
-    expect(header).toContain('Plan');
-    expect(header).toContain('my-plan.md');
-    expect(header).toContain('2');
-    expect([...group.querySelectorAll('[data-thread-row]')].map((r) => r.getAttribute('data-thread-row'))).toEqual(['p1', 'p2']);
-    expect(host.querySelectorAll('[data-thread-artifact-header]')).toHaveLength(1);
+    const header = groupHeader('plan:dir/my-plan.md')!;
+    expect(header.textContent).toContain('Plan');
+    expect(header.textContent).toContain('my-plan.md');
+    expect(header.querySelector('[data-thread-group-count]')!.textContent).toBe('2');
+    expect(groupRows('plan:dir/my-plan.md')).toEqual(['p1', 'p2']);
+    const rail = host.querySelector('[data-thread-artifact-group="plan:dir/my-plan.md"] [data-thread-group-rail]') as HTMLElement;
+    expect(rail).not.toBeNull();
+    expect(rail.style.borderLeft).toContain('var(--c-hair)');
+    expect(rail.querySelector('[data-thread-row="p1"]')).not.toBeNull();
+    // A row in its own artifact's group does not repeat the file name.
+    expect(host.querySelector('[data-thread-row="p1"] [data-thread-row-plan-path]')).toBeNull();
   });
 
-  it('[ac:ac-podnaglowek-grupy-artefaktu-stoi-w-mi] the artifact sub-header stands at the place of the group\'s newest thread', () => {
+  it('[section:afokek5k] a single thread of an artifact has its group too; rows without an artifact stand in "No plan" with the label and the count only', async () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([
+      thread({ id: 'p1', title: 'solo plan', listedAt: isoDaysAgo(0, 14), planPath: 'dir/solo.md' }),
+      thread({ id: 'x', title: 'loose one', listedAt: isoDaysAgo(0, 13) }),
+      thread({ id: 'y', title: 'loose two', listedAt: isoDaysAgo(0, 12) }),
+    ]);
+    render();
+    expect(groupRows('plan:dir/solo.md')).toEqual(['p1']);
+    expect(groupHeader('plan:dir/solo.md')!.querySelector('[data-thread-group-count]')!.textContent).toBe('1');
+    const none = groupHeader('none')!;
+    expect(none.textContent).toBe('No plan2');
+    expect(none.tagName).not.toBe('BUTTON');
+    expect(host.querySelector('[data-thread-artifact-group="none"] [data-thread-group-rail]')).toBeNull();
+    expect(groupRows('none')).toEqual(['x', 'y']);
+    await click(none);
+    expect(route.navigated).toEqual([]);
+  });
+
+  it('[section:q0yssmvc] a group stands at the place of its newest thread, and a group never collapses', async () => {
     useChatStore.setState({ chatScreen: 'list' });
     threads.value = threadList([
       thread({ id: 'x', title: 'first', listedAt: isoDaysAgo(0, 15) }),
@@ -511,25 +636,37 @@ describe('thread list screen', () => {
       thread({ id: 'b2', title: 'brief two', listedAt: isoDaysAgo(0, 12), briefPath: 'b/brief.md' }),
     ]);
     render();
-    const order = [...host.querySelectorAll('[data-thread-row], [data-thread-artifact-header]')].map(
-      (el) => el.getAttribute('data-thread-row') ?? 'header',
+    const order = [...host.querySelectorAll('[data-thread-row], [data-thread-artifact-group]')].map(
+      (el) => el.getAttribute('data-thread-row') ?? el.getAttribute('data-thread-artifact-group'),
     );
-    expect(order).toEqual(['x', 'header', 'b1', 'b2', 'y']);
+    expect(order).toEqual(['none', 'x', 'y', 'brief:b/brief.md', 'b1', 'b2']);
+    await click(groupHeader('brief:b/brief.md'));
+    expect(groupRows('brief:b/brief.md')).toEqual(['b1', 'b2']);
   });
 
-  it('[ac:ac-watek-ktory-jako-jedyny-w-grupie-dat] a thread that alone points at its artifact in the date group is a plain row with the file name', () => {
+  it('[section:pqxmtss0] a click on a sub-header opens the plan, brief or patch screen and keeps the overlay open', async () => {
     useChatStore.setState({ chatScreen: 'list' });
     threads.value = threadList([
-      thread({ id: 'p1', title: 'today plan', listedAt: isoDaysAgo(0), planPath: 'dir/solo.md' }),
-      thread({ id: 'p2', title: 'yesterday plan', listedAt: isoDaysAgo(1), planPath: 'dir/solo.md' }),
+      thread({ id: 'p', listedAt: isoDaysAgo(0, 14), planPath: 'dir/gone-plan.md' }),
+      thread({ id: 'b', listedAt: isoDaysAgo(0, 13), briefPath: 'briefs/b.md' }),
+      thread({ id: 'd', listedAt: isoDaysAgo(0, 12), patchPath: 'patches/x.md' }),
     ]);
     render();
-    expect(host.querySelector('[data-thread-artifact-header]')).toBeNull();
-    const row = host.querySelector('[data-thread-group="Today"] [data-thread-row="p1"]')!;
-    expect(row.querySelector('[data-thread-row-plan-path]')!.textContent).toBe('solo.md');
+    await click(groupHeader('plan:dir/gone-plan.md'));
+    await click(groupHeader('brief:briefs/b.md'));
+    await click(groupHeader('patch:patches/x.md'));
+    // A plan deleted from disk still opens the plan screen, which shows `plan-not-found`.
+    expect(route.navigated).toEqual([
+      { to: '/plans/$planPath', params: { planPath: 'dir/gone-plan.md' } },
+      { to: '/briefs/$path', params: { path: encodeBriefPath('briefs/b.md') } },
+      { to: '/patches/$path', params: { path: encodePatchPath('patches/x.md') } },
+    ]);
+    expect(useChatStore.getState().chatOpen).toBe(true);
+    expect(useChatStore.getState().chatScreen).toBe('list');
+    expect(host.querySelector('[data-thread-list-screen]')).not.toBeNull();
   });
 
-  it('[ac:ac-watek-z-briefem-i-przylaczonym-planem] a thread with a brief and an attached plan joins the brief group', () => {
+  it('[section:afokek5k] a thread with a brief and an attached plan joins the brief group', () => {
     useChatStore.setState({ chatScreen: 'list' });
     threads.value = threadList([
       thread({ id: 'a', listedAt: isoDaysAgo(0, 14), briefPath: 'b.md', planPath: 'p.md' }),
@@ -537,11 +674,57 @@ describe('thread list screen', () => {
       thread({ id: 'c', listedAt: isoDaysAgo(0, 12), planPath: 'p.md' }),
     ]);
     render();
-    expect(host.querySelector('[data-thread-artifact-group="brief:b.md"] [data-thread-row="a"]')).not.toBeNull();
-    expect(host.querySelector('[data-thread-artifact-group="plan:p.md"]')).toBeNull();
+    expect(groupRows('brief:b.md')).toEqual(['a', 'b']);
+    expect(groupRows('plan:p.md')).toEqual(['c']);
   });
 
-  it('[ac:ac-wiersz-doladowanej-strony-nalezacy-do] a row of a loaded page joins the artifact group of an earlier page, under one sub-header', () => {
+  it('[section:5i204gx8] a delegated row stands under its caller, one level deeper with a connector, in the caller group, and the count includes it', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    threads.value = threadList([
+      thread({ id: 'del', title: 'Delegated', listedAt: isoDaysAgo(0, 15), delegatedBy: 'ws/proj/caller', patchPath: 'patches/other.md' }),
+      thread({ id: 'x', title: 'plan sibling', listedAt: isoDaysAgo(0, 14), planPath: 'p.md' }),
+      thread({ id: 'caller', title: 'Caller', listedAt: isoDaysAgo(0, 10), planPath: 'p.md' }),
+    ]);
+    render();
+    // The family stands at the place of its newest member, the delegated row.
+    expect(groupRows('plan:p.md')).toEqual(['caller', 'del', 'x']);
+    expect(host.querySelector('[data-thread-artifact-group="patch:patches/other.md"]')).toBeNull();
+    expect(groupHeader('plan:p.md')!.querySelector('[data-thread-group-count]')!.textContent).toBe('3');
+    const family = host.querySelector('[data-thread-family="caller"]')!;
+    const nested = family.querySelector('[data-thread-family-nested] [data-thread-row="del"]')!;
+    expect(nested).not.toBeNull();
+    expect(nested.hasAttribute('data-thread-row-nested')).toBe(true);
+    expect(family.querySelector('[data-thread-connector]')).not.toBeNull();
+    expect(host.querySelector('[data-thread-row="caller"]')!.hasAttribute('data-thread-row-nested')).toBe(false);
+    // Under its caller the row does not name the delegator; its foreign artifact shows muted.
+    expect(nested.querySelector('[data-delegated-by]')).toBeNull();
+    const path = nested.querySelector('[data-thread-row-patch-path]') as HTMLElement;
+    expect(path.textContent).toBe('other.md');
+    expect(path.style.color).toBe('var(--c-muted)');
+  });
+
+  it('[section:5i204gx8] a delegated row whose caller is not on the list is top-level in its own group, with the delegator label; a caller from a loaded page takes it under it', () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    const page1 = [
+      thread({ id: 'a', listedAt: isoDaysAgo(0, 15) }),
+      thread({ id: 'del', listedAt: isoDaysAgo(0, 14), delegatedBy: 'ws/proj/caller', patchPath: 'patches/x.md' }),
+    ];
+    threads.value = threadList(page1);
+    render();
+    expect(groupRows('patch:patches/x.md')).toEqual(['del']);
+    const top = host.querySelector('[data-thread-row="del"]')!;
+    expect(top.hasAttribute('data-thread-row-nested')).toBe(false);
+    expect(top.querySelector('[data-delegated-by="ws/proj/caller"]')).not.toBeNull();
+    expect(top.querySelector('[data-thread-row-patch-path]')).toBeNull();
+
+    threads.value = threadList([...page1, thread({ id: 'caller', listedAt: isoDaysAgo(0, 2) })]);
+    rerender();
+    expect(host.querySelector('[data-thread-artifact-group="patch:patches/x.md"]')).toBeNull();
+    expect(groupRows('none')).toEqual(['a', 'caller', 'del']);
+    expect(host.querySelector('[data-thread-family="caller"] [data-thread-row="del"]')!.hasAttribute('data-thread-row-nested')).toBe(true);
+  });
+
+  it('[section:xic0vonb] a row of a loaded page joins the artifact group of an earlier page, under one sub-header', () => {
     useChatStore.setState({ chatScreen: 'list' });
     const page1 = [
       thread({ id: 'a', listedAt: isoDaysAgo(0, 15), patchPath: 'patches/fix.md' }),
@@ -553,9 +736,8 @@ describe('thread list screen', () => {
     threads.value = threadList([...page1, ...page2]);
     rerender();
     expect(host.querySelectorAll('[data-thread-artifact-header]')).toHaveLength(1);
-    const group = host.querySelector('[data-thread-artifact-group="patch:patches/fix.md"]')!;
-    expect([...group.querySelectorAll('[data-thread-row]')].map((r) => r.getAttribute('data-thread-row'))).toEqual(['a', 'b', 'c']);
-    expect(group.querySelector('[data-thread-artifact-header]')!.textContent).toContain('3');
+    expect(groupRows('patch:patches/fix.md')).toEqual(['a', 'b', 'c']);
+    expect(groupHeader('patch:patches/fix.md')!.querySelector('[data-thread-group-count]')!.textContent).toBe('3');
   });
 
   it('[section:rnubecji] a row shows the time of its listedAt, read as UTC: a fresh thread is "just now" in TZ=Europe/Warsaw', () => {
@@ -581,17 +763,18 @@ describe('thread list screen', () => {
     }
   });
 
-  it('[ac:ac-grupa-dat-rozciagnieta-na-dwie-dolado] a date group stretched over two loaded pages has one header', () => {
+  it('[section:q0yssmvc] the "No plan" group stretched over two loaded pages has one sub-header', () => {
     useChatStore.setState({ chatScreen: 'list' });
     const page1 = Array.from({ length: 20 }, (_, i) => thread({ id: `p1-${i}`, title: `p1 ${i}`, listedAt: isoDaysAgo(0, 20) }));
     const page2 = Array.from({ length: 3 }, (_, i) => thread({ id: `p2-${i}`, title: `p2 ${i}`, listedAt: isoDaysAgo(0, 1) }));
     threads.value = threadList(page1);
     render();
-    expect(groupHeaders()).toEqual(['Today']);
+    expect(host.querySelectorAll('[data-thread-artifact-header]')).toHaveLength(1);
     threads.value = threadList([...page1, ...page2]);
     rerender();
-    expect(groupHeaders()).toEqual(['Today']);
-    expect(host.querySelectorAll('[data-thread-group="Today"] [data-thread-row]')).toHaveLength(23);
+    expect(host.querySelectorAll('[data-thread-artifact-header]')).toHaveLength(1);
+    expect(groupRows('none')).toHaveLength(23);
+    expect(groupHeader('none')!.querySelector('[data-thread-group-count]')!.textContent).toBe('23');
   });
 
   it('[section:2xghiewo] scrolling to the bottom of the list pulls the next page', () => {
@@ -638,20 +821,31 @@ describe('thread list screen', () => {
     expect(row('t1').querySelector('[data-thread-row-plan]')).toBeNull();
   });
 
-  it('[ac:ac-wiersz-watku-z-przypietym-planem-poka] a row of a thread with an attached plan shows the plan file name', () => {
+  it('[section:d9gykwf8] a row with an attached plan shows the plan file name only outside the plan group', () => {
     useChatStore.setState({ chatScreen: 'list' });
-    threads.value = threadList([thread(), thread({ id: 'p', title: 'With plan', planPath: 'feature/new-list.md' })]);
+    threads.value = threadList([
+      thread({ id: 't1', listedAt: isoDaysAgo(0, 10) }),
+      thread({ id: 'p', title: 'With plan', listedAt: isoDaysAgo(0, 12), planPath: 'feature/new-list.md' }),
+      thread({ id: 'dp', title: 'Delegated with plan', listedAt: isoDaysAgo(0, 11), planPath: 'feature/new-list.md', delegatedBy: 'ws/proj/t1' }),
+    ]);
     render();
-    expect(row('p').querySelector('[data-thread-row-plan-path]')?.textContent).toBe('new-list.md');
+    expect(row('p').querySelector('[data-thread-row-plan-path]')).toBeNull();
+    expect(row('dp').querySelector('[data-thread-row-plan-path]')?.textContent).toBe('new-list.md');
     expect(row('t1').querySelector('[data-thread-row-plan-path]')).toBeNull();
   });
 
-  it('[section:2xghiewo] a row of a thread with a pinned brief shows the brief file name, muted like the plan', () => {
+  it('[section:d9gykwf8] a row with a pinned brief shows the brief file name, muted, only outside the brief group', () => {
     useChatStore.setState({ chatScreen: 'list' });
-    threads.value = threadList([thread(), thread({ id: 'b', title: 'With brief', contextType: 'codebase_chat', briefPath: 'v1-to-v2.md' })]);
+    threads.value = threadList([
+      thread({ id: 't1', listedAt: isoDaysAgo(0, 10) }),
+      thread({ id: 'b', title: 'With brief', listedAt: isoDaysAgo(0, 12), contextType: 'codebase_chat', briefPath: 'v1-to-v2.md' }),
+      thread({ id: 'db', listedAt: isoDaysAgo(0, 11), contextType: 'codebase_chat', briefPath: 'v1-to-v2.md', delegatedBy: 'ws/proj/t1' }),
+    ]);
     render();
-    expect(row('b').querySelector('[data-thread-row-brief-path]')?.textContent).toBe('v1-to-v2.md');
-    expect(row('t1').querySelector('[data-thread-row-brief-path]')).toBeNull();
+    expect(row('b').querySelector('[data-thread-row-brief-path]')).toBeNull();
+    const name = row('db').querySelector('[data-thread-row-brief-path]') as HTMLElement;
+    expect(name.textContent).toBe('v1-to-v2.md');
+    expect(name.style.color).toBe('var(--c-muted)');
   });
 
   /** The status icons of a row — exactly one, standing first, before the title. */
@@ -663,12 +857,27 @@ describe('thread list screen', () => {
     return icons[0]!;
   };
 
-  it('[ac:ac-wiersz-watku-patcha-pokazuje-nazwe-pl] a row of a patch thread shows the patch file name', () => {
+  it('[section:d9gykwf8] a row of a patch thread shows the patch file name only outside the patch group', () => {
     useChatStore.setState({ chatScreen: 'list' });
-    threads.value = threadList([thread(), thread({ id: 'd', title: 'Drift', contextType: 'patch', patchPath: 'patches/drift-in-list.md' })]);
+    threads.value = threadList([
+      thread({ id: 't1', listedAt: isoDaysAgo(0, 10) }),
+      thread({ id: 'd', title: 'Drift', listedAt: isoDaysAgo(0, 12), contextType: 'patch', patchPath: 'patches/drift-in-list.md' }),
+      thread({ id: 'dd', listedAt: isoDaysAgo(0, 11), contextType: 'patch', patchPath: 'patches/drift-in-list.md', delegatedBy: 'ws/proj/t1' }),
+    ]);
     render();
-    expect(row('d').querySelector('[data-thread-row-patch-path]')?.textContent).toBe('drift-in-list.md');
+    expect(row('d').querySelector('[data-thread-row-patch-path]')).toBeNull();
+    expect(row('dd').querySelector('[data-thread-row-patch-path]')?.textContent).toBe('drift-in-list.md');
     expect(row('t1').querySelector('[data-thread-row-patch-path]')).toBeNull();
+  });
+
+  it('[section:d9gykwf8] the trash icon of a row asks in the thread-delete window and deletes the thread', async () => {
+    useChatStore.setState({ chatScreen: 'list' });
+    const list = threadList([thread({ id: 't1' }), thread({ id: 'x', title: 'Other' })]);
+    threads.value = list;
+    render();
+    await click(row('x').querySelector('button[title="Delete thread"]'));
+    expect(list.deleteThread).toHaveBeenCalledWith('x');
+    expect(useChatStore.getState().chatScreen).toBe('list');
   });
 
   it('[ac:ac-wiersz-watku-w-ktorym-trwa-tura-pokaz] a row of an agent thread with a live turn starts with a spinner as its status icon', () => {
@@ -1307,6 +1516,53 @@ describe('ChatOverlay — the artifact bar above the composer, by registry row (
     show({ contextType: 'chat', planPath: null });
     expect(bars()).toEqual([]);
   });
+
+  /**
+   * 2.2.8 (M36 `m36bind01`, criterion 6-01) — the one vanish rule: a thread
+   * whose plan, brief or patch was moved or deleted opens with the
+   * missing-artifact banner; the reference stays on the thread.
+   */
+  it('a thread pointing at a deleted or moved plan, brief or patch opens with the missing-artifact banner', async () => {
+    const banner = () => host.querySelector('[data-testid="context-link-bar"][data-missing-artifact]');
+    const markMissing = async (...keys: string[]) => {
+      missingErrors.clear();
+      artifacts.missing = new Set(keys);
+      for (const k of keys) missingErrors.set(k, await missingRead(k));
+    };
+    try {
+      await markMissing('plan:gone.md');
+      show({ contextType: 'chat', planPath: 'gone.md' });
+      expect(bars()).toEqual(['Plan not found (moved or deleted)']);
+      expect(banner()?.getAttribute('role')).toBe('alert');
+      expect(banner()?.getAttribute('data-missing-artifact')).toBe('turns');
+      act(() => root.unmount());
+      root = createRoot(host);
+
+      await markMissing('brief:gone.md');
+      show({ contextType: 'codebase_chat', briefPath: 'gone.md' });
+      expect(bars()).toEqual(['Brief not found (moved or deleted)']);
+      expect(banner()?.getAttribute('data-missing-artifact')).toBe('turns');
+      act(() => root.unmount());
+      root = createRoot(host);
+
+      // Required anchoring (the `patch` row): the banner says no new turn until the file is back.
+      await markMissing('patch:gone.md');
+      show({ contextType: 'patch', patchPath: 'gone.md' });
+      expect(bars()).toEqual(['Patch not found (moved or deleted) — no new turn until the file is back']);
+      expect(banner()?.getAttribute('data-missing-artifact')).toBe('blocks-turns');
+      act(() => root.unmount());
+      root = createRoot(host);
+
+      // The file is back: the plain bar, no banner.
+      await markMissing();
+      show({ contextType: 'patch', patchPath: 'gone.md' });
+      expect(bars()).toEqual(['Patch: Drift fix']);
+      expect(banner()).toBeNull();
+    } finally {
+      missingErrors.clear();
+      artifacts.missing = new Set();
+    }
+  });
 });
 
 describe('composer — no hard-sandbox message (2.1.167)', () => {
@@ -1339,7 +1595,6 @@ describe('ChatOverlay — branching on the thread kind', () => {
       {
         kind: 'workflow',
         PanelBody: ({ thread: t }: { thread: ChatThreadMeta }) => createElement('div', { 'data-workflow-panel': t.id }, `Run panel of ${t.id}`),
-        RowDecoration: ({ thread: t }: { thread: ChatThreadMeta }) => createElement('span', { 'data-workflow-badge': t.id }, 'running'),
       },
     ];
   };
@@ -1410,37 +1665,21 @@ describe('ChatOverlay — branching on the thread kind', () => {
     expect(host.querySelector('[data-workflow-panel]')).toBeNull();
   });
 
-  it('[ac:ac-watek-rodzaju-workflow-stoi-na-liscie] a workflow thread stands on the thread list next to conversations, decorated by its kind\'s module', async () => {
-    contributeWorkflow();
-    threads.value = threadList([workflowThread(), thread({ id: 't1', title: 'First thread' })]);
-    useChatStore.setState({ chatScreen: 'list' });
-    render();
-    const rows = [...host.querySelectorAll('[data-thread-kind]')].filter((el) => el.tagName !== 'ASIDE');
-    expect(rows.map((r) => r.getAttribute('data-thread-kind'))).toEqual(['workflow', 'agent']);
-    expect(rows[0]!.textContent).toContain('Run brief-implementation');
-    expect(rows[0]!.querySelector('[data-workflow-badge="w1"]')?.textContent).toBe('running');
-    expect(rows[1]!.textContent).toContain('First thread');
-    expect(rows[1]!.querySelector('[data-workflow-badge]')).toBeNull();
-    // Selecting it opens it in the overlay.
-    await click(rows[0]!.querySelector('button'));
-    expect(useChatStore.getState().chatThreadId).toBe('w1');
-  });
-
-  it('[section:d9gykwf8] the row decoration of a non-agent kind may override the status icon at the start of the row, or render back the shell\'s', () => {
+  it('[section:oder1nd8] no list-row decoration by kind: a row keeps the shell\'s status icon and nothing a kind\'s module would add, even if a row of the slot carried such components', () => {
     kinds.rows = [
       {
         kind: 'workflow',
-        RowStatusIcon: ({ thread: t, shellIcon }: { thread: ChatThreadMeta; shellIcon: unknown }) =>
-          t.id === 'w1' ? createElement('span', { 'data-workflow-status-icon': t.id }) : (shellIcon as ReturnType<typeof createElement>),
+        RowDecoration: () => createElement('span', { 'data-workflow-badge': '' }, 'running'),
+        RowStatusIcon: () => createElement('span', { 'data-workflow-status-icon': '' }),
       },
     ];
-    threads.value = threadList([workflowThread(), workflowThread({ id: 'w2' }), thread({ id: 't1', title: 'First thread' })]);
+    threads.value = threadList([workflowThread(), thread({ id: 't1', title: 'First thread' })]);
     useChatStore.setState({ chatScreen: 'list' });
     render();
     const first = (id: string) => host.querySelector(`[data-thread-row="${id}"]`)!.firstElementChild!;
-    expect(first('w1').getAttribute('data-workflow-status-icon')).toBe('w1');
-    expect(host.querySelector('[data-thread-row="w1"] [data-thread-row-status]')).toBeNull();
-    expect(first('w2').getAttribute('data-thread-row-status')).toBe('idle');
+    expect(host.querySelector('[data-workflow-badge]')).toBeNull();
+    expect(host.querySelector('[data-workflow-status-icon]')).toBeNull();
+    expect(first('w1').getAttribute('data-thread-row-status')).toBe('idle');
     expect(first('t1').getAttribute('data-thread-row-status')).toBe('idle');
   });
 
@@ -1456,7 +1695,7 @@ describe('ChatOverlay — branching on the thread kind', () => {
     expect(host.querySelector('[data-thread-row="w1"]')?.getAttribute('data-active')).toBe('true');
   });
 
-  it('[ac:ac-watek-rodzaju-workflow-stoi-na-liscie] without a filled decoration the workflow row looks like a conversation row; child threads are not listed', async () => {
+  it('a non-agent row looks like a conversation row; child threads are not listed', async () => {
     threads.value = threadList([
       workflowThread(),
       thread({ id: 't1', title: 'First thread' }),
@@ -1854,14 +2093,14 @@ describe('ChatOverlay — the frame on a narrow window (M50 8h2a734u)', () => {
  * deleted caller) are tested in `DelegatedBy.render.test.ts`.
  */
 describe('delegated thread — header, list row and the ?thread= link', () => {
-  it('[ac:ac-naglowek-watku-zleconego-ktorego-wola] the header of a delegated thread says „Zlecony z:”; in this project the caller opens in the overlay', async () => {
+  it('[ac:ac-naglowek-watku-zleconego-ktorego-wola] the header of a delegated thread says "Delegated from:"; in this project the caller opens in the overlay', async () => {
     threads.value = threadList([
       thread({ id: 't1', title: 'Delegated', delegatedBy: 'ws/proj/caller-1' }),
       thread({ id: 'caller-1', title: 'Caller' }),
     ]);
     render();
     const label = host.querySelector('[data-thread-title] [data-delegated-by="ws/proj/caller-1"]');
-    expect(label?.textContent).toContain('Zlecony z:');
+    expect(label?.textContent).toContain('Delegated from:');
     await click(label!.querySelector('button'));
     expect(useChatStore.getState().chatThreadId).toBe('caller-1');
   });
@@ -1876,7 +2115,7 @@ describe('delegated thread — header, list row and the ?thread= link', () => {
     useChatStore.setState({ chatScreen: 'list' });
     render();
     const label = host.querySelector('[data-thread-list-screen] [data-delegated-by="ws/proj/caller-1"]');
-    expect(label?.textContent).toContain('Zlecony z:');
+    expect(label?.textContent).toContain('Delegated from:');
     expect(label!.querySelector('a, button')).toBeNull();
   });
 

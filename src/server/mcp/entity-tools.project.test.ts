@@ -2,26 +2,40 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { buildEntityTools, type EntityReadSide, type EntityToolsDeps } from './entity-tools.js';
 import { PROJECT_PARAM_DESCRIPTION } from './reference-tools.js';
-import { CROSS_PROJECT_READ, createCrossProjectReader } from '../workspace/project-addressing.js';
+import { createCrossProjectReader } from '../workspace/project-addressing.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
 import { DiscoveryError } from '../discovery/errors.js';
 import type { ProjectContext } from '../workspace/project-context.js';
 import { declaredParams, type DeclaredTool } from '../../../tests/helpers/read-tool-records.js';
+import { createMcpServer } from '../plugin-runtime/index.js';
+import { gateServerByCells } from '../operations/profile-gate.js';
+import { turnCellGateFor } from '../services/turn-mcp-servers.js';
+import { CONTEXT_TYPE_ROWS } from '../services/context-types/registry.js';
+import type { CellMode } from '../../shared/project-types.js';
+import type { AccessConfig } from '../config.js';
 
 /**
  * 2.1.167 — M13 `gpp6cy0t` / `pmm7cm4c` and M43 `r7tzdg5b` (rule
  * `project-addressing`) on the six reads of `entity-tools`: `project` declared
- * only with `cross-project-read`, never on the mutations; the read (type check
+ * with a reader and kept by a turn only where presence evaluation declares it
+ * (2.2.8), never on the mutations; the read (type check
  * included) runs on the TARGET's host and core; foreign records carry no
  * `hash`; `describe_entity_type` from another project has no write schemas and
  * no `customToolsLine`.
  *
- * Workspace: A (current, with `cross-project-read`), B (spec: entities),
- * S (skill-like: pages only).
+ * Workspace: A (current, a type with `entities:read` toward others open), B
+ * (spec: entities), S (skill-like: pages only).
+ *
+ * 2.2.8 (M31 `bblc0pf2`, M77 `3wkpfj2n`): the admissibility step evaluates
+ * `entities:read` toward the target; a refusal is `ACCESS_DENIED` with
+ * `details { level, cell, target, hint }` (`PROJECT_READ_DENIED` is gone).
  */
 
+/** 2.2.8: `cross-project-read` is gone — the `reader` type has the read cells toward others open. */
+const READER_OTHERS = { 'pages:read': 'open', 'entities:read': 'open' } as const;
+const READERS = new Set(['reader']);
 const TYPES: Record<string, readonly string[]> = {
-  reader: ['pages', 'entities', CROSS_PROJECT_READ],
+  reader: ['pages', 'entities'],
   plain: ['pages', 'entities'],
   spec: ['pages', 'entities'],
   skill: ['pages'],
@@ -102,7 +116,17 @@ function coreOf(project: string) {
   return core;
 }
 
-function rig(opts: { currentType?: string; ownActive?: string[]; targets?: Record<string, { active: string[]; core?: ReturnType<typeof coreOf> }> } = {}) {
+function rig(
+  opts: {
+    currentType?: string;
+    ownActive?: string[];
+    targets?: Record<string, { active: string[]; core?: ReturnType<typeof coreOf> }>;
+    /** Overrides the current type's modes toward others. */
+    others?: Readonly<Record<string, CellMode>>;
+    /** The current project's relation, read at every call. */
+    readAccess?: () => AccessConfig | undefined;
+  } = {},
+) {
   const own = coreOf('A');
   const targets = opts.targets ?? { B: { active: ['widget', 'gadget'] } };
   const targetCores: Record<string, ReturnType<typeof coreOf>> = {};
@@ -110,6 +134,8 @@ function rig(opts: { currentType?: string; ownActive?: string[]; targets?: Recor
   const reader = createCrossProjectReader({
     currentProjectId: 'A',
     currentCapabilities: projectCapabilitySet(TYPES[opts.currentType ?? 'reader']!),
+    currentOthers: opts.others ?? (READERS.has(opts.currentType ?? 'reader') ? READER_OTHERS : {}),
+    ...(opts.readAccess ? { readAccess: opts.readAccess } : {}),
     workspaceProjects: () => WORKSPACE,
     capabilitiesOfCopy: (copy) => (copy && TYPES[copy] ? projectCapabilitySet(TYPES[copy]!) : null),
     withReleasedContext: async <T,>(id: string, call: (ctx: ProjectContext, signal: AbortSignal) => Promise<T>) => {
@@ -134,6 +160,23 @@ function rig(opts: { currentType?: string; ownActive?: string[]; targets?: Recor
 }
 
 type Tools = ReturnType<typeof rig>['tools'];
+
+/**
+ * 2.2.8 (M43 `r7tzdg5b`, M77 `n9aokqj2`): the tools as a `chat` turn of a
+ * project whose type has every cell toward others in mode `none` gets them —
+ * through the turn's cell filter, which withdraws an undeclared `project`.
+ */
+function inTurn(tools: Tools, others: Readonly<Record<string, CellMode>> = {}): Tools {
+  const chat = CONTEXT_TYPE_ROWS.find((r) => r.value === 'chat')!;
+  const gate = turnCellGateFor(chat, {
+    parentThreadId: null,
+    capabilities: projectCapabilitySet(['pages', 'entities']),
+    others,
+    projectId: 'A',
+  });
+  const gated = gateServerByCells(gate, 'entity-tools', createMcpServer({ name: 'entity-tools', tools }));
+  return [...(gated?.tools ?? [])] as unknown as Tools;
+}
 
 async function invoke(tools: Tools, name: string, args: Record<string, unknown>) {
   const tool = tools.find((t) => t.name === name)!;
@@ -170,8 +213,10 @@ describe('entity-tools — `project` on the six reads (M13 gpp6cy0t, pmm7cm4c, 2
     for (const name of MUTATIONS) expect(paramNames(tools, name), name).not.toContain('project');
   });
 
-  it('[ac:ac-w-turze-projektu-bez-cross-project-re] without cross-project-read none of the six reads declares `project`; one passed anyway is refused, not read as the current project', async () => {
-    const { tools, own } = rig({ currentType: 'plain' });
+  it('[ac:ac-w-turze-projektu-bez-cross-project-re] in a turn that does not declare it none of the six reads has `project`; one passed anyway is refused, not read as the current project', async () => {
+    const built = rig({ currentType: 'plain' });
+    const own = built.own;
+    const tools = inTurn(built.tools);
     for (const name of [...SIX_READS, ...MUTATIONS]) expect(paramNames(tools, name), name).not.toContain('project');
     const argsOf: Record<string, Record<string, unknown>> = {
       get_entities: { type: 'widget', slugs: ['w1'] },
@@ -184,7 +229,7 @@ describe('entity-tools — `project` on the six reads (M13 gpp6cy0t, pmm7cm4c, 2
     for (const name of SIX_READS) {
       const res = await invokeThroughSchema(tools, name, { ...argsOf[name], project: 'B' });
       expect(res.isError, name).toBe(true);
-      expect(res.body.code, name).toBe('PROJECT_READ_DENIED');
+      expect(res.body.code, name).toBe('VALIDATION');
     }
     expect(own.seen).toEqual([]);
   });
@@ -293,15 +338,26 @@ describe('entity-tools — `project` on the six reads (M13 gpp6cy0t, pmm7cm4c, 2
     expect(own.seen).toEqual([]);
   });
 
-  it('the admissibility step refuses a target without entities, outside the workspace, or not ready, with its remedy', async () => {
+  it('the admissibility step refuses a target without entities (ACCESS_DENIED level 3), outside the workspace, or not ready, with its remedy', async () => {
     const { tools } = rig({ targets: {} });
     const denied = await invoke(tools, 'list_entities', { type: 'widget', project: 'S' });
-    expect(denied.body.code).toBe('PROJECT_READ_DENIED');
-    expect(denied.body.projects).toEqual(['A', 'B']);
+    expect(denied.isError).toBe(true);
+    expect(denied.body.code).toBe('ACCESS_DENIED');
+    expect(denied.body.details).toMatchObject({ level: 3, cell: 'entities:read', target: 'S' });
+    expect(denied.body).not.toHaveProperty('projects');
     expect((await invoke(tools, 'resolve_identity', { query: 'w', project: 'X' })).body.code).toBe('PROJECT_NOT_IN_WORKSPACE');
     const notReady = await invoke(tools, 'get_entities', { type: 'widget', slugs: ['w1'], project: 'B' });
     expect(notReady.body.code).toBe('PROJECT_NOT_READY');
     expect(notReady.body.state).toBe('building');
+  });
+
+  it('[section:3wkpfj2n] a project whose type has `entities:read` toward others in mode none, read directly through the executor, is ACCESS_DENIED at level 1', async () => {
+    const { tools, own } = rig({ currentType: 'plain' });
+    const denied = await invoke(tools, 'get_entities', { type: 'widget', slugs: ['w1'], project: 'B' });
+    expect(denied.isError).toBe(true);
+    expect(denied.body.code).toBe('ACCESS_DENIED');
+    expect(denied.body.details).toMatchObject({ level: 1, cell: 'entities:read', target: 'B' });
+    expect(own.seen).toEqual([]);
   });
 
   it('INDEX_STALE of the target\'s projection names the target and offers no rebuild path', async () => {
@@ -314,5 +370,70 @@ describe('entity-tools — `project` on the six reads (M13 gpp6cy0t, pmm7cm4c, 2
       code: 'INDEX_STALE',
       message: expect.stringContaining("'B'"),
     });
+  });
+});
+
+/**
+ * 2.2.8 — criterion 5.6-01 (M43 `r7tzdg5b`, M31 `bblc0pf2`, M77 `v11xnvt3` /
+ * `3wkpfj2n`): in a turn that declares `project` on the entity reads — a
+ * synthetic type mode, `entities:read` toward others in mode `pick`, which
+ * passes presence — a read with another project without a relation entry is
+ * `ACCESS_DENIED` at level 2 carrying `entities:read`; with the relation
+ * enabling it, toward a project without entities it is level 3.
+ */
+const PICK_OTHERS: Readonly<Record<string, CellMode>> = { 'pages:read': 'pick', 'entities:read': 'pick' };
+const READ_ARGS: Record<string, Record<string, unknown>> = {
+  get_entities: { type: 'widget', slugs: ['w1'] },
+  list_entities: { type: 'widget' },
+  search_entities: { type: 'widget', query: 'x' },
+  get_field_content: { type: 'widget', slug: 'w1', field: 'body' },
+  describe_entity_type: { type: 'widget' },
+  resolve_identity: { query: 'w' },
+};
+
+describe('[criterion:5.6-01] entity-tools — a read with another project is ACCESS_DENIED at level 2 without relation, at level 3 toward a project lacking entities', () => {
+  it('[ac:ac-wywolanie-narzedzia-odczytu-z-project] [section:r7tzdg5b] [section:v11xnvt3] [section:3wkpfj2n] the declared `project`: no relation entry → level 2 with entities:read; an allow admits B; toward the pages-only S → level 3', async () => {
+    let access: AccessConfig | undefined;
+    const { tools, own, targetCores } = rig({
+      currentType: 'plain',
+      others: PICK_OTHERS,
+      readAccess: () => access,
+      targets: { B: { active: ['widget', 'gadget'] }, S: { active: [] } },
+    });
+    const turn = inTurn(tools, PICK_OTHERS);
+    // the synthetic mode declares `project` on the six reads — never on the mutations
+    for (const name of SIX_READS) expect(paramNames(turn, name), name).toContain('project');
+    for (const name of MUTATIONS) expect(paramNames(turn, name), name).not.toContain('project');
+
+    // level 2: the relation does not enable entities:read toward B
+    for (const name of SIX_READS) {
+      const res = await invokeThroughSchema(turn, name, { ...READ_ARGS[name], project: 'B' });
+      expect(res.isError, name).toBe(true);
+      expect(res.body.code, name).toBe('ACCESS_DENIED');
+      expect(res.body.details, name).toMatchObject({ level: 2, cell: 'entities:read', target: 'B', hint: expect.any(String) });
+      expect(res.body, name).not.toHaveProperty('projects');
+    }
+    // pages:read alone does not enable the entity reads
+    access = { B: { allow: ['pages:read'] } };
+    const pagesOnly = await invokeThroughSchema(turn, 'get_entities', { ...READ_ARGS.get_entities, project: 'B' });
+    expect(pagesOnly.body.details).toMatchObject({ level: 2, cell: 'entities:read', target: 'B' });
+    expect(targetCores.B!.seen).toEqual([]);
+
+    // the user connects B for entities:read — the same turn reads it
+    access = { B: { allow: ['entities:read'] } };
+    const read = await invokeThroughSchema(turn, 'get_entities', { ...READ_ARGS.get_entities, project: 'B' });
+    expect(read.isError).toBe(false);
+    expect(read.body.project).toBe('B');
+
+    // level 3: the relation enables entities:read toward S, which has no entities
+    access = { S: { allow: ['entities:read'] } };
+    for (const name of SIX_READS) {
+      const res = await invokeThroughSchema(turn, name, { ...READ_ARGS[name], project: 'S' });
+      expect(res.isError, name).toBe(true);
+      expect(res.body.code, name).toBe('ACCESS_DENIED');
+      expect(res.body.details, name).toMatchObject({ level: 3, cell: 'entities:read', target: 'S' });
+    }
+    expect(targetCores.S!.seen).toEqual([]);
+    expect(own.seen).toEqual([]);
   });
 });

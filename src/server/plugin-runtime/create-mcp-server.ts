@@ -50,9 +50,12 @@ export type FacadeMcpToolDefinition = McpToolDefinition & {
  * The facade's `mcpTool` — the vendor builder plus a sixth, optional,
  * C4S-owned parameter: the tool's operation class.
  *
- * `operationClass` is what the context-type profile gate reads for a plugin
- * server's tool (honoured only for a base-layer envelope; see
- * `operations/profile-gate.ts`). `annotations` — `readOnlyHint` included — are
+ * `operationClass` declares the ACTION of the plugin tool's cell
+ * `entities:<action>`, which the turn's cell filter reads (2.2.8, brief §3.2,
+ * M13 `yyq2ywp9`; honoured only for a base-layer envelope, `entities:write`
+ * without a declaration or from an overlay — `pluginToolCell` in
+ * `operations/profile-gate.ts`). A plugin never declares `dispatch`: anything
+ * but `'read'` / `'write'` is refused below. `annotations` — `readOnlyHint` included — are
  * never an input of the gate: they are a hint published to foreign clients in
  * `tools/list`, which the host does not vouch for. So the class is NOT derived
  * from `readOnlyHint` here, and a tool without a declaration stays without one.

@@ -10,7 +10,8 @@
  * - the releases screen: the same badge and `Cancel` on a patch row of the
  *   „Patches” block and of the „Release unknown” group; the row renders
  *   before the run list answers;
- * - M66 `9n0avtp1`: without the capability `pages` all of it is gone.
+ * - M66 `9n0avtp1` (2.2.8): without the subject `patches` all of it is gone,
+ *   also in a project that has `pages`.
  *
  * The real components run; the window is answered through the modal event;
  * the fetch stub answers the project config, the workflow runs list and the
@@ -105,7 +106,7 @@ beforeEach(() => {
   list = { data: [], total: 0, runs: [], dirIgnored: false, unignoreLine: '!.claude4spec/workflow-runs/' };
   listReads = 0;
   listGate = null;
-  capabilities = ['pages', 'entities', 'briefs'];
+  capabilities = ['pages', 'entities', 'briefs', 'patches'];
   modals = [];
   modalAnswer = null;
   toasts = [];
@@ -321,9 +322,10 @@ describe('releases screen — the patch row\'s badge and `Cancel` (M66 k4f5501k,
   });
 });
 
-describe('patch screens without the capability `pages` (M66 9n0avtp1)', () => {
+describe('patch screens without the subject `patches` (M66 9n0avtp1)', () => {
   beforeEach(() => {
-    capabilities = ['code-root'];
+    // `pages` stays: the gate is the subject `patches`, not `pages`.
+    capabilities = ['pages', 'entities', 'briefs'];
     list = {
       ...list,
       data: [wfRow('orphan', 'done', 'wf-9', 'orphan.md')],

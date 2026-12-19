@@ -289,6 +289,14 @@ export interface WorkflowRunFile {
   waiting: WorkflowWaiting | null;
   decisions: WorkflowDecision[];
   done: boolean;
+  /**
+   * 2.2.8 (M66 `vhzwphy5`, `st109le9`): the moment the run was closed (ISO),
+   * written only together with `done: true`, at the closing. A stop,
+   * `waiting` and `interrupted` never write it. Absent — in a file from before
+   * the field or in any other state — means an unknown end; it is no read
+   * error and `$schemaVersion` stays `3`.
+   */
+  finishedAt?: string;
 }
 
 /* ------------------------------------------------------------------------ */

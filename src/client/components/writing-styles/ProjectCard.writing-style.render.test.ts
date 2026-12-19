@@ -24,7 +24,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ConfigResponse } from '../../lib/api.js';
 import type { WritingStylesResponse } from '../../../shared/writing-styles.js';
-import { normalizeSkillConfig, readConfig, writeConfig } from '../../../server/config.js';
+import { readConfig, writeConfig } from '../../../server/config.js';
 import { configRouter } from '../../../server/routes/config.js';
 import { projectCapabilitySet } from '../../../server/project-types/capabilities.js';
 import { ProjectExposedSkillSource, workspaceExposedSkillAccess } from '../../../server/services/project-exposed-skills.js';
@@ -56,7 +56,8 @@ function dir(): string {
  */
 function serverWorkspace() {
   const cwds = { app: dir(), style: dir(), team: dir() };
-  writeConfig(cwds.app, { name: 'App', skill: { uses: ['house-style', 'team-skill'] } });
+  // 2.2.8 (file v6): the attachments are `access` connections with `skills:read`.
+  writeConfig(cwds.app, { name: 'App', access: { style: { allow: ['skills:read'] }, team: { allow: ['skills:read'] } } });
   writeConfig(cwds.style, { name: 'Style', projectType: 'writing-style', skill: { name: 'house-style', description: 'The house writing style.' } });
   writeConfig(cwds.team, { name: 'Team', projectType: 'skill', skill: { name: 'team-skill', description: 'How the team works.' } });
   const projects: WorkspaceProjectRef[] = [
@@ -70,7 +71,7 @@ function serverWorkspace() {
       'app',
       workspaceExposedSkillAccess({
         consumerId: 'app',
-        readOwnSkill: () => normalizeSkillConfig(readConfig(cwds.app)),
+        readOwnAccess: () => readConfig(cwds.app).access,
         readWorkspaceProjects: () => projects,
         readProvider: async (id) => ({ entry: 'index.md', content: `# ${id}\n`, files: {} }),
       }),
@@ -179,7 +180,8 @@ describe('#project card — the Writing style element and an attached Skill proj
 describe('#project card — no Writing style element in a Codebase project (2.1.96)', () => {
   it('[ac:ac-strona-ustawien-projektu-typu-codebas] the settings page of a Codebase project does not render the `Writing style` element', async () => {
     const { CODEBASE_PROJECT_TYPE } = await import('../../../server/project-types/entries.js');
-    const caps = new Set(CODEBASE_PROJECT_TYPE.capabilities);
+    const { typeItemsOf } = await import('../../../server/project-types/registry.js');
+    const caps = new Set<string>(typeItemsOf(CODEBASE_PROJECT_TYPE));
     expect(caps.has('pages')).toBe(false);
     writingStyles = { active: null, available: [] } as unknown as WritingStylesResponse;
     // The config a Codebase project's GET /api/config answers: no `pages`-gated keys.

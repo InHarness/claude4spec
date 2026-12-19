@@ -238,7 +238,7 @@ describe('/workspace/runs/:runId — reading the row (ui-view workspace-run, 2.1
             kind: 'home',
             lastOpenedProject: null,
             projects: [
-              { id: 'docs', name: 'Docs', cwd: '/w/docs', live: true, projectType: 'codebase', projectTypeName: 'Codebase', capabilities: ['code-root'] },
+              { id: 'docs', name: 'Docs', cwd: '/w/docs', live: true, projectType: 'codebase', projectTypeName: 'Codebase', capabilities: ['sources'] },
             ],
           })
         : base(url),
@@ -270,6 +270,30 @@ describe('/workspace/runs/:runId — reading the row (ui-view workspace-run, 2.1
     await mount();
     expect(q('run-host')!.textContent).toContain('Runner A');
     for (const id of ['run-created-at', 'run-started-at', 'run-finished-at', 'run-deadline']) expect(q(id)).not.toBeNull();
+  });
+
+  it('[criterion:10.1-06] [entity:remote-run-row] the run screen shows the deadline of the Remote Run, labelled „Deadline”', async () => {
+    const deadline = '2026-12-01T11:00:00.000Z';
+    const running = run(FULL, { state: 'running', startedAt: '2026-12-01T10:01:00.000Z', deadline });
+    delete running.outcome;
+    answer = one(running);
+    await mount();
+    const times = q('run-times')!;
+    const field = q('run-deadline', times)!;
+    expect(field).not.toBeNull();
+    expect(field.textContent).toContain('Deadline');
+    const value = field.querySelectorAll('span')[1]!.textContent ?? '';
+    expect(value).not.toBe('');
+    // The value is the row's deadline, not another time of the row.
+    expect(value).not.toBe(q('run-started-at', times)!.querySelectorAll('span')[1]!.textContent);
+  });
+
+  it('[criterion:10.1-06] a row without a deadline (before `preparing`) shows no Deadline line', async () => {
+    const queued = run(FULL, { state: 'queued' });
+    delete queued.outcome;
+    answer = one(queued);
+    await mount();
+    expect(q('run-deadline')).toBeNull();
   });
 
   it('[entity:workspace-run] the chain: „continues” and „Superseded by” link to run pages with the short label', async () => {

@@ -501,7 +501,7 @@ describe('/releases screen — 2.1.121: every project type, files dimension, no 
         { id: 'lib', name: 'Library', dir: 'lib', kind: 'sources' },
         { id: 'app', name: 'App', dir: 'app', kind: 'sources' },
       ],
-      capabilities: ['code-root'],
+      capabilities: ['sources'],
     });
     rawDiffs.v2 = {
       from: { id: 2, name: 'v2' },

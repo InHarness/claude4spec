@@ -1,7 +1,12 @@
 import type Database from 'better-sqlite3';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { compositionOf } from '../../shared/plugin-host/composition.js';
-import { columnOf, isEmbedded, type FieldNode } from '../../shared/plugin-host/data-schema.js';
+import {
+  columnOf,
+  isEmbedded,
+  quoteIdent as q,
+  type FieldNode,
+} from '../../shared/plugin-host/data-schema.js';
 import { countProjectionCollection, readProjectionCollection } from '../db/projection-read.js';
 import { toIsoMs, type SystemStamp } from '../serialization/system-fields.js';
 import { RAW_SECTION_COLUMNS } from './ops/sections.js';
@@ -194,7 +199,7 @@ export class RawEntityReader {
   private orderClause(table: string): string {
     const cached = this.orderClauses.get(table);
     if (cached) return cached;
-    const clause = this.tableColumns(table).includes('created_at') ? 'created_at, slug' : 'slug';
+    const clause = this.tableColumns(table).includes('created_at') ? '"created_at", "slug"' : '"slug"';
     this.orderClauses.set(table, clause);
     return clause;
   }
@@ -208,7 +213,9 @@ export class RawEntityReader {
     if (cached) return cached;
     let names: string[] = [];
     try {
-      const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown }>;
+      const columns = this.db.prepare(`PRAGMA table_info(${q(table)})`).all() as Array<{
+        name?: unknown;
+      }>;
       names = columns.map((c) => String(c.name ?? ''));
     } catch {
       /* unreadable pragma — an empty column list degrades every caller safely */
@@ -231,7 +238,7 @@ export class RawEntityReader {
   getEntity(type: string, slug: string): RawEntity | null {
     const table = this.resolveTable(type);
     if (!table) return null;
-    const row = this.db.prepare(`SELECT * FROM ${table} WHERE slug = ?`).get(slug) as
+    const row = this.db.prepare(`SELECT * FROM ${q(table)} WHERE "slug" = ?`).get(slug) as
       | Record<string, unknown>
       | undefined;
     if (!row) return null;
@@ -281,8 +288,8 @@ export class RawEntityReader {
     const params: unknown[] = [];
     if (filter === 'and') {
       sql = `
-        SELECT e.* FROM ${table} e
-         WHERE e.slug IN (
+        SELECT e.* FROM ${q(table)} e
+         WHERE e."slug" IN (
           SELECT et.entity_slug
             FROM entity_tag et
            WHERE et.entity_type = ? AND et.tag_slug IN (${placeholders})
@@ -294,8 +301,8 @@ export class RawEntityReader {
       params.push(type, ...tagSlugs, tagSlugs.length);
     } else {
       sql = `
-        SELECT e.* FROM ${table} e
-         WHERE e.slug IN (
+        SELECT e.* FROM ${q(table)} e
+         WHERE e."slug" IN (
           SELECT et.entity_slug FROM entity_tag et
            WHERE et.entity_type = ? AND et.tag_slug IN (${placeholders})
          )
@@ -385,7 +392,7 @@ export class RawEntityReader {
     const table = this.resolveTable(type);
     if (!table) return [];
     const rows = this.db
-      .prepare(`SELECT slug FROM ${table} ORDER BY ${this.orderClause(table)}`)
+      .prepare(`SELECT "slug" FROM ${q(table)} ORDER BY ${this.orderClause(table)}`)
       .all() as Array<{ slug: string }>;
     return rows.map((r) => r.slug);
   }
@@ -420,7 +427,7 @@ export class RawEntityReader {
     if (!table) return 0;
     const where = this.compileDefaultPredicate(type);
     const row = this.db
-      .prepare(`SELECT COUNT(*) AS c FROM ${table}${where.sql}`)
+      .prepare(`SELECT COUNT(*) AS c FROM ${q(table)}${where.sql}`)
       .get(...where.params) as { c: number };
     return row.c;
   }
@@ -448,12 +455,12 @@ export class RawEntityReader {
     const column = columnOf(predicate.field, node);
     if (predicate.in?.length) {
       return {
-        sql: ` WHERE ${column} IN (${predicate.in.map(() => '?').join(', ')})`,
+        sql: ` WHERE ${q(column)} IN (${predicate.in.map(() => '?').join(', ')})`,
         params: [...predicate.in],
       };
     }
     if (predicate.eq !== undefined) {
-      return { sql: ` WHERE ${column} = ?`, params: [predicate.eq] };
+      return { sql: ` WHERE ${q(column)} = ?`, params: [predicate.eq] };
     }
     return { sql: '', params: [] };
   }
@@ -558,13 +565,13 @@ export class RawEntityReader {
       // An array that held nothing usable is not "match everything" — the caller
       // named a field and offered no value it could match, so it matches nothing.
       if (!values.length) return new Set();
-      where.push(`${column} IN (${values.map(() => '?').join(', ')})`);
+      where.push(`${q(column)} IN (${values.map(() => '?').join(', ')})`);
       params.push(...values);
     }
     if (!where.length) return null;
 
     const rows = this.db
-      .prepare(`SELECT slug FROM ${table} WHERE ${where.join(' AND ')}`)
+      .prepare(`SELECT "slug" FROM ${q(table)} WHERE ${where.join(' AND ')}`)
       .all(...params) as Array<{ slug: string }>;
     return new Set(rows.map((r) => r.slug));
   }
@@ -590,8 +597,8 @@ export class RawEntityReader {
 
     const rows = this.db
       .prepare(
-        `SELECT slug, created_at, updated_at FROM ${table}
-         WHERE slug IN (${slugs.map(() => '?').join(', ')})`,
+        `SELECT "slug", "created_at", "updated_at" FROM ${q(table)}
+         WHERE "slug" IN (${slugs.map(() => '?').join(', ')})`,
       )
       .all(...slugs) as Array<{ slug: string; created_at: string; updated_at: string }>;
     for (const row of rows) {

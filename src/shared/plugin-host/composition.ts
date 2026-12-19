@@ -20,7 +20,12 @@
  * Consumers call `compositionOf(module)`, never anything else.
  */
 
-import { hasProjectionTable, snakeCase, type CollectionNode, type DataDeclaration } from './data-schema.js';
+import {
+  derivedTableNameOf,
+  hasProjectionTable,
+  type CollectionNode,
+  type DataDeclaration,
+} from './data-schema.js';
 import type { EntityModuleManifest } from './types.js';
 
 /** The shape every consumer reads. Total — never optional, never re-derived. */
@@ -51,7 +56,11 @@ export interface ResolvedComposition {
  */
 export const HOST_SHARED_TABLES: ReadonlySet<string> = new Set(['entity_tag']);
 
-/** The SQL-identifier prefix a type's own tables must carry. */
+/**
+ * The SQL-identifier prefix a type's own tables must carry — and the type's main
+ * table. A type slug already has the alphabet `[a-z0-9-]`, so the identifier
+ * rule reduces to its hyphen step (M29 "Identyfikatory tabel i kolumn").
+ */
 export function typeTablePrefix(type: string): string {
   return type.replaceAll('-', '_');
 }
@@ -89,7 +98,7 @@ export function resolveComposition(module: CompositionInput): ResolvedCompositio
     if (!hasProjectionTable(node)) continue;
     const collection = node as CollectionNode;
     derived.push({
-      table: collection.projectionTable ?? `${mainTable}_${snakeCase(name)}`,
+      table: collection.projectionTable ?? derivedTableNameOf(mainTable, name),
       bindingColumn: `${mainTable}_slug`,
     });
   }

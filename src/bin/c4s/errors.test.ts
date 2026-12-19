@@ -134,8 +134,10 @@ describe('the CLI error catalogue (2.1.26)', () => {
  * RESUME_CONFIG_LOCKED, the 409 for a changed session config), and from the
  * turn body. 2.1.58 (record `ask`) adds the two `cli`-only local resolver codes
  * WORKSPACE_NOT_REGISTERED and WORKSPACE_FILE_INVALID; 2.1.88 the HTTP-derived
- * PROJECT_WITHOUT_CONSULTATION; M05 the HTTP-derived WORKFLOW_THREAD_NO_TURN:
- * nineteen, 9 + 8 + 2. `c4s ask` declares exactly them.
+ * PROJECT_WITHOUT_CONSULTATION; M05 the HTTP-derived WORKFLOW_THREAD_NO_TURN;
+ * 2.2.8 (M11 `g24dkd8t`, M77 `3wkpfj2n`) ACCESS_DENIED, the access
+ * evaluation's refusal of `consultations:dispatch`: twenty, 9 + 9 + 2.
+ * `c4s ask` declares exactly them.
  */
 describe('the agent-turn code catalogue (2.1.26, 2.1.58)', () => {
   const LOCAL = [
@@ -160,13 +162,15 @@ describe('the agent-turn code catalogue (2.1.26, 2.1.58)', () => {
     'RESUME_CONFIG_LOCKED',
     'AGENT_UNAVAILABLE',
     'AGENT_ERROR',
+    // 2.2.8 — the access evaluation refuses `consultations:dispatch` (403 when a server answers it).
+    'ACCESS_DENIED',
   ] as const satisfies readonly AgentErrorCode[];
   const LIFECYCLE = ['TIMEOUT', 'ABORTED'] as const satisfies readonly AgentErrorCode[];
 
-  it('[section:m11dcore] nineteen codes in three groups (9 + 8 + 2), and `c4s ask` declares exactly them', () => {
+  it('[section:m11dcore] twenty codes in three groups (9 + 9 + 2), and `c4s ask` declares exactly them', () => {
     const all = [...LOCAL, ...HTTP, ...LIFECYCLE];
-    expect([LOCAL.length, HTTP.length, LIFECYCLE.length]).toEqual([9, 8, 2]);
-    expect(new Set(all).size).toBe(19);
+    expect([LOCAL.length, HTTP.length, LIFECYCLE.length]).toEqual([9, 9, 2]);
+    expect(new Set(all).size).toBe(20);
     const declared = new Set([...SHARED_RESOLVER_CODES, ...askCommand.errorCodes]);
     expect([...declared].sort()).toEqual([...all].sort());
   });
@@ -176,6 +180,9 @@ describe('the agent-turn code catalogue (2.1.26, 2.1.58)', () => {
     expect(askCommand.errorCodes).toContain('RESUME_CONFIG_LOCKED');
     expect(agentCommand.errorCodes).toContain('RESUME_CONFIG_LOCKED');
     expect(codeToExit('RESUME_CONFIG_LOCKED')).toBe(1);
+    // 2.2.8 (`g24dkd8t`): ACCESS_DENIED is a CLI code too, without an exit-map entry.
+    expect(cliErrorCodeUnion()).toContain('ACCESS_DENIED');
+    expect(codeToExit('ACCESS_DENIED')).toBe(1);
     // `c4s ask` renders the catalog operation `ask` (its record's `cli: direct`).
     expect(askCommand.operation).toBe('ask');
     expect(askCommand.executionMode).toBe('server-delegating');

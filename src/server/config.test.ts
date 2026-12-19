@@ -10,12 +10,19 @@ import {
   migrateConfigToV4,
   migrateConfigToV3,
   migrateConfigToV5,
+  migrateConfigToV6,
   configMigrationPending,
+  normalizeCodeConfig,
+  accessTargetsWith,
+  SKILLS_PACKAGE,
   normalizeCommandsConfig,
   normalizeImplementationConfig,
   setInactiveConfigPaths,
   setRegisteredConfigPaths,
   setProjectTypeCapabilities,
+  setProjectTypeAccessFacts,
+  checkAccessConfig,
+  mergeConfigPatch,
   validateRootDirs,
   parseRootsArray,
   builtinPagesRoot,
@@ -278,9 +285,9 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
       const { migrated, config } = migrateConfigToV4(dir);
       expect(migrated).toBe(true);
       // The file is at 4 (the step `4 → 5` is its own migration); the read
-      // view is the current version (2.1.117: 5).
+      // view is the current version (2.2.8: 6).
       expect(JSON.parse(fs.readFileSync(configPath(dir), 'utf8')).$schemaVersion).toBe(4);
-      expect(config.$schemaVersion).toBe(5);
+      expect(config.$schemaVersion).toBe(6);
       const pages = config.roots.find((r) => r.id === 'pages');
       expect(pages).toEqual({ id: 'pages', name: 'Pages', dir: 'docs', kind: 'pages', builtin: true });
       // pagesDir is physically removed; the legacy briefsDir is an unknown field
@@ -393,7 +400,7 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
 
   it('[ac:ac-wczytanie-pliku-config-json-z-kluczem-2] reading and migrating a config.json carrying git.syncPushOnRelease does not rewrite it', () => {
     const text =
-      JSON.stringify({ $schemaVersion: 5, name: 'X', roots: [builtinPagesRoot('pages')], git: { syncPushOnRelease: true } }, null, 2) + '\n';
+      JSON.stringify({ $schemaVersion: 6, name: 'X', roots: [builtinPagesRoot('pages')], git: { syncPushOnRelease: true } }, null, 2) + '\n';
     fs.mkdirSync(path.dirname(configPath(dir)), { recursive: true });
     fs.writeFileSync(configPath(dir), text);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -405,6 +412,7 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
       expect(migrateConfigToV4(dir).migrated).toBe(false);
       expect(migrateConfigToV3(dir).migrated).toBe(false);
       expect(migrateConfigToV5(dir).migrated).toBe(false);
+      expect(migrateConfigToV6(dir).migrated).toBe(false);
     } finally {
       setRegisteredConfigPaths(null);
       warn.mockRestore();
@@ -466,7 +474,7 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
 
   it('[ac:ac-m28-config-git-enabled-nie-przepisany] reading and migrating a config.json carrying git.enabled does not rewrite it', () => {
     const text =
-      JSON.stringify({ $schemaVersion: 5, name: 'X', roots: [builtinPagesRoot('pages')], git: { enabled: true } }, null, 2) + '\n';
+      JSON.stringify({ $schemaVersion: 6, name: 'X', roots: [builtinPagesRoot('pages')], git: { enabled: true } }, null, 2) + '\n';
     fs.mkdirSync(path.dirname(configPath(dir)), { recursive: true });
     fs.writeFileSync(configPath(dir), text);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -512,7 +520,7 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     const text =
       JSON.stringify(
         {
-          $schemaVersion: 5,
+          $schemaVersion: 6,
           name: 'X',
           roots: [builtinPagesRoot('pages')],
           git: { commitTarget: { mode: 'named', branch: 'release' }, switchAfterRelease: true },
@@ -787,7 +795,7 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
   // 2.1.169 (M01 `nai0sy86`, `m01rootsval`): every roots[] entry carries a
   // mandatory `kind`; the rules bound to it and to the project's capabilities.
   const codeRoot = (id: string, d: string): Root => ({ id, name: id, dir: d, kind: 'sources' });
-  const CODEBASE = new Set(['code-root', 'multi-root']);
+  const CODEBASE = new Set(['sources', 'multi-root']);
   const SPEC = new Set(['pages', 'multi-root']);
   const SKILL = new Set(['pages']);
 
@@ -816,8 +824,39 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     expect(() => parseRootsArray([builtinPagesRoot()], { capabilities: CODEBASE })).toThrow(/does not admit/);
   });
 
+  // 2.2.8 (M01 `m01rootsval` pt 5): rule 5 covers every subject of the type
+  // whose root kind has the source config — rule 10 is withdrawn as a separate
+  // rule (its number reserved), the `sources` case is rule 5's general form.
+  it('rule 5: a type with `pages` and `sources` needs a `sources` root beside the builtin `pages` root', () => {
+    const both = new Set(['pages', 'sources']);
+    expect(() => parseRootsArray([builtinPagesRoot()], { capabilities: both })).toThrow(
+      /a project with the subject "sources" needs at least one root of kind 'sources'/,
+    );
+    expect(() => parseRootsArray([builtinPagesRoot(), codeRoot('code', 'src')], { capabilities: both })).not.toThrow();
+  });
+
+  it('rule 5: a type with `pages` and `sources` needs the builtin `pages` root beside a `sources` root', () => {
+    const both = new Set(['pages', 'sources']);
+    expect(() => parseRootsArray([codeRoot('code', 'src')], { capabilities: both })).toThrow(
+      /exactly one root must have builtin: true \(found 0\)/,
+    );
+  });
+
+  it('rule 5 is a hard error on load for a type subject without its root', () => {
+    const both = new Set(['pages', 'sources']);
+    setProjectTypeCapabilities((t) => (t === 'mixed' ? both : undefined));
+    try {
+      writeRaw({ $schemaVersion: 5, name: 'X', projectType: 'mixed', roots: [builtinPagesRoot()] });
+      expect(() => readConfig(dir)).toThrow(/a project with the subject "sources" needs at least one root of kind 'sources'/);
+      writeRaw({ $schemaVersion: 5, name: 'X', projectType: 'mixed', roots: [codeRoot('code', 'src')] });
+      expect(() => readConfig(dir)).toThrow(/exactly one root must have builtin: true \(found 0\)/);
+    } finally {
+      setProjectTypeCapabilities(() => undefined);
+    }
+  });
+
   it('[ac:ac-zapis-roots-w-ktorym-wpis-o-juz-zapis] a roots[] write in which an already saved id carries another kind is refused', () => {
-    const caps = new Set(['pages', 'code-root', 'multi-root']);
+    const caps = new Set(['pages', 'sources', 'multi-root']);
     const previous = [builtinPagesRoot(), userRoot('docs', 'docs')];
     expect(() =>
       parseRootsArray([builtinPagesRoot(), codeRoot('docs', 'docs')], { capabilities: caps, previous }),
@@ -1045,16 +1084,18 @@ describe('config — the config.json envelope (2.1.8)', () => {
     'consistency',
     // 2.1.117 (snippet `config-json-shape`, v5): the project's command registry.
     'commands',
+    // 2.2.8 (M77 `m5rt1n64`, v6): the access relation, right before `onboardingCompleted`.
+    'access',
     'onboardingCompleted',
     // 2.1.77 (M01 `v878dqht`, M26 key table): the bootstrap set writes `projectType`
     // even when it is the default; the snippet does not list it yet — ASSUMPTION:dev-0808.
     'projectType',
   ];
 
-  it('[entity:config-json-shape] a fresh file is version 5, uses only envelope keys, roots entries carry id, name, dir, kind and builtin, no system-root key exists and plugins is neither scaffolded nor reserved', () => {
+  it('[entity:config-json-shape] a fresh file is version 6, uses only envelope keys, roots entries carry id, name, dir, kind and builtin, no system-root key exists and plugins is neither scaffolded nor reserved', () => {
     loadOrCreateConfig(dir);
     const raw = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as Record<string, unknown>;
-    expect(raw.$schemaVersion).toBe(5);
+    expect(raw.$schemaVersion).toBe(6);
     for (const key of Object.keys(raw)) expect(ENVELOPE_KEYS, key).toContain(key);
     for (const key of ['plansDir', 'briefsDir', 'patchesDir', 'entitiesDir', 'releasesDir']) expect(raw).not.toHaveProperty(key);
     const roots = raw.roots as Array<Record<string, unknown>>;
@@ -1070,7 +1111,7 @@ describe('config — the config.json envelope (2.1.8)', () => {
     });
     const after = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as Record<string, unknown>;
     for (const key of Object.keys(after)) expect(ENVELOPE_KEYS, key).toContain(key);
-    expect(after.$schemaVersion).toBe(5);
+    expect(after.$schemaVersion).toBe(6);
 
     // 2.1.50: `elementsMenu` — type entries (visible or hidden) and groups with
     // label/icon/types — round-trips through the loader as the file holds it.
@@ -1085,7 +1126,7 @@ describe('config — the config.json envelope (2.1.8)', () => {
     for (const key of Object.keys(withMenu)) expect(ENVELOPE_KEYS, key).toContain(key);
     expect(withMenu.elementsMenu).toEqual(menu);
     expect(readConfig(dir).elementsMenu).toEqual(menu);
-    expect(withMenu.$schemaVersion).toBe(5);
+    expect(withMenu.$schemaVersion).toBe(6);
 
     // 2.1.21: `plugins` left the envelope — not scaffolded, and not a reserved key a write keeps.
     expect(ENVELOPE_KEYS).not.toContain('plugins');
@@ -1246,10 +1287,12 @@ describe('config — v5: the command registry `commands` (2.1.117)', () => {
       { id: 'lint', kind: 'check', run: 'npm run lint', timeoutSeconds: 120 },
     ]);
     expect(raw.implementation).toEqual({ gates: 'unit' });
-    expect(config.$schemaVersion).toBe(5);
+    expect(config.$schemaVersion).toBe(6);
     expect(normalizeCommandsConfig(config)).toEqual(raw.commands);
-    // Idempotent: a second activation migrates nothing and nothing is pending.
+    // Idempotent: a second step `4 → 5` migrates nothing; only the step `5 → 6` is pending.
     expect(migrateConfigToV5(dir).migrated).toBe(false);
+    expect(configMigrationPending(dir)).toBe(true);
+    expect(migrateConfigToV6(dir).migrated).toBe(true);
     expect(configMigrationPending(dir)).toBe(false);
   });
 
@@ -1273,16 +1316,18 @@ describe('config — v5: the command registry `commands` (2.1.117)', () => {
 
   it('[section:hozcm4w5] a v4 file without checks is still stamped 5 by the activation — once; a second activation leaves it byte for byte', () => {
     writeRaw({ $schemaVersion: 4, ...base, language: 'Polski' });
-    expect(readConfig(dir).$schemaVersion).toBe(5);
+    expect(readConfig(dir).$schemaVersion).toBe(6);
     expect(configMigrationPending(dir)).toBe(true);
     expect(migrateConfigToV5(dir).migrated).toBe(true);
     expect(onDisk()).toEqual({ $schemaVersion: 5, ...base, language: 'Polski' });
     const text = fs.readFileSync(configPath(dir), 'utf8');
-    expect(configMigrationPending(dir)).toBe(false);
     expect(migrateConfigToV5(dir).migrated).toBe(false);
     expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
+    // 2.2.8: the step `5 → 6` follows; then nothing is pending.
+    expect(migrateConfigToV6(dir).migrated).toBe(true);
+    expect(configMigrationPending(dir)).toBe(false);
     writeConfig(dir, { language: 'English' });
-    expect(onDisk()).toEqual({ $schemaVersion: 5, ...base, language: 'English' });
+    expect(onDisk()).toEqual({ $schemaVersion: 6, ...base, language: 'English' });
   });
 
   it('[section:hozcm4w5] a file already at 5 and a file from a newer version are not touched', () => {
@@ -1362,12 +1407,338 @@ describe('config — v5: the command registry `commands` (2.1.117)', () => {
     expect(normalizeImplementationConfig(readConfig(dir)).checks).toEqual([{ name: 'typecheck', run: 'tsc', timeoutSeconds: 300 }]);
     writeConfig(dir, { language: 'English' });
     expect(onDisk()).not.toHaveProperty('implementation');
-    // Where `implementation.checks` is inactive (no `code-write`), nothing is derived.
+    // Where `implementation.checks` is inactive (no brief implementation), nothing is derived.
     setInactiveConfigPaths(() => [['implementation', 'checks']]);
     try {
       expect(normalizeImplementationConfig(readConfig(dir)).checks).toEqual([]);
     } finally {
       setInactiveConfigPaths(() => []);
     }
+  });
+});
+
+// 2.2.8 (M77 `m5rt1n64`, `q7663nq1`, `9ck78djl`; brief §2.2): the `access` key.
+describe('config — the `access` key (2.2.8, M77)', () => {
+  let dir: string;
+  // The modes every type carries (entries.ts `COMMON_OTHERS`).
+  const others = { 'consultations:dispatch': 'open', 'workflow:dispatch': 'open', 'skills:read': 'pick' } as const;
+  const facts = { others, contextTypes: ['chat', 'plan'] };
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-cfg-access-'));
+    setProjectTypeAccessFacts(() => facts);
+  });
+  afterEach(() => {
+    setProjectTypeAccessFacts(() => undefined);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const writeRaw = (cfg: Record<string, unknown>) => {
+    const file = configPath(dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+  };
+
+  it('defaults to `{}` when the file has no key', () => {
+    writeRaw({ $schemaVersion: 5, name: 'X' });
+    expect(readConfig(dir).access).toEqual({});
+  });
+
+  it('[ac:2.7-01] a read keeps the entries in the file\'s order', () => {
+    writeRaw({
+      $schemaVersion: 5,
+      name: 'X',
+      access: {
+        zeta: { allow: ['skills:read'] },
+        '*': { deny: ['consultations:dispatch'] },
+        alpha: { allow: { 'skills:read': ['chat'] }, deny: ['workflow:dispatch'] },
+      },
+    });
+    const access = readConfig(dir).access;
+    expect(Object.keys(access)).toEqual(['zeta', '*', 'alpha']);
+    expect(access.alpha).toEqual({ allow: { 'skills:read': ['chat'] }, deny: ['workflow:dispatch'] });
+  });
+
+  it('wildcards `subject:*`, `*:action` and `*:*` are accepted', () => {
+    writeRaw({ $schemaVersion: 5, name: 'X', access: { a: { allow: ['skills:*', '*:read'] }, b: { allow: '*' }, c: { deny: ['*:*'] } } });
+    expect(Object.keys(readConfig(dir).access)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('a target outside the workspace is kept — no error', () => {
+    writeRaw({ $schemaVersion: 5, name: 'X', access: { 'no-such-project': { allow: ['skills:read'] } } });
+    expect(readConfig(dir).access).toEqual({ 'no-such-project': { allow: ['skills:read'] } });
+  });
+
+  it.each([
+    ['a `none` cell in allow', { t: { allow: ['pages:write'] } }, /none/],
+    ['an unknown subject', { t: { allow: ['gizmos:read'] } }, /unknown subject "gizmos"/],
+    ['an unknown action', { t: { deny: ['pages:delete'] } }, /unknown action "delete"/],
+    ['a host subject cell', { t: { allow: ['host:read'] } }, /host subject/],
+    ['an unknown context type in the attachment map', { t: { allow: { 'skills:read': ['nope'] } } }, /unknown context type "nope"/],
+    ['a malformed entry', { t: { allow: 42 } }, /access\.t\.allow/],
+  ])('[ac:2.7-03] %s is a hard load error', (_label, access, message) => {
+    writeRaw({ $schemaVersion: 5, name: 'X', access });
+    expect(() => readConfig(dir)).toThrow(message);
+  });
+
+  it('[ac:2.7-03] an entry keyed by the project\'s own id is an error', () => {
+    const r = checkAccessConfig({ me: { allow: ['skills:read'] } }, { ownId: 'me', others });
+    expect(r.errors).toEqual([expect.stringMatching(/access\.me: the project's own id/)]);
+  });
+
+  it('[ac:2.7-04] `allow` of an effectively open cell and `deny` of an effectively pick cell are warnings, not errors', () => {
+    const r = checkAccessConfig(
+      { t: { allow: ['consultations:dispatch'], deny: ['skills:read'] } },
+      { others },
+    );
+    expect(r.errors).toEqual([]);
+    expect(r.warnings).toHaveLength(2);
+    expect(r.warnings[0]).toMatch(/access\.t\.allow: "consultations:dispatch"/);
+    expect(r.warnings[1]).toMatch(/access\.t\.deny: "skills:read"/);
+  });
+
+  it('[ac:2.7-04] the effective mode counts the `"*"` entry; a concrete target wins over it', () => {
+    // `"*"` denies an open cell (open → pick) and allows a pick one (pick → open).
+    const star = { '*': { allow: ['skills:read'], deny: ['consultations:dispatch'] } };
+    const r = checkAccessConfig(
+      { ...star, t: { allow: ['consultations:dispatch'], deny: ['skills:read'] } },
+      { others },
+    );
+    expect(r.errors).toEqual([]);
+    expect(r.warnings).toEqual([]);
+    // The `"*"` entry from the stored file counts when the value carries none.
+    const partial = checkAccessConfig({ t: { allow: ['consultations:dispatch'] } }, { others, starEntry: star['*'] });
+    expect(partial.warnings).toEqual([]);
+    // A `none` cell is never changed — not even by `"*"`.
+    const none = checkAccessConfig({ '*': { allow: '*' }, t: { allow: ['pages:write'] } }, { others });
+    expect(none.errors).toEqual([expect.stringMatching(/access\.t\.allow: "pages:write".*none/)]);
+  });
+
+  it('writeConfig keeps the entries in order and the semantics unchanged by a no-op entry', () => {
+    writeRaw({ $schemaVersion: 5, name: 'X' });
+    writeConfig(dir, { access: { b: { allow: ['consultations:dispatch'] }, a: { allow: ['skills:read'] } } });
+    const onDisk = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as { access: Record<string, unknown> };
+    expect(Object.keys(onDisk.access)).toEqual(['b', 'a']);
+    expect(readConfig(dir).access.b).toEqual({ allow: ['consultations:dispatch'] });
+  });
+
+  it('[ac:2.7-01] writeConfig appends a new target last and keeps a changed one in place', () => {
+    writeRaw({ $schemaVersion: 5, name: 'X', access: { b: { allow: ['skills:read'] }, a: { deny: ['workflow:dispatch'] } } });
+    writeConfig(dir, { access: { c: { allow: ['skills:read'] } } });
+    writeConfig(dir, { access: { b: { deny: ['consultations:dispatch'] } } });
+    const onDisk = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as { access: Record<string, unknown> };
+    expect(Object.keys(onDisk.access)).toEqual(['b', 'a', 'c']);
+    expect(onDisk.access.b).toEqual({ allow: ['skills:read'], deny: ['consultations:dispatch'] });
+    expect(Object.keys(readConfig(dir).access)).toEqual(['b', 'a', 'c']);
+  });
+
+  it('[ac:2.7-02] writeConfig: null deletes one target, the others stay as they were', () => {
+    writeRaw({
+      $schemaVersion: 5,
+      name: 'X',
+      access: { a: { allow: ['skills:read'] }, b: { allow: ['skills:read'] }, c: { deny: ['workflow:dispatch'] } },
+    });
+    writeConfig(dir, { access: { b: null } } as never);
+    const onDisk = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as { access: Record<string, unknown> };
+    expect(onDisk.access).toEqual({ a: { allow: ['skills:read'] }, c: { deny: ['workflow:dispatch'] } });
+    expect(Object.keys(onDisk.access)).toEqual(['a', 'c']);
+  });
+
+  it('writeConfig keeps null for a nullable key and the file key order', () => {
+    writeRaw({ $schemaVersion: 5, name: 'X', writingStyle: 'house', language: 'English', agent: { claudeUsePreset: true } });
+    writeConfig(dir, { writingStyle: null, agent: { conversationalLanguage: null } } as never);
+    const onDisk = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as Record<string, unknown>;
+    expect(onDisk.writingStyle).toBeNull();
+    expect(onDisk.language).toBe('English');
+    expect(onDisk.agent).toEqual({ claudeUsePreset: true, conversationalLanguage: null });
+    const keys = Object.keys(onDisk);
+    expect(keys.indexOf('name')).toBeLessThan(keys.indexOf('writingStyle'));
+    expect(keys.indexOf('writingStyle')).toBeLessThan(keys.indexOf('language'));
+  });
+});
+
+describe('config — mergeConfigPatch (2.2.8, M26 `hozcm4w5`)', () => {
+  it('keeps the target key order, appends a new key, merges objects deeply and replaces arrays', () => {
+    const out = mergeConfigPatch(
+      { a: 1, b: { x: 1, y: [1, 2] }, c: 3 },
+      { d: 4, b: { y: [9], z: 2 }, a: 5 },
+    );
+    expect(out).toEqual({ a: 5, b: { x: 1, y: [9], z: 2 }, c: 3, d: 4 });
+    expect(Object.keys(out)).toEqual(['a', 'b', 'c', 'd']);
+    expect(Object.keys(out.b as object)).toEqual(['x', 'y', 'z']);
+  });
+
+  it('null deletes a key, nested too, only where the type does not admit null', () => {
+    const target = { writingStyle: 's', access: { a: { allow: ['x'], deny: ['y'] }, b: {} } };
+    const out = mergeConfigPatch(target, { writingStyle: null, access: { a: { deny: null }, b: null } });
+    expect(out).toEqual({ writingStyle: null, access: { a: { allow: ['x'] } } });
+    // A custom predicate: every null deletes (plain RFC 7396).
+    expect(mergeConfigPatch({ k: 1, n: { m: 2 } }, { k: null, n: { m: null } }, () => false)).toEqual({ n: {} });
+    // The arguments are not mutated.
+    expect(target.access.b).toEqual({});
+  });
+});
+
+// 2.2.8 (M77 `m5rt1n64`, M26 `hozcm4w5`, M01 `qp426hfl`; brief §2.3): the step `5 → 6`.
+describe('config — migration to v6: code.specProjects and skill.uses into access (2.2.8)', () => {
+  let dir: string;
+  // A code project's modes toward others (entries.ts: `COMMON_OTHERS` + the spec-projects cells).
+  const codebase = {
+    'consultations:dispatch': 'open',
+    'workflow:dispatch': 'open',
+    'skills:read': 'pick',
+    'releases:read': 'pick',
+    'patches:write': 'pick',
+  } as const;
+  const SPEC_PKG = ['releases:read', 'patches:write'];
+  const exposers: Record<string, string[]> = {
+    'billing-rules': ['billing'],
+    'house-style': ['style'],
+    'twice': ['a', 'b'],
+    'own-skill': ['me'],
+  };
+  const resolveSkillName = (name: string) => exposers[name] ?? [];
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-cfg-v6-'));
+    setProjectTypeAccessFacts(() => ({ others: codebase, contextTypes: ['chat', 'codebase_chat'] }));
+  });
+  afterEach(() => {
+    setProjectTypeAccessFacts(() => undefined);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const writeRaw = (cfg: Record<string, unknown>) => {
+    const file = configPath(dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n');
+  };
+  const onDisk = () => JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as Record<string, unknown>;
+
+  it('[ac:2.7-12a] each id of code.specProjects becomes an access entry with the #spec-projects package, in list order, and code.specProjects leaves the file', () => {
+    writeRaw({ $schemaVersion: 5, name: 'X', projectType: 'codebase', code: { specProjects: ['spec-b', 'spec-a', 'spec-c'] }, onboardingCompleted: true });
+    expect(configMigrationPending(dir, { pages: false })).toBe(true);
+    const { migrated, config } = migrateConfigToV6(dir, { projectId: 'me', resolveSkillName });
+    expect(migrated).toBe(true);
+    const raw = onDisk();
+    expect(raw.$schemaVersion).toBe(6);
+    expect(raw).not.toHaveProperty('code');
+    expect(raw.access).toEqual({
+      'spec-b': { allow: SPEC_PKG },
+      'spec-a': { allow: SPEC_PKG },
+      'spec-c': { allow: SPEC_PKG },
+    });
+    expect(Object.keys(raw.access as object)).toEqual(['spec-b', 'spec-a', 'spec-c']);
+    // `access` sits right before `onboardingCompleted`.
+    const keys = Object.keys(raw);
+    expect(keys.indexOf('access')).toBe(keys.indexOf('onboardingCompleted') - 1);
+    // The readers' thin adapter sees the same list.
+    expect(normalizeCodeConfig(config).specProjects).toEqual(['spec-b', 'spec-a', 'spec-c']);
+  });
+
+  it('[ac:2.7-12b] an unresolved or ambiguous skill.uses name is skipped with a log warning; the rest are written with skills:read and no attachment map', () => {
+    writeRaw({ $schemaVersion: 5, name: 'X', projectType: 'codebase', skill: { uses: ['ghost', 'billing-rules', 'twice', 'house-style'] } });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { config } = migrateConfigToV6(dir, { projectId: 'me', resolveSkillName });
+      const raw = onDisk();
+      expect(raw.access).toEqual({ billing: { allow: ['skills:read'] }, style: { allow: ['skills:read'] } });
+      expect(raw).not.toHaveProperty('skill');
+      const messages = warn.mock.calls.map(([m]) => String(m));
+      expect(messages.some((m) => m.includes('"ghost"') && m.includes('skipped'))).toBe(true);
+      expect(messages.some((m) => m.includes('"twice"') && m.includes('ambiguous'))).toBe(true);
+      expect(accessTargetsWith(config.access, SKILLS_PACKAGE)).toEqual(['billing', 'style']);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[section:m5rt1n64] code.specProjects entries come first, then skill.uses; a target with an entry gets the next package without moving; own id and repetitions are skipped', () => {
+    writeRaw({
+      $schemaVersion: 5,
+      name: 'X',
+      projectType: 'codebase',
+      access: { style: { deny: ['workflow:dispatch'] } },
+      code: { specProjects: ['billing', 'me', 'spec-a', 'billing'] },
+      skill: { uses: ['house-style', 'billing-rules', 'own-skill', 'house-style'] },
+    });
+    migrateConfigToV6(dir, { projectId: 'me', resolveSkillName });
+    const access = onDisk().access as Record<string, unknown>;
+    expect(Object.keys(access)).toEqual(['style', 'billing', 'spec-a']);
+    expect(access.style).toEqual({ allow: ['skills:read'], deny: ['workflow:dispatch'] });
+    expect(access.billing).toEqual({ allow: [...SPEC_PKG, 'skills:read'] });
+    expect(access['spec-a']).toEqual({ allow: SPEC_PKG });
+    expect(access).not.toHaveProperty('me');
+  });
+
+  it('[section:wqvq1esb] skill.contextTypes leaves the file and is not carried over; the exposure fields stay', () => {
+    writeRaw({
+      $schemaVersion: 5,
+      name: 'X',
+      projectType: 'codebase',
+      skill: { name: 'mine', description: 'd', contextTypes: ['chat'] },
+    });
+    migrateConfigToV6(dir, { projectId: 'me', resolveSkillName });
+    const raw = onDisk();
+    expect(raw.skill).toEqual({ name: 'mine', description: 'd' });
+    expect(raw).not.toHaveProperty('access');
+    expect(raw.$schemaVersion).toBe(6);
+  });
+
+  it('[section:hozcm4w5] idempotent at v6: a second activation migrates nothing and leaves the file byte for byte; nothing is pending', () => {
+    writeRaw({ $schemaVersion: 5, name: 'X', projectType: 'codebase', code: { specProjects: ['spec-a'] } });
+    expect(migrateConfigToV6(dir, { projectId: 'me', resolveSkillName }).migrated).toBe(true);
+    const text = fs.readFileSync(configPath(dir), 'utf8');
+    // A codebase has no `pages`, so the v4 step has no `roots[]` to synthesize.
+    expect(configMigrationPending(dir, { pages: false })).toBe(false);
+    expect(migrateConfigToV6(dir, { projectId: 'me', resolveSkillName }).migrated).toBe(false);
+    expect(migrateConfigToV5(dir).migrated).toBe(false);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
+  });
+
+  it('[section:hozcm4w5] a v6 file carrying a legacy code.specProjects is not migrated again: the key is unknown, read by nobody', () => {
+    writeRaw({ $schemaVersion: 6, name: 'X', projectType: 'codebase', code: { specProjects: ['spec-a'] } });
+    const text = fs.readFileSync(configPath(dir), 'utf8');
+    expect(migrateConfigToV6(dir, { projectId: 'me', resolveSkillName }).migrated).toBe(false);
+    expect(normalizeCodeConfig(readConfig(dir)).specProjects).toEqual([]);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
+  });
+
+  it('[section:hozcm4w5] before the activation, a write to a v5 file still holding the legacy keys keeps its version and those keys', () => {
+    writeRaw({ $schemaVersion: 5, name: 'X', projectType: 'codebase', code: { specProjects: ['spec-a'] }, skill: { uses: ['billing-rules'] } });
+    writeConfig(dir, { language: 'English' });
+    const raw = onDisk();
+    expect(raw.$schemaVersion).toBe(5);
+    expect(raw.code).toEqual({ specProjects: ['spec-a'] });
+    expect(raw.skill).toEqual({ uses: ['billing-rules'] });
+    migrateConfigToV6(dir, { projectId: 'me', resolveSkillName });
+    expect(onDisk().access).toEqual({ 'spec-a': { allow: SPEC_PKG }, billing: { allow: ['skills:read'] } });
+  });
+
+  it('[section:m5rt1n64] a package cell of mode none in the project\'s type is left out with a warning, so the migrated file still loads', () => {
+    setProjectTypeAccessFacts(() => ({ others: { 'skills:read': 'pick' }, contextTypes: ['chat'] }));
+    writeRaw({ $schemaVersion: 5, name: 'X', code: { specProjects: ['spec-a'] }, skill: { uses: ['billing-rules'] } });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(migrateConfigToV6(dir, { projectId: 'me', resolveSkillName }).migrated).toBe(true);
+      expect(onDisk().access).toEqual({ billing: { allow: ['skills:read'] } });
+      expect(onDisk()).not.toHaveProperty('code');
+      expect(warn.mock.calls.some(([m]) => String(m).includes('mode none'))).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[section:88s95dfu] the readers\' adapter: only entries with the whole package connect, `"*"` never, wildcards count, a deny disconnects', () => {
+    const access = {
+      '*': { allow: SPEC_PKG },
+      part: { allow: ['releases:read'] },
+      full: { allow: SPEC_PKG },
+      wild: { allow: ['releases:*', 'patches:write', 'skills:read'] },
+      denied: { allow: SPEC_PKG, deny: ['patches:write'] },
+      map: { allow: { 'skills:read': ['chat'] } },
+    };
+    expect(normalizeCodeConfig({ access }).specProjects).toEqual(['full', 'wild']);
+    expect(accessTargetsWith(access, SKILLS_PACKAGE)).toEqual(['wild', 'map']);
   });
 });

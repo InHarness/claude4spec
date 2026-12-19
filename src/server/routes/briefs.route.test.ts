@@ -19,6 +19,7 @@ import { briefsRouter } from './briefs.js';
 import { errorHandler } from './errors.js';
 import { systemRootId } from '../../shared/root-kinds.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
+import { accessDenied } from '../access/access-denied.js';
 import type { BriefCreateRequest, BriefOrigin, BriefResponse } from '../../shared/entities.js';
 
 const fakeWs = { broadcast: () => {} } as unknown as WsEmitter;
@@ -28,10 +29,11 @@ const RELEASED = ['r1', 'r2', 'r3'];
 
 /**
  * A stand-in for M64's `validateBriefOrigin` (tested against the real gate in
- * `spec-project-reads.test.ts`): a declared spec, released ends, the order.
+ * `spec-project-reads.test.ts`): releases:read toward the spec (2.2.8:
+ * `ACCESS_DENIED` otherwise), released ends, the order.
  */
 function originValidator(origin: BriefOrigin): void {
-  if (origin.spec !== 'shop-spec') throw new DomainError('SPEC_PROJECT_NOT_DECLARED', `spec project '${origin.spec}' is not declared`);
+  if (origin.spec !== 'shop-spec') throw accessDenied({ level: 2, cell: 'releases:read', target: origin.spec });
   const to = RELEASED.indexOf(origin.to);
   if (to < 0) throw new DomainError('RELEASE_NOT_FOUND', `release '${origin.to}' not found`);
   if (origin.from === null) return;
@@ -181,12 +183,12 @@ describe('briefsRouter — POST /api/briefs', () => {
     }
   });
 
-  it('[ac:ac-generate-brief-z-od-pozniejszym-niz-d] refuses `from` later than `to` with BRIEF_WINDOW_REVERSED, an end outside the released releases with RELEASE_NOT_FOUND, an undeclared spec with its code — before any file is written', async () => {
+  it('[ac:ac-generate-brief-z-od-pozniejszym-niz-d] refuses `from` later than `to` with BRIEF_WINDOW_REVERSED, an end outside the released releases with RELEASE_NOT_FOUND, a spec without releases:read with ACCESS_DENIED 403 — before any file is written', async () => {
     const before = await fs.readdir(path.join(cwd, 'briefs'));
     for (const [origin, status, code] of [
       [{ ...ORIGIN, fromReleaseName: 'r3', toReleaseName: 'r1' }, 400, 'BRIEF_WINDOW_REVERSED'],
       [{ ...ORIGIN, toReleaseName: 'r9' }, 404, 'RELEASE_NOT_FOUND'],
-      [{ ...ORIGIN, specProjectId: 'other-spec' }, 404, 'SPEC_PROJECT_NOT_DECLARED'],
+      [{ ...ORIGIN, specProjectId: 'other-spec' }, 403, 'ACCESS_DENIED'],
     ] as Array<[BriefCreateRequest['origin'], number, string]>) {
       const res = await request(app).post('/api/briefs').send({ origin });
       expect(res.status, code).toBe(status);

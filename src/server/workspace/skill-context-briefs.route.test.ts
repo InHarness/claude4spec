@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPluginTestApp, type PluginTestApp } from '../../../tests/helpers/plugin-test-setup.js';
 import { contextTypeRegistryFor } from '../services/chat-context.js';
 import { SKILL_PROJECT_TYPE, SPEC_PROJECT_TYPE } from '../project-types/entries.js';
+import { typeItemsOf } from '../project-types/registry.js';
 
 /**
  * 2.1.77 (M21 `dcagtfpe`/`msujcqhu`, M36 `ff7ootuy`, M44 `1j39ajh8`) — the
@@ -11,9 +12,9 @@ import { SKILL_PROJECT_TYPE, SPEC_PROJECT_TYPE } from '../project-types/entries.
  * 2.1.121: `briefs` moved from Specification (M58) to Codebase (M61), so neither
  * a `skill` nor a `spec` project has briefs. Patches follow `pages` now (M23
  * `iifnvhtu`, M36 `ff7ootuy`): both types have the `patch` artifact kind and the
- * `/patches` route. 2.1.176 (`ac-w-projekcie-typu-skill-rejestr-typow`): the
- * `patch` context type is in the Specification registry only — a skill project's
- * registry is exactly `chat` and `pages_reader`. Proven on real project contexts.
+ * `/patches` route. 2.2.8 (brief §1.4, §3.1): the `patch` context type requires
+ * the subject `patches`, which both types have, so both registries carry it.
+ * Proven on real project contexts.
  */
 describe('context of a project without `briefs` — no brief module (2.1.121)', () => {
   let skill: PluginTestApp;
@@ -29,12 +30,12 @@ describe('context of a project without `briefs` — no brief module (2.1.121)', 
     await spec?.cleanup();
   });
 
-  it('[ac:ac-rejestr-typow-kontekstu-projektu-spec] the context-type registry of a `spec` project is `chat`, `patch` and `pages_reader`; a `skill` project has `chat` and `pages_reader` only — no `brief` without `briefs`', () => {
+  it('[ac:ac-rejestr-typow-kontekstu-projektu-spec] the context-type registry of a `spec` project is `chat`, `patch` and `pages_reader`; a `skill` project has `chat`, `patch` and `pages_reader` — no `brief` without `briefs`', () => {
     expect([...spec.contextTypes]).toEqual(['chat', 'patch', 'pages_reader']);
-    expect(Object.keys(contextTypeRegistryFor(new Set(SPEC_PROJECT_TYPE.capabilities)))).toEqual(['chat', 'patch', 'pages_reader']);
-    expect([...skill.contextTypes]).toEqual(['chat', 'pages_reader']);
-    const skillRegistry = contextTypeRegistryFor(new Set(SKILL_PROJECT_TYPE.capabilities));
-    expect(Object.keys(skillRegistry)).toEqual(['chat', 'pages_reader']);
+    expect(Object.keys(contextTypeRegistryFor(new Set(typeItemsOf(SPEC_PROJECT_TYPE))))).toEqual(['chat', 'patch', 'pages_reader']);
+    expect([...skill.contextTypes]).toEqual(['chat', 'patch', 'pages_reader']);
+    const skillRegistry = contextTypeRegistryFor(new Set(typeItemsOf(SKILL_PROJECT_TYPE)));
+    expect(Object.keys(skillRegistry)).toEqual(['chat', 'patch', 'pages_reader']);
     expect(skillRegistry.brief).toBeUndefined();
   });
 

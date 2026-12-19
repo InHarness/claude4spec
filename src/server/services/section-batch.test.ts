@@ -310,3 +310,55 @@ describe('attributeDropped — anchors swallowed outside every scope', () => {
     ]);
   });
 });
+
+/**
+ * 2.2.8 (M43 `ijjgl17b`) — `one-action-per-anchor`: one anchor carries at most
+ * one element of a given action in a batch, EVEN WHEN the claimed spans are
+ * disjoint, so `claimed-spans-disjoint` alone would let the batch through. The
+ * rule is keyed by anchor + action: the same actions on different anchors pass.
+ */
+describe('[section:ijjgl17b] one-action-per-anchor holds with disjoint spans', () => {
+  const cases: Array<[string, BatchElement, BatchElement]> = [
+    [
+      'edit with disjoint matches',
+      { anchor: 'aaaa0001', action: 'edit', textEdits: [{ find: 'alpha body', replaceWith: 'a' }] },
+      { anchor: 'aaaa0001', action: 'edit', textEdits: [{ find: 'second body', replaceWith: 'b' }] },
+    ],
+    [
+      'append (two points in one place never collide)',
+      { anchor: 'aaaa0001', action: 'append', content: 'one' },
+      { anchor: 'aaaa0001', action: 'append', content: 'two' },
+    ],
+    [
+      'insert_after (two points in one place never collide)',
+      { anchor: 'aaaa0002', action: 'insert_after', content: 'one' },
+      { anchor: 'aaaa0002', action: 'insert_after', content: 'two' },
+    ],
+  ];
+
+  for (const [what, first, second] of cases) {
+    it(`refuses two elements of one action on one anchor — ${what}`, () => {
+      const r = refusal(PAGE, [first, second]);
+      expect(r.code).toBe('INVALID_ARGUMENT');
+      expect(r.message).toMatch(/two elements of the same action on one anchor/);
+      expect(r.message).toContain(`edits[0] (anchor '${first.anchor}', ${first.action})`);
+      expect(r.message).toContain(`edits[1] (anchor '${second.anchor}', ${second.action})`);
+      expect(r.hint).toBeTruthy();
+    });
+  }
+
+  it('lets the same action through on two different anchors', () => {
+    expect(() =>
+      run(PAGE, [
+        { anchor: 'aaaa0001', action: 'edit', textEdits: [{ find: 'alpha body', replaceWith: 'a' }] },
+        { anchor: 'bbbb0001', action: 'edit', textEdits: [{ find: 'beta body', replaceWith: 'b' }] },
+      ]),
+    ).not.toThrow();
+    expect(() =>
+      run(PAGE, [
+        { anchor: 'aaaa0002', action: 'append', content: 'one' },
+        { anchor: 'aaaa0003', action: 'append', content: 'two' },
+      ]),
+    ).not.toThrow();
+  });
+});

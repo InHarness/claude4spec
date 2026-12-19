@@ -2,8 +2,8 @@
  * M36 — shared content-normalization helpers for the markdown-with-frontmatter
  * artifacts (brief/patch/plan). Factored out of brief.ts/patch.ts/plan.ts,
  * which had each copy-pasted an identical `hashContent`, and (brief/plan) a
- * missing/inconsistent `toIso` — see `artifact-registry.ts` for the sibling
- * declarative registry these three services also share.
+ * missing/inconsistent `toIso` — see `chat-artifacts.ts` for the artifacts
+ * these three services serve, derived from the subjects with `artifact: yes`.
  */
 
 import crypto from 'node:crypto';

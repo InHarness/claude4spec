@@ -16,12 +16,13 @@ import {
 } from './projectCommandsSettings.js';
 
 describe('#commands card (M68, 2.1.117)', () => {
-  it('[section:ftz4ykjs] the card: anchor `commands`, title Commands, group Project, weight 60, scope project, no capability required', () => {
+  it('[section:ftz4ykjs] the card: anchor `commands`, title Commands, group Project, weight 60, scope project, requires the subject `commands` (2.2.8)', () => {
     const card = PROJECT_COMMANDS_SETTINGS.cards![0]!;
     expect(card).toMatchObject({ anchor: 'commands', title: 'Commands', group: 'Project', weight: 60, scope: 'project' });
-    expect(card.requires).toBeUndefined();
-    // Assembled for a project with no capability at all.
-    const assembled = assembleSettings([PROJECT_COMMANDS_SETTINGS], 'project', new Set());
+    expect(card.requires).toEqual(['commands']);
+    // 2.2.8 (brief §1.5): M68 requires `commands` — no card without the subject.
+    expect(assembleSettings([PROJECT_COMMANDS_SETTINGS], 'project', new Set())).toEqual([]);
+    const assembled = assembleSettings([PROJECT_COMMANDS_SETTINGS], 'project', new Set(['commands']));
     expect(assembled.map((c) => c.decl.anchor)).toEqual(['commands']);
     expect(assembled[0]!.elements.map((e) => e.id)).toEqual(['commands']);
   });

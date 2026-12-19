@@ -3,15 +3,17 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { runMigrations } from '../db/migrate.js';
 import { ChatService } from './chat.js';
 import {
-  CROSS_PROJECT_TRANSAGENT,
   TransagentDispatcher,
   TransagentTurnFailedError,
   type TransagentRunInput,
 } from './transagent-dispatcher.js';
-import { buildTransagentToolsServer, transagentToolsMountCondition } from '../mcp/transagent-tools.js';
+import { buildTransagentToolsServer } from '../mcp/transagent-tools.js';
+import { turnDeclaresTargetParam, turnOperationPresent } from './turn-mcp-servers.js';
+import { registerCoreOperations } from '../operations/core-operations.js';
 import { CONTEXT_TYPE_REGISTRY } from './context-types/registry.js';
 import type { AgentTurnDeps, AgentTurnInput } from '../routes/agent-turn.js';
 import { DomainError } from './tags.js';
+import { accessDenied } from '../access/access-denied.js';
 import { AgentTurnError } from '../../shared/agent-turn.js';
 import { DEFAULT_MODEL } from '../../core/agent/models.js';
 import { reasoningToArchitectureConfig } from '../routes/reasoning.js';
@@ -43,6 +45,11 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
   let turnInputs: AgentTurnInput[];
   let failTurn: unknown;
   let afterTurn: ((thread: AgentTurnInput['thread'], store: Store) => void) | null;
+  /** 2.2.8 (M46 `tr4ndisp` step 1): the evaluation of `threads:dispatch` toward the target refuses. */
+  let dispatchDenied: boolean;
+  /** The targets `threads:dispatch` was evaluated toward, and the releases that followed. */
+  let admitted: string[];
+  let releases: string[];
   const plans = new Set<string>();
   const patches = new Set<string>();
 
@@ -130,10 +137,20 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
   beforeEach(() => {
     plans.clear();
     patches.clear();
-    caller = makeStore(CALLER_PROJECT, new Set(['pages', 'plans', CROSS_PROJECT_TRANSAGENT]));
+    caller = makeStore(CALLER_PROJECT, new Set(['pages', 'plans']));
     target = makeStore(TARGET_PROJECT);
+    dispatchDenied = false;
+    admitted = [];
+    releases = [];
+    // 2.2.8 (brief §5.4): `PROJECT_DELEGATION_DENIED` is gone — the access
+    // evaluation of `threads:dispatch` toward the target precedes the release.
     caller.deps.crossProjectReader = {
+      admitDispatch: (project, subject) => {
+        admitted.push(project);
+        if (dispatchDenied) throw accessDenied({ level: 2, cell: `${subject}:dispatch`, target: project });
+      },
       forDelegatedTurn: async (project, call) => {
+        releases.push(project);
         if (project !== TARGET_PROJECT) {
           throw new DomainError('PROJECT_NOT_IN_WORKSPACE', `project '${project}' is not in the workspace`);
         }
@@ -553,19 +570,53 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
       expect(turnInputs[1]!.thread.id).toBe(first.threadId);
     });
 
-    it('[ac:ac-runtransagent-z-project-innym-niz-bie-3] [ac:ac-odmowa-project-delegation-denied-nie] without cross-project-transagent another project is PROJECT_DELEGATION_DENIED and nothing is founded there', async () => {
+    it('[ac:ac-runtransagent-z-project-innym-niz-bie-3] [criterion:5.6-02] without threads:dispatch toward the target another project is ACCESS_DENIED: no thread, no context release', async () => {
       const callerId = callerThread();
-      (caller.deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(['pages', 'plans']);
+      const callerRows = rowCount(caller.db);
+      dispatchDenied = true;
       const res = await callTool(callerId, { project: TARGET_PROJECT });
-      expect(res).toMatchObject({ isError: true, body: { code: 'PROJECT_DELEGATION_DENIED' } });
+      expect(res).toMatchObject({ isError: true, body: { code: 'ACCESS_DENIED' } });
       expect(res.body).not.toHaveProperty('threadId');
+      expect(admitted).toEqual([TARGET_PROJECT]);
+      expect(releases).toEqual([]);
       expect(rowCount(target.db)).toBe(0);
+      // The denial founds nothing in the caller's store either, and no turn ran.
+      expect(rowCount(caller.db)).toBe(callerRows);
+      expect(turnInputs).toHaveLength(0);
+    });
+
+    it('[section:dk7owafc] [criterion:5.6-02] the evaluation of threads:dispatch runs on every continuation of a thread in another project: ACCESS_DENIED, no new thread, no context release', async () => {
+      const callerId = callerThread();
+      const first = await run({ callerThreadId: callerId, project: TARGET_PROJECT });
+      expect(admitted).toEqual([TARGET_PROJECT]);
+      const targetRows = rowCount(target.db);
+      const callerRows = rowCount(caller.db);
+      const targetMessage = target.chat.latestMessageId(first.threadId);
+      dispatchDenied = true;
+      const res = await callTool(callerId, { project: TARGET_PROJECT, threadId: first.threadId });
+      expect(res).toMatchObject({ isError: true, body: { code: 'ACCESS_DENIED' } });
+      expect(admitted).toEqual([TARGET_PROJECT, TARGET_PROJECT]);
+      expect(releases).toEqual([TARGET_PROJECT]);
+      expect(turnInputs).toHaveLength(1);
+      // No chat_thread row anywhere, and the continued thread got no new turn.
+      expect(rowCount(target.db)).toBe(targetRows);
+      expect(rowCount(caller.db)).toBe(callerRows);
+      expect(target.chat.latestMessageId(first.threadId)).toBe(targetMessage);
+    });
+
+    it('a call in the current project evaluates nothing and releases nothing', async () => {
+      const callerId = callerThread();
+      dispatchDenied = true;
+      await run({ callerThreadId: callerId, project: CALLER_PROJECT });
+      expect(admitted).toEqual([]);
+      expect(releases).toEqual([]);
     });
 
     it('the release of the target context mid-turn aborts the delegated turn and the failure carries the target thread ids', async () => {
       const callerId = callerThread();
       const release = new AbortController();
       caller.deps.crossProjectReader = {
+        admitDispatch: () => {},
         // As `withContextForDelegatedTurn`: the release rejects at once with
         // PROJECT_NOT_READY / disposed, without waiting for the call.
         forDelegatedTurn: <T,>(_project: string, call: (ctx: never, signal: AbortSignal) => Promise<T>) =>
@@ -755,7 +806,7 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
 describe('transagent-tools — declaration and mount (2.1.193)', () => {
   const dispatcher = {} as unknown as TransagentDispatcher;
 
-  it('[ac:ac-w-turze-projektu-z-cross-project-tran] [ac:ac-w-turze-projektu-bez-cross-project-tr] the declaration has `project` only with cross-project-transagent', () => {
+  it('[ac:ac-w-turze-projektu-z-cross-project-tran] [ac:ac-w-turze-projektu-bez-cross-project-tr] the declaration has `project` only when threads:dispatch toward others passes presence evaluation', () => {
     const shapeOf = (crossProjectTransagent: boolean) =>
       buildTransagentToolsServer({ parentThreadId: 't', dispatcher, crossProjectTransagent }).tools.find(
         (t) => t.name === 'runTransagent',
@@ -764,9 +815,25 @@ describe('transagent-tools — declaration and mount (2.1.193)', () => {
     expect(shapeOf(false)).not.toHaveProperty('project');
   });
 
-  it('[ac:ac-w-watku-z-niepustym-delegated-by-serw] [ac:ac-runtransagent-wywolany-w-watku-dziecku] a thread with a non-empty delegated_by does not mount transagent-tools', () => {
-    expect(transagentToolsMountCondition({ parentThreadId: null, delegatedBy: null })).toBe(true);
-    expect(transagentToolsMountCondition({ parentThreadId: null, delegatedBy: 'ws/p/t' })).toBe(false);
-    expect(transagentToolsMountCondition({ parentThreadId: 'p', delegatedBy: null })).toBe(false);
+  it('2.2.8 (brief §5.4): no project type has threads:dispatch toward others, so `chat` declares no `project`', () => {
+    registerCoreOperations();
+    const chat = CONTEXT_TYPE_REGISTRY.chat;
+    expect(turnDeclaresTargetParam(chat, { parentThreadId: null, delegatedBy: null }, 'spawn_child_turn', 'project')).toBe(false);
+    expect(
+      turnDeclaresTargetParam(
+        chat,
+        { parentThreadId: null, delegatedBy: null, others: { 'threads:dispatch': 'open' } },
+        'spawn_child_turn',
+        'project',
+      ),
+    ).toBe(true);
+  });
+
+  it('[ac:ac-w-watku-z-niepustym-delegated-by-serw] [ac:ac-runtransagent-wywolany-w-watku-dziecku] 2.2.8: a thread with a non-empty delegated_by, or a workflow sub-thread, has no runTransagent — the modifiers subtract `threads:dispatch`', () => {
+    registerCoreOperations();
+    const chat = CONTEXT_TYPE_REGISTRY.chat;
+    expect(turnOperationPresent(chat, { parentThreadId: null, delegatedBy: null }, 'spawn_child_turn')).toBe(true);
+    expect(turnOperationPresent(chat, { parentThreadId: null, delegatedBy: 'ws/p/t' }, 'spawn_child_turn')).toBe(false);
+    expect(turnOperationPresent(chat, { parentThreadId: 'p', delegatedBy: null, workflowStep: true }, 'spawn_child_turn')).toBe(false);
   });
 });

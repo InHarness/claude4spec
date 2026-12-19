@@ -3,29 +3,33 @@
  *
  * The source project of the specification is the project the module renders
  * skills for: the current project, or — in a code project — one of the
- * specifications assigned to it. Which one is decided only by the capability
- * read table:
+ * projects toward which the code project's access relation allows reading
+ * releases. Which one is decided only by the capability read table:
  *
- *  - `code-root` of the current project: the source is the FIRST entry of
- *    `code.specProjects` whose status (M64 `d6q5w2hz`) is neither
- *    `not-in-workspace` nor `no-releases` (2.1.121: `no-releases` replaces
- *    `no-briefs`; `briefs` lives in the codebase project, not in the
- *    specification); without such an entry there is none;
- *  - without `code-root`: the source is the current project when it has
+ *  - the subject `sources` in the current project (2.2.8): the source is the
+ *    target of the FIRST entry of the current project's `access` relation, in
+ *    the relation's append order (M77 `m5rt1n64`), whose `allow` holds
+ *    `releases:read` (the cell alone — not the whole `#spec-projects` package)
+ *    and whose status (M64 `d6q5w2hz`, the shared chain of
+ *    `access/entry-status.ts`) is neither `not-in-workspace` nor `no-releases`.
+ *    The `"*"` entry gives access but never designates a source: the choice
+ *    reads only the entries of concrete targets. Without such an entry there
+ *    is none;
+ *  - without `sources`: the source is the current project when it has
  *    `pages`; without `pages` there is none.
  *
  * The module consumes the status alone — its conditions belong to M64 and are
- * computed there (`listCodeSpecProjects`), never re-derived here. The render
- * reads no content of the specification, only its identity and capabilities,
- * so neither the build state nor the machine's consent blocks it. No source
- * project → no context → an empty set.
+ * computed by the shared chain, never re-derived here. The render reads no
+ * content of the specification, only its identity and capabilities, so neither
+ * the build state nor the machine's consent blocks it. No source project → no
+ * context → an empty set.
  */
 import type { CodeSpecProjectRow, CodeSpecProjectStatus } from '../../shared/code-spec-projects.js';
-import { PAGES_CAPABILITY, projectCapabilitySet } from '../project-types/capabilities.js';
-import { CODE_ROOT_CAPABILITY_NAME } from '../../shared/root-kinds.js';
-import { listCodeSpecProjects } from '../code-spec-projects/list-code-spec-projects.js';
+import { projectCapabilitySet } from '../project-types/capabilities.js';
+import { PAGES_SUBJECT, SOURCES_SUBJECT } from '../../shared/subjects.js';
+import { accessEntryRows, type ListCodeSpecProjectsInput } from '../code-spec-projects/list-code-spec-projects.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
-import { normalizeCodeConfig, readConfig } from '../config.js';
+import { readConfig } from '../config.js';
 import { readPeerConfigSummary } from '../workspace/peer-config.js';
 import type { ProjectBuildState } from '../workspace/context-cache.js';
 import type { WorkspaceRegistry } from '../workspace/registry.js';
@@ -44,13 +48,17 @@ export interface SourceProject {
 /** The statuses that disqualify an entry as the source (M22 `8tvwx2ry`, 2.1.121). */
 const NOT_A_SOURCE: ReadonlySet<CodeSpecProjectStatus> = new Set(['not-in-workspace', 'no-releases']);
 
+/** 2.2.8 (M22 `8tvwx2ry`): the cell whose entry may designate the source project. */
+export const SOURCE_PROJECT_CELL = 'releases:read';
+
 export interface ResolveSourceProjectInput {
   /** The current project — its registry id (`null` when not registered), name and capabilities. */
   current: { id: string | null; name: string; capabilities: ReadonlySet<string> };
   /**
-   * The entries of `code.specProjects` with their statuses, in list order —
-   * M64's `list_code_spec_projects` answer, read at this call. Read only when
-   * the current project has `code-root`.
+   * 2.2.8: the concrete targets of the current project's `access` entries whose
+   * `allow` holds `releases:read`, with their statuses, in append order
+   * ({@link listSourceCandidates}), read at this call. Read only when the
+   * current project has the subject `sources`.
    */
   specProjects: () => readonly CodeSpecProjectRow[];
   /** M57: the capability set of the type a record copy names; `null` for a type this version does not know. */
@@ -66,11 +74,11 @@ export interface ResolveSourceProjectInput {
  * specification (`pages` only — `c4s-spec-reader` and `c4s-refactor`, with no
  * entity reads and no Path 2), never with capabilities it may not have.
  */
-const UNKNOWN_TYPE_CAPABILITIES: ReadonlySet<string> = projectCapabilitySet([PAGES_CAPABILITY.name]);
+const UNKNOWN_TYPE_CAPABILITIES: ReadonlySet<string> = projectCapabilitySet([PAGES_SUBJECT]);
 
 export function resolveSourceProject(input: ResolveSourceProjectInput): SourceProject | null {
   const { current } = input;
-  if (current.capabilities.has(CODE_ROOT_CAPABILITY_NAME)) {
+  if (current.capabilities.has(SOURCES_SUBJECT)) {
     const entry = input.specProjects().find((row) => !NOT_A_SOURCE.has(row.status));
     if (!entry) return null;
     return {
@@ -79,8 +87,18 @@ export function resolveSourceProject(input: ResolveSourceProjectInput): SourcePr
       capabilities: input.capabilitiesOfCopy(entry.projectType ?? undefined) ?? UNKNOWN_TYPE_CAPABILITIES,
     };
   }
-  if (!current.capabilities.has(PAGES_CAPABILITY.name) || current.id === null) return null;
+  if (!current.capabilities.has(PAGES_SUBJECT) || current.id === null) return null;
   return { id: current.id, name: current.name, capabilities: current.capabilities };
+}
+
+/**
+ * 2.2.8 (M22 `8tvwx2ry`, M64 `d6q5w2hz`): the candidates for the source
+ * project — every concrete target of `access` whose entry allows
+ * `releases:read` alone, in the relation's append order, each with its status
+ * from the shared chain; the rows are M64's own ({@link accessEntryRows}).
+ */
+export function listSourceCandidates(input: ListCodeSpecProjectsInput): CodeSpecProjectRow[] {
+  return accessEntryRows(input, [SOURCE_PROJECT_CELL]);
 }
 
 export interface SourceProjectResolverDeps {
@@ -107,10 +125,10 @@ export interface SourceProjectResolverDeps {
 /**
  * 2.1.99 — the server's resolver of the source project, read per request
  * from every source as it stands: the current project's record and
- * `config.json` name, and — with `code-root` — the M64 list of
- * `code.specProjects` (config read per call, the composition, the states),
- * the type registry for the entry's capabilities (M57 `y7od19e7`, from the
- * copy in the record — no project opened) and the entry's name (ready
+ * `config.json` name, and — with the subject `sources` — the `releases:read`
+ * entries of its `access` relation (config read per call, the composition, the
+ * states), the type registry for the entry's capabilities (M57 `y7od19e7`, from
+ * the copy in the record — no project opened) and the entry's name (ready
  * context, else its `config.json` through the sanctioned peer read).
  */
 export function sourceProjectResolver(deps: SourceProjectResolverDeps): () => SourceProject | null {
@@ -125,15 +143,15 @@ export function sourceProjectResolver(deps: SourceProjectResolverDeps): () => So
         capabilities: deps.capabilities,
       },
       specProjects: () =>
-        listCodeSpecProjects({
+        listSourceCandidates({
           currentProjectId: deps.projectId,
-          specProjects: normalizeCodeConfig(readConfig(deps.cwd)).specProjects,
+          access: readConfig(deps.cwd).access,
           workspaceProjects: deps.registry.getWorkspace(deps.workspace.name)?.projects ?? [],
           states: deps.states?.() ?? new Map(),
           readyName,
           ...(deps.readyReleaseCount ? { readyReleaseCount: deps.readyReleaseCount } : {}),
           capabilitiesOfCopy,
-        }).projects,
+        }),
       capabilitiesOfCopy,
       nameOf: (id) => {
         const peer = deps.registry.getProject(deps.workspace, id);

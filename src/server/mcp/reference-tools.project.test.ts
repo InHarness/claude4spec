@@ -8,12 +8,18 @@ import { PageSource } from '../discovery/page-source.js';
 import { RootSet } from '../discovery/roots.js';
 import type { Root } from '../../shared/types.js';
 import { createReferenceToolsServer, PROJECT_PARAM_DESCRIPTION, type ReferenceToolsDeps } from './reference-tools.js';
-import { CROSS_PROJECT_READ, createCrossProjectReader } from '../workspace/project-addressing.js';
+import { createCrossProjectReader } from '../workspace/project-addressing.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
 import { DiscoveryError } from '../discovery/errors.js';
 import type { DiscoveryCore } from '../discovery/types.js';
 import type { ProjectContext } from '../workspace/project-context.js';
 import { declaredParams, type DeclaredTool } from '../../../tests/helpers/read-tool-records.js';
+import { gateServerByCells } from '../operations/profile-gate.js';
+import { turnCellGateFor } from '../services/turn-mcp-servers.js';
+import { CONTEXT_TYPE_ROWS } from '../services/context-types/registry.js';
+import type { McpServerFactory } from '../../shared/plugin-host/mcp.js';
+import type { CellMode } from '../../shared/project-types.js';
+import type { AccessConfig } from '../config.js';
 
 /**
  * 2.1.167 — M43 `r7tzdg5b` (rule `project-addressing`) on the page reads of
@@ -24,18 +30,26 @@ import { declaredParams, type DeclaredTool } from '../../../tests/helpers/read-t
  * without a rebuild path (M39 `7dad4wt0`, `jq37jnta`); the current project's
  * `hash` unchanged.
  *
- * Workspace: A (current, with `cross-project-read`), B (spec: pages+entities),
- * S (skill-like: pages only), D (no pages).
+ * Workspace: A (current, a type with the read cells toward others open), B
+ * (spec: pages+entities), S (skill-like: pages only), D (no pages).
+ *
+ * 2.2.8 (M31 `bblc0pf2`, M77 `3wkpfj2n`): the admissibility step evaluates the
+ * read's cell toward the target — `pages:read` for the page reads,
+ * `entities:read` for `list_tags` and `find_references` — and refuses with
+ * `ACCESS_DENIED` (`PROJECT_READ_DENIED` is gone).
  */
 
 type Core = Partial<Record<keyof DiscoveryCore, (input: unknown) => unknown>>;
 
+/** 2.2.8: `cross-project-read` is gone — the `reader` type has the read cells toward others open. */
+const READER_OTHERS = { 'pages:read': 'open', 'entities:read': 'open' } as const;
+const READERS = new Set(['reader']);
 const TYPES: Record<string, readonly string[]> = {
-  reader: ['pages', 'entities', CROSS_PROJECT_READ],
+  reader: ['pages', 'entities'],
   plain: ['pages', 'entities'],
   spec: ['pages', 'entities'],
   skill: ['pages'],
-  code: ['code-root'],
+  code: ['sources'],
 };
 const WORKSPACE = [
   { id: 'A', projectType: 'reader' },
@@ -44,10 +58,18 @@ const WORKSPACE = [
   { id: 'D', projectType: 'code' },
 ];
 
-function serverFor(own: Core, others: Record<string, Core>, currentType = 'reader') {
+/** Overrides of the current project's access facts: its modes toward others and its relation. */
+interface AccessOverride {
+  others?: Readonly<Record<string, CellMode>>;
+  readAccess?: () => AccessConfig | undefined;
+}
+
+function serverFor(own: Core, others: Record<string, Core>, currentType = 'reader', access: AccessOverride = {}) {
   const reader = createCrossProjectReader({
     currentProjectId: 'A',
     currentCapabilities: projectCapabilitySet(TYPES[currentType]!),
+    currentOthers: access.others ?? (READERS.has(currentType) ? READER_OTHERS : {}),
+    ...(access.readAccess ? { readAccess: access.readAccess } : {}),
     workspaceProjects: () => WORKSPACE,
     capabilitiesOfCopy: (copy) => (copy && TYPES[copy] ? projectCapabilitySet(TYPES[copy]!) : null),
     withReleasedContext: async <T,>(id: string, call: (ctx: ProjectContext, signal: AbortSignal) => Promise<T>) => {
@@ -58,6 +80,25 @@ function serverFor(own: Core, others: Record<string, Core>, currentType = 'reade
     },
   });
   return createReferenceToolsServer({ discovery: own, crossProjectReader: reader } as unknown as ReferenceToolsDeps);
+}
+
+/**
+ * 2.2.8 (M43 `r7tzdg5b`, M77 `n9aokqj2`): the server as a `chat` turn of a
+ * project whose type has every cell toward others in mode `none` gets it —
+ * through the turn's cell filter, which withdraws an undeclared `project`.
+ */
+function inTurn(
+  server: ReturnType<typeof serverFor>,
+  others: Readonly<Record<string, CellMode>> = {},
+): ReturnType<typeof serverFor> {
+  const chat = CONTEXT_TYPE_ROWS.find((r) => r.value === 'chat')!;
+  const gate = turnCellGateFor(chat, {
+    parentThreadId: null,
+    capabilities: projectCapabilitySet(['pages', 'entities']),
+    others,
+    projectId: 'A',
+  });
+  return gateServerByCells(gate, 'reference-tools', server as unknown as McpServerFactory) as unknown as ReturnType<typeof serverFor>;
 }
 
 async function invoke(server: ReturnType<typeof serverFor>, name: string, args: Record<string, unknown>) {
@@ -104,12 +145,14 @@ const sectionsCore = (project: string): Core => ({
 });
 
 describe('reference-tools — `project` on the page reads (M43 r7tzdg5b, 2.1.167)', () => {
-  it('[entity:reference-tools-get-page] [entity:reference-tools-get-page-outline] [entity:reference-tools-get-sections] declares `project` with the record text only with cross-project-read', () => {
+  it('[entity:reference-tools-get-page] [entity:reference-tools-get-page-outline] [entity:reference-tools-get-sections] declares `project` with the record text whenever it has a reader; a turn that does not declare it gets the reads without it', () => {
     const withCap = serverFor({}, {});
-    const without = serverFor({}, {}, 'plain');
+    const without = inTurn(serverFor({}, {}, 'plain'));
+    const noReader = createReferenceToolsServer({ discovery: {} } as unknown as ReferenceToolsDeps);
     for (const name of ['get_page', 'get_page_outline', 'get_sections']) {
       expect(paramNames(withCap, name), name).toContain('project');
       expect(paramNames(without, name), name).not.toContain('project');
+      expect(paramNames(noReader as unknown as ReturnType<typeof serverFor>, name), name).not.toContain('project');
       expect(params(withCap, name).find((p) => p.name === 'project'), name).toEqual({
         name: 'project',
         type: 'string',
@@ -284,13 +327,38 @@ describe('reference-tools — `project` on the page reads (M43 r7tzdg5b, 2.1.167
     }
   });
 
-  it('a target without pages, or outside the workspace, is refused by the admissibility step', async () => {
+  it('a target without pages (ACCESS_DENIED level 3), or outside the workspace, is refused by the admissibility step', async () => {
     const server = serverFor({}, {});
-    expect((await invoke(server, 'get_page', { rootId: 'pages', path: 'p.md', project: 'D' })).body.code).toBe('PROJECT_READ_DENIED');
+    const denied = await invoke(server, 'get_page', { rootId: 'pages', path: 'p.md', project: 'D' });
+    expect(denied.isError).toBe(true);
+    expect(denied.body.code).toBe('ACCESS_DENIED');
+    expect(denied.body.details).toMatchObject({ level: 3, cell: 'pages:read', target: 'D' });
+    expect(denied.body).not.toHaveProperty('projects');
     expect((await invoke(server, 'get_page_outline', { rootId: 'pages', path: 'p.md', project: 'X' })).body.code).toBe(
       'PROJECT_NOT_IN_WORKSPACE',
     );
     expect((await invoke(server, 'get_sections', { anchors: ['bbbb0001'], project: 'B' })).body.code).toBe('PROJECT_NOT_READY');
+  });
+
+  it('[section:bblc0pf2] list_tags and find_references evaluate `entities:read`: a pages-only target is ACCESS_DENIED at level 3, while its pages are read', async () => {
+    const server = serverFor({}, { S: sectionsCore('S') });
+    for (const [name, args] of [
+      ['list_tags', {}],
+      ['find_references', { target: 'section', anchor: 'skil0001' }],
+    ] as const) {
+      const res = await invoke(server, name, { ...args, project: 'S' });
+      expect(res.isError, name).toBe(true);
+      expect(res.body.code, name).toBe('ACCESS_DENIED');
+      expect(res.body.details, name).toMatchObject({ level: 3, cell: 'entities:read', target: 'S' });
+    }
+    expect((await invoke(server, 'get_sections', { anchors: ['skil0001'], project: 'S' })).isError).toBe(false);
+  });
+
+  it('[section:3wkpfj2n] a project whose type has the read cells toward others in mode none, read directly through the executor, is ACCESS_DENIED at level 1', async () => {
+    const res = await invoke(serverFor({}, { B: sectionsCore('B') }, 'plain'), 'get_sections', { anchors: ['aaaa0001'], project: 'B' });
+    expect(res.isError).toBe(true);
+    expect(res.body.code).toBe('ACCESS_DENIED');
+    expect(res.body.details).toMatchObject({ level: 1, cell: 'pages:read', target: 'B' });
   });
 });
 
@@ -310,19 +378,21 @@ describe('reference-tools — `project` on the lists, search, tags and reference
     expect(paramNames(withCap, 'check_consistency')).not.toContain('project');
   });
 
-  it('[ac:ac-w-turze-projektu-bez-cross-project-re-2] without cross-project-read none of the seven reads declares `project`; a `project` passed anyway is refused, not read as the current project', async () => {
+  it('[ac:ac-w-turze-projektu-bez-cross-project-re-2] in a turn that does not declare it none of the seven reads has `project`; a `project` passed anyway is refused, not read as the current project', async () => {
     const seen: unknown[] = [];
-    const without = serverFor({ listPages: (i) => (seen.push(i), { items: [], total: 0, hasMore: false, truncated: false }) }, {}, 'plain');
+    const without = inTurn(
+      serverFor({ listPages: (i) => (seen.push(i), { items: [], total: 0, hasMore: false, truncated: false }) }, {}, 'plain'),
+    );
     for (const name of [...SEVEN_READS, 'check_consistency']) {
       expect(paramNames(without, name), name).not.toContain('project');
     }
     const res = await invoke(without, 'list_pages', { rootId: 'pages', project: 'B' });
     expect(res.isError).toBe(true);
-    expect(res.body.code).toBe('PROJECT_READ_DENIED');
+    expect(res.body.code).toBe('VALIDATION');
     expect(seen).toEqual([]);
   });
 
-  it('[ac:ac-w-turze-projektu-bez-cross-project-re-2] through the declared schema (as the SDK parses it) a `project` passed without cross-project-read reaches the admissibility step on each of the seven reads', async () => {
+  it('[ac:ac-w-turze-projektu-bez-cross-project-re-2] through the declared schema (as the SDK parses it) a `project` passed in a turn that does not declare it is refused on each of the seven reads', async () => {
     const read = (i: unknown) => {
       throw new Error(`the current project was read: ${JSON.stringify(i)}`);
     };
@@ -335,7 +405,7 @@ describe('reference-tools — `project` on the lists, search, tags and reference
       listTags: read,
       findReferences: read,
     };
-    const without = serverFor(own, { B: {} }, 'plain');
+    const without = inTurn(serverFor(own, { B: {} }, 'plain'));
     const argsOf: Record<string, Record<string, unknown>> = {
       list_pages: { rootId: 'pages' },
       search_pages: { regex: 'x' },
@@ -348,7 +418,7 @@ describe('reference-tools — `project` on the lists, search, tags and reference
     for (const name of SEVEN_READS) {
       const res = await invokeThroughSchema(without, name, { ...argsOf[name], project: 'B' });
       expect(res.isError, name).toBe(true);
-      expect(res.body.code, name).toBe('PROJECT_READ_DENIED');
+      expect(res.body.code, name).toBe('VALIDATION');
     }
   });
 
@@ -415,4 +485,123 @@ describe('reference-tools — `project` on the lists, search, tags and reference
     expect(res.body).toEqual(report);
     expect(seen).toHaveLength(1);
   });
+});
+
+/**
+ * 2.2.8 — criterion 5.6-01 (M43 `r7tzdg5b`, M31 `bblc0pf2`, M77 `v11xnvt3` /
+ * `3wkpfj2n`): in a turn that declares `project` on the reads — a synthetic
+ * type mode, the read cells toward others in mode `pick`, which passes
+ * presence (levels 1, 4, 5) — a read with another project is evaluated in call
+ * mode: without a relation entry it is `ACCESS_DENIED` at level 2 carrying the
+ * tool's cell; toward a project lacking the cell's subject at level 3.
+ */
+const PICK_OTHERS: Readonly<Record<string, CellMode>> = { 'pages:read': 'pick', 'entities:read': 'pick' };
+const READ_ARGS: Record<string, Record<string, unknown>> = {
+  list_pages: { rootId: 'pages' },
+  search_pages: { regex: 'x' },
+  get_page_outline: { rootId: 'pages', path: 'p.md' },
+  get_sections: { anchors: ['aaaa0001'] },
+  get_page: { rootId: 'pages', path: 'p.md' },
+  list_tags: {},
+  find_references: { target: 'section', anchor: 'aaaa0001' },
+};
+const cellOf = (name: string) => (name === 'list_tags' || name === 'find_references' ? 'entities:read' : 'pages:read');
+
+describe('[criterion:5.6-01] reference-tools — a read with another project is ACCESS_DENIED at level 2 without relation, at level 3 toward a project lacking the subject', () => {
+  it('[ac:ac-wywolanie-narzedzia-odczytu-z-project] [section:r7tzdg5b] [section:v11xnvt3] [section:3wkpfj2n] the declared `project`: no relation entry → level 2 with the tool\'s cell; an allow for pages:read admits the page reads only; a pages-only target → level 3 for entities:read', async () => {
+    const read = (i: unknown) => {
+      throw new Error(`the current project was read: ${JSON.stringify(i)}`);
+    };
+    const own = Object.fromEntries(
+      ['listPages', 'searchPages', 'getPageOutline', 'getSections', 'getPage', 'listTags', 'findReferences'].map((op) => [op, read]),
+    ) as Core;
+    let access: AccessConfig | undefined;
+    const turn = inTurn(
+      serverFor(own, { B: sectionsCore('B'), S: sectionsCore('S') }, 'plain', { others: PICK_OTHERS, readAccess: () => access }),
+      PICK_OTHERS,
+    );
+    // the synthetic mode declares `project` on the seven reads — never on check_consistency
+    for (const name of SEVEN_READS) expect(paramNames(turn, name), name).toContain('project');
+    expect(paramNames(turn, 'check_consistency')).not.toContain('project');
+
+    // level 2: the relation does not enable the cell
+    for (const name of SEVEN_READS) {
+      const res = await invokeThroughSchema(turn, name, { ...READ_ARGS[name], project: 'B' });
+      expect(res.isError, name).toBe(true);
+      expect(res.body.code, name).toBe('ACCESS_DENIED');
+      expect(res.body.details, name).toMatchObject({ level: 2, cell: cellOf(name), target: 'B', hint: expect.any(String) });
+      expect(res.body, name).not.toHaveProperty('projects');
+    }
+
+    // the user connects B for pages:read — the page read passes, the entities:read reads stay at level 2
+    access = { B: { allow: ['pages:read'] } };
+    const sections = await invokeThroughSchema(turn, 'get_sections', { anchors: ['bbbb0001'], project: 'B' });
+    expect(sections.isError).toBe(false);
+    expect(sections.body.results).toEqual([section('B', 'bbbb0001')]);
+    expect(sections.body.project).toBe('B');
+    for (const name of ['list_tags', 'find_references']) {
+      const res = await invokeThroughSchema(turn, name, { ...READ_ARGS[name], project: 'B' });
+      expect(res.body.code, name).toBe('ACCESS_DENIED');
+      expect(res.body.details, name).toMatchObject({ level: 2, cell: 'entities:read', target: 'B' });
+    }
+
+    // level 3: the relation enables both cells toward S, which has no entities
+    access = { S: { allow: ['pages:read', 'entities:read'] } };
+    for (const name of ['list_tags', 'find_references']) {
+      const res = await invokeThroughSchema(turn, name, { ...READ_ARGS[name], project: 'S' });
+      expect(res.isError, name).toBe(true);
+      expect(res.body.code, name).toBe('ACCESS_DENIED');
+      expect(res.body.details, name).toMatchObject({ level: 3, cell: 'entities:read', target: 'S' });
+    }
+    expect((await invokeThroughSchema(turn, 'get_sections', { anchors: ['skil0001'], project: 'S' })).isError).toBe(false);
+  });
+});
+
+/**
+ * 2.2.8 — criterion 5.6-03 (M43 `r7tzdg5b`, M02 `o01s9mwl`, `m02l10001`): when
+ * `pages:read` passes toward another Spec or Skill project — a relation entry
+ * allowing it and a mode declaring `project` (here the synthetic `pick` mode,
+ * which passes presence) — `get_sections` with `project` runs in the target's
+ * context and returns the target's sections, echoes `project` and carries no
+ * `hash`. The current project's index is never read: two projects have
+ * disjoint pages even for the same anchor.
+ */
+describe('[criterion:5.6-03] reference-tools — with pages:read toward a Spec or Skill project, get_sections with `project` returns its sections', () => {
+  for (const [kind, target, anchor] of [
+    ['Spec', 'B', 'bbbb0003'],
+    ['Skill', 'S', 'skil0003'],
+  ] as const) {
+    it(`[section:r7tzdg5b] [section:o01s9mwl] [section:m02l10001] a ${kind} target (${target}) connected for pages:read answers get_sections with its own sections, \`project\` echoed, no \`hash\``, async () => {
+      const seenOwn: unknown[] = [];
+      const seenTarget: unknown[] = [];
+      const own: Core = { getSections: (i) => (seenOwn.push(i), sectionsCore('A').getSections!(i)) };
+      const targetCore: Core = {
+        getSections: (i) => (seenTarget.push(i), { ...(sectionsCore(target).getSections!(i) as object), hash: `hash-of-${target}` }),
+      };
+      const access: AccessConfig = { [target]: { allow: ['pages:read'] } };
+      const turn = inTurn(
+        serverFor(own, { [target]: targetCore }, 'plain', { others: PICK_OTHERS, readAccess: () => access }),
+        PICK_OTHERS,
+      );
+      expect(paramNames(turn, 'get_sections')).toContain('project');
+
+      const res = await invokeThroughSchema(turn, 'get_sections', { anchors: [anchor], project: target });
+      expect(res.isError).toBe(false);
+      expect(res.body.results).toEqual([section(target, anchor)]);
+      expect(res.body.project).toBe(target);
+      expect(res.body).not.toHaveProperty('hash');
+      expect(seenOwn).toEqual([]);
+      expect(seenTarget).toHaveLength(1);
+      expect(seenTarget[0]).not.toHaveProperty('project');
+
+      // the same turn without the relation entry does not read the target
+      const unconnected = inTurn(
+        serverFor(own, { [target]: targetCore }, 'plain', { others: PICK_OTHERS, readAccess: () => undefined }),
+        PICK_OTHERS,
+      );
+      const denied = await invokeThroughSchema(unconnected, 'get_sections', { anchors: [anchor], project: target });
+      expect(denied.body.code).toBe('ACCESS_DENIED');
+      expect(seenTarget).toHaveLength(1);
+    });
+  }
 });

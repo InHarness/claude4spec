@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
  * 2.1.89 (M50 `8h2a734u`, `0p15a2js`; M62 `uyjyjg68`, `ppy5esvs`) — the sidebar
- * of a Codebase project (capabilities `['code-root']`, the host registry's own
+ * of a Codebase project (capabilities `['sources']`, the host registry's own
  * entry): a `Code` accordion with the code directory's tree, no ELEMENTS, the
  * `Skróty` slot with Briefs and Releases and no OTHERS link (2.1.193; the
  * "Spec briefs" item left with the view `spec-briefs-list`); and after a branch switch outside C4S the tree shows the target
@@ -12,6 +12,11 @@
  * `roots[]` entry `{ id: code, kind: sources }`); the tree
  * comes over `fetch` through the real `usePages`, and `file:changed` reaches it
  * through the real `useFileWatcher` over a stand-in WebSocket.
+ *
+ * 2.2.8 (M50 `0p15a2js`, brief §14): the sidebar's items drop out by subject,
+ * never by project type — the retired "Codebase sidebar has no ELEMENTS" and
+ * "Codebase OTHERS has no Briefs" cases are rewritten below on the subjects
+ * `entities`, `pages` and `briefs`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement, type ReactNode } from 'react';
@@ -92,6 +97,7 @@ import { Sidebar } from './Sidebar.js';
 import { useFileWatcher } from '../hooks/useFileWatcher.js';
 import { setProjectRegistry } from '../lib/root-kind.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../../server/project-types/entries.js';
+import { typeItemsOf } from '../../server/project-types/registry.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -138,7 +144,7 @@ const SKILLS_TREE: PageNode[] = [
 
 function codebaseConfig() {
   const entry = HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'codebase')!;
-  return { projectType: 'codebase', capabilities: [...entry.capabilities] };
+  return { projectType: 'codebase', capabilities: typeItemsOf(entry) };
 }
 
 const MAIN_TREE: PageNode[] = [
@@ -272,12 +278,21 @@ describe('M50 — the sidebar of a Codebase project (2.1.89)', () => {
     expect(links.indexOf('/space/frontend/index.tsx')).toBeLessThan(links.indexOf('/space/api/server.ts'));
   });
 
-  it('[ac:ac-pasek-boczny-projektu-codebase-nie-ma-2] the sidebar has no ELEMENTS section — no heading, no list, no "no types configured" message', async () => {
+  it('[ac:m50-no-elements-without-entities] without the subject `entities` the sidebar has no ELEMENTS section — no heading, no list, no "no types configured" message', async () => {
+    expect(h.config!.capabilities).not.toContain('entities');
     await renderShell();
     const aside = host.querySelector('aside')!;
     expect(Array.from(aside.querySelectorAll('span')).some((s) => s.textContent === 'Elements')).toBe(false);
     expect(aside.querySelector('[data-elements-list]')).toBeNull();
     expect(host.textContent).not.toContain('No entity types configured.');
+  });
+
+  it('[section:0p15a2js] the ELEMENTS section follows the subject `entities`, not the project type: a `codebase` project config with `entities` has it', async () => {
+    h.config = { projectType: 'codebase', capabilities: [...h.config!.capabilities, 'entities'] };
+    await renderShell();
+    const aside = host.querySelector('aside')!;
+    expect(Array.from(aside.querySelectorAll('span')).some((s) => s.textContent === 'Elements')).toBe(true);
+    expect(aside.querySelector('[data-elements-list]')).not.toBeNull();
   });
 
   it('without `pages` the tree slot carries no `Pages` section header (codebase-ui rev-0004)', async () => {
@@ -287,12 +302,15 @@ describe('M50 — the sidebar of a Codebase project (2.1.89)', () => {
     expect(headers()).not.toContain('Pages');
     act(() => root.unmount());
     root = createRoot(host);
-    h.config = { projectType: 'spec', capabilities: [...HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'spec')!.capabilities] };
+    const spec = HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'spec')!;
+    h.config = { projectType: 'spec', capabilities: typeItemsOf(spec) };
     await renderShell();
     expect(headers()).toContain('Pages');
   });
 
-  it('[ac:ac-w-projekcie-typu-codebase-slot-skroty] [ac:ac-w-projekcie-typu-codebase-menu-others] 2.1.193: in a Codebase project the `Skróty` slot carries Briefs and Releases, OTHERS has no item (so no link), and there is no link to /spec-briefs', async () => {
+  it('[ac:ac-w-projekcie-typu-codebase-slot-skroty] with `briefs` and without `plans` the `Skróty` slot carries Briefs and Releases; without `pages` and `entities` and without a runner host OTHERS has no item (so no link); no link to /spec-briefs', async () => {
+    expect(h.config!.capabilities).toContain('briefs');
+    for (const subject of ['plans', 'pages', 'entities']) expect(h.config!.capabilities).not.toContain(subject);
     await renderShell();
     const slot = host.querySelector('[data-shortcuts-slot]')!;
     expect(Array.from(slot.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual(['/briefs', '/releases']);

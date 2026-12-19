@@ -41,6 +41,14 @@ import { TURN_ARCHITECTURE } from '../services/agent-execution-scope.js';
 import { hostCapabilityRegistry, projectCapabilitySet, type ProjectCapabilities } from '../project-types/capabilities.js';
 import { contextTypesFor, contextTypeShellRowsFor } from '../services/chat-context.js';
 import { admittedUserRootKinds } from '../../shared/root-kinds.js';
+import { hostProjectTypeRegistry } from '../project-types/registry.js';
+import type { CellMode } from '../../shared/project-types.js';
+
+/** 2.2.8 (M77 `9ck78djl`): `{ others }` of a registered type; `{}` for a type the registry does not know. */
+function accessOthersOf(projectType: string): { others?: Readonly<Record<string, CellMode>> } {
+  const entry = hostProjectTypeRegistry().get(projectType);
+  return entry ? { others: entry.capabilities.others } : {};
+}
 
 export interface ConfigRouterDeps {
   cwd: string;
@@ -87,6 +95,11 @@ export interface ConfigRouterDeps {
    * the host declares (no row is filtered out).
    */
   capabilities?: ProjectCapabilities;
+  /**
+   * 2.2.8 (M77 `m5rt1n64`): the project's own id in the workspace — an `access`
+   * entry keyed by it is refused with `400`. Absent (rigs) = not checked.
+   */
+  projectId?: string;
 }
 
 
@@ -109,10 +122,11 @@ function configResponse(
   stripInactiveKeys(body as unknown as Record<string, unknown>, inactiveKeys, registry);
   // 2.1.89 (M15 `ponc12lm`): the degraded-state signal is the key's own — it goes with it.
   if (inactiveKeys.includes('writingStyle')) delete (body as { writingStyleUnavailable?: unknown }).writingStyleUnavailable;
-  // 2.1.93 (M64 `55smxc9f`): `code.specProjects` — answered at its file path,
-  // with its default (`[]`), only where the key is active (the `code-root`
-  // capability); elsewhere the project does not have it.
-  if (capabilities && !inactiveKeys.includes('code.specProjects')) {
+  // 2.1.93 (M64 `55smxc9f`): `code.specProjects` — only where M64 is mounted
+  // (the subject `sources`). 2.2.8 (file v6): no key of the file any more —
+  // derived by the thin adapter from the `access` entries holding the whole
+  // `#spec-projects` package, so the current card keeps reading it.
+  if (capabilities && moduleMounted(capabilities, 'M64')) {
     (body as unknown as Record<string, unknown>).code = { specProjects: normalizeCodeConfig(c).specProjects };
   }
   // 2.1.103 (M65): `implementation.*` — answered at its file path, with its
@@ -122,9 +136,12 @@ function configResponse(
     (body as unknown as Record<string, unknown>).implementation = normalizeImplementationConfig(c);
   }
   // 2.1.117 (M68 `v38b9gxj`): `commands` — answered at its file path, with its
-  // default (`[]`), in every project type (no capability gates it); the
-  // `#commands` settings card lists it read-only.
-  (body as unknown as Record<string, unknown>).commands = normalizeCommandsConfig(c);
+  // default (`[]`); the `#commands` settings card lists it read-only. 2.2.8
+  // (brief §1.5): only where the key is active (the subject `commands`, M68's
+  // requirement); elsewhere the project does not have it.
+  if (!inactiveKeys.includes('commands')) {
+    (body as unknown as Record<string, unknown>).commands = normalizeCommandsConfig(c);
+  }
   // 2.1.77 (M57 `rdztxzb8`, M26 `7f76eszm`): the project's capability set, as the
   // context factory gave it — the client assembles the ACTIVE settings cards and
   // elements from it. Derived, never a file key.
@@ -277,6 +294,11 @@ function baseConfigResponse(
     // legacy `git.*` in the file is a key without a registry row: it loads with
     // a warning and stays in the file untouched.
     // 2.1.142 (M24): no `remoteApiUrl` — the remote address is not a project key.
+    // 2.2.8 (M77 `m5rt1n64`, dto `app-config-response`): the access relation, in
+    // every project type, in the file's (append) order; default `{}`. An entry
+    // for a project outside the workspace is answered as stored — its status is
+    // the cards' read (`access/entry-status.ts`), not this response's.
+    access: c.access,
     $schemaVersion: c.$schemaVersion,
     /** 0.2.113: the running app's version, for the About card beside `$schemaVersion`. */
     appVersion: readPackageVersion(),
@@ -408,6 +430,10 @@ export function configRouter(deps: ConfigRouterDeps): Router {
         // read the mounted project's set; a rig without one falls back to the
         // set of the stored config's type.
         capabilities: deps.capabilities,
+        ...(deps.projectId !== undefined ? { projectId: deps.projectId } : {}),
+        // 2.2.8 (M77 `9ck78djl`): the modes of the stored type's cells toward
+        // other projects — the `access` rules count against them.
+        ...accessOthersOf(currentConfig.projectType),
       };
 
       // Stage 1 — the wire type of every present key.
@@ -428,6 +454,7 @@ export function configRouter(deps: ConfigRouterDeps): Router {
           if (!r.ok) return reject(d.key, r.error);
           if ('value' in r) value = r.value;
           if (r.warning) warnings.push(r.warning);
+          if (r.warnings) warnings.push(...r.warnings);
         }
         values.set(d.key, value);
       }

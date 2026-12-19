@@ -164,6 +164,15 @@ export type AgentTurnErrorCode =
    */
   | 'TOOL_POLICY_REFUSED'
   /**
+   * 2.2.8 (M36 `m36bind01`, the one vanish rule): the thread's value declares
+   * REQUIRED anchoring in its row's `Wątek` column and the artifact file the
+   * thread points at is missing (moved or deleted). The turn REFUSES TO START —
+   * no user row, no assistant message; the stream is one `error` plus `done`.
+   * The reference stays, so the thread turns again once the file is back at
+   * that path. Optional anchoring never refuses.
+   */
+  | 'ARTIFACT_MISSING'
+  /**
    * `claude_backgroundHoldCapMs` elapsed while the run was parked — on
    * background work, a subagent delegation, or both. Carries `capMs`; the
    * counts come from our own two started-minus-completed registries, because

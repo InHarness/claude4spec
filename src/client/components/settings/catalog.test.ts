@@ -151,14 +151,15 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
       ['skill-name', 'text', 20],
       ['skill-description', 'textarea', 30],
       ['skill-entry', 'text', 40],
-      ['skill-context-types', 'multiselect', 60],
+      // 2.2.8 (M52 `1osy2o5r`): no `Context types` — the consumer's `Attach in` decides.
       // 2.1.67 (M52 `qtq9iusb`): the confirmation is per name, on the rows of the list.
       ['used-skill-projects', 'custom', 70],
       ['fork-writing-style', 'custom', 80],
     ]);
-    // 2.1.93 (M64 `sgayj9tv`): one own element, bound to `code.specProjects`.
+    // 2.2.8 (M64 `sgayj9tv`): one own element, writing the `access` package
+    // (`releases:read` + `patches:write`) — no longer `code.specProjects`.
     expect(byAnchor.get('spec-projects')!.elements.map((e) => [e.id, e.kind, e.weight, e.keys])).toEqual([
-      ['spec-projects', 'custom', 10, [['code', 'specProjects']]],
+      ['spec-projects', 'custom', 10, [['access']]],
     ]);
   });
 
@@ -438,8 +439,55 @@ describe('/settings elements of the modules that require `pages` (2.1.89)', () =
   it('[goal:pages-capability] without `pages` there is no writing-style or mcp-connection element, but agent-skills stays; with it all three are there', () => {
     const none = ids([]);
     for (const id of ['writing-style', 'mcp-connection']) expect(none, id).not.toContain(id);
-    expect(ids(['code-root'])).toContain('agent-skills');
+    expect(ids(['sources'])).toContain('agent-skills');
     const withPages = ids(['pages']);
     for (const id of ['writing-style', 'agent-skills', 'mcp-connection']) expect(withPages, id).toContain(id);
+  });
+});
+
+/**
+ * 2.2.8 (M26 `7f76eszm`, L19 `e6k3f793`): the active registry is filtered by
+ * the project's SUBJECTS and SWITCHES — a card whose required subject or switch
+ * the project lacks is skipped together with its anchor and its elements.
+ */
+describe('/settings cards gated by subject or switch (2.2.8)', () => {
+  const anchors = (caps: readonly string[]) =>
+    assembleSettings(staticSettingsContributions(), 'project', new Set(caps)).map((c) => c.decl.anchor);
+  const ids = (caps: readonly string[]) =>
+    assembleSettings(staticSettingsContributions(), 'project', new Set(caps)).flatMap((c) => c.elements.map((e) => e.id));
+  const declared = (anchor: string) =>
+    staticSettingsContributions()
+      .flatMap((c) => c.cards ?? [])
+      .find((c) => c.anchor === anchor);
+
+  it('[section:e6k3f793] [section:5xmly3dx] #index-status requires the subject `pages` — without it neither the card nor its element is on the page', () => {
+    expect(declared('index-status')!.requires).toEqual(['pages']);
+    expect(anchors(['briefs', 'commands', 'sources'])).not.toContain('index-status');
+    expect(ids(['briefs', 'commands', 'sources'])).not.toContain('index-status');
+    // The card stays without `entities` — only its rows follow that subject.
+    expect(anchors(['pages'])).toContain('index-status');
+    expect(anchors(['pages', 'entities'])).toContain('index-status');
+    // About requires nothing.
+    expect(anchors([])).toContain('about');
+  });
+
+  it('[section:7f76eszm] #spec-projects requires the subject `sources`, #directories the switch `multi-root`, #entities the subject `entities`', () => {
+    expect(declared('spec-projects')!.requires).toEqual(['sources']);
+    expect(declared('directories')!.requires).toEqual(['multi-root']);
+    expect(declared('entities')!.requires).toEqual(['entities']);
+    const spec = anchors(['pages', 'entities', 'plans', 'briefs', 'patches', 'multi-root', 'skill-exposure']);
+    expect(spec).not.toContain('spec-projects');
+    expect(spec).toEqual(expect.arrayContaining(['directories', 'entities', 'index-status']));
+    const codebase = anchors(['briefs', 'commands', 'sources']);
+    expect(codebase).toContain('spec-projects');
+    for (const a of ['directories', 'entities', 'index-status']) expect(codebase, a).not.toContain(a);
+  });
+
+  it('[section:7f76eszm] the skill-exposure elements exist only with the switch `skill-exposure`', () => {
+    const exposure = ['skill-name', 'skill-description', 'skill-entry'];
+    const without = ids(['pages']);
+    for (const id of exposure) expect(without, id).not.toContain(id);
+    const withSwitch = ids(['pages', 'skill-exposure']);
+    for (const id of exposure) expect(withSwitch, id).toContain(id);
   });
 });

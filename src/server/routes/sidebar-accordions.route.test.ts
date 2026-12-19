@@ -404,7 +404,7 @@ describe('2.1.9 — the `skills` root in the sidebar (M52 i5frb6it, M02 m02l1300
 
 /**
  * 2.1.96 (M52 `i5frb6it`; M62 `kerdl3xv`) — the `skills` root is a system root of
- * every type, so a Codebase project (no user roots, capability `code-root`) gets
+ * every type, so a Codebase project (no user roots, capability `code-root`; 2.2.8: now the subject `sources`) gets
  * a package accordion from it, beside the `Code` accordion of `sources`.
  */
 describe('2.1.96 — the `skills` root in the sidebar of a Codebase project (M52 i5frb6it)', () => {
@@ -414,7 +414,7 @@ describe('2.1.96 — the `skills` root in the sidebar of a Codebase project (M52
     const svc = new SidebarAccordionsService({
       cwd,
       // 2.1.169 (M02 `l13model0`): the code root is a `config.roots[]` entry with `kind: sources`.
-      registry: new RootRegistry([{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }], { capabilities: new Set(['code-root']) }),
+      registry: new RootRegistry([{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }], { capabilities: new Set(['sources']) }),
       ws: { broadcast: () => {} },
       projectKey: cwd,
     });

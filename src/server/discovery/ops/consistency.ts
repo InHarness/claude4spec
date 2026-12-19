@@ -23,7 +23,11 @@ import { getXmlTag } from '../../../shared/xml-markup/registry.js';
 import { anchorLineIndexOf, parseSections } from '../../../shared/section-parser.js';
 import { invalidArgument } from '../errors.js';
 import { collectRefFields } from '../../../shared/plugin-host/ref-fields.js';
-import { columnOf, hasProjectionTable } from '../../../shared/plugin-host/data-schema.js';
+import {
+  columnOf,
+  hasProjectionTable,
+  quoteIdent as q,
+} from '../../../shared/plugin-host/data-schema.js';
 import { projectionTableOf } from '../../db/projection.js';
 import { classifyVerifies, readActiveAcs } from './ac-rules.js';
 import type { PageSource } from '../page-source.js';
@@ -238,7 +242,9 @@ function markJunctionTargets(
       let rows: Array<{ slug: unknown }>;
       try {
         rows = deps.db
-          .prepare(`SELECT DISTINCT ${column} AS slug FROM ${table} WHERE ${column} IS NOT NULL`)
+          .prepare(
+            `SELECT DISTINCT ${q(column)} AS slug FROM ${q(table)} WHERE ${q(column)} IS NOT NULL`,
+          )
           .all() as Array<{ slug: unknown }>;
       } catch (err) {
         if (/no such table/i.test((err as Error).message ?? '')) continue;
@@ -260,6 +266,16 @@ export async function checkConsistency(
   const wanted = rulesFor(input.rule);
   const host = deps.host;
   const reader = deps.reader;
+  /**
+   * 2.1.77 (M19 L19 `wjjr1oc0`) — the gate reads the project's subject
+   * `entities` (`deps.entities`, set by the ProjectContext from its capability
+   * set). Without it only the anchor, section and code-range rules RUN — 7, 8,
+   * 13, 15 and 16: the entity, tag and criteria rules (1–6, 9–12, 14, 17) are
+   * not evaluated at all (no slug sets, no junction read, no `entity_tag` scan,
+   * no criteria read, no refusal register), so neither their rows nor their
+   * counts can reach the report or its summary.
+   */
+  const withEntities = deps.entities !== false;
 
   // Type scope comes from `reader.hasTable`, not from a hardcoded list of core
   // types: a plugin-contributed type has rows and references like any other,
@@ -268,7 +284,7 @@ export async function checkConsistency(
   const slugSets: Record<string, Set<string>> = {};
   const referenced: Record<string, Set<string>> = {};
   const entityTags: Record<string, Map<string, Set<string>>> = {};
-  for (const module of host.listEntities()) {
+  for (const module of withEntities ? host.listEntities() : []) {
     if (!reader.hasTable(module.type)) continue;
     const slugs = reader.listSlugs(module.type);
     entitiesByType[module.type] = slugs;
@@ -278,8 +294,8 @@ export async function checkConsistency(
       slugs.map((slug) => [slug, new Set(reader.getEntity(module.type, slug)?.tags ?? [])]),
     );
   }
-  markJunctionTargets(deps, slugSets, referenced);
-  const tagSlugs = new Set(reader.listTags().map((t) => t.slug));
+  if (withEntities) markJunctionTargets(deps, slugSets, referenced);
+  const tagSlugs = new Set(withEntities ? reader.listTags().map((t) => t.slug) : []);
   /**
    * Rule 8 (2.0.0) asks the current project's `SectionsService` directly — the
    * process-wide `validate` callback a `section_ref` extension could carry never
@@ -358,6 +374,9 @@ export async function checkConsistency(
         // entity, so it can never enter this arm.
         const tagType = tag.attrs.type;
         if (tag.kind !== 'tagged_list_mixed' && tagType) {
+          // Without `entities` an entity reference is plain text: no rule of
+          // the reduced set reads it.
+          if (!withEntities) continue;
           const category = categorise(tagType);
           const slugs =
             tag.kind === 'element_list'
@@ -396,7 +415,7 @@ export async function checkConsistency(
           }
         }
 
-        if (tag.kind === 'tagged_list' || tag.kind === 'tagged_list_mixed') {
+        if (withEntities && (tag.kind === 'tagged_list' || tag.kind === 'tagged_list_mixed')) {
           for (const t of (tag.attrs.tags ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
             // Recorded BEFORE the existence check: an embed naming a tag that
             // does not exist is already reported as rule 4, and counting it as a
@@ -485,7 +504,7 @@ export async function checkConsistency(
    * `active` default from `ac`'s own `defaultPredicate` rather than restating
    * it), and `classifyVerifies` is a free function over the host.
    */
-  const acModule = host.getEntity('ac');
+  const acModule = withEntities ? host.getEntity('ac') : null;
   const config = readConfig(deps.projectDir);
   if (acModule) {
     const requireAcCoverage = config.consistency.requireAcCoverage;
@@ -572,7 +591,7 @@ export async function checkConsistency(
    */
   const tagsWithoutConsumer: TagWithoutConsumerRow[] = [];
   const requireTagConsumer = config.consistency.requireTagConsumer;
-  if (requireTagConsumer !== 'off') {
+  if (withEntities && requireTagConsumer !== 'off') {
     const acTagMap = acModule ? entityTags[acModule.type] : undefined;
     const ruleConsumed = new Set<string>();
     for (const tags of acTagMap?.values() ?? []) {
@@ -612,9 +631,11 @@ export async function checkConsistency(
    * hold (inactive / unknown) is outside the sweep, like every other rule.
    */
   const orphanedEntityTags: Array<{ entityType: string; entitySlug: string; tagSlug: string }> = [];
-  for (const row of deps.db
-    .prepare('SELECT entity_type, entity_slug, tag_slug FROM entity_tag ORDER BY entity_type, entity_slug, tag_slug')
-    .all() as Array<{ entity_type: string; entity_slug: string; tag_slug: string }>) {
+  for (const row of withEntities
+    ? (deps.db
+        .prepare('SELECT entity_type, entity_slug, tag_slug FROM entity_tag ORDER BY entity_type, entity_slug, tag_slug')
+        .all() as Array<{ entity_type: string; entity_slug: string; tag_slug: string }>)
+    : []) {
     const set = slugSets[row.entity_type];
     if (!set || set.has(row.entity_slug)) continue;
     orphanedEntityTags.push({ entityType: row.entity_type, entitySlug: row.entity_slug, tagSlug: row.tag_slug });
@@ -626,7 +647,9 @@ export async function checkConsistency(
    * `ou3zx7q8`), which describes the files on disk now. A refusal met in the
    * release history never enters the register, so it never enters the report.
    */
-  const rejectedPayloads: RejectedPayloadRow[] = (deps.upgradeRefusals?.listUpgradeRefusals() ?? []).map((entry) => ({
+  const rejectedPayloads: RejectedPayloadRow[] = (
+    (withEntities ? deps.upgradeRefusals?.listUpgradeRefusals() : undefined) ?? []
+  ).map((entry) => ({
     type: entry.type,
     slug: entry.slug,
     path: entry.path,
@@ -658,17 +681,13 @@ export async function checkConsistency(
   };
 
   /**
-   * 2.1.77 (M19 L19 `wjjr1oc0`): without the capability `entities` only the
-   * anchor, section and code-range rules run — 7, 8, 13, 15 and 16. The entity,
-   * tag and criteria rules (1–6, 9–12, 14) are skipped without an error and the
-   * report has no fields of theirs, as with an inactive criteria package.
+   * 2.1.77 (M19 L19 `wjjr1oc0`): without the subject `entities` the entity,
+   * tag and criteria rules (1–6, 9–12, 14, 17) were not run above, so their
+   * buckets are empty and contribute nothing to the counts below; the report
+   * also has no fields of theirs, as with an inactive criteria package.
    */
-  const withEntities = deps.entities !== false;
   if (!withEntities) {
-    for (const name of ENTITY_RULE_BUCKETS) {
-      buckets[name]!.length = 0;
-      delete buckets[name];
-    }
+    for (const name of ENTITY_RULE_BUCKETS) delete buckets[name];
   }
 
   // Counts are taken BEFORE any filter or cut, so `summary` describes the

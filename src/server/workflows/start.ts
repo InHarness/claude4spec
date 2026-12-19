@@ -21,7 +21,10 @@
  *    neither the run's last commit nor its descendant whose commits since then leave the run's
  *    files untouched (not an answer to `waiting: unclear-state`, which takes the current HEAD as
  *    expected);
- *  - `422 WORKFLOW_NOT_FOUND` — an id that is no Workflow project of the workspace;
+ *  - `403 ACCESS_DENIED` — 2.2.8 (M66 `35o2s4hr`): the project's `workflow:dispatch` does not
+ *    pass the access evaluation toward the Workflow project (e.g. a `deny` entry of the relation);
+ *    checked before the registry's availability conditions;
+ *  - `422 WORKFLOW_NOT_FOUND` — an id that is no Workflow project of the workspace (no workflow subject);
  *  - `422 WORKFLOW_NOT_RELEASED`, `409 RELEASE_CONTENT_UNAVAILABLE`, `422 WORKFLOW_DESCRIPTION_INVALID`
  *    — at a start, the registry's availability conditions (M66 `j50xaclv`), with the same reason as
  *    on the list; at a resume `RELEASE_CONTENT_UNAVAILABLE` alone — the run file's marker that is no
@@ -143,6 +146,13 @@ export interface WorkflowStartProject {
    * resume of a run on a release refuses `RELEASE_CONTENT_UNAVAILABLE`.
    */
   workflowSource?: WorkflowDescriptionSource;
+  /**
+   * 2.2.8 (M66 `35o2s4hr`, M77 `3wkpfj2n`): the access check of a new start —
+   * throws `ACCESS_DENIED` (403) when this project's `workflow:dispatch` does not
+   * pass toward the Workflow project. Called before the description is read, so
+   * before the registry's availability conditions. Absent — nothing is checked.
+   */
+  admitWorkflowDispatch?(workflowProject: string): void;
   /** 2.1.129 (M66 `vhzwphy5`): the project's command registry (M68), copied into `settings.commands` at start. */
   readCommands?(): unknown[];
   /**
@@ -300,6 +310,9 @@ export async function admitWorkflowStart(
     if (!project.workflowSource) {
       refuse('WORKFLOW_NOT_FOUND', `Workflow ${JSON.stringify(request.workflowProject)} is not in the workflow registry: no Workflow project can be read here.`);
     }
+    // 2.2.8 (M66 `35o2s4hr`): `403 ACCESS_DENIED` before WORKFLOW_NOT_RELEASED →
+    // RELEASE_CONTENT_UNAVAILABLE → WORKFLOW_DESCRIPTION_INVALID.
+    project.admitWorkflowDispatch?.(request.workflowProject);
     const version = request.draft
       ? ({ kind: 'draft' } as const)
       : request.releaseSha

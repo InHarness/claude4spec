@@ -62,7 +62,8 @@ import { REASONING_LEVELS } from '../../core/agent/models.js';
 import { CATALOG, HUMAN_DECISION_TAG, direct, na, via, type ContentInputMode, type OperationDeclaration } from './catalog.js';
 import { HUMAN_DECISION_OPERATIONS } from './human-decision.js';
 import { OPERATION_RULES } from './operation-rules.js';
-import { PLAN_MODE_DELEGATION_DENIED } from './error-codes.js';
+import { OPERATION_CELLS } from './operation-cells.js';
+import { ACCESS_DENIED, PLAN_MODE_DELEGATION_DENIED } from './error-codes.js';
 import { RUN_REMOTE_ERROR_CODES } from '../runs/run-remote.js';
 import { RUN_REMOTE_INPUT_SCHEMA, RUN_REMOTE_SUMMARY } from '../runs/run-remote-schema.js';
 import { GET_RUN_ERROR_CODES, RUN_READ_ERROR_CODES } from '../runs/run-read.js';
@@ -106,12 +107,41 @@ import {
  * others, kept as one table because it is the same handful of identifiers on
  * every row. A row the table has no entry for (a plugin row the window carries
  * no record for) is registered without `rules`.
+ *
+ * 2.2.8 (L3 `g8adono9`, brief §4.2) — a host row takes its record's
+ * `przedmiot`, `dzialanie`, `cele` and `towarzyszy` from
+ * {@link OPERATION_CELLS} and states none of them itself: a host row without
+ * an entry there, or one that spells any of the four inline, is refused, so
+ * the table is their only source. A plugin row (`contributedBy: 'plugin'`)
+ * declares its own action and has no entry.
  */
-function registerRow(op: OperationDeclaration): OperationDeclaration {
+type HostRowField = 'przedmiot' | 'dzialanie' | 'cele' | 'towarzyszy';
+type RowDeclaration = Omit<OperationDeclaration, HostRowField> & Partial<Pick<OperationDeclaration, HostRowField>>;
+
+function registerRow(op: RowDeclaration): OperationDeclaration {
   const rules = op.rules ?? OPERATION_RULES[op.name];
   // 2.1.67 — the record's `decyzja-czlowieka` tag (M43 `rp99fpc1`), from {@link HUMAN_DECISION_OPERATIONS}.
   const tags = op.tags ?? (Object.hasOwn(HUMAN_DECISION_OPERATIONS, op.name) ? [HUMAN_DECISION_TAG] : undefined);
-  return CATALOG.register({ ...op, ...(rules ? { rules } : {}), ...(tags ? { tags } : {}) });
+  let cellFields: Pick<OperationDeclaration, HostRowField>;
+  if (op.contributedBy === 'plugin') {
+    cellFields = {
+      ...(op.przedmiot !== undefined ? { przedmiot: op.przedmiot } : {}),
+      ...(op.dzialanie !== undefined ? { dzialanie: op.dzialanie } : {}),
+      cele: op.cele ?? [],
+      towarzyszy: op.towarzyszy ?? null,
+    };
+  } else {
+    const inline = (['przedmiot', 'dzialanie', 'cele', 'towarzyszy'] as const).filter((f) => op[f] !== undefined);
+    if (inline.length > 0) {
+      throw new Error(`host row '${op.name}' states ${inline.join(', ')} inline — they come from OPERATION_CELLS`);
+    }
+    const cell = Object.hasOwn(OPERATION_CELLS, op.name) ? OPERATION_CELLS[op.name] : undefined;
+    if (cell === undefined) {
+      throw new Error(`host row '${op.name}' has no entry in OPERATION_CELLS (przedmiot, dzialanie, cele, towarzyszy)`);
+    }
+    cellFields = { przedmiot: cell.przedmiot, dzialanie: cell.dzialanie, cele: cell.cele, towarzyszy: cell.towarzyszy };
+  }
+  return CATALOG.register({ ...op, ...cellFields, ...(rules ? { rules } : {}), ...(tags ? { tags } : {}) });
 }
 
 /**
@@ -240,13 +270,12 @@ function coreRead(
   summary: string,
   inputSchema: z.ZodRawShape,
   errorCodes: readonly string[],
-): OperationDeclaration {
+): RowDeclaration {
   return {
     name,
     summary,
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema,
     errorCodes,
     sideEffects: ['none'],
@@ -367,7 +396,6 @@ export function registerCoreOperations(): void {
       "One page's headings as a TREE in document order — a table of contents. Keyed by (rootId, path) alone: no `by` discriminator, no anchor variant, no fuzzy `query`, no limit/offset, no depth cap. Each node carries `anchor`, `heading`, `level` and the `size` of its body, with `children` present only when it has any; the envelope carries the file `hash` that `update_sections` takes as `expectedHash`. It emits no content — bodies come from `get_sections`.",
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {
       rootId: z.string(),
       path: z.string(),
@@ -601,7 +629,6 @@ export function registerCoreOperations(): void {
     summary: 'Projects of the workspace: { workspace, projects: [{ id, name?, description? }] } — never a directory. A conscious navigational exception in a catalog otherwise about specification content — without it a project-scoped catalog is unreachable from outside.',
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {},
     // No pagination, no error codes: an unreadable config.json yields an entry
     // WITHOUT `name` rather than a failure. One bad project must not make the
@@ -632,12 +659,14 @@ export function registerCoreOperations(): void {
    *
    * Semantics in `services/skill-operations.ts`; every channel only wraps it.
    */
+  // 2.2.8 (brief §4.4, record `list-skills`): an item of an exposed project passes
+  // the access evaluation of the `skills:read` cell separately for each provider
+  // entry (M52 `6evgp041`); the evaluation itself lands with the access model.
   registerRow({
     name: 'list_skills',
-    summary: 'Skills of the project registry as { slug, description, origin, project? } rows (`origin` = the `source` of the winning entry; `project` only for origin project-exposed), plus the active writing style ({ slug, title } or null) reported beside them, never as a row. `contextType` narrows to the resolver set of that conversation type; omitted, it addresses the whole registry.',
+    summary: 'Skills of the project registry as { slug, description, origin, project? } rows (`origin` = the `source` of the winning entry; `project` only for origin project-exposed), plus the active writing style ({ slug, title } or null) reported beside them, never as a row. `contextType` narrows to the resolver set of that conversation type; omitted, it addresses the whole registry. An item of an exposed project is evaluated for `skills:read` separately for each provider entry.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {
       contextType: z
         .string()
@@ -671,7 +700,6 @@ export function registerCoreOperations(): void {
     summary: 'Open a skill of the project registry (SKILL.md in the form its source serves it, the entry\'s `source`, `hash` from a writable source, and the manifest of the package files — cut to the source\'s manifest limit if it declares one) or read one package subfile by (slug, file). Serves the precedence winner of the whole registry, not a context-filtered subset; never a disk path. A slug the registry does not resolve is refused with its reason.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {
       slug: z.string().describe('Skill slug from the registry (as returned by list_skills).'),
       file: z
@@ -719,7 +747,6 @@ export function registerCoreOperations(): void {
       'Write one file of a skill package of the current project, addressed by (slug, file) with `file` defaulting to SKILL.md, through the project\'s `skills` root. Exactly one of `content` (the whole new file) and `textEdits` (literal substitutions). `expectedHash` is REQUIRED: the file\'s current hash, or "" to create a file that must not exist yet; any other mismatch is PAGE_CONFLICT. A SKILL.md left without a non-empty `description` in its frontmatter is refused. Answers { slug, file, hash }.',
     scope: 'project',
     mediation: 'agent-mediated',
-    opClass: 'write',
     inputSchema: UPDATE_SKILL_FILE_INPUT,
     errorCodes: ['SKILL_READ_ONLY', 'INVALID_ARGUMENT', 'PAGE_CONFLICT', 'FIND_NOT_FOUND', 'MATCH_COUNT_MISMATCH'],
     sideEffects: ['file'],
@@ -759,7 +786,6 @@ export function registerCoreOperations(): void {
       'Copy the package of a writing style that comes from a plugin — any such style, named by its slug, not only the active one — into a package of the same slug in the project\'s `skills` root. The slug is not compared with `config.writingStyle`, which stays unchanged. The copy records its origin as `forkedFrom: plugin:<slug>` in its SKILL.md frontmatter and carries no `compatVersion`, whatever the plugin style declares. An existing package of that slug is refused, never overwritten. Answers { slug, path }.',
     scope: 'project',
     mediation: 'human-mediated',
-    opClass: 'write',
     inputSchema: {
       slug: z
         .string()
@@ -783,9 +809,9 @@ export function registerCoreOperations(): void {
   /**
    * 2.1.9 — `list_exposed_projects`, sheet `katalog-operacji-m52` row 4: the
    * projects of the workspace exposed as a skill, with the status of the current
-   * project's attachments (`ok` / `unavailable` / `ambiguous`). Workspace-scoped
-   * (its subject is the workspace's projects), addressed by the current project
-   * (whose `skill.uses` it reports). It feeds only the `#skills` settings card,
+   * project's access entries with `skills:read` (`ok` / `unavailable`, 2.2.8).
+   * Workspace-scoped (its subject is the workspace's projects), addressed by the
+   * current project (whose relation it reports). It feeds only the `#skills` settings card,
    * so it is rendered on `rest` alone. Read: no guard, no error code of its own
    * (`n/d`), `echo-free`, `error-code-once`; single-target — the workspace list
    * is one answer, no paging: it is short by nature, and an incomplete one would
@@ -794,10 +820,9 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'list_exposed_projects',
     summary:
-      'Projects of the workspace exposed as a skill, seen from the current project: one row per skill name with the provider\'s description and project id, whether the current project attaches it (`uses`), and the attachment status — ok, unavailable (no project exposes the name) or ambiguous (several do). The current project has no row.',
+      'Projects of the workspace exposed as a skill, seen from the current project: one row per project id with the provider\'s skill name, description and type, whether the current project\'s access entry toward it allows skills:read (`uses`), and the status — ok, or unavailable for an entry with skills:read whose target is outside the workspace, not ready, without skill-exposure or without skill.name / skill.description (named by the target id). The current project has no row.',
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {},
     errorCodes: [],
     sideEffects: ['none'],
@@ -836,7 +861,6 @@ export function registerCoreOperations(): void {
       'Zapisuje wyrenderowane skille zewnętrzne jako pakiety korzenia `skills` bieżącego projektu, na żądanie użytkownika z karty ustawień.',
     scope: 'project',
     mediation: 'human-mediated',
-    opClass: 'write',
     inputSchema: {
       skills: z
         .array(z.enum(['spec-reader', 'brief-implementer', 'refactor', 'workflow-implementer']))
@@ -866,7 +890,6 @@ export function registerCoreOperations(): void {
       'File a patch against a release of this specification: which release, what class of deviation, what drifted. Takes the INTENT, not a finished file — the server writes it.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'brief',
     inputSchema: {
       // 2.1.121 (M23 `m23rel01`): `release` (a release NAME) replaces `brief`.
       release: z.string().describe('Name of the release of this specification the implementation read. No such release is RELEASE_NOT_FOUND.'),
@@ -875,9 +898,12 @@ export function registerCoreOperations(): void {
       body: z.string().describe('The patch body — what drifted and what the spec author should consider.'),
       createdBy: z.string().optional().describe('Reporter identity. Defaults to the calling channel.'),
     },
-    // 2.1.121 — the record's `kodyBledow`: the two `SPEC_PROJECT_*` codes are the
+    // 2.1.121 — the record's `kodyBledow`: `SPEC_PROJECT_UNAVAILABLE` is the
     // `internal` rendering's, which addresses a declared spec project.
-    errorCodes: ['RELEASE_NOT_FOUND', 'SPEC_PROJECT_NOT_DECLARED', 'SPEC_PROJECT_UNAVAILABLE', 'VALIDATION', 'PATCH_WRITE_FAILED'],
+    // 2.2.8 (brief §4.4): `SPEC_PROJECT_NOT_DECLARED` is gone from the record —
+    // a spec project the relation does not enable is the access evaluation's
+    // `ACCESS_DENIED` (M77 `3wkpfj2n`, brief §2.5).
+    errorCodes: ['RELEASE_NOT_FOUND', 'SPEC_PROJECT_UNAVAILABLE', 'VALIDATION', 'PATCH_WRITE_FAILED', ACCESS_DENIED],
     // 2.1.26 — the `create-patch` record's `efekty`: the in-band M42 chain
     // (`writePatchRecord`) ends in the frontmatter indexer's `patches:changed`.
     sideEffects: ['file', 'db', 'ui-notify'],
@@ -909,8 +935,9 @@ export function registerCoreOperations(): void {
    * patch's address and frontmatter. Rendered by `patch-tools`, mounted only for
    * `context_type='patch'`, where `path` defaults to `chat_thread.patch_path`.
    *
-   * `opClass: 'read'` (not `brief`): the patch profile does not admit `brief`,
-   * and a `brief` row here would make the gate drop the thread's own tool.
+   * `dzialanie: 'read'` (class `read`, not `brief`): the patch profile does
+   * not admit `brief`, and a `brief` row here would make the gate drop the
+   * thread's own tool.
    */
   registerRow({
     name: 'get_patch',
@@ -918,7 +945,6 @@ export function registerCoreOperations(): void {
       'Returns the caller the header of one patch and, per the artifact read contract, its content, outline or hits.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {
       // 2.1.193 (M23 `m23mcp01`): M23 declares thread isolation — `path` is absent
       // from the internal rendering (`OWNER_THREAD_ISOLATION.patch`).
@@ -964,7 +990,6 @@ export function registerCoreOperations(): void {
       'Declare a patch applied to the specification. One-way from the agent channel — `applied: false` is INVALID_ARGUMENT; only the user unsets it. Idempotent: a repeat writes nothing.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'write',
     inputSchema: {
       applied: z.boolean().describe('Only true is accepted from the agent channel.'),
       path: z.string().optional().describe('Patch path relative to the patches root (.claude4spec/patches). Required on every external channel; absent from the internal rendering (isolation).'),
@@ -1016,7 +1041,6 @@ export function registerCoreOperations(): void {
       "The project's patches — path, title, release, kind, applied flag and creation time, never content — optionally narrowed to one release or to the applied state.",
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {
       release: z
         .string()
@@ -1081,12 +1105,11 @@ export function registerCoreOperations(): void {
     idempotent: boolean,
     errorCodes: readonly string[],
     contentInput: ContentInputMode,
-  ): OperationDeclaration => ({
+  ): RowDeclaration => ({
     name,
     summary,
     scope: 'project',
     mediation: 'direct',
-    opClass: 'write',
     inputSchema,
     errorCodes,
     sideEffects: ['file', 'db', 'ui-notify'],
@@ -1201,7 +1224,6 @@ export function registerCoreOperations(): void {
     summary: 'Restore an entity to an earlier version, on an explicit decision of the user in the UI. Restoring a delete tombstone deletes the entity; a deleted entity cannot be restored.',
     scope: 'project',
     mediation: 'human-mediated',
-    opClass: 'write',
     inputSchema: { type: z.string(), slug: z.string(), version: z.number().int().positive() },
     errorCodes: ['INVALID_TYPE', 'VALIDATION', 'NOT_FOUND', 'INTERNAL'],
     sideEffects: ['file', 'db', 'ui-notify'],
@@ -1240,7 +1262,6 @@ export function registerCoreOperations(): void {
       summary,
       scope: 'project',
       mediation: 'direct',
-      opClass: 'write',
       inputSchema,
       errorCodes,
       sideEffects: ['file', 'db', 'ui-notify'],
@@ -1307,12 +1328,11 @@ export function registerCoreOperations(): void {
     idempotent: boolean | 'conditional',
     errorCodes: readonly string[],
     contentInput: ContentInputMode,
-  ): OperationDeclaration => ({
+  ): RowDeclaration => ({
     name,
     summary,
     scope: 'project',
     mediation: 'direct',
-    opClass: 'write',
     inputSchema,
     errorCodes,
     // `ui-notify` is not decoration: the write is labelled through M40's write
@@ -1530,7 +1550,7 @@ export function registerCoreOperations(): void {
     inputSchema: z.ZodRawShape,
     errorCodes: readonly string[],
     reasons: { internal: string; cli: string; mcp: string },
-  ): OperationDeclaration => ({
+  ): RowDeclaration => ({
     ...coreRead(name, summary, inputSchema, errorCodes),
     channels: { internal: na(reasons.internal), cli: na(reasons.cli), mcp: na(reasons.mcp), rest: direct() },
   });
@@ -1623,6 +1643,9 @@ export function registerCoreOperations(): void {
    * a facade, for an iframe. A root outside that set (unknown, or `sidebar:
    * hidden`) is ROOT_NOT_FOUND with no fallback to `pages`; an empty path, one
    * that leaves the root's `dir`, and a missing file are refused without a code.
+   * 2.2.8 (record `get-static-file`): the row's subject is `pages`; on a root of
+   * kind `skills` the operation reads the subject `skills`. No agent channel, so
+   * only the Capability Model applies, with no access evaluation.
    */
   registerRow(
     restOnlyRead(
@@ -1666,7 +1689,6 @@ export function registerCoreOperations(): void {
       'Create a plan file together with its carrier thread (top-level, `context_type = chat`, `plan_path` set) from a `title` and the full `content`. Never runs a turn. A slug that is taken is PLAN_ALREADY_EXISTS; empty content is INVALID_ARGUMENT. Answers `{ planPath, hash, threads }`.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'plan',
     inputSchema: {
       title: z
         .string()
@@ -1713,7 +1735,6 @@ export function registerCoreOperations(): void {
       'Returns the caller the header of one plan and, per the artifact read contract, its content, outline or hits.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'plan',
     inputSchema: {
       path: z.string().optional().describe(PLAN_PATH_DESC),
       ...artifactReadContractInput,
@@ -1772,7 +1793,6 @@ export function registerCoreOperations(): void {
       "The project's plans — path, title and dates, never content (`get_plan` reads that) — to pick one to read, change or hand to a child thread. Filter with `applied`.",
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {
       applied: z
         .boolean()
@@ -1798,7 +1818,6 @@ export function registerCoreOperations(): void {
       "Edit a plan through EXACTLY ONE of three input variants: `content` (the whole plan, literally), `textEdits` (literal substitutions counted over the whole plan), or `edits` (a transactional section batch addressed by anchor, with the same six actions and the same collision rules as update_sections). More than one variant, or none, is INVALID_ARGUMENT. The first update in a thread with no plan requires `title` and creates the file; the slug is slugify(title) and immutable thereafter.",
     scope: 'project',
     mediation: 'direct',
-    opClass: 'plan',
     inputSchema: {
       path: z.string().optional().describe(PLAN_PATH_DESC),
       title: z.string().optional().describe('Required when the thread has no plan yet — this call creates it.'),
@@ -1898,7 +1917,6 @@ export function registerCoreOperations(): void {
       "A plan's version history from `file_version` — metadata without content, oldest first (offset 0 is version 1), windowed by `limit` / `offset`. A thread with no plan pinned lists nothing; an unknown `path` is PLAN_NOT_FOUND.",
     scope: 'project',
     mediation: 'direct',
-    opClass: 'plan',
     inputSchema: {
       path: z.string().optional().describe(PLAN_PATH_DESC),
       ...paging,
@@ -1924,7 +1942,6 @@ export function registerCoreOperations(): void {
       'One version snapshot of a plan, with its content, addressed by `(path, version)`. An unknown `path` is PLAN_NOT_FOUND; a version off the plan\'s axis is INVALID_ARGUMENT.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'plan',
     inputSchema: {
       path: z.string().optional().describe(PLAN_PATH_DESC),
       version: z.number().int(),
@@ -1950,7 +1967,7 @@ export function registerCoreOperations(): void {
    * permissive branch for anything unknown on the host's own surface, which
    * makes an omission indistinguishable from a decision).
    *
-   * `opClass: 'plan'` matches `get_plan`/`update_plan`, so no profile's reach
+   * The cell `plans:write` (class `plan`) matches `get_plan`/`update_plan`, so no profile's reach
    * changes: every profile that already mounts `plan-tools` gets this tool too.
    * That is the intent — the posture gate deliberately does not cover it.
    *
@@ -1980,7 +1997,6 @@ export function registerCoreOperations(): void {
       "Declare a plan applied to the specification. One-way from the agent channel — `applied: false` is INVALID_ARGUMENT; only the user unsets it. Idempotent: a repeat at the same value writes nothing.",
     scope: 'project',
     mediation: 'direct',
-    opClass: 'plan',
     inputSchema: {
       path: z.string().optional().describe(PLAN_PATH_DESC),
       applied: z.boolean().describe('Must be true from a non-user channel.'),
@@ -2038,7 +2054,6 @@ export function registerCoreOperations(): void {
       'Open a new thread over a plan, with the plan pinned to it; the execution prompt lands in the composer as an editable draft. User-initiated. An unknown plan is PLAN_NOT_FOUND.',
     scope: 'project',
     mediation: 'human-mediated',
-    opClass: 'plan',
     inputSchema: {
       planId: z.string().describe('The plan the thread opens over (its path relative to the plans root).'),
     },
@@ -2083,7 +2098,8 @@ export function registerCoreOperations(): void {
    * 2.1.27 — the record's `zachowanie` drops the initial thread and the thread
    * list from the operation: `create_brief` writes the brief file only, and
    * answers no thread list. The top-level initial thread is opened by the
-   * REST route that composes this write with `createThreadForBrief`.
+   * REST route that composes this write with `pinArtifactThread`, the M36 pin
+   * (2.2.8 `m36bind01`).
    */
   registerRow({
     name: 'create_brief',
@@ -2091,7 +2107,6 @@ export function registerCoreOperations(): void {
       'Mint a brief file — with a ready-made body (`content`, stored verbatim), or empty for a release window. Writes the file only: never runs an agent turn, opens no thread. Answers `{ briefPath, hash, origin }`.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'brief',
     inputSchema: {
       // 2.1.121 (M21 `evyvs198`): the optional origin — a window of RELEASED
       // releases of an attached specification. Omitted = a brief from a conversation.
@@ -2133,9 +2148,11 @@ export function registerCoreOperations(): void {
       'VALIDATION',
       'BRIEF_SAME_RELEASE',
       'BRIEF_WINDOW_REVERSED',
-      'SPEC_PROJECT_NOT_DECLARED',
+      // 2.2.8 (brief §4.4): `SPEC_PROJECT_NOT_DECLARED` is gone from the record —
+      // an origin the relation does not enable is `ACCESS_DENIED` (M77 `3wkpfj2n`).
       'SPEC_PROJECT_UNAVAILABLE',
       'RELEASE_NOT_FOUND',
+      ACCESS_DENIED,
     ],
     sideEffects: ['file', 'db', 'ui-notify'],
     /**
@@ -2208,7 +2225,6 @@ export function registerCoreOperations(): void {
     summary: 'Briefs of the project, newest `generated_at` first (a tie by `path`), each with its origin when it has one; optionally narrowed to implemented or pending.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {
       implemented: z
         .boolean()
@@ -2234,7 +2250,6 @@ export function registerCoreOperations(): void {
       'Returns the caller the header of one brief and, per the artifact read contract, its content, outline or hits.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'brief',
     /**
      * 2.1.13 — addressing is `path` (+ the read window `range?`), under the
      * `explicit-addressing` rule (M43, `addressing.ts`): the row no longer
@@ -2277,7 +2292,6 @@ export function registerCoreOperations(): void {
       'Write a brief body through EXACTLY ONE of two input shapes — `action` + `content` (replace / append / insert_after_section) or `textEdits` (literal substitutions counted over the whole body) — guarded by a REQUIRED `expectedHash`. Answers `{ newHash, replacements?, warning?, briefPath? }` — `warning` when an `insert_after_section` target is missing (appended at the end) or ambiguous (after the first match). In a `codebase_chat` thread with no brief, the first call founds one: `title` + `action` + `content`, no `expectedHash`; the answer carries `briefPath`.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'brief',
     inputSchema: {
       path: z.string().optional().describe('Brief path relative to the briefs root (.claude4spec/briefs). Required on every external channel; absent from the internal rendering (isolation).'),
       // 2.1.151 (M21 `01ytpznn`) — internal only: the heading of the brief the
@@ -2391,7 +2405,6 @@ export function registerCoreOperations(): void {
     summary: "Set a brief's `implemented` frontmatter flag — the only mutable field of a brief. Answers the brief's path, frontmatter and hash.",
     scope: 'project',
     mediation: 'direct',
-    opClass: 'brief',
     inputSchema: {
       path: z.string().describe('Brief path relative to the briefs root (.claude4spec/briefs).'),
       implemented: z
@@ -2427,7 +2440,6 @@ export function registerCoreOperations(): void {
     summary: "A brief's version history (metadata only), oldest first.",
     scope: 'project',
     mediation: 'direct',
-    opClass: 'brief',
     inputSchema: {
       path: z.string().optional().describe('Brief path relative to the briefs root (.claude4spec/briefs). Required on an external connection; absent from the internal rendering (isolation).'),
       ...paging,
@@ -2453,7 +2465,6 @@ export function registerCoreOperations(): void {
     summary: 'One version snapshot of a brief, with its content.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'brief',
     inputSchema: {
       path: z.string().optional().describe('Brief path relative to the briefs root (.claude4spec/briefs). Required on an external connection; absent from the internal rendering (isolation).'),
       version: z.number().int().positive(),
@@ -2482,7 +2493,6 @@ export function registerCoreOperations(): void {
     // 2.1.26 — the `ask` record: `agent-mediated`, because the call costs a
     // turn of the PEER's agent.
     mediation: 'agent-mediated',
-    opClass: 'peer',
     inputSchema: {
       message: z.string(),
       project: z.string().describe('Registry `id` of the peer project (required in the mcp channel; the CLI falls back to cwd walk-up).'),
@@ -2523,6 +2533,9 @@ export function registerCoreOperations(): void {
       'TIMEOUT',
       'ABORTED',
       'RESUME_CONFIG_LOCKED',
+      // 2.2.8 (M77 `3wkpfj2n`, brief §2.5): the access evaluation's refusal
+      // toward the peer project.
+      ACCESS_DENIED,
     ],
     /**
      * 2.1.26 — `plik` + `db`: the peer writes a `chat_thread` + `chat_message`
@@ -2553,7 +2566,7 @@ export function registerCoreOperations(): void {
   const typeOp = (
     name: string,
     summary: string,
-    opClass: 'read' | 'write',
+    dzialanie: 'read' | 'write',
     idempotent: boolean,
     inputSchema: z.ZodRawShape = {},
     overrides: Partial<Pick<OperationDeclaration, 'contentInput' | 'channels' | 'renderings'>> = {},
@@ -2563,15 +2576,19 @@ export function registerCoreOperations(): void {
       summary,
       scope: 'project',
       mediation: 'direct',
-      opClass,
+      // 2.2.8 (M43 `l3route0`) — a plugin operation declares its action; its subject is the entities.
+      przedmiot: 'entities',
+      dzialanie,
+      cele: [],
+      towarzyszy: null,
       // These names belong to plugin `${type}-tools` servers: the marker keeps
       // the row from classifying a HOST tool that shares the name — see
       // `contributedBy` in `catalog.ts`. (The gate classifies the plugin's own
       // tool by its declaration, not by this row.)
       contributedBy: 'plugin',
       inputSchema,
-      errorCodes: opClass === 'write' ? ['NOT_FOUND', 'VALIDATION'] : ['NOT_FOUND'],
-      sideEffects: opClass === 'write' ? ['file', 'db', 'ui-notify'] : ['none'],
+      errorCodes: dzialanie === 'write' ? ['NOT_FOUND', 'VALIDATION'] : ['NOT_FOUND'],
+      sideEffects: dzialanie === 'write' ? ['file', 'db', 'ui-notify'] : ['none'],
       /**
        * 0.2.37 — `literal`, declared on the host's behalf for the rows a plugin
        * contributes. A plugin's write takes the full value of what it sets (a
@@ -2670,7 +2687,6 @@ export function registerCoreOperations(): void {
       'Delegate a unit of work to a turn in a DELEGATED thread of this specification, in a chosen contextType: the first call founds a top-level thread whose delegation marker points at the calling thread (visible on the lists); a continuation (threadId) runs the next turn in that same delegated thread and returns its id — binding, plan mode, config and session stay the same. Returns { threadId, summary } — a concise summary, never the transcript; a failure after the thread was founded carries its id. At most one delegation in flight at a time; the call blocks until the delegated turn finishes, and further calls in the same turn are allowed once the previous one has returned.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'transagent',
     inputSchema: {
       contextType: z
         .string()
@@ -2760,10 +2776,9 @@ export function registerCoreOperations(): void {
     // 2.1.193 (M46 `4sbakmtp`, `tr4ndisp`): one path for every `project` value — a
     // delegated top-level thread with `delegated_by`, continued in the same row.
     summary:
-      'Delegate a turn to a delegated thread, in the current project or — with cross-project-transagent — in another project of the workspace: a new call founds a top-level thread with delegated_by = the caller\'s <workspace>/<project>/<threadId>, binding the artifact addressed by payload (keys of the value\'s Thread column) and plan_mode; a continuation (threadId) runs the next turn in that same thread. Refusals (PROJECT_DELEGATION_DENIED, the target\'s context release, INVALID_ARGS for a value or payload key outside the rule, NOT_FOUND, STREAM_IN_PROGRESS, RESUME_CONFIG_LOCKED, PLAN_MODE_UNAVAILABLE) land before anything is founded. Background tasks are off. At most one delegation in flight at a time; sequential calls in one turn are allowed. Returns { project, threadId, turnMessageId, summary, artifact }.',
+      'Delegate a turn to a delegated thread, in the current project or — with cross-project-transagent — in another project of the workspace: a new call founds a top-level thread with delegated_by = the caller\'s <workspace>/<project>/<threadId>, binding the artifact addressed by payload (keys of the value\'s Thread column) and plan_mode; a continuation (threadId) runs the next turn in that same thread. Refusals (the access evaluation of `threads:dispatch` toward another project, the target\'s context release, INVALID_ARGS for a value or payload key outside the rule, NOT_FOUND, STREAM_IN_PROGRESS, RESUME_CONFIG_LOCKED, PLAN_MODE_UNAVAILABLE) land before anything is founded. Background tasks are off. At most one delegation in flight at a time; sequential calls in one turn are allowed. Returns { project, threadId, turnMessageId, summary, artifact }.',
     scope: 'project',
     mediation: 'agent-mediated',
-    opClass: 'transagent',
     inputSchema: {
       contextType: z.string().optional(),
       message: z.string(),
@@ -2783,10 +2798,13 @@ export function registerCoreOperations(): void {
       'NOT_FOUND',
       'STREAM_IN_PROGRESS',
       'RESUME_CONFIG_LOCKED',
+      // 2.2.8 (brief §4.4): `PROJECT_DELEGATION_DENIED` is gone from the record —
+      // another project is refused by the access evaluation of `threads:dispatch`,
+      // with `ACCESS_DENIED` (M77 `3wkpfj2n`, brief §2.5).
+      ACCESS_DENIED,
       'PLAN_MODE_UNAVAILABLE',
       // 2.1.199 (M43 `j9aeyfam`): rule `plan-mode-delegation`.
       PLAN_MODE_DELEGATION_DENIED,
-      'PROJECT_DELEGATION_DENIED',
     ],
     sideEffects: ['file', 'db', 'ui-notify'],
     contentInput: 'n/a',
@@ -2828,7 +2846,6 @@ export function registerCoreOperations(): void {
       'Abort the running turn of a thread, addressed by threadId or by the running turn\'s request id. Answers a CONFIRMATION — { aborted, clearedTexts } — not the thread\'s state. Idempotent: nothing running is a no-op, not an error; an unknown thread is THREAD_NOT_FOUND, a workflow thread (it has no turns) WORKFLOW_THREAD_NO_TURN, a request-id abort without the id VALIDATION. Cascades to child turns and clears the queue.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'transagent',
     inputSchema: {
       threadId: z.string().optional().describe('The thread whose running turn to abort.'),
       requestId: z.string().optional().describe('The request id of the running turn, instead of the thread.'),
@@ -2870,7 +2887,6 @@ export function registerCoreOperations(): void {
       'Found a new conversation thread with the agent, at the user\'s request in the UI. It founds an agent thread only: a workflow thread is founded solely by the server process running a workflow run, and no request asks for one. A context other than chat or pages_reader is refused with VALIDATION: a brief or patch thread needs an existing artifact file, so the artifact kind\'s owner or the bubble dispatcher founds it, not this operation.',
     scope: 'project',
     mediation: 'human-mediated',
-    opClass: 'transagent',
     inputSchema: {
       title: z.string().optional(),
       context_type: z.string().optional().describe("'chat' (default) or 'pages_reader'; any other value is VALIDATION."),
@@ -2887,7 +2903,6 @@ export function registerCoreOperations(): void {
       'Delete the named conversation thread, at the user\'s request in the UI. A repeat hits a thread that no longer exists and is NOT_FOUND. Deleting a thread does not stop a turn running in it — abort_turn does.',
     scope: 'project',
     mediation: 'human-mediated',
-    opClass: 'transagent',
     inputSchema: {
       threadId: z.string(),
     },
@@ -2904,7 +2919,6 @@ export function registerCoreOperations(): void {
       'It carries the top-level threads of both kinds, conversations and workflow threads, side by side; child threads (a transagent banka, a workflow sub-thread) never.',
     scope: 'project',
     mediation: 'human-mediated',
-    opClass: 'transagent',
     inputSchema: {
       limit: z.number().int().positive().optional().describe('Default 20.'),
       offset: z.number().int().nonnegative().optional(),
@@ -2957,7 +2971,7 @@ export function registerCoreOperations(): void {
   const releaseOp = (
     name: string,
     summary: string,
-    opClass: 'read' | 'write',
+    dzialanie: 'read' | 'write',
     inputSchema: Record<string, z.ZodTypeAny>,
     sideEffects: Array<'none' | 'file' | 'db' | 'ui-notify'>,
     extraCodes: readonly string[] = [],
@@ -2967,7 +2981,6 @@ export function registerCoreOperations(): void {
       summary,
       scope: 'project',
       mediation: 'direct',
-      opClass,
       inputSchema,
       errorCodes: ['VALIDATION', 'RELEASE_NOT_FOUND', ...extraCodes],
       sideEffects,
@@ -2977,7 +2990,7 @@ export function registerCoreOperations(): void {
        * for a caller to describe either way.
        */
       contentInput: 'n/a',
-      idempotent: opClass === 'read',
+      idempotent: dzialanie === 'read',
       channels: {
         internal: direct(),
         // 2.1.11 — the three READERS render 1:1 as `c4s release-list` /
@@ -2987,7 +3000,7 @@ export function registerCoreOperations(): void {
         // a different risk profile from one behind an agent turn or the UI's own
         // button. 2.1.26: the reason is the records' `powody.cli`, verbatim.
         cli:
-          opClass === 'read'
+          dzialanie === 'read'
             ? direct()
             : na('bin `c4s` jest klientem odczytu i diagnostyki; stan release\'ów zmienia się przez kanały `mcp`, `rest` i `internal`'),
         mcp: direct(),
@@ -3159,7 +3172,6 @@ export function registerCoreOperations(): void {
       "Restore the specification from the snapshot of the named release, on the user's decision. A repeated restore of the same release yields the same state.",
     scope: 'project',
     mediation: 'human-mediated',
-    opClass: 'write',
     inputSchema: { releaseName: z.string() },
     errorCodes: ['RELEASE_NOT_FOUND'],
     sideEffects: ['file', 'db'],
@@ -3224,7 +3236,6 @@ export function registerCoreOperations(): void {
       "What the projects of the repository become once a shadow is accepted — the delta of the trial merge (`merge`), or `merge-base..tip` with the conflicted paths (`shadow-only`), grouped by the projects the shadow changes, with the projects the acceptance releases in.",
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {
       repoRoot: z.string().describe('The absolute root of the repository holding the shadow — as the shadow list names it.'),
       ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
@@ -3261,7 +3272,6 @@ export function registerCoreOperations(): void {
       "The conflict hunks of one file from the trial merge of a shadow with the master — the base, master (ours) and shadow (theirs) lines of each region where both changed the content differently; a conflict that is not a content conflict carries its kind alone. Addressed by the repository, the shadow id and the conflicted file's path; refuses before reading the content, never with an empty result; no budget, no truncation.",
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {
       repoRoot: z.string().describe('The absolute root of the repository holding the shadow — as the shadow list names it.'),
       ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
@@ -3314,7 +3324,6 @@ export function registerCoreOperations(): void {
       "The diff of one file outside the roots of the repository's projects, of one plan file, of one patch or brief file or of one file of a code root, that a shadow changes — between the merge-base and the shadow's tip, or, for a file of a code root, between the sides of the comparison (HEAD and the trial-merge result in merge mode) — its left side, its status (added, modified, deleted, renamed with the source path), the hunks with context lines, or a binary-file mark, and the workspace project whose directory holds the path. Read-only, takes no lock and touches neither HEAD, the index nor the working tree. Addressed by the repository, the shadow id and a path of the comparison's outsideProjectFiles, planFiles, artifactFiles or projects[].files of a group with a code root; refuses before reading the content, never with an empty result; no budget, no truncation.",
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {
       repoRoot: z.string().describe('The absolute root of the repository holding the shadow — as the shadow list names it.'),
       ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
@@ -3375,7 +3384,6 @@ export function registerCoreOperations(): void {
       'Accept a shadow with one merge of the previewed tip SHA that ends with new releases in every project whose release content it changes (or, with none, in the Remote Run\'s project) — one act on a human\'s command; every failure before the first release transaction commits rolls the repository and the version logs of all touched projects back. Any change in the roots of the repository\'s projects is admitted, plan and patch files of other projects included, and the record directories of the Run and of its ancestors; the merge commit brings them in. One merge commit carries the markers of all releases; its push follows outside the sequence: its result is reported in gitPush, and a failed push does not fail the acceptance.',
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'write',
     inputSchema: {
       repoRoot: z.string().describe('The absolute root of the repository holding the shadow — as the shadow list names it.'),
       ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
@@ -3438,7 +3446,6 @@ export function registerCoreOperations(): void {
       "Reject a shadow: delete the previewed shadow and the ancestors of its chain whose only end it is from the remote and locally, on a human's command — only the previewed (id, tip SHA) pairs, first on the upstream's remote in one atomic SHA-conditioned push, then locally in one transaction. A taken repository lock is a refusal, not a wait; an agent turn is no refusal; the Runs registry is not consulted. No release is created; no operation restores a deleted ref.",
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'write',
     inputSchema: {
       repoRoot: z.string().describe('The absolute root of the repository holding the shadow — as the shadow list names it.'),
       ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
@@ -3491,7 +3498,6 @@ export function registerCoreOperations(): void {
     summary: RUN_REMOTE_SUMMARY,
     scope: 'workspace',
     mediation: 'agent-mediated',
-    opClass: 'runs',
     inputSchema: RUN_REMOTE_INPUT_SCHEMA,
     errorCodes: [...RUN_REMOTE_ERROR_CODES],
     sideEffects: ['db'],
@@ -3518,16 +3524,16 @@ export function registerCoreOperations(): void {
    * 2.1.198 — effect `db` (was `none`): restoring the registry row from the
    * Run record and remembering the final state write a derived index in the
    * workspace database; neither the Run's state, nor a thread, nor the
-   * specification change. So `get_run` stands on the plan-mode „Do not call”
-   * list (M48 `ka8jtted`), which reads this row. 2.1.198 (M43 `l3route0`):
-   * class `runs` (was `turn`).
+   * specification change. 2.2.8 (brief §4.2): cell `remote-runs:read`, the
+   * companion of `run_remote` — the `db` effect is the derived index a read
+   * admits, and a companion stays in plan mode, so plan mode's cell modifier
+   * (M44 `sf7rtxwi`) keeps it in the turn.
    */
   registerRow({
     name: 'get_run',
     summary: GET_RUN_SUMMARY,
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'runs',
     inputSchema: RUN_ID_INPUT_SCHEMA,
     // 2.1.116: `RUN_RECORD_UNREADABLE` joins the codes of `get-run` only.
     errorCodes: [...GET_RUN_ERROR_CODES],
@@ -3565,7 +3571,6 @@ export function registerCoreOperations(): void {
     summary: CANCEL_RUN_SUMMARY,
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'runs',
     inputSchema: RUN_ID_INPUT_SCHEMA,
     errorCodes: [...RUN_READ_ERROR_CODES],
     sideEffects: ['db'],
@@ -3596,7 +3601,6 @@ export function registerCoreOperations(): void {
     summary: "Podaje okno Remote Runów workspace'u od najnowszego, ze stanem każdego i statusem jego cienia.",
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {
       limit: z.number().int().min(1).max(200).optional().describe('At most this many rows, 1–200; default 50.'),
       before: z.string().optional().describe('Only the Remote Runs strictly older than this runId — the cursor of the next window.'),
@@ -3628,7 +3632,6 @@ export function registerCoreOperations(): void {
     summary: RUN_WORKFLOW_SUMMARY,
     scope: 'project',
     mediation: 'agent-mediated',
-    opClass: 'runs',
     inputSchema: RUN_WORKFLOW_INPUT_SCHEMA,
     errorCodes: [...RUN_WORKFLOW_ERROR_CODES],
     sideEffects: ['file', 'db', 'ui-notify'],
@@ -3657,7 +3660,6 @@ export function registerCoreOperations(): void {
     summary: STOP_WORKFLOW_SUMMARY,
     scope: 'project',
     mediation: 'direct',
-    opClass: 'runs',
     inputSchema: STOP_WORKFLOW_INPUT_SCHEMA,
     errorCodes: [...STOP_WORKFLOW_ERROR_CODES],
     sideEffects: ['db'],
@@ -3700,7 +3702,6 @@ export function registerCoreOperations(): void {
     summary: GET_RUN_OVERVIEW_SUMMARY,
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: GET_RUN_OVERVIEW_INPUT_SCHEMA,
     errorCodes: [...GET_RUN_OVERVIEW_ERROR_CODES],
     sideEffects: ['none'],
@@ -3732,7 +3733,6 @@ export function registerCoreOperations(): void {
     summary: GET_RUN_DIFF_SUMMARY,
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: GET_RUN_DIFF_INPUT_SCHEMA,
     errorCodes: [...GET_RUN_DIFF_ERROR_CODES],
     sideEffects: ['none'],
@@ -3762,7 +3762,6 @@ export function registerCoreOperations(): void {
     summary: GET_RUN_INPUT_SUMMARY,
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: GET_RUN_INPUT_INPUT_SCHEMA,
     errorCodes: [...GET_RUN_INPUT_ERROR_CODES],
     sideEffects: ['none'],
@@ -3802,7 +3801,6 @@ export function registerCoreOperations(): void {
     summary: GET_MY_STEP_SUMMARY,
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {},
     errorCodes: [...GET_MY_STEP_ERROR_CODES],
     sideEffects: ['none'],
@@ -3832,9 +3830,10 @@ export function registerCoreOperations(): void {
    * `n/a` with the record's reasons, verbatim.
    *
    * Class: the record has the cell `workflow-runs:write` (subject
-   * `workflow-runs`, action `write`), which the catalog's {@link OperationClass}
-   * does not spell. DECISION: the row is of class `write` — the record's action
-   * — which covers the instance's result in the run file. It is not `runs`
+   * `workflow-runs`, action `write`); the gate's temporary class adapter
+   * (`operationClassOf`, `profiles.ts`) reads any write outside plans and
+   * briefs as class `write` — which covers the instance's result in the run
+   * file. It is not `runs`
    * (that class orders and stops a run, and the sub-thread withholds it), and
    * the class never decides whether the tool is in the turn: `workflow-tools`
    * is mounted by the pin outside the row's cells (M44 `7q3ny9bb`), so the
@@ -3847,7 +3846,6 @@ export function registerCoreOperations(): void {
     summary: SUBMIT_RESULT_SUMMARY,
     scope: 'project',
     mediation: 'direct',
-    opClass: 'write',
     inputSchema: SUBMIT_RESULT_INPUT_SCHEMA,
     errorCodes: [...SUBMIT_RESULT_ERROR_CODES],
     sideEffects: ['file'],
@@ -3869,7 +3867,7 @@ export function registerCoreOperations(): void {
    * accept the draft. A draft against the schema is the operation's result,
    * not a refusal, and without the pin the tool is not in the turn (M66
    * `8icfbtzp`), so the row has no error code (`n/d`). The call never ends the
-   * node and writes nothing: class `read`, direct, effect `none`, idempotent,
+   * node and writes nothing: cell `host:read`, direct, effect `none`, idempotent,
    * single-target. `internal` direct (`workflow-tools.validate_result`);
    * `mcp`, `rest` and `cli` `n/a` with the record's reasons, verbatim.
    *
@@ -3882,7 +3880,6 @@ export function registerCoreOperations(): void {
     summary: VALIDATE_RESULT_SUMMARY,
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: VALIDATE_RESULT_INPUT_SCHEMA,
     errorCodes: [...VALIDATE_RESULT_ERROR_CODES],
     sideEffects: ['none'],
@@ -3930,7 +3927,6 @@ function registerWorkflowNodeTypesOperation(): void {
     summary: LIST_WORKFLOW_NODE_TYPES_SUMMARY,
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {},
     errorCodes: [...LIST_WORKFLOW_NODE_TYPES_ERROR_CODES],
     sideEffects: ['none'],
@@ -3967,7 +3963,6 @@ function registerWorkflowTemplateOperations(): void {
     summary: WFT.LIST_WORKFLOW_TEMPLATES_SUMMARY,
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {},
     errorCodes: [...WFT.LIST_WORKFLOW_TEMPLATES_ERROR_CODES],
     sideEffects: ['none'],
@@ -3993,7 +3988,6 @@ function registerWorkflowTemplateOperations(): void {
     summary: WFT.IMPORT_WORKFLOW_TEMPLATE_SUMMARY,
     scope: 'project',
     mediation: 'human-mediated',
-    opClass: 'write',
     inputSchema: WFT.IMPORT_WORKFLOW_TEMPLATE_INPUT_SCHEMA,
     errorCodes: [...WFT.IMPORT_WORKFLOW_TEMPLATE_ERROR_CODES],
     sideEffects: ['file'],
@@ -4026,7 +4020,6 @@ function registerWorkflowListOperation(): void {
     summary: LIST_WORKFLOWS_SUMMARY,
     scope: 'workspace',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {
       kind: z.string().describe('The key of the artifact kind of the workflow input: plans, briefs or patches.'),
     },
@@ -4059,7 +4052,6 @@ function registerWorkflowDescriptionOperations(): void {
     summary: WFD.GET_WORKFLOW_DESCRIPTION_SUMMARY,
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: WFD.GET_WORKFLOW_DESCRIPTION_INPUT_SCHEMA,
     errorCodes: [...WFD.GET_WORKFLOW_DESCRIPTION_ERROR_CODES],
     sideEffects: ['none'],
@@ -4087,7 +4079,6 @@ function registerWorkflowDescriptionOperations(): void {
     summary: WFD.UPDATE_WORKFLOW_DESCRIPTION_SUMMARY,
     scope: 'project',
     mediation: 'agent-mediated',
-    opClass: 'write',
     inputSchema: WFD.UPDATE_WORKFLOW_DESCRIPTION_INPUT_SCHEMA,
     errorCodes: [...WFD.UPDATE_WORKFLOW_DESCRIPTION_ERROR_CODES],
     sideEffects: ['file'],
@@ -4118,7 +4109,6 @@ function registerWorkflowDescriptionOperations(): void {
     summary: WFD.GET_WORKFLOW_OVERVIEW_SUMMARY,
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: WFD.GET_WORKFLOW_OVERVIEW_INPUT_SCHEMA,
     errorCodes: [...WFD.GET_WORKFLOW_OVERVIEW_ERROR_CODES],
     sideEffects: ['none'],
@@ -4145,7 +4135,6 @@ function registerWorkflowDescriptionOperations(): void {
     summary: WFD.GET_WORKFLOW_NODES_SUMMARY,
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: WFD.GET_WORKFLOW_NODES_INPUT_SCHEMA,
     errorCodes: [...WFD.GET_WORKFLOW_NODES_ERROR_CODES],
     sideEffects: ['none'],
@@ -4175,7 +4164,6 @@ function registerWorkflowDescriptionOperations(): void {
     summary: WFD.EDIT_WORKFLOW_DESCRIPTION_SUMMARY,
     scope: 'project',
     mediation: 'agent-mediated',
-    opClass: 'write',
     inputSchema: WFD.EDIT_WORKFLOW_DESCRIPTION_INPUT_SCHEMA,
     errorCodes: [...WFD.EDIT_WORKFLOW_DESCRIPTION_ERROR_CODES],
     sideEffects: ['file'],
@@ -4214,7 +4202,6 @@ function registerCodeSpecProjectsOperations(): void {
       "Zwraca projekty specyfikacji bieżącego projektu kodu i kandydatów z workspace'u, dla karty ustawień i okna briefu.",
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {},
     errorCodes: [],
     sideEffects: ['none'],
@@ -4246,7 +4233,6 @@ function registerCodeSpecProjectsOperations(): void {
       summary,
       scope: 'project',
       mediation: 'direct',
-      opClass: 'read',
       inputSchema,
       errorCodes: [...errorCodes],
       sideEffects: ['none'],
@@ -4328,7 +4314,6 @@ function registerCodeRootOperations(): void {
       summary,
       scope: 'project',
       mediation: 'direct',
-      opClass: 'read',
       inputSchema,
       errorCodes: [...errorCodes],
       sideEffects: ['none'],
@@ -4397,7 +4382,6 @@ function registerCodeWriteOperations(): void {
       summary,
       scope: 'project',
       mediation: 'direct',
-      opClass: 'write',
       inputSchema,
       errorCodes: [...errorCodes],
       sideEffects: ['file'],
@@ -4454,64 +4438,72 @@ function registerCodeWriteOperations(): void {
  * Without these rows the gate would drop the command tools and
  * `get_dependencies` from every `brief_implementation` node.
  *
- * DECISION (no `spec-operation` record names them in the release 2.2.10 —
- * patch filed): the rows follow the tools' `mcp-tool` records and the code.
- * - `list_commands` — the run's command set from its run file's `settings`;
- *   class `read`, effect `none`, idempotent, no code.
- * - `get_dependencies` — the units the pinned unit depends on, with the SHA
- *   of a committed one; class `read`, effect `none`, idempotent, codes
- *   `PIN_MISSING`, `PIN_INVALID`, `WORKFLOW_RUN_NOT_FOUND`
- *   (ASSUMPTION:implementation-tools-refusals).
- * - `run_command` — runs one command of the granted set in the project
- *   directory; a command may change the project's files, so class `write`,
- *   effect `file` (content `n/a`), not idempotent, code `COMMAND_NOT_FOUND`
- *   (ASSUMPTION:run-command-refusal).
+ * 2.2.8 (brief §4.3; spec-operations `list-commands`, `run-command`,
+ * `get-dependencies`) — the rows follow their records, field for field:
+ * - `list_commands` — cell `commands:read`: the command set granted by the
+ *   mount point (the run's set, never the configuration file); an empty set
+ *   is an empty list; effect `none`, idempotent, no code (`n/d`).
+ * - `run_command` — cell `commands:dispatch`: runs one command of the granted
+ *   set in the project directory, with the time limit, the cut output and the
+ *   kill of the process tree on interruption (M68 `0gigzc06`); effect `file`
+ *   (content `n/a`), not idempotent, code `COMMAND_NOT_AVAILABLE` for an id
+ *   outside the set. A command without a program is a result field
+ *   (`exitCode` 127), not a refusal.
+ * - `get_dependencies` — cell `sources:read`: the units the pinned unit
+ *   depends on (the list from the run file), each with title, goal, status
+ *   and the commit SHA of a committed unit only (status and SHA from the git
+ *   trailers `C4s-Workflow-Run` + `C4s-Step`, M65 `lkj9nvd6`); effect `none`,
+ *   idempotent, no code (`n/d`): it takes no parameter, so by
+ *   `reachable-error-code` (M43 `2pqs0xky`) no code is reachable. A thread
+ *   without a unit pin is excluded from the operation by the context-type
+ *   rows' `except`, not by a refusal code.
  * All `project` scope, `direct` mediation, rendered in `internal` alone by
  * `implementation-tools` (the pin of a `brief_implementation` node);
- * `cli`, `mcp` and `rest` are `n/a`. The profile of `brief_implementation`
- * (`read`, `write`, `brief`) admits all three.
+ * `cli`, `mcp` and `rest` are `n/a` with the records' reasons, verbatim.
  */
 function registerImplementationToolOperations(): void {
-  const PIN = 'narzędzie bierze przebieg z przypięcia węzła, które ma tylko podwątek węzła przebiegu brief-implementation';
-  const channels = { internal: direct(), cli: na(PIN), mcp: na(PIN), rest: na(PIN) };
+  const UNIT_PIN = 'operacja wymaga przypięcia instancji unitu briefu, które ma tylko podwątek węzła przebiegu';
+  const COMMANDS = {
+    internal: direct(),
+    cli: na('zestaw komend przyznaje miejsce montowania narzędzi agenta, a terminal ma własny dostęp do projektu'),
+    mcp: na('zestaw komend przyznaje miejsce montowania narzędzi agenta, a zewnętrzny harness ma własny dostęp do projektu'),
+    rest: na('zestaw komend przyznaje miejsce montowania narzędzi agenta, a interfejs nie ma takiego miejsca'),
+  };
   registerRow({
     name: 'list_commands',
-    summary: 'Zwraca węzłowi komendy projektu, które wolno mu uruchomić: zestaw komend jego przebiegu.',
+    summary: 'Wylicza komendy projektu z zestawu, który miejsce montowania przyznało narzędziom komend.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {},
     errorCodes: [],
     sideEffects: ['none'],
     idempotent: true,
-    channels,
+    channels: COMMANDS,
     renderings: { internal: ['implementation-tools.list_commands'] },
   });
   registerRow({
     name: 'run_command',
-    summary: 'Uruchamia jedną komendę z zestawu komend przebiegu w katalogu projektu i zwraca jej kod wyjścia i wyjście.',
+    summary: 'Uruchamia jedną komendę projektu z przyznanego zestawu i zwraca jej kod wyjścia oraz wyjście.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'write',
     inputSchema: { id: z.string().describe('Id of a command returned by `list_commands`.') },
-    errorCodes: ['COMMAND_NOT_FOUND'],
+    errorCodes: ['COMMAND_NOT_AVAILABLE'],
     sideEffects: ['file'],
     contentInput: 'n/a',
     idempotent: false,
-    channels,
+    channels: COMMANDS,
     renderings: { internal: ['implementation-tools.run_command'] },
   });
   registerRow({
     name: 'get_dependencies',
-    summary: 'Zwraca węzłowi unity, od których zależy jego unit, z SHA commitu każdego zacommitowanego.',
+    summary: 'Podaje unity, od których zależy unit briefu przypięty do węzła, z ich statusem i commitem.',
     scope: 'project',
     mediation: 'direct',
-    opClass: 'read',
     inputSchema: {},
-    errorCodes: ['PIN_MISSING', 'PIN_INVALID', 'WORKFLOW_RUN_NOT_FOUND'],
+    errorCodes: [],
     sideEffects: ['none'],
     idempotent: true,
-    channels,
+    channels: { internal: direct(), cli: na(UNIT_PIN), mcp: na(UNIT_PIN), rest: na(UNIT_PIN) },
     renderings: { internal: ['implementation-tools.get_dependencies'] },
   });
 }

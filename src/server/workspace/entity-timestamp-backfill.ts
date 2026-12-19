@@ -151,9 +151,21 @@ interface UnstampedEntity {
 }
 
 /**
+ * W13-11 (criterion 13.3-08, M29 `m29edge1` / `kqrmcy8f`) — which entity types
+ * the backfill may stamp. A type that is not ACTIVE in the project keeps its
+ * files untouched by the context build: no rewrite, no delete, no export. Its
+ * files are stamped by the build that reactivates it, the same build that
+ * indexes them. Omitted: every type on disk (the rigs that own no host).
+ */
+export type ActiveTypeFilter = (type: string) => boolean;
+
+/**
  * The entity files the backfill would stamp, with the number of files scanned.
  */
-function collectUnstampedEntities(store: EntityStore): { candidates: UnstampedEntity[]; scanned: number } {
+function collectUnstampedEntities(
+  store: EntityStore,
+  isActive?: ActiveTypeFilter,
+): { candidates: UnstampedEntity[]; scanned: number } {
   let scanned = 0;
   /**
    * Candidates first — a project already on 0.2.4 must not spawn `git`.
@@ -170,6 +182,7 @@ function collectUnstampedEntities(store: EntityStore): { candidates: UnstampedEn
   const candidates: UnstampedEntity[] = [];
   let unstampable = 0;
   for (const file of store.listAll()) {
+    if (isActive && !isActive(file.type)) continue; // an inactive type's file is not touched
     scanned += 1;
     let data: SnapshotData;
     try {
@@ -198,8 +211,8 @@ function collectUnstampedEntities(store: EntityStore): { candidates: UnstampedEn
  * an entity file? Reads only — the background context build's check («needs
  * activation» when true).
  */
-export function entityTimestampsPending(store: EntityStore): boolean {
-  return collectUnstampedEntities(store).candidates.length > 0;
+export function entityTimestampsPending(store: EntityStore, isActive?: ActiveTypeFilter): boolean {
+  return collectUnstampedEntities(store, isActive).candidates.length > 0;
 }
 
 /**
@@ -224,6 +237,7 @@ export function backfillEntityTimestamps(
   store: EntityStore,
   cwd: string,
   entitiesRootDir: string,
+  isActive?: ActiveTypeFilter,
 ): BackfillReport {
   const report: BackfillReport = {
     scanned: 0,
@@ -232,7 +246,7 @@ export function backfillEntityTimestamps(
     byRung: { entity_version: 0, git: 0, mtime: 0, placeholder: 0 },
   };
 
-  const { candidates, scanned } = collectUnstampedEntities(store);
+  const { candidates, scanned } = collectUnstampedEntities(store, isActive);
   report.scanned = scanned;
   if (!candidates.length) return report;
 

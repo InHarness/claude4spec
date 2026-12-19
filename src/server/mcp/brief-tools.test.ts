@@ -5,6 +5,7 @@ import path from 'node:path';
 import matter from 'gray-matter';
 import type Database from 'better-sqlite3';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { operationClassOf } from '../operations/profiles.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createTestDb } from '../../../tests/helpers/test-db.js';
@@ -17,9 +18,10 @@ import { toolAdmittedByProfile } from '../operations/profile-gate.js';
 import { artifactAddressingShape } from '../operations/addressing.js';
 import { CONTEXT_TYPE_REGISTRY, subagentsFor } from '../services/chat-context.js';
 import { ALL_TOOL_GROUPS } from '@inharness-ai/agent-adapters';
-import { rowKeptGroups } from '../services/context-types/registry.js';
+import { rowKeptGroups, rowSelfPasses } from '../services/context-types/registry.js';
 import type { ContextTypeRow } from '../services/context-types/row.js';
 import { ChatService } from '../services/chat.js';
+import { pinArtifactThread } from '../services/artifact-pin.js';
 import { MarkdownFileStore } from '../services/pages.js';
 import { FileSerializer } from '../services/file-serializer.js';
 import { FileVersionService } from '../services/file-version.js';
@@ -813,11 +815,10 @@ describe('brief-tools — one tool per internal brief operation', () => {
     await client.connect(clientTransport);
     const onServer = (await client.listTools()).tools.map((t) => t.name).sort();
     for (const op of briefOps) expect(onServer, op).toContain(op);
-    // The other context types do not name it; the codebase_chat row does (2.1.151: it replaces `brief`).
-    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).toContain('brief-tools');
-    for (const ct of ['chat', 'patch', 'pages_reader'] as const) {
-      expect(CONTEXT_TYPE_REGISTRY[ct].servers, ct).not.toContain('brief-tools');
-    }
+    // 2.2.8 (M44 `7q3ny9bb`): no row names the server; the codebase_chat row passes
+    // `briefs:write` (2.1.151: it replaces `brief`), `pages_reader` does not.
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.cells.self).toContain('briefs:write');
+    expect(rowSelfPasses(CONTEXT_TYPE_REGISTRY.pages_reader, 'briefs', 'write')).toBe(false);
   });
 });
 
@@ -886,7 +887,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       ws: noopWs,
     });
     ({ briefPath } = await service.createBrief({ origin: { specProjectId: 'spec-a', fromReleaseName: 'v1', toReleaseName: 'v2' }, content: BODY }));
-    ({ threadId } = service.createThreadForBrief({ path: briefPath, name: 'first thread' }));
+    ({ id: threadId } = pinArtifactThread(chat, 'brief', briefPath, 'first thread'));
     internal = await connect({ threadId, briefPath, briefService: service });
     ghost = await connect({ threadId, briefPath: 'no-such-brief.md', briefService: service });
   });
@@ -985,8 +986,8 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(chat.getThread(sub.id)!.thread.briefPath).toBe(newPath);
   });
 
-  it('[section:m21srvct] createThreadForBrief({ path, name }) opens the brief\'s initial thread: top-level, codebase_chat, pinned to the brief', () => {
-    const { threadId: created } = service.createThreadForBrief({ path: briefPath, name: 'initial' });
+  it('[section:m21srvct] the M36 pin (pinArtifactThread) opens the brief\'s initial thread: top-level, its value from the row cells (codebase_chat), pinned to the brief', () => {
+    const { id: created } = pinArtifactThread(chat, 'brief', briefPath, 'initial');
     const thread = chat.getThread(created)!.thread;
     expect(thread.parentThreadId).toBeNull();
     expect(thread.contextType).toBe('codebase_chat');
@@ -1456,7 +1457,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(edited.isError).toBe(false);
 
     // A NEW thread against the same brief (editorial mode).
-    const { threadId: second } = service.createThreadForBrief({ path: briefPath, name: 'editorial' });
+    const { id: second } = pinArtifactThread(chat, 'brief', briefPath, 'editorial');
     expect(second).not.toBe(threadId);
     const editorial = await connect({ threadId: second, briefPath, briefService: service });
 
@@ -1473,14 +1474,12 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     const v1 = await call(editorial, 'get_brief_version', { version: 1 });
     expect(JSON.stringify(v1.body)).not.toContain('first thread wrote this');
 
-    // 2.1.121 (M21 `m21ctxreg`): a brief thread mounts code-tools (named by its row's
-    // `Serwery` column, release-tools is gone) and its profile admits the delta read of
-    // the attached specification; the diff-explore subagent reads it.
-    // 2.1.151 (M74 `t6h0l0p3`): the row is `codebase_chat`, with spec-skill-tools and c4s-tools besides.
-    // 2.1.169 (M74 `t6h0l0p3`): + workflow-tools, for the workflow nodes working in this value.
-    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.servers).toEqual(['code-tools', 'brief-tools', 'spec-skill-tools', 'c4s-tools', 'workflow-tools']);
+    // 2.1.121 (M21 `m21ctxreg`): a brief thread has the delta read of the attached
+    // specification; the diff-explore subagent reads it. 2.2.8: through the cell
+    // `releases:read` toward others of the `codebase_chat` row.
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.cells.others).toContain('releases:read');
     expect(toolAdmittedByProfile('codebase_chat', 'spec_project_release_diff')).toBe(true);
-    expect(CATALOG.require('spec_project_release_diff').opClass).toBe('read');
+    expect(operationClassOf(CATALOG.require('spec_project_release_diff'))).toBe('read');
 
     // Incremental edits, each armed with the previous answer's hash.
     const inserted = await call(editorial, 'update_brief', {
@@ -1520,8 +1519,8 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
   });
 
   it('[ac:ac-rownoczesne-update-brief-z-wielu-watk] concurrent update_brief from several editorial threads resolves first-write-wins on expectedHash — the loser gets tool_result.error BRIEF_CONFLICT and recovers through get_brief plus a retry', async () => {
-    const { threadId: tA } = service.createThreadForBrief({ path: briefPath, name: 'editorial A' });
-    const { threadId: tB } = service.createThreadForBrief({ path: briefPath, name: 'editorial B' });
+    const { id: tA } = pinArtifactThread(chat, 'brief', briefPath, 'editorial A');
+    const { id: tB } = pinArtifactThread(chat, 'brief', briefPath, 'editorial B');
     const a = await connect({ threadId: tA, briefPath, briefService: service });
     const b = await connect({ threadId: tB, briefPath, briefService: service });
 
@@ -1664,7 +1663,9 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       kodyBledow: ['BRIEF_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED', 'BRIEF_INVALID_FRONTMATTER'],
       narzedzia: { internal: ['brief-tools-get-brief'] },
     });
-    expect(op.opClass).toBe('brief');
+    // 2.2.8 (brief §4.2): a brief read is `briefs:read` — the class adapter reads it as `read`.
+    expect([op.przedmiot, op.dzialanie, op.cele, op.towarzyszy]).toEqual(['briefs', 'read', [], null]);
+    expect(operationClassOf(op)).toBe('read');
     // The record's order of codes: CONTENT_CHANGED third.
     expect(op.errorCodes).toEqual(['BRIEF_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED', 'BRIEF_INVALID_FRONTMATTER']);
     expect(op.summary).toBe(
@@ -1732,7 +1733,8 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       narzedzia: { internal: ['brief-tools-list-briefs'] },
     });
     // A read, which the `codebase_chat` row admits.
-    expect(op.opClass).toBe('read');
+    expect([op.przedmiot, op.dzialanie, op.cele, op.towarzyszy]).toEqual(['briefs', 'read', [], null]);
+    expect(operationClassOf(op)).toBe('read');
     expect(Object.keys(op.inputSchema).sort()).toEqual(['implemented', 'limit', 'offset']);
     expect(await mountedNames(internal)).toContain('list_briefs');
     expect(listBriefsCommand).toMatchObject({ operation: 'list_briefs', executionMode: 'server-delegating' });
@@ -1837,7 +1839,8 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       kodyBledow: ['BRIEF_NOT_FOUND', 'IMMUTABLE_FIELD', 'BRIEF_INVALID_FRONTMATTER'],
       narzedzia: { internal: ['implementation-tools-mark-brief-implemented'] },
     });
-    expect(op.opClass).toBe('brief');
+    expect([op.przedmiot, op.dzialanie, op.cele, op.towarzyszy]).toEqual(['briefs', 'write', [], null]);
+    expect(operationClassOf(op)).toBe('brief');
     expect(Object.keys(op.inputSchema).sort()).toEqual(['implemented', 'path']);
     expect(op.inputSchema.path!.isOptional()).toBe(false);
     // Not a position of brief-tools.
@@ -1883,6 +1886,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       kodyBledow: ['BRIEF_NOT_FOUND'],
       narzedzia: { internal: ['brief-tools-list-brief-versions'] },
     });
+    expect([op.przedmiot, op.dzialanie, op.cele, op.towarzyszy]).toEqual(['briefs', 'read', [], null]);
     expect(Object.keys(op.inputSchema).sort()).toEqual(['limit', 'offset', 'path']);
     const unknown = await call(ghost, 'list_brief_versions', {});
     expect(unknown.isError).toBe(true);
@@ -1901,6 +1905,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       kodyBledow: ['BRIEF_NOT_FOUND', 'INVALID_ARGUMENT'],
       narzedzia: { internal: ['brief-tools-get-brief-version'] },
     });
+    expect([op.przedmiot, op.dzialanie, op.cele, op.towarzyszy]).toEqual(['briefs', 'read', [], null]);
     expect(Object.keys(op.inputSchema).sort()).toEqual(['path', 'version']);
     await expect(service.getVersionAddressed(briefPath, 7)).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
@@ -1930,9 +1935,11 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
         'BRIEF_SAME_RELEASE',
         'BRIEF_WINDOW_REVERSED',
         'VALIDATION',
-        'SPEC_PROJECT_NOT_DECLARED',
+        // 2.2.8 (brief §4.4): no SPEC_PROJECT_NOT_DECLARED.
         'SPEC_PROJECT_UNAVAILABLE',
         'RELEASE_NOT_FOUND',
+        // 2.2.8 (M77 `3wkpfj2n`): an origin the relation does not enable.
+        'ACCESS_DENIED',
       ],
       narzedzia: {},
     });

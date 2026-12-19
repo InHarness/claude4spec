@@ -6,7 +6,7 @@ import { newWorkflowRunIdOf, workflowRunBaseId } from '../workflows/start.js';
 import type { GitRepoRoot } from '../services/git.js';
 import type { RunnerHostStatus } from '../../shared/runner-hosts.js';
 import { REMOTE_RUN_TASK_VERSION, taskArtifactKindOf, type RemoteRunTask, type RemoteRunTaskArtifact } from '../../shared/runs.js';
-import { ARTIFACT_ROOT_KIND, type ArtifactKind } from '../services/artifact-registry.js';
+import { ARTIFACT_ROOT_KIND, type ArtifactKind } from '../services/chat-artifacts.js';
 import { resolveWorkflowInput, WorkflowInputRefusalError } from '../workflows/input-resolution.js';
 import type { WorkflowDescriptionSource } from '../workflows/workflow-candidates.js';
 import { readRemoteRunTask, remoteRunTaskColumns, type RemoteRunRegistry } from './remote-run-registry.js';

@@ -237,9 +237,11 @@ export class EntityStore {
    * are on disk", and a deactivated type's files are still on disk. Both callers
    * need that. `project-context` compares this count against the DB's to choose a
    * migration direction, and undercounting files would push it down the wrong
-   * branch; the timestamp backfill would skip those files entirely. The frozen
-   * list this replaced was activation-independent, so gating on ACTIVE here would
-   * be a behaviour change smuggled in under a generalisation.
+   * branch. The frozen list this replaced was activation-independent, so gating
+   * on ACTIVE here would be a behaviour change smuggled in under a
+   * generalisation. A caller that must leave inactive types alone filters itself:
+   * the timestamp backfill does (W13-11, criterion 13.3-08 — a context build
+   * never rewrites the files of a type that is not active).
    */
   listAll(): EntityStoreFile[] {
     const out: EntityStoreFile[] = [];

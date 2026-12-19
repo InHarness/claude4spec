@@ -26,17 +26,28 @@
  * of a run dispatched from the turn's project: otherwise
  * `WORKFLOW_RUN_NOT_DISPATCHED` (`drq85i8v`).
  *
- * Mounting (M66 `8icfbtzp`, the only home of the condition,
- * {@link dispatchToolsMountCondition}): in a value whose row names the server,
- * only in a thread with `parent_thread_id IS NULL` and `delegated_by IS NULL`,
- * and only in a project whose type has the capability `workflow-dispatch`.
+ * Mounting (2.2.8, M66 `8icfbtzp`, M44 `7q3ny9bb`): the server mounts when a
+ * tool of it is left in the turn. `run_workflow` and `stop_workflow` take the
+ * cell `workflow-runs:dispatch`, which the plan-mode, workflow sub-thread and
+ * delegated-thread modifiers subtract; `get_run_overview` is a companion of
+ * `run_workflow`. No row has the cell today, so no turn has these tools.
+ *
+ * Call checks (2.2.8, M66 `8icfbtzp`, `drq85i8v`, `35o2s4hr`; M77 `n9aokqj2`,
+ * `3wkpfj2n`): every call first evaluates its target parameters through the
+ * turn's access evaluation ({@link DispatchToolsContext.admitCall}, over
+ * `evaluateOperationCall`) — `run_workflow`'s `workflowProject` →
+ * `workflow:dispatch` toward the Workflow project, `project` naming another
+ * project → `workflow-runs:dispatch` toward it (also for `stop_workflow`), and
+ * `get_run_overview`'s foreign `project` → `workflow-runs:read`. The refusal is
+ * `ACCESS_DENIED`, before the admissibility step of the target project (M31
+ * `bblc0pf2`, `PROJECT_NOT_IN_WORKSPACE` / `PROJECT_NOT_READY`) and before the
+ * dispatcher check (`WORKFLOW_RUN_NOT_DISPATCHED`, unchanged).
  */
 import { z } from 'zod';
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
 import { toolFailure, toolSuccess } from '../operations/envelope.js';
 import { DomainError } from '../services/tags.js';
 import { PLAN_MODE_DELEGATION_DENIED } from '../operations/error-codes.js';
-import { WORKFLOW_DISPATCH_CAPABILITY_NAME } from '../project-types/capabilities.js';
 import type { DispatchTarget } from '../workspace/project-addressing.js';
 import type { AgentWorkflowStartRequest, WorkflowRunsAgentChannel } from '../workflows/run-agent-channel.js';
 
@@ -81,7 +92,17 @@ export interface DispatchToolsContext {
    * `chat_thread.plan_mode` column. Absent (rigs) = `false`.
    */
   turnPlanMode?: boolean;
+  /**
+   * 2.2.8 (M66 `drq85i8v`, M77 `n9aokqj2`): the turn's call check of an
+   * operation's target parameters (levels 1–5, with the turn's row and
+   * modifiers); throws `ACCESS_DENIED` (`AccessDeniedError`). Called before
+   * the project addressing and the dispatcher check. Absent (rigs) = nothing
+   * is evaluated here.
+   */
+  admitCall?: (operation: DispatchToolName, args: Readonly<Record<string, unknown>>) => void;
 }
+
+export type DispatchToolName = (typeof DISPATCH_TOOLS)[number];
 
 /** The workflow runs of the target project, or the refusal for a project that has none. */
 function runsOf(ctx: DispatchToolsContext, target: DispatchTarget): WorkflowRunsAgentChannel {
@@ -216,6 +237,10 @@ export function buildDispatchToolsServer(ctx: DispatchToolsContext): CapturedMcp
       // dispatched from such a turn may go through. `internal` channel only.
       assertNotPlanModeTurn(ctx);
       const request = runWorkflowRequest(args);
+      // 2.2.8 (M66 `8icfbtzp`, `drq85i8v`, `35o2s4hr`): `workflowProject` →
+      // `workflow:dispatch`, a foreign `project` → `workflow-runs:dispatch`;
+      // `ACCESS_DENIED` before the admissibility step and the dispatcher check.
+      ctx.admitCall?.('run_workflow', args);
       return ctx.dispatchIn(projectArg(args), async (target) => {
         const runs = runsOf(ctx, target);
         // The input artifact's project defaults to the run's project.
@@ -237,12 +262,14 @@ export function buildDispatchToolsServer(ctx: DispatchToolsContext): CapturedMcp
       project: z.string().optional().describe(PROJECT_DESCRIPTION),
       runId: z.string().describe('Id of a run dispatched from this project.'),
     },
-    guarded('stop_workflow', async (args) =>
-      ctx.dispatchIn(projectArg(args), async (target) => {
+    guarded('stop_workflow', async (args) => {
+      // 2.2.8 (M66 `drq85i8v`): a foreign `project` → `workflow-runs:dispatch` first.
+      ctx.admitCall?.('stop_workflow', args);
+      return ctx.dispatchIn(projectArg(args), async (target) => {
         const stopped = await runsOf(ctx, target).stop(String(args.runId), ctx.projectId);
         return { project: target.projectId, data: { project: target.projectId, runId: stopped.id, state: stopped.state } };
-      }),
-    ),
+      });
+    }),
     STOP_HINTS,
   );
 
@@ -264,8 +291,10 @@ export function buildDispatchToolsServer(ctx: DispatchToolsContext): CapturedMcp
         .default(false)
         .describe('Return only the instance rows (`path`, `status`, `size`, counters) without their content.'),
     },
-    guarded('get_run_overview', async (args) =>
-      ctx.dispatchIn(projectArg(args), async (target) => {
+    guarded('get_run_overview', async (args) => {
+      // 2.2.8 (M66 `drq85i8v`): reading a run of a foreign `project` → `workflow-runs:read` first.
+      ctx.admitCall?.('get_run_overview', args);
+      return ctx.dispatchIn(projectArg(args), async (target) => {
         const scope = typeof args.scope === 'string' || Array.isArray(args.scope) ? (args.scope as string | string[]) : undefined;
         const overview = await runsOf(ctx, target).overview(
           String(args.runId),
@@ -278,30 +307,12 @@ export function buildDispatchToolsServer(ctx: DispatchToolsContext): CapturedMcp
         );
         // mcp-tool `dispatch-tools-get-run-overview`: `project` in the envelope.
         return { project: target.projectId, data: { project: target.projectId, ...overview } };
-      }),
-    ),
+      });
+    }),
     READ_HINTS,
   );
 
   return createMcpServer({ name: DISPATCH_TOOLS_SERVER, tools: [runWorkflowTool, stopWorkflowTool, getRunOverviewTool] });
-}
-
-/**
- * M66 (`8icfbtzp`) — the owner's mount condition, held here alone: a top-level
- * thread (`parent_thread_id IS NULL`) that is not delegated (`delegated_by IS
- * NULL`), in a project whose type has `workflow-dispatch`. A delegated thread
- * came from another thread's agent, not from the user, so no workflow run is
- * started from it, also when the user drives it on. Absent capability set
- * (hand-built rigs) — the capability is taken as present.
- */
-export function dispatchToolsMountCondition(turn: {
-  parentThreadId: string | null;
-  delegatedBy?: string | null;
-  capabilities?: ReadonlySet<string>;
-}): boolean {
-  if (turn.parentThreadId != null) return false;
-  if (turn.delegatedBy != null) return false;
-  return turn.capabilities === undefined || turn.capabilities.has(WORKFLOW_DISPATCH_CAPABILITY_NAME);
 }
 
 /** What a project context hands the turn: a fresh `dispatch-tools` server for one top-level thread. */
@@ -310,5 +321,10 @@ export interface DispatchToolsFactory {
    * `turnPlanMode` — the turn's effective plan mode, fixed at the turn's start
    * (M05 `snotvxlk`), handed on to {@link DispatchToolsContext.turnPlanMode}.
    */
-  build(threadId: string, turnPlanMode: boolean): CapturedMcpServer;
+  build(threadId: string, turnPlanMode: boolean, turn?: DispatchToolsTurn): CapturedMcpServer;
+}
+
+/** 2.2.8: what the turn hands the server it builds — the call check bound to the turn. */
+export interface DispatchToolsTurn {
+  admitCall?: (operation: DispatchToolName, args: Readonly<Record<string, unknown>>) => void;
 }

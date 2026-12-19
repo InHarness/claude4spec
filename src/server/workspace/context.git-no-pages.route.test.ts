@@ -7,7 +7,7 @@
  * so the host's entries are extended through their module seam (as in
  * `context.pages-capability.route.test.ts`).
  *
- * The type carries `code-root`: without `pages` the project has no user root
+ * The type carries the subject `sources`: without `pages` the project has no user root
  * (M61 `9uti5l4s`), so the repository is detected through the `sources` root
  * (dir `.`, M28 `mm4bidri`), as in a Codebase project.
  *
@@ -35,7 +35,7 @@ const NO_PAGES: ProjectTypeEntry = {
   icon: 'Circle',
   railLabel: 'No Pages',
   promptDescription: 'p',
-  capabilities: ['code-root'],
+  capabilities: { subjects: ['sources'], switches: [], others: {} },
   onboarding: null,
   starterContent: null,
 };

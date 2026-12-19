@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError } from '../lib/api-core.js';
 import { bodyOf } from '../lib/artifact-frontmatter.js';
 import { patchesApi, toPatchArtifactView, type PatchDetailResponse } from '../lib/patches-api.js';
 import { beginOwnWrite } from '../lib/own-writes.js';
@@ -25,6 +26,9 @@ export function usePatch(patchPath: string | null) {
     enabled: !!patchPath,
     queryKey: keys.detail(patchPath ?? ''),
     queryFn: () => patchesApi.get(patchPath as string),
+    // 2.2.8 (M36 `m36bind01`): a missing patch (404) is a state — the chat's
+    // missing-artifact banner — not a flake: no retry.
+    retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 3,
   });
 }
 

@@ -13,6 +13,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { configMigrationPending, readConfig } from '../config.js';
 import { CODEBASE_PROJECT_TYPE } from '../project-types/entries.js';
+import { typeItemsOf } from '../project-types/registry.js';
 import { userRootsFor } from '../project-types/resolve.js';
 import { RootRegistry } from '../roots/registry.js';
 import { WorkspaceRegistry } from './registry.js';
@@ -54,7 +55,7 @@ describe('a Codebase project has no `pages` root (2.1.89)', () => {
     const registry = new WorkspaceRegistry(dir);
     const ws = registry.selectOrCreate({ name: 'default' });
     activateProjectDir(registry, ws, cwd, { inputType: 'codebase' });
-    const capabilities = new Set(CODEBASE_PROJECT_TYPE.capabilities);
+    const capabilities = new Set(typeItemsOf(CODEBASE_PROJECT_TYPE));
     // 2.1.169: the file holds the code root only — no base root of kind `pages`.
     expect(readConfig(cwd).roots.map((r) => [r.id, r.kind])).toEqual([['code', 'sources']]);
     const roots = new RootRegistry(userRootsFor(readConfig(cwd).roots, capabilities), { capabilities }).list();

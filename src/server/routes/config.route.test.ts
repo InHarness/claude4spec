@@ -12,8 +12,10 @@ import type { SkillRegistry } from '../services/skill-registry.js';
 import { WorkspaceRegistry } from '../workspace/registry.js';
 import { activateProjectDir } from '../workspace/bootstrap.js';
 import { CODEBASE_PROJECT_TYPE, SPEC_PROJECT_TYPE } from '../project-types/entries.js';
+import { typeItemsOf } from '../project-types/registry.js';
 import { projectCapabilitySet, type ProjectCapabilities } from '../project-types/capabilities.js';
 import { APP_CONFIG_RESPONSE_FIELDS, APP_CONFIG_RESPONSE_REQUIRED } from '../../shared/app-config.js';
+import { accessEntryStatus } from '../access/entry-status.js';
 
 // 0.1.91 — the project `name` is display-only (folder identity is sha1(cwd), not the
 // name), so the PATCH /config DTO accepts full Unicode and rejects only control chars.
@@ -411,12 +413,13 @@ describe('PATCH /config — roots[] kind rules over HTTP (2.1.169)', () => {
   };
   const pagesBase = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true };
   const code = (id: string, d: string) => ({ id, name: id, dir: d, kind: 'sources' });
-  const codebase = () => projectCapabilitySet(CODEBASE_PROJECT_TYPE.capabilities);
+  const codebaseItems = typeItemsOf(CODEBASE_PROJECT_TYPE);
+  const codebase = () => projectCapabilitySet(codebaseItems);
   /** A codebase set with `multi-root` — several code roots are admitted (M61). */
-  const codebaseMulti = () => projectCapabilitySet([...CODEBASE_PROJECT_TYPE.capabilities, 'multi-root']);
+  const codebaseMulti = () => projectCapabilitySet([...codebaseItems, 'multi-root']);
 
   it('[ac:ac-zapis-roots-w-ktorym-wpis-o-juz-zapis] a PATCH changing the kind of a saved id → 400 on `roots`; config.json untouched', async () => {
-    const caps = projectCapabilitySet(['pages', 'code-root', 'multi-root']);
+    const caps = projectCapabilitySet(['pages', 'sources', 'multi-root']);
     writeFile({ $schemaVersion: 5, name: 'demo', roots: [pagesBase, { id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages', builtin: false }] });
     const before = fs.readFileSync(configPath(dir), 'utf8');
     const res = await request(app(caps)).patch('/config').send({ roots: [pagesBase, code('docs', 'docs')] });
@@ -440,6 +443,30 @@ describe('PATCH /config — roots[] kind rules over HTTP (2.1.169)', () => {
     expect(res.status).toBe(400);
     expect(res.body.error.details).toEqual({ field: 'roots' });
     expect(res.body.error.message).toMatch(/at least one root of kind 'sources'/);
+  });
+
+  // 2.2.8 (M01 `m01rootsval` pt 5): the general form of rule 5 — every type
+  // subject whose root kind has the source config keeps at least one root.
+  it('rule 5: in a type with `pages` and `sources` a PATCH with only the builtin `pages` root → 400 naming the subject "sources"', async () => {
+    const caps = projectCapabilitySet(['pages', 'sources']);
+    writeFile({ $schemaVersion: 5, name: 'demo', roots: [pagesBase, code('code', 'src')] });
+    const before = fs.readFileSync(configPath(dir), 'utf8');
+    const res = await request(app(caps)).patch('/config').send({ roots: [pagesBase] });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual({ field: 'roots' });
+    expect(res.body.error.message).toMatch(/a project with the subject "sources" needs at least one root of kind 'sources'/);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(before);
+  });
+
+  it('rule 5: in a type with `pages` and `sources` a PATCH with only a `sources` root → 400 for the missing base root', async () => {
+    const caps = projectCapabilitySet(['pages', 'sources']);
+    writeFile({ $schemaVersion: 5, name: 'demo', roots: [pagesBase, code('code', 'src')] });
+    const before = fs.readFileSync(configPath(dir), 'utf8');
+    const res = await request(app(caps)).patch('/config').send({ roots: [code('code', 'src')] });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual({ field: 'roots' });
+    expect(res.body.error.message).toMatch(/exactly one root must have builtin: true \(found 0\)/);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(before);
   });
 
   it('[ac:ac-zapis-roots-z-korzeniami-kodu-api-dir] in a codebase project a PATCH with code roots `api` and `frontend` → 200, written without builtin', async () => {
@@ -571,8 +598,10 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
     expect('pathScopeStrength' in body.agent).toBe(false);
     expect('hardSandboxRequired' in body.agent).toBe(false);
     expect(body.onboarding).toEqual({ completed: true });
-    // 2.1.117: a v4 file with nothing left to move (`implementation.checks`) reads as v5.
-    expect(body.$schemaVersion).toBe(5);
+    // 2.1.117: a v4 file with nothing left to move (`implementation.checks`) reads as v5;
+    // 2.2.8: with nothing to move into `access` either, as v6 — and `access` is `{}`.
+    expect(body.$schemaVersion).toBe(6);
+    expect(body.access).toEqual({});
     // 2.1.55: `remoteProjectId` left the response with M25 (release push removed).
     // 2.1.142 (M24): so did `remoteApiUrl` — the remote address is not a project key.
     for (const k of ['plansDir', 'briefsDir', 'patchesDir', 'entitiesDir', 'releasesDir', 'consistency', 'plugins', 'remoteProjectId', 'remoteApiUrl', 'git']) {
@@ -790,8 +819,9 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
 
     await request(app()).patch('/config').send({ agent: { allowedPaths: ['/opt/x'] } }).expect(200);
     // The path lists bump nothing: the write stamps the version the file reads at —
-    // 5 since 2.1.117, a v4 file without `implementation.checks` being v5-shaped.
-    expect(onDisk().$schemaVersion).toBe(5);
+    // 5 since 2.1.117, a v4 file without `implementation.checks` being v5-shaped;
+    // 6 since 2.2.8, nothing to move into `access` either.
+    expect(onDisk().$schemaVersion).toBe(6);
 
     // Empty lists: nothing beyond the implicit base (cwd + page roots, none outside cwd here),
     // and nothing denied but the always-excluded system roots.
@@ -1003,8 +1033,8 @@ describe('PATCH /config — elementsMenu save rules (2.1.50)', () => {
     expect(res.status).toBe(200);
     expect('elementsMenu' in res.body).toBe(false);
     expect('elementsMenu' in onDisk()).toBe(false);
-    // Only the key goes — the rest of the file stays (the write stamps v5, 2.1.117).
-    expect(onDisk()).toMatchObject({ $schemaVersion: 5, name: 'X' });
+    // Only the key goes — the rest of the file stays (the write stamps v6, 2.2.8).
+    expect(onDisk()).toMatchObject({ $schemaVersion: 6, name: 'X' });
     expect('elementsMenu' in (await request(app()).get('/config')).body).toBe(false);
     expect(rebuilds).toBe(0);
   });
@@ -1137,7 +1167,9 @@ describe('GET/PATCH /config — the identity fields in every project type (2.1.9
     const raw = JSON.parse(fs.readFileSync(configPath(cwd), 'utf8')) as { name: string; $schemaVersion: number };
     expect(res.body.name).toBe(raw.name);
     expect(typeof res.body.name).toBe('string');
-    expect(res.body.$schemaVersion).toBe(5);
+    expect(res.body.$schemaVersion).toBe(6);
+    // 2.2.8 (dto `app-config-response`): `access` is answered in a Codebase project too.
+    expect(res.body.access).toEqual({});
     expect(res.body.configHash).toMatch(/^[0-9a-f]{64}$/);
     expect(res.body.configHash).toBe(configHash(cwd));
     // 2.1.169: `roots` is answered, and never with the loader's default base root.
@@ -1163,7 +1195,7 @@ describe('GET/PATCH /config — the identity fields in every project type (2.1.9
         2,
       ) + '\n',
     );
-    const spec = await request(appFor(projectCapabilitySet(SPEC_PROJECT_TYPE.capabilities))).get('/config');
+    const spec = await request(appFor(projectCapabilitySet(typeItemsOf(SPEC_PROJECT_TYPE)))).get('/config');
     expect(spec.status).toBe(200);
     for (const k of APP_CONFIG_RESPONSE_REQUIRED) expect(k in spec.body, k).toBe(true);
     for (const k of PAGES_GATED) expect(k in spec.body, k).toBe(true);
@@ -1180,7 +1212,7 @@ describe('GET/PATCH /config — the identity fields in every project type (2.1.9
     expect(res.status).toBe(200);
     for (const k of APP_CONFIG_RESPONSE_REQUIRED) expect(k in res.body, k).toBe(true);
     expect(res.body.name).toBe('renamed');
-    expect(res.body.$schemaVersion).toBe(5);
+    expect(res.body.$schemaVersion).toBe(6);
     // The token is the post-write file's hash.
     expect(res.body.configHash).toBe(configHash(cwd));
     // `language` is not an active key here: skipped on write without an error, its
@@ -1191,5 +1223,176 @@ describe('GET/PATCH /config — the identity fields in every project type (2.1.9
     expect('language' in onDisk).toBe('language' in before);
     expect(onDisk.language).toEqual(before.language);
     expect(onDisk.language).not.toBe('English');
+  });
+});
+
+// 2.2.8 (M77 `m5rt1n64`, brief §2.2): `access` through PATCH /config — the
+// rule refuses with 400, a no-op entry saves with a warning.
+describe('PATCH /config — the `access` key (2.2.8, M77)', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-cfg-access-'));
+    const file = configPath(dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ $schemaVersion: 5, name: 'X', projectType: 'spec' }));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const app = () =>
+    express()
+      .use(express.json())
+      .use(
+        configRouter({
+          cwd: dir,
+          skillRegistry: { isSelectable: () => true, unselectableReason: () => '' } as unknown as SkillRegistry,
+          capabilities: projectCapabilitySet(typeItemsOf(SPEC_PROJECT_TYPE)),
+          projectId: 'me',
+        }),
+      );
+  const onDisk = () => JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as Record<string, unknown>;
+
+  it.each([
+    ['an entry keyed by the own id', { me: { allow: ['skills:read'] } }, /own id/],
+    ['a `none` cell in allow', { peer: { allow: ['pages:write'] } }, /none/],
+    ['an unknown subject', { peer: { allow: ['gizmos:read'] } }, /unknown subject/],
+    ['an unknown action', { peer: { allow: ['skills:fetch'] } }, /unknown action/],
+    ['a host subject cell', { peer: { deny: ['host:read'] } }, /host subject/],
+    ['an unknown context type in the attachment map', { peer: { allow: { 'skills:read': ['nope'] } } }, /unknown context type/],
+  ])('[ac:2.7-03] %s gives 400 and writes nothing', async (_label, access, message) => {
+    const before = fs.readFileSync(configPath(dir), 'utf8');
+    const res = await request(app()).patch('/config').send({ access });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION');
+    expect(res.body.error.details.field).toBe('access');
+    expect(res.body.error.message).toMatch(message);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(before);
+  });
+
+  it('[ac:2.7-04] `allow` of an effectively open cell saves with a warning, and access is unchanged', async () => {
+    const res = await request(app())
+      .patch('/config')
+      .send({ access: { peer: { allow: ['consultations:dispatch', 'skills:read'] } } });
+    expect(res.status).toBe(200);
+    expect(res.body.warnings).toEqual([expect.stringMatching(/access\.peer\.allow: "consultations:dispatch"/)]);
+    expect(onDisk().access).toEqual({ peer: { allow: ['consultations:dispatch', 'skills:read'] } });
+  });
+
+  it('[ac:2.7-04] `deny` of an effectively pick cell saves with a warning; a `"*"` deny makes an open cell pick', async () => {
+    const noop = await request(app()).patch('/config').send({ access: { peer: { deny: ['skills:read'] } } });
+    expect(noop.status).toBe(200);
+    expect(noop.body.warnings).toEqual([expect.stringMatching(/access\.peer\.deny: "skills:read"/)]);
+    const star = await request(app())
+      .patch('/config')
+      // `deny: []` — the entry merges deeply, so the stored no-op `deny` is replaced whole.
+      .send({ access: { '*': { deny: ['consultations:dispatch'] }, peer: { allow: ['consultations:dispatch'], deny: [] } } });
+    expect(star.status).toBe(200);
+    expect(star.body.warnings).toBeUndefined();
+  });
+
+  // 2.2.8 (M26 `hozcm4w5`, DTO `patch-config-request`): `access` is a merge patch.
+  it('[ac:2.7-01] a new target goes last; changing an existing one does not move it', async () => {
+    await request(app()).patch('/config').send({ access: { b: { allow: ['skills:read'] }, a: { allow: ['skills:read'] } } });
+    const res = await request(app()).patch('/config').send({ access: { c: { allow: ['skills:read'] } } });
+    expect(res.status).toBe(200);
+    expect(Object.keys(onDisk().access as object)).toEqual(['b', 'a', 'c']);
+    await request(app()).patch('/config').send({ access: { b: { deny: ['consultations:dispatch'] } } });
+    expect(Object.keys(onDisk().access as object)).toEqual(['b', 'a', 'c']);
+    // The entry merges deeply: `allow` stays beside the new `deny`.
+    expect((onDisk().access as Record<string, unknown>).b).toEqual({
+      allow: ['skills:read'],
+      deny: ['consultations:dispatch'],
+    });
+  });
+
+  it('[ac:2.7-02] null deletes one target; an entry for one target leaves the others unchanged', async () => {
+    await request(app())
+      .patch('/config')
+      .send({
+        access: {
+          a: { allow: ['skills:read'] },
+          b: { allow: ['skills:read'], deny: ['consultations:dispatch'] },
+          c: { deny: ['workflow:dispatch'] },
+        },
+      });
+    const del = await request(app()).patch('/config').send({ access: { b: null } });
+    expect(del.status).toBe(200);
+    expect(onDisk().access).toEqual({ a: { allow: ['skills:read'] }, c: { deny: ['workflow:dispatch'] } });
+    // `allow` is replaced whole; the other targets are untouched.
+    const one = await request(app()).patch('/config').send({ access: { a: { allow: [] } } });
+    expect(one.status).toBe(200);
+    expect(onDisk().access).toEqual({ a: { allow: [] }, c: { deny: ['workflow:dispatch'] } });
+    expect(Object.keys(onDisk().access as object)).toEqual(['a', 'c']);
+  });
+
+  it('a null for an absent target and a null under the own id change nothing and are no error', async () => {
+    await request(app()).patch('/config').send({ access: { a: { allow: ['skills:read'] } } });
+    const res = await request(app()).patch('/config').send({ access: { ghost: null, me: null } });
+    expect(res.status).toBe(200);
+    expect(onDisk().access).toEqual({ a: { allow: ['skills:read'] } });
+  });
+
+  it('nullable keys keep null beside an access write', async () => {
+    const res = await request(app())
+      .patch('/config')
+      .send({ writingStyle: null, language: null, access: { a: { allow: ['skills:read'] } } });
+    expect(res.status).toBe(200);
+    const file = onDisk();
+    expect(file).toHaveProperty('writingStyle', null);
+    expect(file).toHaveProperty('language', null);
+    expect(file.access).toEqual({ a: { allow: ['skills:read'] } });
+  });
+
+  it('wildcards, an attachment map over the registry and a target outside the workspace are accepted and kept in order', async () => {
+    const get = await request(app()).get('/config');
+    const contextType = (get.body.contextTypes as string[])[0]!;
+    const access = {
+      'not-in-workspace': { allow: { 'skills:read': [contextType] } },
+      other: { allow: { 'skills:*': '*' } },
+      third: { deny: ['*:dispatch'] },
+    };
+    const res = await request(app()).patch('/config').send({ access });
+    expect(res.status).toBe(200);
+    expect(Object.keys(onDisk().access as object)).toEqual(['not-in-workspace', 'other', 'third']);
+    expect(onDisk().access).toEqual(access);
+  });
+
+  // 2.2.8 (dto `app-config-response`): `access` is answered in every read — `{}`
+  // when the file has none, else as the file holds it, in append order.
+  it('[entity:app-config-response] GET and PATCH /config answer `access` — `{}` by default, then in append order', async () => {
+    const empty = await request(app()).get('/config');
+    expect(empty.status).toBe(200);
+    expect(empty.body.access).toEqual({});
+    const patched = await request(app())
+      .patch('/config')
+      .send({ access: { b: { allow: ['skills:read'] }, a: { deny: ['consultations:dispatch'] } } });
+    expect(patched.status).toBe(200);
+    expect(Object.keys(patched.body.access as object)).toEqual(['b', 'a']);
+    const read = await request(app()).get('/config');
+    expect(read.body.access).toEqual({ b: { allow: ['skills:read'] }, a: { deny: ['consultations:dispatch'] } });
+    expect(Object.keys(read.body.access as object)).toEqual(['b', 'a']);
+  });
+
+  it('[ac:2.7-05] an entry for an id outside the workspace stays in the file after the save, GET answers it, and its status reads `not-in-workspace`', async () => {
+    const entry = { allow: ['releases:read', 'patches:write'] };
+    const res = await request(app()).patch('/config').send({ access: { 'gone-project': entry } });
+    expect(res.status).toBe(200);
+    expect(onDisk().access).toEqual({ 'gone-project': entry });
+    // Another save leaves the dangling entry where it is.
+    await request(app()).patch('/config').send({ name: 'Y' });
+    expect(onDisk().access).toEqual({ 'gone-project': entry });
+    const get = await request(app()).get('/config');
+    expect(get.status).toBe(200);
+    expect(get.body.access).toEqual({ 'gone-project': entry });
+    // The status is computed on read, first in the M64 chain.
+    const status = accessEntryStatus('gone-project', {
+      workspaceProjects: [{ id: 'me', projectType: 'spec' }],
+      states: new Map([['me', 'ready' as const]]),
+      capabilitiesOfCopy: () => projectCapabilitySet(typeItemsOf(SPEC_PROJECT_TYPE)),
+      subject: 'pages',
+    });
+    expect(status).toBe('not-in-workspace');
   });
 });

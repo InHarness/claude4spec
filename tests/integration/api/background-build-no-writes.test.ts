@@ -173,6 +173,36 @@ describe('M01 — the background context build writes nothing into the project',
     await cache.retire(project.id);
   });
 
+  it('[section:dsh8ezbz] [section:m17reldisk] the background build of a project with a slugged release row whose file is missing ends in «needs activation» and writes no file — the build with writes backfills it', async () => {
+    const { project } = await projectWithEntity('background-release-without-file');
+    // A release row with a slug but no `<slug>.json` in the releases root.
+    const seeded = await cache.get(project);
+    seeded.db.handle
+      .prepare(`INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES (?, ?, ?, ?, ?)`)
+      .run('Lost file', 'lost-file', 'A release whose file is gone', 'user', '2026-01-01T00:00:00.000Z');
+    await seeded.bootSettled;
+    await cache.retire(project.id);
+    const releaseFile = path.join(project.cwd, '.claude4spec', 'releases', 'lost-file.json');
+    expect(fs.existsSync(releaseFile)).toBe(false);
+    const before = snapshot(project.cwd);
+
+    expect(await background(project)).toEqual({ state: 'needs-activation', needs: ['text-migration'] });
+    expect(snapshot(project.cwd)).toEqual(before);
+
+    // The build with writes exports the row to its file …
+    const written = await cache.get(project);
+    await written.bootSettled;
+    await cache.retire(project.id);
+    expect(JSON.parse(fs.readFileSync(releaseFile, 'utf8')).name).toBe('Lost file');
+    // … and nothing is left pending for the background build.
+    const ready = await background(project);
+    expect(ready.state).toBe('ready');
+    if (ready.state === 'ready') {
+      await ready.context.bootSettled;
+      await ready.context.dispose();
+    }
+  });
+
   it('[ac:ac-budowa-projektu-ktorego-katalog-nie-i] a REAL background build of a project whose directory was removed fails and does not recreate it', async () => {
     const { project } = await projectWithEntity('background-removed');
     fs.rmSync(project.cwd, { recursive: true, force: true });

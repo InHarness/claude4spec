@@ -21,7 +21,7 @@ const NO_PAGES: ProjectTypeEntry = {
   icon: 'Circle',
   railLabel: 'No Pages',
   promptDescription: 'p',
-  capabilities: [],
+  capabilities: { subjects: [], switches: [], others: {} },
   onboarding: null,
   starterContent: null,
 };

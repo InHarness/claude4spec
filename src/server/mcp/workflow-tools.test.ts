@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { operationClassOf } from '../operations/profiles.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,8 +7,8 @@ import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { newWorkflowRunFile, writeWorkflowRunFile } from '../workflows/run-file.js';
-import { CONTEXT_TYPE_REGISTRY, rowOperationClasses } from '../services/context-types/registry.js';
-import { turnServerNames } from '../services/turn-mcp-servers.js';
+import { CONTEXT_TYPE_REGISTRY } from '../services/context-types/registry.js';
+import { assembleTurnMcpServers, type TurnMountContext } from '../services/turn-mcp-servers.js';
 import { effectiveToolClass, gateServers } from '../operations/profile-gate.js';
 import { resolveHostToolRecord } from '../operations/host-tool-record.js';
 import { PendingWorkflowResults, workflowPinKey } from '../workflows/role-results.js';
@@ -121,10 +122,17 @@ describe('workflow-tools (M66)', () => {
   it('[ac:ac-narzedzie-submit-result-jest-dostepne] the server is mounted only in a thread with workflow_step_pin', () => {
     expect(workflowToolsMountCondition({})).toBe(false);
     expect(workflowToolsMountCondition({ workflowStep: true })).toBe(true);
-    const chat = CONTEXT_TYPE_REGISTRY.chat;
-    expect(chat.servers).toContain(WORKFLOW_TOOLS_SERVER);
-    expect(turnServerNames(chat, { parentThreadId: null }).has(WORKFLOW_TOOLS_SERVER)).toBe(false);
-    expect(turnServerNames(chat, { parentThreadId: 'p', workflowStep: true }).has(WORKFLOW_TOOLS_SERVER)).toBe(true);
+    // 2.2.8 (M44 `7q3ny9bb`): no row names the server; the pin mounts it, outside the cells.
+    const server = buildWorkflowToolsServer({ threadId: 't', pin: { runPath: 'r.json', node: 'x', path: 'x' }, projectId: 'p', projectDir: '/p', roots });
+    const mounted = (turn: TurnMountContext) =>
+      assembleTurnMcpServers({
+        row: CONTEXT_TYPE_REGISTRY.code_reader,
+        turn,
+        buildPool: () => [],
+        handlerServers: { [WORKFLOW_TOOLS_SERVER]: () => server as never },
+      }).map((e) => e.name);
+    expect(mounted({ parentThreadId: null })).not.toContain(WORKFLOW_TOOLS_SERVER);
+    expect(mounted({ parentThreadId: 'p', workflowStep: true })).toContain(WORKFLOW_TOOLS_SERVER);
   });
 
   it('[section:vk0kul02] the engine tools resolve to their rows (submit_result of class write) and the chat gate keeps all six', () => {
@@ -134,14 +142,14 @@ describe('workflow-tools (M66)', () => {
     }
     expect(effectiveToolClass('submit_result', { server: WORKFLOW_TOOLS_SERVER })).toBe('write');
     const server = buildWorkflowToolsServer({ threadId: 't', pin: { runPath: 'r.json', node: 'x', path: 'x' }, projectId: 'p', projectDir: '/p', roots });
-    const [gated] = gateServers(rowOperationClasses(CONTEXT_TYPE_REGISTRY.chat), [{ name: WORKFLOW_TOOLS_SERVER, server }]);
+    const [gated] = gateServers('chat', [{ name: WORKFLOW_TOOLS_SERVER, server }]);
     expect(gated?.server.tools?.map((t) => t.name)).toEqual([...WORKFLOW_TOOLS]);
   });
 
   it('[mcp-tool:workflow-tools-submit-result] is the internal channel of the catalog operation submit_result: the row of class write, the input schema shared', () => {
     const record = resolveHostToolRecord('submit_result', { server: WORKFLOW_TOOLS_SERVER, channel: 'internal' });
     expect(record?.name).toBe('submit_result');
-    expect(record?.opClass).toBe('write');
+    expect(operationClassOf(record)).toBe('write');
     expect(record?.sideEffects).toEqual(['file']);
     expect(record?.errorCodes).toEqual(['RESULT_ALREADY_SUBMITTED']);
     expect(record?.renderings?.internal).toEqual(['workflow-tools.submit_result']);
@@ -196,7 +204,7 @@ describe('workflow-tools (M66)', () => {
   it('[mcp-tool:workflow-tools-get-my-step] is the internal channel of the catalog operation get_my_step: the row of class read, the contract unchanged', () => {
     const record = resolveHostToolRecord('get_my_step', { server: WORKFLOW_TOOLS_SERVER, channel: 'internal' });
     expect(record?.name).toBe('get_my_step');
-    expect(record?.opClass).toBe('read');
+    expect(operationClassOf(record)).toBe('read');
     expect(record?.renderings?.internal).toEqual(['workflow-tools.get_my_step']);
     expect(workflowTools.GET_MY_STEP_DESCRIPTION).toBe(
       'Read the node instance this thread runs: its instance path, the node id, the element of every `forEach` you are inside (under its `as` name), the current loop round and the latest accepted result of this instance, if any. Call it when you need to re-read your assignment.',
@@ -211,7 +219,7 @@ describe('workflow-tools (M66)', () => {
   it('[mcp-tool:workflow-tools-validate-result] is the internal channel of the catalog operation validate_result: the row of class read, the contract unchanged', () => {
     const record = resolveHostToolRecord('validate_result', { server: WORKFLOW_TOOLS_SERVER, channel: 'internal' });
     expect(record?.name).toBe('validate_result');
-    expect(record?.opClass).toBe('read');
+    expect(operationClassOf(record)).toBe('read');
     expect(record?.renderings?.internal).toEqual(['workflow-tools.validate_result']);
     expect(workflowTools.VALIDATE_RESULT_DESCRIPTION).toBe(
       "Check a draft of your node's result before you submit it, against the same schema submit_result uses. Returns every problem at once; an empty list means submit_result will accept it. Calling it never finishes your node.",
@@ -559,7 +567,7 @@ describe('workflow-tools (M66)', () => {
     // The tool resolves to the catalog row of submit_result, of the write class.
     const record = resolveHostToolRecord('submit_result', { server: 'workflow-tools', channel: 'internal' });
     expect(record?.name).toBe('submit_result');
-    expect(record?.opClass).toBe('write');
+    expect(operationClassOf(record)).toBe('write');
 
     // A result against the schema is the operation's answer, not a refusal.
     const refused = await call(ctx, 'submit_result', { result: { status: 'finished' } });

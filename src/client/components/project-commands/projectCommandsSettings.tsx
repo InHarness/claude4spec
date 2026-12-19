@@ -1,11 +1,14 @@
 import type { ProjectCommand } from '../../../shared/project-commands.js';
+import { COMMANDS_SUBJECT } from '../../../shared/subjects.js';
 import type { ElementContext, SettingsContribution, SettingsElementDecl } from '../settings/registry.js';
 
 /**
  * 2.1.117 — what M68 (Project Commands) declares on `/settings` (L17 `ftz4ykjs`,
  * `911nai3t`): the `#commands` card in the Project group (weight 60, scope
- * `projekt`, no capability required) with one own element, "Commands"
- * (weight 10, kind `własny`, no file key it writes — the card has no [Save]).
+ * `projekt`) with one own element, "Commands" (weight 10, kind `własny`, no
+ * file key it writes — the card has no [Save]). 2.2.8 (brief §1.5): M68
+ * requires the subject `commands`, and the card inherits it — a project
+ * without the subject has neither the card nor its `#commands` anchor.
  *
  * The registry `commands` is edited only by hand in `.claude4spec/config.json`;
  * the card lists it read-only and its note says so — and that `run` must carry
@@ -79,6 +82,7 @@ export const PROJECT_COMMANDS_SETTINGS: SettingsContribution = {
       weight: 60,
       owner: 'project-commands',
       scope: 'project',
+      requires: [COMMANDS_SUBJECT],
     },
   ],
   elements: [

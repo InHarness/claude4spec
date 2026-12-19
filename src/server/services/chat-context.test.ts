@@ -806,14 +806,15 @@ describe('subagentsFor (0.1.67)', () => {
   });
 
   /**
-   * 2.1.167 (M45 `iqiwak31`, `37ogwcgx`): with `cross-project-read` the role covers
+   * 2.1.167 (M45 `iqiwak31`, `37ogwcgx`): when the turn reads other projects (2.2.8:
+   * `readsOtherProjects`; the capability `cross-project-read` is gone) the role covers
    * another project of the workspace and every address from such a read carries the
    * project's id; without it the prompt is the one before, and the allow-list never
    * changes (`project` is a field of tools it already names — M45 `vof0iiji`).
    */
-  it('spec-explore: cross-project-read widens the role and adds the project-id rule; the allow-list stays', () => {
+  it('spec-explore: reading other projects widens the role and adds the project-id rule; the allow-list stays', () => {
     const without = subagentsFor('chat', entityHost, true, undefined, undefined, new Set(['pages', 'entities']))[0]!;
-    const withCap = subagentsFor('chat', entityHost, true, undefined, undefined, new Set(['pages', 'entities', 'cross-project-read']))[0]!;
+    const withCap = subagentsFor('chat', entityHost, true, undefined, undefined, new Set(['pages', 'entities']), true)[0]!;
     expect(without.prompt).not.toContain('another project of this workspace');
     expect(without.prompt).not.toContain('`project`');
     expect(withCap.prompt).toContain('and, when the parent asks, of another project of this workspace');
@@ -1710,61 +1711,37 @@ describe('buildSystemPrompt — no per-server usage blocks (0.2.50)', () => {
 });
 
 /**
- * 0.2.50 — the MCP half of `<claude4spec_plan_mode>` is reframed and generated.
- *
- * It used to head a list of MCP tools "Forbidden (mutating)", beside the
- * built-in list under the same heading. For built-ins the word is exact — plan
- * mode desugars to `disallowedToolGroups: ['file-write','shell']` and the
- * adapter enforces it. For MCP it is false, and deliberately so: `gateServers`
- * takes `thread.contextType` and has never taken `planMode`, read-only is what
- * the `ask` PROFILE buys, and the specification says so in three places. Every
- * entity mutation is mounted and callable in a plan-mode chat turn.
+ * 2.2.8 (M48 `n7gxj8yo`, brief §9) — plan mode is a hard modifier of the turn
+ * for MCP tools (M44 `sf7rtxwi`): the turn's tools are already narrowed, so
+ * `<claude4spec_plan_mode>` lists no MCP tool the model must not call and no
+ * longer says that plan mode does not gate them.
  */
-describe('buildSystemPrompt — <claude4spec_plan_mode> states intent, not a gate (0.2.50)', () => {
+describe('buildSystemPrompt — <claude4spec_plan_mode> lists no forbidden MCP tools (2.2.8)', () => {
   const planned = () => build({ contextType: 'chat', planMode: true, mcpInventory: CHAT_INVENTORY });
 
-  it('does not call the mounted MCP tools forbidden', () => {
-    expect(planned()).not.toContain('Forbidden (mutating)');
-  });
-
-  it('says plainly that the MCP tools will execute if called', () => {
+  it('[section:da1d88do] has no "Do not call" line and no sentence that plan mode does not gate MCP tools', () => {
     const out = planned();
-    expect(out).toContain('Plan mode does not gate them at all');
-    expect(out).toContain('WILL execute if you call them');
+    expect(out).not.toContain('Forbidden (mutating)');
+    expect(out).not.toMatch(/Do not call/);
+    expect(out).not.toMatch(/does not gate/i);
+    expect(out).not.toContain('WILL execute if you call them');
   });
 
-  /**
-   * The list is generated from the mount and each tool's catalog `opClass`, so
-   * it cannot be partial. The old hand-written pattern
-   * (`create_*`/`update_*`/`delete_*`/`link_*`/`unlink_*`) missed everything not
-   * named that way — including `ask`, which spends a whole turn in another
-   * project.
-   */
-  it('names the mutating tools it actually mounted, `ask` included', () => {
+  it('[section:n7gxj8yo] says the MCP tools are already narrowed, and keeps only the planMode: true line', () => {
     const out = planned();
-    expect(out).toContain('create_entities');
-    expect(out).toContain('update_entities');
-    expect(out).toContain('create_page');
-    expect(out).toContain('tag_entity');
-    expect(out).toContain('ask');
+    expect(out).toContain(
+      'The MCP tools of this turn are already narrowed to what plan mode allows. One kind carries a condition:\n  - Call only with planMode: true: ',
+    );
+    expect(out).not.toContain('plan-tools are the exception');
   });
 
-  it('exempts the read and plan classes, which is the point of the mode', () => {
-    const out = planned();
-    const listLine = out.split('\n').find((l) => l.startsWith('  - Do not call:')) ?? '';
-    expect(listLine).not.toContain('get_entities');
-    expect(listLine).not.toContain('list_entities');
-    expect(listLine).not.toContain('update_plan');
-    expect(out).toContain('persist the plan with update_plan');
-  });
-
-  it('says so rather than rendering an empty list when nothing mutating is mounted', () => {
+  it('[section:cza7dl76] says "(none mounted this turn)" when no tool cites plan-mode-delegation', () => {
     const out = build({
       contextType: 'chat',
       planMode: true,
       mcpInventory: inv(['entity-tools', ['get_entities', 'list_entities']]),
     });
-    expect(out).toContain('  - Do not call: (none mounted this turn)');
+    expect(out).toContain('  - Call only with planMode: true: (none mounted this turn).');
   });
 });
 
@@ -2198,45 +2175,17 @@ describe('buildSystemPrompt — the block table under frames it was not written 
   });
 
   /**
-   * `CATALOG` is keyed by bare tool name, so a row only speaks for the surface it
-   * was declared on. A plugin shipping `update_plan` would otherwise inherit the
-   * host row's `plan` class and be exempted from the list — while the `chat`
-   * profile mounts it and its own mutating handler runs. Same test
-   * `toolAdmittedByProfile` applies, for the same reason.
+   * 2.2.8 (M48 `cza7dl76`) — a plugin tool never speaks for a host record, so a
+   * plugin shipping a tool named like a host one does not reach the
+   * "Call only with planMode: true" line through that record.
    */
-  it('does not let a plugin tool inherit a host catalog row to escape the list', () => {
+  it('does not let a plugin tool inherit a host catalog row onto the planMode: true line', () => {
     const out = build({
       contextType: 'chat',
       planMode: true,
-      mcpInventory: [
-        { name: 'plan-tools', tools: ['update_plan'] },
-        { name: 'sheet-tools', tools: ['update_plan', 'set_cell'], plugin: true },
-      ],
+      mcpInventory: [{ name: 'sheet-tools', tools: ['runTransagent', 'spawn_child_turn'], plugin: true }],
     });
-    const listLine = out.split('\n').find((l) => l.startsWith('  - Do not call:')) ?? '';
-    expect(listLine).toContain('update_plan');
-    expect(listLine).toContain('set_cell');
-  });
-
-  /**
-   * The two surfaces get opposite defaults when no row applies, which is the
-   * asymmetry the profile gate settles on too. A host tool with no row is not
-   * listed — `load_skill_file` is the one, deliberately, and prohibiting it would
-   * contradict `<binding_skill>`. An undeclared PLUGIN tool is listed:
-   * the host has never seen that surface and the cost runs the other way.
-   */
-  it('lists an undeclared plugin tool and still exempts host `load_skill_file`', () => {
-    const out = build({
-      contextType: 'chat',
-      planMode: true,
-      mcpInventory: [
-        { name: 'skill-tools', tools: ['load_skill_file'] },
-        { name: 'sheet-tools', tools: ['frobnicate_grid'], plugin: true },
-      ],
-    });
-    const listLine = out.split('\n').find((l) => l.startsWith('  - Do not call:')) ?? '';
-    expect(listLine).toContain('frobnicate_grid');
-    expect(listLine).not.toContain('load_skill_file');
+    expect(out).toContain('  - Call only with planMode: true: (none mounted this turn).');
   });
 
   /**
@@ -2347,7 +2296,7 @@ describe('M48 — composition by the row of the registry (2.1.88)', () => {
     // A row with `własna` and no recipe never reaches the composer: the start-up check stops it.
     const broken = { ...CONTEXT_TYPE_REGISTRY.chat, promptComposition: { own: [] } };
     expect(() =>
-      validateContextTypeRegistry([{ slug: 'spec', capabilities: ['pages'] }], [broken]),
+      validateContextTypeRegistry([{ slug: 'spec', capabilities: { subjects: ['pages'], switches: [] } }], [broken]),
     ).toThrow(/own composition with no recipe/);
   });
 
@@ -2402,12 +2351,10 @@ describe('brief §9 acceptance (0.2.97)', () => {
     for (const { name } of inventory) expect(tooling).toContain(`<mcp name="${name}"`);
   });
 
-  it('states that plan mode does not gate MCP exactly once, inside <claude4spec_plan_mode>', () => {
+  it('[section:da1d88do] with planMode = true no block says plan mode does not gate MCP tools, and none carries a "Do not call" line', () => {
     const out = build({ planMode: true, mcpInventory: CHAT_INVENTORY });
-    const sentence = 'Plan mode does not gate them at all';
-    expect(out.split(sentence)).toHaveLength(2);
-    const block = /<claude4spec_plan_mode>[\s\S]*?<\/claude4spec_plan_mode>/.exec(out)?.[0] ?? '';
-    expect(block).toContain(sentence);
+    expect(out).not.toMatch(/does not gate/i);
+    expect(out).not.toMatch(/Do not call/);
   });
 
   it.each(['chat', 'patch', 'pages_reader', 'codebase_chat'] as const)('an empty annotation list emits no <annotations> (%s)', (contextType) => {

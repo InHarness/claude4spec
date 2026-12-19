@@ -1,5 +1,6 @@
 import { RootRegistry, type RegistryRoot } from '../roots/registry.js';
-import { CODE_ROOT_CAPABILITY_NAME, PAGES_KIND } from '../../shared/root-kinds.js';
+import { PAGES_KIND } from '../../shared/root-kinds.js';
+import { SOURCES_SUBJECT } from '../../shared/subjects.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -9,6 +10,7 @@ import {
   migrateConfigToV3,
   migrateConfigToV4,
   migrateConfigToV5,
+  migrateConfigToV6,
   readConfig,
   validateRootDirs,
   writeConfig,
@@ -33,6 +35,7 @@ import { readRenameJournal, recoverPendingRootRename } from '../root-renames.js'
 import { assertNotNested, canonicalDirPath, findProjectByCwd, type WorkspaceRegistry } from './registry.js';
 import { assertProjectInRepo, isInsideWorktreeSync, ProjectNotInRepoError } from './project-repo.js';
 import type { ProjectRecord, WorkspaceRecord } from './types.js';
+import { v6MigrationInput } from './config-v6-input.js';
 
 /** What the activation's file steps (M01 `dsh8ezbz` steps 1–6) leave behind. */
 export interface ActivationResult {
@@ -104,7 +107,9 @@ export function writeStarterContent(cwd: string, baseDir: string, entry: Project
   const raw = readRawConfigObject(cwd);
   fs.mkdirSync(path.dirname(pagePath), { recursive: true });
   fs.writeFileSync(pagePath, fillStarterPlaceholders(starter.template, raw), 'utf8');
-  const unset = starter.entryKeys.filter((k) => rawKeyValue(raw, k) === undefined);
+  // 2.2.8 (M77 `gbqgqnm6`, criterion 2.7-11): the access relation is the
+  // user's alone — a type entry's key under `access` is never written here.
+  const unset = starter.entryKeys.filter((k) => k.split('.')[0] !== 'access' && rawKeyValue(raw, k) === undefined);
   if (unset.length === 0) return;
   // `writeConfig` merges top-level keys: a nested key carries its whole branch.
   const partial: Record<string, unknown> = {};
@@ -461,16 +466,24 @@ export function activateProjectDir(
   // 2.1.117 (M26 `hozcm4w5`, M68 `v38b9gxj`): the step `4 → 5` —
   // `implementation.checks` moves into the command registry `commands`.
   migrateConfigToV5(cwd);
+  // 2.2.8 (M01 `qp426hfl` step 3, M77 `m5rt1n64`): the step `5 → 6` —
+  // `code.specProjects` and `skill.uses` become `access` entries; the file is
+  // migrated to the current version first and only then validated
+  // (`loadOrCreateConfig` below).
+  migrateConfigToV6(
+    cwd,
+    v6MigrationInput(findProjectByCwd(workspace.projects, cwd)?.id, () => workspace.projects),
+  );
   registry.carryDefaults(workspace.name, carried);
   // 2.1.89 (M01 `hbib9dy0`, steps 4–6): the `pages` capability decides the
   // bootstrap set — with it, the base root and the starter content; without
   // it, no base root and no starter content. 2.1.169 (M01 `v878dqht`): the
-  // `code-root` capability adds the code root `{ id: code, dir: . }`; a type
+  // `sources` subject adds the code root `{ id: code, dir: . }`; a type
   // with neither gets no `roots[]`.
   const hasPages = type.capabilities.has(PAGES);
   const { created: configCreated, path: configFilePath, config } = loadOrCreateConfig(cwd, type.entry.slug, {
     pages: hasPages,
-    codeRoot: type.capabilities.has(CODE_ROOT_CAPABILITY_NAME),
+    codeRoot: type.capabilities.has(SOURCES_SUBJECT),
   });
   // 2.1.89 (M61 `9uti5l4s`): without `pages`, no user root — the loader's
   // default base root does not reach the registry (no `pages/` directory).

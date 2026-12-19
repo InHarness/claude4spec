@@ -64,11 +64,28 @@ export function configToThinking(cfg: Record<string, unknown>): ChatThinking {
 }
 
 /**
- * 2.1.145 (M53 `9fg6yjcp`, `m7finw6e`): the overlay has two screens — the thread list
- * and an open thread. The last one is persisted, so a reload restores it.
+ * 2.1.145 (M53 `9fg6yjcp`, `m7finw6e`): the overlay screens — the thread list and
+ * an open thread; 2.2.8 adds `tab-item`, the item screen of a contributed list tab
+ * (`oder1nd8`). The last one is persisted, so a reload restores it.
  */
-export type ChatScreen = 'list' | 'thread';
-export const isChatScreen = (v: unknown): v is ChatScreen => v === 'list' || v === 'thread';
+export type ChatScreen = 'list' | 'thread' | 'tab-item';
+export const isChatScreen = (v: unknown): v is ChatScreen => v === 'list' || v === 'thread' || v === 'tab-item';
+
+/**
+ * 2.2.8 (M53 `m7finw6e`): the item open on the `tab-item` screen — the contributed
+ * list tab and the key of its item. Read by the shell only while `chatScreen` is
+ * `tab-item`.
+ */
+export interface ChatTabItem {
+  tab: string;
+  key: string;
+}
+export const isChatTabItem = (v: unknown): v is ChatTabItem =>
+  typeof v === 'object' &&
+  v !== null &&
+  typeof (v as ChatTabItem).tab === 'string' &&
+  (v as ChatTabItem).tab !== '' &&
+  typeof (v as ChatTabItem).key === 'string';
 
 /**
  * 2.1.161 (M53 `dw2o8n3x`, `m7finw6e`): the chosen tab of the thread list screen —
@@ -86,6 +103,8 @@ interface ChatState {
   chatScreen: ChatScreen;
   /** The chosen tab of the thread list screen; `conversations` by default. */
   chatListTab: ChatListTab;
+  /** The item open on the `tab-item` screen; `null` when none. */
+  chatTabItem: ChatTabItem | null;
   chatThreadId: string | null;
   annotations: Annotation[];
   /** Global model choice; `null` = the server's default (from `GET /api/chat/config`). */
@@ -104,8 +123,16 @@ interface ChatState {
   setChatWidth(px: number): void;
   /** Opens a thread (`null` = a new conversation) — always on the thread screen. */
   setChatThreadId(id: string | null): void;
-  /** Shows the thread list; keeps `chatThreadId`, by which the list marks the active row. */
+  /**
+   * Shows the thread list; keeps `chatThreadId`, by which the list marks the active
+   * row, and `chatListTab`; clears `chatTabItem`.
+   */
   openThreadList(): void;
+  /**
+   * Opens the item screen of a contributed list tab (`tab-item`) on item `key`;
+   * `chatListTab` stays as it is.
+   */
+  openTabItem(tab: string, key: string): void;
   /** Picks a tab of the thread list screen (`conversations` or a contributed tab's id). */
   setChatListTab(tab: ChatListTab): void;
   /**
@@ -136,6 +163,7 @@ export const useChatStore = create<ChatState>()(
       chatWidth: 420,
       chatScreen: 'list',
       chatListTab: CONVERSATIONS_TAB,
+      chatTabItem: null,
       chatThreadId: null,
       annotations: [],
       model: null,
@@ -153,7 +181,8 @@ export const useChatStore = create<ChatState>()(
           ),
         }),
       setChatThreadId: (id) => set({ chatThreadId: id, chatScreen: 'thread' }),
-      openThreadList: () => set({ chatScreen: 'list' }),
+      openThreadList: () => set({ chatScreen: 'list', chatTabItem: null }),
+      openTabItem: (tab, key) => set({ chatScreen: 'tab-item', chatTabItem: { tab, key } }),
       setChatListTab: (tab) => set({ chatListTab: tab }),
       startSeededThread: (prompt, opts = {}) => {
         set({ chatThreadId: null, chatScreen: 'thread', chatOpen: true });
@@ -184,7 +213,7 @@ export const useChatStore = create<ChatState>()(
     }),
     {
       name: projectKey('c4s:m05:chat-store'),
-      version: 7,
+      version: 8,
       // v2/v3: retired alias remaps. v4 (0.2.108): the client no longer holds a list
       // of models at all, so there is nothing to remap AGAINST here. A persisted alias
       // is kept as-is; `<ChatOverlay />` swaps an alias the server no longer lists for
@@ -196,6 +225,11 @@ export const useChatStore = create<ChatState>()(
       // thread screen when it has a `chatThreadId`, else the thread list.
       // v7 (2.1.161): `chatListTab` is persisted; an older value without it opens
       // the `conversations` tab.
+      // v8 (2.2.8; version 4 of the key in M53 `m7finw6e`, whose version 3 is v7
+      // here): `chatScreen` may be `tab-item` and `chatTabItem` is persisted; a v7
+      // value is read as is, without `chatTabItem`. A `tab-item` screen without an
+      // item reads as `list`; one whose tab or item is unknown falls back to `list`
+      // where the overlay renders (the contributions are not known here).
       migrate: (persisted) => {
         const s = (persisted ?? {}) as Partial<ChatState>;
         if (typeof s.model !== 'string') s.model = null;
@@ -203,6 +237,8 @@ export const useChatStore = create<ChatState>()(
         if (typeof s.chatThreadId !== 'string') s.chatThreadId = null;
         if (!isChatScreen(s.chatScreen)) s.chatScreen = s.chatThreadId ? 'thread' : 'list';
         if (typeof s.chatListTab !== 'string' || s.chatListTab === '') s.chatListTab = CONVERSATIONS_TAB;
+        if (!isChatTabItem(s.chatTabItem)) s.chatTabItem = null;
+        if (s.chatScreen === 'tab-item' && !s.chatTabItem) s.chatScreen = 'list';
         return s as ChatState;
       },
       partialize: (s) => ({
@@ -210,6 +246,7 @@ export const useChatStore = create<ChatState>()(
         chatWidth: s.chatWidth,
         chatScreen: s.chatScreen,
         chatListTab: s.chatListTab,
+        chatTabItem: s.chatTabItem,
         chatThreadId: s.chatThreadId,
         model: s.model,
         thinking: s.thinking,

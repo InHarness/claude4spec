@@ -175,10 +175,11 @@ export type WsEvent =
       scope?: ProjectionScope;
     }
   // M29: emitted by EntityIndexerService after a file-watch reindex (external
-  // edit / git pull / self-write that slipped past suppress). `op: 'delete'`
-  // when the entity file was unlinked. Boot indexAll() does NOT emit (runs
-  // before listen()).
-  | { kind: 'entity:indexed'; type: string; slug: string; op?: 'upsert' | 'delete' }
+  // edit / git pull / self-write that slipped past suppress) and after an
+  // unlink removed the row — the same `{ type, slug }` either way (M29
+  // `m29idx001`), to the WS room of the entity's project only. Boot
+  // indexAll() does NOT emit (runs before listen()).
+  | { kind: 'entity:indexed'; type: string; slug: string }
   /** `slug: ''` with `action: 'update'` — the watcher re-read tags wholesale. */
   | { kind: 'tag:changed'; slug: string; action: WsChangeAction }
   | { kind: 'section:indexed'; rootId: string; pagePath: string; anchors: string[] }

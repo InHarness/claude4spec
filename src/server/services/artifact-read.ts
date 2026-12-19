@@ -30,7 +30,7 @@ import { isDiscoveryError } from '../discovery/errors.js';
 import { MAX_LIMIT, resolvePageRequest } from '../discovery/pagination.js';
 import { lineQueryLocator, lineRegexLocator, type LineLocator } from '../discovery/search/line-pattern.js';
 import { hashContent } from './artifact-content.js';
-import { ARTIFACT_READ_FAMILY, type ArtifactKind, type ArtifactReadFamily } from './artifact-registry.js';
+import { ARTIFACT_READ_FAMILY, type ArtifactKind, type ArtifactReadFamily } from './chat-artifacts.js';
 import { DomainError } from './tags.js';
 import { headingPathOf, parseSections, type SectionParseResult } from '../../shared/section-parser.js';
 

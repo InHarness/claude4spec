@@ -1,6 +1,6 @@
 import type { RemoteRunRegistry } from './remote-run-registry.js';
 import type { RunRemoteHost } from './run-remote.js';
-import { ARTIFACT_ROOT_KIND, type ArtifactKind } from '../services/artifact-registry.js';
+import { ARTIFACT_ROOT_KIND, type ArtifactKind } from '../services/chat-artifacts.js';
 import {
   WORKFLOW_INPUT_RUN_STATE_UNKNOWN,
   type WorkflowInputRunRow,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { operationClassOf } from '../operations/profiles.js';
 import { SkillRegistry, SkillResolver } from '../services/skill-registry.js';
 import {
   __invalidateSurfaceCache,
@@ -13,9 +14,15 @@ import {
 } from './surface.js';
 import { buildPlanToolsServer } from './plan-tools.js';
 import { createMcpServer, mcpTool } from '../plugin-runtime/index.js';
-import { toolAdmittedByProfile } from '../operations/profile-gate.js';
+import { connectionCellGate, gateServerForConnection } from '../operations/profile-gate.js';
+import { createEntityToolsServer } from './entity-tools.js';
 import { CATALOG } from '../operations/catalog.js';
-import { isMcpChannelProfile, MCP_CHANNEL_PROFILE_NAMES, MCP_CHANNEL_PROFILES } from '../operations/profiles.js';
+import {
+  isMcpChannelProfile,
+  mcpChannelOperationCells,
+  MCP_CHANNEL_PROFILE_NAMES,
+  MCP_CHANNEL_PROFILES,
+} from '../operations/profiles.js';
 import { C4S_READER_TOOL_NAMES, createC4sReaderServer } from './c4s-reader.js';
 import { createReferenceToolsServer, type ReferenceToolsDeps } from './reference-tools.js';
 import { DiscoveryError } from '../discovery/errors.js';
@@ -29,6 +36,8 @@ import { z as z3 } from 'zod/v3';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { hostProjectTypeRegistry } from '../project-types/registry.js';
+import { cellModeOf } from '../../shared/project-types.js';
 
 /**
  * 0.2.13 §3/§4 — composition of the external surface, isolated from transport.
@@ -244,8 +253,10 @@ describe('composeExternalSurface', () => {
     }
   });
 
-  it('gives `pages_reader` the peer tool `ask` to nobody — a consulted peer cannot consult onward', () => {
-    expect(composeExternalSurface(stubDeps({ profile: 'chat' })).toolNames).toContain('ask');
+  it('2.2.8 (M12 `ecawzsbr`, M77 `nwxg2305`): the peer tool `ask` (`consultations:dispatch`) is on no connection whose row lacks the cell in `self` — neither `chat` nor `pages_reader`', () => {
+    // `chat` has `consultations:dispatch` in `others` only, and a connection
+    // counts `self`: no `c4s-tools` is mounted.
+    expect(composeExternalSurface(stubDeps({ profile: 'chat' })).toolNames).not.toContain('ask');
     expect(composeExternalSurface(stubDeps({ profile: 'pages_reader' })).toolNames).not.toContain('ask');
   });
 
@@ -477,23 +488,72 @@ describe('plugin tools cannot shadow host operations', () => {
      * surface — because with host-first ordering the two defences overlap and
      * the merged NAME looks identical either way.
      *
-     * `pages_reader` admits the `plan` class, so a plugin tool called `update_plan` was
-     * looked up, found as class `plan`, and admitted — its own mutating handler
+     * `pages_reader` passes `plans:write`, so a plugin tool called `update_plan`
+     * taking the host record's cell would be admitted — its own mutating handler
      * on a connection built to be unable to mutate. Same name, two provenances,
-     * two answers.
+     * two answers. 2.2.8 (M12 `ecawzsbr`): the connection's cell gate — the
+     * `self` cells of the row, no modifiers, records from the `mcp` channel.
      */
-    expect(toolAdmittedByProfile('pages_reader', 'update_plan', { plugin: false })).toBe(true);
-    expect(toolAdmittedByProfile('pages_reader', 'update_plan', { plugin: true })).toBe(false);
-    // 2.1.78 — a plugin tool is classified by ITS OWN declaration, never by a
-    // catalog row: declared `read` on a base envelope it is admitted, a bare
-    // name (no declaration) is a write.
-    expect(toolAdmittedByProfile('pages_reader', { name: 'get_overview', operationClass: 'read' }, { plugin: true })).toBe(true);
-    expect(toolAdmittedByProfile('pages_reader', 'get_overview', { plugin: true })).toBe(false);
+    const gate = connectionCellGate('pages_reader');
+    expect(gate.toolPresent({ name: 'update_plan' }, { server: 'plan-tools' })).toBe(true);
+    expect(gate.toolPresent({ name: 'update_plan' }, { server: 'spreadsheet-tools', plugin: true })).toBe(false);
+    // 2.1.78 — a plugin tool's cell is `entities:<action>` from ITS OWN
+    // declaration, never a catalog row: declared `read` on a base envelope it is
+    // admitted, a bare name (no declaration) is `entities:write`.
+    expect(gate.toolPresent({ name: 'get_overview', operationClass: 'read' }, { server: 'spreadsheet-tools', plugin: true })).toBe(true);
+    expect(gate.toolPresent({ name: 'get_overview' }, { server: 'spreadsheet-tools', plugin: true })).toBe(false);
+    // An overlay envelope's declaration is not honoured.
+    expect(
+      gate.toolPresent({ name: 'get_overview', operationClass: 'read' }, { server: 'spreadsheet-tools', plugin: true, overlay: true }),
+    ).toBe(false);
     // …and a plugin's declaration says nothing about a HOST server's tool of that
     // name: on a host server `get_overview` has no record, so no cell, and the
     // gate does not admit it (M44 `3f5ej79s`, 2.2.10) — whatever it declares.
-    expect(toolAdmittedByProfile('pages_reader', 'get_overview', { plugin: false })).toBe(false);
-    expect(toolAdmittedByProfile('pages_reader', { name: 'get_overview', operationClass: 'read' }, { plugin: false })).toBe(false);
+    expect(gate.toolPresent({ name: 'get_overview' }, { server: 'reference-tools' })).toBe(false);
+    expect(gate.toolPresent({ name: 'get_overview', operationClass: 'read' }, { server: 'reference-tools' })).toBe(false);
+  });
+
+  it('[section:ecawzsbr] 2.2.8: the connection gate takes a tool\'s record from the `mcp` channel only, and counts the row\'s `self` without modifiers', () => {
+    const chat = connectionCellGate('chat');
+    const reader = connectionCellGate('pages_reader');
+    // `entity-tools.describe_entity_type` is an `mcp` rendering of `describe_types` (`entities:read`).
+    expect(reader.toolPresent({ name: 'describe_entity_type' }, { server: 'entity-tools' })).toBe(true);
+    // `transagent-tools.runTransagent` is rendered in `internal` only: no record on this channel.
+    expect(chat.toolPresent({ name: 'runTransagent' }, { server: 'transagent-tools' })).toBe(false);
+    // `list_plans` serves `spawn_child_turn`, which the channel does not carry: it stands on `plans:read`.
+    expect(reader.toolPresent({ name: 'list_plans' }, { server: 'plan-tools' })).toBe(true);
+    // Skill reads: `skills:read`, a base cell of every row.
+    for (const gate of [chat, reader]) {
+      expect(gate.toolPresent({ name: 'list_skills' }, { server: 'skill-tools' })).toBe(true);
+      expect(gate.toolPresent({ name: 'load_skill_file' }, { server: 'skill-tools' })).toBe(true);
+      expect(gate.toolPresent({ name: 'list_projects' }, { server: 'workspace-tools' })).toBe(true);
+    }
+    // Writes: `chat` passes `*:write`, `pages_reader` only `plans:write`.
+    expect(chat.toolPresent({ name: 'create_entities' }, { server: 'entity-tools' })).toBe(true);
+    expect(reader.toolPresent({ name: 'create_entities' }, { server: 'entity-tools' })).toBe(false);
+    expect(reader.toolPresent({ name: 'release_create' }, { server: 'release-tools' })).toBe(false);
+    // The Capability Model of the connection's project still counts (level 1).
+    const noEntities = connectionCellGate('chat', { id: 'p', capabilities: new Set(['pages', 'plans', 'patches']) });
+    expect(noEntities.toolPresent({ name: 'create_entities' }, { server: 'entity-tools' })).toBe(false);
+    expect(noEntities.toolPresent({ name: 'get_page' }, { server: 'reference-tools' })).toBe(true);
+  });
+
+  it('[ac:ac-m44-bramka-zewnetrzna-describe-entity-type-kanal-mcp] 3.6-01: on the external surface describe_entity_type of entity-tools takes entities:read from the describe_types record through the mcp channel, and is in the pages_reader profile', () => {
+    // The record lists the tool among its `mcp` renderings, with the cell entities:read.
+    expect(CATALOG.get('describe_entity_type')).toBeUndefined();
+    const record = CATALOG.get('describe_types');
+    expect([record?.przedmiot, record?.dzialanie]).toEqual(['entities', 'read']);
+    expect(record?.renderings?.mcp).toContain('entity-tools.describe_entity_type');
+    // The real entity-tools server, gated for the pages_reader connection: a host
+    // server (no plugin, no overlay), so no class or overlay rule decides it.
+    const reader = connectionCellGate('pages_reader');
+    const gated = gateServerForConnection(reader, 'entity-tools', createEntityToolsServer({} as never));
+    const kept = gated?.tools?.map((t) => t.name) ?? [];
+    expect(kept).toContain('describe_entity_type');
+    // pages_reader passes no entities:write: the writes of the same server are cut.
+    expect(kept).not.toContain('create_entities');
+    // The rendering names entity-tools: the same tool name on another host server has no record.
+    expect(reader.toolPresent({ name: 'describe_entity_type' }, { server: 'reference-tools' })).toBe(false);
   });
 });
 
@@ -832,10 +892,13 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
     }
 
     // chat — common reads, plans with writes, describe_entity_type, writes of
-    // pages / sections / entities / tags, DTO links, release create/edit, peer.
-    for (const name of [...PLANS, 'describe_entity_type', ...CHAT_WRITES, 'ask']) {
+    // pages / sections / entities / tags, DTO links, release create/edit.
+    // 2.2.8 (M77 `nwxg2305`): the profile is the row's `self`, which has no
+    // `consultations:dispatch`, so no `ask`.
+    for (const name of [...PLANS, 'describe_entity_type', ...CHAT_WRITES]) {
       expect(chat, `chat/${name}`).toContain(name);
     }
+    expect(chat).not.toContain('ask');
 
     // pages_reader — trim to common reads + plans with writes + describe_entity_type.
     for (const name of [...PLANS, 'describe_entity_type']) expect(ask, `pages_reader/${name}`).toContain(name);
@@ -865,20 +928,87 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
     expect(() => composeExternalSurface(stubDeps({ profile: 'review' as never }))).toThrow(/no rendering in the mcp channel/);
   });
 
+  it('[section:ecawzsbr] [section:6exnmup9] 3.6-12: the pages_reader listing is exactly the catalog entries whose mcp-channel cell is read, plus every plan tool (plans:write), describe_entity_type and the plugin tools whose action is read', () => {
+    const listed = namesFor('pages_reader');
+    // The operation records as the `mcp` channel counts them — the catalog's cells.
+    const cells = mcpChannelOperationCells();
+    // A host tool's record: by name, else by a rendering in the `mcp` channel
+    // (`entity-tools.describe_entity_type` renders `describe_types`).
+    const cellOf = (tool: string) =>
+      cells[tool] ??
+      Object.entries(cells).find(([op]) => (CATALOG.get(op)?.renderings?.mcp ?? []).some((r) => r.endsWith(`.${tool}`)))?.[1];
+
+    // The fixture's plugin servers (`${type}-tools` of its entity types): a
+    // plugin tool's cell is `entities:<declared action>`.
+    const PLUGIN_SERVERS = new Set(['endpoint-tools', 'spreadsheet-tools']);
+    const pluginTools = new Set<string>();
+    for (const entry of fullHost().buildMcpServers({ include: () => true })) {
+      if (!PLUGIN_SERVERS.has(entry.name)) continue;
+      for (const t of (entry.server as unknown as { tools?: Array<{ name: string }> }).tools ?? []) pluginTools.add(t.name);
+    }
+    expect(pluginTools.size).toBeGreaterThan(0);
+
+    // The row's cells, read by the profile: `self` = `*:read` + `plans:write`.
+    const admitted = (tool: string): boolean => {
+      if (pluginTools.has(tool)) return ENVELOPE_CLASSES[tool] === 'read';
+      const cell = cellOf(tool);
+      if (!cell) return false;
+      return cell.dzialanie === 'read' || (cell.przedmiot === 'plans' && cell.dzialanie === 'write');
+    };
+
+    // Candidates: everything any profile of the table lists, plus every tool the
+    // catalog renders in the `mcp` channel on a host server the surface mounts.
+    const HOST_SERVERS = new Set(['c4s-reader', 'plan-tools', 'c4s-tools', 'workspace-tools', 'skill-tools']);
+    const candidates = new Set<string>([...namesFor('chat'), ...listed]);
+    for (const op of CATALOG.list()) {
+      for (const r of op.renderings?.mcp ?? []) {
+        const dot = r.indexOf('.');
+        if (HOST_SERVERS.has(r.slice(0, dot))) candidates.add(r.slice(dot + 1));
+      }
+    }
+
+    // Exactly: nothing outside the read cells and plans:write, nothing of them missing.
+    expect(listed).toEqual([...candidates].filter(admitted).sort());
+
+    // Every plan tool the catalog renders in the `mcp` channel is listed, in full —
+    // its writes (plans:write) included.
+    const planTools = CATALOG.list().flatMap((op) =>
+      (op.renderings?.mcp ?? []).filter((r) => r.startsWith('plan-tools.')).map((r) => r.slice('plan-tools.'.length)),
+    );
+    expect(planTools.length).toBeGreaterThan(0);
+    for (const tool of planTools) expect(listed, `plan tool ${tool}`).toContain(tool);
+    expect(planTools.some((tool) => cellOf(tool)?.dzialanie === 'write')).toBe(true);
+
+    // describe_entity_type (entities:read of `describe_types`) and the declared plugin reads.
+    expect(listed).toContain('describe_entity_type');
+    for (const tool of pluginTools) {
+      if (ENVELOPE_CLASSES[tool] === 'read') expect(listed, tool).toContain(tool);
+      else expect(listed, tool).not.toContain(tool);
+    }
+
+    // No listed host tool carries a write or dispatch cell other than plans:write.
+    for (const tool of listed) {
+      if (pluginTools.has(tool)) continue;
+      const cell = cellOf(tool);
+      expect(cell, tool).toBeDefined();
+      expect(cell!.dzialanie === 'read' || (cell!.przedmiot === 'plans' && cell!.dzialanie === 'write'), tool).toBe(true);
+    }
+  });
+
   it('[section:b52znwjr] the surface is not read-only: chat carries writes of spec content, plans and releases and peer consultation, while the discovery core declares no mutating operation and the profile is the hard gate', async () => {
     // The M39 core stays read-only by construction: every c4s-reader tool is a
     // catalog read.
     for (const name of C4S_READER_TOOL_NAMES) {
-      expect(CATALOG.get(name)?.opClass, name).toBe('read');
+      expect(operationClassOf(CATALOG.get(name)), name).toBe('read');
     }
 
-    // The surface is not: chat reaches spec-content writes, plan writes, release
-    // writes and the peer.
+    // The surface is not: chat reaches spec-content writes, plan writes and
+    // release writes (2.2.8: no peer — `consultations:dispatch` is not in `self`).
     const chat = namesFor('chat');
-    for (const name of ['update_sections', 'create_entities', 'create_tag', 'update_plan', 'release_create', 'ask']) {
+    for (const name of ['update_sections', 'create_entities', 'create_tag', 'update_plan', 'release_create']) {
       expect(chat, name).toContain(name);
       const op = CATALOG.get(name);
-      if (name !== 'ask' && op) expect(op.opClass, name).not.toBe('read');
+      if (op) expect(operationClassOf(op), name).not.toBe('read');
     }
 
     // The replacement guarantee is the hard profile gate: a write outside the
@@ -1058,6 +1188,100 @@ describe('scopeByName and bindProjectPerCall', () => {
     expect(JSON.parse(refused.content[0]!.text).code).toBe('PROJECT_NOT_IN_WORKSPACE');
     await bound.byName.get('overview')!.handler({}, {});
     expect(seen).toEqual(['Nope', undefined]);
+  });
+});
+
+/**
+ * 2.2.8 criterion 5.6-06 (M12 `np1dkobs`, `kl277elf`, M77 `nwxg2305`): a client
+ * pinned to project A — whose type (Specification) has `pages:read` and
+ * `entities:read` toward others in mode `none`, so an internal turn of A declares
+ * no `project` on its reads — still reads project B with `project: B` over the
+ * external channel. The read tools declare and accept `project` whatever the
+ * modes and the relations: the channel evaluates nothing toward B, the pin is
+ * the default project, not a boundary. Driven by a real MCP client over the
+ * bound surface, as the mount registers it.
+ */
+describe('[section:nwxg2305] [section:np1dkobs] criterion 5.6-06 — an external client pinned to A reads B with `project: B` regardless of modes', () => {
+  const spec = hostProjectTypeRegistry().typeOfCopy('spec')!;
+  /** A read core whose every answer is marked with the project it comes from (`«B»`). */
+  const markedCore = (p: string) => ({
+    overview: () => ({ types: [], mark: `«${p}»` }),
+    listPages: () => ({ items: [{ rootId: 'pages', path: `${p}.md`, title: `«${p}»` }], total: 1, hasMore: false, truncated: false }),
+    getSections: (input: { anchors: string[] }) => ({
+      results: input.anchors.map((anchor) => ({ anchor, rootId: 'pages', page_path: `${p}.md`, body: `«${p}» ${anchor}` })),
+    }),
+  });
+  const readerOf = (p: string): ExternalSurfaceDeps['reader'] => ({
+    reader: {} as never,
+    db: {} as never,
+    projectDir: `/tmp/unused-${p}`,
+    packageVersion: 'test',
+    discovery: markedCore(p) as never,
+  });
+
+  it('[ac:ac-klient-przypiety-do-projektu-a-ktoreg] [ac:ac-narzedzia-odczytu-zewnetrznego-mcp-pr] the reads declare `project`, and `project: B` answers B\'s content although A\'s type has the read cells toward others in mode none', async () => {
+    // A's type: the read cells toward others are in mode none (no relation either).
+    expect(cellModeOf(spec.others, 'pages', 'read')).toBe('none');
+    expect(cellModeOf(spec.others, 'entities', 'read')).toBe('none');
+
+    const surfaceOf = (p: string) =>
+      composeExternalSurface(stubDeps({ profile: 'chat', projectId: p, capabilities: spec.capabilities, reader: readerOf(p) }));
+    const own = surfaceOf('A');
+    const other = surfaceOf('B');
+    const asked: Array<string | undefined> = [];
+    // The project-bound mount's resolution: absent `project` = the URL project; no evaluation toward B.
+    const bound = bindProjectPerCall(own, async (project) => {
+      asked.push(project);
+      const id = project ?? 'A';
+      if (id === 'A') return { ok: true, projectId: 'A', surface: own };
+      if (id === 'B') return { ok: true, projectId: 'B', surface: other };
+      return { ok: false, code: 'PROJECT_NOT_IN_WORKSPACE', message: 'available ids: A, B' };
+    });
+
+    const server = new McpServer({ name: EXTERNAL_MCP_SERVER_NAME, version: '0' });
+    for (const name of C4S_READER_TOOL_NAMES) {
+      const decl = bound.byName.get(name);
+      expect(decl, name).toBeDefined();
+      server.registerTool(name, { description: decl!.description, inputSchema: decl!.inputSchema as never }, decl!.handler as never);
+    }
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const res = await client.callTool({ name, arguments: args });
+      return { isError: res.isError === true, text: (res.content as Array<{ text?: string }>)[0]?.text ?? '' };
+    };
+    try {
+      // Every read declares `project`: optional, last, with the records' text.
+      const { tools } = await client.listTools();
+      for (const name of C4S_READER_TOOL_NAMES) {
+        const tool = tools.find((t) => t.name === name)!;
+        const keys = Object.keys(tool.inputSchema.properties ?? {});
+        expect(keys[keys.length - 1], name).toBe('project');
+        expect(tool.inputSchema.properties!.project, name).toMatchObject({ type: 'string', description: EXTERNAL_PROJECT_PARAM_DESCRIPTION });
+        expect(tool.inputSchema.required ?? [], name).not.toContain('project');
+      }
+
+      // `project: B` reads B, never A.
+      for (const [name, args] of [
+        ['overview', {}],
+        ['list_pages', { rootId: 'pages' }],
+        ['get_sections', { anchors: ['shared01'] }],
+      ] as const) {
+        const fromB = await call(name, { ...args, project: 'B' });
+        expect(fromB.isError, name).toBe(false);
+        expect(fromB.text, name).toContain('«B»');
+        expect(fromB.text, name).not.toContain('«A»');
+        // Without `project` the pinned project is the default.
+        const fromA = await call(name, args);
+        expect(fromA.isError, name).toBe(false);
+        expect(fromA.text, name).toContain('«A»');
+      }
+      expect(asked.filter((p) => p === 'B')).toHaveLength(3);
+    } finally {
+      await client.close();
+    }
   });
 });
 

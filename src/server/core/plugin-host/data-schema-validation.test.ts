@@ -11,8 +11,15 @@
 import { describe, expect, it } from 'vitest';
 import { validateDataDeclaration } from './data-schema-validation.js';
 import type { DataDeclaration } from '../../../shared/plugin-host/data-schema.js';
+
+type FieldNodeLike = Record<string, unknown>;
 import { DEFAULT_BUDGET_CHARS } from '../../discovery/budget.js';
 import type { SlugPattern } from '../../../shared/plugin-host/slug-pattern.js';
+import {
+  checkValidator,
+  describeValidator,
+  validatorMessage,
+} from '../../../shared/plugin-host/named-validators.js';
 
 const NAME_PATTERN: SlugPattern = [{ op: 'slugify', field: 'name' }];
 const TITLE: DataDeclaration['schema'] = {
@@ -455,13 +462,26 @@ describe('rule 3 — depth is rejected, never truncated', () => {
   });
 });
 
-describe('rule 4 — generated identifiers are snake_case and never reserved', () => {
-  it('rejects a field projecting to a reserved SQL word', () => {
+describe('rule 4 — generated identifiers are lowercase ASCII; reserved words are quoted, not refused', () => {
+  it('accepts a field projecting to a reserved SQL word — the generator quotes it', () => {
     const data: DataDeclaration = {
-      schema: { name: { type: 'string', required: true }, order: { type: 'number' } },
+      schema: {
+        name: { type: 'string', required: true },
+        order: { type: 'number' },
+        group: { type: 'string' },
+        index: { type: 'number' },
+      },
     };
 
-    expect(check(data)).toThrow(/reserved SQL word/);
+    expect(check(data)).not.toThrow();
+  });
+
+  it('accepts a non-ASCII field name — the rule transliterates it', () => {
+    const data: DataDeclaration = {
+      schema: { name: { type: 'string', required: true }, zasięg: { type: 'string' } },
+    };
+
+    expect(check(data)).not.toThrow();
   });
 
   it('accepts a reserved-word field that declares an explicit column', () => {
@@ -488,10 +508,10 @@ describe('rule 4 — generated identifiers are snake_case and never reserved', (
       schema: { name: { type: 'string', required: true }, slug: { type: 'string' } },
     };
 
-    expect(check(data)).toThrow(/which the host owns/);
+    expect(check(data)).toThrow(/the host's own column "slug"/);
   });
 
-  it('camelCases into snake_case rather than rejecting', () => {
+  it('derives a lowercase identifier from a camelCase name rather than rejecting', () => {
     const data: DataDeclaration = {
       schema: { name: { type: 'string', required: true }, designSystemSlug: { type: 'string' } },
     };
@@ -500,12 +520,11 @@ describe('rule 4 — generated identifiers are snake_case and never reserved', (
   });
 
   /**
-   * The generator emits bare identifiers for a table-backed collection's ITEM
-   * fields too, and those are the likelier of the two sets to trip: an item
-   * object is a small record whose natural field names include `default`, `in`,
-   * `order` and `type`. `ui-view.params` already has three of them.
+   * A table-backed collection's ITEM fields become columns too, and their
+   * natural names include `default`, `in`, `order` and `type`. Quoted, every one
+   * of them is a legal column.
    */
-  it('rejects a reserved word in a table-backed collection item field', () => {
+  it('accepts a reserved word in a table-backed collection item field', () => {
     const data: DataDeclaration = {
       schema: {
         name: { type: 'string', required: true },
@@ -521,7 +540,7 @@ describe('rule 4 — generated identifiers are snake_case and never reserved', (
       },
     };
 
-    expect(check(data)).toThrow(/reserved SQL word/);
+    expect(check(data)).not.toThrow();
   });
 
   it('leaves an EMBEDDED collection\'s item fields alone — they never become columns', () => {
@@ -536,6 +555,136 @@ describe('rule 4 — generated identifiers are snake_case and never reserved', (
         },
       },
     };
+
+    expect(check(data)).not.toThrow();
+  });
+});
+
+describe('identifier uniqueness — a collision after normalisation rejects, never suffixes', () => {
+  const keyed = (fields: Record<string, FieldNodeLike>) => ({
+    type: 'collection',
+    collection: 'value',
+    keyFields: ['row'],
+    item: { type: 'object', fields: { row: { type: 'number', required: true }, ...fields } },
+  });
+
+  it('rejects two main-table fields deriving one column (opisTresci / opis_tresci)', () => {
+    const data = {
+      schema: {
+        name: { type: 'string', required: true },
+        opisTresci: { type: 'string' },
+        opis_tresci: { type: 'string' },
+      },
+    } as unknown as DataDeclaration;
+
+    expect(check(data)).toThrow(/field "opis_tresci" and field "opisTresci" both derive .*"opis_tresci".*"widget"/);
+  });
+
+  it('rejects a transliterated collision (zasięg / zasieg)', () => {
+    const data = {
+      schema: {
+        name: { type: 'string', required: true },
+        zasięg: { type: 'string' },
+        zasieg: { type: 'string' },
+      },
+    } as unknown as DataDeclaration;
+
+    expect(check(data)).toThrow(/"zasieg"/);
+  });
+
+  it('rejects a field colliding with a generator column — slug and the surrogate id', () => {
+    const slug = {
+      schema: { name: { type: 'string', required: true }, Slug: { type: 'string' } },
+    } as unknown as DataDeclaration;
+    const id = {
+      schema: { name: { type: 'string', required: true }, ID: { type: 'string' } },
+    } as unknown as DataDeclaration;
+
+    expect(check(slug)).toThrow(/the host's own column "slug"/);
+    expect(check(id)).toThrow(/the host's own column "id"/);
+  });
+
+  it('rejects a domain field colliding with an audit column', () => {
+    const data = {
+      schema: {
+        name: { type: 'string', required: true },
+        createdAt: { type: 'string', systemManaged: true, computedDefault: 'now' },
+        created_at: { type: 'string' },
+      },
+    } as unknown as DataDeclaration;
+
+    expect(check(data)).toThrow(/"created_at"/);
+  });
+
+  it('rejects an explicit column colliding with a derived one', () => {
+    const data = {
+      schema: {
+        name: { type: 'string', required: true },
+        opisTresci: { type: 'string' },
+        other: { type: 'string', column: 'opis_tresci' },
+      },
+    } as unknown as DataDeclaration;
+
+    expect(check(data)).toThrow(/both derive/);
+  });
+
+  it('rejects two item fields deriving one column in a derived table', () => {
+    const data = {
+      schema: {
+        name: { type: 'string', required: true },
+        cells: keyed({ wąrtość: { type: 'string' }, wartosc: { type: 'string' } }),
+      },
+    } as unknown as DataDeclaration;
+
+    expect(check(data)).toThrow(/item field "cells\[\]\.wartosc" and item field "cells\[\]\.wąrtość".*"widget_cells"/);
+  });
+
+  it('rejects an item field colliding with the parent key of its derived table', () => {
+    const data = {
+      schema: {
+        name: { type: 'string', required: true },
+        cells: keyed({ widgetSlug: { type: 'string' } }),
+      },
+    } as unknown as DataDeclaration;
+
+    expect(check(data)).toThrow(/the parent key "widget_slug"/);
+  });
+
+  it('rejects two collections deriving one table name', () => {
+    const data = {
+      schema: {
+        name: { type: 'string', required: true },
+        komórki: keyed({}),
+        komorki: keyed({}),
+      },
+    } as unknown as DataDeclaration;
+
+    expect(check(data)).toThrow(/derive the table name "widget_komorki"/);
+  });
+
+  it('does not compare columns across tables — a main column and an item column may share a name', () => {
+    const data = {
+      schema: {
+        name: { type: 'string', required: true },
+        row: { type: 'number' },
+        cells: keyed({ name: { type: 'string' } }),
+      },
+    } as unknown as DataDeclaration;
+
+    expect(check(data)).not.toThrow();
+  });
+
+  it('ignores an embedded collection\'s item fields — JSON keys are data, not identifiers', () => {
+    const data = {
+      schema: {
+        name: { type: 'string', required: true },
+        params: {
+          type: 'collection',
+          collection: 'value',
+          item: { type: 'object', fields: { aB: { type: 'string' }, a_b: { type: 'string' } } },
+        },
+      },
+    } as unknown as DataDeclaration;
 
     expect(check(data)).not.toThrow();
   });
@@ -630,6 +779,28 @@ describe('string constraints — the named validator', () => {
 
   it('accepts a registered validator on a string leaf', () => {
     expect(check(withName({ type: 'string', kind: 'sql-identifier' }))).not.toThrow();
+  });
+
+  /**
+   * The validator's shape: an ASCII letter or `_`, then ASCII letters, digits or
+   * `_`. Case-insensitive on purpose; non-ASCII refused; reserved words are a
+   * separate arm with their own message.
+   */
+  it('sql-identifier accepts uppercase ASCII and refuses non-ASCII', () => {
+    expect(checkValidator('sql-identifier', 'UserAccount')).toBeNull();
+    expect(checkValidator('sql-identifier', 'user_account')).toBeNull();
+    expect(checkValidator('sql-identifier', '_X9')).toBeNull();
+    expect(checkValidator('sql-identifier', 'zasięg')).toBe('shape');
+    expect(checkValidator('sql-identifier', '9lives')).toBe('shape');
+    expect(checkValidator('sql-identifier', 'user-account')).toBe('shape');
+  });
+
+  it('sql-identifier checks reserved words separately from the shape', () => {
+    expect(checkValidator('sql-identifier', 'select')).toBe('reserved');
+    expect(checkValidator('sql-identifier', 'SELECT')).toBe('reserved');
+    expect(validatorMessage('sql-identifier', 'reserved', 'select')).toContain('reserved SQL word');
+    expect(validatorMessage('sql-identifier', 'shape', 'zasięg')).not.toMatch(/snake_case/);
+    expect(describeValidator('sql-identifier')).toMatch(/ASCII/);
   });
 
   for (const leaf of ['number', 'boolean'] as const) {

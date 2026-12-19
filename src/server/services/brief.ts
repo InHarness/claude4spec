@@ -119,12 +119,6 @@ export interface BriefCreateOpts {
   changedBy?: BriefChangedBy;
 }
 
-/** 2.1.151 (M21 m21srvct, 47opytlw): the initial thread of a brief — top-level codebase_chat, no parent. */
-export interface BriefThreadForBriefOpts {
-  path: string;
-  name?: string | null;
-}
-
 export interface BriefUpdateContentOpts {
   path: string;
   content: string;
@@ -398,7 +392,7 @@ export class BriefService {
 
   /**
    * 0.1.69: file-only brief creation (writes file + file_version + index, NO
-   * thread). Callers pair this with {@link createThreadForBrief}. `content`
+   * thread). Callers pair this with `pinArtifactThread` (2.2.8, M36 `m36bind01`). `content`
    * carries a ready-made body; else a generated stub.
    *
    * 2.1.121 (M21 `evyvs198`, `n0xasyus`) — the origin is optional and
@@ -727,18 +721,6 @@ export class BriefService {
       hash: created.hash,
       ...(composed.warning !== undefined ? { warning: composed.warning } : {}),
     };
-  }
-
-  /**
-   * 2.1.151 (M21 `m21srvct`, `47opytlw`) — the initial thread of the window and
-   * command route: a top-level `codebase_chat` thread with `brief_path` set.
-   */
-  createThreadForBrief(opts: BriefThreadForBriefOpts): { threadId: string } {
-    const thread = this.deps.chatService.createThread(opts.name ?? `Brief edit: ${opts.path}`, {
-      contextType: 'codebase_chat',
-      briefPath: opts.path,
-    });
-    return { threadId: thread.id };
   }
 
   // ─── Internals ──────────────────────────────────────────────────────────

@@ -150,7 +150,7 @@ describe('external branch switch — file-by-file reconciliation of the entity i
     expect(changed).toContain(t.entityStore.relPathFor('ac', gone));
     expect(fs.existsSync(path.join(t.entityStore.root, t.entityStore.relPathFor('ac', gone)))).toBe(false);
     expect(t.rawReader.getEntity('ac', gone)).toBeNull();
-    expect(broadcasts).toContainEqual({ kind: 'entity:indexed', type: 'ac', slug: gone, op: 'delete' });
+    expect(broadcasts).toContainEqual({ kind: 'entity:indexed', type: 'ac', slug: gone });
     // The entity both branches carry is still indexed.
     expect(t.rawReader.getEntity('ac', kept)).not.toBeNull();
   });

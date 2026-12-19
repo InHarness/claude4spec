@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { buildCapabilityRegistry, hostCapabilityRegistry, ProjectTypeRegistryError } from './capabilities.js';
-import { buildProjectTypeRegistry, hostProjectTypeRegistry, type ProjectTypeEntry } from './registry.js';
+import {
+  buildProjectTypeRegistry,
+  hostProjectTypeRegistry,
+  typeItemsOf,
+  type CellMode,
+  type ProjectTypeCapabilities,
+  type ProjectTypeEntry,
+} from './registry.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from './entries.js';
 import { FieldRegistry } from '../settings/field-registry.js';
 import { buildFieldRegistry } from '../settings/registry.js';
 import { DEFAULT_PROJECT_TYPE } from '../config.js';
 import { fillStarterPlaceholders } from '../workspace/bootstrap.js';
 import { COMMON_ONBOARDING_STEPS } from '../../shared/onboarding-steps.js';
+import { cellModeOf } from '../../shared/project-types.js';
 
 /** The code-snippets' `code`, verbatim at 2.1.77. */
 const SNIPPET = {
@@ -30,6 +38,16 @@ const SNIPPET = {
 
 const deps = () => ({ capabilities: hostCapabilityRegistry(), fields: buildFieldRegistry() });
 
+/** 2.2.8: an entry's capabilities — subjects, switches and modes towards others. */
+const caps = (
+  subjects: readonly string[] = [],
+  switches: readonly string[] = [],
+  others: Record<string, CellMode> = {},
+): ProjectTypeCapabilities => ({ subjects, switches, others });
+
+/** The modes every host type carries (M58, M59, M60, M61, M69). */
+const COMMON_OTHERS: Record<string, CellMode> = { 'consultations:dispatch': 'open', 'workflow:dispatch': 'open', 'skills:read': 'pick' };
+
 const entry = (over: Partial<ProjectTypeEntry> = {}): ProjectTypeEntry => ({
   slug: 'x-type',
   name: 'X',
@@ -38,7 +56,7 @@ const entry = (over: Partial<ProjectTypeEntry> = {}): ProjectTypeEntry => ({
   icon: 'Circle',
   railLabel: 'X',
   promptDescription: 'p',
-  capabilities: [],
+  capabilities: caps(),
   onboarding: null,
   starterContent: null,
   ...over,
@@ -65,10 +83,9 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Describe a system in pages and structured entities and release changes for codebase projects to implement.',
         'BookOpen',
         'Specs',
-        // 2.1.176 (M10 `sr593wes`): + `plans`.
-        // 2.1.193 (M66 `qys4shys`): + `workflow-dispatch` on every host type but Spec
-        // (M55 `ac-watek-chat-najwyzszego-poziomu-projek`).
-        ['pages', 'entities', 'multi-root', 'plans'],
+        // 2.2.8 (brief §1.4, M58 `5ylk3vu8`): subjects `pages`, `entities`, `plans`, `patches`; switch `multi-root`.
+        // `workflow-dispatch` is gone from every type: it is the cell `workflow:dispatch`.
+        caps(['pages', 'entities', 'plans', 'patches'], ['multi-root'], COMMON_OTHERS),
       ],
       [
         'codebase',
@@ -76,7 +93,12 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Browse one or more code directories, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
         'Code',
         'Code',
-        ['code-root', 'code-write', 'briefs', 'multi-root', 'workflow-dispatch'],
+        // 2.2.8 (M61 `ed29txvc`): `code-root` → `sources`, `code-write` gone (brief implementation = `sources` + `commands` + `briefs`).
+        caps(['sources', 'briefs', 'commands'], ['multi-root'], {
+          ...COMMON_OTHERS,
+          'releases:read': 'pick',
+          'patches:write': 'pick',
+        }),
       ],
       [
         'skill',
@@ -84,7 +106,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Write one package of instructions for agents and expose it to the other projects of this workspace.',
         'Sparkles',
         'Skills',
-        ['pages', 'skill-exposure', 'plans', 'workflow-dispatch'],
+        caps(['pages', 'plans', 'patches'], ['skill-exposure'], COMMON_OTHERS),
       ],
       [
         'writing-style',
@@ -92,7 +114,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Write a writing style that other projects of this workspace can select for their agent.',
         'PenLine',
         'Styles',
-        ['pages', 'skill-exposure', 'plans', 'workflow-dispatch'],
+        caps(['pages', 'plans', 'patches'], ['skill-exposure'], COMMON_OTHERS),
       ],
       [
         'workflow',
@@ -100,7 +122,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Author one workflow: a graph of agent steps that other projects in the workspace can run.',
         'Workflow',
         'Workflows',
-        ['workflow', 'workflow-dispatch'],
+        caps(['workflow'], [], COMMON_OTHERS),
       ],
     ]);
     expect(reg.list().map((e) => e.position)).toEqual([10, 20, 30, 40, 50]);
@@ -117,11 +139,11 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     expect(hostProjectTypeRegistry().get('codebase')!.promptDescription).toBe(SNIPPET['opis-typu-codebase-do-promptu']);
   });
 
-  it('[ac-projekt-zarejestrowany-jako-codebase] the `briefs` capability moved from Specification to Codebase and depends on nothing (2.1.121)', () => {
+  it('[ac-projekt-zarejestrowany-jako-codebase] the `briefs` subject moved from Specification to Codebase and requires nothing (2.1.121)', () => {
     const reg = hostProjectTypeRegistry();
-    expect(reg.get('spec')!.capabilities).not.toContain('briefs');
-    expect(reg.get('codebase')!.capabilities).toContain('briefs');
-    expect(hostCapabilityRegistry().get('briefs')!.dependsOn).toEqual([]);
+    expect(reg.get('spec')!.capabilities.subjects).not.toContain('briefs');
+    expect(reg.get('codebase')!.capabilities.subjects).toContain('briefs');
+    expect(hostCapabilityRegistry().get('briefs')!.requires).toEqual([]);
   });
 
   it('[ac:ac-typ-workflow-stoi-na-liscie-typow-pro] 2.1.150: `workflow` stands right after `writing-style` on the type list', () => {
@@ -283,15 +305,28 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
     ).not.toThrow();
   });
 
-  it('refuses an undeclared capability and a set not closed under dependencies', () => {
-    refusal(() => buildProjectTypeRegistry([entry({ capabilities: ['nope'] })], deps()));
-    const caps = buildCapabilityRegistry([
-      { name: 'a', owner: 'M1', dependsOn: [] },
-      { name: 'b', owner: 'M2', dependsOn: ['a'] },
+  it('refuses an undeclared subject or switch, a subject in every type, and a set not closed under requirements', () => {
+    refusal(() => buildProjectTypeRegistry([entry({ capabilities: caps(['nope']) })], deps()));
+    refusal(() => buildProjectTypeRegistry([entry({ capabilities: caps([], ['nope']) })], deps()));
+    // 2.2.8: a subject in every type is never listed by a type.
+    refusal(() => buildProjectTypeRegistry([entry({ capabilities: caps(['threads']) })], deps()));
+    // 2.2.8: a subject is never listed as a switch, nor a switch as a subject.
+    expect(refusal(() => buildProjectTypeRegistry([entry({ capabilities: caps([], ['workflow']) })], deps())).message).toMatch(
+      /is a subject, not a switch/,
+    );
+    expect(
+      refusal(() => buildProjectTypeRegistry([entry({ capabilities: caps(['multi-root']) })], deps())).message,
+    ).toMatch(/is a switch, not a subject/);
+    const vocabulary = buildCapabilityRegistry([
+      { name: 'a', owner: 'M1', requires: [] },
+      { name: 'b', owner: 'M2', requires: ['a'] },
     ]);
     refusal(() =>
-      buildProjectTypeRegistry([entry({ capabilities: ['b'] })], { capabilities: caps, fields: new FieldRegistry() }),
+      buildProjectTypeRegistry([entry({ capabilities: caps([], ['b']) })], { capabilities: vocabulary, fields: new FieldRegistry() }),
     );
+    expect(() =>
+      buildProjectTypeRegistry([entry({ capabilities: caps([], ['a', 'b']) })], { capabilities: vocabulary, fields: new FieldRegistry() }),
+    ).not.toThrow();
   });
 
   it('refuses an undeclared type key and a type key whose requirement does not fit the set', () => {
@@ -308,13 +343,13 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
       apiWritable: true,
       requires: ['entities'],
     });
-    const caps = hostCapabilityRegistry();
+    const vocabulary = hostCapabilityRegistry();
     refusal(() =>
-      buildProjectTypeRegistry([entry({ onboarding: { typeKeys: ['k'], steps: [] } })], { capabilities: caps, fields }),
+      buildProjectTypeRegistry([entry({ onboarding: { typeKeys: ['k'], steps: [] } })], { capabilities: vocabulary, fields }),
     );
     expect(() =>
-      buildProjectTypeRegistry([entry({ capabilities: ['pages', 'entities'], starterContent: { path: 'index.md', template: '# x', entryKeys: [] }, onboarding: { typeKeys: ['k'], steps: [] } })], {
-        capabilities: caps,
+      buildProjectTypeRegistry([entry({ capabilities: caps(['pages', 'entities']), starterContent: { path: 'index.md', template: '# x', entryKeys: [] }, onboarding: { typeKeys: ['k'], steps: [] } })], {
+        capabilities: vocabulary,
         fields,
       }),
     ).not.toThrow();
@@ -380,7 +415,7 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
     });
     const typeKeys = ['a', 'writingStyle'];
     expect(refusal(() => buildProjectTypeRegistry([entry({ onboarding: { typeKeys: ['a'], steps: [at('Writing style')] } })], d)).message).toMatch(
-      /requires capability "pages"/,
+      /requires "pages"/,
     );
     refusal(() =>
       buildProjectTypeRegistry(
@@ -389,7 +424,7 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
       ),
     );
     // With `pages` in the set both are accepted; an anchor on an ungated step always is.
-    const withPages = { capabilities: ['pages'], starterContent: { path: 'index.md', template: '# x', entryKeys: [] } };
+    const withPages = { capabilities: caps(['pages']), starterContent: { path: 'index.md', template: '# x', entryKeys: [] } };
     expect(() =>
       buildProjectTypeRegistry([entry({ ...withPages, onboarding: { typeKeys: ['a'], steps: [at('Writing style')] } })], d),
     ).not.toThrow();
@@ -399,7 +434,7 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
   it('refuses a starter-content placeholder naming neither a common nor a type key', () => {
     const starter = (template: string) => ({ path: 'index.md', template, entryKeys: [] });
     refusal(() =>
-      buildProjectTypeRegistry([entry({ capabilities: ['pages'], starterContent: starter('# {skill.name}') })], deps()),
+      buildProjectTypeRegistry([entry({ capabilities: caps(['pages']), starterContent: starter('# {skill.name}') })], deps()),
     );
     const fields = new FieldRegistry().register({
       key: 'skill.name',
@@ -414,7 +449,7 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
       buildProjectTypeRegistry(
         [
           entry({
-            capabilities: ['pages'],
+            capabilities: caps(['pages']),
             onboarding: { typeKeys: ['skill.name'], steps: [] },
             starterContent: starter('# {skill.name}'),
           }),
@@ -428,7 +463,7 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
   it('[ac-wpis-typu-bez-mozliwosci-pages-z-szab] a type entry without `pages` but with a starter-content template stops the start with PROJECT_TYPE_REGISTRY_INVALID', () => {
     const err = refusal(() =>
       buildProjectTypeRegistry(
-        [entry({ slug: 'no-pages', capabilities: [], starterContent: { path: 'index.md', template: '# Hi', entryKeys: [] } })],
+        [entry({ slug: 'no-pages', capabilities: caps(), starterContent: { path: 'index.md', template: '# Hi', entryKeys: [] } })],
         deps(),
       ),
     );
@@ -436,33 +471,112 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
     expect(err.message).toMatch(/^PROJECT_TYPE_REGISTRY_INVALID: no-pages/);
     // The same entry with `— brak` starts.
     expect(() =>
-      buildProjectTypeRegistry([entry({ slug: 'no-pages', capabilities: [], starterContent: null })], deps()),
+      buildProjectTypeRegistry([entry({ slug: 'no-pages', capabilities: caps(), starterContent: null })], deps()),
     ).not.toThrow();
   });
 
   it('[ac-wpis-typu-z-mozliwoscia-pages-bez-sza] a type entry with `pages` but without a starter-content template stops the start with PROJECT_TYPE_REGISTRY_INVALID', () => {
     const err = refusal(() =>
-      buildProjectTypeRegistry([entry({ slug: 'with-pages', capabilities: ['pages'], starterContent: null })], deps()),
+      buildProjectTypeRegistry([entry({ slug: 'with-pages', capabilities: caps(['pages']), starterContent: null })], deps()),
     );
     expect(err.declaration).toBe('with-pages');
     expect(err.message).toMatch(/^PROJECT_TYPE_REGISTRY_INVALID: with-pages/);
     expect(() =>
       buildProjectTypeRegistry(
-        [entry({ slug: 'with-pages', capabilities: ['pages'], starterContent: { path: 'index.md', template: '# Hi', entryKeys: [] } })],
+        [entry({ slug: 'with-pages', capabilities: caps(['pages']), starterContent: { path: 'index.md', template: '# Hi', entryKeys: [] } })],
         deps(),
       ),
     ).not.toThrow();
   });
 
-  it('the host entries with `pages` carry it first (M58 `5ylk3vu8`, M59 `fewej42u`, M60 `wygqnjx3`) and each has a template; Codebase (M61) has neither (2.1.89)', () => {
+  it('the host entries with `pages` carry it first (M58 `5ylk3vu8`, M59 `fewej42u`, M60 `wygqnjx3`) and each has a template; Codebase (M61) and Workflow (M69) have neither (2.1.89)', () => {
     for (const e of hostProjectTypeRegistry().list()) {
       if (e.slug === 'codebase') {
-        expect(e.capabilities).toEqual(['code-root', 'code-write', 'briefs', 'multi-root', 'workflow-dispatch']);
+        expect(typeItemsOf(e)).toEqual(['sources', 'briefs', 'commands', 'multi-root']);
         expect(e.starterContent).toBeNull();
         continue;
       }
-      expect(e.capabilities[0]).toBe('pages');
+      if (e.slug === 'workflow') {
+        expect(typeItemsOf(e)).toEqual(['workflow']);
+        expect(e.starterContent).toBeNull();
+        continue;
+      }
+      expect(e.capabilities.subjects[0]).toBe('pages');
       expect(e.starterContent).not.toBeNull();
     }
+  });
+});
+
+describe('M57 L20 — the modes towards others (2.2.8, `91ci7cqx`, M77 `9ck78djl`)', () => {
+  const withOthers = (others: Record<string, string>) =>
+    entry({ capabilities: caps([], [], others as Record<string, CellMode>) });
+
+  it('accepts cells with a declared non-host subject or `*`, an action read/write/dispatch or `*`, and a mode open/pick/none', () => {
+    expect(() =>
+      buildProjectTypeRegistry(
+        [
+          withOthers({
+            'consultations:dispatch': 'open',
+            'skills:read': 'pick',
+            'patches:write': 'pick',
+            'pages:*': 'pick',
+            '*:read': 'open',
+            '*:*': 'none',
+            'projects:read': 'open',
+          }),
+        ],
+        deps(),
+      ),
+    ).not.toThrow();
+  });
+
+  it('refuses an undeclared subject, a subject of scope host, and a cell not of the form subject:action', () => {
+    expect(refusal(() => buildProjectTypeRegistry([withOthers({ 'nope:read': 'open' })], deps())).declaration).toBe('x-type');
+    expect(refusal(() => buildProjectTypeRegistry([withOthers({ 'host:read': 'pick' })], deps())).message).toMatch(/scope host/);
+    refusal(() => buildProjectTypeRegistry([withOthers({ pages: 'pick' })], deps()));
+    refusal(() => buildProjectTypeRegistry([withOthers({ 'pages:read:x': 'pick' })], deps()));
+  });
+
+  it('refuses an action outside read/write/dispatch/* and a mode outside open/pick/none', () => {
+    refusal(() => buildProjectTypeRegistry([withOthers({ 'pages:delete': 'pick' })], deps()));
+    refusal(() => buildProjectTypeRegistry([withOthers({ 'pages:read': 'always' })], deps()));
+  });
+
+  it('refuses `open` on a cell covering write — `write` has at most `pick`', () => {
+    expect(refusal(() => buildProjectTypeRegistry([withOthers({ 'patches:write': 'open' })], deps())).message).toMatch(
+      /at most pick/,
+    );
+    refusal(() => buildProjectTypeRegistry([withOthers({ '*:write': 'open' })], deps()));
+    refusal(() => buildProjectTypeRegistry([withOthers({ 'pages:*': 'open' })], deps()));
+    refusal(() => buildProjectTypeRegistry([withOthers({ '*:*': 'open' })], deps()));
+    expect(() => buildProjectTypeRegistry([withOthers({ '*:write': 'pick' })], deps())).not.toThrow();
+  });
+
+  it('the read of a type from the record copy hands out subjects, switches and modes, without opening the project (M57 `y7od19e7`)', () => {
+    const reg = hostProjectTypeRegistry();
+    const codebase = reg.typeOfCopy('codebase')!;
+    expect(codebase.subjects).toEqual(['sources', 'briefs', 'commands']);
+    expect(codebase.switches).toEqual(['multi-root']);
+    expect(codebase.others['patches:write']).toBe('pick');
+    expect(codebase.capabilities.has('threads')).toBe(true);
+    // Absent copy = `spec`; an unknown slug = `null`.
+    expect(reg.typeOfCopy(undefined)!.subjects).toEqual(['pages', 'entities', 'plans', 'patches']);
+    expect(reg.typeOfCopy('future-type')).toBeNull();
+  });
+
+  it('a cell takes the mode of its most specific key: subject:action > subject:* > *:action > *:* > none', () => {
+    const others: Record<string, CellMode> = {
+      'pages:read': 'open',
+      'pages:*': 'pick',
+      '*:dispatch': 'open',
+      '*:*': 'pick',
+    };
+    expect(cellModeOf(others, 'pages', 'read')).toBe('open'); // subject:action
+    expect(cellModeOf(others, 'pages', 'dispatch')).toBe('pick'); // subject:* before *:action
+    expect(cellModeOf(others, 'patches', 'dispatch')).toBe('open'); // *:action
+    expect(cellModeOf(others, 'patches', 'write')).toBe('pick'); // *:*
+    expect(cellModeOf({ 'pages:read': 'open' }, 'pages', 'write')).toBe('none'); // not covered
+    expect(cellModeOf({}, 'pages', 'read')).toBe('none');
+    expect(cellModeOf({ 'pages:*': 'pick', 'pages:read': 'none' }, 'pages', 'read')).toBe('none');
   });
 });

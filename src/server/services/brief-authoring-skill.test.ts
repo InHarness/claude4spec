@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HostSkillSource, SkillRegistry, SkillResolver } from './skill-registry.js';
 import { loadSkillFile } from './skill-operations.js';
 import { BRIEF_AUTHORING_SKILL, BRIEF_AUTHORING_SKILL_SLUG, registerBriefAuthoringSkill } from './brief-authoring-skill.js';
-import { CONTEXT_TYPE_REGISTRY, projectContextTypeRows, rowOperationClasses } from './context-types/registry.js';
-import { rowRequiredCapabilities } from './context-types/row.js';
+import { CONTEXT_TYPE_REGISTRY, projectContextTypeRows } from './context-types/registry.js';
+import { rowRequires } from './context-types/row.js';
 
 /**
  * 2.1.121 — unit `watek-brief-w-codebase`, part `rejestr-i-skill-hosta`; 2.1.151
@@ -23,22 +23,21 @@ describe('the codebase_chat row of the context-type registry (M74 t6h0l0p3, 2.1.
     expect(Object.keys(CONTEXT_TYPE_REGISTRY)).not.toContain('brief');
   });
 
-  it('[section:t6h0l0p3] servers code-tools + brief-tools + spec-skill-tools + c4s-tools + workflow-tools, no release-tools', () => {
-    expect(row.servers).toEqual(['code-tools', 'brief-tools', 'spec-skill-tools', 'c4s-tools', 'workflow-tools']);
-    expect(row.servers).not.toContain('release-tools');
+  it('[section:t6h0l0p3] 2.2.8: cells instead of servers and classes — reads, briefs and skills written, consultation and release reads toward others, no `threads:dispatch`', () => {
+    expect(row).not.toHaveProperty('servers');
+    expect(row).not.toHaveProperty('operationClasses');
+    expect(row.cells.self).toEqual(['*:read', 'briefs:write', 'skills:write']);
+    expect(row.cells.others).toEqual(['consultations:dispatch', 'releases:read']);
+    expect([...row.cells.self, ...row.cells.others]).not.toContain('threads:dispatch');
   });
 
-  it('[section:t6h0l0p3] operation classes read, write, brief and peer', () => {
-    expect([...rowOperationClasses(row)].sort()).toEqual(['brief', 'peer', 'read', 'write']);
-  });
-
-  it('[section:b5gyjl4w] requires code-root and briefs: the value exists only in a code project with briefs', () => {
-    expect(rowRequiredCapabilities(row)).toEqual(expect.arrayContaining(['briefs', 'code-root']));
+  it('[section:b5gyjl4w] requires the subjects `sources` and `briefs`: the value exists only in a code project with briefs', () => {
+    expect(rowRequires(row)).toEqual(expect.arrayContaining(['briefs', 'sources']));
     const values = (caps: string[]) => projectContextTypeRows(new Set(caps)).map((r) => r.value);
-    expect(values(['code-root', 'briefs'])).toContain('codebase_chat');
-    expect(values(['code-root', 'briefs'])).not.toContain('brief');
+    expect(values(['sources', 'briefs'])).toContain('codebase_chat');
+    expect(values(['sources', 'briefs'])).not.toContain('brief');
     expect(values(['pages', 'entities', 'briefs'])).not.toContain('codebase_chat');
-    expect(values(['code-root'])).not.toContain('codebase_chat');
+    expect(values(['sources'])).not.toContain('codebase_chat');
   });
 
   it('[section:t6h0l0p3] no binding skill; subagent diff-explore kept with delegation', () => {

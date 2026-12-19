@@ -239,7 +239,8 @@ export function toolFailure(thrown: unknown): ToolEnvelope {
    */
   const extra = {
     ...(typeof e?.currentHash === 'string' ? { currentHash: e.currentHash } : {}),
-    ...(Array.isArray(e?.details) ? { details: e.details } : {}),
+    // 2.2.8 (M77 `3wkpfj2n`) — an object too: `ACCESS_DENIED` carries `{ level, cell, target, hint }`.
+    ...(Array.isArray(e?.details) || (e?.details && typeof e.details === 'object') ? { details: e.details } : {}),
   };
   return toolError(code, message, hint, Object.keys(extra).length > 0 ? extra : undefined);
 }

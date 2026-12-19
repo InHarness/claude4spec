@@ -15,12 +15,24 @@
  * (`withReleasedContext`); when it is not ready, the provider context (which
  * builds it) is asked. A Workflow project whose context cannot be had now is
  * left out of this call's candidates, with a warning.
+ *
+ * 2.2.8 (M66 `j50xaclv`, `84y3pgo2`, `35o2s4hr`; M77 `q7663nq1`, `v11xnvt3`,
+ * `3wkpfj2n`; brief §10.2): the run project sees only the Workflow projects
+ * toward which its cell `workflow:dispatch` passes the access evaluation
+ * (`access/evaluate.ts`). Every type has the cell `open`, so with no entry of
+ * the relation every Workflow project is a candidate, as before; a `deny`
+ * entry with the cell leaves the Workflow project of its target out of the
+ * candidates — an unavailable one too — and a new start of it ends with
+ * `403 ACCESS_DENIED` before the registry's availability conditions
+ * ({@link admitWorkflowDispatch}).
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { codeRootsFor, workflowDescriptionFileName, WORKFLOW_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+import { codeRootsFor, workflowDescriptionFileName } from '../../shared/root-kinds.js';
+import { WORKFLOW_SUBJECT } from '../../shared/subjects.js';
 import { RELEASE_FILE_READ_LIMIT, type ReleaseFileResult, type ReleaseService } from '../services/release.js';
 import { DomainError } from '../services/tags.js';
+import { evaluateAccess, type AccessDecision, type AccessSource } from '../access/evaluate.js';
 import type { WorkflowCandidate } from './workflow-list.js';
 
 /** What the registry reads of a Workflow project's context. */
@@ -47,11 +59,60 @@ export interface WorkflowCandidateSourceDeps {
   ) => Promise<ReleasedCallOutcome<T>>;
   providerContext?: (projectId: string) => Promise<WorkflowCandidateContext>;
   warn?: (message: string) => void;
+  /**
+   * 2.2.8 (M66 `j50xaclv`, M77 `sk51nzdg`): the run project as the access
+   * evaluation sees it — its id, capabilities, the type's modes toward others
+   * and its relation, read anew per call. Absent — no evaluation: every
+   * Workflow project of the workspace is a candidate (fixtures).
+   */
+  dispatchSource?: () => AccessSource;
+}
+
+/**
+ * 2.2.8 (M66 `j50xaclv`, `35o2s4hr`; M77 `v11xnvt3`, `3wkpfj2n`): the access
+ * evaluation in `call` mode of the run project's cell `workflow:dispatch`
+ * toward the Workflow project `workflowProject` — levels 1–3 (no turn: the
+ * REST channel and the list have no row and no modifiers). The target level
+ * passes: the caller asks only about a project that has the `workflow`
+ * subject. A Workflow project equal to the run project is evaluated at home.
+ */
+export function workflowDispatchDecision(source: AccessSource, workflowProject: string): AccessDecision {
+  return evaluateAccess({
+    source,
+    toward: { kind: 'others', projectId: workflowProject },
+    subject: WORKFLOW_SUBJECT,
+    action: 'dispatch',
+    row: null,
+    modifiers: null,
+    mode: 'call',
+  });
+}
+
+/** Is `projectType` the type copy of a Workflow project (the `workflow` capability)? */
+function isWorkflowProject(deps: Pick<WorkflowCandidateSourceDeps, 'capabilitiesOfCopy'>, project: { projectType?: string } | undefined): boolean {
+  return !!project && !!deps.capabilitiesOfCopy(project.projectType)?.has(WORKFLOW_SUBJECT);
+}
+
+/**
+ * 2.2.8 (M66 `35o2s4hr`, M77 `3wkpfj2n`): the access check of a new start of
+ * `workflowProject` — throws `ACCESS_DENIED` (403) when the run project's
+ * `workflow:dispatch` does not pass toward it. Checked before the registry's
+ * availability conditions (`WORKFLOW_NOT_RELEASED` →
+ * `RELEASE_CONTENT_UNAVAILABLE` → `WORKFLOW_DESCRIPTION_INVALID`). An id that
+ * is no Workflow project of the workspace is not evaluated: it stays
+ * `WORKFLOW_NOT_FOUND` of the read. Without `dispatchSource` nothing is checked.
+ */
+export function admitWorkflowDispatch(deps: WorkflowCandidateSourceDeps, workflowProject: string): void {
+  if (!deps.dispatchSource) return;
+  const project = deps.workspaceProjects().find((p) => p.id === workflowProject);
+  if (!isWorkflowProject(deps, project)) return;
+  const decision = workflowDispatchDecision(deps.dispatchSource(), workflowProject);
+  if (!decision.pass) throw decision.refusal;
 }
 
 /** The root of kind `workflow`, resolved by kind. */
 function workflowRoot(): { id: string; dir: string } {
-  const root = codeRootsFor(new Set([WORKFLOW_CAPABILITY_NAME])).find((r) => r.kind === 'workflow');
+  const root = codeRootsFor(new Set([WORKFLOW_SUBJECT])).find((r) => r.kind === 'workflow');
   if (!root) throw new Error('the root-kind declarations hold no root of kind workflow');
   return root;
 }
@@ -161,7 +222,7 @@ export function workflowDescriptionSource(deps: WorkflowCandidateSourceDeps): Wo
   return {
     async read(workflowProject, version) {
       const project = deps.workspaceProjects().find((p) => p.id === workflowProject);
-      if (!project || !deps.capabilitiesOfCopy(project.projectType)?.has(WORKFLOW_CAPABILITY_NAME)) return { kind: 'not-found' };
+      if (!project || !deps.capabilitiesOfCopy(project.projectType)?.has(WORKFLOW_SUBJECT)) return { kind: 'not-found' };
       if (project.id === deps.currentProjectId) return readDescriptionIn(deps.currentContext, version);
       // The outcome is carried out of the held context, so an error thrown inside reaches the caller as it is.
       const held = async (ctx: WorkflowCandidateContext) => {
@@ -187,8 +248,13 @@ export function workflowDescriptionSource(deps: WorkflowCandidateSourceDeps): Wo
 /** The candidates of the registry, in workspace order. */
 export async function workflowCandidates(deps: WorkflowCandidateSourceDeps): Promise<WorkflowCandidate[]> {
   const out: WorkflowCandidate[] = [];
+  // 2.2.8 (M66 `j50xaclv`): the relation as it is now, read once per call.
+  const source = deps.dispatchSource?.();
   for (const project of deps.workspaceProjects()) {
-    if (!deps.capabilitiesOfCopy(project.projectType)?.has(WORKFLOW_CAPABILITY_NAME)) continue;
+    if (!isWorkflowProject(deps, project)) continue;
+    // 2.2.8 (M66 `j50xaclv`, `84y3pgo2`): a Workflow project toward which
+    // `workflow:dispatch` fails is no candidate — left out before its context is read.
+    if (source && !workflowDispatchDecision(source, project.id).pass) continue;
     if (project.id === deps.currentProjectId) {
       out.push(await candidateIn(project.id, deps.currentContext, deps.nameOf));
       continue;

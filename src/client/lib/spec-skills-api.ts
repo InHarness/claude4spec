@@ -31,5 +31,5 @@ export const specSkillsApi = {
   },
 };
 
-/** The react-query key of that list — invalidated after a save of `skill.uses`. */
+/** The react-query key of that list — invalidated after a save of the `#skills` card's `access` entries. */
 export const EXPOSED_PROJECTS_QUERY_KEY = ['spec-skills', 'exposed-projects'] as const;

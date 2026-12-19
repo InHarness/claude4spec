@@ -102,6 +102,7 @@ describe('chat_thread without implementation_pin (2.1.115)', () => {
       '076_chat_thread_delegated_by',
       '077_chat_dispatch_event',
       '078_chat_thread_delegated_by_repair',
+      '079_chat_thread_listed_at_index_agent_only',
     ]);
 
     expect(column(db, 'implementation_pin')).toBeUndefined();

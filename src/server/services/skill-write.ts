@@ -40,6 +40,13 @@ import { sha256 } from './section-text.js';
 import { DomainError } from './tags.js';
 import { applyTextEdits, type TextEdit } from './text-edits.js';
 
+/**
+ * The hint of the `SKILL_READ_ONLY` refusal: a skill of an exposed project is
+ * changed only at its provider, so the change is proposed there with `ask`.
+ */
+export const SKILL_READ_ONLY_HINT =
+  'this skill belongs to the exposed project that provides it and changes only there — propose the change to the provider with `ask({ project: "<provider>" })`';
+
 /** The package's entry file — the default `file`. */
 export const SKILL_ENTRY_FILE = 'SKILL.md';
 
@@ -181,7 +188,9 @@ export async function updateSkillFile(
 
   const readOnly = deps.readOnlyReason?.(slug) ?? null;
   if (readOnly !== null) {
-    throw new DomainError('SKILL_READ_ONLY', readOnly);
+    // 2.2.8 (record `update-skill-file`, M52 `02j9n6j5`): the refusal's hint sends
+    // the agent to `ask` on the provider — the exposed project changes only there.
+    throw new DomainError('SKILL_READ_ONLY', readOnly, SKILL_READ_ONLY_HINT);
   }
 
   const root = deps.skillsRoot();

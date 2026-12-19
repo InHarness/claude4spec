@@ -110,7 +110,7 @@ describe('M66 j50xaclv — the workflow registry over Workflow projects (2.1.129
   it('[ac:ac-workflow-z-wezlem-ktorego-contexttype-2] [entity:workflow-list-row] a node whose contextType the run project lacks leaves the workflow available: run conditions are checked before each instance', async () => {
     const desc = describe1();
     (desc.nodes as Record<string, Record<string, unknown>>).builder!.contextType = 'brief_implementation';
-    const noCodeWrite = { has: (c: string) => c !== 'code-write' && c !== 'code-root' };
+    const noCodeWrite = { has: (c: string) => c !== 'commands' && c !== 'sources' };
     const { workflows } = await listWorkflows(deps(() => [candidate('flow', 'v2', async () => ok(desc))], noCodeWrite), 'plans');
     expect(workflows[0]).toMatchObject({ available: true, reason: null });
   });

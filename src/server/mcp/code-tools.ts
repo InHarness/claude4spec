@@ -11,12 +11,11 @@
  * `ygpbjnpf` (2.1.121: `get_spec_project_scope`, `spec_project_release_diff`
  * and `spec_project_release_show`, over released states only; the two brief
  * reads are gone). Removed: the server built from the code-root records alone. It
- * is registered OUTSIDE the pool — no value whose row takes `pula` gets it; it
- * is a position of the `code_reader` row here and of the `codebase_chat` row
- * in M74 (M44 `7q3ny9bb`, 2.1.151 M62 `hi30kf0r`). The registration
- * exists only in a project with the `code-root` capability
- * ({@link codeToolsMountCondition}; the project context builds the factory
- * only when the registry has a `sources` root).
+ * is registered OUTSIDE the pool and mounts in a turn that has the cell of its
+ * tools — `sources:read`, or `releases:read` toward others (M44 `7q3ny9bb`,
+ * M62 `hi30kf0r`, 2.2.8). The registration exists only in a project with the
+ * subject `sources` (the project context builds the factory only when the
+ * registry has a `sources` root).
  *
  * The rendering is a pure adapter: each tool maps its wire arguments onto the
  * one function of its operation and its result or refusal back. Every tool
@@ -54,14 +53,14 @@ import {
   type SpecProjectReleaseShowArgs,
 } from '../code-spec-projects/spec-project-reads.js';
 
-import { CODE_ROOT_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+import { SOURCES_SUBJECT } from '../../shared/subjects.js';
 
 registerCoreOperations();
 
 export { CODE_TOOLS_SERVER };
 
-/** The capability the server's registration requires (M62 `1giw9mje`). */
-export const CODE_ROOT_CAPABILITY = CODE_ROOT_CAPABILITY_NAME;
+/** 2.2.8: the subject the server's registration requires (M62 `1giw9mje`) — `sources`. */
+export const SOURCES_SUBJECT_REQUIRED = SOURCES_SUBJECT;
 
 /** The records' hints: `readOnlyHint` alone. */
 const READ_ONLY = { readOnlyHint: true } as const;
@@ -202,15 +201,6 @@ export function buildCodeToolsServer(opts: CodeToolsOptions): CapturedMcpServer 
     );
   });
   return createMcpServer({ name: CODE_TOOLS_SERVER, tools });
-}
-
-/**
- * 2.1.89 (M62 `hi30kf0r`, `1giw9mje`) — the mount condition of `code-tools`,
- * held by its owner: the server exists only in a project with the `code-root`
- * capability. A turn without a capability set (hand-built rigs) mounts it.
- */
-export function codeToolsMountCondition(turn: { capabilities?: ReadonlySet<string> }): boolean {
-  return turn.capabilities === undefined || turn.capabilities.has(CODE_ROOT_CAPABILITY);
 }
 
 /** What a project context hands the turn: a fresh `code-tools` server per query. */

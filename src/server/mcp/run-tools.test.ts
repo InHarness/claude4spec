@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { operationClassOf } from '../operations/profiles.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { buildRunToolsServer } from './run-tools.js';
@@ -12,6 +13,10 @@ import { CATALOG } from '../operations/catalog.js';
 import { expectToolMatchesToolRecord, type WriteToolRecord } from '../../../tests/helpers/write-tool-records.js';
 import { expectOperationMatchesRecord, type OperationRecord } from '../../../tests/helpers/operation-records.js';
 import { host, makeRunRemoteFixture, RunsApiStub, write, type RunRemoteFixture } from '../../../tests/helpers/run-remote-fixture.js';
+import { createCrossProjectReader } from '../workspace/project-addressing.js';
+import { projectCapabilitySet } from '../project-types/capabilities.js';
+import type { RowCells } from '../services/context-types/row.js';
+import type { AccessConfig } from '../config.js';
 
 /** mcp-tools `run-tools-run-remote`, `run-tools-get-run` (2.1.69) and `run-tools-cancel-run`, verbatim. */
 const RUN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
@@ -730,7 +735,7 @@ describe('the catalog rows get_run and cancel_run (spec-operations get-run, canc
       RUN_TOOL_RECORDS,
     );
     expect(op.summary).toBe("Podaje zwięzły stan Remote Runu zleconego wcześniej i drogę do jego cienia na ekranie cieni workspace'u.");
-    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
     expect(Object.keys(op.inputSchema)).toEqual(['runId']);
     expect([...op.errorCodes]).toEqual([...GET_RUN_ERROR_CODES]);
     const cancelOnly = RUN_READ_ERROR_CODES.filter((c) => c !== 'RUN_HOST_PROTOCOL_MISMATCH');
@@ -747,7 +752,7 @@ describe('the catalog rows get_run and cancel_run (spec-operations get-run, canc
     );
     expect(op.idempotent).toBe('conditional');
     expect([...op.errorCodes]).toEqual([...RUN_READ_ERROR_CODES]);
-    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
     expect(Object.keys(op.inputSchema)).toEqual(['runId']);
   });
 });
@@ -813,10 +818,10 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
     expect(op.summary).toBe(
       'Zleca Remote Run: przebieg workflowu projektu Workflow z jego najnowszego wydania na hoście runnera, tak samo jak lokalnie; wraca przed końcem Remote Runu.',
     );
-    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
     // The row's input is the tool's wire contract.
     expect(Object.keys(op.inputSchema).sort()).toEqual(RUN_TOOL_RECORDS['run-tools-run-remote']!.params.map((p) => p.name).sort());
-    expect(CATALOG.require('run_remote').opClass).toBe('runs');
+    expect(operationClassOf(CATALOG.require('run_remote'))).toBe('runs');
   });
 });
 
@@ -870,5 +875,89 @@ describe('job:M55 — ordering a Run from the chat and reporting it (through the
     expect(cancelled.isError).toBe(false);
     expect(stub.requests[2]).toMatchObject({ method: 'POST', url: `/runs/${runId}/cancel` });
     expect(cancelled.body).toMatchObject({ runId, state: 'finished', outcome: 'cancelled', resultRef: `refs/runs/${runId}/work` });
+  });
+});
+
+/**
+ * 2.2.8 (brief §10.1; M55 `7bo43wak`, `fvmgyimv`; M77 `n9aokqj2`, `3wkpfj2n`) — the
+ * call check of `run_remote`'s target parameters through the access evaluation:
+ * `workflow` → `workflow:dispatch` toward the Workflow project, `projectId` →
+ * `workflow-runs:dispatch` toward a Remote Run project other than the turn's.
+ * The refusal is ACCESS_DENIED and comes before the start commit and the
+ * registry row. The turn's row is a test row carrying `remote-runs:dispatch`.
+ */
+describe('run-tools · run_remote call checks on `workflow` and `projectId` (ACCESS_DENIED before the registry row)', () => {
+  let fx: RunRemoteFixture;
+  let stub: RunsApiStub;
+
+  beforeEach(async () => {
+    fx = await makeRunRemoteFixture();
+    stub = new RunsApiStub();
+    fx.hosts.push(host('a', await stub.listen()));
+  });
+
+  afterEach(async () => {
+    await stub.close();
+    fx.dispose();
+  });
+
+  /** A test row with `remote-runs:dispatch` at home and both target cells toward others. */
+  const ROW: RowCells = {
+    self: ['*:read', 'remote-runs:dispatch'],
+    others: ['workflow:dispatch', 'workflow-runs:dispatch'],
+    except: [],
+  };
+
+  /** The turn's call check, as the turn handler binds it, over the project's relation `access`. */
+  function admitCallOf(access: AccessConfig) {
+    const reader = createCrossProjectReader({
+      currentProjectId: 'app',
+      currentCapabilities: projectCapabilitySet(['pages', 'entities', 'plans', 'patches']),
+      currentOthers: { 'workflow:dispatch': 'pick', 'workflow-runs:dispatch': 'pick' },
+      readAccess: () => access,
+      workspaceProjects: () => [],
+      capabilitiesOfCopy: () => null,
+    });
+    return (args: Readonly<Record<string, unknown>>) =>
+      reader.admitOperationCall('run_remote', args, { row: ROW, modifiers: null });
+  }
+
+  function connectChecked(access: AccessConfig) {
+    const server = buildRunToolsServer({ deps: fx.deps(), readDeps: fx.readDeps(), threadId: 't1', admitCall: admitCallOf(access) });
+    return async () => {
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: 'test-client', version: '0.0.0' });
+      await server.server.connect(serverTransport);
+      await client.connect(clientTransport);
+      return { client };
+    };
+  }
+
+  it('[section:7bo43wak] [section:fvmgyimv] [section:3wkpfj2n] a `workflow` the relation does not connect is ACCESS_DENIED (workflow:dispatch toward the Workflow project) — no registry row, no PUT', async () => {
+    const { client } = await connectChecked({})();
+    const res = await call(client, PLAN);
+    expect(res.isError).toBe(true);
+    expect(res.body.code).toBe('ACCESS_DENIED');
+    expect(res.body.details).toMatchObject({ level: 2, cell: 'workflow:dispatch', target: 'plan-execution' });
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[section:7bo43wak] [section:fvmgyimv] a `projectId` of another project the relation does not connect is ACCESS_DENIED (workflow-runs:dispatch) — no registry row, no PUT', async () => {
+    const { client } = await connectChecked({ 'plan-execution': { allow: ['workflow:dispatch'] } })();
+    const res = await call(client, { ...PLAN, projectId: 'docs' });
+    expect(res.isError).toBe(true);
+    expect(res.body.code).toBe('ACCESS_DENIED');
+    expect(res.body.details).toMatchObject({ level: 2, cell: 'workflow-runs:dispatch', target: 'docs' });
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[section:7bo43wak] a connected Workflow project passes, and a `projectId` equal to the turn\'s project is no target — the Remote Run is ordered', async () => {
+    const { client } = await connectChecked({ 'plan-execution': { allow: ['workflow:dispatch'] } })();
+    const res = await call(client, { ...PLAN, projectId: 'app' });
+    expect(res.isError).toBe(false);
+    expect(res.body.runId).toMatch(RUN_ID_PATTERN);
+    expect(stub.requests).toHaveLength(1);
   });
 });

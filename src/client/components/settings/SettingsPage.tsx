@@ -45,7 +45,7 @@ export function staticSettingsContributions(): SettingsContribution[] {
     SETTINGS_MODULE_CARDS,
     WORKSPACE_SETTINGS,
     // 2.1.161 (M54 `odphlx9b`): no `#runner-hosts` card — hosts live on `/workspace/hosts`.
-    // 2.1.93 (M64 L17 `sgayj9tv`): `#spec-projects`, only with `code-root`.
+    // 2.1.93 (M64 L17 `sgayj9tv`): `#spec-projects`, only with the subject `sources`.
     CODE_SPEC_PROJECTS_SETTINGS,
     // 2.1.129 (M63 `kxc054ww`, M65 `t7fw7nwq`): no `#implementation` nor `#plan-execution` — the
     // settings of a workflow are not the project's; their values are chosen when a run starts.

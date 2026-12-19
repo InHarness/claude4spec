@@ -22,9 +22,15 @@
  * 2.1.167 (M66 `nw105qb4`): the header shows one of the two badges — the run
  * with the latest start, a tie going to the Remote Run. The badge and `Cancel`
  * are the shared `ArtifactWorkflowRunBadges`.
+ *
+ * 2.2.8 (M66 `9n0avtp1`): in a project without the subject `plans` the
+ * action, the badge and `Cancel` are gone with their provider — on the plan
+ * page and on the plans list ({@link useHasPlanWorkflowRuns}).
  */
 import type { WorkflowRunInput } from '../../../shared/workflow-runs.js';
 import { PROJECT_ID } from '../../lib/api-core.js';
+import { hasPlansCapability } from '../../lib/capabilities.js';
+import { useConfig } from '../../hooks/useConfig.js';
 import { useWorkflowRunsList } from './WorkflowRunsList.js';
 import { ArtifactWorkflowRunBadges, artifactRemoteRun, lastArtifactRun, type ArtifactRef } from './RunWorkflowAction.js';
 
@@ -44,11 +50,22 @@ export function planArtifact(planPath: string, projectId: string = PROJECT_ID): 
 }
 
 /**
+ * Whether the plan screens show the fragment: M66 `9n0avtp1` — without the
+ * subject `plans` the action, the badge and `Cancel` go with their provider.
+ */
+export function useHasPlanWorkflowRuns(): boolean {
+  return hasPlansCapability(useConfig().data?.capabilities);
+}
+
+/**
  * The header's part of the fragment: the badge of the plan's last run (local
- * or Remote Run, any workflow) and `Cancel`. Nothing when the plan has no run.
+ * or Remote Run, any workflow) and `Cancel`. Nothing when the plan has no run
+ * or the project has no subject `plans`.
  */
 export function PlanWorkflowRunBadges({ planPath, projectId = PROJECT_ID }: { planPath: string; projectId?: string }) {
-  const list = useWorkflowRunsList();
+  const visible = useHasPlanWorkflowRuns();
+  const list = useWorkflowRunsList(visible);
+  if (!visible) return null;
 
   const artifact = planArtifact(planPath, projectId);
   const lastRun = lastArtifactRun(list.data?.data, artifact);

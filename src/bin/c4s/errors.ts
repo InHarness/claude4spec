@@ -21,6 +21,11 @@ export type CliErrorCode =
   // 2.1.88 (M11 `m11dcore`) — HTTP 422 from the peer's create-thread route: the
   // peer's registry has no value with `Wejście: konsultacja` (`c4s ask`).
   | 'PROJECT_WITHOUT_CONSULTATION'
+  // 2.2.8 (M11 `g24dkd8t`, `c9fiknse`; M77 `3wkpfj2n`) — a code of the turn
+  // engine (record `ask`): the access evaluation refused `consultations:dispatch`
+  // toward the peer, before PROJECT_WITHOUT_CONSULTATION. Rendered in the usual
+  // stderr envelope; no entry in the exit map, so the generic exit 1.
+  | 'ACCESS_DENIED'
   // M05 (`hnlgssmw`, operation `ask`) — HTTP 409 from the peer's ask route:
   // `c4s ask --thread` named a workflow thread, which has no turns. The generic exit 1.
   | 'WORKFLOW_THREAD_NO_TURN'
@@ -111,9 +116,10 @@ export type CliErrorCode =
   | 'RELEASE_NOT_FOUND'
   // 2.1.121 (M21 `m21srvct`) — `c4s create-brief --spec`: the origin's
   // validation against the attached specification, passed
-  // through 1:1 from the server; no exit code of their own.
+  // through 1:1 from the server; no exit code of their own. 2.2.8: an origin
+  // without `releases:read` toward the specification is `ACCESS_DENIED`
+  // (above); `SPEC_PROJECT_NOT_DECLARED` is gone.
   | 'BRIEF_WINDOW_REVERSED'
-  | 'SPEC_PROJECT_NOT_DECLARED'
   | 'SPEC_PROJECT_UNAVAILABLE'
   // 2.1.11 — `c4s release-list` / `release-show` / `release-diff`. The release
   // operations' own refusals, passed through 1:1 from the server; no exit code

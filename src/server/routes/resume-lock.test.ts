@@ -228,7 +228,7 @@ describe('checkResumeConfigLock — declared locked fields (0.2.113)', () => {
  */
 describe('checkResumeConfigLock — the deny-set of the code roots (2.1.169)', () => {
   let cwd: string;
-  const caps = new Set(['code-root', 'multi-root']);
+  const caps = new Set(['sources', 'multi-root']);
   const writeRoots = (roots: Array<Record<string, unknown>>) => {
     fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
     fs.writeFileSync(
@@ -322,8 +322,8 @@ describe('checkResumeConfigLock — the project capability set (2.1.89)', () => 
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
-  it('[goal:codebase-type] a Codebase legacy snapshot (sources root on the deny-list) passes only with the code-root set', () => {
-    const codebase = new Set(['code-root']);
+  it('[goal:codebase-type] a Codebase legacy snapshot (sources root on the deny-list) passes only with the subject `sources` in the set', () => {
+    const codebase = new Set(['sources']);
     const recorded = resolveAgentExecutionScope({ cwd, roots: [], capabilities: codebase });
     expect(recorded.disallowedPaths).toContain(cwd);
     const input = {

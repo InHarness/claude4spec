@@ -25,6 +25,10 @@ export const RULE_IDS = [
   // operation founding a turn in another thread founds only a plan-mode turn
   // and refuses any other with `PLAN_MODE_DELEGATION_DENIED`.
   'plan-mode-delegation',
+  // 2.2.8 (M43 `1bym2p10`, "Operacja towarzysząca") — a read or list that
+  // serves a dispatching operation names it in the record's `towarzyszy`; the
+  // field closes the rule, so a row never cites it.
+  'companion-operation',
   'error-code-once',
   // 2.2.10 (M43 `bpejzx03`, `2pqs0xky`, `izpfwu3d`) — the reachability and
   // error-taxonomy rules the records cite (first: `get-run-input`).
@@ -50,16 +54,37 @@ export const RULE_IDS = [
 export type RuleId = (typeof RULE_IDS)[number];
 
 /**
- * The three rules a record FIELD closes (M43 `k0ddfllq`): `guard-declared` by
+ * The four rules a record FIELD closes (M43 `k0ddfllq`): `guard-declared` by
  * `guard`, `batch-required` by `krotnosc`, `diff-mode-declared` by `opisTresci`
- * (the row's {@link OperationDeclaration.contentInput}). Citing one of them in
- * `rules` repeats what the field beside it already says, so a row never does.
+ * (the row's `contentInput`) and — 2.2.8 — `companion-operation` by
+ * `towarzyszy` (the row's `towarzyszy`). Citing one of them in `rules` repeats
+ * what the field beside it already says, so a row never does.
  */
 export const FIELD_CLOSED_RULES: ReadonlySet<RuleId> = new Set<RuleId>([
   'guard-declared',
   'batch-required',
   'diff-mode-declared',
+  'companion-operation',
 ]);
+
+/**
+ * 2.2.8 (M43 `1bym2p10`) — the `companion-operation` rule on a row's
+ * `towarzyszy`: `null` is always valid; a name must be a registered operation
+ * whose `dzialanie` is `dispatch`. Returns why the value does not hold, or
+ * `null` when it does. `lookup` resolves an operation name in the catalog.
+ */
+export function companionProblem(
+  towarzyszy: string | null,
+  lookup: (name: string) => { readonly dzialanie?: string } | undefined,
+): string | null {
+  if (towarzyszy === null) return null;
+  const target = lookup(towarzyszy);
+  if (!target) return `'towarzyszy' names '${towarzyszy}', which is not a registered operation`;
+  if (target.dzialanie !== 'dispatch') {
+    return `'towarzyszy' names '${towarzyszy}', whose dzialanie is ${target.dzialanie === undefined ? 'missing' : `'${target.dzialanie}'`}, not 'dispatch'`;
+  }
+  return null;
+}
 
 /** The one element of a row no remaining rule binds. */
 export const NO_RULE = 'n/d' as const;

@@ -7,22 +7,28 @@
  *
  * Types are added by host code only — plugins contribute no entries (M57 `ngwtfpdd`).
  */
-import type { ProjectTypeEntry } from './registry.js';
+import type { CellMode, ProjectTypeEntry } from './registry.js';
 import { PROJECT_TYPE_ONBOARDING } from '../../shared/onboarding-steps.js';
 
-/**
- * WORKFLOW_DISPATCH_TYPES_NOTE — 2.1.193 (M66 `qys4shys`) gates on
- * `workflow-dispatch` both the new `dispatch-tools` server with
- * `<workflow_dispatch>` and the `run-tools` server of M55 with
- * `<remote_runs>`, which before 2.1.193 mounted in a top-level thread of every
- * type. The release names no type carrying the capability (the `Możliwości`
- * sections of M58–M61 and M69 are unchanged), so the code gives it to every
- * host type except Specification: M55 `ac-watek-chat-najwyzszego-poziomu-projek`
- * says a top-level `chat` thread of a Spec project has no `run-tools`, so Spec
- * carries no `workflow-dispatch` (and, per M66 `qys4shys`, no `dispatch-tools`
- * and no `<workflow_dispatch>` either). A patch to the spec asks the type
- * modules to list it.
+/*
+ * 2.2.8 (brief §1.1, §1.4, L20 `0ws3sjd4`): a type's capabilities are three
+ * fields — `subjects` (never a subject in every type), `switches` and `others`,
+ * the modes of its cells towards other projects (a cell not listed has
+ * `none`). `code-root` is now the subject `sources`, and the capabilities
+ * `code-write` and `workflow-dispatch` are gone: brief implementation needs
+ * `sources` + `commands` + `briefs`, and dispatching runs is the cell
+ * `workflow:dispatch`.
  */
+
+/**
+ * The modes towards others every type carries (M58 `5ylk3vu8`, M59 `fewej42u`,
+ * M60 `wygqnjx3`, M61 `ed29txvc`, M69 `0pcdt4br`).
+ */
+const COMMON_OTHERS: Readonly<Record<string, CellMode>> = {
+  'consultations:dispatch': 'open',
+  'workflow:dispatch': 'open',
+  'skills:read': 'pick',
+};
 
 /** M58 `zs0xo5cw` — code-snippet `opis-typu-spec-do-promptu`, verbatim. */
 export const SPEC_PROMPT_DESCRIPTION =
@@ -135,12 +141,12 @@ export const SPEC_PROJECT_TYPE: ProjectTypeEntry = {
   icon: 'BookOpen',
   railLabel: 'Specs',
   promptDescription: SPEC_PROMPT_DESCRIPTION,
-  // M58 `5ylk3vu8` (2.1.89): `pages` (M02) first. 2.1.121: `briefs` moved to Codebase (M61).
-  // 2.1.176 (M10 `sr593wes`): `plans` — plans depend on their own capability, not on `pages`.
-  // 2.1.193: no `workflow-dispatch` — M55 `ac-watek-chat-najwyzszego-poziomu-projek`
-  // keeps `run-tools` out of a top-level `chat` thread of a Spec project; see
-  // WORKFLOW_DISPATCH_TYPES_NOTE.
-  capabilities: ['pages', 'entities', 'multi-root', 'plans'],
+  // M58 `5ylk3vu8`.
+  capabilities: {
+    subjects: ['pages', 'entities', 'plans', 'patches'],
+    switches: ['multi-root'],
+    others: { ...COMMON_OTHERS },
+  },
   // M58 `7yg36c76`: `— brak` — the onboarding is the common steps only.
   onboarding: PROJECT_TYPE_ONBOARDING.spec ?? null,
   starterContent: {
@@ -165,10 +171,12 @@ export const SKILL_PROJECT_TYPE: ProjectTypeEntry = {
   icon: 'Sparkles',
   railLabel: 'Skills',
   promptDescription: SKILL_PROMPT_DESCRIPTION,
-  // M59 `fewej42u` / M60 `wygqnjx3` (2.1.89): `pages` (M02) first.
-  // 2.1.176 (M10 `sr593wes`): `plans` — `create_plan` founds a `chat` carrier thread here too.
-  // 2.1.193 (M66 `qys4shys`): `workflow-dispatch` — see WORKFLOW_DISPATCH_TYPES_NOTE.
-  capabilities: ['pages', 'skill-exposure', 'plans', 'workflow-dispatch'],
+  // M59 `fewej42u`.
+  capabilities: {
+    subjects: ['pages', 'plans', 'patches'],
+    switches: ['skill-exposure'],
+    others: { ...COMMON_OTHERS },
+  },
   onboarding: PROJECT_TYPE_ONBOARDING.skill ?? null,
   starterContent: {
     path: 'index.md',
@@ -192,10 +200,12 @@ export const WRITING_STYLE_PROJECT_TYPE: ProjectTypeEntry = {
   icon: 'PenLine',
   railLabel: 'Styles',
   promptDescription: WRITING_STYLE_PROMPT_DESCRIPTION,
-  // M59 `fewej42u` / M60 `wygqnjx3` (2.1.89): `pages` (M02) first.
-  // 2.1.176 (M10 `sr593wes`): `plans` — `create_plan` founds a `chat` carrier thread here too.
-  // 2.1.193 (M66 `qys4shys`): `workflow-dispatch` — see WORKFLOW_DISPATCH_TYPES_NOTE.
-  capabilities: ['pages', 'skill-exposure', 'plans', 'workflow-dispatch'],
+  // M60 `wygqnjx3`.
+  capabilities: {
+    subjects: ['pages', 'plans', 'patches'],
+    switches: ['skill-exposure'],
+    others: { ...COMMON_OTHERS },
+  },
   onboarding: PROJECT_TYPE_ONBOARDING['writing-style'] ?? null,
   starterContent: {
     path: 'index.md',
@@ -210,10 +220,9 @@ export const WRITING_STYLE_PROJECT_TYPE: ProjectTypeEntry = {
  * `pages`, so the starter content is `— brak` (`04pej948`) and the onboarding
  * is the common steps only (`wxblih36`). 2.1.150: position 20, right after
  * Specification (10).
- * 2.1.103 (`ed29txvc`): two capabilities — `code-root` (M62) and `code-write`
- * (M65, brief implementation), the latter depending on the former.
- * 2.1.121 (`ed29txvc`): `briefs` (M21) — briefs live in the Codebase project.
- * 2.1.169 (`ed29txvc`, `lirtv2ee`): `multi-root` (M01) — one or more code roots.
+ * 2.2.8 (`ed29txvc`): subjects `sources` (M62), `briefs` (M21) and `commands`
+ * (M68) — together they admit brief implementation (M65) — and the switch
+ * `multi-root` (M01) — one or more code roots.
  */
 export const CODEBASE_PROJECT_TYPE: ProjectTypeEntry = {
   slug: 'codebase',
@@ -224,15 +233,18 @@ export const CODEBASE_PROJECT_TYPE: ProjectTypeEntry = {
   icon: 'Code',
   railLabel: 'Code',
   promptDescription: CODEBASE_PROMPT_DESCRIPTION,
-  // 2.1.193 (M66 `qys4shys`): `workflow-dispatch` — see WORKFLOW_DISPATCH_TYPES_NOTE.
-  capabilities: ['code-root', 'code-write', 'briefs', 'multi-root', 'workflow-dispatch'],
+  capabilities: {
+    subjects: ['sources', 'briefs', 'commands'],
+    switches: ['multi-root'],
+    others: { ...COMMON_OTHERS, 'releases:read': 'pick', 'patches:write': 'pick' },
+  },
   onboarding: PROJECT_TYPE_ONBOARDING.codebase ?? null,
   starterContent: null,
 };
 
 /**
  * 2.1.129 — M69 — Project Type: Workflow (`xpel2z6r`): one workflow
- * description. Position 50: right after Writing Style (40). One capability,
+ * description. Position 50: right after Writing Style (40). One subject,
  * `workflow` (M70, `0pcdt4br`); no onboarding steps of its own (`pqt09yfa`)
  * and no starter content (`w79qzbm0`) — activation writes no page.
  */
@@ -245,8 +257,12 @@ export const WORKFLOW_PROJECT_TYPE: ProjectTypeEntry = {
   icon: 'Workflow',
   railLabel: 'Workflows',
   promptDescription: WORKFLOW_PROMPT_DESCRIPTION,
-  // 2.1.193 (M66 `qys4shys`): `workflow-dispatch` — see WORKFLOW_DISPATCH_TYPES_NOTE.
-  capabilities: ['workflow', 'workflow-dispatch'],
+  // M69 `0pcdt4br`: no switches.
+  capabilities: {
+    subjects: ['workflow'],
+    switches: [],
+    others: { ...COMMON_OTHERS },
+  },
   onboarding: PROJECT_TYPE_ONBOARDING.workflow ?? null,
   starterContent: null,
 };

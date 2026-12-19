@@ -1,6 +1,7 @@
 import { useNavigate } from '@tanstack/react-router';
 import { hasGlobalStale, useIndexStatus, useRebuildIndex } from '../hooks/useIndexStatus.js';
 import { useConfig } from '../hooks/useConfig.js';
+import { hasEntitiesCapability, hasPagesCapability } from '../lib/capabilities.js';
 
 /**
  * 2.1.77 (M26 `m26ui01` slot `Pas awarii`, L19 `e6k3f793`): the strip's one
@@ -11,7 +12,7 @@ import { useConfig } from '../hooks/useConfig.js';
 export const FAILURE_STRIP_SENTENCE = 'Search and entity lists are unavailable — the index needs to be rebuilt.';
 export const FAILURE_STRIP_SENTENCE_NO_ENTITIES = 'Search is unavailable — the index needs to be rebuilt.';
 export function failureStripSentence(capabilities: readonly string[] | undefined): string {
-  return !capabilities || capabilities.includes('entities') ? FAILURE_STRIP_SENTENCE : FAILURE_STRIP_SENTENCE_NO_ENTITIES;
+  return hasEntitiesCapability(capabilities) ? FAILURE_STRIP_SENTENCE : FAILURE_STRIP_SENTENCE_NO_ENTITIES;
 }
 
 /**
@@ -33,6 +34,10 @@ export function IndexStaleBanner() {
   const { data } = useIndexStatus();
   const rebuild = useRebuildIndex();
   const { data: config } = useConfig();
+  // 2.2.8 (M26 L19 `e6k3f793`): the strip exists only with the subject `pages` —
+  // without it there is no index that could go stale (and no `#index-status` card
+  // for its Details to lead to).
+  if (!hasPagesCapability(config?.capabilities)) return null;
   if (!hasGlobalStale(data?.projections)) return null;
 
   return (

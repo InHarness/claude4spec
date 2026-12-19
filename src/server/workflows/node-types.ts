@@ -529,6 +529,10 @@ export function repeatLimit(max: unknown): number {
  * M72 `bm70ap42`, M66 `8icfbtzp`: the opening of a `context-agent`
  * instance's sub-thread from the node's fields resolved at the instance — its
  * `contextType`, `args`, `planMode`, `model`, `effort` and `prompt`. Pure.
+ * The node carries no cells: the posture and the cells of the sub-thread are
+ * the row of `contextType`'s, the workflow sub-thread modifier subtracts the
+ * delegation cells (M44 `sf7rtxwi`), and the engine's tools come from the
+ * instance pin (M66 `8icfbtzp`).
  */
 export function contextAgentSubthreadOpening(fields: Readonly<Record<string, unknown>>): WorkflowSubthreadOpening {
   const args: Record<string, string> = {};

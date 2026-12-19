@@ -1,46 +1,50 @@
 /**
  * M52 — the `project-exposed` skill source (2.1.9, `ybbal0vf`, `9j9cxrsr`,
  * `gx7f584v`, `1v62dbhb`; registry contract M37 `zscui1qz`, carrier M37
- * `fgehgc8h`, read form M37 `7pj9yx9k`).
+ * `ddj327uy`, read form M37 `7pj9yx9k`).
  *
  * A provider — a project of the workspace whose type has `skill-exposure`
- * (2.1.77, read from the type copy in the workspace record) — is ONE skill
- * of the consumers that attach it by its `skill.name` (`skill.uses`). The slug is
- * that name (the source gives it, not a directory). Its entry content is the page
- * named by `skill.entry`, its subfiles are the pages of the provider's base root
- * addressed by their path in that root; the provider's other roots — its own
- * `skills` root included — are not part of the package in v1. `description`
- * and context types come from the provider's exposure fields, the scope from
- * its type (2.1.77, M52 `8zu57gsf`, M37 `r8sajsmk`: `writing-style` → a
- * selectable style, `skill` → `contextual`; an unknown type does not activate,
- * so its name is known, unresolved — `provider-unreachable`).
+ * (2.1.77, read from the type copy in the workspace record), with a
+ * `skill.name` and a `skill.description` — is ONE skill of the consumers
+ * CONNECTED to it (2.2.8): a consumer whose `skills:read` toward the
+ * provider's project id passes the access evaluation (M77 `sk51nzdg`; see
+ * `exposed-projects.ts`). The slug is the provider's `skill.name` (the source
+ * gives it, not a directory); the connection is keyed by the project id. Its
+ * entry content is the page named by `skill.entry`, its subfiles are the pages
+ * of the provider's base root addressed by their path in that root; the
+ * provider's other roots — its own `skills` root included — are not part of
+ * the package in v1. `description` comes from the provider's exposure field,
+ * the scope from its type (`writing-style` → a selectable style, `skill` →
+ * `contextual`), the context types from the CONSUMER's attachment map (none ⇒
+ * every value of its registry).
  *
  * The declaration (the registry only names this source, the values are M52's):
  *  - name and `source` value: `project-exposed`;
- *  - admitted scopes: `writing-style` and `contextual` (the author chose the
- *    reach with the provider's type at founding, and declares the context
- *    types in `skill.contextTypes`; the module adds no filter);
- *  - rank: the `project-exposed` rung of both chains;
+ *  - admitted scopes: `writing-style` and `contextual`;
+ *  - rank: the `project-exposed` rung of both chains; within it the provider
+ *    whose entry comes earlier in the relation's append order wins (the
+ *    entries are listed in that order, and the registry's same-rung rule is
+ *    first-wins);
  *  - writable: NO — a consumer has no right to write someone else's project;
  *    `update_skill_file` refuses such a slug with `SKILL_READ_ONLY`;
- *  - scan: live — the attachments and the providers' exposure are read on every
+ *  - scan: live — the relation and the providers' exposure are read on every
  *    registry query (the listing is still frozen per thread by its consumer);
  *  - file read: the provider's pages read NOW, in the provider's context,
  *    without frontmatter and anchor lines, expanded inline by the M19 core in
- *    that context (entity tags and section refs become text: the provider's
- *    slugs and anchors do not exist in the consumer). No `hash`. Nothing is
- *    copied or written anywhere;
+ *    that context. No `hash`. Nothing is copied or written anywhere;
  *  - manifest limit: {@link EXPOSED_SKILL_MANIFEST_LIMIT};
- *  - known, unresolved: every attachment that resolves to no provider —
- *    dangling or ambiguous — with the reason `provider-unreachable`.
+ *  - known, unresolved (M37 `vsa4f54s`): a connected entry whose target is no
+ *    provider, by the target's `skill.name` when it still has one, and a slug
+ *    this source delivered earlier whose connected provider no longer delivers
+ *    it — `provider-unreachable`; the slug of an exposed project of the
+ *    workspace that is not connected — `project-not-connected` (reason 4,
+ *    refused by `load_skill_file` with `ACCESS_DENIED`).
  *
- * 2.1.116 (M52 `ybbal0vf`): the attachment list comes from the repository's
- * committed `config.json` and works as committed — an attachment needs no
- * confirmation on the machine.
- *
- * Attachments are not transitive (only the consumer's own `skill.uses` is read),
- * attaching oneself is ignored with a warning, and neither a dangling nor an
- * ambiguous attachment is an error: a warning, never a failed start.
+ * The relation is read from the repository's committed `config.json` and works
+ * as committed — an entry appended by a commit needs no confirmation and no
+ * API call (M52 `ybbal0vf`). The consumer's own project is never a provider of
+ * its own registry; connections are not transitive; an unavailable entry is a
+ * warning, never a failed start.
  *
  * L10: one instance per consumer context, key `projectId`, released with it (GC).
  * It holds NO handle to a provider's context: it asks the layer's implementor for
@@ -50,15 +54,18 @@
 
 import { ANCHOR_LINE_RE } from '../../shared/anchor-pattern.js';
 import type { ChatContextType } from '../../shared/entities.js';
+import type { CellMode } from '../../shared/project-types.js';
 import { expandEmbeds } from '../../core/references/expand-embeds.js';
 import type { ExpansionContext } from '../../core/references/types.js';
 import { DomainError } from './tags.js';
 import { isKnownContextType } from './chat-context.js';
-import type { NormalizedSkillConfig } from '../config.js';
+import type { AccessConfig, NormalizedSkillConfig } from '../config.js';
 import {
-  listExposedProjects,
-  resolveAttachments,
+  SKILLS_READ_OTHERS,
+  resolveSkillConnections,
   type ExposedProject,
+  type ProjectTypeLookup,
+  type SkillConnections,
   type WorkspaceProjectRef,
 } from './exposed-projects.js';
 import {
@@ -88,66 +95,50 @@ export interface ExposedSkillPackage extends SkillFileRead {
   entry: string;
 }
 
-/** One read of the M31 registry for one query: the workspace's exposed projects. */
-export interface ExposedWorkspaceRead {
-  /**
-   * Every OTHER project of the workspace exposed as a skill (M52 list over the
-   * project list of this read). Reads the peers' configs, so it is called only
-   * when the consumer has an attachment other than its own name.
-   */
-  listExposed(): ExposedProject[];
-}
-
 /** What the source needs from the M31 layer — never a handle it keeps. */
 export interface ExposedSkillAccess {
   /**
-   * The consumer's own config, read per query: its `skill.uses` and its own
-   * `skill.name` (the "attaching oneself" rule), `null` when it has none — a
-   * project whose type lacks `skill-exposure` has no such key (the config read
-   * leaves inactive keys out).
+   * The consumer's connections, read per query: its relation, the workspace's
+   * exposed projects and which of them `skills:read` reaches.
    */
-  own(): { uses: string[]; name: string | null };
-  /** One registry read per query — the peer listing comes from it. */
-  workspace(): ExposedWorkspaceRead;
+  connections(): SkillConnections;
   /** Read the provider's package in the provider's context — the context is obtained for this read only. */
   readProvider(projectId: string): Promise<ExposedSkillPackage>;
 }
 
 /**
- * The access the project context wires in. Per query: one read of the consumer's
- * own config, one read of the registry (the project list) and — only when the
- * consumer has an attachment — one config read per peer. A project with no
- * attachment reads no peer config at all.
+ * The access the project context wires in. Per query: one read of the
+ * consumer's own relation (`config.access`), one read of the registry (the
+ * project list) and one config read per providing peer.
  */
 export function workspaceExposedSkillAccess(opts: {
   consumerId: string;
-  /** The consumer's own normalized `skill.*`. */
-  readOwnSkill: () => NormalizedSkillConfig;
+  /** The consumer's CURRENT relation (`readConfig(cwd).access`). */
+  readOwnAccess: () => AccessConfig | undefined;
+  /** The consumer type's modes toward others (default: `skills:read` is `pick`). */
+  others?: Readonly<Record<string, CellMode>>;
   /** The workspace's projects as ONE registry read gives them. */
   readWorkspaceProjects: () => readonly WorkspaceProjectRef[];
   /** The sanctioned peer-config read (default: `readPeerSkillConfig`, M31 `peer-config.ts`). */
   readPeerSkill?: (cwd: string) => NormalizedSkillConfig | null;
+  /** The project-type registry (default: the host's). */
+  types?: ProjectTypeLookup;
   readProvider: (projectId: string) => Promise<ExposedSkillPackage>;
 }): ExposedSkillAccess {
-  const { consumerId } = opts;
   return {
-    own: () => {
-      const skill = opts.readOwnSkill();
-      return { uses: skill.uses, name: skill.name };
-    },
-    workspace: () => {
-      const projects = opts.readWorkspaceProjects();
-      return {
-        listExposed: () =>
-          listExposedProjects(
-            projects.filter((p) => p.id !== consumerId),
-            opts.readPeerSkill,
-          ),
-      };
-    },
+    connections: () =>
+      resolveSkillConnections(
+        opts.consumerId,
+        { access: opts.readOwnAccess(), others: opts.others ?? SKILLS_READ_OTHERS },
+        opts.readWorkspaceProjects(),
+        opts.readPeerSkill,
+        opts.types,
+      ),
     readProvider: opts.readProvider,
   };
 }
+
+const NO_CONNECTIONS: SkillConnections = { connected: [], unavailable: [], notConnected: [] };
 
 export class ProjectExposedSkillSource implements SkillSourceRegistration {
   readonly name = PROJECT_EXPOSED_SOURCE;
@@ -162,6 +153,12 @@ export class ProjectExposedSkillSource implements SkillSourceRegistration {
   readonly manifestLimit = EXPOSED_SKILL_MANIFEST_LIMIT;
 
   private warned = new Set<string>();
+  /**
+   * Slugs this source has delivered, with their provider's id: a slug of a
+   * listing frozen earlier in a thread whose connected provider no longer
+   * delivers it is reported `provider-unreachable` (M52 `rkbsi6ky` case 4).
+   */
+  private delivered = new Map<string, string>();
 
   constructor(
     /** The consumer's project id — the project whose registry this source feeds. */
@@ -175,40 +172,32 @@ export class ProjectExposedSkillSource implements SkillSourceRegistration {
     console.warn(message);
   }
 
-  private resolutions() {
-    let uses: string[] = [];
-    let ownName: string | null = null;
-    let exposed: ExposedProject[] = [];
+  private connections(): SkillConnections {
     try {
-      ({ uses, name: ownName } = this.access.own());
-      // No attachment, nothing to resolve: no workspace or peer-config read.
-      if (uses.length === 0) return [];
-      // Only the project's own name attached: nothing resolves, so no peer config is read.
-      if (uses.some((u) => u !== ownName)) exposed = this.access.workspace().listExposed();
+      const c = this.access.connections();
+      // The own project is never a provider of its own registry.
+      return {
+        connected: c.connected.filter((p) => p.projectId !== this.consumerId),
+        unavailable: c.unavailable.filter((u) => u.projectId !== this.consumerId),
+        notConnected: c.notConnected.filter((p) => p.projectId !== this.consumerId),
+      };
     } catch (err) {
-      this.warnOnce(`[skill] project-exposed: attachments unreadable: ${(err as Error).message}`);
+      this.warnOnce(`[skill] project-exposed: connections unreadable: ${(err as Error).message}`);
+      return NO_CONNECTIONS;
     }
-    return resolveAttachments(this.consumerId, uses, ownName, exposed);
   }
 
   list(): SkillSourceScan {
     const out: SkillSourceScan = { entries: [], skipped: [] };
-    for (const r of this.resolutions()) {
-      if (r.status === 'self') {
-        this.warnOnce(`[skill] skill.uses "${r.name}" is this project's own skill name — attaching oneself is ignored`);
-        continue;
-      }
-      if (r.status === 'unavailable') {
-        this.warnOnce(`[skill] skill.uses "${r.name}": no project of the workspace exposes this name — the attachment is unavailable`);
-        continue;
-      }
-      if (r.status === 'ambiguous') {
-        this.warnOnce(
-          `[skill] skill.uses "${r.name}": exposed by ${r.providers.length} projects (${r.providers.map((p) => p.projectId).join(', ')}) — the attachment is ambiguous and resolves to none`,
-        );
-        continue;
-      }
-      out.entries.push(metadataOf(r.provider));
+    const { connected, unavailable } = this.connections();
+    for (const u of unavailable) {
+      this.warnOnce(
+        `[skill] access entry "${u.projectId}" with skills:read: the project is no provider in this workspace — the connection is unavailable`,
+      );
+    }
+    for (const p of connected) {
+      this.delivered.set(p.name, p.projectId);
+      out.entries.push(metadataOf(p));
     }
     return out;
   }
@@ -222,11 +211,11 @@ export class ProjectExposedSkillSource implements SkillSourceRegistration {
     } catch (err) {
       if (err instanceof DomainError) throw err;
       // The provider vanished or its context cannot be built between the listing
-      // and this read: the attachment is unreachable NOW.
+      // and this read: the connection is unreachable NOW.
       throw new DomainError(
         'SKILL_NOT_FOUND',
-        `no skill "${metadata.slug}" in this project's registry — known but unresolved: the provider of this skill attachment is unreachable (${(err as Error).message})`,
-        'the provider may have stopped exposing itself, been renamed or left the workspace',
+        `no skill "${metadata.slug}" in this project's registry — known but unresolved: attached provider unreachable (${(err as Error).message})`,
+        'the provider may have stopped exposing itself, changed its skill.name or left the workspace',
       );
     }
     return { content: pkg.content, files: pkg.files };
@@ -234,22 +223,47 @@ export class ProjectExposedSkillSource implements SkillSourceRegistration {
 
   unresolved(): UnresolvedSkillSlug[] {
     const out: UnresolvedSkillSlug[] = [];
-    for (const r of this.resolutions()) {
-      if (r.status === 'unavailable') {
-        out.push({ slug: r.name, reason: 'provider-unreachable', detail: 'no project of the workspace exposes this name' });
-      } else if (r.status === 'ambiguous') {
-        out.push({
-          slug: r.name,
-          reason: 'provider-unreachable',
-          detail: `the name is exposed by ${r.providers.length} projects, so it resolves to none`,
-        });
-      }
+    const seen = new Set<string>();
+    const push = (u: UnresolvedSkillSlug) => {
+      if (seen.has(u.slug)) return;
+      seen.add(u.slug);
+      out.push(u);
+    };
+    const { connected, unavailable, notConnected } = this.connections();
+    const deliveredNow = new Set(connected.map((p) => p.name));
+    for (const u of unavailable) {
+      if (u.name === null || deliveredNow.has(u.name)) continue;
+      push({
+        slug: u.name,
+        reason: 'provider-unreachable',
+        target: u.projectId,
+        detail: `project ${u.projectId} is connected but does not expose a skill`,
+      });
+    }
+    const connectedIds = new Set([...connected.map((p) => p.projectId), ...unavailable.map((u) => u.projectId)]);
+    for (const [slug, projectId] of this.delivered) {
+      if (deliveredNow.has(slug) || !connectedIds.has(projectId)) continue;
+      push({
+        slug,
+        reason: 'provider-unreachable',
+        target: projectId,
+        detail: `project ${projectId} no longer exposes the skill "${slug}"`,
+      });
+    }
+    for (const p of notConnected) {
+      if (deliveredNow.has(p.name)) continue;
+      push({
+        slug: p.name,
+        reason: 'project-not-connected',
+        target: p.projectId,
+        detail: `skills:read toward project ${p.projectId} is not on`,
+      });
     }
     return out;
   }
 }
 
-/** The registry entry of one resolved attachment — metadata only, from the exposure fields. */
+/** The registry entry of one connected provider — metadata only. */
 function metadataOf(p: ExposedProject): SkillMetadata {
   const contextTypes = p.contextTypes?.filter((t): t is ChatContextType => isKnownContextType(t));
   return {

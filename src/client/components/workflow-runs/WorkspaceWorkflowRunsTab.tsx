@@ -9,10 +9,17 @@
  * - A row with `readError` has „Gone” or „State unknown” in the state column,
  *   by the same rule of codes as ui-view `workspace-runs`
  *   (`GONE_READ_ERROR_CODES`).
+ * - 2.2.8 (Brief §12.3): at the start of a row the shell's status icon
+ *   (M53 `d9gykwf8`): the spinner „Working” for a local `running` and a remote
+ *   `queued`, `preparing` or `running`, the cloud „Needs input” for `waiting`,
+ *   no icon otherwise. The time column shows the start relatively, with the
+ *   full date and time in the tooltip; with „Working” it adds a live counter
+ *   from `createdAt`, with `done` and `finishedAt` the duration
+ *   `finishedAt − createdAt` — both in the turn clock's format and tick
+ *   (M53 `txnkh796`, `ElapsedClock` / `formatElapsed`).
  * - Click: a row with `threadId` in the current project opens its workflow
- *   thread in the overlay; any other local row opens the workflow run page in
- *   its project (the router in this project, a document load in another one);
- *   a Remote Run opens its page (ui-view `workspace-run`) in a new tab.
+ *   thread in the overlay; any other row calls `openTabItem` and opens the run
+ *   screen of the tab in the panel (key: `workspaceWorkflowRunItemKey`).
  * - „Load older” reads the next window with the cursors `beforeLocal` and
  *   `beforeRun` computed from the loaded windows; a window shorter than the
  *   route's default is the end of the list. Only the NUMBER of windows is
@@ -33,9 +40,11 @@ import { keepPreviousData, useQueries, useQueryClient } from '@tanstack/react-qu
 import { useNavigate } from '@tanstack/react-router';
 import type { WorkflowRunRow } from '../../../shared/entities.js';
 import { ApiError, PROJECT_ID } from '../../lib/api-core.js';
-import { navigateDocument } from '../../lib/document-nav.js';
-import { formatServerDate } from '../../lib/server-time.js';
-import { workspaceRunHref, workspaceRunsHref } from '../../lib/workspace-shadows.js';
+import { formatRelative, formatServerDate, parseServerTime } from '../../lib/server-time.js';
+import { workspaceRunsHref } from '../../lib/workspace-shadows.js';
+import { ElapsedClock } from '../../chat/ElapsedClock.js';
+import { formatElapsed } from '../../chat/elapsed.js';
+import { ThreadStatusIcon, type ThreadRowStatus } from '../../chat/ThreadStatusIcon.js';
 import {
   WORKSPACE_WORKFLOW_RUNS_WINDOW,
   nextWorkspaceWorkflowRunsCursor,
@@ -97,6 +106,33 @@ export function workflowRunWhereLabel(row: WorkflowRunRow): string {
   return row.where.label || row.where.hostName || row.where.hostId;
 }
 
+/**
+ * The row's status icon (M53 `d9gykwf8`): „Working” for a non-terminal row,
+ * „Needs input” for `waiting`, none (`null`) otherwise.
+ */
+export function workflowRunRowStatus(row: WorkflowRunRow): Extract<ThreadRowStatus, 'working' | 'needs-input'> | null {
+  if (isWorkflowRunRowNonTerminal(row)) return 'working';
+  if (!row.readError && row.state === 'waiting') return 'needs-input';
+  return null;
+}
+
+/**
+ * The duration of a `done` row with `finishedAt`, in the turn clock's format;
+ * `null` for any other row (then the time column shows the start alone).
+ */
+export function workflowRunDuration(row: WorkflowRunRow): string | null {
+  if (row.readError || row.state !== 'done' || !row.finishedAt) return null;
+  const start = parseServerTime(row.createdAt);
+  const end = parseServerTime(row.finishedAt);
+  if (start == null || end == null) return null;
+  return formatElapsed(end - start);
+}
+
+/** The key of a row's item on the tab's run screen (`openTabItem(WORKFLOW_RUNS_TAB_ID, key)`). */
+export function workspaceWorkflowRunItemKey(row: Pick<WorkflowRunRow, 'where' | 'projectId' | 'id'>): string {
+  return `${row.where.kind}:${row.projectId}:${row.id}`;
+}
+
 /** The state column's text: the state, or „Gone” / „State unknown” for a row with `readError`. */
 export function workflowRunStateLabel(row: WorkflowRunRow): string {
   if (row.readError) return isWorkflowRunRowStateUnknown(row) ? STATE_UNKNOWN_LABEL : GONE_LABEL;
@@ -113,14 +149,14 @@ export function workflowRunsListHref(projectId: string = PROJECT_ID): string {
   return projectId ? `/p/${encodeURIComponent(projectId)}/workflow-runs` : '/workflow-runs';
 }
 
-/** Opens the page of a Remote Run in a new tab (a seam the tests replace). */
+/** Opens the page of a Remote Run in a new tab (a seam the tests replace); used by the run screen's „Open page”. */
 export const remoteRunTab = {
   open(href: string): void {
     window.open(href, '_blank', 'noopener,noreferrer');
   },
 };
 
-const rowKey = (row: WorkflowRunRow) => `${row.where.kind}:${row.projectId}:${row.id}`;
+const rowKey = workspaceWorkflowRunItemKey;
 
 /**
  * The cursors of the windows that can be read now, from the CURRENT data of
@@ -170,6 +206,7 @@ function errorMessage(error: unknown): string {
 export function WorkspaceWorkflowRunsTab() {
   const navigate = useNavigate();
   const setChatThreadId = useChatStore((s) => s.setChatThreadId);
+  const openTabItem = useChatStore((s) => s.openTabItem);
   const qc = useQueryClient();
   // How many windows the user asked for („Load older” adds one). The cursors
   // are never kept: they follow the current data of the windows before them.
@@ -207,19 +244,11 @@ export function WorkspaceWorkflowRunsTab() {
   const loadOlder = () => setWindowCount(windows.length + 1);
 
   const open = (row: WorkflowRunRow) => {
-    if (row.where.kind === 'remote') {
-      remoteRunTab.open(workspaceRunHref(row.id));
+    if (row.where.kind === 'local' && row.projectId === PROJECT_ID && row.threadId) {
+      setChatThreadId(row.threadId);
       return;
     }
-    if (row.projectId === PROJECT_ID) {
-      if (row.threadId) {
-        setChatThreadId(row.threadId);
-        return;
-      }
-      void navigate({ to: '/workflow-runs/$id', params: { id: row.id } } as never);
-      return;
-    }
-    navigateDocument(workflowRunPageHref(row.projectId, row.id));
+    openTabItem(WORKFLOW_RUNS_TAB_ID, workspaceWorkflowRunItemKey(row));
   };
 
   let body;
@@ -311,6 +340,30 @@ export function WorkspaceWorkflowRunsTab() {
 
 const MUTED = { color: 'var(--c-muted)' } as const;
 
+/**
+ * The time column: the start relatively, the full date and time in the
+ * tooltip; a live counter from `createdAt` while „Working”, the duration with
+ * `done` and `finishedAt`.
+ */
+export function WorkflowRunTimeCell({ row, working }: { row: WorkflowRunRow; working: boolean }) {
+  const duration = working ? null : workflowRunDuration(row);
+  return (
+    <span
+      data-column="started"
+      title={formatServerDate(row.createdAt, { time: true, fallback: row.createdAt })}
+      className="ml-auto shrink-0 inline-flex items-baseline gap-1.5"
+    >
+      <span data-started-relative="">{formatRelative(row.createdAt, Date.now(), { fallback: row.createdAt })}</span>
+      {working && <ElapsedClock startMs={parseServerTime(row.createdAt)} className="font-mono" />}
+      {duration != null && (
+        <span data-run-duration="" className="font-mono tabular-nums">
+          {duration}
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** One row: the columns of a local run and of a Remote Run are the same. */
 function WorkspaceWorkflowRunRowView({ row, onOpen }: { row: WorkflowRunRow; onOpen: () => void }) {
   const stateLabel = workflowRunStateLabel(row);
@@ -318,6 +371,7 @@ function WorkspaceWorkflowRunRowView({ row, onOpen }: { row: WorkflowRunRow; onO
     !row.readError && row.state && row.state in WORKFLOW_RUN_STATE_COLOR
       ? WORKFLOW_RUN_STATE_COLOR[row.state as keyof typeof WORKFLOW_RUN_STATE_COLOR]
       : 'var(--c-muted)';
+  const status = workflowRunRowStatus(row);
   return (
     <button
       type="button"
@@ -329,6 +383,7 @@ function WorkspaceWorkflowRunRowView({ row, onOpen }: { row: WorkflowRunRow; onO
       style={{ color: 'var(--c-ink)' }}
     >
       <span className="flex items-baseline gap-2 min-w-0">
+        {status && <ThreadStatusIcon status={status} />}
         <span data-column="workflow" className="font-mono font-semibold truncate">
           {row.workflowProject ?? ''}
         </span>
@@ -353,9 +408,7 @@ function WorkspaceWorkflowRunRowView({ row, onOpen }: { row: WorkflowRunRow; onO
         <span data-column="where" className="shrink-0">
           {workflowRunWhereLabel(row)}
         </span>
-        <span data-column="started" className="ml-auto shrink-0">
-          {formatServerDate(row.createdAt, { time: true, fallback: row.createdAt })}
-        </span>
+        <WorkflowRunTimeCell row={row} working={status === 'working'} />
       </span>
     </button>
   );

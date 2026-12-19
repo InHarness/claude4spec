@@ -156,8 +156,9 @@ export const QUEUE_LIMIT = 20;
 /**
  * `chat_thread` columns an artifact kind may bind its threads to — the
  * whitelist {@link ChatService.listThreadsByArtifact} validates against before
- * interpolating one into SQL. Mirrors every `binding.threadColumn` in
- * `artifactRegistry`; adding a kind means adding its column here too.
+ * interpolating one into SQL. Mirrors the `chat_thread` column of every subject
+ * with `artifact: yes` (`chat-artifacts.ts`); a new artifact subject means
+ * adding its column here too.
  */
 export const ARTIFACT_THREAD_COLUMNS = ['brief_path', 'patch_path', 'plan_path'] as const;
 
@@ -174,8 +175,9 @@ export type ArtifactThreadColumn = (typeof ARTIFACT_THREAD_COLUMNS)[number];
  * M05 (`vxt6l2bs`, "Wątki-dzieci poza listami"): the ONE home of the condition
  * that keeps child threads of both kinds — a transagent banka and a workflow
  * sub-thread — off every list and counter of threads. A workflow thread is
- * top-level (`parent_thread_id` is NULL by its kind invariant), so it passes and
- * stands on the lists next to the conversations. Every query that lists or
+ * top-level (`parent_thread_id` is NULL by its kind invariant), so it passes
+ * here; the main list (a) additionally keeps only `thread_kind = 'agent'`,
+ * because it carries conversations only ({@link ChatService.listThreads}). Every query that lists or
  * counts threads — (a) `GET /api/threads`, (b) a brief's "Threads" panel,
  * (c) a brief's `threadCount`, (d) "last thread of a plan", (e) a patch's
  * threads, and any added later — filters through this helper rather than
@@ -428,9 +430,9 @@ export class ChatService {
 
   /**
    * 0.1.139: the ONE home for "list the chat threads referencing this artifact",
-   * for every kind in `artifactRegistry` — it replaced the three near-identical
+   * for every subject with `artifact: yes` (`chat-artifacts.ts`) — it replaced the three near-identical
    * `listThreadsForBrief`/`listThreadsForPatch`/`listThreadsForPlan` queries.
-   * Callers pass the kind's `binding.threadColumn`, so widening `ArtifactKind`
+   * Callers pass the subject's `chat_thread` column (`chatArtifact(kind).threadColumn`), so widening `ArtifactKind`
    * needs no change here.
    *
    * Two binding contracts (see brief 0-1-138-to-0-1-139), both load-bearing on a
@@ -842,15 +844,18 @@ export class ChatService {
 
   /**
    * `GET /api/threads` (operation `list_threads`) — call-site (a) of M05
-   * `vxt6l2bs`: the top-level threads of both kinds, `agent` and `workflow`, side
-   * by side (told apart by `kind`); child threads of both kinds never.
+   * `vxt6l2bs`: the top-level `agent` threads only — the conversations,
+   * delegated threads included. Workflow threads (`thread_kind = 'workflow'`)
+   * open from the workflow-runs area and never stand here, and child threads
+   * (workflow sub-threads) never either; so every row has `kind: 'agent'`.
    *
    * M05 (`arz8g6uj`, `zn6f8ac3`): the list stands on the listing moment —
    * `last_settled_at`, or `created_at` for a thread that never settled — DESC,
    * ties broken by `id` DESC. The ORDER BY is EXACTLY the expression of the
-   * partial index `idx_chat_thread_listed_at` (migration 074), under the same
-   * `parent_thread_id IS NULL` condition ({@link topLevelThreads}); any other
-   * expression misses the index and sorts the whole table before LIMIT.
+   * partial index `idx_chat_thread_listed_at` (migration 079), under the same
+   * `parent_thread_id IS NULL AND thread_kind = 'agent'` condition
+   * ({@link topLevelThreads} plus the kind); any other expression or condition
+   * misses the index and sorts the whole table before LIMIT.
    * `updated_at` no longer orders the list: a message, a turn start, a title,
    * plan-mode or plan change and a read leave the row where it stands.
    */
@@ -869,7 +874,7 @@ export class ChatService {
                 t.last_settled_at
            FROM chat_thread t
            LEFT JOIN chat_thread_read r ON r.thread_id = t.id
-          WHERE ${topLevelThreads('t')}
+          WHERE ${topLevelThreads('t')} AND t.thread_kind = 'agent'
           ORDER BY COALESCE(t.last_settled_at, t.created_at) DESC, t.id DESC
           LIMIT ? OFFSET ?`
       )
@@ -881,8 +886,8 @@ export class ChatService {
       return {
         ...thread,
         // M05 (`jipknzy0`): read off the in-memory registries when the list is
-        // built; a `workflow` thread has no turns, so it never awaits input.
-        awaitingInput: thread.kind === 'workflow' ? false : this.isThreadAwaitingInput(r.id),
+        // built.
+        awaitingInput: this.isThreadAwaitingInput(r.id),
         hasUnread: r.has_unread === 1,
         // M05 (`arz8g6uj`, dto `chat-thread-meta`): the listing moment, in ISO.
         // `last_settled_at` is written in ISO already; `created_at` carries

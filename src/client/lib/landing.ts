@@ -38,7 +38,7 @@ export function resolveLandingTarget(input: {
   /**
    * 2.1.89 — the project's capabilities (`GET /api/config`); absent = an older
    * server, the full chain. With them, the registry checked in step 1 is the
-   * project's own (the `sources` root with `code-root`), and without `pages`
+   * project's own (the `sources` root with the subject `sources`), and without `pages`
    * the chain has two steps: the remembered file of a root with a facade, else
    * `null` — the `no-pages` state (ui-view `home-redirect-empty-state`).
    */

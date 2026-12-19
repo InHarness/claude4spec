@@ -44,9 +44,10 @@
  * classes `read`, `write` and `brief`: the code-write tools pass it with the
  * class `write` of their records, `create_patch` and `mark_brief_implemented`
  * with `brief`; 2.2.10 (M43 `p3th8bt4`, M44 `3f5ej79s`): the command tools
- * and `get_dependencies` pass it by their rows too (`list_commands` and
- * `get_dependencies` `read`, `run_command` `write`) — a host tool without a
- * record has no cell and the gate does not admit it. The run file is read from the working tree, from
+ * and `get_dependencies` pass it by their rows too (2.2.8: cells
+ * `commands:read`, `commands:dispatch`, `sources:read`, per their
+ * `spec-operation` records) — a host tool without a record has no cell and
+ * the gate does not admit it. The run file is read from the working tree, from
  * the root of the `workflow-runs` kind resolved from the registry BY KIND;
  * nothing here writes it — the engine is its only writer.
  *
@@ -72,7 +73,6 @@ import {
 import { runCommits } from '../workflows/run-git.js';
 import { specProjectWrite, SpecProjectReadError, type SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
 import { PATCH_KINDS } from '../../core/briefs/types.js';
-import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 import { CodeWriteError, CodeWriters, type CodeWriteRoot } from '../implementations/code-write.js';
 import * as CODE_WRITE from '../implementations/code-write-schema.js';
 import type { ByteRecordMount } from '../workspace/root-registry-runtime.js';
@@ -140,14 +140,17 @@ export type ImplementationToolName = (typeof IMPLEMENTATION_TOOLS)[number];
 
 // ── refusals ──────────────────────────────────────────────────────────────────
 
-/** The thread's pin names no unit (e.g. `finalize`) and the tool needs one. */
-export const PIN_MISSING = 'PIN_MISSING';
 /**
- * ASSUMPTION:implementation-tools-refusals — the record of `get_dependencies`
- * names no refusal; a step pin naming a step the run file does not have is
- * `PIN_INVALID`, and a pin naming no run file `WORKFLOW_RUN_NOT_FOUND` (the
- * engine's code for an unknown run).
+ * 2.2.8 (spec-operation `get-dependencies`, brief §4.3) — the record names no
+ * refusal code (`n/d`) and the catalog row declares none: the operation takes
+ * no parameter, so no code is reachable by one (M43 `2pqs0xky`). What follows
+ * are the tool's answers to a broken thread state, not operation codes: a pin
+ * without a unit (e.g. `finalize`) is `PIN_MISSING` until the context-type
+ * rows exclude the operation there by `except`; a pin naming a unit the run
+ * file does not have is `PIN_INVALID`, and a pin naming no run file
+ * `WORKFLOW_RUN_NOT_FOUND`.
  */
+export const PIN_MISSING = 'PIN_MISSING';
 export const PIN_INVALID = 'PIN_INVALID';
 export const WORKFLOW_RUN_NOT_FOUND = 'WORKFLOW_RUN_NOT_FOUND';
 
@@ -159,9 +162,11 @@ export const WORKFLOW_RUN_NOT_FOUND = 'WORKFLOW_RUN_NOT_FOUND';
  */
 export interface ImplementationSpecSources {
   /**
-   * 2.1.121 (M23 `m23mcp01`) — `create_patch` in a declared spec project, through
-   * M64's gate (`SPEC_PROJECT_NOT_DECLARED`, `SPEC_PROJECT_UNAVAILABLE`); the
-   * patch lands in that project's `patches` root, never in the code project.
+   * 2.1.121 (M23 `m23mcp01`) — `create_patch` in a spec project, through M64's
+   * gate — 2.2.8: `patches:write` toward `specProject` first (`ACCESS_DENIED`),
+   * then the readiness (`SPEC_PROJECT_UNAVAILABLE`), then the release
+   * (`RELEASE_NOT_FOUND`); the patch lands in that project's `patches` root,
+   * never in the code project.
    * Absent: the tool refuses with `SPEC_PROJECT_UNAVAILABLE`.
    */
   createPatch?(input: {
@@ -483,14 +488,16 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
       { readOnlyHint: false },
     ),
     // 2.1.121 (mcp-tool `implementation-tools-create-patch`, M23 `m23mcp01`): files
-    // a deviation as a patch in the named declared spec project, pinned to the
-    // named release (`create_patch` of that project: `RELEASE_NOT_FOUND`,
-    // `VALIDATION`, `PATCH_WRITE_FAILED`). Answers `{ path }` only.
+    // a deviation as a patch in the named spec project, pinned to the named
+    // release (`create_patch` of that project: `RELEASE_NOT_FOUND`,
+    // `VALIDATION`, `PATCH_WRITE_FAILED`). 2.2.8 (M77 `n9aokqj2`): the call
+    // evaluates `patches:write` toward `specProject` first (`ACCESS_DENIED`).
+    // Answers `{ path }` only.
     create_patch: mcpTool(
       'create_patch',
       CREATE_PATCH_DESCRIPTION,
       {
-        specProject: z.string().describe('The `id` of a spec project declared by this codebase.'),
+        specProject: z.string().describe('id of the spec project; this code project needs patch access to it'),
         release: z.string().describe('Name of the release of that spec project you read while implementing.'),
         desc: z.string().describe('One-line description of the deviation; it also shapes the file name.'),
         patchKind: z
@@ -539,18 +546,6 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
   // 2.1.122 (M65 `1zgve19j`): the whole set in every `brief_implementation` thread, whatever its node.
   const tools = IMPLEMENTATION_TOOLS.map((name) => all[name]);
   return createMcpServer({ name: IMPLEMENTATION_TOOLS_SERVER, tools });
-}
-
-/**
- * 2.1.103 (M65 `pj3hrslu`, completes `implementation-data`) — the owner's mount
- * condition: the server exists only with the capability `code-write`, like the
- * value whose row names it. Absent capability set (rigs) = mounted. The turn
- * builds it only on a workflow sub-thread of the `brief_implementation` value
- * (`agent-turn.ts`); a thread of any other value, `code_reader` included,
- * never has it — that is where the reading nodes run (see the header).
- */
-export function implementationToolsMountCondition(turn: { capabilities?: ReadonlySet<string> }): boolean {
-  return turn.capabilities === undefined || turn.capabilities.has(CODE_WRITE_CAPABILITY_NAME);
 }
 
 /** What a project context hands the turn of a role sub-thread: a fresh server per query, from its step pin. */

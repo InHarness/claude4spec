@@ -1,8 +1,14 @@
 import fs from 'node:fs';
 import { configPath, DEFAULT_PROJECT_TYPE } from '../config.js';
 import { MULTI_ROOT_CAPABILITY_NAME, admittedUserRootKinds, type UserRootKind } from '../../shared/root-kinds.js';
-import { projectCapabilitySet, type ProjectCapabilities } from './capabilities.js';
-import { hostProjectTypeRegistry, type ProjectTypeEntry, type ProjectTypeRegistry } from './registry.js';
+import { BRIEFS_SUBJECT, ENTITIES_SUBJECT, PAGES_SUBJECT } from '../../shared/subjects.js';
+import type { ProjectCapabilities } from './capabilities.js';
+import {
+  hostProjectTypeRegistry,
+  type ProjectTypeEntry,
+  type ProjectTypeReading,
+  type ProjectTypeRegistry,
+} from './registry.js';
 
 /**
  * 2.1.77 (M01 `dsh8ezbz` step 3, `u6mmds6k`; M57 `zy42cyj7`, `366wogto`; M31
@@ -23,14 +29,14 @@ export class ProjectTypeError extends Error {
   }
 }
 
-/** The `pages` capability (M02 `6h6zkenb`, 2.1.89). */
-export const PAGES = 'pages';
-/** The `multi-root` capability (M01 `9t587fj1`) — one constant, kept in `root-kinds.ts`. */
+/** The `pages` subject (M02). */
+export const PAGES = PAGES_SUBJECT;
+/** The `multi-root` switch (M01 `9t587fj1`) — one constant, kept in `root-kinds.ts`. */
 export const MULTI_ROOT = MULTI_ROOT_CAPABILITY_NAME;
-/** The `entities` capability (M01 `hbib9dy0`). */
-export const ENTITIES = 'entities';
-/** The `briefs` capability (M21 `dcagtfpe`). */
-export const BRIEFS = 'briefs';
+/** The `entities` subject (M01 `hbib9dy0`). */
+export const ENTITIES = ENTITIES_SUBJECT;
+/** The `briefs` subject (M21). */
+export const BRIEFS = BRIEFS_SUBJECT;
 
 /**
  * The `projectType` a project directory's `config.json` carries, read raw:
@@ -60,9 +66,17 @@ export interface ResolveProjectTypeInput {
   types?: ProjectTypeRegistry;
 }
 
-export interface ResolvedProjectType {
+/**
+ * 2.2.8 (M57 `y7od19e7`, M01 `u6mmds6k`): the resolved type hands out the
+ * Capability Model, the type's subjects and switches and the modes of its
+ * cells towards other projects.
+ */
+export interface ResolvedProjectType extends ProjectTypeReading {
   entry: ProjectTypeEntry;
-  /** The project's capability set — fixed for the life of the context (M57 `rdztxzb8`). */
+  /**
+   * The project's Capability Model — the type's subjects and switches plus
+   * every subject in every type; fixed for the life of the context (M57 `rdztxzb8`).
+   */
   capabilities: ProjectCapabilities;
 }
 
@@ -100,13 +114,13 @@ export function resolveProjectType(input: ResolveProjectTypeInput): ResolvedProj
       );
     }
   }
-  return { entry, capabilities: projectCapabilitySet(entry.capabilities) };
+  return { entry, ...types.readingOf(entry) };
 }
 
 /**
  * 2.1.89 (M61 `9uti5l4s`, `2zv0u219`): the user roots a project has. 2.1.169
  * (M01 `m01rootsval` pt 8): the `roots[]` entries whose `kind` the project's
- * capabilities admit — `pages` with `pages`, `sources` with `code-root` — so
+ * subjects admit — `pages` with `pages`, `sources` with `sources` — so
  * the config loader's default base root never reaches the registry of a project
  * without pages (a Codebase project has no PAGES accordion and no `pages/`
  * directory), while its `sources` roots do.

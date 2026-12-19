@@ -478,7 +478,7 @@ describe('GitService — 0.1.118 read-only methods', () => {
       }
     });
 
-    it('[ac:ac-git-commit-przy-createrelease-obejmuje-w] 2.1.121: the `sources` root (`zapis = nie`, `release` = tak) is in the staging set — its uncommitted files enter the release commit', async () => {
+    it('[ac:ac-git-commit-przy-createrelease-obejmuje-w] 2.1.121: with the subject `sources`, its root of kind `sources` (`zapis = nie`, `release` = tak) is in the staging set — its uncommitted files enter the release commit', async () => {
       await initRepo(dir);
       writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
       fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');

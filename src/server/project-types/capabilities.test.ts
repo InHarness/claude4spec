@@ -5,17 +5,23 @@ import path from 'node:path';
 import { resolveAgentExecutionScope } from '../services/agent-execution-scope.js';
 import { registryList, KIND_DECLARATIONS } from '../../shared/root-kinds.js';
 import {
-  HOST_CAPABILITY_DECLARATIONS,
+  HOST_SUBJECT_DECLARATIONS,
+  HOST_SWITCH_DECLARATIONS,
   PROJECT_TYPE_REGISTRY_INVALID,
   ProjectTypeRegistryError,
+  SUBJECT_REGISTRY_INVALID,
+  SubjectRegistryError,
   buildCapabilityRegistry,
+  buildSubjectRegistry,
   hostCapabilityRegistry,
+  hostSubjectRegistry,
   projectCapabilitySet,
   satisfies,
-  type CapabilityDeclaration,
+  type SubjectDeclaration,
+  type SwitchDeclaration,
 } from './capabilities.js';
 
-/** Runs `fn`, expecting a start-time registry refusal; returns it. */
+/** Runs `fn`, expecting a start-time type/switch registry refusal; returns it. */
 function refusal(fn: () => unknown): ProjectTypeRegistryError {
   try {
     fn();
@@ -26,90 +32,194 @@ function refusal(fn: () => unknown): ProjectTypeRegistryError {
   throw new Error('expected a PROJECT_TYPE_REGISTRY_INVALID refusal, got none');
 }
 
-describe('M57 L19 — capability registry (2.1.77)', () => {
-  it('the host registry is the sum of the owners’ declarations: pages (M02), entities (M13), briefs (M21), multi-root (M01), skill-exposure (M52), code-root (M62); 2.1.89 — entities…skill-exposure depend on pages, code-root on nothing', () => {
-    const reg = hostCapabilityRegistry();
-    expect(reg.list().map((d) => [d.name, d.owner, d.dependsOn])).toEqual([
-      ['pages', 'M02', []],
-      ['entities', 'M13', ['pages']],
-      ['briefs', 'M21', []],
-      // 2.1.169 (M01 `9t587fj1`): `multi-root` depends on nothing — Codebase carries it.
-      ['multi-root', 'M01', []],
-      ['skill-exposure', 'M52', ['pages']],
-      ['code-root', 'M62', []],
-      // 2.1.103 (M65 `x2soqpwu`): `code-write`, depending on `code-root`.
-      ['code-write', 'M65', ['code-root', 'briefs']],
-      // 2.1.129 (M70 `oo6ingwv`): `workflow`, depending on nothing.
-      ['workflow', 'M70', []],
-      // 2.1.167 (M31 `z7kiyf02`): `cross-project-read`, depending on nothing.
-      ['cross-project-read', 'M31', []],
-      // 2.1.176 (M10 `sr593wes`): `plans`, depending on nothing.
-      ['plans', 'M10', []],
-      // 2.1.193 (M46 `3aj4w178`): `cross-project-transagent`, depending on nothing.
-      ['cross-project-transagent', 'M46', []],
-      // 2.1.193 (M66 `qys4shys`): `workflow-dispatch`, depending on nothing.
-      ['workflow-dispatch', 'M66', []],
+/** Runs `fn`, expecting a start-time subject registry refusal; returns it. */
+function subjectRefusal(fn: () => unknown): SubjectRegistryError {
+  try {
+    fn();
+  } catch (err) {
+    expect(err).toBeInstanceOf(SubjectRegistryError);
+    return err as SubjectRegistryError;
+  }
+  throw new Error('expected a SUBJECT_REGISTRY_INVALID refusal, got none');
+}
+
+const subj = (over: Partial<SubjectDeclaration> & { id: string }): SubjectDeclaration => ({
+  owner: 'MX',
+  scope: 'project',
+  root: null,
+  artifact: false,
+  inEveryType: false,
+  requires: [],
+  ...over,
+});
+
+describe('L24 / M77 — subject registry (2.2.8)', () => {
+  it('the host registry holds the 17 subjects of the brief §1.2 table, in order, with owner, scope, root, artifact, inEveryType and requires', () => {
+    const reg = hostSubjectRegistry();
+    expect(reg.list().map((s) => [s.id, s.owner, s.scope, s.root, s.artifact, s.inEveryType, s.requires])).toEqual([
+      ['pages', 'M02', 'project', 'pages', false, false, []],
+      ['entities', 'M13', 'project', 'entities', false, false, ['pages']],
+      ['plans', 'M10', 'project', 'plans', true, false, []],
+      ['briefs', 'M21', 'project', 'briefs', true, false, []],
+      ['patches', 'M23', 'project', 'patches', true, false, ['pages']],
+      ['releases', 'M17', 'project', 'releases', false, true, []],
+      ['skills', 'M52', 'project', 'skills', false, true, []],
+      ['sources', 'M62', 'project', 'sources', false, false, []],
+      ['commands', 'M68', 'project', null, false, false, []],
+      ['workflow', 'M70', 'project', 'workflow', false, false, []],
+      ['workflow-runs', 'M66', 'project', 'workflow-runs', false, true, []],
+      ['threads', 'M05', 'project', null, false, true, []],
+      ['consultations', 'M11', 'project', null, false, true, []],
+      ['projects', 'M31', 'workspace', null, false, true, []],
+      ['remote-runs', 'M55', 'workspace', null, false, true, []],
+      ['shadows', 'M56', 'workspace', null, false, true, []],
+      ['host', 'M77', 'host', null, false, true, []],
     ]);
-    expect(HOST_CAPABILITY_DECLARATIONS).toHaveLength(12);
+    expect(HOST_SUBJECT_DECLARATIONS).toHaveLength(17);
+    expect(reg.artifacts()).toEqual(['plans', 'briefs', 'patches']);
   });
 
-  it('[ac:ac-deklaracje-mozliwosci-tworzace-cykl-z] capability declarations forming a dependency cycle are refused with PROJECT_TYPE_REGISTRY_INVALID naming the declaration', () => {
-    const cyclic: CapabilityDeclaration[] = [
-      { name: 'alpha', owner: 'MX', dependsOn: ['beta'] },
-      { name: 'beta', owner: 'MY', dependsOn: ['gamma'] },
-      { name: 'gamma', owner: 'MZ', dependsOn: ['alpha'] },
+  it('the removed capabilities are neither subjects nor switches', () => {
+    const reg = hostCapabilityRegistry();
+    for (const gone of ['code-root', 'code-write', 'cross-project-read', 'cross-project-transagent', 'workflow-dispatch', 'run-commands']) {
+      expect(reg.has(gone), gone).toBe(false);
+    }
+  });
+
+  it('every subject with a root names a declared root kind of the same id', () => {
+    for (const s of hostSubjectRegistry().list()) {
+      if (s.root === null) continue;
+      expect(s.root).toBe(s.id);
+      expect(Object.keys(KIND_DECLARATIONS)).toContain(s.root);
+    }
+  });
+
+  it('an id that is not kebab-case, or a duplicate id, is SUBJECT_REGISTRY_INVALID naming the declaration', () => {
+    const bad = subjectRefusal(() => buildSubjectRegistry([subj({ id: 'Bad_Id' })]));
+    expect(bad.code).toBe(SUBJECT_REGISTRY_INVALID);
+    expect(bad.declaration).toBe('Bad_Id');
+    const dup = subjectRefusal(() => buildSubjectRegistry([subj({ id: 'things' }), subj({ id: 'things', owner: 'MY' })]));
+    expect(dup.declaration).toBe('things');
+    expect(dup.message).toContain(SUBJECT_REGISTRY_INVALID);
+  });
+
+  it('`host` is reserved for the host subject', () => {
+    expect(subjectRefusal(() => buildSubjectRegistry([subj({ id: 'host' })])).declaration).toBe('host');
+    expect(subjectRefusal(() => buildSubjectRegistry([subj({ id: 'machines', scope: 'host', inEveryType: true })])).declaration).toBe(
+      'machines',
+    );
+  });
+
+  it('a broken root back-pointer is refused', () => {
+    // a root kind that does not exist
+    expect(subjectRefusal(() => buildSubjectRegistry([subj({ id: 'ghosts', root: 'ghosts' as never })])).declaration).toBe('ghosts');
+    // a root kind whose id differs from the subject's
+    expect(subjectRefusal(() => buildSubjectRegistry([subj({ id: 'docs', root: 'pages' })])).declaration).toBe('docs');
+    // a root kind pointing back at another subject
+    const kinds = { pages: { subject: 'other' } };
+    expect(subjectRefusal(() => buildSubjectRegistry([subj({ id: 'pages', root: 'pages' })], { kinds })).declaration).toBe('pages');
+    // a kind pointing at a subject without that root
+    const pointing = { pages: { subject: 'pages' }, briefs: { subject: 'pages' } };
+    expect(() => buildSubjectRegistry([subj({ id: 'pages', root: 'pages' })], { kinds: pointing })).toThrow(SubjectRegistryError);
+  });
+
+  it('artifact without a root, a workspace subject outside every type, and requires on an inEveryType subject are refused', () => {
+    expect(subjectRefusal(() => buildSubjectRegistry([subj({ id: 'things', artifact: true })])).declaration).toBe('things');
+    const outside = subjectRefusal(() => buildSubjectRegistry([subj({ id: 'things', scope: 'workspace' })]));
+    expect(outside.declaration).toBe('things');
+    expect(outside.message).toContain('a workspace subject must have inEveryType: yes');
+    expect(
+      subjectRefusal(() => buildSubjectRegistry([subj({ id: 'base' }), subj({ id: 'things', inEveryType: true, requires: ['base'] })]))
+        .declaration,
+    ).toBe('things');
+  });
+
+  it('an inEveryType subject as a requirement, an unknown requirement and a requirement cycle are refused', () => {
+    expect(
+      subjectRefusal(() => buildSubjectRegistry([subj({ id: 'always', inEveryType: true }), subj({ id: 'things', requires: ['always'] })]))
+        .declaration,
+    ).toBe('things');
+    const unknown = subjectRefusal(() => buildSubjectRegistry([subj({ id: 'things', requires: ['ghost'] })]));
+    expect(unknown.declaration).toBe('things');
+    expect(unknown.message).toContain('ghost');
+    // a switch name is a valid requirement
+    expect(() => buildSubjectRegistry([subj({ id: 'things', requires: ['multi-root'] })])).not.toThrow();
+    const cycle = subjectRefusal(() =>
+      buildSubjectRegistry([subj({ id: 'alphas', requires: ['betas'] }), subj({ id: 'betas', requires: ['alphas'] })]),
+    );
+    expect(['alphas', 'betas']).toContain(cycle.declaration);
+    expect(cycle.message).toMatch(/cycle/);
+  });
+});
+
+describe('M57 L19 — switch registry (2.2.8)', () => {
+  it('the host switches: multi-root (M01, —) and skill-exposure (M52, requires pages)', () => {
+    expect(hostCapabilityRegistry().switches().map((s) => [s.name, s.owner, s.requires])).toEqual([
+      ['multi-root', 'M01', []],
+      ['skill-exposure', 'M52', ['pages']],
+    ]);
+    expect(HOST_SWITCH_DECLARATIONS).toHaveLength(2);
+  });
+
+  it('[ac:ac-deklaracje-mozliwosci-tworzace-cykl-z] switch requirements forming a cycle are refused with PROJECT_TYPE_REGISTRY_INVALID naming the declaration', () => {
+    const cyclic: SwitchDeclaration[] = [
+      { name: 'alpha', owner: 'MX', requires: ['beta'] },
+      { name: 'beta', owner: 'MY', requires: ['gamma'] },
+      { name: 'gamma', owner: 'MZ', requires: ['alpha'] },
     ];
     const err = refusal(() => buildCapabilityRegistry(cyclic));
     expect(err.code).toBe(PROJECT_TYPE_REGISTRY_INVALID);
     expect(['alpha', 'beta', 'gamma']).toContain(err.declaration);
-    expect(err.message).toContain(PROJECT_TYPE_REGISTRY_INVALID);
     expect(err.message).toMatch(/cycle/);
-
-    // A self-dependency is the shortest cycle.
-    const self = refusal(() => buildCapabilityRegistry([{ name: 'solo', owner: 'MX', dependsOn: ['solo'] }]));
-    expect(self.code).toBe(PROJECT_TYPE_REGISTRY_INVALID);
+    const self = refusal(() => buildCapabilityRegistry([{ name: 'solo', owner: 'MX', requires: ['solo'] }]));
     expect(self.declaration).toBe('solo');
-
-    // The same graph without the closing edge is valid.
     expect(() =>
       buildCapabilityRegistry([
-        { name: 'alpha', owner: 'MX', dependsOn: ['beta'] },
-        { name: 'beta', owner: 'MY', dependsOn: ['gamma'] },
-        { name: 'gamma', owner: 'MZ', dependsOn: [] },
+        { name: 'alpha', owner: 'MX', requires: ['beta'] },
+        { name: 'beta', owner: 'MY', requires: ['pages'] },
       ]),
     ).not.toThrow();
   });
 
-  it('a name declared twice is a registration error, not a precedence rule', () => {
-    const err = refusal(() =>
-      buildCapabilityRegistry([
-        { name: 'briefs', owner: 'M21', dependsOn: [] },
-        { name: 'briefs', owner: 'M99', dependsOn: [] },
-      ]),
-    );
-    expect(err.code).toBe(PROJECT_TYPE_REGISTRY_INVALID);
-    expect(err.declaration).toBe('briefs');
+  it('a name declared twice, a name equal to a subject id, an undeclared requirement or an inEveryType requirement is refused', () => {
+    expect(
+      refusal(() =>
+        buildCapabilityRegistry([
+          { name: 'flag', owner: 'M21', requires: [] },
+          { name: 'flag', owner: 'M99', requires: [] },
+        ]),
+      ).declaration,
+    ).toBe('flag');
+    expect(refusal(() => buildCapabilityRegistry([{ name: 'pages', owner: 'M99', requires: [] }])).declaration).toBe('pages');
+    const ghost = refusal(() => buildCapabilityRegistry([{ name: 'flag', owner: 'M21', requires: ['ghost'] }]));
+    expect(ghost.message).toContain('ghost');
+    expect(refusal(() => buildCapabilityRegistry([{ name: 'flag', owner: 'M21', requires: ['threads'] }])).declaration).toBe('flag');
   });
 
-  it('a dependency on an undeclared capability is refused, naming the declaring row', () => {
-    const err = refusal(() => buildCapabilityRegistry([{ name: 'briefs', owner: 'M21', dependsOn: ['ghost'] }]));
-    expect(err.code).toBe(PROJECT_TYPE_REGISTRY_INVALID);
-    expect(err.declaration).toBe('briefs');
-    expect(err.message).toContain('ghost');
-  });
-
-  it('a type entry naming an undeclared capability, or a set not closed under dependencies, is refused naming the type', () => {
-    const reg = buildCapabilityRegistry([
-      { name: 'base', owner: 'MA', dependsOn: [] },
-      { name: 'extra', owner: 'MB', dependsOn: ['base'] },
-    ]);
-    const undeclared = refusal(() => reg.assertTypeCapabilities('demo', ['base', 'nope']));
-    expect(undeclared.code).toBe(PROJECT_TYPE_REGISTRY_INVALID);
-    expect(undeclared.declaration).toBe('demo');
-    const open = refusal(() => reg.assertTypeCapabilities('demo', ['extra']));
-    expect(open.declaration).toBe('demo');
-    expect(() => reg.assertTypeCapabilities('demo', ['base', 'extra'])).not.toThrow();
+  it('a type names only declared, non-inEveryType subjects and switches, closed under requirements', () => {
+    const reg = hostCapabilityRegistry();
+    expect(refusal(() => reg.assertTypeCapabilities('demo', ['pages', 'nope'])).declaration).toBe('demo');
+    expect(refusal(() => reg.assertTypeCapabilities('demo', ['pages', 'skills'])).declaration).toBe('demo');
+    expect(refusal(() => reg.assertTypeCapabilities('demo', ['entities'])).declaration).toBe('demo');
+    expect(refusal(() => reg.assertTypeCapabilities('demo', ['skill-exposure'])).declaration).toBe('demo');
+    expect(() => reg.assertTypeCapabilities('demo', ['pages', 'entities', 'skill-exposure'])).not.toThrow();
     expect(() => reg.assertTypeCapabilities('empty', [])).not.toThrow();
+  });
+
+  it('a requirement names only subjects and switches, never an inEveryType subject or a cell', () => {
+    const reg = hostCapabilityRegistry();
+    expect(() => reg.assertRequirement('M64', ['sources'])).not.toThrow();
+    expect(refusal(() => reg.assertRequirement('M99', ['threads'])).declaration).toBe('M99');
+    expect(refusal(() => reg.assertRequirement('M99', ['pages:read'])).declaration).toBe('M99');
+  });
+
+  it('the Capability Model = the type\'s subjects + every inEveryType subject + the type\'s switches', () => {
+    const model = hostCapabilityRegistry().modelOf(['sources', 'briefs', 'commands', 'multi-root']);
+    for (const s of ['sources', 'briefs', 'commands', 'multi-root', 'releases', 'skills', 'workflow-runs', 'threads', 'consultations', 'projects', 'remote-runs', 'shadows', 'host']) {
+      expect(model.has(s), s).toBe(true);
+    }
+    expect(model.has('pages')).toBe(false);
+    expect(Object.isFrozen(model)).toBe(true);
   });
 
   it('a project capability set answers whether requirements are met', () => {
@@ -122,11 +232,12 @@ describe('M57 L19 — capability registry (2.1.77)', () => {
 });
 
 /**
- * 2.1.115 — M65 `x2soqpwu`: `code-write` no longer brings the `implementations`
- * root kind. No root kind names the capability, so the agent turn's deny-list
- * of a `code-write` project holds no `.claude4spec/implementations` directory.
+ * 2.1.115 — M65 `x2soqpwu`: brief implementation brings no root kind. 2.2.8:
+ * the capability `code-write` is gone; the subjects `sources` + `commands` +
+ * `briefs` admit it, and `commands` has no root — so the deny-list holds no
+ * `.claude4spec/implementations` directory either way.
  */
-describe('M65 — code-write brings no root kind (2.1.115)', () => {
+describe('M65 — brief implementation brings no root kind', () => {
   let cwd: string;
   const implDir = () => path.join(cwd, '.claude4spec', 'implementations');
   beforeEach(() => {
@@ -136,18 +247,18 @@ describe('M65 — code-write brings no root kind (2.1.115)', () => {
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
-  it('no root kind is gated by code-write: the registry of a code-write project adds no root beyond code-root’s', () => {
-    expect(Object.values(KIND_DECLARATIONS).some((d) => d.capability === 'code-write')).toBe(false);
+  it('no root kind is gated by `commands`: the registry of a project with it adds no root beyond `sources`’', () => {
+    expect(Object.values(KIND_DECLARATIONS).some((d) => d.subject === 'commands')).toBe(false);
     expect(Object.keys(KIND_DECLARATIONS)).not.toContain('implementations');
-    expect(registryList([], projectCapabilitySet(['code-root', 'code-write'])).map((r) => r.id)).toEqual(
-      registryList([], projectCapabilitySet(['code-root'])).map((r) => r.id),
+    expect(registryList([], projectCapabilitySet(['sources', 'commands', 'briefs'])).map((r) => r.id)).toEqual(
+      registryList([], projectCapabilitySet(['sources', 'briefs'])).map((r) => r.id),
     );
   });
 
-  it('with or without code-write the deny-list has no .claude4spec/implementations directory', () => {
+  it('with or without brief implementation the deny-list has no .claude4spec/implementations directory', () => {
     for (const caps of [
-      projectCapabilitySet(['code-root', 'code-write']),
-      projectCapabilitySet(['code-root']),
+      projectCapabilitySet(['sources', 'commands', 'briefs']),
+      projectCapabilitySet(['sources']),
       projectCapabilitySet(['pages', 'entities', 'briefs']),
       undefined,
     ]) {

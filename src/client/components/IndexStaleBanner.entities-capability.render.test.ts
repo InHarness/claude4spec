@@ -44,10 +44,23 @@ function projections(entities: boolean) {
   return status.snapshot();
 }
 
-async function render(el: ReactElement, opts: { entities: boolean }) {
+/**
+ * 2.2.8 (M26 L19 `e6k3f793`): the subjects and switches of the project. The
+ * card and the strip exist only with `pages`; `entities` picks the rows and
+ * the strip's sentence. `pages: false` gives a project without pages (a
+ * Codebase-like set).
+ */
+async function render(el: ReactElement, opts: { entities: boolean; pages?: boolean }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   qc.setQueryData(['index-status'], { projections: projections(opts.entities) });
-  qc.setQueryData(['config'], { capabilities: opts.entities ? ['briefs', 'entities', 'multi-root'] : ['skill-exposure'] });
+  const pages = opts.pages ?? true;
+  qc.setQueryData(['config'], {
+    capabilities: pages
+      ? opts.entities
+        ? ['briefs', 'entities', 'multi-root', 'pages']
+        : ['pages', 'skill-exposure']
+      : ['briefs', 'commands', 'sources'],
+  });
   await act(async () => {
     root.render(createElement(QueryClientProvider, { client: qc }, el));
   });
@@ -85,5 +98,11 @@ describe('index status and failure strip without the capability `entities` (2.1.
     root = createRoot(host);
     await render(createElement(IndexStaleBanner), { entities: true });
     expect(host.querySelector('[data-testid="index-stale-sentence"]')?.textContent).toBe(FAILURE_STRIP_SENTENCE);
+  });
+
+  it('[section:e6k3f793] a project without the subject `pages` has no failure strip, even with every projection globally stale', async () => {
+    await render(createElement(IndexStaleBanner), { entities: false, pages: false });
+    expect(host.querySelector('[data-testid="index-stale-banner"]')).toBeNull();
+    expect(host.textContent).toBe('');
   });
 });

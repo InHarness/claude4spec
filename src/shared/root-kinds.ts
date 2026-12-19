@@ -26,6 +26,19 @@ import {
   PLAN_IMMUTABLE_FRONTMATTER_KEYS,
 } from './entities.js';
 import { hasDotSegment } from './page-files.js';
+import {
+  BRIEFS_SUBJECT,
+  ENTITIES_SUBJECT,
+  MULTI_ROOT_SWITCH,
+  PAGES_SUBJECT,
+  PATCHES_SUBJECT,
+  PLANS_SUBJECT,
+  RELEASES_SUBJECT,
+  SKILLS_SUBJECT,
+  SOURCES_SUBJECT,
+  WORKFLOW_RUNS_SUBJECT,
+  WORKFLOW_SUBJECT,
+} from './subjects.js';
 
 /**
  * Kinds contributed by the modules: M02 (pages), M10 (plans), M21 (briefs), M23
@@ -52,35 +65,38 @@ export const PAGES_KIND = 'pages' as const;
 /**
  * 2.1.169 (M01 `nai0sy86`, `m01rootsval` pt 8) — the kinds a `config.roots[]`
  * entry may carry in its mandatory `kind` field: the dynamic kinds (source
- * „konfiguracja”) — `pages` (M02) and `sources` (M62). Each is admitted by one
- * capability of the project's type: `pages` by `pages`, `sources` by
- * `code-root`. Any other kind, a code-source one included, is refused.
+ * „konfiguracja”) — `pages` (M02) and `sources` (M62). Each is admitted by the
+ * subject of the project's type whose root kind it is (2.2.8: the subject id
+ * equals the kind): `pages` by `pages`, `sources` by `sources`. Any other
+ * kind, a code-source one included, is refused.
  */
 export type UserRootKind = 'pages' | 'sources';
-
-/** The capability admitting each user-root kind (M01 `m01rootsval` pt 8). */
-export const USER_ROOT_KIND_CAPABILITY: Readonly<Record<UserRootKind, string>> = {
-  pages: 'pages',
-  sources: 'code-root',
-};
-
-/** The user-root kinds, in declaration order. */
-export const USER_ROOT_KINDS: readonly UserRootKind[] = Object.keys(USER_ROOT_KIND_CAPABILITY) as UserRootKind[];
 
 export function isUserRootKind(kind: unknown): kind is UserRootKind {
   return typeof kind === 'string' && (USER_ROOT_KINDS as readonly string[]).includes(kind);
 }
 
 /**
- * The user-root kinds a project whose type carries `capabilities` admits;
- * `undefined` (capabilities unknown) admits every user-root kind.
+ * 2.2.8 (L13 `l13slice0` `przedmiot`, M01 `m01rootsval` pt 8) — the subject
+ * whose root a user-root kind is: read from the kind's declaration
+ * ({@link KindDeclaration.subject}), never kept beside it.
  */
-export function admittedUserRootKinds(capabilities: ReadonlySet<string> | undefined): UserRootKind[] {
-  return USER_ROOT_KINDS.filter((k) => capabilities === undefined || capabilities.has(USER_ROOT_KIND_CAPABILITY[k]));
+export function userRootKindSubject(kind: UserRootKind): string {
+  return KIND_DECLARATIONS[kind].subject;
 }
 
-/** The `multi-root` capability (M01 `9t587fj1`) — lifts the one-root-per-kind rule. */
-export const MULTI_ROOT_CAPABILITY_NAME = 'multi-root' as const;
+/**
+ * The user-root kinds a project whose Capability Model is `capabilities`
+ * admits — the root kinds of its subjects with the source „konfiguracja”
+ * (M01 `m01rootsval` pt 8); `undefined` (model unknown) admits every user-root
+ * kind.
+ */
+export function admittedUserRootKinds(capabilities: ReadonlySet<string> | undefined): UserRootKind[] {
+  return USER_ROOT_KINDS.filter((k) => capabilities === undefined || capabilities.has(userRootKindSubject(k)));
+}
+
+/** The `multi-root` switch (M01 `9t587fj1`) — lifts the one-root-per-kind rule. */
+export const MULTI_ROOT_CAPABILITY_NAME = MULTI_ROOT_SWITCH;
 
 /**
  * M01 `kt5gesnm`, `m01rootsval` pt 11 (`roots[]`): without `multi-root` the
@@ -101,33 +117,15 @@ export function multiRootViolation(
     seen.add(r.kind);
   }
   if (extra.length === 0) return null;
-  return `roots[] may carry at most one root of each kind in a project without the "${MULTI_ROOT_CAPABILITY_NAME}" capability (extra: ${extra
+  return `roots[] may carry at most one root of each kind in a project without the "${MULTI_ROOT_CAPABILITY_NAME}" switch (extra: ${extra
     .map((r) => `"${r.id}" (${r.kind})`)
     .join(', ')})`;
 }
 
-/**
- * 2.1.89 — the name of M62's capability (`code-root`), kept in one place: the
- * `sources` kind's gate, the host's capability declaration and the `code-tools`
- * mount condition all read it.
- */
-export const CODE_ROOT_CAPABILITY_NAME = 'code-root' as const;
-
-/**
- * 2.1.103 — the name of M65's capability (`code-write`, `x2soqpwu`): brief
- * implementation with code writes and commits in the code root. Depends on
- * `code-root`. 2.1.115: it brings no root kind.
- */
-export const CODE_WRITE_CAPABILITY_NAME = 'code-write' as const;
-
-/**
- * 2.1.129 — the name of M70's capability (`workflow`, `oo6ingwv`): the
- * `workflow` kind with its root, the workflow description operations with the
- * `workflow-description-tools` server and `/api/workflow-description`. The
- * `workflow` kind's gate, the host's capability declaration and the module's
- * `Moduł wymaga` all read it.
- */
-export const WORKFLOW_CAPABILITY_NAME = 'workflow' as const;
+// 2.2.8 (brief §1.1): the former capability names `code-root`, `code-write`
+// and `workflow` are gone from here. The subject ids (`sources`, `workflow`,
+// …) live in `./subjects.ts`; `code-write` is replaced by the subjects
+// `sources` + `commands` + `briefs`.
 
 /**
  * 2.1.129 (M70 `bl2pozns`) — the name of the one file of the `workflow` kind's
@@ -271,12 +269,23 @@ export interface KindDeclaration {
    */
   name?: string;
   /**
-   * 2.1.89 — the capability of the project type without which the kind and its
-   * root do not exist (M62 `61fgtw04`: `code-root` brings the `sources` kind
-   * with its root). A kind with a capability is outside {@link SYSTEM_ROOTS};
-   * its root enters the registry only through {@link codeRootsFor}.
+   * 2.2.8 (L13 `l13slice0` `przedmiot`, brief §1.3) — MANDATORY: the id of the
+   * subject of the subject registry (L24) whose root this kind is. The subject
+   * entry has a root and points back at this declaration; one kind belongs to
+   * exactly one subject (for a subject with a root its id equals the kind).
+   * The root registry refuses a declaration without it, with an id outside the
+   * subject registry, or naming a subject another kind already names
+   * (`assertRootKindSubjects`, `server/roots/kind-subjects.ts`).
    */
-  capability?: string;
+  subject: string;
+  /**
+   * 2.2.8 — for a `code` kind: its root exists only in a project whose
+   * Capability Model holds {@link KindDeclaration.subject} (M70: without the
+   * subject `workflow` the `workflow` kind and root disappear). Such a kind is
+   * outside {@link SYSTEM_ROOTS}; its root enters the registry only through
+   * {@link codeRootsFor}. Omitted: the root is in every project.
+   */
+  onlyWithSubject?: true;
   /**
    * 2.1.89 (M02 `l13model0`, L13 `wykluczenia`) — path patterns relative to
    * `dir` excluded from the namespace of the kind's roots; `.gitignore` adds the
@@ -370,6 +379,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
   // M02
   pages: {
     kind: 'pages',
+    subject: PAGES_SUBJECT,
     source: 'config',
     sidebar: 'accordion',
     fileMap: [
@@ -390,6 +400,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
   // M10
   plans: {
     kind: 'plans',
+    subject: PLANS_SUBJECT,
     source: 'code',
     sidebar: 'hidden',
     fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: PLAN_HEADER }],
@@ -405,6 +416,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
   // Codebase project (M61).
   briefs: {
     kind: 'briefs',
+    subject: BRIEFS_SUBJECT,
     source: 'code',
     sidebar: 'hidden',
     fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: BRIEF_HEADER }],
@@ -417,6 +429,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
   // mutable `applied`), track `file_version`. No anchors, no section index.
   patches: {
     kind: 'patches',
+    subject: PATCHES_SUBJECT,
     source: 'code',
     sidebar: 'hidden',
     fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: PATCH_HEADER }],
@@ -431,6 +444,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
   // (a separate mechanism over this root, M19).
   entities: {
     kind: 'entities',
+    subject: ENTITIES_SUBJECT,
     source: 'code',
     sidebar: 'hidden',
     fileMap: [
@@ -449,6 +463,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
   // always adds it to its pathspecs beside the release-flag roots (m17reldiff).
   releases: {
     kind: 'releases',
+    subject: RELEASES_SUBJECT,
     source: 'code',
     sidebar: 'hidden',
     fileMap: [{ pattern: '*.json', format: 'json', track: 'none' }],
@@ -464,6 +479,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
   // section index; `references` puts the root in the reference graph.
   skills: {
     kind: 'skills',
+    subject: SKILLS_SUBJECT,
     source: 'code',
     sidebar: SKILLS_SIDEBAR_REDUCER,
     fileMap: [
@@ -478,7 +494,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
   // M62 (fxwttx2v) — 2.1.169: a kind with the source „konfiguracja” — N user
   // roots, the `config.roots[]` entries with `kind: sources` (`id`, `name`,
   // `dir`, `kind`); no reserved id, no fixed dir (`.` is admissible). The kind
-  // is admitted by the `code-root` capability (`USER_ROOT_KIND_CAPABILITY`).
+  // is admitted by its subject `sources` (`userRootKindSubject`).
   // One accordion per root, labelled with the entry's `name`. Images are raw (the raw preview), everything else is text (the
   // code preview); both on the version track `HEAD` (2.1.121). Flags: `release`
   // tak (2.1.121 — the code files are content of the project's releases and of
@@ -489,6 +505,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
   // implementor adds the base one.
   sources: {
     kind: 'sources',
+    subject: SOURCES_SUBJECT,
     source: 'config',
     sidebar: 'accordion',
     fileMap: [
@@ -513,6 +530,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
   // No reactions; the implementor adds the base one.
   'workflow-runs': {
     kind: 'workflow-runs',
+    subject: WORKFLOW_RUNS_SUBJECT,
     source: 'code',
     name: 'Workflow runs',
     sidebar: 'hidden',
@@ -535,13 +553,24 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     kind: 'workflow',
     source: 'code',
     name: 'Workflow',
-    capability: WORKFLOW_CAPABILITY_NAME,
+    subject: WORKFLOW_SUBJECT,
+    onlyWithSubject: true,
     sidebar: 'hidden',
     fileMap: [{ pattern: WORKFLOW_DESCRIPTION_FILE, format: 'json', track: 'HEAD' }],
     flags: { release: true, references: false, agentDirectFs: false, zapis: true },
     reactions: [],
   },
 };
+
+/**
+ * The user-root kinds, in declaration order — every declaration with
+ * `source: 'config'` (2.2.8: derived from the declarations, never kept beside
+ * them). The {@link UserRootKind} type names the same set; a test
+ * (`root-kinds.test.ts`) keeps the two in step.
+ */
+export const USER_ROOT_KINDS: readonly UserRootKind[] = (Object.keys(KIND_DECLARATIONS) as RootKind[]).filter(
+  (kind): kind is UserRootKind => KIND_DECLARATIONS[kind].source === 'config',
+);
 
 /**
  * 2.1.129 (M70 `glixc8kp`, No-hardcode assert) — the name of the workflow
@@ -555,7 +584,7 @@ export function workflowDescriptionFileName(): string {
 /**
  * Every kind whose single root is registered in code — every declaration with
  * `source: 'code'`, in the order the kinds are declared (registration order),
- * the capability-gated ones included.
+ * the subject-gated ones ({@link KindDeclaration.onlyWithSubject}) included.
  */
 export const CODE_ROOT_KINDS: readonly SystemRootKind[] = (Object.keys(KIND_DECLARATIONS) as RootKind[]).filter(
   (kind): kind is SystemRootKind => KIND_DECLARATIONS[kind].source === 'code',
@@ -563,13 +592,13 @@ export const CODE_ROOT_KINDS: readonly SystemRootKind[] = (Object.keys(KIND_DECL
 
 /**
  * The kinds whose single root is registered in code in EVERY project — the
- * `code` kinds that need no capability (2.1.89: all but `sources`; M66's
+ * `code` kinds not gated by their subject (2.2.8: all but `workflow`; M66's
  * `workflow-runs` is one of them). Derived, so
  * a module adding such a kind adds its root, its reserved id and its fixed
  * directory in one place.
  */
 export const SYSTEM_ROOT_KINDS: readonly SystemRootKind[] = CODE_ROOT_KINDS.filter(
-  (kind) => KIND_DECLARATIONS[kind].capability === undefined,
+  (kind) => KIND_DECLARATIONS[kind].onlyWithSubject !== true,
 );
 
 /**
@@ -590,19 +619,19 @@ function codeRootOf(kind: SystemRootKind): RegistryRoot {
   };
 }
 
-/** The system roots — one per kind with source `code` and no capability, `id = kind`, `name` = the kind capitalised. */
+/** The system roots — one per kind with source `code` not gated by its subject, `id = kind`, `name` = the kind capitalised. */
 export const SYSTEM_ROOTS: readonly RegistryRoot[] = SYSTEM_ROOT_KINDS.map(codeRootOf);
 
 /**
- * 2.1.89 — the code-source roots of a project whose type carries
- * `capabilities`: the {@link SYSTEM_ROOTS} plus the root of every kind whose
- * `capability` is in the set (M62 `61fgtw04`: `code-root` → `sources`), in
+ * The code-source roots of a project whose Capability Model is
+ * `capabilities`: the {@link SYSTEM_ROOTS} plus the root of every
+ * subject-gated kind whose `subject` is in the model (M70: `workflow`), in
  * registration order.
  */
 export function codeRootsFor(capabilities: ReadonlySet<string> | undefined): RegistryRoot[] {
   return CODE_ROOT_KINDS.filter((kind) => {
-    const cap = KIND_DECLARATIONS[kind].capability;
-    return cap === undefined || (capabilities?.has(cap) ?? false);
+    const decl = KIND_DECLARATIONS[kind];
+    return decl.onlyWithSubject !== true || (capabilities?.has(decl.subject) ?? false);
   }).map(codeRootOf);
 }
 

@@ -264,32 +264,19 @@ describe('the workflow thread settles when the run leaves running (M66 wkck84tf,
   const settledAt = (threadId: string) =>
     (db.prepare(`SELECT last_settled_at FROM chat_thread WHERE id = ?`).get(threadId) as { last_settled_at: string | null }).last_settled_at;
 
-  it('[ac:ac-watek-przebiegu-workflow-wystartowane] founding the workflow thread announces created in the project room', async () => {
-    const started = await startWorkflowRun(project(), { kind: 'new', workflowProject: 'demo-flow', input: INPUT }, deps());
-    expect(announced[0]).toEqual({ threadId: started.threadId, change: 'created' });
-    await started.run;
-  });
-
-  it('[ac:ac-przejscie-przebiegu-workflow-w-stan-w] a run going waiting leaves its thread row with hasUnread: true and announces turn-settled', async () => {
+  it('[section:64bwom2r] a run going waiting settles its thread: last_settled_at = now, updated_at bumped, no message, one turn-settled announced; the thread stays off the thread list', async () => {
     const started = await startWorkflowRun(project(), { kind: 'new', workflowProject: 'demo-flow', input: INPUT }, { ...deps(), runTurn: askingTurn });
     await expect(started.run).resolves.toMatchObject({ state: 'waiting' });
     expect(settledAt(started.threadId)).toBe(CLOCK.toISOString());
-    const row = chat.listThreads().find((t) => t.id === started.threadId);
-    expect(row).toMatchObject({ kind: 'workflow', hasUnread: true, isLive: false });
+    expect(chat.getThreadMeta(started.threadId)!.updatedAt).toBe('2099-01-01 00:00:00');
+    expect(chat.getMessages(started.threadId)).toHaveLength(0);
+    // Unread state (M05 `7jn1p21d`): settled and never read.
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_thread_read WHERE thread_id = ?`).get(started.threadId)).toEqual({ n: 0 });
     const changes = announced.filter((a) => a.threadId === started.threadId).map((a) => a.change);
-    expect(changes[0]).toBe('created');
     expect(changes.at(-1)).toBe('turn-settled');
     expect(changes.filter((c) => c === 'turn-settled')).toHaveLength(1);
-  });
-
-  it('[ac:ac-przejscie-przebiegu-workflow-w-stan-w-2] a run going waiting moves its thread to the top of the thread list', async () => {
-    const other = chat.createThread('later conversation', { contextType: 'chat' });
-    db.prepare(`UPDATE chat_thread SET updated_at = '2098-01-01 00:00:00' WHERE id = ?`).run(other.id);
-    const started = await startWorkflowRun(project(), { kind: 'new', workflowProject: 'demo-flow', input: INPUT }, { ...deps(), runTurn: askingTurn });
-    // Founded with the store's `now`, the workflow thread sorts below `other` until it settles.
-    expect(chat.getThreadMeta(started.threadId)!.updatedAt < '2098').toBe(true);
-    await started.run;
-    expect(chat.listThreads().map((t) => t.id)).toEqual([started.threadId, other.id]);
+    // M05 (`vxt6l2bs`): `GET /api/threads` carries only agent threads.
+    expect(chat.listThreads(100, 0).map((t) => t.id)).not.toContain(started.threadId);
   });
 
   it('a run going interrupted settles its thread too', async () => {

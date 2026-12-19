@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { listProjects } from './list-projects.js';
+import { listProjects, withTurnCells } from './list-projects.js';
 import type { WorkspaceRecord } from './types.js';
 
 const dirs: string[] = [];
@@ -71,5 +71,27 @@ describe('list_projects (M31)', () => {
 
   it('an empty workspace is an empty list, not an error', () => {
     expect(listProjects(workspace([])).projects).toEqual([]);
+  });
+});
+
+describe('list_projects — the turn\'s cells (M31 `2y6f9py8`, brief §5.3)', () => {
+  const ws = () => workspace([
+    { id: 'me', cwd: projectDir(JSON.stringify({ name: 'Me' })) },
+    { id: 'billing', cwd: projectDir(JSON.stringify({ name: 'Billing' })) },
+    { id: 'legacy', cwd: projectDir(JSON.stringify({ name: 'Legacy' })) },
+  ]);
+
+  it('[section:2y6f9py8] the internal rendering returns the whole workspace, every project with `cells`; `[]` means no connection', () => {
+    const cells: Record<string, string[]> = { me: ['pages:read'], billing: ['pages:read', 'consultations:dispatch'] };
+    const result = withTurnCells(listProjects(ws()), (id) => cells[id] ?? []);
+    expect(result.projects).toEqual([
+      { id: 'me', name: 'Me', cells: ['pages:read'] },
+      { id: 'billing', name: 'Billing', cells: ['pages:read', 'consultations:dispatch'] },
+      { id: 'legacy', name: 'Legacy', cells: [] },
+    ]);
+  });
+
+  it('[section:m31l4001] the rendering without a turn (REST, external MCP) carries no `cells` field', () => {
+    for (const p of listProjects(ws()).projects) expect(p).not.toHaveProperty('cells');
   });
 });

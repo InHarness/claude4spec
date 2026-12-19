@@ -50,7 +50,8 @@ import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../s
 import type { ReleaseService } from '../services/release.js';
 import { DomainError } from '../services/tags.js';
 import type { ImplementationCheck } from '../../shared/implementations.js';
-import { codeRootsFor, workflowDescriptionFileName, WORKFLOW_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+import { codeRootsFor, workflowDescriptionFileName } from '../../shared/root-kinds.js';
+import { WORKFLOW_SUBJECT as WORKFLOW_CAPABILITY_NAME } from '../../shared/subjects.js';
 import { STEP_CLOSE, STEP_WAITING, TRAILER_DONE, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile, type WorkflowStepPin } from '../../shared/workflow-runs.js';
 import { importWorkflowTemplate } from '../workflow-templates/workflow-templates.js';
 import type { CheckRunResult, RunCheckOptions } from '../workflows/check-runner.js';

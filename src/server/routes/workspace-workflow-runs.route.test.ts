@@ -583,3 +583,87 @@ describe('GET /api/workspace/workflow-runs', () => {
     expect(res.body.error.code).toBe('INVALID_ARGS');
   });
 });
+
+/**
+ * 2.2.8 — dto `workflow-run-row`: `createdAt` is the sort key across both
+ * sources, the optional `finishedAt` comes from each source, and a row cut off
+ * from one source by the window comes back in the next window.
+ */
+describe('GET /api/workspace/workflow-runs — createdAt and finishedAt (2.2.8)', () => {
+  const FINISHED = { summary: '', decisions: [], conflicts: [], commits: [], runState: 'done' };
+
+  it('[entity:workflow-run-row] sorts local runs and Remote Runs by createdAt, whatever the order of the ids', async () => {
+    // Local ids sort against the times; the order is the times'.
+    run(appRoot, 'l-z', 1);
+    run(apiRoot, 'l-a', 4);
+    remote = [remoteRun(RUN_C, 2), remoteRun(RUN_A, 3), remoteRun(RUN_B, 5)];
+    const rows = await list();
+    expect(rows.map((r) => r.createdAt)).toEqual([iso(5), iso(4), iso(3), iso(2), iso(1)]);
+    expect(rows.map((r) => r.id)).toEqual([RUN_B, 'l-a', RUN_A, RUN_C, 'l-z']);
+  });
+
+  it('[entity:workflow-run-row] a local run carries `finishedAt` from its file only when done', async () => {
+    run(appRoot, 'l-done', 1, { done: true, endReason: 'finished', finishedAt: iso(9) });
+    run(appRoot, 'l-done-old', 2, { done: true, endReason: 'finished' });
+    run(appRoot, 'l-waiting', 3, { waiting: { at: 'work', since: iso(4), reason: 'question', question: 'Which?' } });
+    run(apiRoot, 'l-open', 4);
+    const rows = await list();
+    expect(rows.find((r) => r.id === 'l-done')).toMatchObject({ state: 'done', createdAt: iso(1), finishedAt: iso(9) });
+    // A file from before the field: no `finishedAt`, and still a row.
+    expect(rows.find((r) => r.id === 'l-done-old')).not.toHaveProperty('finishedAt');
+    expect(rows.find((r) => r.id === 'l-waiting')).not.toHaveProperty('finishedAt');
+    expect(rows.find((r) => r.id === 'l-open')).not.toHaveProperty('finishedAt');
+  });
+
+  it('[entity:workflow-run-row] a Remote Run carries `finishedAt` from its remote-run-row, and none without it', async () => {
+    remote = [
+      remoteRun(RUN_A, 1, { state: 'finished', outcome: 'done', handoff: FINISHED, finishedAt: iso(7) }),
+      remoteRun(RUN_B, 2),
+    ];
+    const rows = await list();
+    expect(rows.find((r) => r.id === RUN_A)).toMatchObject({ createdAt: iso(1), finishedAt: iso(7), state: 'done' });
+    expect(rows.find((r) => r.id === RUN_B)).not.toHaveProperty('finishedAt');
+  });
+
+  it('[entity:workflow-run-row] a row with `readError` has no `finishedAt`', async () => {
+    const unread: RemoteRunRow = { ...remoteRun(RUN_A, 1, { finishedAt: iso(8) }), readError: { code: 'RUN_HOST_UNREACHABLE', message: 'unreachable' } };
+    delete unread.state;
+    remote = [unread];
+    const [row] = await list();
+    expect(row.readError).toBeDefined();
+    expect(row).not.toHaveProperty('finishedAt');
+    expect(row).not.toHaveProperty('state');
+    expect(row.createdAt).toBe(iso(1));
+  });
+
+  it('[entity:workflow-run-row] loses no row and repeats none between windows, both sources interleaved', async () => {
+    const remoteId = (n: number) => `01jrun${'0'.repeat(18)}${String(n).padStart(2, '0')}`;
+    const expected: string[] = [];
+    for (let minute = 1; minute <= 12; minute++) {
+      if (minute % 3 === 0) {
+        remote.push(remoteRun(remoteId(minute), minute));
+        expected.push(remoteId(minute));
+      } else {
+        const id = `l-${String(minute).padStart(2, '0')}`;
+        run(minute % 2 === 0 ? appRoot : apiRoot, id, minute);
+        expected.push(id);
+      }
+    }
+    expected.reverse();
+
+    const seen: WorkflowRunRow[] = [];
+    for (let guard = 0; guard < 20; guard++) {
+      // The client's cursors: the oldest loaded row of each source.
+      const query: Record<string, string> = { limit: '4' };
+      const lastLocal = seen.filter((r) => r.where.kind === 'local').at(-1);
+      const lastRemote = seen.filter((r) => r.where.kind === 'remote').at(-1);
+      if (lastLocal) query.beforeLocal = localCursorOf(lastLocal);
+      if (lastRemote) query.beforeRun = lastRemote.id;
+      const window = await list(query);
+      seen.push(...window);
+      if (window.length < 4) break;
+    }
+    expect(seen.map((r) => r.id)).toEqual(expected);
+    expect(new Set(seen.map((r) => r.id)).size).toBe(seen.length);
+  });
+});

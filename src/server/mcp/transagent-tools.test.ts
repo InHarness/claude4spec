@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { buildTransagentToolsServer, transagentToolsMountCondition } from './transagent-tools.js';
+import { buildTransagentToolsServer } from './transagent-tools.js';
+import { turnOperationPresent } from '../services/turn-mcp-servers.js';
 import { ResumeConfigLockedError, TransagentDispatcher } from '../services/transagent-dispatcher.js';
 import type { AgentTurnDeps, AgentTurnInput } from '../routes/agent-turn.js';
 import { runMigrations } from '../db/migrate.js';
@@ -338,7 +339,8 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     const required = Object.keys(shape).filter((k) => !shape[k]!.isOptional()).sort();
     // 2.1.193 (M46 `qq84x14h`): `contextType` is optional — omitted means the default value.
     expect(required).toEqual(['message']);
-    // 2.1.193: `project` only with `cross-project-transagent`.
+    // 2.1.193: `project` only when the project may delegate to others (2.2.8: the capability
+    // `cross-project-transagent` is gone; the turn passes `crossProjectTransagent`).
     const withProject = buildTransagentToolsServer({
       parentThreadId: 'parent_1',
       dispatcher: {} as unknown as TransagentDispatcher,
@@ -356,25 +358,21 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     expect(res.isError).toBeFalsy();
     expect(JSON.parse(res.content[0]!.text)).toEqual({ threadId: 'c', summary: 's' });
 
-    // Logic: "tool only top-level, in a value with transagent-tools" — the registry
-    // mounts the server for `chat` only; `patch` lost it in 2.1.18, `code_reader`
-    // in 2.1.151 (M62 `m62ctxreg`: the light value of workflow nodes), `pages_reader` (formerly `ask`) never had it.
-    expect(CONTEXT_TYPE_REGISTRY.chat.servers).toContain('transagent-tools');
+    // 2.2.8 (M46 `exchr4q9`): `runTransagent` is in a turn whose row has the cell
+    // `threads:dispatch` — `chat` only; the delegated-thread and workflow
+    // sub-thread modifiers subtract it (the depth guard).
+    registerCoreOperations();
+    expect(CONTEXT_TYPE_REGISTRY.chat.cells.self).toContain('threads:dispatch');
     expect(PROFILES.code_reader.operationClasses.has('transagent')).toBe(false);
     expect(PROFILES.code_reader.transagentTools).toBe(false);
+    expect(turnOperationPresent(CONTEXT_TYPE_REGISTRY.chat, { parentThreadId: null }, 'spawn_child_turn')).toBe(true);
+    expect(turnOperationPresent(CONTEXT_TYPE_REGISTRY.chat, { parentThreadId: null, delegatedBy: 'ws/p/t' }, 'spawn_child_turn')).toBe(false);
+    expect(
+      turnOperationPresent(CONTEXT_TYPE_REGISTRY.chat, { parentThreadId: 'parent_1', workflowStep: true }, 'spawn_child_turn'),
+    ).toBe(false);
     for (const ct of ['patch', 'codebase_chat', 'pages_reader', 'code_reader', 'brief_implementation'] as const) {
-      expect(CONTEXT_TYPE_REGISTRY[ct].servers, ct).not.toContain('transagent-tools');
+      expect(turnOperationPresent(CONTEXT_TYPE_REGISTRY[ct], { parentThreadId: null }, 'spawn_child_turn'), ct).toBe(false);
     }
-    // 2.1.88 logic: "only top-level, in a value whose row names transagent-tools;
-    // never in a child thread" — the second half is the server's own condition.
-    expect(transagentToolsMountCondition({ parentThreadId: null })).toBe(true);
-    expect(transagentToolsMountCondition({ parentThreadId: 'parent_1' })).toBe(false);
-    // 2.1.121 (M46 `tu1lzvra` removed): the module requires no capability, so the
-    // condition reads none; 2.1.151 (`exchr4q9`): in a Codebase project no row names
-    // the server, so it is mounted on no turn there all the same.
-    const codebase = new Set(['code-root', 'code-write', 'briefs']);
-    expect(transagentToolsMountCondition({ parentThreadId: null, capabilities: codebase })).toBe(true);
-    expect(transagentToolsMountCondition({ parentThreadId: 'parent_1', capabilities: codebase })).toBe(false);
     // Refusal: a contextType outside the set is stopped by the input schema.
     expect(() => (t!.inputSchema as Record<string, { parse(v: unknown): unknown }>).contextType!.parse('pages_reader')).toThrow();
     expect(() => (t!.inputSchema as Record<string, { parse(v: unknown): unknown }>).contextType!.parse('brief')).toThrow();
@@ -571,7 +569,9 @@ describe('runTransagent — one banka in flight at a time, a series in one turn 
         'RESUME_CONFIG_LOCKED',
       ]),
     );
-    expect(row.errorCodes).toEqual(expect.arrayContaining(['PLAN_MODE_UNAVAILABLE', 'PROJECT_DELEGATION_DENIED']));
+    expect(row.errorCodes).toEqual(expect.arrayContaining(['PLAN_MODE_UNAVAILABLE', 'PLAN_MODE_DELEGATION_DENIED']));
+    // 2.2.8 (brief §4.4): the record no longer lists PROJECT_DELEGATION_DENIED.
+    expect(row.errorCodes).not.toContain('PROJECT_DELEGATION_DENIED');
     // Multiplicity: at most one in flight; sequential calls in one turn allowed.
     expect(row.summary).toMatch(/At most one delegation in flight at a time; sequential calls in one turn are allowed/);
 

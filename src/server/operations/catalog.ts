@@ -91,7 +91,8 @@
  */
 
 import type { ZodRawShape } from 'zod';
-import { rulesProblem, type RuleCitation } from './rules.js';
+import type { SubjectId } from '../../shared/subjects.js';
+import { companionProblem, rulesProblem, type RuleCitation } from './rules.js';
 
 /** The four rendering channels. A declaration must answer for all of them. */
 export type ChannelName = 'internal' | 'cli' | 'mcp' | 'rest';
@@ -167,44 +168,34 @@ export type OperationMediation = 'direct' | 'agent-mediated' | 'human-mediated';
 export type SideEffect = 'none' | 'file' | 'db' | 'ui-notify';
 
 /**
- * What the operation is ABOUT — the axis a context profile filters on.
- * See `profiles.ts`: a profile admits a set of these, and an operation whose
- * class is not admitted never reaches `tools/list`.
+ * 2.2.8 (M43 `l3route0`, L3 `g8adono9`) — the record's `dzialanie`:
+ * - `read` — changes nothing; its effects are `none` or a DB write marked as a
+ *   derived index (`db`) only, which {@link OperationCatalog.register} enforces;
+ * - `write` — changes the subject;
+ * - `dispatch` — starts or steers work another agent or engine performs; the
+ *   performer does the writing.
  *
- * 2.1.198 (M43 `l3route0`, L3 `g8adono9`): the class is the record's `klasa`
- * field, and the host catalog knows seven classes — `turn` is split into
- * `transagent` (agent turns and threads) and `runs` (Remote Runs, ordering and
- * stopping a workflow run; reads of a workflow run are `read`). `plan`,
- * `brief`, `transagent`, `runs` and `peer` are given by the host catalog only,
- * to its own operations; a plugin declares only `read` or `write`.
+ * The pair `przedmiot:dzialanie` is the operation's single cell for every
+ * channel, and a turn picks the operation's membership by it. It replaces the
+ * record's former `klasa` (`read`, `write`, `plan`, `brief`, `transagent`,
+ * `runs`, `peer`), which the record no longer carries; until the turn gating
+ * moves to cells, `profiles.ts` derives the old class from the cell
+ * (`operationClassOf`).
  */
-export type OperationClass =
-  /** Writes nothing: its effects change neither the specification content nor the project content. */
-  | 'read'
-  /**
-   * Writes the specification content (entities, pages, sections, tags) or the
-   * project content (2.1.134, M43 `l3route0`: e.g. the code writes of M65) and
-   * belongs to none of the classes below. 2.2.10 (spec-operation
-   * `submit-result`, cell `workflow-runs:write`): it also covers a node
-   * instance's result, which the run's loop writes into the run file — the
-   * catalog spells no subject:action cells, so the record's action picks the
-   * class.
-   */
-  | 'write'
-  /** Plan artifacts. */
-  | 'plan'
-  /** Brief and patch artifacts. */
-  | 'brief'
-  /** Agent turns and threads — running, spawning, aborting; creating, deleting, listing threads. */
-  | 'transagent'
-  /**
-   * Remote Runs, and ordering and stopping a workflow run (M43 `l3route0`). The
-   * reads of a workflow run are `read`. Like `brief`, the class picks profile
-   * membership for one kind of operation, not whether it writes.
-   */
-  | 'runs'
-  /** Cross-spec peer consultation. */
-  | 'peer';
+export type OperationAction = 'read' | 'write' | 'dispatch';
+
+/**
+ * 2.2.8 (L3 `g8adono9`, M43 `l3route0`) — one element of the record's `cele`:
+ * for a parameter that points at a project, the cell the access evaluation
+ * checks in that project. A target parameter is never a root id, an artifact
+ * path, a host or a filter.
+ */
+export interface OperationTarget {
+  readonly dzialanie: OperationAction;
+  /** The parameter naming the target project (`project`, `specProject`, `origin.spec`, …). */
+  readonly parametr: string;
+  readonly przedmiot: SubjectId;
+}
 
 /** The verb vocabulary for names coined from 0.2.13 on. Not retroactive. */
 export const CLOSED_VERBS = [
@@ -226,15 +217,33 @@ export interface OperationDeclaration {
   readonly scope: OperationScope;
   readonly mediation: OperationMediation;
   /**
-   * The record's `klasa` (L3 `g8adono9`) — one for every channel; the profile
-   * gate picks the operation's membership by it.
+   * 2.2.8 — the record's `przedmiot` (L3 `g8adono9`): the subject id the
+   * operation addresses, from the subject registry (`shared/subjects.ts`). An
+   * effect in another subject of the same project does not change it.
    *
-   * 2.1.198: OPTIONAL, as the field is in the record's type schema. A row
-   * without it is accepted by `register()`, reported by {@link auditCatalog}
-   * as `missing-klasa`, and treated by the profile gate as a host tool without
-   * a record (M44 `3f5ej79s`): no effective class, let through.
+   * OPTIONAL, as the field is in the record's type schema: a host row without
+   * it is accepted by `register()` and reported by {@link auditCatalog} as
+   * `missing-przedmiot`.
    */
-  readonly opClass?: OperationClass;
+  readonly przedmiot?: SubjectId;
+  /**
+   * 2.2.8 — the record's `dzialanie` ({@link OperationAction}). OPTIONAL like
+   * `przedmiot`: a host row without it is reported as `missing-dzialanie`, and
+   * the profile gate treats such a host tool as one without a cell.
+   */
+  readonly dzialanie?: OperationAction;
+  /**
+   * 2.2.8 — the record's `cele`: one element per project-pointing parameter,
+   * `[]` when the operation acts only on its own project.
+   */
+  readonly cele: readonly OperationTarget[];
+  /**
+   * 2.2.8 — the record's `towarzyszy` (M43 `1bym2p10`, rule
+   * `companion-operation`): the name of the dispatching operation this read or
+   * list serves, or `null`. A non-null value names a registered operation with
+   * `dzialanie: 'dispatch'`, which {@link auditCatalog} checks.
+   */
+  readonly towarzyszy: string | null;
   /**
    * Zod RAW SHAPE, not `z.object(...)` — the third argument of
    * `mcpTool(name, description, zodShape, handler)`. Keeping the raw shape is
@@ -366,13 +375,34 @@ export class OperationCatalog {
      * The same class of check as the channel cells above, on the same grounds:
      * a write that does not say how its content is described is a row a reader
      * cannot answer a question from. Keyed on the `'file'` side effect rather
-     * than on `opClass`, because that is what "writes content somewhere" means
+     * than on `dzialanie`, because that is what "writes content somewhere" means
      * here and it needs no second list to be kept in sync with this one.
      */
     if (op.sideEffects.includes('file') && op.contentInput === undefined) {
       throw new OperationCatalogError(
         `operation '${op.name}' writes a file but does not declare 'contentInput' — say 'literal', 'diff', 'literal+diff' or 'n/a'`,
       );
+    }
+    /**
+     * 2.2.8 (L3 `g8adono9`, M43 `l3route0`) — the read-effect rule: `read`
+     * admits the effect `none`, or a DB write marked as a derived index (`db`,
+     * L3 `mzk6gtao`); any other effect beside `read` is a record error.
+     */
+    if (op.dzialanie === 'read') {
+      const foreign = op.sideEffects.filter((e) => e !== 'none' && e !== 'db');
+      if (foreign.length > 0) {
+        throw new OperationCatalogError(
+          `operation '${op.name}' has dzialanie 'read' but declares ${foreign.map((e) => `'${e}'`).join(', ')} — a read admits only 'none' or a derived-index 'db'`,
+        );
+      }
+    }
+    for (const target of op.cele) {
+      if (target.parametr.trim().length === 0) {
+        throw new OperationCatalogError(`operation '${op.name}' has a 'cele' element without 'parametr'`);
+      }
+    }
+    if (op.towarzyszy !== null && op.towarzyszy === op.name) {
+      throw new OperationCatalogError(`operation '${op.name}' names itself in 'towarzyszy'`);
     }
     if (op.rules !== undefined) {
       const problem = rulesProblem(op.rules);
@@ -423,28 +453,39 @@ export class OperationCatalog {
 }
 
 /**
- * 2.1.198 (L3 `g8adono9`) — a finding of the catalog audit. The record's type
- * schema leaves `klasa` optional, but a row without it is a specification gap:
- * the series of record writes does not end without findings while the class is
- * missing. `missing-klasa` is the only code the host catalog audits here; the
- * other record codes (`direct-without-tool`, `dangling-via`, …) are checked by
- * `audit_spec_operations` on the records themselves.
+ * 2.2.8 (L3 `g8adono9`) — a finding of the catalog audit. The record's type
+ * schema leaves `przedmiot` and `dzialanie` optional, but a host row without
+ * them is a specification gap: the series of record writes does not end
+ * without findings while either is missing. `companion-not-dispatch` is the
+ * `companion-operation` rule (M43 `1bym2p10`): a non-null `towarzyszy` names a
+ * registered operation whose `dzialanie` is `dispatch`. The other record codes
+ * (`direct-without-tool`, `dangling-via`, …) are checked by
+ * `audit_spec_operations` on the records themselves. (The former
+ * `missing-klasa` is gone with the record's `klasa`.)
  */
 export interface CatalogAuditFinding {
-  readonly code: 'missing-klasa';
+  readonly code: 'missing-przedmiot' | 'missing-dzialanie' | 'companion-not-dispatch';
   readonly operation: string;
+  /** For `companion-not-dispatch`: why the named operation does not qualify. */
+  readonly detail?: string;
 }
 
 /**
  * Audit the catalog's rows for the gaps the type schema lets through. A row a
- * plugin contributed is not audited for `klasa`: the gate never reads its class
- * (a plugin tool takes its class from its own `operationClass` declaration).
+ * plugin contributed is not audited for `przedmiot` / `dzialanie`: a plugin
+ * operation declares its action itself (its tool's `operationClass`), and its
+ * subject is the entities. The companion check holds for every row, because
+ * the order of registration lets a row name a dispatcher registered after it.
  */
 export function auditCatalog(catalog: OperationCatalog): CatalogAuditFinding[] {
   const findings: CatalogAuditFinding[] = [];
   for (const op of catalog.list()) {
-    if (op.contributedBy === 'plugin') continue;
-    if (op.opClass === undefined) findings.push({ code: 'missing-klasa', operation: op.name });
+    if (op.contributedBy !== 'plugin') {
+      if (op.przedmiot === undefined) findings.push({ code: 'missing-przedmiot', operation: op.name });
+      if (op.dzialanie === undefined) findings.push({ code: 'missing-dzialanie', operation: op.name });
+    }
+    const companion = companionProblem(op.towarzyszy, (name) => catalog.get(name));
+    if (companion) findings.push({ code: 'companion-not-dispatch', operation: op.name, detail: companion });
   }
   return findings;
 }

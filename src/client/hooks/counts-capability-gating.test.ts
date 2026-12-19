@@ -76,8 +76,8 @@ async function render() {
 const countsRoutes = () => fx.requests.filter((u) => u.endsWith('/counts')).sort();
 
 describe('counts hooks — capability gating', () => {
-  it('a codebase project (`code-root` only) queries none of the counts routes', async () => {
-    fx.capabilities = ['code-root'];
+  it('a codebase project (the subject `sources` only) queries none of the counts routes', async () => {
+    fx.capabilities = ['sources'];
     await render();
     expect(countsRoutes()).toEqual([]);
   });

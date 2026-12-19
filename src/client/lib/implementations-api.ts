@@ -1,4 +1,4 @@
-import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+import { admitsBriefImplementation } from '../../shared/subjects.js';
 
 /**
  * 2.1.103 — M65 (Brief Implementation), UI. 2.1.115: the module's own router
@@ -10,10 +10,10 @@ import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
  */
 
 /**
- * Whether the project has M65's capability `code-write`. Unlike the older
- * capabilities, an absent list is NOT taken as present: without `code-write`
- * the `Implement` action must not appear on a guess.
+ * Whether the project has every subject M65 requires (`kku0ujzx`): `sources`,
+ * `commands` and `briefs`. An absent list is NOT taken as present: the
+ * `Implement` action must not appear on a guess.
  */
-export function hasCodeWriteCapability(capabilities: readonly string[] | null | undefined): boolean {
-  return !!capabilities && capabilities.includes(CODE_WRITE_CAPABILITY_NAME);
+export function hasBriefImplementationSubjects(capabilities: readonly string[] | null | undefined): boolean {
+  return admitsBriefImplementation(capabilities ?? undefined);
 }

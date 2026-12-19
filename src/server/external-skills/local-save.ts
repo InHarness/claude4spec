@@ -10,8 +10,9 @@
  * only, so every saved file has a history).
  *
  * Process (`ix972143`, 2.1.103):
- *  1. render the bundle for the source project; in a project with the
- *     `code-write` capability (M65) the save skips `brief-implementer` and
+ *  1. render the bundle for the source project; in a project that admits
+ *     brief implementation (`sources` + `commands` + `briefs`, M65) the save
+ *     skips `brief-implementer` and
  *     `workflow-implementer`, because there the brief is implemented by the
  *     built-in process (`nv0d2znd`, `8tvwx2ry` row `Zapis lokalny`);
  *  2. add the skill registry's header fields (M37 `2k3yrou1`) to every
@@ -28,8 +29,9 @@
  * Behaviour (the record's `zachowanie`): the whole call is validated before the
  * first write — a slug outside the source project's set (`8tvwx2ry` row
  * `Zestaw skilli`), or an empty `skills` array, refuses the call
- * (`INVALID_ARGUMENT`); in a `code-write` project an implementer slug is in the
- * set but skipped, not refused; omitted `skills` = the whole set;
+ * (`INVALID_ARGUMENT`); in a project that admits brief implementation
+ * (`sources` + `commands` + `briefs`) an implementer slug is in the set but
+ * skipped, not refused; omitted `skills` = the whole set;
  * an empty set (no source project) answers `skills: []` with nothing written.
  * Every FileSet file is overwritten unconditionally (no hash guard — deliberate
  * last-write-wins, the previous version stays in the file's history); a file
@@ -38,7 +40,7 @@
  * mid-way ends the call with its code, the packages written before stay — a
  * retry is safe, the operation is idempotent. M22 does not track the copy.
  */
-import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+import { admitsBriefImplementation } from '../../shared/subjects.js';
 import type { PagesService } from '../services/pages.js';
 import { DomainError } from '../services/tags.js';
 import { buildExternalSkillsBundle, skillPackageDir, skillSlugsFor } from './external-skills-service.js';
@@ -62,7 +64,8 @@ const SKILL_ENTRY = 'SKILL.md';
 
 /**
  * 2.1.103 (M22 `nv0d2znd`, `8tvwx2ry`): the skills the local save does not copy
- * into a project with `code-write` — there the brief is implemented by the
+ * into a project that admits brief implementation (2.2.8: the subjects
+ * `sources` + `commands` + `briefs`) — there the brief is implemented by the
  * built-in process (M65), not by a skill.
  */
 export const BUILT_IN_IMPLEMENTATION_SKIPPED: readonly SkillSlug[] = ['brief-implementer', 'workflow-implementer'];
@@ -70,13 +73,13 @@ export const BUILT_IN_IMPLEMENTATION_SKIPPED: readonly SkillSlug[] = ['brief-imp
 /**
  * 2.1.103 (M22 `8tvwx2ry` row `Zapis lokalny — zbiór kopiowanych skilli`): the
  * set the local save copies — the source project's set, minus the implementers
- * when the CURRENT project has `code-write`.
+ * when the CURRENT project admits brief implementation.
  */
 export function localSaveSlugs(
   sourceSet: readonly SkillSlug[],
   currentCapabilities: { has(name: string): boolean } | undefined,
 ): SkillSlug[] {
-  if (!currentCapabilities?.has(CODE_WRITE_CAPABILITY_NAME)) return [...sourceSet];
+  if (!admitsBriefImplementation(currentCapabilities)) return [...sourceSet];
   return sourceSet.filter((s) => !BUILT_IN_IMPLEMENTATION_SKIPPED.includes(s));
 }
 
@@ -87,8 +90,9 @@ export const LOCAL_SKILL_CONTEXT_TYPES = ['chat'] as const;
 
 export interface SaveExternalSkillsLocallyDeps {
   /**
-   * 2.1.103 (M22 `8tvwx2ry`): the CURRENT project's capability set — with
-   * `code-write` the implementers are not copied. 2.1.121: without `briefs`
+   * 2.1.103 (M22 `8tvwx2ry`): the CURRENT project's capability set — in a
+   * project that admits brief implementation (`sources` + `commands` +
+   * `briefs`) the implementers are not copied. 2.1.121: without `briefs`
    * they are not in the set. Absent = neither.
    */
   currentCapabilities?: { has(name: string): boolean };
@@ -166,7 +170,8 @@ export async function saveExternalSkillsLocally(
   // No source project → an empty set: nothing to write, the root untouched.
   if (!source) return { skills: [] };
   // ASSUMPTION:local-save-code-write-selection (dev-0005, superseding dev-0004):
-  // in a `code-write` project the save SKIPS `brief-implementer` and
+  // in a project that admits brief implementation (`sources` + `commands` +
+  // `briefs`) the save SKIPS `brief-implementer` and
   // `workflow-implementer` (`ix972143` point 1, `8tvwx2ry` row `Zapis lokalny`),
   // also when the selection names them — the call is not refused. The UI
   // preselects the whole listed set, which still carries both.

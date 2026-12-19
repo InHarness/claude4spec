@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  dispatchedAtOf,
   listRuns,
   RUN_RECORD_PENDING_MESSAGE,
   RunListError,
@@ -233,6 +234,32 @@ describe('list_runs (spec-operation list-runs)', () => {
       handoff: { summary: 'Done.', runState: 'finished' },
       shadow: { status: 'visible' },
     });
+  });
+
+  it('[entity:remote-run-row] createdAt is the dispatch moment decoded from the runId — also for a row restored from the record, whose registry created_at is the moment of the restoration (M55 j8svkkoq)', async () => {
+    // No registry row: get_run restores it from the record, so its `created_at` is now, not the dispatch.
+    await fx.pushRunRecord(NEW, record(NEW), { 'ws/app/pages/run.md': '# run\n' });
+    expect((await getRun(deps, { runId: NEW })).source).toBe('record');
+    const restored = fx.registry.get(NEW)!;
+    expect(restored).not.toBeNull();
+    const dispatched = new Date(ulidTimeMs(NEW)!).toISOString();
+    expect(restored.createdAt).not.toBe(dispatched);
+    // The Remote Runs list gives the moment the runId carries.
+    stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
+    const [row] = (await listRuns(deps, { limit: 10 })).runs;
+    expect(row).toMatchObject({ runId: NEW, createdAt: dispatched, state: 'finished' });
+  });
+
+  it('[entity:remote-run-row] createdAt of a row registered at dispatch is the moment decoded from the runId too', async () => {
+    register(NEW);
+    stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url)) });
+    const [row] = (await listRuns(deps, { limit: 10 })).runs;
+    expect(row!.createdAt).toBe(new Date(ulidTimeMs(NEW)!).toISOString());
+  });
+
+  it('[entity:remote-run-row] dispatchedAtOf falls back to the registry created_at only for a runId that does not decode', () => {
+    expect(dispatchedAtOf({ runId: NEW, createdAt: '2026-12-07 10:00:00' })).toBe(new Date(ulidTimeMs(NEW)!).toISOString());
+    expect(dispatchedAtOf({ runId: 'not-a-ulid!', createdAt: '2026-12-07 10:00:00' })).toBe('2026-12-07 10:00:00');
   });
 
   it('[ac:ac-remote-run-zapomniany-przez-hosta-i-b] a Remote Run the host forgot and without a record in git shows its stored final state (2.1.158)', async () => {

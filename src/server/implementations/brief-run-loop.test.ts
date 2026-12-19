@@ -38,7 +38,8 @@ import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../s
 import type { ReleaseService } from '../services/release.js';
 import { DomainError } from '../services/tags.js';
 import type { ImplementationCheck } from '../../shared/implementations.js';
-import { codeRootsFor, workflowDescriptionFileName, WORKFLOW_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+import { codeRootsFor, workflowDescriptionFileName } from '../../shared/root-kinds.js';
+import { WORKFLOW_SUBJECT as WORKFLOW_CAPABILITY_NAME } from '../../shared/subjects.js';
 import { STEP_CLOSE, type WorkflowRunFile, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowStepPin } from '../../shared/workflow-runs.js';
 import { importWorkflowTemplate } from '../workflow-templates/workflow-templates.js';
 import type { CheckRunResult, RunCheckOptions } from '../workflows/check-runner.js';
@@ -492,7 +493,7 @@ describe('the planner of brief-implementation on a host without a native sandbox
       ws: {},
       cwd: base(),
       roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }],
-      capabilities: new Set(['code-root', 'code-write']),
+      capabilities: new Set(['sources', 'commands', 'briefs']),
       contextTypes,
       mode: 'dev',
       db: { handle: {} },

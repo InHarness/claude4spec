@@ -8,8 +8,8 @@ import { CONTEXT_TYPE_ROWS, rowOfValue } from './context-types/registry.js';
 /**
  * M05 (`vxt6l2bs`, "Wątki-dzieci poza listami") — a child thread of either kind,
  * a transagent banka and a workflow sub-thread, is off every list and counter
- * of threads; a workflow thread is top-level and stands on the lists next to
- * the conversations. `DELETE` of a thread of either kind cascades to its
+ * of threads; a workflow thread is top-level, but the main thread list
+ * (`GET /api/threads`) carries only conversations, so it is not there. `DELETE` of a thread of either kind cascades to its
  * messages and its children of both kinds. M44 (`3f5ej79s`): a workflow
  * thread has no registry value — the kind is checked before the registry.
  */
@@ -60,13 +60,18 @@ describe('top-level threads of both kinds (M05)', () => {
     expect(topLevelThreads('t')).toBe('t.parent_thread_id IS NULL');
   });
 
-  it('[ac:ac-watek-rodzaju-workflow-pojawia-sie-w] listThreads carries the workflow thread next to the conversation, with kind workflow', () => {
-    const rows = chat.listThreads();
-    expect(ids(rows)).toEqual([agent, wf].sort());
-    const row = rows.find((r) => r.id === wf)!;
-    expect(row).toMatchObject({ kind: 'workflow', parentThreadId: null, isLive: false, planMode: false, planPosture: null });
-    expect(row.messageCount).toBe(0);
-    expect(rows.find((r) => r.id === agent)).toMatchObject({ kind: 'agent', parentThreadId: null });
+  it('[section:vxt6l2bs] [entity:chat-thread-meta] listThreads carries only top-level agent threads: no workflow thread, every row of kind agent; a delegated thread stays', () => {
+    const delegated = chat.createThread('delegated', { contextType: 'chat', delegatedBy: `ws/proj/${agent}` }).id;
+    const rows = chat.listThreads(100, 0);
+    expect(ids(rows)).toEqual([agent, delegated].sort());
+    expect(rows.map((r) => r.id)).not.toContain(wf);
+    for (const r of rows) expect(r).toMatchObject({ kind: 'agent', parentThreadId: null });
+    expect(rows.find((r) => r.id === delegated)).toMatchObject({ delegatedBy: `ws/proj/${agent}` });
+  });
+
+  it('[section:vxt6l2bs] a settled workflow thread still stays off listThreads', () => {
+    chat.markThreadSettled(wf);
+    expect(chat.listThreads(100, 0).map((r) => r.id)).not.toContain(wf);
   });
 
   it('[ac:ac-podwatek-workflow-nie-pojawia-sie-w-g] listThreads carries no workflow sub-thread and no banka', () => {

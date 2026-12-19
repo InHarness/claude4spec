@@ -5,15 +5,15 @@
  * The registry is no longer a closed list written in one place: each value's row
  * is contributed by the module that brings the value (`chat` M05, `brief` M21,
  * `patch` M23, `ask` M11 — 2.1.176: `pages_reader` M02 — see `rows/`), and `registry.ts` only collects them
- * into the code map (M44 `k3gkrn09`). What a row does NOT hold — the mount
- * condition proper to one server (e.g. "top-level thread only") — stays with the
- * server's owner (`mcp/transagent-tools.ts`, `mcp/run-tools.ts`), collected in
- * `SERVER_MOUNT_CONDITIONS` in `services/turn-mcp-servers.ts`.
+ * into the code map (M44 `k3gkrn09`). 2.2.8 (M44 `7q3ny9bb`): a row names no
+ * servers and no operation classes — a turn's tools come from the row's cells
+ * through the cell filter (`services/turn-mcp-servers.ts`), and a server is
+ * mounted when at least one of its tools is left.
  */
 
 import type { ToolGroup } from '@inharness-ai/agent-adapters';
 import type { ChatContextType } from '../../../shared/entities.js';
-import type { OperationClass } from '../../operations/catalog.js';
+import type { CellAction } from '../../../shared/project-types.js';
 import type { PromptCompositionDecl } from '../system-prompt/types.js';
 
 /**
@@ -73,17 +73,53 @@ export type ContextTypeBindingSkill =
   | { kind: 'host-skill'; slug: string }
   | { kind: 'none'; reason: string };
 
-/** The pool position of the `Serwery` column (M44 `7q3ny9bb`). */
-export const POOL = 'pool';
+/**
+ * 2.2.8 (M77 `z276dp6r`) — a cell `subject:action`, written as its literal
+ * (`pages:read`). Wildcards: `subject:*`, `*:action` and `*:*`; the more
+ * specific entry wins (cell, `subject:*`, `*:action`, `*:*`).
+ */
+export type Cell = `${string}:${CellAction | '*'}`;
 
 /**
- * M44 `7q3ny9bb` — the base set: the servers every registry value mounts with no
- * declaration in its row. `skill-tools` is here because of the turn's binding
- * skill (the `Wiążący skill` column, M44 `3f5ej79s`): without the read channel
- * the `<binding_skill>` block would point at a skill that cannot be opened, so no
- * row — not even the narrowest — may leave it out.
+ * 2.2.8 (brief §3.1, M44 `3f5ej79s`) — one `except` position: an operation of
+ * the host catalog, by the name the catalog registers it under (snake_case),
+ * that the row removes although its cell passes, with the reason.
  */
-export const BASE_SERVER_SET: readonly string[] = ['skill-tools', 'workspace-tools'];
+export interface RowCellException {
+  operation: string;
+  reason: string;
+}
+
+/**
+ * 2.2.8 (brief §3.1) — the cells of a row: `self` (towards this project),
+ * `others` (a target parameter towards another project) and `except`.
+ */
+export interface RowCells {
+  self: readonly Cell[];
+  others: readonly Cell[];
+  except: readonly RowCellException[];
+}
+
+/**
+ * 2.2.8 (M44 `7q3ny9bb`) — the base cells the registry adds to every value with
+ * no declaration in its row: `skills:read` in `self` and in `others`,
+ * `projects:read` and `host:read` in `self`. `skills:read` is here because of
+ * the turn's binding skill (M44 `3f5ej79s`): no row, not even the narrowest,
+ * may leave the read channel of skills out.
+ */
+export const BASE_CELLS: { readonly self: readonly Cell[]; readonly others: readonly Cell[] } = {
+  self: ['skills:read', 'projects:read', 'host:read'],
+  others: ['skills:read'],
+};
+
+/** A row's `self` and `others` with the {@link BASE_CELLS} merged in (no duplicates); `except` as declared. */
+export function rowCells(row: Pick<ContextTypeRow, 'cells'>): RowCells {
+  return {
+    self: [...new Set<Cell>([...BASE_CELLS.self, ...row.cells.self])],
+    others: [...new Set<Cell>([...BASE_CELLS.others, ...row.cells.others])],
+    except: row.cells.except,
+  };
+}
 
 export interface ContextTypeRow {
   /** `Wartość` — the discriminator literal. */
@@ -92,19 +128,19 @@ export interface ContextTypeRow {
   owner: string;
   /**
    * The requirements of the contributing module (L19 `Moduł wymaga`). An empty
-   * `requiresCapabilities` cell inherits these; a filled one adds to them.
+   * `requires` cell inherits these; a filled one adds to them.
    */
   moduleRequires: readonly string[];
-  /** `Wymaga możliwości` — capabilities required ON TOP of the module's. */
-  requiresCapabilities: readonly string[];
+  /**
+   * `Wymaga` (2.2.8, M44 `tug9fzdn`) — subjects and switches required ON TOP of
+   * the module's. Never a cell nor a relation entry, so a value's existence does
+   * not depend on configuration changed on the fly.
+   */
+  requires: readonly string[];
+  /** 2.2.8 (brief §3.1) — the row's cells; see {@link rowCells} for the base cells merged in. */
+  cells: RowCells;
   /** `Wejście` — `[]` stands for `—` (artifact- or child-only). */
   entry: readonly ContextTypeEntryPoint[];
-  /**
-   * `Serwery` — positive enumeration over the base set: {@link POOL} (the whole
-   * pool) and/or servers named one by one (a pool server named here is taken
-   * from the pool). A server the row does not name, the value does not get.
-   */
-  servers: readonly string[];
   /** `Powłoka` — the chrome variant (the frontend switches on it). */
   uiChrome: 'overlay' | 'brief-detail';
   /** `Postura`. */
@@ -121,8 +157,6 @@ export interface ContextTypeRow {
    * One value per row: no row branches on anything else (2.1.106, M44 `k3gkrn09`).
    */
   builtinGroups: BuiltinGroupsPosture;
-  /** `Klasy operacji` — the classes the turn's profile gate admits. */
-  operationClasses: 'all' | readonly OperationClass[];
   /**
    * `Subagent` — the NAME of the built-in definition injected into turns of this
    * value, or `null` (`—`) when the value brings none. A name absent from the map
@@ -163,17 +197,8 @@ export interface ContextTypeRow {
   threadAnchoring: 'required' | 'optional' | null;
 }
 
-/** Every capability the row needs to exist in a project: the module's plus its own. */
-export function rowRequiredCapabilities(row: ContextTypeRow): readonly string[] {
-  return [...new Set([...row.moduleRequires, ...row.requiresCapabilities])];
+/** Every subject and switch the row needs to exist in a project: the module's plus its own `requires`. */
+export function rowRequires(row: Pick<ContextTypeRow, 'moduleRequires' | 'requires'>): readonly string[] {
+  return [...new Set([...row.moduleRequires, ...row.requires])];
 }
 
-/** Does the row's `Serwery` column (or the base set) name this server? */
-export function rowNamesServer(row: ContextTypeRow, server: string): boolean {
-  return BASE_SERVER_SET.includes(server) || row.servers.includes(server);
-}
-
-/** Does the row take the whole pool (`pula`)? */
-export function rowTakesPool(row: ContextTypeRow): boolean {
-  return row.servers.includes(POOL);
-}

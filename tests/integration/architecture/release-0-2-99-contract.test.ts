@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { operationClassOf } from '../../../src/server/operations/profiles.js';
 
 /**
  * Brief `0-2-98-to-0-2-99` — the M37 skills registry becomes two catalog
@@ -27,7 +28,7 @@ describe('M37 skills registry after 0.2.99', () => {
   it('list_skills: read-class, direct in cli/mcp/rest, n/a internal, INVALID_ARGUMENT only', async () => {
     const row = (await catalog()).get('list_skills')!;
     expect(row).toBeDefined();
-    expect(row.opClass).toBe('read');
+    expect(operationClassOf(row)).toBe('read');
     expect(row.idempotent).toBe(true);
     expect(row.channels.internal.kind).toBe('na');
     for (const ch of ['cli', 'mcp', 'rest'] as const) expect(row.channels[ch].kind, ch).toBe('direct');
@@ -38,7 +39,7 @@ describe('M37 skills registry after 0.2.99', () => {
   it('load_skill_file: read-class, direct in all four channels, the four registry codes', async () => {
     const row = (await catalog()).get('load_skill_file')!;
     expect(row).toBeDefined();
-    expect(row.opClass).toBe('read');
+    expect(operationClassOf(row)).toBe('read');
     for (const ch of ['internal', 'cli', 'mcp', 'rest'] as const) expect(row.channels[ch].kind, ch).toBe('direct');
     expect([...row.errorCodes].sort()).toEqual(['INVALID_ARGUMENT', 'NOT_TEXT', 'SKILL_FILE_NOT_FOUND', 'SKILL_NOT_FOUND']);
     expect(Object.keys(row.inputSchema).sort()).toEqual(['file', 'slug']);

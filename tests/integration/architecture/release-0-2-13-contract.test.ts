@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { operationClassOf } from '../../../src/server/operations/profiles.js';
 
 /**
  * 0.2.13 — the parts of this release that were ALREADY true when it was
@@ -693,7 +694,7 @@ describe('a page is written by an operation, not by a file tool', () => {
     for (const name of ['create_page', 'update_page', 'delete_page', 'update_sections']) {
       const op = CATALOG.get(name);
       expect(op, `${name} is not in the catalog`).toBeDefined();
-      expect(op!.opClass, name).toBe('write');
+      expect(operationClassOf(op!), name).toBe('write');
       expect(op!.sideEffects, name).toContain('file');
     }
     // `create_page` is the one that must NOT claim idempotence: a second call

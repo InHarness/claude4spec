@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { operationClassOf } from '../operations/profiles.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { buildSkillToolsServer, SKILL_TOOL_TEXT } from './skill-tools.js';
@@ -475,7 +476,7 @@ describe('skill-tools — load_skill_file', () => {
       },
       SKILL_TOOL_RECORDS,
     );
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     expect(Object.keys(op.inputSchema)).toEqual(['contextType']);
 
     // `zachowanie`, observed through the operation the renderings wrap.
@@ -538,7 +539,7 @@ describe('skill-tools — load_skill_file', () => {
       },
       SKILL_TOOL_RECORDS,
     );
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     expect(Object.keys(op.inputSchema).sort()).toEqual(['file', 'slug']);
     const shape = op.inputSchema as unknown as Record<string, { isOptional(): boolean }>;
     expect(shape.slug!.isOptional()).toBe(false);

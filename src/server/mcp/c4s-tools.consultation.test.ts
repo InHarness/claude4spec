@@ -10,6 +10,11 @@ import { parseArgs } from '../../bin/c4s/args.js';
 import { WorkspaceRegistry } from '../workspace/registry.js';
 import { consultationContextType } from '../services/context-types/registry.js';
 import { startConsultationPeer, type ConsultationPeer } from '../../../tests/helpers/consultation-peer.js';
+import type { CellMode } from '../../shared/project-types.js';
+import type { AccessConfig } from '../config.js';
+import { projectCapabilitySet } from '../project-types/capabilities.js';
+import { createCrossProjectReader, type ProjectAddressingDeps } from '../workspace/project-addressing.js';
+import type { ProjectRecord } from '../workspace/types.js';
 
 /**
  * 2.1.88 (M11 `m11dcore`) — the two consultation transports run one engine
@@ -142,5 +147,116 @@ describe('c4s-tools.ask and c4s ask — one engine, the consultation entry (2.1.
     expect(threads).toHaveLength(1);
     expect(res.body.threadId).toBe(threads[0]!.id);
     expect(turnMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * 2.2.8 — criterion 5.6-05 (M11 `m11askdsc`, `m11krit0`; M77 `tz2eshcu`,
+ * `q7663nq1`, `3wkpfj2n`): consulting a project excluded by a `deny` entry for
+ * `consultations:dispatch` ends with ACCESS_DENIED, and no thread is founded at
+ * the peer. The MCP tool is wired as the turn wires it — its admission is the
+ * real access evaluation over the caller's own relation (the `access` key of
+ * its config; the peer gets no entry) — against a live peer with a consultation
+ * value, so the refusal can only be the caller's.
+ */
+describe('c4s-tools.ask toward a peer excluded by a deny entry (2.2.8, criterion 5.6-05)', () => {
+  let home: string;
+  let prevHome: string | undefined;
+  let peer: ConsultationPeer;
+  let workspace: string;
+
+  const record = (id: string): ProjectRecord => ({ id, cwd: `/projects/${id}`, projectType: 'spec' });
+  const capabilitiesOfCopy = () => projectCapabilitySet(['pages', 'entities']);
+  /** The caller A, in the peer's workspace, with `consultations:dispatch` toward others in `mode`. */
+  const callerDeps = (mode: CellMode, access?: AccessConfig): ProjectAddressingDeps => ({
+    currentProjectId: 'A',
+    currentCapabilities: capabilitiesOfCopy(),
+    currentOthers: { 'consultations:dispatch': mode },
+    readAccess: () => access,
+    workspaceProjects: () => [record('A'), record(peer.projectId), record('other')],
+    capabilitiesOfCopy,
+  });
+
+  beforeEach(async () => {
+    turnMock.mockClear();
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-consult-deny-'));
+    prevHome = process.env.C4S_HOME;
+    process.env.C4S_HOME = home;
+    peer = await startConsultationPeer({ projectId: 'peer' });
+    const registry = new WorkspaceRegistry(home);
+    const ws = registry.selectOrCreate({ name: 'ws-peer', port: peer.port });
+    workspace = ws.name;
+    expect(registry.registerProject(ws, path.join(home, 'projects', 'peer')).id).toBe(peer.projectId);
+  });
+  afterEach(async () => {
+    await peer.close();
+    if (prevHome === undefined) delete process.env.C4S_HOME;
+    else process.env.C4S_HOME = prevHome;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  async function askAs(
+    deps: ProjectAddressingDeps,
+    args: Record<string, unknown>,
+  ): Promise<{ isError: boolean; body: Record<string, unknown> }> {
+    const reader = createCrossProjectReader(deps);
+    const { server } = buildC4sToolsServer(workspace, {
+      admitConsultation: (project, outsideWorkspace) => reader.admitConsultation(project, undefined, { outsideWorkspace }),
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const res = await client.callTool({ name: 'ask', arguments: args });
+    const text = (res.content as Array<{ text: string }>)[0]!.text;
+    return { isError: res.isError === true, body: JSON.parse(text) as Record<string, unknown> };
+  }
+
+  it('[section:m11krit0] [section:q7663nq1] [section:3wkpfj2n] a deny entry for consultations:dispatch → ACCESS_DENIED with details, and the peer founds no thread', async () => {
+    const res = await askAs(callerDeps('open', { [peer.projectId]: { deny: ['consultations:dispatch'] } }), {
+      message: 'q',
+      project: peer.projectId,
+    });
+    expect(res.isError).toBe(true);
+    expect(res.body.code).toBe('ACCESS_DENIED');
+    expect(res.body.details).toMatchObject({ level: 2, cell: 'consultations:dispatch', target: peer.projectId });
+    expect(peer.threads()).toHaveLength(0);
+    expect(turnMock).not.toHaveBeenCalled();
+  });
+
+  it('[section:q7663nq1] the same peer without the deny entry — or with it for another target — is consulted and founds its thread', async () => {
+    const open = await askAs(callerDeps('open'), { message: 'q', project: peer.projectId });
+    expect(open.isError).toBe(false);
+    const otherTarget = await askAs(callerDeps('open', { other: { deny: ['consultations:dispatch'] } }), {
+      message: 'q',
+      project: peer.projectId,
+    });
+    expect(otherTarget.isError).toBe(false);
+    expect(peer.threads()).toHaveLength(2);
+    expect(turnMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('[section:q7663nq1] a `"*"` deny entry excludes the peer too: ACCESS_DENIED, no thread', async () => {
+    const res = await askAs(callerDeps('open', { '*': { deny: ['consultations:dispatch'] } }), {
+      message: 'q',
+      project: peer.projectId,
+    });
+    expect(res.body.code).toBe('ACCESS_DENIED');
+    expect(peer.threads()).toHaveLength(0);
+    expect(turnMock).not.toHaveBeenCalled();
+  });
+
+  it('[section:3wkpfj2n] a continuation (`threadId`) is refused the same way: the peer\'s thread gets no turn', async () => {
+    const first = await askAs(callerDeps('open'), { message: 'q', project: peer.projectId });
+    expect(first.isError).toBe(false);
+    turnMock.mockClear();
+    const res = await askAs(callerDeps('open', { [peer.projectId]: { deny: ['consultations:dispatch'] } }), {
+      message: 'again',
+      project: peer.projectId,
+      threadId: first.body.threadId,
+    });
+    expect(res.body.code).toBe('ACCESS_DENIED');
+    expect(peer.threads()).toHaveLength(1);
+    expect(turnMock).not.toHaveBeenCalled();
   });
 });

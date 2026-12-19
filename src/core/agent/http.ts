@@ -45,6 +45,10 @@ export type AgentErrorCode =
   // 2.1.88 (M11 `m11dcore`) — HTTP 422 from the peer's create-thread route: its
   // registry has no value with `Wejście: konsultacja`.
   | 'PROJECT_WITHOUT_CONSULTATION'
+  // 2.2.8 (M11 `c9fiknse`, `g24dkd8t`; M77 `3wkpfj2n`) — the access evaluation's
+  // refusal (`consultations:dispatch` toward the peer), before
+  // PROJECT_WITHOUT_CONSULTATION; HTTP 403 when a server answers with it.
+  | 'ACCESS_DENIED'
   | 'SERVER_NOT_RUNNING'
   | 'SERVER_NOT_RECOGNIZED'
   | 'PROJECT_BUILD_FAILED'
@@ -69,7 +73,6 @@ export type AgentErrorCode =
   | 'RELEASE_NOT_FOUND'
   // 2.1.121 (M21 `m21srvct`) — the origin's validation against the attached specification.
   | 'BRIEF_WINDOW_REVERSED'
-  | 'SPEC_PROJECT_NOT_DECLARED'
   | 'SPEC_PROJECT_UNAVAILABLE'
   // 0.1.106 `c4s mark-brief-implemented` (M36: `PATCH /api/artifacts/brief/:path/frontmatter`).
   | 'BRIEF_NOT_FOUND'

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { operationClassOf } from './profiles.js';
 import { auditCatalog, CATALOG } from './catalog.js';
 import { GET_RUN_INPUT_INPUT_SCHEMA } from '../workflows/operation-schema.js';
 import { registerCoreOperations } from './core-operations.js';
@@ -11,10 +12,18 @@ import { PROFILES } from './profiles.js';
 /** The classless row one test below registers into the process-wide catalog; the audits here leave it out. */
 const CLASSLESS_FIXTURE = 'zz_fixture_classless_probe';
 
+/**
+ * Audit findings these tests expect to be empty: leaves out the classless fixture.
+ * 2.2.8 (brief §4.2): every host row carries `przedmiot`, so `missing-przedmiot` is not filtered.
+ */
+function auditFindings() {
+  return auditCatalog(CATALOG).filter((f) => f.operation !== CLASSLESS_FIXTURE);
+}
+
 /*
  * 2.1.83 (M44 "Klasa narzędzia dla bramki profilu", L15) — one definition of a
- * host-server tool's record, used by the profile gate and by the plan-mode
- * "Do not call" list: the row named after the tool, else the row whose declared
+ * host-server tool's record, used by the profile gate and by the "Call only
+ * with planMode: true" line of `<claude4spec_plan_mode>`: the row named after the tool, else the row whose declared
  * renderings name `<server>.<tool>` in its channel, else none.
  */
 
@@ -73,7 +82,8 @@ describe('M44 — the profile gate classifies host tools by the shared record (2
     const record = resolveHostToolRecord(decl!, { server: 'transagent-tools', channel: 'internal' });
     expect(record?.name).toBe('spawn_child_turn');
     expect(effectiveToolClass(decl!, { server: 'transagent-tools', channel: 'internal' })).toBe('transagent');
-    expect(record?.opClass).toBe('transagent');
+    expect([record?.przedmiot, record?.dzialanie]).toEqual(['threads', 'dispatch']);
+    expect(operationClassOf(record)).toBe('transagent');
     expect(hostToolClass(decl!, { server: 'transagent-tools', channel: 'internal' })).toBe('transagent');
     // `chat` admits `transagent`, so the tool stays in the chat turn after the gate.
     expect(PROFILES.chat.operationClasses.has('transagent')).toBe(true);
@@ -94,7 +104,8 @@ describe('M44 — the profile gate classifies host tools by the shared record (2
     expect(decl).toBeDefined();
     const record = resolveHostToolRecord(decl!, { server: 'transagent-tools', channel: 'internal' });
     expect(record?.name).toBe('list_plans');
-    expect(record?.opClass).toBe('read');
+    expect([record?.przedmiot, record?.dzialanie, record?.towarzyszy]).toEqual(['plans', 'read', 'spawn_child_turn']);
+    expect(operationClassOf(record)).toBe('read');
     expect(record?.renderings?.internal).toContain('transagent-tools.list_plans');
     expect(effectiveToolClass(decl!, { server: 'transagent-tools', channel: 'internal' })).toBe('read');
     // `read` — not the `transagent` class of its sibling runTransagent: the chat gate keeps it.
@@ -146,12 +157,12 @@ describe('M44 — the profile gate classifies host tools by the shared record (2
   });
 
   /*
-   * 2.1.198 (M44 `3f5ej79s`, L3 `g8adono9`) — the gate takes the class from the
-   * record's `klasa`; a record without it is treated as no record: no effective
-   * class, so no cell — 2.2.10: the gate does not admit it. The plan-mode list
-   * still finds the record.
+   * 2.2.8 (M44 `3f5ej79s`, L3 `g8adono9`) — the gate derives the class from the
+   * record's cell; a record without `dzialanie` is treated as no record: no
+   * effective class, so no cell — the gate does not admit it. The plan-mode
+   * list still finds the record.
    */
-  it('[section:3f5ej79s] a host record without `klasa` gives no effective class and the gate does not admit the tool', () => {
+  it('[section:3f5ej79s] a host record without `dzialanie` gives no effective class and the gate does not admit the tool', () => {
     const name = CLASSLESS_FIXTURE;
     expect(CATALOG.has(name)).toBe(false);
     CATALOG.register({
@@ -159,6 +170,8 @@ describe('M44 — the profile gate classifies host tools by the shared record (2
       summary: 'fixture',
       scope: 'project',
       mediation: 'direct',
+      cele: [],
+      towarzyszy: null,
       inputSchema: {},
       errorCodes: [],
       sideEffects: ['db'],
@@ -213,19 +226,31 @@ describe('2.1.122 — get_brief and mark_brief_implemented after the finalize no
     for (const name of ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file']) {
       const op = resolveHostToolRecord(name, { server: 'implementation-tools' });
       expect(op?.name, name).toBe(name);
-      expect(op?.opClass, name).toBe('write');
+      expect([op?.przedmiot, op?.dzialanie], name).toEqual(['sources', 'write']);
+      expect(operationClassOf(op), name).toBe('write');
       expect(op?.renderings, name).toEqual({ internal: [`implementation-tools.${name}`] });
     }
-    expect(resolveHostToolRecord('create_patch', { server: 'implementation-tools' })?.opClass).toBe('brief');
-    const expected = { list_commands: 'read', get_dependencies: 'read', run_command: 'write' } as const;
-    for (const [name, cls] of Object.entries(expected)) {
+    // 2.2.8 (brief §4.2): `create_patch` is `patches:write` with the target `specProject → patches:write`;
+    // the temporary class adapter reads it as `write`, which `brief_implementation` admits.
+    const createPatch = resolveHostToolRecord('create_patch', { server: 'implementation-tools' });
+    expect([createPatch?.przedmiot, createPatch?.dzialanie]).toEqual(['patches', 'write']);
+    expect(createPatch?.cele).toEqual([{ dzialanie: 'write', parametr: 'specProject', przedmiot: 'patches' }]);
+    expect(operationClassOf(createPatch)).toBe('write');
+    expect(toolAdmittedByProfile('brief_implementation', 'create_patch', { server: 'implementation-tools' })).toBe(true);
+    const expected = {
+      list_commands: ['commands', 'read', 'read'],
+      get_dependencies: ['sources', 'read', 'read'],
+      run_command: ['commands', 'dispatch', 'write'],
+    } as const;
+    for (const [name, [przedmiot, dzialanie, cls]] of Object.entries(expected)) {
       const op = resolveHostToolRecord(name, { server: 'implementation-tools' });
       expect(op?.name, name).toBe(name);
-      expect(op?.opClass, name).toBe(cls);
+      expect([op?.przedmiot, op?.dzialanie], name).toEqual([przedmiot, dzialanie]);
+      expect(operationClassOf(op), name).toBe(cls);
       expect(op?.renderings, name).toEqual({ internal: [`implementation-tools.${name}`] });
       expect(toolAdmittedByProfile('brief_implementation', name, { server: 'implementation-tools' }), name).toBe(true);
     }
-    expect(auditCatalog(CATALOG).filter((f) => f.operation !== CLASSLESS_FIXTURE)).toEqual([]);
+    expect(auditFindings()).toEqual([]);
   });
 });
 
@@ -245,7 +270,7 @@ describe('2.2.10 — the catalog row of get_run_input', () => {
     );
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('direct');
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     expect(op.inputSchema).toBe(GET_RUN_INPUT_INPUT_SCHEMA);
     expect(Object.keys(op.inputSchema).sort()).toEqual(['hash', 'limit', 'offset', 'query', 'range', 'regex', 'stat']);
     expect(op.errorCodes).toEqual(['INPUT_NOT_FOUND', 'INVALID_ARGUMENT', 'CONTENT_CHANGED']);
@@ -280,8 +305,8 @@ describe('2.2.10 — the catalog row of get_run_input', () => {
 
     const resolved = resolveHostToolRecord('get_run_input', { server: 'workflow-tools' });
     expect(resolved).toBe(op);
-    expect(resolved?.opClass).toBe('read');
-    expect(auditCatalog(CATALOG).filter((f) => f.operation !== CLASSLESS_FIXTURE)).toEqual([]);
+    expect(operationClassOf(resolved)).toBe('read');
+    expect(auditFindings()).toEqual([]);
   });
 });
 
@@ -301,7 +326,7 @@ describe('2.2.10 — the catalog row of get_my_step', () => {
     );
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('direct');
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     expect(Object.keys(op.inputSchema)).toEqual([]);
     expect(op.errorCodes).toEqual([]);
     expect(op.sideEffects).toEqual(['none']);
@@ -333,8 +358,8 @@ describe('2.2.10 — the catalog row of get_my_step', () => {
 
     const resolved = resolveHostToolRecord('get_my_step', { server: 'workflow-tools' });
     expect(resolved).toBe(op);
-    expect(resolved?.opClass).toBe('read');
-    expect(auditCatalog(CATALOG).filter((f) => f.operation !== CLASSLESS_FIXTURE)).toEqual([]);
+    expect(operationClassOf(resolved)).toBe('read');
+    expect(auditFindings()).toEqual([]);
   });
 });
 
@@ -353,7 +378,7 @@ describe('2.2.10 — the catalog row of submit_result', () => {
     expect(op.summary).toBe('Oddaje silnikowi wynik instancji węzła, który pętla przebiegu zapisuje w pliku przebiegu.');
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('direct');
-    expect(op.opClass).toBe('write');
+    expect(operationClassOf(op)).toBe('write');
     expect(Object.keys(op.inputSchema)).toEqual(['result']);
     expect(op.errorCodes).toEqual(['RESULT_ALREADY_SUBMITTED']);
     expect(op.sideEffects).toEqual(['file']);
@@ -380,8 +405,8 @@ describe('2.2.10 — the catalog row of submit_result', () => {
 
     const resolved = resolveHostToolRecord('submit_result', { server: 'workflow-tools' });
     expect(resolved).toBe(op);
-    expect(resolved?.opClass).toBe('write');
-    expect(auditCatalog(CATALOG).filter((f) => f.operation !== CLASSLESS_FIXTURE)).toEqual([]);
+    expect(operationClassOf(resolved)).toBe('write');
+    expect(auditFindings()).toEqual([]);
   });
 });
 
@@ -401,7 +426,7 @@ describe('2.2.10 — the catalog row of validate_result', () => {
     expect(op.summary).toBe('Sprawdza szkic wyniku węzła wobec schematu, którego użyje oddanie wyniku, bez oddawania go.');
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('direct');
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     expect(Object.keys(op.inputSchema)).toEqual(['result']);
     expect(op.errorCodes).toEqual([]);
     expect(op.sideEffects).toEqual(['none']);
@@ -424,7 +449,7 @@ describe('2.2.10 — the catalog row of validate_result', () => {
 
     const resolved = resolveHostToolRecord('validate_result', { server: 'workflow-tools' });
     expect(resolved).toBe(op);
-    expect(resolved?.opClass).toBe('read');
-    expect(auditCatalog(CATALOG).filter((f) => f.operation !== CLASSLESS_FIXTURE)).toEqual([]);
+    expect(operationClassOf(resolved)).toBe('read');
+    expect(auditFindings()).toEqual([]);
   });
 });

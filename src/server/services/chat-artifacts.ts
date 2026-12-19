@@ -1,21 +1,31 @@
 /**
- * M36 — artifactRegistry: chat artifacts (briefs, patches, plans).
+ * M36 — chat artifacts, derived from the subject registry (L24).
  *
- * 2.1.8: briefs, patches and plans are SYSTEM ROOTS of the root registry. Their
- * directory, frontmatter type and field contract, git policy and anchor
- * injection moved to the kind declaration (`src/shared/root-kinds.ts`). What is
- * left here is keyed by root kind and carries only the link to a chat thread:
- * `binding` and `danglingPolicy`. M36 mounts no source and defines no reaction.
+ * 2.2.8 (M36 `u2lce1e8`, `m36csch1`, brief §6): there is no artifact registry.
+ * Every subject with a root and `artifact: yes` — today `plans`, `briefs` and
+ * `patches` — gets the same artifact behaviour from M36, with no per-kind
+ * value: one pin mode (every pin adds a new thread), one rule for a vanished
+ * file, the read family and the execution flag. Directory, header contract,
+ * `frontmatter.type`, release participation, git policy and the reactions stand
+ * in the root-kind declaration of the subject's owner (`shared/root-kinds.ts`).
  *
- * `ArtifactKind` (`brief` | `patch` | `plan`) stays the vocabulary of the REST
- * family (`/api/artifacts/:kind`) and of chat contexts; {@link ARTIFACT_ROOT_KIND}
- * maps it onto the root kind.
+ * What is left per subject is exactly the consumer section of M10, M21 and M23
+ * (`m36csch1`): the SUBJECT, its `chat_thread` COLUMN and the cross-link to this
+ * module — here in code form as {@link ChatArtifactDescriptor}: subject, column
+ * and the root kind (= the subject's root).
+ *
+ * `ArtifactKind` (`brief` | `patch` | `plan`) — the singular of the subject —
+ * stays the vocabulary of the REST family (`/api/artifacts/:kind`) and of chat
+ * contexts; {@link ARTIFACT_ROOT_KIND} maps it onto the root kind.
  */
 
 import { headerContractOf, type HeaderContract } from '../../shared/root-kinds.js';
 import { OWNER_THREAD_ISOLATION } from '../operations/addressing.js';
+import { hostSubjectRegistry, type SubjectRegistry } from '../project-types/capabilities.js';
+import type { ArtifactThreadColumn } from './chat.js';
 
 export type ArtifactKind = 'brief' | 'patch' | 'plan';
+/** A subject with `artifact: yes` — its id equals its root kind (L24 `3xqatxtd`). */
 export type ArtifactRootKind = 'briefs' | 'patches' | 'plans';
 
 export const ARTIFACT_ROOT_KIND: Readonly<Record<ArtifactKind, ArtifactRootKind>> = {
@@ -31,6 +41,16 @@ export const ARTIFACT_KIND_OF_ROOT_KIND: Readonly<Record<ArtifactRootKind, Artif
 };
 
 /**
+ * The `chat_thread` column of each artifact subject — the column of the
+ * consumer section (M10 `m10art36`, M21 `m21art36`, M23 `m23art36`).
+ */
+const THREAD_COLUMN_OF_SUBJECT: Readonly<Record<ArtifactRootKind, ArtifactThreadColumn>> = {
+  briefs: 'brief_path',
+  patches: 'patch_path',
+  plans: 'plan_path',
+};
+
+/**
  * The domain event the frontmatter projection broadcasts when an artifact's
  * frontmatter changes (the list views refetch on it). The file-level event is
  * the base `file:changed` every registry root emits.
@@ -42,6 +62,70 @@ export const ARTIFACT_CHANGED_EVENT: Readonly<
   patch: 'patches:changed',
   plan: 'plans:changed',
 };
+
+/**
+ * The per-subject artifact descriptor — the code form of the consumer section
+ * „subject + chat_thread column + cross-link" (M36 `m36csch1`). It holds
+ * nothing else: no pin mode, no context type, no vanish policy — those are one
+ * for every subject (`m36bind01`) or come from the context-type row's cells.
+ */
+export interface ChatArtifactDescriptor {
+  /** The subject id with `artifact: yes` (`plans` / `briefs` / `patches`). */
+  subject: ArtifactRootKind;
+  /** The subject's reference column on `chat_thread` (nullable). */
+  threadColumn: ArtifactThreadColumn;
+  /** The subject's root kind (= the subject's root). */
+  rootKind: ArtifactRootKind;
+}
+
+function isArtifactRootKind(id: string): id is ArtifactRootKind {
+  return Object.prototype.hasOwnProperty.call(THREAD_COLUMN_OF_SUBJECT, id);
+}
+
+/**
+ * The artifact descriptors of a subject registry: one per subject with
+ * `artifact: yes`, in registration order. A subject with `artifact: yes` this
+ * module has no `chat_thread` column for fails fast.
+ */
+export function chatArtifactDescriptors(subjects: SubjectRegistry = hostSubjectRegistry()): ChatArtifactDescriptor[] {
+  return subjects.artifacts().map((id) => {
+    const entry = subjects.get(id);
+    if (!isArtifactRootKind(id) || !entry || entry.root === null) {
+      throw new Error(`subject '${id}' has artifact: yes but no chat_thread column or root`);
+    }
+    return { subject: id, threadColumn: THREAD_COLUMN_OF_SUBJECT[id], rootKind: entry.root as ArtifactRootKind };
+  });
+}
+
+/** The descriptor of an artifact kind (`brief` → subject `briefs`). */
+export function chatArtifact(kind: ArtifactKind): ChatArtifactDescriptor {
+  const subject = ARTIFACT_ROOT_KIND[kind];
+  const descriptor = chatArtifactDescriptors().find((d) => d.subject === subject);
+  if (!descriptor) throw new Error(`artifact kind '${kind}': subject '${subject}' has no artifact: yes`);
+  return descriptor;
+}
+
+/**
+ * M36 `ff7ootuy` — the artifact kinds present in a project: the singulars of
+ * its subjects with `artifact: yes`, in subject-registration order. A project
+ * without a subject has no artifact kind for it: no thread gets its column and
+ * the `:kind` of `/api/artifacts/:kind/...` answers `404 UNKNOWN_ARTIFACT_KIND`.
+ */
+export function artifactKindsInProject(
+  capabilities: { has(name: string): boolean },
+  subjects: SubjectRegistry = hostSubjectRegistry(),
+): ArtifactKind[] {
+  return chatArtifactDescriptors(subjects)
+    .filter((d) => capabilities.has(d.subject))
+    .map((d) => ARTIFACT_KIND_OF_ROOT_KIND[d.subject]);
+}
+
+/** The artifact kind whose subject's `chat_thread` column is `column`. */
+export function artifactKindOfThreadColumn(column: string): ArtifactKind {
+  const descriptor = chatArtifactDescriptors().find((d) => d.threadColumn === column);
+  if (!descriptor) throw new Error(`no artifact subject has the chat_thread column '${column}'`);
+  return ARTIFACT_KIND_OF_ROOT_KIND[descriptor.subject];
+}
 
 /** The id of the system root an artifact kind lives in (= its root kind). */
 export function artifactRootId(kind: ArtifactKind): ArtifactRootKind {
@@ -57,30 +141,47 @@ export function artifactHeaderContract(kind: ArtifactKind): HeaderContract {
 
 export type ArtifactFrontmatterContract = Pick<HeaderContract, 'immutable' | 'mutable'>;
 
-export interface ArtifactBinding {
-  /**
-   * anchor = each thread is anchored in one artifact, the binding is required and
-   * set at create-time (patch); attach = the binding is optional (plan, and since
-   * 2.1.151 brief). 2.1.74: in BOTH modes an artifact holds N threads — every
-   * founding adds a new thread and leaves the earlier ones untouched.
-   */
-  mode: 'anchor' | 'attach';
-  /** ChatContextType this kind's threads carry (chat-context.ts CONTEXT_TYPE_REGISTRY key). */
-  contextType?: string;
-  /** chat_thread column that stores the reference to this artifact's path. */
-  threadColumn: string;
+/**
+ * 2.1.13 (m36bind01, jg79a7q4) — the pin SUPPLIES the address; it does not
+ * shape the parameter.
+ *
+ * The subject's `chat_thread` column says which artifact is pinned to the
+ * thread — i.e. where the `internal` rendering takes its address from — for
+ * every subject with `artifact: yes`, from one source. Whether the operation's
+ * addressing parameter is required, optional or absent in a channel is NOT
+ * decided here: that is M43's `explicit-addressing` rule, including its
+ * isolation exception, switched on by the owner of the kind
+ * (`operations/addressing.ts`).
+ */
+export interface ThreadArtifactPointers {
+  briefPath: string | null;
+  patchPath: string | null;
+  planPath: string | null;
+}
+
+/** The subject's `chat_thread` column → the field of a loaded thread that holds it. */
+const THREAD_FIELD_OF_COLUMN: Readonly<Record<ArtifactThreadColumn, keyof ThreadArtifactPointers>> = {
+  brief_path: 'briefPath',
+  patch_path: 'patchPath',
+  plan_path: 'planPath',
+};
+
+/** The address the pin supplies for this kind on this thread — `null` when nothing is pinned. */
+export function bindingAddress(kind: ArtifactKind, thread: ThreadArtifactPointers): string | null {
+  const field = THREAD_FIELD_OF_COLUMN[THREAD_COLUMN_OF_SUBJECT[ARTIFACT_ROOT_KIND[kind]]];
+  const value = thread[field];
+  return typeof value === 'string' && value !== '' ? value : null;
 }
 
 /**
  * 0.2.40 — the positions of the artifact READ family; 2.1.193 (M36 `9p8nltkf`)
- * adds the fifth, thread isolation, so there are five.
+ * adds the fifth, thread isolation, so there are five. The family covers the
+ * subjects with `artifact: yes`.
  *
  * The rule is not "every kind must have all five". It is that every kind must
  * DECLARE A VALUE for all five — and `'n/a — <reason>'` is a legal, sufficient
  * value. An asymmetry between kinds is a specification error when, and only
- * when, it is unwritten: a missing `search_briefs` that nobody recorded is
- * indistinguishable from one nobody noticed. Written down, it is a known gap
- * with a reason attached, which is a thing a plan can pick up.
+ * when, it is unwritten.
  *
  * These strings are documentation with a test behind it (see the architecture
  * suite), not dispatch data. Nothing branches on them.
@@ -117,91 +218,6 @@ function threadIsolationPosition(kind: ArtifactKind): string {
   return typeof declaration === 'string' && declaration !== ''
     ? `tak — ${declaration}; in internal no read of this kind takes path or project`
     : 'nie — the owning module declares no thread isolation; the internal path parameter stays optional';
-}
-
-export interface ArtifactRegistryEntry {
-  binding: ArtifactBinding;
-  danglingPolicy: 'invariant-banner' | 'graceful-degrade';
-}
-
-export const artifactRegistry: Readonly<Record<ArtifactRootKind, ArtifactRegistryEntry>> = {
-  briefs: {
-    // 2.1.151 (M36 `m36bind01`, M21 `m21art36`, M74 `t6h0l0p3`): a brief binds
-    // `attach` — a `codebase_chat` thread may carry `brief_path` (nullable) and gets
-    // one on its first brief write; a deleted/moved brief leaves the thread a
-    // `codebase_chat` conversation and the UI degrades gracefully.
-    binding: { mode: 'attach', contextType: 'codebase_chat', threadColumn: 'brief_path' },
-    danglingPolicy: 'graceful-degrade',
-  },
-  patches: {
-    binding: { mode: 'anchor', contextType: 'patch', threadColumn: 'patch_path' },
-    danglingPolicy: 'invariant-banner',
-  },
-  // 0.1.127: plan binds `attach` (optional binding — any context
-  // carrying a plan_mode session) and degrades gracefully when its file is gone.
-  plans: {
-    binding: { mode: 'attach', threadColumn: 'plan_path' },
-    danglingPolicy: 'graceful-degrade',
-  },
-};
-
-/**
- * 2.1.121 (M36 `z89ez33c`, `ff7ootuy`) — M36 exists in every project type and
- * requires nothing; each registry entry is gated by the capability it really
- * uses. `plans` by `plans` (2.1.176, `ff7ootuy`), `patches` by `pages`, `briefs`
- * by `briefs`. An entry whose
- * capability the project lacks is absent: no thread gets its column, and the
- * `:kind` of the `/api/artifacts/:kind/...` family answers
- * `404 UNKNOWN_ARTIFACT_KIND` for it, like a kind outside the registry.
- */
-export const ARTIFACT_ENTRY_REQUIRES: Readonly<Record<ArtifactRootKind, string>> = {
-  plans: 'plans',
-  patches: 'pages',
-  briefs: 'briefs',
-};
-
-/** The artifact kinds present in a project with these capabilities, in registry order. */
-export function artifactKindsFor(capabilities: { has(name: string): boolean }): ArtifactKind[] {
-  return (Object.keys(artifactRegistry) as ArtifactRootKind[])
-    .filter((rootKind) => capabilities.has(ARTIFACT_ENTRY_REQUIRES[rootKind]))
-    .map((rootKind) => ARTIFACT_KIND_OF_ROOT_KIND[rootKind]);
-}
-
-/** The registry entry of an artifact kind (`brief` → `briefs`). */
-export function artifactEntry(kind: ArtifactKind): ArtifactRegistryEntry {
-  return artifactRegistry[ARTIFACT_ROOT_KIND[kind]];
-}
-
-/**
- * 2.1.13 (m36bind01, jg79a7q4) — the binding matrix SUPPLIES the address; it
- * does not shape the parameter.
- *
- * The `chat_thread` column says which artifact is pinned to the thread — i.e.
- * where the `internal` rendering takes its address from — for all three kinds,
- * from one source. Whether the operation's addressing parameter is required,
- * optional or absent in a channel is NOT decided here: that is M43's
- * `explicit-addressing` rule, including its isolation exception, switched on by
- * the owner of the kind (`operations/addressing.ts`).
- */
-export interface ThreadArtifactPointers {
-  briefPath: string | null;
-  patchPath: string | null;
-  planPath: string | null;
-}
-
-/** `binding.threadColumn` → the field of a loaded thread that holds it. */
-const THREAD_FIELD_OF_COLUMN: Readonly<Record<string, keyof ThreadArtifactPointers>> = {
-  brief_path: 'briefPath',
-  patch_path: 'patchPath',
-  plan_path: 'planPath',
-};
-
-/** The address the matrix supplies for this kind on this thread — `null` when nothing is pinned. */
-export function bindingAddress(kind: ArtifactKind, thread: ThreadArtifactPointers): string | null {
-  const field = THREAD_FIELD_OF_COLUMN[artifactEntry(kind).binding.threadColumn];
-  if (!field) throw new Error(`artifact kind '${kind}' binds an unknown chat_thread column`);
-  const value = thread[field];
-  return typeof value === 'string' && value !== '' ? value : null;
 }
 
 /** Shared description of the artifact read contract (M36 0htz88vj) for get_<kind>. */

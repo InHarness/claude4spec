@@ -3,7 +3,8 @@
  * the workflow engine's fragment at a brief of the `/briefs` list. It does not
  * depend on which workflow ran (M65 `4e4yjrq8` brings nothing here any more —
  * its `Implement` action gave way to `Run workflow…`) and stands in every
- * project with briefs, with or without `code-write`.
+ * project with briefs, whether or not it admits brief implementation
+ * (the subjects `sources` + `commands` + `briefs`).
  *
  * - `Run workflow…` (always) opens the `workflow-run-place` window with
  *   `{ input }`, `input` = `{ kind: "briefs", projectId: <this project>, path:

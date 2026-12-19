@@ -58,7 +58,13 @@ import type { McpToolDeclaration } from '../../shared/plugin-host/mcp.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { createMcpServer, type CapturedMcpServer } from '../plugin-runtime/index.js';
 import type { McpToolDefinition } from '@inharness-ai/agent-adapters';
-import { gateServer, overlayServerNamesFor, pluginServerNamesFor } from '../operations/profile-gate.js';
+import {
+  connectionCellGate,
+  gateServerForConnection,
+  overlayServerNamesFor,
+  pluginServerNamesFor,
+  type ConnectionCellGate,
+} from '../operations/profile-gate.js';
 import { CATALOG, type OperationScope } from '../operations/catalog.js';
 import { toolError } from '../operations/envelope.js';
 import {
@@ -67,8 +73,6 @@ import {
   mcpServerSetForProfile,
   type McpChannelProfile,
 } from '../operations/profiles.js';
-import { CONTEXT_TYPE_REGISTRY } from '../services/context-types/registry.js';
-import { poolSelector } from '../services/turn-mcp-servers.js';
 import { createC4sReaderServer, type C4sReaderDeps } from './c4s-reader.js';
 import { EXTERNAL_PROJECT_PARAM_DESCRIPTION } from './tool-contract-text.js';
 import { buildPlanToolsServer } from './plan-tools.js';
@@ -200,11 +204,14 @@ export const RETIRED_EXTERNAL_MCP_ERROR_CODES: readonly string[] = [
  * because both live on `reference-tools`.
  */
 function sourceServers(deps: ExternalSurfaceDeps): Array<{ name: string; server: CapturedMcpServer }> {
-  // The coarse, server-level view DERIVED from the profile's operation classes —
-  // the same one the turn dispatcher reads, so the two channels cannot select
-  // different servers for the same profile. Read for the profile this channel
-  // RENDERS (`patch` → `chat`, M12 `ecawzsbr`).
-  const set = mcpServerSetForProfile(mcpRenderingProfile(deps.profile));
+  // 2.2.8 (M12 `ecawzsbr`): the coarse, server-level view DERIVED from the
+  // profile's cells — a server is mounted when an operation the `mcp` channel
+  // renders on it passes the profile. Read for the profile this channel
+  // RENDERS (`patch` → `chat`).
+  const set = mcpServerSetForProfile(mcpRenderingProfile(deps.profile), {
+    id: deps.projectId,
+    capabilities: deps.capabilities,
+  });
   const reader = createC4sReaderServer(deps.reader);
   const servers: Array<{ name: string; server: CapturedMcpServer }> = [
     {
@@ -271,20 +278,22 @@ function sourceServers(deps: ExternalSurfaceDeps): Array<{ name: string; server:
   // thread-bound `get_patch` / `mark_patch_applied` need a thread anchored in a
   // patch, which an external connection never has.
 
+  // 2.2.8 (M12 `ecawzsbr`): `ask` has the cell `consultations:dispatch`; the
+  // server is mounted only for a profile whose `self` passes it.
   if (set.c4sTools) {
     servers.push({ name: 'c4s-tools', server: buildC4sToolsServer(deps.workspaceName) });
   }
 
   /**
-   * Unconditional, exactly as in the internal channel: `list_projects` is a
-   * read-class operation every profile admits, and both alternative homes carry
-   * a gate that has nothing to do with it.
+   * Unconditional, exactly as in the internal channel: `list_projects` has the
+   * base cell `projects:read`, which every profile has in `self`, and both
+   * alternative homes carry a gate that has nothing to do with it.
    */
   servers.push({ name: 'workspace-tools', server: buildWorkspaceToolsServer(deps.listProjects) });
 
   /**
-   * 0.2.99 — M37, unconditional for the same reason: both operations are
-   * read-class, so every profile admits them. Unlike
+   * 0.2.99 — M37, unconditional for the same reason: both operations have the
+   * cell `skills:read`, a base cell every row has in `self`. Unlike
    * the turn's copy this one carries `list_skills`: an outside caller has no
    * `<available_skills>` block. Reading crosses to this channel; INJECTION does
    * not (listing block, UI chrome, built-in subagent stay internal).
@@ -295,11 +304,10 @@ function sourceServers(deps: ExternalSurfaceDeps): Array<{ name: string; server:
   });
 
   // Plugin-contributed servers LAST — see the ordering note above.
-  // Narrowed by the rendered profile's row — its `Serwery` column, the same rule
-  // the turn applies (2.1.88: no fixed whitelist of the brief's servers) — by
-  // the host before a factory runs.
-  const row = CONTEXT_TYPE_REGISTRY[mcpRenderingProfile(deps.profile)];
-  for (const entry of deps.pluginHost.buildMcpServers({ include: poolSelector(row, new Set(row.servers)) })) {
+  // 2.2.8 (M44 `7q3ny9bb`): a row names no servers; every profile of the `mcp`
+  // table takes the whole pool, whose tools the connection's cell gate then
+  // narrows tool by tool.
+  for (const entry of deps.pluginHost.buildMcpServers({ include: () => true })) {
     // `buildMcpServers()` returns the host-owned `McpServerFactory` view. Every
     // in-repo and plugin server is built through the facade, so `.tools` is
     // present; a handle without it contributes nothing to enumerate and is
@@ -435,13 +443,16 @@ function composeUncached(deps: ExternalSurfaceDeps): ExternalSurface {
   // registry profile's set is rendered — `patch` degenerates to `chat`, and a
   // value outside the table throws here (the mount refuses it before this).
   const rendered = mcpRenderingProfile(deps.profile);
+  // 2.2.8 (M12 `ecawzsbr`, M77 `nwxg2305`): the profile is the `self` cells of
+  // the rendered value's row, counted without modifiers, in this project.
+  const gate = connectionCellGate(rendered, { id: deps.projectId, capabilities: deps.capabilities });
 
-  const merged = mergeServers(rendered, sourceServers(deps), pluginServers, overlayServers);
+  const merged = mergeServers(gate, sourceServers(deps), pluginServers, overlayServers);
   return profiles ? { ...merged, profiles } : merged;
 }
 
 function mergeServers(
-  rendered: ChatContextType,
+  gate: ConnectionCellGate,
   servers: Array<{ name: string; server: CapturedMcpServer }>,
   pluginServers: ReadonlySet<string>,
   overlayServers: ReadonlySet<string> = new Set(),
@@ -450,11 +461,11 @@ function mergeServers(
   const byName = new Map<string, McpToolDeclaration>();
   const scopeByName = new Map<string, OperationScope>();
   for (const { name, server } of servers) {
-    // The per-tool profile gate, identical to the turn's — including the
-    // fail-closed rule for a plugin's own server, which must hold on this
-    // channel too: an external `pages_reader` connection reaching `spreadsheet-tools`'
-    // six mutating operations is the exact hole the gate was built to close.
-    const gated = gateServer(rendered, name, server, pluginServers, overlayServers, 'mcp');
+    // The per-tool cell gate of the connection — including the fail-closed
+    // rule for a plugin's own server: a plugin tool's cell is
+    // `entities:<action>`, so an external `pages_reader` connection never
+    // reaches `spreadsheet-tools`' mutating operations (`entities:write`).
+    const gated = gateServerForConnection(gate, name, server, pluginServers, overlayServers);
     if (!gated?.tools) continue;
     for (const tool of gated.tools) {
       if (byName.has(tool.name)) continue;
@@ -482,7 +493,7 @@ export function composeWorkspaceScopedSurface(deps: {
   const servers: Array<{ name: string; server: CapturedMcpServer }> = [];
   if (set.c4sTools) servers.push({ name: 'c4s-tools', server: buildC4sToolsServer(deps.workspaceName) });
   servers.push({ name: 'workspace-tools', server: buildWorkspaceToolsServer(deps.listProjects) });
-  return mergeServers(rendered, servers, new Set());
+  return mergeServers(connectionCellGate(rendered), servers, new Set());
 }
 
 /** What `bindProjectPerCall` resolves a call's `project` argument into. */

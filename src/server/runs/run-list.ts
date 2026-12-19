@@ -195,9 +195,23 @@ function validate(input: ListRunsInput): void {
   }
 }
 
-/** The registry part of a row: identity, project, workflow, artifact, parent and host. */
+/**
+ * 2.2.8 (dto `remote-run-row` `createdAt`, M55 `j8svkkoq`, `cfkuz5ub`): the
+ * moment of the dispatch, read from the time the runId (a ULID) carries, as an
+ * ISO time — also for a row restored from the record, whose registry column
+ * `created_at` is the moment of the restoration, not of the dispatch. The
+ * registry's `created_at` is the fallback only for a runId that does not decode.
+ */
+export function dispatchedAtOf(row: Pick<RegistryRow, 'runId' | 'createdAt'>): string {
+  const ms = ulidTimeMs(row.runId);
+  if (ms === null) return row.createdAt;
+  const at = new Date(ms);
+  return Number.isNaN(at.getTime()) ? row.createdAt : at.toISOString();
+}
+
+/** The registry part of a row: identity, dispatch moment, project, workflow, artifact, parent and host. */
 function baseRow(row: RegistryRow, records: RunListHostRecord[]): RemoteRunRow {
-  const out: RemoteRunRow = { runId: row.runId, createdAt: row.createdAt, host: { hostId: row.hostId } };
+  const out: RemoteRunRow = { runId: row.runId, createdAt: dispatchedAtOf(row), host: { hostId: row.hostId } };
   if (row.projectId !== null) out.projectId = row.projectId;
   if (row.workflow !== null) out.workflow = row.workflow;
   if (row.artifactKind !== null && row.artifactProjectId !== null && row.artifactPath !== null) {

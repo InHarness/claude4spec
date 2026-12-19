@@ -183,6 +183,8 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
       '077_chat_dispatch_event',
       // M05: 078 repairs `delegated_by` on slots stripped by the plan cutover; no-op here.
       '078_chat_thread_delegated_by_repair',
+      // M05 (`zn6f8ac3`): 079 recreates `idx_chat_thread_listed_at` for agent threads only.
+      '079_chat_thread_listed_at_index_agent_only',
     ]);
 
     expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });

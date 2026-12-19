@@ -9,9 +9,11 @@
  *
  * DB participation is limited to:
  *   - `chat_thread.plan_path` (M05) — N:1 attach, optional, no FK
- *     (`danglingPolicy: graceful-degrade`: deleting the file leaves attached
- *     threads pointing nowhere; the UI degrades to a banner instead of the
- *     invariant brief/patch enforce).
+ *     (M36's one vanished-file rule, `m36bind01`: deleting or moving the file
+ *     leaves attached threads pointing nowhere and the thread opens with the
+ *     missing-artifact banner; nothing is re-created at the old path). Every
+ *     row carrying `plan_path` declares OPTIONAL anchoring, so such a thread
+ *     keeps turning without the plan.
  *   - `file_version` (M17) — automatic via the shared FileVersionService,
  *     keyed by `rootId` = the id of the `plans` root (`plans`). `currentVersion` is derived from
  *     this table (MAX(version) for the path), NOT a stored column — the old
@@ -66,7 +68,7 @@ import {
   type ArtifactReadHeader,
   type ArtifactReadResult,
 } from './artifact-read.js';
-import { bindingAddress } from './artifact-registry.js';
+import { bindingAddress } from './chat-artifacts.js';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
 import { ConflictError } from './brief.js';
 import { hashContent, toIso } from './artifact-content.js';
@@ -84,6 +86,7 @@ import { applyTextEdits, type TextEdit } from './text-edits.js';
 import { bodyPositionResolver } from './section-text.js';
 import { KeyedQueue } from '../fs/keyed-queue.js';
 import { planCarrierContextType } from './context-types/registry.js';
+import { pinArtifactThread } from './artifact-pin.js';
 
 /**
  * 2.2.10 (spec-operation `get-plan`, M36 `0htz88vj`) — the arguments of the
@@ -153,6 +156,13 @@ export interface PlanServiceDeps {
    * (rigs) — the same rule over the whole registry.
    */
   carrierContextType?: ChatContextType | null;
+  /**
+   * 2.2.8 (M36 `m36bind01`) — the values of this project's context-type
+   * registry (`contextTypesFor(capabilities)`): `attachThreadToPlan` pins with
+   * the row these cells select, as `POST /api/artifacts/plan/<path>/threads`
+   * does. Absent (rigs) = every row.
+   */
+  contextTypes?: readonly string[];
 }
 
 export interface PlanUpdateInput {
@@ -473,6 +483,9 @@ export class PlanService {
    * The plan pinned to a thread — the internal rendering's only address (2.1.13,
    * M10 thread isolation: no `path` in `internal`). Nothing pinned is a state of
    * the thread, not a wrong address, so it answers `null`, never PLAN_NOT_FOUND.
+   * A pinned file that was moved or deleted throws the loader's `NOT_FOUND`;
+   * the turn swallows it (optional anchoring, M36 `m36bind01`) and runs without
+   * `<current_plan>`.
    */
   async getByThread(threadId: string, opts: { full: true }): Promise<Plan | null>;
   async getByThread(threadId: string, opts?: PlanReadOpts): Promise<PlanReadPayload | null>;
@@ -612,10 +625,10 @@ export class PlanService {
     // 2.1.74 — `ArtifactThreadCreateRequest.name`, when given, titles the
     // thread; absent, the plan's own title (or its path) does.
     const title = name ?? (typeof plan.frontmatter.title === 'string' ? plan.frontmatter.title : planPath);
-    // 2.1.176 (M10 `85oghrzh`): „Run plan” / „Create thread with plan” found a
-    // thread of the carrier value, by the same rule as `create`.
-    const newThread = this.deps.chatService.createThread(title, { contextType: this.carrierContextType() });
-    this.deps.chatService.attachPlanToThread(newThread.id, planPath);
+    // 2.2.8 (M36 `m36bind01`, brief §6): „Run plan” / „Create thread with plan”
+    // is the one pin mode — a NEW thread with `plan_path` set at insert, its
+    // value from the row cells — the same function `POST /api/artifacts/plan/<path>/threads` calls.
+    const newThread = pinArtifactThread(this.deps.chatService, 'plan', planPath, title, this.deps.contextTypes);
     return { threadId: newThread.id };
   }
 

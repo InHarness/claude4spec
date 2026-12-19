@@ -15,6 +15,7 @@ import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { operationClassOf } from '../operations/profiles.js';
 import { RootRegistry } from '../roots/registry.js';
 import { KIND_DECLARATIONS, SYSTEM_ROOTS, kindDeclaration, workflowDescriptionFileName } from '../../shared/root-kinds.js';
 import { namespaceExclusions } from '../roots/namespace.js';
@@ -33,7 +34,6 @@ import { ReleaseService } from '../services/release.js';
 import { ReleaseFileStore } from '../services/release-store.js';
 import type { TagsService } from '../services/tags.js';
 import type { VersionService } from '../services/versions.js';
-import { SERVER_MOUNT_CONDITIONS } from '../services/turn-mcp-servers.js';
 import { GET_WORKFLOW_DESCRIPTION_DESCRIPTION } from './workflow-description-tools-schema.js';
 import { hostCapabilityRegistry, projectCapabilitySet } from '../project-types/capabilities.js';
 import { moduleMounted } from '../project-types/module-requirements.js';
@@ -42,8 +42,6 @@ import { workflowDescriptionRouter } from '../routes/workflow-description.js';
 import { CATALOG } from '../operations/catalog.js';
 import {
   buildWorkflowDescriptionToolsServer,
-  WORKFLOW_DESCRIPTION_TOOLS_SERVER,
-  workflowDescriptionToolsMountCondition,
   workflowDescriptionToolsOperations,
 } from '../mcp/workflow-description-tools.js';
 import {
@@ -64,7 +62,8 @@ describe('M70 — root kind `workflow` and capability `workflow` (2.1.129)', () 
   it('[section:bl2pozns] the kind: one root `workflow` at `.claude4spec/workflow`, hidden, `workflow.json` → json on HEAD, release yes, references no, agentDirectFs no, zapis yes', () => {
     const decl = KIND_DECLARATIONS.workflow;
     expect(decl.source).toBe('code');
-    expect(decl.capability).toBe('workflow');
+    expect(decl.subject).toBe('workflow');
+    expect(decl.onlyWithSubject).toBe(true);
     expect(decl.sidebar).toBe('hidden');
     expect(decl.fileMap).toEqual([{ pattern: 'workflow.json', format: 'json', track: 'HEAD' }]);
     expect(decl.flags).toEqual({ release: true, references: false, agentDirectFs: false, zapis: true });
@@ -84,14 +83,10 @@ describe('M70 — root kind `workflow` and capability `workflow` (2.1.129)', () 
     expect(registry.facades().map((r) => r.id)).not.toContain('workflow');
   });
 
-  it('[section:oo6ingwv] the capability is M70’s, depends on nothing; M70 is mounted only with it', () => {
-    expect(hostCapabilityRegistry().get('workflow')).toEqual({ name: 'workflow', owner: 'M70', dependsOn: [] });
+  it('[section:oo6ingwv] the subject is M70’s, requires nothing; M70 is mounted only with it', () => {
+    expect(hostCapabilityRegistry().get('workflow')).toEqual({ kind: 'subject', name: 'workflow', owner: 'M70', requires: [], inEveryType: false });
     expect(moduleMounted(WORKFLOW, 'M70')).toBe(true);
     expect(moduleMounted(projectCapabilitySet(['pages', 'entities']), 'M70')).toBe(false);
-    expect(workflowDescriptionToolsMountCondition({ capabilities: WORKFLOW })).toBe(true);
-    expect(workflowDescriptionToolsMountCondition({ capabilities: projectCapabilitySet(['code-root']) })).toBe(false);
-    // The owner's condition is the one the turn reads.
-    expect(SERVER_MOUNT_CONDITIONS[WORKFLOW_DESCRIPTION_TOOLS_SERVER]).toBe(workflowDescriptionToolsMountCondition);
   });
 });
 
@@ -108,7 +103,7 @@ describe('M70 — get_workflow_description (2.1.129)', () => {
 
   it('[entity:get-workflow-description] the catalog row: read, project, direct, internal on workflow-description-tools, rest direct, cli/mcp n/a', () => {
     const op = CATALOG.require('get_workflow_description');
-    expect(op.opClass).toBe('read');
+    expect(operationClassOf(op)).toBe('read');
     expect(op.scope).toBe('project');
     expect(op.channels.internal.kind).toBe('direct');
     expect(op.channels.rest.kind).toBe('direct');

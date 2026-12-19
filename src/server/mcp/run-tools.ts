@@ -1,12 +1,23 @@
 /**
  * `run-tools` — M55's in-process MCP server: the agent's surface for Runs.
  *
- * 2.1.64 builds `run_remote`, `get_run` and `cancel_run`. The server is mounted
- * (L15, M55 `7bo43wak`, M44 `3f5ej79s`) by the turn handler only in a `chat`
- * thread with `parent_thread_id IS NULL`, whatever its plan mode — never in
- * `patch`, `pages_reader` (2.1.176, formerly `ask`), `brief`, a child thread or a new context type (the registry's
- * declared `runTools` column, `operations/profiles.ts`). The context builds one
- * fresh server per query through {@link RunToolsFactory}.
+ * 2.1.64 builds `run_remote`, `get_run` and `cancel_run`. 2.2.8 (L15, M55
+ * `7bo43wak`, M44 `3f5ej79s`, `7q3ny9bb`; brief §10.1): which of them a turn
+ * has is the turn's cell filter's, never this module's — `run_remote` and
+ * `cancel_run` when the row has `remote-runs:dispatch` and no turn modifier
+ * (plan mode, consultation turn, workflow sub-thread, delegated thread)
+ * subtracts it; `get_run` as the companion of `run_remote` (M43 `1bym2p10`),
+ * so it stays in plan mode. The server is mounted when one of its tools is
+ * left. The module never branches on `context_type`; no row has the cell
+ * today. The context builds one fresh server per query through
+ * {@link RunToolsFactory}.
+ *
+ * 2.2.8 (M55 `7bo43wak`, `fvmgyimv`; M77 `n9aokqj2`, `3wkpfj2n`): the call
+ * check of `run_remote`'s target parameters — `workflow` → `workflow:dispatch`
+ * toward the Workflow project, `projectId` → `workflow-runs:dispatch` toward a
+ * Remote Run project other than the turn's — runs first ({@link
+ * RunToolsOptions.admitCall}); its refusal is `ACCESS_DENIED`, before the
+ * start commit and the registry row.
  *
  * The rendering is a pure adapter: it maps the wire arguments onto
  * `runRemote` (the one function of the operation) and its result or refusal
@@ -35,7 +46,6 @@
 import { z } from 'zod';
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
 import { toolError, toolFailure, toolSuccess } from '../operations/envelope.js';
-import { WORKFLOW_DISPATCH_CAPABILITY_NAME } from '../project-types/capabilities.js';
 import { RunRemoteError, runRemote, type RunRemoteDeps } from '../runs/run-remote.js';
 import { RUN_REMOTE_DESCRIPTION, RUN_REMOTE_INPUT_SCHEMA } from '../runs/run-remote-schema.js';
 import { cancelRun, getRun, RunReadError, type RunReadDeps } from '../runs/run-read.js';
@@ -48,6 +58,19 @@ export interface RunToolsOptions {
   readDeps: RunReadDeps;
   /** The calling thread — the address of the plan pinned to it. */
   threadId: string | null;
+  /**
+   * 2.2.8 (M55 `7bo43wak`, M77 `n9aokqj2`): the turn's call check of
+   * `run_remote`'s target parameters (levels 1–5, with the turn's row and
+   * modifiers); throws `ACCESS_DENIED` (`AccessDeniedError`). Called before
+   * the operation, so a refusal writes no registry row. Absent (rigs) =
+   * nothing is evaluated here.
+   */
+  admitCall?: (args: Readonly<Record<string, unknown>>) => void;
+}
+
+/** 2.2.8: what the turn hands the server it builds — the call check bound to the turn. */
+export interface RunToolsTurn {
+  admitCall?: (args: Readonly<Record<string, unknown>>) => void;
 }
 
 /** The server's name — the key it is mounted under. */
@@ -55,7 +78,7 @@ export const RUN_TOOLS_SERVER = 'run-tools';
 
 /** What a project context hands the turn: a fresh `run-tools` server for one thread. */
 export interface RunToolsFactory {
-  build(threadId: string): CapturedMcpServer;
+  build(threadId: string, turn?: RunToolsTurn): CapturedMcpServer;
 }
 
 export function buildRunToolsServer(opts: RunToolsOptions): CapturedMcpServer {
@@ -85,12 +108,16 @@ export function buildRunToolsServer(opts: RunToolsOptions): CapturedMcpServer {
       agent?: unknown;
     }) => {
       try {
+        // 2.2.8 (M55 `7bo43wak`, `fvmgyimv`): the access evaluation of the target parameters first.
+        opts.admitCall?.(args);
         // 2.1.193 (M55 `a7zq1uuk`, `1ebjftvg`): the agent's channel — a chain ordered from this
         // project only (`RUN_NOT_DISPATCHED`), an answer with `--answered-by agent`.
         const result = await runRemote(opts.deps, { ...args, threadId: opts.threadId, channel: 'agent' });
         return toolSuccess(result, { operation: 'run_remote', channel: 'internal', project: opts.deps.projectId });
       } catch (err) {
         if (err instanceof RunRemoteError) return toolError(err.code, err.message, err.hint, err.extra);
+        // `ACCESS_DENIED` (`AccessDeniedError`) goes through the shared envelope with
+        // its `details { level, cell, target, hint }` (M77 `3wkpfj2n`).
         return toolFailure(err);
       }
     },
@@ -126,27 +153,3 @@ export function buildRunToolsServer(opts: RunToolsOptions): CapturedMcpServer {
   return createMcpServer({ name: RUN_TOOLS_SERVER, tools: [runRemoteTool, getRunTool, cancelRunTool] });
 }
 
-/**
- * 2.1.88 (M55 `7bo43wak`) — the mount condition of `run-tools`, held by its owner:
- * a value whose row names the server gets it, and only in a top-level thread. A
- * Run orders work on another machine and pushes the plan file, so only a thread
- * the user drives orders one. Plan mode does not enter it.
- * 2.1.193 (M66 `qys4shys`): only in a project whose type has
- * `workflow-dispatch` — without it no agent of the project orders, reads or
- * cancels a Remote Run, and `<remote_runs>` (emitted only with `run-tools`
- * mounted) is not rendered either. Absent capability set (hand-built rigs) —
- * the capability is taken as present.
- * 2.1.193 (M55 `7bo43wak`): also only in a thread without a delegation marker
- * (`delegated_by IS NULL`, M05 `ihs99qec`) — a delegated thread came from
- * another thread's agent, not from the user, so no work on another machine is
- * ordered from it, also when the user drives it on.
- */
-export function runToolsMountCondition(turn: {
-  parentThreadId: string | null;
-  delegatedBy?: string | null;
-  capabilities?: ReadonlySet<string>;
-}): boolean {
-  if (turn.parentThreadId != null) return false;
-  if (turn.delegatedBy != null) return false;
-  return turn.capabilities === undefined || turn.capabilities.has(WORKFLOW_DISPATCH_CAPABILITY_NAME);
-}

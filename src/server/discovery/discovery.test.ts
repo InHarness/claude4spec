@@ -606,6 +606,95 @@ describe('discovery core', () => {
   });
 
   /**
+   * 2.2.8 (brief §13.2) — search paths are spelled as the logical schema spells
+   * its keys, never as the SQLite columns those keys project to.
+   *
+   * The fixture holds the two shapes the identifier rule actually changes: a
+   * camelCase key (`opisTresci` → column `opis_tresci`) and a key with a
+   * diacritic (`zasięg` → column `zasieg`), plus a camelCase key INSIDE an
+   * embedded object, so the dotted form is covered past the first segment.
+   */
+  describe('search_entities — schema-spelled field paths (2.2.8)', () => {
+    const NOTE_DATA: DataDeclaration = {
+      schema: {
+        title: { type: 'string', required: true, maxLength: 200, default: 'Untitled' },
+        opisTresci: { type: 'string', default: '' },
+        'zasięg': { type: 'string', default: '' },
+        metaDane: { type: 'object', fields: { autorPracy: { type: 'string' } } },
+      },
+    };
+
+    function noteModule(): BackendModule {
+      return {
+        type: 'notatka',
+        data: NOTE_DATA,
+        slugPattern: [{ op: 'slugify', field: 'title' }],
+        payloadVersion: 1,
+        label: 'Notatka',
+        labelPlural: 'Notatki',
+        pathPrefix: '/notatki',
+        systemPrompt: { roleNoun: 'Notatki' },
+        backend: { crud: { createSchema: { title: z.string() } } } as BackendModule['backend'],
+      };
+    }
+
+    function noteCore(): DiscoveryCore {
+      applyProjection(db, [widgetModule(), noteModule()]);
+      // Written by COLUMN, as the projection stores it — the search must map back.
+      db.prepare(
+        `INSERT INTO notatka (slug, title, opis_tresci, zasieg, meta_dane) VALUES (?, ?, ?, ?, ?)`,
+      ).run('n1', 'Plain', 'opis z kaucja w tresci', 'zasieg krajowy', JSON.stringify({ autorPracy: 'Kowalska' }));
+      return core([pagesRoot()], [widgetModule(), noteModule()]);
+    }
+
+    it('searchableFields and the default searchedFields carry schema keys, never column names', () => {
+      const c = noteCore();
+      const searchable = c.describeTypes({ types: ['notatka'] }).types[0]!.searchableFields;
+      expect(searchable).toEqual(expect.arrayContaining(['opisTresci', 'zasięg', 'metaDane.autorPracy']));
+      for (const column of ['opis_tresci', 'zasieg', 'meta_dane.autorPracy', 'meta_dane.autor_pracy']) {
+        expect(searchable).not.toContain(column);
+      }
+      const result = c.searchEntities({ type: 'notatka', query: 'kaucja' });
+      expect(result.searchedFields).toEqual(searchable);
+      if (result.mode !== 'map') throw new Error('expected map mode');
+      expect(result.items.map((i) => i.slug)).toEqual(['n1']);
+    });
+
+    it('a path taken from searchableFields and passed in `fields` finds the text stored in that field', () => {
+      const c = noteCore();
+      const searchable = c.describeTypes({ types: ['notatka'] }).types[0]!.searchableFields;
+      const cases: Array<[string, string]> = [
+        ['opisTresci', 'kaucja'],
+        ['zasięg', 'krajowy'],
+        ['metaDane.autorPracy', 'Kowalska'],
+      ];
+      for (const [path, query] of cases) {
+        expect(searchable).toContain(path);
+        const result = c.searchEntities({ type: 'notatka', query, fields: [path], mode: 'hits' });
+        if (result.mode !== 'hits') throw new Error('expected hits');
+        expect(result.searchedFields, path).toEqual([path]);
+        expect(result.items.map((i) => i.slug), path).toEqual(['n1']);
+        // The hunk names the schema key too, a legal `select` value.
+        const head = path.split('.')[0]!;
+        expect(result.items[0]!.hunks?.map((h) => h.field), path).toEqual([head]);
+      }
+    });
+
+    it('a SQLite column name passed in `fields` selects nothing — it is not a search path', () => {
+      const c = noteCore();
+      for (const [column, query] of [
+        ['opis_tresci', 'kaucja'],
+        ['zasieg', 'krajowy'],
+      ] as const) {
+        const result = c.searchEntities({ type: 'notatka', query, fields: [column] });
+        if (result.mode !== 'map') throw new Error('expected map mode');
+        expect(result.searchedFields).toEqual([column]);
+        expect(result.items).toEqual([]);
+      }
+    });
+  });
+
+  /**
    * 0.2.95 — `search_entities` reaches the shape `search_pages` already had.
    *
    * Every case below is a claim that only shows up as a bug in an agent's
@@ -838,8 +927,8 @@ describe('discovery core', () => {
       const hunks = result.items[0]!.hunks ?? [];
       expect(hunks).toHaveLength(1);
       expect(hunks[0]).toMatchObject({ text: 'the kaucja note', matches: 1 });
-      // The search path's head is the COLUMN (`gadget_note`); the hunk must
-      // publish the PAYLOAD name, or the round trip below refuses.
+      // The value lives in the COLUMN `gadget_note`; the search path and the
+      // hunk use the SCHEMA name, or the round trip below refuses.
       const field = hunks[0]!.field;
       expect(field).toBe('note');
       const back = c.getEntities({ type: 'gadget', slugs: ['g1'], select: [field] });

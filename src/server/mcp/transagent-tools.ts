@@ -14,12 +14,13 @@
  * `run_series` tool.
  *
  * Per-request instance (like `plan-tools` / `brief-tools`): `parentThreadId` and
- * the `dispatcher` are captured from the parent turn. Mounted ONLY for a value
- * whose registry row names `transagent-tools` in its `Serwery` (`chat`; 2.1.151
- * M46 `exchr4q9`: no value of a Codebase project names it — the `brief` branch
- * is gone) and only with `parent_thread_id IS NULL` — never inside a child banka
- * (recursion depth 1). 2.1.88 (M46 `exchr4q9`): that second condition stands at
- * this server (`transagentToolsMountCondition` below), not in the row.
+ * the `dispatcher` are captured from the parent turn. 2.2.8 (M46 `exchr4q9`,
+ * M44 `7q3ny9bb`): `runTransagent` is in a turn whose row has the cell
+ * `threads:dispatch` (`chat`; no value of a Codebase project has it), and the
+ * delegated-thread, workflow sub-thread and consultation-turn modifiers
+ * subtract it — the depth guard (recursion depth 1) enforced at turn assembly.
+ * The lists are companions of `spawn_child_turn`; the server mounts when a
+ * tool of it is left.
  *
  * 2.1.18 (M44 `3f5ej79s`, M23 `m23mcp01`) — the same server also carries the
  * orchestrator's list of the patch set, `list_patches` (owned by M23, grouped
@@ -53,9 +54,9 @@ import {
   type TransagentDispatcher,
 } from '../services/transagent-dispatcher.js';
 import { ProjectAddressingError } from '../workspace/project-addressing.js';
+import { AccessDeniedError } from '../access/access-denied.js';
 import { DomainError } from '../services/tags.js';
 import { AgentTurnError } from '../../shared/agent-turn.js';
-import { moduleMounted } from '../project-types/module-requirements.js';
 import { REASONING_LEVELS, type ReasoningLevel } from '../../core/agent/models.js';
 
 /**
@@ -100,8 +101,9 @@ export interface TransagentToolsContext {
    */
   hasPlans?: boolean;
   /**
-   * 2.1.193 (M46 `qq84x14h`) — the current project has `cross-project-transagent`:
-   * the declaration has the `project` parameter. Absent = no.
+   * 2.2.8 (M77 `n9aokqj2`, brief §5.4) — `threads:dispatch` toward others passes
+   * presence evaluation in this turn: the declaration has the `project`
+   * parameter. Absent = no.
    */
   crossProjectTransagent?: boolean;
   /**
@@ -173,8 +175,10 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       '  - PLAN_MODE_DELEGATION_DENIED — this turn runs in plan mode and the delegated turn would not:',
       '    a new thread without `planMode: true`, or a `threadId` of a thread not in plan mode; nothing is',
       '    created and no turn runs.',
-      '  - PROJECT_DELEGATION_DENIED / PROJECT_NOT_IN_WORKSPACE / PROJECT_NOT_READY — `project` cannot',
-      '    receive the turn; nothing is created.',
+      '  - ACCESS_DENIED — with `project` (also on a continuation of a thread there), this turn may not',
+      '    dispatch a thread to that project (`threads:dispatch`); nothing is created.',
+      '  - PROJECT_NOT_IN_WORKSPACE / PROJECT_NOT_READY — `project` cannot receive the turn; nothing is',
+      '    created.',
       '  - INTERNAL — this server faulted; not a delegated-turn outcome, and not retryable as-is.',
     ].join('\n'),
     {
@@ -478,6 +482,8 @@ function transagentErrorCode(err: unknown): { code: string; hint?: string; extra
       ...(err instanceof ResumeConfigLockedError ? { extra: { violations: err.violations } } : {}),
       // 2.1.193: the target's release refusal carries its state as the remedy.
       ...(err instanceof ProjectAddressingError && err.extra ? { extra: { ...err.extra } } : {}),
+      // 2.2.8 (M77 `3wkpfj2n`): `ACCESS_DENIED` carries `{ level, cell, target, hint }`.
+      ...(err instanceof AccessDeniedError ? { extra: { details: err.details } } : {}),
     };
   }
   // Default stays `AGENT_ERROR` rather than `INTERNAL`: a child turn that
@@ -488,23 +494,3 @@ function transagentErrorCode(err: unknown): { code: string; hint?: string; extra
 /** The server name `transagent-tools` mounts under. */
 export const TRANSAGENT_TOOLS_SERVER = 'transagent-tools';
 
-/**
- * 2.1.88 (M46 `exchr4q9`) — the mount condition of `transagent-tools`, held by its
- * owner: a value whose row names the server gets it, and only in a top-level
- * thread (`parent_thread_id IS NULL`). This is the depth guard (`mt47zj15`)
- * enforced at turn assembly; a child thread never gets it, whatever its row says.
- * 2.1.193: and only without a delegation marker (`delegated_by IS NULL`) — a
- * delegated thread, in the current or another project, never gets it, also in
- * its later user turns.
- */
-export function transagentToolsMountCondition(turn: {
-  parentThreadId: string | null;
-  delegatedBy?: string | null;
-  capabilities?: ReadonlySet<string>;
-}): boolean {
-  // 2.1.121 (M46 `tu1lzvra` removed, `qq84x14h`): M46 requires no capability, so
-  // the condition reads none — `moduleMounted` stays the gate should a
-  // requirement ever return.
-  if (turn.capabilities && !moduleMounted(turn.capabilities, 'M46')) return false;
-  return turn.parentThreadId == null && (turn.delegatedBy ?? null) === null;
-}

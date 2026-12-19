@@ -18,12 +18,13 @@
  *   (`POST /api/runs/:runId/cancel`, the list invalidated, a refusal a toast).
  *   Nothing when the patch has no run.
  *
- * M66 `9n0avtp1`: in a project without the capability `pages` all of it is
- * gone ({@link useHasPatchWorkflowRuns}).
+ * M66 `9n0avtp1` (2.2.8): in a project without the subject `patches` all of
+ * it is gone ({@link useHasPatchWorkflowRuns}) — here and at the patch rows
+ * of the releases screen, which render {@link PatchWorkflowRunBadges}.
  */
 import type { WorkflowRunInput } from '../../../shared/workflow-runs.js';
 import { PROJECT_ID } from '../../lib/api-core.js';
-import { hasPagesCapability } from '../../lib/capabilities.js';
+import { hasPatchesCapability } from '../../lib/capabilities.js';
 import { useConfig } from '../../hooks/useConfig.js';
 import { useWorkflowRunsList } from './WorkflowRunsList.js';
 import {
@@ -51,10 +52,10 @@ export function patchArtifact(patchPath: string, projectId: string = PROJECT_ID)
 
 /**
  * Whether the patch page shows the fragment: M66 `9n0avtp1` — without the
- * capability `pages` the action, the badge and `Cancel` go with their provider.
+ * subject `patches` the action, the badge and `Cancel` go with their provider.
  */
 export function useHasPatchWorkflowRuns(): boolean {
-  return hasPagesCapability(useConfig().data?.capabilities);
+  return hasPatchesCapability(useConfig().data?.capabilities);
 }
 
 /** `Run workflow…` on the patch page, in the footer beside „Change spec according to patch”. */
@@ -84,7 +85,7 @@ export function PatchRunWorkflowAction({ patchPath, projectId = PROJECT_ID }: { 
 /**
  * The header's part of the fragment: the badge of the patch's last run (local
  * or Remote Run, any workflow) and `Cancel`. Nothing when the patch has no run
- * or the project has no capability `pages`.
+ * or the project has no subject `patches`.
  */
 export function PatchWorkflowRunBadges({ patchPath, projectId = PROJECT_ID }: { patchPath: string; projectId?: string }) {
   const visible = useHasPatchWorkflowRuns();

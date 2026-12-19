@@ -20,11 +20,11 @@ import { pagesRouter, type PageRootRuntime } from './pages.js';
  * 2.1.89 — the root kinds of the window (M02 `m02l13001`, `l13model0`,
  * `m02multidir`, `e16qvg1n`; M62 `fxwttx2v`): the `zapis` flag and the
  * `sources` kind, whose root (2.1.169: a `roots[]` entry with `kind: sources`,
- * admitted by the `code-root` capability) has a READ-ONLY facade, and whose `text` entries are tree nodes with
+ * admitted by the subject `sources`) has a READ-ONLY facade, and whose `text` entries are tree nodes with
  * `fileType: 'code'`.
  *
- * The rig is the real L13 build hook over a registry built with the `code-root`
- * capability, and the page router resolving through its facades exactly as
+ * The rig is the real L13 build hook over a registry built with the subject
+ * `sources`, and the page router resolving through its facades exactly as
  * `project-context.ts` does.
  */
 
@@ -35,7 +35,7 @@ const USER_ROOTS: Root[] = [
   { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
   { id: 'code', name: 'Code', dir: '.', kind: 'sources' },
 ];
-const CODE_ROOT = new Set(['code-root']);
+const CODE_ROOT = new Set(['sources']);
 
 const tmpDirs: string[] = [];
 const runtimes: FileWatchRuntime[] = [];

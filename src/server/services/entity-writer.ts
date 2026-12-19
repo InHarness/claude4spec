@@ -48,7 +48,18 @@ export class HostEntityWriter implements EntityWriter {
   constructor(
     private host: PluginHost,
     private tags: TagsService,
-    private readonly opts: { capture?: boolean; stamp?: SystemStamp } = {},
+    private readonly opts: {
+      capture?: boolean;
+      stamp?: SystemStamp;
+      /**
+       * W13-06 (criterion 13.3-03, M29 `m29edge1`) — what `syncTags` does with
+       * a `tags[]` entry that is not in the tag registry.
+       *   - `'create'` (default): auto-create it, as an entity write does;
+       *   - `'skip'`: the index rebuild — skip the assignment and warn, never
+       *     create the tag (`tags.json` is the source of truth).
+       */
+      unknownTags?: 'create' | 'skip';
+    } = {},
     /**
      * 0.2.9 — what the host needs to write a serviceless type's projection
      * itself. Optional so a hand-built test writer need not supply it; every
@@ -137,6 +148,16 @@ export class HostEntityWriter implements EntityWriter {
      * is now the only thing there is to ask, and it was always the correct one.
      */
     if (!this.entityExists(type, slug)) return;
+    if (this.opts.unknownTags === 'skip') {
+      const { skipped } = this.tags.assignExistingTags(type, slug, tags);
+      for (const entry of skipped) {
+        console.warn(
+          `[entity-writer] ${type}/${slug}: tag '${entry}' is not in tags.json — ` +
+            `assignment skipped, tag not created`,
+        );
+      }
+      return;
+    }
     this.tags.assignTags(type, slug, tags);
   }
 

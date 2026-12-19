@@ -66,16 +66,21 @@ async function rig(opts: { writingStyle?: string | null } = {}) {
   const registry = SkillRegistry.load([{ dir: userDir, source: 'user', registration: 'user-project' }], { rescanTtlMs: 0 });
   // `project-rooted` — the project's `skills` root.
   registerProjectRootedSkills(registry, roots, cwd);
-  // `project-exposed` — an attached exposed project whose skill scope is a writing style.
+  // `project-exposed` — a connected Writing Style project (`skills:read` toward `house`),
+  // and an exposed Writing Style project the consumer is not connected to.
+  const house = {
+    projectId: 'house',
+    name: 'house-rules',
+    description: 'The house rules.',
+    entry: 'index.md',
+    projectType: 'writing-style',
+    scope: 'writing-style' as const,
+    contextTypes: undefined,
+  };
+  const foreign = { ...house, projectId: 'foreign', name: 'foreign-voice', description: 'Not connected.' };
   registry.registerSource(
     new ProjectExposedSkillSource('consumer', {
-      own: () => ({ uses: ['house-rules'], name: null }),
-      workspace: () => ({
-        confirmed: ['house-rules'],
-        listExposed: () => [
-          { projectId: 'house', name: 'house-rules', description: 'The house rules.', entry: 'index.md', scope: 'writing-style', contextTypes: undefined },
-        ],
-      }),
+      connections: () => ({ connected: [house], unavailable: [], notConnected: [foreign] }),
       readProvider: async () => ({ content: '# House rules', files: {}, entry: 'index.md' }),
     }),
   );
@@ -171,6 +176,23 @@ describe('GET /api/writing-styles — styles of every registry source (M15, 2.1.
       expect(verdict.reason).toBe(unknown.reason);
       expect(verdict.message).toContain('is not a selectable writing style');
     }
+  });
+});
+
+describe('a style of a project without skills:read (M15 iki28xmv, M37 prwobscq, 2.2.8)', () => {
+  it('[criterion:8.4-05] only a connected Writing Style project is in listSelectable() and GET /writing-styles (source project-exposed); the style of an unconnected one is neither, and PATCH refuses it', async () => {
+    const { app, cwd, registry } = await rig();
+    const list = await available(app);
+    expect(list.find((s) => s.slug === 'house-rules')?.source).toBe('project-exposed');
+    expect(list.map((s) => s.slug)).not.toContain('foreign-voice');
+    expect(registry.listSelectable().map((s) => s.slug)).not.toContain('foreign-voice');
+    expect(registry.unresolvedReason('foreign-voice')).toMatchObject({ reason: 'project-not-connected', target: 'foreign' });
+    const res = await request(app).patch('/config').send({ writingStyle: 'foreign-voice' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toContain('#skills');
+    expect(readConfig(cwd).writingStyle).toBeNull();
+    // The start refuses it too: it is no selectable style.
+    expect(checkWritingStyleAtStart(registry, 'foreign-voice')).toMatchObject({ ok: false, reason: 'project-not-connected' });
   });
 });
 

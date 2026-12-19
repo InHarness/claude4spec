@@ -1,6 +1,7 @@
 /**
  * 2.1.89 — M61 — Project Type: Codebase (unit `codebase-type`). The type entry
- * (`lirtv2ee` identity, `ed29txvc` the capabilities `code-root` and — 2.1.103 — `code-write`, `wxblih36`
+ * (`lirtv2ee` identity, `ed29txvc` the subjects `sources`, `briefs`, `commands` and the switch `multi-root`
+ * — 2.2.8; brief implementation is admitted by `sources` + `commands` + `briefs` —, `wxblih36`
  * no type steps, `04pej948` no starter content), its place in the registry
  * (2.1.150: position 20, right after Specification), its activation (no starter page), its
  * context-type registry (`code_reader` alone, the `domyślny` value) and its
@@ -13,7 +14,7 @@ import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import Database from 'better-sqlite3';
-import { hostProjectTypeRegistry } from './registry.js';
+import { hostProjectTypeRegistry, typeItemsOf } from './registry.js';
 import { CODEBASE_PROJECT_TYPE, CODEBASE_PROMPT_DESCRIPTION, HOST_PROJECT_TYPE_ENTRIES } from './entries.js';
 import { hostCapabilityRegistry } from './capabilities.js';
 import { projectTypesRouter } from '../workspace/routes.js';
@@ -61,10 +62,11 @@ vi.mock('../routes/agent-turn.js', async (importOriginal) => {
 const SNIPPET =
   "This project is a Codebase: its content is one or more code roots. It has no pages and no entities. Its agent reads the code, its git history, and the released changes of the specification projects it declares, and answers; it changes no code. It may write a package of this project's own skills, and it turns a request for a code-only change into a brief. Briefs live in this project; code changes come only from a brief implementation a person starts, which commits step by step on the current branch. Releases of this project carry the code.";
 
-const codebaseCaps = () => new Set(CODEBASE_PROJECT_TYPE.capabilities);
+const codebaseCaps = () =>
+  new Set(typeItemsOf(CODEBASE_PROJECT_TYPE));
 
 describe('M61 — the Codebase type entry (2.1.89)', () => {
-  it('[section:lirtv2ee] [section:ed29txvc] [section:wxblih36] [section:04pej948] the entry: slug, name, user description, position 20, icon `Code`, rail label `Code` (2.1.150), capabilities [code-root, code-write, briefs] (2.1.103, 2.1.121), no type steps, no starter content', () => {
+  it('[section:lirtv2ee] [section:ed29txvc] [section:wxblih36] [section:04pej948] the entry: slug, name, user description, position 20, icon `Code`, rail label `Code` (2.1.150), subjects [sources, briefs, commands] and the switch multi-root (2.2.8), no type steps, no starter content', () => {
     const entry = hostProjectTypeRegistry().get('codebase')!;
     expect(entry).toBeDefined();
     expect(entry.slug).toBe('codebase');
@@ -75,26 +77,38 @@ describe('M61 — the Codebase type entry (2.1.89)', () => {
     expect(entry.position).toBe(20);
     expect(entry.icon).toBe('Code');
     expect(entry.railLabel).toBe('Code');
-    // 2.1.193 (M66 `qys4shys`): + `workflow-dispatch`.
-    expect(entry.capabilities).toEqual(['code-root', 'code-write', 'briefs', 'multi-root', 'workflow-dispatch']);
-    expect(entry.capabilities).not.toContain('pages');
+    // 2.2.8 (brief §1.4): subjects sources, briefs, commands + the switch multi-root;
+    // `code-root` became `sources`, `code-write` and `workflow-dispatch` are gone.
+    expect(entry.capabilities.subjects).toEqual(['sources', 'briefs', 'commands']);
+    expect(entry.capabilities.switches).toEqual(['multi-root']);
+    expect(entry.capabilities.subjects).not.toContain('pages');
+    // 2.2.8 (`ed29txvc`): the modes towards others.
+    expect(entry.capabilities.others).toEqual({
+      'consultations:dispatch': 'open',
+      'workflow:dispatch': 'open',
+      'skills:read': 'pick',
+      'releases:read': 'pick',
+      'patches:write': 'pick',
+    });
     expect(entry.onboarding).toBeNull();
     expect(entry.starterContent).toBeNull();
-    // `code-root` is a declared capability (owner M62), so the entry passes the start check.
-    expect(hostCapabilityRegistry().get('code-root')).toEqual({ name: 'code-root', owner: 'M62', dependsOn: [] });
-    // 2.1.103: `code-write` is declared by M65 and depends on `code-root`; 2.1.121 (M65 `x2soqpwu`): and on
-    // `briefs` — the set carries both, so it is closed.
-    expect(hostCapabilityRegistry().get('code-write')).toEqual({ name: 'code-write', owner: 'M65', dependsOn: ['code-root', 'briefs'] });
-    // 2.1.121: `briefs` (owner M21) depends on nothing, so a type without `pages` may carry it.
-    expect(hostCapabilityRegistry().get('briefs')).toEqual({ name: 'briefs', owner: 'M21', dependsOn: [] });
-    expect(() => hostCapabilityRegistry().assertTypeCapabilities('codebase', entry.capabilities)).not.toThrow();
+    // `sources` is a declared subject (owner M62), so the entry passes the start check.
+    expect(hostCapabilityRegistry().get('sources')).toEqual({ kind: 'subject', name: 'sources', owner: 'M62', requires: [], inEveryType: false });
+    // `commands` (owner M68) has no root and requires nothing.
+    expect(hostCapabilityRegistry().get('commands')).toEqual({ kind: 'subject', name: 'commands', owner: 'M68', requires: [], inEveryType: false });
+    expect(hostCapabilityRegistry().has('code-write')).toBe(false);
+    // `briefs` (owner M21) requires nothing, so a type without `pages` may carry it.
+    expect(hostCapabilityRegistry().get('briefs')).toEqual({ kind: 'subject', name: 'briefs', owner: 'M21', requires: [], inEveryType: false });
+    expect(() =>
+      hostCapabilityRegistry().assertTypeCapabilities('codebase', typeItemsOf(entry)),
+    ).not.toThrow();
   });
 
   it('[ac:ac-typ-codebase-ma-w-swoim-zestawie-mozl] the `codebase` type carries `multi-root` in its capability set, and `multi-root` (M01) depends on nothing', () => {
     const entry = hostProjectTypeRegistry().get('codebase')!;
-    expect(entry.capabilities).toContain('multi-root');
-    expect(entry.capabilities).not.toContain('pages');
-    expect(hostCapabilityRegistry().get('multi-root')).toEqual({ name: 'multi-root', owner: 'M01', dependsOn: [] });
+    expect(entry.capabilities.switches).toContain('multi-root');
+    expect(entry.capabilities.subjects).not.toContain('pages');
+    expect(hostCapabilityRegistry().get('multi-root')).toEqual({ kind: 'switch', name: 'multi-root', owner: 'M01', requires: [], inEveryType: false });
   });
 
   it('[ac:ac-typ-codebase-stoi-na-liscie-typow-pro] the `codebase` type stands on the project-type list directly after `spec` — in the registry and in GET /api/workspace/project-types (2.1.150)', async () => {
@@ -225,14 +239,15 @@ describe('M61 — activation of a Codebase project (2.1.89)', () => {
 });
 
 describe('M61 / M44 — the context-type registry of a Codebase project (2.1.89)', () => {
-  // 2.1.103 (M44 `k3gkrn09`, M65 `pj3hrslu`): the Codebase type carries `code-write`, so
+  // 2.1.103 (M44 `k3gkrn09`, M65 `pj3hrslu`): the Codebase type admits brief implementation
+  // (2.2.8: `sources` + `commands` + `briefs`), so
   // its registry also holds `brief_implementation`, the value only the implementation loop
   // founds (`Wejście: —`). `code_reader` stays the one value a person opens. The AC
   // `ac-rejestr-projektu-typu-codebase-ma-dok` ("exactly one value") contradicts the
   // window and is reported as dev-0007; this test no longer carries its slug.
   // ASSUMPTION:codebase-registry-two-values
   // 2.1.121 (M21 `m21ctxreg`): the Codebase type carries `briefs`, and the `brief` row
-  // requires `code-root` — a brief thread lives in the code project (`Wejście: —`).
+  // requires the subject `sources` — a brief thread lives in the code project (`Wejście: —`).
   // 2.1.151 (M44 `3f5ej79s`, M74 `t6h0l0p3`): `codebase_chat` replaces `brief` and is the
   // default and consultation value; `code_reader` is the light value of workflow nodes.
   it('[ac:ac-rejestr-projektu-typu-codebase-ma-dok] [section:k3gkrn09] [section:t6h0l0p3] the registry of a Codebase project has `code_reader`, `codebase_chat` and `brief_implementation`', () => {

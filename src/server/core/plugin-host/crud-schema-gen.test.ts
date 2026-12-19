@@ -267,6 +267,23 @@ describe('string constraints', () => {
     expect(s.safeParse({ name: 'order-list' }).success).toBe(false);
   });
 
+  /**
+   * ASCII, case-insensitive: uppercase is a legal identifier (lowercasing is
+   * `slugify`'s job), a non-ASCII letter is not one at all.
+   */
+  it('accepts an uppercase ASCII identifier and refuses a non-ASCII one', () => {
+    const s = shapeFor({ type: 'string', required: true, kind: 'sql-identifier' });
+    expect(s.safeParse({ name: 'UserAccount' }).success).toBe(true);
+    expect(s.safeParse({ name: '_Tmp2' }).success).toBe(true);
+    expect(s.safeParse({ name: 'zasięg' }).success).toBe(false);
+    expect(s.safeParse({ name: 'Żółw' }).success).toBe(false);
+    const res = s.safeParse({ name: 'zasięg' });
+    if (!res.success) {
+      expect(res.error.issues[0]?.message).toContain('is not a valid sql-identifier');
+      expect(res.error.issues[0]?.message).not.toContain('snake_case');
+    }
+  });
+
   it('refuses a reserved SQL word, case-insensitively, as part of the same validator', () => {
     const s = shapeFor({ type: 'string', required: true, kind: 'sql-identifier' });
     expect(s.safeParse({ name: 'table' }).success).toBe(false);

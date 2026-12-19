@@ -29,8 +29,10 @@
 import type { Database } from 'better-sqlite3';
 import {
   columnOf,
+  derivedTableNameOf,
   hasProjectionTable,
   isEmbedded,
+  quoteIdent as q,
   snakeCase,
   type CollectionNode,
   type DataDeclaration,
@@ -94,21 +96,21 @@ export function isNotNull(node: FieldNode): boolean {
 }
 
 function columnDef(name: string, node: FieldNode): string {
-  const parts = [columnOf(name, node), sqlType(node)];
+  const parts = [q(columnOf(name, node)), sqlType(node)];
   if (isNotNull(node)) parts.push('NOT NULL');
   const def = defaultClause(node);
   if (def) parts.push(def);
   return parts.join(' ');
 }
 
-/** The table a type's own rows live in. */
+/** The table a type's own rows live in: the type slug with `-` as `_`. */
 export function mainTableOf(module: ProjectableModule): string {
   return typeTablePrefix(module.type);
 }
 
 /** The table a collection with its own projection lands in. */
 export function projectionTableOf(module: ProjectableModule, field: string, node: CollectionNode): string {
-  return node.projectionTable ?? `${mainTableOf(module)}_${snakeCase(field)}`;
+  return node.projectionTable ?? derivedTableNameOf(mainTableOf(module), field);
 }
 
 /** The column binding a projection row back to its parent entity. */
@@ -116,8 +118,18 @@ export function bindingColumnOf(module: ProjectableModule): string {
   return `${mainTableOf(module)}_slug`;
 }
 
+/**
+ * An index name per the L1 pattern, built from identifiers the rule already
+ * derived — so it is itself a rule-conforming identifier — and quoted at the use
+ * site like every other one.
+ */
 function indexName(table: string, columns: readonly string[]): string {
   return `idx_${table}_${columns.join('_')}`;
+}
+
+/** A quoted, comma-separated column list. */
+function columnList(columns: readonly string[]): string {
+  return columns.map(q).join(', ');
 }
 
 /**
@@ -142,7 +154,7 @@ function projectionTableDDL(
   const item = node.item;
 
   const columns: string[] = [
-    `${binding} TEXT NOT NULL REFERENCES ${parent}(slug) ON DELETE CASCADE ON UPDATE CASCADE`,
+    `${q(binding)} TEXT NOT NULL REFERENCES ${q(parent)}("slug") ON DELETE CASCADE ON UPDATE CASCADE`,
   ];
   const indexed: string[][] = [[binding]];
 
@@ -151,13 +163,13 @@ function projectionTableDDL(
 
   for (const [itemName, itemNode] of itemFields) {
     const column = columnOf(itemName, itemNode);
-    const parts = [column, sqlType(itemNode)];
+    const parts = [q(column), sqlType(itemNode)];
     if (isNotNull(itemNode)) parts.push('NOT NULL');
     const def = defaultClause(itemNode);
     if (def) parts.push(def);
     if (itemNode.ref && itemNode.ref !== '$type') {
       parts.push(
-        `REFERENCES ${typeTablePrefix(itemNode.ref)}(slug) ON DELETE CASCADE ON UPDATE CASCADE`,
+        `REFERENCES ${q(typeTablePrefix(itemNode.ref))}("slug") ON DELETE CASCADE ON UPDATE CASCADE`,
       );
       indexed.push([column]);
     }
@@ -168,12 +180,14 @@ function projectionTableDDL(
     const keyColumns = node.keyFields.map((key) =>
       item.type === 'object' && item.fields[key] ? columnOf(key, item.fields[key]) : snakeCase(key),
     );
-    columns.push(`UNIQUE(${[binding, ...keyColumns].join(', ')})`);
+    columns.push(`UNIQUE(${columnList([binding, ...keyColumns])})`);
   }
 
-  const out = [`CREATE TABLE IF NOT EXISTS ${table} (\n  ${columns.join(',\n  ')}\n);`];
+  const out = [`CREATE TABLE IF NOT EXISTS ${q(table)} (\n  ${columns.join(',\n  ')}\n);`];
   for (const cols of indexed) {
-    out.push(`CREATE INDEX IF NOT EXISTS ${indexName(table, cols)} ON ${table}(${cols.join(', ')});`);
+    out.push(
+      `CREATE INDEX IF NOT EXISTS ${q(indexName(table, cols))} ON ${q(table)}(${columnList(cols)});`,
+    );
   }
   return out;
 }
@@ -201,7 +215,7 @@ export function generateProjectionDDL(module: ProjectableModule): string[] {
    * tables that could hold a NULL-slugged row, and is a no-op on existing
    * databases, where `CREATE TABLE IF NOT EXISTS` never fires.
    */
-  const columns: string[] = ['slug TEXT NOT NULL PRIMARY KEY'];
+  const columns: string[] = ['"slug" TEXT NOT NULL PRIMARY KEY'];
   for (const [name, node] of Object.entries(schema)) {
     if (!isEmbedded(node)) continue;
     columns.push(columnDef(name, node));
@@ -214,16 +228,16 @@ export function generateProjectionDDL(module: ProjectableModule): string[] {
         const node = schema[f];
         return node ? columnOf(f, node) : snakeCase(f);
       });
-      columns.push(`UNIQUE(${cols.join(', ')})`);
+      columns.push(`UNIQUE(${columnList(cols)})`);
     } else if (constraint.kind === 'fk' && schema[constraint.field]) {
       const col = columnOf(constraint.field, schema[constraint.field] as FieldNode);
       columns.push(
-        `FOREIGN KEY (${col}) REFERENCES ${typeTablePrefix(constraint.references.type)}(slug)`,
+        `FOREIGN KEY (${q(col)}) REFERENCES ${q(typeTablePrefix(constraint.references.type))}("slug")`,
       );
     }
   }
 
-  const out = [`CREATE TABLE IF NOT EXISTS ${table} (\n  ${columns.join(',\n  ')}\n);`];
+  const out = [`CREATE TABLE IF NOT EXISTS ${q(table)} (\n  ${columns.join(',\n  ')}\n);`];
 
   /**
    * `data.access` is a HINT — it describes the query, not the index. Today the
@@ -242,7 +256,7 @@ export function generateProjectionDDL(module: ProjectableModule): string[] {
     if (hint.sort && !cols.includes(hint.sort)) cols.push(columnFor(hint.sort));
     if (!cols.length) continue;
     out.push(
-      `CREATE INDEX IF NOT EXISTS ${indexName(table, cols)} ON ${table}(${cols.join(', ')});`,
+      `CREATE INDEX IF NOT EXISTS ${q(indexName(table, cols))} ON ${q(table)}(${columnList(cols)});`,
     );
   }
 
@@ -256,7 +270,7 @@ export function generateProjectionDDL(module: ProjectableModule): string[] {
 
 /** Columns a table currently has, in declaration order. */
 function existingColumns(db: Database, table: string): Set<string> {
-  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  const rows = db.prepare(`PRAGMA table_info(${q(table)})`).all() as Array<{ name: string }>;
   return new Set(rows.map((r) => r.name));
 }
 
@@ -299,9 +313,9 @@ function addMissingColumns(
     const column = columnOf(name, node);
     if (present.has(column)) continue;
     const def = alterableDefault(node);
-    const parts = [column, sqlType(node)];
+    const parts = [q(column), sqlType(node)];
     if (def) parts.push(def);
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${parts.join(' ')};`);
+    db.exec(`ALTER TABLE ${q(table)} ADD COLUMN ${parts.join(' ')};`);
     added.push(`${table}.${column}`);
   }
   return added;
@@ -372,7 +386,7 @@ function dropUndeclaredColumns(db: Database, table: string, declared: Set<string
     if (declared.has(column) || HOST_OWNED_COLUMNS.has(column)) continue;
     dropIndexesMentioning(db, table, column);
     try {
-      db.exec(`ALTER TABLE ${table} DROP COLUMN ${column};`);
+      db.exec(`ALTER TABLE ${q(table)} DROP COLUMN ${q(column)};`);
       dropped.push(`${table}.${column}`);
     } catch (err) {
       console.warn(
@@ -396,17 +410,17 @@ function dropUndeclaredColumns(db: Database, table: string, declared: Set<string
  * asks for, and the caller handles the resulting refusal.
  */
 function dropIndexesMentioning(db: Database, table: string, column: string): void {
-  const indexes = db.prepare(`PRAGMA index_list(${table})`).all() as Array<{
+  const indexes = db.prepare(`PRAGMA index_list(${q(table)})`).all() as Array<{
     name: string;
     origin: string;
   }>;
   for (const index of indexes) {
     if (index.origin !== 'c') continue;
-    const columns = db.prepare(`PRAGMA index_info(${index.name})`).all() as Array<{
+    const columns = db.prepare(`PRAGMA index_info(${q(index.name)})`).all() as Array<{
       name: string | null;
     }>;
     if (!columns.some((c) => c.name === column)) continue;
-    db.exec(`DROP INDEX IF EXISTS ${index.name};`);
+    db.exec(`DROP INDEX IF EXISTS ${q(index.name)};`);
   }
 }
 

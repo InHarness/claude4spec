@@ -6,8 +6,6 @@
 
 import type { ChatContextType, ChatPlanPosture } from '../../../shared/entities.js';
 import { DomainError } from '../tags.js';
-import type { OperationClass } from '../../operations/catalog.js';
-import { KNOWN_OPERATION_CLASSES } from '../../operations/profiles.js';
 import { CHAT_ROW } from './rows/chat.js';
 import { CODE_READER_ROW } from './rows/code-reader.js';
 import { CODEBASE_CHAT_ROW } from './rows/codebase-chat.js';
@@ -15,19 +13,16 @@ import { BRIEF_IMPLEMENTATION_ROW } from './rows/brief-implementation.js';
 import { PAGES_READER_ROW } from './rows/pages-reader.js';
 import { PATCH_ROW } from './rows/patch.js';
 import { WORKFLOW_EDITOR_ROW } from './rows/workflow-editor.js';
-import { rowRequiredCapabilities, type ContextTypeRow, type KeepableGroup } from './row.js';
+import { rowCells, rowRequires, type Cell, type ContextTypeRow, type KeepableGroup } from './row.js';
+import { typeItemsOf } from '../../project-types/registry.js';
+import { CELL_ACTIONS, type ProjectTypeCapabilities } from '../../../shared/project-types.js';
+import { hostCapabilityRegistry, type CapabilityRegistry } from '../../project-types/capabilities.js';
+import { cellCovers } from '../../access/turn-modifiers.js';
 
 /**
- * All operation classes the host catalog knows (M43 `l3route0`) — what `Klasy
- * operacji: wszystkie` stands for. Derived from the profile registry's single
- * copy of the vocabulary, not written out again.
- */
-const ALL_OPERATION_CLASSES: readonly OperationClass[] = KNOWN_OPERATION_CLASSES;
-
-/**
- * The consultation server (M11). 2.1.151 (M74 `t6h0l0p3`, M44 `3f5ej79s`): a value
- * with `Wejście: konsultacja` may name it (`codebase_chat` does); a consultation
- * chain is blocked by the peer-turn profile gate, which cuts the `peer` class.
+ * The consultation server (M11). 2.2.8 (M44 `sf7rtxwi`): a consultation chain is
+ * blocked by the consultation-turn modifier, which subtracts
+ * `consultations:dispatch`.
  */
 export const CONSULTATION_SERVER = 'c4s-tools';
 
@@ -66,15 +61,16 @@ type CapabilitySet = { has(name: string): boolean };
 const EVERY_CAPABILITY: CapabilitySet = { has: () => true };
 
 /**
- * M44 `tug9fzdn` — the project registry: the rows whose required capabilities
- * (the contributing module's plus the row's own) the project has. A value outside
- * it does not exist in that project.
+ * M44 `tug9fzdn` — the project registry: the rows whose `Wymaga` (the
+ * contributing module's requirements plus the row's own `requires`, subjects and
+ * switches only) the project's Capability Model meets. A value is absent when the
+ * project lacks a required subject or switch; it does not exist in that project.
  */
 export function projectContextTypeRows(
   capabilities: CapabilitySet = EVERY_CAPABILITY,
   rows: readonly ContextTypeRow[] = CONTEXT_TYPE_ROWS,
 ): ContextTypeRow[] {
-  return rows.filter((row) => rowRequiredCapabilities(row).every((c) => capabilities.has(c)));
+  return rows.filter((row) => rowRequires(row).every((c) => capabilities.has(c)));
 }
 
 /** M44 `zvy49ysg` — the value a thread opened without naming a type gets: the one row with `Wejście: domyślny`. */
@@ -100,6 +96,37 @@ export function planCarrierRowOf(rows: readonly ContextTypeRow[]): ContextTypeRo
 /** The value of a plan's carrier thread in a project with these capabilities (M10 `85oghrzh`), or `null`. */
 export function planCarrierContextType(capabilities: CapabilitySet = EVERY_CAPABILITY): ChatContextType | null {
   return planCarrierRowOf(projectContextTypeRows(capabilities))?.value ?? null;
+}
+
+/** The subject a cell names: the part before its action (`briefs:write` → `briefs`, `*:read` → `*`). */
+function cellSubject(cell: Cell): string {
+  const at = cell.lastIndexOf(':');
+  return at < 0 ? cell : cell.slice(0, at);
+}
+
+/**
+ * 2.2.8 (M36 `m36bind01`, brief §6) — the row a pin of a subject's artifact
+ * founds its thread with, read from the row cells and nothing else: a value
+ * pins the artifact of a subject it has in `self` (named, or under `*`), and
+ * its `Wątek` column (`threadArtifact`) names that subject's `chat_thread`
+ * column. No context type is taken from an artifact entry. The first such row
+ * in registry order; `null` when no value of the registry pins the subject.
+ */
+export function pinRowOf(
+  rows: readonly ContextTypeRow[],
+  subject: string,
+  column: NonNullable<ContextTypeRow['threadArtifact']>,
+): ContextTypeRow | null {
+  return (
+    rows.find(
+      (r) =>
+        r.threadArtifact === column &&
+        rowCells(r).self.some((cell) => {
+          const s = cellSubject(cell);
+          return s === subject || s === '*';
+        }),
+    ) ?? null
+  );
 }
 
 /** The project's consultation value (`Wejście: konsultacja`), if any. */
@@ -155,57 +182,19 @@ export function defaultRowOf(rows: readonly ContextTypeRow[]): ContextTypeRow {
   return row;
 }
 
-/** `Klasy operacji` as the set the profile gate admits. */
-export function rowOperationClasses(row: ContextTypeRow): ReadonlySet<OperationClass> {
-  return new Set(row.operationClasses === 'all' ? ALL_OPERATION_CLASSES : row.operationClasses);
+/**
+ * 2.2.8 (brief §3.1) — does the row's `self` (with the base cells) pass the
+ * concrete cell `przedmiot:dzialanie`? A row-level question, before any turn
+ * modifier; the turn's own decision is the cell filter's
+ * (`services/turn-mcp-servers.ts`).
+ */
+export function rowSelfPasses(
+  row: Pick<ContextTypeRow, 'cells'>,
+  przedmiot: string,
+  dzialanie: 'read' | 'write' | 'dispatch',
+): boolean {
+  return rowCells(row).self.some((c) => cellCovers(c, { przedmiot, dzialanie }));
 }
-
-/**
- * 2.1.96 (M44 `3f5ej79s`) — what a peer turn's `Klasy operacji` are narrowed to: a
- * consultation answers, it does not write the project. 2.1.151: + `brief` — an
- * artifact-proposal (plan, brief) is not a write of the project, nobody applies it
- * without the user.
- */
-export const PEER_TURN_OPERATION_CLASSES: readonly OperationClass[] = ['read', 'plan', 'brief'];
-
-/**
- * 2.1.96 (M44 `3f5ej79s`, `uovohiu4`) — the classes the profile gate admits in ONE
- * turn. Outside a peer turn: the row's `Klasy operacji`. In a peer turn (a turn of
- * a thread founded as a consultation thread, M05 `6vum1iqz` — the registry reads
- * the thread's origin, not its value) the row's classes are narrowed, beyond the
- * row's declaration, to their intersection with {`read`, `plan`, `brief`}. The
- * narrowing adds nothing: a row without `plan` or `brief` does not get it in a peer
- * turn, and it cuts `peer`, so a peer turn consults no further peer. In a workflow
- * sub-thread (a thread with `workflow_step_pin`) the classes
- * {@link WORKFLOW_STEP_WITHHELD_CLASSES} are taken away on top of that.
- */
-export function turnOperationClasses(
-  row: ContextTypeRow,
-  turn: { peerTurn?: boolean; workflowStep?: boolean } = {},
-): ReadonlySet<OperationClass> {
-  let classes = rowOperationClasses(row);
-  if (turn.peerTurn === true) classes = new Set(PEER_TURN_OPERATION_CLASSES.filter((c) => classes.has(c)));
-  if (turn.workflowStep === true) {
-    classes = new Set([...classes].filter((c) => !WORKFLOW_STEP_WITHHELD_CLASSES.includes(c)));
-  }
-  return classes;
-}
-
-/**
- * 2.1.198 (M44 `3f5ej79s`) — what the profile gate takes away, beyond the row, in
- * a workflow sub-thread (a thread with `workflow_step_pin`), in every value: the
- * classes `transagent` and `runs`. The run's graph is the only orchestrator of the
- * run, so the node's context agent opens no threads (`runTransagent`), no Remote
- * Runs (`run_remote`) and no workflow runs. The guarantee lives here, not in the
- * rows, so it does not depend on a row remembering it.
- *
- * `peer` is NOT withheld: the sub-thread has it exactly where its row has it (`ask`
- * of `c4s-tools` in `chat` and `codebase_chat`, none in `code_reader`). A
- * consultation acts only at the peer, and a resumed node repeats it in a fresh
- * sub-thread at the cost of one more consultation thread at the peer, without
- * changing the run's state (M66 `8icfbtzp`).
- */
-export const WORKFLOW_STEP_WITHHELD_CLASSES: readonly OperationClass[] = ['transagent', 'runs'];
 
 /**
  * 2.1.128 (L15 `6jkqb2h4`, M44 `3f5ej79s`) — `Grupy wbudowane` as the groups the
@@ -330,13 +319,123 @@ export function threadAnchoringProblem(row: ContextTypeRow): string | null {
     : `names the artifact column "${row.threadArtifact}" without declaring its anchoring (required or optional)`;
 }
 
+/**
+ * 2.2.8 (M44 `8rnqx0vu`, M77 `v7127atc`) — what is wrong with one cell of a
+ * row's `self` / `others`, or null: the cell is `subject:action`, the subject a
+ * declared subject or `*`, the action `read`, `write`, `dispatch` or `*`.
+ */
+export function cellProblem(cell: unknown, vocabulary: CapabilityRegistry): string | null {
+  if (typeof cell !== 'string') return `has a cell that is not a string (${String(cell)})`;
+  const sep = cell.lastIndexOf(':');
+  if (sep <= 0 || sep === cell.length - 1) return `has the cell "${cell}", which is not "subject:action"`;
+  const subject = cell.slice(0, sep);
+  const action = cell.slice(sep + 1);
+  if (subject !== '*' && !vocabulary.isSubject(subject)) {
+    return `has the cell "${cell}", whose subject "${subject}" is not a declared subject`;
+  }
+  if (action !== '*' && !(CELL_ACTIONS as readonly string[]).includes(action)) {
+    return `has the cell "${cell}", whose action "${action}" is not read, write or dispatch`;
+  }
+  return null;
+}
+
+/**
+ * 2.2.8 (M44 `8rnqx0vu`, brief §3.4) — what is wrong with a row's cells,
+ * `except` and `Wymaga`, or null. `operationNames` (when given) is the set of
+ * catalog operations an `except` entry may name.
+ */
+export function rowCellsProblem(
+  row: ContextTypeRow,
+  vocabulary: CapabilityRegistry,
+  operationNames: ReadonlySet<string> | null,
+): string | null {
+  const cells = (row as { cells?: unknown }).cells as
+    | { self?: unknown; others?: unknown; except?: unknown }
+    | undefined;
+  if (!cells || typeof cells !== 'object') return 'declares no cells (self, others, except)';
+  for (const side of ['self', 'others'] as const) {
+    const list = cells[side];
+    if (!Array.isArray(list)) return `declares no "${side}" cell list`;
+    for (const cell of list) {
+      const problem = cellProblem(cell, vocabulary);
+      if (problem) return `${problem} in "${side}"`;
+    }
+  }
+  if (!Array.isArray(cells.except)) return 'declares no "except" list';
+  for (const entry of cells.except as Array<{ operation?: unknown; reason?: unknown }>) {
+    const operation = entry?.operation;
+    if (typeof operation !== 'string' || operation.trim() === '') return 'has an "except" entry without an operation';
+    if (operationNames && !operationNames.has(operation)) {
+      return `has the "except" entry "${operation}", which is not an operation of the catalog`;
+    }
+    if (typeof entry.reason !== 'string' || entry.reason.trim() === '') {
+      return `has the "except" entry "${operation}" without a reason`;
+    }
+  }
+  for (const r of rowRequires(row)) {
+    const item = vocabulary.get(r);
+    if (!item) return `requires "${r}", which is neither a declared subject nor a switch`;
+    if (item.inEveryType) return `requires "${r}", a subject in every type — never a requirement`;
+  }
+  return null;
+}
+
+const passes = (list: readonly Cell[], przedmiot: string, dzialanie: 'read' | 'write' | 'dispatch'): boolean =>
+  list.some((c) => cellCovers(c, { przedmiot, dzialanie }));
+
+/**
+ * 2.2.8 (M44 `8rnqx0vu`) — the two warnings of the start-up check (logged,
+ * never thrown): `self` passes no cell of a subject the value requires, and a
+ * row passes `entities:write` without `pages:write` (label operations rewrite
+ * attributes in pages, so the value gets an effect its cells do not state).
+ */
+export function rowCellsWarnings(row: ContextTypeRow, vocabulary: CapabilityRegistry): string[] {
+  const warnings: string[] = [];
+  const cells = rowCells(row);
+  for (const r of rowRequires(row)) {
+    if (!vocabulary.isSubject(r)) continue;
+    const subjectOf = (c: Cell): string => c.slice(0, c.lastIndexOf(':'));
+    if (!cells.self.some((c) => subjectOf(c) === '*' || subjectOf(c) === r)) {
+      warnings.push(`value "${row.value}" requires the subject "${r}" but its "self" passes no cell of it`);
+    }
+  }
+  for (const side of ['self', 'others'] as const) {
+    if (passes(cells[side], 'entities', 'write') && !passes(cells[side], 'pages', 'write')) {
+      warnings.push(
+        `value "${row.value}" passes "entities:write" without "pages:write" in "${side}"; label operations rewrite attributes in pages, an effect its cells do not state`,
+      );
+    }
+  }
+  return warnings;
+}
+
+/** 2.2.8 (brief §3.4) — what the start-up check reads beyond the rows. */
+export interface ContextTypeRegistryCheckOptions {
+  /**
+   * The catalog operations an `except` entry may name. Passed in, not imported:
+   * the catalog is seeded by `registerCoreOperations()`, whose import graph is
+   * wide; the start-up call site passes `CATALOG.list().map((op) => op.name)`.
+   * Absent: `except` entries are checked for a name and a reason only.
+   */
+  operationNames?: Iterable<string>;
+  /** The subject + switch vocabulary; default: the host's. */
+  vocabulary?: CapabilityRegistry;
+  /** Where the warnings go; default: `console.warn`. */
+  warn?: (message: string) => void;
+}
+
 export class ContextTypeRegistryError extends Error {
   readonly code = CONTEXT_TYPE_REGISTRY_INVALID;
   constructor(
-    readonly projectType: string,
+    /** The project type whose registry fails; `null` for a check of a row on its own (cells, `except`, `Wymaga`). */
+    readonly projectType: string | null,
     message: string,
   ) {
-    super(`${CONTEXT_TYPE_REGISTRY_INVALID}: project type "${projectType}": ${message}`);
+    super(
+      projectType === null
+        ? `${CONTEXT_TYPE_REGISTRY_INVALID}: ${message}`
+        : `${CONTEXT_TYPE_REGISTRY_INVALID}: project type "${projectType}": ${message}`,
+    );
     this.name = 'ContextTypeRegistryError';
   }
 }
@@ -361,15 +460,42 @@ export class ContextTypeRegistryError extends Error {
  * `chat-context.ts` (which owns `BUILTIN_SUBAGENTS`) imports this module, so
  * reaching back for the map would close a cycle. The start-up call site passes
  * `Object.keys(BUILTIN_SUBAGENTS)`.
+ *
+ * 2.2.8 (M44 `8rnqx0vu`, M77 `v7127atc`, brief §3.4) — every row, before the
+ * per-type checks: each cell of `self` and `others` names a declared subject
+ * (or `*`) and `read` / `write` / `dispatch` (or `*`); each `except` entry names
+ * an operation of the catalog (`options.operationNames`) and has a reason;
+ * `Wymaga` names only subjects and switches, never a subject in every type
+ * ({@link rowCellsProblem}). Two cases are warnings, logged and not thrown
+ * ({@link rowCellsWarnings}).
  */
 export function validateContextTypeRegistry(
-  projectTypes: ReadonlyArray<{ slug: string; capabilities: readonly string[] }>,
+  /** 2.2.8: type entries — their `capabilities.subjects` + `capabilities.switches`. */
+  projectTypes: ReadonlyArray<{
+    slug: string;
+    capabilities: Pick<ProjectTypeCapabilities, 'subjects' | 'switches'>;
+  }>,
   rows: readonly ContextTypeRow[] = CONTEXT_TYPE_ROWS,
   builtinSubagentNames?: Iterable<string>,
+  options: ContextTypeRegistryCheckOptions = {},
 ): void {
   const knownSubagents = builtinSubagentNames ? new Set(builtinSubagentNames) : null;
+  const vocabulary = options.vocabulary ?? hostCapabilityRegistry();
+  const operationNames = options.operationNames ? new Set(options.operationNames) : null;
+  const warn = options.warn ?? ((message: string) => console.warn(`[context-types] ${message}`));
+  // 2.2.8 (M44 `8rnqx0vu`, M77 `v7127atc`, brief §3.4): cells, `except` and
+  // `Wymaga` of every row, whatever project type holds it — a row whose `Wymaga`
+  // names a subject in every type or an unknown name is in no type's registry,
+  // and would otherwise escape the check. Warnings are logged once per row.
+  for (const row of rows) {
+    const cellsProblem = rowCellsProblem(row, vocabulary, operationNames);
+    if (cellsProblem) throw new ContextTypeRegistryError(null, `value "${row.value}" ${cellsProblem}`);
+  }
+  for (const row of rows) {
+    for (const message of rowCellsWarnings(row, vocabulary)) warn(message);
+  }
   for (const type of projectTypes) {
-    const caps = new Set(type.capabilities);
+    const caps = new Set<string>(typeItemsOf(type));
     const project = projectContextTypeRows(caps, rows);
     const defaults = project.filter((r) => r.entry.includes('default'));
     if (defaults.length !== 1) {
@@ -393,12 +519,10 @@ export function validateContextTypeRegistry(
         `expected at most one value with entry "consultation", found ${consultations.map((r) => r.value).join(', ')}`,
       );
     }
-    // 2.1.96: no check of the consultation value's `Klasy operacji` — a peer turn's
-    // classes are narrowed at run time by the profile gate (`turnOperationClasses`).
-    // 2.1.151 (M74 `t6h0l0p3`): a consultation value MAY name the consultation
-    // server (`codebase_chat` does, for its turns outside a peer turn) — the peer-turn
-    // profile gate cuts `peer`, which is the one blocking mechanism of a consultation
-    // chain (M44 `3f5ej79s`). What the check keeps is the posture.
+    // No check of the consultation value's cells: a consultation turn's cells are
+    // narrowed at run time by the consultation-turn modifier (M44 `sf7rtxwi`),
+    // which subtracts `consultations:dispatch` — the one blocking mechanism of a
+    // consultation chain. What the check keeps is the posture.
     for (const row of consultations) {
       if (row.posture.kind === 'follow-thread') {
         throw new ContextTypeRegistryError(

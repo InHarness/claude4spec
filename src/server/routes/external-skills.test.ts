@@ -515,7 +515,11 @@ describe('POST /api/external-skills/local on a Codebase project (2.1.99)', () =>
     fs.mkdirSync(path.dirname(configPath(specDir)), { recursive: true });
     fs.writeFileSync(configPath(specDir), JSON.stringify({ name: 'Local Save Spec' }));
     const id = registry.registerProject(ws, specDir).id;
-    const patch = await request(code.app).patch(`${code.baseUrl}/config`).send({ code: { specProjects: [id] } });
+    // 2.2.8 (M22 `8tvwx2ry`): the source is the first `access` entry whose `allow`
+    // holds `releases:read` — the cell alone, not the whole `#spec-projects` package.
+    const patch = await request(code.app)
+      .patch(`${code.baseUrl}/config`)
+      .send({ access: { [id]: { allow: ['releases:read'] } } });
     expect(patch.status).toBe(200);
     sourceId = id;
     return id;
@@ -539,9 +543,12 @@ describe('POST /api/external-skills/local on a Codebase project (2.1.99)', () =>
     const specId = await assignSourceProject();
 
     // The current project has `briefs` (2.1.121): the set (`8tvwx2ry` row `Zestaw skilli`) is all four…
+    // 2.2.8 (7.4-04): with one `releases:read` entry the list carries `c4s-workflow-implementer`.
     const list = await request(code.app).get(`${code.baseUrl}/external-skills`);
     expect(list.status).toBe(200);
     expect((list.body.skills as Array<{ slug: string }>).map((e) => e.slug)).toEqual(ALL_FOUR);
+    expect((list.body.skills as Array<{ name: string }>).map((e) => e.name)).toContain('c4s-workflow-implementer');
+    expect(list.body.sourceProject.id).toBe(specId);
     // …but the local save in a `code-write` project copies it without the implementers.
     const res = await saveLocal(code, {});
     expect(res.status).toBe(200);

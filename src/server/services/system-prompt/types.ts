@@ -3,6 +3,7 @@ import type { Annotation, Brief, ChatContextType, Plan } from '../../../shared/e
 import type { Root } from '../../../shared/types.js';
 import type { RootKind } from '../../../shared/root-kinds.js';
 import type { ProjectPluginHost } from '../../core/plugin-host/types.js';
+import type { ToolCell } from '../../operations/profile-gate.js';
 import type { PatchDetail } from '../patch.js';
 import type { BindingSkill } from '../skill-registry.js';
 
@@ -61,12 +62,15 @@ export interface McpInventoryEntry {
    */
   overlay?: boolean;
   /**
-   * 2.1.79 (M44) — the `operationClass` each tool of this server declared in
-   * `mcpTool` (absent = undeclared). Carried, not interpreted: the plan-mode
-   * list hands it to the profile gate's own `effectiveToolClass`, so the prompt
-   * cannot classify a tool differently from the gate.
+   * 2.2.8 (brief §3.2) — the cell of each tool of this server, keyed by bare
+   * tool name, as the turn's cell filter computed it (`turnToolCell`,
+   * `operations/profile-gate.ts`): a plugin tool's `entities:<action>`, a host
+   * tool's record cell. Carried, not recomputed: the plan-mode list reads a
+   * plugin tool's action from here, so the prompt cannot classify a tool
+   * differently from the filter. A plugin tool absent from it counts as
+   * `entities:write`.
    */
-  operationClasses?: Readonly<Record<string, 'read' | 'write'>>;
+  toolCells?: Readonly<Record<string, ToolCell>>;
 }
 
 /**
@@ -183,8 +187,8 @@ export interface SystemPromptInput {
   /**
    * 2.1.70 (M55, L16): how many runner-host records (M54) the workspace holds —
    * ALL of them, with no filter on connection status or capabilities. Half of
-   * the `<remote_runs>` emission condition (the other half: `run-tools` in
-   * `mcpInventory`). Absent = 0.
+   * the `<remote_runs>` emission condition (the other half, 2.2.8: the turn's
+   * cell `remote-runs:dispatch`, read from `mcpInventory`'s `toolCells`). Absent = 0.
    */
   runnerHostCount?: number;
   /**

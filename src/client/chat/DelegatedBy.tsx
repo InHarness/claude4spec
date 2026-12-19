@@ -23,7 +23,7 @@ export function parseDelegationMarker(marker: string | null | undefined): Delega
 
 /**
  * The caller's title, read through the detail route of the project it lies
- * in. `null` = the caller is gone (`404`) — the thread shows „wątek usunięty”.
+ * in. `null` = the caller is gone (`404`) — the thread shows "deleted thread".
  */
 async function fetchCallerTitle(address: DelegationAddress): Promise<string | null> {
   const res = await projectFetch(address.project, `/threads/${encodeURIComponent(address.threadId)}`);
@@ -34,9 +34,9 @@ async function fetchCallerTitle(address: DelegationAddress): Promise<string | nu
 }
 
 /**
- * „Zlecony z: <wątek>”. With `onOpenThread` the caller is a link: in this
+ * "Delegated from: <thread>". With `onOpenThread` the caller is a link: in this
  * project it opens the caller's thread in the overlay, in another one a new tab
- * under that project's prefix. A caller that is gone reads „wątek usunięty”
+ * under that project's prefix. A caller that is gone reads "deleted thread"
  * instead of a link.
  */
 export function DelegatedByLabel({
@@ -58,13 +58,13 @@ export function DelegatedByLabel({
   });
   if (!address) return null;
   const deleted = isSuccess && title === null;
-  const name = deleted ? 'wątek usunięty' : (title ?? address.threadId);
+  const name = deleted ? 'deleted thread' : (title ?? address.threadId);
   const local = isCurrentProject(address.project);
   const label = local || deleted ? name : `${address.project} / ${name}`;
   const style = { color: 'var(--c-muted)' } as const;
   return (
-    <span data-delegated-by={marker} className={className} title={`Zlecony z: ${label}`} style={style}>
-      Zlecony z:{' '}
+    <span data-delegated-by={marker} className={className} title={`Delegated from: ${label}`} style={style}>
+      Delegated from:{' '}
       {deleted || !onOpenThread ? (
         <span data-delegated-by-deleted={deleted ? '' : undefined}>{label}</span>
       ) : local ? (

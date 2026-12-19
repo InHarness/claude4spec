@@ -43,10 +43,12 @@ describe('M31 — registry consents and core operations (2.1.67)', () => {
   const entryNamed = (name: string) => readDisk().workspaces.find((w) => w.name === name)!;
   const writeWorkspaceFile = (content: unknown) =>
     fs.writeFileSync(workspaceFilePath(home), JSON.stringify(content, null, 2));
-  const projectDir = (rel: string, uses: string[] = []) => {
+  // 2.2.8 (file v6): `skill.uses` is gone — an attachment would be an `access`
+  // entry; the consents do not depend on it, so the project carries none.
+  const projectDir = (rel: string) => {
     const dir = path.join(home, rel);
     fs.mkdirSync(dir, { recursive: true });
-    writeConfig(dir, { name: path.basename(rel), skill: { uses } });
+    writeConfig(dir, { name: path.basename(rel) });
     return dir;
   };
   /** A home entry registered without a server, its view opened like the start does. */
@@ -58,7 +60,7 @@ describe('M31 — registry consents and core operations (2.1.67)', () => {
   };
 
   it('[m31:whxy8m3r] a home entry carries `home` and, in place of projects[]/plugins[], per-project trust keyed by project id: the plugin consent', () => {
-    projectDir('specs/app', ['spec-style']);
+    projectDir('specs/app');
     const { registry, ws } = openHome([{ id: 'app', path: 'specs/app' }]);
     registry.setProjectTrust(ws, 'app', true);
 
@@ -76,7 +78,7 @@ describe('M31 — registry consents and core operations (2.1.67)', () => {
     expect(registry.setSkillUsesConfirmation).toBeUndefined();
     expect(registry.setSpecProjectsConfirmation).toBeUndefined();
 
-    projectDir('specs/app', ['spec-style']);
+    projectDir('specs/app');
     const { registry: homeReg, ws } = openHome([{ id: 'app', path: 'specs/app' }]);
     const onDisk = readDisk();
     onDisk.workspaces[0]!.projectTrust = {
@@ -261,13 +263,13 @@ describe('M31 — registry consents and core operations (2.1.67)', () => {
   });
 
   it('[m31:44viw74p] a change of the project path voids the plugin consent until given again', () => {
-    projectDir('specs/app', ['spec-style']);
+    projectDir('specs/app');
     const { registry, ws } = openHome([{ id: 'app', path: 'specs/app' }]);
     registry.setProjectTrust(ws, 'app', true);
     expect(registry.getProject(ws, 'app')).toMatchObject({ trustProjectPlugins: true });
 
     // A commit moves the trusted id onto another directory; applies from the next start.
-    projectDir('specs/other', ['spec-style']);
+    projectDir('specs/other');
     writeWorkspaceFile({ projects: [{ id: 'app', path: 'specs/other' }], plugins: [] });
     const restarted = new WorkspaceRegistry(registryHome);
     const wsAfter = restarted.openView('team');
@@ -281,7 +283,7 @@ describe('M31 — registry consents and core operations (2.1.67)', () => {
   });
 
   it('[m31:zovs1ohc] the mutations write the entry as a read-modify-write of the freshly read registry under its lock, keeping fields the writer does not know', () => {
-    projectDir('specs/app', ['spec-style']);
+    projectDir('specs/app');
     const { registry, ws } = openHome([{ id: 'app', path: 'specs/app' }]);
     // Another process (a newer binary, M54) writes fields after our view was taken.
     const onDisk = readDisk();
@@ -299,7 +301,7 @@ describe('M31 — registry consents and core operations (2.1.67)', () => {
   });
 
   it('[m31:m31ctx001] in the server process setProjectTrust invalidates the project context; a write by another process (the CLI) does not', () => {
-    projectDir('specs/app', ['spec-style']);
+    projectDir('specs/app');
     const { registry, ws } = openHome([{ id: 'app', path: 'specs/app' }]);
     const cache = { invalidate: vi.fn() };
     const off = invalidateOnConsentChange(registry, ws, cache);

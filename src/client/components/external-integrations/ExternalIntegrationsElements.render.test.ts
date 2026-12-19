@@ -42,8 +42,8 @@ const CODEBASE_CONFIG = {
   name: 'here',
   configHash: 'h',
   agent: {},
-  capabilities: ['code-root'],
-  code: { specProjects: ['app-spec'] },
+  capabilities: ['sources'],
+  access: { 'app-spec': { allow: ['releases:read', 'patches:write'] } },
 } as unknown as ConfigResponse;
 
 const FOUR_SKILLS = [
@@ -342,9 +342,24 @@ describe('External Skills card (M22 `#external-skills`)', () => {
     });
   });
 
-  it('the empty state (only with `code-root`) names what is missing and points to `#spec-projects`', async () => {
+  it('[section:stegqpdx] [section:8tvwx2ry] without the subject `sources` an empty set shows no empty state', async () => {
     skillsList = { skills: [], sourceProject: null };
-    await mountCards({ ...CODEBASE_CONFIG, code: { specProjects: [] } } as unknown as ConfigResponse, 'external-skills');
+    await mountCards(SPEC_CONFIG, 'external-skills');
+    expect(host.querySelector('[data-testid="external-skills-agent-skills"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="external-skills-empty"]')).toBeNull();
+  });
+
+  it('[section:stegqpdx] [section:8tvwx2ry] `capabilities` absent (an older server) = no subject `sources`: an empty set shows no empty state', async () => {
+    skillsList = { skills: [], sourceProject: null };
+    const { capabilities: _omitted, ...noCaps } = CODEBASE_CONFIG as unknown as Record<string, unknown>;
+    await mountCards(noCaps as unknown as ConfigResponse, 'external-skills');
+    expect(host.querySelector('[data-testid="external-skills-agent-skills"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="external-skills-empty"]')).toBeNull();
+  });
+
+  it('the empty state (only with the subject `sources`) names what is missing and points to `#spec-projects`', async () => {
+    skillsList = { skills: [], sourceProject: null };
+    await mountCards({ ...CODEBASE_CONFIG, access: {} } as unknown as ConfigResponse, 'external-skills');
     let empty = host.querySelector('[data-testid="external-skills-empty"]')!;
     expect(empty.textContent).toBe(AGENT_SKILLS_EMPTY_UNASSIGNED);
     expect(empty.querySelector('a')!.getAttribute('href')).toBe('#spec-projects');
@@ -355,6 +370,27 @@ describe('External Skills card (M22 `#external-skills`)', () => {
     empty = host.querySelector('[data-testid="external-skills-empty"]')!;
     expect(empty.textContent).toBe(AGENT_SKILLS_EMPTY_UNUSABLE);
     expect(empty.querySelector('a')!.getAttribute('href')).toBe('#spec-projects');
+  });
+
+  it('[section:stegqpdx] [section:8tvwx2ry] the empty state reads the `access` entries carrying `releases:read`, not the whole `#spec-projects` package', async () => {
+    skillsList = { skills: [], sourceProject: null };
+    const cases: Array<[unknown, string]> = [
+      // `releases:read` alone is an entry that may designate the source.
+      [{ 'app-spec': { allow: ['releases:read'] } }, AGENT_SKILLS_EMPTY_UNUSABLE],
+      // Without `releases:read` (or with it denied) there is no such entry.
+      [{ 'app-spec': { allow: ['patches:write'] } }, AGENT_SKILLS_EMPTY_UNASSIGNED],
+      [{ 'app-spec': { allow: ['releases:read'], deny: ['releases:read'] } }, AGENT_SKILLS_EMPTY_UNASSIGNED],
+      // The `"*"` entry gives access but never designates a source.
+      [{ '*': { allow: ['releases:read', 'patches:write'] } }, AGENT_SKILLS_EMPTY_UNASSIGNED],
+      // An entry keyed by the current project never designates a source (the server ignores it too).
+      [{ here: { allow: ['releases:read'] } }, AGENT_SKILLS_EMPTY_UNASSIGNED],
+    ];
+    for (const [access, expected] of cases) {
+      await mountCards({ ...CODEBASE_CONFIG, access } as unknown as ConfigResponse, 'external-skills');
+      expect(host.querySelector('[data-testid="external-skills-empty"]')!.textContent, JSON.stringify(access)).toBe(expected);
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
   });
 
   it('[ac:ac-sekcja-settings-external-skills-m22-w] the "Agent skills" element on its own "External Skills" card (`#external-skills`) renders the set\'s skills from GET /api/external-skills, a checkbox per skill, Download ZIP fetching GET /api/external-skills/bundle, and the `c4s install-skills` CLI route', async () => {

@@ -595,13 +595,15 @@ export function answerWaiting(walk: GraphWalk, answer: string, opts: { freshTree
  * M66 `st109le9`: the closing of the run in its file — `done: true`, the
  * `endReason` the executor of the instance of the kind `end` gave (`null`
  * without one, as at the end of the top-level graph through a port without an
- * edge), that instance `done`,
+ * edge), that instance `done`, `finishedAt` — the moment of the closing (ISO),
+ * written only here, after `done` and `endReason` —
  * no cursor, no snapshot. Pure over `file`.
  */
-export function markRunDone(file: WorkflowRunFile, endAt: WorkflowInstancePath | null, reason: string | null): void {
+export function markRunDone(file: WorkflowRunFile, endAt: WorkflowInstancePath | null, reason: string | null, finishedAt: Date): void {
   if (endAt !== null) file.nodes[endAt] = { ...(file.nodes[endAt] ?? {}), status: 'done' };
   file.done = true;
   file.endReason = reason;
+  file.finishedAt = finishedAt.toISOString();
   file.cursor = null;
   file.treeSnapshot = null;
   file.instanceSnapshot = null;
@@ -1736,7 +1738,7 @@ async function loopCommit(
  * its executor gave, or (both `null`) the
  * end of the top-level graph. An uncommitted change of the tree is `waiting:
  * unclear-state` (its answer takes the tree as expected and closes); otherwise
- * `done: true`, `endReason`, and the close commit of the run file alone.
+ * `done: true`, `endReason`, `finishedAt`, and the close commit of the run file alone.
  */
 async function closeRun(ctx: RunCtx, endAt: WorkflowInstancePath | null, reason: string | null, accepted: boolean): Promise<WorkflowRunEnd> {
   const file = ctx.walk.file;
@@ -1748,7 +1750,7 @@ async function closeRun(ctx: RunCtx, endAt: WorkflowInstancePath | null, reason:
     }
   }
   const cursor = file.cursor;
-  markRunDone(file, endAt, reason);
+  markRunDone(file, endAt, reason, now(ctx.deps));
   write(ctx, file);
   try {
     await closeCommit(ctx, at);
@@ -1756,6 +1758,7 @@ async function closeRun(ctx: RunCtx, endAt: WorkflowInstancePath | null, reason:
     // `done` is true only together with its close commit: a failed one leaves the run waiting.
     file.done = false;
     file.endReason = null;
+    delete file.finishedAt;
     file.cursor = cursor;
     write(ctx, file);
     throw err;

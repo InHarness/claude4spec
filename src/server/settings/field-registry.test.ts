@@ -9,6 +9,7 @@ import { configRouter } from '../routes/config.js';
 import type { SkillRegistry } from '../services/skill-registry.js';
 import { FieldRegistrationError, FieldRegistry, checkFieldType, type FieldDeclaration } from './field-registry.js';
 import { STATIC_FIELD_REGISTRY, buildFieldRegistry } from './registry.js';
+import { hostCapabilityRegistry } from '../project-types/capabilities.js';
 
 const field = (key: string, owner: string): FieldDeclaration => ({
   key,
@@ -238,8 +239,8 @@ describe('FieldRegistry.active — the active keys of a project (2.1.77)', () =>
     expect(reg().active(new Set(['entities'])).crossFieldRules().map((x) => x.id)).toEqual(['pair', 'solo']);
   });
 
-  it('every host field exists in a project with every declared capability', () => {
-    const all = new Set(['pages', 'entities', 'briefs', 'multi-root', 'skill-exposure', 'code-root', 'code-write']);
+  it('every host field exists in a project with every declared subject and switch', () => {
+    const all = hostCapabilityRegistry().modelOf(hostCapabilityRegistry().names().filter((n) => !hostCapabilityRegistry().subjects.get(n)?.inEveryType));
     expect(STATIC_FIELD_REGISTRY.inactiveKeys(all)).toEqual([]);
   });
 });

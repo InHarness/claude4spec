@@ -185,7 +185,11 @@ export function remoteRunState(row: Pick<RemoteRunRow, 'state' | 'handoff'>): st
   return row.state;
 }
 
-/** A Remote Run as a {@link WorkflowRunRow}; `where` carries its host. */
+/**
+ * A Remote Run as a {@link WorkflowRunRow}; `where` carries its host.
+ * `createdAt` is the row's `createdAt` — the dispatch moment decoded from the
+ * runId; `finishedAt` comes from the row, never with `readError`.
+ */
 export function remoteWorkflowRunRow(run: RemoteRunRow, nameOf: (projectId: string) => string): WorkflowRunRow {
   const projectId = run.artifact?.projectId ?? run.projectId ?? '';
   const where: WorkflowRunRow['where'] = {
@@ -206,6 +210,7 @@ export function remoteWorkflowRunRow(run: RemoteRunRow, nameOf: (projectId: stri
   if (run.state === 'finished' && run.outcome !== undefined) row.outcome = run.outcome;
   const endReason = (run.handoff as { endReason?: unknown } | undefined)?.endReason;
   if (typeof endReason === 'string' && endReason !== '') row.endReason = endReason;
+  if (typeof run.finishedAt === 'string' && run.finishedAt !== '') row.finishedAt = run.finishedAt;
   return row;
 }
 
@@ -223,6 +228,8 @@ export function localWorkflowRunRow(run: LocalWorkflowRun, project: { projectId:
     state: run.state,
     ...(file.done && file.endReason ? { endReason: file.endReason } : {}),
     createdAt: file.createdAt,
+    // 2.2.8 — only a closed run carries it; a file without the field gives a row without it.
+    ...(file.done && typeof file.finishedAt === 'string' && file.finishedAt !== '' ? { finishedAt: file.finishedAt } : {}),
     ...(run.threadId ? { threadId: run.threadId } : {}),
   };
 }

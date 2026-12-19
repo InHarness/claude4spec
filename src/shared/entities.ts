@@ -1090,12 +1090,24 @@ export interface ChatThread {
   planPosture: ChatPlanPosture | null;
   usage: UsageStats | null;
   contextSize: number | null;
-  /** 0.1.127: N:1 attach — path relative to the `plans` root, no FK (dangling = graceful-degrade). */
+  /**
+   * 0.1.127: N:1 attach — path relative to the `plans` root, no FK. 2.2.8 (M36
+   * `m36bind01`, the one vanish rule): a moved or deleted plan leaves this
+   * reference in place; the UI shows the missing-artifact banner and nothing is
+   * re-created at the old path. Rows carrying `plan_path` declare optional
+   * anchoring, so the thread keeps turning without the plan.
+   */
   planPath: string | null;
   hasSystemPrompt: boolean;
   contextType: ChatContextType;
   briefPath: string | null;
-  /** M23: FS path (relative to the `patches` root) — set iff contextType='patch'. */
+  /**
+   * M23: FS path (relative to the `patches` root) — set iff contextType='patch'.
+   * 2.2.8 (M36 `m36bind01`): the `patch` row declares REQUIRED anchoring, so
+   * while this file is missing the reference stays, the UI shows the
+   * missing-artifact banner and the thread takes no new turn (`ARTIFACT_MISSING`)
+   * until the file is back.
+   */
   patchPath: string | null;
   /**
    * 0.1.69 Transagents: parent thread id. NULL = top-level thread (appears in
@@ -1132,6 +1144,11 @@ export interface ChatThread {
  * {@link ChatThread}, built by the same `hydrateThread()`). `briefPath` and
  * `patchPath` are part of the row contract: the paths of the thread's brief and
  * patch, `null` without one and always in a `workflow` thread.
+ *
+ * M05 (`vxt6l2bs`): `GET /api/threads` lists only top-level `agent` threads,
+ * so in a list row `kind` is always `'agent'` and `parentThreadId` always
+ * `null`; the `workflow` values of the fields below describe the shared
+ * projection, not a list row.
  *
  * Deviation from the spec, recorded as a patch: the row still extends the whole
  * {@link ChatThread}, so it also carries `contextType`, `hasSystemPrompt` (read
@@ -1739,8 +1756,19 @@ export interface WorkflowRunRow {
   endReason?: string;
   /** The refusal of reading a Remote Run, as in `RemoteRunRow`. */
   readError?: { code: string; message: string };
-  /** When the local run started or the Remote Run was ordered (ISO); the list's order key. */
+  /**
+   * When the run started (ISO); the list's order key. Local: the run file's
+   * `createdAt`. Remote: the dispatch moment encoded in the `runId`, not the
+   * registry row's `created_at` (for a row restored from the record that is the
+   * moment of the restoration).
+   */
   createdAt: string;
+  /**
+   * 2.2.8 — when the run finished (ISO). Local: the run file's `finishedAt`, so
+   * only with `done` and the field in the file. Remote: `finishedAt` of
+   * `RemoteRunRow`. Absent with `readError`.
+   */
+  finishedAt?: string;
   /** The run's workflow thread; only a local run with a thread on this machine, in its project's database. */
   threadId?: string;
 }

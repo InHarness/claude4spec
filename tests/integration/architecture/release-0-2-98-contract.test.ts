@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { operationClassOf } from '../../../src/server/operations/profiles.js';
 
 /**
  * Brief `0-2-97-to-0-2-98` — `create_plan` becomes a `direct` operation in all
@@ -21,7 +22,7 @@ describe('create_plan after 0.2.98', () => {
     const row = CATALOG.get('create_plan')!;
     expect(row).toBeDefined();
     expect(row.mediation).toBe('direct');
-    expect(row.opClass).toBe('plan');
+    expect(operationClassOf(row)).toBe('plan');
     for (const ch of ['internal', 'cli', 'mcp', 'rest'] as const) {
       expect(row.channels[ch].kind, ch).toBe('direct');
     }

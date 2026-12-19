@@ -102,7 +102,11 @@ function checkPredicate(module: BackendModule, table: string, predicate: unknown
  */
 function checkPrefix(module: BackendModule, table: string, what: string): void {
   const prefix = typeTablePrefix(module.type);
-  if (table !== prefix && !table.startsWith(`${prefix}_`)) {
+  // A derived table that would start with SQLite's reserved `sqlite_` carries
+  // the rule's `f_` in front of the type prefix (M29 "Słowa zarezerwowane").
+  const escaped = `f_${prefix}_`;
+  const derivedEscape = `${prefix}_`.startsWith('sqlite_') && table.startsWith(escaped);
+  if (table !== prefix && !table.startsWith(`${prefix}_`) && !derivedEscape) {
     fail(
       module,
       `${what} "${table}" must be named "${prefix}" or start with "${prefix}_" — a type may only ` +

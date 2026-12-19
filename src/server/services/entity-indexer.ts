@@ -36,6 +36,7 @@ import type { RawEntityReader, RawEntityType } from '../discovery/raw-entity-rea
 import type { RestoreContext, SnapshotData } from '../serialization/types.js';
 import { topoSortModules } from '../core/plugin-host/entity-order.js';
 import { compositionOf } from '../../shared/plugin-host/composition.js';
+import { quoteIdent as q } from '../../shared/plugin-host/data-schema.js';
 import { HostEntityWriter } from './entity-writer.js';
 import { PROJECTION_IDS, type ProjectionStatusRegistry } from './projection-status.js';
 import { projectStamp, safeTable } from './system-stamp-projection.js';
@@ -128,7 +129,9 @@ export class EntityIndexerService implements WatchSubscriber {
       // `versions: null` alongside `capture: false` — the rebuild reconstructs
       // the index from files it already trusts, so it captures nothing, and the
       // projection door must have no way to capture either.
-      writer: new HostEntityWriter(this.host, this.tags, { capture: false }, {
+      // `unknownTags: 'skip'` (W13-06, M29 `m29edge1`): a `tags[]` entry outside
+      // `tags.json` is a dangling ref — skipped with a warning, never auto-created.
+      writer: new HostEntityWriter(this.host, this.tags, { capture: false, unknownTags: 'skip' }, {
         db: this.db,
         store: this.store,
         versions: null,
@@ -167,11 +170,14 @@ export class EntityIndexerService implements WatchSubscriber {
 
   /** True when `table` exists in this database. */
   private tableExists(table: string): boolean {
-    const row = this.db
-      .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`)
-      .get(table);
-    return row != null;
+    // W13-10 (13.3-07) — prepared once per service, not once per call: the
+    // rebuild asks for every cleared table, and the watch paths per event.
+    this.tableExistsStmt ??= this.db.prepare(
+      `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`,
+    );
+    return this.tableExistsStmt.get(table) != null;
   }
+  private tableExistsStmt: Database.Statement | null = null;
 
   /**
    * Every entity table this project can address — ACTIVE modules plus merely
@@ -364,7 +370,7 @@ export class EntityIndexerService implements WatchSubscriber {
         // clearing explicitly keeps the rebuild correct if an FK ever changes.
         for (const table of this.auxTables()) {
           if (!this.tableExists(table)) continue;
-          this.db.exec(`DELETE FROM ${table};`);
+          this.db.exec(`DELETE FROM ${q(table)};`);
         }
         // Ordered (active) tables first, dependents before their dependencies;
         // then any remaining addressable table — deactivated types included, so
@@ -414,7 +420,7 @@ export class EntityIndexerService implements WatchSubscriber {
             if (declaredType) skippedTypes.add(declaredType);
             continue;
           }
-          this.db.exec(`DELETE FROM ${table};`);
+          this.db.exec(`DELETE FROM ${q(table)};`);
         }
         /**
          * 0.2.7 — `tag` is NOT cleared. `entity_tag.tag_slug` is a real FK with
@@ -540,9 +546,9 @@ export class EntityIndexerService implements WatchSubscriber {
           .prepare(`DELETE FROM entity_tag WHERE entity_type = ? AND entity_slug = ?`)
           .run(type, slug);
         // endpoint_dto rows cascade via FK ON DELETE CASCADE.
-        this.db.prepare(`DELETE FROM ${table} WHERE slug = ?`).run(slug);
+        this.db.prepare(`DELETE FROM ${q(table)} WHERE "slug" = ?`).run(slug);
       })();
-    this.ws.broadcast({ kind: 'entity:indexed', type, slug, op: 'delete' });
+    this.ws.broadcast({ kind: 'entity:indexed', type, slug });
   }
 
   private indexFromWatch(relPath: string): void {
@@ -564,7 +570,7 @@ export class EntityIndexerService implements WatchSubscriber {
      * must drop the row it would otherwise leave behind.
      */
     if (this.refusals.has(this.store.relPathFor(parsed.type, parsed.slug)) && this.removeRow(parsed.type, parsed.slug)) {
-      this.ws.broadcast({ kind: 'entity:indexed', type: parsed.type, slug: parsed.slug, op: 'delete' });
+      this.ws.broadcast({ kind: 'entity:indexed', type: parsed.type, slug: parsed.slug });
     }
   }
 
@@ -576,7 +582,7 @@ export class EntityIndexerService implements WatchSubscriber {
     this.db
       .transaction(() => {
         this.db.prepare(`DELETE FROM entity_tag WHERE entity_type = ? AND entity_slug = ?`).run(type, slug);
-        removed = this.db.prepare(`DELETE FROM ${named} WHERE slug = ?`).run(slug).changes;
+        removed = this.db.prepare(`DELETE FROM ${q(named)} WHERE "slug" = ?`).run(slug).changes;
       })();
     return removed > 0;
   }
@@ -709,6 +715,19 @@ export class EntityIndexerService implements WatchSubscriber {
         );
         return false;
       }
+      /**
+       * W13-05 (criterion 13.3-02, M29 `m29edge1`) — a restore that SUCCEEDED
+       * can still have skipped part of the entity: a ref-collection junction row
+       * (`linkedDtos[]` → `endpoint_dto`) whose target slug has no file is left
+       * out by the projection write instead of tripping the FK and aborting the
+       * rebuild. The write reports each skip as a warning on its result; the
+       * indexer is where that warning is logged, otherwise the row vanishes from
+       * the index without a word. (The projection write already prefixes each
+       * warning with `<type>/<slug>:`.)
+       */
+      for (const warning of result.warnings ?? []) {
+        console.warn(`[entity-indexer] ${warning}`);
+      }
     } catch (err) {
       console.warn(`[entity-indexer] restore failed ${type}/${slug}: ${(err as Error).message}`);
       return false;
@@ -743,7 +762,9 @@ export class EntityIndexerService implements WatchSubscriber {
       }
     }
 
-    if (broadcast) this.ws.broadcast({ kind: 'entity:indexed', type, slug, op: 'upsert' });
+    // M29 `m29idx001`: `{ kind: 'entity:indexed', type, slug }`, nothing more —
+    // `this.ws` is the project's emitter, so it reaches this project's room only.
+    if (broadcast) this.ws.broadcast({ kind: 'entity:indexed', type, slug });
     return true;
   }
 

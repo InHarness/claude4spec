@@ -1,4 +1,5 @@
 import { SUPPORTED_LANGUAGES } from '../../../shared/languages.js';
+import { MULTI_ROOT_SWITCH } from '../../../shared/subjects.js';
 import { validateName } from '../onboarding/NameField.js';
 import { EFFECT, type SettingsContribution } from '../settings/registry.js';
 import { RootsElement } from './RootsElement.js';
@@ -31,7 +32,7 @@ export const PROJECT_SETTINGS: SettingsContribution = {
       scope: 'project',
       // 2.1.77 (M01 `m26psec`, `9t587fj1`): the card with its Roots element goes
       // away in a project without `multi-root`.
-      requires: ['multi-root'],
+      requires: [MULTI_ROOT_SWITCH],
     },
   ],
   elements: [

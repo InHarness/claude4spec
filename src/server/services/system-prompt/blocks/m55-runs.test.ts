@@ -2,15 +2,29 @@ import { describe, expect, it } from 'vitest';
 import { buildSystemPrompt, type SystemPromptInput } from '../../chat-context.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
 import { REMOTE_RUNS_BLOCK } from './m55-runs.js';
+import { turnToolCell, type ToolCell } from '../../../operations/profile-gate.js';
 
 /**
  * 2.1.121 (M55, L16) — `<remote_runs>` (template `szablon-remote-runs`):
- * static text, emitted iff ≥ 1 runner-host record AND `run-tools` mounted, placed
+ * static text, emitted iff ≥ 1 runner-host record AND (2.2.8, `0mkhmlts`) the
+ * turn has the cell `remote-runs:dispatch` (read from the mount's `toolCells`), placed
  * in the access band behind `<tooling>` / `<workspace_projects>` and before
  * `<agent_path_scope>`. The turn-level AC cases live in `routes/agent-turn.test.ts`.
  */
 
 const host = { listEntities: () => [] } as unknown as ProjectPluginHost;
+
+/** `run-tools` as the turn mounts it: each tool with its cell from the filter's `turnToolCell`. */
+const RUN_TOOLS_WITH_CELLS = {
+  name: 'run-tools',
+  tools: ['run_remote', 'get_run', 'cancel_run'],
+  toolCells: Object.fromEntries(
+    ['run_remote', 'get_run', 'cancel_run'].flatMap((name) => {
+      const cell = turnToolCell({ name }, { server: 'run-tools' });
+      return cell ? [[name, cell] as const] : [];
+    }),
+  ) as Record<string, ToolCell>,
+};
 
 function build(overrides: Partial<SystemPromptInput>): string {
   return buildSystemPrompt({
@@ -23,7 +37,7 @@ function build(overrides: Partial<SystemPromptInput>): string {
     contextType: 'chat',
     mcpInventory: [
       { name: 'c4s-tools', tools: ['ask'] },
-      { name: 'run-tools', tools: ['run_remote', 'get_run', 'cancel_run'] },
+      RUN_TOOLS_WITH_CELLS,
     ],
     workspaceName: 'acme',
     workspaceProjects: [{ id: 'billing', name: 'Billing' }],
@@ -107,10 +121,27 @@ describe('<remote_runs> (M55, 2.1.121)', () => {
     expect(at('agent_path_scope')).toBeGreaterThan(at('remote_runs'));
   });
 
-  it('is absent with no runner-host record, and absent without run-tools', () => {
+  it('[section:0mkhmlts] run_remote carries the cell remote-runs:dispatch', () => {
+    expect(RUN_TOOLS_WITH_CELLS.toolCells.run_remote).toEqual({ przedmiot: 'remote-runs', dzialanie: 'dispatch' });
+  });
+
+  it('[section:0mkhmlts] is absent with no runner-host record, even with remote-runs:dispatch', () => {
     expect(build({ runnerHostCount: 0 })).not.toContain('<remote_runs>');
     expect(build({ runnerHostCount: undefined })).not.toContain('<remote_runs>');
+  });
+
+  it('[section:0mkhmlts] is absent without remote-runs:dispatch, even with a runner-host record', () => {
     expect(build({ mcpInventory: [{ name: 'c4s-tools', tools: ['ask'] }] })).not.toContain('<remote_runs>');
+    // The condition is the cell, not the server name: run-tools without its dispatch tool
+    // (only the read companion), or without cells, gives no block.
+    const getRunOnly = { name: 'run-tools', tools: ['get_run'], toolCells: { get_run: RUN_TOOLS_WITH_CELLS.toolCells.get_run! } };
+    expect(build({ mcpInventory: [getRunOnly] })).not.toContain('<remote_runs>');
+    expect(build({ mcpInventory: [{ name: 'run-tools', tools: ['run_remote', 'get_run', 'cancel_run'] }] })).not.toContain('<remote_runs>');
+  });
+
+  it('[section:0mkhmlts] a pin-mounted server proves no cell of the turn', () => {
+    const pinned = { name: 'workflow-tools', tools: ['run_remote'], toolCells: { run_remote: RUN_TOOLS_WITH_CELLS.toolCells.run_remote! } };
+    expect(build({ mcpInventory: [pinned] })).not.toContain('<remote_runs>');
   });
 
   it('is not part of the brief composition', () => {

@@ -744,8 +744,9 @@ export interface ProjectPluginHost {
    * map; the external read surface never connects these handles.
    *
    * `include` — a predicate over the server NAME, applied before the factory
-   * is invoked: a server it rejects is not built at all. The turn handler and
-   * the external surface narrow the pool with it (`poolSelector`).
+   * is invoked: a server it rejects is not built at all. The turn handler
+   * skips with it the pool servers its own host servers shadow and the servers
+   * of the pin outside a workflow sub-thread.
    */
   buildMcpServers(opts?: {
     strict?: boolean;

@@ -1,5 +1,5 @@
-import { hasServer } from '../glue.js';
-import type { PromptBlock } from '../types.js';
+import { turnHasCell } from '../glue.js';
+import type { McpInventoryEntry, PromptBlock } from '../types.js';
 
 /* M55 — Remote Runs: how the chat agent orders, reports on and continues a Remote Run. */
 
@@ -55,14 +55,17 @@ export const REMOTE_RUNS_BLOCK = [
 ].join('\n');
 
 /**
- * Emission condition: the workspace has at least one runner-host record (M54) AND
- * `run-tools` is mounted in this turn. Deliberately independent of a host's
+ * Emission condition (M55 `0mkhmlts`, 2.2.8): the workspace has at least one
+ * runner-host record (M54) AND the turn has the cell `remote-runs:dispatch` —
+ * read from the turn's own mount (a mounted tool whose cell, as the filter
+ * computed it, is that cell), not from a server name. No row has that cell
+ * today, so the block is absent in every shipped value. Deliberately independent of a host's
  * connection status and capabilities — those are momentary, and would make the
  * block appear and vanish between turns; a disconnected host or a missing
  * capability surfaces as the operation's refusal code instead.
  */
-export function shouldEmitRemoteRuns(runnerHostCount: number, mountedServers: readonly { name: string }[]): boolean {
-  return runnerHostCount >= 1 && hasServer(mountedServers, 'run-tools');
+export function shouldEmitRemoteRuns(runnerHostCount: number, inventory: readonly McpInventoryEntry[]): boolean {
+  return runnerHostCount >= 1 && turnHasCell(inventory, 'remote-runs', 'dispatch');
 }
 
 export const M55_PROMPT_BLOCKS: readonly PromptBlock[] = [

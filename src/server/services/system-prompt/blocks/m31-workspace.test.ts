@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { buildSystemPrompt, type SystemPromptInput } from '../../chat-context.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
+import { connectedPeers } from './m31-workspace.js';
+import { turnCellsToward, type AccessSource } from '../../../access/evaluate.js';
+import type { RowCells } from '../../context-types/row.js';
 
 /**
  * 2.1.77 — `<workspace_projects>` (template `szablon-workspace-projects`, M31
@@ -77,5 +80,31 @@ describe('<workspace_projects> — the peer type (M31, 2.1.77)', () => {
     expect(peers).toHaveLength(4);
     for (const line of peers) expect(line).not.toMatch(/\sskill="/);
     expect(out).not.toContain('skill="exposed"');
+  });
+});
+
+describe('<workspace_projects> — only connected peers (M31 `qtqqqwfp`, brief §5.3)', () => {
+  /** The source project: pages read toward others is `pick`, nothing else. */
+  const SOURCE: AccessSource = { id: 'shop', capabilities: new Set(['pages']), others: { 'pages:read': 'pick' } };
+  const ROW: RowCells = { self: ['*:read'], others: ['*:read'], except: [] };
+  const cellsOf = (source: AccessSource) => (id: string) => turnCellsToward(id, { source, row: ROW, modifiers: null });
+
+  it('[section:qtqqqwfp] without a connection toward any peer the block is absent', () => {
+    const peers = connectedPeers(PEERS, cellsOf(SOURCE));
+    expect(peers).toEqual([]);
+    expect(block({ workspaceProjects: peers })).toBe('');
+  });
+
+  it('[section:qtqqqwfp] an access entry enabling a cell brings the block, listing only the connected peers, template unchanged', () => {
+    const source: AccessSource = { ...SOURCE, access: { billing: { allow: ['pages:read'] }, onboarding: { allow: ['pages:read'] } } };
+    const out = block({ workspaceProjects: connectedPeers(PEERS, cellsOf(source)) });
+    expect(out.split('\n').filter((l) => l.startsWith('  <peer '))).toEqual([
+      '  <peer id="billing" name="Billing API" description="Money in, money out." type="spec"/>',
+      '  <peer id="onboarding" type="skill"/>',
+    ]);
+  });
+
+  it('[section:qtqqqwfp] a single-project workspace drops the block (no peer to list)', () => {
+    expect(block({ workspaceProjects: connectedPeers([], () => ['pages:read']) })).toBe('');
   });
 });

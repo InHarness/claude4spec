@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { ProjectContextCache } from './context-cache.js';
-import { CROSS_PROJECT_READ, createCrossProjectReader } from './project-addressing.js';
+import { createCrossProjectReader } from './project-addressing.js';
 import type { BackgroundBuildResult } from './bootstrap.js';
 import type { ProjectContext } from './project-context.js';
 import type { ProjectRecord } from './types.js';
-import { buildProjectTypeRegistry, hostProjectTypeRegistry, type ProjectTypeEntry } from '../project-types/registry.js';
+import { buildProjectTypeRegistry, hostProjectTypeRegistry, typeItemsOf, type ProjectTypeEntry } from '../project-types/registry.js';
 import { HOST_PROJECT_TYPE_ENTRIES, SPEC_PROJECT_TYPE } from '../project-types/entries.js';
 import { hostCapabilityRegistry } from '../project-types/capabilities.js';
 import { buildFieldRegistry } from '../settings/registry.js';
@@ -21,11 +21,23 @@ import { subagentsFor } from '../services/chat-context.js';
 import { PAGES_READER_CROSS_PROJECT_READ_RULES, INTERACTION_RULES, interactionRulesForTurn } from '../services/interaction-rules.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { declaredParams, type DeclaredTool } from '../../../tests/helpers/read-tool-records.js';
+import type { CellMode } from '../../shared/project-types.js';
+import { createMcpServer } from '../plugin-runtime/index.js';
+import { gateServerByCells } from '../operations/profile-gate.js';
+import { turnCellGateFor } from '../services/turn-mcp-servers.js';
+import { CONTEXT_TYPE_ROWS } from '../services/context-types/registry.js';
 
 /**
  * 2.1.167 — the positive path of `cross-project-read`, as a contract (brief
  * 2.1.161 → 2.1.167, section 2.7; M43 `r7tzdg5b` rule `project-addressing`,
  * M31 `bblc0pf2` and `cnu3wze4`).
+ *
+ * 2.2.8 (brief §1.1): the capability `cross-project-read` is gone. Whether a
+ * turn may read other projects is the type's modes toward others (`currentOthers`)
+ * evaluated by the admissibility step (M31 `bblc0pf2`, refusal `ACCESS_DENIED`) and,
+ * for the turn's declarations, the Access Model's presence of `pages:read` /
+ * `entities:read` toward others; here the test reader type is the one whose
+ * modes are open.
  *
  * No host type carries `cross-project-read` at 2.1.167. The next brief gives it
  * to a type by adding the capability to that type's `capabilities` in
@@ -51,7 +63,7 @@ const TEST_READER: ProjectTypeEntry = {
   name: 'Test cross reader',
   position: 9990,
   railLabel: 'Cross',
-  capabilities: [...SPEC_PROJECT_TYPE.capabilities.filter((c) => c !== CROSS_PROJECT_READ), CROSS_PROJECT_READ],
+  capabilities: { ...SPEC_PROJECT_TYPE.capabilities },
 };
 /** A Specification-like type that never carries the capability, whatever the host entries do. */
 const TEST_PLAIN: ProjectTypeEntry = {
@@ -60,7 +72,7 @@ const TEST_PLAIN: ProjectTypeEntry = {
   name: 'Test plain',
   position: 9991,
   railLabel: 'Plain',
-  capabilities: SPEC_PROJECT_TYPE.capabilities.filter((c) => c !== CROSS_PROJECT_READ),
+  capabilities: { ...SPEC_PROJECT_TYPE.capabilities },
 };
 
 const REGISTRY = buildProjectTypeRegistry([...HOST_PROJECT_TYPE_ENTRIES, TEST_READER, TEST_PLAIN], {
@@ -68,10 +80,16 @@ const REGISTRY = buildProjectTypeRegistry([...HOST_PROJECT_TYPE_ENTRIES, TEST_RE
   fields: buildFieldRegistry(),
 });
 
-/** Every type of the registry with `cross-project-read` — the host's own included, once it declares it. */
-const READER_TYPES = REGISTRY.list()
-  .filter((t) => t.capabilities.includes(CROSS_PROJECT_READ))
-  .map((t) => t.slug);
+/** The types with the read cells toward others open (2.2.8: no host type). */
+const READER_TYPES = [TEST_READER.slug];
+const readsOthers = (copy: string | undefined): boolean => READER_TYPES.includes(copy ?? 'spec');
+/**
+ * 2.2.8 (M43 `r7tzdg5b`, M77 `n9aokqj2`): the reader type's modes toward
+ * others, with which a `chat` turn declares `project` on the 13 reads; every
+ * other type has them in mode `none`, so its turn does not.
+ */
+const READER_OTHERS: Readonly<Record<string, CellMode>> = { 'pages:read': 'open', 'entities:read': 'open' };
+const othersOf = (copy: string | undefined): Readonly<Record<string, CellMode>> => (readsOthers(copy) ? READER_OTHERS : {});
 
 const capsOf = (copy: string | undefined) => {
   const caps = REGISTRY.capabilitiesOfCopy(copy);
@@ -336,6 +354,8 @@ function turnOf(world: World, currentId: string, cache?: ProjectContextCache) {
   const reader = createCrossProjectReader({
     currentProjectId: currentId,
     currentCapabilities: capsOf(own.projectType),
+    // 2.2.8 (M31 `bblc0pf2`): step 1 evaluates the read's cell — the type's modes toward others (level 1)
+    currentOthers: othersOf(own.projectType),
     workspaceProjects: () => world.ws,
     capabilitiesOfCopy: (copy) => REGISTRY.capabilitiesOfCopy(copy),
     ...(withReleasedContext ? { withReleasedContext } : {}),
@@ -348,7 +368,20 @@ function turnOf(world: World, currentId: string, cache?: ProjectContextCache) {
     entityStore: { hashOf: () => `file-hash-${currentId}` },
     crossProjectReader: reader,
   } as unknown as EntityToolsDeps);
-  const tools = [...(reference.tools as unknown as TurnTool[]), ...(entity as unknown as TurnTool[])];
+  // 2.2.8: the servers as a `chat` turn of this project gets them — through the
+  // turn's cell filter, which keeps `project` only where presence declares it.
+  const gate = turnCellGateFor(CONTEXT_TYPE_ROWS.find((r) => r.value === 'chat')!, {
+    parentThreadId: null,
+    capabilities: capsOf(own.projectType),
+    others: othersOf(own.projectType),
+    projectId: currentId,
+  });
+  const gatedReference = gateServerByCells(gate, 'reference-tools', reference);
+  const gatedEntity = gateServerByCells(gate, 'entity-tools', createMcpServer({ name: 'entity-tools', tools: entity }));
+  const tools = [
+    ...((gatedReference?.tools ?? []) as unknown as TurnTool[]),
+    ...((gatedEntity?.tools ?? []) as unknown as TurnTool[]),
+  ];
   return { reader, tools };
 }
 type Turn = ReturnType<typeof turnOf>;
@@ -370,16 +403,14 @@ async function call(turn: Turn, name: string, args: Record<string, unknown>) {
   return { isError: res.isError === true, body: JSON.parse(res.content[0]!.text) as Record<string, unknown> };
 }
 
-const sorted = (ids: unknown) => [...(ids as string[])].sort();
-
 // --- the contract ------------------------------------------------------------------
 
 describe('cross-project-read — the registry the contract is parametrized over (scenario 10)', () => {
-  it('covers the test type and every host type that declares the capability', () => {
+  it('covers the test reader type; 2.2.8: no host type carries the gone capability', () => {
     expect(READER_TYPES).toContain(TEST_READER.slug);
     expect(READER_TYPES).not.toContain(TEST_PLAIN.slug);
     for (const t of hostProjectTypeRegistry().list()) {
-      if (t.capabilities.includes(CROSS_PROJECT_READ)) expect(READER_TYPES).toContain(t.slug);
+      expect(typeItemsOf(t)).not.toContain('cross-project-read');
     }
   });
 });
@@ -444,7 +475,7 @@ describe.each(READER_TYPES)('cross-project-read — the positive path in a proje
     expect(world.core('A').state.seen).toEqual([]);
   });
 
-  it('[ac:ac-w-turze-projektu-z-cross-project-read-3] [ac:ac-lista-projektow-w-odmowie-project-rea] scenario 3: a Skill is read by the page reads; the entity reads refuse it and the page reads refuse a project without pages, listing the projects they can read', async () => {
+  it('[ac:ac-w-turze-projektu-z-cross-project-read-3] [section:v11xnvt3] [section:3wkpfj2n] scenario 3: a Skill is read by the page reads; the entity reads refuse it and the page reads refuse a project without pages — ACCESS_DENIED at level 3, no list of projects', async () => {
     const world = worldOf(readerType);
     expect(capsOf('skill').has('pages')).toBe(true);
     expect(capsOf('skill').has('entities')).toBe(false);
@@ -459,17 +490,21 @@ describe.each(READER_TYPES)('cross-project-read — the positive path in a proje
       expect(res.body.project, name).toBe('C');
       expect(JSON.stringify(res.body), name).toContain('«C»');
     }
-    for (const name of ENTITY_READS) {
+    // 2.2.8 (M31 `bblc0pf2`): `list_tags` and `find_references` need the target's entities
+    for (const name of [...ENTITY_READS, 'list_tags', 'find_references']) {
       const res = await call(turn, name, { ...ARGS[name], project: 'C' });
       expect(res.isError, name).toBe(true);
-      expect(res.body.code, name).toBe('PROJECT_READ_DENIED');
-      expect(sorted(res.body.projects), name).toEqual(sorted(world.idsWith('entities')));
+      expect(res.body.code, name).toBe('ACCESS_DENIED');
+      expect(res.body.details, name).toMatchObject({ level: 3, cell: 'entities:read', target: 'C' });
+      expect(res.body, name).not.toHaveProperty('projects');
     }
     for (const name of REFERENCE_READS) {
+      const cell = name === 'list_tags' || name === 'find_references' ? 'entities:read' : 'pages:read';
       const res = await call(turn, name, { ...ARGS[name], project: 'D' });
       expect(res.isError, name).toBe(true);
-      expect(res.body.code, name).toBe('PROJECT_READ_DENIED');
-      expect(sorted(res.body.projects), name).toEqual(sorted(world.idsWith('pages')));
+      expect(res.body.code, name).toBe('ACCESS_DENIED');
+      expect(res.body.details, name).toMatchObject({ level: 3, cell, target: 'D' });
+      expect(res.body, name).not.toHaveProperty('projects');
     }
     expect(world.core('C').state.seen.every((op) => op === 'getSections' || op === 'getPage')).toBe(true);
     expect(world.core('D').state.seen).toEqual([]);
@@ -602,7 +637,7 @@ describe.each(READER_TYPES)('cross-project-read — the positive path in a proje
     expect(entities.body.state).toBe('disposed');
   });
 
-  it('[ac:ac-wywolanie-narzedzia-odczytu-z-project] scenario 7: an id outside the workspace → PROJECT_NOT_IN_WORKSPACE; a plain project reading B → PROJECT_READ_DENIED without a list', async () => {
+  it('[ac:ac-wywolanie-narzedzia-odczytu-z-project] scenario 7: an id outside the workspace → PROJECT_NOT_IN_WORKSPACE; a plain project, whose turn does not declare `project`, reading B → refused without a list', async () => {
     const world = worldOf(readerType);
     const { cache } = cacheOf(world);
     cache.start(world.ws);
@@ -614,8 +649,19 @@ describe.each(READER_TYPES)('cross-project-read — the positive path in a proje
       expect(outside.body.code, name).toBe('PROJECT_NOT_IN_WORKSPACE');
       const denied = await call(plain, name, { ...ARGS[name], project: 'B' });
       expect(denied.isError, name).toBe(true);
-      expect(denied.body.code, name).toBe('PROJECT_READ_DENIED');
+      // 2.2.8 (M43 `r7tzdg5b`): an undeclared `project` is a validation error of the call
+      expect(denied.body.code, name).toBe('VALIDATION');
       expect(denied.body, name).not.toHaveProperty('projects');
+    }
+    // 2.2.8 (M31 `bblc0pf2`, M77 `3wkpfj2n`): the plain project's executor itself refuses at
+    // level 1 of the access evaluation — its type has the read cells toward others in mode none
+    for (const subject of ['pages', 'entities'] as const) {
+      const err = await plain.reader.read('B', subject, async () => 'read').then(
+        () => null,
+        (e: unknown) => e as { code?: string; details?: unknown },
+      );
+      expect(err?.code, subject).toBe('ACCESS_DENIED');
+      expect(err?.details, subject).toMatchObject({ level: 1, cell: `${subject}:read`, target: 'B' });
     }
     // never a silent read of the current project
     expect(world.core('P').state.seen).toEqual([]);
@@ -629,7 +675,8 @@ describe.each(READER_TYPES)('cross-project-read — the positive path in a proje
     await settle();
     const depsFor = (currentProjectId: string): SpecProjectReadsDeps => ({
       currentProjectId,
-      readSpecProjects: () => ['B', 'C'],
+      // 2.2.8: the M64 reads evaluate releases:read over the code project's relation.
+      readAccess: () => ({ B: { allow: ['releases:read'] }, C: { allow: ['releases:read'] } }),
       workspaceProjects: () => world.ws,
       states: () => cache.peekStates(),
       readyName: (id) => (cache.getLive(id) ? `Project ${id}` : null),
@@ -638,7 +685,7 @@ describe.each(READER_TYPES)('cross-project-read — the positive path in a proje
       withReleasedSource: <T,>(id: string, run: (source: SpecProjectReadSource, signal: AbortSignal) => Promise<T>) =>
         cache.withReleasedContext(id, (ctx, signal) => run(ctx.specProjectReads!, signal)),
     });
-    expect(capsOf(TEST_PLAIN.slug).has(CROSS_PROJECT_READ)).toBe(false);
+    expect(readsOthers(TEST_PLAIN.slug)).toBe(false);
     const withoutCap = await getSpecProjectScope(depsFor('P'), { specProject: 'B' });
     const withCap = await getSpecProjectScope(depsFor('A'), { specProject: 'B' });
     expect(withoutCap.releases.map((r) => r.name)).toEqual(['r1']);
@@ -650,7 +697,7 @@ describe.each(READER_TYPES)('cross-project-read — the positive path in a proje
   it('[ac:ac-odpowiedz-ask-oparta-na-odczycie-inne] scenario 9: the prompts of A carry the cross-project rules (spec-explore role and project-id rule, the ask source rule); a plain project\'s do not', () => {
     const host = { listEntities: () => [] } as unknown as ProjectPluginHost;
     const exploreOf = (copy: string) =>
-      subagentsFor('chat', host, true, undefined, undefined, capsOf(copy)).find((s) => s.name === 'spec-explore')!;
+      subagentsFor('chat', host, true, undefined, undefined, capsOf(copy), readsOthers(copy)).find((s) => s.name === 'spec-explore')!;
     const withCap = exploreOf(readerType);
     const without = exploreOf(TEST_PLAIN.slug);
     expect(withCap.prompt).toContain('and, when the parent asks, of another project of this workspace');
@@ -658,7 +705,11 @@ describe.each(READER_TYPES)('cross-project-read — the positive path in a proje
     expect(without.prompt).not.toContain('another project of this workspace');
     expect(withCap.tools).toEqual(without.tools);
 
-    expect(interactionRulesForTurn('pages_reader', capsOf(readerType))).toContain(PAGES_READER_CROSS_PROJECT_READ_RULES);
-    expect(interactionRulesForTurn('pages_reader', capsOf(TEST_PLAIN.slug))).toBe(INTERACTION_RULES.pages_reader);
+    expect(interactionRulesForTurn('pages_reader', { readsOtherProjects: readsOthers(readerType) })).toContain(
+      PAGES_READER_CROSS_PROJECT_READ_RULES,
+    );
+    expect(interactionRulesForTurn('pages_reader', { readsOtherProjects: readsOthers(TEST_PLAIN.slug) })).toBe(
+      INTERACTION_RULES.pages_reader,
+    );
   });
 });

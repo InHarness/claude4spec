@@ -24,6 +24,8 @@ import {
   type SystemRootKind,
 } from '../../shared/root-kinds.js';
 
+import { assertHostRootKindSubjects } from './kind-subjects.js';
+
 export type { RegistryRoot, RootKind, SystemRootKind } from '../../shared/root-kinds.js';
 
 export class RootRegistry {
@@ -32,10 +34,13 @@ export class RootRegistry {
 
   /**
    * 2.1.89 — `capabilities` (the project type's set) admits the roots of the
-   * capability-gated code kinds (`sources` with `code-root`, M62 `61fgtw04`);
-   * omitted, the registry holds the system roots every project has.
+   * subject-gated code kinds (2.2.8: `workflow` with the subject `workflow`);
+   * omitted, the registry holds the system roots every project has. 2.2.8
+   * (brief §1.3): registration fails on a kind whose `subject` is missing,
+   * undeclared or shared with another kind (`ROOT_REGISTRY_INVALID`).
    */
   constructor(userRoots: readonly Root[], opts: { capabilities?: ReadonlySet<string> } = {}) {
+    assertHostRootKindSubjects();
     this.roots = registryList(userRoots, opts.capabilities);
     this.byId = new Map(this.roots.map((r) => [r.id, r]));
   }

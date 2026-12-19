@@ -1,38 +1,48 @@
 /**
- * M52 — the projects of a workspace exposed as a skill, and how an attachment
- * (`skill.uses` entry) resolves against them (2.1.9, `ybbal0vf`, `9j9cxrsr`,
- * `gx7f584v`, `rkbsi6ky`).
+ * M52 — the projects of a workspace exposed as a skill, and the CONNECTIONS of a
+ * consumer to them (2.2.8: M52 `ybbal0vf`, `9j9cxrsr`, `gx7f584v`, `rkbsi6ky`;
+ * M77 `tz2eshcu`, `q7663nq1`, `sk51nzdg`, `9tul0ejb`).
  *
- * A provider is addressed by its `skill.name`, never by its project id or path:
- * an attachment survives the provider's directory moving, not its rename. An
- * attachment resolves when exactly one OTHER project of the workspace exposes
- * the name; none → dangling (`unavailable`), more than one → ambiguous (resolves
- * to none). Attaching oneself is ignored. Neither dangling nor ambiguous is an
- * error: it is a warning, because a change in someone else's project must not
- * stop this one.
+ * A provider is a project whose TYPE has the capability `skill-exposure` (read
+ * from the type copy in the workspace record, never by opening the provider),
+ * with a `skill.name` and a `skill.description`. A consumer is CONNECTED to a
+ * provider when the `skills:read` cell toward the provider's project id passes
+ * the access evaluation (M77 `sk51nzdg`, `access/evaluate.ts`): the cell has
+ * mode `pick` in every type, so the consumer's `access` entry for that id — or
+ * a `"*"` entry, which changes the effective mode toward every target — turns
+ * it on. The key of a connection is the provider's project id: it survives the
+ * provider's directory moving and its `skill.name` changing (the name is the
+ * skill's slug, never the connection's address — a changed name gives a new
+ * slug, no redirect).
+ *
+ * The consumer's own project is never a provider of its own registry (an entry
+ * toward oneself is refused at write with 400, M77 `m5rt1n64`; a hand-written
+ * one is ignored here). Connections are not transitive: only the consumer's
+ * own `access` is read. An entry that points at no provider — a project outside
+ * the workspace, a type without `skill-exposure` or one the version does not
+ * know, no `skill.name` or `skill.description` — is UNAVAILABLE: a warning,
+ * never an error.
  *
  * The exposure of every project comes from the M31 project list through the one
  * sanctioned peer-config read (`workspace/peer-config.ts`) — this module never
- * opens a `config.json` itself. Attachments are not transitive: only the current
- * project's own `skill.uses` is read.
- *
- * 2.1.77 (M52 `ybbal0vf`, `8zu57gsf`, `0ay8qh6u`; M37 `prwobscq`, `r8sajsmk`):
- * a provider is a project whose TYPE has the capability `skill-exposure` —
- * exposed from founding, no toggle. The type is read from the copy in the
- * workspace record (`ProjectRecord.projectType`, absent = `spec`), never by
- * opening the provider: a type without `skill-exposure` exposes nothing, and a
- * type the current version does not know is a provider that does not activate
- * — its name stays unresolved (a dangling attachment). The scope of the entry
- * follows from the type, not from a config key (see {@link exposedScopeOf}).
- * A provider without `skill.name` or `skill.description` (onboarding skipped)
- * is no listing entry and no row of the list.
+ * opens a `config.json` itself.
  */
 
 import type { ExposedProjectRow } from '../../shared/spec-skills.js';
-import { DEFAULT_PROJECT_TYPE, type NormalizedSkillConfig } from '../config.js';
-import { SKILL_EXPOSURE_CAPABILITY } from '../project-types/capabilities.js';
+import type { CellMode } from '../../shared/project-types.js';
+import {
+  ACCESS_ALL_TARGETS,
+  DEFAULT_PROJECT_TYPE,
+  SKILLS_PACKAGE,
+  accessAllowCells,
+  accessCovers,
+  accessTargetsWith,
+} from '../config.js';
+import type { AccessConfig, AccessEntry, NormalizedSkillConfig } from '../config.js';
+import { SKILL_EXPOSURE_SWITCH } from '../../shared/subjects.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import { readPeerSkillConfig } from '../workspace/peer-config.js';
+import { evaluateAccess } from '../access/evaluate.js';
 
 /** A project of the workspace as the M31 registry lists it (no other field is needed). */
 export interface WorkspaceProjectRef {
@@ -42,10 +52,9 @@ export interface WorkspaceProjectRef {
   projectType?: string;
 }
 
-
 /** What the provider read needs from the project-type registry. */
 export interface ProjectTypeLookup {
-  get(slug: string): { capabilities: readonly string[] } | undefined;
+  get(slug: string): { capabilities: { switches: readonly string[] } } | undefined;
 }
 
 /**
@@ -53,8 +62,7 @@ export interface ProjectTypeLookup {
  * one place this module reads a type: M52 `8zu57gsf`, M37 `r8sajsmk`):
  *
  *  - a type the registry does not know → `null`: the provider does not
- *    activate, so it brings no entry (the source reports the name as known,
- *    unresolved — provider unreachable);
+ *    activate, so it brings no entry (a connection to it is unavailable);
  *  - a type without `skill-exposure` → `null`: the project is no provider
  *    (whether it is one is read from the capability, never from the type);
  *  - `writing-style` → `writing-style`: a selectable writing style;
@@ -67,14 +75,14 @@ export function exposedScopeOf(
 ): 'writing-style' | 'contextual' | null {
   const slug = projectType ?? DEFAULT_PROJECT_TYPE;
   const entry = types.get(slug);
-  if (!entry || !entry.capabilities.includes(SKILL_EXPOSURE_CAPABILITY.name)) return null;
+  if (!entry || !entry.capabilities.switches.includes(SKILL_EXPOSURE_SWITCH)) return null;
   return slug === 'writing-style' ? 'writing-style' : 'contextual';
 }
 
 /** A project of the workspace that exposes itself as a skill, with a usable name. */
 export interface ExposedProject {
   projectId: string;
-  /** `skill.name` — the attachment address. */
+  /** `skill.name` — the skill's slug (never the connection's address). */
   name: string;
   description: string | null;
   entry: string;
@@ -82,14 +90,20 @@ export interface ExposedProject {
   projectType: string;
   /** 2.1.77: from the provider's type (`writing-style` → `writing-style`, `skill` → `contextual`). */
   scope: 'writing-style' | 'contextual';
-  /** `undefined` ⇒ all four context types. */
+  /**
+   * The context types the skill is listed in. 2.2.8 (M37 `ddj327uy`, M77
+   * `9tul0ejb`): the carrier is the CONSUMER's attachment map — the context
+   * types its `access` entry assigns to `skills:read`; `undefined` ⇒ the entry
+   * has no map, so every value of the consumer's registry. A provider never
+   * narrows it.
+   */
   contextTypes: string[] | undefined;
 }
 
 /**
  * The exposure of a project, or `null` when it is no provider: its type does
- * not provide (see {@link exposedScopeOf}), or it has no `skill.name` to be
- * addressed by or no `skill.description`.
+ * not provide (see {@link exposedScopeOf}), or it has no `skill.name` or no
+ * `skill.description`.
  */
 export function exposureOf(
   projectId: string,
@@ -105,7 +119,7 @@ export function exposureOf(
     entry: skill.entry,
     projectType,
     scope,
-    contextTypes: skill.contextTypes,
+    contextTypes: undefined,
   };
 }
 
@@ -131,91 +145,222 @@ export function listExposedProjects(
   return out;
 }
 
-/** How one attachment of the consumer resolves. */
-export type AttachmentResolution =
-  | { name: string; status: 'ok'; provider: ExposedProject }
-  | { name: string; status: 'unavailable' }
-  | { name: string; status: 'ambiguous'; providers: ExposedProject[] }
-  | { name: string; status: 'self' };
+// ── connections (2.2.8) ───────────────────────────────────────────────────────
 
 /**
- * Resolve the consumer's attachments against the exposed projects. `self` — the
- * consumer's own exposed `skill.name` (`ownName`, from its own config) — is
- * reported apart (ignored with a warning by the callers), whatever other project
- * shares the name.
- *
- * 2.1.116 (M52 `ybbal0vf`): an attachment needs no confirmation on the machine —
- * every name of `uses` resolves against the workspace as it is.
- *
- * Duplicate names in `uses` collapse to one attachment.
+ * The consumer's side of a connection: its relation (`config.access`, read
+ * per query) and its type's modes toward others (M77 `v11xnvt3`, level 1).
  */
-export function resolveAttachments(
-  consumerId: string,
-  uses: readonly string[],
-  ownName: string | null,
-  exposed: readonly ExposedProject[],
-): AttachmentResolution[] {
-  const out: AttachmentResolution[] = [];
-  for (const name of new Set(uses)) {
-    if (ownName !== null && name === ownName) {
-      out.push({ name, status: 'self' });
-      continue;
-    }
-    const providers = exposed.filter((p) => p.name === name && p.projectId !== consumerId);
-    if (providers.length === 1) out.push({ name, status: 'ok', provider: providers[0]! });
-    else if (providers.length === 0) out.push({ name, status: 'unavailable' });
-    else out.push({ name, status: 'ambiguous', providers });
-  }
-  return out;
+export interface SkillConnectionRelation {
+  readonly access: AccessConfig | undefined;
+  readonly others: Readonly<Record<string, CellMode>>;
 }
 
 /**
- * Operation `list_exposed_projects` (sheet `katalog-operacji-m52`, row 4): the
- * exposed projects of the workspace with the status of the current project's
- * attachments. One row per name:
- *
- *  - every name exposed by another project — `ok` with its provider's id,
- *    description and (2.1.86) type slug, or `ambiguous` (no id, no description) when several share it;
- *  - every `skill.uses` entry no project exposes — `unavailable`, `uses: true`.
- *
- * The current project has no row (attaching oneself is not offered), and neither
- * has its own name when it sits in its `uses`. Sorted by name; one answer, no
- * paging — the list is short by nature and an incomplete one would be useless
- * for choosing attachments. 2.1.116: a row carries no confirmation field — an
- * attachment needs none on the machine.
+ * The type mode of `skills:read` toward others — `pick` in every type (M52
+ * `ybbal0vf`). The default of a caller that does not hand in its type's modes.
  */
-export function listExposedProjectRows(
+export const SKILLS_READ_OTHERS: Readonly<Record<string, CellMode>> = { 'skills:read': 'pick' };
+
+/**
+ * Does `skills:read` toward `targetId` pass the access evaluation (levels 1 and
+ * 2 — the type's mode and the relation, `"*"` included; there is no turn
+ * here)? The consumer itself is never connected to itself.
+ */
+export function skillsReadPasses(consumerId: string, relation: SkillConnectionRelation, targetId: string): boolean {
+  if (targetId === consumerId || targetId === ACCESS_ALL_TARGETS) return false;
+  return evaluateAccess({
+    source: { id: consumerId, capabilities: new Set<string>(), others: relation.others, access: relation.access },
+    toward: { kind: 'others', projectId: targetId },
+    subject: 'skills',
+    action: 'read',
+    row: null,
+    modifiers: null,
+    mode: 'call',
+  }).pass;
+}
+
+const SKILLS_READ_MAP_KEYS = ['skills:read', 'skills:*', '*:read', '*:*'] as const;
+
+/**
+ * The attachment map of one entry for `skills:read`: `null` when the entry has
+ * no map covering the cell, `undefined` for `"*"` (every value), else the list.
+ */
+function mapOf(entry: AccessEntry | undefined): string[] | undefined | null {
+  const allow = entry?.allow;
+  if (allow === undefined || allow === '*' || Array.isArray(allow) || typeof allow !== 'object') return null;
+  for (const key of SKILLS_READ_MAP_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(allow, key)) continue;
+    const value = allow[key];
+    return value === '*' ? undefined : Array.isArray(value) ? [...value] : undefined;
+  }
+  return null;
+}
+
+/**
+ * The context types a connected provider is attached in (M77 `9tul0ejb`). The
+ * target's own entry wins over `"*"` (as in `relationAdmits`): when its
+ * `allow` covers `skills:read` it decides alone — its map, or `undefined`
+ * (every value of the consumer's registry) when it allows the cell without a
+ * map (a list or `"*"`). Only when the own entry is missing or does not allow
+ * `skills:read` (e.g. deny-only) does the map of the `"*"` entry apply;
+ * `undefined` when neither carries one. The map decides attachment only, never
+ * access.
+ */
+export function attachmentContextTypes(access: AccessConfig | undefined, targetId: string): string[] | undefined {
+  const rel = access ?? {};
+  const has = (key: string) => Object.prototype.hasOwnProperty.call(rel, key);
+  const ownEntry = targetId !== ACCESS_ALL_TARGETS && has(targetId) ? rel[targetId] : undefined;
+  if (ownEntry !== undefined && accessCovers(accessAllowCells(ownEntry), 'skills', 'read')) {
+    const own = mapOf(ownEntry);
+    return own === null ? undefined : own;
+  }
+  const star = has(ACCESS_ALL_TARGETS) ? mapOf(rel[ACCESS_ALL_TARGETS]) : null;
+  return star ?? undefined;
+}
+
+/** A connected entry that resolves to no provider. */
+export interface UnavailableSkillConnection {
+  projectId: string;
+  /** The project's `skill.name` when it still has one (so its slug is known), else `null`. */
+  name: string | null;
+}
+
+/** The consumer's connections, read for one query. */
+export interface SkillConnections {
+  /** The connected providers, in the relation's append order; `contextTypes` from the consumer's map. */
+  connected: ExposedProject[];
+  /** Concrete entries with `skills:read` whose target is no provider (warning, not error). */
+  unavailable: UnavailableSkillConnection[];
+  /** The other exposed projects of the workspace, toward which `skills:read` does not pass. */
+  notConnected: ExposedProject[];
+}
+
+/**
+ * The consumer's connections over the workspace (one read of its relation, one
+ * of the project list, one config read per providing peer). A provider whose
+ * `skills:read` passes is connected — by its own entry or by the `"*"` entry —
+ * and ordered by the position of the entry that connects it (its own entry,
+ * else `"*"`): within the rank `project-exposed` the earlier entry wins. The
+ * consumer's own project is never a provider here.
+ */
+export function resolveSkillConnections(
   consumerId: string,
-  uses: readonly string[],
-  exposed: readonly ExposedProject[],
-): ExposedProjectRow[] {
-  const used = new Set(uses);
-  const own = exposed.find((p) => p.projectId === consumerId)?.name ?? null;
-  const byName = new Map<string, ExposedProject[]>();
-  for (const p of exposed) {
-    if (p.projectId === consumerId) continue;
-    byName.set(p.name, [...(byName.get(p.name) ?? []), p]);
-  }
-  const rows: ExposedProjectRow[] = [];
-  for (const [name, providers] of byName) {
-    if (name === own) continue;
-    if (providers.length === 1) {
-      const p = providers[0]!;
-      rows.push({
-        name,
-        ...(p.description !== null ? { description: p.description } : {}),
-        projectId: p.projectId,
-        projectType: p.projectType,
-        uses: used.has(name),
-        status: 'ok',
-      });
+  relation: SkillConnectionRelation,
+  projects: readonly WorkspaceProjectRef[],
+  readSkill: (cwd: string) => NormalizedSkillConfig | null = readPeerSkillConfig,
+  types?: ProjectTypeLookup,
+): SkillConnections {
+  const peers = projects.filter((p) => p.id !== consumerId);
+  const exposed = listExposedProjects(peers, readSkill, types);
+  const keys = Object.keys(relation.access ?? {});
+  const starAt = keys.indexOf(ACCESS_ALL_TARGETS);
+  const position = (id: string): number => {
+    const own = keys.indexOf(id);
+    if (own >= 0) return own;
+    return starAt >= 0 ? starAt : keys.length;
+  };
+
+  const connected: Array<{ p: ExposedProject; at: number; order: number }> = [];
+  const notConnected: ExposedProject[] = [];
+  exposed.forEach((p, order) => {
+    if (skillsReadPasses(consumerId, relation, p.projectId)) {
+      connected.push({ p: { ...p, contextTypes: attachmentContextTypes(relation.access, p.projectId) }, at: position(p.projectId), order });
     } else {
-      rows.push({ name, uses: used.has(name), status: 'ambiguous' });
+      notConnected.push(p);
     }
+  });
+  connected.sort((a, b) => a.at - b.at || a.order - b.order);
+
+  const providerIds = new Set(exposed.map((p) => p.projectId));
+  const unavailable: UnavailableSkillConnection[] = [];
+  for (const id of accessTargetsWith(relation.access, SKILLS_PACKAGE)) {
+    if (id === consumerId || providerIds.has(id)) continue;
+    if (!skillsReadPasses(consumerId, relation, id)) continue;
+    const peer = peers.find((p) => p.id === id);
+    let name: string | null = null;
+    if (peer) {
+      try {
+        name = readSkill(peer.cwd)?.name ?? null;
+      } catch {
+        name = null;
+      }
+    }
+    unavailable.push({ projectId: id, name });
   }
-  for (const name of used) {
-    if (name === own || byName.has(name)) continue;
-    rows.push({ name, uses: true, status: 'unavailable' });
+  return { connected: connected.map((c) => c.p), unavailable, notConnected };
+}
+
+/** What the rows of the `#skills` list are read from: the current project's relation and the workspace. */
+export interface ExposedProjectRowsInput {
+  /** The current project — it never has a row. */
+  consumerId: string;
+  /** The current project's relation (`config.access`), as committed. */
+  access: AccessConfig | undefined;
+  /** The workspace's projects as ONE registry read gives them. */
+  projects: readonly WorkspaceProjectRef[];
+  /** The sanctioned peer-config read (default: `readPeerSkillConfig`). */
+  readSkill?: (cwd: string) => NormalizedSkillConfig | null;
+  types?: ProjectTypeLookup;
+  /**
+   * Whether a project of the workspace is ready (M31 build state); absent =
+   * every project is. A provider that is not ready is no `ok` row.
+   */
+  isReady?: (projectId: string) => boolean;
+  /** Where an unavailable entry is reported (default: `console.warn`). */
+  warn?: (message: string) => void;
+}
+
+/**
+ * Operation `list_exposed_projects` (sheet `katalog-operacji-m52`, row 4; DTO
+ * `exposed-project-row`, M52 `qtq9iusb`, `rkbsi6ky`), over the access relation
+ * — never over names. One row per project id:
+ *
+ *  - every OTHER project of the workspace exposed as a skill (a type with
+ *    `skill-exposure`, a `skill.name` and a `skill.description`) that is ready —
+ *    `ok`, named by its `skill.name`, with its description and type;
+ *  - every concrete `access` entry whose `allow` holds `skills:read` and whose
+ *    target is no such provider (outside the workspace, not ready, without
+ *    `skill-exposure`, without `skill.name` or `skill.description`) —
+ *    `unavailable`, named by the target id, with no description and no type;
+ *    each is logged as a warning, never an error.
+ *
+ * `projectId` is the key of the entry (the provider's id); `uses` says whether
+ * the `allow` of the current project's entry toward it has `skills:read`. The
+ * current project has no row. The attachment map is no field of the row: the
+ * card reads it from the config's `access`. Sorted by name.
+ */
+export function listExposedProjectRows(input: ExposedProjectRowsInput): ExposedProjectRow[] {
+  const { consumerId, access } = input;
+  const isReady = input.isReady ?? (() => true);
+  const warn = input.warn ?? ((message: string) => console.warn(message));
+  const peers = input.projects.filter((p) => p.id !== consumerId);
+  const providers = listExposedProjects(peers, input.readSkill ?? readPeerSkillConfig, input.types).filter((p) =>
+    isReady(p.projectId),
+  );
+  const entries = new Set(accessTargetsWith(access, SKILLS_PACKAGE).filter((id) => id !== consumerId));
+
+  const rows: ExposedProjectRow[] = providers.map((p) => ({
+    name: p.name,
+    ...(p.description !== null ? { description: p.description } : {}),
+    projectId: p.projectId,
+    projectType: p.projectType,
+    uses: entries.has(p.projectId),
+    status: 'ok',
+  }));
+  const providerIds = new Set(providers.map((p) => p.projectId));
+  for (const id of entries) {
+    if (providerIds.has(id)) continue;
+    warn(`[skill] access entry "${id}" with skills:read: ${unavailableCause(id, peers, isReady)} — the entry is unavailable`);
+    rows.push({ name: id, projectId: id, uses: true, status: 'unavailable' });
   }
   return rows.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Why an entry's target is no provider — for the warning only. */
+function unavailableCause(id: string, peers: readonly WorkspaceProjectRef[], isReady: (projectId: string) => boolean): string {
+  const peer = peers.find((p) => p.id === id);
+  if (!peer) return 'the project is not in this workspace';
+  if (!isReady(id)) return 'the project is not ready';
+  return 'the project exposes no skill (no skill-exposure, or no skill.name / skill.description)';
 }

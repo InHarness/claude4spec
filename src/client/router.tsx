@@ -21,7 +21,7 @@ import { Editor } from './components/Editor.js';
 import { PageVersionHistory } from './components/PageVersionHistory.js';
 import { HtmlViewer } from './components/HtmlViewer.js';
 import { CodeViewer } from './components/CodeViewer.js';
-import { hasCodeRootCapability } from './lib/capabilities.js';
+import { hasSourcesSubject } from './lib/capabilities.js';
 import { previewFileTypeOf } from './state/htmlViewer.js';
 import { TagsList } from './components/TagsList.js';
 import { TodosList } from './components/TodosList.js';
@@ -607,7 +607,7 @@ function PageRouteBody({ rootId, path }: { rootId: string; path: string }) {
     setPageView('editor');
   }, [rootId, path, setPageView]);
   const { data: config } = useConfig();
-  const hasCodeRoot = hasCodeRootCapability(config?.capabilities);
+  const hasSources = hasSourcesSubject(config?.capabilities);
   // M02 `e16qvg1n` — the directory-default resolver: a path that is not a page
   // file but may name a folder of the tree opens that folder's `index.md`
   // (`index.mdx` without one). Only such a path reads the tree.
@@ -636,8 +636,8 @@ function PageRouteBody({ rootId, path }: { rootId: string; path: string }) {
   // root kind's file map, as the tree builds it, not the extension): `html` — any raw entry —
   // renders the read-only viewer, `markdown` the Tiptap editor. HtmlViewer has its own header.
   // 2.1.89 (M50 `l5editor`, `0p15a2js`): `code` — a `text` entry of the code
-  // root — renders the read-only code preview (M62), only with `code-root`.
-  if (previewFileTypeOf(rootId, path) === 'code' && hasCodeRoot) {
+  // root — renders the read-only code preview (M62), only with the subject `sources`.
+  if (previewFileTypeOf(rootId, path) === 'code' && hasSources) {
     return (
       <RoutePane>
         <CodeViewer key={`${rootId}/${path}`} rootId={rootId} path={path} />

@@ -17,7 +17,7 @@ import {
   ARTIFACT_ROOT_KIND,
   artifactHeaderContract,
   type ArtifactKind,
-} from './artifact-registry.js';
+} from './chat-artifacts.js';
 import { kindSelects } from '../../shared/root-kinds.js';
 import { DEFAULT_BUDGET_CHARS, HUNK_WINDOW_CHARS, MAX_ANCHORS_PER_CALL, MAX_PATTERN_CHARS } from '../discovery/budget.js';
 import { DomainError } from './tags.js';

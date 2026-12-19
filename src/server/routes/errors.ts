@@ -128,7 +128,9 @@ export const errorHandler: ErrorRequestHandler = (thrown, _req, res, next) => {
         code: err.code,
         message: err.message,
         ...(err.hint ? { hint: err.hint } : {}),
-        ...(Array.isArray(details) ? { details } : {}),
+        // 2.2.8 (M77 `3wkpfj2n`) — an object too: `ACCESS_DENIED` carries
+        // `{ level, cell, target, hint }`.
+        ...(Array.isArray(details) || (details && typeof details === 'object') ? { details } : {}),
         ...(recovery && typeof recovery === 'object' ? { recovery } : {}),
       },
     });

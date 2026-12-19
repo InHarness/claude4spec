@@ -360,12 +360,77 @@ describe('c4s-tools · ask — contract (2.1.9)', () => {
   it('[ac:ac-tura-ask-z-prosba-o-zmiane-specyfikac] a change request to the peer ends in a plan on its side, never an edit', () => {
     expect(toolAdmittedByProfile('pages_reader', 'create_plan')).toBe(true);
     expect(toolAdmittedByProfile('pages_reader', 'update_plan')).toBe(true);
-    expect(CONTEXT_TYPE_REGISTRY.pages_reader.servers).toContain('plan-tools');
+    expect(CONTEXT_TYPE_REGISTRY.pages_reader.cells.self).toContain('plans:write');
     for (const write of ['create_page', 'update_page', 'create_tag', 'tag_entity']) {
       expect(toolAdmittedByProfile('pages_reader', write), write).toBe(false);
     }
     expect(INTERACTION_RULES.pages_reader).toContain('A request to CHANGE this specification ends with a plan, never with an edit');
     expect(ASK_TOOL_DESCRIPTION).toContain('it leaves a plan on its side and the answer names that plan\'s path');
+  });
+});
+
+/**
+ * 2.2.8 (M11 `c9fiknse`, M77 `3wkpfj2n`, brief §5.5) — the refusal order of a
+ * consultation: the access evaluation of `consultations:dispatch` toward the
+ * peer comes first, so a refused cell ends with ACCESS_DENIED (with its
+ * details) before the peer is addressed — its `PROJECT_WITHOUT_CONSULTATION`
+ * is never reached.
+ */
+describe('c4s-tools · ask — ACCESS_DENIED before the consultation value (2.2.8)', () => {
+  beforeEach(() => {
+    hoisted.calls.length = 0;
+  });
+
+  async function connectWith(admit: (project: string, outside: boolean) => void, callerWorkspace = 'ws-caller'): Promise<Client> {
+    const { server } = buildC4sToolsServer(callerWorkspace, { admitConsultation: admit });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    return client;
+  }
+
+  it('[section:c9fiknse] [section:3wkpfj2n] a deny entry → ACCESS_DENIED with details, and the peer (its consultation-value check) is never addressed', async () => {
+    const { accessDenied } = await import('../access/access-denied.js');
+    const client = await connectWith((project) => {
+      throw accessDenied({ level: 2, cell: 'consultations:dispatch', target: project });
+    });
+    const res = await client.callTool({ name: 'ask', arguments: { message: 'ping', project: 'peer' } });
+    expect(res.isError).toBe(true);
+    const body = JSON.parse((res.content as Array<{ text: string }>)[0].text) as Record<string, unknown>;
+    expect(body.code).toBe('ACCESS_DENIED');
+    expect(body.details).toMatchObject({ level: 2, cell: 'consultations:dispatch', target: 'peer' });
+    // The peer — and with it its PROJECT_WITHOUT_CONSULTATION — is never reached.
+    expect(hoisted.calls).toHaveLength(0);
+  });
+
+  it('[section:c9fiknse] an admitted consultation goes on to the peer, whose PROJECT_WITHOUT_CONSULTATION then comes back', async () => {
+    const seen: Array<[string, boolean]> = [];
+    const client = await connectWith((project, outside) => {
+      seen.push([project, outside]);
+    });
+    vi.mocked(runAgent).mockImplementationOnce(async () => {
+      throw new AgentError('PROJECT_WITHOUT_CONSULTATION', 'no consultation value');
+    });
+    const res = await client.callTool({ name: 'ask', arguments: { message: 'ping', project: 'peer' } });
+    const body = JSON.parse((res.content as Array<{ text: string }>)[0].text) as Record<string, unknown>;
+    expect(body.code).toBe('PROJECT_WITHOUT_CONSULTATION');
+    expect(seen).toEqual([['peer', false]]);
+  });
+
+  it('[section:c9fiknse] a peer addressed by another `workspace` or by `server` is evaluated as outside the caller\'s workspace', async () => {
+    const seen: Array<[string, boolean]> = [];
+    const client = await connectWith((project, outside) => {
+      seen.push([project, outside]);
+    });
+    await client.callTool({ name: 'ask', arguments: { message: 'ping', project: 'peer', workspace: 'ws-caller' } });
+    await client.callTool({ name: 'ask', arguments: { message: 'ping', project: 'peer', workspace: 'ws-other' } });
+    await client.callTool({ name: 'ask', arguments: { message: 'ping', project: 'peer', server: 'http://other:4501' } });
+    expect(seen).toEqual([
+      ['peer', false],
+      ['peer', true],
+      ['peer', true],
+    ]);
   });
 });
 
@@ -392,7 +457,9 @@ describe('c4s-tools · ask — error codes of the mcp channel (2.1.88)', () => {
     expect(codes).toContain('PROJECT_WITHOUT_CONSULTATION');
     // M05: the peer's ask route refuses a workflow thread.
     expect(codes).toContain('WORKFLOW_THREAD_NO_TURN');
-    expect(codes).toHaveLength(14);
+    // 2.2.8 (M77 `3wkpfj2n`): the access evaluation's refusal.
+    expect(codes).toContain('ACCESS_DENIED');
+    expect(codes).toHaveLength(15);
 
     const client = await connectClient('ws-caller');
     for (const [i, code] of codes.entries()) {

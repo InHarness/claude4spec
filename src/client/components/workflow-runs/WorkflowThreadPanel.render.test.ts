@@ -5,8 +5,8 @@
  * tree of node instances by their paths — `forEach` and `loop` as expandable
  * groups, state per instance, the pass of a `loop`, the commit SHA; the run's
  * sub-threads as clickable items at their instance; the `waiting` question above an input field active only
- * at `waiting`; „Resume” at `interrupted`; „Stop” at `running`) and the
- * decoration of the thread's row (Workflow project, input, state, `Draft`).
+ * at `waiting`; „Resume” at `interrupted`; „Stop” at `running`). 2.2.8: no row
+ * decoration and no row status icon any more (M53 `oder1nd8`).
  *
  * The real components run under a QueryClient; the fetch stub answers the runs
  * list, the run detail, `POST /workflow-runs` and `POST /workflow-runs/:id/stop`.
@@ -25,7 +25,8 @@ import type { ChatThread } from '../../../shared/entities.js';
 import type { WorkflowRunDetail, WorkflowRunListRow, WorkflowRunState, WorkflowRunsListResponse } from '../../../shared/workflow-runs.js';
 import { useChatStore } from '../../state/chat.js';
 import { threadKindContribution } from '../../chat/threadKindContributions.js';
-import { WorkflowThreadPanel, WorkflowThreadRowDecoration, WorkflowThreadRowStatusIcon } from './WorkflowThreadPanel.js';
+import * as panelModule from './WorkflowThreadPanel.js';
+import { WorkflowThreadPanel } from './WorkflowThreadPanel.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -173,11 +174,12 @@ async function type(el: HTMLTextAreaElement, value: string): Promise<void> {
 const field = () => host.querySelector('[data-workflow-thread-answer]') as HTMLTextAreaElement;
 
 describe('the workflow thread panel body (M66 k4f5501k, 2.1.114)', () => {
-  it('is the contribution of the `workflow` kind to both points of the shell', () => {
+  it('[section:oder1nd8] is the panel-body contribution of the `workflow` kind — the only point keyed by thread kind; no row decoration', () => {
     const c = threadKindContribution('workflow');
     expect(c?.PanelBody).toBe(WorkflowThreadPanel);
-    expect(c?.RowDecoration).toBe(WorkflowThreadRowDecoration);
-    expect(c?.RowStatusIcon).toBe(WorkflowThreadRowStatusIcon);
+    expect(Object.keys(c ?? {}).sort()).toEqual(['PanelBody', 'kind']);
+    expect(Object.keys(panelModule)).not.toContain('WorkflowThreadRowDecoration');
+    expect(Object.keys(panelModule)).not.toContain('WorkflowThreadRowStatusIcon');
   });
 
   it('2.1.129: shows the tree of node instances by their paths — groups, iterations, passes, state, the pass of the `loop` and the commit SHA', async () => {
@@ -323,61 +325,3 @@ describe('the workflow thread panel body (M66 k4f5501k, 2.1.114)', () => {
   });
 });
 
-describe('the workflow thread row decoration (M66 k4f5501k, 2.1.114)', () => {
-  it('shows the Workflow project, the input, the run state and `Draft` next to the title', async () => {
-    list = { ...list, data: [row('waiting', { draft: true })] };
-    await render(WorkflowThreadRowDecoration);
-    const deco = host.querySelector('[data-workflow-thread-row]')!;
-    expect(deco.getAttribute('data-state')).toBe('waiting');
-    expect(deco.querySelector('[data-workflow-thread-row-workflow]')?.textContent).toBe('plan-execution');
-    expect(deco.querySelector('[data-workflow-thread-row-input]')?.textContent).toBe('plan rollout.md');
-    expect(deco.querySelector('[data-workflow-thread-row-state]')?.textContent).toBe('waiting');
-    expect(deco.querySelector('[data-workflow-thread-row-draft]')?.textContent).toBe('Draft');
-  });
-
-  it('renders nothing for a thread whose run is not in the list', async () => {
-    list = { ...list, data: [] };
-    await render(WorkflowThreadRowDecoration);
-    expect(host.querySelector('[data-workflow-thread-row]')).toBeNull();
-  });
-});
-
-describe('the status icon of a workflow thread row (M66 k4f5501k)', () => {
-  /** Renders the override with a stand-in for the shell's icon. */
-  async function renderIcon() {
-    const shellIcon = createElement('span', { 'data-shell-icon': '' });
-    const Icon: FC<{ thread: ChatThread }> = ({ thread }) => createElement(WorkflowThreadRowStatusIcon, { thread, shellIcon });
-    await render(Icon);
-  }
-  const status = () => host.querySelectorAll('[data-thread-row-status]');
-
-  it('[ac:ac-wiersz-watku-workflow-w-stanie-runnin] a workflow thread row in state `running` has the spinner as its status icon', async () => {
-    list = { ...list, data: [row('running')] };
-    await renderIcon();
-    expect(status()).toHaveLength(1);
-    const icon = status()[0]!;
-    expect(icon.getAttribute('data-thread-row-status')).toBe('working');
-    expect(icon.querySelector('.animate-spin')).not.toBeNull();
-    expect(host.querySelector('[data-shell-icon]')).toBeNull();
-  });
-
-  it('[ac:ac-wiersz-watku-workflow-w-stanie-waitin] a workflow thread row in state `waiting` has the cloud with a question mark', async () => {
-    list = { ...list, data: [row('waiting')] };
-    await renderIcon();
-    expect(status()).toHaveLength(1);
-    const icon = status()[0]!;
-    expect(icon.getAttribute('data-thread-row-status')).toBe('needs-input');
-    expect(icon.querySelector('[data-thread-row-status-question]')?.textContent).toBe('?');
-    expect(icon.querySelector('.animate-spin')).toBeNull();
-    expect(host.querySelector('[data-shell-icon]')).toBeNull();
-  });
-
-  it('`done`, `interrupted` and a thread without a run keep the shell\'s icon', async () => {
-    for (const data of [[row('done')], [row('interrupted')], []]) {
-      list = { ...list, data };
-      await renderIcon();
-      expect(host.querySelector('[data-shell-icon]')).not.toBeNull();
-      expect(status()).toHaveLength(0);
-    }
-  });
-});

@@ -36,6 +36,7 @@ import {
   columnOf,
   hasProjectionTable,
   isEmbedded,
+  quoteIdent as q,
   type CollectionNode,
   type FieldNode,
 } from '../../shared/plugin-host/data-schema.js';
@@ -174,11 +175,14 @@ function rewriteJsonColumn(
   rename: Rename,
 ): string[] {
   const candidates = db
-    .prepare(`SELECT rowid AS rid, ${idColumn} AS id, ${column} AS payload FROM ${table} WHERE ${column} LIKE ?`)
+    .prepare(
+      `SELECT rowid AS rid, ${q(idColumn)} AS id, ${q(column)} AS payload FROM ${q(table)} ` +
+        `WHERE ${q(column)} LIKE ?`,
+    )
     .all(`%${rename.oldSlug}%`) as Array<{ rid: number; id: string; payload: string | null }>;
   if (!candidates.length) return [];
 
-  const update = db.prepare(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`);
+  const update = db.prepare(`UPDATE ${q(table)} SET ${q(column)} = ? WHERE rowid = ?`);
   const changed: string[] = [];
   for (const row of candidates) {
     if (!row.payload) continue;
@@ -288,17 +292,20 @@ export function rewriteRefsForRename(
         const scopeParams: string[] = [];
         if (itemNode.ref === '$type') {
           if (!discriminator) continue;
-          scope = ` AND ${columnOf(TYPE_DISCRIMINATOR, discriminator)} = ?`;
+          scope = ` AND ${q(columnOf(TYPE_DISCRIMINATOR, discriminator))} = ?`;
           scopeParams.push(renamedType);
         } else if (itemNode.ref !== renamedType) {
           continue;
         }
         for (const row of db
-          .prepare(`SELECT DISTINCT ${binding} AS parent FROM ${table} WHERE ${column} IN (?, ?)${scope}`)
+          .prepare(
+            `SELECT DISTINCT ${q(binding)} AS parent FROM ${q(table)} ` +
+              `WHERE ${q(column)} IN (?, ?)${scope}`,
+          )
           .all(oldSlug, newSlug, ...scopeParams) as Array<{ parent: string }>) {
           affected.add(row.parent);
         }
-        db.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?${scope}`).run(
+        db.prepare(`UPDATE ${q(table)} SET ${q(column)} = ? WHERE ${q(column)} = ?${scope}`).run(
           newSlug,
           oldSlug,
           ...scopeParams,
@@ -318,17 +325,20 @@ export function rewriteRefsForRename(
       const params: string[] = [oldSlug];
       if (node.ref === '$type') {
         if (!typeColumn) continue;
-        scope = ` AND ${typeColumn} = ?`;
+        scope = ` AND ${q(typeColumn)} = ?`;
         params.push(renamedType);
       } else if (node.ref !== renamedType) {
         continue;
       }
       for (const row of db
-        .prepare(`SELECT slug FROM ${mainTable} WHERE ${column} = ?${scope}`)
+        .prepare(`SELECT "slug" FROM ${q(mainTable)} WHERE ${q(column)} = ?${scope}`)
         .all(...params) as Array<{ slug: string }>) {
         affected.add(row.slug);
       }
-      db.prepare(`UPDATE ${mainTable} SET ${column} = ? WHERE ${column} = ?${scope}`).run(newSlug, ...params);
+      db.prepare(`UPDATE ${q(mainTable)} SET ${q(column)} = ? WHERE ${q(column)} = ?${scope}`).run(
+        newSlug,
+        ...params,
+      );
       continue;
     }
 

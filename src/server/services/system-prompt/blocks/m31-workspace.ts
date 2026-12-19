@@ -4,6 +4,21 @@ import type { PeerProject, PromptBlock } from '../types.js';
 /* M31 — Workspace: the peers `ask` can consult, with the address to pass. */
 
 /**
+ * 2.2.8 (M31 `qtqqqwfp`, brief §5.3): the peers `<workspace_projects>` lists —
+ * only those toward which the turn has some cell (levels 1, 2, 4 and 5 of the
+ * access evaluation, `cellsToward`). A peer without one is left out; with none
+ * left the list is empty and the block is not emitted. With the shipped modes
+ * (cells toward others in mode `none`) no peer passes unless an access entry
+ * enables a cell.
+ */
+export function connectedPeers(
+  peers: readonly PeerProject[],
+  cellsToward: (projectId: string) => readonly string[],
+): PeerProject[] {
+  return peers.filter((p) => cellsToward(p.id).length > 0);
+}
+
+/**
  * 0.1.58: discovery block listing workspace peers the agent may consult via
  * `c4s-tools.ask`. The current project is excluded upstream.
  *

@@ -3,8 +3,10 @@ import type { BriefReadPayload, BriefService } from '../services/brief.js';
 import type { PatchReadPayload, PatchService } from '../services/patch.js';
 import type { PlanReadPayload, PlanService } from '../services/plan.js';
 import type { FileVersionService, FileVersionListItem, FileVersionDetail } from '../services/file-version.js';
-import type { ChatService, ArtifactThreadColumn } from '../services/chat.js';
-import { artifactEntry, artifactHeaderContract, artifactRootId, type ArtifactKind } from '../services/artifact-registry.js';
+import type { ChatService } from '../services/chat.js';
+import { chatArtifact, artifactRootId, type ArtifactKind } from '../services/chat-artifacts.js';
+import { headerContractOf } from '../../shared/root-kinds.js';
+import { pinArtifactThread } from '../services/artifact-pin.js';
 import type {
   ArtifactFrontmatterUpdateRequest,
   ArtifactListItem,
@@ -38,17 +40,17 @@ type ArtifactDetailRead =
  *
  * `plan`'s generic `/api/artifacts/plan/*` endpoints (list/detail/versions/
  * content/frontmatter) replace the pre-0.1.127 bespoke `GET /api/plans`,
- * `GET/PUT/PATCH /api/plans/:planId` routes — but `plan`'s own thread-binding
- * flows (`create-thread`, `last-thread`, `by-thread`) stay bespoke in
- * `routes/plans.ts` (richer semantics than the generic `POST .../threads`:
- * the `plan_path` attach; 0.1.138 removed the `execute` endpoint that used to
- * live there too), so this adapter's `createThread` exists only to satisfy
- * `ArtifactKindAdapter` — it delegates to the exact same `PlanService` method
- * `routes/plans.ts` calls, so there's no behavior fork between the two paths.
+ * `GET/PUT/PATCH /api/plans/:planId` routes; `plan`'s slice routes
+ * (`create-thread`, `last-thread`, `by-thread`) stay in `routes/plans.ts`.
+ *
+ * 2.2.8 (M36 `m36bind01`, brief §6): ONE pin mode for every subject with
+ * `artifact: yes`. `POST /:kind/<path>/threads` founds a new thread with the
+ * subject's `chat_thread` column set ({@link pinArtifactThread}); the adapter
+ * only proves the file exists and names the auto-title ({@link ArtifactKindAdapter.pinTitle}).
  *
  * 0.1.139: `GET /:kind/<path>/threads` joined the family as its 8th endpoint,
  * and thread *listing* left the adapter entirely — every kind resolves through
- * `artifactRegistry[kind].binding.threadColumn` to the single
+ * its subject's `chat_thread` column (`chatArtifact(kind).threadColumn`) to the single
  * `ChatService.listThreadsByArtifact` query, so there is nothing per-kind left
  * to dispatch on. `GET /api/plans/:slug/threads` was retired with it.
  */
@@ -76,7 +78,12 @@ interface ArtifactKindAdapter {
   ): Promise<ArtifactResponse | BriefReadPayload | PatchReadPayload | PlanReadPayload>;
   updateContent(path: string, content: string, expectedHash: string): Promise<ArtifactWriteResponse>;
   updateFrontmatter(path: string, frontmatter: Record<string, unknown>): Promise<ArtifactWriteResponse>;
-  createThread(path: string, name?: string | null): Promise<{ threadId: string }>;
+  /**
+   * 2.2.8 (M36 `m36bind01`) — the pin's only per-kind part: the artifact file
+   * must exist (the kind's not-found refusal, a 404, before any row is
+   * inserted), and its auto-title for a thread opened without a `name`.
+   */
+  pinTitle(path: string): Promise<string>;
   /**
    * 2.1.13 — a kind whose catalog rows give its version renderings their own
    * codes (plan: `list_plan_versions` / `get_plan_version`, PLAN_NOT_FOUND +
@@ -91,16 +98,29 @@ interface ArtifactKindAdapter {
 export interface ArtifactsRouterDeps {
   /**
    * 2.1.121 (M36 `ff7ootuy`): each kind is registered only in a project with the
-   * capability its registry entry requires (`artifactKindsFor`) — `brief` with
-   * `briefs`, `patch` and `plan` with `pages`. Absent, the kind is outside the
-   * registry and every route of the family answers `404 UNKNOWN_ARTIFACT_KIND`.
+   * subject with `artifact: yes` (`artifactKindsInProject`) — `brief` with
+   * `briefs`, `patch` with `patches`, `plan` with `plans`. Absent, every route
+   * of the family answers `404 UNKNOWN_ARTIFACT_KIND` for the kind.
    */
   brief?: BriefService;
   patch?: PatchService;
   plan?: PlanService;
   pageVersions: FileVersionService;
   chat: ChatService;
+  /**
+   * 2.2.8 (M36 `m36bind01`) — the values of this project's context-type
+   * registry (`contextTypesFor(capabilities)`); a pin founds its thread with the
+   * row these cells select ({@link pinRowOf}). Absent (rigs) = every row.
+   */
+  contextTypes?: readonly string[];
 }
+
+/**
+ * 2.2.8 (M36 `m36bind01`, brief §6) — the one pin mode lives in
+ * `services/artifact-pin.ts`, shared with `POST /api/briefs` and the plan's
+ * `create-thread`; re-exported here for the route's existing importers.
+ */
+export { pinArtifactThread };
 
 
 /**
@@ -246,13 +266,13 @@ function buildBriefAdapter(deps: ArtifactsRouterDeps & { brief: BriefService }):
     async getVersion(path, rawVersion) {
       return briefs.getVersionAddressed(path, /^\d+$/.test(rawVersion) ? Number(rawVersion) : Number.NaN);
     },
-    async createThread(path, name) {
-      // Watek bez pliku briefu to sierota: `createThreadForBrief` wstawia wiersz
-      // z samej sciezki, a `agent-turn` polyka pozniejszy NOT_FOUND w warn — wiec
-      // literowka w `--brief` konczyla sie zielona, platna tura bez snapshotu.
+    async pinTitle(path) {
+      // Watek bez pliku briefu to sierota: wiersz powstaje z samej sciezki, a
+      // `agent-turn` polyka pozniejszy NOT_FOUND w warn — wiec literowka w
+      // `--brief` konczyla sie zielona, platna tura bez snapshotu.
       // `getBrief` przywraca 404 zanim cokolwiek powstanie.
       await briefs.getBrief(path, { full: true });
-      return briefs.createThreadForBrief({ path, name: name ?? null });
+      return `Brief edit: ${path}`;
     },
   };
 }
@@ -297,8 +317,9 @@ function buildPatchAdapter(deps: ArtifactsRouterDeps & { patch: PatchService }):
       const p = await patches.updateFrontmatter({ path, applied: frontmatter.applied });
       return { path: p.path, frontmatter: p.frontmatter, hash: p.hash };
     },
-    createThread(path, name) {
-      return patches.createThreadForPatch(path, name ?? null);
+    async pinTitle(path) {
+      await patches.getPatch(path, { full: true });
+      return `Patch: ${path}`;
     },
   };
 }
@@ -395,11 +416,10 @@ function buildPlanAdapter(deps: ArtifactsRouterDeps & { plan: PlanService }): Ar
       });
       return { path: p.path, frontmatter: p.frontmatter, hash: p.hash };
     },
-    // Not the client's actual creation path (see file header) — delegates to
-    // the same PlanService method the bespoke POST /api/plans/:slug/create-thread
-    // route uses, so there's no behavior fork if a caller does reach this route.
-    createThread(path, name) {
-      return plans.attachThreadToPlan(path, name ?? null);
+    // An unknown plan is PLAN_NOT_FOUND; the auto-title is the plan's own title, else its path.
+    async pinTitle(path) {
+      const p = await plans.getByAddress(path, { full: true });
+      return typeof p.frontmatter.title === 'string' ? p.frontmatter.title : path;
     },
     // 2.1.13 — `list_plan_versions`' rest rendering. The order stays the REST
     // family's (newest first, what the version-history panel reads).
@@ -627,8 +647,8 @@ export function artifactsRouter(deps: ArtifactsRouterDeps): Router {
   const router = Router();
 
   /**
-   * The whole of thread listing, for every kind: resolve the registry's
-   * `binding.threadColumn` and hand it to the one `chat_thread` query. No
+   * The whole of thread listing, for every kind: resolve the subject's
+   * `chat_thread` column and hand it to the one `chat_thread` query. No
    * per-kind branch, no per-service projection.
    */
   const listThreads = (
@@ -637,7 +657,7 @@ export function artifactsRouter(deps: ArtifactsRouterDeps): Router {
     paging: { limit: number; offset: number } = { limit: 20, offset: 0 },
   ): ArtifactThreadListItem[] =>
     deps.chat.listThreadsByArtifact({
-      threadColumn: artifactEntry(kind).binding.threadColumn as ArtifactThreadColumn,
+      threadColumn: chatArtifact(kind).threadColumn,
       path,
       ...paging,
     });
@@ -732,8 +752,18 @@ export function artifactsRouter(deps: ArtifactsRouterDeps): Router {
       const path = extractPath(req.params);
       const body = (req.body ?? {}) as Partial<ArtifactFrontmatterUpdateRequest>;
       const frontmatter = body.frontmatter ?? {};
-      // 2.1.8: the mutable fields come from the root kind's header contract.
-      const mutable = new Set(artifactHeaderContract(kind).mutable);
+      // 2.2.8 (M36 `m36l4fam`, brief §6): the mutable fields come from the
+      // root-kind declaration of the subject — `headerContractOf` of the
+      // subject's root kind (plans: title, applied; briefs: implemented;
+      // patches: applied) — never from an artifact registry. The route knows no
+      // field names: adding a field to the kind's contract does not touch it.
+      // The version axis is that same declaration's (`inVersionAxis: false`):
+      // the version write compares bodies only, so a header-only write adds no
+      // version (M36 `w0gma02l`).
+      const rootKind = chatArtifact(kind).rootKind;
+      const contract = headerContractOf(rootKind);
+      if (!contract) throw new Error(`root kind '${rootKind}' declares no header contract`);
+      const mutable = new Set(contract.mutable);
       const invalid = Object.keys(frontmatter).filter((k) => !mutable.has(k));
       if (invalid.length > 0) {
         throw new DomainError(
@@ -762,18 +792,20 @@ export function artifactsRouter(deps: ArtifactsRouterDeps): Router {
     }
   });
 
-  // POST /api/artifacts/:kind/<path>/threads — 2.1.74 (M36 m36reg01): every
-  // call founds a NEW thread, in both binding modes — `anchor` (brief, patch)
-  // anchors it to the artifact, `attach` (plan) attaches it — and never touches
-  // the artifact's earlier threads, so every kind holds N threads → 1 artifact.
-  // A missing artifact file is a 404 before any row is inserted.
+  // POST /api/artifacts/:kind/<path>/threads — 2.2.8 (M36 m36bind01): one pin
+  // mode for every subject — each call founds a NEW thread with the subject's
+  // column set to <path> and never touches the artifact's earlier threads. A
+  // missing artifact file is a 404 before any row is inserted. The answer is the
+  // new thread's metadata (the `POST /api/threads` shape), plus `threadId` (= `id`)
+  // kept for the callers that read it (`c4s agent`, the client API wrappers).
   router.post('/:kind/*/threads', async (req, res, next) => {
     try {
       const kind = req.params.kind as ArtifactKind;
       const path = extractPath(req.params);
       const body = parseThreadCreateRequest(req.body);
-      const result = await adapters[kind].createThread(path, body.name ?? null);
-      res.json({ data: result });
+      const autoTitle = await adapters[kind].pinTitle(path);
+      const thread = pinArtifactThread(deps.chat, kind, path, body.name ?? autoTitle, deps.contextTypes);
+      res.json({ data: { ...thread, threadId: thread.id } });
     } catch (err) {
       next(err);
     }

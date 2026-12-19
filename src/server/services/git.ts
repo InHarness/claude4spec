@@ -5,8 +5,9 @@
  * a missing repo, or a failed command never throws to the caller — it resolves
  * to a non-throwing result shape.
  *
- * `detect()` answers "is any root of kind `pages` inside a worktree, and what does
- * it look like". `commit()` / `push()` perform the two sync actions. `commitOnRelease()`
+ * `detect()` answers "is any root of kind `pages` — or, read from the
+ * project's subjects `sources` and `workflow`, a root of kind `sources` or
+ * `workflow` — inside a worktree, and what does it look like". `commit()` / `push()` perform the two sync actions. `commitOnRelease()`
  * / `pushOnRelease()` are the gated entry points the release channel calls: they
  * read the (hot-reloaded) config switches and either act or return `null`
  * (gate not met). 2.1.55 (M28 sw1u84nn): `pushOnRelease(commit)` takes the
@@ -1062,11 +1063,14 @@ const NOT_DETECTED: GitRepoInfo = {
 
 /**
  * 2.1.89 (M28 mm4bidri / q0ez9vkq): what of the project's root registry and
- * capability set the service reads beyond the page roots.
+ * subjects the service reads beyond the page roots. 2.2.8 (M28 `9k88kd4v`):
+ * the `sources` and `workflow` branches of `detect()` are readings of the
+ * subjects `sources` and `workflow` — the caller passes their root dirs only
+ * when the project has the subject.
  */
 export interface GitServiceScope {
   /**
-   * Dirs of the root of kind `sources` (M62, only with `code-root`) — probed
+   * Dirs of the roots of kind `sources` (M62, only with the subject `sources`) — probed
    * by `detect()` together with the page roots. 2.1.121 (M28 `svbcdiz8`): a
    * member of the staging set like every registry root, decided by the flags
    * of its kind alone (`sources` has `release` = tak), with its exclusions.
@@ -1074,14 +1078,14 @@ export interface GitServiceScope {
   sourceRootDirs?: string[];
   /**
    * 2.1.129 (M28 `mm4bidri`, `m28l13rt`, `9k88kd4v`): dirs of the root of kind
-   * `workflow` (M70, only with the `workflow` capability) — probed by
-   * `detect()` beside the page roots and the code root, so a Workflow project
+   * `workflow` (M70, only with the subject `workflow`) — probed by
+   * `detect()` beside the page roots and the `sources` roots, so a Workflow project
    * (no `pages`) detects its repository by its description root. A member of
    * the staging set by its kind's flags (`zapis` and `release` = tak).
    */
   workflowRootDirs?: string[];
   /**
-   * Does the project have the `pages` capability? 2.1.111 (M28): no gate of
+   * Does the project have the subject `pages`? 2.1.111 (M28): no gate of
    * the service reads it — every gate is a detected repository, with or
    * without pages. 2.1.121 (M28 `88mvpxhp`): the shadow list does not read it
    * either — the list is one per repository, whatever the project's type.
@@ -1096,8 +1100,9 @@ export class GitService {
 
   /**
    * 2.1.89 (M28 mm4bidri): `detect()`'s probe locations — the roots of kind
-   * `pages` plus the root of kind `sources`, in that order (the first root
-   * inside a worktree wins).
+   * `pages`, then the roots of kind `sources` (subject `sources`), then the
+   * root of kind `workflow` (subject `workflow`), in that order (the first
+   * root inside a worktree wins).
    */
   private readonly detectRootDirs: string[];
 
@@ -1513,8 +1518,8 @@ export class GitService {
     // by the two flags alone, never by recognising a kind. No user root is
     // skipped, whatever a legacy `releasable: false` once said. The page roots
     // are the EFFECTIVE ones this service was built with (`--pages` override
-    // applied); the system roots come from code; the code root comes with the
-    // `code-root` capability.
+    // applied); the system roots come from code; the `sources` roots come with
+    // the subject `sources`, the `workflow` root with the subject `workflow`.
     const staged = this.registryRoots.filter((r) => {
       const flags = KIND_DECLARATIONS[r.kind].flags;
       return flags.zapis || flags.release;

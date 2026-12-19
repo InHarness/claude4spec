@@ -19,11 +19,14 @@ import { ChatService } from '../services/chat.js';
  * M05 („Kolejność na liście”, „Indeksy według zapytań listujących wątki”) —
  * migration 074 adds the partial expression index `idx_chat_thread_listed_at`
  * on `(COALESCE(last_settled_at, created_at), id) WHERE parent_thread_id IS
- * NULL`, the only index that reads `last_settled_at`.
+ * NULL`, the only index that reads `last_settled_at`. Migration 079 recreates
+ * it with `WHERE parent_thread_id IS NULL AND thread_kind = 'agent'`: the main
+ * list carries only top-level agent threads (M05 `vxt6l2bs`, `zn6f8ac3`).
  */
 const MIGRATIONS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations');
 const VERSION = '071_chat_thread_read_state';
 const VERSION_074 = '074_chat_thread_listed_at_index';
+const VERSION_079 = '079_chat_thread_listed_at_index_agent_only';
 const LISTED_AT_INDEX = 'idx_chat_thread_listed_at';
 
 interface ColumnInfo {
@@ -174,6 +177,8 @@ describe('chat_thread read state (071)', () => {
       '077_chat_dispatch_event',
       // M05: 078 repairs `delegated_by` on slots stripped by the plan cutover; no-op here.
       '078_chat_thread_delegated_by_repair',
+      // M05 (`zn6f8ac3`): 079 recreates the listing-moment index for agent threads only.
+      VERSION_079,
     ]);
 
     expect(columns(db, 'chat_thread').map((c) => c.name)).toEqual([...before, 'last_settled_at', 'delegated_by']);
@@ -225,15 +230,15 @@ describe('chat_thread listing-moment index (074)', () => {
     expect(chain[at - 1]).toBe('073_chat_thread_code_reader_to_codebase_chat.sql');
   });
 
-  it('[entity:chat-thread] [section:zn6f8ac3] a fresh database has idx_chat_thread_listed_at: non-unique, partial on parent_thread_id IS NULL, over COALESCE(last_settled_at, created_at) and id; and records 074', () => {
+  it('[entity:chat-thread] [section:zn6f8ac3] a fresh database has idx_chat_thread_listed_at: non-unique, partial on parent_thread_id IS NULL AND thread_kind = agent, over COALESCE(last_settled_at, created_at) and id; and records 074 and 079', () => {
     const db = freshDb();
     const index = listedAtIndex(db);
     expect(index).toMatchObject({ unique: 0, partial: 1 });
     expect(index!.sql).toMatch(/ON chat_thread ?\( ?COALESCE\( ?last_settled_at, ?created_at ?\), ?id ?\)/);
-    expect(index!.sql).toMatch(/WHERE parent_thread_id IS NULL$/);
-    expect((db.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: string }>).map((r) => r.version)).toContain(
-      VERSION_074,
-    );
+    expect(index!.sql).toMatch(/WHERE parent_thread_id IS NULL AND thread_kind = 'agent'$/);
+    const versions = (db.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: string }>).map((r) => r.version);
+    expect(versions).toContain(VERSION_074);
+    expect(versions).toContain(VERSION_079);
     db.close();
   });
 
@@ -252,14 +257,14 @@ describe('chat_thread listing-moment index (074)', () => {
     fresh.close();
   });
 
-  it('[section:zn6f8ac3] the main-list order by the listing moment, restricted to top-level threads, is served by the index without a sort step', () => {
+  it('[section:zn6f8ac3] the main-list order by the listing moment, restricted to top-level agent threads, is served by the index without a sort step', () => {
     const db = freshDb();
     const plan = (
       db
         .prepare(
           `EXPLAIN QUERY PLAN
            SELECT id FROM chat_thread
-           WHERE parent_thread_id IS NULL
+           WHERE parent_thread_id IS NULL AND thread_kind = 'agent'
            ORDER BY COALESCE(last_settled_at, created_at) DESC, id DESC
            LIMIT 50`,
         )
@@ -268,5 +273,51 @@ describe('chat_thread listing-moment index (074)', () => {
     expect(plan.some((d) => d.includes(LISTED_AT_INDEX))).toBe(true);
     expect(plan.some((d) => /USE TEMP B-TREE FOR ORDER BY/.test(d))).toBe(false);
     db.close();
+  });
+});
+
+describe('chat_thread listing-moment index for agent threads (079)', () => {
+  it('exists as the numbered migration after 078', () => {
+    const chain = fs
+      .readdirSync(MIGRATIONS_DIR)
+      .filter((f) => f.endsWith('.sql') && f !== '000_baseline.sql')
+      .sort();
+    const at = chain.indexOf(`${VERSION_079}.sql`);
+    expect(at).toBeGreaterThan(0);
+    expect(chain[at - 1]).toBe('078_chat_thread_delegated_by_repair.sql');
+  });
+
+  it('[entity:chat-thread] [section:zn6f8ac3] upgrading a database that has the 074 index recreates it with WHERE parent_thread_id IS NULL AND thread_kind = agent, keeping rows; the result equals the fresh path', () => {
+    const db = dbBefore071();
+    db.prepare(`INSERT INTO chat_thread (id, context_type) VALUES ('t-old', 'chat')`).run();
+    db.prepare(
+      `INSERT INTO chat_thread (id, context_type, thread_kind, workflow_run_pin) VALUES ('t-wf', NULL, 'workflow', '{"runPath":"r.json","workflow":"w","input":null}')`,
+    ).run();
+    // Stop right before 079: the database carries 074's index.
+    const migrationsUpTo078 = fs
+      .readdirSync(MIGRATIONS_DIR)
+      .filter((f) => f.endsWith('.sql') && f !== '000_baseline.sql' && f >= '071' && f < '079')
+      .sort();
+    const record = db.prepare('INSERT INTO schema_migrations (version) VALUES (?)');
+    for (const file of migrationsUpTo078) {
+      const version = file.replace(/\.sql$/, '');
+      db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf-8'));
+      CODE_MIGRATIONS[version]?.(db);
+      record.run(version);
+    }
+    expect(listedAtIndex(db)!.sql).toMatch(/WHERE parent_thread_id IS NULL$/);
+
+    expect(runMigrations(db)).toEqual([VERSION_079]);
+
+    const index = listedAtIndex(db);
+    expect(index).toMatchObject({ unique: 0, partial: 1 });
+    expect(index!.sql).toMatch(/WHERE parent_thread_id IS NULL AND thread_kind = 'agent'$/);
+    expect(db.prepare(`SELECT id FROM chat_thread ORDER BY id`).all()).toEqual([{ id: 't-old' }, { id: 't-wf' }]);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+
+    const fresh = freshDb();
+    expect(listedAtIndex(db)).toEqual(listedAtIndex(fresh));
+    db.close();
+    fresh.close();
   });
 });

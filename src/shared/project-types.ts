@@ -25,6 +25,51 @@ export interface ProjectTypeCard {
   railLabel: string;
 }
 
+/**
+ * 2.2.8 (L20 `0ws3sjd4`, M77 `9ck78djl`): the mode a project type gives a cell
+ * towards other projects. `open` — the cell holds towards every project of the
+ * workspace (a relation may exclude some); `pick` — towards none until a
+ * relation names a project; `none` — never, and no relation can switch it on.
+ * A cell with the action `write` has at most `pick`.
+ */
+export type CellMode = 'open' | 'pick' | 'none';
+
+/** 2.2.8: the actions of a cell `subject:action`. */
+export type CellAction = 'read' | 'write' | 'dispatch';
+
+export const CELL_ACTIONS: readonly CellAction[] = ['read', 'write', 'dispatch'];
+export const CELL_MODES: readonly CellMode[] = ['open', 'pick', 'none'];
+
+/**
+ * 2.2.8 (L20 `Możliwości`): the three fields of a type entry's capabilities.
+ *  - `subjects` — declared subject ids, never a subject in every type;
+ *  - `switches` — declared switch names;
+ *  - `others` — the modes towards other projects, keyed by the cell literal
+ *    `subject:action` (wildcards `subject:*`, `*:action`, `*:*`; the more
+ *    specific key wins). A cell not listed has `none`.
+ * Empty lists are valid.
+ */
+export interface ProjectTypeCapabilities {
+  subjects: readonly string[];
+  switches: readonly string[];
+  others: Readonly<Record<string, CellMode>>;
+}
+
+/**
+ * 2.2.8: the mode a type's `others` table gives the cell `subject:action` —
+ * the most specific entry wins (`subject:action`, then `subject:*`, then
+ * `*:action`, then `*:*`); a cell not covered has `none`.
+ */
+export function cellModeOf(
+  others: Readonly<Record<string, CellMode>>,
+  subject: string,
+  action: CellAction,
+): CellMode {
+  return (
+    others[`${subject}:${action}`] ?? others[`${subject}:*`] ?? others[`*:${action}`] ?? others['*:*'] ?? 'none'
+  );
+}
+
 export interface ProjectTypeListResponse {
   /** The registry's entries, one per type, ascending by position. */
   types: ProjectTypeCard[];

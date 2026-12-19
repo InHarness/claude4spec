@@ -334,6 +334,8 @@ function toJson(f: WorkflowRunFile): Record<string, unknown> {
     })),
     endReason: f.endReason ?? null,
     done: f.done,
+    // 2.2.8 (M66 `vhzwphy5`): the moment of the closing, only beside `done: true`.
+    ...(f.finishedAt !== undefined ? { finishedAt: f.finishedAt } : {}),
   };
 }
 
@@ -429,6 +431,8 @@ export function toWorkflowRunFile(raw: unknown): WorkflowRunFile {
     waiting: r.waiting === null || r.waiting === undefined ? null : waiting(r.waiting, 'waiting'),
     decisions: (r.decisions === undefined ? [] : arr(r.decisions, 'decisions')).map((d, i) => decision(d, `decisions[${i}]`)),
     done: bool(r.done, 'done'),
+    // 2.2.8 (M66 `vhzwphy5`): optional; absent means an unknown end, not a read error.
+    ...(r.finishedAt === undefined || r.finishedAt === null ? {} : { finishedAt: str(r.finishedAt, 'finishedAt') }),
   };
 }
 

@@ -56,8 +56,8 @@ beforeEach(() => {
   h.requests = [];
   h.sockets = [];
   h.reloads = 0;
-  // A Codebase project: the registry mirror (from the config) carries `code-root`.
-  setProjectRegistry([], ['code-root']);
+  // A Codebase project: the registry mirror (from the config) carries the subject `sources`.
+  setProjectRegistry([], ['sources']);
   vi.stubGlobal('WebSocket', FakeSocket);
   vi.stubGlobal('fetch', async (url: string) => {
     h.requests.push(String(url));
@@ -230,7 +230,7 @@ describe('root kind from the project registry, not the id (2.1.89)', () => {
     return null;
   }
 
-  it('a user root `sources` in a project without `code-root` is a pages root: markdown files, the page editor layers, and an external change raises the reload dialog', async () => {
+  it('a user root `sources` in a project without the subject `sources` is a pages root: markdown files, the page editor layers, and an external change raises the reload dialog', async () => {
     setProjectRegistry([{ id: 'sources', name: 'Sources', dir: 'docs', kind: 'pages', builtin: true }], ['pages', 'entities', 'briefs']);
     expect(systemRootKindOfProject('sources')).toBeUndefined();
     expect(previewFileTypeOf('sources', 'notes/page.md')).toBe('markdown');
@@ -250,9 +250,9 @@ describe('root kind from the project registry, not the id (2.1.89)', () => {
   });
 
   it('2.1.169: the capability alone registers no code root; a `roots[]` entry with `kind: sources` is the code root under its own id (not a system root)', () => {
-    setProjectRegistry([], ['code-root']);
+    setProjectRegistry([], ['sources']);
     expect(rootKindOf('sources')).not.toBe('sources');
-    setProjectRegistry([{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }], ['code-root']);
+    setProjectRegistry([{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }], ['sources']);
     expect(rootKindOf('code')).toBe('sources');
     expect(systemRootKindOfProject('code')).toBeUndefined();
     expect(previewFileTypeOf('code', 'notes/page.md')).toBe('code');

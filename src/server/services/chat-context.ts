@@ -15,7 +15,7 @@ import { registerCoreOperations } from '../operations/core-operations.js';
  */
 registerCoreOperations();
 import { DomainError } from './tags.js';
-import { artifactRegistry, ARTIFACT_KIND_OF_ROOT_KIND, type ArtifactRootKind } from './artifact-registry.js';
+import { artifactKindOfThreadColumn } from './chat-artifacts.js';
 import type { ContextTypeShellRow } from '../../shared/context-type-shell.js';
 import {
   DEFAULT_SUBAGENT_TURNS,
@@ -100,24 +100,27 @@ export function contextTypesFor(capabilities: { has(name: string): boolean }): C
 
 /**
  * 2.1.88 (M53 `64xb1u7b`) — the project's registry rows in the two columns the
- * chat shell branches on: `Wątek` (with the artifact kind whose binding names
- * that thread column, M36 `m36reg01`) and `Powłoka`. Registry order.
+ * chat shell branches on: `Wątek` (with the artifact kind whose subject owns
+ * that thread column, M36 `m36bind01`, and the row's anchoring) and `Powłoka`.
+ * Registry order.
  */
 export function contextTypeShellRowsFor(capabilities: { has(name: string): boolean }): ContextTypeShellRow[] {
   return Object.values(contextTypeRegistryFor(capabilities)).map((row) => ({
     value: row!.value,
-    thread: row!.threadArtifact ? { column: row!.threadArtifact, artifactKind: artifactKindOfColumn(row!.threadArtifact) } : null,
+    thread: row!.threadArtifact
+      ? {
+          column: row!.threadArtifact,
+          artifactKind: artifactKindOfColumn(row!.threadArtifact),
+          anchoring: row!.threadAnchoring === 'required' ? ('required' as const) : ('optional' as const),
+        }
+      : null,
     shell: row!.uiChrome,
   }));
 }
 
-/** The artifact kind whose `binding.threadColumn` is this `chat_thread` column. */
+/** The artifact kind whose subject's `chat_thread` column is this column (M36 `m36bind01`). */
 export function artifactKindOfColumn(column: string): string {
-  const rootKind = (Object.keys(artifactRegistry) as ArtifactRootKind[]).find(
-    (k) => artifactRegistry[k].binding.threadColumn === column,
-  );
-  if (!rootKind) throw new Error(`no artifact kind binds the chat_thread column '${column}'`);
-  return ARTIFACT_KIND_OF_ROOT_KIND[rootKind];
+  return artifactKindOfThreadColumn(column);
 }
 
 /**
@@ -151,15 +154,17 @@ export function assertRegisteredContextType(
 
 /** English per "English UI/API messages": agent-facing instruction, same register as system prompt. */
 /**
- * 2.1.167 (M45 `iqiwak31`, `37ogwcgx`) — with the capability `cross-project-read`
- * the role also covers reading another project of the workspace through the read
- * tools' `project`, and every address reported from such a read carries that
- * project's `id`. Without it the prompt is unchanged: the read declarations carry
- * no `project`, so there is nothing to say about it.
+ * 2.1.167 (M45 `iqiwak31`, `37ogwcgx`) — when the turn's read tools DECLARE
+ * `project` (2.2.8, M43 `r7tzdg5b`, M77 `n9aokqj2`: presence evaluation of the
+ * read's cell toward others passes in this turn — `turnDeclaresReadProject`,
+ * `turn-mcp-servers.ts`) the role also covers reading another project of the
+ * workspace through the read tools' `project`, and every address reported from
+ * such a read carries that project's `id`. Without it the prompt is unchanged:
+ * the read declarations carry no `project`, so there is nothing to say about it.
  */
 const SPEC_EXPLORE_CROSS_PROJECT_RULES = `
 
-Other projects of the workspace: the read tools take an optional \`project\` — the \`id\` of another project of this workspace, exactly as the parent gives it. Pass it only when the parent asks you to read that project; omit it to read the current specification. Every pointer you report from another project carries that project's \`id\` (for example \`<id>: pages/foo.md#anchor\`, \`<id>: <type>/<slug>\`); a pointer without an \`id\` means the current specification. A refusal such as \`PROJECT_READ_DENIED\` or \`PROJECT_NOT_READY\` is a finding: report it, do not retry.`;
+Other projects of the workspace: the read tools take an optional \`project\` — the \`id\` of another project of this workspace, exactly as the parent gives it. Pass it only when the parent asks you to read that project; omit it to read the current specification. Every pointer you report from another project carries that project's \`id\` (for example \`<id>: pages/foo.md#anchor\`, \`<id>: <type>/<slug>\`); a pointer without an \`id\` means the current specification. A refusal of such a read (for example \`PROJECT_NOT_READY\`) is a finding: report it, do not retry.`;
 
 const specExplorePrompt = (builtinsEnabled: boolean, entities = true, crossProjectRead = false): string => `You are a read-only explorer of the CURRENT specification (${entities ? 'pages + entities + sections' : 'pages + sections'})${crossProjectRead ? ' and, when the parent asks, of another project of this workspace' : ''}.
 
@@ -224,7 +229,7 @@ function buildSpecExploreSubagent(
   pluginHost: ProjectPluginHost,
   builtinsEnabled: boolean,
   entities = true,
-  /** 2.1.167 (M45 `37ogwcgx`): the project has `cross-project-read`. */
+  /** 2.1.167 (M45 `37ogwcgx`): the turn's read tools may read other projects. */
   crossProjectRead = false,
 ): SubagentDefinition {
   /**
@@ -316,6 +321,12 @@ export interface BuiltinSubagentContext {
   builtinsEnabled: boolean;
   /** Absent (rigs) = every capability. */
   capabilities?: { has(name: string): boolean };
+  /**
+   * 2.2.8 (M43 `r7tzdg5b`): the turn's read tools declare `project` — presence
+   * evaluation of their cell toward others passes in this turn. Replaces the
+   * removed capability `cross-project-read`. Absent = no.
+   */
+  readsOtherProjects?: boolean;
 }
 
 /**
@@ -326,16 +337,15 @@ export interface BuiltinSubagentContext {
  * (2.1.77 M45 `37ogwcgx`: no `diff-explore` without `briefs`).
  */
 export const BUILTIN_SUBAGENTS: Readonly<Record<string, (ctx: BuiltinSubagentContext) => SubagentDefinition | null>> = {
-  // 2.1.167 (M45 `37ogwcgx`): `cross-project-read` only when the project's set
-  // names it — the read tools declare `project` only then (the turn's
-  // cross-project reader is enabled by the same set), so a rig without a set
-  // gets no promise of a parameter its tools do not carry.
-  'spec-explore': ({ pluginHost, builtinsEnabled, capabilities }) =>
+  // 2.1.167 (M45 `37ogwcgx`): the cross-project rules only when the turn's read
+  // tools declare `project` (2.2.8: presence evaluation of their cell toward
+  // others), so a turn without it gets no promise of a parameter its tools do not carry.
+  'spec-explore': ({ pluginHost, builtinsEnabled, capabilities, readsOtherProjects }) =>
     buildSpecExploreSubagent(
       pluginHost,
       builtinsEnabled,
       capabilities ? capabilities.has('entities') : true,
-      capabilities ? capabilities.has('cross-project-read') : false,
+      readsOtherProjects === true,
     ),
   'diff-explore': ({ capabilities }) => (!capabilities || capabilities.has('briefs') ? buildDiffExploreSubagent() : null),
 };
@@ -404,8 +414,10 @@ export function subagentsForRow(
    */
   surface?: SubagentRunSurface,
   capabilities?: { has(name: string): boolean },
+  /** 2.2.8: the turn's read tools may read other projects ({@link BuiltinSubagentContext.readsOtherProjects}). */
+  readsOtherProjects = false,
 ): SubagentDefinition[] {
-  const builtin = builtinSubagentForRow(row, { pluginHost, builtinsEnabled, capabilities });
+  const builtin = builtinSubagentForRow(row, { pluginHost, builtinsEnabled, capabilities, readsOtherProjects });
   // Optional call: several fixtures reach this function through an
   // `as unknown as ProjectPluginHost` cast that predates the method.
   const contributed = resolvePluginSubagents({
@@ -446,6 +458,8 @@ export function subagentsFor(
    * built-in `diff-explore` is never built. Absent (rigs) = every capability.
    */
   capabilities?: { has(name: string): boolean },
+  /** 2.2.8: the turn's read tools may read other projects. Absent = no. */
+  readsOtherProjects = false,
 ): SubagentDefinition[] {
   return subagentsForRow(
     CONTEXT_TYPE_REGISTRY[contextType],
@@ -454,6 +468,7 @@ export function subagentsFor(
     hasSkillSlug,
     surface,
     capabilities,
+    readsOtherProjects,
   );
 }
 

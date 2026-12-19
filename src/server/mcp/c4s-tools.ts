@@ -1,6 +1,7 @@
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
 import { z } from 'zod';
-import { toolError } from '../operations/envelope.js';
+import { toolError, toolFailure } from '../operations/envelope.js';
+import { AccessDeniedError } from '../access/access-denied.js';
 import { runAgent, AgentError } from '../../core/agent/run-agent.js';
 import { REASONING_LEVELS } from '../../core/agent/models.js';
 
@@ -54,7 +55,21 @@ import { REASONING_LEVELS } from '../../core/agent/models.js';
 export const ASK_TOOL_DESCRIPTION =
   "Consult another claude4spec specification synchronously. Sends `message` to the peer project's agent, blocks until the peer's turn completes, and returns the peer's final answer. Use it when the current task needs context that lives in a different spec — a cross-spec contract, how the other side models something, the peer's domain knowledge. The peer answers read-only: it never edits the peer's pages or entities. To get a change into the peer's specification — including a project you use as a skill — ask for it: if the peer's consultation can plan, it leaves a plan on its side and the answer names that plan's path. A code project never plans: asked about a mismatch, it names the bucket (`code-fix`, `spec-fix` or `in-sync`) and leaves a brief only on `code-fix` when you explicitly ask for one, naming the brief's path; on `spec-fix` it leaves nothing — the plan is yours to make. Nothing changes on the peer's side until its author applies the plan or implements the brief. Do not use it to orchestrate work inside the current specification. Peers are listed in `<workspace_projects/>`; address one with `project` — its `id` exactly as listed there. Pass `workspace` only to reach a peer in another workspace. `server` is an explicit peer server URL, valid only together with `project`: it replaces the address, never the project. Pass `threadId` to continue an earlier conversation with that peer — it always refers to a thread on the peer side; omit it to start a fresh peer thread. The answer comes back collapsed: only the last assistant message of the peer's turn, without intermediate text and tool-call history, which stay on the peer. Nothing streams — the call returns once, at the end. `model` and `effort` apply to the peer's turn only.";
 
-export function buildC4sToolsServer(callerWorkspace?: string): CapturedMcpServer {
+/**
+ * 2.2.8 (M11 `c9fiknse`, brief §5.5) — what the caller's turn adds to the tool:
+ * the access evaluation of `consultations:dispatch` toward the peer, the first
+ * refusal of a consultation. It throws `ACCESS_DENIED` (`AccessDeniedError`)
+ * before anything reaches the peer, so the peer's own
+ * `PROJECT_WITHOUT_CONSULTATION` comes only after it. `outsideWorkspace` = the
+ * peer is addressed by another `workspace` or by `server`: no relation entry,
+ * the cell's mode in the caller's type decides. Absent (rigs, the external
+ * channel) = nothing is evaluated here.
+ */
+export interface C4sToolsOptions {
+  readonly admitConsultation?: (project: string, outsideWorkspace: boolean) => void;
+}
+
+export function buildC4sToolsServer(callerWorkspace?: string, options: C4sToolsOptions = {}): CapturedMcpServer {
   const ask = mcpTool(
     'ask',
     ASK_TOOL_DESCRIPTION,
@@ -111,14 +126,24 @@ export function buildC4sToolsServer(callerWorkspace?: string): CapturedMcpServer
       if (project === '') {
         return toolError('INVALID_ARGS', '`project` is required', "pass the peer's `id` from <workspace_projects/>");
       }
+      const explicitWorkspace = typeof input.workspace === 'string' ? input.workspace : undefined;
+      const server = typeof input.server === 'string' ? input.server : undefined;
       try {
+        // 2.2.8 (M11 `c9fiknse`): the refusal order — first the access evaluation
+        // of `consultations:dispatch` toward the peer (`ACCESS_DENIED`), only
+        // then the peer's target condition (`PROJECT_WITHOUT_CONSULTATION`).
+        if (options.admitConsultation) {
+          const outsideWorkspace =
+            server !== undefined || (explicitWorkspace !== undefined && explicitWorkspace !== callerWorkspace);
+          options.admitConsultation(project, outsideWorkspace);
+        }
         const result = await runAgent({
           message,
           project,
           // Jawny input siega gdzie indziej; bez niego — workspace tego serwera.
-          workspace: (typeof input.workspace === 'string' ? input.workspace : undefined) ?? callerWorkspace,
+          workspace: explicitWorkspace ?? callerWorkspace,
           channel: 'mcp',
-          server: typeof input.server === 'string' ? input.server : undefined,
+          server,
           threadId: typeof input.threadId === 'string' ? input.threadId : undefined,
           // Schema (z.enum) waliduje wartosci w runtime; `input` jest luzno typowany,
           // wiec zawezamy dla TS (effort wymaga cast do unii). Pominiete → undefined,
@@ -134,6 +159,8 @@ export function buildC4sToolsServer(callerWorkspace?: string): CapturedMcpServer
           content: [{ type: 'text' as const, text: JSON.stringify(result) }],
         };
       } catch (err) {
+        // `ACCESS_DENIED` carries `details { level, cell, target, hint }` (M77 `3wkpfj2n`).
+        if (err instanceof AccessDeniedError) return toolFailure(err);
         // The shared envelope — flat `{ error, code, hint }`, per item 3. The
         // default code stays `AGENT_ERROR` rather than `INTERNAL`: a peer turn
         // that failed is not this server faulting.

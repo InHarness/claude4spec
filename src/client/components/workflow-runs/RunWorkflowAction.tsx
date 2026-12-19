@@ -3,10 +3,10 @@
  * engine brings to the screen of an artifact, whichever workflow ran on it:
  *
  * - `Run workflow…` opens the `workflow-run-place` window with `{ input }`
- *   ({@link useRunWorkflow}). After a local start it invalidates the agent
- *   panel's thread list and the prefixes `['workflow-runs']` and
- *   `['workspace-workflow-runs']` (2.1.161) and opens the run's
- *   workflow thread in the agent panel; after an order of a Remote Run it
+ *   ({@link useRunWorkflow}). After a local start it invalidates only the
+ *   prefixes `['workflow-runs']` and `['workspace-workflow-runs']` (2.2.8,
+ *   Brief §12.5: not the thread list, which holds only agent threads) and
+ *   opens the run's workflow thread in the agent panel; after an order of a Remote Run it
  *   shows the dispatch toast with „View” to the Remote Run's page.
  * - The badge of the state of the artifact's last run, local
  *   ({@link lastArtifactRun}) or as a Remote Run ({@link artifactRemoteRun}),
@@ -192,11 +192,27 @@ function useInvalidateWorkflowRuns(): () => void {
 }
 
 /**
+ * 2.2.8 (M66 `k4f5501k` „Stan”, Brief §12.5): the prefixes a local start from
+ * the `workflow-run-place` window invalidates right after the route answers
+ * with `threadId` — only `['workflow-runs']` and `['workspace-workflow-runs']`;
+ * the agent panel's thread list is not re-read, as it holds only agent threads.
+ */
+export const LOCAL_START_INVALIDATED_PREFIXES = [WORKFLOW_RUNS_LIST_PREFIX, WORKSPACE_WORKFLOW_RUNS_PREFIX] as const;
+
+function useInvalidateAfterLocalStart(): () => void {
+  const qc = useQueryClient();
+  return () => {
+    for (const prefix of LOCAL_START_INVALIDATED_PREFIXES) void qc.invalidateQueries({ queryKey: [...prefix] });
+  };
+}
+
+/**
  * `Run workflow…`: opens the `workflow-run-place` window with `{ input }` and
  * acts on its result — the window itself starts the run or orders it.
  */
 export function useRunWorkflow(): { runWorkflow: (input: WorkflowRunInput) => Promise<void>; opening: boolean } {
   const invalidate = useInvalidateWorkflowRuns();
+  const invalidateAfterLocalStart = useInvalidateAfterLocalStart();
   const openThread = useOpenThreadInAgentPanel();
   const [opening, setOpening] = useState(false);
 
@@ -206,12 +222,12 @@ export function useRunWorkflow(): { runWorkflow: (input: WorkflowRunInput) => Pr
     try {
       const result = await openModal('workflow-run-place', { input });
       if (!result) return;
-      invalidate();
       if (result.place === 'local') {
-        // M66 `Stan`: the thread list of the agent panel is re-read before the thread opens.
-        openThread(result.started.threadId, { refreshList: true });
+        invalidateAfterLocalStart();
+        openThread(result.started.threadId);
         return;
       }
+      invalidate();
       toastRemoteRunOrdered(result.run);
     } finally {
       setOpening(false);

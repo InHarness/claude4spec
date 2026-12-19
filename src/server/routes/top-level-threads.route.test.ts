@@ -12,8 +12,8 @@ import { runMigrations } from '../db/migrate.js';
 
 /**
  * M05 (`vxt6l2bs`) over REST — `GET /api/threads` (operation `list_threads`)
- * and `GET /api/plans/:planId/last-thread` take only top-level threads of both
- * kinds; `DELETE /api/threads/:id` cascades to the children of both kinds.
+ * takes only top-level `agent` threads (no workflow thread, no child), and
+ * `GET /api/plans/:planId/last-thread` takes only top-level threads; `DELETE /api/threads/:id` cascades to the children of both kinds.
  */
 const RUN_PIN = { runPath: 'runs/r1.json', workflow: 'plan-execution', input: { plan: 'p.md' } };
 const STEP_PIN = { runPath: RUN_PIN.runPath, node: 'builder', path: 'builder' };
@@ -57,13 +57,14 @@ describe('thread lists and cascade over REST (M05)', () => {
   });
   afterEach(() => db.close());
 
-  it('[ac:ac-watek-rodzaju-workflow-pojawia-sie-w] GET /api/threads carries the workflow thread with kind workflow next to the conversation', async () => {
+  it('[section:vxt6l2bs] [entity:chat-thread-meta] GET /api/threads carries only top-level agent threads, every row of kind agent; the workflow thread is not there, a delegated thread is', async () => {
+    const delegated = chat.createThread('delegated', { contextType: 'chat', delegatedBy: `ws/proj/${agent}` }).id;
     const res = await request(app).get('/api/threads?limit=100');
     expect(res.status).toBe(200);
     const rows = res.body.data as Array<{ id: string; kind: string; parentThreadId: string | null }>;
-    expect(rows.map((r) => r.id).sort()).toEqual([agent, wf].sort());
-    expect(rows.find((r) => r.id === wf)).toMatchObject({ kind: 'workflow', parentThreadId: null });
-    expect(rows.find((r) => r.id === agent)).toMatchObject({ kind: 'agent', parentThreadId: null });
+    expect(rows.map((r) => r.id).sort()).toEqual([agent, delegated].sort());
+    expect(rows.map((r) => r.id)).not.toContain(wf);
+    for (const r of rows) expect(r).toMatchObject({ kind: 'agent', parentThreadId: null });
   });
 
   it('[ac:ac-podwatek-workflow-nie-pojawia-sie-w-g] GET /api/threads carries neither a workflow sub-thread nor a banka', async () => {

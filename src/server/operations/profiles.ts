@@ -23,7 +23,7 @@
  * | profile | operations in the `mcp` channel |
  * |---|---|
  * | `chat` (default) | common reads, plans with their writes, `describe_entity_type`, writes of pages, sections, entities and tags, DTO links, release create/edit, and peer consultation (`ask`) |
- * | `pages_reader` | TRIM to the common reads, plans with their writes and `describe_entity_type` — a peer may leave a plan, it may not mutate the spec |
+ * | `pages_reader` | TRIM to the common reads, plans with their writes, `describe_entity_type` and the plugin tools whose action is `read` (base envelopes) — a peer may leave a plan, it may not mutate the spec |
  * | `patch` | DEGENERATES to `chat` — see {@link MCP_CHANNEL_PROFILES} |
  *
  * That table is CLOSED in the `mcp` channel: {@link MCP_CHANNEL_PROFILES} names
@@ -47,26 +47,111 @@
  * silently widen a profile. That is the property the previous design lacked —
  * `McpServerSet` gated whole MCP SERVERS, so it could not express "this profile
  * gets `get_page` but not `create_tag`" when both live on `reference-tools`.
+ *
+ * 2.2.8 (M12 `ecawzsbr`, M77 `nwxg2305`, M44 `7q3ny9bb`, brief §3.5) — the
+ * `mcp` channel no longer filters on classes. A connection profile is the
+ * `self` cells of the profile's context-type row with the base cells merged
+ * in, and the row's `except` ({@link ProfileDefinition.cells}, built by
+ * `connectionProfile` of `access/connection.ts`), counted WITHOUT turn
+ * modifiers — a connection has no turn. A tool's cell is the one of its
+ * operation record, found by name or by a rendering in the `mcp` channel only
+ * (an external connection takes renderings only from the record's `mcp`
+ * tools); a plugin tool's cell is `entities:<action>`. The channel does not
+ * evaluate a parameter pointing at another project: the pin is a default, not
+ * a boundary. {@link profileAdmits}, {@link mcpServerSetForProfile} and
+ * {@link mcpChannelProfilesFor} answer on those cells; the class view above
+ * ({@link ProfileDefinition.operationClasses}) is no longer read by the `mcp`
+ * channel.
  */
 
 import type { ChatContextType } from '../../shared/entities.js';
-import type { OperationClass, OperationDeclaration } from './catalog.js';
+import { connectionProfile, connectionToolPresent } from '../access/connection.js';
+import type { ConnectionAccessContext } from '../access/connection.js';
+import { hostSubjectRegistry } from '../project-types/capabilities.js';
+import { contextTypeRowOf, projectContextTypeRows } from '../services/context-types/registry.js';
+import type { RowCells } from '../services/context-types/row.js';
+import { CATALOG } from './catalog.js';
+import type { OperationAction, OperationDeclaration } from './catalog.js';
+import type { OperationCell } from './operation-cells.js';
+
+/**
+ * The class a turn profile filters on — the gating vocabulary of the
+ * context-type rows' `Klasy operacji` column.
+ *
+ * 2.2.8 (M43 `l3route0`, L3 `g8adono9`): the operation record no longer
+ * carries a class (`klasa` is gone); it carries the cell `przedmiot:dzialanie`.
+ * Until the turn gating moves to cells, the class is DERIVED from the cell by
+ * {@link operationClassOf} — a temporary adapter that keeps every profile's
+ * tool set as it was. A plugin's tool keeps its own `operationClass`
+ * (`read` | `write`, see `profile-gate.ts`).
+ */
+export type OperationClass = 'read' | 'write' | 'plan' | 'brief' | 'transagent' | 'runs' | 'peer';
+
+/**
+ * 2.2.8 — the class-to-cell table of the brief (§4.1), read backwards:
+ *
+ * | cell | class |
+ * |---|---|
+ * | `*:read` | `read` |
+ * | `plans:write` | `plan` |
+ * | `briefs:write` | `brief` |
+ * | `consultations:dispatch` | `peer` |
+ * | `threads:dispatch` | `transagent` |
+ * | `remote-runs:dispatch`, `workflow:dispatch`, `workflow-runs:dispatch` | `runs` |
+ * | any other write or dispatch | `write` |
+ *
+ * TEMPORARY: the turn gating is unchanged until it filters on cells; this is
+ * the only place the old class is spelled from a record.
+ */
+export function classOfCell(przedmiot: string | undefined, dzialanie: OperationAction): OperationClass {
+  if (dzialanie === 'read') return 'read';
+  if (dzialanie === 'write') {
+    if (przedmiot === 'plans') return 'plan';
+    if (przedmiot === 'briefs') return 'brief';
+    return 'write';
+  }
+  switch (przedmiot) {
+    case 'consultations':
+      return 'peer';
+    case 'threads':
+      return 'transagent';
+    case 'remote-runs':
+    case 'workflow':
+    case 'workflow-runs':
+      return 'runs';
+    default:
+      return 'write';
+  }
+}
+
+/**
+ * 2.2.8 — the class of a catalog row, derived from its cell
+ * ({@link classOfCell}). `undefined` for a row without `dzialanie`: such a row
+ * has no cell, and the gate treats it as a host tool without a record — and
+ * for no row at all.
+ */
+export function operationClassOf(
+  op: Pick<OperationDeclaration, 'przedmiot' | 'dzialanie'> | undefined,
+): OperationClass | undefined {
+  const dzialanie = op?.dzialanie;
+  if (dzialanie === undefined) return undefined;
+  return classOfCell(op?.przedmiot, dzialanie);
+}
 
 /**
  * Which built-in MCP servers a profile mounts.
  *
- * Three of the members are DERIVED from `operationClasses` below — they are
- * the coarse, server-level shadow of the real per-operation gate, kept because
- * the turn dispatcher still assembles servers rather than tools.
- * `specSkillTools` (2.1.9) is declared rather than derived: whether a type may
- * write the project's skill packages is a row of the context-type registry, not
- * a consequence of it admitting writes. `transagentTools` (2.1.18) is declared
- * for the same reason: `patch` admits the `transagent` class and still does not mount it.
+ * 2.2.8 (M12 `ecawzsbr`): the set an EXTERNAL connection mounts, derived from
+ * the profile's cells ({@link mcpServerSetForProfile}): a member is `true`
+ * when at least one operation the `mcp` channel renders on that server passes
+ * the profile. The turn no longer reads this set — it filters every tool by
+ * its cell (`services/turn-mcp-servers.ts`). The declared columns of
+ * {@link ProfileDefinition} with the same names are not inputs here.
  *
  * 2.1.88 (M45 `iqiwak31`, M21 `m21ctxreg`): which servers of the plugin pool a
- * profile takes is NOT a member here any more. There is no fixed whitelist of
- * the brief parent's MCP servers: both channels read the row's `Serwery` column
- * (`services/turn-mcp-servers.ts` → `poolSelector`).
+ * profile takes is NOT a member here. 2.2.8 (M44 `7q3ny9bb`): rows name no
+ * servers; a turn filters every pool tool by its cell, and the external
+ * surface takes the whole pool and gates it per operation.
  */
 export interface McpServerSet {
   planTools: boolean;
@@ -103,7 +188,20 @@ export interface McpServerSet {
 }
 
 export interface ProfileDefinition {
-  /** The operation classes this profile admits. Everything else is unreachable. */
+  /**
+   * 2.2.8 (M12 `ecawzsbr`, M77 `nwxg2305`) — the CONNECTION profile of the
+   * value: the `self` cells of its context-type row with the base cells merged
+   * in (`skills:read`, `projects:read`, `host:read`), the row's `except`, and
+   * no `others` — the external channel never evaluates a cell toward another
+   * project. Read lazily from the registry row, so the registry stays the one
+   * place the cells are written.
+   */
+  readonly cells: RowCells;
+  /**
+   * The operation classes this profile admits — the class view of the turn
+   * era, kept for the class gate (`toolAdmittedByProfile`). 2.2.8: the `mcp`
+   * channel does not read it; it gates on {@link cells}.
+   */
   readonly operationClasses: ReadonlySet<OperationClass>;
   /**
    * 2.1.9 (M44 `3f5ej79s`) — whether the turn mounts `spec-skill-tools`. An
@@ -145,32 +243,52 @@ const ALL_CLASSES: readonly OperationClass[] = ['read', 'write', 'plan', 'brief'
  */
 const CHAT_CLASSES: readonly OperationClass[] = ALL_CLASSES.filter((c) => c !== 'brief');
 
+/**
+ * One registry profile: its declared columns plus {@link ProfileDefinition.cells},
+ * the connection profile of the value's row, built on first read (the registry
+ * module is not touched while this one initialises).
+ */
+function profileOf(value: ChatContextType, declared: Omit<ProfileDefinition, 'cells'>): ProfileDefinition {
+  let cells: RowCells | undefined;
+  return {
+    ...declared,
+    get cells(): RowCells {
+      if (cells === undefined) {
+        const row = contextTypeRowOf(value);
+        if (!row) throw new Error(`profile '${value}' has no row in the context-type registry`);
+        cells = connectionProfile(row);
+      }
+      return cells;
+    },
+  };
+}
+
 export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
-  chat: {
+  chat: profileOf('chat', {
     operationClasses: new Set(CHAT_CLASSES),
     specSkillTools: true,
     transagentTools: true,
     runTools: true,
-  },
+  }),
   // 2.1.151 (M74 `t6h0l0p3`): `codebase_chat` replaces the retired value `brief`.
   // `Klasy operacji: read, write, brief, peer` — `write` admits `update_skill_file`
   // (`+ spec-skill-tools`), `brief` the brief operations, `peer` the consultation
   // (`c4s-tools`). It founds no bankas (`transagent-tools` is not in the row) and
   // orders no Runs. A peer turn narrows the classes to {`read`, `plan`, `brief`}.
-  codebase_chat: {
+  codebase_chat: profileOf('codebase_chat', {
     operationClasses: new Set<OperationClass>(['read', 'write', 'brief', 'peer']),
     specSkillTools: true,
     transagentTools: false,
     runTools: false,
-  },
-  patch: {
+  }),
+  patch: profileOf('patch', {
     operationClasses: new Set(CHAT_CLASSES),
     specSkillTools: true,
     transagentTools: false,
     runTools: false,
-  },
+  }),
   // 2.1.176 (M44 `3f5ej79s`): `pages_reader` replaces the retired value `ask`.
-  pages_reader: {
+  pages_reader: profileOf('pages_reader', {
     // A consulted peer reads and may leave a plan. It cannot mutate the spec, and
     // it cannot consult onward (`peer`), delegate (`transagent`) or order Runs
     // and workflow runs (`runs`) — the recursion
@@ -183,11 +301,11 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
     specSkillTools: false,
     transagentTools: false,
     runTools: false,
-  },
+  }),
   // 2.1.89 (M62 `m62ctxreg`): `Klasy operacji: read` — the code reader only reads.
   // 2.1.96 (M62 `m62ctxreg`): `read, write` and `+ spec-skill-tools` — it may write
   // the project's own skill packages; it still writes no code. A peer turn loses
-  // the write through the turn's profile gate (`turnOperationClasses`).
+  // the write through the turn's consultation-turn modifier (2.2.8, M44 `sf7rtxwi`).
   // 2.1.121 (M62 `m62ctxreg`): `read, write, turn` and `+ transagent-tools` — a
   // change in the code only ends in a brief banka (`runTransagent`). A peer turn
   // loses `turn` through the same gate, so a consultation founds no banka.
@@ -195,12 +313,12 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
   // 2.1.151 (M62 `m62ctxreg`): `read` only — the light value of workflow nodes. No
   // `spec-skill-tools`, no `transagent-tools`; skills, briefs and the code chat
   // moved to `codebase_chat` (M74).
-  code_reader: {
+  code_reader: profileOf('code_reader', {
     operationClasses: new Set<OperationClass>(['read']),
     specSkillTools: false,
     transagentTools: false,
     runTools: false,
-  },
+  }),
   // 2.1.103 (M65 `pj3hrslu`): `Klasy operacji: read` — a node thread reads the
   // specification. 2.1.122 (M65 `zz8f1kjj`): the code is written by every node of
   // this type (builder, fixer), with the code-write tools; no rule names one role.
@@ -208,57 +326,128 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
   // code-write tools by the class of their records, `brief` admits `create_patch`
   // and `mark_brief_implemented`; the command tools have no record and pass as
   // tools without one (M44 `3f5ej79s`).
-  brief_implementation: {
+  brief_implementation: profileOf('brief_implementation', {
     operationClasses: new Set<OperationClass>(['read', 'write', 'brief']),
     specSkillTools: false,
     transagentTools: false,
     runTools: false,
-  },
+  }),
   // 2.1.129 (M70 `spsrlmu3`): `Klasy operacji: read, write` — the read and the
   // write of the project's workflow description; no other server of the row.
-  workflow_editor: {
+  workflow_editor: profileOf('workflow_editor', {
     operationClasses: new Set<OperationClass>(['read', 'write']),
     specSkillTools: false,
     transagentTools: false,
     runTools: false,
-  },
+  }),
 };
 
 /** An external connection that names no profile gets this one. */
 export const DEFAULT_PROFILE: ChatContextType = 'chat';
 
+// ── the connection profile over cells (2.2.8, M12 `ecawzsbr`, M77 `nwxg2305`) ──
+
 /**
- * Does this profile admit the operation? The single predicate every gate uses.
- *
- * 2.1.198 (M44 `3f5ej79s`): a row without `klasa` is treated as no record —
- * no effective class, let through (the gap is reported by the catalog audit as
- * `missing-klasa`, never turned into `write` here).
+ * Where a connection's profile is evaluated: the connection's project (its id
+ * and its Capability Model). Absent fields — a rig, or a question asked about
+ * the profile alone — mean no project id and every subject.
  */
-export function profileAdmits(profile: ChatContextType, op: OperationDeclaration): boolean {
-  if (op.opClass === undefined) return true;
-  return PROFILES[profile].operationClasses.has(op.opClass);
+export interface ConnectionScope {
+  readonly id?: string;
+  readonly capabilities?: { has(name: string): boolean };
 }
 
 /**
- * The coarse server-level shadow of the gate, for the turn dispatcher.
- *
- * Derived so the two cannot drift: widening a profile's classes widens the
- * mounted servers in the same edit. The declared members pass through — see
- * the note on {@link McpServerSet}.
+ * The source of the connection form of the evaluation: the project's
+ * Capability Model with the subjects every type has, or every subject when no
+ * model is given. The relation is never read: the channel does not evaluate
+ * another project.
  */
-export function mcpServerSetForProfile(profile: ChatContextType): McpServerSet {
-  const { operationClasses } = PROFILES[profile];
-  return {
-    planTools: operationClasses.has('plan'),
-    briefTools: operationClasses.has('brief'),
-    c4sTools: operationClasses.has('peer'),
-    // Declared, not derived — see `McpServerSet.transagentTools`.
-    transagentTools: PROFILES[profile].transagentTools,
-    // Declared, not derived — see `McpServerSet.runTools`.
-    runTools: PROFILES[profile].runTools,
-    // Declared, not derived — see `McpServerSet.specSkillTools`.
-    specSkillTools: PROFILES[profile].specSkillTools,
-  };
+export function connectionSource(scope: ConnectionScope = {}): ConnectionAccessContext['source'] {
+  const caps = scope.capabilities;
+  const everyType = caps === undefined ? null : new Set<string>(hostSubjectRegistry().inEveryType());
+  const has = (name: string): boolean => caps === undefined || caps.has(name) || everyType!.has(name);
+  // The evaluation reads `capabilities.has` only.
+  const capabilities = { has } as unknown as ReadonlySet<string>;
+  return { id: scope.id ?? '', capabilities, others: {} };
+}
+
+/** The cell of a host catalog row; `undefined` for a plugin row or a row without `przedmiot` / `dzialanie`. */
+function hostRowCell(op: OperationDeclaration): OperationCell | undefined {
+  if (op.contributedBy === 'plugin') return undefined;
+  if (op.przedmiot === undefined || op.dzialanie === undefined) return undefined;
+  return { przedmiot: op.przedmiot, dzialanie: op.dzialanie, cele: op.cele ?? [], towarzyszy: op.towarzyszy ?? null };
+}
+
+/**
+ * The cell of `op` as the `mcp` channel counts it. A companion whose dispatch
+ * the channel does not carry (`channels.mcp` is `n/a` — `spawn_child_turn`
+ * for `list_plans`) stands on its own cell: a dispatch no connection can make
+ * cannot be the condition of a read the channel renders (M12 `ecawzsbr`: the
+ * plan tools stay in `pages_reader` in full).
+ */
+function mcpChannelCell(cell: OperationCell): OperationCell {
+  if (cell.towarzyszy === null) return cell;
+  const dispatch = CATALOG.get(cell.towarzyszy);
+  return dispatch && dispatch.channels.mcp.kind === 'na' ? { ...cell, towarzyszy: null } : cell;
+}
+
+/**
+ * The operation records as the `mcp` channel counts them: every host catalog
+ * row with its cell ({@link mcpChannelCell}). A row without a cell is left
+ * out, so its tool fails closed.
+ */
+export function mcpChannelOperationCells(): Readonly<Record<string, OperationCell>> {
+  const out: Record<string, OperationCell> = {};
+  for (const op of CATALOG.list()) {
+    const cell = hostRowCell(op);
+    if (cell) out[op.name] = mcpChannelCell(cell);
+  }
+  return out;
+}
+
+/**
+ * Does this profile admit the operation on an external connection? The
+ * operation's cell (its record's `przedmiot` + `dzialanie`) passes the
+ * profile's {@link ProfileDefinition.cells} — `self` with the base cells,
+ * minus `except` — and the Capability Model of `scope` (default: every
+ * subject), without any turn modifier. A target parameter pointing at another
+ * project is not evaluated. A row without a cell (no `przedmiot` /
+ * `dzialanie`, or a plugin's row) fails closed.
+ */
+export function profileAdmits(profile: ChatContextType, op: OperationDeclaration, scope: ConnectionScope = {}): boolean {
+  const own = hostRowCell(op);
+  if (!own) return false;
+  const cells = { ...mcpChannelOperationCells(), [op.name]: mcpChannelCell(own) };
+  return connectionToolPresent(op.name, { source: connectionSource(scope), profile: PROFILES[profile].cells, cells });
+}
+
+/** The host server behind each member of {@link McpServerSet}. */
+const SERVER_SET_MEMBERS: ReadonlyArray<readonly [keyof McpServerSet, string]> = [
+  ['planTools', 'plan-tools'],
+  ['briefTools', 'brief-tools'],
+  ['c4sTools', 'c4s-tools'],
+  ['transagentTools', 'transagent-tools'],
+  ['runTools', 'run-tools'],
+  ['specSkillTools', 'spec-skill-tools'],
+];
+
+/**
+ * 2.2.8 (M12 `ecawzsbr`, M44 `7q3ny9bb`) — the host servers an external
+ * connection of this profile mounts: a server is mounted when at least one
+ * operation the `mcp` channel renders on it ({@link OperationDeclaration.renderings}
+ * `mcp`) is admitted by the profile's cells ({@link profileAdmits}). A server
+ * the channel renders no operation on (`brief-tools`, `transagent-tools`,
+ * `run-tools`, `spec-skill-tools`) is never mounted; the per-tool gate then
+ * narrows the mounted ones.
+ */
+export function mcpServerSetForProfile(profile: ChatContextType, scope: ConnectionScope = {}): McpServerSet {
+  const ops = CATALOG.list();
+  const mounted = (server: string): boolean =>
+    ops.some((op) => (op.renderings?.mcp ?? []).some((r) => r.startsWith(`${server}.`)) && profileAdmits(profile, op, scope));
+  const set = {} as Record<keyof McpServerSet, boolean>;
+  for (const [member, server] of SERVER_SET_MEMBERS) set[member] = mounted(server);
+  return set;
 }
 
 /** Exported for the completeness test — every declared class must be reachable from some profile. */
@@ -313,25 +502,21 @@ export type McpChannelProfile = keyof typeof MCP_CHANNEL_PROFILES;
 export const MCP_CHANNEL_PROFILE_NAMES = Object.keys(MCP_CHANNEL_PROFILES) as readonly McpChannelProfile[];
 
 /**
- * 2.1.77 (M12 `ikg2bklu`) — the capability each row of the `mcp` table requires.
- * 2.1.121 (M36 `ff7ootuy`): `patch` renders the turn of M23, whose artifact entry
- * is gated by `pages` — the capability M12 itself requires.
- */
-const MCP_CHANNEL_PROFILE_REQUIRES: Readonly<Record<McpChannelProfile, readonly string[]>> = {
-  chat: [],
-  pages_reader: [],
-  patch: ['pages'],
-};
-
-/**
  * 2.1.77 (M12 `ikg2bklu`) — the `mcp` table of ONE project. 2.1.121: three
  * profiles (`chat`, `ask`, `patch`; 2.1.176: `ask` is `pages_reader`); 2.1.151 (M12 `ecawzsbr`): `codebase_chat`
  * is never one of them. A connection
  * naming a profile outside this list is refused at set-up, before any catalog
  * is exposed — the project's registry does not know the value.
+ *
+ * 2.2.8 (M44 `tug9fzdn`, M12 `ecawzsbr`): a row of the closed table is in the
+ * project's table when the value's own context-type row is in the project's
+ * registry — its `Wymaga` (the module's requirements and its own) is met by
+ * the Capability Model. A value requiring a subject the project lacks does not
+ * exist there, so a connection naming it is refused like an unknown profile.
  */
 export function mcpChannelProfilesFor(capabilities: { has(name: string): boolean }): readonly McpChannelProfile[] {
-  return MCP_CHANNEL_PROFILE_NAMES.filter((p) => MCP_CHANNEL_PROFILE_REQUIRES[p].every((c) => capabilities.has(c)));
+  const values = new Set<string>(projectContextTypeRows(capabilities).map((row) => row.value));
+  return MCP_CHANNEL_PROFILE_NAMES.filter((p) => values.has(p));
 }
 
 /** Is `value` a row of the closed `mcp` table? Registry membership alone is not enough. */

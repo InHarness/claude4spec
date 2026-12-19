@@ -205,14 +205,15 @@ describe('normalizeResumePathScope', () => {
 
 /**
  * 2.1.89 (rev-0001, round 3; M62 `m62ctxreg`, M05 `nn4361ab`): BOTH resolvers take the
- * project's capability set and resolve against it. A Codebase project (`code-root`)
+ * project's capability set and resolve against it. A Codebase project (`code-root`;
+ * 2.2.8: now the subject `sources`)
  * registers the `sources` root (dir `.`, `agentDirectFs: nie`), so the project base is on
  * the turn's deny-list (soft deny rules, no hard sandbox — 2.1.167). `resolveAgentTurnScope`
  * is the plugin envelope's door (`MountContext.agentScope`); it used to drop the set.
  */
 describe('resolveAgentExecutionScope / resolveAgentTurnScope — the Codebase capability set (2.1.89)', () => {
   let cwd: string;
-  const CODEBASE = new Set(['code-root']);
+  const CODEBASE = new Set(['sources']);
   // 2.1.169 (M02 `l13model0`): a code root is a `config.roots[]` entry with `kind: sources`.
   const writeCodebaseConfig = (roots: Array<Record<string, unknown>>) => {
     fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
@@ -226,7 +227,7 @@ describe('resolveAgentExecutionScope / resolveAgentTurnScope — the Codebase ca
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
-  it('[goal:codebase-type] resolveAgentExecutionScope with code-root puts the project base (the sources root) on the deny-list', () => {
+  it('[goal:codebase-type] resolveAgentExecutionScope with the subject `sources` puts the project base (the sources root) on the deny-list', () => {
     const scope = resolveAgentExecutionScope({ cwd, roots: [], capabilities: CODEBASE });
     expect(scope.disallowedPaths).toContain(cwd);
     expect(scope.claudeSandbox.filesystem.denyRead).toContain(cwd);
@@ -247,7 +248,7 @@ describe('resolveAgentExecutionScope / resolveAgentTurnScope — the Codebase ca
     expect(scope.allowedPaths).toEqual(exec.allowedPaths);
   });
 
-  it('[goal:codebase-type] a spec-like set (pages, no code-root) keeps the base off the deny-list', () => {
+  it('[goal:codebase-type] a spec-like set (pages, no subject `sources`) keeps the base off the deny-list', () => {
     const scope = resolveAgentTurnScope({ cwd, roots: [], capabilities: new Set(['pages']) });
     expect(baseOnDenyList(scope.disallowedPaths, cwd)).toBe(false);
   });
@@ -257,7 +258,7 @@ describe('resolveAgentExecutionScope / resolveAgentTurnScope — the Codebase ca
       { id: 'api', name: 'API', dir: 'api', kind: 'sources' },
       { id: 'frontend', name: 'Frontend', dir: 'frontend', kind: 'sources' },
     ]);
-    const caps = new Set(['code-root', 'multi-root']);
+    const caps = new Set(['sources', 'multi-root']);
     const scope = resolveAgentExecutionScope({ cwd, roots: [], capabilities: caps });
     expect(scope.disallowedPaths).toContain(path.join(cwd, 'api'));
     expect(scope.disallowedPaths).toContain(path.join(cwd, 'frontend'));
@@ -285,7 +286,7 @@ describe('the hard sandbox is never switched on (2.1.167)', () => {
   });
 
   it('[ac:ac-wywolanie-adaptera-w-turze-nie-niesie] no scope carries claude_sandbox.enabled set to true, with or without the base on the deny-list', () => {
-    for (const capabilities of [undefined, new Set(['code-root'])]) {
+    for (const capabilities of [undefined, new Set(['sources'])]) {
       const exec = resolveAgentExecutionScope({ cwd, roots: [], capabilities });
       expect((exec.claudeSandbox as { enabled?: unknown }).enabled).not.toBe(true);
       const turn = resolveAgentTurnScope({ cwd, roots: [], capabilities });

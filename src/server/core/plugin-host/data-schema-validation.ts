@@ -14,8 +14,13 @@
  *   1. a collection node without `collection: 'value' | 'keyed'`;
  *   2. an integrity constraint outside the closed vocabulary;
  *   3. a schema deeper than the projection can walk;
- *   4. an identifier failing the `sql-identifier` rule (snake_case plus the
- *      host-maintained reserved-word list).
+ *   4. an explicit `column` that is not a lowercase ASCII identifier. A DERIVED
+ *      identifier always is one (`sqlIdentifierOf` is total), and a reserved
+ *      word is no longer refused: the generator quotes every identifier, so
+ *      `order` is a legal column (M29 "Identyfikatory tabel i kolumn").
+ *      What the rule cannot guarantee is uniqueness: two names of one table
+ *      deriving the same identifier, or a name meeting a generator column, is
+ *      rejected here — see {@link checkIdentifierCollisions}.
  *
  * 0.2.22 adds three more, on the same terms:
  *   5. a schema without the reserved `title` field — rejected on the SAME path
@@ -39,6 +44,7 @@ import {
   TITLE_MAX_LENGTH,
   collectionKindOf,
   columnOf,
+  derivedTableNameOf,
   hasProjectionTable,
   identityOf,
   isEmbedded,
@@ -59,7 +65,7 @@ import {
   type SlugPattern,
 } from '../../../shared/plugin-host/slug-pattern.js';
 import { PluginManifestError } from './manifest-adapter.js';
-import { SQL_RESERVED_WORDS } from '../../../shared/plugin-host/sql-reserved-words.js';
+import { typeTablePrefix } from '../../../shared/plugin-host/composition.js';
 import { DEFAULT_BUDGET_CHARS } from '../../discovery/budget.js';
 import {
   VALIDATOR_KINDS,
@@ -68,21 +74,17 @@ import {
 } from '../../../shared/plugin-host/named-validators.js';
 
 /**
- * snake_case only — stricter than the bare-identifier rule in
- * `composition-validation.ts`, and deliberately so. That rule guards a name the
+ * Lowercase ASCII letters, digits and underscores only — the shape of a DERIVED
+ * identifier — and so stricter than both the bare-identifier rule in
+ * `composition-validation.ts` and the named validator `sql-identifier`
+ * (`shared/plugin-host/named-validators.ts`), which accepts uppercase on purpose.
+ * Deliberately so. That rule guards a name the
  * author WROTE; this one guards a name the host DERIVES from a payload field, so
  * accepting `MyField` would let the generated DDL depend on a case convention
  * SQLite treats as insignificant for identifiers but every diff tool treats as
  * significant.
  */
-const SNAKE_CASE_RE = /^[a-z_][a-z0-9_]*$/;
-
-/**
- * Hoisted to `shared/` so `ScalarNode.notReserved` screens caller-supplied
- * VALUES against the very list this file screens host-derived IDENTIFIERS with.
- * Aliased rather than renamed at the ~30 use sites below.
- */
-const RESERVED_WORDS = SQL_RESERVED_WORDS;
+const COLUMN_IDENTIFIER_RE = /^[a-z_][a-z0-9_]*$/;
 
 /** Column names the host writes on every entity row; a type may not redeclare them. */
 const HOST_RESERVED_COLUMNS: ReadonlySet<string> = new Set(['slug', 'id']);
@@ -109,21 +111,20 @@ function fail(type: string, message: string): never {
   throw new PluginManifestError(`entity type "${type}" — data.schema: ${message}`);
 }
 
-/** Rule 4. Exported so the projection generator can assert the same invariant on its own output. */
+/**
+ * Rule 4. Exported so the projection generator can assert the same invariant on
+ * its own output.
+ *
+ * Only the SHAPE is checked. A keyword (`order`, `group`, `index`) passes: every
+ * generated statement quotes its identifiers, so a keyword is a column like any
+ * other and the author never renames a field to fit SQLite's alphabet.
+ */
 export function assertSqlIdentifier(type: string, value: string, what: string): void {
-  if (!SNAKE_CASE_RE.test(value)) {
+  if (!COLUMN_IDENTIFIER_RE.test(value)) {
     fail(
       type,
-      `${what} "${value}" is not a valid SQL identifier — snake_case, starting with a letter or ` +
-        `underscore. The host emits bare identifiers into generated DDL, so the name must be safe ` +
-        `unquoted`,
-    );
-  }
-  if (RESERVED_WORDS.has(value)) {
-    fail(
-      type,
-      `${what} "${value}" is a reserved SQL word. Generated DDL emits it unquoted, which would be a ` +
-        `syntax error at CREATE TABLE time — rename the field or declare an explicit \`column\``,
+      `${what} "${value}" is not a valid SQL identifier — lowercase ASCII letters, digits or ` +
+        `underscores, starting with a letter or underscore. A derived identifier always is one; this is an explicit \`column\` that is not`,
     );
   }
 }
@@ -450,14 +451,12 @@ function checkNodes(type: string, schema: DataDeclaration['schema']): void {
   /**
    * EVERY field that becomes a column, not just the top-level ones.
    *
-   * The generator emits bare identifiers in two places: the parent row's
-   * columns, and the columns of each table-backed collection, which come from
-   * that collection's ITEM fields. Checking only the first set left the second
-   * unguarded — and it is the likelier of the two to trip, because an item
-   * object is a small record whose natural field names include `default`, `in`,
-   * `order` and `type`. `ui-view.params` already has three of those; it stays
-   * embedded today, so it is a rename away from a boot failure rather than one
-   * now.
+   * The generator emits identifiers in two places: the parent row's columns,
+   * and the columns of each table-backed collection, which come from that
+   * collection's ITEM fields. Both sets are checked. Since the identifier rule
+   * (`sqlIdentifierOf`) and quoting, a natural item field name such as
+   * `default`, `in`, `order` or `type` is a legal column; what remains to catch
+   * is an explicit `column` of the wrong shape.
    */
   const columns: Array<{ column: string; where: string }> = [];
   for (const [name, node] of Object.entries(schema)) {
@@ -478,17 +477,81 @@ function checkNodes(type: string, schema: DataDeclaration['schema']): void {
     assertSqlIdentifier(type, column, `column for ${where}`);
   }
 
-  // Only the PARENT row carries the host's own columns; a projection table's
-  // `<type>_slug` binding is host-generated and cannot collide with an item
-  // field, since the binding is derived from the type slug rather than declared.
-  for (const [name, node] of Object.entries(schema)) {
-    if (!isEmbedded(node)) continue;
-    const column = columnOf(name, node);
-    if (HOST_RESERVED_COLUMNS.has(column)) {
+  checkIdentifierCollisions(type, schema);
+}
+
+/**
+ * Uniqueness of the derived identifiers, per table (M29 "Identyfikatory tabel i
+ * kolumn", "Unikalność"; M13 Load-time validation).
+ *
+ * The rule is total but not injective: `opisTresci`, `opis_tresci` and
+ * `opis-tresci` all land on `opis_tresci`. Two such names in one table, or one
+ * of them and a column the GENERATOR contributes, reject the manifest. The
+ * generator never resolves a collision itself — a suffix or a truncation would
+ * make the physical name depend on the order fields are declared in.
+ *
+ * Per table:
+ *   - main table: `slug` and the surrogate `id` against every embedded field's
+ *     column (the audit columns are declared fields, `createdAt`/`updatedAt`,
+ *     so a `created_at` beside `createdAt` is a field-vs-field collision);
+ *   - each derived table: its parent key `<type>_slug` against every item
+ *     field's column;
+ *   - and the derived tables' NAMES against each other, since two collections
+ *     deriving one table name would share a table.
+ */
+function checkIdentifierCollisions(type: string, schema: DataDeclaration['schema']): void {
+  const mainTable = typeTablePrefix(type);
+
+  const claim = (
+    table: string,
+    seen: Map<string, string>,
+    identifier: string,
+    where: string,
+  ): void => {
+    const prior = seen.get(identifier);
+    if (prior !== undefined) {
       fail(
         type,
-        `field "${name}" projects to column "${column}", which the host owns on every entity row`,
+        `${where} and ${prior} both derive the SQLite identifier "${identifier}" in table ` +
+          `"${table}". Identifiers are unique per table after normalisation; the host neither ` +
+          `suffixes nor truncates — rename one of them`,
       );
+    }
+    seen.set(identifier, where);
+  };
+
+  const main = new Map<string, string>();
+  for (const column of HOST_RESERVED_COLUMNS) {
+    main.set(column, `the host's own column "${column}"`);
+  }
+  for (const [name, node] of Object.entries(schema)) {
+    if (!isEmbedded(node)) continue;
+    claim(mainTable, main, columnOf(name, node), `field "${name}"`);
+  }
+
+  const tables = new Map<string, string>();
+  for (const [name, node] of Object.entries(schema)) {
+    if (!hasProjectionTable(node)) continue;
+    const collection = node as CollectionNode;
+    const table = collection.projectionTable ?? derivedTableNameOf(mainTable, name);
+    const prior = tables.get(table);
+    if (prior !== undefined) {
+      fail(
+        type,
+        `collection "${name}" and ${prior} both derive the table name "${table}". Table names ` +
+          `are unique after normalisation; the host neither suffixes nor truncates — rename one ` +
+          `of them`,
+      );
+    }
+    tables.set(table, `collection "${name}"`);
+
+    const binding = `${mainTable}_slug`;
+    const columns = new Map<string, string>([[binding, `the parent key "${binding}"`]]);
+    const item = collection.item;
+    const itemFields: Array<[string, FieldNode]> =
+      item.type === 'object' ? Object.entries(item.fields) : [['value', item]];
+    for (const [itemName, itemNode] of itemFields) {
+      claim(table, columns, columnOf(itemName, itemNode), `item field "${name}[].${itemName}"`);
     }
   }
 }

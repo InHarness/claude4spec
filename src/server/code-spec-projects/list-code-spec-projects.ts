@@ -6,10 +6,18 @@
  *
  * ## The list (M64 `88s95dfu`)
  *
- * An entry is the `id` of a project of the same workspace, written in the code
- * project's `code.specProjects`. The list is ordered; its order is the file's.
- * A duplicate counts once (its first position), the current project's id is
- * skipped (M64 `x55i1srr`).
+ * 2.2.8: a spec project of a code project is the target of an entry of the
+ * code project's `access` relation (M77 `tz2eshcu`) whose `allow` holds the
+ * whole `#spec-projects` package ({@link SPEC_PROJECTS_PACKAGE}), less `deny`.
+ * The row's `id` is the entry's key. The list is in the relation's append order
+ * (M77 `m5rt1n64`), read from `access` itself ({@link accessTargetsWith}):
+ *
+ *  - an entry with part of the package connects nothing — its target is a
+ *    candidate, not a row, so the card shows it unchecked;
+ *  - the `"*"` entry connects nothing, even with the package: it has no place
+ *    in the order of targets, so a relation with only a `"*"` entry gives `[]`;
+ *  - an entry keyed by the current project's id is refused on write (`400`,
+ *    M77 `m5rt1n64`); a hand-edited one connects nothing either.
  *
  * ## The status of an entry (M64 `d6q5w2hz`)
  *
@@ -65,7 +73,8 @@ import type {
 import type { ProjectBuildState } from '../workspace/context-cache.js';
 import type { ProjectCapabilities } from '../project-types/capabilities.js';
 import { PAGES } from '../project-types/resolve.js';
-import { DEFAULT_PROJECT_TYPE } from '../config.js';
+import { accessTargetsWith, DEFAULT_PROJECT_TYPE, SPEC_PROJECTS_PACKAGE, type AccessConfig } from '../config.js';
+import { accessEntryStatusOf } from '../access/entry-status.js';
 
 /** The composition's view of one project, as the workspace record holds it. */
 export interface CodeSpecWorkspaceProject {
@@ -75,10 +84,13 @@ export interface CodeSpecWorkspaceProject {
 }
 
 export interface ListCodeSpecProjectsInput {
-  /** The current (code) project's id — skipped in the list and among candidates. */
+  /** The current (code) project's id — never a row, never a candidate. */
   currentProjectId: string;
-  /** `code.specProjects` as the config file holds it, read at this call (`per-operacja`). */
-  specProjects: readonly string[];
+  /**
+   * 2.2.8 (M64 `88s95dfu`): the code project's `access` relation as its config
+   * file holds it, read at this call (`per-operacja`); absent = no entry.
+   */
+  access: AccessConfig | undefined;
   /** The workspace's composition, in its order. */
   workspaceProjects: readonly CodeSpecWorkspaceProject[];
   /** The projects' build states — the read of the workspace's project states, no request to any project (M31 `m31ctx001`). */
@@ -96,35 +108,41 @@ export interface ListCodeSpecProjectsInput {
   capabilitiesOfCopy: (copyType: string | undefined) => ProjectCapabilities | null;
 }
 
-/** The status of one entry — the first condition of M64 `d6q5w2hz` that holds. */
+/**
+ * The status of one entry — the first condition of M64 `d6q5w2hz` that holds.
+ * 2.2.8: the chain is the access relation's shared one
+ * (`access/entry-status.ts`), with the subject `pages` and at least one release.
+ */
 function statusOf(
   project: CodeSpecWorkspaceProject | undefined,
   input: ListCodeSpecProjectsInput,
 ): CodeSpecProjectStatus {
-  if (!project) return 'not-in-workspace';
-  const state = input.states.get(project.id);
-  if (state === undefined || state === 'queued' || state === 'building') return 'building';
-  if (state === 'needs-activation') return 'needs-activation';
-  if (state === 'failed') return 'failed';
-  const caps = input.capabilitiesOfCopy(project.projectType);
-  // An unknown type never builds to ready.
-  if (!caps) return 'failed';
-  if (!caps.has(PAGES)) return 'no-releases';
-  const releases = input.readyReleaseCount?.(project.id) ?? null;
-  if (releases === null || releases < 1) return 'no-releases';
-  return 'ready';
+  return accessEntryStatusOf(project, {
+    workspaceProjects: input.workspaceProjects,
+    states: input.states,
+    capabilitiesOfCopy: input.capabilitiesOfCopy,
+    subject: PAGES,
+    // Not known for any project ⇒ no release (2.1.121).
+    readyReleaseCount: input.readyReleaseCount ?? (() => null),
+  });
 }
 
-export function listCodeSpecProjects(input: ListCodeSpecProjectsInput): CodeSpecProjectsResponse {
+/**
+ * 2.2.8: one row per concrete target of `access` whose entry allows every one
+ * of `cells` (less `deny`; the `"*"` entry excluded by {@link accessTargetsWith}),
+ * in the relation's append order, each with its status from the shared chain.
+ * An entry keyed by the current project's id gives no row. The spec projects
+ * of a code project pass {@link SPEC_PROJECTS_PACKAGE}; the external skills'
+ * source-project candidates (M22 `8tvwx2ry`) pass `releases:read` alone.
+ */
+export function accessEntryRows(input: ListCodeSpecProjectsInput, cells: readonly string[]): CodeSpecProjectRow[] {
   const composition = new Map(input.workspaceProjects.map((p) => [p.id, p]));
-  const seen = new Set<string>();
-  const projects: CodeSpecProjectRow[] = [];
-  for (const id of input.specProjects) {
-    if (id === input.currentProjectId || seen.has(id)) continue;
-    seen.add(id);
+  const rows: CodeSpecProjectRow[] = [];
+  for (const id of accessTargetsWith(input.access, cells)) {
+    if (id === input.currentProjectId) continue;
     const project = composition.get(id);
     const status = statusOf(project, input);
-    projects.push({
+    rows.push({
       id,
       // A `no-releases` entry is a built project too: its name is known (2.1.121).
       name: status === 'ready' || status === 'no-releases' ? input.readyName(id) : null,
@@ -132,10 +150,16 @@ export function listCodeSpecProjects(input: ListCodeSpecProjectsInput): CodeSpec
       status,
     });
   }
+  return rows;
+}
+
+export function listCodeSpecProjects(input: ListCodeSpecProjectsInput): CodeSpecProjectsResponse {
+  const projects = accessEntryRows(input, SPEC_PROJECTS_PACKAGE);
+  const connected = new Set(projects.map((row) => row.id));
 
   const candidates: CodeSpecProjectCandidate[] = [];
   for (const project of input.workspaceProjects) {
-    if (project.id === input.currentProjectId || seen.has(project.id)) continue;
+    if (project.id === input.currentProjectId || connected.has(project.id)) continue;
     const caps = input.capabilitiesOfCopy(project.projectType);
     if (!caps?.has(PAGES)) continue;
     candidates.push({

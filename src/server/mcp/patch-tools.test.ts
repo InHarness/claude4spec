@@ -159,11 +159,11 @@ describe('patch-tools (thread-bound)', () => {
     expect(PATCH_TOOL_ENTITIES.map((slug) => slug.replace(/^patch-tools-/, '').replace(/-/g, '_')).sort()).toEqual(internalDirect);
     const onServer = (await client.listTools()).tools.map((t) => t.name);
     for (const op of internalDirect) expect(onServer, op).toContain(op);
-    // Only the patch row names the server.
-    for (const ct of ['chat', 'codebase_chat', 'pages_reader'] as const) {
-      expect(CONTEXT_TYPE_REGISTRY[ct].servers, ct).not.toContain('patch-tools');
+    // 2.2.8: no row names the server; `chat` and `pages_reader` cut its tools by `except`.
+    for (const ct of ['chat', 'pages_reader'] as const) {
+      expect(CONTEXT_TYPE_REGISTRY[ct].cells.except.map((e) => e.operation), ct).toContain('get_patch');
     }
-    expect(CONTEXT_TYPE_REGISTRY.patch.servers).toContain('patch-tools');
+    expect(CONTEXT_TYPE_REGISTRY.patch.cells.except).toEqual([]);
   });
 
   it('[ac:ac-get-patch-wolane-bez-path-zwraca-patc] get_patch in a patch thread returns the patch pinned to it: path, frontmatter, content, hash', async () => {
@@ -545,7 +545,7 @@ describe('patch-tools (thread-bound)', () => {
   const notAPatch = async (rel: string) =>
     fs.writeFile(path.join(cwd, 'patches', rel), ['---', 'type: plan', 'title: Not a patch', '---', '', '# Plan', ''].join('\n'), 'utf-8');
 
-  it('[entity:create-patch] create_patch as its record declares it (2.1.121): project, direct, internal direct rendered by implementation-tools · create_patch, cli/rest direct, mcp n/a with the record\'s reason, file+db+ui-notify, not idempotent, literal content, codes RELEASE_NOT_FOUND, SPEC_PROJECT_NOT_DECLARED, SPEC_PROJECT_UNAVAILABLE, VALIDATION, PATCH_WRITE_FAILED — the name `{release-slug}-{slugify(desc)}-{marker}.md` from the server, two filings of one drift two files with different names, an unknown release RELEASE_NOT_FOUND with no file, a missing release / empty desc / no body / unknown kind VALIDATION', async () => {
+  it('[entity:create-patch] create_patch as its record declares it (2.1.121): project, direct, internal direct rendered by implementation-tools · create_patch, cli/rest direct, mcp n/a with the record\'s reason, file+db+ui-notify, not idempotent, literal content, codes RELEASE_NOT_FOUND, SPEC_PROJECT_UNAVAILABLE, VALIDATION, PATCH_WRITE_FAILED, ACCESS_DENIED (2.2.8: no SPEC_PROJECT_NOT_DECLARED) — the name `{release-slug}-{slugify(desc)}-{marker}.md` from the server, two filings of one drift two files with different names, an unknown release RELEASE_NOT_FOUND with no file, a missing release / empty desc / no body / unknown kind VALIDATION', async () => {
     const op = expectPatchOperationRecord({
       nazwa: 'create_patch',
       channels: {
@@ -557,7 +557,7 @@ describe('patch-tools (thread-bound)', () => {
       efekty: ['file', 'db', 'ui-notify'],
       idempotencja: false,
       opisTresci: 'literal',
-      kodyBledow: ['RELEASE_NOT_FOUND', 'SPEC_PROJECT_NOT_DECLARED', 'SPEC_PROJECT_UNAVAILABLE', 'VALIDATION', 'PATCH_WRITE_FAILED'],
+      kodyBledow: ['RELEASE_NOT_FOUND', 'SPEC_PROJECT_UNAVAILABLE', 'VALIDATION', 'PATCH_WRITE_FAILED', 'ACCESS_DENIED'],
       narzedzia: { internal: ['implementation-tools-create-patch'] },
     });
     // The intent, not a finished file: release, desc, kind, body (+ reporter).

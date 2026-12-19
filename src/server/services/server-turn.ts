@@ -307,8 +307,8 @@ export interface CreateWorkflowThreadInput {
  *     the active-turn registry.
  *   - **Announcement.** The founding goes through `ChatService.createThread`,
  *     which announces `thread:changed { change: 'created' }` in the project
- *     room (M05 `h0bp59vl`) — so a run started from the terminal shows its
- *     thread on an open thread list without a refresh.
+ *     room (M05 `h0bp59vl`). The thread does not stand on the thread list
+ *     (`GET /api/threads` carries only `agent` threads, M05 `vxt6l2bs`).
  *   - **Result.** The thread id.
  *
  * Refusals are `DomainError('VALIDATION')` (a broken pin — the store's own
@@ -327,7 +327,8 @@ export function createWorkflowThread(chat: ChatService, input: CreateWorkflowThr
  * M05 `64bwom2r` — the server function "mark workflow thread as settled".
  * Called by the process that drives a workflow run when the run leaves
  * `running` (`waiting`, `done` or `interrupted`), with no HTTP route and no
- * client. Writes `last_settled_at` = now and bumps `updated_at`, and announces
+ * client. Writes `last_settled_at` = now, which feeds the thread's unread state
+ * (M05 `7jn1p21d`), and bumps `updated_at`, and announces
  * `thread:changed { change: 'turn-settled' }`, as a turn settle does. Starts no
  * turn, writes no message and leaves the active-turn registry alone.
  *

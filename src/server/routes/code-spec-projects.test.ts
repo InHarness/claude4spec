@@ -6,6 +6,7 @@ import type { BackgroundBuildResult } from '../workspace/bootstrap.js';
 import type { ProjectContext } from '../workspace/project-context.js';
 import type { ProjectRecord } from '../workspace/types.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
+import { hostCapabilityRegistry } from '../project-types/capabilities.js';
 import { codeSpecProjectsRouter } from './code-spec-projects.js';
 import {
   CODE_SPEC_PROJECT_STATUSES,
@@ -14,6 +15,11 @@ import {
 } from '../../shared/code-spec-projects.js';
 import type { SpecProjectReadSource, SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
 import type { ReleaseService } from '../services/release.js';
+import { SPEC_PROJECTS_PACKAGE, type AccessConfig } from '../config.js';
+
+/** An `access` relation whose entries hold the whole `#spec-projects` package, in the given order. */
+const connectedTo = (...ids: string[]): AccessConfig =>
+  Object.fromEntries(ids.map((id) => [id, { allow: [...SPEC_PROJECTS_PACKAGE] }]));
 
 /**
  * 2.1.93 — M64 Code Spec Projects: `GET /api/code-spec-projects` (endpoint
@@ -23,7 +29,8 @@ import type { ReleaseService } from '../services/release.js';
  * so the queue's order is read off the order in which builds START, and an
  * activation (the build with writes) is recorded. The capability sets come
  * from the host type registry (M57), for the type from the copy in the project
- * record. The workspace composition and the config key are plain values.
+ * record. The workspace composition and the `access` relation (2.2.8) are
+ * plain values.
  */
 
 interface Deferred<T> {
@@ -61,7 +68,10 @@ afterEach(async () => {
 /** The cache, the code project's route over it, and the handles the tests drive. */
 function rig(opts: {
   composition: ProjectRecord[];
-  specProjects: string[];
+  /** Shorthand: entries holding the whole package, in this order. */
+  specProjects?: string[];
+  /** 2.2.8: the `access` relation as the file holds it; wins over `specProjects`. */
+  access?: AccessConfig;
   current?: string;
   names?: Record<string, string>;
   /** 2.1.121: the number of releases of a ready project (default 1). */
@@ -90,7 +100,7 @@ function rig(opts: {
   caches.push(cache);
   const types = hostProjectTypeRegistry();
   const names = opts.names ?? {};
-  const config = { specProjects: [...opts.specProjects] };
+  const config: { access: AccessConfig } = { access: opts.access ?? connectedTo(...(opts.specProjects ?? [])) };
   const getSpy = vi.spyOn(cache, 'get');
   const readStatesSpy = vi.spyOn(cache, 'readStates');
   const invalidateSpy = vi.spyOn(cache, 'invalidate');
@@ -99,7 +109,7 @@ function rig(opts: {
     '/api/code-spec-projects',
     codeSpecProjectsRouter({
       currentProjectId: opts.current ?? 'code',
-      readSpecProjects: () => config.specProjects,
+      readAccess: () => config.access,
       workspaceProjects: () => opts.composition,
       // As the server wires it (2.1.95): the read of the workspace's project states.
       states: () => cache.readStates(),
@@ -202,28 +212,49 @@ describe('M64 — GET /api/code-spec-projects (2.1.93)', () => {
     expect((await r.list()).projects).toEqual([{ id: 'a', name: null, projectType: 'spec', status: 'building' }]);
   });
 
-  it('[ac:m64-list-file-order] the list of specification projects has the order of the entries in the config file — not the composition order', async () => {
+  it('[ac:m64-list-file-order] 7.3-05: the list of specification projects has the append order of the `access` entries — not the composition order; a later entry goes to the end', async () => {
     const r = rig({
-      composition: [record('a'), record('b'), record('c')],
+      composition: [record('a'), record('b'), record('c'), record('d')],
       specProjects: ['c', 'a', 'b'],
     });
     expect((await r.list()).projects.map((p) => p.id)).toEqual(['c', 'a', 'b']);
-    // The file is read per request: a new order is the next read's order.
-    r.config.specProjects = ['b', 'c', 'a'];
-    expect((await r.list()).projects.map((p) => p.id)).toEqual(['b', 'c', 'a']);
+    // The file is read per request: an entry added later is the last row of the next read.
+    r.config.access = { ...r.config.access, d: { allow: [...SPEC_PROJECTS_PACKAGE] } };
+    expect((await r.list()).projects.map((p) => p.id)).toEqual(['c', 'a', 'b', 'd']);
+    // A change of an existing entry does not move it.
+    r.config.access = { ...r.config.access, a: { allow: [...SPEC_PROJECTS_PACKAGE, 'skills:read'] } };
+    expect((await r.list()).projects.map((p) => p.id)).toEqual(['c', 'a', 'b', 'd']);
   });
 
-  it('[ac:m64-edge-duplicate-id] a duplicate `id` in the config file gives one entry of the list, at its first position', async () => {
-    const r = rig({ composition: [record('a'), record('b')], specProjects: ['a', 'b', 'a', 'b', 'a'] });
+  it('[entity:code-spec-project-row] 7.3-01: an entry with part of the package (only `releases:read`) is not a row — its target is a candidate, so the card shows it unchecked', async () => {
+    const r = rig({
+      composition: [record('code', 'codebase'), record('part'), record('full'), record('denied')],
+      access: {
+        part: { allow: ['releases:read'] },
+        full: { allow: [...SPEC_PROJECTS_PACKAGE] },
+        // The package less `deny` is not the whole package either.
+        denied: { allow: [...SPEC_PROJECTS_PACKAGE], deny: ['patches:write'] },
+      },
+    });
     const data = await r.list();
-    expect(data.projects.map((p) => p.id)).toEqual(['a', 'b']);
-    expect(data.projects.filter((p) => p.id === 'a')).toHaveLength(1);
+    expect(data.projects.map((p) => p.id)).toEqual(['full']);
+    expect(data.candidates.map((c) => c.id)).toEqual(['part', 'denied']);
   });
 
-  it('[ac:m64-edge-current-id] the current project\'s `id` written in the file does not reach the list of specification projects (nor the candidates)', async () => {
+  it('[entity:code-spec-project-row] 7.3-06: a relation with only a `"*"` entry holding the package gives an empty list; every `pages` project stays a candidate', async () => {
+    const r = rig({
+      composition: [record('code', 'codebase'), record('a'), record('b')],
+      access: { '*': { allow: [...SPEC_PROJECTS_PACKAGE] } },
+    });
+    const data = await r.list();
+    expect(data.projects).toEqual([]);
+    expect(data.candidates.map((c) => c.id)).toEqual(['a', 'b']);
+  });
+
+  it('[ac:m64-edge-current-id] an `access` entry keyed by the current project\'s `id` does not reach the list of specification projects (nor the candidates)', async () => {
     const r = rig({
       composition: [record('code', 'spec'), record('a')],
-      specProjects: ['code', 'a', 'code'],
+      specProjects: ['code', 'a'],
       current: 'code',
     });
     const data = await r.list();
@@ -236,7 +267,7 @@ describe('M64 — GET /api/code-spec-projects (2.1.93)', () => {
     const r = rig({ composition: [record('a')], specProjects: ['removed', 'a'] });
     const data = await r.list();
     expect(data.projects[0]).toEqual({ id: 'removed', name: null, projectType: null, status: 'not-in-workspace' });
-    expect(r.config.specProjects).toEqual(['removed', 'a']);
+    expect(Object.keys(r.config.access)).toEqual(['removed', 'a']);
   });
 
   it('[ac:m64-edge-no-releases-without-pages] an entry of a READY project whose type lacks the `pages` capability has status `no-releases`; before it is ready, its build state', async () => {
@@ -396,7 +427,7 @@ describe('M64 — GET /api/code-spec-projects/:specProject/scope (2.1.121)', () 
     ]);
     const deps: SpecProjectReadsDeps = {
       currentProjectId: 'code',
-      readSpecProjects: () => ['spec', 'sleepy'],
+      readAccess: () => connectedTo('spec', 'sleepy'),
       workspaceProjects: () => [{ id: 'code', projectType: 'codebase' }, { id: 'spec' }, { id: 'sleepy' }],
       states: () => states,
       readyName: (id) => (id === 'spec' ? 'Spec' : null),
@@ -409,7 +440,7 @@ describe('M64 — GET /api/code-spec-projects/:specProject/scope (2.1.121)', () 
       '/api/code-spec-projects',
       codeSpecProjectsRouter({
         currentProjectId: 'code',
-        readSpecProjects: deps.readSpecProjects,
+        readAccess: deps.readAccess,
         workspaceProjects: deps.workspaceProjects,
         states: deps.states,
         readyName: deps.readyName,
@@ -443,11 +474,12 @@ describe('M64 — GET /api/code-spec-projects/:specProject/scope (2.1.121)', () 
     expect((await request(scopeApp()).get('/api/code-spec-projects/spec/scope?from=null&to=v1')).status).toBe(200);
   });
 
-  it('[entity:get-api-code-spec-projects-scope] refusals in the layer\'s envelope: not declared 404, unavailable 409 with the status, half window and `current` 400', async () => {
+  it('[entity:get-api-code-spec-projects-scope] [criterion:7.3-07] refusals in the layer\'s envelope: no releases:read 403 ACCESS_DENIED, unavailable 409 with the status, half window and `current` 400', async () => {
     const app = scopeApp();
-    const notDeclared = await request(app).get('/api/code-spec-projects/other/scope');
-    expect(notDeclared.status).toBe(404);
-    expect(notDeclared.body.error.code).toBe('SPEC_PROJECT_NOT_DECLARED');
+    const denied = await request(app).get('/api/code-spec-projects/other/scope');
+    expect(denied.status).toBe(403);
+    expect(denied.body.error.code).toBe('ACCESS_DENIED');
+    expect(denied.body.error.hint).toContain('#spec-projects');
     const unavailable = await request(app).get('/api/code-spec-projects/sleepy/scope');
     expect(unavailable.status).toBe(409);
     expect(unavailable.body.error.code).toBe('SPEC_PROJECT_UNAVAILABLE');
@@ -468,27 +500,17 @@ describe('M57 L20 — the capability set handed to M64 (2.1.93, `y7od19e7`)', ()
     const types = hostProjectTypeRegistry();
     // 2.1.121: `briefs` moved from Specification (M58) to Codebase (M61).
     // 2.1.176 (M10 `sr593wes`): + `plans`.
-    // 2.1.193: Spec carries no `workflow-dispatch` (M55 `ac-watek-chat-najwyzszego-poziomu-projek`).
-    expect([...types.capabilitiesOfCopy(undefined)!].sort()).toEqual([
-      'entities',
-      'multi-root',
-      'pages',
-      'plans',
-    ]);
-    expect([...types.capabilitiesOfCopy('spec')!].sort()).toEqual([
-      'entities',
-      'multi-root',
-      'pages',
-      'plans',
-    ]);
-    // 2.1.103 (M61 `ed29txvc`): `code-write` (M65) next to `code-root`.
-    expect([...types.capabilitiesOfCopy('codebase')!]).toEqual([
-      'code-root',
-      'code-write',
-      'briefs',
-      'multi-root',
-      'workflow-dispatch',
-    ]);
+    // 2.2.8 (M57 `rdztxzb8`): the Capability Model is the type's subjects and
+    // switches plus every subject in every type; `workflow-dispatch` is gone.
+    const everyType = hostCapabilityRegistry().subjects.inEveryType();
+    expect([...types.capabilitiesOfCopy(undefined)!].sort()).toEqual(
+      ['entities', 'multi-root', 'pages', 'patches', 'plans', ...everyType].sort(),
+    );
+    expect([...types.capabilitiesOfCopy('spec')!].sort()).toEqual(
+      ['entities', 'multi-root', 'pages', 'patches', 'plans', ...everyType].sort(),
+    );
+    // 2.2.8: `code-root` → `sources`; `code-write` gone — brief implementation is `sources` + `commands` + `briefs`.
+    expect([...types.capabilitiesOfCopy('codebase')!]).toEqual(['sources', 'briefs', 'commands', 'multi-root', ...everyType]);
     expect(types.capabilitiesOfCopy('skill')!.has('briefs')).toBe(false);
     expect(types.capabilitiesOfCopy('not-a-type')).toBeNull();
   });

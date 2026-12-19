@@ -13,7 +13,7 @@ import type { PluginActivationState } from '../../shared/plugin-host/types.js';
 import type { ContextTypeShellRow } from '../../shared/context-type-shell.js';
 import type { ElementsMenuEntry } from '../../shared/elements-menu.js';
 import type { ProjectCommand } from '../../shared/project-commands.js';
-import type { AppConfigResponse } from '../../shared/app-config.js';
+import type { AppConfigAccessEntry, AppConfigResponse } from '../../shared/app-config.js';
 import type { PluginMigrationInfo } from '../../shared/plugin-host/host-api.js';
 import type { FrontendManifestResponse } from '../../shared/plugin-host/frontend-manifest.js';
 import type {
@@ -179,8 +179,9 @@ export interface ConfigResponse {
    */
   capabilities?: string[];
   /**
-   * 2.1.88 (M52 `1osy2o5r`): the values of the project's context-type registry, in
-   * registry order — the options of the `Context types` multiselect. Derived.
+   * 2.1.88: the values of the project's context-type registry, in registry
+   * order. Derived. 2.2.8 (M52 `qtq9iusb`): the options of the `Attach in`
+   * multiselect of a ticked row of "Used skill projects".
    */
   contextTypes?: string[];
   /**
@@ -206,25 +207,18 @@ export interface ConfigResponse {
   /**
    * 2.1.9 (M52): `skill.*` as the file holds it (absent keys stay absent — the
    * settings elements carry the defaults as their baselines). 2.1.77 (M52
-   * `wqvq1esb`): `name`, `description`, `entry` and `contextTypes` exist only in
-   * a project whose type has `skill-exposure` — elsewhere GET leaves them out.
+   * `wqvq1esb`): `name`, `description` and `entry` exist only in a project
+   * whose type has `skill-exposure` — elsewhere GET leaves them out. 2.2.8
+   * (file v6): no `contextTypes`, no `uses` — the used skill projects are the
+   * `access` entries with `skills:read`, the attachment their map.
    */
   skill?: {
     name?: string | null;
     description?: string | null;
     entry?: string | null;
-    contextTypes?: string[];
-    uses?: string[];
   };
-  /**
-   * 2.1.93 (M64 `55smxc9f`): `code.specProjects` as the file holds it (order,
-   * duplicates and the current project's id included), default `[]`. Present
-   * only in a project with the `code-root` capability — elsewhere GET leaves
-   * the key out.
-   */
-  code?: {
-    specProjects: string[];
-  };
+  // 2.2.8 (file v6, M64 `88s95dfu`): no `code.specProjects` — the spec projects
+  // of a code project are the `access` entries holding the `#spec-projects` package.
   /**
    * 2.1.117 (M68 `v38b9gxj`): the project's command registry as the file holds
    * it (file order), default `[]`. Hand-edited only — the `#commands` card
@@ -286,7 +280,13 @@ export interface ConfigResponse {
     };
   };
   // 2.1.158 (M28, dto `app-config-response`): no `git` — git sync has no settings.
-  /** M01: config schema version (0.1.96 bumped to 4 — pagesDir → roots[]). */
+  /**
+   * 2.2.8 (M77 `m5rt1n64`, dto `app-config-response`): the access relation —
+   * target id (or `"*"`) → entry, in append order; `{}` when empty. In every
+   * project type. An entry for a project outside the workspace is kept as stored.
+   */
+  access: AppConfigResponse['access'];
+  /** M01: config schema version (0.1.96 bumped to 4 — pagesDir → roots[]; 2.2.8: 6). */
   $schemaVersion: number;
   /** 0.2.113: the running app's version (About card). */
   appVersion?: string;
@@ -330,21 +330,20 @@ export interface ConfigPatch {
   /**
    * 2.1.77 (M52 L17): the `skill.*` keys — written by the Skill / Writing Style
    * onboarding steps in the final write; skipped server-side without `skill-exposure`.
+   * 2.2.8 (file v6): no `contextTypes`, no `uses` — connections are `access` entries.
    */
   skill?: {
     name?: string | null;
     description?: string | null;
     entry?: string | null;
-    contextTypes?: string[];
-    uses?: string[];
   };
   /**
-   * 2.1.93 (M64 `55smxc9f`): `code.specProjects` replaces the stored list whole;
-   * skipped server-side without `code-root`.
+   * 2.2.8 (M77 `m5rt1n64`, M26 `hozcm4w5`): entries of the access relation,
+   * merged per target — a target's `allow` / `deny` array replaces the stored
+   * one whole, `null` deletes the entry, a new target is appended at the end,
+   * and targets the body does not name stay untouched.
    */
-  code?: {
-    specProjects?: string[];
-  };
+  access?: Record<string, ConfigPatchAccessEntry | null>;
   entities?: string[];
   /**
    * 2.1.50 (M13): replaces the whole layout (last save wins); a broken rule is a
@@ -361,6 +360,16 @@ export interface ConfigPatch {
   };
   // 2.1.158 (M28, dto `patch-config-request`): no `git` — git sync has no
   // settings; the server drops a legacy `git` from a body without an error.
+}
+
+/**
+ * One target of `ConfigPatch.access` — the fields named replace the stored ones:
+ * a list or `"*"` whole; an attachment map merges per cell (JSON Merge Patch),
+ * where a cell set to `null` is deleted.
+ */
+export interface ConfigPatchAccessEntry {
+  allow?: AppConfigAccessEntry['allow'] | Record<string, string[] | '*' | null>;
+  deny?: string[];
 }
 
 export interface RenameRootRequest {

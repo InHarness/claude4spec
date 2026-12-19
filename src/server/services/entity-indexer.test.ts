@@ -23,7 +23,7 @@ import { jsonAdapter } from '../fs/record-adapters.js';
 let db: Database.Database;
 let warn: ReturnType<typeof vi.spyOn>;
 
-type Mod = { type: string; table: string; auxTables?: string[] };
+type Mod = { type: string; table: string; auxTables?: string[]; dependsOn?: string[] };
 
 /** Host double: `available` is the whole pool, `active` the config.entities subset. */
 function hostWith(available: Mod[], activeTypes?: string[]): PluginHost {
@@ -345,6 +345,170 @@ describe('indexAll — the tag registry and its assignments', () => {
   });
 });
 
+/**
+ * W13-04 (criterion 13.3-01, M29 `m29idx001` / `kqrmcy8f`) — the full rebuild is
+ * ONE transaction that projects `tags.json` before any entity file, then the
+ * types in the topological order of their declared `dependsOn`: `design-system`
+ * before `ui-view`, `endpoint` only after every `dto`. The host double lists the
+ * modules in the WRONG order on purpose, so only the declarations can put them right.
+ */
+describe('indexAll — rebuild order', () => {
+  let log: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    db.exec(`
+      CREATE TABLE dto (slug TEXT PRIMARY KEY);
+      CREATE TABLE design_system (slug TEXT PRIMARY KEY);
+      CREATE TABLE ui_view (slug TEXT PRIMARY KEY);
+    `);
+  });
+  afterEach(() => log.mockRestore());
+
+  const FILES: Record<string, string[]> = {
+    endpoint: ['e-1', 'e-2'],
+    'ui-view': ['v-1'],
+    dto: ['d-1', 'd-2', 'd-3'],
+    'design-system': ['ds-1'],
+    diagram: ['g-1'],
+  };
+
+  function orderRig() {
+    const steps: Array<{ step: string; inTransaction: boolean }> = [];
+    const base = hostWith([
+      // Declared out of order: referring types first.
+      { type: 'endpoint', table: 'endpoint', dependsOn: ['dto'] },
+      { type: 'ui-view', table: 'ui_view', dependsOn: ['design-system'] },
+      { type: 'diagram', table: 'diagram' },
+      { type: 'dto', table: 'dto' },
+      { type: 'design-system', table: 'design_system' },
+    ]);
+    const host = {
+      ...base,
+      restore: (type: string, snap: { slug: string }) => {
+        steps.push({ step: `${type}/${snap.slug}`, inTransaction: db.inTransaction });
+        return { op: 'created', entity: {} };
+      },
+    } as unknown as PluginHost;
+    const { indexer } = makeIndexer(host, {
+      listType: (type: string) => FILES[type] ?? [],
+      read: (_type: string, slug: string) => ({ slug }) as never,
+      readTags: () => {
+        steps.push({ step: 'tags.json', inTransaction: db.inTransaction });
+        return [{ slug: 'auth', name: 'Auth', color: null, description: null }];
+      },
+      tagsFileExists: () => true,
+    } as Partial<EntityStore>);
+    return { indexer, steps };
+  }
+
+  it('[section:kqrmcy8f] indexes tags.json first, design-system before ui-view, endpoint after every dto — in one transaction', async () => {
+    const { indexer, steps } = orderRig();
+    await indexer.indexAll();
+
+    const order = steps.map((s) => s.step);
+    // Every file was indexed exactly once, plus the tag registry.
+    expect(order).toHaveLength(1 + Object.values(FILES).flat().length);
+    // tags.json before any entity file.
+    expect(order[0]).toBe('tags.json');
+    const at = (step: string) => order.indexOf(step);
+    const lastOf = (type: string) => Math.max(...FILES[type]!.map((s) => at(`${type}/${s}`)));
+    const firstOf = (type: string) => Math.min(...FILES[type]!.map((s) => at(`${type}/${s}`)));
+    // design-system before ui-view.
+    expect(lastOf('design-system')).toBeLessThan(firstOf('ui-view'));
+    // endpoint only after every dto.
+    expect(lastOf('dto')).toBeLessThan(firstOf('endpoint'));
+    // The whole projection — tags and every entity — ran inside the rebuild's transaction.
+    expect(steps.every((s) => s.inTransaction)).toBe(true);
+  });
+
+  it('[section:m29idx001] the order follows the declarations, not the type names', async () => {
+    // The type-name tiebreak alone would put `dto` first. A (deliberately
+    // inverted) declaration puts it last — proof that the order comes from
+    // `dependsOn` and no type literal is hardcoded.
+    const steps: string[] = [];
+    const host = {
+      ...hostWith([
+        { type: 'dto', table: 'dto', dependsOn: ['endpoint'] },
+        { type: 'endpoint', table: 'endpoint' },
+      ]),
+      restore: (type: string, snap: { slug: string }) => {
+        steps.push(`${type}/${snap.slug}`);
+        return { op: 'created', entity: {} };
+      },
+    } as unknown as PluginHost;
+    const { indexer } = makeIndexer(host, {
+      listType: (type: string) => FILES[type] ?? [],
+      read: (_type: string, slug: string) => ({ slug }) as never,
+    } as Partial<EntityStore>);
+    await indexer.indexAll();
+
+    expect(steps).toEqual(['endpoint/e-1', 'endpoint/e-2', 'dto/d-1', 'dto/d-2', 'dto/d-3']);
+  });
+});
+
+/**
+ * W13-11 (criterion 13.3-08, M29 `m29edge1` / `kqrmcy8f`) — the full rebuild
+ * never touches the files of an inactive type: it does not list, read, rewrite,
+ * remove or export them. Reactivating the type indexes them.
+ */
+describe('indexAll — an inactive type', () => {
+  let log: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+  afterEach(() => log.mockRestore());
+
+  const MODS: Mod[] = [
+    { type: 'endpoint', table: 'endpoint' },
+    { type: 'diagram', table: 'diagram' },
+  ];
+  const FILES: Record<string, string[]> = { endpoint: ['e-1'], diagram: ['g-1', 'g-2'] };
+
+  function rig(activeTypes: string[]) {
+    const fileOps: string[] = [];
+    const restored: string[] = [];
+    const host = {
+      ...hostWith(MODS, activeTypes),
+      restore: (type: string, snap: { slug: string }) => {
+        restored.push(`${type}/${snap.slug}`);
+        return { op: 'created', entity: {} };
+      },
+    } as unknown as PluginHost;
+    const { indexer } = makeIndexer(host, {
+      listType: (type: string) => {
+        fileOps.push(`list ${type}`);
+        return FILES[type] ?? [];
+      },
+      read: (type: string, slug: string) => {
+        fileOps.push(`read ${type}/${slug}`);
+        return { slug } as never;
+      },
+      write: (type: string, slug: string) => void fileOps.push(`write ${type}/${slug}`),
+      persist: (type: string, slug: string) => void fileOps.push(`persist ${type}/${slug}`),
+      remove: (type: string, slug: string) => void fileOps.push(`remove ${type}/${slug}`),
+    } as unknown as Partial<EntityStore>);
+    return { indexer, fileOps, restored };
+  }
+
+  it('[section:m29edge1] a rebuild does not list, read, rewrite, remove or export a deactivated type’s files', async () => {
+    const { indexer, fileOps, restored } = rig(['endpoint']);
+    await indexer.indexAll();
+
+    expect(fileOps.filter((op) => op.includes('diagram'))).toEqual([]);
+    expect(fileOps.some((op) => /^(write|persist|remove) /.test(op))).toBe(false);
+    expect(restored).toEqual(['endpoint/e-1']);
+  });
+
+  it('[section:kqrmcy8f] reactivating the type indexes its files', async () => {
+    await rig(['endpoint']).indexer.indexAll();
+    const { indexer, restored } = rig(['endpoint', 'diagram']);
+    await indexer.indexAll();
+
+    expect(restored).toEqual(expect.arrayContaining(['diagram/g-1', 'diagram/g-2', 'endpoint/e-1']));
+    expect(restored).toHaveLength(3);
+  });
+});
+
 describe('handleUnlink', () => {
   const store = {
     isTagsFile: () => false,
@@ -362,9 +526,8 @@ describe('handleUnlink', () => {
     await indexer.handleUnlink('diagrams/gone.json');
 
     expect(rowCount('diagram')).toBe(0);
-    expect(ws.broadcast).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'entity:indexed', op: 'delete' }),
-    );
+    // M29 `m29idx001`: the event is `{ kind, type, slug }` — exactly that.
+    expect(ws.broadcast).toHaveBeenCalledWith({ kind: 'entity:indexed', type: 'diagram', slug: 'gone' });
   });
 
   it('does NOT broadcast a delete it could not perform', async () => {

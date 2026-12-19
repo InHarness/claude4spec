@@ -4,9 +4,10 @@ import type { CodeSpecProjectsResponse, SpecProjectScopeResponse } from '../../s
 /**
  * 2.1.93 (M64 — Code Spec Projects, L5 `t7xz36fk`) — client for
  * `GET /api/code-spec-projects` (endpoint `get-api-code-spec-projects`, operation
- * `list_code_spec_projects`): the entries of `code.specProjects` with their
- * statuses, and the candidates, in `{ data }`. Project-scoped (the current
- * project's prefix).
+ * `list_code_spec_projects`): the targets of the `access` entries holding the
+ * whole `#spec-projects` package (`releases:read` + `patches:write`), in the
+ * relation's append order, with their statuses, and the candidates, in
+ * `{ data }` (2.2.8, M64 `88s95dfu`). Project-scoped (the current project's prefix).
  *
  * 2.1.121 (M64 `d6q5w2hz`): the Spec briefs view (`spec-briefs-list`) and its
  * read of a spec project's briefs are gone — the only client read left is the

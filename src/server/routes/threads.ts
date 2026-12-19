@@ -23,7 +23,7 @@ import {
   defaultRowOf,
   newThreadRowOf,
   opensNewThread,
-  rowOperationClasses,
+  rowSelfPasses,
   rowsOfRegistry,
 } from '../services/context-types/registry.js';
 import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
@@ -50,6 +50,9 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
       // `updated_at` no longer orders it). The client paginates
       // via offset and infers "more" from `data.length === limit`. Default limit
       // applies even when the param is omitted, so the endpoint never dumps all rows.
+      // M05 (`vxt6l2bs`, `zn6f8ac3`): only top-level `agent` threads — workflow
+      // threads and their sub-threads never stand here, so every row has
+      // `kind: 'agent'`; delegated top-level agent threads stay.
       const limitRaw = Number(req.query.limit);
       const offsetRaw = Number(req.query.offset);
       const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 20;
@@ -90,6 +93,11 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
             .status(400)
             .json(restError('VALIDATION', `entry '${String(rawEntry)}' is not known; the only value is 'consultation'`));
         }
+        // 2.2.8 (M11 `c9fiknse`): the second refusal of a consultation. The first,
+        // the access evaluation of `consultations:dispatch` toward this project
+        // (`ACCESS_DENIED`), is the caller's and comes before anything reaches
+        // this route (`c4s-tools` `ask`, `admitProjectConsultation`); the missing
+        // consultation value is the target's condition, not a level of it.
         const row = consultationRowOf(rows);
         if (!row) {
           return res
@@ -296,19 +304,19 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
       // opened by a user gets its answer unchanged.
       const isConsultation = chat.isConsultationThread(thread.id);
       // 2.1.89 (M11 `6exnmup9`, MCP `c4s-tools-ask`): only a consultation whose
-      // value can plan (`Klasy operacji` ∋ `plan`) reports a plan. A value that
+      // value can plan (its `self` passes `plans:write`, 2.2.8) reports a plan. A value that
       // cannot — `codebase_chat` (2.1.151), the consultation of a Codebase project — only
       // answers: no plan line, whatever the plans directory holds.
       const threadRow = CONTEXT_TYPE_REGISTRY[thread.contextType as ChatContextType];
-      const consultationPlans = isConsultation && !!threadRow && rowOperationClasses(threadRow).has('plan');
+      const consultationPlans = isConsultation && !!threadRow && rowSelfPasses(threadRow, 'plans', 'write');
       const plansBefore = isConsultation ? snapshotPlans(consultationPlans ? deps.planService : undefined) : undefined;
       // 2.1.151 (M05 `zv1u4j7y`): the briefs directory is compared the same way — a
       // brief created or changed in a consultation turn (a codebase project's peer
       // turn, on explicit request for a code-fix) is named by a `Brief:` line.
-      // Only a value that can write briefs (`Klasy operacji` ∋ `brief`) is
+      // Only a value that can write briefs (its `self` passes `briefs:write`) is
       // snapshotted and reports one — a spec project's `ask` never does, and
       // its turns do not pay for listing the briefs.
-      const consultationBriefs = isConsultation && !!threadRow && rowOperationClasses(threadRow).has('brief');
+      const consultationBriefs = isConsultation && !!threadRow && rowSelfPasses(threadRow, 'briefs', 'write');
       const briefsBefore = consultationBriefs ? snapshotBriefs(deps.briefService) : undefined;
 
       const result = await runAgentTurn(deps, {

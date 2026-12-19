@@ -4,30 +4,33 @@
 
 /**
  * DTO `exposed-project-row` — one row of the list of projects exposed as a skill,
- * seen from the current project. The list also carries the `skill.uses`
- * attachments that do not resolve. 2.1.116: an attachment needs no confirmation
- * on the machine, so the row has no confirmation field.
+ * seen from the current project (2.2.8). The list also carries the access
+ * entries with `skills:read` whose target is unavailable. An entry needs no
+ * confirmation on the machine, so the row has no confirmation field.
  *
- *  - `ok` — the name resolves to exactly one provider;
- *  - `unavailable` — no project exposes this name (a dangling attachment);
- *  - `ambiguous` — more than one project exposes it (it then resolves to none).
+ *  - `ok` — the provider is in the workspace, ready, its type has
+ *    `skill-exposure`, and it exposes a skill with a name and a description;
+ *  - `unavailable` — in every other case.
  */
-export type ExposedProjectStatus = 'ok' | 'unavailable' | 'ambiguous';
+export type ExposedProjectStatus = 'ok' | 'unavailable';
 
 export interface ExposedProjectRow {
-  /** The provider's `skill.name` — the attachment's address; for a dangling one, the name written in `skill.uses`. */
-  name: string;
-  /** The provider's `skill.description`; absent on a dangling attachment. */
-  description?: string;
-  /** The provider's project id; absent on a dangling or ambiguous attachment. */
-  projectId?: string;
   /**
-   * 2.1.86: the slug of the provider's project type, from the type copy in the
-   * workspace record — what the UI groups the row by. Present exactly when
-   * `status` is `ok`, like `projectId`.
+   * The provider's `skill.name` — the skill's name in the registry and on the
+   * listing; on an unavailable entry, the target id of the access entry.
+   */
+  name: string;
+  /** The provider's `skill.description`; absent on an unavailable entry. */
+  description?: string;
+  /** The provider's project id — the key of the access entry. */
+  projectId: string;
+  /**
+   * The slug of the provider's project type, from the type copy in the
+   * workspace record — what the UI groups the row by. Absent on an
+   * unavailable entry.
    */
   projectType?: string;
-  /** Whether the current project has this name in `skill.uses`. */
+  /** Whether the `allow` of the current project's access entry toward the provider has `skills:read`. */
   uses: boolean;
   status: ExposedProjectStatus;
 }

@@ -35,6 +35,7 @@ import {
   columnOf,
   isKeyed,
   payloadFieldsOf,
+  quoteIdent as q,
   type AxisSpec,
   type CollectionNode,
   type FieldNode,
@@ -113,9 +114,9 @@ function requireParent(
   slug: string,
   columns: readonly string[],
 ): Record<string, unknown> {
-  const selection = columns.length ? columns.join(', ') : '1 AS present';
+  const selection = columns.length ? columns.map(q).join(', ') : '1 AS present';
   const row = deps.db
-    .prepare(`SELECT ${selection} FROM ${mainTableOf(module)} WHERE slug = ?`)
+    .prepare(`SELECT ${selection} FROM ${q(mainTableOf(module))} WHERE "slug" = ?`)
     .get(slug) as Record<string, unknown> | undefined;
   if (!row) throw entityNotFound(module.type, slug, deps.reader.listSlugs(module.type));
   return row;
@@ -234,8 +235,8 @@ export function collectionWindow(
   try {
     rows = deps.db
       .prepare(
-        `SELECT ${columns.join(', ')} FROM ${table} WHERE ${binding} = ? AND ` +
-          axisColumns.map((c) => `${c} BETWEEN ? AND ?`).join(' AND '),
+        `SELECT ${columns.map(q).join(', ')} FROM ${q(table)} WHERE ${q(binding)} = ? AND ` +
+          axisColumns.map((c) => `${q(c)} BETWEEN ? AND ?`).join(' AND '),
       )
       .all(input.slug, ...bounds.flatMap((b) => [b.from, b.to])) as Array<Record<string, unknown>>;
   } catch (err) {

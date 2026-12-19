@@ -140,8 +140,9 @@ export interface FieldFlags {
    */
   contentOperation?: string;
   /**
-   * Projection column name. Defaults to `snakeCase(fieldName)`; declared only
-   * where a type's payload name and its historical column name diverge.
+   * Projection column name. Defaults to `sqlIdentifierOf(fieldName)` — the M29
+   * identifier rule; declared only where a type's payload name and its
+   * historical column name diverge.
    */
   column?: string;
   /**
@@ -480,7 +481,7 @@ export interface CollectionNode extends FieldFlags {
   axes?: readonly [AxisSpec, AxisSpec];
   /**
    * Projection table name for a collection that gets one. Defaults to
-   * `${parentTable}_${snakeCase(field)}`; declared where history says otherwise
+   * `derivedTableNameOf(parentTable, field)`; declared where history says otherwise
    * (`endpoint.linked_dtos` → `endpoint_dto`, not `endpoint_linked_dtos`).
    */
   projectionTable?: string;
@@ -607,18 +608,101 @@ export interface DefaultPredicate {
 /** Maximum nesting the projection generator will walk. Exceeding it is a registration error. */
 export const MAX_PROJECTION_DEPTH = 4;
 
-/** Payload-name → column-name. `designSystemSlug` → `design_system_slug`. */
+/**
+ * Letters that carry no combining mark to strip — NFD leaves them whole, so the
+ * transliteration step needs them spelled out (M29 "Identyfikatory tabel i
+ * kolumn", step 2). `ł` is the Polish one; the rest are the other common Latin
+ * letters with the same property. Capitals map to capitals: lowercasing is the
+ * NEXT step, not this one.
+ */
+const UNDECOMPOSABLE_LETTERS: Readonly<Record<string, string>> = {
+  ł: 'l',
+  Ł: 'L',
+  đ: 'd',
+  Đ: 'D',
+  ø: 'o',
+  Ø: 'O',
+  æ: 'ae',
+  Æ: 'AE',
+  œ: 'oe',
+  Œ: 'OE',
+  ß: 'ss',
+  þ: 'th',
+  Þ: 'TH',
+  ð: 'd',
+  Ð: 'D',
+  ı: 'i',
+};
+
+/**
+ * THE identifier rule: a logical-schema name → the SQLite identifier the
+ * generator derives from it (M29 "Identyfikatory tabel i kolumn").
+ *
+ * Six steps, in this order and no other:
+ *   1. a camelCase boundary becomes `_` (`opisTresci` → `opis_Tresci`; an
+ *      acronym run ends before its last capital: `HTTPStatus` → `HTTP_Status`);
+ *   2. ASCII transliteration — diacritics are dropped (`ą ć ę ń ó ś ź ż` and
+ *      their capitals decompose), letters that do not decompose (`ł`, `Ł`, …)
+ *      are mapped explicitly;
+ *   3. lowercase;
+ *   4. every character outside `[a-z0-9_]` becomes `_`;
+ *   5. runs of `_` collapse to one, and a leading/trailing `_` is trimmed;
+ *   6. an empty or digit-leading result is prefixed with `f_`.
+ *
+ * Total and deterministic: every string yields a legal, non-empty snake_case
+ * identifier, and the same name always yields the same one. It does NOT make the
+ * identifier collision-free (`a_b` and `aB` meet) and it does not avoid SQL
+ * keywords — the generator QUOTES every identifier (`quoteIdent`), so `order`
+ * is a legal column as it stands.
+ */
+export function sqlIdentifierOf(name: string): string {
+  const split = name
+    .replace(/([\p{Ll}\p{Nd}])(\p{Lu})/gu, '$1_$2')
+    .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, '$1_$2');
+  const ascii = split
+    .normalize('NFD')
+    .replace(/\p{M}+/gu, '')
+    .replace(/[\u0080-\uffff]/g, (ch) => UNDECOMPOSABLE_LETTERS[ch] ?? ch);
+  const id = ascii
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '');
+  return id === '' || /^[0-9]/.test(id) ? `f_${id}` : id;
+}
+
+/**
+ * Payload-name → column-name. `designSystemSlug` → `design_system_slug`.
+ *
+ * Kept under its historical name for its many call sites; it IS the identifier
+ * rule, not an approximation of it.
+ */
 export function snakeCase(name: string): string {
-  return name
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-    .replace(/-/g, '_')
-    .toLowerCase();
+  return sqlIdentifierOf(name);
+}
+
+/**
+ * The name of a keyed collection's derived table: the parent's table joined to
+ * the field's identifier. `sqlite_` is the engine's reserved prefix, so a name
+ * that would start with it gets `f_` (M29 "Słowa zarezerwowane").
+ */
+export function derivedTableNameOf(mainTable: string, field: string): string {
+  const table = `${mainTable}_${sqlIdentifierOf(field)}`;
+  return table.startsWith('sqlite_') ? `f_${table}` : table;
+}
+
+/**
+ * A SQLite identifier, quoted. Every generated statement — DDL and index
+ * queries alike — goes through this, which is what lets a keyword (`order`,
+ * `group`, `index`) be a column without renaming it.
+ */
+export function quoteIdent(identifier: string): string {
+  return `"${identifier.replace(/"/g, '""')}"`;
 }
 
 /** The projection column a field lands in. */
 export function columnOf(name: string, node: FieldNode): string {
-  return node.column ?? snakeCase(name);
+  return node.column ?? sqlIdentifierOf(name);
 }
 
 /**

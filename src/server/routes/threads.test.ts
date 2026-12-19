@@ -15,6 +15,10 @@ import { CONTEXT_TYPE_ROWS, defaultContextType } from '../services/context-types
 import { normalizeResumePathScope, resolveAgentExecutionScope } from '../services/agent-execution-scope.js';
 import { reasoningToArchitectureConfig } from './reasoning.js';
 import { errorHandler } from './errors.js';
+import type { AccessConfig } from '../config.js';
+import { projectCapabilitySet } from '../project-types/capabilities.js';
+import type { ProjectAddressingDeps } from '../workspace/project-addressing.js';
+import type { ProjectRecord } from '../workspace/types.js';
 
 // 0.1.107: threads.ts's `POST /:id/ask` now branches on model adaptivity (mirrors
 // the client's `thinkingToConfig`) instead of only setting `claude_effort`.
@@ -32,6 +36,14 @@ const runAgentTurnMock = vi.hoisted(() =>
 vi.mock('./agent-turn.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./agent-turn.js')>();
   return { ...actual, runAgentTurn: runAgentTurnMock };
+});
+// 2.2.8 (criterion 5.6-05): the consultation engine, real by default; one describe
+// points it at the peer's create-thread route under test.
+const runAgentMock = vi.hoisted(() => vi.fn());
+vi.mock('../../core/agent/run-agent.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../core/agent/run-agent.js')>();
+  runAgentMock.mockImplementation(actual.runAgent);
+  return { ...actual, runAgent: runAgentMock };
 });
 
 function makeThread(overrides: Partial<ChatThreadMeta> = {}): ChatThreadMeta {
@@ -489,7 +501,7 @@ describe('POST /:id/ask — server-side reasoning resolution (0.1.107)', () => {
     it('[goal:codebase-type] a Codebase session resumes: the guard resolves the scope with the project capabilities (sources root on the deny-list)', async () => {
       // 2.1.169 (M02 `l13model0`): the code root is a `config.roots[]` entry with `kind: sources`.
       writeConfig({ projectType: 'codebase', roots: [{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }] });
-      const codebase = new Set(['code-root']);
+      const codebase = new Set(['sources']);
       const recorded = resolveAgentExecutionScope({ cwd: dir, roots: [], capabilities: codebase });
       expect(recorded.disallowedPaths).toContain(path.resolve(dir));
       initialArchitectureConfigSnapshot = snapshotWith({
@@ -1485,21 +1497,16 @@ describe('GET /threads — list state of a row (M05 `cux4nyp4`)', () => {
     expect((await listRow(other.id)).awaitingInput).toBe(false);
   });
 
-  it('[entity:chat-thread-meta] a workflow thread has isLive and awaitingInput false, planMode false, planPosture and planPath null', async () => {
+  it('[entity:chat-thread-meta] [section:vxt6l2bs] a workflow thread has no row, even when settled; every row has kind agent', async () => {
     const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
-    live.add(wf.id);
-    awaiting.add(wf.id);
+    const conversation = chat.createThread('conversation');
+    chat.markThreadSettled(wf.id);
 
-    const row = await listRow(wf.id);
-    expect(row).toMatchObject({
-      kind: 'workflow',
-      isLive: false,
-      awaitingInput: false,
-      planMode: false,
-      planPosture: null,
-      planPath: null,
-      messageCount: 0,
-    });
+    const res = await request(app()).get('/threads?limit=100');
+    expect(res.status).toBe(200);
+    const rows = res.body.data as ChatThreadMeta[];
+    expect(rows.map((r) => r.id)).toEqual([conversation.id]);
+    for (const r of rows) expect(r.kind).toBe('agent');
   });
 
   it('[ac:ac-wiersz-get-api-threads-watku-z-przypi] a thread with an attached plan has the plan file path in planPath; the row carries planMode, planPosture and usage', async () => {
@@ -1713,21 +1720,17 @@ describe('GET /threads — list state of a row (M05 `cux4nyp4`)', () => {
   it('[ac:ac-wiersz-get-api-threads-watku-briefu-n] the row of a brief thread carries the briefPath of its brief', async () => {
     const brief = chat.createThread('brief', { contextType: 'codebase_chat', briefPath: '2-1-158-to-2-1-161.md' });
     const bare = chat.createThread('bare');
-    const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
 
     expect((await listRow(brief.id)).briefPath).toBe('2-1-158-to-2-1-161.md');
     expect((await listRow(bare.id)).briefPath).toBeNull();
-    expect((await listRow(wf.id)).briefPath).toBeNull();
   });
 
   it('[ac:ac-wiersz-get-api-threads-watku-patcha-n] the row of a patch thread carries the patchPath of its patch', async () => {
     const patch = chat.createThread('patch', { contextType: 'patch', patchPath: 'drift/listed-at.md' });
     const bare = chat.createThread('bare');
-    const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
 
     expect((await listRow(patch.id)).patchPath).toBe('drift/listed-at.md');
     expect((await listRow(bare.id)).patchPath).toBeNull();
-    expect((await listRow(wf.id)).patchPath).toBeNull();
   });
 });
 
@@ -1817,5 +1820,114 @@ describe('PATCH /threads/:id — briefPath: null clears a malformed brief pin (2
     const res = await request(app()).patch('/threads/ghost').send({ briefPath: null });
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe('NOT_FOUND');
+  });
+});
+
+/**
+ * 2.2.8 — criterion 5.6-05 (M11 `m11askdsc`, `m11krit0`; M77 `tz2eshcu`,
+ * `q7663nq1`, `3wkpfj2n`): consulting a project excluded by a `deny` entry for
+ * `consultations:dispatch` ends with ACCESS_DENIED, and the peer's
+ * create-thread route (`POST /threads` with `entry: "consultation"`) founds no
+ * thread. The relation is the caller's own (the peer has no entry and does not
+ * know who may consult it), so the refusal comes before the route: the caller's
+ * `ask` is driven through the real admission, its engine pointed at this route.
+ */
+describe('POST /threads (entry: consultation) — a peer excluded by a deny entry founds no thread (2.2.8)', () => {
+  let db: Database.Database;
+  let chat: ChatService;
+  let dir: string;
+
+  const peerApp = (contextTypes?: readonly string[]) => {
+    const deps = {
+      chatService: chat,
+      agentCredentialService: { getDecrypted: () => null },
+      activeAdapters: new Map(),
+      cwd: dir,
+      roots: [],
+      ...(contextTypes ? { contextTypes } : {}),
+    } as unknown as AgentTurnDeps;
+    return express().use(express.json()).use('/threads', threadsRouter(deps));
+  };
+  const rows = () => db.prepare('SELECT id, consultation FROM chat_thread').all() as Array<{ id: string; consultation: number }>;
+
+  const record = (id: string): ProjectRecord => ({ id, cwd: `/projects/${id}`, projectType: 'spec' });
+  const capabilitiesOfCopy = () => projectCapabilitySet(['pages', 'entities']);
+  /** The caller A in the peer's workspace; `consultations:dispatch` toward others is `open`. */
+  const callerDeps = (access?: AccessConfig): ProjectAddressingDeps => ({
+    currentProjectId: 'A',
+    currentCapabilities: capabilitiesOfCopy(),
+    currentOthers: { 'consultations:dispatch': 'open' },
+    readAccess: () => access,
+    workspaceProjects: () => [record('A'), record('peer')],
+    capabilitiesOfCopy,
+  });
+
+  /** The caller's `ask` (MCP tool, wired as the turn wires it), its engine posting to the peer's route. */
+  async function ask(
+    contextTypes: readonly string[] | undefined,
+    access?: AccessConfig,
+  ): Promise<Record<string, unknown>> {
+    const app = peerApp(contextTypes);
+    runAgentMock.mockImplementation(async () => {
+      const res = await request(app).post('/threads').send({ entry: 'consultation' });
+      if (res.status !== 201) {
+        const { AgentError } = await import('../../core/agent/run-agent.js');
+        throw new AgentError(res.body.error.code, res.body.error.message);
+      }
+      return { threadId: res.body.data.id, answer: 'ok' };
+    });
+    const { createCrossProjectReader } = await import('../workspace/project-addressing.js');
+    const { buildC4sToolsServer } = await import('../mcp/c4s-tools.js');
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+    const reader = createCrossProjectReader(callerDeps(access));
+    const { server } = buildC4sToolsServer('ws', {
+      admitConsultation: (project, outsideWorkspace) => reader.admitConsultation(project, undefined, { outsideWorkspace }),
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const res = await client.callTool({ name: 'ask', arguments: { message: 'q', project: 'peer' } });
+    return JSON.parse((res.content as Array<{ text: string }>)[0]!.text) as Record<string, unknown>;
+  }
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-threads-deny-'));
+    db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db);
+    chat = new ChatService(db);
+    runAgentMock.mockClear();
+  });
+  afterEach(async () => {
+    const actual = await vi.importActual<typeof import('../../core/agent/run-agent.js')>('../../core/agent/run-agent.js');
+    runAgentMock.mockImplementation(actual.runAgent);
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('[section:m11krit0] [section:q7663nq1] [section:3wkpfj2n] a deny entry → ACCESS_DENIED (level 2), the route is never reached and no thread is founded', async () => {
+    const body = await ask(undefined, { peer: { deny: ['consultations:dispatch'] } });
+    expect(body.code).toBe('ACCESS_DENIED');
+    expect(body.details).toMatchObject({ level: 2, cell: 'consultations:dispatch', target: 'peer' });
+    expect(runAgentMock).not.toHaveBeenCalled();
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('[section:tz2eshcu] without the deny entry the same route founds the consultation thread', async () => {
+    const body = await ask(undefined);
+    expect(body.code).toBeUndefined();
+    expect(rows()).toEqual([{ id: body.threadId, consultation: 1 }]);
+  });
+
+  it('[section:3wkpfj2n] toward a peer without a consultation value the deny entry still comes first: ACCESS_DENIED, not 422 PROJECT_WITHOUT_CONSULTATION', async () => {
+    const denied = await ask(['chat', 'patch'], { peer: { deny: ['consultations:dispatch'] } });
+    expect(denied.code).toBe('ACCESS_DENIED');
+    expect(runAgentMock).not.toHaveBeenCalled();
+    // Without the entry the route answers with its own refusal.
+    const refused = await ask(['chat', 'patch']);
+    expect(refused.code).toBe('PROJECT_WITHOUT_CONSULTATION');
+    expect(rows()).toHaveLength(0);
   });
 });

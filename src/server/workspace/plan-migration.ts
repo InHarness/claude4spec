@@ -244,10 +244,10 @@ export async function backfillPlansToFilesystem(params: {
         CREATE INDEX idx_chat_thread_parent_thread_id ON chat_thread(parent_thread_id) WHERE parent_thread_id IS NOT NULL;
         CREATE UNIQUE INDEX idx_chat_thread_workflow_run_path
           ON chat_thread(json_extract(workflow_run_pin, '$.runPath'));
-        -- M05 (074): the listing moment of a top-level thread, the main list's ORDER BY.
+        -- M05 (074, 079): the listing moment of a top-level agent thread, the main list's ORDER BY.
         CREATE INDEX idx_chat_thread_listed_at
           ON chat_thread(COALESCE(last_settled_at, created_at), id)
-          WHERE parent_thread_id IS NULL;
+          WHERE parent_thread_id IS NULL AND thread_kind = 'agent';
 
         DROP TABLE IF EXISTS plan_version;
         DROP TABLE IF EXISTS plan;

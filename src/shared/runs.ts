@@ -221,7 +221,11 @@ export interface RemoteRunHandoff {
 export interface RemoteRunRow {
   /** The Remote Run's runId, a ULID minted by the master. */
   runId: string;
-  /** When the Remote Run was ordered, from the registry row. */
+  /**
+   * When the Remote Run was ordered: the time encoded in `runId` (a ULID). Not
+   * the registry's `created_at` column — for a row restored from the record that
+   * column is the moment of the restoration.
+   */
   createdAt: string;
   /** The Remote Run's project, from the registry row. */
   projectId?: string;

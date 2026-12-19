@@ -151,6 +151,83 @@ describe('project without the capability `entities` (2.1.77)', () => {
     expect(full).toHaveProperty('tagsWithoutConsumer');
   });
 
+  it('M19 `wjjr1oc0`: without `entities` the summary counts only rules 7, 8, 13, 15, 16 — the entity rules are not run', async () => {
+    // b.md adds one finding of every remaining rule (13: anchor shared with
+    // a.md; 15: anchor line above a heading line in a code block; 16: the
+    // unclosed fence) and two entity findings (rule 4: a tag that does not
+    // exist; rule 17: a refused payload from the register below).
+    await pages.write('b.md', {
+      body: [
+        '<!-- anchor: abcd1234 -->',
+        '## Login again',
+        '',
+        '<tagged_list_mixed tags="nope"/>',
+        '',
+        '```md',
+        '<!-- anchor: efgh5678 -->',
+        '## In code',
+        '',
+      ].join('\n'),
+    });
+    await indexer({ entities: false }).indexPage('pages', 'a.md');
+    let registerReads = 0;
+    const upgradeRefusals = {
+      listUpgradeRefusals: () => {
+        registerReads++;
+        return [
+          {
+            type: 'endpoint',
+            slug: 'old',
+            path: 'endpoint/old.json',
+            from: 1,
+            to: 2,
+            step: { from: 1, to: 2 },
+            reason: 'refused',
+          },
+        ];
+      },
+    };
+    const core = (entities?: boolean) =>
+      createDiscoveryCore({
+        reader: new RawEntityReader(db, host),
+        db,
+        host,
+        serialization: new SerializationEngine(host),
+        roots: [pagesRoot],
+        projectDir: cwd,
+        packageVersion: 'test',
+        upgradeRefusals,
+        ...(entities === undefined ? {} : { entities }),
+      });
+
+    const report = await core(false).checkConsistency({});
+    expect(registerReads).toBe(0);
+    const counted = {
+      7: (report.unanchoredHeadings as unknown[]).length,
+      8: (report.brokenExtensionReferences as unknown[]).length,
+      13: (report.duplicateAnchors as unknown[]).length,
+      15: (report.anchorLinesInCode as unknown[]).length,
+      16: (report.unclosedCodeBlocks as unknown[]).length,
+    };
+    expect(counted).toEqual({ 7: 1, 8: 1, 13: 1, 15: 1, 16: 1 });
+    // Errors: rules 8 and 13; warnings: rules 7, 15, 16 — nothing else.
+    expect(report.summary).toEqual({ total: 5, errors: 2, warnings: 3 });
+    expect(report.brokenExtensionReferenceCounts).toEqual({ 'section_ref:unknown-anchor': 1 });
+    // A filter on an entity rule leaves the same full counts and no rows.
+    const ruled = await core(false).checkConsistency({ rule: 17 });
+    expect(ruled.summary).toEqual(report.summary);
+    expect(ruled).not.toHaveProperty('rejectedPayloads');
+
+    // Control: with the subject the same project also counts rule 1 (the
+    // unknown `endpoint` mention), rule 4 (`nope`) and rule 17 (the refusal).
+    const full = await core().checkConsistency({});
+    expect(registerReads).toBe(1);
+    expect(full.brokenReferences).toHaveLength(1);
+    expect(full.invalidTagReferences).toHaveLength(1);
+    expect(full.rejectedPayloads).toHaveLength(1);
+    expect(full.summary).toEqual({ total: 8, errors: 4, warnings: 4 });
+  });
+
   it('M19 `wjjr1oc0`, M18 `rxlzqki1`: neither `<entity_embeds>` nor `<tags>` is emitted without `entities`', () => {
     const input = {
       host,

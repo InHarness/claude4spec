@@ -10,7 +10,7 @@ import type { WorkflowDescriptionEdge, WorkflowDescriptionNode } from './descrip
 import { answerInstance, decisionContextAt, leaveNode, startWalk, type GraphWalk, type WalkDescription, type WalkStep } from './graph-walk.js';
 import { answerWaiting, checkCommandsOf, engineAnswerBlock, GATE_ANSWER_HINT, gateAnswerPort, markRunDone, type LoopStep } from './loop.js';
 import { nodeTypeEntry, type WorkflowNodeServices } from './node-types.js';
-import { durableLayer, newWorkflowRunFile } from './run-file.js';
+import { durableLayer, newWorkflowRunFile, parseWorkflowRunFile, serializeWorkflowRunFile } from './run-file.js';
 
 const agent = (prompt = 'work'): WorkflowDescriptionNode => ({ type: 'context-agent', contextType: 'chat', prompt, result: { type: 'object' } });
 const NOW = new Date('2026-12-09T12:00:00.000Z');
@@ -128,8 +128,8 @@ describe('end node and the closing (M66 st109le9)', () => {
     startWalk(w);
     const end = node(leaveNode(w, 'a', 'next', { result: { status: 'finished' } }));
     expect(end).toMatchObject({ at: 'stop', node: { type: 'end', reason: 'nothing-to-do' } });
-    markRunDone(w.file, end.at, 'nothing-to-do');
-    expect(w.file).toMatchObject({ done: true, endReason: 'nothing-to-do', cursor: null, treeSnapshot: null });
+    markRunDone(w.file, end.at, 'nothing-to-do', NOW);
+    expect(w.file).toMatchObject({ done: true, endReason: 'nothing-to-do', finishedAt: NOW.toISOString(), cursor: null, treeSnapshot: null });
     expect(w.file.nodes.stop).toEqual({ status: 'done' });
   });
 
@@ -137,8 +137,33 @@ describe('end node and the closing (M66 st109le9)', () => {
     const w = walkOf(desc('a', { a: agent() }));
     startWalk(w);
     expect(leaveNode(w, 'a', 'next', { result: { status: 'finished' } })).toEqual({ kind: 'end' });
-    markRunDone(w.file, null, null);
-    expect(w.file).toMatchObject({ done: true, endReason: null, cursor: null });
+    markRunDone(w.file, null, null, NOW);
+    expect(w.file).toMatchObject({ done: true, endReason: null, finishedAt: NOW.toISOString(), cursor: null });
+  });
+
+  it('`finishedAt` is written beside `done: true`, after `endReason`, and survives the file round trip (M66 vhzwphy5)', () => {
+    const w = walkOf(desc('a', { a: agent() }));
+    startWalk(w);
+    expect(w.file.finishedAt).toBeUndefined();
+    markRunDone(w.file, null, 'finished', NOW);
+    const text = serializeWorkflowRunFile(w.file);
+    const keys = Object.keys(JSON.parse(text) as Record<string, unknown>);
+    expect(keys.slice(-3)).toEqual(['endReason', 'done', 'finishedAt']);
+    expect(parseWorkflowRunFile(text)).toMatchObject({ done: true, endReason: 'finished', finishedAt: NOW.toISOString(), $schemaVersion: 3 });
+  });
+
+  it('a file without `finishedAt` reads fine — an unknown end, not a read error (M66 vhzwphy5)', () => {
+    const w = walkOf(desc('a', { a: agent() }));
+    const open = serializeWorkflowRunFile(w.file);
+    expect(open).not.toContain('finishedAt');
+    expect(parseWorkflowRunFile(open).finishedAt).toBeUndefined();
+    // A done file from before the field: `done: true` without `finishedAt`.
+    const old = JSON.parse(open) as Record<string, unknown>;
+    old.done = true;
+    old.endReason = 'finished';
+    const read = parseWorkflowRunFile(JSON.stringify(old));
+    expect(read).toMatchObject({ done: true, endReason: 'finished', $schemaVersion: 3 });
+    expect(read.finishedAt).toBeUndefined();
   });
 });
 

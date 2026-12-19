@@ -33,7 +33,12 @@ import { accordionCollapseToken, subtreeOf } from '../lib/sidebar-accordions.js'
 import { useMovePage } from '../hooks/usePage.js';
 import { api } from '../lib/api.js';
 import { useConfig, useElementsMenuLayout, useHasEntities, useRoots } from '../hooks/useConfig.js';
-import { hasPagesCapability } from '../lib/capabilities.js';
+import {
+  hasBriefsCapability,
+  hasEntitiesCapability,
+  hasPagesCapability,
+  hasPlansCapability,
+} from '../lib/capabilities.js';
 import { useNewPageAction } from '../hooks/useNewPage.js';
 import { usePersistedState, projectKey } from '../state/persisted.js';
 import { clientPluginHost } from '../core/plugin-host/host.js';
@@ -90,9 +95,8 @@ export function Sidebar({
   const navigate = useNavigate();
   const roots = useRoots();
   const elementsMenu = useElementsMenuLayout();
-  // 2.1.77 (M50 `0p15a2js`): the ELEMENTS section exists only with the
-  // capability `entities` — the composition is read from capabilities, never
-  // from the project type.
+  // M50 `0p15a2js`: the ELEMENTS section exists only with the subject
+  // `entities` — the composition is read by subject, never by project type.
   const hasEntities = useHasEntities();
   // 2.1.89 (L19): without `pages` there is no base root — nothing to create a
   // page in and nothing to search, so the slot carries the trees alone.
@@ -989,28 +993,31 @@ function PageRow({
 
 /**
  * `Skróty` (M50 `8h2a734u`) — a closed list of 3 links in a fixed order:
- * Plans → Briefs → Releases. A link whose capability the project lacks drops
- * out, the others keep their order (M50 `0p15a2js`): Plans needs `plans`
- * (M10 `sr593wes`), Briefs needs `briefs` (M21 `dcagtfpe`), Releases needs
- * none (M17), so the slot is never empty. No counter, no side menu.
+ * Plans → Briefs → Releases. 2.2.8 (M50 `0p15a2js`): a link whose subject
+ * the project lacks drops out, the others keep their order — read by subject,
+ * never by project type. Plans needs the subject `plans` (M10 `sr593wes`),
+ * Briefs the subject `briefs` (M21 `dcagtfpe`); Releases reads `releases`,
+ * which every project type has, so it has no gate and the slot is never empty.
+ * No counter, no side menu.
  */
 const SHORTCUT_ITEMS: ReadonlyArray<{
   to: string;
   icon: LucideIcon;
   label: string;
-  requires?: readonly string[];
+  /** The subject gate of the link; absent = always shown. */
+  present?: (subjects: readonly string[] | undefined) => boolean;
 }> = [
-  { to: '/plans', icon: ClipboardList, label: 'Plans', requires: ['plans'] },
-  { to: '/briefs', icon: FileText, label: 'Briefs', requires: ['briefs'] },
+  { to: '/plans', icon: ClipboardList, label: 'Plans', present: hasPlansCapability },
+  { to: '/briefs', icon: FileText, label: 'Briefs', present: hasBriefsCapability },
   { to: '/releases', icon: GitCommit, label: 'Releases' },
 ];
 
 /**
- * The `Skróty` links of a project with these capabilities; `capabilities`
- * absent (config not read yet) = every link.
+ * The `Skróty` links of a project with these subjects (`capabilities` of the
+ * config); absent (config not read yet) = every link.
  */
-export function shortcutItemsFor(capabilities: readonly string[] | undefined) {
-  return SHORTCUT_ITEMS.filter((item) => !capabilities || !item.requires || item.requires.every((c) => capabilities.includes(c)));
+export function shortcutItemsFor(subjects: readonly string[] | undefined) {
+  return SHORTCUT_ITEMS.filter((item) => !item.present || item.present(subjects));
 }
 
 /**
@@ -1077,37 +1084,39 @@ const OTHERS_ITEMS: ReadonlyArray<{
   to: string;
   icon: LucideIcon;
   label: string;
-  requires?: readonly string[];
+  /** The subject gate of the item; absent = no subject gate. */
+  present?: (subjects: readonly string[] | undefined) => boolean;
   /** The item leads to a workspace route (a document load, never active). */
   workspaceRoute?: boolean;
   /** Visibility condition of the module (M55): the workspace has a runner host record. */
   requiresRunnerHost?: boolean;
 }> = [
-  // 2.1.89 (L19 `Moduł wymaga`): TODOs (M08) and Links (M14) exist only with `pages`.
-  { to: '/todos', icon: StickyNote, label: 'TODOs', requires: ['pages'] },
-  // 2.1.77 (M18 `rxlzqki1`): the "Tags" item inherits M18's requirement `entities`.
-  { to: '/tags', icon: Tag, label: 'Tags', requires: ['entities'] },
-  { to: '/links', icon: Link2, label: 'Links', requires: ['pages'] },
-  // 2.1.127 (M50 `8h2a734u` / `0p15a2js`, M55): "Remote runs" — last, no
-  // capability; visible only when the workspace has a runner host record
+  // M50 `0p15a2js`: TODOs (M08) and Links (M14) exist only with the subject `pages`.
+  { to: '/todos', icon: StickyNote, label: 'TODOs', present: hasPagesCapability },
+  // M50 `0p15a2js` (M18 `rxlzqki1`): "Tags" exists only with the subject `entities`.
+  { to: '/tags', icon: Tag, label: 'Tags', present: hasEntitiesCapability },
+  { to: '/links', icon: Link2, label: 'Links', present: hasPagesCapability },
+  // 2.1.127 (M50 `8h2a734u` / `0p15a2js`, M55): "Remote runs" — last; it
+  // reads `remote-runs`, which every project type has, so no subject gate;
+  // hidden only by the module's visibility condition: visible only when the workspace has a runner host record
   // (`['runner-hosts']`). The screen is a workspace route: the project
   // document loads the workspace document at /workspace/runs.
   { to: workspaceRunsHref(), icon: Activity, label: 'Remote runs', workspaceRoute: true, requiresRunnerHost: true },
 ];
 
 /**
- * 2.1.77 (M50 `0p15a2js`) — the OTHERS items whose required capabilities the
- * project has; an item the project lacks drops out, the others keep their order
- * (the route list of OTHERS items is this same list). Read from capabilities,
- * never from the project type. `capabilities` absent (config not read yet, or
- * an older server) = every item the capabilities gate.
+ * 2.2.8 (M50 `0p15a2js`) — the OTHERS items whose subject the project has; an
+ * item whose subject the project lacks drops out, the others keep their order
+ * (the route list of OTHERS items is this same list). Read by subject, never
+ * by project type. `subjects` absent (config not read yet, or an older
+ * server) = every item a subject gates.
  *
  * 2.1.127 (M50 `8h2a734u`): a second filter — an item whose visibility
  * condition is not met drops out the same way; "Remote runs" needs a runner
  * host record of the workspace (`hasRunnerHost`, default: none).
  */
-export function othersItemsFor(capabilities: readonly string[] | undefined, hasRunnerHost = false) {
-  return OTHERS_ITEMS.filter((item) => !capabilities || !item.requires || item.requires.every((c) => capabilities.includes(c))).filter(
+export function othersItemsFor(subjects: readonly string[] | undefined, hasRunnerHost = false) {
+  return OTHERS_ITEMS.filter((item) => !item.present || item.present(subjects)).filter(
     (item) => !item.requiresRunnerHost || hasRunnerHost,
   );
 }

@@ -53,7 +53,7 @@ function promptFor(type: string, overrides: Partial<SystemPromptInput> = {}): st
     currentPageBody: null,
     contextType: 'chat',
     projectType: type,
-    ...(entry.capabilities.includes('entities') ? {} : { entities: false }),
+    ...(entry.capabilities.subjects.includes('entities') ? {} : { entities: false }),
     ...overrides,
   });
 }

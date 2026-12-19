@@ -24,7 +24,7 @@ import { useOutlineStore } from '../state/outline.js';
 import { stem } from '../lib/artifact-path.js';
 import { withFrontmatterOf } from '../lib/artifact-frontmatter.js';
 import { AppliedBadge } from './AppliedBadge.js';
-import { PlanWorkflowRunBadges, planWorkflowInput } from './workflow-runs/PlanWorkflowRunActions.js';
+import { PlanWorkflowRunBadges, planWorkflowInput, useHasPlanWorkflowRuns } from './workflow-runs/PlanWorkflowRunActions.js';
 import { useRunWorkflow } from './workflow-runs/RunWorkflowAction.js';
 import { Badge } from '../host-ui-kit/actions/Badge.js';
 import { useUnsavedEditsSource } from '../tiptap/unsavedEdits.js';
@@ -78,6 +78,8 @@ export function PlanPage({ planPath }: Props) {
   // 2.1.129 (M66 L5 `k4f5501k`): `Run workflow…` opens the engine's
   // `workflow-run-place` window with this plan as the input, any workflow.
   const { runWorkflow, opening: workflowWindowOpening } = useRunWorkflow();
+  // 2.2.8 (M66 `9n0avtp1`): gone in a project without the subject `plans`.
+  const hasPlanWorkflowRuns = useHasPlanWorkflowRuns();
   // 0.1.139: the generic artifact listing — one query shared with the brief and
   // patch panels, not a plan-specific projection.
   const threadsQuery = useArtifactThreads('plan', planPath);
@@ -472,14 +474,18 @@ export function PlanPage({ planPath }: Props) {
                               'Open a new thread with this plan attached and draft the analysis prompt',
                             onClick: () => void runWithPrompt(ANALYSE_PLAN_PROMPT),
                           },
-                          {
-                            key: 'run-workflow',
-                            label: 'Run workflow…',
-                            variant: 'secondary' as const,
-                            disabled: workflowWindowOpening,
-                            title: 'Choose a workflow to run on this plan, and where',
-                            onClick: () => void runWorkflow(planWorkflowInput(plan.path)),
-                          },
+                          ...(hasPlanWorkflowRuns
+                            ? [
+                                {
+                                  key: 'run-workflow',
+                                  label: 'Run workflow…',
+                                  variant: 'secondary' as const,
+                                  disabled: workflowWindowOpening,
+                                  title: 'Choose a workflow to run on this plan, and where',
+                                  onClick: () => void runWorkflow(planWorkflowInput(plan.path)),
+                                },
+                              ]
+                            : []),
                           {
                             key: 'run',
                             label: 'Run plan',

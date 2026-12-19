@@ -33,6 +33,7 @@
  * `write`) — a host tool without a record has no cell and is not admitted.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { operationClassOf } from '../operations/profiles.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -59,7 +60,9 @@ import { bindRegistryReactions, mountRegistryRoots, type ByteRecordMount } from 
 import { RecordStore } from '../fs/record-store.js';
 import { bytesAdapter } from '../fs/record-adapters.js';
 import type { Root, WsEvent } from '../../shared/types.js';
-import type { SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
+import type { SpecProjectReadSource, SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
+import type { AccessConfig } from '../config.js';
+import { DomainError } from '../services/tags.js';
 import { expectToolMatchesToolRecord, type WriteToolRecord } from '../../../tests/helpers/write-tool-records.js';
 import { PATCH_TOOL_RECORDS } from '../../../tests/helpers/patch-tool-records.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
@@ -593,7 +596,7 @@ describe('implementation-tools — list_commands and run_command (2.1.122, M65 1
 
     const stray = await call(client, 'run_command', { id: 'rm-rf' });
     expect(stray.isError).toBe(true);
-    expect(stray.body.code).toBe('COMMAND_NOT_FOUND');
+    expect(stray.body.code).toBe('COMMAND_NOT_AVAILABLE');
   });
 
   it.skipIf(process.platform === 'win32')(
@@ -761,16 +764,34 @@ describe('implementation-tools — create_patch (2.1.121, M23 `m23mcp01`)', () =
     }
   });
 
-  it('[ac:ac-patch-utworzony-narzedziem-create-pat] the production source writes through M64\'s gate into the spec project: an undeclared project is SPEC_PROJECT_NOT_DECLARED', async () => {
+  it('[ac:ac-patch-utworzony-narzedziem-create-pat] [section:m23mcp01] [section:3wkpfj2n] the production source writes through M64\'s gate: patches:write toward specProject first (ACCESS_DENIED), then the readiness, then the release', async () => {
     const w = world();
-    const none: SpecProjectReadsDeps = {
+    let access: AccessConfig = {};
+    const filed: unknown[] = [];
+    const gated: SpecProjectReadsDeps = {
       currentProjectId: 'code',
-      readSpecProjects: () => [],
-      workspaceProjects: () => [],
-      states: () => new Map(),
+      readAccess: () => access,
+      workspaceProjects: () => [{ id: 'app-spec' }],
+      states: () => new Map([['app-spec', 'needs-activation' as const]]),
       readyName: () => null,
-      capabilitiesOfCopy: () => null,
-      withReleasedSource: async () => ({ state: null }) as never,
+      readyReleaseCount: () => 1,
+      capabilitiesOfCopy: () => new Set(['pages']) as never,
+      withReleasedSource: async <T,>(_id: string, run: (s: SpecProjectReadSource, signal: AbortSignal) => Promise<T>) => ({
+        state: 'ready' as const,
+        value: await run(
+          {
+            release: {} as never,
+            writes: {
+              createPatch: async (input) => {
+                filed.push(input);
+                if (input.release !== '2.1.120') throw new DomainError('RELEASE_NOT_FOUND', `release '${input.release}' not found`);
+                return { path: 'p.md' };
+              },
+            },
+          },
+          new AbortController().signal,
+        ),
+      }),
     };
     const server = buildImplementationToolsServer({
       threadId: 't1',
@@ -779,15 +800,76 @@ describe('implementation-tools — create_patch (2.1.121, M23 `m23mcp01`)', () =
       projectDir: w.root,
       roots: w.roots,
       projectId: 'code',
-      sources: implementationSources({ specProjects: none }),
+      sources: implementationSources({ specProjects: gated }),
     });
     const [ct, st] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'test-client', version: '0.0.0' });
     await server.server.connect(st);
     await client.connect(ct);
-    const refused = await call(client, 'create_patch', { specProject: 'app-spec', release: '2.1.120', desc: 'x', body: 'b' });
+    const args = { specProject: 'app-spec', release: '2.1.120', desc: 'x', body: 'b' };
+    // No entry: ACCESS_DENIED before the readiness (the project is not even ready).
+    const refused = await call(client, 'create_patch', args);
     expect(refused.isError).toBe(true);
-    expect(refused.body.code).toBe('SPEC_PROJECT_NOT_DECLARED');
+    expect(refused.body.code).toBe('ACCESS_DENIED');
+    expect(refused.body.details).toMatchObject({ level: 2, cell: 'patches:write', target: 'app-spec' });
+    expect(refused.body.hint).toContain('#spec-projects');
+    // releases:read alone does not write a patch.
+    access = { 'app-spec': { allow: ['releases:read'] } };
+    expect((await call(client, 'create_patch', args)).body.code).toBe('ACCESS_DENIED');
+    // patches:write: then the readiness.
+    access = { 'app-spec': { allow: ['releases:read', 'patches:write'] } };
+    const unavailable = await call(client, 'create_patch', args);
+    expect([unavailable.body.code, unavailable.body.status]).toEqual(['SPEC_PROJECT_UNAVAILABLE', 'needs-activation']);
+    expect(filed).toEqual([]);
+  });
+
+  it('[section:m23mcp01] create_patch with patches:write toward a ready spec project files the patch; an unknown release is RELEASE_NOT_FOUND', async () => {
+    const w = world();
+    const filed: unknown[] = [];
+    const ready: SpecProjectReadsDeps = {
+      currentProjectId: 'code',
+      readAccess: () => ({ 'app-spec': { allow: ['patches:write'] } }),
+      workspaceProjects: () => [{ id: 'app-spec' }],
+      states: () => new Map([['app-spec', 'ready' as const]]),
+      readyName: () => 'App spec',
+      readyReleaseCount: () => 1,
+      capabilitiesOfCopy: () => new Set(['pages']) as never,
+      withReleasedSource: async <T,>(_id: string, run: (s: SpecProjectReadSource, signal: AbortSignal) => Promise<T>) => ({
+        state: 'ready' as const,
+        value: await run(
+          {
+            release: {} as never,
+            writes: {
+              createPatch: async (input) => {
+                if (input.release !== '2.1.120') throw new DomainError('RELEASE_NOT_FOUND', `release '${input.release}' not found`);
+                filed.push(input);
+                return { path: 'p.md' };
+              },
+            },
+          },
+          new AbortController().signal,
+        ),
+      }),
+    };
+    const server = buildImplementationToolsServer({
+      threadId: 't1',
+      pin: pinOf(BUILDER_PIN),
+      codeRoot: w.root,
+      projectDir: w.root,
+      roots: w.roots,
+      projectId: 'code',
+      sources: implementationSources({ specProjects: ready }),
+    });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.server.connect(st);
+    await client.connect(ct);
+    const ok = await call(client, 'create_patch', { specProject: 'app-spec', release: '2.1.120', desc: 'x', body: 'b' });
+    expect(ok.isError, JSON.stringify(ok.body)).toBe(false);
+    expect(ok.body).toEqual({ path: 'p.md' });
+    const missing = await call(client, 'create_patch', { specProject: 'app-spec', release: '9.9.9', desc: 'x', body: 'b' });
+    expect(missing.body.code).toBe('RELEASE_NOT_FOUND');
+    expect(filed).toHaveLength(1);
   });
 });
 
@@ -1860,19 +1942,31 @@ describe('implementation-tools — the posture of the brief_implementation type 
     };
     for (const [name, schema] of Object.entries(schemas)) {
       const op = CATALOG.require(name);
-      expect(op.opClass, name).toBe('write');
+      // 2.2.8 (brief §4.2): the cell `sources:write`.
+      expect([op.przedmiot, op.dzialanie, op.cele, op.towarzyszy], name).toEqual(['sources', 'write', [], null]);
+      expect(operationClassOf(op), name).toBe('write');
       expect(op.renderings, name).toEqual({ internal: [`${IMPLEMENTATION_TOOLS_SERVER}.${name}`] });
       expect(op.inputSchema, name).toBe(schema);
     }
-    const classes = { list_commands: 'read', run_command: 'write', get_dependencies: 'read' } as const;
-    for (const [name, cls] of Object.entries(classes)) {
+    // 2.2.8 (brief §4.2): `commands:read`, `commands:dispatch` and `sources:read`; the
+    // temporary class adapter reads `commands:dispatch` as `write`.
+    const cells = {
+      list_commands: ['commands', 'read', 'read'],
+      run_command: ['commands', 'dispatch', 'write'],
+      get_dependencies: ['sources', 'read', 'read'],
+    } as const;
+    for (const [name, [przedmiot, dzialanie, cls]] of Object.entries(cells)) {
       const op = CATALOG.require(name);
-      expect(op.opClass, name).toBe(cls);
+      expect([op.przedmiot, op.dzialanie], name).toEqual([przedmiot, dzialanie]);
+      expect(operationClassOf(op), name).toBe(cls);
       expect(op.renderings, name).toEqual({ internal: [`${IMPLEMENTATION_TOOLS_SERVER}.${name}`] });
       expect(op.channels.internal.kind, name).toBe('direct');
       for (const channel of ['cli', 'mcp', 'rest'] as const) expect(op.channels[channel].kind, `${name}.${channel}`).toBe('na');
     }
-    expect(CATALOG.require('run_command').errorCodes).toEqual(['COMMAND_NOT_FOUND']);
+    // 2.2.8 (brief §4.3): `run_command` refuses with COMMAND_NOT_AVAILABLE; the two reads have no code.
+    expect(CATALOG.require('run_command').errorCodes).toEqual(['COMMAND_NOT_AVAILABLE']);
+    expect(CATALOG.require('list_commands').errorCodes).toEqual([]);
+    expect(CATALOG.require('get_dependencies').errorCodes).toEqual([]);
     expect(Object.keys(CATALOG.require('run_command').inputSchema)).toEqual(['id']);
   });
 
@@ -1957,7 +2051,7 @@ describe('implementation-tools — the code writes go through the record store o
       { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
       { id: CODE_ROOT_ID, name: 'Code', dir: '.', kind: 'sources' },
     ];
-    const registry = new RootRegistry(userRoots, { capabilities: new Set(['code-root']) });
+    const registry = new RootRegistry(userRoots, { capabilities: new Set(['sources']) });
     const mounted = await mountRegistryRoots({ cwd: w.root, registry, userRoots, w: scoped });
     events = [];
     bindRegistryReactions(registry, mounted.sourceByRootId, new ReactionBinder(scoped, observedCtx(events)), mounted.namespaceByRootId);

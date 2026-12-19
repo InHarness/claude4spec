@@ -7,10 +7,19 @@ import type { ContextTypeShellRow } from '../../shared/context-type-shell.js';
  *
  * - The bar renders when the row's `Wątek` column names an artifact AND the
  *   thread carries it (the column's value on the thread is set).
- * - Its label comes from the artifact kind that column belongs to (M36
- *   `artifactRegistry`), e.g. kind `plan` → `Plan: …` — not from per-type strings.
+ * - Its label comes from the artifact kind that column belongs to (M36: the
+ *   subject with `artifact: yes` whose `chat_thread` column it is), e.g. kind
+ *   `plan` → `Plan: …` — not from per-type strings.
  * - `Wątek: —`, a value the shell does not know (no row in the project registry,
  *   or the registry not read yet) and a thread without the artifact → no bar.
+ *
+ * 2.2.8 (M36 `m36bind01`, the one vanish rule) — when the file the thread points
+ * at is gone (moved or deleted), the reference stays and the bar turns into the
+ * missing-artifact banner, the same for every subject (plan, brief, patch). The
+ * banner's state is the row's `Wątek` column plus the artifact's absence; a row
+ * with REQUIRED anchoring also says the thread takes no new turn until the file
+ * is back (the server refuses it, `ARTIFACT_MISSING`). Nothing is re-created at
+ * the old path.
  *
  * ASSUMPTION:chat-shell-by-row-bar-one-column: one bar, the artifact of the row's
  * `Wątek` column only — a plan attached to a thread whose row names another column
@@ -30,6 +39,8 @@ export interface ContextLink {
   column: string;
   /** The artifact's path, as the thread carries it. */
   path: string;
+  /** The row's anchoring (L15 `Wątek`): `required` blocks turns while the file is missing. */
+  anchoring: 'required' | 'optional';
 }
 
 /** The thread's value of a `chat_thread` reference column, in the client's camelCase shape. */
@@ -55,7 +66,13 @@ export function contextLinkOf(
   const row = rowOfThread(thread, rows);
   if (!thread || !row?.thread) return null;
   const path = threadColumnValue(thread, row.thread.column);
-  return path ? { kind: row.thread.artifactKind, column: row.thread.column, path } : null;
+  if (!path) return null;
+  return {
+    kind: row.thread.artifactKind,
+    column: row.thread.column,
+    path,
+    anchoring: row.thread.anchoring === 'required' ? 'required' : 'optional',
+  };
 }
 
 /** The bar's label prefix: the artifact kind's name (`plan` → `Plan`). */
@@ -64,13 +81,26 @@ export function artifactKindLabel(kind: string): string {
 }
 
 /**
+ * Does the thread accept a new turn? Not while a REQUIRED artifact is missing
+ * (M36 `m36bind01`); optional anchoring keeps turning without the artifact.
+ */
+export function contextLinkBlocksTurns(link: ContextLink | null, missing: boolean): boolean {
+  return !!link && missing && link.anchoring === 'required';
+}
+
+/**
  * The bar's text: `<Kind>: <title>`, the file name without `.md` when the
- * artifact has no title, and `<Kind> not found (moved or deleted)` for a
- * dangling reference (M36 `danglingPolicy`).
+ * artifact has no title. For a missing artifact — the missing-artifact banner of
+ * the one vanish rule (M36 `m36bind01`) — `<Kind> not found (moved or deleted)`,
+ * and with required anchoring the note that the thread takes no new turn until
+ * the file is back.
  */
 export function contextLinkLabel(link: ContextLink, title: string | null | undefined, missing = false): string {
   const kind = artifactKindLabel(link.kind);
-  if (missing) return `${kind} not found (moved or deleted)`;
+  if (missing) {
+    const base = `${kind} not found (moved or deleted)`;
+    return contextLinkBlocksTurns(link, missing) ? `${base} — no new turn until the file is back` : base;
+  }
   const name = (typeof title === 'string' && title.trim()) || link.path.replace(/\.md$/, '');
   return `${kind}: ${name}`;
 }

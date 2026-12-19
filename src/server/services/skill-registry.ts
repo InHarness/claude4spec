@@ -57,11 +57,15 @@ export type SkillScanCadence = 'on-demand' | 'push' | 'live';
  *   contribution check. The detail (which package, what value) stays in the
  *   loader's warning and in `detail`.
  * - `provider-unreachable` — "dostawca podpięcia nieosiągalny": reported by the
- *   `project-exposed` source (M52) for an attachment that resolves to no provider
- *   (dangling — none exposes the name — or ambiguous — several do). Unlike the
- *   other two it does not stop the start (M01 `7yzu5k8u`).
+ *   `project-exposed` source (M52) for a connection (`access` entry with
+ *   `skills:read`) whose target is no provider. Unlike the other reasons it
+ *   does not stop the start (M01 `7yzu5k8u`).
+ * - `project-not-connected` — "projekt niepołączony" (2.2.8): reported by the
+ *   `project-exposed` source for the slug of a project exposed in the workspace
+ *   toward which `skills:read` does not pass the access evaluation;
+ *   `load_skill_file` refuses it with `ACCESS_DENIED`, not `SKILL_NOT_FOUND`.
  */
-export type SkillUnresolvedReason = 'outside-registry' | 'envelope-not-loaded' | 'provider-unreachable';
+export type SkillUnresolvedReason = 'outside-registry' | 'envelope-not-loaded' | 'provider-unreachable' | 'project-not-connected';
 
 /** A slug a source knows but does not deliver — always with a reason. */
 export interface UnresolvedSkillSlug {
@@ -69,6 +73,8 @@ export interface UnresolvedSkillSlug {
   reason: Exclude<SkillUnresolvedReason, 'outside-registry'>;
   /** Human detail for messages, e.g. `package "x" was skipped: host API …`. */
   detail?: string;
+  /** 2.2.8: the project id the slug belongs to (`project-not-connected`, `provider-unreachable`). */
+  target?: string;
 }
 
 /** What `unresolvedReason(slug)` answers for a slug no source delivers. */
@@ -76,6 +82,7 @@ export interface SkillUnresolved {
   slug: string;
   reason: SkillUnresolvedReason;
   detail?: string;
+  target?: string;
 }
 
 export interface SkillMetadata {
@@ -611,7 +618,14 @@ export class SkillRegistry {
     this.ensureFresh();
     if (this.winners.has(slug)) return null;
     const reported = this.unresolvedBySlug.get(slug);
-    if (reported) return { slug, reason: reported.reason, ...(reported.detail ? { detail: reported.detail } : {}) };
+    if (reported) {
+      return {
+        slug,
+        reason: reported.reason,
+        ...(reported.detail ? { detail: reported.detail } : {}),
+        ...(reported.target ? { target: reported.target } : {}),
+      };
+    }
     return { slug, reason: 'outside-registry' };
   }
 
@@ -627,6 +641,10 @@ export class SkillRegistry {
     }
     if (unresolved?.reason === 'provider-unreachable') {
       return `comes from an attached skill project whose provider is unreachable${unresolved.detail ? ` (${unresolved.detail})` : ''} — it is treated as absent until the provider resolves again`;
+    }
+    if (unresolved?.reason === 'project-not-connected') {
+      const available = this.listSelectable().map((s) => s.slug).join(', ') || '(none)';
+      return `is the skill of project ${unresolved.target ?? '(unknown)'}, which this project is not connected to — connect it on the #skills card of this project's settings. Available: ${available}`;
     }
     const skip = this.skips.get(slug);
     if (skip !== undefined) return `was found on disk but skipped: ${skip}`;

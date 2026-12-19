@@ -7,6 +7,7 @@ import Database from 'better-sqlite3';
 import express from 'express';
 import request from 'supertest';
 import { describe, it, expect, expectTypeOf, beforeEach, afterEach, vi } from 'vitest';
+import { operationClassOf } from '../operations/profiles.js';
 import { runMigrations } from '../db/migrate.js';
 import { MarkdownFileStore } from '../services/pages.js';
 import { FileWatchRuntime } from '../fs/watcher.js';
@@ -19,9 +20,9 @@ import { BriefService } from '../services/brief.js';
 import { PatchService } from '../services/patch.js';
 import { PlanService } from '../services/plan.js';
 import { artifactsRouter } from './artifacts.js';
-import { artifactEntry, artifactRegistry } from '../services/artifact-registry.js';
+import { chatArtifactDescriptors } from '../services/chat-artifacts.js';
 import { errorHandler } from './errors.js';
-import { systemRootId } from '../../shared/root-kinds.js';
+import { headerContractOf, systemRootId, type HeaderContract } from '../../shared/root-kinds.js';
 import type { ReleaseService } from '../services/release.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import type { ArtifactFrontmatterUpdateRequest, ArtifactListItem } from '../../shared/entities.js';
@@ -853,7 +854,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         kodyBledow: ['VALIDATION'],
         narzedzia: { internal: ['transagent-tools-list-patches'] },
       });
-      expect(op.opClass).toBe('read');
+      expect(operationClassOf(op)).toBe('read');
       expect(Object.keys(op.inputSchema).sort()).toEqual(['applied', 'limit', 'offset', 'release']);
 
       // The order: created_at ascending, ties by path, a patch without created_at last.
@@ -1053,13 +1054,13 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
   });
 
   /**
-   * 2.1.74 (M36 `m36reg01` / `m36bind01`) — `POST /api/artifacts/:kind/:path/threads`
-   * founds a NEW thread on every call, in both binding modes: `anchor` (brief,
-   * patch) anchors it to the artifact, `attach` (plan) attaches it. The
-   * artifact's earlier threads stay untouched, so every kind holds N threads → 1
-   * artifact.
+   * 2.2.8 (M36 `m36bind01`, brief §6) — one pin mode for every subject:
+   * `POST /api/artifacts/:kind/:path/threads` founds a NEW thread on every call
+   * with the subject's `chat_thread` column set to `:path`. The artifact's
+   * earlier threads stay untouched, so every kind holds N threads → 1 artifact.
+   * The context-type value follows from the row cells, not from the artifact.
    */
-  describe('N threads per artifact, in both binding modes (2.1.74)', () => {
+  describe('N threads per artifact, one pin mode (2.2.8)', () => {
     const PATCH = 'v1-to-v2-drift.md';
     const BRIEF = 'v1-to-v2.md';
 
@@ -1094,17 +1095,29 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       for (const item of listed.body.data as Array<{ contextType: string }>) expect(item.contextType).toBe('patch');
     });
 
-    it('[entity:post-api-artifacts-kind-path-threads] anchor (brief, patch): each call founds a new thread with the kind\'s context_type and reference column set, and the earlier thread is left exactly as it was', async () => {
-      for (const [kind, p, column] of [['brief', BRIEF, 'brief_path'], ['patch', PATCH, 'patch_path']] as const) {
+    it('[entity:post-api-artifacts-kind-path-threads] every subject: each call founds a new thread with the value the row cells select and the subject column set; the answer is the new thread\'s metadata; the earlier thread is left exactly as it was', async () => {
+      const planPath = (await plans.create({ title: 'Pinned', content: '## Step\n\nx\n', changedBy: 'agent' })).planPath;
+      // The value whose row has the subject in `self` and whose `Wątek` names the column.
+      const cases = [
+        ['brief', BRIEF, 'brief_path', 'briefPath', 'codebase_chat'],
+        ['patch', PATCH, 'patch_path', 'patchPath', 'patch'],
+        ['plan', planPath, 'plan_path', 'planPath', 'chat'],
+      ] as const;
+      for (const [kind, p, column, field, contextType] of cases) {
         const first = await request(app).post(`/api/artifacts/${kind}/${p}/threads`).send({ name: `${kind} one` });
         const before = row(first.body.data.threadId);
         const second = await request(app).post(`/api/artifacts/${kind}/${p}/threads`).send({});
         expect(second.status, kind).toBe(200);
-        expect(second.body.data).toEqual({ threadId: expect.any(String) });
+        expect(second.body.data, kind).toMatchObject({
+          id: second.body.data.threadId,
+          contextType,
+          [field]: p,
+          parentThreadId: null,
+        });
         expect(second.body.data.threadId, kind).not.toBe(first.body.data.threadId);
 
         const fresh = row(second.body.data.threadId);
-        expect(fresh.context_type, kind).toBe(kind);
+        expect(fresh.context_type, kind).toBe(contextType);
         expect(fresh[column], kind).toBe(p);
         // The earlier thread is untouched: same title, same binding.
         expect(row(first.body.data.threadId), kind).toEqual(before);
@@ -1143,6 +1156,16 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       expect(count()).toBe(before);
     });
 
+    it('[section:m36bind01] a pin of a missing patch is 404 PATCH_NOT_FOUND (getPatch\'s refusal) and inserts no chat_thread row', async () => {
+      const count = () => (db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n;
+      const before = count();
+      const res = await request(app).post('/api/artifacts/patch/missing.md/threads').send({ name: 'never' });
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('PATCH_NOT_FOUND');
+      expect(count()).toBe(before);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM chat_thread WHERE patch_path = ?').get('missing.md')).toEqual({ n: 0 });
+    });
+
     it('[entity:artifact-thread-create-request] the request\'s only field is an optional string `name`: given, it titles the thread; absent, the kind\'s auto-title applies; a non-string name is 400 VALIDATION and founds nothing', async () => {
       const named = await request(app).post(`/api/artifacts/patch/${PATCH}/threads`).send({ name: 'named thread' });
       expect(named.status).toBe(200);
@@ -1175,19 +1198,9 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       expect(row(unnamed.body.data.threadId)).toMatchObject({ title: 'Named Plan', plan_path: planPath });
     });
 
-    it('[ac:ac-wpis-rejestru-deklaruje-binding-mode] every entry of the artifact registry declares `binding.mode`, and its value is `anchor` or `attach`', () => {
-      const modes = Object.values(artifactRegistry).map((e) => e.binding.mode);
-      expect(modes).toHaveLength(3);
-      for (const mode of modes) expect(['anchor', 'attach']).toContain(mode);
-      expect(artifactRegistry.briefs.binding).toEqual({ mode: 'attach', contextType: 'codebase_chat', threadColumn: 'brief_path' });
-      expect(artifactRegistry.patches.binding).toEqual({ mode: 'anchor', contextType: 'patch', threadColumn: 'patch_path' });
-      expect(artifactRegistry.plans.binding).toEqual({ mode: 'attach', threadColumn: 'plan_path' });
-    });
-
     it('[ac:ac-w-obu-trybach-wiazania-wiele-watkow-m] in both binding modes many threads point at the same artifact: two foundings on one brief, one patch (anchor) and one plan (attach) each add a thread, and the artifact lists all of them', async () => {
       const planPath = (await plans.create({ title: 'Many', content: '## Step\n\nx\n', changedBy: 'agent' })).planPath;
       for (const [kind, p, column] of [['brief', BRIEF, 'brief_path'], ['patch', PATCH, 'patch_path'], ['plan', planPath, 'plan_path']] as const) {
-        expect(artifactEntry(kind).binding.mode, kind).toBe(kind === 'patch' ? 'anchor' : 'attach');
         const before = ((await request(app).get(`/api/artifacts/${kind}/${p}/threads`)).body.data as Array<{ id: string }>).map((t) => t.id);
         const a = (await request(app).post(`/api/artifacts/${kind}/${p}/threads`).send({})).body.data.threadId as string;
         const b = (await request(app).post(`/api/artifacts/${kind}/${p}/threads`).send({})).body.data.threadId as string;
@@ -1212,10 +1225,26 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       expect(planIds).toContain(anchored);
     });
 
-    it('[section:m36bind01] `ask` is kind none: no registry entry binds it (nor `chat`)', () => {
-      const contextTypes = Object.values(artifactRegistry).map((e) => e.binding.contextType);
-      expect(contextTypes).not.toContain('ask');
-      expect(contextTypes).not.toContain('chat');
+    it('[section:m36bind01] the pin\'s value follows from the row cells: without a value that has the subject in self and Wątek naming its column, the pin is refused and founds nothing', async () => {
+      const noPatchPin = express()
+        .use(express.json())
+        .use(
+          '/api/artifacts',
+          artifactsRouter({ patch: patches, pageVersions, chat: new ChatService(db), contextTypes: ['chat', 'codebase_chat'] }),
+        )
+        .use(errorHandler);
+      const count = () => (db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n;
+      const before = count();
+      const res = await request(noPatchPin).post(`/api/artifacts/patch/${PATCH}/threads`).send({});
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION');
+      expect(count()).toBe(before);
+    });
+
+    it('[section:m36bind01] an artifact subject carries no context type: its descriptor is subject, chat_thread column and root kind only', () => {
+      for (const d of chatArtifactDescriptors()) {
+        expect(Object.keys(d).sort(), d.subject).toEqual(['rootKind', 'subject', 'threadColumn']);
+      }
     });
   });
 
@@ -1517,6 +1546,78 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         .patch(`/api/artifacts/plan/${planPath}/frontmatter`)
         .send({ frontmatter: { title: 'Fine', applied: true } });
       expect(ok.status).toBe(200);
+    });
+
+    /**
+     * 2.2.8 (M36 `m36l4fam`, brief §6, criterion 6-03) — the guard reads the
+     * root-kind declaration of the subject: per kind, every mutable key of
+     * `headerContractOf(<root kind>)` is accepted, every immutable key and any
+     * other key is 400 IMMUTABLE_FIELD, and the declaration's version axis
+     * (`inVersionAxis: false`) keeps a header-only write off the history.
+     */
+    it('[section:m36l4fam] per kind, the guard admits exactly the mutable keys of the subject\'s root-kind declaration; any other key is 400 IMMUTABLE_FIELD; a header-only write adds no version', async () => {
+      const files: Record<string, { file: string; dir: string }> = {
+        briefs: { file: BRIEF_FILE, dir: briefsDir },
+        patches: { file: PATCH_FILE, dir: patchesDir },
+        plans: { file: planPath, dir: plansDir },
+      };
+      const kindOf: Record<string, string> = { briefs: 'brief', patches: 'patch', plans: 'plan' };
+      const descriptors = chatArtifactDescriptors();
+      expect(descriptors.map((d) => d.rootKind).sort()).toEqual(['briefs', 'patches', 'plans']);
+      for (const d of descriptors) {
+        const contract = headerContractOf(d.rootKind)!;
+        expect(contract, d.rootKind).toBeDefined();
+        expect(contract.inVersionAxis, d.rootKind).toBe(false);
+        const { file, dir } = files[d.rootKind];
+        const url = `/api/artifacts/${kindOf[d.rootKind]}/${file}/frontmatter`;
+        const rootId = systemRootId(d.rootKind);
+        const versionsBefore = pageVersions.listVersions(file, rootId);
+        const bodyBefore = fileBodyOf(await read(dir, file));
+
+        for (const key of contract.mutable) {
+          const value = key === 'title' ? 'Declared title' : true;
+          const res = await request(app).patch(url).send({ frontmatter: { [key]: value } });
+          expect(res.status, `${d.rootKind}.${key}`).toBe(200);
+          expect(res.body.data.frontmatter[key], `${d.rootKind}.${key}`).toEqual(value);
+        }
+        // Header-only writes: the body is untouched and no version is added.
+        expect(fileBodyOf(await read(dir, file)), d.rootKind).toBe(bodyBefore);
+        expect(pageVersions.listVersions(file, rootId), d.rootKind).toEqual(versionsBefore);
+
+        for (const key of [...contract.immutable, 'not_a_declared_key']) {
+          const res = await request(app).patch(url).send({ frontmatter: { [key]: 'x' } });
+          expect(res.status, `${d.rootKind}.${key}`).toBe(400);
+          expect(res.body.error.code, `${d.rootKind}.${key}`).toBe('IMMUTABLE_FIELD');
+          expect(res.body.error.message, `${d.rootKind}.${key}`).toContain(key);
+        }
+      }
+    });
+
+    it('[section:m36l4fam] changing the root-kind declaration\'s mutable list changes what the guard accepts — the route holds no field names of its own', async () => {
+      const contract = headerContractOf('plans') as { -readonly [K in keyof HeaderContract]: HeaderContract[K] };
+      const original = contract.mutable;
+      const url = `/api/artifacts/plan/${planPath}/frontmatter`;
+      try {
+        // A key the declaration does not list is refused…
+        const before = await request(app).patch(url).send({ frontmatter: { reviewer: 'ann' } });
+        expect(before.status).toBe(400);
+        expect(before.body.error.code).toBe('IMMUTABLE_FIELD');
+
+        // …and passes the guard once the declaration lists it, while a key it
+        // drops (`title`) is refused from then on.
+        contract.mutable = ['applied', 'reviewer'];
+        const added = await request(app).patch(url).send({ frontmatter: { reviewer: 'ann', applied: true } });
+        expect(added.status).toBe(200);
+        const dropped = await request(app).patch(url).send({ frontmatter: { title: 'No longer mutable' } });
+        expect(dropped.status).toBe(400);
+        expect(dropped.body.error.code).toBe('IMMUTABLE_FIELD');
+        expect(dropped.body.error.message).toContain('title');
+      } finally {
+        contract.mutable = original;
+      }
+      // Restored: title is mutable again.
+      const restored = await request(app).patch(url).send({ frontmatter: { title: 'Mutable again' } });
+      expect(restored.status).toBe(200);
     });
   });
 

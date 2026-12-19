@@ -1,6 +1,6 @@
 /**
- * 2.1.114 (M66 — Workflow Runs, L5 `k4f5501k` „Sloty”) — the module's two
- * contributions to the `Overlay czatu` slot (M53 `9fg6yjcp`, `wraq0g4h`), for a
+ * 2.1.114 (M66 — Workflow Runs, L5 `k4f5501k` „Sloty”) — the module's
+ * contribution to the `Overlay czatu` slot (M53 `9fg6yjcp`, `wraq0g4h`), for a
  * thread of kind `workflow`:
  *
  * - {@link WorkflowThreadPanel} — the panel body in place of the message list:
@@ -18,12 +18,9 @@
  *   `['workflow-runs']` and (2.1.161) `['workspace-workflow-runs']` right after
  *   the route answers; a refusal is a toast
  *   with the route's (English) message.
- * - {@link WorkflowThreadRowDecoration} — next to the title of a workflow
- *   thread's row in the panel's thread list: the Workflow project's name, the
- *   input, the run's state and the `Draft` marker of a draft run.
- * - {@link WorkflowThreadRowStatusIcon} — part of the row decoration: the run's
- *   state overrides the status icon at the start of the row (M53 „Dekoracja
- *   wiersza”), since `isLive` of a workflow thread is always false.
+ *
+ * 2.2.8: the row decoration of a workflow thread (and its spinner and cloud
+ * status icons) is gone — the thread list holds only `agent` threads.
  *
  * The run of a thread: the thread DTO carries no run data (dto `chat-thread`),
  * so the thread is matched to its run through the list of runs, whose row
@@ -33,7 +30,7 @@
  * run file. Sub-threads come from the detail's `threads[]` — no thread event is
  * mapped.
  */
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ChatThread } from '../../../shared/entities.js';
 import type { WorkflowRunDetail, WorkflowRunListRow, WorkflowRunStartRequest } from '../../../shared/workflow-runs.js';
@@ -55,15 +52,14 @@ import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { WorkflowRunStateBadge, useWorkflowRunsList, workflowInputLabel, workflowRunsPollInterval } from './WorkflowRunsList.js';
 import { workflowStartRefusalMessage } from './WorkflowRunPage.js';
-import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL, workflowWaitingReasonLabel } from './workflow-run-labels.js';
+import { workflowWaitingReasonLabel } from './workflow-run-labels.js';
 import { WorkflowInstanceTree } from './WorkflowInstanceTree.js';
-import { ThreadStatusIcon } from '../../chat/ThreadStatusIcon.js';
 
 /**
- * Opens a thread in the agent panel: the chat overlay shows it and opens. A
- * workflow thread just founded by a local start is not on the panel's thread
- * list yet, so the list is re-read first (M66 L5 `Stan`: the start invalidates
- * the panel's thread list right after the route answers with `threadId`).
+ * Opens a thread in the agent panel: the chat overlay shows it and opens.
+ * `refreshList` re-reads the panel's thread list first. 2.2.8 (M66 L5 `Stan`):
+ * a local start does not ask for it — it invalidates only `['workflow-runs']`
+ * and `['workspace-workflow-runs']`, as the list holds only agent threads.
  */
 export function useOpenThreadInAgentPanel(): (threadId: string, opts?: { refreshList?: boolean }) => void {
   const threadList = useOptionalThreadListContext();
@@ -246,38 +242,3 @@ function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail }) {
   );
 }
 
-/**
- * The status icon at the start of a workflow thread's row (M66 `k4f5501k`): the
- * run's state overrides the shell's icon — `running` → the spinner, `waiting` →
- * the cloud with a question mark; `done`, `interrupted` and a thread whose run
- * is not in the list keep the shell's icon (by `hasUnread`).
- */
-export function WorkflowThreadRowStatusIcon({ thread, shellIcon }: { thread: ChatThread; shellIcon: ReactNode }) {
-  const { row } = useRunOfThread(thread.id);
-  if (row?.state === 'running') return <ThreadStatusIcon status="working" />;
-  if (row?.state === 'waiting') return <ThreadStatusIcon status="needs-input" />;
-  return <>{shellIcon}</>;
-}
-
-/** The decoration of a workflow thread's row in the panel's thread list (M66 `k4f5501k`): Workflow project, input, state and `Draft`. */
-export function WorkflowThreadRowDecoration({ thread }: { thread: ChatThread }) {
-  const { row } = useRunOfThread(thread.id);
-  if (!row) return null;
-  return (
-    <span
-      data-workflow-thread-row={row.id}
-      data-state={row.state}
-      className="inline-flex items-center gap-1.5 min-w-0 text-[10.5px] font-mono shrink-0"
-      style={{ color: 'var(--c-muted)' }}
-    >
-      <span data-workflow-thread-row-workflow>{row.workflowProject}</span>
-      {row.draft && <span data-workflow-thread-row-draft style={{ color: 'var(--c-yellow-ink)' }}>Draft</span>}
-      <span data-workflow-thread-row-input className="truncate" title={workflowInputLabel(row.input)}>
-        {row.input.kind} {row.input.path}
-      </span>
-      <span data-workflow-thread-row-state={row.state} style={{ color: WORKFLOW_RUN_STATE_COLOR[row.state], fontWeight: 600 }}>
-        {WORKFLOW_RUN_STATE_LABEL[row.state]}
-      </span>
-    </span>
-  );
-}

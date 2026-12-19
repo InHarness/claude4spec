@@ -19,7 +19,7 @@ import {
   ARTIFACT_KIND_OF_ROOT_KIND,
   type ArtifactKind,
   type ArtifactRootKind,
-} from '../services/artifact-registry.js';
+} from '../services/chat-artifacts.js';
 import { sourceNameFor, boundWriter, type SelfWriteMarker } from '../fs/sources.js';
 import { validateKindRequirements, type ReactionBinder } from '../fs/reactions.js';
 import type { ScopedWatchRegistrar } from '../fs/watcher.js';

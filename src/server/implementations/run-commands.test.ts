@@ -4,13 +4,17 @@
  */
 import { describe, expect, it } from 'vitest';
 import os from 'node:os';
-import { COMMAND_NOT_FOUND, RUN_COMMAND_TOOL_LIMIT_SECONDS, RunCommandError, runCommandSet, runGrantedCommand } from './run-commands.js';
+import { COMMAND_NOT_AVAILABLE, RUN_COMMAND_TOOL_LIMIT_SECONDS, RunCommandError, runCommandSet, runGrantedCommand } from './run-commands.js';
 
 describe('runCommandSet', () => {
   it('nothing frozen is an empty set', () => {
     expect(runCommandSet(undefined)).toEqual([]);
     expect(runCommandSet({})).toEqual([]);
     expect(runCommandSet({ commands: 'nope' })).toEqual([]);
+  });
+
+  it('[section:9n0avtp1] a run frozen in a project without the subject `commands` (an empty registry) grants no command, its checks key aside', () => {
+    expect(runCommandSet({ commands: [], 'implementation.checks': [{ name: 'x', run: 'x', timeoutSeconds: 1 }] })).toEqual([]);
   });
 
   it('the run\'s `commands` win over its checks, in registry order', () => {
@@ -53,11 +57,11 @@ describe('runCommandSet', () => {
 });
 
 describe('runGrantedCommand', () => {
-  it('refuses an id outside the set with COMMAND_NOT_FOUND and the ids of the set', async () => {
+  it('[entity:run-command] refuses an id outside the set with COMMAND_NOT_AVAILABLE and the ids of the set', async () => {
     const set = [{ id: 'lint', kind: 'check' as const, run: 'true', timeoutSeconds: 5 }];
     const err = await runGrantedCommand(set, 'other', { cwd: os.tmpdir() }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(RunCommandError);
-    expect((err as RunCommandError).code).toBe(COMMAND_NOT_FOUND);
+    expect((err as RunCommandError).code).toBe(COMMAND_NOT_AVAILABLE);
     expect((err as RunCommandError).data).toEqual({ ids: ['lint'] });
   });
 

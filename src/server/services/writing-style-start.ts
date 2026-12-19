@@ -23,6 +23,11 @@
  * `project-exposed` source) starts with a warning, and the style is treated as
  * absent — the resolver skips a slug the registry does not resolve, so no turn
  * gets a `<binding_skill/>` block until the provider resolves again.
+ *
+ * 2.2.8: `project-not-connected` (M37 `vsa4f54s` reason 4) — the style of an
+ * exposed project this one has no `skills:read` toward — is no selectable
+ * style (M37 `prwobscq`), so it stops the start like an unknown slug; the
+ * message points at the #skills card.
  */
 
 import type { SkillRegistry, SkillUnresolvedReason } from './skill-registry.js';

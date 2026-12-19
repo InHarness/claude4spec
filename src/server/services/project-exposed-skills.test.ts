@@ -10,11 +10,20 @@ import { buildSkillToolsServer } from '../mcp/skill-tools.js';
 import type { WsEvent } from '../../shared/types.js';
 import type { ExpansionContext } from '../../core/references/types.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
-import { normalizeSkillConfig, readConfig, writeConfig } from '../config.js';
+import { configPath, readConfig, writeConfig } from '../config.js';
+import { AccessDeniedError } from '../access/access-denied.js';
 import { RootRegistry } from '../roots/registry.js';
 import { sidebarAccordionsRouter } from '../routes/sidebar-accordions.js';
 import { buildSystemPrompt, type SystemPromptInput } from './chat-context.js';
-import { listExposedProjectRows, listExposedProjects, type ExposedProject, type WorkspaceProjectRef } from './exposed-projects.js';
+import {
+  SKILLS_READ_OTHERS,
+  attachmentContextTypes,
+  listExposedProjectRows,
+  skillsReadPasses,
+  type ExposedProject,
+  type SkillConnections,
+  type WorkspaceProjectRef,
+} from './exposed-projects.js';
 import { PagesService } from './pages.js';
 import {
   EXPOSED_SKILL_MANIFEST_LIMIT,
@@ -37,15 +46,18 @@ import type { ProjectRecord } from '../workspace/types.js';
 import { checkWritingStyleAtStart } from './writing-style-start.js';
 
 /**
- * 2.1.9 — M52's `project-exposed` skill source (`ybbal0vf`, `9j9cxrsr`,
+ * 2.2.8 — M52's `project-exposed` skill source (`ybbal0vf`, `9j9cxrsr`,
  * `gx7f584v`, `rkbsi6ky`) under the M37 source contract (`zscui1qz`,
- * `aw9kcadc`, `vsa4f54s`, `ixkjxpua`, `7pj9yx9k`), and the M01 start rule for a
- * style whose provider is unreachable (`7yzu5k8u`).
+ * `aw9kcadc`, `vsa4f54s`, `ixkjxpua`, `7pj9yx9k`), over CONNECTIONS: `access`
+ * entries whose `skills:read` passes the access evaluation (M77 `sk51nzdg`),
+ * keyed by the provider's project id. Reason 4 of an unresolved slug (`project
+ * not connected`) is refused by load_skill_file with ACCESS_DENIED (M77
+ * `3wkpfj2n`).
  *
  * Most cases drive the source through a hand-made {@link ExposedSkillAccess}
- * (attachments, the workspace's exposed projects, the provider read); the
- * live-read and no-materialisation cases read a real provider base root through
- * a `PagesService`, and the rename case reads real `config.json` files.
+ * (the connections and the provider read); the live-read and
+ * no-materialisation cases read a real provider base root through a
+ * `PagesService`, and the relation cases read real `config.json` files.
  */
 
 const tmpDirs: string[] = [];
@@ -89,6 +101,7 @@ const BILLING: ExposedProject = {
   name: 'billing-rules',
   description: 'How billing works.',
   entry: 'index.md',
+  projectType: 'skill',
   scope: 'contextual',
   contextTypes: undefined,
 };
@@ -97,26 +110,37 @@ function pkg(content: string, files: Record<string, string> = {}): ExposedSkillP
   return { entry: 'index.md', content, files: toPackageFiles(files) };
 }
 
+/** Hand-made connections over a mutable state: `connected` are provider ids in append order. */
+function connectionsOf(state: { connected: string[]; exposed: ExposedProject[]; names?: Record<string, string> }): SkillConnections {
+  const byId = new Map(state.exposed.map((p) => [p.projectId, p]));
+  return {
+    connected: state.connected.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])),
+    unavailable: state.connected.filter((id) => !byId.has(id)).map((id) => ({ projectId: id, name: state.names?.[id] ?? null })),
+    notConnected: state.exposed.filter((p) => !state.connected.includes(p.projectId)),
+  };
+}
+
 /** A consumer registry with only the `project-exposed` source over a mutable state. */
 function consumer(initial: {
-  uses?: string[];
+  connected?: string[];
   exposed?: ExposedProject[];
+  names?: Record<string, string>;
   packages?: Record<string, () => ExposedSkillPackage | Promise<ExposedSkillPackage>>;
 }) {
   const state: {
-    uses: string[];
+    connected: string[];
     exposed: ExposedProject[];
+    names: Record<string, string>;
     packages: Record<string, () => ExposedSkillPackage | Promise<ExposedSkillPackage>>;
   } = {
-    uses: initial.uses ?? [],
+    connected: initial.connected ?? [],
     exposed: initial.exposed ?? [],
+    names: initial.names ?? {},
     packages: initial.packages ?? {},
   };
   const reads: string[] = [];
   const access: ExposedSkillAccess = {
-    // The consumer's own exposed name, as its own config would give it.
-    own: () => ({ uses: state.uses, name: state.exposed.find((p) => p.projectId === 'consumer')?.name ?? null }),
-    workspace: () => ({ listExposed: () => state.exposed }),
+    connections: () => connectionsOf(state),
     readProvider: async (id) => {
       reads.push(id);
       const read = state.packages[id];
@@ -197,9 +221,37 @@ function providerOnDisk() {
   return { cwd, pagesDir, read };
 }
 
-describe('project-exposed source — listing and precedence (M52 + M37, 2.1.9)', () => {
-  it('[ac:ac-pozycja-available-skills-projektu-wys] the <available_skills> row of an exposed project carries `project` with the provider id', () => {
-    const { resolver } = consumer({ uses: ['billing-rules'], exposed: [BILLING] });
+/** A workspace on disk; `shop` is the consumer, the others are written by the caller. */
+function workspaceOnDisk(providers: Array<{ id: string; projectType: string; name: string; description?: string | null }>, shopAccess: Record<string, unknown>) {
+  const cwds: Record<string, string> = {};
+  const projects: WorkspaceProjectRef[] = [];
+  for (const p of providers) {
+    cwds[p.id] = tmp();
+    writeConfig(cwds[p.id]!, {
+      name: p.id,
+      projectType: p.projectType,
+      skill: { name: p.name, description: p.description === undefined ? `About ${p.name}.` : p.description },
+    });
+    projects.push({ id: p.id, cwd: cwds[p.id]!, projectType: p.projectType });
+  }
+  cwds.shop = tmp();
+  writeConfig(cwds.shop, { name: 'Shop', access: shopAccess } as never);
+  projects.push({ id: 'shop', cwd: cwds.shop });
+  const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+  const access = workspaceExposedSkillAccess({
+    consumerId: 'shop',
+    readOwnAccess: () => readConfig(cwds.shop!).access,
+    readWorkspaceProjects: () => projects,
+    readProvider: async (id) => pkg(`# ${id}\n`),
+  });
+  const source = new ProjectExposedSkillSource('shop', access);
+  registry.registerSource(source);
+  return { cwds, projects, registry, source, access, resolver: new SkillResolver(registry, cwds.shop), rows: () => listExposedProjectRows({ consumerId: 'shop', access: readConfig(cwds.shop!).access, projects, warn: () => {} }) };
+}
+
+describe('project-exposed source — listing and precedence (M52 + M37, 2.2.8)', () => {
+  it('[ac:ac-pozycja-available-skills-projektu-wys] the <available_skills> row of a connected exposed project carries `project` with the provider id', () => {
+    const { resolver } = consumer({ connected: ['billing'], exposed: [BILLING] });
     const { listing } = resolver.resolveForContext('chat', { writingStyle: null });
     expect(listing).toEqual([
       { slug: 'billing-rules', description: 'How billing works.', origin: 'project-exposed', project: 'billing' },
@@ -210,7 +262,7 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.1.9)',
   });
 
   it('[ac:ac-skill-contextual-projektu-wystawioneg] a `contextual` skill of an exposed project under the slug of a plugin `contextual` skill does not shadow the plugin entry', async () => {
-    const c = consumer({ uses: ['billing-rules'], exposed: [BILLING], packages: { billing: () => pkg('EXPOSED BODY') } });
+    const c = consumer({ connected: ['billing'], exposed: [BILLING], packages: { billing: () => pkg('EXPOSED BODY') } });
     c.registry.addPluginSkill({
       slug: 'billing-rules',
       title: 'Billing (plugin)',
@@ -250,11 +302,10 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.1.9)',
       { rescanTtlMs: 0 },
     );
     registerProjectRootedSkills(registry, roots, cwd);
-    const exposure = { uses: ['house-style'] };
+    const state = { connected: ['billing'], exposed: [{ ...BILLING, name: 'house-style', projectType: 'writing-style', scope: 'writing-style' as const }] };
     registry.registerSource(
       new ProjectExposedSkillSource('consumer', {
-        own: () => ({ uses: exposure.uses, name: null }),
-        workspace: () => ({ listExposed: () => [{ ...BILLING, name: 'house-style', scope: 'writing-style' }] }),
+        connections: () => connectionsOf(state),
         readProvider: async () => pkg('exposed'),
       }),
     );
@@ -269,7 +320,7 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.1.9)',
     expect(winner()).toBe('user-project');
     fs.rmSync(path.join(userProject, 'house-style'), { recursive: true });
     expect(winner()).toBe('project-exposed');
-    exposure.uses = [];
+    state.connected = [];
     expect(winner()).toBe('user-global');
     fs.rmSync(path.join(userGlobal, 'house-style'), { recursive: true });
     expect(winner()).toBe('plugin');
@@ -277,15 +328,14 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.1.9)',
     expect(registry.listSelectable().filter((s) => s.slug === 'house-style')).toHaveLength(1);
   });
 
-  it('[ac:ac-w-projekcie-bez-zaladowanych-pluginow] with no plugins, no `contextual` package in the `skills` root and no attachments, the chat turn\'s <available_skills> has zero rows', () => {
+  it('[ac:ac-w-projekcie-bez-zaladowanych-pluginow] with no plugins, no `contextual` package in the `skills` root and no connections, the chat turn\'s <available_skills> has zero rows', () => {
     const cwd = tmp();
     const roots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
     const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
     registerProjectRootedSkills(registry, roots, cwd);
     registry.registerSource(
       new ProjectExposedSkillSource('consumer', {
-        own: () => ({ uses: [], name: null }),
-        workspace: () => ({ listExposed: () => [BILLING] }),
+        connections: () => connectionsOf({ connected: [], exposed: [BILLING] }),
         readProvider: async () => pkg('never read'),
       }),
     );
@@ -296,25 +346,113 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.1.9)',
     expect(block).not.toContain('<skill ');
   });
 
-  it('[ac:m52-edge-self-attachment-not-listed] attaching the project\'s own `skill.name` puts nothing on the listing (ignored with a warning) and offers no row', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('[section:aw9kcadc] within the rank project-exposed the provider whose entry comes earlier in append order wins a shared slug', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ws = workspaceOnDisk(
+      [
+        { id: 'alpha', projectType: 'skill', name: 'shared-rules' },
+        { id: 'beta', projectType: 'skill', name: 'shared-rules' },
+      ],
+      { beta: { allow: ['skills:read'] }, alpha: { allow: ['skills:read'] } },
+    );
+    expect(ws.registry.winnerOf('shared-rules')?.project).toBe('beta');
+    expect((await loadSkillFileLive(ws.registry, 'shared-rules')).content).toBe('# beta\n');
+    // No ambiguity: both rows are plain ok rows, keyed by their ids.
+    expect(ws.rows().map((r) => [r.projectId, r.status])).toEqual([
+      ['alpha', 'ok'],
+      ['beta', 'ok'],
+    ]);
+    // The append order decides, not the workspace order: reversed entries, reversed winner.
+    writeConfig(ws.cwds.shop!, { access: { beta: null } } as never);
+    writeConfig(ws.cwds.shop!, { access: { beta: { allow: ['skills:read'] } } } as never);
+    expect(Object.keys(readConfig(ws.cwds.shop!).access ?? {})).toEqual(['alpha', 'beta']);
+    expect(ws.registry.winnerOf('shared-rules')?.project).toBe('alpha');
+  });
+
+  it('[section:ybbal0vf] the own project never resolves as a provider, not even under a "*" entry with skills:read', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const relation = { access: { '*': { allow: ['skills:read'] }, consumer: { allow: ['skills:read'] } }, others: SKILLS_READ_OTHERS };
+    expect(skillsReadPasses('consumer', relation, 'consumer')).toBe(false);
+    expect(skillsReadPasses('consumer', relation, 'billing')).toBe(true);
     const own: ExposedProject = { ...BILLING, projectId: 'consumer', name: 'my-skill' };
-    const { registry, resolver } = consumer({ uses: ['my-skill'], exposed: [own, BILLING] });
+    // Even a hand-made access that hands the own project in is filtered by the source.
+    const { registry, resolver } = consumer({ connected: ['consumer', 'billing'], exposed: [own, BILLING] });
     expect(registry.has('my-skill')).toBe(false);
-    expect(resolver.resolveForContext('chat', { writingStyle: null }).listing).toEqual([]);
-    // Ignored, not dangling: no source reports the slug as unresolved.
     expect(registry.unresolvedReason('my-skill')?.reason).toBe('outside-registry');
-    expect(warn.mock.calls.some(([m]) => String(m).includes('attaching oneself is ignored'))).toBe(true);
-    expect(listExposedProjectRows('consumer', ['my-skill'], [own, BILLING]).map((r) => r.name)).toEqual(['billing-rules']);
+    expect(resolver.resolveForContext('chat', { writingStyle: null }).listing.map((l) => l.slug)).toEqual(['billing-rules']);
   });
 });
 
-describe('project-exposed source — reading (M52 + M37, 2.1.9)', () => {
+describe('connections keyed by the provider id (M52 ybbal0vf, M77 q7663nq1 / 9tul0ejb, 2.2.8)', () => {
+  it('[section:q7663nq1] a "*" entry with skills:read follows the evaluation: every provider is connected, and a concrete entry denying it disconnects one', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ws = workspaceOnDisk(
+      [
+        { id: 'billing', projectType: 'skill', name: 'billing-rules' },
+        { id: 'legal', projectType: 'skill', name: 'legal-terms' },
+      ],
+      { '*': { allow: ['skills:read'] } },
+    );
+    expect(ws.registry.has('billing-rules')).toBe(true);
+    expect(ws.registry.has('legal-terms')).toBe(true);
+    writeConfig(ws.cwds.shop!, { access: { legal: { deny: ['skills:read'] } } } as never);
+    expect(ws.registry.has('legal-terms')).toBe(false);
+    expect(ws.registry.unresolvedReason('legal-terms')).toMatchObject({ reason: 'project-not-connected', target: 'legal' });
+  });
+
+  it('[section:9tul0ejb] the attachment map of the consumer\'s entry is the contextTypes carrier; an entry without a map attaches in every value', () => {
+    expect(attachmentContextTypes({ billing: { allow: ['skills:read'] } }, 'billing')).toBeUndefined();
+    expect(attachmentContextTypes({ billing: { allow: { 'skills:read': ['chat'] } } }, 'billing')).toEqual(['chat']);
+    expect(attachmentContextTypes({ billing: { allow: { 'skills:read': '*' } } }, 'billing')).toBeUndefined();
+    expect(attachmentContextTypes({ '*': { allow: { 'skills:read': ['pages_reader'] } } }, 'billing')).toEqual(['pages_reader']);
+    // The target's own entry wins over "*": allowing skills:read without a map attaches in every value.
+    expect(
+      attachmentContextTypes({ '*': { allow: { 'skills:read': ['pages_reader'] } }, billing: { allow: ['skills:read'] } }, 'billing'),
+    ).toBeUndefined();
+    expect(
+      attachmentContextTypes({ '*': { allow: { 'skills:read': ['pages_reader'] } }, billing: { allow: '*' } }, 'billing'),
+    ).toBeUndefined();
+    // An own entry that does not allow skills:read (deny-only) falls back to the "*" map.
+    expect(
+      attachmentContextTypes({ '*': { allow: { 'skills:read': ['pages_reader'] } }, billing: { deny: ['pages:write'] } }, 'billing'),
+    ).toEqual(['pages_reader']);
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const mapped = workspaceOnDisk([{ id: 'billing', projectType: 'skill', name: 'billing-rules' }], {
+      billing: { allow: { 'skills:read': ['pages_reader'] } },
+    });
+    expect(mapped.access.connections().connected[0]?.contextTypes).toEqual(['pages_reader']);
+    expect(mapped.registry.winnerOf('billing-rules')?.contextTypes).toEqual(['pages_reader']);
+    // Not attached in a chat turn, still loadable: the map decides attachment, not access.
+    expect(mapped.resolver.resolveForContext('chat', { writingStyle: null }).listing).toEqual([]);
+    expect(mapped.registry.has('billing-rules')).toBe(true);
+
+    const plain = workspaceOnDisk([{ id: 'billing', projectType: 'skill', name: 'billing-rules' }], { billing: { allow: ['skills:read'] } });
+    expect(plain.registry.winnerOf('billing-rules')).not.toHaveProperty('contextTypes');
+    expect(plain.resolver.resolveForContext('chat', { writingStyle: null }).listing.map((l) => l.slug)).toEqual(['billing-rules']);
+  });
+
+  it('[section:x0gbjqo9] connections are not transitive: the provider\'s own connections give the consumer nothing', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ws = workspaceOnDisk(
+      [
+        { id: 'billing', projectType: 'skill', name: 'billing-rules' },
+        { id: 'legal', projectType: 'skill', name: 'legal-terms' },
+      ],
+      { billing: { allow: ['skills:read'] } },
+    );
+    writeConfig(ws.cwds.billing!, { access: { legal: { allow: ['skills:read'] } } } as never);
+    expect(ws.registry.has('billing-rules')).toBe(true);
+    expect(ws.registry.has('legal-terms')).toBe(false);
+  });
+});
+
+describe('project-exposed source — reading (M52 + M37, 2.2.8)', () => {
   it('[ac:ac-otwarcie-projektu-wystawionego-o-mani] opening an exposed project whose manifest is over the limit answers `truncated: true`; a left-out page stays addressable', async () => {
     const files: Record<string, string> = {};
     const total = EXPOSED_SKILL_MANIFEST_LIMIT + 5;
     for (let i = 0; i < total; i++) files[`p-${String(i).padStart(3, '0')}.md`] = `page ${i}\n`;
-    const { registry } = consumer({ uses: ['billing-rules'], exposed: [BILLING], packages: { billing: () => pkg('# Entry\n', files) } });
+    const { registry } = consumer({ connected: ['billing'], exposed: [BILLING], packages: { billing: () => pkg('# Entry\n', files) } });
 
     const open = await loadSkillFileLive(registry, 'billing-rules');
     expect(open.truncated).toBe(true);
@@ -327,25 +465,53 @@ describe('project-exposed source — reading (M52 + M37, 2.1.9)', () => {
     expect((await loadSkillFileLive(registry, 'billing-rules', last)).content).toBe(`page ${total - 1}\n`);
   });
 
-  it('[ac:ac-slug-z-nieosiagalnego-dostawcy-podpie] a slug of an unreachable attachment provider is known-unresolved in the registry with the reason "provider unreachable"', async () => {
+  it('[ac:ac-slug-z-nieosiagalnego-dostawcy-podpie] a connected entry whose target is no provider is known-unresolved with the reason "attached provider unreachable", and load_skill_file answers SKILL_NOT_FOUND', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const twin: ExposedProject = { ...BILLING, projectId: 'billing-2' };
-    const { registry, resolver } = consumer({ uses: ['ghost', 'billing-rules'], exposed: [BILLING, twin] });
-    // Dangling: no project exposes `ghost`. Ambiguous: two expose `billing-rules` — it resolves to none.
-    for (const slug of ['ghost', 'billing-rules']) {
-      expect(registry.has(slug)).toBe(false);
-      expect(registry.unresolvedReason(slug)?.reason).toBe('provider-unreachable');
-    }
+    const { registry, resolver } = consumer({ connected: ['ghost'], exposed: [], names: { ghost: 'ghost-rules' } });
+    expect(registry.has('ghost-rules')).toBe(false);
+    expect(registry.unresolvedReason('ghost-rules')).toMatchObject({ reason: 'provider-unreachable', target: 'ghost' });
     expect(resolver.resolveForContext('chat', { writingStyle: null }).listing).toEqual([]);
-    const err = await refusal(loadSkillFileLive(registry, 'ghost'));
+    const err = await refusal(loadSkillFileLive(registry, 'ghost-rules'));
     expect(err.code).toBe('SKILL_NOT_FOUND');
-    expect(err.message).toContain('the provider of this skill attachment is unreachable');
+    expect(err.message).toContain('attached provider unreachable');
     expect(warn).toHaveBeenCalled();
+  });
+
+  it('[ac:m52-edge-provider-gone-current-thread] a connected provider that disappears after the listing was built: its slug read in the current thread is SKILL_NOT_FOUND with the reason "attached provider unreachable"', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const c = consumer({ connected: ['billing'], exposed: [BILLING], packages: { billing: () => pkg('# Billing\n') } });
+    // The thread's listing is built once (frozen) — it carries the slug.
+    const frozen = c.resolver.resolveForContext('chat', { writingStyle: null }).listing;
+    expect(frozen.map((l) => l.slug)).toEqual(['billing-rules']);
+    // The provider clears its skill.name (it is no provider any more); the entry stays.
+    c.state.exposed = [];
+    const err = await refusal(loadSkillFileLive(c.registry, 'billing-rules'));
+    expect(err.code).toBe('SKILL_NOT_FOUND');
+    expect(err.message).toContain('attached provider unreachable');
+    expect(c.registry.unresolvedReason('billing-rules')).toMatchObject({ reason: 'provider-unreachable', target: 'billing' });
+  });
+
+  it('[ac:m37-edge-project-not-connected] the slug of an exposed workspace project that is not connected is known-unresolved "project not connected"; load_skill_file refuses it with ACCESS_DENIED pointing at the #skills card', async () => {
+    const c = consumer({ connected: [], exposed: [BILLING], packages: { billing: () => pkg('# Billing\n') } });
+    expect(c.registry.has('billing-rules')).toBe(false);
+    expect(c.registry.unresolvedReason('billing-rules')).toMatchObject({ reason: 'project-not-connected', target: 'billing' });
+    expect(c.resolver.resolveForContext('chat', { writingStyle: null }).listing).toEqual([]);
+    for (const file of [undefined, 'modules/x.md']) {
+      const err = await refusal(loadSkillFileLive(c.registry, 'billing-rules', file));
+      expect(err).toBeInstanceOf(AccessDeniedError);
+      expect(err.code).toBe('ACCESS_DENIED');
+      expect((err as AccessDeniedError).details).toMatchObject({ level: 2, cell: 'skills:read', target: 'billing' });
+      expect(err.hint).toContain('#skills');
+    }
+    // The provider was never read.
+    expect(c.reads).toEqual([]);
+    // Other reasons keep SKILL_NOT_FOUND.
+    expect((await refusal(loadSkillFileLive(c.registry, 'no-such-skill'))).code).toBe('SKILL_NOT_FOUND');
   });
 
   it('[ac:m52-provider-change-visible-next-load] a change of a page at the provider is visible in the consumer\'s next load_skill_file', async () => {
     const provider = providerOnDisk();
-    const { registry } = consumer({ uses: ['billing-rules'], exposed: [BILLING], packages: { billing: provider.read } });
+    const { registry } = consumer({ connected: ['billing'], exposed: [BILLING], packages: { billing: provider.read } });
     const first = await loadSkillFileLive(registry, 'billing-rules');
     expect(first.content).toContain('# Billing rules v1');
     expect((await loadSkillFileLive(registry, 'billing-rules', 'modules/invoices.md')).content).toContain('Draft, issued, paid.');
@@ -371,7 +537,7 @@ describe('project-exposed source — reading (M52 + M37, 2.1.9)', () => {
     const provider: ProjectRecord = { id: 'billing', cwd: '/projects/billing', addedAt: '2026-10-28T00:00:00.000Z' };
     try {
       const { registry } = consumer({
-        uses: ['billing-rules'],
+        connected: ['billing'],
         exposed: [BILLING],
         packages: { billing: async () => (await cache.get(provider)).readExposedSkill() },
       });
@@ -403,8 +569,8 @@ describe('project-exposed source — reading (M52 + M37, 2.1.9)', () => {
 
   it('[ac:ac-zadna-tura-agenta-nie-przekazuje-pola] no skill package — the content of an exposed project included — is materialised on disk for the agent', async () => {
     const provider = providerOnDisk();
-    const c = consumer({ uses: ['billing-rules'], exposed: [BILLING], packages: { billing: provider.read } });
-    const before = { provider: tree(provider.cwd), consumer: tree(c.cwd), tmp: fs.readdirSync(os.tmpdir()).length };
+    const c = consumer({ connected: ['billing'], exposed: [BILLING], packages: { billing: provider.read } });
+    const before = { provider: tree(provider.cwd), consumer: tree(c.cwd) };
 
     const open = await loadSkillFileLive(c.registry, 'billing-rules');
     const sub = await loadSkillFileLive(c.registry, 'billing-rules', 'modules/invoices.md');
@@ -419,22 +585,24 @@ describe('project-exposed source — reading (M52 + M37, 2.1.9)', () => {
   });
 });
 
-describe('a writing style of an attachment whose provider is unreachable (M01 7yzu5k8u, 2.1.9)', () => {
-  const dangling = () => consumer({ uses: ['house-style'], exposed: [] });
+describe('a writing style of a connection whose provider is unreachable (M01 7yzu5k8u)', () => {
+  const dangling = () => consumer({ connected: ['style'], exposed: [], names: { style: 'house-style' } });
   const reachable = () =>
     consumer({
-      uses: ['house-style'],
-      exposed: [{ ...BILLING, name: 'house-style', scope: 'writing-style' }],
-      packages: { billing: () => pkg('# House style\n') },
+      connected: ['style'],
+      exposed: [{ ...BILLING, projectId: 'style', name: 'house-style', projectType: 'writing-style', scope: 'writing-style' }],
+      packages: { style: () => pkg('# House style\n') },
     });
 
-  it('[ac:ac-config-writingstyle-na-styl-podpieteg] `config.writingStyle` on the style of an attached exposed project with an unreachable provider → the server start does not hard-fail', () => {
+  it('[ac:ac-config-writingstyle-na-styl-podpieteg] `config.writingStyle` on the style of a connected exposed project with an unreachable provider → the server start does not hard-fail', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     const verdict = checkWritingStyleAtStart(dangling().registry, 'house-style');
     expect(verdict.ok).toBe(true);
     expect(verdict.ok && verdict.warning).toMatch(/provider is unreachable/);
   });
 
   it('[ac:ac-config-writingstyle-wskazujacy-styl-p] `config.writingStyle` pointing at a style of an exposed project whose provider is unreachable does not stop the start — the other unresolved causes still do', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(checkWritingStyleAtStart(dangling().registry, 'house-style')).toMatchObject({ ok: true });
     // Contrast: a slug nobody knows still stops it.
     expect(checkWritingStyleAtStart(dangling().registry, 'no-such-style')).toMatchObject({ ok: false, reason: 'outside-registry' });
@@ -442,7 +610,7 @@ describe('a writing style of an attachment whose provider is unreachable (M01 7y
     expect(checkWritingStyleAtStart(reachable().registry, 'house-style')).toEqual({ ok: true });
   });
 
-  it('[ac:ac-config-writingstyle-na-styl-podpieteg-2] `config.writingStyle` on the style of an attached exposed project with an unreachable provider → the prompt of a new thread has no <binding_skill> block', () => {
+  it('[ac:ac-config-writingstyle-na-styl-podpieteg-2] `config.writingStyle` on the style of a connected exposed project with an unreachable provider → the prompt of a new thread has no <binding_skill> block', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { bindingSkill } = dangling().resolver.resolveForContext('chat', { writingStyle: 'house-style' });
     expect(bindingSkill).toBeNull();
@@ -460,81 +628,68 @@ describe('a writing style of an attachment whose provider is unreachable (M01 7y
   });
 });
 
-describe('attachments against real project configs (M52, 2.1.9)', () => {
-  /** A workspace of two projects on disk: provider `billing` and consumer `shop`. */
-  function workspace() {
-    const providerCwd = tmp();
-    const consumerCwd = tmp();
-    writeConfig(providerCwd, { name: 'Billing', projectType: 'skill', skill: { name: 'billing-rules', description: 'How billing works.' } });
-    writeConfig(consumerCwd, { name: 'Shop', skill: { uses: ['billing-rules'] } });
-    const projects = [
-      { id: 'billing', cwd: providerCwd, projectType: 'skill' },
-      { id: 'shop', cwd: consumerCwd },
-    ];
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
-    registry.registerSource(
-      new ProjectExposedSkillSource(
-        'shop',
-        workspaceExposedSkillAccess({
-          consumerId: 'shop',
-          readOwnSkill: () => normalizeSkillConfig(readConfig(consumerCwd)),
-          readWorkspaceProjects: () => projects,
-          readProvider: async () => pkg('# Billing\n'),
-        }),
-      ),
-    );
-    const rows = () =>
-      listExposedProjectRows('shop', readConfig(consumerCwd).skill?.uses ?? [], listExposedProjects(projects));
-    return { providerCwd, consumerCwd, registry, rows };
-  }
-
-  it('[ac:m52-edge-renamed-provider-unavailable] after the provider changes its `skill.name`, the attachment by the old name is marked Unavailable', () => {
+describe('connections against real project configs (M52, 2.2.8)', () => {
+  // The connection is keyed by the provider's id, so a renamed provider stays
+  // connected under its new name — a new slug, no redirect.
+  it('[section:9i7bwoyy] after the provider changes its `skill.name`, the connection follows it: the new name is attached, the old one is gone', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const ws = workspace();
+    const ws = workspaceOnDisk([{ id: 'billing', projectType: 'skill', name: 'billing-rules', description: 'How billing works.' }], {
+      billing: { allow: ['skills:read'] },
+    });
     expect(ws.rows()).toEqual([
       { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok' },
     ]);
     expect(ws.registry.has('billing-rules')).toBe(true);
 
-    writeConfig(ws.providerCwd, { skill: { name: 'billing-v2' } });
+    writeConfig(ws.cwds.billing!, { skill: { name: 'billing-v2' } });
     expect(ws.rows()).toEqual([
-      { name: 'billing-rules', uses: true, status: 'unavailable' },
-      { name: 'billing-v2', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: false, status: 'ok' },
+      { name: 'billing-v2', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok' },
     ]);
-    // No redirect: the old name is dangling for the registry too.
     expect(ws.registry.has('billing-rules')).toBe(false);
-    expect(ws.registry.unresolvedReason('billing-rules')?.reason).toBe('provider-unreachable');
+    expect(ws.registry.has('billing-v2')).toBe(true);
   });
 
-  it('[ac:m52-exposed-project-not-in-consumer-sidebar] an attached exposed project has no place in the consumer\'s sidebar: its accordions are the consumer\'s own roots, attached or not', async () => {
-    const ws = workspace();
+  it('[section:ybbal0vf] the connection survives the provider\'s directory moving: the entry is keyed by the project id', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ws = workspaceOnDisk([{ id: 'billing', projectType: 'skill', name: 'billing-rules' }], { billing: { allow: ['skills:read'] } });
+    const moved = path.join(tmp(), 'moved-billing');
+    fs.cpSync(ws.cwds.billing!, moved, { recursive: true });
+    const record = ws.projects.find((p) => p.id === 'billing')!;
+    record.cwd = moved;
+    expect(ws.registry.winnerOf('billing-rules')?.project).toBe('billing');
+  });
+
+  it('[ac:m52-exposed-project-not-in-consumer-sidebar] a connected exposed project has no place in the consumer\'s sidebar: its accordions are the consumer\'s own roots, connected or not', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ws = workspaceOnDisk([{ id: 'billing', projectType: 'skill', name: 'billing-rules' }], { billing: { allow: ['skills:read'] } });
+    const shopCwd = ws.cwds.shop!;
     const accordions = async () => {
       const svc = new SidebarAccordionsService({
-        cwd: ws.consumerCwd,
-        registry: new RootRegistry(readConfig(ws.consumerCwd).roots),
+        cwd: shopCwd,
+        registry: new RootRegistry(readConfig(shopCwd).roots),
         ws: { broadcast: (_e: WsEvent) => {} },
-        projectKey: ws.consumerCwd,
+        projectKey: shopCwd,
         warn: () => {},
       });
       const res = await request(express().use('/api/sidebar-accordions', sidebarAccordionsRouter(svc))).get('/api/sidebar-accordions');
       expect(res.status).toBe(200);
       return res.body.data as Array<{ rootId: string; key: string; label: string; path: string }>;
     };
-    // The attachment is live in the consumer's registry…
+    // The connection is live in the consumer's registry…
     expect(ws.registry.has('billing-rules')).toBe(true);
     const attached = await accordions();
-    const ownRoots = new Set(new RootRegistry(readConfig(ws.consumerCwd).roots).list().map((r) => r.id));
+    const ownRoots = new Set(new RootRegistry(readConfig(shopCwd).roots).list().map((r) => r.id));
     expect(attached.every((a) => ownRoots.has(a.rootId))).toBe(true);
     expect(JSON.stringify(attached)).not.toMatch(/billing/i);
     // …and the sidebar is exactly what it is without it.
-    writeConfig(ws.consumerCwd, { skill: { uses: [] } });
+    writeConfig(shopCwd, { access: { billing: null } } as never);
     expect(await accordions()).toEqual(attached);
   });
 });
 
-describe('the `mcp` channel (M12 ecawzsbr, 2.1.9)', () => {
-  it('an attached exposed project is a row of THIS project\'s registry on the external surface: list_skills shows it with origin + project, load_skill_file reads it live — no other project addressed', async () => {
-    const c = consumer({ uses: ['billing-rules'], exposed: [BILLING], packages: { billing: () => pkg('# Billing rules\n') } });
+describe('the `mcp` channel (M12 ecawzsbr)', () => {
+  it('a connected exposed project is a row of THIS project\'s registry on the external surface: list_skills shows it with origin + project, load_skill_file reads it live — no other project addressed', async () => {
+    const c = consumer({ connected: ['billing'], exposed: [BILLING], packages: { billing: () => pkg('# Billing rules\n') } });
     const server = buildSkillToolsServer(c.registry, 'consumer', { resolver: c.resolver });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'test-client', version: '0.0.0' });
@@ -559,7 +714,7 @@ describe('the `mcp` channel (M12 ecawzsbr, 2.1.9)', () => {
   });
 });
 
-describe('update_skill_file read-only rule (M52, 2.1.9)', () => {
+describe('update_skill_file read-only rule (M52 02j9n6j5)', () => {
   it('a slug won by an exposed project and absent from the own `skills` root is read-only (pointing at ask on the provider); any other slug is not', () => {
     expect(exposedReadOnlyReason({ slug: 'billing-rules', source: 'project-exposed', project: 'billing' })).toBe(
       'skill "billing-rules" comes from an exposed project and is read-only here — propose the change to its owner with ask({ project: "billing" })',
@@ -571,155 +726,118 @@ describe('update_skill_file read-only rule (M52, 2.1.9)', () => {
 });
 
 /**
- * 2.1.116 — M52 `ybbal0vf` / `rkbsi6ky`: an attachment from the repository's
- * committed `config.json` works as committed — it needs no confirmation on the
- * machine. A name a commit adds resolves at once; only a dangling or ambiguous
- * attachment resolves to none, with a warning, never a failed start.
+ * M52 `ybbal0vf` / `rkbsi6ky`: a connection in the repository's committed
+ * `config.json` works as committed — an entry a commit appends (the file
+ * edited, no API call) needs no confirmation and works from the next query.
  */
-describe('attachments from the repository work without confirmation (M52 ybbal0vf, 2.1.116)', () => {
-  it('[ac:ac-podpiecie-z-skill-uses-dopisane-commi] an attachment a commit adds to `skill.uses` resolves to its provider at once, with no confirmation — and its row is a plain `ok` row', () => {
+describe('connections from the repository work without confirmation (M52 ybbal0vf)', () => {
+  it('[criterion:8.4-01] an access entry with skills:read appended by a commit (file edited, no API, no confirmation) works from the next thread', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const billingCwd = tmp();
-    const legalCwd = tmp();
-    const shopCwd = tmp();
-    writeConfig(billingCwd, { name: 'Billing', projectType: 'skill', skill: { name: 'billing-rules', description: 'How billing works.' } });
-    writeConfig(legalCwd, { name: 'Legal', projectType: 'skill', skill: { name: 'legal-terms', description: 'Terms.' } });
-    writeConfig(shopCwd, { name: 'Shop', skill: { uses: ['billing-rules'] } });
-    const projects: WorkspaceProjectRef[] = [
-      { id: 'billing', cwd: billingCwd, projectType: 'skill' },
-      { id: 'legal', cwd: legalCwd, projectType: 'skill' },
-      { id: 'shop', cwd: shopCwd },
-    ];
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
-    const source = new ProjectExposedSkillSource(
-      'shop',
-      workspaceExposedSkillAccess({
-        consumerId: 'shop',
-        readOwnSkill: () => normalizeSkillConfig(readConfig(shopCwd)),
-        readWorkspaceProjects: () => projects,
-        readProvider: async (id) => pkg(`# ${id}\n`),
-      }),
+    const ws = workspaceOnDisk(
+      [
+        { id: 'billing', projectType: 'skill', name: 'billing-rules', description: 'How billing works.' },
+        { id: 'legal', projectType: 'skill', name: 'legal-terms', description: 'Terms.' },
+      ],
+      { billing: { allow: ['skills:read'] } },
     );
-    registry.registerSource(source);
-    const rows = () => listExposedProjectRows('shop', readConfig(shopCwd).skill?.uses ?? [], listExposedProjects(projects));
-    expect(registry.has('billing-rules')).toBe(true);
-    expect(registry.has('legal-terms')).toBe(false);
+    const thread = () => ws.resolver.resolveForContext('chat', { writingStyle: null }).listing.map((l) => l.slug);
+    expect(thread()).toEqual(['billing-rules']);
+    expect(ws.registry.unresolvedReason('legal-terms')?.reason).toBe('project-not-connected');
 
-    // A commit (pulled into the working tree) appends `legal-terms` to `skill.uses`.
-    writeConfig(shopCwd, { skill: { uses: ['billing-rules', 'legal-terms'] } });
-    expect(readConfig(shopCwd).skill?.uses).toEqual(['billing-rules', 'legal-terms']);
+    // A commit (pulled into the working tree) edits the file by hand: a new entry, appended.
+    const file = configPath(ws.cwds.shop!);
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { access: Record<string, unknown> };
+    raw.access.legal = { allow: ['skills:read'] };
+    fs.writeFileSync(file, JSON.stringify(raw, null, 2));
 
-    // Both resolve to their providers — nothing to confirm, nothing unresolved.
-    expect(registry.has('billing-rules')).toBe(true);
-    expect(registry.has('legal-terms')).toBe(true);
-    expect(source.unresolved()).toEqual([]);
-    expect(rows()).toEqual([
+    // The next thread lists both — nothing to confirm, nothing unresolved.
+    expect(thread().sort()).toEqual(['billing-rules', 'legal-terms']);
+    expect(ws.source.unresolved()).toEqual([]);
+    expect(ws.rows()).toEqual([
       { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok' },
       { name: 'legal-terms', description: 'Terms.', projectId: 'legal', projectType: 'skill', uses: true, status: 'ok' },
     ]);
   });
 
-  it('[section:ybbal0vf] an attachment of `skill.uses` resolves to its unique provider and is read live; taking it off simply leaves the listing', async () => {
+  it('[section:ybbal0vf] a connection resolves to its provider and is read live; taking skills:read off makes the slug "project not connected"', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const c = consumer({ uses: ['billing-rules'], exposed: [BILLING], packages: { billing: () => pkg('# Billing rules\n') } });
+    const c = consumer({ connected: ['billing'], exposed: [BILLING], packages: { billing: () => pkg('# Billing rules\n') } });
     expect(c.registry.has('billing-rules')).toBe(true);
     expect(c.registry.unresolvedReason('billing-rules')).toBeNull();
     expect((await loadSkillFileLive(c.registry, 'billing-rules')).content).toContain('# Billing rules');
     expect(c.reads).toEqual(['billing']);
     expect(warn.mock.calls.map((args) => String(args[0])).some((m) => m.includes('confirm'))).toBe(false);
-    c.state.uses = [];
+    c.state.connected = [];
     expect(c.resolver.resolveForContext('chat', { writingStyle: null }).listing).toEqual([]);
-    expect(c.registry.unresolvedReason('billing-rules')?.reason).toBe('outside-registry');
+    expect(c.registry.unresolvedReason('billing-rules')?.reason).toBe('project-not-connected');
   });
 
-  it('[section:ybbal0vf] a project without attachments reads nothing to resolve them', () => {
-    let workspaceReads = 0;
-    let exposedReads = 0;
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
-    registry.registerSource(
-      new ProjectExposedSkillSource('consumer', {
-        own: () => ({ uses: [], name: null }),
-        workspace: () => {
-          workspaceReads += 1;
-          return {
-            listExposed: () => {
-              exposedReads += 1;
-              return [BILLING];
-            },
-          };
-        },
-        readProvider: async () => pkg('never read'),
-      }),
-    );
-    expect(registry.has('billing-rules')).toBe(false);
-    expect(registry.unresolvedReason('billing-rules')?.reason).toBe('outside-registry');
-    expect(workspaceReads).toBe(0);
-    expect(exposedReads).toBe(0);
-  });
-
-  it('[section:ybbal0vf] a project attaching only its own name reads no registry and no peer config; with another attachment it reads the registry once per query and each peer once', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const providerCwd = tmp();
-    const otherCwd = tmp();
-    const consumerCwd = tmp();
-    writeConfig(providerCwd, { name: 'Billing', projectType: 'skill', skill: { name: 'billing-rules', description: 'How billing works.' } });
-    writeConfig(otherCwd, { name: 'Legal', projectType: 'skill', skill: { name: 'legal-terms', description: 'Terms.' } });
-    writeConfig(consumerCwd, { name: 'Shop', projectType: 'skill', skill: { name: 'shop-skill', description: 'The shop.', uses: ['shop-skill'] } });
-    const record: { projects: WorkspaceProjectRef[] } = {
-      projects: [
-        { id: 'billing', cwd: providerCwd, projectType: 'skill' },
-        { id: 'legal', cwd: otherCwd, projectType: 'skill' },
-        { id: 'shop', cwd: consumerCwd, projectType: 'skill' },
-      ],
-    };
-    let registryReads = 0;
+  it('[section:ybbal0vf] one query reads the relation and the project list once each, every providing peer once, never the consumer as a peer', () => {
     const peerReads: string[] = [];
-    // Driven directly: one `list()` / `unresolved()` call is one query of the source.
+    let registryReads = 0;
+    let relationReads = 0;
+    const ws = workspaceOnDisk(
+      [
+        { id: 'billing', projectType: 'skill', name: 'billing-rules' },
+        { id: 'legal', projectType: 'skill', name: 'legal-terms' },
+      ],
+      { billing: { allow: ['skills:read'] } },
+    );
     const source = new ProjectExposedSkillSource(
       'shop',
       workspaceExposedSkillAccess({
         consumerId: 'shop',
-        readOwnSkill: () => normalizeSkillConfig(readConfig(consumerCwd)),
+        readOwnAccess: () => {
+          relationReads += 1;
+          return readConfig(ws.cwds.shop!).access;
+        },
         readWorkspaceProjects: () => {
           registryReads += 1;
-          // A fresh copy per read, as the registry file is re-parsed each time.
-          return record.projects.map((p) => ({ ...p }));
+          return ws.projects.map((p) => ({ ...p }));
         },
         readPeerSkill: (cwd) => {
           peerReads.push(cwd);
-          return normalizeSkillConfig(readConfig(cwd));
+          return { name: cwd === ws.cwds.billing ? 'billing-rules' : 'legal-terms', description: 'd', entry: 'index.md' };
         },
         readProvider: async () => pkg('# Billing\n'),
       }),
     );
-
-    // Only its own name attached: attaching oneself is ignored — no registry read, no peer config.
-    expect(source.list().entries).toEqual([]);
-    expect(source.unresolved()).toEqual([]);
-    expect(registryReads).toBe(0);
-    expect(peerReads).toEqual([]);
-
-    // `billing-rules` attached too: one registry read per query; each peer read once, never the consumer itself.
-    writeConfig(consumerCwd, { skill: { uses: ['billing-rules', 'shop-skill'] } });
     expect(source.list().entries.map((e) => [e.slug, e.project])).toEqual([['billing-rules', 'billing']]);
     expect(registryReads).toBe(1);
-    expect([...peerReads].sort()).toEqual([providerCwd, otherCwd].sort());
-    peerReads.length = 0;
-    expect(source.unresolved()).toEqual([]);
-    expect(registryReads).toBe(2);
-    expect([...peerReads].sort()).toEqual([providerCwd, otherCwd].sort());
+    expect(relationReads).toBe(1);
+    expect([...peerReads].sort()).toEqual([ws.cwds.billing!, ws.cwds.legal!].sort());
+    expect(peerReads).not.toContain(ws.cwds.shop);
+  });
+
+  it('rows of the #skills list are keyed by the provider id: two providers sharing a name are two ok rows, an entry outside the workspace an unavailable row', () => {
+    const rows = listExposedProjectRows({
+      consumerId: 'shop',
+      access: { ghost: { allow: ['skills:read'] }, alpha: { allow: ['skills:read'] } },
+      projects: [
+        { id: 'alpha', cwd: '/a', projectType: 'skill' },
+        { id: 'beta', cwd: '/b', projectType: 'skill' },
+        { id: 'shop', cwd: '/s' },
+      ],
+      readSkill: () => ({ name: 'shared', description: 'd', entry: 'index.md' }),
+      warn: () => {},
+    });
+    expect(rows.map((r) => [r.name, r.projectId, r.uses, r.status])).toEqual([
+      ['ghost', 'ghost', true, 'unavailable'],
+      ['shared', 'alpha', true, 'ok'],
+      ['shared', 'beta', false, 'ok'],
+    ]);
   });
 });
 
 /**
- * 2.1.57 — M52 `9j9cxrsr`: an attachment does not pin the provider's release —
- * the content is read live on every load_skill_file.
+ * 2.1.57 — M52 `9j9cxrsr` / `x0gbjqo9`: a connection does not pin the
+ * provider's release — the content is read live on every load_skill_file.
  */
-describe('an attachment pins no provider release (M52 9j9cxrsr, 2.1.57)', () => {
-  it('[section:9j9cxrsr] the attachment is a bare name; every load reads the provider now, so a provider change acts at once with nothing bumped at the consumer', async () => {
+describe('a connection pins no provider release (M52 x0gbjqo9)', () => {
+  it('[section:x0gbjqo9] every load reads the provider now, so a provider change acts at once with nothing bumped at the consumer', async () => {
     const provider = providerOnDisk();
-    const c = consumer({ uses: ['billing-rules'], exposed: [BILLING], packages: { billing: provider.read } });
-    const usesBefore = [...c.state.uses];
+    const c = consumer({ connected: ['billing'], exposed: [BILLING], packages: { billing: provider.read } });
+    const connectedBefore = [...c.state.connected];
 
     expect((await loadSkillFileLive(c.registry, 'billing-rules')).content).toContain('# Billing rules v1');
     put(path.join(provider.pagesDir, 'index.md'), '# Billing rules v2\n');
@@ -729,9 +847,9 @@ describe('an attachment pins no provider release (M52 9j9cxrsr, 2.1.57)', () => 
 
     // One provider read per load — no pinned copy, no cache.
     expect(c.reads).toEqual(['billing', 'billing', 'billing']);
-    // Nothing at the consumer names a release: the attachment is still the bare name.
-    expect(c.state.uses).toEqual(usesBefore);
-    expect(c.state.uses).toEqual(['billing-rules']);
+    // Nothing at the consumer names a release: the connection is still the bare id.
+    expect(c.state.connected).toEqual(connectedBefore);
+    expect(c.state.connected).toEqual(['billing']);
     // Nothing is copied into the consumer either.
     expect(tree(c.cwd)).toEqual([]);
   });

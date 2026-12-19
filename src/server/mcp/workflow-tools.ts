@@ -15,8 +15,8 @@
  * Mounting (M66 `8icfbtzp`, the only home of the condition): the server is
  * mounted in every thread with `workflow_step_pin`, in every value of the
  * registry, as part of the workflow sub-thread's base set — the pin is the only
- * condition ({@link workflowToolsMountCondition}); the row's `Serwery` neither
- * adds it nor takes it away (2.1.176).
+ * condition ({@link workflowToolsMountCondition}); the row's cells neither
+ * add it nor take it away (2.1.176; 2.2.8 M44 `7q3ny9bb`).
  *
  * The engine's tools never leave the run (M66 `8icfbtzp`): every tool of this
  * server, a future one included, reads or writes only the run its node works
@@ -91,7 +91,7 @@ import {
   VALIDATE_RESULT_INPUT_SCHEMA,
 } from '../workflows/operation-schema.js';
 import { readArtifact, type ArtifactReadArgs, type ArtifactReadHeader, type ArtifactReadResult } from '../services/artifact-read.js';
-import { ARTIFACT_KIND_OF_ROOT_KIND, type ArtifactKind, type ArtifactRootKind } from '../services/artifact-registry.js';
+import { ARTIFACT_KIND_OF_ROOT_KIND, type ArtifactKind, type ArtifactRootKind } from '../services/chat-artifacts.js';
 
 export { SCOPE_NOT_FOUND } from '../workflows/run-diff.js';
 export { INVALID_ARGUMENT } from '../workflows/run-overview.js';

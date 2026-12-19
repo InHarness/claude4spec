@@ -106,9 +106,10 @@ export class TagsService {
    * The insert, without the reserved-slug check — for {@link ensure} only.
    *
    * `ensure` is not a user creating a tag; it is `assignTags` materializing the
-   * `tags[]` an entity FILE already declares, and it runs during indexing. If it
-   * refused, an entity written under 0.2.12 with a tag named "List" would fail to
-   * index on a rebuild — a validation added in this release condemning data
+   * `tags[]` an entity write declares. (Since W13-06 it no longer runs during
+   * indexing — the rebuild assigns only registered tags, `assignExistingTags`.)
+   * If it refused, an entity written under 0.2.12 with a tag named "List" would
+   * fail to be written back — a validation added in this release condemning data
    * written before it, which is the exact failure the same release fixed for a
    * root id named `search`. The refusal belongs on the path where a human is
    * choosing a name, and nowhere else.
@@ -272,6 +273,50 @@ export class TagsService {
       // the names, which could disagree with it and would carry the duplicates
       // back out to the caller.
       return tagSlugs;
+    });
+    return tx();
+  }
+
+  /**
+   * W13-06 (criterion 13.3-03, M29 `m29edge1`, M18 `0ljsk5jr`) — sets the tag
+   * set of an entity to the entries of `tagSlugs` that ARE in the registry, and
+   * never creates a tag.
+   *
+   * This is the indexing counterpart of {@link assignTags}. A full rebuild
+   * indexes `tags.json` first, so an entry of a file's `tags[]` missing from the
+   * registry is a genuine orphan — a data error to report, not to repair
+   * silently by inventing a tag (`name = slug`, no colour) that `tags.json`
+   * never declared. Auto-creation belongs to the `tag_entity` write path only.
+   *
+   * An entry is matched as a slug, and failing that as the slug its name would
+   * derive (the same rule `ensure` applies), so a file carrying a tag's name
+   * still lands on that tag. Returns the slugs assigned and the entries skipped;
+   * the caller decides how to report the skips.
+   */
+  assignExistingTags(
+    entityType: EntityType,
+    entitySlug: string,
+    tagSlugs: string[],
+  ): { assigned: string[]; skipped: string[] } {
+    const entries = [...new Set(tagSlugs.map((s) => (typeof s === 'string' ? s.trim() : '')).filter(Boolean))];
+    const has = this.db.prepare(`SELECT 1 FROM tag WHERE slug = ?`);
+    const tx = this.db.transaction(() => {
+      const assigned: string[] = [];
+      const skipped: string[] = [];
+      for (const entry of entries) {
+        const derived = tagSlug(entry);
+        const slug = has.get(entry) ? entry : derived && has.get(derived) ? derived : null;
+        if (slug === null) skipped.push(entry);
+        else if (!assigned.includes(slug)) assigned.push(slug);
+      }
+      this.db
+        .prepare(`DELETE FROM entity_tag WHERE entity_type = ? AND entity_slug = ?`)
+        .run(entityType, entitySlug);
+      const insert = this.db.prepare(
+        `INSERT INTO entity_tag (entity_type, entity_slug, tag_slug) VALUES (?, ?, ?)`
+      );
+      for (const ts of assigned) insert.run(entityType, entitySlug, ts);
+      return { assigned, skipped };
     });
     return tx();
   }

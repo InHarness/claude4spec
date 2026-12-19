@@ -2,6 +2,7 @@ import type { NormalizedConfig } from '../config.js';
 import type { Root } from '../../shared/types.js';
 import type { SkillRegistry } from '../services/skill-registry.js';
 import { satisfies } from '../project-types/capabilities.js';
+import type { CellMode } from '../../shared/project-types.js';
 
 /**
  * 0.2.113 — the settings module as INFRASTRUCTURE: the field registry.
@@ -75,14 +76,26 @@ export interface FieldValidationContext {
    * config module resolves it.
    */
   capabilities?: ReadonlySet<string>;
+  /**
+   * 2.2.8 (M77 `m5rt1n64`) — the project's own id in the workspace, for the
+   * `access` rule "no entry keyed by the own id". Absent (rigs) = not checked.
+   */
+  projectId?: string;
+  /**
+   * 2.2.8 (M77 `9ck78djl`) — the modes of the project type's cells toward other
+   * projects, for the `access` rules. Absent = unknown type; the mode rules are
+   * not applied.
+   */
+  others?: Readonly<Record<string, CellMode>>;
 }
 
 /**
  * A stage-2 outcome. `value` lets a rule normalize what it accepts (trim, `'' → null`);
- * a `warning` never blocks the write — it is logged and returned to the caller.
+ * a `warning` (or several, `warnings`) never blocks the write — it is logged and
+ * returned to the caller.
  */
 export type FieldRuleResult =
-  | { ok: true; value?: unknown; warning?: string }
+  | { ok: true; value?: unknown; warning?: string; warnings?: readonly string[] }
   | { ok: false; error: string };
 
 export type FieldRule = (

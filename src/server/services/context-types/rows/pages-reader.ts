@@ -8,11 +8,11 @@
  * consultation another project asks of this one (M11 `m11dcore`), and it can be
  * opened directly as a new thread. Read-only towards the spec comes from two
  * columns — the posture pinned to plan mode (mechanics: M05 `yazwev1g`) and
- * `Klasy operacji: read, plan` (a consultation may leave a plan, it does not
- * change the peer's spec nor order further turns). `plan-tools` is named because
- * a request to change the peer's spec ends with a plan left at the peer
- * (M02 `onjle434`). The row does not name `c4s-tools`, so a consultation never
- * chains onto another peer (M02 `af4wppr1`; start-up invariant, M44 `8rnqx0vu`).
+ * the cells `*:read` + `plans:write` (a consultation may leave a plan, it does
+ * not change the peer's spec nor order further turns): a request to change the
+ * peer's spec ends with a plan left at the peer (M02 `onjle434`). The row has no
+ * `consultations:dispatch`, so a consultation never chains onto another peer
+ * (M02 `af4wppr1`).
  *
  * `Wymaga możliwości: pages` only — the registry filter (M44 `tug9fzdn`) puts the
  * value into the registry of every project type with that capability, with no
@@ -27,7 +27,7 @@
  * prolongs the headless consumer's hold.
  */
 import { INTERACTION_RULES } from '../../interaction-rules.js';
-import { POOL, type ContextTypeRow } from '../row.js';
+import type { ContextTypeRow } from '../row.js';
 
 export const PAGES_READER_ROW: ContextTypeRow = {
   value: 'pages_reader',
@@ -35,9 +35,14 @@ export const PAGES_READER_ROW: ContextTypeRow = {
   moduleRequires: [],
   // M02 `6exnmup9`: `Wymaga możliwości: pages` — in a project without pages the
   // consultation runs in that project's `konsultacja` value (M44).
-  requiresCapabilities: ['pages'],
+  requires: ['pages'],
+  // 2.2.8 (brief §3.1).
+  cells: {
+    self: ['*:read', 'plans:write'],
+    others: ['*:read'],
+    except: [{ operation: 'get_patch', reason: 'works only on the patch pinned to a `patch` thread' }],
+  },
   entry: ['new-thread', 'consultation'],
-  servers: [POOL, 'plan-tools'],
   // `Powłoka: overlay` — the same variant as the default value (M53 `9fg6yjcp`).
   uiChrome: 'overlay',
   posture: {
@@ -46,7 +51,6 @@ export const PAGES_READER_ROW: ContextTypeRow = {
     reason: 'reading without writing reuses the existing plan-mode posture, not a new mechanism',
   },
   builtinGroups: ['shell', 'file-read', 'file-write', 'delegation'],
-  operationClasses: ['read', 'plan'],
   // `Subagent: spec-explore` — the one the default value gets; the type brings no definition of its own.
   subagent: 'spec-explore',
   // `Subagenci pluginów: nie przyjmuje` (M02 `6exnmup9`, 2.1.193) — the simplest

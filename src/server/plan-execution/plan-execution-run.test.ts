@@ -41,7 +41,8 @@ import path from 'node:path';
 import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../services/server-turn.js';
 import type { ReleaseService } from '../services/release.js';
 import { DomainError } from '../services/tags.js';
-import { codeRootsFor, workflowDescriptionFileName, WORKFLOW_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+import { codeRootsFor, workflowDescriptionFileName } from '../../shared/root-kinds.js';
+import { WORKFLOW_SUBJECT } from '../../shared/subjects.js';
 import { STEP_CLOSE, TRAILER_DONE, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile, type WorkflowStepPin } from '../../shared/workflow-runs.js';
 import { importWorkflowTemplate } from '../workflow-templates/workflow-templates.js';
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from '../workflows/loop.js';
@@ -108,7 +109,7 @@ function write(at: string, rel: string, text: string): void {
   fs.writeFileSync(path.join(at, rel), text, 'utf8');
 }
 
-const workflowRoot = () => codeRootsFor(new Set([WORKFLOW_CAPABILITY_NAME])).find((r) => r.kind === 'workflow')!;
+const workflowRoot = () => codeRootsFor(new Set([WORKFLOW_SUBJECT])).find((r) => r.kind === 'workflow')!;
 const descriptionRel = () => path.posix.join(workflowRoot().dir, workflowDescriptionFileName());
 
 /**
@@ -165,7 +166,8 @@ function project(): WorkflowStartProject {
         { id: 'p', projectType: 'spec' },
         { id: WORKFLOW_PROJECT, projectType: 'workflow' },
       ],
-      capabilitiesOfCopy: (copy) => ({ has: (name: string) => copy === 'workflow' && name === WORKFLOW_CAPABILITY_NAME }),
+      // The Workflow project's type has the subject `workflow`; the run's project has every subject.
+      capabilitiesOfCopy: (copy) => ({ has: (name: string) => copy === 'workflow' && name === WORKFLOW_SUBJECT }),
       nameOf: () => null,
       providerContext: async () => ({ cwd: wfDir, releaseService: releaseService() }),
     }),

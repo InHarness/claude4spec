@@ -4,7 +4,8 @@ import { useRenameRoot } from '../../hooks/useConfig.js';
 import { ApiError } from '../../lib/api.js';
 import { toast } from '../../ui/events.js';
 import type { Root } from '../../../shared/types.js';
-import { CODE_ROOT_CAPABILITY_NAME, admittedUserRootKinds, isSystemRootId, type UserRootKind } from '../../../shared/root-kinds.js';
+import { admittedUserRootKinds, isSystemRootId, type UserRootKind } from '../../../shared/root-kinds.js';
+import { hasSourcesSubject } from '../../lib/capabilities.js';
 import { ElementField, Feedback, PathControl, inputStyle } from '../settings/controls.js';
 import type { ElementContext, SettingsElementDecl } from '../settings/registry.js';
 import { FIXED_TARGETS, isPathSafeRelative, rootsOverlap } from './dirOverlap.js';
@@ -40,11 +41,13 @@ function dirError(root: Root, roots: Root[]): string | null {
 }
 
 /**
- * 2.1.169 (M01 `nai0sy86`, `m01rootsval` pt 8, 5) — the entry a new row adds:
- * its `kind` is the user-root kind the project's capabilities admit — `pages`
- * when the project has `pages`, otherwise `sources` (`code-root`). Only a
- * `pages` entry carries `builtin` (`false` for an added root); a `sources`
- * entry is `{ id, name, dir, kind }` and nothing else.
+ * 2.2.8 (M01 `m26stsec`, `nai0sy86`, `m01rootsval` pt 8, 5) — the entry a new
+ * row adds: its `kind` is a user-root kind of the project's subjects — `pages`
+ * when the project has the subject `pages`, otherwise `sources` (the subject
+ * `sources`; the element itself exists only with the switch `multi-root`,
+ * M01 `9t587fj1`). A kind chosen in the form wins when the project admits it.
+ * Only a `pages` entry carries `builtin` (`false` for an added root); a
+ * `sources` entry is `{ id, name, dir, kind }` and nothing else.
  */
 export function newRootEntry(
   id: string,
@@ -63,20 +66,25 @@ export function newRootEntry(
   return kind === 'pages' ? { id, name, dir, kind, builtin: false } : { id, name, dir, kind };
 }
 
-/** The user-root kinds the project's capabilities admit (M01 `m01rootsval` pt 8). */
+/**
+ * The user-root kinds of the project's subjects (M01 `m01rootsval` pt 8): the
+ * kind `pages` with the subject `pages`, the kind `sources` with the subject
+ * `sources`; capabilities absent (config not read yet) = every kind.
+ */
 export function admittedUserRootKindsOf(capabilities: readonly string[] | undefined): UserRootKind[] {
   return admittedUserRootKinds(capabilities ? new Set(capabilities) : undefined);
 }
 
 /**
- * 2.1.169 (M01 `m26stsec`, `m01rootsval` pt 10): whether the row of `root` has
- * no remove button — the base root (`builtin`), and the last `sources` root of
- * a project with the `code-root` capability.
+ * 2.2.8 (M01 `m26stsec`, `m01rootsval` pt 5): whether the row of `root` has no
+ * remove button — the base root (`builtin`), and the last `sources` root of a
+ * project with the subject `sources` (read by `hasSourcesSubject`: capabilities
+ * absent = present, so an unread config never offers that removal).
  */
 export function isRootUnremovable(root: Root, roots: readonly Root[], capabilities: readonly string[] | undefined): boolean {
   if (root.builtin) return true;
   if (root.kind !== 'sources') return false;
-  if (!(capabilities ?? []).includes(CODE_ROOT_CAPABILITY_NAME)) return false;
+  if (!hasSourcesSubject(capabilities)) return false;
   return roots.filter((r) => r.kind === 'sources').length <= 1;
 }
 
@@ -103,8 +111,8 @@ export function RootsElement({ config, draft }: ElementContext & { decl: Setting
   const [renameError, setRenameError] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [newDir, setNewDir] = useState('');
-  // 2.1.169 (M01 `m26stsec`): the kind of the added root, chosen among the kinds
-  // the project admits; with one admitted kind there is no choice to make.
+  // M01 `m26stsec`: the kind of the added root, chosen among the kinds of the
+  // project's subjects; with one admitted kind the form does not ask.
   const admittedKinds = admittedUserRootKindsOf(config.capabilities);
   const [newKind, setNewKind] = useState<UserRootKind | null>(null);
   const effectiveNewKind: UserRootKind | undefined =
@@ -142,9 +150,9 @@ export function RootsElement({ config, draft }: ElementContext & { decl: Setting
     else if (roots.some((r) => r.id === id)) errors.name = `A root with the id '${id}' already exists.`;
     else if (isSystemRootId(id)) errors.name = `The id '${id}' is reserved for a system root.`;
     const dir = newDir.trim() || id;
-    // 2.1.169 (M01 `nai0sy86`): the entry names its `kind` — never defaulted on
-    // the server — and that kind is one the project's type admits: `pages`
-    // (with `builtin: false`) in a project with `pages`, else `sources`.
+    // M01 `nai0sy86`, `m26stsec`: the entry names its `kind` — never defaulted
+    // on the server — and that kind is one of the project's subjects: `pages`
+    // (with `builtin: false`) with the subject `pages`, else `sources`.
     const candidate = newRootEntry(id, name, dir, config.capabilities, effectiveNewKind);
     if (!errors.name) {
       const e = dirError(candidate, [...roots, candidate]);

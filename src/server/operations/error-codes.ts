@@ -33,6 +33,23 @@ import type { DiscoveryErrorCode } from '../discovery/errors.js';
  */
 export const PLAN_MODE_DELEGATION_DENIED = 'PLAN_MODE_DELEGATION_DENIED' as const;
 
+/**
+ * 2.2.8 (M77 `3wkpfj2n`, brief §2.5) — the one refusal of the access
+ * evaluation: a call toward a project (cell × target) that fails one of the
+ * five levels. Owned by M77 and declared ONCE here, not per operation: like
+ * the project-addressing codes below, it is the explicit exception of rule
+ * `error-code-once` — any operation with a target parameter may answer it,
+ * and channels only map it. Its details are `{ level, cell, target, hint }`
+ * (`access/access-denied.ts` builds it). REST renders it as `403` on every
+ * route ({@link STATUS_FOR_CODE}): the target exists, the refusal is about
+ * access.
+ *
+ * Conditions of the target that are not a level of the evaluation keep their
+ * owners' codes: `PROJECT_WITHOUT_CONSULTATION`, an invalid dispatch value
+ * (`INVALID_ARGS`), `PLAN_MODE_UNAVAILABLE`, `PLAN_MODE_DELEGATION_DENIED`.
+ */
+export const ACCESS_DENIED = 'ACCESS_DENIED' as const;
+
 /** The discovery core's catalogue, mapped onto HTTP. */
 export const STATUS_FOR_DISCOVERY_CODE: Record<DiscoveryErrorCode, number> = {
   ENTITY_NOT_FOUND: 404,
@@ -116,11 +133,11 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   RELEASE_CONTENT_UNAVAILABLE: 409,
   NOT_IMPLEMENTED: 501,
   /**
-   * 2.1.121 (M64, endpoint `get-api-code-spec-projects-scope`) — the refusals of
-   * a declared spec project's read: not on `code.specProjects` (404), and not
-   * readable now, with the entry's status (409).
+   * 2.1.121 (M64, endpoint `get-api-code-spec-projects-scope`) — a spec
+   * project not readable now, with the entry's status (409). 2.2.8: a project
+   * without `releases:read` is `ACCESS_DENIED` (403); `SPEC_PROJECT_NOT_DECLARED`
+   * is gone.
    */
-  SPEC_PROJECT_NOT_DECLARED: 404,
   SPEC_PROJECT_UNAVAILABLE: 409,
   // M21 Briefs
   BRIEF_SAME_RELEASE: 400,
@@ -273,6 +290,14 @@ export const STATUS_FOR_CODE: Record<string, number> = {
    */
   RESULT_ALREADY_SUBMITTED: 409,
   /**
+   * 2.2.8 (spec-operation `run-command`, M68 `vojvlrvo`) — `run_command` with an
+   * id outside the command set the mount point granted; the refusal names the
+   * ids of that set. A command with no program is a result field, not this
+   * refusal. The operation is rendered only in `internal`, so no channel renders
+   * it over HTTP today; 404 is the unknown id in the granted set.
+   */
+  COMMAND_NOT_AVAILABLE: 404,
+  /**
    * 2.1.88 (M05 `6vum1iqz`) — `POST /api/threads` with `entry: "consultation"`
    * on a project whose context-type registry has no value with `Wejście:
    * konsultacja`: the project refuses the consultation and no thread is founded.
@@ -284,12 +309,8 @@ export const STATUS_FOR_CODE: Record<string, number> = {
    * `runTransagent`). The flag is not written and no turn starts.
    */
   PLAN_MODE_UNAVAILABLE: 400,
-  /**
-   * 2.1.193 (M46 `qq84x14h`) — `runTransagent` with `project` other than the
-   * current one, in a project without `cross-project-transagent`. Refused
-   * before anything is founded, in the caller's project and in the target.
-   */
-  PROJECT_DELEGATION_DENIED: 403,
+  /** 2.2.8 (M77 `3wkpfj2n`, criterion 2.7-10) — {@link ACCESS_DENIED} is 403 in every route. */
+  ACCESS_DENIED: 403,
   // M24 Remote Account
   NO_ACTIVE_FLOW: 400,
   REMOTE_UNAUTHORIZED: 401,
@@ -325,15 +346,15 @@ export const STATUS_FOR_CODE: Record<string, number> = {
    * - `PROJECT_NOT_IN_WORKSPACE` — an id outside the instance's workspace
    *   (admissibility step, address segment, `project` of the external
    *   channels), a project removed while its context was awaited;
-   * - `PROJECT_READ_DENIED` — the current project has no `cross-project-read`,
-   *   or the target lacks the capability the tool requires (then with the ids
-   *   the tool can read);
    * - `PROJECT_NOT_READY` — the release refused in channel `internal`, with
    *   its refusal state; a state of the server, hence 409;
    * - `PROJECT_BUILD_FAILED` — a failed build outside channel `internal`.
+   *
+   * 2.2.8 (M31 `bblc0pf2`, M77 `3wkpfj2n`): `PROJECT_READ_DENIED` is gone — a
+   * read the source may not make, or toward a target lacking the subject, is
+   * the access evaluation's one refusal `ACCESS_DENIED` (levels 1–5).
    */
   PROJECT_NOT_IN_WORKSPACE: 404,
-  PROJECT_READ_DENIED: 403,
   PROJECT_NOT_READY: 409,
   PROJECT_BUILD_FAILED: 500,
   // M56 conflict preview (2.1.98, `u4sqkp7d`) — the path is not a conflicted file of the
@@ -450,6 +471,13 @@ export const STATUS_FOR_TURN_ERROR: Record<AgentTurnErrorCode, number> = {
    * so a refusal costs no tokens and persists no assistant message.
    */
   TOOL_POLICY_REFUSED: 422,
+  /**
+   * 2.2.8 (M36 `m36bind01`): REFUSED TO START — a thread with required anchoring
+   * whose artifact file is missing. 409: the request is well-formed, but the
+   * thread's state (its artifact is gone) does not admit a turn until the file
+   * is back.
+   */
+  ARTIFACT_MISSING: 409,
   /**
    * `claude_backgroundHoldCapMs` elapsed with background work still in flight.
    * 504: the turn started fine and died waiting, which is the timeout family —

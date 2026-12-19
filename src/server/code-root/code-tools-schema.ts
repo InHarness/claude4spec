@@ -232,6 +232,13 @@ export const GET_CODE_BLAME_ERROR_CODES = [
 // `get_spec_project_brief` (the module reads no briefs any more).
 // =============================================================================
 
+/**
+ * 2.2.8 (M64 `ygpbjnpf`, M77 `n9aokqj2`): the text of the target parameter
+ * `specProject` of the three reads — the call evaluates `releases:read` toward
+ * it (`ACCESS_DENIED` without it); nothing is "declared" any more.
+ */
+export const SPEC_PROJECT_PARAM_DESCRIPTION = 'id of the spec project; this code project needs release access to it';
+
 // --- get_spec_project_scope (2.1.121) ----------------------------------------
 // mcp-tool `code-tools-get-spec-project-scope`, spec-operation `get-spec-project-scope`.
 
@@ -239,7 +246,7 @@ export const GET_SPEC_PROJECT_SCOPE_DESCRIPTION =
   "List the releases (newest first) and page roots of a declared spec project. Use it before `spec_project_release_diff` and `spec_project_release_show` to learn the release names you may pass there. With both `from` and `to`, each root carries `changedPages` — the number of pages changed in that window — and the answer carries `changedEntities` once. It never suggests a starting release and never tells how far an implementation has got. SPEC_PROJECT_UNAVAILABLE carries the project's status (`no-releases` included: the spec project has no release yet or has no pages). Follow `truncationHint` when a response comes back truncated. Read-only.";
 
 export const GET_SPEC_PROJECT_SCOPE_INPUT_SCHEMA = {
-  specProject: z.string().describe('`id` of the declared spec project.'),
+  specProject: z.string().describe(SPEC_PROJECT_PARAM_DESCRIPTION),
   from: z
     .union([z.string(), z.null()])
     .optional()
@@ -258,12 +265,14 @@ export const GET_SPEC_PROJECT_SCOPE_SUMMARY =
   "Zwraca release'y i korzenie stron zadeklarowanego projektu specyfikacji, z których wołający buduje okno briefu.";
 
 export const GET_SPEC_PROJECT_SCOPE_ERROR_CODES = [
-  'SPEC_PROJECT_NOT_DECLARED',
   'SPEC_PROJECT_UNAVAILABLE',
   'VALIDATION',
   'RELEASE_NOT_FOUND',
   'INVALID_PAGINATION',
   'INVALID_DIFF_RANGE',
+  // 2.2.8 (M77 `3wkpfj2n`, brief §2.5): a spec project the relation does not
+  // enable is the access evaluation's refusal, declared once in `error-codes.ts`.
+  'ACCESS_DENIED',
 ] as const;
 
 // --- spec_project_release_diff ---------------------------------------------
@@ -273,7 +282,7 @@ export const SPEC_PROJECT_RELEASE_DIFF_DESCRIPTION =
   "Compute the release delta of a declared spec project — between two of its releases, or from the empty state to a release. Release names come from `get_spec_project_scope`. `fromReleaseName: null` names the empty state: the delta from the beginning, every entry `op: 'create'`. Pass `roots` to narrow the pages dimension to some page roots; omit it for the whole release. RELEASE_NOT_FOUND means a release was deleted or renamed — say so in your answer. INVALID_ROOTS_FILTER means a root was renamed or is unknown: you may retry without `roots` and say the delta covers the whole release. Heavy mode carries changed section text and, for an entity with `op: 'update'`, `hunks` `{ path, content }` — its changed lines with context, `path` locating the first change; `create` carries `after`, `delete` `before`. `entityView: 'full'` gives the full `before`/`after` of an `update` instead; narrow to that entity with `entityTypes` + `slugs` first. Light mode (`summaryOnly: true`) returns the complete delta map with sizes. Probe light first and follow `truncationHint` when a response comes back truncated. Embeds are not expanded. Read-only.";
 
 export const SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA = {
-  specProject: z.string().describe('`id` of the declared spec project whose releases are compared.'),
+  specProject: z.string().describe(SPEC_PROJECT_PARAM_DESCRIPTION),
   fromReleaseName: z
     .union([z.string(), z.null()])
     .describe(
@@ -328,7 +337,6 @@ export const SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA = {
 export const SPEC_PROJECT_RELEASE_DIFF_SUMMARY = 'Delta wydań zadeklarowanego projektu specyfikacji.';
 
 export const SPEC_PROJECT_RELEASE_DIFF_ERROR_CODES = [
-  'SPEC_PROJECT_NOT_DECLARED',
   'SPEC_PROJECT_UNAVAILABLE',
   'VALIDATION',
   'RELEASE_NOT_FOUND',
@@ -340,6 +348,7 @@ export const SPEC_PROJECT_RELEASE_DIFF_ERROR_CODES = [
   'INVALID_PATHS_FILTER',
   'INVALID_ROOTS_FILTER',
   'INVALID_SLUGS_FILTER',
+  'ACCESS_DENIED',
 ] as const;
 
 // --- spec_project_release_show (2.1.118) -------------------------------------
@@ -351,7 +360,7 @@ export const SPEC_PROJECT_RELEASE_SHOW_DESCRIPTION =
   "Read the state of a declared spec project's pages and entities at one of its releases. Release names come from `get_spec_project_scope`. Use it to check that pages, sections and entities exist at a release, and how large they are, without reading their content: pass `projection: \"presence\"` with `paths` (full page keys `<rootId>/<relPath>`) and/or `slugs` (bare slugs of the ONE type in `entityTypes`). An item absent from the release is a row `exists: false`, not an error. An entity whose stored payload the upgrade chain refuses has `exists: true` and `rejected`. RELEASE_NOT_FOUND means the release was deleted or renamed — say so in your answer. Without `projection` the rows are identification only. Follow `truncationHint` when a response comes back truncated. Read-only.";
 
 export const SPEC_PROJECT_RELEASE_SHOW_INPUT_SCHEMA = {
-  specProject: z.string().describe("`id` of the declared spec project whose state is read."),
+  specProject: z.string().describe(SPEC_PROJECT_PARAM_DESCRIPTION),
   releaseName: z
     .string()
     .describe(
@@ -388,7 +397,6 @@ export const SPEC_PROJECT_RELEASE_SHOW_SUMMARY =
   'Stan stron i encji zadeklarowanego projektu specyfikacji w jednym wydaniu.';
 
 export const SPEC_PROJECT_RELEASE_SHOW_ERROR_CODES = [
-  'SPEC_PROJECT_NOT_DECLARED',
   'SPEC_PROJECT_UNAVAILABLE',
   'VALIDATION',
   'RELEASE_NOT_FOUND',
@@ -399,4 +407,5 @@ export const SPEC_PROJECT_RELEASE_SHOW_ERROR_CODES = [
   'RELEASE_CONTENT_UNAVAILABLE',
   'INVALID_PATHS_FILTER',
   'INVALID_SLUGS_FILTER',
+  'ACCESS_DENIED',
 ] as const;

@@ -12,6 +12,7 @@ import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { operationClassOf } from '../operations/profiles.js';
 import { buildSystemPrompt, type SystemPromptInput } from '../services/chat-context.js';
 import {
   CONTEXT_TYPE_REGISTRY,
@@ -128,20 +129,20 @@ function workflowEditorInput(overrides: Partial<SystemPromptInput> = {}): System
 }
 
 describe('M70 — the `workflow_editor` row (2.1.129)', () => {
-  it('[section:spsrlmu3] the row: M70, requires `workflow`, default entry, + workflow-description-tools + release-tools, posture unavailable, no built-ins, read+write, no subagent, background off, own composition, no binding skill', () => {
+  it('[section:spsrlmu3] the row: M70, requires `workflow`, default entry, its cells (2.2.8: no servers, no classes), posture unavailable, no built-ins, no subagent, background off, own composition, no binding skill', () => {
     const row = CONTEXT_TYPE_REGISTRY.workflow_editor;
     expect(row).toBe(WORKFLOW_EDITOR_ROW);
     expect(row.owner).toBe('M70');
     expect(row.moduleRequires).toEqual(['workflow']);
-    expect(row.requiresCapabilities).toEqual([]);
+    expect(row.requires).toEqual([]);
     expect(row.entry).toEqual(['default']);
-    // 2.1.139: release-tools is named in the row, not taken through the pool position.
-    expect(row.servers).toEqual(['workflow-description-tools', 'release-tools']);
-    expect(row.servers).not.toContain('pool');
+    // 2.2.8 (brief §3.1): cells decide the turn's tools; the row names no servers.
+    expect(row).not.toHaveProperty('servers');
+    expect(row.cells.self).toEqual(['*:read', 'workflow:write', 'releases:write']);
     expect(row.uiChrome).toBe('overlay');
     expect(row.posture.kind).toBe('unavailable');
     expect(row.builtinGroups).toBe('none');
-    expect(row.operationClasses).toEqual(['read', 'write']);
+    expect(row).not.toHaveProperty('operationClasses');
     expect(row.subagent).toBeNull();
     expect(row.backgroundTasks).toBe('disabled');
     expect(row.interactionRules).toBe(INTERACTION_RULES.workflow_editor);
@@ -155,7 +156,7 @@ describe('M70 — the `workflow_editor` row (2.1.129)', () => {
     expect(Object.keys(CONTEXT_TYPE_REGISTRY)).toContain('workflow_editor');
     expect(projectContextTypeRows(WORKFLOW).map((r) => r.value)).toEqual(['workflow_editor']);
     expect(projectContextTypeRows(projectCapabilitySet(['pages', 'entities'])).map((r) => r.value)).not.toContain('workflow_editor');
-    expect(projectContextTypeRows(projectCapabilitySet(['code-root', 'code-write', 'briefs'])).map((r) => r.value)).not.toContain(
+    expect(projectContextTypeRows(projectCapabilitySet(['sources', 'briefs', 'commands'])).map((r) => r.value)).not.toContain(
       'workflow_editor',
     );
   });
@@ -364,7 +365,7 @@ describe('M70 — update_workflow_description (2.1.129)', () => {
 
   it('[entity:update-workflow-description] the catalog row: write, project, agent-mediated, file, literal, internal on workflow-description-tools only', () => {
     const op = CATALOG.require('update_workflow_description');
-    expect(op.opClass).toBe('write');
+    expect(operationClassOf(op)).toBe('write');
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('agent-mediated');
     expect(op.sideEffects).toEqual(['file']);
@@ -386,18 +387,18 @@ describe('M70 — update_workflow_description (2.1.129)', () => {
 
   it('[entity:get-workflow-overview] [entity:get-workflow-nodes] [entity:edit-workflow-description] the catalog rows of the partial read and the point edit (2.1.198): internal on workflow-description-tools only, and the server leaves them out until their adapters land', () => {
     const overview = CATALOG.require('get_workflow_overview');
-    expect([overview.opClass, overview.scope, overview.mediation, overview.idempotent]).toEqual(['read', 'project', 'direct', true]);
+    expect([operationClassOf(overview), overview.scope, overview.mediation, overview.idempotent]).toEqual(['read', 'project', 'direct', true]);
     expect(overview.sideEffects).toEqual(['none']);
     expect(Object.keys(overview.inputSchema)).toEqual([]);
     expect(overview.errorCodes).toEqual([]);
 
     const nodes = CATALOG.require('get_workflow_nodes');
-    expect([nodes.opClass, nodes.scope, nodes.mediation, nodes.idempotent]).toEqual(['read', 'project', 'direct', true]);
+    expect([operationClassOf(nodes), nodes.scope, nodes.mediation, nodes.idempotent]).toEqual(['read', 'project', 'direct', true]);
     expect(Object.keys(nodes.inputSchema)).toEqual(['ids']);
     expect(nodes.errorCodes).toEqual(['INVALID_ARGUMENT', WORKFLOW_DESCRIPTION_NOT_JSON, 'WORKFLOW_NODE_NOT_FOUND']);
 
     const edit = CATALOG.require('edit_workflow_description');
-    expect([edit.opClass, edit.scope, edit.mediation, edit.idempotent]).toEqual(['write', 'project', 'agent-mediated', 'conditional']);
+    expect([operationClassOf(edit), edit.scope, edit.mediation, edit.idempotent]).toEqual(['write', 'project', 'agent-mediated', 'conditional']);
     expect(edit.sideEffects).toEqual(['file']);
     expect(edit.contentInput).toBe('literal+diff');
     expect(Object.keys(edit.inputSchema).sort()).toEqual(['expectedHash', 'operations']);

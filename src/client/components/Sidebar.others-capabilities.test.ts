@@ -6,14 +6,17 @@
  * 2.1.193 (M50 `8h2a734u` / `0p15a2js`): OTHERS is TODOs → Tags → Links →
  * Remote runs; Plans, Briefs and Releases moved to the `Skróty` slot, whose
  * links follow `plans` and `briefs` (Releases needs no capability).
+ *
+ * 2.2.8 (M50 `0p15a2js`, brief §14): items drop out by subject, never by
+ * project type. The type-based cases ("spec OTHERS has no Plans / Releases",
+ * "Codebase OTHERS has no Briefs") are retired; the cases below name the
+ * subjects only.
  */
 import { describe, expect, it } from 'vitest';
 import { othersItemsFor, shortcutItemsFor } from './Sidebar.js';
-import { HOST_PROJECT_TYPE_ENTRIES } from '../../server/project-types/entries.js';
 
 const labels = (caps: readonly string[] | undefined) => othersItemsFor(caps).map((i) => i.label);
 const shortcuts = (caps: readonly string[] | undefined) => shortcutItemsFor(caps).map((i) => i.label);
-const capsOf = (slug: string) => [...HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === slug)!.capabilities];
 
 describe('OTHERS items by capability (2.1.77)', () => {
   it('without `entities` there is no "Tags" item', () => {
@@ -30,32 +33,43 @@ describe('OTHERS items by capability (2.1.77)', () => {
     expect(labels(['pages'])).toEqual(['TODOs', 'Links']);
   });
 
-  it('[ac:ac-w-projekcie-typu-spec-menu-others-sid] [ac:ac-w-projekcie-typu-spec-menu-others-sid-2] in a spec project OTHERS has neither "Plans" nor "Releases"', () => {
-    expect(labels(capsOf('spec'))).not.toContain('Plans');
-    expect(labels(capsOf('spec'))).not.toContain('Releases');
-    expect(othersItemsFor(capsOf('spec')).map((i) => i.to)).not.toContain('/releases');
+  it('[ac:ac-w-projekcie-typu-skill-w-workspace-be-2] a project with `pages` and without `entities`, in a workspace without a runner host, shows TODOs, Links', () => {
+    for (const subjects of [['pages'], ['pages', 'plans'], ['pages', 'briefs', 'sources'], ['pages', 'plans', 'briefs', 'skills']]) {
+      expect(othersItemsFor(subjects, false).map((i) => i.label)).toEqual(['TODOs', 'Links']);
+    }
   });
 
-  it('[ac:ac-w-projekcie-typu-codebase-menu-others] in a Codebase project OTHERS has no "Briefs" item', () => {
-    expect(labels(capsOf('codebase'))).not.toContain('Briefs');
-    expect(labels(capsOf('codebase'))).toEqual([]);
+  it('[section:0p15a2js] Tags needs `entities`; TODOs and Links need `pages` — each drops out alone, the others keep their order', () => {
+    expect(labels(['entities'])).toEqual(['Tags']);
+    expect(labels(['pages', 'entities'])).toEqual(['TODOs', 'Tags', 'Links']);
+    expect(othersItemsFor(['entities']).map((i) => i.to)).toEqual(['/tags']);
+    expect(othersItemsFor(['pages']).map((i) => i.to)).toEqual(['/todos', '/links']);
   });
 
-  it('[ac:ac-w-projekcie-typu-skill-w-workspace-be-2] in a `skill` project without a runner host record OTHERS is TODOs, Links', () => {
-    expect(othersItemsFor(capsOf('skill'), false).map((i) => i.label)).toEqual(['TODOs', 'Links']);
+  it('[section:8h2a734u] OTHERS never carries Plans, Briefs or Releases, whatever the subjects — they are `Skróty` links', () => {
+    for (const subjects of [undefined, [], ['pages', 'entities', 'plans', 'briefs', 'sources']]) {
+      expect(labels(subjects)).not.toContain('Plans');
+      expect(labels(subjects)).not.toContain('Briefs');
+      expect(labels(subjects)).not.toContain('Releases');
+      expect(othersItemsFor(subjects, true).map((i) => i.to)).not.toContain('/releases');
+    }
   });
 
-  it('2.1.121 (M64): no "Spec briefs" item; `code-root` alone gives no OTHERS item', () => {
-    const all = ['pages', 'plans', 'entities', 'briefs', 'code-root'];
+  it('[section:0p15a2js] the subjects `plans`, `briefs` and `sources` give no OTHERS item', () => {
+    expect(labels(['plans', 'briefs', 'sources'])).toEqual([]);
+  });
+
+  it('2.1.121 (M64): no "Spec briefs" item; the subject `sources` alone gives no OTHERS item', () => {
+    const all = ['pages', 'plans', 'entities', 'briefs', 'sources'];
     expect(labels(all)).toEqual(['TODOs', 'Tags', 'Links']);
     expect(othersItemsFor(all).map((i) => i.to)).not.toContain('/spec-briefs');
-    expect(labels(['code-root'])).toEqual([]);
+    expect(labels(['sources'])).toEqual([]);
   });
 
   it('[ac:ac-menu-others-projektu-ma-pozycje-remot] 2.1.127 (M50 `8h2a734u`): with a runner host record "Remote runs" is the last item, whatever the capabilities, and leads to a workspace route', () => {
     const all = ['pages', 'plans', 'entities', 'briefs'];
     expect(othersItemsFor(all, true).map((i) => i.label)).toEqual(['TODOs', 'Tags', 'Links', 'Remote runs']);
-    for (const caps of [[], ['code-root'], ['pages', 'skill-exposure', 'plans'], undefined]) {
+    for (const caps of [[], ['sources'], ['pages', 'skill-exposure', 'plans'], undefined]) {
       const items = othersItemsFor(caps, true);
       expect(items.at(-1)).toMatchObject({ label: 'Remote runs', to: '/workspace/runs', workspaceRoute: true });
     }
@@ -88,21 +102,29 @@ describe('`Skróty` links by capability (M50 `0p15a2js`, 2.1.193)', () => {
   });
 
   it('[ac:ac-link-releases-w-slocie-skroty-prowadz] "Releases" needs no capability and leads to /releases — the slot is never empty', () => {
-    for (const caps of [[], ['code-root'], ['workflow'], capsOf('spec')]) {
+    for (const caps of [[], ['sources'], ['workflow'], ['pages', 'entities', 'plans', 'briefs'], ['plans'], ['briefs']]) {
       expect(shortcutItemsFor(caps).find((i) => i.label === 'Releases')?.to).toBe('/releases');
     }
   });
 
-  it('[ac:ac-w-projekcie-typu-codebase-slot-skroty] a Codebase project shows Briefs, Releases', () => {
-    expect(shortcuts(capsOf('codebase'))).toEqual(['Briefs', 'Releases']);
+  it('[ac:ac-w-projekcie-typu-codebase-slot-skroty] a project with `briefs` and without `plans` shows Briefs, Releases', () => {
+    expect(shortcuts(['briefs'])).toEqual(['Briefs', 'Releases']);
+    expect(shortcuts(['sources', 'briefs', 'patches'])).toEqual(['Briefs', 'Releases']);
   });
 
-  it('[ac:ac-w-projekcie-typu-skill-slot-skroty-po] [ac:ac-w-projekcie-typu-skill-slot-skroty-si] a `skill` project shows Plans, Releases — no "Briefs"', () => {
-    expect(shortcuts(capsOf('skill'))).toEqual(['Plans', 'Releases']);
+  it('[ac:ac-w-projekcie-typu-skill-slot-skroty-po] [ac:ac-w-projekcie-typu-skill-slot-skroty-si] a project with `plans` and without `briefs` shows Plans, Releases — no "Briefs"', () => {
+    expect(shortcuts(['plans'])).toEqual(['Plans', 'Releases']);
+    expect(shortcuts(['pages', 'plans', 'skills'])).toEqual(['Plans', 'Releases']);
   });
 
-  it('[ac:ac-w-projekcie-typu-workflow-sidebar-nie] a Workflow project has no "Plans" link', () => {
-    expect(shortcuts(capsOf('workflow'))).not.toContain('Plans');
-    expect(labels(capsOf('workflow'))).not.toContain('Plans');
+  it('[ac:ac-w-projekcie-typu-workflow-sidebar-nie] a project without `plans` has no "Plans" link', () => {
+    for (const subjects of [[], ['workflow'], ['pages', 'entities', 'briefs']]) {
+      expect(shortcuts(subjects)).not.toContain('Plans');
+    }
+    expect(shortcuts(['pages', 'entities', 'briefs'])).toEqual(['Briefs', 'Releases']);
+  });
+
+  it('[section:0p15a2js] with both `plans` and `briefs` the slot is Plans, Briefs, Releases', () => {
+    expect(shortcuts(['plans', 'briefs'])).toEqual(['Plans', 'Briefs', 'Releases']);
   });
 });

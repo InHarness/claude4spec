@@ -7,7 +7,6 @@ import {
   RESERVED_WRITE_TARGETS,
   SYSTEM_ROOTS,
   USER_ROOT_KINDS,
-  USER_ROOT_KIND_CAPABILITY,
   admittedUserRootKinds,
   codeRootsFor,
   isSystemRootId,
@@ -15,9 +14,13 @@ import {
   multiRootViolation,
   namespacesOverlap,
   systemRootDir,
+  userRootKindSubject,
   type SystemRootKind,
   type UserRootKind,
 } from '../shared/root-kinds.js';
+import { PAGES_SUBJECT } from '../shared/subjects.js';
+import { CELL_ACTIONS, cellModeOf, type CellAction, type CellMode } from '../shared/project-types.js';
+import { hostSubjectRegistry } from './project-types/capabilities.js';
 import { implementationChecksError, type ImplementationCheck } from '../shared/implementations.js';
 import {
   copyProjectCommands,
@@ -95,23 +98,23 @@ export interface Config {
   // and the file is not rewritten.
   /**
    * 2.1.9 (M52 `wqvq1esb`): the project as a skill of its workspace — the
-   * exposure fields (`name`, `description`, `entry`, `contextTypes`; 2.1.77:
-   * active only with the type's `skill-exposure`) and the attachments of other
-   * projects' skills (`uses`). Additive — no `$schemaVersion` bump.
-   * Read through {@link normalizeSkillConfig}, never field by field with `??`.
+   * exposure fields (`name`, `description`, `entry`; 2.1.77: active only with
+   * the type's `skill-exposure`). 2.2.8 (M77 `m5rt1n64`, file v6): the
+   * attachments (`skill.uses`) and the exposer's `skill.contextTypes` left the
+   * file — the step `5 → 6` ({@link migrateConfigToV6}) turns `skill.uses` into
+   * `access` entries with `skills:read`. Read through {@link normalizeSkillConfig},
+   * never field by field with `??`.
    */
   skill?: SkillConfig;
-  /**
-   * 2.1.93 (M64 `55smxc9f`): the code project's keys — `code.specProjects`,
-   * the ordered list of the workspace projects whose briefs this code project
-   * implements. Active only with the `code-root` capability. Additive — no
-   * `$schemaVersion` bump. Read through {@link normalizeCodeConfig}.
-   */
-  code?: CodeConfig;
+  // 2.2.8 (M64 `88s95dfu`, M77 `m5rt1n64`, file v6): `code.specProjects` left
+  // the file — the spec projects of a code project are the `access` entries
+  // with the `#spec-projects` package; the step `5 → 6` moves the list there.
+  // A legacy `code` key is an unknown key now (read through the thin adapter
+  // {@link normalizeCodeConfig} over `access`).
   /**
    * 2.1.109 (M65): `implementation.checks`, the legacy check list the file's
-   * step `4 → 5` moves into `commands`; active only with the `code-write`
-   * capability. Read through {@link normalizeImplementationConfig}.
+   * step `4 → 5` moves into `commands`; active only in a project that admits
+   * brief implementation (`sources` + `commands` + `briefs`). Read through {@link normalizeImplementationConfig}.
    * 2.1.129 (M65 `t7fw7nwq`, M63 `kxc054ww`): `implementation.gates`, `.review`,
    * `.maxRounds` and the whole `planExecution` left the file — the settings of a
    * workflow are declared by its description and chosen when a run starts. A
@@ -129,7 +132,34 @@ export interface Config {
    * {@link normalizeCommandsConfig}.
    */
   commands?: ProjectCommand[];
+  /**
+   * 2.2.8 (M77 `tz2eshcu`, `q7663nq1`, `m5rt1n64`): the access relation — what
+   * this project may do toward other projects, one entry per target (a project
+   * id or `"*"` for every target). Ordered by insertion: a read keeps the
+   * file's order. Present in every project type; absent = `{}`. Validated on
+   * load (hard error) and on write (`400`) by {@link checkAccessConfig}.
+   */
+  access?: AccessConfig;
 }
+
+/**
+ * 2.2.8 (M77 `q7663nq1`): one entry of the access relation.
+ *  - `allow` — cells of effective mode `pick` the project gets toward the
+ *    target: a list of cells, `"*"` (every cell), or the attachment map
+ *    `cell → context types | "*"` (it concerns only what the host puts into a
+ *    turn, never access);
+ *  - `deny` — cells of effective mode `open` the project does not get toward it.
+ */
+export interface AccessEntry {
+  allow?: string[] | Record<string, string[] | '*'> | '*';
+  deny?: string[];
+}
+
+/** 2.2.8 (M77 `m5rt1n64`): the `access` key — target id (or `"*"`) → entry, in insertion order. */
+export type AccessConfig = Record<string, AccessEntry>;
+
+/** The `access` entry that changes the effective mode toward every target (M77 `q7663nq1`). */
+export const ACCESS_ALL_TARGETS = '*';
 
 /**
  * 2.1.117 (M68 `v38b9gxj`): the single place the `commands` default is applied —
@@ -165,27 +195,55 @@ export function normalizeImplementationConfig(c: Pick<Config, 'implementation'>)
   };
 }
 
-/** 2.1.93 (M64) — `code.*` as the file holds it; every key optional. */
-export interface CodeConfig {
-  /** Project ids of the same workspace, in file order; absent ⇒ `[]`. */
-  specProjects?: string[];
+/**
+ * 2.2.8 (M64 `88s95dfu`, M64 `sgayj9tv`): the cells of the `#spec-projects`
+ * card's package — an `access` entry whose `allow` holds both connects the
+ * target as a spec project of a code project.
+ */
+export const SPEC_PROJECTS_PACKAGE: readonly string[] = ['releases:read', 'patches:write'];
+
+/**
+ * 2.2.8 (M52 `ybbal0vf`, `1osy2o5r`): the cells of the `#skills` card's
+ * package — an `access` entry whose `allow` holds it connects the target as a
+ * provider of a skill.
+ */
+export const SKILLS_PACKAGE: readonly string[] = ['skills:read'];
+
+/** `true` when `entry` allows `cell` (`subject:action`) by the cell itself or a wildcard, and does not deny it. */
+function accessEntryAllows(entry: AccessEntry, cell: string): boolean {
+  const [subject, action] = cell.split(':') as [string, CellAction];
+  return accessCovers(accessAllowCells(entry), subject, action) && !accessCovers(entry.deny ?? [], subject, action);
 }
 
-/** 2.1.93 (M64) — `code.*` with every default applied. */
+/**
+ * 2.2.8 (M77 `m5rt1n64`): the concrete targets of `access` — never the `"*"`
+ * entry, which has no place in the order of targets (M64 `88s95dfu`) — whose
+ * entry allows every cell of `cells`, in the relation's append order.
+ */
+export function accessTargetsWith(access: AccessConfig | undefined, cells: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const [target, entry] of Object.entries(access ?? {})) {
+    if (target === ACCESS_ALL_TARGETS || !isPlainObject(entry)) continue;
+    if (cells.every((cell) => accessEntryAllows(entry, cell))) out.push(target);
+  }
+  return out;
+}
+
+/** 2.1.93 (M64) — the spec projects of a code project, as its readers see them. */
 export interface NormalizedCodeConfig {
   specProjects: string[];
 }
 
 /**
- * 2.1.93 (M64 `55smxc9f`): the single place the `code.*` defaults are applied —
- * `code.specProjects` absent ⇒ `[]`. The list is returned as the file holds it
- * (order, duplicates and the current project's id included): an entry outside
- * the workspace, without briefs, duplicated or equal to the current project's
- * id is no validation error; the read (`listCodeSpecProjects`) handles them.
+ * 2.2.8 (file v6): a THIN ADAPTER for the readers of the former
+ * `code.specProjects` — the targets of the `access` entries holding the whole
+ * `#spec-projects` package ({@link SPEC_PROJECTS_PACKAGE}), in the relation's
+ * append order. An entry with part of the package does not connect (M64
+ * `88s95dfu`). The readers (`listCodeSpecProjects`, the spec-project reads,
+ * the external skills' source) are rebuilt on `access` itself later.
  */
-export function normalizeCodeConfig(c: Pick<Config, 'code'>): NormalizedCodeConfig {
-  const list = c.code?.specProjects;
-  return { specProjects: Array.isArray(list) ? list.filter((e): e is string => typeof e === 'string') : [] };
+export function normalizeCodeConfig(c: Pick<Config, 'access'>): NormalizedCodeConfig {
+  return { specProjects: accessTargetsWith(c.access, SPEC_PROJECTS_PACKAGE) };
 }
 
 /** 2.1.9 (M52) — `skill.*` as the file holds it; every key optional. */
@@ -195,10 +253,6 @@ export interface SkillConfig {
   description?: string | null;
   /** Path of a page of the base root; absent ⇒ {@link DEFAULT_SKILL_ENTRY}. */
   entry?: string | null;
-  /** Absent ⇒ all four context types. */
-  contextTypes?: string[];
-  /** Names (`skill.name`) of exposed projects this project attaches. */
-  uses?: string[];
 }
 
 /** 2.1.9 (M52) — `skill.*` with every default applied. */
@@ -206,9 +260,6 @@ export interface NormalizedSkillConfig {
   name: string | null;
   description: string | null;
   entry: string;
-  /** `undefined` ⇒ every value of the project context-type registry (2.1.88, M52 `wqvq1esb`; the same convention as `SkillMetadata.contextTypes`). */
-  contextTypes: string[] | undefined;
-  uses: string[];
 }
 
 /** The default of `skill.entry`: the index page of the base root (M52 `wqvq1esb`). */
@@ -216,7 +267,10 @@ export const DEFAULT_SKILL_ENTRY = 'index.md';
 
 /**
  * The single place the `skill.*` defaults are applied (no name/description,
- * entry = the base root's index page, all four context types, no attachments).
+ * entry = the base root's index page). 2.2.8 (M52 `ybbal0vf`): the
+ * connections are not here — they are the `access` entries whose `skills:read`
+ * passes the access evaluation, keyed by the provider's project id
+ * (`services/exposed-projects.ts`).
  * 2.1.77 (M52 `ybbal0vf`): no `exposed`, no `scope` — exposure is the type's
  * capability `skill-exposure`, the scope follows from the type. Kept out of {@link defaults} so the
  * normalized config's existing shape — and every reader of it — stays as it was.
@@ -228,8 +282,6 @@ export function normalizeSkillConfig(c: Pick<Config, 'skill'>): NormalizedSkillC
     name: str(s.name),
     description: str(s.description),
     entry: str(s.entry) ?? DEFAULT_SKILL_ENTRY,
-    contextTypes: Array.isArray(s.contextTypes) ? [...s.contextTypes] : undefined,
-    uses: Array.isArray(s.uses) ? s.uses.filter((u): u is string => typeof u === 'string' && u.trim() !== '').map((u) => u.trim()) : [],
   };
 }
 
@@ -330,6 +382,7 @@ export interface NormalizedAgentConfig {
  */
 export type NormalizedConfig = Config & {
   projectType: string;
+  access: AccessConfig;
   agent: NormalizedAgentConfig;
   consistency: NormalizedConsistencyConfig;
   description: string | null;
@@ -344,8 +397,12 @@ export type NormalizedConfig = Config & {
  * project's command registry `commands`; `implementation.checks` moves into it
  * (`kind: check`) and leaves the file. Migrated by `migrateConfigToV5` at
  * project activation.
+ * v6 (2.2.8, M26 `hozcm4w5`, M77 `m5rt1n64`): the envelope carries the access
+ * relation `access`; `code.specProjects` and `skill.uses` move into it and
+ * leave the file together with `skill.contextTypes`. Migrated by
+ * `migrateConfigToV6` at project activation.
  */
-export const CURRENT_SCHEMA_VERSION = 5;
+export const CURRENT_SCHEMA_VERSION = 6;
 
 /** 2.1.77 (M57 `y47yl4xt`): the `projectType` default — the Specification entry's slug (M58). */
 export const DEFAULT_PROJECT_TYPE = 'spec';
@@ -400,7 +457,7 @@ export function builtinPagesRoot(dir: string = 'pages'): Root {
 
 /**
  * 2.1.169 (M01 `v878dqht`): the code root of the bootstrap set of a project
- * with the `code-root` capability — one `kind: sources` entry on the project
+ * with the subject `sources` — one `kind: sources` entry on the project
  * directory. Activation creates no directory for it: `.` is the project's own.
  */
 export function bootstrapCodeRoot(): Root {
@@ -436,6 +493,8 @@ export function defaults(cwd: string): NormalizedConfig {
     projectType: DEFAULT_PROJECT_TYPE,
     // 0.1.58: no elevator pitch.
     description: null,
+    // 2.2.8 (M77 `m5rt1n64`): no access entries, in every project type.
+    access: {},
     // M26/0.1.51/0.1.90: agent flags. 0.2.112: `claudeUsePreset` default false —
     // the agent gets only the project's prompt; the Claude Code preset is opt-in.
     agent: {
@@ -498,7 +557,7 @@ export function normalizeConfig(loaded: Partial<Config>, base: NormalizedConfig)
   // 2.1.169 (M01 `m01rootsval` pt 8): a `roots` the file does not hold is the
   // default's, and the default keeps only the kinds the project's type admits —
   // a type without `pages` (codebase) gets no phantom base root of kind `pages`,
-  // and a type with `code-root` gets the bootstrap code root (M01 `kt5gesnm`,
+  // and a type with the subject `sources` gets the bootstrap code root (M01 `kt5gesnm`,
   // `v878dqht`) — a codebase file written without `roots` still has its code.
   if (loaded.roots === undefined) out.roots = admittedDefaultRoots(out.roots, out.projectType);
   return withChecksFromCommands(loaded, out);
@@ -506,7 +565,7 @@ export function normalizeConfig(loaded: Partial<Config>, base: NormalizedConfig)
 
 /**
  * The default `roots` for the type `projectType`: the base roots narrowed to
- * the kinds the type admits, plus — for a type with `code-root` — the one code
+ * the kinds the type admits, plus — for a type with the subject `sources` — the one code
  * root of the bootstrap set ({@link bootstrapCodeRoot}). Unknown capabilities:
  * unchanged.
  */
@@ -528,7 +587,8 @@ function admittedDefaultRoots(roots: readonly Root[], projectType: string | unde
  * loses no check, a file without `implementation.checks` answers that key, in
  * the normalized view only, with its `check` commands — `name` = `id`, the same
  * `run` and `timeoutSeconds`, in file order. Never written to the file; skipped
- * where the key is inactive (a project without `code-write`) and where the file
+ * where the key is inactive (a project that does not admit brief
+ * implementation — `sources` + `commands` + `briefs`) and where the file
  * still holds `implementation.checks` itself.
  */
 function withChecksFromCommands(loaded: Partial<Config>, out: NormalizedConfig): NormalizedConfig {
@@ -573,6 +633,84 @@ function deepMerge(
   return out;
 }
 
+/** Sets an own enumerable key — an existing key keeps its place, a new one goes last (`__proto__` included). */
+function setOwn(obj: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
+/**
+ * 2.2.8 (M26 `hozcm4w5`, DTO `patch-config-request`): the merge of a partial
+ * write onto the file. Returns a new object; neither argument is mutated.
+ *
+ * - key order is the file's: a key the patch changes keeps its place, a key
+ *   new to the object is appended at its end (the `access` relation relies on
+ *   it — M77 `m5rt1n64`);
+ * - plain objects merge deeply, at any depth; arrays (and scalars) replace
+ *   the stored value whole;
+ * - `undefined` leaves the key alone;
+ * - `null` deletes the key — nested too, as in JSON Merge Patch (RFC 7396) —
+ *   unless `admitsNull(path)` says the key's type admits `null`: then `null`
+ *   is stored as the value (an empty value can be meaningful, `writingStyle`).
+ */
+export function mergeConfigPatch(
+  target: Record<string, unknown>,
+  patch: Record<string, unknown>,
+  admitsNull: (path: readonly string[]) => boolean = configKeyAdmitsNull,
+  at: readonly string[] = [],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(target)) setOwn(out, key, value);
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    const segs = [...at, key];
+    if (value === null) {
+      if (admitsNull(segs)) setOwn(out, key, null);
+      else delete out[key];
+      continue;
+    }
+    if (isPlainObject(value)) {
+      const prev = Object.prototype.hasOwnProperty.call(out, key) ? out[key] : undefined;
+      setOwn(out, key, mergeConfigPatch(isPlainObject(prev) ? prev : {}, value, admitsNull, segs));
+      continue;
+    }
+    setOwn(out, key, value);
+  }
+  return out;
+}
+
+/**
+ * 2.2.8 (M26 `hozcm4w5`): `value` with the key order of the file as written —
+ * at every depth where both are plain objects, the keys the file holds come
+ * first in the file's order, then the keys new to it in `value`'s order.
+ * `validate()` rebuilds a branch in its own field order; this puts the file's
+ * order back, so a write never shuffles keys it did not add.
+ */
+function inFileOrder(value: unknown, file: unknown): unknown {
+  if (!isPlainObject(value) || !isPlainObject(file)) return value;
+  const out: Record<string, unknown> = {};
+  const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+  for (const key of Object.keys(file)) {
+    if (has(value, key)) setOwn(out, key, inFileOrder(value[key], file[key]));
+  }
+  for (const key of Object.keys(value)) {
+    if (!has(out, key)) setOwn(out, key, value[key]);
+  }
+  return out;
+}
+
+/**
+ * 2.2.8 (M26 `hozcm4w5`): does the type of the config key at `path` admit
+ * `null`? A write reaches the merge only after `validate()`, which refuses a
+ * `null` wherever the declared type has no `null` — so a `null` outside
+ * `access` is a nullable key's value (`writingStyle`, `language`,
+ * `description`, `agent.conversationalLanguage`, …) and is stored. Inside
+ * `access` no type admits `null` (an entry, its `allow`/`deny`, a cell of the
+ * attachment map): there `null` deletes the key.
+ */
+export function configKeyAdmitsNull(path: readonly string[]): boolean {
+  return path[0] !== 'access';
+}
+
 /**
  * 2.1.50 (M13 `o4ju2d7m` rule 1, `5kkkih9i`) — the SHAPE of `elementsMenu`, the
  * only part of the key that is a hard load error: the value is an array, every
@@ -609,6 +747,233 @@ export function parseElementsMenu(raw: unknown): ElementsMenuEntry[] {
     if (typeof e.icon !== 'string') throw new Error(`${at}.icon must be a string`);
     return { group: e.group, icon: e.icon, types: e.types as string[] };
   });
+}
+
+/**
+ * 2.2.8 (M77 `m5rt1n64`) — the SHAPE of `access`: an object of entries
+ * `{ allow?, deny? }`; `allow` a list of cells, `"*"` or the attachment map
+ * `cell → string[] | "*"`; `deny` a list of cells. The entries are copied in
+ * the order the value holds them (a read keeps the file's order); unknown
+ * fields of an entry are dropped, as for any key. Throws a message pinned to
+ * the offending entry (no `config.json:` prefix — the PATCH route reports it as is).
+ */
+export function parseAccessConfig(raw: unknown): AccessConfig {
+  if (!isPlainObject(raw)) throw new Error('access must be an object');
+  const out: AccessConfig = {};
+  for (const [target, value] of Object.entries(raw)) {
+    const at = `access.${target}`;
+    if (!isPlainObject(value)) throw new Error(`${at} must be an object { allow?, deny? }`);
+    const entry: AccessEntry = {};
+    if ('allow' in value) entry.allow = parseAccessAllow(value.allow, `${at}.allow`);
+    if ('deny' in value) {
+      const deny = value.deny;
+      if (!Array.isArray(deny) || !deny.every((c) => typeof c === 'string')) {
+        throw new Error(`${at}.deny must be a list of cells (string[])`);
+      }
+      entry.deny = [...(deny as string[])];
+    }
+    Object.defineProperty(out, target, { value: entry, enumerable: true, writable: true, configurable: true });
+  }
+  return out;
+}
+
+function parseAccessAllow(raw: unknown, at: string): NonNullable<AccessEntry['allow']> {
+  if (raw === '*') return '*';
+  if (Array.isArray(raw)) {
+    if (!raw.every((c) => typeof c === 'string')) throw new Error(`${at} must be a list of cells (string[])`);
+    return [...(raw as string[])];
+  }
+  if (isPlainObject(raw)) {
+    const map: Record<string, string[] | '*'> = {};
+    for (const [cell, types] of Object.entries(raw)) {
+      let v: string[] | '*';
+      if (types === '*') v = '*';
+      else if (Array.isArray(types) && types.every((t) => typeof t === 'string')) v = [...(types as string[])];
+      else throw new Error(`${at}.${cell} must be a list of context types (string[]) or "*"`);
+      Object.defineProperty(map, cell, { value: v, enumerable: true, writable: true, configurable: true });
+    }
+    return map;
+  }
+  throw new Error(`${at} must be a list of cells, "*" or a map cell → context types`);
+}
+
+/**
+ * 2.2.8 (M77 `m5rt1n64`) — what the `access` rules need beyond the value:
+ *  - `ownId` — the project's own id (an entry keyed by it is refused); unknown = not checked;
+ *  - `others` — the modes of the project type's cells toward other projects
+ *    (M77 `9ck78djl`); unknown = the mode rules are not applied;
+ *  - `contextTypes` — the project's context-type registry, the domain of the
+ *    attachment map; unknown = not checked;
+ *  - `starEntry` — the `"*"` entry in force when `access` itself carries none
+ *    (a write of some targets only); absent = the value's own `"*"` entry.
+ */
+export interface AccessRuleFacts {
+  ownId?: string;
+  others?: Readonly<Record<string, CellMode>>;
+  contextTypes?: readonly string[];
+  starEntry?: AccessEntry;
+}
+
+/** The outcome of {@link checkAccessConfig}: `errors` refuse the save (`400`) / the load; `warnings` never do. */
+export interface AccessRuleReport {
+  errors: string[];
+  warnings: string[];
+}
+
+const ACCESS_ACTIONS: ReadonlySet<string> = new Set([...CELL_ACTIONS, '*']);
+
+/** The cells an entry's `allow` names (`"*"` = every cell). Shared with the access evaluation (`access/evaluate.ts`). */
+export function accessAllowCells(entry: AccessEntry | undefined): string[] {
+  const allow = entry?.allow;
+  if (allow === undefined) return [];
+  if (allow === '*') return ['*:*'];
+  return Array.isArray(allow) ? allow : Object.keys(allow);
+}
+
+/**
+ * `true` when a list of cells covers `subject:action` — by the cell itself or by
+ * a wildcard. Shared with the access evaluation (`access/evaluate.ts`).
+ */
+export function accessCovers(cells: readonly string[], subject: string, action: CellAction): boolean {
+  return (
+    cells.includes(`${subject}:${action}`) ||
+    cells.includes(`${subject}:*`) ||
+    cells.includes(`*:${action}`) ||
+    cells.includes('*:*')
+  );
+}
+
+/**
+ * 2.2.8 (M77 `9ck78djl`, `q7663nq1`): the EFFECTIVE mode of `subject:action`
+ * toward a concrete target — the type's mode changed by the `"*"` entry: its
+ * `deny` turns `open` into `pick`, its `allow` turns `pick` into `open`; a
+ * `none` cell is never changed. For the `"*"` entry itself pass no `star`.
+ */
+export function effectiveCellMode(
+  others: Readonly<Record<string, CellMode>>,
+  subject: string,
+  action: CellAction,
+  star?: AccessEntry,
+): CellMode {
+  const mode = cellModeOf(others, subject, action);
+  if (mode === 'none' || !star) return mode;
+  if (mode === 'open' && accessCovers(star.deny ?? [], subject, action)) return 'pick';
+  if (mode === 'pick' && accessCovers(accessAllowCells(star), subject, action)) return 'open';
+  return mode;
+}
+
+/**
+ * The concrete cells a cell literal covers, or an error. The subject is a
+ * registered subject (never one of scope `host`) or `*`; the action is
+ * `read | write | dispatch | *`. A wildcard stands for every non-host subject /
+ * every action.
+ */
+function coveredCells(cell: string): { cells: [string, CellAction][] } | { error: string } {
+  const parts = cell.split(':');
+  if (parts.length !== 2) return { error: `"${cell}" is not a cell subject:action` };
+  const [subject, action] = parts as [string, string];
+  const subjects = hostSubjectRegistry();
+  if (subject !== '*') {
+    const decl = subjects.get(subject);
+    if (!decl) return { error: `"${cell}" names an unknown subject "${subject}"` };
+    if (decl.scope === 'host') return { error: `"${cell}" is a cell of the host subject, which has no place in the relation` };
+  }
+  if (!ACCESS_ACTIONS.has(action)) {
+    return { error: `"${cell}" names an unknown action "${action}" — read, write, dispatch or *` };
+  }
+  const ids = subject === '*' ? subjects.list().filter((s) => s.scope !== 'host').map((s) => s.id) : [subject];
+  const actions = action === '*' ? CELL_ACTIONS : [action as CellAction];
+  return { cells: ids.flatMap((s) => actions.map((a): [string, CellAction] => [s, a])) };
+}
+
+/**
+ * 2.2.8 (M77 `m5rt1n64`, brief §2.2) — the rules of the `access` key, counted
+ * against the EFFECTIVE mode (a concrete target's entry wins over `"*"`).
+ * Errors (`400` on write, a hard error on load): a key equal to the project's
+ * own id; a `none` cell in `allow`; an unknown subject or action; a cell of the
+ * host subject; an unknown context type in the attachment map. Warnings (the
+ * save goes through, access does not change): `allow` of an effectively
+ * `open` cell, `deny` of a cell that is not effectively `open`. A target
+ * outside the workspace, without the cell's subject or not ready is no error.
+ */
+export function checkAccessConfig(access: AccessConfig, facts: AccessRuleFacts = {}): AccessRuleReport {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const star = Object.prototype.hasOwnProperty.call(access, ACCESS_ALL_TARGETS)
+    ? access[ACCESS_ALL_TARGETS]
+    : facts.starEntry;
+  const known = facts.contextTypes ? new Set(facts.contextTypes) : null;
+  for (const [target, entry] of Object.entries(access)) {
+    const at = `access.${target}`;
+    if (facts.ownId !== undefined && target === facts.ownId) {
+      errors.push(`${at}: the project's own id — a cell toward the project itself has no meaning`);
+      continue;
+    }
+    const starForTarget = target === ACCESS_ALL_TARGETS ? undefined : star;
+    const modesOf = (cells: [string, CellAction][]): CellMode[] =>
+      facts.others ? cells.map(([s, a]) => effectiveCellMode(facts.others!, s, a, starForTarget)) : [];
+    for (const cell of accessAllowCells(entry)) {
+      // `allow: "*"` is the wildcard `*:*`.
+      const covered = coveredCells(cell);
+      if ('error' in covered) {
+        errors.push(`${at}.allow: ${covered.error}`);
+        continue;
+      }
+      if (facts.others) {
+        const modes = modesOf(covered.cells);
+        if (modes.every((m) => m === 'none')) {
+          errors.push(`${at}.allow: "${cell}" has the mode none toward other projects — no relation can enable it`);
+          continue;
+        }
+        if (!modes.includes('pick')) {
+          warnings.push(`${at}.allow: "${cell}" is already open toward every project — the entry changes nothing`);
+        }
+      }
+    }
+    const allow = entry.allow;
+    if (known && allow !== undefined && allow !== '*' && !Array.isArray(allow)) {
+      for (const [cell, types] of Object.entries(allow)) {
+        if (types === '*') continue;
+        for (const t of types) {
+          if (!known.has(t)) errors.push(`${at}.allow.${cell}: unknown context type "${t}" — not in the project's context-type registry`);
+        }
+      }
+    }
+    for (const cell of entry.deny ?? []) {
+      const covered = coveredCells(cell);
+      if ('error' in covered) {
+        errors.push(`${at}.deny: ${covered.error}`);
+        continue;
+      }
+      if (facts.others && !modesOf(covered.cells).includes('open')) {
+        warnings.push(`${at}.deny: "${cell}" is not open toward other projects — the entry changes nothing`);
+      }
+    }
+  }
+  return { errors, warnings };
+}
+
+/**
+ * 2.2.8 (M77 `m5rt1n64`): the facts of a project type the `access` rules
+ * need on load — its modes toward others and its context-type registry.
+ * Installed at process start by the settings layer
+ * (`installInactiveConfigKeys`), because the type registry imports this
+ * module; until then, and for an unknown type, `undefined` — the rules bound
+ * to them are not applied.
+ */
+export type ProjectTypeAccessFacts = (
+  projectType: string,
+) => { others: Readonly<Record<string, CellMode>>; contextTypes: readonly string[] } | undefined;
+let projectTypeAccessFacts: ProjectTypeAccessFacts = () => undefined;
+export function setProjectTypeAccessFacts(resolve: ProjectTypeAccessFacts): void {
+  projectTypeAccessFacts = resolve;
+}
+
+/** The access facts of the project type `projectType` (no type = `spec`); `undefined` = unknown. */
+export function accessFactsOfConfigType(
+  projectType: string | undefined,
+): ReturnType<ProjectTypeAccessFacts> {
+  return projectTypeAccessFacts(projectType ?? DEFAULT_PROJECT_TYPE);
 }
 
 function typeError(field: string, expected: string, got: unknown): Error {
@@ -747,9 +1112,10 @@ export function parseRootsArray(
     idShape?: 'refuse' | 'warn';
     retiredIds?: ReadonlySet<string>;
     /**
-     * 2.1.169 (M01 `m01rootsval` pts 5, 8, 10, 11): the capability set of the
-     * project's type. Absent = unknown: every user-root kind is admitted and the
-     * capability-bound rules (10, 11) are not applied.
+     * 2.2.8 (M01 `m01rootsval` pts 5, 8, 11): the Capability Model of the
+     * project's type (its subjects and switches). Absent = unknown: every
+     * user-root kind is admitted and the model-bound rules (5 beyond the base
+     * root, 11) are not applied.
      */
     capabilities?: ReadonlySet<string>;
     /**
@@ -763,12 +1129,13 @@ export function parseRootsArray(
   if (!Array.isArray(raw)) throw typeError('roots', 'Root[]', raw);
   const roots = raw.map((r, i) => validateRoot(r, i));
   const caps = opts.capabilities;
-  // Rule 8 — the kind is admitted by the project's capabilities.
+  // Rule 8 — the kind is the root kind of a subject of the project's type
+  // (`pages` needs the subject `pages`, `sources` the subject `sources`).
   const admitted = admittedUserRootKinds(caps);
   for (const root of roots) {
     if (!admitted.includes(root.kind)) {
       throw new Error(
-        `config.json: root '${root.id}' has kind '${root.kind}', which this project does not admit (admitted: ${admitted.join(', ') || 'none'}) — '${root.kind}' requires the "${USER_ROOT_KIND_CAPABILITY[root.kind]}" capability`,
+        `config.json: root '${root.id}' has kind '${root.kind}', which this project does not admit (admitted: ${admitted.join(', ') || 'none'}) — '${root.kind}' is the root kind of the subject "${userRootKindSubject(root.kind)}", which the project's type does not have`,
       );
     }
   }
@@ -829,15 +1196,31 @@ export function parseRootsArray(
     }
     seen.add(root.id);
   }
-  // Rule 5 — the base root is present and unambiguous, among the `pages`
-  // entries of a project with the `pages` capability. Zero entries would leave
-  // the project with no space for the welcome page, module pages or `@`-links to
-  // land in; two would make "the base root" a question with two answers, and
-  // every consumer that asks it would get a different one depending on array
-  // order. With the capabilities unknown the rule holds unless the array is
-  // made of `sources` entries only.
+  // Rule 5 (2.2.8) — every subject of the project's type whose root kind has
+  // the source „konfiguracja” (today `pages` and `sources`) has at least one
+  // `roots[]` entry of its kind, so the last root of a subject cannot be
+  // removed (hard error on load, 400 on save). `builtin` on any other kind
+  // than `pages` is refused per entry (`validateRoot`).
+  // The `pages` kind is answered by the base-root part below (its builtin
+  // entry implies the kind's entry), with the message naming the base root.
+  if (caps) {
+    for (const kind of admitted) {
+      if (kind === 'pages') continue;
+      if (!roots.some((x) => x.kind === kind)) {
+        throw new Error(
+          `config.json: a project with the subject "${userRootKindSubject(kind)}" needs at least one root of kind '${kind}' — the last root of a subject cannot be removed`,
+        );
+      }
+    }
+  }
+  // Rule 5, the base root — with the subject `pages`, exactly one `pages`
+  // entry carries `builtin: true`. Zero would leave the project with no space
+  // for the welcome page, module pages or `@`-links to land in; two would make
+  // "the base root" a question with two answers, and every consumer that asks
+  // it would get a different one depending on array order. With the model
+  // unknown the rule holds unless the array is made of `sources` entries only.
   const pagesRoots = roots.filter((x) => x.kind === 'pages');
-  const needsBase = caps ? caps.has(USER_ROOT_KIND_CAPABILITY.pages) : pagesRoots.length > 0 || roots.length === 0;
+  const needsBase = caps ? caps.has(PAGES_SUBJECT) : pagesRoots.length > 0 || roots.length === 0;
   if (needsBase) {
     const builtins = pagesRoots.filter((x) => x.builtin);
     if (builtins.length !== 1) {
@@ -846,14 +1229,10 @@ export function parseRootsArray(
       );
     }
   }
-  // Rule 10 — a project with `code-root` keeps at least one code root.
-  if (caps?.has(USER_ROOT_KIND_CAPABILITY.sources) && !roots.some((x) => x.kind === 'sources')) {
-    throw new Error(
-      `config.json: a project with the "${USER_ROOT_KIND_CAPABILITY.sources}" capability needs at least one root of kind 'sources' — the last code root cannot be removed`,
-    );
-  }
-  // Rule 11 — without `multi-root` at most one root of each kind (the one
-  // implementation of the rule, shared with the bootstrap and the context build).
+  // Rule 10 is withdrawn (2.2.8) — rule 5 covers the last code root; the number stays reserved.
+  // Rule 11 — without the `multi-root` switch at most one root of each kind
+  // (the one implementation of the rule, shared with the bootstrap and the
+  // context build).
   if (caps) {
     const violation = multiRootViolation(roots, caps);
     if (violation) throw new Error(`config.json: ${violation}`);
@@ -1097,7 +1476,9 @@ function validate(raw: unknown, opts: { projectType?: string } = {}): Partial<Co
   // 2.1.9 (M52): `skill.*` — shape only here (this also runs on every boot);
   // the semantic rules (kebab-case name, a non-empty description, an existing entry
   // page, the context-type enumeration) belong to the field declarations, which
-  // the PATCH route applies. A dangling `uses` entry is never a validation error.
+  // the PATCH route applies. 2.2.8 (file v6): a legacy `skill.uses` /
+  // `skill.contextTypes` is an unknown key — neither validated nor copied; the
+  // step `5 → 6` removes it from the file.
   if ('skill' in r) {
     const k = r.skill;
     if (k === null || typeof k !== 'object' || Array.isArray(k)) throw typeError('skill', 'object', k);
@@ -1111,33 +1492,11 @@ function validate(raw: unknown, opts: { projectType?: string } = {}): Partial<Co
         skill[field] = kr[field] as string | null;
       }
     }
-    for (const field of ['contextTypes', 'uses'] as const) {
-      if (field in kr) {
-        if (!Array.isArray(kr[field])) throw typeError(`skill.${field}`, 'string[]', kr[field]);
-        if (!(kr[field] as unknown[]).every((e) => typeof e === 'string')) {
-          throw new Error(`config.json: field 'skill.${field}' expected string[], got non-string element`);
-        }
-        skill[field] = kr[field] as string[];
-      }
-    }
     out.skill = skill;
   }
-  // 2.1.93 (M64 `55smxc9f`): `code.*` — shape only (string[]); no entry of
-  // `specProjects` is a validation error by its value.
-  if ('code' in r) {
-    const k = r.code;
-    if (k === null || typeof k !== 'object' || Array.isArray(k)) throw typeError('code', 'object', k);
-    const kr = k as Record<string, unknown>;
-    const code: CodeConfig = {};
-    if ('specProjects' in kr) {
-      if (!Array.isArray(kr.specProjects)) throw typeError('code.specProjects', 'string[]', kr.specProjects);
-      if (!(kr.specProjects as unknown[]).every((e) => typeof e === 'string')) {
-        throw new Error(`config.json: field 'code.specProjects' expected string[], got non-string element`);
-      }
-      code.specProjects = kr.specProjects as string[];
-    }
-    out.code = code;
-  }
+  // 2.2.8 (M64 `88s95dfu`, file v6): `code.specProjects` is no key of the file
+  // any more — a legacy `code` is an unknown key: neither validated nor copied.
+  // The step `5 → 6` moves it into `access` and removes it.
   // 2.1.103 (M65): `implementation.*`. 2.1.129 (M65 `t7fw7nwq`): only `checks` is
   // left; a legacy `gates`, `review` or `maxRounds` is an unknown key, not copied.
   if ('implementation' in r) {
@@ -1169,6 +1528,22 @@ function validate(raw: unknown, opts: { projectType?: string } = {}): Partial<Co
     const error = projectCommandsError(r.commands);
     if (error) throw new Error(`config.json: field ${error}`);
     out.commands = copyProjectCommands(r.commands as ProjectCommand[]);
+  }
+  // 2.2.8 (M77 `m5rt1n64`): `access` — the shape, then the rules that need no
+  // project id (the own-id rule is the write's: the file does not know the
+  // id). A broken rule is a hard load error; a no-op entry is not.
+  if ('access' in r) {
+    let access: AccessConfig;
+    try {
+      access = parseAccessConfig(r.access);
+    } catch (err) {
+      throw new Error(`config.json: ${(err as Error).message}`);
+    }
+    const type = typeof r.projectType === 'string' ? r.projectType : opts.projectType;
+    const facts = accessFactsOfConfigType(type);
+    const { errors } = checkAccessConfig(access, facts ? { others: facts.others, contextTypes: facts.contextTypes } : {});
+    if (errors.length > 0) throw new Error(`config.json: ${errors[0]}`);
+    out.access = access;
   }
   return out;
 }
@@ -1397,8 +1772,10 @@ function readValidatedFile(cwd: string): Partial<Config> | null {
   warnUnregisteredKeys(cwd, parsed);
   // Auto-bump older schemas in memory (v1→v2: `entities` undefined = all
   // plugins active; v2→v3: stale port/mode ignored; v3→v4: legacy pagesDir →
-  // pages root; v4→5: `implementation.checks` → `commands`). Physical rewrite
-  // happens in migrateConfigToV3/V4/V5 (activation hook) or on the next PATCH
+  // pages root; v4→5: `implementation.checks` → `commands`; v5→6: the legacy
+  // `code.specProjects` / `skill.uses` are unknown keys, moved into `access`
+  // only by the physical step). Physical rewrite happens in
+  // migrateConfigToV3/V4/V5/V6 (activation hook) or on the next PATCH
   // /api/config.
   if (loaded.$schemaVersion != null && loaded.$schemaVersion < CURRENT_SCHEMA_VERSION) {
     loaded.$schemaVersion = CURRENT_SCHEMA_VERSION;
@@ -1420,7 +1797,7 @@ function readValidatedFile(cwd: string): Partial<Config> | null {
  * never continues with an empty config. 2.1.89: `opts.pages === false` (the
  * type's set has no `pages`) leaves the base root out of the fresh file.
  * 2.1.169 (M01 `v878dqht`, `hbib9dy0`): `opts.codeRoot` (the type's set has
- * `code-root`) adds the code root `{ id: code, name: Code, dir: ., kind: sources }`;
+ * the subject `sources`) adds the code root `{ id: code, name: Code, dir: ., kind: sources }`;
  * with neither, the fresh file has no `roots[]` key at all.
  */
 export function loadOrCreateConfig(
@@ -1448,8 +1825,8 @@ export function loadOrCreateConfig(
     // M15's `writingStyle` goes too: M15 requires `pages` (`ponc12lm`), so the key
     // is not the project's — the file carries no key of a module it does not mount.
     // 2.1.169 (M01 `v878dqht`, `ac-swiezy-config-json-projektu-typu-code`): a
-    // type with `code-root` gets one code root on the project directory; a type
-    // with neither `pages` nor `code-root` gets no `roots[]` key.
+    // type with the subject `sources` gets one code root on the project directory;
+    // a type with neither `pages` nor `sources` gets no `roots[]` key.
     const hasPages = opts.pages !== false;
     const roots: Root[] = [...(hasPages ? full.roots : []), ...(opts.codeRoot === true ? [bootstrapCodeRoot()] : [])];
     const seed: Partial<Config> = {};
@@ -1624,7 +2001,8 @@ function pendingV5Move(parsed: unknown): boolean {
  * whether anything moves.
  */
 function rewriteToV5(raw: Record<string, unknown>): { changed: boolean } {
-  if (typeof raw.$schemaVersion === 'number' && raw.$schemaVersion >= CURRENT_SCHEMA_VERSION) {
+  // 2.2.8: at 5 or above (a v6 file included) the step has nothing to do.
+  if (typeof raw.$schemaVersion === 'number' && raw.$schemaVersion >= 5) {
     return { changed: false };
   }
   if (pendingV5Move(raw)) moveChecksToCommands(raw);
@@ -1644,6 +2022,206 @@ export function migrateConfigToV5(cwd: string): { config: NormalizedConfig; migr
   const raw = readRawConfigObject(cwd);
   if (raw === null) return { config: readConfig(cwd), migrated: false };
   const { changed } = rewriteToV5(raw);
+  if (!changed) return { config: readConfig(cwd), migrated: false };
+  assertMigratable(raw);
+  atomicWrite(configPath(cwd), JSON.stringify(raw, null, 2) + '\n');
+  return { config: readConfig(cwd), migrated: true };
+}
+
+/**
+ * 2.2.8 (M77 `m5rt1n64`): what the step `5 → 6` needs beyond the file. The
+ * config module does not read the workspace, so the caller (the activation)
+ * passes it.
+ */
+export interface MigrateV6Options {
+  /** The project's own id in the workspace — an entry for it is skipped. Absent = not checked. */
+  projectId?: string;
+  /**
+   * The ids of the workspace projects that expose a skill under `name`. One id
+   * resolves the name; none or more than one leaves it unresolved (skipped with
+   * a warning). Absent = no name resolves.
+   */
+  resolveSkillName?: (name: string) => readonly string[];
+  /** Where the step's warnings go; default the log (`console.warn`). */
+  warn?: (message: string) => void;
+}
+
+/** The legacy keys the step `5 → 6` removes, as paths of the file. */
+const V6_REMOVED_PATHS: readonly (readonly string[])[] = [
+  ['code', 'specProjects'],
+  ['skill', 'uses'],
+  ['skill', 'contextTypes'],
+];
+
+/** Does the step `5 → 6` still have a legacy key to move or remove in this parsed file? */
+function pendingV6Move(parsed: unknown): boolean {
+  if (!isPlainObject(parsed)) return false;
+  const version = parsed.$schemaVersion;
+  if (typeof version === 'number' && version >= 6) return false;
+  return V6_REMOVED_PATHS.some((segs) => hasRawPath(parsed, segs));
+}
+
+/** The non-empty strings of a legacy list, in its order; anything else = no entries. */
+function legacyStrings(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((v): v is string => typeof v === 'string').map((v) => v.trim()).filter((v) => v !== '');
+}
+
+/**
+ * Sets `key` on `obj` in place: an existing key keeps its place, a new one goes
+ * right before `beforeKey` when the object holds it, else at the end.
+ */
+function setOwnBefore(obj: Record<string, unknown>, key: string, value: unknown, beforeKey: string): void {
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(obj, k);
+  if (has(key) || !has(beforeKey)) {
+    setOwn(obj, key, value);
+    return;
+  }
+  const entries = Object.entries(obj);
+  for (const [k] of entries) delete obj[k];
+  for (const [k, v] of entries) {
+    if (k === beforeKey) setOwn(obj, key, value);
+    setOwn(obj, k, v);
+  }
+}
+
+/**
+ * 2.2.8 (M77 `m5rt1n64`, M26 `hozcm4w5`): the v6 rewrite of `raw`, in place —
+ * the step `5 → 6`:
+ *
+ *  - each id of `code.specProjects` gives the entry `access.<id>` with the
+ *    `#spec-projects` package ({@link SPEC_PROJECTS_PACKAGE}), in list order;
+ *  - each name of `skill.uses` is resolved to the one workspace project that
+ *    exposes a skill under it and gives an entry with the `#skills` package
+ *    ({@link SKILLS_PACKAGE}), without an attachment map; an unresolved or
+ *    ambiguous name is skipped with a log warning, the rest are still written;
+ *  - `code.specProjects` entries first, then `skill.uses`; a target that has an
+ *    entry already (in the file, or from the first list) gets the next
+ *    package's cells without moving;
+ *  - the project's own id and a repetition within the same list are skipped;
+ *  - `code.specProjects`, `skill.uses` and `skill.contextTypes` leave the file
+ *    (an emptied `code` / `skill` goes too); `skill.contextTypes` is not carried
+ *    over — the consumer decides the attachment (M77 `9tul0ejb`);
+ *  - a package cell of mode `none` in the project's type is left out of the
+ *    entry with a warning — no relation can enable it, and the file must load.
+ *
+ * A new `access` key is written right before `onboardingCompleted`. `changed`
+ * is `false` (nothing touched) only for a file already at 6 or newer.
+ */
+function rewriteToV6(raw: Record<string, unknown>, opts: MigrateV6Options = {}): { changed: boolean } {
+  if (typeof raw.$schemaVersion === 'number' && raw.$schemaVersion >= 6) return { changed: false };
+  const warn = opts.warn ?? ((message: string) => console.warn(message));
+  const code = isPlainObject(raw.code) ? raw.code : undefined;
+  const skill = isPlainObject(raw.skill) ? raw.skill : undefined;
+  const specProjects = legacyStrings(code?.specProjects);
+  const uses = legacyStrings(skill?.uses);
+
+  const stored = isPlainObject(raw.access) ? raw.access : undefined;
+  const access: Record<string, unknown> = {};
+  if (stored) for (const [k, v] of Object.entries(stored)) setOwn(access, k, v);
+  let granted = false;
+
+  const facts = accessFactsOfConfigType(fileProjectType(raw));
+  const cellsOf = (pkg: readonly string[], key: string, count: number): string[] => {
+    if (!facts || count === 0) return [...pkg];
+    const kept = pkg.filter((cell) => {
+      const [subject, action] = cell.split(':') as [string, CellAction];
+      return cellModeOf(facts.others, subject, action) !== 'none';
+    });
+    const dropped = pkg.filter((c) => !kept.includes(c));
+    if (dropped.length > 0) {
+      warn(
+        `[config] migration to v6: ${dropped.map((c) => `"${c}"`).join(', ')} of the ${key} entries has the mode none in the project's type — left out of access`,
+      );
+    }
+    return kept;
+  };
+  const grant = (target: string, cells: readonly string[]): void => {
+    if (cells.length === 0) return;
+    granted = true;
+    const prev = Object.prototype.hasOwnProperty.call(access, target) ? access[target] : undefined;
+    if (!isPlainObject(prev)) {
+      setOwn(access, target, { allow: [...cells] });
+      return;
+    }
+    const allow = prev.allow;
+    let next: unknown;
+    if (allow === '*') next = '*';
+    else if (Array.isArray(allow)) next = [...allow, ...cells.filter((c) => !allow.includes(c))];
+    else if (isPlainObject(allow)) {
+      const map: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(allow)) setOwn(map, k, v);
+      for (const c of cells) if (!Object.prototype.hasOwnProperty.call(map, c)) setOwn(map, c, '*');
+      next = map;
+    } else next = [...cells];
+    const entry: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(prev)) setOwn(entry, k, v);
+    setOwnBefore(entry, 'allow', next, 'deny');
+    setOwn(access, target, entry);
+  };
+  const own = opts.projectId;
+  const usable = (id: string): boolean => id !== ACCESS_ALL_TARGETS && (own === undefined || id !== own);
+
+  const specCells = cellsOf(SPEC_PROJECTS_PACKAGE, 'code.specProjects', specProjects.length);
+  const seenIds = new Set<string>();
+  for (const id of specProjects) {
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    if (usable(id)) grant(id, specCells);
+  }
+
+  const skillCells = cellsOf(SKILLS_PACKAGE, 'skill.uses', uses.length);
+  const seenNames = new Set<string>();
+  for (const name of uses) {
+    if (seenNames.has(name)) continue;
+    seenNames.add(name);
+    const providers = [...new Set(opts.resolveSkillName?.(name) ?? [])];
+    // The project's own name (its own id among the providers) — skipped
+    // silently, as attaching oneself always was, whatever other shares it.
+    if (own !== undefined && providers.includes(own)) continue;
+    const others = providers.filter((id) => usable(id));
+    if (others.length === 0) {
+      warn(`[config] migration to v6: skill.uses "${name}" — no project of the workspace exposes this name; skipped`);
+      continue;
+    }
+    if (others.length > 1) {
+      warn(
+        `[config] migration to v6: skill.uses "${name}" — exposed by ${others.length} projects (${others.join(', ')}); ambiguous, skipped`,
+      );
+      continue;
+    }
+    grant(others[0]!, skillCells);
+  }
+
+  if (code) {
+    delete code.specProjects;
+    if (Object.keys(code).length === 0) delete raw.code;
+  }
+  if (skill) {
+    delete skill.uses;
+    delete skill.contextTypes;
+    if (Object.keys(skill).length === 0) delete raw.skill;
+  }
+  if (stored || granted) setOwnBefore(raw, 'access', access, 'onboardingCompleted');
+  raw.$schemaVersion = 6;
+  return { changed: true };
+}
+
+/**
+ * 2.2.8 config v6 migration (M26 `hozcm4w5`, M77 `m5rt1n64`) — runs from the
+ * project activation hook after the v5 one, before the file is validated:
+ * `code.specProjects` and `skill.uses` become `access` entries, and they and
+ * `skill.contextTypes` leave the file ({@link rewriteToV6}). A file the result
+ * could not load is refused untouched — never half-migrated. Atomic write;
+ * no-op when the file is already at 6 (or newer).
+ */
+export function migrateConfigToV6(
+  cwd: string,
+  opts: MigrateV6Options = {},
+): { config: NormalizedConfig; migrated: boolean } {
+  const raw = readRawConfigObject(cwd);
+  if (raw === null) return { config: readConfig(cwd), migrated: false };
+  const { changed } = rewriteToV6(raw, opts);
   if (!changed) return { config: readConfig(cwd), migrated: false };
   assertMigratable(raw);
   atomicWrite(configPath(cwd), JSON.stringify(raw, null, 2) + '\n');
@@ -1711,7 +2289,7 @@ export function migrateConfigToV4(
 
 /**
  * 2.1.60 (M01 `dsh8ezbz`, M26 `hozcm4w5`): would the activation's config
- * migrations (v4, then v3, then v5 — the activation's order) rewrite `config.json`?
+ * migrations (v4, then v3, then v5, then v6 — the activation's order) rewrite `config.json`?
  * Decides on the file without writing it — the background context build's
  * read. A file the migrations could not repair throws the error the activation
  * would throw (a broken project is an error, not «needs activation»).
@@ -1722,7 +2300,10 @@ export function configMigrationPending(cwd: string, opts: MigrateV4Options = {})
   const v4 = rewriteToV4(raw, opts).changed;
   const v3 = rewriteToV3(raw, {});
   const v5 = rewriteToV5(raw).changed;
-  if (!v4 && !v3 && !v5) return false;
+  // 2.2.8: the step `5 → 6` — whether it rewrites the file does not depend on
+  // how the names resolve, so it is decided without the workspace (and silently).
+  const v6 = rewriteToV6(raw, { warn: () => {} }).changed;
+  if (!v4 && !v3 && !v5 && !v6) return false;
   assertMigratable(raw);
   return true;
 }
@@ -1749,29 +2330,36 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
   // validate() zignoruje brakujace pola — dlatego najpierw merge, potem walidacja.
   // 2.1.169: the `roots[]` rules bound to capabilities read the FILE's type — a
   // partial write does not carry `projectType`.
-  const validated = validate(partial, { projectType: current.projectType });
-  const merged: Partial<Config> = { ...current, ...validated };
+  // 2.2.8 (M26 `hozcm4w5`, DTO `patch-config-request`): `access` is a merge
+  // patch over the stored relation — an entry of one target leaves the others
+  // alone, a new target goes last, `null` deletes the target's entry. It is
+  // merged BEFORE validation, so the shape and the rules see the relation that
+  // will be written, and that result replaces the stored one in place.
+  const accessPatch = isPlainObject(partial.access) ? (partial.access as Record<string, unknown>) : undefined;
+  const toValidate: Partial<Config> =
+    accessPatch === undefined
+      ? partial
+      : {
+          ...partial,
+          access: mergeConfigPatch(
+            (current.access ?? {}) as unknown as Record<string, unknown>,
+            accessPatch,
+            configKeyAdmitsNull,
+            ['access'],
+          ) as unknown as AccessConfig,
+        };
+  const { access: nextAccess, ...validated } = validate(toValidate, { projectType: current.projectType });
+  // 2.2.8 (M26 `hozcm4w5`): one merge for every key — objects deeply (patching
+  // `agent.conversationalLanguage` alone keeps `claudeUsePreset`, `skill.entry`
+  // alone keeps the other exposure fields), arrays whole, the file's key order kept.
+  const merged = mergeConfigPatch(
+    current as unknown as Record<string, unknown>,
+    validated as unknown as Record<string, unknown>,
+  ) as unknown as Partial<Config>;
+  if (nextAccess !== undefined) merged.access = nextAccess;
   // 2.1.169 (M01 `nai0sy86`): `roots` replaces the file's array whole and is
   // written in the file's shape — `builtin` on `pages` entries only.
   if (merged.roots) merged.roots = merged.roots.map(serializeRoot);
-  // 0.1.51: deep-merge `agent` — patching `conversationalLanguage`
-  // alone must preserve `claudeUsePreset` (and vice versa).
-  if (validated.agent) {
-    merged.agent = { ...current.agent, ...validated.agent };
-  }
-  // 2.1.9 (M52): the same deep-merge for `skill` — saving `uses` alone keeps the
-  // exposure fields, and the reverse.
-  if (validated.skill) {
-    merged.skill = { ...current.skill, ...validated.skill };
-  }
-  // 2.1.93 (M64): the same deep-merge for `code`.
-  if (validated.code) {
-    merged.code = { ...current.code, ...validated.code };
-  }
-  // 2.1.103 (M65): the same deep-merge for `implementation`.
-  if (validated.implementation) {
-    merged.implementation = { ...current.implementation, ...validated.implementation };
-  }
   for (const key of remove) delete merged[key];
   // 2.1.77 (M26 `hozcm4w5`): a key of a capability the project lacks stays in
   // the file untouched — its value is copied back from the file as written,
@@ -1793,7 +2381,31 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
   if (pendingV5Move(raw) && isPlainObject(raw) && typeof raw.$schemaVersion === 'number') {
     merged.$schemaVersion = raw.$schemaVersion;
   }
-  atomicWrite(file, JSON.stringify(merged, null, 2) + '\n');
+  // 2.2.8: likewise before the step `5 → 6` — a file still holding
+  // `code.specProjects` / `skill.uses` / `skill.contextTypes` keeps its version
+  // and those keys (copied back as written), so the activation's step still
+  // moves them into `access` instead of losing them.
+  if (pendingV6Move(raw) && isPlainObject(raw)) {
+    if (typeof raw.$schemaVersion === 'number') merged.$schemaVersion = raw.$schemaVersion;
+    else delete (merged as Record<string, unknown>).$schemaVersion;
+    for (const segs of V6_REMOVED_PATHS) {
+      if (!hasRawPath(raw, segs)) continue;
+      const [parent, leaf] = segs as [string, string];
+      const m = merged as Record<string, unknown>;
+      const branch: Record<string, unknown> = {};
+      if (isPlainObject(m[parent])) for (const [k, v] of Object.entries(m[parent] as object)) setOwn(branch, k, v);
+      setOwn(branch, leaf, structuredClone(getRawPath(raw, segs)));
+      setOwn(m, parent, branch);
+    }
+  }
+  const ordered = inFileOrder(merged, raw) as Record<string, unknown>;
+  // 2.2.8 (brief §2.3): `access` new to the file sits right before `onboardingCompleted`.
+  if (isPlainObject(raw) && !('access' in raw) && Object.prototype.hasOwnProperty.call(ordered, 'access')) {
+    const value = ordered.access;
+    delete ordered.access;
+    setOwnBefore(ordered, 'access', value, 'onboardingCompleted');
+  }
+  atomicWrite(file, JSON.stringify(ordered, null, 2) + '\n');
   // Return the NORMALIZED view of what was just persisted — callers read
   // `updated.agent.claudeUsePreset` & co. directly (no `??` at the point of use).
   return normalizeConfig(merged, defaults(cwd));

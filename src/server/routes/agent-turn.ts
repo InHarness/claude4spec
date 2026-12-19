@@ -27,7 +27,7 @@ import { redactSecrets } from '../services/redact-secrets.js';
 import type { ChatService } from '../services/chat.js';
 import type { AgentCredentialSource } from '../services/workspace-agent-credential.js';
 import type { PagesService } from '../services/pages.js';
-import type { TagsService } from '../services/tags.js';
+import { DomainError, type TagsService } from '../services/tags.js';
 import type { SectionsService } from '../services/sections.js';
 import { buildPlanToolsServer } from '../mcp/plan-tools.js';
 import { buildSkillToolsServer } from '../mcp/skill-tools.js';
@@ -37,6 +37,7 @@ import { buildC4sToolsServer } from '../mcp/c4s-tools.js';
 import { buildWorkspaceToolsServer } from '../mcp/workspace-tools.js';
 import { SPEC_SKILL_TOOLS_SERVER, type SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { RUN_TOOLS_SERVER, type RunToolsFactory } from '../mcp/run-tools.js';
+import { turnHasCell } from '../services/system-prompt/glue.js';
 import { CODE_TOOLS_SERVER, type CodeToolsFactory } from '../mcp/code-tools.js';
 import {
   WORKFLOW_DESCRIPTION_TOOLS_SERVER,
@@ -47,10 +48,21 @@ import { WORKFLOW_TOOLS_SERVER, type WorkflowToolsFactory } from '../mcp/workflo
 import { DISPATCH_TOOLS_SERVER, type DispatchToolsFactory } from '../mcp/dispatch-tools.js';
 import { interactionRulesForTurn } from '../services/interaction-rules.js';
 import { BRIEF_IMPLEMENTATION_CONTEXT_TYPE } from '../../shared/implementations.js';
-import { overlayServerNamesFor, pluginServerNamesFor } from '../operations/profile-gate.js';
-import { assembleTurnMcpServers, turnServerNames, type TurnServerEntry } from '../services/turn-mcp-servers.js';
+import { hostOperationCells, overlayServerNamesFor, pluginServerNamesFor, turnToolCell } from '../operations/profile-gate.js';
+import {
+  assembleTurnMcpServers,
+  turnCellGateFor,
+  turnDeclaresReadProject,
+  turnDeclaresTargetParam,
+  turnOperationPresent,
+  turnProjectCells,
+  type TurnMountContext,
+  type TurnServerEntry,
+} from '../services/turn-mcp-servers.js';
+import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import type { McpServerFactory } from '../../shared/plugin-host/mcp.js';
-import type { ListProjectsResult } from '../workspace/list-projects.js';
+import { withTurnCells, type ListProjectsResult } from '../workspace/list-projects.js';
+import { connectedPeers } from '../services/system-prompt/blocks/m31-workspace.js';
 import {
   buildSystemPrompt,
   compositionCarries,
@@ -81,18 +93,13 @@ import type { PlanService } from '../services/plan.js';
 import type { BriefService } from '../services/brief.js';
 import type { PatchService, PatchDetail } from '../services/patch.js';
 import type { ReleaseService } from '../services/release.js';
-import {
-  admittedTransagentContextTypes,
-  CROSS_PROJECT_TRANSAGENT,
-  TransagentDispatcher,
-} from '../services/transagent-dispatcher.js';
+import { admittedTransagentContextTypes, TransagentDispatcher } from '../services/transagent-dispatcher.js';
 import {
   buildTransagentToolsServer,
   TRANSAGENT_TOOL_FULL_NAME,
   TRANSAGENT_TOOLS_SERVER,
 } from '../mcp/transagent-tools.js';
 import { effectivePlanMode, rowKeptGroups } from '../services/context-types/registry.js';
-import { rowNamesServer } from '../services/context-types/row.js';
 import type { FileVersionService } from '../services/file-version.js';
 import type { SkillResolver, SkillRegistry } from '../services/skill-registry.js';
 import { SKILLS_ROOT_KIND, currentSkillOf } from '../services/project-rooted-skills.js';
@@ -217,15 +224,16 @@ export interface AgentTurnDeps {
   /**
    * 2.1.64 (M55 `7bo43wak`, M44 `3f5ej79s`): the `run-tools` server (`run_remote`,
    * `get_run`, `cancel_run`), built fresh per query for the calling thread.
-   * Mounted where the registry's `runTools` column says so (`chat`) and only on
-   * a thread with `parent_thread_id IS NULL`. Absent ⇒ not mounted (hand-built
-   * test rigs).
+   * 2.2.8 (brief §10.1): mounted when one of its tools passes the turn's cell
+   * filter (`remote-runs:dispatch` minus the turn modifiers; `get_run` as the
+   * companion); `run_remote` gets the turn's call check of its target
+   * parameters. Absent ⇒ not mounted (hand-built test rigs).
    */
   runTools?: RunToolsFactory;
   /**
    * 2.1.89 (M62 `hi30kf0r`): the `code-tools` server — the eight read-only
    * operations over the root of kind `sources`. Built by the project context
-   * only when the registry has that root (the `code-root` capability); mounted
+   * only when the registry has that root (the subject `sources`); mounted
    * outside the pool, for a value whose row names it. Absent ⇒ not mounted.
    */
   codeTools?: CodeToolsFactory;
@@ -240,7 +248,8 @@ export interface AgentTurnDeps {
   /**
    * 2.1.103 (M65 `pj3hrslu`, `g6kq8zug`): the `implementation-tools` server of a
    * role thread, built per query from the thread's pin. Built by the project
-   * context only with the capability `code-write`; mounted for a value whose row
+   * context only where the model admits brief implementation (`sources` +
+   * `commands` + `briefs`, admitsBriefImplementation); mounted for a value whose row
    * names it, and only on a thread that has a pin. `codeRoot` is the absolute
    * code root the tools work on. Absent ⇒ not mounted. 2.1.115: the pin is the
    * thread's `workflow_step_pin` — the `implementations` root kind and
@@ -256,7 +265,7 @@ export interface AgentTurnDeps {
   workflowTools?: WorkflowToolsFactory;
   /**
    * 2.1.193 (M66 `8icfbtzp`): the `dispatch-tools` server of a top-level,
-   * undelegated thread of a project with `workflow-dispatch`, built per query
+   * undelegated thread (no project-type gate since 2.2.8), built per query
    * for the calling thread (the dispatcher). Mounted for a value whose row
    * names it, under its owner's condition. Absent ⇒ not mounted.
    */
@@ -269,10 +278,13 @@ export interface AgentTurnDeps {
   runnerHosts?: () => readonly unknown[];
   /**
    * 2.1.193 (M46 `4sbakmtp`, M31 `bblc0pf2`): the release of another project's
-   * context for a turn delegated with `runTransagent({ project })`. Absent ⇒
-   * only the current project is reachable (hand-built test rigs).
+   * context for a turn delegated with `runTransagent({ project })`, and —
+   * 2.2.8 (M46 `tr4ndisp` step 1) — the access evaluation of
+   * `threads:dispatch` toward the target that precedes it. Absent ⇒ only the
+   * current project is reachable (hand-built test rigs).
    */
-  crossProjectReader?: Pick<CrossProjectReader, 'forDelegatedTurn'>;
+  crossProjectReader?: Pick<CrossProjectReader, 'forDelegatedTurn' | 'admitDispatch'> &
+    Partial<Pick<CrossProjectReader, 'enabled' | 'admitConsultation' | 'admitOperationCall'>>;
 }
 
 import type { CrossProjectReader } from '../workspace/project-addressing.js';
@@ -645,6 +657,70 @@ export function mcpServerOfTool(toolName: string | undefined | null): string | n
 }
 
 type TurnEvent = { type: string } & Record<string, unknown>;
+
+/**
+ * 2.2.8 (M36 `m36bind01`, the one vanish rule) — the artifact a thread with
+ * REQUIRED anchoring cannot turn without, when its file is missing.
+ *
+ * Asked of the row, never of the subject: the row's `Wątek` column names the
+ * thread column, and its anchoring decides. Optional anchoring (`plan`,
+ * `brief`) and `Wątek: —` never block — the turn runs without the artifact.
+ * With required anchoring (today only `patch`) a reference whose file is
+ * missing blocks; the reference stays on the thread and nothing is re-created
+ * at the old path, so the thread turns again once the file is back. A thread
+ * carrying no reference at all is not a vanished file and is not decided here.
+ *
+ * Only a MISSING file blocks (a `*NOT_FOUND` refusal or `ENOENT`): any other
+ * read failure (a malformed frontmatter, an I/O error) means the file exists,
+ * and the turn tolerates it as before.
+ */
+export async function missingRequiredArtifact(
+  deps: Pick<AgentTurnDeps, 'planService' | 'briefService' | 'patchService'>,
+  row: { threadArtifact: string | null; threadAnchoring: 'required' | 'optional' | null },
+  thread: { planPath?: string | null; briefPath?: string | null; patchPath?: string | null },
+): Promise<{ column: string; path: string } | null> {
+  if (!row.threadArtifact || row.threadAnchoring !== 'required') return null;
+  const column = row.threadArtifact;
+  const pathOf = (v: string | null | undefined): string | null => (typeof v === 'string' && v !== '' ? v : null);
+  let path: string | null;
+  let read: (p: string) => Promise<unknown>;
+  switch (column) {
+    case 'plan_path':
+      path = pathOf(thread.planPath);
+      read = (p) => deps.planService.assertPlanExists(p);
+      break;
+    case 'brief_path':
+      path = pathOf(thread.briefPath);
+      read = (p) => deps.briefService.getBrief(p, { full: true });
+      break;
+    case 'patch_path':
+      path = pathOf(thread.patchPath);
+      read = (p) => deps.patchService.getPatch(p, { full: true });
+      break;
+    default:
+      return null;
+  }
+  if (!path) return null;
+  try {
+    await read(path);
+    return null;
+  } catch (err) {
+    const missing =
+      err instanceof DomainError
+        ? /NOT_FOUND$/.test(err.code)
+        : typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'ENOENT';
+    return missing ? { column, path } : null;
+  }
+}
+
+/** The refusal of a turn whose required artifact is missing (`ARTIFACT_MISSING`). */
+function artifactMissingError(contextType: string, missing: { column: string; path: string }): AgentTurnError {
+  return new AgentTurnError(
+    'ARTIFACT_MISSING',
+    `a '${contextType}' thread cannot turn without its artifact: the file '${missing.path}' it points at ` +
+      `(${missing.column}) is missing — moved or deleted. The thread accepts no new turn until the file is back at that path.`,
+  );
+}
 
 export interface AgentTurnInput {
   /** Watek juz rozwiazany przez callera (+ planMode zaaplikowany). */
@@ -1294,6 +1370,16 @@ export async function runAgentTurn(
     }
     emit({ type: 'connected', requestId, threadId: thread.id });
 
+    // 2.2.8 (M36 `m36bind01`): a thread whose row declares REQUIRED anchoring
+    // (today only `patch`) takes no new turn while its artifact file is missing.
+    // Refusal to START — thrown before the user row is written, so nothing of the
+    // turn is persisted; the `catch` emits the one `error`, then `done`. Optional
+    // anchoring (`plan`, `brief`) keeps turning without the artifact.
+    {
+      const missing = await missingRequiredArtifact(deps, ctx, thread);
+      if (missing) throw artifactMissingError(thread.contextType, missing);
+    }
+
     // M05 (`c82l2zuv`): a turn of a person appends the dispatch messages held
     // after the wake limit; its `human` row resets the wake counter.
     const agentPrompt = input.userMessagePersisted
@@ -1315,9 +1401,10 @@ export async function runAgentTurn(
 
     // M21: dla brief context czytamy aktualny snapshot brief'u (frontmatter+body+hash)
     // i wkladamy do system promptu.
-    // Gated on the registry's brief-tools dimension (brief is the only briefTools row).
+    // 2.2.8: gated on the row's `Wątek` column carrying `brief_path` — the row
+    // names no servers any more (M44 `7q3ny9bb`).
     let briefSnapshot: Brief | null = null;
-    if (rowNamesServer(ctx, 'brief-tools') && thread.briefPath) {
+    if (ctx.threadArtifact === 'brief_path' && thread.briefPath) {
       try {
         briefSnapshot = await deps.briefService.getBrief(thread.briefPath, { full: true });
       } catch (err) {
@@ -1364,11 +1451,13 @@ export async function runAgentTurn(
     // per thread (see brief 0-1-126-to-0-1-127). `currentPlan` (shown in the
     // system prompt) is unrelated and stays.
     //
-    // `plan`'s registry entry declares `danglingPolicy: 'graceful-degrade'` —
-    // a thread can point at a plan_path whose file was deleted out-of-band, and
-    // that must not fail the whole turn, so this mirrors the try/catch already
-    // used above for patchSnapshot/currentPageBody instead of letting
-    // getByThread's NOT_FOUND propagate uncaught.
+    // 2.2.8 (M36 `m36bind01`, the one vanish rule): a thread can point at a
+    // plan_path whose file was moved or deleted. The reference stays and the
+    // rows carrying `plan_path` declare OPTIONAL anchoring, so the turn runs on
+    // without the plan (no `<current_plan>`) — hence the try/catch, mirroring
+    // the brief/patch/current-page reads above, instead of letting
+    // getByThread's NOT_FOUND fail the turn. Required anchoring was refused
+    // before the user row (`missingRequiredArtifact`).
     // 2.1.9 (M52 `9zio901p`): an open file of the `skills` root → `<current_skill>`,
     // shadowed when the slug's registry winner is another source's skill.
     const currentSkill =
@@ -1494,15 +1583,33 @@ export async function runAgentTurn(
     // `takeTransagentToolUse` above — belongs to the turn, and capturing
     // `input.model`/`input.architectureConfig` once keeps the child-turn posture
     // identical across every execute of this turn.
-    // 2.1.88: built only when the turn mounts the server — the same decision
-    // `assembleTurnMcpServers` makes (row names it, owner's condition holds, M46 `exchr4q9`).
-    const transagentDispatcher = turnServerNames(ctx, {
+    /**
+     * 2.2.8 (brief §3.2, M44 `317cwhlj`): what the turn's cell filter reads of the
+     * turn — the facts of the four turn modifiers, the project's Capability Model
+     * and its type's modes toward others. One object for the dispatcher below and
+     * for every assembly of the turn's servers.
+     */
+    const turnMount: TurnMountContext = {
       parentThreadId: thread.parentThreadId ?? null,
       delegatedBy: thread.delegatedBy ?? null,
       capabilities: deps.capabilities,
-    }).has(
-      TRANSAGENT_TOOLS_SERVER,
-    )
+      peerTurn,
+      workflowStep: workflowStepPin !== null,
+      planMode,
+      ...(deps.projectId ? { projectId: deps.projectId } : {}),
+      ...(deps.projectType ? { others: hostProjectTypeRegistry().get(deps.projectType)?.capabilities.others ?? {} } : {}),
+    };
+    // 2.2.8 (M43 `r7tzdg5b`): the turn's read tools declare `project` only where the
+    // cell toward others passes presence evaluation. One decision for every prompt
+    // block that speaks of reading other projects (the `ask` source rule, `spec-explore`).
+    const turnReadsOtherProjects = deps.crossProjectReader !== undefined && turnDeclaresReadProject(ctx, turnMount);
+    // 2.1.88: built only when the turn has `runTransagent` — 2.2.8: the same cell
+    // decision `assembleTurnMcpServers` makes for `spawn_child_turn` (`threads:dispatch`).
+    const transagentGate = turnCellGateFor(ctx, turnMount);
+    // 2.2.8 (M77 `n9aokqj2`, brief §5.4): `runTransagent` declares `project` only
+    // when `threads:dispatch` toward others passes presence evaluation.
+    const transagentDeclaresProject = turnDeclaresTargetParam(ctx, turnMount, 'spawn_child_turn', 'project');
+    const transagentDispatcher = turnOperationPresent(ctx, turnMount, 'spawn_child_turn')
       ? new TransagentDispatcher(deps, {
           model: input.model,
           architectureConfig: input.architectureConfig,
@@ -1517,6 +1624,9 @@ export async function runAgentTurn(
           // 2.1.199 (M05 `snotvxlk`, M46 `tr4ndisp`): the turn's effective plan
           // mode, fixed once above — not the live `chat_thread.plan_mode`.
           callerPlanMode: planMode,
+          // 2.2.8 (M46 `tr4ndisp` step 1): levels 4 and 5 of the evaluation of
+          // `threads:dispatch` toward another project — this turn's row and modifiers.
+          callerAccess: { row: transagentGate.access.row, modifiers: transagentGate.access.modifiers },
         })
       : null;
     /**
@@ -1553,6 +1663,7 @@ export async function runAgentTurn(
      * bare name — "I cannot enumerate this", which is a true statement, rather
      * than an invented list, which is not.
      */
+    const hostCellRecords = hostOperationCells();
     const mcpInventory = buildMcpEntries().map(
       ({ name, server }) => ({
         name,
@@ -1561,12 +1672,21 @@ export async function runAgentTurn(
         // line between host and plugin servers, but the plan-mode list must,
         // since a catalog row only speaks for the surface it was declared on.
         plugin: pluginServerNames.has(name),
-        // 2.1.79 (M44/M48) — the facts the gate classifies by, carried as they
-        // are: the server's layer and each tool's declared class. The plan-mode
-        // list hands them to the gate's own `effectiveToolClass`.
+        // 2.1.79 (M44/M48) — the server's layer, as the filter sees it.
         overlay: overlayServerNames.has(name),
-        operationClasses: Object.fromEntries(
-          (server.tools ?? []).flatMap((t) => (t.operationClass ? [[t.name, t.operationClass]] : [])),
+        // 2.2.8 (brief §3.2) — each tool's cell from the filter's own
+        // `turnToolCell` (a plugin tool's `entities:<action>`), so the plan-mode
+        // list reads the cell the filter admitted the tool by.
+        toolCells: Object.fromEntries(
+          (server.tools ?? []).flatMap((t) => {
+            const overlay = overlayServerNames.has(name);
+            const cell = turnToolCell(
+              t,
+              { server: name, plugin: overlay || pluginServerNames.has(name), overlay },
+              hostCellRecords,
+            );
+            return cell ? [[t.name, cell]] : [];
+          }),
         ),
       }),
     );
@@ -1606,13 +1726,18 @@ export async function runAgentTurn(
       // actually mounted"; this IS what is actually mounted, so there is nothing left to
       // mirror. `<workspace_projects>` gates itself on `c4s-tools` appearing here.
       mcpInventory,
-      // 0.1.58: peer-discovery block. Gated on the same c4s-tools dimension; skip the
-      // disk reads when c4s-tools is absent (the block would be gated out anyway).
-      workspaceProjects: rowNamesServer(ctx, 'c4s-tools') ? (deps.listWorkspacePeers?.() ?? []) : [],
+      // 0.1.58: peer-discovery block. Gated on `c4s-tools` being in this turn's
+      // mount; skip the disk reads when it is absent (the block is gated out anyway).
+      // 2.2.8 (M31 `qtqqqwfp`, brief §5.3): only the peers toward which the turn has
+      // some cell (levels 1, 2, 4, 5); none of them ⇒ no block.
+      workspaceProjects: mcpInventory.some((s) => s.name === 'c4s-tools')
+        ? connectedPeers(deps.listWorkspacePeers?.() ?? [], turnProjectCells(ctx, turnMount, cfg.access))
+        : [],
       workspaceName: deps.workspaceName,
-      // 2.1.70 (M55): `<remote_runs>` needs ≥ 1 runner-host record AND `run-tools`
-      // mounted; the records are counted only when the server is in this turn's mount.
-      runnerHostCount: mcpInventory.some((s) => s.name === RUN_TOOLS_SERVER) ? (deps.runnerHosts?.().length ?? 0) : 0,
+      // 2.2.8 (M55 `0mkhmlts`): `<remote_runs>` needs ≥ 1 runner-host record AND the
+      // turn's cell `remote-runs:dispatch`, read from this turn's mount (`mcpInventory`,
+      // the same set the turn is given); the records are counted only with that cell.
+      runnerHostCount: turnHasCell(mcpInventory, 'remote-runs', 'dispatch') ? (deps.runnerHosts?.().length ?? 0) : 0,
       bindingSkill,
       // 0.2.36: the prompt is now the ONLY carrier of the fact that skills exist —
       // `adapter.execute` is handed no `skills` field below.
@@ -1621,7 +1746,9 @@ export async function runAgentTurn(
       // the genre's module and rendered verbatim as <interaction_context type="…">.
       // 2.1.122 (M65 `rcs4dsha`): a `brief_implementation` thread has one body for every node, nothing filled from its pin.
       // 2.1.167 (M11 `yc1hokya`): `cross-project-read` adds the source rule to the `ask` body.
-      interactionRules: interactionRulesForTurn(thread.contextType, deps.capabilities),
+      interactionRules: interactionRulesForTurn(thread.contextType, {
+        readsOtherProjects: turnReadsOtherProjects,
+      }),
       // 2.1.89 (M01 `kt5gesnm`): `<spec_language>` goes away with the `language`
       // key — a project without `pages` has no spec language.
       specLanguage: !deps.capabilities || deps.capabilities.has('pages') ? (promptConfig.language ?? undefined) : undefined,
@@ -1910,8 +2037,8 @@ export async function runAgentTurn(
       /**
        * 2.1.88 (M44 `3f5ej79s`, `7q3ny9bb`) — the handler's own servers, BY NAME.
        * Which of them a turn mounts is not decided here: `assembleTurnMcpServers`
-       * invokes a builder only for a name in the base set or the row's `Serwery`
-       * column whose owner condition holds. A builder returning `null` mounts
+       * keeps a server only when one of its tools passes the turn's cell filter
+       * (2.2.8, brief §3.2); the engine's `workflow-tools` only with the pin. A builder returning `null` mounts
        * nothing — the artifact servers close over the thread's anchor and exist
        * only when it is set (`brief_path` / `patch_path`).
        */
@@ -1941,7 +2068,24 @@ export async function runAgentTurn(
             : null,
         // M11 `c4s-tools`: the consultation server; closes over `deps.workspaceName`
         // so `ask` defaults to the caller's workspace.
-        'c4s-tools': () => buildC4sToolsServer(deps.workspaceName),
+        // 2.2.8 (M11 `c9fiknse`, brief §5.5): `ask` evaluates `consultations:dispatch`
+        // toward the peer first (`ACCESS_DENIED`), with this turn's row and modifiers.
+        'c4s-tools': () => {
+          const admit = deps.crossProjectReader?.admitConsultation;
+          return buildC4sToolsServer(
+            deps.workspaceName,
+            admit
+              ? {
+                  admitConsultation: (project, outsideWorkspace) =>
+                    admit(
+                      project,
+                      { row: transagentGate.access.row, modifiers: transagentGate.access.modifiers },
+                      { outsideWorkspace },
+                    ),
+                }
+              : {},
+          );
+        },
         /**
          * 0.1.69 transagent-tools. The dispatcher is turn-scoped and null when the
          * row does not name the server or its owner's condition (top-level only)
@@ -1962,17 +2106,36 @@ export async function runAgentTurn(
                 // 2.1.18 (M10/M44) — and M10's `list_plans`, the plan set a banka's `planPath` comes from.
                 plans: deps.planService,
                 projectId: deps.projectId ?? null,
-                // 2.1.193 (M46 `qq84x14h`): `project` is declared only with `cross-project-transagent`;
-                // `contextType` is the enum of the values open to delegation here.
-                crossProjectTransagent: deps.capabilities ? deps.capabilities.has(CROSS_PROJECT_TRANSAGENT) : false,
+                // 2.2.8 (M77 `n9aokqj2`, brief §5.4): `project` is declared only when
+                // `threads:dispatch` toward others passes presence evaluation (no type
+                // has it today); `contextType` is the enum of the values open to delegation here.
+                crossProjectTransagent: transagentDeclaresProject,
                 contextTypes: admittedTransagentContextTypes(deps.contextTypes),
               })
             : null,
         // 2.1.9 (M52 `hdkx97wq`) spec-skill-tools: `update_skill_file`, for a value whose row names it.
         [SPEC_SKILL_TOOLS_SERVER]: () => (deps.specSkillTools ? deps.specSkillTools.build() : null),
-        // 2.1.64 (M55 `7bo43wak`) run-tools: top-level only (its owner's condition), not plan mode.
-        [RUN_TOOLS_SERVER]: () => (deps.runTools ? deps.runTools.build(thread.id) : null),
-        // 2.1.89 (M62 `hi30kf0r`) code-tools: outside the pool, only with `code-root` (its owner's condition).
+        // 2.1.64 (M55 `7bo43wak`) run-tools: its tools pass the cell filter (`remote-runs:dispatch`
+        // minus the turn modifiers; `get_run` as the companion). 2.2.8 (brief §10.1): `run_remote`
+        // evaluates `workflow` / `projectId` toward their projects first (`ACCESS_DENIED`), with
+        // this turn's row and modifiers.
+        [RUN_TOOLS_SERVER]: () => {
+          if (!deps.runTools) return null;
+          const admitOperationCall = deps.crossProjectReader?.admitOperationCall;
+          return deps.runTools.build(
+            thread.id,
+            admitOperationCall
+              ? {
+                  admitCall: (args) =>
+                    admitOperationCall('run_remote', args, {
+                      row: transagentGate.access.row,
+                      modifiers: transagentGate.access.modifiers,
+                    }),
+                }
+              : {},
+          );
+        },
+        // 2.1.89 (M62 `hi30kf0r`) code-tools: outside the pool, only with the subject `sources` (its owner's condition).
         [CODE_TOOLS_SERVER]: () => (deps.codeTools ? deps.codeTools.build() : null),
         // 2.1.129 (M70 `eaej3gkh`) workflow-description-tools: outside the pool, only with
         // `workflow` (its owner's condition), for a value whose row names it.
@@ -1980,7 +2143,8 @@ export async function runAgentTurn(
           deps.workflowDescriptionTools ? deps.workflowDescriptionTools.build() : null,
         // 2.1.103 (M65 `pj3hrslu`) implementation-tools: only on a `brief_implementation` workflow
         // sub-thread (2.1.115), with the whole set whatever the node (2.1.122, M65 `1zgve19j`);
-        // only with `code-write` (its owner's condition). A `code_reader` thread never has it —
+        // only where the model admits brief implementation (`sources` + `commands` + `briefs`,
+        // admitsBriefImplementation — its owner's condition). A `code_reader` thread never has it —
         // the reading nodes of the run (planner, verifier, reviewer) are `code_reader` threads.
         [IMPLEMENTATION_TOOLS_SERVER]: () =>
           deps.implementationTools && roleStepPin
@@ -1992,31 +2156,51 @@ export async function runAgentTurn(
           deps.workflowTools && workflowStepPin
             ? deps.workflowTools.build({ threadId: thread.id, pin: workflowStepPin })
             : null,
-        // 2.1.193 (M66 `8icfbtzp`) dispatch-tools: top-level, undelegated, with `workflow-dispatch`
-        // (its owner's condition), for a value whose row names it; the thread is the dispatcher.
-        [DISPATCH_TOOLS_SERVER]: () => (deps.dispatchTools ? deps.dispatchTools.build(thread.id, planMode) : null),
+        // 2.1.193 (M66 `8icfbtzp`) dispatch-tools: top-level, undelegated (no project-type gate
+        // since 2.2.8 — its owner's condition), for a value whose row names it; the thread is the dispatcher.
+        // 2.2.8 (M66 `drq85i8v`, brief §10.2): every call evaluates its target parameters first
+        // (`workflowProject`, a foreign `project`) with this turn's row and modifiers —
+        // `ACCESS_DENIED` before the admissibility step and the dispatcher check.
+        [DISPATCH_TOOLS_SERVER]: () => {
+          if (!deps.dispatchTools) return null;
+          const admitOperationCall = deps.crossProjectReader?.admitOperationCall;
+          return deps.dispatchTools.build(
+            thread.id,
+            planMode,
+            admitOperationCall
+              ? {
+                  admitCall: (operation, args) =>
+                    admitOperationCall(operation, args, {
+                      row: transagentGate.access.row,
+                      modifiers: transagentGate.access.modifiers,
+                    }),
+                }
+              : {},
+          );
+        },
         // 0.2.13 workspace-tools — base set. Absent only in hand-rolled rigs without a workspace.
-        'workspace-tools': () =>
-          deps.listWorkspaceProjects ? buildWorkspaceToolsServer(deps.listWorkspaceProjects) : null,
+        // 2.2.8 (M31 `2y6f9py8`, brief §5.3): in this channel every project carries
+        // `cells`, the turn's cells toward it over the relation as it is at the call.
+        'workspace-tools': () => {
+          const list = deps.listWorkspaceProjects;
+          if (!list) return null;
+          return buildWorkspaceToolsServer(() =>
+            withTurnCells(list(), turnProjectCells(ctx, turnMount, readConfig(deps.cwd).access)),
+          );
+        },
         // 0.2.36 skill-tools — base set: the only channel to a skill's content, so every value has it.
         'skill-tools': () => buildSkillToolsServer(deps.skillRegistry, deps.projectId ?? null),
       };
 
       /**
        * The pool (`buildMcpServers`, `strict`: this is the mount, where a repeat
-       * instance is fatal) is narrowed by the row before any factory runs; the
-       * profile gate filters by the row's `Klasy operacji` inside the same call
-       * (2.1.96: narrowed to {`read`, `plan`} in a peer turn).
+       * instance is fatal) minus the names a handler server owns; 2.2.8: every
+       * tool, pool and handler alike, goes through the turn's cell filter (the
+       * row's cells, `except`, the turn modifiers, the companions) inside the same call.
        */
       return assembleTurnMcpServers({
         row: ctx,
-        turn: {
-          parentThreadId: thread.parentThreadId ?? null,
-          delegatedBy: thread.delegatedBy ?? null,
-          capabilities: deps.capabilities,
-          peerTurn,
-          workflowStep: workflowStepPin !== null,
-        },
+        turn: turnMount,
         buildPool: (include) => deps.pluginHost.buildMcpServers({ strict: true, include }),
         handlerServers,
         pluginServerNames,
@@ -2191,6 +2375,9 @@ export async function runAgentTurn(
           has: (name: string) =>
             name === 'entities' ? deps.hasEntities !== false : name === 'briefs' ? deps.hasBriefs !== false : true,
         },
+        // 2.2.8 (M43 `r7tzdg5b`): the cross-project rules of `spec-explore` only where
+        // the turn's read tools declare `project` (presence of the cell toward others).
+        turnReadsOtherProjects,
       ),
       architectureConfig: architectureConfigForExecute,
       /**

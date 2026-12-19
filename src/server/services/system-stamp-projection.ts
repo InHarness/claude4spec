@@ -18,6 +18,7 @@
 
 import type Database from 'better-sqlite3';
 import { compositionOf } from '../../shared/plugin-host/composition.js';
+import { quoteIdent as q } from '../../shared/plugin-host/data-schema.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { toIsoMs, type SystemStamp } from '../serialization/system-fields.js';
 
@@ -46,6 +47,30 @@ export function safeTable(table: string | undefined, type: string): string | nul
     return null;
   }
   return table;
+}
+
+/**
+ * W13-10 (criterion 13.3-07, M29 `kqrmcy8f`) — prepared statements per
+ * connection, keyed by their SQL. The full rebuild calls {@link projectStamp}
+ * once per entity file, so compiling the same SELECT (and UPDATE) for every one
+ * of ~320 files is pure overhead inside the single rebuild transaction. SQLite
+ * re-prepares a cached statement by itself after a schema change; a table that
+ * is gone makes `get`/`run` throw, which the caller already swallows.
+ */
+const statements = new WeakMap<Database.Database, Map<string, Database.Statement>>();
+
+function cached(db: Database.Database, sql: string): Database.Statement {
+  let forDb = statements.get(db);
+  if (!forDb) {
+    forDb = new Map();
+    statements.set(db, forDb);
+  }
+  let stmt = forDb.get(sql);
+  if (!stmt) {
+    stmt = db.prepare(sql);
+    forDb.set(sql, stmt);
+  }
+  return stmt;
 }
 
 /** Types already warned about, so a full rebuild logs once per type, not once per entity. */
@@ -89,8 +114,10 @@ export function projectStamp(
   if (!identity) return false;
 
   try {
-    const row = db
-      .prepare(`SELECT created_at, updated_at FROM ${table} WHERE ${identity} = ?`)
+    const row = cached(
+      db,
+      `SELECT "created_at", "updated_at" FROM ${q(table)} WHERE ${q(identity)} = ?`,
+    )
       .get(slug) as { created_at?: unknown; updated_at?: unknown } | undefined;
     if (!row) return false;
     /**
@@ -108,7 +135,10 @@ export function projectStamp(
     if (row.created_at === stamp.createdAt && row.updated_at === stamp.updatedAt) {
       return false;
     }
-    db.prepare(`UPDATE ${table} SET created_at = ?, updated_at = ? WHERE ${identity} = ?`).run(
+    cached(
+      db,
+      `UPDATE ${q(table)} SET "created_at" = ?, "updated_at" = ? WHERE ${q(identity)} = ?`,
+    ).run(
       stamp.createdAt,
       stamp.updatedAt,
       slug,

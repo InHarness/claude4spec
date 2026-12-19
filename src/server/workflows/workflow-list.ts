@@ -32,7 +32,7 @@
  */
 import { DomainError } from '../services/tags.js';
 import type { ReleaseFileResult } from '../services/release.js';
-import { ARTIFACT_KIND_OF_ROOT_KIND } from '../services/artifact-registry.js';
+import { ARTIFACT_KIND_OF_ROOT_KIND } from '../services/chat-artifacts.js';
 import { inputKindOf, type WorkflowDescription } from './description.js';
 import { validateWorkflowDescription } from './description-validation.js';
 

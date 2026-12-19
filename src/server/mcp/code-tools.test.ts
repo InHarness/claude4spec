@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { buildCodeToolsServer, codeToolsMountCondition, codeToolsOperations, CODE_TOOLS_SERVER } from './code-tools.js';
+import { buildCodeToolsServer, codeToolsOperations, CODE_TOOLS_SERVER } from './code-tools.js';
 import { CATALOG } from '../operations/catalog.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
 import { CodeRoots } from '../code-root/code-roots.js';
@@ -16,7 +16,7 @@ import { FileWatchRuntime } from '../fs/watcher.js';
 import { ReactionBinder } from '../fs/reactions.js';
 import { bindRegistryReactions, mountRegistryRoots } from '../workspace/root-registry-runtime.js';
 import { registerCoreReactions, type CoreReactionContext } from '../workspace/core-reactions.js';
-import { SERVER_MOUNT_CONDITIONS, turnServerNames } from '../services/turn-mcp-servers.js';
+import { turnOperationPresent } from '../services/turn-mcp-servers.js';
 import { CONTEXT_TYPE_REGISTRY } from '../services/context-types/registry.js';
 import type { SpecProjectReadSource, SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
 import type { ReleaseService } from '../services/release.js';
@@ -182,7 +182,7 @@ const CODE_SOURCE = 'sources:code';
 const PAGES_ONLY: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }];
 const USER_ROOTS: Root[] = [...PAGES_ONLY, CODE_ROOT];
 
-/** A project directory with code, the `code-root` capability, optionally a repository with a `feature` branch. */
+/** A project directory with code, the subject `sources`, optionally a repository with a `feature` branch. */
 function project(opts: { repo?: boolean; budgetChars?: number } = {}) {
   const cwd = tmp();
   write(cwd, 'pages/doc.md', '# Doc\n');
@@ -205,7 +205,7 @@ function project(opts: { repo?: boolean; budgetChars?: number } = {}) {
     git(cwd, 'tag', 'v1');
     git(cwd, 'checkout', '-q', 'main');
   }
-  const registry = new RootRegistry(USER_ROOTS, { capabilities: new Set(['code-root']) });
+  const registry = new RootRegistry(USER_ROOTS, { capabilities: new Set(['sources']) });
   const root = registry.byKind('sources')[0]!;
   const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, {
     sourceRootDirs: [cwd],
@@ -321,21 +321,17 @@ describe('code-tools — the server and its eight tools (M62 m62l3ops)', () => {
     });
   }
 
-  it('[section:hi30kf0r] the registration exists only with the `code-root` capability: its owner\'s mount condition, kept in SERVER_MOUNT_CONDITIONS; no pool value (`pula`) is given it', () => {
-    expect(SERVER_MOUNT_CONDITIONS[CODE_TOOLS_SERVER]).toBe(codeToolsMountCondition);
-    expect(codeToolsMountCondition({ capabilities: new Set(['pages', 'code-root']) })).toBe(true);
-    expect(codeToolsMountCondition({ capabilities: new Set(['pages']) })).toBe(false);
-    // A row taking the whole pool does not name it, so no turn of it mounts the server.
-    for (const row of Object.values(CONTEXT_TYPE_REGISTRY)) {
-      if (row.servers.includes(CODE_TOOLS_SERVER)) continue;
-      expect(turnServerNames(row, { parentThreadId: null, capabilities: new Set(['code-root']) }).has(CODE_TOOLS_SERVER), row.value).toBe(false);
-    }
+  it('[section:hi30kf0r] 2.2.8: the server has no mount condition of its own — its tools are in a turn whose cell `sources:read` passes, and not without the subject `sources`', () => {
+    const row = CONTEXT_TYPE_REGISTRY.code_reader;
+    expect(row.cells.self).toContain('sources:read');
+    expect(turnOperationPresent(row, { parentThreadId: null, capabilities: new Set(['sources']) }, 'get_code_file')).toBe(true);
+    expect(turnOperationPresent(row, { parentThreadId: null, capabilities: new Set(['pages']) }, 'get_code_file')).toBe(false);
   });
 
-  it('[section:dntcorie] 2.1.169: without a `roots[]` entry of kind `sources` the registry has no code root — nothing for code-tools to read, `code-root` or not; with the entry, the root sits at the entry\'s dir', () => {
+  it('[section:dntcorie] 2.1.169: without a `roots[]` entry of kind `sources` the registry has no code root — nothing for code-tools to read, `sources` or not; with the entry, the root sits at the entry\'s dir', () => {
     expect(new RootRegistry(PAGES_ONLY).list().some((r) => r.kind === 'sources')).toBe(false);
-    expect(new RootRegistry(PAGES_ONLY, { capabilities: new Set(['code-root']) }).byKind('sources')).toEqual([]);
-    const withEntry = new RootRegistry([...PAGES_ONLY, { ...CODE_ROOT, dir: 'api' }], { capabilities: new Set(['code-root']) });
+    expect(new RootRegistry(PAGES_ONLY, { capabilities: new Set(['sources']) }).byKind('sources')).toEqual([]);
+    const withEntry = new RootRegistry([...PAGES_ONLY, { ...CODE_ROOT, dir: 'api' }], { capabilities: new Set(['sources']) });
     expect(withEntry.byKind('sources').map((r) => [r.id, r.dir])).toEqual([['code', 'api']]);
   });
 });
@@ -445,7 +441,7 @@ describe('code-tools — logic of each tool', () => {
     git(cwd, 'init', '-q', '-b', 'main');
     git(cwd, 'add', '-A');
     git(cwd, 'commit', '-q', '-m', 'big');
-    const registry = new RootRegistry(USER_ROOTS, { capabilities: new Set(['code-root']) });
+    const registry = new RootRegistry(USER_ROOTS, { capabilities: new Set(['sources']) });
     const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, { sourceRootDirs: [cwd], hasPages: true });
     const reader = new CodeRootReader({ cwd, root: registry.byKind('sources')[0]!, git: gitService, maxFileBytes: 1_000 });
     const expected = createHash('sha256').update(big, 'utf8').digest('hex');
@@ -465,7 +461,7 @@ describe('code-tools — logic of each tool', () => {
     git(cwd, 'init', '-q', '-b', 'main');
     git(cwd, 'add', '-A');
     git(cwd, 'commit', '-q', '-m', 'big');
-    const registry = new RootRegistry(USER_ROOTS, { capabilities: new Set(['code-root']) });
+    const registry = new RootRegistry(USER_ROOTS, { capabilities: new Set(['sources']) });
     const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, { sourceRootDirs: [cwd], hasPages: true });
     const asked: Array<[string, string]> = [];
     const withHash = (hash: string | null) =>
@@ -1010,8 +1006,8 @@ describe('the tree of the code root (M62 l13 criteria)', () => {
 describe('code-tools — branch switched during a code_reader turn', () => {
   it('[ac:ac-gdy-czlowiek-przelaczy-galaz-w-trakci] after the human switches branch mid-turn, the next reads of the turn return the target branch tree', async () => {
     const { cwd, reader } = project({ repo: true });
-    // The row the turn assembles from names this server.
-    expect(CONTEXT_TYPE_REGISTRY.code_reader.servers).toContain(CODE_TOOLS_SERVER);
+    // The row the turn assembles from passes the cell of this server's reads.
+    expect(CONTEXT_TYPE_REGISTRY.code_reader.cells.self).toContain('sources:read');
     const { client } = await connect(reader);
     expect((await call(client, 'get_code_file', { path: 'src/main.ts' })).body.content).toContain('main = 1;');
     expect(entryPaths((await call(client, 'list_code_tree', { path: 'src' })).body)).not.toContain('src/feature-only.ts');
@@ -1119,7 +1115,7 @@ function multiRootProject(opts: { repo?: boolean } = {}) {
     { id: 'api', name: 'API', dir: 'api', kind: 'sources' },
     { id: 'web', name: 'Web', dir: 'web', kind: 'sources' },
   ];
-  const registry = new RootRegistry(roots, { capabilities: new Set(['code-root']) });
+  const registry = new RootRegistry(roots, { capabilities: new Set(['sources']) });
   const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, {
     sourceRootDirs: [path.join(cwd, 'api'), path.join(cwd, 'web')],
     hasPages: true,
@@ -1414,7 +1410,8 @@ const SPEC_PROJECT_RECORDS: Record<string, WriteToolRecord> = {
     description:
       "List the releases (newest first) and page roots of a declared spec project. Use it before `spec_project_release_diff` and `spec_project_release_show` to learn the release names you may pass there. With both `from` and `to`, each root carries `changedPages` — the number of pages changed in that window — and the answer carries `changedEntities` once. It never suggests a starting release and never tells how far an implementation has got. SPEC_PROJECT_UNAVAILABLE carries the project's status (`no-releases` included: the spec project has no release yet or has no pages). Follow `truncationHint` when a response comes back truncated. Read-only.",
     params: [
-      { name: 'specProject', type: 'string', required: true, description: '`id` of the declared spec project.' },
+      // 2.2.8 (M64 `ygpbjnpf`): the target parameter needs release access, nothing is declared.
+      { name: 'specProject', type: 'string', required: true, description: 'id of the spec project; this code project needs release access to it' },
       { name: 'from', type: 'string | null', required: false, description: 'Earlier release name of the window; `null` names the empty state. Pass together with `to` or not at all. `"current"` is refused with VALIDATION.' },
       { name: 'to', type: 'string', required: false, description: 'Later release name of the window. Pass together with `from` or not at all. `"current"` is refused with VALIDATION.' },
       { name: 'limit', type: 'number', required: false, description: "Window size over releases, as in the spec project's release list." },
@@ -1428,7 +1425,7 @@ const SPEC_PROJECT_RECORDS: Record<string, WriteToolRecord> = {
     description:
       "Compute the release delta of a declared spec project — between two of its releases, or from the empty state to a release. Release names come from `get_spec_project_scope`. `fromReleaseName: null` names the empty state: the delta from the beginning, every entry `op: 'create'`. Pass `roots` to narrow the pages dimension to some page roots; omit it for the whole release. RELEASE_NOT_FOUND means a release was deleted or renamed — say so in your answer. INVALID_ROOTS_FILTER means a root was renamed or is unknown: you may retry without `roots` and say the delta covers the whole release. Heavy mode carries changed section text and, for an entity with `op: 'update'`, `hunks` `{ path, content }` — its changed lines with context, `path` locating the first change; `create` carries `after`, `delete` `before`. `entityView: 'full'` gives the full `before`/`after` of an `update` instead; narrow to that entity with `entityTypes` + `slugs` first. Light mode (`summaryOnly: true`) returns the complete delta map with sizes. Probe light first and follow `truncationHint` when a response comes back truncated. Embeds are not expanded. Read-only.",
     params: [
-      { name: 'specProject', type: 'string', required: true, description: '`id` of the declared spec project whose releases are compared.' },
+      { name: 'specProject', type: 'string', required: true, description: 'id of the spec project; this code project needs release access to it' },
       { name: 'fromReleaseName', type: 'string | null', required: true, description: 'Earlier release name of the spec project. `null` names the empty state (initial delta, every entry op:create). `"current"` is not legal here.' },
       { name: 'toReleaseName', type: 'string', required: true, description: 'Later release name of the spec project. `"current"` is refused with VALIDATION.' },
       { name: 'include', type: 'enum(pages, entities)[]', required: false, description: "Dimensions. Default ['pages','entities']. Empty array is refused." },
@@ -1452,7 +1449,7 @@ const SPEC_PROJECT_RECORDS: Record<string, WriteToolRecord> = {
     description:
       "Read the state of a declared spec project's pages and entities at one of its releases. Release names come from `get_spec_project_scope`. Use it to check that pages, sections and entities exist at a release, and how large they are, without reading their content: pass `projection: \"presence\"` with `paths` (full page keys `<rootId>/<relPath>`) and/or `slugs` (bare slugs of the ONE type in `entityTypes`). An item absent from the release is a row `exists: false`, not an error. An entity whose stored payload the upgrade chain refuses has `exists: true` and `rejected`. RELEASE_NOT_FOUND means the release was deleted or renamed — say so in your answer. Without `projection` the rows are identification only. Follow `truncationHint` when a response comes back truncated. Read-only.",
     params: [
-      { name: "specProject", type: "string", required: true, description: "`id` of the declared spec project whose state is read." },
+      { name: "specProject", type: "string", required: true, description: "id of the spec project; this code project needs release access to it" },
       { name: "releaseName", type: "string", required: true, description: "Release name of the spec project. The literals `current` / `initial` / `null` name states, not releases → RELEASE_NOT_FOUND." },
       { name: "include", type: "enum(pages, entities)[]", required: false, description: "Dimensions. Default ['pages','entities']. Empty array is refused." },
       { name: "entityTypes", type: "string[]", required: false, description: "Entity types. Default: every active type. Requires 'entities' in `include`; empty array is refused." },
@@ -1466,10 +1463,10 @@ const SPEC_PROJECT_RECORDS: Record<string, WriteToolRecord> = {
   },
 };
 
-/** The spec-project sources of a code project with nothing declared — enough to list the tools. */
+/** The spec-project sources of a code project with no access entry — enough to list the tools. */
 const NO_SPEC_PROJECTS: SpecProjectReadsDeps = {
   currentProjectId: 'p1',
-  readSpecProjects: () => [],
+  readAccess: () => ({}),
   workspaceProjects: () => [],
   states: () => new Map(),
   readyName: () => null,
@@ -1556,7 +1553,8 @@ describe('code-tools — spec_project_release_show (M64 ygpbjnpf, 2.1.118)', () 
   } satisfies SpecProjectReadSource;
   const ONE_READY: SpecProjectReadsDeps = {
     ...NO_SPEC_PROJECTS,
-    readSpecProjects: () => ['spec-a'],
+    // 2.2.8: releases:read alone (not connected) reads.
+    readAccess: () => ({ 'spec-a': { allow: ['releases:read'] } }),
     workspaceProjects: () => [{ id: 'spec-a' }],
     states: () => new Map([['spec-a', 'ready' as const]]),
     readyName: () => 'Spec A',
@@ -1600,6 +1598,21 @@ describe('code-tools — spec_project_release_show (M64 ygpbjnpf, 2.1.118)', () 
     expect(body.pages).toEqual([
       { rootId: 'pages', path: 'modules/m03-items.md', exists: true, size: 5120, sections: [{ anchor: 'ab12cd34', heading: 'Domain', level: 2, size: 1840 }] },
     ]);
+    await client.close();
+  });
+
+  it('[criterion:7.3-07] [section:3wkpfj2n] a call toward a project without releases:read ends with ACCESS_DENIED and its details', async () => {
+    const { reader } = project();
+    const server = buildCodeToolsServer({ reader, projectId: 'p1', specProjects: { ...ONE_READY, readAccess: () => ({}) } });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const res = await client.callTool({ name: 'spec_project_release_show', arguments: { specProject: 'spec-a', releaseName: '0.2.33' } });
+    expect(res.isError).toBe(true);
+    const body = JSON.parse((res.content as Array<{ text: string }>)[0]!.text) as Record<string, any>;
+    expect(body.code).toBe('ACCESS_DENIED');
+    expect(body.details).toMatchObject({ level: 2, cell: 'releases:read', target: 'spec-a' });
     await client.close();
   });
 });

@@ -17,7 +17,7 @@ import { FileVersionCapture } from '../services/file-version-capture.js';
 import { PagesFrontmatterIndexer } from '../services/pages-frontmatter-indexer.js';
 import { BriefService, type BriefServiceDeps } from '../services/brief.js';
 import { buildBriefToolsServer } from '../mcp/brief-tools.js';
-import { artifactRegistry } from '../services/artifact-registry.js';
+import { chatArtifact } from '../services/chat-artifacts.js';
 import { M21_PROMPT_BLOCKS } from '../services/system-prompt/blocks/m21-brief.js';
 import { registerCoreReactions, type CoreReactionContext } from './core-reactions.js';
 import { bindRegistryReactions, mountRegistryRoots } from './root-registry-runtime.js';
@@ -188,11 +188,8 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
     // No injected anchors and no section index on a brief.
     expect(binder.isBound('m06-anchor-injection', source)).toBe(false);
     expect(binder.isBound('m06-section-indexer', source)).toBe(false);
-    // M36 keeps only the thread binding for the kind.
-    expect(artifactRegistry.briefs).toEqual({
-      binding: { mode: 'attach', contextType: 'codebase_chat', threadColumn: 'brief_path' },
-      danglingPolicy: 'graceful-degrade',
-    });
+    // M36 keeps only subject, chat_thread column and root kind for the subject.
+    expect(chatArtifact('brief')).toEqual({ subject: 'briefs', threadColumn: 'brief_path', rootKind: 'briefs' });
   });
 
   it('declares the patches kind: one code root `.claude4spec/patches`, `*.md` with the patch header on `file_version`, only `zapis` (no gitignore flag), indexer + capture', async () => {
@@ -222,10 +219,7 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
     }
     expect(binder.isBound('m06-anchor-injection', source)).toBe(false);
     expect(binder.isBound('m06-section-indexer', source)).toBe(false);
-    expect(artifactRegistry.patches).toEqual({
-      binding: { mode: 'anchor', contextType: 'patch', threadColumn: 'patch_path' },
-      danglingPolicy: 'invariant-banner',
-    });
+    expect(chatArtifact('patch')).toEqual({ subject: 'patches', threadColumn: 'patch_path', rootKind: 'patches' });
   });
 
   it('a user root overlapping the fixed `patches` directory is a hard D4 error; the briefs/patches dirs come from no config key', () => {

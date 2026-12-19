@@ -23,11 +23,16 @@
  * slug, the root beside a path — and a phrase that DOES match several things is
  * answered by `resolve_identity` with a scored candidate list, never a refusal.
  *
- * `INDEX_NOT_MATERIALIZED` stays in the catalogue (M29 semantics: no projection
- * has been built for this project), but NO operation returns it: executing an
- * operation belongs to the server process, which builds the projection before it
- * serves the project, and a caller with no server gets `SERVER_NOT_RUNNING` from
- * the CLI (M11) instead. There is accordingly no factory for it here.
+ * `INDEX_NOT_MATERIALIZED` stays in the catalogue (no projection has been built
+ * for this project), but NO operation returns it: executing an operation belongs
+ * to the server process, which builds the projection before it serves the
+ * project, and a caller with no server gets `SERVER_NOT_RUNNING` from the CLI
+ * (M11) instead. There is accordingly no factory for it here.
+ *
+ * 2.2.8 (M29) — the old acceptance criterion "a missing table gives
+ * `INDEX_NOT_MATERIALIZED`" is deprecated and no test carries it any more. A
+ * missing table of a projected type is not a refusal: the projection readers
+ * (`db/projection-read.ts`) read it as an empty collection.
  */
 export const DISCOVERY_ERROR_CODES = [
   'ENTITY_NOT_FOUND',

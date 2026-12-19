@@ -12,8 +12,8 @@ import { errorHandler } from './errors.js';
 /** What the route reads at each request — every source as it stands, none waited for. */
 export interface CodeSpecProjectsRouteDeps {
   currentProjectId: string;
-  /** `code.specProjects` of the current project's config file, read per request (`per-operacja`). */
-  readSpecProjects: () => readonly string[];
+  /** 2.2.8 (M64 `88s95dfu`): the `access` relation of the current project's config file, read per request (`per-operacja`). */
+  readAccess: () => ListCodeSpecProjectsInput['access'];
   /** The workspace's composition, read per request. */
   workspaceProjects: () => ListCodeSpecProjectsInput['workspaceProjects'];
   /**
@@ -65,8 +65,9 @@ function queryNumber(value: unknown, key: string): number | undefined {
  * is the `rest` rendering of `get_spec_project_scope` — query `from`, `to` (both
  * or neither; `from=null` and `from=initial` name the empty state), `limit`,
  * `offset`; `200 { data: SpecProjectScopeResponse }`, read-only. Refusals in the
- * layer's envelope: `SPEC_PROJECT_NOT_DECLARED` → 404, `SPEC_PROJECT_UNAVAILABLE`
- * → 409 with the entry's `status`, `RELEASE_NOT_FOUND` → 404, `VALIDATION`,
+ * layer's envelope: 2.2.8 — `ACCESS_DENIED` → 403 first (no `releases:read`
+ * toward the project, M77 `3wkpfj2n`), `SPEC_PROJECT_UNAVAILABLE` → 409 with
+ * the entry's `status`, `RELEASE_NOT_FOUND` → 404, `VALIDATION`,
  * `INVALID_PAGINATION` and `INVALID_DIFF_RANGE` → 400.
  *
  * 2.1.116: the spec projects work without a confirmation on the machine — the
@@ -80,7 +81,7 @@ export function codeSpecProjectsRouter(deps: CodeSpecProjectsRouteDeps): Router 
     try {
       const data: CodeSpecProjectsResponse = listCodeSpecProjects({
         currentProjectId: deps.currentProjectId,
-        specProjects: deps.readSpecProjects(),
+        access: deps.readAccess(),
         workspaceProjects: deps.workspaceProjects(),
         states: deps.states(),
         readyName: deps.readyName,
@@ -109,10 +110,10 @@ export function codeSpecProjectsRouter(deps: CodeSpecProjectsRouteDeps): Router 
         });
         res.json({ data });
       } catch (err) {
-        // The remedy fields of a spec-project refusal (`status`, the declared ids) ride in the envelope.
+        // The remedy field of a spec-project refusal (`status`) rides in the envelope;
+        // `ACCESS_DENIED` (403, with its details) is the layer's error handler's.
         if (err instanceof SpecProjectReadError) {
-          const status = err.code === 'SPEC_PROJECT_NOT_DECLARED' ? 404 : 409;
-          res.status(status).json({
+          res.status(409).json({
             error: { code: err.code, message: err.message, ...(err.hint ? { hint: err.hint } : {}), ...(err.extra ?? {}) },
           });
           return;

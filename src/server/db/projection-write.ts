@@ -40,6 +40,7 @@ import {
   collectionKindOf,
   isKeyed,
   payloadFieldsOf,
+  quoteIdent as q,
   type AxisSpec,
   type CollectionNode,
   type FieldNode,
@@ -290,7 +291,9 @@ export function upsertProjectionRow<T = Record<string, unknown>>(
 
   const createdColumn = stampColumns.get('createdAt');
   const existing = db
-    .prepare(`SELECT ${createdColumn ? `${createdColumn} AS created_at` : '1 AS present'} FROM ${table} WHERE slug = ?`)
+    .prepare(
+      `SELECT ${createdColumn ? `${q(createdColumn)} AS created_at` : '1 AS present'} FROM ${q(table)} WHERE "slug" = ?`,
+    )
     .get(slug) as Record<string, unknown> | undefined;
   const op: 'created' | 'updated' = existing ? 'updated' : 'created';
 
@@ -325,7 +328,7 @@ export function upsertProjectionRow<T = Record<string, unknown>>(
 
   const assignments = columns
     .filter((c) => c !== 'slug')
-    .map((c) => `${c} = excluded.${c}`)
+    .map((c) => `${q(c)} = excluded.${q(c)}`)
     .join(', ');
 
   const warnings: string[] = [];
@@ -358,9 +361,9 @@ export function upsertProjectionRow<T = Record<string, unknown>>(
 
   const tx = db.transaction(() => {
     db.prepare(
-      `INSERT INTO ${table} (${columns.join(', ')})
+      `INSERT INTO ${q(table)} (${columns.map(q).join(', ')})
        VALUES (${columns.map(() => '?').join(', ')})
-       ON CONFLICT(slug) DO UPDATE SET ${assignments}`,
+       ON CONFLICT("slug") DO UPDATE SET ${assignments}`,
     ).run(...values);
 
     for (const [name, node] of Object.entries(schema)) {
@@ -505,7 +508,7 @@ export function renameProjectionRow(
 
   const tx = db.transaction(() => {
     try {
-      db.prepare(`UPDATE ${table} SET slug = ? WHERE slug = ?`).run(to, slug);
+      db.prepare(`UPDATE ${q(table)} SET "slug" = ? WHERE "slug" = ?`).run(to, slug);
     } catch (err) {
       /**
        * A declared `fk` from ANOTHER type lands as a plain
@@ -584,7 +587,7 @@ export function removeProjectionRow(
       module.type,
       slug,
     );
-    db.prepare(`DELETE FROM ${table} WHERE slug = ?`).run(slug);
+    db.prepare(`DELETE FROM ${q(table)} WHERE "slug" = ?`).run(slug);
   });
   tx();
 
@@ -804,8 +807,8 @@ function pruneBeyondExtents(db: Database, module: WritableModule, slug: string):
 
     const extents = db
       .prepare(
-        `SELECT ${axes.map((a, i) => `${extentColumnOf(module, a)} AS e${i}`).join(', ')} ` +
-          `FROM ${mainTableOf(module)} WHERE slug = ?`,
+        `SELECT ${axes.map((a, i) => `${q(extentColumnOf(module, a))} AS e${i}`).join(', ')} ` +
+          `FROM ${q(mainTableOf(module))} WHERE "slug" = ?`,
       )
       .get(slug) as Record<string, unknown> | undefined;
     if (!extents) continue;
@@ -817,7 +820,10 @@ function pruneBeyondExtents(db: Database, module: WritableModule, slug: string):
       // collection — that is a broken declaration, not a shrink.
       if (raw == null || !Number.isFinite(extent) || extent < 0) continue;
       const column = keyColumnAt(collection, axis);
-      db.prepare(`DELETE FROM ${table} WHERE ${binding} = ? AND ${column} > ?`).run(slug, extent);
+      db.prepare(`DELETE FROM ${q(table)} WHERE ${q(binding)} = ? AND ${q(column)} > ?`).run(
+        slug,
+        extent,
+      );
     }
   }
 }
@@ -842,7 +848,7 @@ function syncProjectionTable(
   // collection, so an absent field is an absent collection.
   const items = Array.isArray(value) ? value : [];
 
-  db.prepare(`DELETE FROM ${table} WHERE ${binding} = ?`).run(slug);
+  db.prepare(`DELETE FROM ${q(table)} WHERE ${q(binding)} = ?`).run(slug);
   if (!items.length) return [];
 
   const item = node.item;
@@ -850,7 +856,7 @@ function syncProjectionTable(
     item.type === 'object' ? Object.entries(item.fields) : [['value', item]];
   const columns = [binding, ...itemFields.map(([name, n]) => columnOf(name, n))];
   const insert = db.prepare(
-    `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+    `INSERT INTO ${q(table)} (${columns.map(q).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
   );
 
   /**
@@ -1068,8 +1074,8 @@ function applyKeyedEntries(
   const payloadColumns = fields.filter(([name]) => !(node.keyFields ?? []).includes(name));
 
   const remove = db.prepare(
-    `DELETE FROM ${table} WHERE ${binding} = ? AND ${keyColumns
-      .map((c) => `${c} = ?`)
+    `DELETE FROM ${q(table)} WHERE ${q(binding)} = ? AND ${keyColumns
+      .map((c) => `${q(c)} = ?`)
       .join(' AND ')}`,
   );
 
@@ -1095,12 +1101,12 @@ function applyKeyedEntries(
     {
       const assignments = carried.map(([name, n]) => {
         const column = columnOf(name, n);
-        return `${column} = excluded.${column}`;
+        return `${q(column)} = excluded.${q(column)}`;
       });
       const statement = db.prepare<Array<string | number | null>>(
-        `INSERT INTO ${table} (${cols.join(', ')})
+        `INSERT INTO ${q(table)} (${cols.map(q).join(', ')})
          VALUES (${cols.map(() => '?').join(', ')})
-         ON CONFLICT(${[binding, ...keyColumns].join(', ')}) DO ${
+         ON CONFLICT(${[binding, ...keyColumns].map(q).join(', ')}) DO ${
            /**
             * `DO NOTHING` when the entry carries no payload field at all.
             * Emitting `DO UPDATE SET ` with an empty assignment list is a raw
@@ -1135,8 +1141,8 @@ function applyKeyedEntries(
     let probe = probes.get(cacheKey);
     if (!probe) {
       probe = db.prepare<Array<string | number | null>>(
-        `SELECT ${cols.join(', ')} FROM ${table} WHERE ${binding} = ? AND ${keyColumns
-          .map((c) => `${c} = ?`)
+        `SELECT ${cols.map(q).join(', ')} FROM ${q(table)} WHERE ${q(binding)} = ? AND ${keyColumns
+          .map((c) => `${q(c)} = ?`)
           .join(' AND ')}`,
       );
       probes.set(cacheKey, probe);
@@ -1326,12 +1332,12 @@ export function reconcileKeyedCollection(
   );
 
   const existing = db
-    .prepare(`SELECT ${keyColumns.join(', ')} FROM ${table} WHERE ${binding} = ?`)
+    .prepare(`SELECT ${keyColumns.map(q).join(', ')} FROM ${q(table)} WHERE ${q(binding)} = ?`)
     .all(slug) as Array<Record<string, unknown>>;
 
   const remove = db.prepare(
-    `DELETE FROM ${table} WHERE ${binding} = ? AND ${keyColumns
-      .map((c) => `${c} = ?`)
+    `DELETE FROM ${q(table)} WHERE ${q(binding)} = ? AND ${keyColumns
+      .map((c) => `${q(c)} = ?`)
       .join(' AND ')}`,
   );
   for (const row of existing) {
@@ -1471,9 +1477,9 @@ function requireWithinExtents(
   rows: ReadonlyArray<Record<string, unknown>>,
 ): void {
   const axes = axesOf(node);
-  const columns = axes.map((axis, i) => `${extentColumnOf(module, axis)} AS e${i}`).join(', ');
+  const columns = axes.map((axis, i) => `${q(extentColumnOf(module, axis))} AS e${i}`).join(', ');
   const parent = db
-    .prepare(`SELECT ${columns} FROM ${mainTableOf(module)} WHERE slug = ?`)
+    .prepare(`SELECT ${columns} FROM ${q(mainTableOf(module))} WHERE "slug" = ?`)
     .get(slug) as Record<string, number | null> | undefined;
 
   axes.forEach((axis, i) => {
@@ -1558,7 +1564,9 @@ export function mutateAxis(
   const axisColumn = keyColumnAt(node, axis);
   const extentColumn = extentColumnOf(module, axis);
 
-  const parent = db.prepare(`SELECT ${extentColumn} AS extent FROM ${table} WHERE slug = ?`).get(slug) as
+  const parent = db
+    .prepare(`SELECT ${q(extentColumn)} AS extent FROM ${q(table)} WHERE "slug" = ?`)
+    .get(slug) as
     | { extent: number | null }
     | undefined;
   if (!parent) throw new DomainError('NOT_FOUND', `${module.type} '${slug}' not found`);
@@ -1604,14 +1612,13 @@ export function mutateAxis(
    * a range the first statement has already vacated.
    */
   const shift = (delta: number, predicate: string, param: number): void => {
+    const t = q(collectionTable);
+    const a = q(axisColumn);
+    const b = q(binding);
     db.prepare(
-      `UPDATE ${collectionTable} SET ${axisColumn} = -(${axisColumn} + ${delta}) ` +
-        `WHERE ${binding} = ? AND ${axisColumn} ${predicate} ?`,
+      `UPDATE ${t} SET ${a} = -(${a} + ${delta}) ` + `WHERE ${b} = ? AND ${a} ${predicate} ?`,
     ).run(slug, param);
-    db.prepare(
-      `UPDATE ${collectionTable} SET ${axisColumn} = -${axisColumn} ` +
-        `WHERE ${binding} = ? AND ${axisColumn} < 0`,
-    ).run(slug);
+    db.prepare(`UPDATE ${t} SET ${a} = -${a} ` + `WHERE ${b} = ? AND ${a} < 0`).run(slug);
   };
 
   const tx = db.transaction(() => {
@@ -1619,14 +1626,14 @@ export function mutateAxis(
       // The removed position's items go FIRST. Shifting them into `at - 1`
       // instead would overwrite whatever already lives there.
       db.prepare(
-        `DELETE FROM ${collectionTable} WHERE ${binding} = ? AND ${axisColumn} = ?`,
+        `DELETE FROM ${q(collectionTable)} WHERE ${q(binding)} = ? AND ${q(axisColumn)} = ?`,
       ).run(slug, at);
       shift(-1, '>', at);
     } else {
       shift(+1, '>=', at);
     }
 
-    db.prepare(`UPDATE ${table} SET ${extentColumn} = ? WHERE slug = ?`).run(after, slug);
+    db.prepare(`UPDATE ${q(table)} SET ${q(extentColumn)} = ? WHERE "slug" = ?`).run(after, slug);
     stampParent(deps, module, slug, opts);
     capture(deps, module, slug, actor, opts);
   });
@@ -1685,7 +1692,7 @@ function stampParent(
   if (!entry) return;
   const column = columnOf(entry[0], entry[1]);
   const stamp = resolveStamp(module.type, opts, null);
-  deps.db.prepare(`UPDATE ${mainTableOf(module)} SET ${column} = ? WHERE slug = ?`).run(
+  deps.db.prepare(`UPDATE ${q(mainTableOf(module))} SET ${q(column)} = ? WHERE "slug" = ?`).run(
     stamp.updatedAt,
     slug,
   );
@@ -1726,7 +1733,9 @@ export function projectionRowExists(
  */
 function refTargetState(db: Database, table: string, slug: string): 'present' | 'missing' | 'unprojected' {
   try {
-    return db.prepare(`SELECT 1 FROM ${table} WHERE slug = ?`).get(slug) !== undefined ? 'present' : 'missing';
+    return db.prepare(`SELECT 1 FROM ${q(table)} WHERE "slug" = ?`).get(slug) !== undefined
+      ? 'present'
+      : 'missing';
   } catch {
     return 'unprojected';
   }
@@ -1734,7 +1743,7 @@ function refTargetState(db: Database, table: string, slug: string): 'present' | 
 
 function rowExists(db: Database, table: string, slug: string): boolean {
   try {
-    return db.prepare(`SELECT 1 FROM ${table} WHERE slug = ?`).get(slug) !== undefined;
+    return db.prepare(`SELECT 1 FROM ${q(table)} WHERE "slug" = ?`).get(slug) !== undefined;
   } catch {
     // The referenced type is not projected in this project (deactivated, or
     // never installed here). Treat as missing

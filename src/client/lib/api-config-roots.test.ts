@@ -20,14 +20,14 @@ describe('configApi — `roots` absent without `pages`', () => {
   });
 
   it('get() returns `roots: []` for a response without the key', async () => {
-    stubResponse({ name: 'repo', projectType: 'codebase', capabilities: ['code-root'] });
+    stubResponse({ name: 'repo', projectType: 'codebase', capabilities: ['sources'] });
     const config = await configApi.get();
     expect(config.roots).toEqual([]);
     expect(config.projectType).toBe('codebase');
   });
 
   it('patch() returns `roots: []` for a response without the key', async () => {
-    stubResponse({ name: 'repo', projectType: 'codebase', capabilities: ['code-root'] });
+    stubResponse({ name: 'repo', projectType: 'codebase', capabilities: ['sources'] });
     const config = await configApi.patch({ name: 'repo' } as never);
     expect(config.roots).toEqual([]);
   });

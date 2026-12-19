@@ -3,24 +3,34 @@
  * `mcpServers` argument `adapter.execute(...)` receives, assembled by the
  * context-type registry's turn handler from the thread's row.
  *
- * - **Turn servers** = the base set (`skill-tools`, `workspace-tools`) ∪ the
- *   positions of the row's `Serwery` column, each under the condition its owner
- *   holds ({@link SERVER_MOUNT_CONDITIONS}, e.g. "top-level thread only"). A
- *   server outside that sum the turn does not get.
- * - **The pool** for the `pula` position is what the plugin host registers
- *   (`buildMcpServers()`): `entity-tools`, the custom servers of active types and
- *   plugins, and the host's `reference-tools` / `release-tools`. Its assembly
- *   knows no value. A row takes it whole (`pula`) or names pool servers one by
- *   one. On a name collision a base-set or row-named server built by the handler
- *   wins: its pool factory is never built.
- * - **The profile gate** filters the tools by the row's `Klasy operacji` and
- *   drops a server left with no tools. In a peer turn (2.1.96) those classes are
- *   first narrowed to their intersection with {`read`, `plan`, `brief`}
- *   ({@link turnOperationClasses}), so a write tool is cut whatever the row says.
- *   In a workflow sub-thread (`workflow_step_pin`) the gate takes `transagent`
- *   and `runs` away, and only those: `peer` (`ask`) stays where the row has it
- *   (2.1.193). The servers of the pin (`workflow-tools`) are not gated: the pin
- *   mounts them outside the row's cells (2.2.10, M44 `7q3ny9bb`).
+ * 2.2.8 (brief §3.2) — the turn's tools, in five steps, over the tools of the
+ * host servers and the pool servers:
+ *  1. a tool whose cell passes presence (M77 `n9aokqj2`): the Capability Model
+ *     (level 1), the row's `self` (own project) or `others` (a target parameter
+ *     pointing elsewhere) with the base cells (level 4);
+ *  2. minus the row's `except` (level 4);
+ *  3. minus the turn modifiers — plan mode, consultation turn, workflow
+ *     sub-thread, delegated thread (level 5, `access/turn-modifiers.ts`);
+ *  4. plus the companion operations, which follow their dispatch through the
+ *     row and the sub-thread / delegated modifiers, not through plan mode;
+ *  5. plus the engine tools of the pin (`workflow-tools`), only in a thread with
+ *     `workflow_step_pin`, in every value, outside the cells — their records
+ *     do not gate them.
+ * Steps 1–4 are one filter (`turnCellGate`, `operations/profile-gate.ts`). A host
+ * tool without a catalog record, or whose record lacks `przedmiot` /
+ * `dzialanie`, has no cell and is not let through. A turn takes a tool's
+ * rendering only from the operation's `internalTools` (channel `internal`).
+ *
+ * - **The pool** is what the plugin host registers (`buildMcpServers()`):
+ *   `entity-tools`, the custom servers of active types and plugins, and the
+ *   host's `reference-tools` / `release-tools`. Its assembly knows no value.
+ *   The handler's own servers — `code-tools` and `workflow-description-tools`
+ *   among them, registered apart from the pool — are host servers too. On a
+ *   name collision the host server built by the handler wins: its pool factory
+ *   is never built.
+ * - A row names no servers: a server is mounted when at least one of its
+ *   tools is left after the filter. A tool outside the turn set is not
+ *   registered, so a call of it answers `Tool not available in this context`.
  *
  * Pure: one function, one result, shared by the `<tooling>` inventory and by
  * every `adapter.execute`, so the set the model is told about and the set it is
@@ -28,21 +38,15 @@
  */
 
 import type { McpServerFactory } from '../../shared/plugin-host/mcp.js';
-import { gateServer } from '../operations/profile-gate.js';
+import type { CellMode } from '../../shared/project-types.js';
+import { gateServerByCells, turnCellGate, type TurnCellGate } from '../operations/profile-gate.js';
+import { hostSubjectRegistry } from '../project-types/capabilities.js';
+import { targetParamDeclared, turnCellsToward, type AccessSource } from '../access/evaluate.js';
+import type { AccessConfig } from '../config.js';
+import { projectReadTarget } from '../operations/addressing.js';
+import { turnModifierFacts } from '../access/turn-modifiers.js';
 import { isPinMountedServer, PIN_MOUNTED_SERVERS } from './pin-mounted-servers.js';
-import { RUN_TOOLS_SERVER, runToolsMountCondition } from '../mcp/run-tools.js';
-import { TRANSAGENT_TOOLS_SERVER, transagentToolsMountCondition } from '../mcp/transagent-tools.js';
-import { PLAN_TOOLS_SERVER, planToolsMountCondition } from '../mcp/plan-tools.js';
-import { CODE_TOOLS_SERVER, codeToolsMountCondition } from '../mcp/code-tools.js';
-import {
-  WORKFLOW_DESCRIPTION_TOOLS_SERVER,
-  workflowDescriptionToolsMountCondition,
-} from '../mcp/workflow-description-tools.js';
-import { IMPLEMENTATION_TOOLS_SERVER, implementationToolsMountCondition } from '../mcp/implementation-tools.js';
-import { WORKFLOW_TOOLS_SERVER, workflowToolsMountCondition } from '../mcp/workflow-tools.js';
-import { DISPATCH_TOOLS_SERVER, dispatchToolsMountCondition } from '../mcp/dispatch-tools.js';
-import { turnOperationClasses } from './context-types/registry.js';
-import { BASE_SERVER_SET, POOL, rowTakesPool, type ContextTypeRow } from './context-types/row.js';
+import type { ContextTypeRow } from './context-types/row.js';
 
 export interface TurnServerEntry {
   name: string;
@@ -52,52 +56,143 @@ export interface TurnServerEntry {
 /** Selects pool factories by server name, before any of them is invoked. */
 export type PoolSelector = (name: string) => boolean;
 
-/** What a server owner's mount condition reads of the turn. */
+/**
+ * What the turn's cell filter reads of the turn (brief §3.2): the facts of the
+ * four turn modifiers, the project's Capability Model and its modes toward
+ * others. 2.2.8 (M44 `317cwhlj`): `parentThreadId`, `delegatedBy` and the
+ * effective plan mode reach the operation owners only for the conditions proper
+ * to one operation — a companion and the plan-mode refusal of a dispatch.
+ */
 export interface TurnMountContext {
   parentThreadId: string | null;
   /**
    * 2.1.193 (M46 `exchr4q9`): the thread's delegation marker
-   * (`chat_thread.delegated_by`). A delegated thread never gets
-   * `transagent-tools` — the depth guard. Absent = not delegated.
+   * (`chat_thread.delegated_by`) — the delegated-thread modifier subtracts the
+   * dispatch cells (the depth guard). Absent = not delegated.
    */
   delegatedBy?: string | null;
   /** 2.1.89 (L19 `Moduł wymaga`): the project's capability set. Absent (rigs) = every module mounted. */
   capabilities?: ReadonlySet<string>;
   /**
-   * 2.1.96 (M44 `3f5ej79s`, M05 `6vum1iqz`): a turn of a thread founded as a
-   * consultation thread. The profile gate narrows the row's `Klasy operacji` to
-   * their intersection with {`read`, `plan`}. Absent = not a peer turn.
+   * 2.1.96 (M05 `6vum1iqz`): a turn of a thread founded as a consultation
+   * thread — the consultation-turn modifier (M44 `sf7rtxwi`). Absent = not a
+   * peer turn.
    */
   peerTurn?: boolean;
   /**
    * M66 (`8icfbtzp`): the turn's thread has `workflow_step_pin` — a workflow
-   * sub-thread. `workflow-tools` is mounted only then, and the profile gate
-   * takes the classes `transagent` and `runs` away (M44 `3f5ej79s`). Absent = no pin.
+   * sub-thread. `workflow-tools` is mounted only then, and the modifier of the
+   * workflow sub-thread subtracts the dispatch cells (M44 `sf7rtxwi`). Absent = no pin.
    */
   workflowStep?: boolean;
+  /**
+   * 2.2.8 (M44 `sf7rtxwi`, M05 `snotvxlk`): the turn's effective plan mode
+   * (pinned posture or thread flag) — the plan-mode modifier. Absent = off.
+   */
+  planMode?: boolean;
+  /** 2.2.8: the project's id (a target equal to it is the project itself). Absent = rigs. */
+  projectId?: string;
+  /**
+   * 2.2.8 (M77 `9ck78djl`): the project type's modes toward other projects
+   * (level 1 toward others). Absent = none: no cell passes toward others.
+   */
+  others?: Readonly<Record<string, CellMode>>;
 }
 
 /**
- * The mount conditions proper to one server, each held by the server's owner
- * (M46 for orchestration, M55 for Runs, M10 for plans, M62 for the code root —
- * 2.1.89 `hi30kf0r`: only with the `code-root` capability; M65 for
- * `implementation-tools` — 2.1.103: only with `code-write`; M70 for
- * `workflow-description-tools` — 2.1.129: only with `workflow`). The registry holds no gate of its own.
+ * The source project of the turn's presence evaluation: its Capability Model
+ * with the subjects every type has (a set built without them — a rig — still
+ * has them), or every host subject when the turn carries no model (rigs:
+ * every module mounted). The relation is never read for presence.
  */
-export const SERVER_MOUNT_CONDITIONS: Readonly<Record<string, (turn: TurnMountContext) => boolean>> = {
-  [TRANSAGENT_TOOLS_SERVER]: transagentToolsMountCondition,
-  [RUN_TOOLS_SERVER]: runToolsMountCondition,
-  [PLAN_TOOLS_SERVER]: planToolsMountCondition,
-  [CODE_TOOLS_SERVER]: codeToolsMountCondition,
-  // 2.1.129 (M70 `eaej3gkh`): only with `workflow`.
-  [WORKFLOW_DESCRIPTION_TOOLS_SERVER]: workflowDescriptionToolsMountCondition,
-  // 2.1.103 (M65 `pj3hrslu`): only with `code-write`.
-  [IMPLEMENTATION_TOOLS_SERVER]: implementationToolsMountCondition,
-  // M66 (`8icfbtzp`): only in a thread with `workflow_step_pin`.
-  [WORKFLOW_TOOLS_SERVER]: workflowToolsMountCondition,
-  // 2.1.193 (M66 `8icfbtzp`): top-level, undelegated, only with `workflow-dispatch`.
-  [DISPATCH_TOOLS_SERVER]: dispatchToolsMountCondition,
-};
+export function turnAccessSource(turn: TurnMountContext): AccessSource {
+  const subjects = hostSubjectRegistry();
+  const capabilities =
+    turn.capabilities === undefined
+      ? new Set<string>(subjects.ids())
+      : new Set<string>([...turn.capabilities, ...subjects.inEveryType()]);
+  return { id: turn.projectId ?? '', capabilities, others: turn.others ?? {} };
+}
+
+/** The turn's cell filter (brief §3.2 steps 1–4) for this row and turn. */
+export function turnCellGateFor(row: Pick<ContextTypeRow, 'cells'>, turn: TurnMountContext): TurnCellGate {
+  return turnCellGate({
+    row,
+    source: turnAccessSource(turn),
+    facts: turnModifierFacts({
+      effectivePlanMode: turn.planMode === true,
+      entry: turn.peerTurn ? 'consultation' : null,
+      workflowStepPin: turn.workflowStep ? true : null,
+      delegatedBy: turn.delegatedBy ?? null,
+    }),
+  });
+}
+
+/**
+ * Is the catalog operation in a turn of this row? The handler asks it before
+ * building something a tool needs (the transagent dispatcher for
+ * `spawn_child_turn`), so the decision is the same one the assembly makes.
+ */
+export function turnOperationPresent(row: Pick<ContextTypeRow, 'cells'>, turn: TurnMountContext, operation: string): boolean {
+  return turnCellGateFor(row, turn).operationPresent(operation);
+}
+
+/**
+ * 2.2.8 (M43 `r7tzdg5b` rule `project-addressing`, M77 `n9aokqj2`, brief
+ * §5.1): does a turn of this row declare `project` on the read `operation`
+ * (default `get_sections`, the read `spec-explore` is built around) — the
+ * read is in the turn and its `project` target's cell toward others passes
+ * levels 1, 4 and 5? The same decision the assembly makes when it keeps or
+ * withdraws the parameter (`gateServerByCells`), so the prompt promises
+ * `project` only where the tool carries it.
+ */
+export function turnDeclaresReadProject(
+  row: Pick<ContextTypeRow, 'cells'>,
+  turn: TurnMountContext,
+  operation = 'get_sections',
+): boolean {
+  const gate = turnCellGateFor(row, turn);
+  const rec = gate.access.cells?.[operation];
+  const element = rec ? projectReadTarget(operation, rec) : undefined;
+  return element !== undefined && gate.operationPresent(operation) && targetParamDeclared(operation, element, gate.access);
+}
+
+/**
+ * 2.2.8 (M77 `n9aokqj2`, M46 `exchr4q9`; brief §5.4): does a turn of this row
+ * declare the target parameter `param` of `operation` — the operation is in
+ * the turn and the parameter's cell toward others (from the record's `cele`)
+ * passes levels 1, 4 and 5? `runTransagent`'s `project` (`spawn_child_turn`,
+ * `threads:dispatch`) is declared only then; no project type has that cell
+ * toward others today.
+ */
+export function turnDeclaresTargetParam(
+  row: Pick<ContextTypeRow, 'cells'>,
+  turn: TurnMountContext,
+  operation: string,
+  param: string,
+): boolean {
+  const gate = turnCellGateFor(row, turn);
+  const element = gate.access.cells?.[operation]?.cele.find((t) => t.parametr === param);
+  return element !== undefined && gate.operationPresent(operation) && targetParamDeclared(operation, element, gate.access);
+}
+
+/**
+ * 2.2.8 (M31 `2y6f9py8`, `qtqqqwfp`; brief §5.3): the turn's cells toward each
+ * project — levels 1, 2, 4 and 5 over this row and turn, with the relation
+ * `access` (the project's `config.access` as read by the caller). Returns a
+ * function of the project id; an empty list means the turn has no connection
+ * with that project. Feeds the `cells` field of `list_projects` in the
+ * `internal` channel and the peers `<workspace_projects>` lists.
+ */
+export function turnProjectCells(
+  row: Pick<ContextTypeRow, 'cells'>,
+  turn: TurnMountContext,
+  access: AccessConfig | undefined,
+): (projectId: string) => string[] {
+  const gate = turnCellGateFor(row, turn);
+  const ctx = { ...gate.access, source: { ...gate.access.source, ...(access ? { access } : {}) } };
+  return (projectId) => turnCellsToward(projectId, ctx);
+}
 
 /**
  * 2.1.176 (M66 `8icfbtzp`) — the servers a turn gets from its thread's pin, not
@@ -111,43 +206,14 @@ export const SERVER_MOUNT_CONDITIONS: Readonly<Record<string, (turn: TurnMountCo
 export { PIN_MOUNTED_SERVERS };
 
 /**
- * The servers a turn of this row may mount, by name: the base set, the servers
- * of the pin ({@link PIN_MOUNTED_SERVERS}) and the row's named positions, each
- * passing its owner's condition. `pula` is not a name — it is resolved against
- * the pool by {@link poolSelector}.
- */
-export function turnServerNames(row: ContextTypeRow, turn: TurnMountContext): Set<string> {
-  const out = new Set<string>();
-  for (const name of [...BASE_SERVER_SET, ...PIN_MOUNTED_SERVERS, ...row.servers]) {
-    if (name === POOL) continue;
-    const condition = SERVER_MOUNT_CONDITIONS[name];
-    if (condition && !condition(turn)) continue;
-    out.add(name);
-  }
-  return out;
-}
-
-/**
- * Which pool servers the row takes, as a predicate over the factory NAME: all of
- * them under `pula`, otherwise only those it names. `shadowed` are names a
- * handler entry owns; their pool factory is skipped.
- */
-export function poolSelector(
-  row: ContextTypeRow,
-  named: ReadonlySet<string>,
-  shadowed: ReadonlySet<string> = new Set(),
-): PoolSelector {
-  const whole = rowTakesPool(row);
-  return (name) => !shadowed.has(name) && (whole || named.has(name));
-}
-
-/**
- * The assembly, in order. `buildPool` builds the host pool restricted to the
- * selector (`ProjectPluginHost.buildMcpServers({ include })`); `handlerServers`
- * are the handler's own builders by name — invoked only for a name the turn
- * mounts, and a builder returning `null` (e.g. `brief-tools` with no
- * `brief_path`) mounts nothing; `pluginServerNames` are the servers whose tools a
- * plugin, not this repo, decided (the gate fails them closed for read-only rows).
+ * The assembly, in order (brief §3.2). `buildPool` builds the host pool
+ * restricted to the selector (`ProjectPluginHost.buildMcpServers({ include })`):
+ * every pool server except those a handler builder owns (the host server wins
+ * a name collision) and, outside a workflow sub-thread, the servers of the pin.
+ * `handlerServers` are the handler's own host servers by name — a builder
+ * returning `null` (e.g. `patch-tools` with no `patch_path`) mounts nothing;
+ * `pluginServerNames` are the servers whose tools a plugin, not this repo,
+ * decided (their cell is `entities:<action>`).
  */
 export function assembleTurnMcpServers(args: {
   row: ContextTypeRow;
@@ -158,39 +224,35 @@ export function assembleTurnMcpServers(args: {
   /** 2.1.78 — the plugin servers of a project-local overlay: their declared classes are ignored (`write`). */
   overlayServerNames?: ReadonlySet<string>;
 }): TurnServerEntry[] {
-  const named = turnServerNames(args.row, args.turn);
-  const handlerNames = new Set([...named].filter((n) => Object.prototype.hasOwnProperty.call(args.handlerServers, n)));
+  // Step 5's condition: the engine tools exist only in a thread with `workflow_step_pin`.
+  const pinned = args.turn.workflowStep === true;
+  const excluded = (name: string) => isPinMountedServer(name) && !pinned;
+  const handlerNames = new Set(Object.keys(args.handlerServers));
   const handlerEntries: TurnServerEntry[] = [];
   for (const name of handlerNames) {
+    if (excluded(name)) continue;
     const server = args.handlerServers[name]!();
     if (server) handlerEntries.push({ name, server });
   }
-  // A pool server whose owner condition fails is not mounted from the pool either.
-  const blocked = new Set(
-    Object.entries(SERVER_MOUNT_CONDITIONS)
-      .filter(([, condition]) => !condition(args.turn))
-      .map(([name]) => name),
-  );
   const merged = [
-    ...args.buildPool(poolSelector(args.row, named, new Set([...handlerNames, ...blocked]))),
+    ...args.buildPool((name) => !handlerNames.has(name) && !excluded(name)),
     ...handlerEntries,
   ];
-  /**
-   * 2.2.10 (M44 `7q3ny9bb`, M66 `8icfbtzp`) — a server of the pin
-   * ({@link PIN_MOUNTED_SERVERS}) is mounted outside the row's cells: its tools
-   * pass whatever the row's classes, though each has an operation record
-   * (`submit_result` is `write`). A value without a cell of the runs gets the
-   * whole set in a workflow sub-thread; its mount condition (the pin) was
-   * applied above. Every other server goes through the profile gate.
-   */
-  const classes = turnOperationClasses(args.row, args.turn);
+  // Steps 1–4: one cell filter.
+  const gate = turnCellGateFor(args.row, args.turn);
   const out: TurnServerEntry[] = [];
   for (const { name, server } of merged) {
+    /**
+     * Step 5 (M44 `7q3ny9bb`, M66 `8icfbtzp`) — a server of the pin
+     * ({@link PIN_MOUNTED_SERVERS}) is mounted outside the row's cells: its
+     * tools pass in every value, though each has an operation record
+     * (`submit_result` is `workflow-runs:write`).
+     */
     if (isPinMountedServer(name)) {
       out.push({ name, server });
       continue;
     }
-    const gated = gateServer(classes, name, server, args.pluginServerNames, args.overlayServerNames);
+    const gated = gateServerByCells(gate, name, server, args.pluginServerNames, args.overlayServerNames);
     if (gated) out.push({ name, server: gated });
   }
   return out;

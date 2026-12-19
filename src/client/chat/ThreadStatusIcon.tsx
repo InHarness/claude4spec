@@ -10,9 +10,8 @@ import type { ChatThreadMeta } from '../../shared/entities.js';
  * - `hasUnread` → a cloud with a dot, hint „Unread”;
  * - otherwise the plain cloud, without a hint.
  *
- * A row of a kind other than `agent` may have the icon overridden by the row
- * decoration of its kind (`RowStatusIcon` in `threadKindContributions.ts`),
- * since `isLive` of such a thread is always false.
+ * 2.2.8 (M53 `oder1nd8`): no row decoration by kind overrides it any more; a
+ * contributed list tab uses the same icons in its own body.
  */
 export type ThreadRowStatus = 'needs-input' | 'working' | 'unread' | 'idle';
 

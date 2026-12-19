@@ -357,6 +357,10 @@ export function terminalErrorToast(
       // else. Said as a refusal, so it does not read as a turn that died midway
       // — and `done` closes the turn, so no bubble is left waiting for content.
       return { level: 'error', message: `Turn refused — ${formatted}` };
+    case 'ARTIFACT_MISSING':
+      // 2.2.8 (M36 `m36bind01`): a thread with required anchoring whose artifact
+      // is gone refuses to start, like a policy refusal — one `error`, then `done`.
+      return { level: 'error', message: `Turn refused — ${formatted}` };
     default:
       return { level: 'error', message: formatted };
   }

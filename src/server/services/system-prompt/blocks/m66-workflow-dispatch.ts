@@ -1,15 +1,17 @@
-import { hasServer } from '../glue.js';
-import type { PromptBlock } from '../types.js';
+import { turnHasCell } from '../glue.js';
+import type { McpInventoryEntry, PromptBlock } from '../types.js';
 
 /* M66 — workflow dispatch: how the chat agent starts, answers, stops and reads workflow runs. */
 
 /**
  * 2.1.193 (M66) — the `<workflow_dispatch>` block, verbatim from the
  * `szablon-workflow-dispatch` code snippet. Static text: nothing is filled per
- * turn. It is emitted only when `dispatch-tools` is mounted in this turn — the
- * mount itself already requires the `workflow-dispatch` capability and an empty
- * `delegated_by`, so the block follows the tools rather than restating those
- * conditions.
+ * turn. 2.2.8 (M66 `k9z3melm`): emitted when the turn has the cell
+ * `workflow-runs:dispatch` — read from the turn's own mount (a mounted tool
+ * whose cell, as the turn's cell filter computed it, is that cell), so the block
+ * follows the filter (row, `except`, turn modifiers) rather than a server name.
+ * It does not depend on the runner-host registry. No row has that cell today,
+ * so the block is absent in every shipped value.
  */
 export const WORKFLOW_DISPATCH_BLOCK = [
   '<workflow_dispatch>',
@@ -23,8 +25,8 @@ export const WORKFLOW_DISPATCH_BLOCK = [
   '</workflow_dispatch>',
 ].join('\n');
 
-export function shouldEmitWorkflowDispatch(mountedServers: readonly { name: string }[]): boolean {
-  return hasServer(mountedServers, 'dispatch-tools');
+export function shouldEmitWorkflowDispatch(inventory: readonly McpInventoryEntry[]): boolean {
+  return turnHasCell(inventory, 'workflow-runs', 'dispatch');
 }
 
 export const M66_PROMPT_BLOCKS: readonly PromptBlock[] = [
