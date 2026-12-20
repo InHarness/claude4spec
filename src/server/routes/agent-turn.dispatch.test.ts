@@ -10,7 +10,13 @@ import Database from 'better-sqlite3';
  * Drives the REAL `runAgentTurn` with only the adapter faked; the chat service
  * stand-in delegates the message and queue writes to a real `ChatService`.
  */
-const hoisted = vi.hoisted(() => ({ prompts: [] as string[] }));
+const hoisted = vi.hoisted(() => ({
+  prompts: [] as string[],
+  /** Called when the adapter starts executing a turn. */
+  entered: null as null | (() => void),
+  /** While set, the adapter waits on it before it ends the turn. */
+  gate: null as null | Promise<void>,
+}));
 
 vi.mock('@inharness-ai/agent-adapters', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@inharness-ai/agent-adapters')>();
@@ -19,6 +25,8 @@ vi.mock('@inharness-ai/agent-adapters', async (importOriginal) => {
     createAdapter: () => ({
       execute: async function* execute(opts: Record<string, unknown>) {
         hoisted.prompts.push(String(opts.prompt ?? ''));
+        hoisted.entered?.();
+        if (hoisted.gate) await hoisted.gate;
         yield { type: 'text_delta', text: 'Done.' };
         yield { type: 'result', sessionId: 's1' };
       },
@@ -31,6 +39,8 @@ import { ChatService, type DispatchJournalEntry } from '../services/chat.js';
 import { runMigrations } from '../db/migrate.js';
 import { deliverDispatchMessage, WAKE_LIMIT } from '../services/dispatch-delivery.js';
 import { renderDispatchMessage, type DispatchMessageContent } from '../services/dispatch-message.js';
+import { ATTENTION_GRACE_MS, ThreadAttention } from '../services/thread-attention.js';
+import type { WsEvent } from '../../shared/types.js';
 
 const CONTENT: DispatchMessageContent = {
   sourceKind: 'local-run',
@@ -52,8 +62,13 @@ beforeEach(() => {
   let tick = Date.parse('2026-12-10T18:00:00.000Z');
   chat = new ChatService(db, (id) => activeAdapters.has(id), () => false, () => new Date((tick += 1000)));
   hoisted.prompts = [];
+  hoisted.entered = null;
+  hoisted.gate = null;
 });
-afterEach(() => db.close());
+afterEach(() => {
+  vi.useRealTimers();
+  db.close();
+});
 
 function makeDeps(): AgentTurnDeps {
   const chatService = {
@@ -219,5 +234,84 @@ describe('runAgentTurn — dispatch messages (M05 8yf0ktv2, c82l2zuv, h7z5ejrq)'
     const rows = userRows(t);
     expect(rows.map((r) => r.origin)).toEqual(['human', 'human']);
     expect(JSON.parse(rows[1]!.content)).toEqual({ text: 'update A\n\n---\n\nfrom a person' });
+  });
+});
+
+/**
+ * M05 (`zyaxeyh8`, `8yf0ktv2`, `gniy0q4i`): a delivery of a dispatch message
+ * to a person's conversation without a running turn answers `turn` and wakes
+ * it with a server-ordered turn. The delivery itself is no settle; the wake
+ * turn leaves the active-turn registry at its end and settles like every turn,
+ * which starts the grace period. After 3 s the unread person conversation
+ * without an active turn gets exactly one `thread:attention`.
+ */
+describe('[ac:ac-wybudzenie-rozmowy-osoby-doreczeniem] a person conversation woken by a dispatch delivery', () => {
+  it('emits no thread:attention during the wake turn and exactly one 3 s after the wake turn settles', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const emitted: WsEvent[] = [];
+    const attention = new ThreadAttention({
+      db,
+      projectId: 'proj',
+      projectName: () => 'Project',
+      isThreadLive: (id) => activeAdapters.has(id),
+      isThreadAwaitingInput: () => false,
+      emit: (event) => emitted.push(event),
+    });
+    chat.setSettleScheduler((id) => attention.schedule(id));
+    try {
+      const t = chat.createThread('My conversation').id;
+      let openGate!: () => void;
+      hoisted.gate = new Promise<void>((resolve) => (openGate = resolve));
+      const entered = new Promise<void>((resolve) => (hoisted.entered = resolve));
+
+      let turn: Promise<unknown> | null = null;
+      const deliveryDeps = {
+        chatService: chat,
+        activeAdapters,
+        startTurn: (threadId: string, prompt: string, onTurnRegistered: () => void) => {
+          turn = runAgentTurn(makeDeps(), turnInput(threadId, prompt, { userMessagePersisted: true }));
+          onTurnRegistered();
+          return turn;
+        },
+      };
+      expect(deliverDispatchMessage(deliveryDeps, { threadId: t, eventKey: 'k-wake', content: CONTENT })).toBe('turn');
+      await entered;
+
+      // The wake turn runs: the thread is in the active-turn registry, the
+      // delivery started no grace period, and time passing emits nothing.
+      expect(activeAdapters.has(t)).toBe(true);
+      expect(attention.isPending(t)).toBe(false);
+      vi.advanceTimersByTime(ATTENTION_GRACE_MS * 2);
+      expect(emitted).toEqual([]);
+
+      // The wake turn ends: its entry leaves the registry and the thread settles.
+      openGate();
+      await turn;
+      expect(activeAdapters.has(t)).toBe(false);
+      expect(attention.isPending(t)).toBe(true);
+      const settledAt = (
+        db.prepare('SELECT last_settled_at FROM chat_thread WHERE id = ?').get(t) as { last_settled_at: string }
+      ).last_settled_at;
+      expect(settledAt).not.toBeNull();
+
+      vi.advanceTimersByTime(ATTENTION_GRACE_MS - 1);
+      expect(emitted).toEqual([]);
+
+      vi.advanceTimersByTime(1);
+      expect(emitted).toHaveLength(1);
+      expect(emitted[0]).toMatchObject({
+        kind: 'thread:attention',
+        projectId: 'proj',
+        projectName: 'Project',
+        threadId: t,
+        awaitingInput: false,
+        settledAt,
+      });
+
+      vi.advanceTimersByTime(ATTENTION_GRACE_MS * 10);
+      expect(emitted).toHaveLength(1);
+    } finally {
+      attention.dispose();
+    }
   });
 });

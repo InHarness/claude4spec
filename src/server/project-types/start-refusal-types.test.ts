@@ -142,11 +142,63 @@ describe('M57 L20 — a faulty type entry stops the server start (2.1.77)', () =
     expect((err as Error).message).toContain('must have starter content');
   });
 
-  it('2.2.8 (M57 `91ci7cqx`): an entry whose `others` cell gives `write` the mode `open` makes startServer reject with PROJECT_TYPE_REGISTRY_INVALID', async () => {
+  it('[ac:ac-wpis-typu-projektu-z-komorka-capabili] an entry whose `others` cell gives `write` the mode `open` makes startServer reject with PROJECT_TYPE_REGISTRY_INVALID (2.2.8, M57 `91ci7cqx`)', async () => {
+    for (const cell of ['patches:write', '*:write', 'pages:*']) {
+      const err = await startWith([
+        { ...base, capabilities: { ...base.capabilities, others: { [cell]: 'open' } } },
+      ]).catch((e: unknown) => e);
+      expect(err, cell).toMatchObject({ ...refusal, declaration: 'skill' });
+      expect((err as Error).message, cell).toContain('at most pick');
+    }
+  });
+
+  it('[ac:ac-wpis-typu-projektu-wymieniajacy-przed] an entry naming a subject in every type makes startServer reject with PROJECT_TYPE_REGISTRY_INVALID naming the entry', async () => {
     const err = await startWith([
-      { ...base, capabilities: { ...base.capabilities, others: { 'patches:write': 'open' } } },
+      { ...base, capabilities: { ...base.capabilities, subjects: ['pages', 'threads'] } },
     ]).catch((e: unknown) => e);
     expect(err).toMatchObject({ ...refusal, declaration: 'skill' });
-    expect((err as Error).message).toContain('at most pick');
+    expect((err as Error).message).toContain('every type has');
+  });
+
+  it('[ac:ac-wymaganie-modulu-ktorego-pozycja-jest] a module requirement whose item is a cell makes startServer reject with PROJECT_TYPE_REGISTRY_INVALID naming the module', async () => {
+    vi.resetModules();
+    vi.doMock('./module-requirements.js', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./module-requirements.js')>();
+      return {
+        ...actual,
+        assertRequirementDeclarations: (
+          vocabulary: Parameters<typeof actual.assertRequirementDeclarations>[0],
+          declarations: Parameters<typeof actual.assertRequirementDeclarations>[1] = {},
+        ) =>
+          actual.assertRequirementDeclarations(vocabulary, {
+            ...declarations,
+            modules: { ...actual.MODULE_REQUIREMENTS, M99: ['pages:read'] },
+          }),
+      };
+    });
+    try {
+      const { startServer } = await import('../index.js');
+      const err = await startServer(START_OPTS).catch((e: unknown) => e);
+      expect(err).toMatchObject({ ...refusal, declaration: 'M99' });
+      expect((err as Error).message).toContain('"pages:read", a cell');
+    } finally {
+      vi.doUnmock('./module-requirements.js');
+    }
+  });
+});
+
+describe('M57 L20 — the host entries pass the start validation (2.2.18)', () => {
+  it('the host entries, `agent` among them, pass every rule of the type and requirement registries', async () => {
+    vi.resetModules();
+    const { HOST_PROJECT_TYPE_ENTRIES } = await import('./entries.js');
+    const { buildProjectTypeRegistry } = await import('./registry.js');
+    const { hostCapabilityRegistry } = await import('./capabilities.js');
+    const { assertRequirementDeclarations } = await import('./module-requirements.js');
+    const { buildFieldRegistry } = await import('../settings/registry.js');
+    expect(HOST_PROJECT_TYPE_ENTRIES.map((e) => e.slug)).toContain('agent');
+    const capabilities = hostCapabilityRegistry();
+    const fields = buildFieldRegistry();
+    expect(() => assertRequirementDeclarations(capabilities, { fields: fields.list() })).not.toThrow();
+    expect(() => buildProjectTypeRegistry(HOST_PROJECT_TYPE_ENTRIES, { capabilities, fields })).not.toThrow();
   });
 });

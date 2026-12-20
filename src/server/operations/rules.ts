@@ -54,6 +54,32 @@ export const RULE_IDS = [
 export type RuleId = (typeof RULE_IDS)[number];
 
 /**
+ * 2.2.18 (M43 `hdqhc8xp`) — identifiers are stable addresses: a withdrawn rule
+ * is withdrawn UNDER its identifier, so it stays in `RULE_IDS` and is marked
+ * here; the identifier never returns with another wording. M43 2.2.18
+ * withdraws no rule (`plan-mode-delegation`, `j9aeyfam`, still binds), so the
+ * set is empty. M43 does not forbid citing a withdrawn rule, so `rulesProblem`
+ * does not consult this marker.
+ */
+export const WITHDRAWN_RULE_IDS: ReadonlySet<RuleId> = new Set<RuleId>([]);
+
+/** Whether `id` is withdrawn in `withdrawn` (by default M43's own marker). */
+export function isWithdrawnRule(id: RuleId, withdrawn: ReadonlySet<RuleId> = WITHDRAWN_RULE_IDS): boolean {
+  return withdrawn.has(id);
+}
+
+/**
+ * The rules vocabulary as M43's domain section declares it: every identifier,
+ * in declaration order, each with its withdrawn mark. Withdrawing a rule marks
+ * it; it never removes or renames its identifier.
+ */
+export function ruleVocabulary(
+  withdrawn: ReadonlySet<RuleId> = WITHDRAWN_RULE_IDS,
+): readonly { readonly id: RuleId; readonly withdrawn: boolean }[] {
+  return RULE_IDS.map((id) => ({ id, withdrawn: withdrawn.has(id) }));
+}
+
+/**
  * The four rules a record FIELD closes (M43 `k0ddfllq`): `guard-declared` by
  * `guard`, `batch-required` by `krotnosc`, `diff-mode-declared` by `opisTresci`
  * (the row's `contentInput`) and — 2.2.8 — `companion-operation` by
@@ -102,6 +128,32 @@ export interface RuleCitation {
 }
 
 const RULE_ID_SET: ReadonlySet<string> = new Set(RULE_IDS);
+
+/** One citation of an identifier outside the rules vocabulary: the citing record and the identifier. */
+export interface UnknownRuleCitation {
+  readonly nazwa: string;
+  readonly id: string;
+}
+
+/**
+ * 2.2.18 (M43 `hdqhc8xp`, `tisnrr3f`) — the search of records by `reguly[].id`:
+ * every record citing an identifier that is neither in `RULE_IDS` nor `'n/d'`,
+ * one entry per such citation, in record order then citation order. Identifiers
+ * are stable addresses, so a citation the vocabulary does not hold is a lost
+ * address; an empty list means every record cites a rule that exists.
+ */
+export function recordsCitingUnknownRules(
+  records: readonly { readonly nazwa: string; readonly reguly: readonly { readonly id: string }[] }[],
+): UnknownRuleCitation[] {
+  const found: UnknownRuleCitation[] = [];
+  for (const record of records) {
+    for (const element of record.reguly) {
+      if (element.id === NO_RULE || RULE_ID_SET.has(element.id)) continue;
+      found.push({ nazwa: record.nazwa, id: element.id });
+    }
+  }
+  return found;
+}
 
 /**
  * Why a `rules` list is not a valid citation list, or `null` when it is.

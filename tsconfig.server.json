@@ -17,6 +17,6 @@
     "sourceMap": true,
     "types": ["node"]
   },
-  "include": ["src/bin/**/*", "src/server/**/*", "src/server/implementations/brief-implementation.json", "src/server/plan-execution/plan-execution.json", "src/server/patch-application/patch-application.json", "src/shared/**/*", "src/core/**/*"],
+  "include": ["src/bin/**/*", "src/server/**/*", "src/server/implementations/brief-implementation.json", "src/server/implementations/brief-implementation-quick.json", "src/server/plan-execution/plan-execution.json", "src/server/patch-application/patch-application.json", "src/shared/**/*", "src/core/**/*"],
   "exclude": ["src/client/**/*", "src/**/*.test.ts", "node_modules", "dist"]
 }

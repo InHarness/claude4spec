@@ -102,6 +102,27 @@ describe('delegated thread (M05 ihs99qec, oxnbtn9p)', () => {
     expect(exists(db, wf)).toBe(false);
     expect(exists(db, sub)).toBe(false);
   });
+
+  it('[section:tr4nchld] [section:exchr4q9] a thread delegated from a workflow sub-thread is an ordinary delegated thread: no parent, delegated_by naming the sub-thread, no cascade', () => {
+    const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN }).id;
+    const sub = chat.createThread('builder', { contextType: 'chat', parentThreadId: wf, workflowStepPin: STEP_PIN }).id;
+    const delegated = chat.createThread('delegated', { delegatedBy: `ws/proj/${sub}` });
+    expect(delegated.parentThreadId).toBeNull();
+    expect(chat.getThreadMeta(delegated.id)).toMatchObject({ parentThreadId: null, delegatedBy: `ws/proj/${sub}`, kind: 'agent' });
+    expect(chat.getWorkflowStepPin(delegated.id)).toBeNull();
+    chat.deleteThread(wf);
+    expect(exists(db, sub)).toBe(false);
+    expect(exists(db, delegated.id)).toBe(true);
+  });
+
+  it('[section:0n2vkgtm] [section:sf7rtxwi] the step pin keeps the node\'s enableTransagent: false, and only that value', () => {
+    const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN }).id;
+    const off = chat.createThread('a', { contextType: 'chat', parentThreadId: wf, workflowStepPin: { ...STEP_PIN, enableTransagent: false } }).id;
+    expect(chat.getWorkflowStepPin(off)).toEqual({ ...STEP_PIN, enableTransagent: false });
+    const on = chat.createThread('b', { contextType: 'chat', parentThreadId: wf, workflowStepPin: { ...STEP_PIN, path: 'b' } }).id;
+    expect(chat.getWorkflowStepPin(on)).toEqual({ ...STEP_PIN, path: 'b' });
+    expect(chat.getWorkflowStepPin(on)).not.toHaveProperty('enableTransagent');
+  });
 });
 
 describe('openThreadAndRunTurn with a delegation marker (M05 nue74ncb)', () => {

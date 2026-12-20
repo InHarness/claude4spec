@@ -101,6 +101,10 @@ export function moduleMounted(capabilities: ReadonlySet<string>, module: string)
 
 /** What {@link assertRequirementDeclarations} checks besides the module lists. */
 export interface RequirementDeclarations {
+  /** The modules' `Moduł wymaga` lists; default: {@link MODULE_REQUIREMENTS}. */
+  modules?: Readonly<Record<string, readonly string[]>>;
+  /** The modules' alternative lists; default: {@link MODULE_REQUIREMENT_ALTERNATIVES}. */
+  moduleAlternatives?: Readonly<Record<string, readonly string[]>>;
   /** Settings fields — their `requires` (the L17 `Wymaga` column). */
   fields?: ReadonlyArray<{ key: string; requires?: readonly string[] }>;
   /** Context-type values — the module's and the row's own requirements. */
@@ -124,10 +128,10 @@ export function assertRequirementDeclarations(
   vocabulary: CapabilityRegistry,
   declarations: RequirementDeclarations = {},
 ): void {
-  for (const [module, requires] of Object.entries(MODULE_REQUIREMENTS)) {
+  for (const [module, requires] of Object.entries(declarations.modules ?? MODULE_REQUIREMENTS)) {
     vocabulary.assertRequirement(module, requires);
   }
-  for (const [module, anyOf] of Object.entries(MODULE_REQUIREMENT_ALTERNATIVES)) {
+  for (const [module, anyOf] of Object.entries(declarations.moduleAlternatives ?? MODULE_REQUIREMENT_ALTERNATIVES)) {
     vocabulary.assertRequirement(module, anyOf);
   }
   for (const field of declarations.fields ?? []) {

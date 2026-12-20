@@ -34,6 +34,9 @@ import type { AccessConfig } from '../config.js';
 import { toolPresent, type AccessSource } from '../access/evaluate.js';
 import { turnCellFilter, type ConcreteCell, type TurnModifierFacts } from '../access/turn-modifiers.js';
 import { OPERATION_CELLS } from '../operations/operation-cells.js';
+import { hostProjectTypeRegistry } from '../project-types/registry.js';
+import { cellModeOf } from '../../shared/project-types.js';
+import { rowCells } from '../services/context-types/row.js';
 
 /**
  * 2.1.193 — M66 `dispatch-tools` (`vk0kul02`, `8icfbtzp`, `drq85i8v`;
@@ -143,19 +146,32 @@ describe('M66 dispatch-tools — run_workflow arguments', () => {
 });
 
 describe('M66 dispatch-tools — presence by cells (2.2.8)', () => {
-  it('[section:8icfbtzp] [section:7bo43wak] no row has `workflow-runs:dispatch` or `remote-runs:dispatch`: no turn of any value, in any host type, has run_workflow, stop_workflow, run_remote or cancel_run', () => {
+  it('[section:8icfbtzp] [section:7bo43wak] [section:v11xnvt3] no row has `remote-runs:dispatch` and no row has `workflow-runs:dispatch` in `self`: run_workflow and stop_workflow come only through `others`, so level 1 decides — none in a type whose mode is `none`, in chat of an Agent project yes; run_remote and cancel_run in no turn', () => {
     registerCoreOperations();
-    for (const slug of ['spec', 'codebase', 'skill', 'writing-style', 'workflow']) {
+    for (const slug of ['spec', 'codebase', 'skill', 'writing-style', 'workflow', 'agent']) {
       const { capabilities } = resolveProjectType({ fileType: slug });
       expect(capabilities.has('workflow-runs'), slug).toBe(true);
       expect(capabilities.has('remote-runs'), slug).toBe(true);
+      const others = hostProjectTypeRegistry().get(slug)!.capabilities.others;
+      const runsToward = cellModeOf(others, 'workflow-runs', 'dispatch') !== 'none';
+      expect(runsToward, slug).toBe(slug === 'agent');
       for (const row of Object.values(CONTEXT_TYPE_REGISTRY)) {
-        for (const op of ['run_workflow', 'stop_workflow', 'run_remote', 'cancel_run']) {
-          const turn = { parentThreadId: null, delegatedBy: null, capabilities };
+        const turn = { parentThreadId: null, delegatedBy: null, capabilities, others, projectId: `${slug}-1` };
+        for (const op of ['run_remote', 'cancel_run']) {
           expect(turnOperationPresent(row, turn, op), `${slug} / ${row.value} / ${op}`).toBe(false);
+        }
+        const expected = runsToward && (row.cells.others as readonly string[]).includes('workflow-runs:dispatch');
+        for (const op of ['run_workflow', 'stop_workflow']) {
+          expect(turnOperationPresent(row, turn, op), `${slug} / ${row.value} / ${op}`).toBe(expected);
         }
       }
     }
+    // The one row with the cell toward others is chat; in an Agent project its turn has the tools.
+    const agent = resolveProjectType({ fileType: 'agent' }).capabilities;
+    const agentOthers = hostProjectTypeRegistry().get('agent')!.capabilities.others;
+    expect(
+      turnOperationPresent(CONTEXT_TYPE_REGISTRY.chat, { parentThreadId: null, capabilities: agent, others: agentOthers, projectId: 'a' }, 'run_workflow'),
+    ).toBe(true);
   });
 
   it('[section:qys4shys] without the servers mounted <remote_runs> and <workflow_dispatch> are not rendered', () => {
@@ -331,37 +347,23 @@ describe('M66 dispatch-tools — calls', () => {
     expect(code.overviews).toEqual([{ runId: 'r1', turnProjectId: 'spec' }]);
   });
 
-  it('[ac:ac-wywolanie-run-workflow-z-tury-w-trybi] [ac:ac-wywolanie-run-workflow-z-tury-w-trybi-2] [section:35o2s4hr] [section:brh9rhj1] from a plan-mode turn every start, resume and answer is PLAN_MODE_DELEGATION_DENIED and no run is created', async () => {
+  /*
+   * 2.2.18 (M44 `sf7rtxwi`): run_workflow has no plan-mode step of its own —
+   * the plan-mode turn modifier takes the tool off such a turn (see the
+   * presence tests below), so the tool never answers PLAN_MODE_DELEGATION_DENIED.
+   */
+  it('[section:sf7rtxwi] [entity:dispatch-tools-run-workflow] the tool has no plan-mode refusal: a start, a resume and an answer go through the usual steps whatever the turn\'s plan mode', async () => {
     const own = fakeRuns('spec');
-    const code = fakeRuns('code', WORKFLOW_RUN_NOT_DISPATCHED);
-    const addressed: Array<string | undefined> = [];
-    const base = context(own, { code });
-    const ctx: DispatchToolsContext = {
-      ...base,
-      turnPlanMode: true,
-      dispatchIn: (project, fn) => {
-        addressed.push(project);
-        return base.dispatchIn(project, fn);
-      },
-    };
-    const client = await connect(ctx);
-    for (const args of [
-      { workflowProject: 'wf', input: { path: 'a.md' } },
-      { project: 'code', workflowProject: 'wf', input: { path: 'a.md' } },
-      { runId: 'r1' },
-      { runId: 'r1', answer: 'go on' },
-      // Before any other refusal: a malformed call and a run not dispatched from here.
-      { workflowProject: 'wf', input: { path: 'a.md' }, draft: true },
-      { project: 'code', runId: 'r1', answer: 'x' },
-      { project: 'absent', runId: 'r1' },
-    ]) {
+    const client = await connect({ ...context(own), turnPlanMode: true });
+    for (const args of [{ workflowProject: 'wf', input: { path: 'a.md' } }, { runId: 'r1' }, { runId: 'r1', answer: 'go on' }]) {
       const res = await call(client, 'run_workflow', args);
-      expect(res.isError, JSON.stringify(args)).toBe(true);
-      expect(res.body.code, JSON.stringify(args)).toBe('PLAN_MODE_DELEGATION_DENIED');
+      expect(res.isError, JSON.stringify(args)).toBe(false);
+      expect(res.body.code, JSON.stringify(args)).toBeUndefined();
     }
-    expect(own.starts).toEqual([]);
-    expect(code.starts).toEqual([]);
-    expect(addressed).toEqual([]);
+    expect(own.starts).toHaveLength(3);
+    // A malformed call is refused by its own code, not by a plan-mode one.
+    const bad = await call(client, 'run_workflow', { workflowProject: 'wf', input: { path: 'a.md' }, draft: true });
+    expect(bad.body.code).toBe(INVALID_ARGS);
   });
 
   it('[section:vk0kul02] [entity:dispatch-tools-run-workflow] a plan-mode turn leaves stop_workflow and get_run_overview as they are; outside plan mode run_workflow starts', async () => {
@@ -515,6 +517,7 @@ describe('M66 dispatch-tools — presence with a row carrying `workflow-runs:dis
     effectivePlanMode: false,
     consultationTurn: false,
     workflowSubThread: false,
+    workflowSubThreadNoTransagent: false,
     delegatedThread: false,
   };
   const lookup = (name: string): ConcreteCell | undefined => OPERATION_CELLS[name];
@@ -537,6 +540,13 @@ describe('M66 dispatch-tools — presence with a row carrying `workflow-runs:dis
     expect(toolPresent('get_run_overview', at(noRead, { effectivePlanMode: true }))).toBe(false);
   });
 
+  it('[section:sf7rtxwi] in a plan-mode turn run_workflow is not declared: the plan-mode modifier takes it off the turn, so there is nothing to refuse with PLAN_MODE_DELEGATION_DENIED', () => {
+    expect(toolPresent('run_workflow', at(WITH_DISPATCH))).toBe(true);
+    expect(toolPresent('run_workflow', at(WITH_DISPATCH, { effectivePlanMode: true }))).toBe(false);
+    registerCoreOperations();
+    expect(CATALOG.require('run_workflow').errorCodes).not.toContain('PLAN_MODE_DELEGATION_DENIED');
+  });
+
   it('[section:8icfbtzp] a workflow sub-thread and a delegated thread have none of the dispatch tools', () => {
     for (const facts of [{ workflowSubThread: true }, { delegatedThread: true }]) {
       expect(toolPresent('run_workflow', at(WITH_DISPATCH, facts)), JSON.stringify(facts)).toBe(false);
@@ -547,5 +557,87 @@ describe('M66 dispatch-tools — presence with a row carrying `workflow-runs:dis
   it('[section:8icfbtzp] without the cell in the row no dispatch tool is present, the companion included', () => {
     const readOnly: RowCells = { self: ['*:read'], others: [], except: [] };
     for (const op of DISPATCH_TOOLS) expect(toolPresent(op, at(readOnly)), op).toBe(false);
+  });
+});
+
+/**
+ * 2.2.18 (M05 `iatop5pj`, M77 `v11xnvt3` / `3wkpfj2n`; spec-operation
+ * `run-workflow`) — the `chat` row has `workflow-runs:dispatch` only in
+ * `others`. In a `chat` turn of an Agent project `run_workflow` is present
+ * (level 1 passes toward others), but a call without `project` runs the work
+ * at home, where the row's `self` lacks the cell: `ACCESS_DENIED` at level 4,
+ * before the project addressing and any start. The turn is the real `chat` row
+ * and the Agent entry of the host registry, the check the one the turn handler
+ * binds (`admitOperationCall` with the turn's row).
+ */
+describe('M66 dispatch-tools — run_workflow in a chat turn of an Agent project (2.2.18)', () => {
+  const agent = hostProjectTypeRegistry().get('agent')!;
+  const ROW = rowCells(CONTEXT_TYPE_REGISTRY.chat);
+  /** A relation that connects the Workflow project and the run project: only the row can refuse. */
+  const ACCESS: AccessConfig = { wf: { allow: ['workflow-runs:dispatch'] }, code: { allow: ['workflow-runs:dispatch'] } };
+
+  function agentTurn() {
+    const own = fakeRuns('agent-1');
+    const code = fakeRuns('code');
+    const addressed: Array<string | undefined> = [];
+    const reader = createCrossProjectReader({
+      currentProjectId: 'agent-1',
+      currentCapabilities: resolveProjectType({ fileType: 'agent' }).capabilities,
+      currentOthers: agent.capabilities.others,
+      readAccess: () => ACCESS,
+      workspaceProjects: () => [],
+      capabilitiesOfCopy: () => null,
+    });
+    const ctx: DispatchToolsContext = {
+      projectId: 'agent-1',
+      threadId: 'thread-1',
+      ownRuns: own,
+      admitCall: (operation, args) => reader.admitOperationCall(operation, args, { row: ROW, modifiers: null }),
+      dispatchIn: async <T>(project: string | undefined, fn: (target: DispatchTarget) => Promise<T>) => {
+        addressed.push(project);
+        if (project === undefined || project === 'agent-1') return fn({ foreign: false, projectId: 'agent-1' });
+        const foreign = { workflowRunsAgentChannel: code } as unknown as ProjectContext;
+        return fn({ foreign: true, projectId: project, context: foreign, signal: new AbortController().signal });
+      },
+    };
+    return { ctx, own, code, addressed };
+  }
+
+  it('[ac:ac-run-workflow-bez-project-w-turze-chat] [section:iatop5pj] [section:3wkpfj2n] run_workflow without `project` in a chat turn of an Agent project is ACCESS_DENIED at level 4 — nothing addressed, nothing started', async () => {
+    expect(ROW.self).not.toContain('workflow-runs:dispatch');
+    expect(ROW.others).toContain('workflow-runs:dispatch');
+    // The tool is in the turn: level 1 (the Agent type's mode toward others) passes.
+    expect(
+      turnOperationPresent(
+        CONTEXT_TYPE_REGISTRY.chat,
+        { parentThreadId: null, capabilities: resolveProjectType({ fileType: 'agent' }).capabilities, others: agent.capabilities.others, projectId: 'agent-1' },
+        'run_workflow',
+      ),
+    ).toBe(true);
+    const fx = agentTurn();
+    const client = await connect(fx.ctx);
+    for (const args of [
+      { workflowProject: 'wf', input: { path: 'a.md' } },
+      { project: 'agent-1', workflowProject: 'wf', input: { path: 'a.md' } },
+      { runId: 'r1', answer: 'yes' },
+    ]) {
+      const res = await call(client, 'run_workflow', args);
+      expect(res.isError, JSON.stringify(args)).toBe(true);
+      expect(res.body.code, JSON.stringify(args)).toBe('ACCESS_DENIED');
+      expect(res.body.details, JSON.stringify(args)).toMatchObject({ level: 4, cell: 'workflow-runs:dispatch', target: null });
+    }
+    expect(fx.addressed).toEqual([]);
+    expect(fx.own.starts).toEqual([]);
+  });
+
+  it('[section:iatop5pj] [section:8icfbtzp] the same turn with `project` naming a connected project passes the row: the run starts there', async () => {
+    const fx = agentTurn();
+    const client = await connect(fx.ctx);
+    const res = await call(client, 'run_workflow', { project: 'code', workflowProject: 'wf', input: { path: 'a.md' } });
+    expect(res.isError).toBe(false);
+    expect(res.body).toMatchObject({ project: 'code', runId: 'run-new' });
+    expect(fx.addressed).toEqual(['code']);
+    expect(fx.code.starts).toHaveLength(1);
+    expect(fx.own.starts).toEqual([]);
   });
 });

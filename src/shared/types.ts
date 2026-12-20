@@ -233,6 +233,28 @@ export type WsEvent =
    * emit it. When and with which `change` it is emitted is M05's to say.
    */
   | { kind: 'thread:changed'; threadId: string; change: ThreadChange }
+  /**
+   * M49 (`7xmafzkd`), M05 (`zyaxeyh8`) — a thread was found to need attention
+   * (rested, unread and standing on a person after the grace period). Scope
+   * `każdy pokój` (`every-room`): it reaches the room of every project, so the
+   * payload carries the project's identity — the receiving room does not say
+   * where the event came from, and `threadId` is unique only within a project.
+   */
+  | {
+      kind: 'thread:attention';
+      projectId: string;
+      projectName: string;
+      threadId: string;
+      title: string;
+      /** The settle is the write of a question awaiting an answer. */
+      awaitingInput: boolean;
+      /** The moment of the settle (`last_settled_at`). */
+      settledAt: string;
+      /** The thread's pins; each may be `null`. */
+      planPath: string | null;
+      briefPath: string | null;
+      patchPath: string | null;
+    }
   | { kind: 'release:created'; releaseId: number; name: string }
   | { kind: 'release:updated'; releaseId: number; name: string }
   // M21 Briefs / M02 frontmatter indexer

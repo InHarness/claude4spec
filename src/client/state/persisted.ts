@@ -21,6 +21,19 @@ declare global {
 export const PROJECT_SCOPE: string =
   (typeof window !== 'undefined' && window.__C4S_PROJECT__?.id) || 'default';
 
+// Klucze globalne (M50 `l5stlocs`, regula 6): czysto wizualne preferencje cross-project,
+// podawane surowo — BEZ `projectKey(...)`, wspoldzielone miedzy projektami i trasa
+// workspace'u w tej samej przegladarce. Wszystkie w wersji 1. Koperta `{v, data}`
+// (zapis przez `usePersistedState` albo ten sam ksztalt w themeStore):
+//   - `c4s:settings:theme`            (state/themeStore.ts)
+//   - `c4s:settings:notifications`    (lib/thread-notifications.ts, domyslnie false)
+//   - `c4s:shell:sidebar-width`       (state/tweaks.ts)
+//   - `c4s:shell:chat-overlay-width`  (state/tweaks.ts)
+//   - `c4s:shell:sidebar-open`        (state/tweaks.ts, M50 `8h2a734u`)
+// Wyjatek koperty — zapis przez zustand `persist`, koperta `{state, version: 1}`, nie `{v, data}`:
+//   - `c4s:shell:outline-open`        (state/outline.ts)
+// Kazdy inny klucz zalezny od zaladowanego projektu idzie przez `projectKey(...)`.
+
 // Suffiksuje klucz scope'em projektu: 'c4s:m05:chat-store' → 'c4s:m05:chat-store::a1b2c3d4e5f6'.
 // `::<scope>` jest czescia wartosci klucza, nie elementem gramatyki namespace'u.
 export const projectKey = (base: PersistedKey): PersistedKey =>

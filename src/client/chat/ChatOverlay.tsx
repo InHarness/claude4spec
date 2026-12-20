@@ -46,6 +46,7 @@ import { formatRelative } from '../lib/server-time.js';
 import { THREAD_CHANGED_EVENT, type ThreadChangedDetail } from './useThreadList.js';
 import { DelegatedByLabel } from './DelegatedBy.js';
 import { threadFromLocation } from './projectRoutes.js';
+import { registerChatPanel } from './threadEntry.js';
 import { RunUpdateBar } from './RunUpdateBar.js';
 
 const NEW_THREAD_DRAFT_KEY = '__new__';
@@ -148,9 +149,18 @@ export function ChatOverlay() {
 
   const navigate = useNavigate();
 
-  // M46 `l9e7uepe`: a delegated thread of another project opens in a new tab
-  // under that project's prefix with `?thread=<id>` — open it once, then drop
-  // the parameter so a reload keeps the store's own choice.
+  // M53 `wpls9upl`: the tab's frame has a chat panel while this overlay is
+  // mounted, open or closed — the rule „Wejście do wątku” (`enterThread`) opens
+  // a thread of this project here, in place.
+  useEffect(() => registerChatPanel(), []);
+
+  // M53 `wpls9upl` (M46 `l9e7uepe`): `?thread=<id>` is a one-time entry — on a
+  // project route the chat panel opens on the screen of that thread (a closed
+  // panel opens too) and the parameter leaves the address, so a reload keeps the
+  // store's own choice. The thread goes to `chatThreadId` as on any opening: one
+  // deleted or absent from the project's database answers 404 on the detail read
+  // in `useChat`, and `onThreadMissing` below drops it back to the list, with no
+  // message — the same end as a stale `chatThreadId`.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const fromLink = threadFromLocation(window.location.search);
@@ -835,12 +845,13 @@ export function ChatOverlay() {
               {activeTitle}
             </span>
             {/* M53 (`wraq0g4h`): a delegated thread is a plain conversation; its
-                header names the delegator — a link to the caller's thread here, a
-                new tab in another project, "deleted thread" when it is gone. */}
+                header names the delegator — a link that opens the caller's thread
+                by the rule „Wejście do wątku” (`wpls9upl`), "deleted thread" when
+                it is gone. */}
             {activeThread?.delegatedBy && (
               <DelegatedByLabel
                 marker={activeThread.delegatedBy}
-                onOpenThread={(id) => setChatThreadId(id)}
+                linked
                 className="shrink-0 max-w-[45%] truncate text-[10.5px]"
               />
             )}

@@ -21,11 +21,12 @@ import { subagentsFor } from '../services/chat-context.js';
 import { PAGES_READER_CROSS_PROJECT_READ_RULES, INTERACTION_RULES, interactionRulesForTurn } from '../services/interaction-rules.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { declaredParams, type DeclaredTool } from '../../../tests/helpers/read-tool-records.js';
-import type { CellMode } from '../../shared/project-types.js';
+import { cellModeOf, type CellMode } from '../../shared/project-types.js';
 import { createMcpServer } from '../plugin-runtime/index.js';
 import { gateServerByCells } from '../operations/profile-gate.js';
 import { turnCellGateFor } from '../services/turn-mcp-servers.js';
 import { CONTEXT_TYPE_ROWS } from '../services/context-types/registry.js';
+import type { AccessConfig } from '../config.js';
 
 /**
  * 2.1.167 — the positive path of `cross-project-read`, as a contract (brief
@@ -39,12 +40,13 @@ import { CONTEXT_TYPE_ROWS } from '../services/context-types/registry.js';
  * `entities:read` toward others; here the test reader type is the one whose
  * modes are open.
  *
- * No host type carries `cross-project-read` at 2.1.167. The next brief gives it
- * to a type by adding the capability to that type's `capabilities` in
+ * 2.2.18 (M45 `45ftkn3d`): the contract assumes nothing about which host type
+ * has the read cells toward others. A type gets them by its `others` in
  * `project-types/entries.ts` — and nothing else may need to change. So every
- * scenario below runs once per type of the registry that carries the
- * capability: the host entries (picked up as soon as one of them declares it)
- * plus one test type built from the Specification entry. The capability sets
+ * scenario below runs once per type of the registry whose `pages:read` and
+ * `entities:read` toward others pass: the host entries with pages and entities
+ * (picked up as soon as one of them has the modes) plus one test type built
+ * from the Specification entry. The capability sets
  * come from the registry and the record's type copy, the context release from
  * a REAL `ProjectContextCache`, and the tools are the turn's own servers
  * (`reference-tools`, `entity-tools`) built per project, called the way the MCP
@@ -80,16 +82,41 @@ const REGISTRY = buildProjectTypeRegistry([...HOST_PROJECT_TYPE_ENTRIES, TEST_RE
   fields: buildFieldRegistry(),
 });
 
-/** The types with the read cells toward others open (2.2.8: no host type). */
-const READER_TYPES = [TEST_READER.slug];
+/** The host entries whose read cells toward others pass, with the subjects the scenarios read. */
+const HOST_READERS = HOST_PROJECT_TYPE_ENTRIES.filter(
+  (e) =>
+    e.capabilities.subjects.includes('pages') &&
+    e.capabilities.subjects.includes('entities') &&
+    cellModeOf(e.capabilities.others, 'pages', 'read') !== 'none' &&
+    cellModeOf(e.capabilities.others, 'entities', 'read') !== 'none',
+);
+/** The types with the read cells toward others passing: the host readers and the test reader type. */
+const READER_TYPES = [...HOST_READERS.map((e) => e.slug), TEST_READER.slug];
 const readsOthers = (copy: string | undefined): boolean => READER_TYPES.includes(copy ?? 'spec');
 /**
- * 2.2.8 (M43 `r7tzdg5b`, M77 `n9aokqj2`): the reader type's modes toward
- * others, with which a `chat` turn declares `project` on the 13 reads; every
- * other type has them in mode `none`, so its turn does not.
+ * 2.2.8 (M43 `r7tzdg5b`, M77 `n9aokqj2`): the test reader type's modes toward
+ * others, with which a `chat` turn declares `project` on the 13 reads. A host
+ * type brings its own modes ({@link othersOf}); a type whose read cells toward
+ * others are `none` (here the plain type) gets no `project` in its turn.
  */
 const READER_OTHERS: Readonly<Record<string, CellMode>> = { 'pages:read': 'open', 'entities:read': 'open' };
-const othersOf = (copy: string | undefined): Readonly<Record<string, CellMode>> => (readsOthers(copy) ? READER_OTHERS : {});
+const othersOf = (copy: string | undefined): Readonly<Record<string, CellMode>> =>
+  HOST_READERS.find((e) => e.slug === (copy ?? 'spec'))?.capabilities.others ?? (readsOthers(copy) ? READER_OTHERS : {});
+
+/**
+ * 2.2.18 (M77 `v11xnvt3`, level 2): the relation of the reading project A. A
+ * reader type may have the read cells in mode `pick` (the Agent type), so the
+ * scenarios connect every target they read — the stale entry `X` included, so
+ * that an id outside the workspace reaches step 2. For a mode `open` the
+ * `allow` entries change nothing.
+ */
+const CONNECTED: AccessConfig = Object.fromEntries(
+  ['B', 'C', 'D', 'X'].map((id) => [id, { allow: ['pages:read', 'entities:read'] }]),
+);
+/** A relation that turns the read cells toward `X` and `B` off in either mode: no `allow`, a `deny`. */
+const DISCONNECTED: AccessConfig = Object.fromEntries(
+  ['B', 'X'].map((id) => [id, { deny: ['pages:read', 'entities:read'] }]),
+);
 
 const capsOf = (copy: string | undefined) => {
   const caps = REGISTRY.capabilitiesOfCopy(copy);
@@ -346,7 +373,7 @@ interface TurnTool {
  * registry for the type copy in its record — as `project-context.ts` builds
  * them — over the given cache's context release.
  */
-function turnOf(world: World, currentId: string, cache?: ProjectContextCache) {
+function turnOf(world: World, currentId: string, cache?: ProjectContextCache, access: AccessConfig = CONNECTED) {
   const own = world.ws.find((p) => p.id === currentId)!;
   const withReleasedContext = cache
     ? <T,>(id: string, call: (ctx: ProjectContext, signal: AbortSignal) => Promise<T>) => cache.withReleasedContext(id, call)
@@ -356,6 +383,8 @@ function turnOf(world: World, currentId: string, cache?: ProjectContextCache) {
     currentCapabilities: capsOf(own.projectType),
     // 2.2.8 (M31 `bblc0pf2`): step 1 evaluates the read's cell — the type's modes toward others (level 1)
     currentOthers: othersOf(own.projectType),
+    // 2.2.18 (M77 `tz2eshcu`, level 2): A's relation, read at every call.
+    readAccess: () => access,
     workspaceProjects: () => world.ws,
     capabilitiesOfCopy: (copy) => REGISTRY.capabilitiesOfCopy(copy),
     ...(withReleasedContext ? { withReleasedContext } : {}),
@@ -666,6 +695,38 @@ describe.each(READER_TYPES)('cross-project-read — the positive path in a proje
     // never a silent read of the current project
     expect(world.core('P').state.seen).toEqual([]);
     expect(world.core('B').state.seen).toEqual([]);
+  });
+
+  it('[section:bblc0pf2] [section:v11xnvt3] [section:3wkpfj2n] scenario 7b: the order of the refusals is ACCESS_DENIED → PROJECT_NOT_IN_WORKSPACE → PROJECT_NOT_READY on every read', async () => {
+    const world = worldOf(readerType);
+    const { cache, activated } = cacheOf(world, { B: 'needs-activation' });
+    cache.start(world.ws.slice(1));
+    await settle();
+    const before = cache.peekStates();
+    expect(before.get('B')).toBe('needs-activation');
+    const disconnected = turnOf(world, 'A', cache, DISCONNECTED);
+    const connected = turnOf(world, 'A', cache);
+    for (const name of READS) {
+      const cell = ENTITY_READS.includes(name) || name === 'list_tags' || name === 'find_references' ? 'entities:read' : 'pages:read';
+      // 1. the relation does not connect: ACCESS_DENIED at level 2, even for an id outside the
+      //    workspace and for a project that is not ready — steps 2 and 3 are never reached
+      for (const target of ['X', 'B']) {
+        const res = await call(disconnected, name, { ...ARGS[name], project: target });
+        expect(res.body.code, `${name} ${target}`).toBe('ACCESS_DENIED');
+        expect(res.body.details, `${name} ${target}`).toMatchObject({ level: 2, cell, target });
+      }
+      // 2. connected, outside the workspace: PROJECT_NOT_IN_WORKSPACE
+      expect((await call(connected, name, { ...ARGS[name], project: 'X' })).body.code, name).toBe('PROJECT_NOT_IN_WORKSPACE');
+      // 3. connected, in the workspace, not ready: PROJECT_NOT_READY with the state
+      const notReady = await call(connected, name, { ...ARGS[name], project: 'B' });
+      expect(notReady.body.code, name).toBe('PROJECT_NOT_READY');
+      expect(notReady.body.state, name).toBe('needs-activation');
+    }
+    await flush();
+    expect(activated).toEqual([]);
+    expect(cache.peekStates()).toEqual(before);
+    expect(world.core('B').state.seen).toEqual([]);
+    expect(world.core('A').state.seen).toEqual([]);
   });
 
   it('[ac:ac-wydanie-kontekstu-innego-projektu-poz] scenario 8: the M64 reads of a spec project take no admissibility step — the same answer with or without the capability', async () => {

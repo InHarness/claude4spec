@@ -19,6 +19,7 @@ const NONE: TurnModifierFacts = {
   effectivePlanMode: false,
   consultationTurn: false,
   workflowSubThread: false,
+  workflowSubThreadNoTransagent: false,
   delegatedThread: false,
 };
 const c = (cell: string): ConcreteCell => {
@@ -38,8 +39,15 @@ describe('turn modifiers (M44 sf7rtxwi)', () => {
         workflowStepPin: { runPath: 'r.json', node: 'n', path: 'n' },
         delegatedBy: 'ws/p/t1',
       }),
-    ).toEqual({ effectivePlanMode: true, consultationTurn: true, workflowSubThread: true, delegatedThread: true });
+    ).toEqual({ effectivePlanMode: true, consultationTurn: true, workflowSubThread: true, workflowSubThreadNoTransagent: false, delegatedThread: true });
     expect(turnModifierFacts({ effectivePlanMode: false, entry: 'dispatch', workflowStepPin: null, delegatedBy: null })).toEqual(NONE);
+    // 2.2.18 (M72 `0n2vkgtm`): the pin carries the node's `enableTransagent: false`.
+    expect(
+      turnModifierFacts({ effectivePlanMode: false, workflowStepPin: { runPath: 'r.json', node: 'n', path: 'n', enableTransagent: false } }),
+    ).toEqual({ ...NONE, workflowSubThread: true, workflowSubThreadNoTransagent: true });
+    expect(
+      turnModifierFacts({ effectivePlanMode: false, workflowStepPin: { runPath: 'r.json', node: 'n', path: 'n', enableTransagent: true } }),
+    ).toEqual({ ...NONE, workflowSubThread: true });
   });
 
   it('[section:v11xnvt3] with no modifier active nothing is narrowed', () => {
@@ -60,21 +68,38 @@ describe('turn modifiers (M44 sf7rtxwi)', () => {
     }
   });
 
-  it('[section:sf7rtxwi] the consultation turn keeps *:read, plans:write, briefs:write and cuts consultations:dispatch', () => {
+  it('[section:sf7rtxwi] the consultation turn keeps only *:read and cuts consultations:dispatch', () => {
     const f = { ...NONE, consultationTurn: true };
-    for (const cell of ['entities:read', 'plans:write', 'briefs:write']) {
+    expect(activeTurnModifiers(f)).toEqual(['consultation-turn']);
+    for (const cell of ['entities:read', 'pages:read', 'sources:read', 'plans:read', 'briefs:read']) {
       expect(turnModifiersAdmitCell(f, c(cell)), cell).toBe(true);
     }
-    for (const cell of ['consultations:dispatch', 'threads:dispatch', 'pages:write']) {
+    for (const cell of ['consultations:dispatch', 'threads:dispatch', 'pages:write', 'plans:write', 'briefs:write', 'skills:write']) {
       expect(turnModifiersAdmitCell(f, c(cell)), cell).toBe(false);
     }
     expect(turnModifierCuttingOperation(f, op('ask'), lookup)).toBe('consultation-turn');
   });
 
-  it.each([['workflowSubThread', 'workflow-sub-thread'], ['delegatedThread', 'delegated-thread']] as const)(
-    '[section:sf7rtxwi] the %s modifier subtracts the dispatch cells and keeps consultations:dispatch',
-    (fact, id) => {
-      const f = { ...NONE, [fact]: true };
+  it('[ac:ac-w-turze-peera-narzedzie-klasy-plan-je] in a consultation turn a tool with the cell plans:write is absent', () => {
+    const f = { ...NONE, consultationTurn: true };
+    const planWrites = Object.entries(OPERATION_CELLS).filter(([, cell]) => cell.przedmiot === 'plans' && cell.dzialanie === 'write');
+    expect(planWrites.length).toBeGreaterThan(0);
+    for (const [name, cell] of planWrites) {
+      expect(turnModifierCuttingOperation(f, cell, lookup), name).toBe('consultation-turn');
+    }
+    // The same cell passes with no consultation: the modifier, not the row, removes it.
+    for (const [name, cell] of planWrites) {
+      expect(turnModifierCuttingOperation(NONE, cell, lookup), name).toBeNull();
+    }
+  });
+
+  it.each([
+    ['a workflow sub-thread of a node with enableTransagent: false', { workflowSubThread: true, workflowSubThreadNoTransagent: true }, 'workflow-sub-thread'],
+    ['a delegated thread', { delegatedThread: true }, 'delegated-thread'],
+  ] as const)(
+    '[section:sf7rtxwi] the modifier of %s subtracts the four dispatch cells and keeps consultations:dispatch',
+    (_name, facts, id) => {
+      const f = { ...NONE, ...facts };
       expect(activeTurnModifiers(f)).toEqual([id]);
       for (const cell of ['threads:dispatch', 'workflow:dispatch', 'workflow-runs:dispatch', 'remote-runs:dispatch']) {
         expect(turnModifiersAdmitCell(f, c(cell)), cell).toBe(false);
@@ -84,8 +109,24 @@ describe('turn modifiers (M44 sf7rtxwi)', () => {
       }
       expect(turnModifierCuttingOperation(f, op('ask'), lookup)).toBeNull();
       expect(turnModifierCuttingOperation(f, op('run_remote'), lookup)).toBe(id);
+      expect(turnModifierCuttingOperation(f, op('spawn_child_turn'), lookup)).toBe(id);
     },
   );
+
+  it('[section:sf7rtxwi] [section:0n2vkgtm] the workflow sub-thread of a node without enableTransagent: false always subtracts the run dispatch cells, never threads:dispatch', () => {
+    const f = { ...NONE, workflowSubThread: true };
+    expect(activeTurnModifiers(f)).toEqual(['workflow-sub-thread']);
+    for (const cell of ['workflow:dispatch', 'workflow-runs:dispatch', 'remote-runs:dispatch']) {
+      expect(turnModifiersAdmitCell(f, c(cell)), cell).toBe(false);
+    }
+    for (const cell of ['threads:dispatch', 'consultations:dispatch', 'pages:write']) {
+      expect(turnModifiersAdmitCell(f, c(cell)), cell).toBe(true);
+    }
+    expect(turnModifierCuttingOperation(f, op('spawn_child_turn'), lookup)).toBeNull();
+    expect(turnModifierCuttingOperation(f, op('run_remote'), lookup)).toBe('workflow-sub-thread');
+    // The node's flag means nothing off a workflow sub-thread.
+    expect(turnModifiersAdmitCell({ ...NONE, workflowSubThreadNoTransagent: true }, c('threads:dispatch'))).toBe(true);
+  });
 
   it('[section:sf7rtxwi] modifiers compose and only narrow: a delegated thread in plan mode keeps the intersection', () => {
     const f = { ...NONE, effectivePlanMode: true, delegatedThread: true };
@@ -102,16 +143,22 @@ describe('turn modifiers (M44 sf7rtxwi)', () => {
     expect(turnModifierCuttingOperation(f, op('get_run'), lookup)).toBeNull();
   });
 
-  it.each([['workflowSubThread', 'workflow-sub-thread'], ['delegatedThread', 'delegated-thread']] as const)(
-    '[section:sf7rtxwi] companion rule: in a %s the companion follows its cut dispatch',
-    (fact, id) => {
-      const f = { ...NONE, [fact]: true };
-      expect(turnModifierCuttingOperation(f, op('get_run'), lookup)).toBe(id);
-      expect(turnModifierCuttingOperation(f, op('list_plans'), lookup)).toBe(id);
-      // A read that is not a companion stays.
-      expect(turnModifierCuttingOperation(f, op('list_runs'), lookup)).toBeNull();
-    },
-  );
+  it.each([
+    ['a workflow sub-thread of a node with enableTransagent: false', { workflowSubThread: true, workflowSubThreadNoTransagent: true }, 'workflow-sub-thread'],
+    ['a delegated thread', { delegatedThread: true }, 'delegated-thread'],
+  ] as const)('[section:sf7rtxwi] companion rule: in %s the companion follows its cut dispatch', (_name, facts, id) => {
+    const f = { ...NONE, ...facts };
+    expect(turnModifierCuttingOperation(f, op('get_run'), lookup)).toBe(id);
+    expect(turnModifierCuttingOperation(f, op('list_plans'), lookup)).toBe(id);
+    // A read that is not a companion stays.
+    expect(turnModifierCuttingOperation(f, op('list_runs'), lookup)).toBeNull();
+  });
+
+  it('[section:sf7rtxwi] companion rule: in a workflow sub-thread that may dispatch turns the companions of runTransagent stay', () => {
+    const f = { ...NONE, workflowSubThread: true };
+    expect(turnModifierCuttingOperation(f, op('get_run'), lookup)).toBe('workflow-sub-thread');
+    expect(turnModifierCuttingOperation(f, op('list_plans'), lookup)).toBeNull();
+  });
 
   it('[section:sf7rtxwi] the bound filter exposes the same answers for access evaluation and turn assembly', () => {
     const filter = turnCellFilter({ ...NONE, workflowSubThread: true }, lookup);
@@ -119,6 +166,8 @@ describe('turn modifiers (M44 sf7rtxwi)', () => {
     expect(filter.admitsCell(c('remote-runs:dispatch'))).toBe(false);
     expect(filter.admitsOperation(op('get_run'))).toBe(false);
     expect(filter.admitsOperation(op('ask'))).toBe(true);
-    expect(filter.cuttingModifier(op('spawn_child_turn'))).toBe('workflow-sub-thread');
+    expect(filter.cuttingModifier(op('spawn_child_turn'))).toBeNull();
+    const noTransagent = turnCellFilter({ ...NONE, workflowSubThread: true, workflowSubThreadNoTransagent: true }, lookup);
+    expect(noTransagent.cuttingModifier(op('spawn_child_turn'))).toBe('workflow-sub-thread');
   });
 });

@@ -90,9 +90,8 @@ export const RUN_WORKFLOW_ERROR_CODES = [
   // 2.1.193 (M66 `drq85i8v`): the agent's channel (`dispatch-tools`) on a run not dispatched from the turn's project.
   // `PROJECT_NOT_READY` of the record is a project-addressing code, declared once in `error-codes.ts`.
   'WORKFLOW_RUN_NOT_DISPATCHED',
-  // 2.1.199 (M43 `j9aeyfam`): rule `plan-mode-delegation` — the `internal` channel refuses
-  // every start from a turn in effective plan mode. Declared in `error-codes.ts`.
-  'PLAN_MODE_DELEGATION_DENIED',
+  // 2.2.18 (M44 `sf7rtxwi`): no `PLAN_MODE_DELEGATION_DENIED` — the plan-mode turn modifier
+  // takes the tool off a turn in effective plan mode, so the operation has no plan-mode refusal.
 ] as const;
 
 /** The codes of `stop_workflow`, as its record lists them (2.1.193: and the agent channel's refusal). */

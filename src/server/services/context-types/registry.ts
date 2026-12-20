@@ -450,7 +450,9 @@ export class ContextTypeRegistryError extends Error {
  * its `Grupy wbudowane`, and a value with `Subagent: —` does not keep it
  * (2.1.128); a value with `Subagenci pluginów: przyjmuje` brings a subagent
  * (M45 `uomqh1pu`); every row declares its `Wiążący skill` (2.1.121, L15 `6jkqb2h4`) —
- * one of the three sources, a host skill with its slug, `—` with its reason.
+ * one of the three sources, a host skill with its slug, `—` with its reason;
+ * the consultation value rejects plugin subagents (2.1.193) and has its
+ * background tasks disabled (2.2.18, M44 `haoz3kd0`).
  * These are construction invariants, not acceptance criteria — a user
  * cannot trigger them — so a violation stops the host.
  *
@@ -521,8 +523,9 @@ export function validateContextTypeRegistry(
     }
     // No check of the consultation value's cells: a consultation turn's cells are
     // narrowed at run time by the consultation-turn modifier (M44 `sf7rtxwi`),
-    // which subtracts `consultations:dispatch` — the one blocking mechanism of a
-    // consultation chain. What the check keeps is the posture.
+    // which keeps only `*:read` and so cuts `consultations:dispatch` — the one
+    // blocking mechanism of a consultation chain. What the check keeps is the
+    // posture, the plugin subagents and the background tasks.
     for (const row of consultations) {
       if (row.posture.kind === 'follow-thread') {
         throw new ContextTypeRegistryError(
@@ -537,6 +540,15 @@ export function validateContextTypeRegistry(
         throw new ContextTypeRegistryError(
           type.slug,
           `consultation value "${row.value}" accepts plugin subagents; a consultation value must reject plugin subagents`,
+        );
+      }
+      // 2.2.18 (M44 `8rnqx0vu`, `haoz3kd0`; M05 `057mv7pz`): a value with
+      // `Wejście: konsultacja` has `Zadania w tle: wyłączone` — the consultation
+      // turn's switch is the row itself, not a case beyond it.
+      if (row.backgroundTasks !== 'disabled') {
+        throw new ContextTypeRegistryError(
+          type.slug,
+          `consultation value "${row.value}" allows background tasks; a consultation value must have them disabled`,
         );
       }
     }

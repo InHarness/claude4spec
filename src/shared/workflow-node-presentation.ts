@@ -81,6 +81,13 @@ function checksOutcome(data: NodeRecord): string | null {
   return typeof finding.exit === 'number' ? `fail · ${id} · exit ${finding.exit}` : `fail · ${id} · limit czasu`;
 }
 
+/**
+ * M72 `0n2vkgtm` (2.2.18): the marker the description graph draws at a
+ * `context-agent` node with `enableTransagent: false` — its sub-thread
+ * dispatches no turns.
+ */
+export const NO_TURN_DISPATCH_MARKER = 'no turn dispatch';
+
 /** The presentation of every type of the index (M66 `zi058hlq`). */
 export const WORKFLOW_NODE_PRESENTATION: Readonly<Record<string, WorkflowNodePresentationEntry>> = {
   'context-agent': {
@@ -88,12 +95,16 @@ export const WORKFLOW_NODE_PRESENTATION: Readonly<Record<string, WorkflowNodePre
     bodyField: null,
     label: (node) => `context-agent · ${str(node.contextType)}`,
     // M72 `0n2vkgtm`: the node's `contextType`, with the plan-mode marker at `planMode: true`
-    // or at a value whose row pins its posture to plan mode — the same source as the tree effect.
+    // or at a value whose row pins its posture to plan mode — the same source as the tree effect;
+    // 2.2.18: next to it the no-turn-dispatch marker at `enableTransagent: false` (absent or `true` — none).
     detail: (node, planPinned) => {
       const contextType = strOrNull(node.contextType);
       const pinned = contextType !== null && planPinned !== undefined && planPinned(contextType);
-      if (node.planMode !== true && !pinned) return contextType;
-      return contextType === null ? 'plan mode' : `${contextType} · plan mode`;
+      const parts: string[] = [];
+      if (contextType !== null) parts.push(contextType);
+      if (node.planMode === true || pinned) parts.push('plan mode');
+      if (node.enableTransagent === false) parts.push(NO_TURN_DISPATCH_MARKER);
+      return parts.length === 0 ? null : parts.join(' · ');
     },
     instanceData: ['status'],
     iteration: null,

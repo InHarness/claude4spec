@@ -56,6 +56,7 @@ import {
   turnDeclaresTargetParam,
   turnOperationPresent,
   turnProjectCells,
+  turnSpecExploreProjectReads,
   type TurnMountContext,
   type TurnServerEntry,
 } from '../services/turn-mcp-servers.js';
@@ -867,7 +868,8 @@ export async function runAgentTurn(
   // Builtin posture: a PINNED posture forces its plan-mode value EVERY turn regardless of the
   // thread's stored plan_mode flag. "Read-only" is the wrong word for what that buys:
   // plan mode is the library preset denying `file-write` + `shell`, which touches
-  // BUILT-INS ONLY — the MCP surface is narrowed by the context profile instead (see
+  // BUILT-INS ONLY — the MCP surface is narrowed by the value row's cells and the turn
+  // modifiers instead (M44 `317cwhlj`, `sf7rtxwi`; see
   // `assembleTurnMcpServers` below). One site, so it covers both POST /api/threads/:id/ask and
   // POST /api/chat. (Today only `ask` forces; the rest follow the thread flag.)
   // 2.1.88 (M44 `3f5ej79s`): the row's `Postura` — pinned forces its value, unavailable is off.
@@ -877,7 +879,8 @@ export async function runAgentTurn(
    * (`chat_thread.consultation`, M05 `6vum1iqz`), whatever its value. It follows
    * the turn's origin, not the value. 2.1.88 (M05 `057mv7pz`): it switches
    * background tasks off; 2.1.96 (M44 `3f5ej79s`, `m44-requires-m05`): the
-   * profile gate narrows the row's `Klasy operacji` to {`read`, `plan`} for it.
+   * consultation-turn modifier (M44 `sf7rtxwi`) narrows the row's cells to
+   * `*:read` for it.
    */
   const peerTurn = deps.chatService.isConsultationThread(thread.id);
   /**
@@ -1595,14 +1598,20 @@ export async function runAgentTurn(
       capabilities: deps.capabilities,
       peerTurn,
       workflowStep: workflowStepPin !== null,
+      // 2.2.18 (M72 `0n2vkgtm`): the node's `enableTransagent: false`, carried by the step pin.
+      ...(workflowStepPin?.enableTransagent === false ? { workflowStepNoTransagent: true } : {}),
       planMode,
       ...(deps.projectId ? { projectId: deps.projectId } : {}),
       ...(deps.projectType ? { others: hostProjectTypeRegistry().get(deps.projectType)?.capabilities.others ?? {} } : {}),
     };
     // 2.2.8 (M43 `r7tzdg5b`): the turn's read tools declare `project` only where the
-    // cell toward others passes presence evaluation. One decision for every prompt
-    // block that speaks of reading other projects (the `ask` source rule, `spec-explore`).
+    // cell toward others passes presence evaluation. The decision of the `ask` source
+    // rule (page reads); `spec-explore` takes its own, per half, below.
     const turnReadsOtherProjects = deps.crossProjectReader !== undefined && turnDeclaresReadProject(ctx, turnMount);
+    // 2.2.18 (M45 `45ftkn3d`): `spec-explore` reads another project when `pages:read`
+    // OR `entities:read` toward others passes presence evaluation, per half.
+    const specExploreProjectReads =
+      deps.crossProjectReader !== undefined ? turnSpecExploreProjectReads(ctx, turnMount) : { pages: false, entities: false };
     // 2.1.88: built only when the turn has `runTransagent` — 2.2.8: the same cell
     // decision `assembleTurnMcpServers` makes for `spawn_child_turn` (`threads:dispatch`).
     const transagentGate = turnCellGateFor(ctx, turnMount);
@@ -2107,8 +2116,9 @@ export async function runAgentTurn(
                 plans: deps.planService,
                 projectId: deps.projectId ?? null,
                 // 2.2.8 (M77 `n9aokqj2`, brief §5.4): `project` is declared only when
-                // `threads:dispatch` toward others passes presence evaluation (no type
-                // has it today); `contextType` is the enum of the values open to delegation here.
+                // `threads:dispatch` toward others passes presence evaluation (M46
+                // `tr4ndisp`: the delegation into another project is an active path);
+                // `contextType` is the enum of the values open to delegation here.
                 crossProjectTransagent: transagentDeclaresProject,
                 contextTypes: admittedTransagentContextTypes(deps.contextTypes),
               })
@@ -2249,9 +2259,10 @@ export async function runAgentTurn(
      * the model may reach for, not to work already handed to the OS.
      */
     /**
-     * 2.1.88 (M05 `057mv7pz`): beyond the row's `Zadania w tle`, the switch also
-     * covers a PEER turn (`peerTurn`, resolved above from the thread's origin), so
-     * the same value in a thread a user opened keeps its row's policy.
+     * 2.2.18 (M05 `057mv7pz`, M44 `haoz3kd0`): a consultation turn is NOT a case
+     * beyond the row — the value with `Wejście: konsultacja` has `Zadania w tle:
+     * wyłączone` in its own row (checked at start-up, M44 `8rnqx0vu`), so
+     * `ctx.backgroundTasks === 'disabled'` already covers it.
      */
     /**
      * M05 `nue74ncb`: also off when the caller of the server function "open
@@ -2261,7 +2272,6 @@ export async function runAgentTurn(
     const backgroundTasksDisallowed =
       ctx.backgroundTasks === 'disabled' ||
       thread.parentThreadId != null ||
-      peerTurn ||
       shellDenied ||
       input.disableBackgroundTasks === true;
 
@@ -2376,8 +2386,9 @@ export async function runAgentTurn(
             name === 'entities' ? deps.hasEntities !== false : name === 'briefs' ? deps.hasBriefs !== false : true,
         },
         // 2.2.8 (M43 `r7tzdg5b`): the cross-project rules of `spec-explore` only where
-        // the turn's read tools declare `project` (presence of the cell toward others).
-        turnReadsOtherProjects,
+        // the turn's read tools declare `project` (presence of the cell toward others);
+        // 2.2.18 (M45 `45ftkn3d`): page reads and entity reads each by their own cell.
+        specExploreProjectReads,
       ),
       architectureConfig: architectureConfigForExecute,
       /**

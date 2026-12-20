@@ -640,8 +640,10 @@ export function registerCoreOperations(): void {
       internal: direct(),
       cli: na(CLI_NA_PROJ),
       mcp: direct(),
-      // 2.1.26 — the reason is the record's `powody.rest`, verbatim.
-      rest: na('odłożone do fazy 2 — trasy tej operacji jeszcze nie zbudowano'),
+      // 2.2.18 (endpoint `get-api-workspace-projects`): `GET /api/workspace/projects`
+      // (`src/server/routes/workspace-projects.ts`) renders it on the same core,
+      // `listProjects` — `{ data: ListProjectsResponse }`, outside the project prefix.
+      rest: direct(),
     },
     // 2.1.26 — the record's `narzedzia`: one tool renders it in both agentic channels.
     renderings: { internal: ['workspace-tools.list_projects'], mcp: ['workspace-tools.list_projects'] },
@@ -2364,7 +2366,7 @@ export function registerCoreOperations(): void {
    * from the thread). Renderings: `c4s mark-brief-implemented` (cli, true only)
    * and `PATCH /api/artifacts/brief/<path>/frontmatter { implemented }` (rest,
    * the UI's two-way toggle). `internal` is `direct` with NO `brief-tools` tool:
-   * the `brief` context profile does not expose it (M21 `01ytpznn` — "zawężenie
+   * the cells of the `brief` value row do not expose it (M21 `01ytpznn` — "zawężenie
    * na poziomie profilu, a nie wartość komórki"; `implemented` is the
    * implementer's or the human's fact, not the brief author's).
    *
@@ -2538,12 +2540,12 @@ export function registerCoreOperations(): void {
       ACCESS_DENIED,
     ],
     /**
-     * 2.1.26 — `plik` + `db`: the peer writes a `chat_thread` + `chat_message`
-     * and possibly a plan file; its pages and entities stay untouched. A file
-     * effect with no content from the caller — the question is not content — so
-     * `contentInput` is `n/a`.
+     * 2.2.18 (record `ask`, M11 `o4g1r0g0`) — `db` only: the peer writes just a
+     * `chat_thread` + `chat_message`; its pages, entities, plans, briefs and
+     * code stay untouched, and the answer names no artifact. The question is
+     * not content, so `contentInput` is `n/a`.
      */
-    sideEffects: ['file', 'db'],
+    sideEffects: ['db'],
     contentInput: 'n/a',
     idempotent: false,
     channels: fullParity(),
@@ -3626,6 +3628,11 @@ export function registerCoreOperations(): void {
    * idempotent. Rendered on `rest` (`POST /api/workflow-runs`) and `cli`
    * (`c4s run-workflow`); `internal` and `mcp` are `n/a` with the record's
    * reasons, verbatim.
+   *
+   * 2.2.18 (M44 `sf7rtxwi`): no plan-mode step and no `PLAN_MODE_DELEGATION_DENIED`
+   * — the plan-mode turn modifier takes the tool off a turn in plan mode. A new
+   * start runs: the description read and the availability conditions, the
+   * settings validation, the loop lock, the start commit, the entry node.
    */
   registerRow({
     name: 'run_workflow',
@@ -3695,7 +3702,7 @@ export function registerCoreOperations(): void {
    * `get-my-step` — is under the core read budget rule (M39 `b7dg3xq2`,
    * `m39budg01`). The cut of this row is its own record's; `get_run_input`
    * applies the artifact read contract's (M36 `0htz88vj`); `get_my_step` has
-   * none yet (see its row).
+   * none (see its row).
    */
   registerRow({
     name: 'get_run_overview',
@@ -3752,10 +3759,18 @@ export function registerCoreOperations(): void {
    * so its `hash` never changes during the run. Class `read`, project scope,
    * direct, effect `none`, idempotent, single-target. `internal` direct
    * (`workflow-tools.get_run_input`, the run and its input from the step pin);
-   * `mcp`, `rest` and `cli` `n/a` with the record's reasons, verbatim. The
-   * input schema is the tool's own (the seven parameters of the contract). Its
-   * response budget is the artifact read contract's (M36 `0htz88vj`) — no cut
-   * of its own.
+   * `mcp`, `rest` and `cli` `n/a` with the record's reasons, verbatim. Codes
+   * `INPUT_NOT_FOUND` (the artifact is absent at `baseSha`) and the contract's
+   * `INVALID_ARGUMENT` and `CONTENT_CHANGED`. Cell `workflow-runs:read`; M66's
+   * guarantee for the engine tools (`8icfbtzp`) is that none leaves the run:
+   * this one reads only the input of the node's own run, at its start commit,
+   * and writes nothing. The input schema is the tool's own (the seven
+   * parameters of the contract).
+   *
+   * Response budget (M66 `vk0kul02`, 2.2.18): `get-run-input` is one of the run
+   * operations under the core read budget rule (M39 `b7dg3xq2`, `m39budg01`),
+   * with `get-run-overview`, `get-run-diff` and `get-my-step`; its cut is the
+   * artifact read contract's (M36 `0htz88vj`) — no cut of its own.
    */
   registerRow({
     name: 'get_run_input',
@@ -3787,14 +3802,16 @@ export function registerCoreOperations(): void {
    * idempotent, single-target, no parameters, no error code (`n/d`: without the
    * pin the tool is not in the turn — M66 `8icfbtzp`). `internal` direct
    * (`workflow-tools.get_my_step`); `mcp`, `rest` and `cli` `n/a` with the
-   * record's reasons, verbatim.
+   * record's reasons, verbatim. Cell `workflow-runs:read`; M66's guarantee for
+   * the engine tools (`8icfbtzp`) is that none leaves the run: this one reads
+   * only the node's own instance of its run and writes nothing.
    *
-   * Response budget (M66 `vk0kul02`): `get-my-step` is one of the run
+   * Response budget (M66 `vk0kul02`, 2.2.18): `get-my-step` is one of the run
    * operations under the core read budget rule (M39 `b7dg3xq2`, `m39budg01`),
-   * with `get-run-overview`, `get-run-diff` and `get-run-input`.
-   * ASSUMPTION/TODO (M66 `vk0kul02`): the cut of `get_my_step` when the
-   * previous attempt's result is over the budget awaits a human decision in the
-   * specification, so no cut is implemented here.
+   * with `get-run-overview`, `get-run-diff` and `get-run-input`, but has no cut
+   * of its own: its answer concerns one instance, so it comes back whole even
+   * when the previous attempt's result is over the budget (M39 `vqtf2exp`) —
+   * no cut and no retry hint.
    */
   registerRow({
     name: 'get_my_step',
@@ -3838,8 +3855,13 @@ export function registerCoreOperations(): void {
    * the class never decides whether the tool is in the turn: `workflow-tools`
    * is mounted by the pin outside the row's cells (M44 `7q3ny9bb`), so the
    * profile gate and the plan-mode list exempt it
-   * (`../services/pin-mounted-servers.ts`). The engine tool writes only the
-   * run, never the project content (M66 `8icfbtzp`).
+   * (`../services/pin-mounted-servers.ts`). M66's guarantee for the engine
+   * tools (`8icfbtzp`) is that none leaves the run: this one hands the result
+   * to the engine in the server's memory, the loop writes it into the run file
+   * after the turn, and neither changes the project content.
+   *
+   * Verified against 2.2.18 (record `submit-result`): every field above and
+   * the channel reasons in the row below match the record verbatim.
    */
   registerRow({
     name: 'submit_result',
@@ -3870,6 +3892,13 @@ export function registerCoreOperations(): void {
    * node and writes nothing: cell `host:read`, direct, effect `none`, idempotent,
    * single-target. `internal` direct (`workflow-tools.validate_result`);
    * `mcp`, `rest` and `cli` `n/a` with the record's reasons, verbatim.
+   *
+   * 2.2.18 (record `validate-result`, `zachowanie`): szkic niezgodny ze
+   * schematem jest wynikiem operacji, a nie odmową, a brak przypięcia zdejmuje
+   * narzędzie z tury, więc operacja nie ma stanu, w którym odmawia. So
+   * `errorCodes` stays empty (`kodyBledow: n/d`) — no code carries a refusal
+   * for a missing pin. The summary is the record's `podsumowanie`, verbatim;
+   * the cell, effect, idempotency, rules and channel reasons match the record.
    *
    * Scope: the record says `workspace` (subject `host`); DECISION: the row is
    * `project`, as the brief and the other engine tools of `workflow-tools` —
@@ -4443,6 +4472,10 @@ function registerCodeWriteOperations(): void {
  * - `list_commands` — cell `commands:read`: the command set granted by the
  *   mount point (the run's set, never the configuration file); an empty set
  *   is an empty list; effect `none`, idempotent, no code (`n/d`).
+ *   2.2.18 (record `list-commands`, `zachowanie`): pusty zestaw daje pustą
+ *   listę, nie odmowę, a brak przyznanego zestawu zdejmuje narzędzie z tury,
+ *   więc operacja nie ma stanu, w którym odmawia. So `errorCodes` stays empty
+ *   (`kodyBledow: n/d`). The summary is the record's `podsumowanie`, verbatim.
  * - `run_command` — cell `commands:dispatch`: runs one command of the granted
  *   set in the project directory, with the time limit, the cut output and the
  *   kill of the process tree on interruption (M68 `0gigzc06`); effect `file`
@@ -4457,6 +4490,14 @@ function registerCodeWriteOperations(): void {
  *   `reachable-error-code` (M43 `2pqs0xky`) no code is reachable. A thread
  *   without a unit pin is excluded from the operation by the context-type
  *   rows' `except`, not by a refusal code.
+ *   2.2.18 (record `get-dependencies`, `zachowanie`): without the pin of a
+ *   brief unit's instance the operation has no unit whose dependencies it
+ *   could give, so the values whose cell admits it but which do not work on a
+ *   brief unit exclude it with `except`. Operacja nie ma stanu, w którym
+ *   odmawia: brak przypięcia zdejmuje narzędzie z tury, zamiast dawać odmowę.
+ *   So `errorCodes` stays empty (`kodyBledow: n/d`) — no code carries a
+ *   refusal for a missing pin. The summary is the record's `podsumowanie`,
+ *   verbatim.
  * All `project` scope, `direct` mediation, rendered in `internal` alone by
  * `implementation-tools` (the pin of a `brief_implementation` node);
  * `cli`, `mcp` and `rest` are `n/a` with the records' reasons, verbatim.

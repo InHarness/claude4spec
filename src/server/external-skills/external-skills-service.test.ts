@@ -1030,12 +1030,12 @@ describe('c4s-refactor: Path 2 in the codebase project, `both` via Path 1 only (
     expect(withCodebase).not.toContain('against the current state');
     expect(withCodebase).not.toContain('release_diff');
     expect(withCodebase).not.toContain('no releases at\n  all');
-    // reads and `ask` stay in the specification
+    // reads and `create-plan` stay in the specification
     for (const line of withCodebase.split('\n')) {
-      if (/^c4s (catalog|list-tags|list-entities|single_element|resolve|ask) /.test(line)) expect(line, line).toContain(spec);
+      if (/^c4s (catalog|list-tags|list-entities|single_element|resolve|create-plan) /.test(line)) expect(line, line).toContain(spec);
     }
     expect(withCodebase).toContain(`(\`${code}\`) for\n\`c4s list-briefs\` and \`c4s create-brief\``);
-    expect(withCodebase).toMatch(/^description: [^\n]*a brief in the code project via `c4s create-brief`/m);
+    expect(withCodebase).toMatch(/^description: [^\n]*a code change to a brief in the code project/m);
     expect(withCodebase).toContain(staleAddressBlock(ctx));
   });
 
@@ -1043,7 +1043,7 @@ describe('c4s-refactor: Path 2 in the codebase project, `both` via Path 1 only (
     for (const out of [withCodebase, without]) {
       expect(out).toContain('This includes a divergence where spec and code are each partly wrong: run\n  **Path 1 only**, for the spec side, and do not route the code side now.');
       expect(out).toContain('from the release that carries the spec change\n  ("Generate brief" in the code project)');
-      expect(out).toMatch(/- for each \*\*spec-fix\*\*: the `threadId` of the plan \(Path 1\); when the code is\n  wrong too, a note that/);
+      expect(out).toMatch(/- for each \*\*spec-fix\*\*: the `planPath` printed by `c4s create-plan` \(Path 1\);\n  when the code is wrong too, a note that/);
       expect(out).not.toContain('run both paths');
       expect(out).not.toContain('Path 2 for the code side');
     }
@@ -1108,6 +1108,32 @@ describe('c4s-refactor: Path 2 in the codebase project, `both` via Path 1 only (
       expect(without).not.toContain('list-briefs');
       expect(without).not.toContain('Step 0');
     });
+  });
+
+  it('[ac:ac-c4s-refactor-path-1-spec-fix-routuje] Path 1 saves the plan the skill writes with `c4s create-plan` in the specification project, the report gives its `planPath`, and `c4s ask` is no route for a spec-fix', () => {
+    for (const out of [withCodebase, without]) {
+      const path1 = out.slice(out.indexOf('### 5. Path 1 — spec → plan (`c4s create-plan`)'), out.indexOf('### 6.'));
+      expect(path1.length).toBeGreaterThan(0);
+      const createPlan = out.split('\n').filter((l) => l.startsWith('c4s create-plan'));
+      expect(createPlan).toEqual([`c4s create-plan --title "Spec drift: <topic>" --body-file /tmp/spec-drift-<topic>.md ${spec}`]);
+      expect(createPlan[0]).not.toContain(LEAK_CODEBASE);
+      expect(path1).toContain('**you write the plan**');
+      expect(path1).toContain('it starts no turn and changes no page or\nentity');
+      expect(path1).toContain('The command prints `planPath`. **Record it.**');
+      expect(path1).toContain('this skill does **not** apply it');
+      // `c4s ask` is no route: no command line, no `--thread` continuation, no threadId
+      expect(out.split('\n').some((l) => /^\s*c4s ask\b/.test(l))).toBe(false);
+      expect(out).not.toContain('--thread');
+      expect(out).not.toContain('threadId');
+      expect(out).not.toMatch(/^description: [^\n]*c4s ask/m);
+      expect(out).toMatch(/^description: [^\n]*a spec update to a plan in the spec project/m);
+      const report = out.slice(out.indexOf('Report + STOP'));
+      expect(report).toContain('the `planPath` printed by `c4s create-plan` (Path 1)');
+      expect(out).toContain('- **Path 1 writes a plan, nothing else.**');
+    }
+    expect(withCodebase).toContain('(a\nplan it writes itself in the spec project, or a brief it writes itself in this\ncode project)');
+    expect(withCodebase).toContain(`for reading the spec, \`c4s create-plan\`, \`c4s release-list\``);
+    expect(withCodebase).toContain(`every spec read, \`c4s create-plan\`, \`c4s release-list\` and \`c4s release-diff\``);
   });
 
   it('[section:8tvwx2ry] without `codebase` the text has no Path 2 and no `c4s create-brief`, whatever the source project\'s capabilities', () => {

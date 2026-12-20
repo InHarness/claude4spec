@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { foreignThreadHref, isCurrentProject, projectFetch } from './projectRoutes.js';
+import { enterThread } from './threadEntry.js';
 
 /**
  * 2.1.193 (M53 `wraq0g4h`, `d9gykwf8`): the delegator of a delegated thread —
@@ -34,18 +35,20 @@ async function fetchCallerTitle(address: DelegationAddress): Promise<string | nu
 }
 
 /**
- * "Delegated from: <thread>". With `onOpenThread` the caller is a link: in this
- * project it opens the caller's thread in the overlay, in another one a new tab
- * under that project's prefix. A caller that is gone reads "deleted thread"
- * instead of a link.
+ * "Delegated from: <thread>". With `linked` the caller is a link that opens the
+ * caller's thread by the rule „Wejście do wątku” (M53 `wpls9upl`, `enterThread`):
+ * the tab decides — its own chat panel when it shows the caller's project with
+ * one, a new tab at `/p/<P>/?thread=<W>` otherwise. The link keeps that address
+ * as its `href`, so a middle click or a modified click opens it in a new tab
+ * natively. A caller that is gone reads "deleted thread" instead of a link.
  */
 export function DelegatedByLabel({
   marker,
-  onOpenThread,
+  linked = false,
   className,
 }: {
   marker: string;
-  onOpenThread?: (threadId: string) => void;
+  linked?: boolean;
   className?: string;
 }) {
   const address = parseDelegationMarker(marker);
@@ -65,20 +68,8 @@ export function DelegatedByLabel({
   return (
     <span data-delegated-by={marker} className={className} title={`Delegated from: ${label}`} style={style}>
       Delegated from:{' '}
-      {deleted || !onOpenThread ? (
+      {deleted || !linked ? (
         <span data-delegated-by-deleted={deleted ? '' : undefined}>{label}</span>
-      ) : local ? (
-        <button
-          type="button"
-          className="underline"
-          style={style}
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenThread(address.threadId);
-          }}
-        >
-          {label}
-        </button>
       ) : (
         <a
           href={foreignThreadHref(address.project, address.threadId)}
@@ -86,7 +77,13 @@ export function DelegatedByLabel({
           rel="noopener noreferrer"
           className="underline"
           style={style}
-          onClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            // A modified click keeps the browser's own handling of the href.
+            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            enterThread(address.project, address.threadId);
+          }}
         >
           {label}
         </a>

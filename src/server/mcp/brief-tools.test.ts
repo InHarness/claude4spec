@@ -254,11 +254,12 @@ describe('get_brief — the read window (0.2.40)', () => {
     });
   });
 
-  it('[ac:ac-rodzina-odczytu-artefaktu-wspolna-tak] a range past the end of the file refuses with INVALID_ARGUMENT stating the size', async () => {
+  it('[ac:ac-range-poza-zakresem-pliku-artefaktu-z] a range past the end of the file refuses with INVALID_ARGUMENT stating the size', async () => {
     const { isError, body } = await get({ path: 'b.md', range: { start: 900, end: 999 } });
     expect(isError).toBe(true);
     expect(body.code).toBe('INVALID_ARGUMENT');
-    expect(body.error).toContain('8 lines');
+    expect(FILE.split('\n')).toHaveLength(8);
+    expect(body.error).toContain('has 8 lines');
   });
 
   it('omitting range reads the whole brief body, after the frontmatter', async () => {

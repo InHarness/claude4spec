@@ -74,7 +74,7 @@ function refusal(fn: () => unknown): ProjectTypeRegistryError {
 }
 
 describe('M57 L20 — the host project-type registry (2.1.77)', () => {
-  it('holds the entries of M58, M61, M59, M60, M69 ascending by position with their identity and capability sets (2.1.86, 2.1.89, 2.1.150)', () => {
+  it('holds the entries of M58, M61, M59, M60, M69, M76 ascending by position with their identity and capability sets (2.1.86, 2.1.89, 2.1.150)', () => {
     const reg = hostProjectTypeRegistry();
     expect(reg.list().map((e) => [e.slug, e.name, e.description, e.icon, e.railLabel, e.capabilities])).toEqual([
       [
@@ -124,8 +124,25 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Workflows',
         caps(['workflow'], [], COMMON_OTHERS),
       ],
+      [
+        'agent',
+        'Agent',
+        'Orchestrate the projects you connect to it: its agent reads them and dispatches turns and workflow runs to them.',
+        'Bot',
+        'Agents',
+        // 2.2.18 (M76 `1ktdyl10`): its own modes towards others.
+        caps(['pages', 'entities', 'plans'], [], {
+          'pages:read': 'pick',
+          'entities:read': 'pick',
+          'threads:dispatch': 'pick',
+          'workflow-runs:dispatch': 'pick',
+          'skills:read': 'pick',
+          'consultations:dispatch': 'open',
+          'workflow:dispatch': 'open',
+        }),
+      ],
     ]);
-    expect(reg.list().map((e) => e.position)).toEqual([10, 20, 30, 40, 50]);
+    expect(reg.list().map((e) => e.position)).toEqual([10, 20, 30, 40, 50, 60]);
     // The config default names a registered type.
     expect(reg.has(DEFAULT_PROJECT_TYPE)).toBe(true);
     expect(reg.get('spec')!.onboarding).toBeNull();
@@ -234,7 +251,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     const forward = buildProjectTypeRegistry(HOST_PROJECT_TYPE_ENTRIES, deps());
     const reversed = buildProjectTypeRegistry([...HOST_PROJECT_TYPE_ENTRIES].reverse(), deps());
     expect(reversed.cards()).toEqual(forward.cards());
-    expect(forward.cards().map((c) => c.slug)).toEqual(['spec', 'codebase', 'skill', 'writing-style', 'workflow']);
+    expect(forward.cards().map((c) => c.slug)).toEqual(['spec', 'codebase', 'skill', 'writing-style', 'workflow', 'agent']);
     const custom = buildProjectTypeRegistry(
       [entry({ slug: 'c', position: 30 }), entry({ slug: 'a', position: 10 }), entry({ slug: 'b', position: 15 })],
       deps(),
@@ -252,6 +269,50 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
 describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
   it('accepts the host entries', () => {
     expect(() => buildProjectTypeRegistry(HOST_PROJECT_TYPE_ENTRIES, deps())).not.toThrow();
+  });
+
+  it('the host entries, `agent` among them, pass every start rule — no subject in every type, no `open` on a cell covering write', () => {
+    expect(HOST_PROJECT_TYPE_ENTRIES.map((e) => e.slug)).toContain('agent');
+    const vocabulary = hostCapabilityRegistry();
+    for (const e of HOST_PROJECT_TYPE_ENTRIES) {
+      expect(() => buildProjectTypeRegistry([e], deps()), e.slug).not.toThrow();
+      for (const s of e.capabilities.subjects) expect(vocabulary.subjects.get(s)?.inEveryType, `${e.slug}/${s}`).toBe(false);
+      for (const [cell, mode] of Object.entries(e.capabilities.others)) {
+        const action = cell.split(':')[1];
+        if (action === 'write' || action === '*') expect(mode, `${e.slug}/${cell}`).not.toBe('open');
+      }
+    }
+  });
+
+  it('[ac:ac-wpis-typu-projektu-wymieniajacy-przed] a type entry naming a subject in every type stops the start with PROJECT_TYPE_REGISTRY_INVALID, naming the entry', () => {
+    const everyType = hostCapabilityRegistry().subjects.inEveryType();
+    expect(everyType).toEqual(expect.arrayContaining(['threads', 'releases', 'projects', 'host']));
+    for (const s of everyType) {
+      const err = refusal(() => buildProjectTypeRegistry([entry({ capabilities: caps([s]) })], deps()));
+      expect(err.declaration, s).toBe('x-type');
+      expect(err.message, s).toMatch(/^PROJECT_TYPE_REGISTRY_INVALID: x-type/);
+    }
+    // Also next to the type's own subjects.
+    expect(
+      refusal(() => buildProjectTypeRegistry([entry({ capabilities: caps(['pages', 'threads']) })], deps())).message,
+    ).toContain('every type has');
+  });
+
+  it('[ac:ac-wpis-typu-projektu-z-komorka-capabili] a type entry whose `capabilities.others` cell has the action write and the mode open stops the start with PROJECT_TYPE_REGISTRY_INVALID — also through `*:write`, `subject:*` and `*:*`', () => {
+    for (const cell of ['patches:write', 'pages:write', '*:write', 'pages:*', '*:*']) {
+      const err = refusal(() =>
+        buildProjectTypeRegistry([entry({ capabilities: caps([], [], { [cell]: 'open' }) })], deps()),
+      );
+      expect(err.declaration, cell).toBe('x-type');
+      expect(err.message, cell).toContain('at most pick');
+    }
+    // `pick` and `none` on write are accepted; `open` on read is accepted.
+    expect(() =>
+      buildProjectTypeRegistry(
+        [entry({ capabilities: caps([], [], { 'patches:write': 'pick', '*:write': 'none', 'pages:read': 'open' }) })],
+        deps(),
+      ),
+    ).not.toThrow();
   });
 
   it('refuses a non-kebab slug', () => {

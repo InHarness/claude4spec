@@ -280,7 +280,7 @@ describe('project-addressing — the admissibility step and the read executor (M
     expect(cache.peekStates().size).toBe(0);
   });
 
-  it('2.2.8: with the host registry every shipped type has the read cells toward others in mode none — a read of another project is ACCESS_DENIED at level 1', async () => {
+  it('2.2.8: with the host registry a type whose read cells toward others are none (spec) is refused at level 1; with the cells open, spec B is read', async () => {
     const registry = hostProjectTypeRegistry();
     const ws = [record('A', 'spec'), record('B', 'spec')];
     const { cache } = cacheWith({});
@@ -294,6 +294,7 @@ describe('project-addressing — the admissibility step and the read executor (M
       capabilitiesOfCopy: (copy: string | undefined) => registry.capabilitiesOfCopy(copy),
       withReleasedContext: (id, call) => cache.withReleasedContext(id, call),
     };
+    expect(registry.get('spec')?.capabilities.others['pages:read'] ?? 'none').toBe('none');
     const reader = createCrossProjectReader(deps);
     expect(reader.enabled).toBe(false);
     expect((await accessRefusal(reader.read('B', 'pages', readId))).details.level).toBe(1);
@@ -302,6 +303,64 @@ describe('project-addressing — the admissibility step and the read executor (M
     expect(open.enabled).toBe(true);
     expect(await open.read('B', 'pages', readId)).toBe('foreign:B');
     expect(await open.read('B', 'entities', readId)).toBe('foreign:B');
+  });
+
+  it('[section:bblc0pf2] [section:v11xnvt3] [section:3wkpfj2n] 2.2.18: an Agent project (host registry, read cells `pick`) walks the real order ACCESS_DENIED → PROJECT_NOT_IN_WORKSPACE → PROJECT_NOT_READY', async () => {
+    const registry = hostProjectTypeRegistry();
+    const agentOthers = registry.get('agent')!.capabilities.others;
+    expect(agentOthers['pages:read']).toBe('pick');
+    expect(agentOthers['entities:read']).toBe('pick');
+    const ws = [record('A', 'agent'), record('B', 'spec'), record('C', 'spec')];
+    const { cache, activated } = cacheWith({ B: 'needs-activation' });
+    cache.start(ws.slice(1));
+    for (let i = 0; i < 10; i += 1) await flush();
+    const states = cache.peekStates();
+    expect(states.get('B')).toBe('needs-activation');
+    expect(states.get('C')).toBe('ready');
+    let access: AccessConfig | undefined;
+    const reader = createCrossProjectReader({
+      currentProjectId: 'A',
+      currentCapabilities: registry.capabilitiesOfCopy('agent')!,
+      currentOthers: agentOthers,
+      readAccess: () => access,
+      workspaceProjects: () => ws,
+      capabilitiesOfCopy: (copy: string | undefined) => registry.capabilitiesOfCopy(copy),
+      withReleasedContext: (id, call) => cache.withReleasedContext(id, call),
+    });
+    // level 1 passes for the Agent type, so the reader is enabled
+    expect(reader.enabled).toBe(true);
+    const call = vi.fn(readId);
+
+    // 1. ACCESS_DENIED first: an empty relation refuses at level 2 — an id outside the
+    //    workspace and a project that is not ready alike, before steps 2 and 3
+    for (const [target, subject] of [['ghost', 'pages'], ['B', 'pages'], ['C', 'entities']] as const) {
+      const denied = await accessRefusal(reader.read(target, subject, call));
+      expect(denied.details, target).toMatchObject({ level: 2, cell: `${subject}:read`, target });
+    }
+    expect(call).not.toHaveBeenCalled();
+    expect(cache.peekStates()).toEqual(states);
+
+    // 2. connected: an id outside the workspace is PROJECT_NOT_IN_WORKSPACE, nothing released
+    access = {
+      ghost: { allow: ['pages:read', 'entities:read'] },
+      B: { allow: ['pages:read', 'entities:read'] },
+      C: { allow: ['pages:read', 'entities:read'] },
+    };
+    const outside = await refusal(reader.read('ghost', 'pages', call));
+    expect(outside.code).toBe('PROJECT_NOT_IN_WORKSPACE');
+    expect(call).not.toHaveBeenCalled();
+
+    // 3. connected and in the workspace: the release decides — PROJECT_NOT_READY with its state
+    const notReady = await refusal(reader.read('B', 'entities', call));
+    expect(notReady.code).toBe('PROJECT_NOT_READY');
+    expect(notReady.extra?.state).toBe('needs-activation');
+    expect(call).not.toHaveBeenCalled();
+
+    // …and a ready, connected project is read in its own context
+    expect(await reader.read('C', 'entities', call)).toBe('foreign:C');
+    await flush();
+    expect(activated).toEqual([]);
+    expect(cache.peekStates()).toEqual(states);
   });
 });
 

@@ -150,9 +150,13 @@ function configResponse(
   // registry order — the options of the `Context types` multiselect. Derived, never a file key.
   // 2.1.88 (M53 `64xb1u7b`): the same rows, in the two columns the chat shell
   // branches on (`Wątek`, `Powłoka`) — the client keeps no per-value table.
+  // 2.2.18 (M76 `k2coadcb`): the modes of the type's cells toward other projects —
+  // the client shows a card writing an `access` package only when the type has
+  // `pick` for every cell of it (`#connected-projects`). Derived, never a file key.
   return {
     ...body,
     capabilities: [...capabilities].sort(),
+    others: accessOthersOf(c.projectType).others ?? {},
     contextTypes: contextTypesFor(capabilities),
     contextTypeRows: contextTypeShellRowsFor(capabilities),
   };

@@ -28,6 +28,7 @@ import { resetLoopLocksForTests } from '../workflows/run-state.js';
 import type { WorkflowStartProject } from '../workflows/start.js';
 import { workflowDescriptionSource } from '../workflows/workflow-candidates.js';
 import PATCH_APPLICATION_TEMPLATE_FILE from '../patch-application/patch-application.json' with { type: 'json' };
+import BRIEF_IMPLEMENTATION_QUICK_TEMPLATE_FILE from '../implementations/brief-implementation-quick.json' with { type: 'json' };
 import {
   buildWorkflowTemplateCatalog,
   EMPTY_WORKFLOW_DESCRIPTION,
@@ -52,9 +53,9 @@ const PLAN_TEMPLATE = `{
 `;
 
 const SOURCES: WorkflowTemplateSource[] = [
-  { template: 'plan-execution', content: PLAN_TEMPLATE },
-  { template: 'broken', content: '{ "$schema": "c4s-workflow/1" }' },
-  { template: 'not-json', content: '{ nope' },
+  { template: 'plan-execution', name: 'Plan execution', content: PLAN_TEMPLATE },
+  { template: 'broken', name: 'Broken', content: '{ "$schema": "c4s-workflow/1" }' },
+  { template: 'not-json', name: 'Not JSON', content: '{ nope' },
 ];
 
 let cwd: string;
@@ -82,34 +83,45 @@ describe('the template catalog (M66 lp42hwva)', () => {
   it('[entity:list-workflow-templates] keeps only the templates passing the schema and the static rules, in slug order, each with its description and input kind', () => {
     const warnings: string[] = [];
     const catalog = buildWorkflowTemplateCatalog(
-      [...SOURCES, { template: 'a-flow', content: PLAN_TEMPLATE.replace('plans', 'briefs') }, { template: 'empty', content: PLAN_TEMPLATE }],
+      [
+        ...SOURCES,
+        { template: 'a-flow', name: 'A flow', content: PLAN_TEMPLATE.replace('plans', 'briefs') },
+        { template: 'empty', name: 'Empty', content: PLAN_TEMPLATE },
+      ],
       (m) => warnings.push(m),
     );
     expect(listWorkflowTemplates(catalog).data).toEqual([
-      { template: 'a-flow', description: 'Execute an approved plan stage by stage.', inputKind: 'briefs' },
-      { template: 'plan-execution', description: 'Execute an approved plan stage by stage.', inputKind: 'plans' },
+      { template: 'a-flow', name: 'A flow', description: 'Execute an approved plan stage by stage.', inputKind: 'briefs' },
+      { template: 'plan-execution', name: 'Plan execution', description: 'Execute an approved plan stage by stage.', inputKind: 'plans' },
     ]);
     expect(warnings).toHaveLength(3);
   });
 
-  it('[entity:get-api-workflow-templates] GET /api/workflow-templates answers { data } and an empty catalog is an empty list', async () => {
+  it('[entity:get-api-workflow-templates] [ac:ac-lista-szablonow-niesie-nazwe-szablonu] GET /api/workflow-templates answers { data }, each row carrying the template name, and an empty catalog is an empty list', async () => {
     const ok = await request(app()).get('/api/workflow-templates');
     expect(ok.status).toBe(200);
     expect(ok.body).toEqual({
-      data: [{ template: 'plan-execution', description: 'Execute an approved plan stage by stage.', inputKind: 'plans' }],
+      data: [{ template: 'plan-execution', name: 'Plan execution', description: 'Execute an approved plan stage by stage.', inputKind: 'plans' }],
     });
     const none = express().use('/t', workflowTemplatesRouter(workflowTemplates(cwd, ROOT, buildWorkflowTemplateCatalog([]))));
     expect((await request(none).get('/t')).body).toEqual({ data: [] });
   });
 
-  it('[section:zz8f1kjj] [section:bvz0j1vx] [section:p0mu1od9] the host package brings the templates brief-implementation (M65), patch-application (M75) and plan-execution (M63), all entering the catalog', () => {
+  it('[section:zz8f1kjj] [section:bvxnzz2u] [section:bvz0j1vx] [section:p0mu1od9] the host package brings the templates brief-implementation and brief-implementation-quick (M65), patch-application (M75) and plan-execution (M63), all entering the catalog', () => {
     const warnings: string[] = [];
     const catalog = buildWorkflowTemplateCatalog(WORKFLOW_TEMPLATE_SOURCES, (m) => warnings.push(m));
     expect(warnings).toEqual([]);
     expect(catalog.list().map((t) => [t.template, t.inputKind])).toEqual([
       ['brief-implementation', 'briefs'],
+      ['brief-implementation-quick', 'briefs'],
       ['patch-application', 'patches'],
       ['plan-execution', 'plans'],
+    ]);
+    expect(listWorkflowTemplates(catalog).data.map((r) => [r.template, r.name])).toEqual([
+      ['brief-implementation', 'Brief implementation — thorough'],
+      ['brief-implementation-quick', 'Brief implementation — quick'],
+      ['patch-application', 'Patch application'],
+      ['plan-execution', 'Plan execution'],
     ]);
     const patch = JSON.parse(catalog.get('patch-application')!.content);
     expect(patch).toEqual(PATCH_APPLICATION_TEMPLATE_FILE);
@@ -136,6 +148,67 @@ describe('the template catalog (M66 lp42hwva)', () => {
     expect(plan.nodes.reviewOn).toEqual({ type: 'branch', predicate: { path: 'settings.review', equals: true } });
   });
 
+  it('[ac:ac-lista-szablonow-niesie-nazwe-szablonu] every row of the list carries exactly template, name, description and inputKind', () => {
+    const catalog = buildWorkflowTemplateCatalog(WORKFLOW_TEMPLATE_SOURCES, () => undefined);
+    const rows = listWorkflowTemplates(catalog).data;
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(Object.keys(row).sort()).toEqual(['description', 'inputKind', 'name', 'template']);
+      expect(typeof row.name).toBe('string');
+      expect(row.name.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('[ac:ac-szablon-brief-implementation-jest-w-k] the template brief-implementation is in the process catalog under the name "Brief implementation — thorough", with no warning', () => {
+    const warnings: string[] = [];
+    const catalog = buildWorkflowTemplateCatalog(WORKFLOW_TEMPLATE_SOURCES, (m) => warnings.push(m));
+    expect(warnings.filter((w) => w.includes('brief-implementation'))).toEqual([]);
+    expect(catalog.get('brief-implementation')).toBeDefined();
+    const row = listWorkflowTemplates(catalog).data.find((r) => r.template === 'brief-implementation');
+    expect(row?.name).toBe('Brief implementation — thorough');
+    expect(row?.inputKind).toBe('briefs');
+  });
+
+  it('[ac:ac-szablon-brief-implementation-quick-je] [section:bvxnzz2u] the template brief-implementation-quick is in the process catalog under the name "Brief implementation — quick", with no warning, its prompts inlined', () => {
+    const warnings: string[] = [];
+    const catalog = buildWorkflowTemplateCatalog(WORKFLOW_TEMPLATE_SOURCES, (m) => warnings.push(m));
+    expect(warnings).toEqual([]);
+    const template = catalog.get('brief-implementation-quick');
+    expect(template).toBeDefined();
+    const row = listWorkflowTemplates(catalog).data.find((r) => r.template === 'brief-implementation-quick');
+    expect(row?.name).toBe('Brief implementation — quick');
+    expect(row?.inputKind).toBe('briefs');
+    expect(template!.content).not.toContain('@prompt:');
+    const quick = JSON.parse(template!.content);
+    expect(quick).toEqual(BRIEF_IMPLEMENTATION_QUICK_TEMPLATE_FILE);
+    expect(quick).not.toHaveProperty('name');
+    expect(quick.settings).toEqual({
+      maxRounds: { type: 'integer', default: 3, minimum: 1, maximum: 10 },
+      auditRounds: { type: 'integer', default: 2, minimum: 0, maximum: 5 },
+    });
+    // The audit and close nodes share their prompts with brief-implementation (M65 l14rt3hc).
+    const brief = JSON.parse(catalog.get('brief-implementation')!.content);
+    expect(quick.nodes.audit.body.nodes.remedy.prompt).toBe(brief.nodes.audit.body.nodes.remedy.prompt);
+    expect(quick.nodes.audit.body.nodes.auditor.prompt).toBe(brief.nodes.audit.body.nodes.auditor.prompt);
+    expect(quick.nodes.followUp.prompt).toBe(brief.nodes.followUp.prompt);
+  });
+
+  it('[ac:ac-szablon-patch-application-jest-w-kata] [section:p0mu1od9] the template patch-application is in the process catalog under the name "Patch application", with no warning and the description of the snippet', () => {
+    const warnings: string[] = [];
+    const catalog = buildWorkflowTemplateCatalog(WORKFLOW_TEMPLATE_SOURCES, (m) => warnings.push(m));
+    expect(warnings.filter((w) => w.includes('patch-application'))).toEqual([]);
+    expect(catalog.get('patch-application')).toBeDefined();
+    const row = listWorkflowTemplates(catalog).data.find((r) => r.template === 'patch-application');
+    expect(row).toEqual({
+      template: 'patch-application',
+      name: 'Patch application',
+      description:
+        'Applies one patch to the specification, verifies the change in fix rounds, marks the patch applied and leaves the resolution in the report.',
+      inputKind: 'patches',
+    });
+    expect(PATCH_APPLICATION_TEMPLATE_FILE.description).toBe(row?.description);
+  });
+
   it('both operations are catalog rows rendered on rest alone', () => {
     registerCoreOperations();
     const list = CATALOG.require('list_workflow_templates');
@@ -147,7 +220,146 @@ describe('the template catalog (M66 lp42hwva)', () => {
   });
 });
 
+describe('the catalog entries and their rejection rules (2.2.18, M66 lp42hwva)', () => {
+  const BRIEF_TEMPLATE = PLAN_TEMPLATE.replace('plans', 'briefs').replace('Execute an approved plan stage by stage.', 'Implement a brief unit by unit.');
+
+  function build(sources: WorkflowTemplateSource[]) {
+    const warnings: string[] = [];
+    const catalog = buildWorkflowTemplateCatalog(sources, (m) => warnings.push(m));
+    return { catalog, warnings, rows: listWorkflowTemplates(catalog).data };
+  }
+
+  it('[ac:ac-dwa-szablony-wniesione-przez-jeden-mo] two templates one workflow module contributes are two entries of the catalog', () => {
+    // One module contributing a thorough and a quick variant: two list entries.
+    const { rows, warnings } = build([
+      { template: 'brief-flow', name: 'Brief flow — thorough', content: BRIEF_TEMPLATE },
+      { template: 'brief-flow-quick', name: 'Brief flow — quick', content: BRIEF_TEMPLATE },
+    ]);
+    expect(warnings).toEqual([]);
+    expect(rows).toEqual([
+      { template: 'brief-flow', name: 'Brief flow — thorough', description: 'Implement a brief unit by unit.', inputKind: 'briefs' },
+      { template: 'brief-flow-quick', name: 'Brief flow — quick', description: 'Implement a brief unit by unit.', inputKind: 'briefs' },
+    ]);
+  });
+
+  it('[ac:ac-szablon-z-pustym-description-nie-wcho] a template whose description is empty does not enter the catalog', () => {
+    const empty = PLAN_TEMPLATE.replace('"Execute an approved plan stage by stage."', '""');
+    expect(JSON.parse(empty).description).toBe('');
+    const { catalog, rows, warnings } = build([
+      { template: 'blank', name: 'Blank', content: empty },
+      { template: 'plan-execution', name: 'Plan execution', content: PLAN_TEMPLATE },
+    ]);
+    expect(catalog.get('blank')).toBeUndefined();
+    expect(rows.map((r) => r.template)).toEqual(['plan-execution']);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('blank');
+    expect(warnings[0]).toContain('description');
+  });
+
+  it('[ac:ac-wpis-listy-katalogu-bez-nazwy-nie-wch] an entry with an empty or missing name does not enter the catalog', () => {
+    const { catalog, rows, warnings } = build([
+      { template: 'no-name', name: '', content: PLAN_TEMPLATE },
+      { template: 'blank-name', name: '   ', content: PLAN_TEMPLATE },
+      { template: 'missing-name', content: PLAN_TEMPLATE } as unknown as WorkflowTemplateSource,
+      { template: 'named', name: 'Named', content: PLAN_TEMPLATE },
+    ]);
+    for (const slug of ['no-name', 'blank-name', 'missing-name']) expect(catalog.get(slug)).toBeUndefined();
+    expect(rows.map((r) => r.template)).toEqual(['named']);
+    expect(warnings).toHaveLength(3);
+  });
+
+  it('[ac:ac-wpis-listy-katalogu-ktorego-nazwa-pow] an entry whose name repeats an earlier entry does not enter the catalog; the earlier one stays', () => {
+    const { catalog, rows, warnings } = build([
+      { template: 'first', name: 'Same name', content: PLAN_TEMPLATE },
+      { template: 'second', name: 'Same name', content: BRIEF_TEMPLATE },
+    ]);
+    expect(catalog.get('second')).toBeUndefined();
+    expect(rows).toEqual([{ template: 'first', name: 'Same name', description: 'Execute an approved plan stage by stage.', inputKind: 'plans' }]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('second');
+  });
+
+  it('[ac:ac-wpis-listy-katalogu-ktorego-slug-powt] an entry whose slug repeats an earlier entry does not enter the catalog; the earlier one stays', () => {
+    const { catalog, rows, warnings } = build([
+      { template: 'flow', name: 'Earlier', content: PLAN_TEMPLATE },
+      { template: 'flow', name: 'Later', content: BRIEF_TEMPLATE },
+    ]);
+    expect(rows).toEqual([{ template: 'flow', name: 'Earlier', description: 'Execute an approved plan stage by stage.', inputKind: 'plans' }]);
+    expect(catalog.get('flow')!.content).toBe(PLAN_TEMPLATE);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('flow');
+  });
+
+  it('[ac:ac-odrzucenie-wpisu-katalogu-zapisuje-w] each rejection writes one warning naming the entry slug and the reason', () => {
+    const { warnings } = build([
+      { template: 'kept', name: 'Kept', content: PLAN_TEMPLATE },
+      { template: 'nameless', name: '', content: PLAN_TEMPLATE },
+      { template: 'twin-name', name: 'Kept', content: PLAN_TEMPLATE },
+      { template: 'kept', name: 'Other', content: PLAN_TEMPLATE },
+      { template: 'bad-file', name: 'Bad file', content: '{ "$schema": "c4s-workflow/1" }' },
+    ]);
+    expect(warnings).toHaveLength(4);
+    const [nameless, twinName, twinSlug, badFile] = warnings as [string, string, string, string];
+    expect(nameless).toContain('nameless');
+    expect(nameless).toContain('no name');
+    expect(twinName).toContain('twin-name');
+    expect(twinName).toContain('repeats the name');
+    expect(twinSlug).toContain('kept');
+    expect(twinSlug).toContain('repeats the slug');
+    expect(badFile).toContain('bad-file');
+    expect(badFile).toMatch(/description|required|missing/);
+  });
+
+  it('[ac:ac-odrzucenie-wpisu-katalogu-nie-zatrzym] rejected entries do not stop the build: it ends without an exception with the catalog of the remaining entries', () => {
+    const sources = [
+      null,
+      { template: 42, name: 'Odd slug', content: PLAN_TEMPLATE },
+      { template: 'no-content', name: 'No content' },
+      { template: 'not-json', name: 'Not JSON', content: '{ nope' },
+      { template: 'plan-execution', name: 'Plan execution', content: PLAN_TEMPLATE },
+      { template: 'nameless', name: '', content: PLAN_TEMPLATE },
+      { template: 'a-flow', name: 'A flow', content: BRIEF_TEMPLATE },
+    ] as unknown as WorkflowTemplateSource[];
+    expect(() => build(sources)).not.toThrow();
+    const result = build(sources);
+    expect(result.rows.map((r) => [r.template, r.name])).toEqual([
+      ['a-flow', 'A flow'],
+      ['plan-execution', 'Plan execution'],
+    ]);
+    expect(result.warnings).toHaveLength(5);
+    // A throwing logger does not stop the build either.
+    expect(() =>
+      buildWorkflowTemplateCatalog(sources, () => {
+        throw new Error('log down');
+      }),
+    ).not.toThrow();
+  });
+});
+
 describe('POST /api/workflow-templates/import (M69)', () => {
+  it('[section:lp42hwva] the import copies the template file alone, byte for byte: the entry name does not enter the written description', async () => {
+    const res = await request(app()).post('/api/workflow-templates/import').send({ template: 'plan-execution' });
+    expect(res.status).toBe(201);
+    const written = fs.readFileSync(file(), 'utf8');
+    expect(written).toBe(PLAN_TEMPLATE);
+    expect(JSON.parse(written)).not.toHaveProperty('name');
+    expect(written).not.toContain('Plan execution');
+
+    // The same holds for every template of the host package.
+    const catalog = buildWorkflowTemplateCatalog(WORKFLOW_TEMPLATE_SOURCES, () => undefined);
+    for (const source of WORKFLOW_TEMPLATE_SOURCES) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-wft-host-'));
+      try {
+        await workflowTemplates(dir, ROOT, catalog).import(source.template);
+        const text = fs.readFileSync(path.join(dir, ROOT.dir, 'workflow.json'), 'utf8');
+        expect(text).toBe(source.content);
+        expect(JSON.parse(text)).not.toHaveProperty('name');
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
   it('[ac:ac-import-szablonu-zapisuje-jego-tresc-j] writes workflow.json with exactly the template content and answers 201 with its hash', async () => {
     const res = await request(app()).post('/api/workflow-templates/import').send({ template: 'plan-execution' });
     expect(res.status).toBe(201);

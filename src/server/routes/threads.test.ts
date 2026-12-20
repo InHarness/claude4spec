@@ -825,21 +825,25 @@ describe('unknown context_type is an application error (0.2.87)', () => {
 /**
  * 2.1.9 (M11 `m11askrul`) — the `answer` of an `ask` turn, as the peer's
  * endpoint returns it to every transport (`c4s ask`, `c4s agent --ct ask`, MCP
- * `c4s-tools.ask`). `runAgentTurn` is mocked; the plans root is a stub whose
- * listing changes "during" the turn, exactly as a `create_plan` call would.
+ * `c4s-tools.ask`). `runAgentTurn` is mocked; the plans and briefs roots are
+ * stubs whose listings may change "during" the turn (as another thread's
+ * write would).
+ *
+ * 2.2.18 (M05 `za3t91al`, `qyfa6kyj`, `e16mpnq3`): a consultation is a
+ * read-only question — it leaves no artifact, so the answer gets no `Plan:` /
+ * `Brief:` line and the route lists neither plans nor briefs. The one step left
+ * is the project directory scrubbed (`<cwd>/x` → `x`, `<cwd>` → `.`). The
+ * processing belongs to a CONSULTATION TURN — a turn of a thread founded as a
+ * consultation thread (`chat_thread.consultation`) — not to a value; a turn
+ * outside consultation gets its answer unchanged, whatever its value.
  */
-/**
- * 2.1.88 (M05 `za3t91al`): the processing belongs to a CONSULTATION TURN — a turn
- * of a thread founded as a consultation thread (`chat_thread.consultation`) —
- * not to a value. The fixture thread is one; a turn outside consultation gets
- * its answer unchanged, whatever its value.
- */
-describe('POST /:id/ask — the answer names the plan by its project-relative path (2.1.9)', () => {
+describe('POST /:id/ask — the consultation answer: project directory scrubbed, no artifact lines (2.2.18)', () => {
   let dir: string;
   let thread: ChatThreadMeta;
   let consultation: boolean;
   let plans: Array<{ path: string; hash: string }>;
   let briefs: Array<{ path: string; hash: string }>;
+  let planListings: number;
   let briefListings: number;
 
   beforeEach(() => {
@@ -848,6 +852,7 @@ describe('POST /:id/ask — the answer names the plan by its project-relative pa
     consultation = true;
     plans = [{ path: 'older-plan.md', hash: 'h-old' }];
     briefs = [{ path: 'older-brief.md', hash: 'b-old' }];
+    planListings = 0;
     briefListings = 0;
     runAgentTurnMock.mockClear();
   });
@@ -868,7 +873,10 @@ describe('POST /:id/ask — the answer names the plan by its project-relative pa
       roots: [],
       planService: {
         rootDir: path.join(dir, '.claude4spec', 'plans'),
-        listPlans: () => plans.map((p) => ({ ...p })),
+        listPlans: () => {
+          planListings += 1;
+          return plans.map((p) => ({ ...p }));
+        },
       },
       briefService: {
         rootDir: path.join(dir, '.claude4spec', 'briefs'),
@@ -881,50 +889,69 @@ describe('POST /:id/ask — the answer names the plan by its project-relative pa
     return express().use(express.json()).use('/threads', threadsRouter(deps));
   };
 
-  /** The mocked turn leaves a plan (as `create_plan` would) and answers `answer`. */
-  const turnLeavesPlan = (answer: string) =>
+  /**
+   * The mocked turn answers `answer` while the plans listing changes under it
+   * (another thread of the peer writing a plan) — the consultation must not
+   * report it.
+   */
+  const turnWhilePlansChange = (answer: string) =>
     runAgentTurnMock.mockImplementationOnce(async (_deps, input) => {
       plans.push({ path: 'rename-the-endpoint.md', hash: 'h-new' });
       return { threadId: input.thread.id, answer, messages: [] };
     });
 
-  it('[ac:ac-answer-tury-ask-ktora-zostawila-plan] a turn that left a plan answers with that plan\'s path relative to the peer project', async () => {
-    turnLeavesPlan('I cannot edit the specification, so I left a plan for its author.');
+  it('[ac:ac-tura-ask-z-prosba-o-zmiane-specyfikac] a consultation asking to change the peer specification founds no plan at the peer: no Plan: line, the plans are not even listed', async () => {
+    turnWhilePlansChange('I answer read-only: rename it in pages/api.md, section "Endpoints".');
 
     const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'Please rename the endpoint.' });
 
     expect(res.status).toBe(200);
-    expect(res.body.answer).toContain('I cannot edit the specification, so I left a plan for its author.');
-    expect(res.body.answer).toContain('.claude4spec/plans/rename-the-endpoint.md');
-    // Only the plan THIS turn left — an untouched older plan is not reported.
-    expect(res.body.answer).not.toContain('older-plan.md');
+    expect(res.body.answer).toBe('I answer read-only: rename it in pages/api.md, section "Endpoints".');
+    expect(res.body.answer).not.toContain('Plan: `');
+    expect(res.body.answer).not.toContain('.claude4spec/plans/');
+    // The route takes no plans snapshot — nothing to report, nothing to compare.
+    expect(planListings).toBe(0);
+    expect(briefListings).toBe(0);
   });
 
-  it('[ac:ac-answer-tury-ask-ktora-zostawila-plan] an answer that already names the plan relatively is returned as is — the path is not repeated', async () => {
-    const answer = 'Left a plan: `.claude4spec/plans/rename-the-endpoint.md`.';
-    turnLeavesPlan(answer);
+  it('[ac:ac-tura-ask-z-prosba-o-zmiane-specyfikac] the answer of such a turn still gets the project directory scrubbed (<cwd>/x → x, <cwd> → .)', async () => {
+    turnWhilePlansChange(`The page to change is ${path.join(dir, 'pages', 'api.md')}; the project is ${dir}.`);
 
     const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'Please rename the endpoint.' });
 
-    expect(res.body.answer).toBe(answer);
+    expect(res.status).toBe(200);
+    expect(res.body.answer).toBe('The page to change is pages/api.md; the project is ..');
+    expect(res.body.answer).not.toContain('Plan: `');
   });
 
-  it('[ac:ac-answer-tury-ask-ktora-zostawila-plan] a turn that left no plan gets no plan line', async () => {
-    runAgentTurnMock.mockImplementationOnce(async (_deps, input) => ({
-      threadId: input.thread.id,
-      answer: 'The endpoint returns 404 for an unknown id.',
-      messages: [],
-    }));
+  it('[ac:ac-konsultacja-projektu-typu-codebase-zw] a consultation of a Codebase project answers without a Plan: or Brief: line, also for a code-fix — even when plans and briefs change during the turn', async () => {
+    thread = makeThread({ contextType: 'code_reader' });
+    runAgentTurnMock.mockImplementationOnce(async (_deps, input) => {
+      plans.push({ path: 'from-another-thread.md', hash: 'h-other' });
+      briefs[0] = { path: 'older-brief.md', hash: 'b-old-edited' };
+      briefs.push({ path: 'brief-2026-12-12-fix-404.md', hash: 'b-new' });
+      return {
+        threadId: input.thread.id,
+        answer: `code-fix: the route in ${path.join(dir, 'src', 'routes.ts')} ignores the id.`,
+        messages: [],
+      };
+    });
 
-    const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'What does it return?' });
+    const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'Please write a brief for it.' });
 
-    expect(res.body.answer).toBe('The endpoint returns 404 for an unknown id.');
+    expect(res.status).toBe(200);
+    // Only the project directory is scrubbed — no artifact line is appended.
+    expect(res.body.answer).toBe('code-fix: the route in src/routes.ts ignores the id.');
+    expect(res.body.answer).not.toContain('Plan: `');
+    expect(res.body.answer).not.toContain('Brief: `');
+    expect(planListings).toBe(0);
+    expect(briefListings).toBe(0);
   });
 
   it('[ac:ac-answer-tury-ask-nie-zawiera-sciezki-b] the answer carries the peer project directory neither bare nor as the prefix of an absolute path — under its given and its real spelling', async () => {
     const real = fs.realpathSync(dir);
-    turnLeavesPlan(
-      `I left the plan at ${path.join(dir, '.claude4spec', 'plans', 'rename-the-endpoint.md')}; ` +
+    turnWhilePlansChange(
+      `The config is at ${path.join(dir, '.claude4spec', 'config.json')}; ` +
         `the page is ${path.join(real, 'pages', 'api.md')}. The project lives in ${dir}, also known as ${real}.`,
     );
 
@@ -936,10 +963,10 @@ describe('POST /:id/ask — the answer names the plan by its project-relative pa
     expect(res.body.answer).not.toContain(real);
     // `<cwd>/x` → `x`, bare `<cwd>` → `.`.
     expect(res.body.answer).toBe(
-      'I left the plan at .claude4spec/plans/rename-the-endpoint.md; the page is pages/api.md. ' +
+      'The config is at .claude4spec/config.json; the page is pages/api.md. ' +
         'The project lives in ., also known as ..',
     );
-    // Rewritten in place, so the plan is named once — no appended duplicate line.
+    // The scrub is the only step — nothing is appended.
     expect(res.body.answer).not.toContain('Plan: `');
   });
 
@@ -957,48 +984,6 @@ describe('POST /:id/ask — the answer names the plan by its project-relative pa
     expect(res.body.answer).toBe('See pages/api.md.');
     // What the turn stored (and returns as its messages) stays as the agent wrote it.
     expect(res.body.messages[0].content).toBe(raw);
-  });
-
-  it('[ac:ac-gdy-answer-tury-ask-nie-wymienia-plan] an answer that does not name the plan the turn created ends with the line Plan: `<path relative to the peer project>`', async () => {
-    turnLeavesPlan('I cannot edit the specification, so I left a plan for its author.');
-
-    const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'Please rename the endpoint.' });
-
-    expect(res.status).toBe(200);
-    const lines = (res.body.answer as string).split('\n');
-    expect(lines[0]).toBe('I cannot edit the specification, so I left a plan for its author.');
-    // The LAST line, exactly in this form, relative to the project — never the directory.
-    expect(lines[lines.length - 1]).toBe('Plan: `.claude4spec/plans/rename-the-endpoint.md`');
-    expect(res.body.answer).not.toContain(dir);
-    // Only the plan this turn left — the untouched older plan gets no line.
-    expect(res.body.answer).not.toContain('older-plan.md');
-  });
-
-  it('[ac:ac-gdy-answer-tury-ask-nie-wymienia-plan] a plan CHANGED in the turn (content hash differs) gets its line too, one line per plan', async () => {
-    runAgentTurnMock.mockImplementationOnce(async (_deps, input) => {
-      plans[0] = { path: 'older-plan.md', hash: 'h-old-edited' };
-      plans.push({ path: 'rename-the-endpoint.md', hash: 'h-new' });
-      return { threadId: input.thread.id, answer: 'Updated one plan and wrote another.', messages: [] };
-    });
-
-    const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'Please rename the endpoint.' });
-
-    const lines = (res.body.answer as string).split('\n');
-    expect(lines.slice(-2)).toEqual([
-      'Plan: `.claude4spec/plans/older-plan.md`',
-      'Plan: `.claude4spec/plans/rename-the-endpoint.md`',
-    ]);
-    expect((res.body.answer as string).match(/^Plan: `/gm)).toHaveLength(2);
-  });
-
-  it('[ac:ac-gdy-answer-tury-ask-nie-wymienia-plan] a plan the answer already names gets no second line', async () => {
-    const answer = 'Left a plan: `.claude4spec/plans/rename-the-endpoint.md`.';
-    turnLeavesPlan(answer);
-
-    const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'Please rename the endpoint.' });
-
-    expect(res.body.answer).toBe(answer);
-    expect(res.body.answer).not.toContain('Plan: `');
   });
 
   it('[ac:ac-sciezka-bezwzgledna-spoza-katalogu-pr] an absolute path outside the peer project passes through the answer unchanged', async () => {
@@ -1019,13 +1004,13 @@ describe('POST /:id/ask — the answer names the plan by its project-relative pa
     expect(res.body.answer).toBe(`Compare ${outside.join(', ')} with pages/a.md.`);
   });
 
-  it('a turn outside consultation gets its answer unchanged — no scrub, no plan line — whatever its value', async () => {
+  it('a turn outside consultation gets its answer unchanged — no scrub — whatever its value', async () => {
     consultation = false;
     for (const contextType of ['chat', 'pages_reader'] as const) {
-      // `ask` here is the consultation VALUE opened directly, not a consultation thread.
+      // `pages_reader` here is the consultation VALUE opened directly, not a consultation thread.
       thread = makeThread({ contextType });
       const answer = `The page is ${path.join(dir, 'pages', 'api.md')}.`;
-      turnLeavesPlan(answer);
+      turnWhilePlansChange(answer);
 
       const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'Please rename the endpoint.' });
 
@@ -1036,44 +1021,14 @@ describe('POST /:id/ask — the answer names the plan by its project-relative pa
 
   it('a consultation thread of another value gets the processing too — the origin decides, not the value', async () => {
     thread = makeThread({ contextType: 'chat' });
-    turnLeavesPlan(`See ${path.join(dir, 'pages', 'api.md')}.`);
+    turnWhilePlansChange(`See ${path.join(dir, 'pages', 'api.md')}.`);
 
     const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'Please rename the endpoint.' });
 
-    expect(res.body.answer).toBe('See pages/api.md.\n\nPlan: `.claude4spec/plans/rename-the-endpoint.md`');
+    expect(res.body.answer).toBe('See pages/api.md.');
   });
 
-  it('[ac:ac-answer-tury-konsultacji-projektu-code] a consultation turn of a codebase project that created a brief and did not name it ends with the line Brief: `.claude4spec/briefs/<slug>.md`', async () => {
-    thread = makeThread({ contextType: 'codebase_chat' });
-    runAgentTurnMock.mockImplementationOnce(async (_deps, input) => {
-      briefs.push({ path: 'brief-2026-12-12-fix-404.md', hash: 'b-new' });
-      return { threadId: input.thread.id, answer: 'code-fix: the route ignores the id. I left a brief.', messages: [] };
-    });
-
-    const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'Please write a brief for it.' });
-
-    expect(res.status).toBe(200);
-    const lines = (res.body.answer as string).split('\n');
-    expect(lines[lines.length - 1]).toBe('Brief: `.claude4spec/briefs/brief-2026-12-12-fix-404.md`');
-    // No plan line in a codebase consultation, and the untouched brief gets no line.
-    expect(res.body.answer).not.toContain('Plan: `');
-    expect(res.body.answer).not.toContain('older-brief.md');
-  });
-
-  it('[ac:ac-answer-tury-konsultacji-projektu-code] a CHANGED brief gets its line too; a brief the answer already names gets none', async () => {
-    thread = makeThread({ contextType: 'codebase_chat' });
-    runAgentTurnMock.mockImplementationOnce(async (_deps, input) => {
-      briefs[0] = { path: 'older-brief.md', hash: 'b-old-edited' };
-      briefs.push({ path: 'named.md', hash: 'b-named' });
-      return { threadId: input.thread.id, answer: 'See `.claude4spec/briefs/named.md`.', messages: [] };
-    });
-
-    const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'Refine it.' });
-
-    expect(res.body.answer).toBe('See `.claude4spec/briefs/named.md`.\n\nBrief: `.claude4spec/briefs/older-brief.md`');
-  });
-
-  it('[ac:ac-answer-tury-konsultacji-projektu-code] a consultation turn of a spec project (`ask`) gets no Brief: line even when the briefs listing changes during the turn — and does not list the briefs', async () => {
+  it('a consultation turn of a spec project gets no Brief: line even when the briefs listing changes during the turn — and does not list the briefs', async () => {
     thread = makeThread({ contextType: 'pages_reader' });
     runAgentTurnMock.mockImplementationOnce(async (_deps, input) => {
       // Another thread of the same project writes a brief while this turn runs.
@@ -1086,7 +1041,7 @@ describe('POST /:id/ask — the answer names the plan by its project-relative pa
     expect(res.status).toBe(200);
     expect(res.body.answer).toBe('The endpoint returns 404.');
     expect(res.body.answer).not.toContain('Brief: `');
-    // A value without the `brief` class does not pay for listing the briefs.
+    // No consultation turn lists the briefs.
     expect(briefListings).toBe(0);
   });
 

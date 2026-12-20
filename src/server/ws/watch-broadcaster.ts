@@ -3,7 +3,7 @@ import type { WsEvent } from '../../shared/types.js';
 import type { WsGateway } from './gateway.js';
 
 /** The slice of `WsGateway` the M40 broadcaster routes onto. */
-export type RoomGateway = Pick<WsGateway, 'broadcast' | 'broadcastToEveryRoom'>;
+export type RoomGateway = Pick<WsGateway, 'emit'>;
 
 /**
  * M40 (`kc23agex`) → M49 (`l4wsroom`): the broadcast MECHANISM of the process-wide
@@ -15,16 +15,19 @@ export type RoomGateway = Pick<WsGateway, 'broadcast' | 'broadcastToEveryRoom'>;
  * - `process` — a mount watching a resource shared by every project (the base
  *   plugin pool): the room of EVERY project of the process, each separately.
  *
- * M40 routes; it never authors an event — each owner constructs its own.
+ * M40 routes; it never authors an event — each owner constructs its own. The
+ * rooms come from the event's scope in the registry (`event-scope.ts`, M49
+ * `7xmafzkd`): a `process` mount is the `process-mount` origin (`file:changed`,
+ * `plugin:reloaded` → `every-room`), a context mount the `project` origin.
  */
 export function createRoomBroadcaster(gateway: RoomGateway): WatchBroadcaster {
   return {
     broadcast(scope: WatchScope, event: WsEvent): void {
       if (scope === 'process') {
-        gateway.broadcastToEveryRoom(event);
+        gateway.emit(event, { origin: 'process-mount' });
         return;
       }
-      gateway.broadcast(scope.slice('context:'.length).split('#')[0]!, event);
+      gateway.emit(event, { origin: 'project', projectId: scope.slice('context:'.length).split('#')[0]! });
     },
   };
 }

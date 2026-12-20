@@ -7,10 +7,11 @@
  *    (`import_workflow_template`) into a Workflow project, committed and
  *    released; the run reads the description from the release marker's tree,
  *    not the working tree;
- *  - `planner` → `waves` (forEach) → `units` (forEach) → `portions` (forEach:
+ *  - `planner` (waves only) → `waves` (forEach: `wavePlanner` → `wavePlanCommit`,
+ *    `empty` → `units`) → `units` (forEach over `nodes.wavePlanner.units`) → `portions` (forEach:
  *    `builder`, `$isLast` of the last portion) → `fixes` (loop: `firstPass` →
  *    `checks`; `checks` `fail` → `@continue` → `fixer` in the next pass →
- *    `fixCommit` (`{{unit.title}}: poprawki <round>`, `empty` → `checks`) →
+ *    `fixCommit` (`{{unit.title}}: fixes <round>`, `empty` → `checks`) →
  *    `checks` → `verifier` → `covered` → `reviewOn` → `reviewer` → `approved`
  *    → `@break`) → `unitCommit` → `unitGateOn` → `waveGateOn` → `audit` (loop,
  *    `max: settings.auditRounds`: `auditFirst` → `auditChecks` → `auditor` →
@@ -233,7 +234,8 @@ function deps(scripts: Record<string, AgentScript>, exits: number[] = [0]): Work
 /** The stubs of a whole run: each portion writes its file, the fixer repairs, everyone approves. */
 function happyScripts(over: Record<string, AgentScript> = {}): Record<string, AgentScript> {
   return {
-    planner: () => ({ waves: [{ id: 'w1', title: 'Wave one', units: [UNIT] }] }),
+    planner: () => ({ waves: [{ id: 'w1', title: 'Wave one', goal: 'the endpoint is there', scope: { sections: ['§1'], criteria: [], entities: [] } }] }),
+    wavePlanner: () => ({ units: [UNIT] }),
     builder: (pin) => {
       if (pin.path.includes('portions[0]')) {
         write(dir, 'src/endpoint.ts', 'export const handler: Handler = () => 1;\n');
@@ -322,6 +324,7 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     // The agents, in order: the red check of pass 0 starts the fixer in pass 1, never a `waiting`.
     expect(turns.map((t) => pinOf(t).path)).toEqual([
       'planner',
+      'waves[0]/wavePlanner',
       'waves[0]/units[0]/portions[0]/builder',
       'waves[0]/units[0]/portions[1]/builder',
       'waves[0]/units[0]/fixes[1]/fixer',
@@ -334,6 +337,7 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     expect(ran).toEqual(['typecheck', 'typecheck', 'typecheck']);
     expect(turns.map((t) => thread(t).contextType)).toEqual([
       'code_reader',
+      'code_reader',
       'brief_implementation',
       'brief_implementation',
       'brief_implementation',
@@ -344,8 +348,10 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     ]);
 
     // The prompts, rendered at their instances.
-    const [planner, p1, p2, fixer, verifier, reviewer, auditor, finalize] = turns.map((t) => t.prompt);
+    const [planner, wavePlanner, p1, p2, fixer, verifier, reviewer, auditor, finalize] = turns.map((t) => t.prompt);
     expect(planner).toContain(`przebieg \`${RUN_ID}\``);
+    expect(wavePlanner).toContain(`You plan wave \`w1\` ("Wave one") of run \`${RUN_ID}\`.`);
+    expect(wavePlanner).toContain('Wave goal: the endpoint is there');
     expect(p1).toContain('Budujesz porcję `u1-p1` unitu `The endpoint`.');
     expect(p1).toContain('Zakres: the handler');
     expect(p1).toContain('Ostatnia porcja unitu: false');
@@ -368,7 +374,7 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     // the unit's title), the brief marked, the close — no waiting; the unit commit and the audit (no change) made none.
     const commits = runCommits();
     expect(commits.map((c) => [c.step, c.subject])).toEqual([
-      ['waves[0]/units[0]/fixes[1]/fixCommit', 'The endpoint: poprawki 1'],
+      ['waves[0]/units[0]/fixes[1]/fixCommit', 'The endpoint: fixes 1'],
       ['closeCommit', `Brief ${BRIEF_PATH} implemented`],
       [STEP_CLOSE, `Close of workflow run ${RUN_ID}`],
     ]);
@@ -412,6 +418,8 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     expect(file.nodes['waves[0]/units[0]/fixes[0]/verifier']).toBeUndefined();
     expect(file.nodes['waves[0]/units[0]/unitGate']).toBeUndefined();
     expect(file.nodes['waves[0]/waveGate']).toBeUndefined();
+    // The wave planner wrote nothing: its commit left through `empty`, with no commit and no waiting.
+    expect(file.nodes['waves[0]/wavePlanCommit']).toMatchObject({ status: 'done' });
     expect(file.nodes['audit[0]/auditChecks']).toMatchObject({ status: 'done', findings: [] });
     expect(file.nodes['audit[0]/auditCommit']).toMatchObject({ status: 'done' });
     expect(file.nodes['audit[0]/remedy']).toBeUndefined();
@@ -607,8 +615,9 @@ describe('a run of brief-implementation from its imported, released Workflow pro
   it('[ac:ac-przejscie-fixera-przebiegu-brief-impl-2] a fixer pass that changed nothing goes through the `empty` port of fixCommit straight to checks, with no waiting', async () => {
     const started = await start(deps(happyScripts({ builder: () => ({ deviations: [] }), fixer: () => ({ deviations: [] }) }), [2, 0]));
     await expect(started.run).resolves.toEqual({ state: 'done' });
-    expect(turns.map((t) => pinOf(t).path).slice(0, 4)).toEqual([
+    expect(turns.map((t) => pinOf(t).path).slice(0, 5)).toEqual([
       'planner',
+      'waves[0]/wavePlanner',
       'waves[0]/units[0]/portions[0]/builder',
       'waves[0]/units[0]/portions[1]/builder',
       'waves[0]/units[0]/fixes[1]/fixer',
@@ -621,10 +630,42 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     expect(steps).not.toContain(STEP_WAITING);
   });
 
+  it('[ac:ac-plan-fali-ktory-nie-zmienil-drzewa-pr] a wave plan that changed no tree leaves wavePlanCommit through `empty` and goes on to the units of the wave, with no waiting', async () => {
+    const started = await start(deps(happyScripts()));
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    // Right after the wave planner the first builder of the wave runs: no gate, no waiting in between.
+    expect(turns.map((t) => pinOf(t).path).slice(0, 3)).toEqual(['planner', 'waves[0]/wavePlanner', 'waves[0]/units[0]/portions[0]/builder']);
+    const file = runFile();
+    expect(file.nodes['waves[0]/wavePlanCommit']).toMatchObject({ status: 'done' });
+    expect(file.nodes['waves[0]/units[0]/portions[0]/builder']).toMatchObject({ status: 'done' });
+    const steps = runCommits().map((c) => c.step);
+    expect(steps).not.toContain('waves[0]/wavePlanCommit');
+    expect(steps).not.toContain(STEP_WAITING);
+    expect(steps[0]).not.toBe('waves[0]/wavePlanCommit');
+  });
+
+  it('[section:atirhbai] a wave plan that changed the tree is committed as `Wave plan <wave id> (<run id>)` before the units of the wave', async () => {
+    const started = await start(
+      deps(
+        happyScripts({
+          wavePlanner: () => {
+            write(dir, 'notes/w1.md', '# w1\n');
+            return { units: [UNIT] };
+          },
+        }),
+      ),
+    );
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    const commits = runCommits();
+    expect(commits[0]).toMatchObject({ step: 'waves[0]/wavePlanCommit', subject: `Wave plan w1 (${RUN_ID})` });
+    expect(commits[0]!.files).toContain('notes/w1.md');
+    expect(turns.map((t) => pinOf(t).path).slice(1, 3)).toEqual(['waves[0]/wavePlanner', 'waves[0]/units[0]/portions[0]/builder']);
+  });
+
   it('a unit whose builders changed nothing passes its commit through `empty` to the gates and the audit', async () => {
     const started = await start(deps(happyScripts({ builder: () => ({ deviations: [] }) })));
     await expect(started.run).resolves.toEqual({ state: 'done' });
-    expect(turns.map((t) => pinOf(t).node)).toEqual(['planner', 'builder', 'builder', 'verifier', 'reviewer', 'auditor', 'finalize']);
+    expect(turns.map((t) => pinOf(t).node)).toEqual(['planner', 'wavePlanner', 'builder', 'builder', 'verifier', 'reviewer', 'auditor', 'finalize']);
     const file = runFile();
     expect(file.nodes['waves[0]/units[0]/unitCommit']).toMatchObject({ status: 'done' });
     expect(file.nodes['waves[0]/units[0]/unitGateOn']).toMatchObject({ status: 'done' });
@@ -636,7 +677,7 @@ describe('a run of brief-implementation from its imported, released Workflow pro
     await expect(first.run).resolves.toEqual({ state: 'waiting', reason: 'unit-gate' });
     const waiting = runFile().waiting!;
     expect(waiting).toMatchObject({ at: 'waves[0]/units[0]/unitGate', reason: 'unit-gate' });
-    expect(waiting.question).toContain('Unit `The endpoint` zacommitowany. Wdrażać dalej?');
+    expect(waiting.question).toContain('Unit `The endpoint` committed. Continue implementing?');
     // 2.1.176 (M66 `g7e2ozoz`): the gate's `waiting` is committed in the stop commit at the gate's path.
     expect(runCommits().map((c) => c.step)).toEqual(['waves[0]/units[0]/unitCommit', 'waves[0]/units[0]/unitGate']);
 

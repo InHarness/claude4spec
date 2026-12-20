@@ -10,7 +10,7 @@ import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitService } from '../services/git.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
-import type { WsGateway } from '../ws/gateway.js';
+import { roomsGateway } from '../ws/testing.js';
 import { FileWatchRuntime, type WatchScope } from '../fs/watcher.js';
 import { headChangeOriginMarker } from '../fs/head-change-origin.js';
 import { ProjectContextCache } from '../workspace/context-cache.js';
@@ -441,7 +441,7 @@ describe('POST /api/git/sync (2.1.10)', () => {
 
   it('[ac:ac-zdarzenie-git-status-changed-po-post] git:status-changed after fast-forwarded and after merged carries headChanged: true', async () => {
     const gateway = { broadcast: vi.fn() };
-    const ws = new ProjectWsEmitter(gateway as unknown as WsGateway, 'proj-1');
+    const ws = new ProjectWsEmitter(roomsGateway(gateway), 'proj-1');
     const app = appFor(new GitService(work, [work], () => false, ws));
 
     await teammatePushes(other, { 'remote-1.md': '# remote 1\n' });
@@ -460,7 +460,7 @@ describe('POST /api/git/sync (2.1.10)', () => {
 
   it('results that leave HEAD alone emit headChanged: false (skipped / no-upstream emit nothing)', async () => {
     const gateway = { broadcast: vi.fn() };
-    const ws = new ProjectWsEmitter(gateway as unknown as WsGateway, 'proj-1');
+    const ws = new ProjectWsEmitter(roomsGateway(gateway), 'proj-1');
     const app = appFor(new GitService(work, [work], () => false, ws));
 
     const upToDate = await request(app).post('/api/git/sync');

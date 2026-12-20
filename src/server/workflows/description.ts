@@ -68,6 +68,8 @@ export type WorkflowDescriptionNode =
       planMode?: boolean;
       model?: string;
       effort?: string;
+      /** 2.2.18 (M72 `0n2vkgtm`): `false` — the sub-thread dispatches no turns. */
+      enableTransagent?: boolean;
       prompt: string;
       /** JSON Schema of the `submit_result` argument, without `status`. */
       result: { properties?: Readonly<Record<string, unknown>> } & Record<string, unknown>;

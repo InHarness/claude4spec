@@ -188,7 +188,8 @@ export interface SystemPromptContribution {
    *
    * 0.2.50 — this slot NO LONGER feeds the prompt's `<tooling>` block. That
    * block is now derived from the servers actually mounted for the turn (their
-   * `McpServerFactory.tools`, after the context profile's gate), so a
+   * `McpServerFactory.tools`, after the gate of the value row's cells and the
+   * turn modifiers, M44), so a
    * hand-written line here can no longer make the prompt advertise a tool that
    * is absent, or stay silent about one that is present. The field remains
    * because the rest of the host reads it as a DECLARATION of the type's custom

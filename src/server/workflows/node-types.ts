@@ -277,6 +277,12 @@ export interface WorkflowSubthreadOpening {
   model?: string;
   /** A level of effort; empty or absent — the server's default. */
   effort?: string;
+  /**
+   * 2.2.18 (M72 `0n2vkgtm`): the turn-dispatch setting — `false`: the sub-thread
+   * dispatches no turns; absent or `true`: the value's row and the access
+   * evaluation decide (M44 `sf7rtxwi`).
+   */
+  enableTransagent?: boolean;
 }
 
 /**
@@ -528,11 +534,13 @@ export function repeatLimit(max: unknown): number {
 /**
  * M72 `bm70ap42`, M66 `8icfbtzp`: the opening of a `context-agent`
  * instance's sub-thread from the node's fields resolved at the instance — its
- * `contextType`, `args`, `planMode`, `model`, `effort` and `prompt`. Pure.
+ * `contextType`, `args`, `planMode`, `model`, `effort`, `enableTransagent`
+ * (only its `false` is carried) and `prompt`. Pure.
  * The node carries no cells: the posture and the cells of the sub-thread are
  * the row of `contextType`'s, the workflow sub-thread modifier subtracts the
- * delegation cells (M44 `sf7rtxwi`), and the engine's tools come from the
- * instance pin (M66 `8icfbtzp`).
+ * run dispatch cells and, at `enableTransagent: false`, `threads:dispatch`
+ * (M44 `sf7rtxwi`), and the engine's tools come from the instance pin
+ * (M66 `8icfbtzp`).
  */
 export function contextAgentSubthreadOpening(fields: Readonly<Record<string, unknown>>): WorkflowSubthreadOpening {
   const args: Record<string, string> = {};
@@ -547,6 +555,7 @@ export function contextAgentSubthreadOpening(fields: Readonly<Record<string, unk
     planMode: fields.planMode === true,
     model: str(fields.model).trim(),
     effort: str(fields.effort).trim(),
+    ...(fields.enableTransagent === false ? { enableTransagent: false } : {}),
   };
 }
 
@@ -754,21 +763,26 @@ const contextAgent: WorkflowNodeTypeEntry = {
     required: ['contextType', 'prompt', 'result'],
     additionalProperties: false,
     properties: {
-      contextType: { type: 'string', description: 'Wartość z rejestru typów kontekstu.' },
+      contextType: { type: 'string', description: 'A value from the context-type registry.' },
       args: {
         type: 'object',
-        description: 'Argumenty otwarcia wątku z kolumny Wątek wiersza wartości, np. planPath.',
+        description: 'Thread-opening arguments from the Thread column of the value\'s row, e.g. planPath.',
         propertyNames: { pattern: '^[a-z][A-Za-z0-9]*$' },
         additionalProperties: ref('template'),
       },
-      planMode: { type: 'boolean', description: 'true: podwątek biegnie w trybie planu i nie dotyka drzewa.' },
-      model: { type: 'string', description: 'Alias modelu albo {{settings.<klucz>}}.' },
+      planMode: { type: 'boolean', description: 'true: the subthread runs in plan mode and does not touch the tree.' },
+      model: { type: 'string', description: 'A model alias or {{settings.<key>}}.' },
       effort: {
-        description: 'Poziom wysiłku agenta podwątku albo {{settings.<klucz>}}; brak daje poziom domyślny serwera.',
+        description: 'The effort level of the subthread\'s agent or {{settings.<key>}}; absent gives the server\'s default level.',
         anyOf: [{ enum: ['off', 'low', 'medium', 'high', 'max'] }, { type: 'string', pattern: '^\\{\\{settings\\.[^}]+\\}\\}$' }],
       },
-      prompt: ref('template', 'Szablon pierwszej wiadomości podwątku.'),
-      result: { type: 'object', description: 'JSON Schema argumentu submit_result, bez pola status.' },
+      // 2.2.18 (M72 `0n2vkgtm`): optional; `required` stays as it was.
+      enableTransagent: {
+        type: 'boolean',
+        description: "false: the subthread dispatches no turns; absent or true: it dispatches them when the value's row lets threads:dispatch through.",
+      },
+      prompt: ref('template', 'Template of the subthread\'s first message.'),
+      result: { type: 'object', description: 'JSON Schema of the submit_result argument, without the status field.' },
     },
   },
   // M72 `0n2vkgtm`: after an answer to `role-question` or `no-valid-result` the instance runs anew and leaves through `next`.
@@ -809,7 +823,7 @@ const checks: WorkflowNodeTypeEntry = {
     required: ['kind'],
     additionalProperties: false,
     // M73 `kd2voqf2`: `kind` is a non-empty string; a kind with no command in the run's set is no rule — it gives `pass`.
-    properties: { kind: { type: 'string', minLength: 1, description: 'Rodzaj komend z rejestru komend projektu, np. check.' } },
+    properties: { kind: { type: 'string', minLength: 1, description: 'A command kind from the project\'s command registry, e.g. check.' } },
   },
   ports: [
     { name: 'pass', when: 'every command passed', withoutEdge: ENDS, answerEffect: null },
@@ -852,8 +866,8 @@ const commit: WorkflowNodeTypeEntry = {
     required: ['subject'],
     additionalProperties: false,
     properties: {
-      subject: ref('template', 'Szablon tematu commitu.'),
-      exceptKinds: { type: 'array', items: { type: 'string', minLength: 1 }, description: 'Rodzaje korzeni, których pliki commit pomija.' },
+      subject: ref('template', 'Template of the commit subject.'),
+      exceptKinds: { type: 'array', items: { type: 'string', minLength: 1 }, description: 'Root kinds whose files the commit skips.' },
     },
   },
   ports: [
@@ -893,7 +907,7 @@ const branch: WorkflowNodeTypeEntry = {
     type: 'object',
     required: ['predicate'],
     additionalProperties: false,
-    properties: { predicate: ref('predicate', 'Predykat, którego wynik wybiera port true albo false.') },
+    properties: { predicate: ref('predicate', 'A predicate whose result picks the true or false port.') },
   },
   ports: [
     { name: 'true', when: 'the predicate holds', withoutEdge: ENDS, answerEffect: null },
@@ -922,9 +936,9 @@ const wait: WorkflowNodeTypeEntry = {
     required: ['reason', 'question'],
     additionalProperties: false,
     properties: {
-      reason: ref('kebab', 'Powód waiting, z którym przebieg się zatrzymuje, w kebab-case.'),
-      question: ref('template', 'Szablon pytania, które przy zatrzymaniu dostaje człowiek.'),
-      gate: { type: 'boolean', description: 'true: porty approve i reject zamiast answer.' },
+      reason: ref('kebab', 'The waiting reason the run stops with, in kebab-case.'),
+      question: ref('template', 'Template of the question a human gets when the run stops.'),
+      gate: { type: 'boolean', description: 'true: ports approve and reject instead of answer.' },
     },
   },
   ports: [
@@ -956,10 +970,10 @@ const forEach: WorkflowNodeTypeEntry = {
     required: ['items', 'as', 'body'],
     additionalProperties: false,
     properties: {
-      items: ref('path', 'Ścieżka do listy, której elementy wyznaczają iteracje ciała.'),
-      as: ref('id', 'Nazwa, pod którą ciało czyta bieżący element listy.'),
-      where: ref('predicate', 'Predykat liczony względem elementu as; element, który go nie spełnia, wypada z listy pracy.'),
-      body: ref('body', 'Graf węzłów przechodzony raz na każdy element listy.'),
+      items: ref('path', 'Path to the list whose items set the body\'s iterations.'),
+      as: ref('id', 'The name under which the body reads the current list item.'),
+      where: ref('predicate', 'A predicate evaluated against the as item; an item that does not satisfy it drops out of the work list.'),
+      body: ref('body', 'The node graph walked once for every list item.'),
     },
   },
   ports: [{ name: 'next', when: 'every item passed the body', withoutEdge: ENDS, answerEffect: null }],
@@ -1014,10 +1028,10 @@ const loop: WorkflowNodeTypeEntry = {
     additionalProperties: false,
     properties: {
       max: {
-        description: 'Limit powtórzeń (@continue): liczba albo ścieżka settings.<klucz>.',
+        description: 'Repeat limit (@continue): a number or a settings.<key> path.',
         anyOf: [{ type: 'integer', minimum: 0 }, { type: 'string', pattern: '^settings\\.' }],
       },
-      body: ref('body', 'Graf węzłów przechodzony w każdym przejściu pętli.'),
+      body: ref('body', 'The node graph walked in every pass of the loop.'),
     },
   },
   ports: [
@@ -1069,7 +1083,7 @@ const end: WorkflowNodeTypeEntry = {
     type: 'object',
     required: [],
     additionalProperties: false,
-    properties: { reason: ref('kebab', 'Powód zakończenia zapisywany w endReason przebiegu, w kebab-case.') },
+    properties: { reason: ref('kebab', 'The end reason written to the run\'s endReason, in kebab-case.') },
   },
   ports: [],
   kind: 'end',

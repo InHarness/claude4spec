@@ -50,6 +50,49 @@ export const CODEBASE_PROMPT_DESCRIPTION =
 export const WORKFLOW_PROMPT_DESCRIPTION =
   "This project is a Workflow: its content is one workflow description, a JSON graph of agent steps kept in a single file. It has no pages, no entities and no plans. Its agent edits the description on the author's request, and the author sees it as a read-only graph that lists the errors the workflow registry would reject. Other projects of this workspace run only the description from this project's latest release, never the working copy, and a release is created only with a person's consent. Editing the description changes nothing that runs until the next release.";
 
+/** M76 `u5o3oxyx` — code-snippet `opis-typu-agent-do-promptu`, verbatim. */
+export const AGENT_PROMPT_DESCRIPTION =
+  "This project is an Agent: an orchestrator of the projects its user connected to it. Its own pages hold its instructions, and it may keep entities and plans of its own. It reads the pages and entities of a connected project by passing that project's id as `project`, and it changes another project only by dispatching work there: a turn, or a workflow run. That project's own agent does the work, in that project's style, and the change waits there for that project's release. It never releases anything and never changes which projects it is connected to; both belong to a person.";
+
+/**
+ * M76 `9dzeprhi` — code-snippet `szablon-strony-wejscia-agenta` (`pages/index.md`),
+ * verbatim. No placeholders.
+ */
+export const AGENT_ENTRY_TEMPLATE = `---
+title: Agent
+order: 0
+---
+
+# Agent
+
+This page holds the instructions of this Agent. Rewrite it: say which projects it works with and what it should do for them.
+
+## Working with connected projects
+
+- **Read** the pages and entities of a connected project with the reading tools and its id as \`project\`.
+- **Plans of a connected project** are known here only as addresses from \`list_plans\`. To read or correct one, dispatch a turn in that project.
+- **Change another project** only by dispatching a turn there with \`runTransagent\` and \`project\`:
+  - ask for a plan with \`planMode: true\`;
+  - have a plan executed with \`planPath\`;
+  - correct a plan by continuing the same dispatched thread with its \`threadId\`.
+- **Run a workflow** of a connected project with \`run_workflow\`: the description comes from a Workflow project (\`workflowProject\`), and the run happens in the connected project (\`project\`). Answer each \`waiting\` it sends back.
+
+## Code
+
+- Ask a code project first, with \`ask\`.
+- When the answer says \`code-fix\`, dispatch a turn in the code project without \`contextType\` and ask for the brief directly — or, after it proposes one, continue that thread with its \`threadId\` and confirm.
+- When the answer says \`spec-fix\`, dispatch a turn in the specification project and ask for a plan.
+
+## When something is refused or fails
+
+- \`ACCESS_DENIED\`: tell the user in one sentence which project and which cell is missing, and at which level; point to where projects are connected, as the hint says. Never try to change the connection yourself.
+- A failed dispatch: when the error carries a \`threadId\`, continue that thread, or tell the user what is waiting in the other project.
+
+## What this Agent does not do
+
+- It does not release. A release of another project, and accepting a shadow, are done by a person.
+`;
+
 /**
  * M58 `14wn8bnf` — code-snippet `welcome-template-index` (`pages/index.md`),
  * verbatim: the Specification's starter page. No placeholders.
@@ -267,6 +310,50 @@ export const WORKFLOW_PROJECT_TYPE: ProjectTypeEntry = {
   starterContent: null,
 };
 
+/**
+ * 2.2.18 — M76 — Project Type: Agent (`19o25t3k`): an orchestrator of the
+ * projects its user connects to it. Position 60: right after Workflow (50).
+ * Subjects `pages`, `entities`, `plans`, no switches (`1ktdyl10`); its modes
+ * towards others are its own — reading and dispatching to connected projects
+ * is `pick`, consultations and workflow descriptions are `open`, and every
+ * other cell (`sources:read`, `plans:read`, every `write`) is `none`: a change
+ * in another project comes from that project's own thread, dispatched by a
+ * turn. No onboarding steps of its own (`mfl64wcc`); the starter content is
+ * the Agent's entry page, with no placeholders and no entry keys (`9dzeprhi`).
+ * A thread opened without a context type gets `chat` — the row with
+ * `Wejście: domyślny` its subjects admit.
+ */
+export const AGENT_PROJECT_TYPE: ProjectTypeEntry = {
+  slug: 'agent',
+  name: 'Agent',
+  description:
+    'Orchestrate the projects you connect to it: its agent reads them and dispatches turns and workflow runs to them.',
+  position: 60,
+  icon: 'Bot',
+  railLabel: 'Agents',
+  promptDescription: AGENT_PROMPT_DESCRIPTION,
+  capabilities: {
+    subjects: ['pages', 'entities', 'plans'],
+    switches: [],
+    others: {
+      'pages:read': 'pick',
+      'entities:read': 'pick',
+      'threads:dispatch': 'pick',
+      'workflow-runs:dispatch': 'pick',
+      'skills:read': 'pick',
+      'consultations:dispatch': 'open',
+      'workflow:dispatch': 'open',
+    },
+  },
+  onboarding: PROJECT_TYPE_ONBOARDING.agent ?? null,
+  starterContent: {
+    path: 'index.md',
+    template: AGENT_ENTRY_TEMPLATE,
+    // "Klucze wskazujące na stronę startową: brak."
+    entryKeys: [],
+  },
+};
+
 /** The host's entries; the registry orders them by `position`, not by this list. */
 export const HOST_PROJECT_TYPE_ENTRIES: readonly ProjectTypeEntry[] = [
   SPEC_PROJECT_TYPE,
@@ -274,4 +361,5 @@ export const HOST_PROJECT_TYPE_ENTRIES: readonly ProjectTypeEntry[] = [
   WRITING_STYLE_PROJECT_TYPE,
   CODEBASE_PROJECT_TYPE,
   WORKFLOW_PROJECT_TYPE,
+  AGENT_PROJECT_TYPE,
 ];

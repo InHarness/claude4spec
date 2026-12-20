@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitRepoLock, GitService } from './git.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
-import type { WsGateway } from '../ws/gateway.js';
+import { roomsGateway } from '../ws/testing.js';
 
 /**
  * 2.1.10 (M28 ezudoqef) — one lock per repository over every `.git`-writing
@@ -196,7 +196,7 @@ describe('GitService — repository lock and git:status-changed (2.1.10)', () =>
 
   it('[ac:ac-po-commicie-wydania-serwer-emituje-do] after a release commit the server emits git:status-changed to the project room', async () => {
     const gateway = { broadcast: vi.fn() };
-    const ws = new ProjectWsEmitter(gateway as unknown as WsGateway, 'proj-1');
+    const ws = new ProjectWsEmitter(roomsGateway(gateway), 'proj-1');
     const svc = new GitService(dir, [dir], () => false, ws);
     fs.writeFileSync(path.join(dir, 'page.md'), '# v2\n');
 
@@ -208,7 +208,7 @@ describe('GitService — repository lock and git:status-changed (2.1.10)', () =>
 
   it('emits nothing when the release commit has nothing to commit', async () => {
     const gateway = { broadcast: vi.fn() };
-    const svc = new GitService(dir, [dir], () => false, new ProjectWsEmitter(gateway as unknown as WsGateway, 'p'));
+    const svc = new GitService(dir, [dir], () => false, new ProjectWsEmitter(roomsGateway(gateway), 'p'));
     await git(['add', '-A'], dir);
     await git(['commit', '-m', 'everything'], dir);
     const result = await svc.commitOnRelease({ name: 'v2', description: '' });
@@ -223,7 +223,7 @@ describe('GitService — repository lock and git:status-changed (2.1.10)', () =>
       await git(['remote', 'add', 'origin', bare], dir);
       await git(['push', '-u', 'origin', 'main'], dir);
       const gateway = { broadcast: vi.fn() };
-      const svc = new GitService(dir, [dir], () => false, new ProjectWsEmitter(gateway as unknown as WsGateway, 'proj-1'));
+      const svc = new GitService(dir, [dir], () => false, new ProjectWsEmitter(roomsGateway(gateway), 'proj-1'));
 
       // Ref moved by a release commit.
       fs.writeFileSync(path.join(dir, 'page.md'), '# v2\n');

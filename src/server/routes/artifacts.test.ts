@@ -172,7 +172,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     expect(res.body.error.code).toBe('UNKNOWN_ARTIFACT_KIND');
   });
 
-  it('[ac:ac-przy-odrzuconej-zmianie-immutable-pol] a refused immutable-field change names the field in the message; the code is the shared IMMUTABLE_FIELD for every kind', async () => {
+  it('[ac:ac-przy-odrzuconej-zmianie-immutable-pol] [ac:ac-immutable-field-jest-kodem-wspolnym-w] a refused immutable-field change names the field in the message; the code is the shared IMMUTABLE_FIELD for every kind (brief, patch, plan)', async () => {
     await writeArtifact(
       'brief',
       'v1-to-v2.md',
@@ -185,6 +185,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       { type: 'patch', release: 'v2', patch_kind: 'drift', created_at: '2026-01-02T00:00:00.000Z', created_by: 'implementer', applied: false },
       '# Patch — drift\n',
     );
+    const planPath = (await plans.create({ title: 'Guarded', content: '## Step\n\nx\n', changedBy: 'agent' })).planPath;
 
     const briefRoots = await request(app)
       .patch('/api/artifacts/brief/v1-to-v2.md/frontmatter')
@@ -192,6 +193,9 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     const patchBrief = await request(app)
       .patch('/api/artifacts/patch/v1-to-v2-drift.md/frontmatter')
       .send({ frontmatter: { release: 'v3' } });
+    const planCreatedAt = await request(app)
+      .patch(`/api/artifacts/plan/${planPath}/frontmatter`)
+      .send({ frontmatter: { created_at: '2030-01-01T00:00:00.000Z' } });
     const detail = await request(app).get('/api/artifacts/brief/v1-to-v2.md');
     const briefContent = await request(app)
       .put('/api/artifacts/brief/v1-to-v2.md/content')
@@ -203,11 +207,12 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     const refusals = [
       [briefRoots, 'roots'],
       [patchBrief, 'release'],
+      [planCreatedAt, 'created_at'],
       [briefContent, 'origin'],
     ] as const;
     for (const [res, field] of refusals) {
       expect(res.status, field).toBe(400);
-      // One code for every kind — no BRIEF_… / PATCH_… variant …
+      // One code for every kind — no BRIEF_… / PATCH_… / PLAN_… variant …
       expect(res.body.error.code, field).toBe('IMMUTABLE_FIELD');
       // … the refused field is told by the message.
       expect(res.body.error.message, field).toContain(field);
@@ -276,13 +281,19 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         expect(windowed.body.data.hash).toBe(whole.body.data.hash);
       });
 
-      it('[ac:ac-rodzina-odczytu-artefaktu-wspolna-tak] a range past the end of the file refuses, stating the size', async () => {
+      it('[ac:ac-range-poza-zakresem-pliku-artefaktu-z] a range past the end of the file refuses with INVALID_ARGUMENT, stating the size', async () => {
+        const whole = await request(app).get('/api/artifacts/brief/long.md?view=operation');
+        expect(whole.status).toBe(200);
+        const size = whole.body.data.lines as number;
+        expect(size).toBeGreaterThan(20);
         const res = await request(app).get('/api/artifacts/brief/long.md?view=operation&range=900-999');
         expect(res.status).toBe(400);
-        expect(JSON.stringify(res.body)).toContain('lines');
+        expect(res.body.error.code).toBe('INVALID_ARGUMENT');
+        // The size is the file's own line count, the number the next call corrects with.
+        expect(res.body.error.message).toContain(`has ${size} lines`);
       });
 
-      it('[ac:ac-rodzina-odczytu-artefaktu-wspolna-tak] a window opening on a `---` line is served, not re-parsed as frontmatter', async () => {
+      it('a window opening on a `---` line is served, not re-parsed as frontmatter', async () => {
         await writeArtifact(
           'brief',
           'sep.md',
@@ -434,6 +445,49 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       expect(res.body.data[0].op).toBe('create');
     });
 
+    it('[ac:ac-get-api-artifacts-kind-path-versions] GET /api/artifacts/:kind/:path/versions answers one entry more after a PUT .../content that changes the body than before it', async () => {
+      const url = '/api/artifacts/brief/v1-to-v2.md';
+      const before = await request(app).get(`${url}/versions`);
+      expect(before.status).toBe(200);
+      const countBefore = before.body.data.length;
+
+      const detail = await request(app).get(url);
+      const edited = detail.body.data.content.replace('# Brief: v1 -> v2', '# Brief: v1 -> v2\n\nA body change.');
+      expect(edited).not.toBe(detail.body.data.content);
+      const saved = await request(app).put(`${url}/content`).send({ content: edited, expectedHash: detail.body.data.hash });
+      expect(saved.status).toBe(200);
+
+      const after = await request(app).get(`${url}/versions`);
+      expect(after.status).toBe(200);
+      expect(after.body.data).toHaveLength(countBefore + 1);
+    });
+
+    it('[ac:ac-get-api-artifacts-kind-path-versions-2] GET /api/artifacts/:kind/:path/versions/:version answers the content as it was when that version was saved, also after later saves', async () => {
+      const url = '/api/artifacts/brief/v1-to-v2.md';
+
+      const first = await request(app).get(url);
+      const firstContent = first.body.data.content.replace('# Brief: v1 -> v2', '# Brief: v1 -> v2\n\nFirst save marker.');
+      const savedFirst = await request(app).put(`${url}/content`).send({ content: firstContent, expectedHash: first.body.data.hash });
+      expect(savedFirst.status).toBe(200);
+      const firstVersion = (await request(app).get(`${url}/versions`)).body.data[0].version as number;
+
+      const second = await request(app).get(url);
+      const secondContent = second.body.data.content.replace('First save marker.', 'Second save marker.');
+      expect(secondContent).not.toBe(second.body.data.content);
+      const savedSecond = await request(app).put(`${url}/content`).send({ content: secondContent, expectedHash: second.body.data.hash });
+      expect(savedSecond.status).toBe(200);
+      const versions = (await request(app).get(`${url}/versions`)).body.data as Array<{ version: number }>;
+      expect(versions[0]!.version).toBe(firstVersion + 1);
+
+      const res = await request(app).get(`${url}/versions/${firstVersion}`);
+      expect(res.status).toBe(200);
+      expect(res.body.data.version).toBe(firstVersion);
+      expect(res.body.data.data.content).toContain('First save marker.');
+      expect(res.body.data.data.content).not.toContain('Second save marker.');
+      // The current file holds the second save — the version did not follow it.
+      expect((await request(app).get(url)).body.data.content).toContain('Second save marker.');
+    });
+
     it('PUT .../content updates on a hash match and answers echo-free: path, frontmatter, hash — no body/content', async () => {
       const detail = await request(app).get('/api/artifacts/brief/v1-to-v2.md');
       const newContent = matter.stringify('# Brief: v1 -> v2 (edited)\n', detail.body.data.frontmatter);
@@ -450,15 +504,20 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       expect(after.body.data.hash).toBe(res.body.data.hash);
     });
 
-    it('PUT .../content 409s on a hash mismatch, with currentHash + currentContent', async () => {
+    it('[ac:ac-put-api-artifacts-kind-path-content-z] PUT .../content 409s on a hash mismatch, with currentHash + currentContent, and leaves the file on disk unchanged', async () => {
+      const abs = path.join(cwd, briefsDir, 'v1-to-v2.md');
+      const before = await fs.readFile(abs, 'utf-8');
+      const detail = await request(app).get('/api/artifacts/brief/v1-to-v2.md');
+
       const res = await request(app)
         .put('/api/artifacts/brief/v1-to-v2.md/content')
         .send({ content: 'irrelevant', expectedHash: 'stale-hash' });
 
       expect(res.status).toBe(409);
       expect(res.body.error.code).toBe('BRIEF_CONFLICT');
-      expect(typeof res.body.currentHash).toBe('string');
+      expect(res.body.currentHash).toBe(detail.body.data.hash);
       expect(res.body.currentContent).toContain('Brief: v1 -> v2');
+      expect(await fs.readFile(abs, 'utf-8')).toBe(before);
     });
 
     it('PUT .../content 400s VALIDATION (not a 409) when expectedHash is omitted', async () => {
@@ -1379,7 +1438,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       planPath = (await plans.create({ title: 'Merge Plan', content: '## Step\n\noriginal\n', changedBy: 'agent' })).planPath;
     });
 
-    it('[entity:patch-api-artifacts-kind-path-frontmatter] PATCH /api/artifacts/:kind/:path/frontmatter — the mutable keys of the kind (brief: implemented; plan: title, applied; patch: applied) answer 200 with the write payload, any other key 400 IMMUTABLE_FIELD naming it, an unknown path 404; the route takes no expectedHash; for every kind the write adds no file_version row and leaves the body bytes as they were', async () => {
+    it('[entity:patch-api-artifacts-kind-path-frontmatter] [ac:ac-patch-api-artifacts-kind-path-frontma] PATCH /api/artifacts/:kind/:path/frontmatter — the mutable keys of the kind (brief: implemented; plan: title, applied; patch: applied) answer 200 with the write payload, any other key 400 IMMUTABLE_FIELD naming it, an unknown path 404; the route takes no expectedHash; for every kind the write adds no file_version row and leaves the body bytes as they were', async () => {
       const cases = [
         { kind: 'brief', dir: briefsDir, file: BRIEF_FILE, ok: { implemented: true }, bad: 'from_release' },
         { kind: 'patch', dir: patchesDir, file: PATCH_FILE, ok: { applied: true }, bad: 'created_by' },
@@ -1412,6 +1471,9 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         expect(refused.status, c.kind).toBe(400);
         expect(refused.body.error.code, c.kind).toBe('IMMUTABLE_FIELD');
         expect(refused.body.error.message, c.kind).toContain(c.bad);
+        // The refused write leaves the file byte for byte as it was, and records no version.
+        expect(await read(c.dir, file), c.kind).toBe(after);
+        expect(pageVersions.listVersions(file, rootId), c.kind).toEqual(versionsBefore);
 
         const missing = await request(app).patch(`/api/artifacts/${c.kind}/no-such.md/frontmatter`).send({ frontmatter: c.ok });
         expect(missing.status, c.kind).toBe(404);
@@ -1918,7 +1980,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       }
     });
 
-    it('[entity:get-api-artifacts-kind-path] hash: the current one is served, a stale one is 409 CONTENT_CHANGED carrying the current hash', async () => {
+    it('[entity:get-api-artifacts-kind-path] [ac:ac-odczyt-artefaktu-z-hash-niezgodnym-z] hash: the current one is served, a stale one is 409 CONTENT_CHANGED carrying the current hash', async () => {
       for (const { kind, file, url } of KINDS) {
         const current = sha256(await fs.readFile(path.join(cwd, file), 'utf-8'));
         const ok = await request(app).get(`${url}?view=operation&range=1-2&hash=${current}`);
@@ -2148,7 +2210,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       }
     });
 
-    it('[entity:put-api-artifacts-kind-path-content] PUT /api/artifacts/:kind/:path/content — a hash match answers 200 `{ path, frontmatter, hash }`, a mismatch 409 with `{ currentHash, currentContent }`; a body change captures one version keyed (rootId, path), a save whose body equals the last version captures none', async () => {
+    it('[entity:put-api-artifacts-kind-path-content] [ac:ac-artefakty-sa-wersjonowane-we-wspolnym] PUT /api/artifacts/:kind/:path/content — a hash match answers 200 `{ path, frontmatter, hash }`, a mismatch 409 with `{ currentHash, currentContent }`; a body change captures one version keyed (rootId, path), a save whose body equals the last version captures none', async () => {
       for (const c of KINDS) {
         const file = c.file();
         const url = `/api/artifacts/${c.kind}/${file}`;

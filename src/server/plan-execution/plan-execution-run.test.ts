@@ -44,7 +44,7 @@ import { DomainError } from '../services/tags.js';
 import { codeRootsFor, workflowDescriptionFileName } from '../../shared/root-kinds.js';
 import { WORKFLOW_SUBJECT } from '../../shared/subjects.js';
 import { STEP_CLOSE, TRAILER_DONE, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile, type WorkflowStepPin } from '../../shared/workflow-runs.js';
-import { importWorkflowTemplate } from '../workflow-templates/workflow-templates.js';
+import { importWorkflowTemplate, listWorkflowTemplates } from '../workflow-templates/workflow-templates.js';
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from '../workflows/loop.js';
 import { PendingWorkflowResults, submitWorkflowResult, workflowPinKey } from '../workflows/role-results.js';
 import { readWorkflowRunFile } from '../workflows/run-file.js';
@@ -242,16 +242,57 @@ describe('the template plan-execution.json (M63 bvz0j1vx)', () => {
     expect(JSON.parse(released)).toEqual(PLAN_EXECUTION_TEMPLATE_FILE);
   });
 
-  it('[ac:ac-wykonawca-poprawek-plan-execution-odd-5] 2.1.142 (M63 2yo19q7x): the fixer hands a point needing a write in another project in outOfScope; executor and fixer no longer name a request through `ask`', () => {
+  it('[ac:ac-szablon-plan-execution-jest-w-katalog] 2.2.18 (M63 bvz0j1vx): the catalog lists plan-execution under the name Plan execution, with the template description and the plans input', () => {
+    const row = listWorkflowTemplates().data.find((r) => r.template === 'plan-execution');
+    expect(row).toEqual({
+      template: 'plan-execution',
+      name: 'Plan execution',
+      description: 'Executes a plan stage by stage, with a commit and a review per stage, settles out-of-scope findings and marks the plan applied.',
+      inputKind: 'plans',
+    });
+    expect(PLAN_EXECUTION_TEMPLATE_FILE).not.toHaveProperty('name');
+  });
+
+  const executorAndFixer = () => {
     const nodes = PLAN_EXECUTION_TEMPLATE_FILE.nodes as unknown as {
-      stages: { body: { nodes: { executor: { prompt: string } } } };
-      review: { body: { nodes: { fixer: { prompt: string } } } };
+      stages: { body: { nodes: { executor: { prompt: string; contextType: string; planMode?: boolean } } } };
+      review: { body: { nodes: { fixer: { prompt: string; contextType: string; planMode?: boolean } } } };
     };
-    const executor = nodes.stages.body.nodes.executor.prompt;
-    const fixer = nodes.review.body.nodes.fixer.prompt;
-    expect(fixer).toContain('i zapis w innym projekcie oddajesz w `outOfScope`;');
-    expect(executor).toContain('i zapis w innym projekcie oddajesz w `outOfScope`, z projektem docelowym;');
-    for (const prompt of [executor, fixer]) expect(prompt).not.toContain('`ask`');
+    return { executor: nodes.stages.body.nodes.executor, fixer: nodes.review.body.nodes.fixer };
+  };
+  const HUMAN_OPS_POINT =
+    '- operacje decyzji człowieka (`release_create`, `release_update`, `release_restore`, `delete_thread`, `accept_shadow`, `reject_shadow`) oddajesz w `outOfScope`;';
+  const DISPATCH_POINT =
+    '- punkt wymagający zapisu w innym projekcie zlecasz turą zleconą (`runTransagent` z `project`, ze zmianą wprost albo z `planPath`), gdy masz to narzędzie z parametrem `project`, i zapisujesz zlecenie w `decisions` z projektem docelowym i wynikiem tury;';
+  const FALLBACK_POINT =
+    'bez tego narzędzia, przy odmowie (`ACCESS_DENIED`) albo przy turze zakończonej `isError` oddajesz go w `outOfScope`, z projektem docelowym;';
+
+  it('[ac:ac-wykonawca-plan-execution-zleca-zapis-w-innym-projekcie] 2.2.18 (M63 2yo19q7x): the executor dispatches a point needing a write in another project through runTransagent with project and records it in decisions', () => {
+    const { executor } = executorAndFixer();
+    expect(executor.contextType).toBe('chat');
+    expect(executor.planMode).toBe(false);
+    expect(executor).not.toHaveProperty('enableTransagent');
+    expect(executor.prompt).toContain(DISPATCH_POINT);
+    expect(executor.prompt).not.toContain('`ask`');
+  });
+
+  it('[ac:ac-wykonawca-plan-execution-bez-runtransagent-project-oddaje] 2.2.18 (M63 2yo19q7x): the executor without runTransagent with project hands the point needing a write in another project in outOfScope, with the target project', () => {
+    const { executor } = executorAndFixer();
+    expect(executor.prompt).toContain(`${DISPATCH_POINT} ${FALLBACK_POINT}`);
+    expect(executor.prompt).toContain(HUMAN_OPS_POINT);
+    // The retired wording handed every write in another project to outOfScope.
+    expect(executor.prompt).not.toContain('i zapis w innym projekcie oddajesz w `outOfScope`');
+  });
+
+  it('[ac:ac-wykonawca-poprawek-bez-runtransagent-project-oddaje] 2.2.18 (M63 2yo19q7x): the fixer dispatches through runTransagent with project and, without it, hands the point needing a write in another project in outOfScope', () => {
+    const { fixer } = executorAndFixer();
+    expect(fixer.contextType).toBe('chat');
+    expect(fixer.planMode).toBe(false);
+    expect(fixer).not.toHaveProperty('enableTransagent');
+    expect(fixer.prompt).toContain(`${DISPATCH_POINT} ${FALLBACK_POINT}`);
+    expect(fixer.prompt).toContain(HUMAN_OPS_POINT);
+    expect(fixer.prompt).not.toContain('i zapis w innym projekcie oddajesz w `outOfScope`');
+    expect(fixer.prompt).not.toContain('`ask`');
   });
 
   it('[ac:ac-wykonawca-plan-execution-nie-oddaje-w-3] [ac:ac-wykonawca-poprawek-plan-execution-nie-3] 2.1.193 (M63 2yo19q7x): executor and fixer do not hand the release or brief proposal of the writing-style or skill closing step in outOfScope', () => {
@@ -266,12 +307,13 @@ describe('the template plan-execution.json (M63 bvz0j1vx)', () => {
     }
   });
 
-  it('[ac:ac-zgloszenie-outofscope-wymagajace-oper] [ac:ac-zgloszenie-outofscope-wymagajace-zapi] [ac:ac-zgloszenie-outofscope-wymagajace-zmia] [ac:ac-zgloszenie-outofscope-wymagajace-zapi-3] [ac:ac-zgloszenie-outofscope-wymagajace-usun] [ac:ac-propozycja-wydania-albo-briefu-zglosz] 2.1.193 (M63 get7jvwb, 2yo19q7x): close settles human matters and post-run proposals in resolved; only work a next plan-execution run does goes to remaining', () => {
+  it('[ac:ac-zgloszenie-outofscope-wymagajace-oper] [ac:ac-zgloszenie-niezlecone-zapisu-w-innym-projekcie-w-decisions] [ac:ac-zgloszenie-niezlecone-zapisu-w-innym-projekcie-bez-followup] [ac:ac-zgloszenie-outofscope-wymagajace-zmia] [ac:ac-zgloszenie-outofscope-wymagajace-zapi-3] [ac:ac-zgloszenie-outofscope-wymagajace-usun] [ac:ac-propozycja-wydania-albo-briefu-zglosz] 2.1.193 (M63 get7jvwb, 2yo19q7x): close settles human matters and post-run proposals in resolved; only work a next plan-execution run does goes to remaining', () => {
     const close = (PLAN_EXECUTION_TEMPLATE_FILE.nodes as unknown as { close: { prompt: string } }).close.prompt;
     expect(close).toContain('Do `resolved` (`at`, `decision`, `why`) trafia wszystko, co rozliczasz bez planu follow-upów:');
     expect(close).toContain(
-      'zgłoszenie, którego żaden przebieg `plan-execution` nie wykona: operację decyzji człowieka (`release_create`, `release_update`, `release_restore`, `delete_thread`, `accept_shadow`, `reject_shadow`), zapis w innym projekcie, zmianę `applied` innego planu, zapis `.gitignore` albo `config.json`, usunięcie albo przeniesienie pliku planu wejścia;',
+      'zgłoszenie, którego żaden przebieg `plan-execution` nie wykona: operację decyzji człowieka (`release_create`, `release_update`, `release_restore`, `delete_thread`, `accept_shadow`, `reject_shadow`), zapis w innym projekcie, którego nie zlecono turą zleconą, zmianę `applied` innego planu, zapis `.gitignore` albo `config.json`, usunięcie albo przeniesienie pliku planu wejścia;',
     );
+    expect(close).not.toContain('zapis w innym projekcie, zmianę `applied`');
     expect(close).toContain('propozycję dalszych kroków po przebiegu (wydanie, brief, oznaczenie planu, kolejny przebieg)');
     expect(close).toContain('tylko praca, którą wykona kolejny przebieg `plan-execution` na tym projekcie.');
     expect(close).toContain('Do planu follow-upów trafia tylko `remaining`.');
@@ -327,7 +369,8 @@ describe('a run of plan-execution from its imported, released Workflow project (
     await expect(started.run).resolves.toEqual({ state: 'done' });
     const report = await started.report;
 
-    // The agents, in order, each a sub-thread pinned to the input plan; planMode as the template says.
+    // The agents, in order, each a sub-thread: planner and reviewer in pages_reader without a pinned plan
+    // and without planMode (2.2.18, M63 k4gqscr7); executor, fixer and close in chat pinned to the input plan.
     expect(turns.map((t) => (thread(t).workflowStepPin as WorkflowStepPin).path)).toEqual([
       'planner',
       'stages[0]/executor',
@@ -337,8 +380,9 @@ describe('a run of plan-execution from its imported, released Workflow project (
       'review[1]/reviewer',
       'close',
     ]);
-    for (const t of turns) expect(thread(t).planPath).toBe(PLAN_PATH);
-    expect(turns.map((t) => thread(t).planMode === true)).toEqual([true, false, false, true, false, true, false]);
+    expect(turns.map((t) => thread(t).contextType)).toEqual(['pages_reader', 'chat', 'chat', 'pages_reader', 'chat', 'pages_reader', 'chat']);
+    expect(turns.map((t) => thread(t).planPath)).toEqual([undefined, PLAN_PATH, PLAN_PATH, undefined, PLAN_PATH, undefined, PLAN_PATH]);
+    for (const t of turns) expect(thread(t)).not.toHaveProperty('planMode');
     expect(turns[1]!.prompt).toContain('Jesteś wykonawcą etapu `M10 changes`');
     expect(turns[1]!.prompt).toContain('- cccccccc');
     expect(turns[4]!.prompt).toContain('name the change');
@@ -466,7 +510,7 @@ describe('a run of plan-execution from its imported, released Workflow project (
     expect(report.decisions[0]).toContain('moved the remaining matters to the follow-up plan');
   });
 
-  it('[ac:ac-przebieg-w-ktorym-wszystkie-zgloszeni] [ac:ac-zgloszenie-outofscope-wymagajace-oper-2] [ac:ac-zgloszenie-outofscope-wymagajace-zapi-2] [ac:ac-zgloszenie-odrzucone-przez-wezel-clos] 2.1.193 (M63 get7jvwb, k4gqscr7): a run whose every outOfScope point is a human matter ends done with no follow-up plan, the matters in decisions', async () => {
+  it('[ac:ac-przebieg-w-ktorym-wszystkie-zgloszeni] [ac:ac-zgloszenie-outofscope-wymagajace-oper-2] [ac:ac-zgloszenie-niezlecone-zapisu-w-innym-projekcie-w-decisions] [ac:ac-zgloszenie-niezlecone-zapisu-w-innym-projekcie-bez-followup] [ac:ac-zgloszenie-odrzucone-przez-wezel-clos] 2.2.18 (M63 get7jvwb, k4gqscr7): a run whose every outOfScope point is a human matter, a write in another project not dispatched included, ends done with no follow-up plan, the matters in decisions', async () => {
     const started = await startWorkflowRun(
       project(),
       { kind: 'new', workflowProject: WORKFLOW_PROJECT, input: { kind: '', projectId: 'p', path: PLAN_PATH }, settings: { review: false } },
@@ -480,7 +524,7 @@ describe('a run of plan-execution from its imported, released Workflow project (
             decisions: [],
             outOfScope: [
               { at: 'cccccccc', detail: 'cut a release (release_create)' },
-              { at: 'cccccccc', detail: 'write the sibling project docs' },
+              { at: 'cccccccc', detail: 'write the docs of project sibling: runTransagent refused with ACCESS_DENIED' },
             ],
           };
         },
@@ -490,7 +534,7 @@ describe('a run of plan-execution from its imported, released Workflow project (
             remaining: [],
             resolved: [
               { at: 'cccccccc', decision: 'a release of this project is left to create (release_create)', why: 'a person does it' },
-              { at: 'cccccccc', decision: 'the docs of the project sibling are left to write', why: 'a person does it' },
+              { at: 'cccccccc', decision: 'the docs of project sibling, not dispatched, are left to write', why: 'a person does it' },
             ],
             followupPlan: null,
             followupNote: [],
@@ -510,6 +554,9 @@ describe('a run of plan-execution from its imported, released Workflow project (
     expect(report.decisions[0]).toContain('release_create');
     expect(report.decisions[1]).toContain('sibling');
     expect(report.decisions.join('\n')).not.toContain('follow-up');
+    // The close turn got the undispatched report and settled it in resolved, not in a follow-up plan.
+    expect(turns.at(-1)!.prompt).toContain('runTransagent refused with ACCESS_DENIED');
+    expect(file.nodes.close).toMatchObject({ status: 'done' });
   });
 
   it('[ac:ac-approve-przy-niepustym-remaining-wezl] approve with a non-empty remaining of close ends the run with applied: true of the input plan', async () => {
@@ -739,7 +786,7 @@ describe('a run of plan-execution from its imported, released Workflow project (
     await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'empty-stage' });
     const file = readWorkflowRunFile({ rootId: 'workflow-runs', dir: path.join(dir, RUNS_DIR) }, RUN_ID)!;
     expect(file.waiting).toMatchObject({ at: 'stages[0]/emptyStage', reason: 'empty-stage' });
-    expect(file.waiting!.question).toContain('Commit etapu `M10 changes` jest pusty');
+    expect(file.waiting!.question).toContain('The commit of stage `M10 changes` is empty although the executor reported changes.');
     expect(runCommits().map((c) => c.step)).not.toContain('stages[0]/stageCommit');
   });
 });

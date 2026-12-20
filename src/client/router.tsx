@@ -348,7 +348,8 @@ const workflowRunDetailRoute = createRoute({
 /**
  * 2.1.129 (M70 `7406yrvs`, ui-view `workflow-graph`): the workflow graph — a
  * plain project route registered directly, with the sidebar, not fullscreen.
- * `/` opens the same view in a project with the capability `workflow`.
+ * In a project with the capability `workflow`, `/` navigates here replacing
+ * the history entry (`HomeRedirect`, 2.2.18).
  * Without the capability the URL is the ordinary not-found
  * (`WorkflowGraphRoute`).
  */
@@ -832,7 +833,7 @@ function WorkflowGraphRoute() {
   const { hasWorkflow, loading } = useHasWorkflow();
   if (loading) return null;
   if (!hasWorkflow) return <RouteNotFound />;
-  // 2.1.129 (M69): the `empty` state carries the template choice and „Empty workflow”.
+  // 2.1.129 (M69): the `empty` state carries the template choice and the link „Start without a template”.
   return <WorkflowGraphView emptyContent={<WorkflowTemplatePicker />} />;
 }
 

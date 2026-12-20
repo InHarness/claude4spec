@@ -15,8 +15,10 @@ import { apiFetch, handle, unwrap } from './api-core.js';
 export interface WorkflowTemplateRow {
   /** The template's slug — the value of `template` in the import request. */
   template: string;
+  /** The template's display name, from its catalog entry (2.2.18, M66 `lp42hwva`). */
+  name: string;
   description: string;
-  /** The key of the artifact kind of the template's input (`plans`, `briefs`). */
+  /** The key of the artifact kind of the template's input (`plans`, `briefs`, `patches`). */
   inputKind: string;
 }
 

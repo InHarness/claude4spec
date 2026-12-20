@@ -12,6 +12,7 @@ import type { ContextTypeRow } from '../services/context-types/row.js';
 import {
   assembleTurnMcpServers,
   turnDeclaresReadProject,
+  turnSpecExploreProjectReads,
   type TurnMountContext,
   type TurnServerEntry,
 } from '../services/turn-mcp-servers.js';
@@ -97,21 +98,47 @@ const chat = CONTEXT_TYPE_ROWS.find((r) => r.value === 'chat')!;
 const spec = HOST_PROJECT_TYPE_ENTRIES.find((e) => e.capabilities.subjects.includes('pages') && e.capabilities.subjects.includes('entities'))!;
 
 describe('project-addressing in the internal channel (M43 r7tzdg5b, M77 n9aokqj2, 2.2.8)', () => {
-  it('[section:r7tzdg5b] no internal turn of any shipped value and project type declares `project` on the thirteen reads', () => {
+  /**
+   * 2.2.18 (M45 `45ftkn3d`): no assumption about which shipped type has the read
+   * cells toward others. For every shipped value and project type the assembly's
+   * declaration of `project` and the decision the prompt reads
+   * (`turnDeclaresReadProject`, `turnSpecExploreProjectReads`) are the same one.
+   */
+  it('[section:r7tzdg5b] in every shipped value and project type a read declares `project` exactly where the turn\'s decision says so', () => {
     let seenReads = 0;
     for (const row of CONTEXT_TYPE_ROWS) {
       for (const entry of HOST_PROJECT_TYPE_ENTRIES) {
-        const out = assemble(row, turnOf(entry));
+        const turn = turnOf(entry);
+        const out = assemble(row, turn);
         for (const t of toolsOf(out)) {
           if (!THIRTEEN_READS.has(t.name)) continue;
           seenReads++;
-          expect(declaresParam(t.inputSchema, PROJECT_PARAM), `${row.value}/${entry.slug}: ${t.name}`).toBe(false);
+          expect(declaresParam(t.inputSchema, PROJECT_PARAM), `${row.value}/${entry.slug}: ${t.name}`).toBe(
+            turnDeclaresReadProject(row, turn, t.name),
+          );
         }
-        expect(turnDeclaresReadProject(row, turnOf(entry)), `${row.value}/${entry.slug}`).toBe(false);
+        const halves = turnSpecExploreProjectReads(row, turn);
+        expect(halves.pages, `${row.value}/${entry.slug}`).toBe(turnDeclaresReadProject(row, turn));
+        expect(halves.entities, `${row.value}/${entry.slug}`).toBe(turnDeclaresReadProject(row, turn, 'get_entities'));
       }
     }
-    // the sweep is not vacuous: the reads are in the turns, only without `project`
+    // the sweep is not vacuous: the reads are in the turns
     expect(seenReads).toBeGreaterThan(0);
+  });
+
+  it('[section:45ftkn3d] `entities:read` toward others alone declares `project` on the entity reads and gives spec-explore the entity half only', () => {
+    const others: Readonly<Record<string, CellMode>> = { 'entities:read': 'open' };
+    const turn = turnOf(spec, { others });
+    const out = assemble(chat, turn);
+    for (const name of [...ENTITY_READS, 'find_references']) {
+      expect(declaresParam(tool(out, name)!.inputSchema, PROJECT_PARAM), name).toBe(true);
+    }
+    for (const name of PAGE_READS) {
+      expect(declaresParam(tool(out, name)!.inputSchema, PROJECT_PARAM), name).toBe(false);
+    }
+    expect(turnSpecExploreProjectReads(chat, turn)).toEqual({ pages: false, entities: true });
+    expect(turnSpecExploreProjectReads(chat, turnOf(spec, { others: { 'pages:read': 'open' } }))).toEqual({ pages: true, entities: false });
+    expect(turnSpecExploreProjectReads(chat, turnOf(spec, { others: {} }))).toEqual({ pages: false, entities: false });
   });
 
   it('[section:n9aokqj2] a type with `pages:read` toward others in mode open declares `project` on the page reads only; `entities:read` in mode none keeps it off the entity reads', () => {

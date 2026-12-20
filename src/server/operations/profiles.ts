@@ -1,14 +1,20 @@
 /**
- * L3 — the context profile registry.
+ * L3 — the operation gate built from the context type's value-row cells
+ * (M44): the row's cells, narrowed afterwards by the turn modifiers (M44
+ * `sf7rtxwi` — plan mode, consultation turn, workflow subthread, delegated
+ * thread), decide which operations a caller can reach. The identifiers below
+ * still say "profile" (`MCP_CHANNEL_PROFILES`, `?profile=`); they name the
+ * value whose row is read, nothing more.
  *
- * A profile is the **only hard gate** on which operations a caller can reach.
- * The word "hard" is the contract: an operation outside the profile does not
- * appear in `tools/list` and cannot be invoked by name (the caller gets "unknown
- * tool"). It is a gate, not a sentence in a prompt asking the model not to.
+ * That gate is the **only hard gate** on which operations a caller can reach.
+ * The word "hard" is the contract: an operation outside the row's cells does
+ * not appear in `tools/list` and cannot be invoked by name (the caller gets
+ * "unknown tool"). It is a gate, not a sentence in a prompt asking the model
+ * not to.
  *
- * A profile is fixed when the connection/thread is established and is IMMUTABLE
- * for its whole life. An external connection that names no profile gets `chat` —
- * the same definition the internal channel renders.
+ * The value is fixed when the connection/thread is established and is IMMUTABLE
+ * for its whole life. An external connection that names no value gets `chat` —
+ * the same row the internal channel renders.
  *
  * 2.1.26 (M12 `ecawzsbr`) — the rendering in the `mcp` channel. The reads
  * COMMON to every profile are the read tools of the discovery core and of the
@@ -23,7 +29,7 @@
  * | profile | operations in the `mcp` channel |
  * |---|---|
  * | `chat` (default) | common reads, plans with their writes, `describe_entity_type`, writes of pages, sections, entities and tags, DTO links, release create/edit, and peer consultation (`ask`) |
- * | `pages_reader` | TRIM to the common reads, plans with their writes, `describe_entity_type` and the plugin tools whose action is `read` (base envelopes) — a peer may leave a plan, it may not mutate the spec |
+ * | `pages_reader` | TRIM to the common reads, plan reads without their writes, `describe_entity_type` and the plugin tools whose action is `read` (base envelopes) — the row's `self` is `*:read` only (2.2.18), so a connection reads and leaves no plan |
  * | `patch` | DEGENERATES to `chat` — see {@link MCP_CHANNEL_PROFILES} |
  *
  * That table is CLOSED in the `mcp` channel: {@link MCP_CHANNEL_PROFILES} names
@@ -289,15 +295,15 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
   }),
   // 2.1.176 (M44 `3f5ej79s`): `pages_reader` replaces the retired value `ask`.
   pages_reader: profileOf('pages_reader', {
-    // A consulted peer reads and may leave a plan. It cannot mutate the spec, and
-    // it cannot consult onward (`peer`), delegate (`transagent`) or order Runs
+    // A consulted peer reads (2.2.18, M02 `6exnmup9`: it leaves no plan either).
+    // It cannot mutate the spec, and it cannot consult onward (`peer`), delegate (`transagent`) or order Runs
     // and workflow runs (`runs`) — the recursion
     // guard is a property of the profile, so no channel can route around it.
     // 2.1.78 (M44) — `read` here also admits the tools of base-layer plugin
     // servers DECLARED `operationClass: 'read'` (`get_range`, `get_overview`,
     // `audit_ui_kit_components`), in every
     // channel; undeclared and project-local plugin tools are `write`.
-    operationClasses: new Set<OperationClass>(['read', 'plan']),
+    operationClasses: new Set<OperationClass>(['read']),
     specSkillTools: false,
     transagentTools: false,
     runTools: false,
@@ -384,7 +390,7 @@ function hostRowCell(op: OperationDeclaration): OperationCell | undefined {
  * the channel does not carry (`channels.mcp` is `n/a` — `spawn_child_turn`
  * for `list_plans`) stands on its own cell: a dispatch no connection can make
  * cannot be the condition of a read the channel renders (M12 `ecawzsbr`: the
- * plan tools stay in `pages_reader` in full).
+ * plan reads stay in `pages_reader`).
  */
 function mcpChannelCell(cell: OperationCell): OperationCell {
   if (cell.towarzyszy === null) return cell;

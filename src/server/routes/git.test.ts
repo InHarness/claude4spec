@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { GitService } from '../services/git.js';
 import { shadowAdmittedByPlans, type ShadowDiffScope } from '../services/release-shadow-diff.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
-import type { WsGateway } from '../ws/gateway.js';
+import { roomsGateway } from '../ws/testing.js';
 import { gitRouter, gitShadowsRouter } from './git.js';
 import { errorHandler } from './errors.js';
 
@@ -292,7 +292,7 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
 
   it('[ac:ac-po-post-api-git-fetch-z-wynikiem-fetc-2] after a fetched POST /api/git/fetch the server emits git:status-changed to the project room', async () => {
     const gateway = { broadcast: vi.fn() };
-    const ws = new ProjectWsEmitter(gateway as unknown as WsGateway, 'proj-1');
+    const ws = new ProjectWsEmitter(roomsGateway(gateway), 'proj-1');
     const res = await request(appFor(new GitService(work, [work], () => false, ws))).post('/api/git/fetch');
     expect(res.body.status).toBe('fetched');
     expect(gateway.broadcast).toHaveBeenCalledWith('proj-1', { kind: 'git:status-changed', headChanged: false });

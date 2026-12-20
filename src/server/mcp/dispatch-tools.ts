@@ -30,7 +30,12 @@
  * tool of it is left in the turn. `run_workflow` and `stop_workflow` take the
  * cell `workflow-runs:dispatch`, which the plan-mode, workflow sub-thread and
  * delegated-thread modifiers subtract; `get_run_overview` is a companion of
- * `run_workflow`. No row has the cell today, so no turn has these tools.
+ * `run_workflow`. 2.2.18 (M05 `iatop5pj`, M77 `v11xnvt3`): the `chat` row
+ * has the cell in `others`, so whether a turn has the tools is decided by
+ * level 1 — the project type's mode of `workflow-runs:dispatch` toward others
+ * (an Agent project: yes, with `project` and `workflowProject` declared; a
+ * type whose mode is `none`, e.g. `spec`: no). The relation is never read for
+ * presence (M77 `n9aokqj2`).
  *
  * Call checks (2.2.8, M66 `8icfbtzp`, `drq85i8v`, `35o2s4hr`; M77 `n9aokqj2`,
  * `3wkpfj2n`): every call first evaluates its target parameters through the
@@ -47,7 +52,6 @@ import { z } from 'zod';
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
 import { toolFailure, toolSuccess } from '../operations/envelope.js';
 import { DomainError } from '../services/tags.js';
-import { PLAN_MODE_DELEGATION_DENIED } from '../operations/error-codes.js';
 import type { DispatchTarget } from '../workspace/project-addressing.js';
 import type { AgentWorkflowStartRequest, WorkflowRunsAgentChannel } from '../workflows/run-agent-channel.js';
 
@@ -87,9 +91,13 @@ export interface DispatchToolsContext {
   overviewBudgetChars?: number;
   /**
    * 2.1.199 (M05 `snotvxlk`): the EFFECTIVE plan mode of the turn the server is
-   * built for, fixed once at the turn's start by the turn handler. Every
-   * decision by the turn's plan mode reads this value, never the live
-   * `chat_thread.plan_mode` column. Absent (rigs) = `false`.
+   * built for, fixed once at the turn's start by the turn handler. Absent
+   * (rigs) = `false`.
+   *
+   * 2.2.18 (M44 `sf7rtxwi`): `run_workflow` makes no decision by the turn's
+   * plan mode any more — the plan-mode modifier removes the tool from a turn
+   * in plan mode, so no handler here reads this field. It stays only as a
+   * fact of the turn handed on to the server.
    */
   turnPlanMode?: boolean;
   /**
@@ -115,19 +123,6 @@ function runsOf(ctx: DispatchToolsContext, target: DispatchTarget): WorkflowRuns
     );
   }
   return runs;
-}
-
-/**
- * `run_workflow` from a turn in effective plan mode (fixed at the turn's
- * start, {@link DispatchToolsContext.turnPlanMode}) → `PLAN_MODE_DELEGATION_DENIED`.
- */
-function assertNotPlanModeTurn(ctx: DispatchToolsContext): void {
-  if (ctx.turnPlanMode !== true) return;
-  throw new DomainError(
-    PLAN_MODE_DELEGATION_DENIED,
-    'this turn runs in plan mode and a workflow run has no plan mode, so run_workflow starts, resumes and answers no run from it (rule plan-mode-delegation)',
-    'tell the user; a workflow run is started, resumed or answered after leaving plan mode',
-  );
 }
 
 const projectArg = (args: Record<string, unknown>): string | undefined =>
@@ -229,13 +224,9 @@ export function buildDispatchToolsServer(ctx: DispatchToolsContext): CapturedMcp
       })
       .loose() as unknown as Record<string, unknown>,
     guarded('run_workflow', async (args) => {
-      // 2.1.199 (M66 `35o2s4hr`, `brh9rhj1`; M05 `snotvxlk`): from a turn in
-      // effective plan mode every start, resume and answer is refused first —
-      // before argument resolution, project addressing (`PROJECT_NOT_READY`),
-      // the dispatch check (`WORKFLOW_RUN_NOT_DISPATCHED`), the description
-      // read and the loop lock. A workflow thread has no plan mode, so no run
-      // dispatched from such a turn may go through. `internal` channel only.
-      assertNotPlanModeTurn(ctx);
+      // 2.2.18 (M44 `sf7rtxwi`): no plan-mode step — the plan-mode turn
+      // modifier takes `workflow-runs:dispatch` off a turn in effective plan
+      // mode, so the tool is not declared there and has no plan-mode refusal.
       const request = runWorkflowRequest(args);
       // 2.2.8 (M66 `8icfbtzp`, `drq85i8v`, `35o2s4hr`): `workflowProject` →
       // `workflow:dispatch`, a foreign `project` → `workflow-runs:dispatch`;
@@ -320,6 +311,9 @@ export interface DispatchToolsFactory {
   /**
    * `turnPlanMode` — the turn's effective plan mode, fixed at the turn's start
    * (M05 `snotvxlk`), handed on to {@link DispatchToolsContext.turnPlanMode}.
+   * Since 2.2.18 (M44 `sf7rtxwi`) `run_workflow` decides nothing by it (the
+   * plan-mode modifier removes the tool); it is passed on only as a fact of
+   * the turn.
    */
   build(threadId: string, turnPlanMode: boolean, turn?: DispatchToolsTurn): CapturedMcpServer;
 }

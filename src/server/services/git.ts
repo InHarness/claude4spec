@@ -62,7 +62,7 @@ import type {
   GitRefs,
   GitShowCommitResult,
 } from '../../shared/git.js';
-import type { WsEmitter } from '../ws/project-emitter.js';
+import { emitToRepoRooms, type WsEmitter } from '../ws/project-emitter.js';
 import { openBlobReader, type BlobReader } from './git-blob-reader.js';
 
 const pexec = promisify(execFile);
@@ -870,15 +870,11 @@ async function fanOutStatusChangedToRepo(root: string, headChanged: boolean): Pr
   try {
     const services = [...new Set(workspaceGitServices())];
     const probed = await Promise.all(services.map((svc) => svc.probeRepo().catch(() => null)));
-    services.forEach((svc, i) => {
+    const inRepo = services.filter((_, i) => {
       const rootPath = probed[i]?.rootPath;
-      if (!rootPath || !sameRealDir(rootPath, root)) return;
-      try {
-        svc.notifyStatusChanged(headChanged);
-      } catch (err) {
-        console.warn('[git] git:status-changed broadcast failed:', errMessage(err));
-      }
+      return !!rootPath && sameRealDir(rootPath, root);
     });
+    GitService.emitStatusChangedToRepo(inRepo, headChanged);
   } catch (err) {
     console.warn('[git] git:status-changed fan-out failed:', errMessage(err));
   }
@@ -1302,6 +1298,24 @@ export class GitService {
   }
 
   /**
+   * M49 (`7xmafzkd`, `l4wsroom`): `git:status-changed { headChanged }` after a
+   * REPOSITORY operation to the rooms of the projects of `services` (already
+   * resolved to the operation's repository) — the rooms come from the event
+   * registry's scope for the repository origin (`pokoje projektów
+   * repozytorium`), one copy per room. Never throws.
+   */
+  static emitStatusChangedToRepo(services: readonly GitService[], headChanged: boolean): void {
+    try {
+      emitToRepoRooms(
+        services.map((svc) => svc.ws),
+        { kind: 'git:status-changed', headChanged },
+      );
+    } catch (err) {
+      console.warn('[git] git:status-changed broadcast failed:', errMessage(err));
+    }
+  }
+
+  /**
    * 2.1.158 (M28 `bd8ffw6w`, `ux3u0yhz`, M49 `7xmafzkd`): the services of the
    * built projects lying in the repository at `root` (compared by realpath) —
    * this one first, each once. Never throws: a peer whose probe fails is left out.
@@ -1321,10 +1335,8 @@ export class GitService {
    */
   private async fanOutStatusChanged(root: string, headChanged: boolean, opts: { exceptSelf?: boolean } = {}): Promise<void> {
     try {
-      for (const peer of await this.peersInRepo(root)) {
-        if (opts.exceptSelf && peer === this) continue;
-        peer.emitStatusChanged(headChanged);
-      }
+      const peers = (await this.peersInRepo(root)).filter((peer) => !(opts.exceptSelf && peer === this));
+      GitService.emitStatusChangedToRepo(peers, headChanged);
     } catch (err) {
       console.warn('[git] git:status-changed fan-out failed:', errMessage(err));
     }

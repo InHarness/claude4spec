@@ -136,6 +136,17 @@ export function entryAllowsCells(entry: AppConfigAccessEntry | null | undefined,
 }
 
 /**
+ * 2.2.18 (M76 `4z1phtu4` "Lista"): `true` when the entry carries any one of
+ * `cells`, in `allow` or in `deny` (itself or by a wildcard).
+ */
+export function entryTouchesPackage(entry: AppConfigAccessEntry | null | undefined, cells: readonly string[]): boolean {
+  if (!entry) return false;
+  const allow = allowCells(entry.allow);
+  const deny = entry.deny ?? [];
+  return cells.some((cell) => covers(allow, cell) || covers(deny, cell));
+}
+
+/**
  * M64 `5ckbmtvt` "Połączenie": an entry connects its target when its `allow`
  * has every cell of the package and its `deny` takes none of them away.
  */

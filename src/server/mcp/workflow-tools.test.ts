@@ -15,7 +15,7 @@ import { PendingWorkflowResults, workflowPinKey } from '../workflows/role-result
 import type { WorkflowRunFile, WorkflowStepPin } from '../../shared/workflow-runs.js';
 import * as workflowTools from './workflow-tools.js';
 import { inRunScope } from '../workflows/run-diff.js';
-import { MAX_ANCHORS_PER_CALL, MAX_PATTERN_CHARS } from '../discovery/budget.js';
+import { DEFAULT_BUDGET_CHARS, MAX_ANCHORS_PER_CALL, MAX_PATTERN_CHARS } from '../discovery/budget.js';
 import { hashContent } from '../services/artifact-content.js';
 import { GET_RUN_INPUT_INPUT_SCHEMA } from '../workflows/operation-schema.js';
 import {
@@ -33,7 +33,9 @@ import {
 /**
  * M66 — the `workflow-tools` server (M66 `vk0kul02`, `4wjznbrz`, `8icfbtzp`):
  * mounted only in a thread with `workflow_step_pin` `{ runPath, node, path }`,
- * all six tools for every `context-agent` node, outside the catalog.
+ * all six tools for every `context-agent` node, outside the cells — each of
+ * them has its operation record in the catalog (M44 `7q3ny9bb`): there is no
+ * exception for an engine tool without a record.
  */
 const roots = { byKind: () => [], list: () => [] } as never;
 
@@ -199,6 +201,29 @@ describe('workflow-tools (M66)', () => {
       loop: { round: 2 },
       result: { status: 'stopped-early', note: 'half' },
     });
+  });
+
+  it('[ac:ac-get-my-step-zwraca-result-poprzedniej] over the response budget the previous attempt\'s result comes back whole, not cut', async () => {
+    // M66 `vk0kul02`: `get_my_step` has no cutting mechanism of its own — its answer is one instance.
+    const big = { status: 'stopped-early', note: 'x'.repeat(DEFAULT_BUDGET_CHARS + 1000), parts: Array.from({ length: 50 }, (_, i) => `part-${i}`) };
+    const ctx = runIn(
+      (f) => {
+        f.cursor = BUILDER_PATH;
+        f.nodes = {
+          waves: { status: 'running', items: [{ id: 'w1' }] },
+          'waves[0]/units': { status: 'running', items: [{ id: 'u1' }, { id: 'u2' }] },
+          'waves[0]/units[1]/review': { status: 'running', round: 2 },
+          [BUILDER_PATH]: { status: 'running', result: big },
+        };
+      },
+      { describe: () => DESCRIPTION },
+    );
+    const res = await call(ctx, 'get_my_step');
+    expect(res.isError).toBe(false);
+    expect(JSON.stringify(res.body).length).toBeGreaterThan(DEFAULT_BUDGET_CHARS);
+    expect(res.body).not.toHaveProperty('truncated');
+    expect(res.body.result).toEqual(big);
+    expect(res.body.result.note.length).toBe(DEFAULT_BUDGET_CHARS + 1000);
   });
 
   it('[mcp-tool:workflow-tools-get-my-step] is the internal channel of the catalog operation get_my_step: the row of class read, the contract unchanged', () => {

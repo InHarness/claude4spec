@@ -152,23 +152,75 @@ export function assertRegisteredContextType(
  * zamontowane dla rodzica, a `tools` jest allow-listą). Read-only i brak zagnieżdżania
  * (Agent/Task) są wymuszone konstrukcją `tools` — zero narzędzi mutujących. */
 
+/**
+ * 2.2.18 (M45 `45ftkn3d`, `vof0iiji`) — which of `spec-explore`'s read tools
+ * declare `project` in this turn: the page reads when `pages:read` toward
+ * others passes presence evaluation, the entity reads when `entities:read`
+ * does (M77 `n9aokqj2`). Either one is enough for `spec-explore` to read
+ * another project; the decision comes from the turn's cells, whichever
+ * project type's modes make the cell pass.
+ */
+export interface SpecExploreProjectReads {
+  pages: boolean;
+  entities: boolean;
+}
+
+const NO_PROJECT_READS: SpecExploreProjectReads = { pages: false, entities: false };
+
+/** `true` = both halves (rigs and callers that do not split), `false`/absent = none. */
+export function specExploreProjectReads(value: boolean | SpecExploreProjectReads | undefined): SpecExploreProjectReads {
+  if (value === true) return { pages: true, entities: true };
+  if (value === undefined || value === false) return NO_PROJECT_READS;
+  return { pages: value.pages === true, entities: value.entities === true };
+}
+
+/** The page reads of the allow-list that carry `project` under the rule (M19 `m19mcp00`). */
+const SPEC_EXPLORE_PAGE_READS = '`list_pages`, `search_pages`, `get_page_outline`, `get_sections`, `get_page`';
+/** The entity reads of the allow-list that carry `project` under the rule (M13 `m13mcp00`). */
+const SPEC_EXPLORE_ENTITY_READS = '`get_entities`, `list_entities`, `search_entities`, `describe_entity_type`, `resolve_identity`, `find_references`';
+
 /** English per "English UI/API messages": agent-facing instruction, same register as system prompt. */
 /**
  * 2.1.167 (M45 `iqiwak31`, `37ogwcgx`) — when the turn's read tools DECLARE
  * `project` (2.2.8, M43 `r7tzdg5b`, M77 `n9aokqj2`: presence evaluation of the
- * read's cell toward others passes in this turn — `turnDeclaresReadProject`,
+ * read's cell toward others passes in this turn — `turnSpecExploreProjectReads`,
  * `turn-mcp-servers.ts`) the role also covers reading another project of the
  * workspace through the read tools' `project`, and every address reported from
- * such a read carries that project's `id`. Without it the prompt is unchanged:
- * the read declarations carry no `project`, so there is nothing to say about it.
+ * such a read carries that project's `id`. 2.2.18 (M45 `45ftkn3d`): the rule
+ * names the half that declares it — page reads (`pages:read`), entity reads
+ * (`entities:read`) or both. Without either the prompt is unchanged: the read
+ * declarations carry no `project`, so there is nothing to say about it.
  */
-const SPEC_EXPLORE_CROSS_PROJECT_RULES = `
+const specExploreCrossProjectRules = (reads: SpecExploreProjectReads): string => {
+  const both = reads.pages && reads.entities;
+  const which = both
+    ? 'the read tools take'
+    : reads.pages
+      ? `the page reads (${SPEC_EXPLORE_PAGE_READS}) take`
+      : `the entity reads (${SPEC_EXPLORE_ENTITY_READS}) take`;
+  const rest = both
+    ? ''
+    : reads.pages
+      ? ' The entity reads take no `project` here: they read only the current specification.'
+      : ' The page reads take no `project` here: they read only the current specification.';
+  const examples = [
+    ...(reads.pages ? ['`<id>: pages/foo.md#anchor`'] : []),
+    ...(reads.entities ? ['`<id>: <type>/<slug>`'] : []),
+  ].join(', ');
+  return `
 
-Other projects of the workspace: the read tools take an optional \`project\` — the \`id\` of another project of this workspace, exactly as the parent gives it. Pass it only when the parent asks you to read that project; omit it to read the current specification. Every pointer you report from another project carries that project's \`id\` (for example \`<id>: pages/foo.md#anchor\`, \`<id>: <type>/<slug>\`); a pointer without an \`id\` means the current specification. A refusal of such a read (for example \`PROJECT_NOT_READY\`) is a finding: report it, do not retry.`;
+Other projects of the workspace: ${which} an optional \`project\` — the \`id\` of another project of this workspace, exactly as the parent gives it. Pass it only when the parent asks you to read that project; omit it to read the current specification.${rest} Every pointer you report from another project carries that project's \`id\` (for example ${examples}); a pointer without an \`id\` means the current specification. A refusal of such a read (for example \`PROJECT_NOT_READY\`) is a finding: report it, do not retry.`;
+};
 
-const specExplorePrompt = (builtinsEnabled: boolean, entities = true, crossProjectRead = false): string => `You are a read-only explorer of the CURRENT specification (${entities ? 'pages + entities + sections' : 'pages + sections'})${crossProjectRead ? ' and, when the parent asks, of another project of this workspace' : ''}.
+const specExplorePrompt = (
+  builtinsEnabled: boolean,
+  entities = true,
+  reads: SpecExploreProjectReads = NO_PROJECT_READS,
+): string => {
+  const crossProjectRead = reads.pages || reads.entities;
+  return `You are a read-only explorer of the CURRENT specification (${entities ? 'pages + entities + sections' : 'pages + sections'})${crossProjectRead ? ' and, when the parent asks, of another project of this workspace' : ''}.
 
-Your job: explore on the parent's behalf and report CONCISE findings — file paths, section anchors, and entity slugs — never the full bulk you read. You exist to keep the parent's context small.${crossProjectRead ? SPEC_EXPLORE_CROSS_PROJECT_RULES : ''}
+Your job: explore on the parent's behalf and report CONCISE findings — file paths, section anchors, and entity slugs — never the full bulk you read. You exist to keep the parent's context small.${crossProjectRead ? specExploreCrossProjectRules(reads) : ''}
 
 Tools: read-only spec operations on \`reference-tools\` — \`list_pages\` (which pages exist), \`search_pages\` (phrase or regex over the prose; modes are a cost ladder count -> map -> hits, and the DEFAULT is \`map\` — identity rows with no prose, so pass \`mode: \"hits\"\` explicitly when you need the text. A hit is a SECTION carrying \`matchCount\`; feed its \`anchor\` to \`get_sections\`. Narrow the scan with \`pathInclude\`/\`pathExclude\` before it opens files, or \`anchors\` to name sections outright), \`get_page_outline\` + \`get_sections\` (a page's headings as a tree, then the body of EVERY anchor you need in one call), \`get_page\` (a whole page as sections keyed by anchor, frontmatter and preamble as fields) ${entities ? '— plus the read-only entity graph (get_*/list_*, find_references, check_consistency).' : '— plus check_consistency. This project has no entities, so there is no entity graph to read.'}${builtinsEnabled ? ' Read/Grep/Glob are also available for the rest of the repository.' : ' There are no built-in file tools here — every intent they would serve is covered above: list_pages for Glob, search_pages for Grep, get_page / get_sections for Read.'}
 
@@ -182,6 +234,7 @@ Two different cuts, two different remedies (you are the one who calls this in bu
 Hard rules:
 - NEVER mutate anything (no create/update/delete; you have no such tools).
 - Report pointers (${entities ? 'paths / anchors / slugs' : 'paths / anchors'}${crossProjectRead ? ", each with its project's id when it is not the current specification" : ''}), not dumps. The parent decides; you locate.`;
+};
 
 const diffExplorePrompt = (): string => `You are a read-only explorer of ONE SLICE of the delta between two RELEASED versions of a specification project declared by this code project, working for a parent that is authoring a brief for the code.
 
@@ -229,9 +282,15 @@ function buildSpecExploreSubagent(
   pluginHost: ProjectPluginHost,
   builtinsEnabled: boolean,
   entities = true,
-  /** 2.1.167 (M45 `37ogwcgx`): the turn's read tools may read other projects. */
-  crossProjectRead = false,
+  /**
+   * 2.1.167 (M45 `37ogwcgx`): the turn's read tools may read other projects.
+   * 2.2.18 (M45 `45ftkn3d`): per half — page reads, entity reads.
+   */
+  projectReads: SpecExploreProjectReads = NO_PROJECT_READS,
 ): SubagentDefinition {
+  // Without the capability `entities` no entity read is in the allow-list, so
+  // a declared `project` on one is nothing `spec-explore` could use.
+  const reads: SpecExploreProjectReads = { pages: projectReads.pages, entities: projectReads.entities && entities };
   /**
    * 2.1.77 (M45 `37ogwcgx`): the entity-graph half of the MCP allow-list exists only
    * with the capability `entities`. Without it the enumeration has no entity server
@@ -258,7 +317,7 @@ function buildSpecExploreSubagent(
     name: 'spec-explore',
     description:
       'Read-only explorer of the CURRENT spec (pages, entities, sections). Delegate to it to LOCATE things — paths, section anchors, entity slugs — without pulling bulk into your own context. Returns concise pointers, not full dumps. Use PROACTIVELY when discovery spans more than one channel or more than ~2 read calls.',
-    prompt: specExplorePrompt(builtinsEnabled, entities, crossProjectRead),
+    prompt: specExplorePrompt(builtinsEnabled, entities, reads),
     tools: [
       'Read',
       'Grep',
@@ -325,8 +384,10 @@ export interface BuiltinSubagentContext {
    * 2.2.8 (M43 `r7tzdg5b`): the turn's read tools declare `project` — presence
    * evaluation of their cell toward others passes in this turn. Replaces the
    * removed capability `cross-project-read`. Absent = no.
+   * 2.2.18 (M45 `45ftkn3d`): `pages:read` or `entities:read` toward others,
+   * per half; `true` = both.
    */
-  readsOtherProjects?: boolean;
+  readsOtherProjects?: boolean | SpecExploreProjectReads;
 }
 
 /**
@@ -339,13 +400,14 @@ export interface BuiltinSubagentContext {
 export const BUILTIN_SUBAGENTS: Readonly<Record<string, (ctx: BuiltinSubagentContext) => SubagentDefinition | null>> = {
   // 2.1.167 (M45 `37ogwcgx`): the cross-project rules only when the turn's read
   // tools declare `project` (2.2.8: presence evaluation of their cell toward
-  // others), so a turn without it gets no promise of a parameter its tools do not carry.
+  // others; 2.2.18 M45 `45ftkn3d`: `pages:read` or `entities:read`), so a turn
+  // without it gets no promise of a parameter its tools do not carry.
   'spec-explore': ({ pluginHost, builtinsEnabled, capabilities, readsOtherProjects }) =>
     buildSpecExploreSubagent(
       pluginHost,
       builtinsEnabled,
       capabilities ? capabilities.has('entities') : true,
-      readsOtherProjects === true,
+      specExploreProjectReads(readsOtherProjects),
     ),
   'diff-explore': ({ capabilities }) => (!capabilities || capabilities.has('briefs') ? buildDiffExploreSubagent() : null),
 };
@@ -415,7 +477,7 @@ export function subagentsForRow(
   surface?: SubagentRunSurface,
   capabilities?: { has(name: string): boolean },
   /** 2.2.8: the turn's read tools may read other projects ({@link BuiltinSubagentContext.readsOtherProjects}). */
-  readsOtherProjects = false,
+  readsOtherProjects: boolean | SpecExploreProjectReads = false,
 ): SubagentDefinition[] {
   const builtin = builtinSubagentForRow(row, { pluginHost, builtinsEnabled, capabilities, readsOtherProjects });
   // Optional call: several fixtures reach this function through an
@@ -458,8 +520,8 @@ export function subagentsFor(
    * built-in `diff-explore` is never built. Absent (rigs) = every capability.
    */
   capabilities?: { has(name: string): boolean },
-  /** 2.2.8: the turn's read tools may read other projects. Absent = no. */
-  readsOtherProjects = false,
+  /** 2.2.8: the turn's read tools may read other projects. Absent = no. 2.2.18: per half. */
+  readsOtherProjects: boolean | SpecExploreProjectReads = false,
 ): SubagentDefinition[] {
   return subagentsForRow(
     CONTEXT_TYPE_REGISTRY[contextType],

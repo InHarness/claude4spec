@@ -23,6 +23,7 @@ import {
   Settings as SettingsIcon,
   StickyNote,
   Tag,
+  Workflow as WorkflowIcon,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -38,6 +39,7 @@ import {
   hasEntitiesCapability,
   hasPagesCapability,
   hasPlansCapability,
+  hasWorkflowCapability,
 } from '../lib/capabilities.js';
 import { useNewPageAction } from '../hooks/useNewPage.js';
 import { usePersistedState, projectKey } from '../state/persisted.js';
@@ -992,13 +994,16 @@ function PageRow({
 }
 
 /**
- * `Skróty` (M50 `8h2a734u`) — a closed list of 3 links in a fixed order:
- * Plans → Briefs → Releases. 2.2.8 (M50 `0p15a2js`): a link whose subject
- * the project lacks drops out, the others keep their order — read by subject,
- * never by project type. Plans needs the subject `plans` (M10 `sr593wes`),
- * Briefs the subject `briefs` (M21 `dcagtfpe`); Releases reads `releases`,
- * which every project type has, so it has no gate and the slot is never empty.
- * No counter, no side menu.
+ * `Skróty` (M50 `8h2a734u`) — a closed list of 4 links in a fixed order:
+ * Workflow → Plans → Briefs → Releases. 2.2.8 (M50 `0p15a2js`): a link whose
+ * subject the project lacks drops out, the others keep their order — read by
+ * subject, never by project type. 2.2.18: Workflow needs the subject
+ * `workflow` (M70 `7406yrvs`) and leads to the subject's own screen
+ * `/workflow` (it has no list); absent `capabilities` = no Workflow link
+ * (`hasWorkflowCapability`). Plans needs the subject `plans` (M10
+ * `sr593wes`), Briefs the subject `briefs` (M21 `dcagtfpe`); Releases reads
+ * `releases`, which every project type has, so it has no gate and the slot is
+ * never empty. No counter, no side menu.
  */
 const SHORTCUT_ITEMS: ReadonlyArray<{
   to: string;
@@ -1007,6 +1012,7 @@ const SHORTCUT_ITEMS: ReadonlyArray<{
   /** The subject gate of the link; absent = always shown. */
   present?: (subjects: readonly string[] | undefined) => boolean;
 }> = [
+  { to: '/workflow', icon: WorkflowIcon, label: 'Workflow', present: hasWorkflowCapability },
   { to: '/plans', icon: ClipboardList, label: 'Plans', present: hasPlansCapability },
   { to: '/briefs', icon: FileText, label: 'Briefs', present: hasBriefsCapability },
   { to: '/releases', icon: GitCommit, label: 'Releases' },
@@ -1021,9 +1027,20 @@ export function shortcutItemsFor(subjects: readonly string[] | undefined) {
 }
 
 /**
- * The `Skróty` slot. A link is active when the route path starts with its
- * module's list route (`/plans`, `/briefs`, `/releases`), so it also lights on
- * a single plan, brief or release page. Next to the "Releases" label stands
+ * M50 `8h2a734u` (2.2.18): a `Skróty` link is active when the first segment of
+ * the route path is the main route of its subject — `/workflow` lights on
+ * `/workflow`, never on `/workflow-runs`; `/plans` lights on `/plans/<x>` too.
+ */
+export function isShortcutActive(pathname: string, to: string): boolean {
+  const firstSegment = (path: string) => path.split('/').find((s) => s.length > 0) ?? '';
+  const target = firstSegment(to);
+  return target.length > 0 && firstSegment(pathname) === target;
+}
+
+/**
+ * The `Skróty` slot. A link is active when the first segment of the route path
+ * is its subject's main route (`isShortcutActive`), so it also lights on a
+ * single plan, brief or release page. Next to the "Releases" label stands
  * the `name` of the newest release (M17 `m17ui001`): the first element of the
  * shared `['releases']` list, in `color-muted`, one line, ellipsised, with the
  * full name as its tooltip. No release, or a failed read — no caption.
@@ -1038,7 +1055,7 @@ function ShortcutsSlot({ pathname }: { pathname: string }) {
   return (
     <div className="px-1.5 pt-2 pb-1 space-y-0.5" data-shortcuts-slot="">
       {items.map((item) => {
-        const active = isOnRoute(pathname, item.to);
+        const active = isShortcutActive(pathname, item.to);
         const I = item.icon;
         const caption = item.to === '/releases' ? newest : null;
         return (

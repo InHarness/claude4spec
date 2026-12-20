@@ -27,7 +27,7 @@ describe('GET /api/workspace/project-types (2.1.77)', () => {
       .list()
       .map((e) => ({ slug: e.slug, name: e.name, description: e.description, icon: e.icon, railLabel: e.railLabel }));
     expect(res.body).toEqual({ types: expected });
-    expect(res.body.types.map((t: { slug: string }) => t.slug)).toEqual(['spec', 'codebase', 'skill', 'writing-style', 'workflow']);
+    expect(res.body.types.map((t: { slug: string }) => t.slug)).toEqual(['spec', 'codebase', 'skill', 'writing-style', 'workflow', 'agent']);
   });
 
   it('[ac:ac-get-api-workspace-project-types-zwrac-3] returns the icon of every registry type (2.1.150)', async () => {
@@ -38,7 +38,7 @@ describe('GET /api/workspace/project-types (2.1.77)', () => {
         .list()
         .map((e) => [e.slug, e.icon]),
     );
-    expect(res.body.types.map((t: { icon: string }) => t.icon)).toEqual(['BookOpen', 'Code', 'Sparkles', 'PenLine', 'Workflow']);
+    expect(res.body.types.map((t: { icon: string }) => t.icon)).toEqual(['BookOpen', 'Code', 'Sparkles', 'PenLine', 'Workflow', 'Bot']);
   });
 
   it('[ac:ac-get-api-workspace-project-types-zwrac-4] returns the rail label of every registry type (2.1.150)', async () => {
@@ -49,7 +49,7 @@ describe('GET /api/workspace/project-types (2.1.77)', () => {
         .list()
         .map((e) => [e.slug, e.railLabel]),
     );
-    expect(res.body.types.map((t: { railLabel: string }) => t.railLabel)).toEqual(['Specs', 'Code', 'Skills', 'Styles', 'Workflows']);
+    expect(res.body.types.map((t: { railLabel: string }) => t.railLabel)).toEqual(['Specs', 'Code', 'Skills', 'Styles', 'Workflows', 'Agents']);
   });
 
   it('[endpoint:get-api-workspace-project-types] answers 200 with exactly the ProjectTypeListResponse fields, in registry order', async () => {
@@ -59,7 +59,7 @@ describe('GET /api/workspace/project-types (2.1.77)', () => {
     // DTO `project-type-list-response`: `types` (required) and nothing else …
     expect(Object.keys(res.body)).toEqual(['types']);
     expect(Array.isArray(res.body.types)).toBe(true);
-    expect(res.body.types.length).toBe(5);
+    expect(res.body.types.length).toBe(6);
     // … and each card carries exactly slug, name, description, icon and
     // (2.1.150) rail label — all strings; no prompt description, no capability set.
     for (const card of res.body.types as Array<Record<string, unknown>>) {
@@ -74,7 +74,7 @@ describe('GET /api/workspace/project-types (2.1.77)', () => {
       expect(typeof card.name).toBe('string');
       expect(typeof card.description).toBe('string');
     }
-    expect(res.body.types.map((t: { name: string }) => t.name)).toEqual(['Specification', 'Codebase', 'Skill', 'Writing Style', 'Workflow']);
+    expect(res.body.types.map((t: { name: string }) => t.name)).toEqual(['Specification', 'Codebase', 'Skill', 'Writing Style', 'Workflow', 'Agent']);
   });
 
   it('takes no parameters: a query string changes nothing', async () => {
@@ -93,7 +93,7 @@ describe('GET /api/workspace/project-types (2.1.77)', () => {
     app.use('/api/workspace/project-types', projectTypesRouter({ types: reversed }));
     const res = await request(app).get('/api/workspace/project-types');
     expect(res.status).toBe(200);
-    expect(res.body.types.map((t: { slug: string }) => t.slug)).toEqual(['spec', 'codebase', 'skill', 'writing-style', 'workflow']);
+    expect(res.body.types.map((t: { slug: string }) => t.slug)).toEqual(['spec', 'codebase', 'skill', 'writing-style', 'workflow', 'agent']);
     const plain = await request(appWithoutProject()).get('/api/workspace/project-types');
     expect(res.body).toEqual(plain.body);
     for (const card of res.body.types as Array<Record<string, unknown>>) expect(card).not.toHaveProperty('position');

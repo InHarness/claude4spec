@@ -244,6 +244,18 @@ export class ChatService {
     this.threadAnnouncer = announce;
   }
 
+  /**
+   * M05 (`zyaxeyh8`): the attention rule's grace scheduler — in production
+   * `ProjectContext` wires it to its `ThreadAttention`. Called on every settle
+   * of a top-level thread ({@link markThreadSettled}, hence also
+   * {@link settleTurn}). Absent (test rigs) ⇒ nothing is scheduled.
+   */
+  private settleScheduler: ((threadId: string) => void) | null = null;
+
+  setSettleScheduler(schedule: ((threadId: string) => void) | null): void {
+    this.settleScheduler = schedule;
+  }
+
   /** Whether `threadId` names an existing top-level thread. */
   private isTopLevelThread(threadId: string): boolean {
     const row = this.db
@@ -919,6 +931,9 @@ export class ChatService {
       .prepare(`UPDATE chat_thread SET last_settled_at = ?, updated_at = ? WHERE id = ?`)
       .run(at.toISOString(), sqliteDateTime(at), threadId);
     if (info.changes === 0) throw new DomainError('NOT_FOUND', `thread '${threadId}' not found`);
+    // M05 (`zyaxeyh8`): every settle of a top-level thread (re)starts its grace period.
+    const schedule = this.settleScheduler;
+    if (schedule && this.isTopLevelThread(threadId)) schedule(threadId);
   }
 
   /**
@@ -2106,10 +2121,16 @@ function planPostureOfValue(raw: string | null): ChatPlanPosture {
 
 /**
  * M66 (`666gobpq`): the column's JSON `{ runPath, node, path }`, keys in the
- * record's order; nothing else is written.
+ * record's order, plus `enableTransagent: false` when the node forbids turn
+ * dispatch (2.2.18, M72 `0n2vkgtm`); nothing else is written.
  */
 function serializeWorkflowStepPin(pin: WorkflowStepPin): string {
-  const out: WorkflowStepPin = { runPath: pin.runPath, node: pin.node, path: pin.path };
+  const out: WorkflowStepPin = {
+    runPath: pin.runPath,
+    node: pin.node,
+    path: pin.path,
+    ...(pin.enableTransagent === false ? { enableTransagent: false as const } : {}),
+  };
   return JSON.stringify(out);
 }
 
@@ -2132,11 +2153,11 @@ function parseWorkflowStepPin(raw: string | null): WorkflowStepPin | null {
   try {
     const v = JSON.parse(raw) as Record<string, unknown>;
     if (!v || typeof v !== 'object') return null;
-    const { runPath, node, path } = v;
+    const { runPath, node, path, enableTransagent } = v;
     if (typeof runPath !== 'string' || runPath === '') return null;
     if (typeof node !== 'string' || node === '') return null;
     if (typeof path !== 'string' || path === '') return null;
-    return { runPath, node, path };
+    return { runPath, node, path, ...(enableTransagent === false ? { enableTransagent: false as const } : {}) };
   } catch {
     return null;
   }

@@ -24,10 +24,10 @@ describe('context-type row values (brief §3.1, 2.2.8)', () => {
     expect(rowCells(CONTEXT_TYPE_REGISTRY.workflow_editor).others).toEqual(['skills:read']);
   });
 
-  it('[section:3f5ej79s] chat', () => {
+  it('[section:3f5ej79s] [section:iatop5pj] chat — others with workflow-runs:dispatch and workflow:dispatch (2.2.18)', () => {
     const row = CONTEXT_TYPE_REGISTRY.chat;
     expect(row.cells.self).toEqual(['*:read', '*:write', 'threads:dispatch']);
-    expect(row.cells.others).toEqual(['*:read', 'threads:dispatch', 'consultations:dispatch']);
+    expect(row.cells.others).toEqual(['*:read', 'threads:dispatch', 'consultations:dispatch', 'workflow-runs:dispatch', 'workflow:dispatch']);
     expect(exceptOps('chat')).toEqual(['get_patch', 'mark_patch_applied']);
   });
 
@@ -40,10 +40,11 @@ describe('context-type row values (brief §3.1, 2.2.8)', () => {
     expect(row.cells.except).toEqual([]);
   });
 
-  it('[section:3f5ej79s] pages_reader requires pages', () => {
+  it('[section:3f5ej79s] [section:6exnmup9] pages_reader requires pages; self is *:read only (2.2.18)', () => {
     const row = CONTEXT_TYPE_REGISTRY.pages_reader;
     expect(row.requires).toEqual(['pages']);
-    expect(row.cells.self).toEqual(['*:read', 'plans:write']);
+    // 2.2.18 (M02 `6exnmup9`): `plans:write` is gone from the row.
+    expect(row.cells.self).toEqual(['*:read']);
     expect(row.cells.others).toEqual(['*:read']);
     expect(exceptOps('pages_reader')).toEqual(['get_patch']);
   });
@@ -82,7 +83,7 @@ describe('context-type row values (brief §3.1, 2.2.8)', () => {
     expect(row.cells.except).toEqual([]);
   });
 
-  it('[section:3f5ej79s] every except names an operation with a reason; no row has remote-runs:dispatch or workflow-runs:dispatch', () => {
+  it('[section:3f5ej79s] every except names an operation with a reason; no row has remote-runs:dispatch; workflow-runs:dispatch only in chat\'s others (2.2.18)', () => {
     for (const row of CONTEXT_TYPE_ROWS) {
       for (const e of row.cells.except) {
         expect(e.operation, row.value).toMatch(/^[a-z][a-z0-9_]*$/);
@@ -90,7 +91,8 @@ describe('context-type row values (brief §3.1, 2.2.8)', () => {
       }
       const all = [...row.cells.self, ...row.cells.others];
       expect(all, row.value).not.toContain('remote-runs:dispatch');
-      expect(all, row.value).not.toContain('workflow-runs:dispatch');
+      expect(row.cells.self, row.value).not.toContain('workflow-runs:dispatch');
+      if (row.value !== 'chat') expect(row.cells.others, row.value).not.toContain('workflow-runs:dispatch');
       expect(all.some((c) => c.endsWith(':*')), row.value).toBe(false);
     }
   });

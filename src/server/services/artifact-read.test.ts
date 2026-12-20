@@ -21,6 +21,12 @@ import {
 import { kindSelects } from '../../shared/root-kinds.js';
 import { DEFAULT_BUDGET_CHARS, HUNK_WINDOW_CHARS, MAX_ANCHORS_PER_CALL, MAX_PATTERN_CHARS } from '../discovery/budget.js';
 import { DomainError } from './tags.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { CATALOG } from '../operations/catalog.js';
+import { registerCoreOperations } from '../operations/core-operations.js';
+import { STATUS_FOR_CODE, STATUS_FOR_DISCOVERY_CODE } from '../operations/error-codes.js';
 
 const KINDS: ArtifactKind[] = ['brief', 'patch', 'plan'];
 const FILE = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join('\n');
@@ -57,7 +63,7 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
     expect(out.content).toBe('line 1\nline 2\nline 3');
   });
 
-  it('[ac:ac-rodzina-odczytu-artefaktu-wspolna-tak] a range past the end of the file is INVALID_ARGUMENT STATING the size — identically for all three kinds', () => {
+  it('[ac:ac-range-poza-zakresem-pliku-artefaktu-z] a range past the end of the file is INVALID_ARGUMENT STATING the size — identically for all three kinds', () => {
     for (const kind of KINDS) {
       let thrown: DomainError | undefined;
       try {
@@ -71,12 +77,12 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
       // ...and the size is the number that makes the next call obvious. Without
       // it the caller is told "no" and given nothing to correct with — which is
       // exactly what `slice`'s silent clamp to '' does instead.
-      expect(thrown!.message).toContain('10 lines');
+      expect(thrown!.message).toContain('has 10 lines');
       expect(thrown!.message).toContain(kind);
     }
   });
 
-  it('[ac:ac-rodzina-odczytu-artefaktu-wspolna-tak] a structurally invalid range is refused the same way, for every kind', () => {
+  it('[ac:ac-range-poza-zakresem-pliku-artefaktu-z] a structurally invalid range is refused the same way, for every kind', () => {
     for (const kind of KINDS) {
       for (const range of [{ start: 0, end: 3 }, { start: 5, end: 2 }]) {
         expect(() => applyArtifactRange(FILE, range, { kind, path: 'x.md' })).toThrowError(
@@ -86,7 +92,7 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
     }
   });
 
-  it('[ac:ac-rodzina-odczytu-artefaktu-wspolna-tak] IMMUTABLE_FIELD stays the family code, shared rather than re-invented per kind', () => {
+  it('[ac:ac-immutable-field-jest-kodem-wspolnym-w] IMMUTABLE_FIELD stays the family code, shared rather than re-invented per kind', () => {
     expect(ARTIFACT_FAMILY_ERROR_CODES).toContain('IMMUTABLE_FIELD');
     // Every kind's frontmatter contract names what may change; the REFUSAL for
     // everything else is one code, owned by the family.
@@ -95,6 +101,93 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
       expect(artifactHeaderContract(kind).mutable.length).toBeGreaterThan(0);
       expect(artifactHeaderContract(kind).immutable.length).toBeGreaterThan(0);
     }
+  });
+
+  /**
+   * M36 `m36l4fam`, `7ssg1zgg`: the refusals of the family — INVALID_ARGUMENT
+   * (a window the file cannot give), CONTENT_CHANGED (a stale `hash`) and
+   * IMMUTABLE_FIELD (a frontmatter key outside the kind's mutable list) — are
+   * the family's codes. No kind of the family declaration answers any of them
+   * with a variant of its own (`BRIEF_…`, `PATCH_…`, `PLAN_…`): which kind or
+   * which key it was travels in the message, never in the code.
+   */
+  it('[ac:ac-zaden-rodzaj-artefaktu-nie-wprowadza] every kind of the family refuses with the same family codes, and no kind declares a variant of its own', () => {
+    // The kinds tested are exactly the kinds of the family declaration.
+    expect(Object.keys(ARTIFACT_READ_FAMILY).sort()).toEqual([...KINDS].sort());
+    expect([...ARTIFACT_FAMILY_ERROR_CODES].sort()).toEqual(['CONTENT_CHANGED', 'IMMUTABLE_FIELD', 'INVALID_ARGUMENT']);
+
+    const codeOf = (fn: () => unknown): string | undefined => {
+      try {
+        fn();
+      } catch (err) {
+        return (err as { code?: string }).code;
+      }
+      return undefined;
+    };
+    const stale = createHash('sha256').update(`${FILE}\nedited`, 'utf-8').digest('hex');
+
+    // Behaviour: the read refusals each kind actually raises are one and the
+    // same set — the kind changes the message, never the code.
+    const raisedPerKind = KINDS.map((kind) => {
+      const ctx = { kind, path: `${kind}.md` };
+      return new Set([
+        codeOf(() => applyArtifactRange(FILE, { start: 500, end: 600 }, ctx)),
+        codeOf(() => applyArtifactRange(FILE, { start: 5, end: 2 }, ctx)),
+        codeOf(() => readArtifact(FILE, { range: { start: 500, end: 600 } }, ctx)),
+        codeOf(() => readArtifact(FILE, { hash: stale }, ctx)),
+      ]);
+    });
+    for (const [i, raised] of raisedPerKind.entries()) {
+      expect([...raised].sort(), KINDS[i]).toEqual(['CONTENT_CHANGED', 'INVALID_ARGUMENT']);
+      for (const code of raised) expect(ARTIFACT_FAMILY_ERROR_CODES as readonly (string | undefined)[]).toContain(code);
+    }
+
+    // A per-kind variant of a family code: BRIEF_IMMUTABLE_FIELD, PLAN_CONTENT_CHANGED,
+    // PATCH_INVALID_ARGUMENT, …, and the retired <KIND>_FRONTMATTER_IMMUTABLE.
+    const kindPrefix = '(?:BRIEF|PATCH|PLAN)';
+    const variant = new RegExp(
+      `\\b(?:${kindPrefix}_(?:IMMUTABLE|IMMUTABLE_FIELD|CONTENT_CHANGED|INVALID_ARGUMENT|[A-Z_]*_IMMUTABLE)|[A-Z]+_FRONTMATTER_IMMUTABLE)\\b`,
+    );
+
+    // The code registry knows no such variant.
+    const registered = [...Object.keys(STATUS_FOR_CODE), ...Object.keys(STATUS_FOR_DISCOVERY_CODE)];
+    expect(registered.filter((code) => variant.test(code))).toEqual([]);
+    for (const code of ARTIFACT_FAMILY_ERROR_CODES) expect(registered).toContain(code);
+
+    // No operation of a kind of the family declares one. Operations are picked
+    // by the subject of their cell (reads and writes alike), not by class.
+    registerCoreOperations();
+    const SUBJECT = { brief: 'briefs', patch: 'patches', plan: 'plans' } as const satisfies Record<ArtifactKind, string>;
+    const subjects = Object.values(SUBJECT) as string[];
+    const kindOps = CATALOG.list().filter((op) => subjects.includes(op.przedmiot ?? ''));
+    for (const kind of KINDS) {
+      expect(kindOps.some((op) => op.przedmiot === SUBJECT[kind]), kind).toBe(true);
+    }
+    for (const name of ['get_brief', 'get_patch', 'get_plan']) {
+      expect(kindOps.map((op) => op.name), name).toContain(name);
+    }
+    for (const op of kindOps) {
+      expect(op.errorCodes.filter((code) => variant.test(code)), op.name).toEqual([]);
+    }
+
+    // Nor does any server or CLI source file throw or name one.
+    const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const offenders: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (/\.(ts|tsx|js|mjs|md)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
+          const lines = fs.readFileSync(full, 'utf-8').split('\n');
+          lines.forEach((line, i) => {
+            if (variant.test(line)) offenders.push(`${path.relative(src, full)}:${i + 1}: ${line.trim()}`);
+          });
+        }
+      }
+    };
+    for (const root of ['server', 'bin']) walk(path.join(src, root));
+    expect(offenders).toEqual([]);
   });
 
   /**
@@ -207,6 +300,19 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
       });
     });
 
+    it('[ac:ac-domyslne-okno-odczytu-artefaktu-nie-z] for every kind, the default window starts right after the closing fence and keeps a body-level `---`', () => {
+      // The closing fence is line 3; the body opens on line 4 with a heading and
+      // carries a thematic break, which is body text, not frontmatter.
+      const file = ['---', 'title: X', '---', '# Title', 'prose', '---', 'tail'].join('\n');
+      for (const kind of KINDS) {
+        const out = readArtifact(file, {}, { kind, path: `${kind}.md` });
+        expect(out.windows, kind).toEqual([{ range: { start: 4, end: 7 }, content: '# Title\nprose\n---\ntail' }]);
+        expect(out.windows![0]!.content, kind).not.toContain('title: X');
+        // The frontmatter travels in the header only (echo-free).
+        expect(out.header.frontmatter, kind).toEqual({ title: 'X' });
+      }
+    });
+
     it('a file without frontmatter has its default window start at line 1', () => {
       const plain = ['# Title', 'a', 'b'].join('\n');
       const out = readArtifact(plain, {}, { kind: 'plan', path: 'p.md' });
@@ -225,6 +331,10 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
       expect(out.truncated).toBe(false);
       expect(out.truncationHint).toBeUndefined();
       expect('outline' in out).toBe(false);
+      // The body travels only inside `windows[]` (M36 `1qphdsdz`): no flat
+      // `content`/`body` field duplicates it at the top level.
+      expect('content' in out).toBe(false);
+      expect('body' in out).toBe(false);
       expect(out.windows).toEqual([{ range: { start: 4, end: 10 }, content: body.join('\n') }]);
     });
 
@@ -251,9 +361,15 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
 
       const out = readArtifact(file, {}, { ...ctx, budgetChars });
       expect(out.truncated).toBe(true);
+      // `truncated: true` always brings `truncationHint` (M36 `1qphdsdz`).
+      expect(typeof out.truncationHint).toBe('string');
+      expect(out.truncationHint!.length).toBeGreaterThan(0);
       expect(artifactResponseChars(out)).toBeLessThanOrEqual(budgetChars);
       expect(out.header).toEqual(stat.header);
+      // The outline comes back exactly because the response is cut.
+      expect('outline' in out).toBe(true);
       expect(out.outline).toEqual(stat.outline);
+      expect(out.outline![0]!.children.map((c) => c.heading)).toEqual(['Part A', 'Part B']);
       expect(out.outline![0]).toMatchObject({ heading: 'Plan', anchor: 'planaaaa', range: { start: 5, end: lines.length } });
 
       expect(out.windows).toHaveLength(1);
@@ -283,11 +399,27 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
       );
 
       expect(out.truncated).toBe(false);
+      expect(out.truncationHint).toBeUndefined();
+      // A response that fits carries no outline (M36 `1qphdsdz`).
+      expect('outline' in out).toBe(false);
+      expect(out.header.lines).toBe(13);
+      // Two disjoint windows stay two — they are neither merged nor dropped.
+      expect(out.windows).toHaveLength(2);
       // Lines are the whole file's, frontmatter included, so line 2 is inside it.
       expect(out.windows).toEqual([
         { range: { start: 2, end: 5 }, content: 'title: Brief\n---\nbody 1\nbody 2' },
         { range: { start: 10, end: 12 }, content: 'body 7\nbody 8\nbody 9' },
       ]);
+      // Line order is the file's, whatever order the windows were asked in.
+      const starts = out.windows!.map((w) => w.range.start);
+      expect(starts).toEqual([...starts].sort((a, b) => a - b));
+      // The same windows asked in line order give the same answer.
+      const ordered = readArtifact(
+        file,
+        { range: [{ start: 2, end: 5 }, { start: 10, end: 12 }] },
+        { kind: 'brief', path: 'b.md' },
+      );
+      expect(ordered.windows).toEqual(out.windows);
     });
 
     it('[ac:ac-odczyt-artefaktu-z-nachodzacymi-na-si] overlapping windows come back merged into one window', () => {
@@ -296,8 +428,31 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
         { range: [{ start: 4, end: 7 }, { start: 2, end: 5 }] },
         { kind: 'plan', path: 'p.md' },
       );
+      expect(out.truncated).toBe(false);
+      expect(out.truncationHint).toBeUndefined();
+      // Two overlapping windows become exactly one — not two, not dropped.
+      expect(out.windows).toHaveLength(1);
       expect(out.windows).toEqual([
         { range: { start: 2, end: 7 }, content: 'line 2\nline 3\nline 4\nline 5\nline 6\nline 7' },
+      ]);
+      // No line of the overlap (4–5) comes back twice (M36 `9ughe5kw`).
+      const returned = out.windows!.flatMap((w) => w.content.split('\n'));
+      expect(new Set(returned).size).toBe(returned.length);
+      // The merge does not depend on the order the windows were asked in.
+      const ordered = readArtifact(
+        FILE,
+        { range: [{ start: 2, end: 5 }, { start: 4, end: 7 }] },
+        { kind: 'plan', path: 'p.md' },
+      );
+      expect(ordered.windows).toEqual(out.windows);
+      // A window lying wholly inside another merges into the outer one.
+      const nested = readArtifact(
+        FILE,
+        { range: [{ start: 3, end: 4 }, { start: 2, end: 8 }] },
+        { kind: 'plan', path: 'p.md' },
+      );
+      expect(nested.windows).toEqual([
+        { range: { start: 2, end: 8 }, content: 'line 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8' },
       ]);
     });
 
@@ -431,6 +586,10 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
         expect(win!.range).toEqual({ start: 2, end: 3 });
         expect(win!.truncated).toBe(true);
         expect(win!.content.length).toBeGreaterThan(0);
+        // A character prefix of the long line itself: nothing of the next line,
+        // and not the whole line either.
+        expect(win!.content).not.toContain('\n');
+        expect(win!.content.length).toBeLessThan(long.length);
         expect(long.startsWith(win!.content)).toBe(true);
         const at = win!.content.length;
         expect(first.truncationHint).toContain(
@@ -447,6 +606,9 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
         const out = readArtifact(file, { range }, ctx);
         expect(artifactResponseChars(out)).toBeLessThanOrEqual(budgetChars);
         const [w] = out.windows!;
+        // The window echoes the offset it was asked for: the read goes on from
+        // the next character, not from the start of the line.
+        expect(w!.range).toEqual(range);
         expect(w!.content.length).toBeGreaterThan(0);
         read += w!.range.offset ? w!.content : `${read.length > 0 ? '\n' : ''}${w!.content}`;
         if (!out.truncated) break;
@@ -496,6 +658,10 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
             // A character prefix of the long line: the hint is the SAME line,
             // from the character after everything returned so far.
             expect(w!.content).not.toContain('\n');
+            expect(w!.truncated).toBe(true);
+            // Everything returned so far is a prefix of the long line, so the
+            // offset of the hint is exactly where the line goes on.
+            expect(long.startsWith(read)).toBe(true);
             expect(next).toEqual({ start: 5, end: 7, offset: read.length });
             expect(out.truncationHint).toContain(
               channel === 'rest'
@@ -589,6 +755,13 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
       ]);
       // A heading without an anchor carries no `anchor` key at all.
       expect('anchor' in out.outline![0]!).toBe(false);
+      const [partA, partB] = out.outline![0]!.children;
+      expect('anchor' in partA!.children[0]!).toBe(false);
+      expect('anchor' in partB!).toBe(false);
+      // Every entry carries exactly the outline fields, nothing of the content view.
+      expect(Object.keys(partA!).sort()).toEqual(['anchor', 'chars', 'children', 'heading', 'level', 'range']);
+      expect(Object.keys(partB!).sort()).toEqual(['chars', 'children', 'heading', 'level', 'range']);
+      expect('truncationHint' in out).toBe(false);
     });
 
     it('stat: true counts the frontmatter as frontmatter, not as headings or a thematic break, and skips `##` inside code blocks', () => {
@@ -639,6 +812,25 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
       ]);
       // The anchor-shaped line inside the tilde fence lends its anchor to nothing.
       expect(JSON.stringify(out.outline)).not.toContain('fakeaaaa');
+      expect(JSON.stringify(out.outline)).not.toContain('Fake');
+
+      // A range holding only fenced `## …` lines has no section heading in it,
+      // so its scoped outline is empty.
+      const ctx = { kind: 'brief' as const, path: 'b.md' };
+      expect(readArtifact(file, { stat: true, range: { start: 5, end: 7 } }, ctx).outline).toEqual([]);
+      expect(readArtifact(file, { stat: true, range: { start: 11, end: 15 } }, ctx).outline).toEqual([]);
+
+      // The outline the content view brings with a cut (M36 `1qphdsdz`) is the
+      // same parser's outline: no fenced line in it either.
+      const long = [file, ...Array.from({ length: 60 }, (_, i) => `filler line ${i + 1}`)].join('\n');
+      const longStat = readArtifact(long, { stat: true }, ctx);
+      expect(flatten(longStat.outline!)).toEqual(['Brief', 'Real', 'Last']);
+      const budgetChars = artifactResponseChars(longStat) + 400;
+      expect(artifactResponseChars(readArtifact(long, {}, ctx))).toBeGreaterThan(budgetChars);
+      const cut = readArtifact(long, {}, { ...ctx, budgetChars });
+      expect(cut.truncated).toBe(true);
+      expect(cut.outline).toEqual(longStat.outline);
+      expect(JSON.stringify(cut.outline)).not.toContain('Fake');
     });
 
     it('[ac:ac-pozycja-outline-odczytu-artefaktu-nie] an outline entry carries `anchor` exactly when its heading has an anchor, and no `anchor` key otherwise', () => {
@@ -726,6 +918,18 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
         { heading: 'Sub B', range: { start: 12, end: 13 }, children: [] },
         { heading: 'Part C', range: { start: 14, end: 15 }, children: [] },
       ]);
+      expect('windows' in two).toBe(false);
+      expect(two.truncated).toBe(false);
+      expect('truncationHint' in two).toBe(false);
+
+      // A scoped entry is the same entry the unscoped outline carries (its
+      // `chars` included), only re-rooted — not a recount over the window.
+      const full = readArtifact(file, { stat: true }, ctx);
+      const partAFull = full.outline![0]!.children[0]!;
+      expect(a.outline![0]!.chars).toBe(partAFull.chars);
+      expect(a.outline).toEqual([partAFull]);
+      // A range covering the whole file gives the same outline as no range.
+      expect(readArtifact(file, { stat: true, range: { start: 1, end: 15 } }, ctx).outline).toEqual(full.outline);
 
       // Entries keep their full subtree range even when the window ends earlier.
       const head = readArtifact(file, { stat: true, range: { start: 4, end: 6 } }, ctx);
@@ -760,6 +964,7 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
       expect(withQuery.code).toBe('INVALID_ARGUMENT');
       expect(withQuery.message).toContain('stat');
       expect(withQuery.message).toContain('query');
+      expect(withQuery.hint).toContain('stat: true');
 
       // query and regex at once are refused too, as in the search dialect.
       const both = refusal(() => readArtifact(file, { query: 'alpha', regex: 'al.ha' }, ctx));
@@ -769,10 +974,14 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
       // Validated before any view is built: even a window past the end is
       // refused for the views, not for the range.
       const first = refusal(() => readArtifact(file, { stat: true, regex: 'x', range: { start: 99, end: 120 } }, ctx));
+      expect(first.code).toBe('INVALID_ARGUMENT');
+      expect(first.message).toContain('stat');
       expect(first.message).toContain('regex');
 
       const rest = refusal(() => readArtifact(file, { stat: true, regex: 'x' }, { ...ctx, channel: 'rest' }));
       expect(rest.code).toBe('INVALID_ARGUMENT');
+      expect(rest.message).toContain('stat');
+      expect(rest.message).toContain('regex');
       expect(rest.hint).toContain('?view=operation&stat=true');
     });
 
@@ -803,6 +1012,7 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
         '', // 20
       ].join('\n');
       const ctx = { kind: 'plan' as const, path: 'p.md' };
+      const fileLines = file.split('\n');
       const hash = createHash('sha256').update(file, 'utf-8').digest('hex');
       const stat = readArtifact(file, { stat: true }, ctx);
       const flatten = (entries: NonNullable<ReturnType<typeof readArtifact>['outline']>): typeof entries =>
@@ -827,6 +1037,10 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
         expect(win!.content.split('\n')[0]).toBe(`${'#'.repeat(entry.level)} ${entry.heading}`);
         // `chars` in the outline is the length of exactly this content.
         expect(win!.content.length).toBe(entry.chars);
+        // Exactly that section: the file's own lines start..end, nothing before
+        // the heading and nothing past the end of the subtree.
+        expect(win!.content).toBe(fileLines.slice(entry.range.start - 1, entry.range.end).join('\n'));
+        expect(win!.truncated).toBeFalsy();
       }
 
       // Spelled out once: Part A's window is its heading through the end of its
@@ -878,6 +1092,26 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
         // A child's heading line belongs to the child, not to the parent.
         [14, { range: { start: 14, end: 15 }, anchor: 'subaaaaa' }, ['Plan', 'Part A', 'Sub A TODO']],
       ]);
+      // Every hit carries exactly line, headingPath, fragment and section; a
+      // short line is its own fragment.
+      for (const h of out.hits!) expect(Object.keys(h).sort()).toEqual(['fragment', 'headingPath', 'line', 'section']);
+      expect(out.hits!.map((h) => h.fragment)).toEqual([
+        'preamble TODO',
+        'intro todo',
+        'alpha TODO one',
+        '## TODO not a heading',
+        '### Sub A TODO',
+      ]);
+      // On a long line the fragment is cut to HUNK_WINDOW_CHARS on each side of
+      // the match, and the hit still carries its section's range.
+      const pad = 'x'.repeat(HUNK_WINDOW_CHARS + 20);
+      const longFile = ['# Long', `${pad}TODO${pad}`, 'tail'].join('\n');
+      const longOut = readArtifact(longFile, { regex: 'todo' }, ctx);
+      expect(longOut.hits).toHaveLength(1);
+      expect(longOut.hits![0]!.line).toBe(2);
+      expect(longOut.hits![0]!.headingPath).toEqual(['Long']);
+      expect(longOut.hits![0]!.section).toEqual({ range: { start: 1, end: 3 } });
+      expect(longOut.hits![0]!.fragment).toBe(`${'x'.repeat(HUNK_WINDOW_CHARS)}TODO${'x'.repeat(HUNK_WINDOW_CHARS)}`);
       // The section range is the outline's range of the same section.
       const outline = readArtifact(file, { stat: true }, ctx).outline!;
       const partA = outline[0]!.children[0]!;
@@ -937,6 +1171,21 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
       for (const hit of many.hits!) {
         expect((hit.line >= 4 && hit.line <= 7) || hit.line === 13).toBe(true);
       }
+      // Each line once, even though line 5 lies in two of the given windows.
+      expect(new Set(many.hits!.map((h) => h.line)).size).toBe(many.hits!.length);
+      expect(many.truncated).toBe(false);
+      // Narrowing the scope changes only which hits come back, not what a hit
+      // says: each hit equals the same line's hit of the unranged search.
+      for (const hit of many.hits!) {
+        expect(hit).toEqual(everywhere.hits!.find((h) => h.line === hit.line));
+      }
+
+      // Lines count over the whole file with the frontmatter: a range after it
+      // leaves the frontmatter hit out, a range over it finds it.
+      const body = readArtifact(file, { regex: 'todo', range: { start: 4, end: 14 } }, ctx);
+      expect(body.hits!.map((h) => h.line)).toEqual([5, 7, 9, 11, 13, 14]);
+      const front = readArtifact(file, { regex: 'todo', range: { start: 1, end: 3 } }, ctx);
+      expect(front.hits!.map((h) => h.line)).toEqual([2]);
 
       // A range with no matching line returns an empty list, not hits from elsewhere.
       const none = readArtifact(file, { regex: 'todo', range: { start: 10, end: 10 } }, ctx);
@@ -962,11 +1211,19 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
       expect(first.truncationHint).toContain('regex: "todo", range: { start: 2, end: 9 }, limit: 3, offset: 3');
       const second = readArtifact(file, { regex: 'todo', range: { start: 2, end: 9 }, limit: 3, offset: 3 }, ctx);
       expect(second.hits!.map((h) => h.line)).toEqual([5, 6, 7]);
-      expect(second.truncationHint).toContain('offset: 6');
+      expect(second.truncated).toBe(true);
+      // The same pattern and the same range again, only the offset moves on.
+      expect(second.truncationHint).toContain('regex: "todo", range: { start: 2, end: 9 }, limit: 3, offset: 6');
       const last = readArtifact(file, { regex: 'todo', range: { start: 2, end: 9 }, limit: 3, offset: 6 }, ctx);
       expect(last.hits!.map((h) => h.line)).toEqual([8, 9]);
       expect(last.truncated).toBe(false);
       expect(last.truncationHint).toBeUndefined();
+
+      // query keeps its own parameter in the hint, not regex.
+      const toolQuery = readArtifact(file, { query: 'todo item', limit: 5 }, ctx);
+      expect(toolQuery.truncated).toBe(true);
+      expect(toolQuery.truncationHint).toContain('query: "todo item", limit: 5, offset: 5');
+      expect(toolQuery.truncationHint).not.toContain('regex');
 
       // query without range, rest spelling.
       const rest = readArtifact(file, { query: 'todo item', limit: 5 }, { ...ctx, channel: 'rest' });
@@ -980,17 +1237,42 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
       const budgetCtx = { ...ctx, budgetChars: 1_000 };
       const lines: number[] = [];
       let offset = 0;
+      let cuts = 0;
       for (let round = 0; round < 20; round++) {
         const out = readArtifact(file, { regex: 'todo', offset }, budgetCtx);
         expect(out.hits!.length).toBeGreaterThan(0);
         lines.push(...out.hits!.map((h) => h.line));
         if (!out.truncated) break;
+        cuts++;
         expect(out.hits!.length).toBeLessThan(12 - offset);
+        expect(out.truncationHint).toContain('cut by the response budget');
         expect(artifactResponseChars(out)).toBeLessThanOrEqual(1_000);
         offset += out.hits!.length;
         expect(out.truncationHint).toContain(`regex: "todo", offset: ${offset}`);
       }
+      // At least one round was cut, so the hint above was checked.
+      expect(cuts).toBeGreaterThan(0);
       expect(lines).toEqual(Array.from({ length: 12 }, (_, i) => i + 2));
+
+      // Cut by the budget inside a range: the hint keeps the same range.
+      const rangedLines: number[] = [];
+      let rangedOffset = 0;
+      let rangedCuts = 0;
+      for (let round = 0; round < 20; round++) {
+        const out = readArtifact(file, { regex: 'todo', range: { start: 3, end: 12 }, offset: rangedOffset }, budgetCtx);
+        expect(out.hits!.length).toBeGreaterThan(0);
+        rangedLines.push(...out.hits!.map((h) => h.line));
+        if (!out.truncated) break;
+        rangedCuts++;
+        expect(out.hits!.length).toBeLessThan(10 - rangedOffset);
+        expect(out.truncationHint).toContain('cut by the response budget');
+        expect(artifactResponseChars(out)).toBeLessThanOrEqual(1_000);
+        rangedOffset += out.hits!.length;
+        expect(out.truncationHint).toContain(`regex: "todo", range: { start: 3, end: 12 }, offset: ${rangedOffset}`);
+      }
+      // The budget did cut inside the range, so the range carried into the hint was checked.
+      expect(rangedCuts).toBeGreaterThan(0);
+      expect(rangedLines).toEqual(Array.from({ length: 10 }, (_, i) => i + 3));
     });
 
     describe('[ac:ac-odpowiedz-odczytu-artefaktu-ponad-bud] a response over the budget stays within it, except the header', () => {
@@ -1011,6 +1293,7 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
       const full = readArtifact(file, { stat: true }, ctx);
       const fullFlat = flat(full.outline!);
       const budgets = [800, 1_500, 3_000, 6_000];
+      const fullHits = readArtifact(file, { query: 'todo', limit: 1_000 }, ctx).hits!.map((h) => h.line);
 
       it('the outline view is cut to a prefix of the tree with parents, and the hint reads on with stat from the first omitted heading', () => {
         expect(artifactResponseChars(full)).toBeGreaterThan(1_500);
@@ -1071,6 +1354,14 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
           const many = readArtifact(file, { range: windows }, { ...ctx, budgetChars });
           expect(artifactResponseChars(many)).toBeLessThanOrEqual(budgetChars);
           expect(many.windows!.map((w) => w.range)).toEqual(windows);
+          if (!many.truncated) continue;
+          expect(typeof many.truncationHint).toBe('string');
+          // Once a window is cut, the windows after it keep their range and lose their content.
+          const cut = many.windows!.findIndex((w) => w.truncated);
+          expect(cut).toBeGreaterThanOrEqual(0);
+          for (const w of many.windows!.slice(cut + 1)) {
+            expect(w).toEqual({ range: w.range, content: '', truncated: true });
+          }
         }
       });
 
@@ -1081,6 +1372,33 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
           expect(artifactResponseChars(out)).toBeLessThanOrEqual(budgetChars);
           expect(out.header).toEqual(full.header);
           expect(out.hits!.length).toBeGreaterThan(0);
+          expect(typeof out.truncationHint).toBe('string');
+          // The cut keeps a prefix of the hit list in document order.
+          const lines = out.hits!.map((h) => h.line);
+          expect(lines).toEqual([...lines].sort((a, b) => a - b));
+          expect(lines[0]).toBe(fullHits[0]);
+          expect(lines).toEqual(fullHits.slice(0, lines.length));
+        }
+      });
+
+      it('without a budget in ctx no view of an over-budget artifact exceeds DEFAULT_BUDGET_CHARS', () => {
+        const longBody: string[] = [];
+        for (let i = 1; longBody.join('\n').length < DEFAULT_BUDGET_CHARS * 2; i++) {
+          longBody.push(`## Part ${i}`, `TODO part ${i} ${'x'.repeat(40)}`);
+        }
+        const big = ['---', 'title: Plan', '---', ...longBody].join('\n');
+        const defaultCtx = { kind: 'plan' as const, path: 'big.md' };
+        expect(artifactReadBudget(defaultCtx)).toBe(DEFAULT_BUDGET_CHARS);
+        // Every view is over the budget on its own: the outline, the whole body,
+        // a thousand hits and two windows of about a thousand lines each.
+        const views = [{}, { stat: true }, { query: 'todo', limit: 1_000 }, { range: [{ start: 4, end: 1_000 }, { start: 1_200, end: 2_400 }] }];
+        for (const params of views) {
+          const unbounded = readArtifact(big, params, { ...defaultCtx, budgetChars: Number.MAX_SAFE_INTEGER });
+          expect(artifactResponseChars(unbounded)).toBeGreaterThan(DEFAULT_BUDGET_CHARS);
+          const out = readArtifact(big, params, defaultCtx);
+          expect(out.truncated).toBe(true);
+          expect(typeof out.truncationHint).toBe('string');
+          expect(artifactResponseChars(out)).toBeLessThanOrEqual(DEFAULT_BUDGET_CHARS);
         }
       });
 
@@ -1100,6 +1418,13 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
         expect(hits.header).toEqual(header);
         expect(hits.hits).toEqual([]);
         expect(hits.truncated).toBe(true);
+        // Only the header goes over the budget: the response is over it, and
+        // nothing beyond the header carries content.
+        for (const out of [stat, content, hits]) {
+          expect(JSON.stringify(out.header).length).toBeGreaterThan(1_500);
+          expect(artifactResponseChars(out)).toBeGreaterThan(1_500);
+          expect(typeof out.truncationHint).toBe('string');
+        }
       });
     });
 
@@ -1134,9 +1459,14 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
             expect(w).toEqual({ range: windows[i], content: whole });
           } else if (i === cut) {
             expect(w.truncated).toBe(true);
+            expect(w.range).toEqual(windows[i]);
             expect(whole.startsWith(w.content)).toBe(true);
             expect(w.content.length).toBeLessThan(whole.length);
+            // The cut window is cut on a full line: its content is a prefix of whole lines.
+            const kept = w.content === '' ? [] : w.content.split('\n');
+            expect(kept).toEqual(lines.slice(w.range.start - 1, w.range.start - 1 + kept.length));
           } else {
+            // A window past the cut keeps its range, loses its content and is marked truncated.
             expect(w).toEqual({ range: windows[i], content: '', truncated: true });
           }
         });
@@ -1209,6 +1539,17 @@ describe('artifact read family — one window, one taxonomy (0.2.40)', () => {
         ]);
         // Packed by size: not every unreturned window fits one call here.
         expect(calls.length).toBeGreaterThan(1);
+        // Packed greedily: a call is closed only when the next window would no
+        // longer fit the budget with it (or the call is full), so the call
+        // with the next call's first window added reaches the budget.
+        for (let i = 0; i < calls.length - 1; i++) {
+          expect(calls[i]!.length).toBeGreaterThan(0);
+          expect(calls[i]!.length).toBeLessThanOrEqual(MAX_ANCHORS_PER_CALL);
+          if (calls[i]!.length === MAX_ANCHORS_PER_CALL) continue;
+          const merged = readArtifact(file, { range: [...calls[i]!, calls[i + 1]![0]!] }, { ...cctx, budgetChars: budgetChars * 10 });
+          expect(merged.truncated).toBe(false);
+          expect(artifactResponseChars(merged)).toBeGreaterThanOrEqual(budgetChars);
+        }
         if (channel === 'rest') expect(first.truncationHint).not.toContain('range: ');
         else expect(first.truncationHint).not.toContain('?view=operation');
 

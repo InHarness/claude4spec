@@ -189,8 +189,7 @@ import { buildC4sToolsServer } from '../mcp/c4s-tools.js';
 import { createMcpServer, mcpTool } from '../plugin-runtime/index.js';
 import { z } from 'zod';
 import { CONTEXT_TYPE_REGISTRY } from '../services/chat-context.js';
-import { consultationContextType, rowSelfPasses, validateContextTypeRegistry } from '../services/context-types/registry.js';
-import { turnOperationPresent } from '../services/turn-mcp-servers.js';
+import { CONTEXT_TYPE_ROWS, consultationContextType, rowSelfPasses, validateContextTypeRegistry } from '../services/context-types/registry.js';
 import { turnToolCell } from '../operations/profile-gate.js';
 import { ChatService } from '../services/chat.js';
 import { runMigrations } from '../db/migrate.js';
@@ -872,15 +871,29 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
   }
 
   /**
-   * 2.1.88 (M05 `057mv7pz`): beyond the row, the switch covers a PEER turn — any
-   * turn of a thread founded as a consultation thread — whatever the value. The
-   * origin decides: the same value in a thread a user opened keeps its row's
-   * policy. The consultation row (`ask`) itself declares background tasks off and
-   * pins plan mode (which denies the shell), so for the duration of the test the
-   * row is made one that ALLOWS them — `Zadania w tle: dozwolone` and the default
-   * row's posture — to show which of the two decides.
+   * 2.2.18 (M05 `057mv7pz`, M44 `haoz3kd0`): a consultation turn is NOT a case
+   * beyond the row. The value with `Wejście: konsultacja` has `Zadania w tle:
+   * wyłączone` in its own row (a start-up invariant, M44 `8rnqx0vu`), and that
+   * row is what switches them off. To show that the origin alone no longer
+   * decides, the second test makes the row one that ALLOWS them — `Zadania w
+   * tle: dozwolone` and the default row's posture — for its duration.
    */
-  describe('background tasks follow the thread\'s origin (2.1.88)', () => {
+  it('[ac:ac-tura-peera-nie-moze-powolac-zadania-w] a consultation turn cannot start a background task: the value with `Wejście: konsultacja` has them disabled in its row', async () => {
+    for (const value of CONTEXT_TYPE_ROWS.filter((r) => r.entry.includes('consultation')).map((r) => r.value)) {
+      expect(CONTEXT_TYPE_REGISTRY[value].backgroundTasks, value).toBe('disabled');
+      settle();
+      hoisted.agent = { disableDirectFilesystemAccess: false };
+      const { deps } = makeDeps();
+      (deps.chatService as unknown as { isConsultationThread: (id: string) => boolean }).isConsultationThread = () => true;
+      const input = makeInput();
+      (input.thread as unknown as { contextType: string }).contextType = value;
+      await runAgentTurn(deps, input);
+      const arch = hoisted.lastExecute?.architectureConfig as Record<string, unknown>;
+      expect(arch.claude_disallowBackgroundBash, value).toBe(true);
+    }
+  });
+
+  describe('background tasks follow the row, not the thread\'s origin (2.2.18)', () => {
     const consultationValue = consultationContextType()!;
     const row = CONTEXT_TYPE_REGISTRY[consultationValue] as { backgroundTasks: string; posture: unknown };
     let declared: { backgroundTasks: string; posture: unknown };
@@ -905,18 +918,12 @@ describe('runAgentTurn — group policy (keepToolGroups, planMode, subagentsExcl
       return hoisted.lastExecute?.architectureConfig as Record<string, unknown>;
     };
 
-    it('[ac:ac-tura-peera-nie-moze-powolac-zadania-w] a peer turn cannot start a background task — whatever its row declares', async () => {
-      for (const contextType of [consultationValue, 'chat']) {
-        const arch = await turn(contextType, true);
-        expect(arch.claude_disallowBackgroundBash, contextType).toBe(true);
-      }
-    });
-
     it('[ac:ac-watek-wartosci-z-wejscie-konsultacja] a thread of the `Wejście: konsultacja` value founded without `entry` is not a consultation thread: its turn may start a background task when the row allows it', async () => {
       const arch = await turn(consultationValue, false);
       expect(arch.claude_disallowBackgroundBash).toBeUndefined();
-      // The same thread founded through the entry: the switch is on.
-      expect((await turn(consultationValue, true)).claude_disallowBackgroundBash).toBe(true);
+      // 2.2.18: the origin is no switch of its own — a row that allowed them would
+      // allow them in a consultation thread too; the start-up check forbids such a row.
+      expect((await turn(consultationValue, true)).claude_disallowBackgroundBash).toBeUndefined();
     });
   });
 
@@ -5766,8 +5773,9 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(child.mounted).not.toContain('transagent-tools');
   });
 
-  it('[ac:ac-wywolanie-narzedzia-spoza-whitelisty] a call to a tool outside the type\'s whitelist: its server is not registered in the runtime, and the runtime\'s answer reaches the model as a tool_result error', async () => {
-    // A codebase_chat thread calling an entity tool: entity-tools is in the pool, not in its set.
+  it('[ac:ac-wywolanie-narzedzia-spoza-whitelisty] a call to a tool whose cell did not pass presence in the turn: its server is not registered in the runtime, and the runtime\'s answer reaches the model as a tool_result error, not as a refusal or an empty result', async () => {
+    // A codebase_chat thread calling an entity tool: entity-tools is in the pool, but no cell of its tools
+    // passes presence in the turn (M44 `3f5ej79s`), so the server is not mounted.
     const { mounted, prompt, deps } = await turnFor('codebase_chat', {
       briefPath: 'b.md',
       events: [
@@ -7088,7 +7096,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     expect(PROFILES.code_reader.transagentTools).toBe(false);
   });
 
-  it('[ac:ac-w-turze-code-reader-poza-tura-peera-n] in a codebase_chat turn outside a peer turn the update_skill_file tool is available', async () => {
+  it('[ac:ac-w-turze-code-reader-poza-tura-peera-n] in a codebase_chat turn the update_skill_file tool is available', async () => {
     const { servers, prompt, built } = await codebaseChatSkillTurn(false);
     // The row passes the cell `skills:write` …
     expect(CONTEXT_TYPE_REGISTRY.codebase_chat.cells.self).toContain('skills:write');
@@ -7100,34 +7108,46 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     expect(prompt).toContain('<mcp name="spec-skill-tools">update_skill_file</mcp>');
   });
 
-  it('[ac:ac-blok-available-skills-w-turze-code-re] the <available_skills> block of a codebase_chat turn outside a peer turn contains the update_skill_file line', async () => {
+  it('[ac:ac-blok-available-skills-w-turze-code-re] the <available_skills> block of a codebase_chat turn contains the update_skill_file line', async () => {
     const { availableSkills } = await codebaseChatSkillTurn(false);
     expect(availableSkills).not.toBeNull();
     // Body lines stand indented by two spaces inside the frame.
     expect(availableSkills!.split('\n')).toContain(`  ${M52_UPDATE_LINE}`);
   });
 
-  it('[ac:ac-w-turze-peera-projektu-codebase-narze] in a peer turn of a Codebase project the update_skill_file tool is unavailable', async () => {
-    const { servers, prompt } = await codebaseChatSkillTurn(true);
-    // The gate leaves the server no tool, so it is not mounted at all …
-    expect(Object.keys(servers)).not.toContain('spec-skill-tools');
-    // … and the inventory — derived from the same gated set — names it on no server,
-    // while the code reads stay.
+  it('[ac:ac-w-turze-peera-projektu-codebase-narze] [ac:ac-tura-konsultacji-w-projekcie-codebase] a consultation turn of a Codebase project runs in code_reader: no update_skill_file, no runTransagent, no ask, no write tool', async () => {
+    // 2.2.18 (M62 `m62ctxreg`): the consultation value of a Codebase project is code_reader.
+    expect(CONTEXT_TYPE_REGISTRY.code_reader.entry).toEqual(['consultation']);
+    expect(CONTEXT_TYPE_REGISTRY.codebase_chat.entry).toEqual(['default']);
+    const { servers, prompt } = await codeReaderSkillTurn(true);
+    // No server carrying those tools is mounted …
+    for (const server of ['spec-skill-tools', 'transagent-tools', 'c4s-tools', 'brief-tools', 'plan-tools']) {
+      expect(Object.keys(servers), server).not.toContain(server);
+      expect(prompt, server).not.toContain(`<mcp name="${server}"`);
+    }
+    // … no mounted server exposes them, and the inventory names none, while the code reads stay.
+    for (const name of Object.keys(servers)) {
+      const instance = servers[name]!.instance;
+      if (!instance) continue;
+      const listed = await listedTools(instance);
+      for (const tool of ['update_skill_file', 'runTransagent', 'ask', 'update_brief', 'update_plan']) {
+        expect(listed, `${name}.${tool}`).not.toContain(tool);
+      }
+    }
     const tooling = /^<tooling>\n[\s\S]*?\n<\/tooling>$/m.exec(prompt)?.[0] ?? '';
     expect(tooling).toContain('<mcp name="code-tools">');
     expect(tooling).not.toContain('update_skill_file');
-    expect(prompt).not.toContain('<mcp name="spec-skill-tools"');
+    expect(tooling).not.toContain('runTransagent');
     expect(Object.keys(servers)).toContain('code-tools');
-    // Outside the peer turn the same deps do mount it (the cut is the peer gate's).
-    expect(Object.keys((await codebaseChatSkillTurn(false)).servers)).toContain('spec-skill-tools');
   });
 
   /**
    * 2.1.151 (M74 `t6h0l0p3`, M44 `3f5ej79s`) — the tool posture of `codebase_chat`:
    * 2.2.8: the row's cells give it the code reads, the brief tools, `update_skill_file`
-   * and `ask`, never `runTransagent` nor the code writes. The consultation-turn
-   * modifier keeps `*:read`, `plans:write`, `briefs:write`: `ask` and
-   * `update_skill_file` go, the brief tools and the spec-project reads stay.
+   * and `ask`, never `runTransagent` nor the code writes. 2.2.18: `codebase_chat`
+   * is the human's conversation (`Wejście: domyślny`); a consultation of the
+   * project runs in `code_reader`, where the consultation-turn modifier keeps only
+   * `*:read` — the spec-project reads stay.
    */
   const SPEC_PROJECT_READS = ['get_spec_project_scope', 'spec_project_release_diff', 'spec_project_release_show'];
   const toolingOf = (prompt: string, server: string): string[] | null => {
@@ -7135,8 +7155,8 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     return m ? m[1]!.split(',').map((t) => t.trim()) : null;
   };
 
-  it('[ac:ac-w-turze-konsultacji-projektu-kodu-age] in a peer codebase_chat turn the agent has the spec-project read tools', async () => {
-    const { servers, prompt } = await codebaseChatSkillTurn(true);
+  it('[section:m62ctxreg] in a consultation turn of a Codebase project (code_reader) the agent has the spec-project read tools', async () => {
+    const { servers, prompt } = await codeReaderSkillTurn(true);
     expect(Object.keys(servers)).toContain('code-tools');
     const listed = await listedTools(servers['code-tools']!.instance!);
     for (const tool of SPEC_PROJECT_READS) expect(listed, tool).toContain(tool);
@@ -7145,7 +7165,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     for (const tool of SPEC_PROJECT_READS) expect(line!, tool).toContain(tool);
   });
 
-  it('[ac:ac-w-turze-code-reader-poza-tura-peera-n-3] in a codebase_chat turn outside a peer turn the ask tool is available', async () => {
+  it('[ac:ac-w-turze-code-reader-poza-tura-peera-n-3] in a codebase_chat turn the ask tool is available', async () => {
     const { servers, prompt } = await codebaseChatSkillTurn(false);
     expect(CONTEXT_TYPE_REGISTRY.codebase_chat.cells.others).toContain('consultations:dispatch');
     expect(Object.keys(servers)).toContain('c4s-tools');
@@ -7153,27 +7173,6 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     expect(prompt).toContain('<mcp name="c4s-tools">ask</mcp>');
   });
 
-  it('[ac:ac-w-turze-peera-projektu-codebase-narze-3] in a peer codebase_chat turn the ask tool is unavailable', async () => {
-    const { servers, prompt } = await codebaseChatSkillTurn(true);
-    // The consultation-turn modifier (M44 sf7rtxwi) keeps only *:read, plans:write and briefs:write, so
-    // consultations:dispatch goes although the row has it: c4s-tools keeps no tool and is not mounted.
-    expect(Object.keys(servers)).not.toContain('c4s-tools');
-    expect(prompt).not.toContain('<mcp name="c4s-tools"');
-    for (const name of Object.keys(servers)) {
-      const instance = servers[name]!.instance;
-      if (instance) expect(await listedTools(instance), name).not.toContain('ask');
-    }
-  });
-
-  it('[ac:ac-w-turze-peera-projektu-codebase-narze-4] in a peer turn of a Codebase project a brief-class tool is available in codebase_chat', async () => {
-    expect(turnOperationPresent(CONTEXT_TYPE_REGISTRY.codebase_chat, { parentThreadId: null, peerTurn: true }, 'update_brief')).toBe(true);
-    expect(turnOperationPresent(CONTEXT_TYPE_REGISTRY.codebase_chat, { parentThreadId: null, peerTurn: true }, 'ask')).toBe(false);
-    const { servers, prompt } = await codebaseChatSkillTurn(true);
-    expect(Object.keys(servers)).toContain('brief-tools');
-    const line = toolingOf(prompt, 'brief-tools');
-    expect(line).not.toBeNull();
-    expect(line!).toEqual(expect.arrayContaining(['get_brief', 'update_brief']));
-  });
 
   it('[ac:ac-tura-codebase-chat-nie-ma-narzedzia-r] a codebase_chat turn has no runTransagent tool', async () => {
     expect([...CONTEXT_TYPE_REGISTRY.codebase_chat.cells.self, ...CONTEXT_TYPE_REGISTRY.codebase_chat.cells.others]).not.toContain('threads:dispatch');
@@ -7212,8 +7211,12 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     }
   });
 
-  it('[ac:ac-blok-available-skills-w-turze-peera-c] the <available_skills> block of a peer codebase_chat turn does not contain the update_skill_file line', async () => {
-    const { availableSkills, prompt } = await codebaseChatSkillTurn(true);
+  it('[ac:ac-blok-available-skills-w-turze-peera-c] the <available_skills> block of a code_reader consultation turn does not contain the update_skill_file line', async () => {
+    // 2.2.18 (M62 `9wwk2bto`, M52 `6evgp041`): a consultation of a Codebase project runs in
+    // code_reader; `skills:write` fails the presence check, so the M52 line is absent.
+    const { availableSkills, prompt, servers } = await codeReaderSkillTurn(true);
+    expect(Object.keys(servers)).not.toContain('spec-skill-tools');
+    expect(prompt).not.toContain('<workspace_projects');
     // The block stands (the skill_ref line is unconditional) …
     expect(availableSkills).not.toBeNull();
     expect(availableSkills).toContain('<skill_ref slug="x"/>');

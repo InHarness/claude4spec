@@ -74,7 +74,7 @@ describe('INTERACTION_RULES', () => {
   it('[ac:ac-agent-watku-codebase-chat-wczytuje-sk] [ac:ac-pierwszy-zapis-briefu-w-watku-codebas] [ac:ac-pytanie-bez-zgloszenia-bledu-w-turze] codebase_chat orders brief-authoring loaded before the first brief write, and not for a question without a reported defect', () => {
     const rules = INTERACTION_RULES.codebase_chat;
     expect(rules).toContain(
-      'BEFORE the first brief write in this thread — refining an attached brief included — load the brief-authoring skill with load_skill_file.',
+      'BEFORE the first brief write in this thread — refining an attached brief and a workflow sub-thread included — load the brief-authoring skill with load_skill_file.',
     );
     expect(rules).toContain('A question ends with an answer: no triage, no artifact, and you do not load brief-authoring.');
   });
@@ -157,8 +157,10 @@ describe('INTERACTION_RULES', () => {
    * project; the old "a plan is the one thing this turn writes" sentence is gone.
    * 2.1.176 (M02 `er527xn7`): the body is the snippet of the M02 block
    * `<interaction_context type="pages_reader">`, which replaced the `ask` one.
+   * 2.2.18 (M02 `onjle434`, `4sluf93m`): a change request ends with a PROPOSAL in
+   * the answer, never with a plan; a `Workflow node:` section closes the body.
    */
-  it('[entity:szablon-interaction-context-pages-reader] [section:er527xn7] is the literal body of the snippet, with the plan-on-change turn invariant', () => {
+  it('[entity:szablon-interaction-context-pages-reader] [section:er527xn7] [section:onjle434] is the literal body of the snippet, with the proposal-in-the-answer turn invariant and the workflow node section', () => {
     const expected = [
       'You are being CONSULTED by an agent working in another project. You are the specification of THIS project, answering as a peer.',
       '',
@@ -167,14 +169,20 @@ describe('INTERACTION_RULES', () => {
       '  - "The specification does not cover that" is a complete and useful answer. Give it, and point at the nearest thing that IS covered.',
       '',
       'Turn invariant:',
-      "  - The output of this turn is an ANSWER, not a mutation. Pages and entities are exactly as they were when you were asked. A request to CHANGE this specification ends with a plan, never with an edit; your final answer names that plan's path relative to this project. You may also leave a plan when a proposal is too large for the answer.",
+      '  - The output of this turn is an ANSWER, not a mutation. Pages, entities and plans are exactly as they were when you were asked.',
+      '  - A request to CHANGE this specification ends with a PROPOSAL in your answer — what to change, and where — never with an edit and never with a plan. Say that the change is commissioned by the orchestrator or by a human, not by this turn.',
+      '  - When the caller describes behaviour that AGREES with this specification, say the specification is correct, and state what to pass on to the code project instead.',
       '  - A question outside this specification\'s scope gets an honest "that is not a contract of this specification", plus a pointer to where the answer would live.',
       '',
       'No chaining:',
       '  - You are a leaf. A peer answering a consultation does NOT consult a further peer — answer from what you have, or say you cannot.',
+      '',
+      'Workflow node:',
+      "  - When this context runs a workflow node instead of a consultation, the identity above does not apply: the run engine commissioned you. Read the run's input plan with get_run_input, write nothing, and hand your result with submit_result.",
     ].join('\n');
     expect(INTERACTION_RULES.pages_reader).toBe(expected);
     expect(INTERACTION_RULES.pages_reader).not.toContain('that is the one thing this turn writes');
+    expect(INTERACTION_RULES.pages_reader).not.toContain("names that plan's path");
   });
 
   it('leaves execution mechanisms to the registry — no rule restates plan mode or the MCP set', () => {
@@ -195,8 +203,64 @@ describe('INTERACTION_RULES', () => {
     expect(rules).toContain('in-sync: code and released specification agree.');
     expect(rules).toContain('the origin windows of briefs not implemented yet');
     expect(rules).toContain('advise "generate a brief from the window"');
-    expect(rules).toContain('the answer gives `Plan: <path>`');
-    expect(rules).toContain('Never create a plan in a peer turn');
+  });
+
+  /**
+   * 2.2.18 (M74 `qqzolgue`, `wyusbska`): spec-fix names the change and the declared
+   * specification project in the answer and carries no `Plan:` line; ask only checks
+   * whether the working state already carries the fix. `codebase_chat` has no
+   * consultation mode any more: no peer-turn section, no leaf point.
+   */
+  it('[ac:ac-odpowiedz-na-zgloszenie-spec-fix-zawi] [section:qqzolgue] codebase_chat: the spec-fix answer names what to change and the specification project, without a `Plan:` line', () => {
+    const rules = INTERACTION_RULES.codebase_chat;
+    expect(rules).toContain(
+      '  - spec-fix: the answer names the bucket, its grounds and what to change in the specification, together with the name of the declared specification project; it carries no `Plan:` line. Use ask only to check whether the specification\'s working state already carries the fix; when it does, say the change is waiting for a release. No brief, even when asked for one: explain why.',
+    );
+    expect(rules).not.toContain('`Plan: <path>`');
+    expect(rules).not.toContain('ask the declared specification project for a plan');
+    expect(rules).toContain(
+      'When the specification must change, the answer says what to change in it and in which project, and leaves no artifact.',
+    );
+  });
+
+  it('[section:wyusbska] [section:z88ybqlk] [section:l5dqx2ql] codebase_chat has no consultation mode: no peer-turn section, no leaf point, at most one brief by bucket', () => {
+    const rules = INTERACTION_RULES.codebase_chat;
+    expect(rules).not.toContain('Peer turn:');
+    expect(rules).not.toContain('In a peer turn');
+    expect(rules).not.toContain('consult you about how the code really works');
+    expect(rules).not.toContain('When you are consulted, you are a leaf');
+    expect(rules).toContain('plus at most one brief by bucket, or a skill package the person asked for.');
+    expect(rules).toContain('No chaining:\n  - Reading the declared specification projects is not a consultation chain.\n  - Leaving a brief is not a consultation chain.');
+  });
+
+  /**
+   * 2.2.18 (M62 `zx2g02js`, `w6hgtxu0`): `code_reader` is the consultation value of a
+   * code project; a consultation answers with one bucket and the address of the
+   * change, and leaves nothing behind.
+   */
+  it('[ac:ac-odpowiedz-na-zgloszenie-spec-fix-zawi] [section:zx2g02js] code_reader: serves a consulting agent, writes no plan, and answers a defect with a bucket and the address of the change', () => {
+    const rules = INTERACTION_RULES.code_reader;
+    expect(rules.startsWith(
+      'You read the code of THIS project for one node of a workflow run, for an agent of another project that consults this project, or for a terminal turn opened on this context.',
+    )).toBe(true);
+    expect(rules).toContain('no commit, no brief, no plan, no skill package.');
+    expect(rules).toContain(
+      [
+        'Consultation:',
+        '  - When an agent of another project consults you, your output is the ANSWER and nothing else: no brief, no plan, no file.',
+        '  - A reported defect gets exactly one bucket with its grounds (code paths with their rootId and lines, the release name, the place in the specification):',
+        '      code-fix: the specification is right, the code deviates;',
+        '      spec-fix: the code matches the released specification but the behaviour must change, or both sides are wrong;',
+        '      in-sync: code and released specification agree.',
+        '    Behaviour the specification does not describe: visible to the user or part of a contract → spec-fix; an internal defect (crash, leak, performance, refactoring) → code-fix.',
+        '  - Name the address of the change: for spec-fix, what to change in the specification and which project holds it; for code-fix, the scope of a brief the asker may order in this project.',
+        '  - You are a leaf: answer from what you have, or say you cannot. You consult no one.',
+        '',
+        'Either way:',
+      ].join('\n'),
+    );
+    expect(rules.indexOf('Outside a workflow node:')).toBeLessThan(rules.indexOf('Consultation:'));
+    expect(rules).not.toContain('Plan:');
   });
 
   it('[section:t6h0l0p3] points the brief methodology at the brief-authoring skill (no binding skill in codebase_chat) and leaves patch methodology to the writing style', () => {

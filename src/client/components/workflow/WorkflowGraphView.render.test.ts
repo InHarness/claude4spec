@@ -364,4 +364,44 @@ describe('workflow-graph — event map and layout', () => {
     expect(pinned.nodes.find((n) => n.id === 'talk')!.detail).toBe('chat');
     expect(layoutWorkflowDescription(desc)!.nodes.find((n) => n.id === 'read')!.detail).toBe('pages_reader');
   });
+
+  it('[ac:ac-m72-podwatek-enabletransagent-false-bez-runtransagent] [section:0n2vkgtm] a context-agent with enableTransagent: false carries the no-turn-dispatch marker next to the plan-mode marker; absent or true carries none', () => {
+    const desc = {
+      entry: 'off',
+      nodes: {
+        off: { type: 'context-agent', contextType: 'chat', enableTransagent: false, prompt: 'p', result: {} },
+        offPlan: { type: 'context-agent', contextType: 'chat', planMode: true, enableTransagent: false, prompt: 'p', result: {} },
+        on: { type: 'context-agent', contextType: 'chat', enableTransagent: true, prompt: 'p', result: {} },
+        plain: { type: 'context-agent', contextType: 'chat', prompt: 'p', result: {} },
+      },
+      edges: [
+        { from: 'off', to: 'offPlan', port: 'next' },
+        { from: 'offPlan', to: 'on', port: 'next' },
+        { from: 'on', to: 'plain', port: 'next' },
+      ],
+    };
+    const detail = (id: string) => layoutWorkflowDescription(desc)!.nodes.find((n) => n.id === id)!.detail;
+    expect(detail('off')).toBe('chat · no turn dispatch');
+    expect(detail('offPlan')).toBe('chat · plan mode · no turn dispatch');
+    expect(detail('on')).toBe('chat');
+    expect(detail('plain')).toBe('chat');
+  });
+
+  it('[ac:ac-m72-podwatek-bez-enabletransagent-ma-runtransagent] [section:0n2vkgtm] the graph view draws the no-turn-dispatch marker only at the node with enableTransagent: false', async () => {
+    h.answer = {
+      status: 200,
+      body: described({
+        ...LINEAR,
+        nodes: {
+          plan: { type: 'context-agent', contextType: 'planner', enableTransagent: false, prompt: 'p', result: {} },
+          talk: { type: 'context-agent', contextType: 'chat', prompt: 'p', result: {} },
+          done: { type: 'end' },
+        },
+        edges: [{ from: 'plan', port: 'next', to: 'talk' }, { from: 'talk', port: 'next', to: 'done' }],
+      }),
+    };
+    await render();
+    expect(node('plan')!.textContent).toContain('no turn dispatch');
+    expect(node('talk')!.textContent).not.toContain('no turn dispatch');
+  });
 });

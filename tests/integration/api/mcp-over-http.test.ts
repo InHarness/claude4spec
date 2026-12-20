@@ -101,19 +101,22 @@ describe('MCP over HTTP', () => {
       expect(JSON.stringify(refused.content)).toMatch(/not found|unknown|invalid/i);
     });
 
-    it('[ac:ac-profil-pages-reader-w-kanale-mcp-wyst] [0.2.98] mounts the COMPLETE plan-tools set in `pages_reader`, so a peer can found a plan', async () => {
+    it('[ac:ac-profil-pages-reader-w-kanale-mcp-wyst] [2.2.18] `pages_reader` lists the plan reads and no plan write: neither create_plan nor update_plan, and no runTransagent', async () => {
       const client = await connect('?profile=pages_reader');
       const names = (await client.listTools()).tools.map((t) => t.name);
-      for (const plan of ['create_plan', 'get_plan', 'update_plan', 'list_plan_versions', 'get_plan_version', 'mark_plan_applied']) {
+      for (const plan of ['get_plan', 'list_plans', 'list_plan_versions', 'get_plan_version']) {
         expect(names).toContain(plan);
       }
-      const created = await client.callTool({
+      for (const write of ['create_plan', 'update_plan', 'runTransagent']) {
+        expect(names).not.toContain(write);
+      }
+      // Withheld, so calling it by name is an unknown tool: the connection leaves no plan.
+      const refused = await client.callTool({
         name: 'create_plan',
-        arguments: { title: 'Peer plan 0.2.98', content: '## Intent\n\nleft by a peer\n' },
+        arguments: { title: 'Peer plan 2.2.18', content: '## Intent\n\nleft by a peer\n' },
       });
-      expect(created.isError).toBeFalsy();
-      const body = JSON.parse((created.content as Array<{ text: string }>)[0]!.text);
-      expect(body).toMatchObject({ path: 'peer-plan-0-2-98.md', threads: [expect.any(String)] });
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toMatch(/not found|unknown|invalid/i);
     });
 
     it('[ac:ac-wywolanie-w-profilu-pages-reader-narz] [0.2.98] a spec-mutating tool in `pages_reader` is an UNKNOWN tool, not an authorization refusal', async () => {

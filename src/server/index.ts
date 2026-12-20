@@ -48,6 +48,7 @@ import { RunnerHostStore, runnerHostRecordsOf } from './runner-hosts/host-record
 import { RunnerHostSupervisor } from './runner-hosts/supervisor.js';
 import { runnerHostsRouter } from './routes/runner-hosts.js';
 import { NO_REPOSITORY_RUN_GIT, workspaceRunsRouter } from './routes/workspace-runs.js';
+import { workspaceProjectsRouter } from './routes/workspace-projects.js';
 import {
   lazyWorkflowRunsReader,
   readRunsInContext,
@@ -703,6 +704,13 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   };
 
   app.use('/api', workspaceRouter({ registry, workspace, cache, mode, activateProject, types: projectTypes }));
+  // M31 L4 (2.2.18, endpoint `get-api-workspace-projects`): the `rest` channel of
+  // `list_projects` — no project prefix; reads the registry per request, activates
+  // nothing. `POST`/`DELETE` under this path stay on the workspace router above.
+  app.use(
+    '/api/workspace/projects',
+    workspaceProjectsRouter({ workspace: () => registry.getWorkspace(workspace.name) ?? workspace }),
+  );
   // M57 L4 (2.1.77): the project-type list — no project prefix, no open project.
   app.use('/api/workspace/project-types', projectTypesRouter({ types: projectTypes }));
   // M24 L4 `vzzlu2qz` (2.1.142): the workspace's remote account — no project

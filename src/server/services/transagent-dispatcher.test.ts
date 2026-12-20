@@ -15,6 +15,7 @@ import type { AgentTurnDeps, AgentTurnInput } from '../routes/agent-turn.js';
 import { DomainError } from './tags.js';
 import { accessDenied } from '../access/access-denied.js';
 import { AgentTurnError } from '../../shared/agent-turn.js';
+import { abortChildTurns } from '../routes/agent-turn.js';
 import { DEFAULT_MODEL } from '../../core/agent/models.js';
 import { reasoningToArchitectureConfig } from '../routes/reasoning.js';
 
@@ -654,6 +655,48 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
       expect((failed.failure as DomainError).code).toBe('PROJECT_NOT_READY');
     });
 
+    it('[ac:ac-m46-zwolnienie-kontekstu-celu-po-zalozeniu-watku] [section:eexh96s5] [section:oyrhae1t] the release of the target context after the thread was founded ends runTransagent with project as isError with the target threadId, never a partial result — even when the turn still ended', async () => {
+      const callerId = callerThread();
+      const release = new AbortController();
+      caller.deps.crossProjectReader = {
+        admitDispatch: () => {},
+        forDelegatedTurn: <T,>(_project: string, call: (ctx: never, signal: AbortSignal) => Promise<T>) =>
+          new Promise<T>((resolve, reject) => {
+            release.signal.addEventListener('abort', () =>
+              reject(new DomainError('PROJECT_NOT_READY', `project '${TARGET_PROJECT}' is not ready (disposed)`)),
+            );
+            call({ agentTurnDeps: target.deps } as never, release.signal).then(resolve, reject);
+          }),
+      };
+      const dispatcher = new TransagentDispatcher(caller.deps, {
+        model: 'claude-opus-5' as never,
+        architectureConfig: {},
+        takeToolUseId: async () => 'tu_1',
+        runTurn: (deps: AgentTurnDeps, input: AgentTurnInput) => {
+          storeOf(deps).chat.addMessage(input.thread.id, 'user', JSON.stringify({ text: input.prompt }));
+          // The context leaves service mid-turn, yet the turn still ends with an answer.
+          release.abort();
+          return Promise.resolve({ threadId: input.thread.id, answer: 'partial', messages: [] });
+        },
+      });
+      const tool = buildTransagentToolsServer({ parentThreadId: callerId, dispatcher, crossProjectTransagent: true }).tools.find(
+        (t) => t.name === 'runTransagent',
+      )!;
+      const res = (await tool.handler({ message: 'go', project: TARGET_PROJECT })) as {
+        isError?: boolean;
+        content: Array<{ text: string }>;
+      };
+      const body = JSON.parse(res.content[0]!.text) as Record<string, unknown>;
+      expect(res.isError).toBe(true);
+      expect(body).toMatchObject({ code: 'PROJECT_NOT_READY', project: TARGET_PROJECT });
+      expect(body).not.toHaveProperty('summary');
+      // The id is the target thread's: it stays in the target and can be continued.
+      expect(typeof body.threadId).toBe('string');
+      expect(target.chat.getThreadMeta(body.threadId as string)).not.toBeNull();
+      expect(caller.chat.getThreadMeta(body.threadId as string) ?? null).toBeNull();
+      expect(typeof body.turnMessageId).toBe('number');
+    });
+
     it('a project outside the workspace is refused by the release, before anything is founded', async () => {
       const callerId = callerThread();
       expect(await callTool(callerId, { project: 'ghost' })).toMatchObject({ body: { code: 'PROJECT_NOT_IN_WORKSPACE' } });
@@ -795,6 +838,92 @@ describe('TransagentDispatcher — one delegation path (2.1.193)', () => {
     await dispatcher.run({ callerThreadId: callerId, message: 'go' });
   });
 
+  it('[ac:ac-m46-zatrzymanie-przebiegu-przerywa-ture-zlecona-z-wezla] [section:hpts6yqk] [section:eexh96s5] a stop of the workflow run during a turn delegated from a workflow sub-thread aborts the delegated turn; the delegated thread stays and can be continued', async () => {
+    const workflowThreadId = 'workflow-thread-1';
+    const subThreadId = callerThread();
+    // The sub-thread turn as `runAgentTurn` registers it: its `adapter.abort()`
+    // fires the turn's own abort signal, the one handed to the dispatcher.
+    const subTurnAbort = new AbortController();
+    caller.deps.activeAdapters.set(subThreadId, {
+      requestId: 'req_sub',
+      parentThreadId: workflowThreadId,
+      adapter: { abort: () => subTurnAbort.abort() },
+      emit: () => {},
+    } as never);
+    let delegatedSignal: AbortSignal | undefined;
+    let started!: () => void;
+    const turnStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const dispatcher = new TransagentDispatcher(caller.deps, {
+      model: 'claude-opus-5' as never,
+      architectureConfig: {},
+      takeToolUseId: async () => 'tu_1',
+      abortSignal: subTurnAbort.signal,
+      runTurn: (deps: AgentTurnDeps, input: AgentTurnInput) => {
+        storeOf(deps).chat.addMessage(input.thread.id, 'user', JSON.stringify({ text: input.prompt }));
+        delegatedSignal = input.abortSignal;
+        return new Promise((_resolve, reject) => {
+          input.abortSignal?.addEventListener('abort', () => reject(new AgentTurnError('ABORTED', 'The calling turn was aborted')));
+          started();
+        });
+      },
+    });
+    const pending = dispatcher.run({ callerThreadId: subThreadId, message: 'go', project: TARGET_PROJECT });
+    await turnStarted;
+    // `stop_workflow` → `abortSubThreadTurns` of the run's workflow thread (the project-context wiring).
+    abortChildTurns(caller.deps.activeAdapters, caller.deps.pendingInputs, workflowThreadId);
+    const err = await pending.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(subTurnAbort.signal.aborted).toBe(true);
+    expect(delegatedSignal?.aborted).toBe(true);
+    expect(err).toBeInstanceOf(TransagentTurnFailedError);
+    const failed = err as TransagentTurnFailedError;
+    expect((failed.failure as AgentTurnError).code).toBe('ABORTED');
+    expect(failed.project).toBe(TARGET_PROJECT);
+    // The delegated thread stays in the target.
+    expect(target.chat.getThreadMeta(failed.threadId)).not.toBeNull();
+  });
+
+  it('[ac:ac-m46-zatrzymanie-przebiegu-przerywa-ture-zlecona-z-wezla] the delegated thread a stopped run left behind is continued by a later call', async () => {
+    const workflowThreadId = 'workflow-thread-2';
+    const subThreadId = callerThread();
+    const subTurnAbort = new AbortController();
+    caller.deps.activeAdapters.set(subThreadId, {
+      requestId: 'req_sub2',
+      parentThreadId: workflowThreadId,
+      adapter: { abort: () => subTurnAbort.abort() },
+      emit: () => {},
+    } as never);
+    const stopped = new TransagentDispatcher(caller.deps, {
+      model: 'claude-opus-5' as never,
+      architectureConfig: {},
+      takeToolUseId: async () => 'tu_1',
+      abortSignal: subTurnAbort.signal,
+      runTurn: (deps: AgentTurnDeps, input: AgentTurnInput) => {
+        storeOf(deps).chat.addMessage(input.thread.id, 'user', JSON.stringify({ text: input.prompt }));
+        return new Promise((_resolve, reject) => {
+          input.abortSignal?.addEventListener('abort', () => reject(new AgentTurnError('ABORTED', 'aborted')));
+          queueMicrotask(() => abortChildTurns(caller.deps.activeAdapters, caller.deps.pendingInputs, workflowThreadId));
+        });
+      },
+    });
+    const err = (await stopped
+      .run({ callerThreadId: subThreadId, message: 'go', project: TARGET_PROJECT })
+      .then(
+        () => null,
+        (e: unknown) => e,
+      )) as TransagentTurnFailedError;
+    expect(err).toBeInstanceOf(TransagentTurnFailedError);
+    caller.deps.activeAdapters.delete(subThreadId);
+    // A later caller of the same project continues the same delegated thread.
+    const next = await run({ callerThreadId: callerThread(), project: TARGET_PROJECT, threadId: err.threadId });
+    expect(next.threadId).toBe(err.threadId);
+    expect(next.summary).toBe('done');
+  });
+
   it('passes the caller\'s abort signal to the delegated turn', async () => {
     const callerId = callerThread();
     const abort = new AbortController();
@@ -815,7 +944,7 @@ describe('transagent-tools — declaration and mount (2.1.193)', () => {
     expect(shapeOf(false)).not.toHaveProperty('project');
   });
 
-  it('2.2.8 (brief §5.4): no project type has threads:dispatch toward others, so `chat` declares no `project`', () => {
+  it('[section:tr4ndisp] `chat` declares `project` exactly when the project type\'s threads:dispatch toward others passes presence evaluation', () => {
     registerCoreOperations();
     const chat = CONTEXT_TYPE_REGISTRY.chat;
     expect(turnDeclaresTargetParam(chat, { parentThreadId: null, delegatedBy: null }, 'spawn_child_turn', 'project')).toBe(false);
@@ -829,11 +958,16 @@ describe('transagent-tools — declaration and mount (2.1.193)', () => {
     ).toBe(true);
   });
 
-  it('[ac:ac-w-watku-z-niepustym-delegated-by-serw] [ac:ac-runtransagent-wywolany-w-watku-dziecku] 2.2.8: a thread with a non-empty delegated_by, or a workflow sub-thread, has no runTransagent — the modifiers subtract `threads:dispatch`', () => {
+  it('[ac:ac-runtransagent-wywolany-w-watku-dziecku] [section:exchr4q9] [section:tr4nchld] [section:sf7rtxwi] a delegated thread never has runTransagent — also one delegated from a workflow sub-thread (no parent, delegated_by naming the sub-thread)', () => {
     registerCoreOperations();
     const chat = CONTEXT_TYPE_REGISTRY.chat;
     expect(turnOperationPresent(chat, { parentThreadId: null, delegatedBy: null }, 'spawn_child_turn')).toBe(true);
     expect(turnOperationPresent(chat, { parentThreadId: null, delegatedBy: 'ws/p/t' }, 'spawn_child_turn')).toBe(false);
-    expect(turnOperationPresent(chat, { parentThreadId: 'p', delegatedBy: null, workflowStep: true }, 'spawn_child_turn')).toBe(false);
+    // 2.2.18 (M72 `0n2vkgtm`): the workflow sub-thread of a node without `enableTransagent: false` dispatches turns —
+    // and the thread it delegates to is an ordinary delegated thread: the modifier subtracts all four dispatch cells.
+    expect(turnOperationPresent(chat, { parentThreadId: 'p', delegatedBy: null, workflowStep: true }, 'spawn_child_turn')).toBe(true);
+    expect(turnOperationPresent(chat, { parentThreadId: null, delegatedBy: 'ws/p/workflow-sub-thread-1' }, 'spawn_child_turn')).toBe(false);
+    // The plan-mode posture the caller passes on changes nothing (depth 1).
+    expect(turnOperationPresent(chat, { parentThreadId: null, delegatedBy: 'ws/p/workflow-sub-thread-1', planMode: true }, 'spawn_child_turn')).toBe(false);
   });
 });

@@ -249,12 +249,16 @@ describe('M61 / M44 — the context-type registry of a Codebase project (2.1.89)
   // 2.1.121 (M21 `m21ctxreg`): the Codebase type carries `briefs`, and the `brief` row
   // requires the subject `sources` — a brief thread lives in the code project (`Wejście: —`).
   // 2.1.151 (M44 `3f5ej79s`, M74 `t6h0l0p3`): `codebase_chat` replaces `brief` and is the
-  // default and consultation value; `code_reader` is the light value of workflow nodes.
+  // default value; `code_reader` is the light value of workflow nodes and, since 2.2.18
+  // (M62 `m62ctxreg`), the consultation value.
   it('[ac:ac-rejestr-projektu-typu-codebase-ma-dok] [section:k3gkrn09] [section:t6h0l0p3] the registry of a Codebase project has `code_reader`, `codebase_chat` and `brief_implementation`', () => {
     expect([...contextTypesFor(codebaseCaps())].sort()).toEqual(['brief_implementation', 'code_reader', 'codebase_chat']);
     expect(contextTypesFor(codebaseCaps())).not.toContain('brief');
-    // Only `codebase_chat` can be opened by a person: the other two have no entry point.
-    expect(projectContextTypeRows(codebaseCaps()).filter((r) => r.entry.length > 0).map((r) => r.value)).toEqual(['codebase_chat']);
+    // Only `codebase_chat` can be opened by a person; 2.2.18 (M62 `m62ctxreg`):
+    // `code_reader` is entered only by a consultation; `brief_implementation` has no entry point.
+    expect(projectContextTypeRows(codebaseCaps()).filter((r) => r.entry.includes('default')).map((r) => r.value)).toEqual(['codebase_chat']);
+    expect(projectContextTypeRows(codebaseCaps()).filter((r) => r.entry.includes('consultation')).map((r) => r.value)).toEqual(['code_reader']);
+    expect(projectContextTypeRows(codebaseCaps()).filter((r) => r.entry.length > 0).map((r) => r.value)).toEqual(['codebase_chat', 'code_reader']);
     // The start-up invariants hold for every host type, Codebase included.
     expect(() => validateContextTypeRegistry(HOST_PROJECT_TYPE_ENTRIES)).not.toThrow();
   });
@@ -318,10 +322,11 @@ describe('M61 / M44 — the context-type registry of a Codebase project (2.1.89)
       }
     });
 
-    it('[ac:ac-konsultacja-projektu-codebase-biegnie] a consultation of a Codebase project runs in `codebase_chat`', async () => {
+    it('[ac:ac-konsultacja-projektu-codebase-biegnie] a consultation of a Codebase project runs in `code_reader`', async () => {
       const created = await request(app()).post('/api/threads').send({ title: 'peer', entry: 'consultation' });
       expect(created.status).toBe(201);
-      expect(created.body.data.contextType).toBe('codebase_chat');
+      expect(created.body.data.contextType).toBe('code_reader');
+      expect(chat.isConsultationThread(created.body.data.id)).toBe(true);
     });
   });
 });

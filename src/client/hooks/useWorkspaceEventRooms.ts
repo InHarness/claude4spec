@@ -5,6 +5,7 @@ import { createInvalidationBatcher } from '../lib/wsBatcher.js';
 import { GIT_STATUS_CHANGED_KEYS } from '../lib/git-ws.js';
 import { shadowDiffInvalidationFor } from '../lib/release-diff-invalidation.js';
 import { REMOTE_RUNS_QUERY_KEY } from '../components/workspace-runs/remote-runs-shared.js';
+import { notifyThreadAttention } from '../lib/thread-notifications.js';
 import { useWorkspace } from './useWorkspace.js';
 
 /**
@@ -64,6 +65,13 @@ export function useWorkspaceEventRooms(): void {
       ws.onmessage = (e) => {
         try {
           const data = JSON.parse(e.data as string) as WsEvent;
+          // M50 (`n06k1lnp`, `1bd92aq2`): the workspace frame handles
+          // `thread:attention` like the project route — no cache invalidation,
+          // so it skips the batcher and becomes a system notification at once.
+          if (data.kind === 'thread:attention') {
+            notifyThreadAttention(data);
+            return;
+          }
           for (const key of workspaceRouteInvalidationsFor(data.kind)) batcher.queue(key);
         } catch {
           /* ignore */

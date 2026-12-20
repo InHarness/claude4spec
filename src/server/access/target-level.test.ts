@@ -16,6 +16,7 @@ const NO_MODIFIERS: TurnModifierFacts = {
   effectivePlanMode: false,
   consultationTurn: false,
   workflowSubThread: false,
+  workflowSubThreadNoTransagent: false,
   delegatedThread: false,
 };
 

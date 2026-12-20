@@ -3,14 +3,21 @@
  * `30fesxaa`: the template catalog of the workflow engine and the owning cores
  * of `list_workflow_templates` and `import_workflow_template`.
  *
- * The catalog is the template files of the host package, which the workflow
- * modules contribute with the `### Szablon` field of their workflow-layer
- * section, read once when the process starts: template slug → its
- * `description` and content. Every template is checked with the schema
- * `c4s-workflow/1` and the registry's static rules — not the rules that
+ * 2.2.18 (M66 `lp42hwva`): the catalog is a list of entries in the host
+ * package, one per template a workflow module contributes with the
+ * `### Szablon` subsection of its workflow-layer section — the slug, the
+ * display name and the template file — read once when the process starts.
+ * A module may contribute several templates, each its own entry. An entry
+ * enters the catalog only when its name is non-empty, its name does not repeat
+ * the name of an earlier entry, its slug does not repeat the slug of an earlier
+ * entry, and its file passes the schema `c4s-workflow/1` and the registry's
+ * static rules (among them a non-empty `description`) — not the rules that
  * depend on a project (the `contextType` of a `context-agent` against a
- * project's context-type registry); a template that fails them does not enter
- * the catalog. The catalog is process-wide: it does not depend on a project's
+ * project's context-type registry). An entry that fails any of them is left
+ * out with a warning in the process log naming its slug and the reason; the
+ * build never throws, so the process starts on. The name belongs to the entry,
+ * not to the description: a description has no name field and the import
+ * copies the file alone. The catalog is process-wide: it does not depend on a project's
  * capabilities, and a template does not inherit the capability requirement of
  * the module contributing it. A template never runs and is never a candidate
  * of the workflow registry; only the import reads it.
@@ -33,14 +40,18 @@ import {
 } from './templates-schema.js';
 // 2.1.129 (M65 `zz8f1kjj`, M63 `bvz0j1vx`): the template files the workflow modules contribute.
 import BRIEF_IMPLEMENTATION_TEMPLATE_FILE from '../implementations/brief-implementation.json' with { type: 'json' };
+// 2.2.18 (M65 `bvxnzz2u`): the quick template of the brief-implementation module.
+import BRIEF_IMPLEMENTATION_QUICK_TEMPLATE_FILE from '../implementations/brief-implementation-quick.json' with { type: 'json' };
 import PLAN_EXECUTION_TEMPLATE_FILE from '../plan-execution/plan-execution.json' with { type: 'json' };
 // 2.1.199 (M75 `p0mu1od9`): the template of the patch-application module.
 import PATCH_APPLICATION_TEMPLATE_FILE from '../patch-application/patch-application.json' with { type: 'json' };
 
-/** A template file a workflow module contributes: its slug and its exact text. */
+/** An entry of the catalog list a workflow module contributes: its slug, display name and exact text. */
 export interface WorkflowTemplateSource {
   /** The template's slug — the value of `template` in the import request. */
   template: string;
+  /** The template's display name; it belongs to the entry, never to the file. */
+  name: string;
   /** The whole text of the template file, `c4s-workflow/1`. */
   content: string;
 }
@@ -48,6 +59,8 @@ export interface WorkflowTemplateSource {
 /** One template of the catalog. */
 export interface WorkflowTemplate {
   template: string;
+  /** The entry's display name. */
+  name: string;
   /** The template's `description` field. */
   description: string;
   /** The key of the artifact kind of the template's input (`plans`, `briefs`, `patches`). */
@@ -59,6 +72,7 @@ export interface WorkflowTemplate {
 /** DTO `workflow-template-row`. */
 export interface WorkflowTemplateRow {
   template: string;
+  name: string;
   description: string;
   inputKind: string;
 }
@@ -90,9 +104,15 @@ export function templateText(file: unknown): string {
 }
 
 /**
- * The template files of the host package. Each workflow module whose
- * workflow-layer section carries `### Szablon` adds its template here:
+ * The catalog list of the host package: one entry `{ template, name, content }`
+ * per template. Each workflow module whose workflow-layer section carries
+ * `### Szablon` adds an entry per template it contributes here:
  *  - `brief-implementation` — M65 `zz8f1kjj` (code-snippet `opis-workflow-brief-implementation`);
+ *  - `brief-implementation-quick` — M65 `bvxnzz2u` (code-snippet `opis-workflow-brief-implementation-quick`;
+ *    the second template of the same module, its own entry; the file inlines the prompt snippets
+ *    `opis-workflow-brief-implementation-quick-prompt-<node>` for its part nodes and shares the
+ *    prompts of `remedy`, `auditor` and `followUp` with `brief-implementation`, each in place of its
+ *    `@prompt:<slug>` marker);
  *  - `plan-execution` — M63 `bvz0j1vx` (code-snippet `opis-workflow-plan-execution`; since
  *    2.1.193 its prompts live in the snippets `opis-workflow-plan-execution-prompt-<node>` and the
  *    file inlines each in place of its `@prompt:<slug>` marker, as `brief-implementation` does);
@@ -102,9 +122,18 @@ export function templateText(file: unknown): string {
  *    `applier` and `fixer` prompts list by name are the keys of `HUMAN_DECISION_OPERATIONS`).
  */
 export const WORKFLOW_TEMPLATE_SOURCES: readonly WorkflowTemplateSource[] = [
-  { template: 'brief-implementation', content: templateText(BRIEF_IMPLEMENTATION_TEMPLATE_FILE) },
-  { template: 'plan-execution', content: templateText(PLAN_EXECUTION_TEMPLATE_FILE) },
-  { template: 'patch-application', content: templateText(PATCH_APPLICATION_TEMPLATE_FILE) },
+  {
+    template: 'brief-implementation',
+    name: 'Brief implementation — thorough',
+    content: templateText(BRIEF_IMPLEMENTATION_TEMPLATE_FILE),
+  },
+  {
+    template: 'brief-implementation-quick',
+    name: 'Brief implementation — quick',
+    content: templateText(BRIEF_IMPLEMENTATION_QUICK_TEMPLATE_FILE),
+  },
+  { template: 'plan-execution', name: 'Plan execution', content: templateText(PLAN_EXECUTION_TEMPLATE_FILE) },
+  { template: 'patch-application', name: 'Patch application', content: templateText(PATCH_APPLICATION_TEMPLATE_FILE) },
 ];
 
 /** Every reason `source` cannot enter the catalog; `[]` when it can. */
@@ -123,31 +152,58 @@ export function workflowTemplateProblems(source: WorkflowTemplateSource): string
 }
 
 /**
- * Builds the catalog from template sources: a template with problems, or a
- * second one with the same slug, is left out with a warning.
+ * Builds the catalog from the list of entries, in list order: an entry with an
+ * empty name, a name or a slug of an earlier entry already in the catalog, or a
+ * file with problems is left out with a warning naming its slug and the reason;
+ * the earlier entry stays. Never throws: whatever an entry carries, the build
+ * ends with the remaining ones.
  */
 export function buildWorkflowTemplateCatalog(
   sources: readonly WorkflowTemplateSource[],
   warn: (message: string) => void = (m) => console.warn(m),
 ): WorkflowTemplateCatalog {
   const bySlug = new Map<string, WorkflowTemplate>();
+  const names = new Set<string>();
+  const reject = (slug: unknown, reason: string): void => {
+    try {
+      warn(`[workflow-templates] template ${String(slug)} left out of the catalog: ${reason}`);
+    } catch {
+      // a failing logger does not stop the build
+    }
+  };
   for (const source of sources) {
-    const problems = workflowTemplateProblems(source);
-    if (problems.length > 0) {
-      warn(`[workflow-templates] template ${source.template} left out of the catalog: ${problems.join('; ')}`);
-      continue;
+    try {
+      const slug = source?.template;
+      const name = source?.name;
+      if (typeof name !== 'string' || name.trim().length === 0) {
+        reject(slug, 'the entry has no name');
+        continue;
+      }
+      if (names.has(name)) {
+        reject(slug, `the name ${JSON.stringify(name)} repeats the name of an earlier entry`);
+        continue;
+      }
+      if (typeof slug === 'string' && bySlug.has(slug)) {
+        reject(slug, 'the slug repeats the slug of an earlier entry');
+        continue;
+      }
+      const problems = workflowTemplateProblems(source);
+      if (problems.length > 0) {
+        reject(slug, problems.join('; '));
+        continue;
+      }
+      const desc = JSON.parse(source.content) as WorkflowDescription;
+      bySlug.set(source.template, {
+        template: source.template,
+        name,
+        description: desc.description ?? '',
+        inputKind: inputKindOf(desc) ?? '',
+        content: source.content,
+      });
+      names.add(name);
+    } catch (err) {
+      reject(source?.template, `the entry could not be read: ${(err as Error)?.message ?? String(err)}`);
     }
-    if (bySlug.has(source.template)) {
-      warn(`[workflow-templates] template ${source.template} left out of the catalog: the slug is already in it`);
-      continue;
-    }
-    const desc = JSON.parse(source.content) as WorkflowDescription;
-    bySlug.set(source.template, {
-      template: source.template,
-      description: desc.description ?? '',
-      inputKind: inputKindOf(desc) ?? '',
-      content: source.content,
-    });
   }
   const sorted = [...bySlug.values()].sort((a, b) => (a.template < b.template ? -1 : a.template > b.template ? 1 : 0));
   return { list: () => sorted, get: (template) => bySlug.get(template) };
@@ -163,7 +219,9 @@ export function workflowTemplateCatalog(): WorkflowTemplateCatalog {
 
 /** `list_workflow_templates`: every template of the catalog, in slug order. Touches no project. */
 export function listWorkflowTemplates(catalog: WorkflowTemplateCatalog = workflowTemplateCatalog()): { data: WorkflowTemplateRow[] } {
-  return { data: catalog.list().map(({ template, description, inputKind }) => ({ template, description, inputKind })) };
+  return {
+    data: catalog.list().map(({ template, name, description, inputKind }) => ({ template, name, description, inputKind })),
+  };
 }
 
 /** The text `empty` writes: an object holding only the schema identifier `c4s-workflow/1`. */

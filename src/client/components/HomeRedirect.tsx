@@ -6,8 +6,6 @@ import { usePages } from '../hooks/usePages.js';
 import { resolveLandingTarget } from '../lib/landing.js';
 import { hasPagesCapability, hasWorkflowCapability } from '../lib/capabilities.js';
 import { HomeEmptyState, HomeNoPagesState } from './HomeEmptyState.js';
-import { WorkflowGraphView } from './workflow/WorkflowGraphView.js';
-import { WorkflowTemplatePicker } from './workflow/WorkflowTemplatePicker.js';
 
 function promptNewPage() {
   window.dispatchEvent(new CustomEvent('c4s:new-page'));
@@ -24,8 +22,9 @@ function promptNewPage() {
  * Codebase project), else the `no-pages` state: `Select a file in the
  * sidebar.`, with no page-creation action.
  *
- * 2.1.129: in a project with the capability `workflow` the entry opens the
- * workflow graph view and the chain does not run.
+ * 2.2.18: in a project with the capability `workflow` the entry navigates to
+ * the route `/workflow` (ui-view `workflow-graph`), replacing the history
+ * entry, and the chain does not run.
  */
 export function HomeRedirect() {
   const roots = useRoots();
@@ -52,8 +51,8 @@ export function HomeRedirect() {
     return resolveLandingTarget({ lastPage, roots, pagesTree, lastPageTree, capabilities });
   }, [stillValidatingLastPage, isWorkflow, lastPage, roots, pagesTree, lastPageTree, capabilities]);
   if (isWorkflow) {
-    // M69: the `empty` state carries the template choice and „Empty workflow”.
-    return <WorkflowGraphView emptyContent={<WorkflowTemplatePicker />} />;
+    // The graph lives on its own route; `/` only hands over to it, replacing the entry.
+    return <Navigate to="/workflow" replace />;
   }
   if (target === undefined) {
     return null;

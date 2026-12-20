@@ -28,6 +28,7 @@ const NO_MODIFIERS: TurnModifierFacts = {
   effectivePlanMode: false,
   consultationTurn: false,
   workflowSubThread: false,
+  workflowSubThreadNoTransagent: false,
   delegatedThread: false,
 };
 const lookup = (name: string): ConcreteCell | undefined => OPERATION_CELLS[name];

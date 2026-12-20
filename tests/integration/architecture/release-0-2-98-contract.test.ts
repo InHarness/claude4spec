@@ -31,12 +31,13 @@ describe('create_plan after 0.2.98', () => {
     expect(Object.keys(row.inputSchema).sort()).toEqual(['content', 'title']);
   });
 
-  it('`ask` admits it through its class, with no change to the profile registry', async () => {
+  it('`chat` admits it through its cell; `pages_reader` does not (2.2.18: its `self` is `*:read` only)', async () => {
     const { profileAdmits } = await import('../../../src/server/operations/profiles.js');
     const { CATALOG } = await import('../../../src/server/operations/catalog.js');
     const { registerCoreOperations } = await import('../../../src/server/operations/core-operations.js');
     registerCoreOperations();
-    expect(profileAdmits('pages_reader', CATALOG.get('create_plan')!)).toBe(true);
+    expect(profileAdmits('chat', CATALOG.get('create_plan')!)).toBe(true);
+    expect(profileAdmits('pages_reader', CATALOG.get('create_plan')!)).toBe(false);
   });
 
   it('c4s create-plan is registered, server-delegating, rendering create_plan', () => {

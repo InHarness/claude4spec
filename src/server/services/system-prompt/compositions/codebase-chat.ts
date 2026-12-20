@@ -32,13 +32,19 @@ export const CODEBASE_CHAT_COMPOSITION: readonly CompositionEntry[] = [
   { block: 'project', options: { roots: false } },
   // 3. The same block as in the `code_reader` recipe, right behind the identity.
   { block: 'project_type' },
-  // 4. The base set and the servers of the row, derived from the turn's mount
-  //    after the profile gate.
+  // 4. The base set and the servers of the row (2.2.18, M48 `jul8h83f`): the code
+  //    reads and the release scope, delta and state of the declared specification
+  //    projects, the brief operations, the peer consultation (`ask`) and the write
+  //    of the project's own skill packages (`update_skill_file`) — with no peer-turn
+  //    condition, since a consultation of a Codebase project runs in `code_reader`.
+  //    In a workflow sub-thread the run tools join (M66 `bzdobaoj`). Every line is
+  //    derived from the turn's mount after the cell filter (M44 `3f5ej79s`), so a
+  //    tool whose cell failed the presence check never stands here.
   { block: 'tooling' },
   // 5. Right behind the inventory, the same rule as in the default composition
-  //    (M48 `4lu5119g`): emitted iff the consultation server is mounted and there
-  //    is at least one peer. A peer turn loses it by its own condition, because the
-  //    profile gate cuts the consultation.
+  //    (M48 `4lu5119g`): emitted iff `ask` is in the turn (its server mounted) and
+  //    there is more than zero peers. A turn in which the consultation-turn
+  //    modifier cuts `consultations:dispatch` loses it by its own condition.
   { block: 'workspace_projects' },
   // 6. The only contract block of the frame (M21 `syy0wxra`).
   { block: 'brief_tools_usage' },

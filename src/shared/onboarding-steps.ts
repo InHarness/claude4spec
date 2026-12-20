@@ -113,6 +113,8 @@ export const PROJECT_TYPE_ONBOARDING: Readonly<Record<string, ProjectTypeOnboard
   codebase: null,
   // M69 `pqt09yfa` (2.1.129): `— brak` — the template choice is the graph's empty state.
   workflow: null,
+  // M76 `mfl64wcc` (2.2.18): `— brak`.
+  agent: null,
 };
 
 /** One step of the composed wizard. */

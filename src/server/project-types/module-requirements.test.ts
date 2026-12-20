@@ -13,6 +13,8 @@ import { hostProjectTypeRegistry } from './registry.js';
 import { ProjectTypeRegistryError, projectCapabilitySet } from './capabilities.js';
 import { CONTEXT_TYPE_ROWS } from '../services/context-types/registry.js';
 
+const PAGES = 'pages';
+
 const rowOfWorkflowEditor = () => CONTEXT_TYPE_ROWS.find((r) => r.value === 'workflow_editor')!;
 
 describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
@@ -159,6 +161,29 @@ describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
     expect(access.code).toBe('PROJECT_TYPE_REGISTRY_INVALID');
     // A switch is a valid requirement.
     expect(() => assertRequirementDeclarations(vocabulary, { fields: [{ key: 'z', requires: ['multi-root'] }] })).not.toThrow();
+  });
+
+  it('[ac:ac-wymaganie-modulu-ktorego-pozycja-jest] a module requirement (plain or alternative) whose item is a cell stops the start with PROJECT_TYPE_REGISTRY_INVALID naming the module', () => {
+    const vocabulary = hostCapabilityRegistry();
+    for (const cell of ['pages:read', 'pages:*', '*:write', '*:*']) {
+      let err: unknown;
+      try {
+        assertRequirementDeclarations(vocabulary, { modules: { ...MODULE_REQUIREMENTS, M99: [PAGES, cell] } });
+      } catch (e) {
+        err = e;
+      }
+      expect(err, cell).toBeInstanceOf(ProjectTypeRegistryError);
+      expect((err as ProjectTypeRegistryError).code).toBe('PROJECT_TYPE_REGISTRY_INVALID');
+      expect((err as ProjectTypeRegistryError).declaration).toBe('M99');
+      expect((err as Error).message).toContain('a cell');
+    }
+    expect(() =>
+      assertRequirementDeclarations(vocabulary, {
+        moduleAlternatives: { ...MODULE_REQUIREMENT_ALTERNATIVES, M98: ['briefs', 'briefs:read'] },
+      }),
+    ).toThrow(/^PROJECT_TYPE_REGISTRY_INVALID: M98/);
+    // The host's own module lists pass.
+    expect(() => assertRequirementDeclarations(vocabulary)).not.toThrow();
   });
 
   it('[goal:pages-capability] the reaction binder drops M06 / M08 / M14 reactions without `pages`, M10 without `plans`, and passes every other reaction', () => {

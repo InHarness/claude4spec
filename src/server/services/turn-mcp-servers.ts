@@ -82,9 +82,16 @@ export interface TurnMountContext {
   /**
    * M66 (`8icfbtzp`): the turn's thread has `workflow_step_pin` — a workflow
    * sub-thread. `workflow-tools` is mounted only then, and the modifier of the
-   * workflow sub-thread subtracts the dispatch cells (M44 `sf7rtxwi`). Absent = no pin.
+   * workflow sub-thread subtracts the run dispatch cells (M44 `sf7rtxwi`). Absent = no pin.
    */
   workflowStep?: boolean;
+  /**
+   * 2.2.18 (M72 `0n2vkgtm`, M44 `sf7rtxwi`): the step pin carries the node's
+   * `enableTransagent: false` — the workflow sub-thread modifier subtracts
+   * `threads:dispatch` too. Read only with `workflowStep`. Absent = the node
+   * does not forbid turn dispatch.
+   */
+  workflowStepNoTransagent?: boolean;
   /**
    * 2.2.8 (M44 `sf7rtxwi`, M05 `snotvxlk`): the turn's effective plan mode
    * (pinned posture or thread flag) — the plan-mode modifier. Absent = off.
@@ -122,7 +129,7 @@ export function turnCellGateFor(row: Pick<ContextTypeRow, 'cells'>, turn: TurnMo
     facts: turnModifierFacts({
       effectivePlanMode: turn.planMode === true,
       entry: turn.peerTurn ? 'consultation' : null,
-      workflowStepPin: turn.workflowStep ? true : null,
+      workflowStepPin: turn.workflowStep ? { enableTransagent: turn.workflowStepNoTransagent === true ? false : undefined } : null,
       delegatedBy: turn.delegatedBy ?? null,
     }),
   });
@@ -158,12 +165,30 @@ export function turnDeclaresReadProject(
 }
 
 /**
+ * 2.2.18 (M45 `45ftkn3d`, `vof0iiji`): which halves of `spec-explore`'s read
+ * tools declare `project` in a turn of this row — the page reads when
+ * `pages:read` toward others passes presence evaluation (`get_sections`), the
+ * entity reads when `entities:read` does (`get_entities`). Either is enough
+ * for `spec-explore` to read another project; whichever project type's modes
+ * make the cell pass, the answer is the cells', never the type's name.
+ */
+export function turnSpecExploreProjectReads(
+  row: Pick<ContextTypeRow, 'cells'>,
+  turn: TurnMountContext,
+): { pages: boolean; entities: boolean } {
+  return {
+    pages: turnDeclaresReadProject(row, turn, 'get_sections'),
+    entities: turnDeclaresReadProject(row, turn, 'get_entities'),
+  };
+}
+
+/**
  * 2.2.8 (M77 `n9aokqj2`, M46 `exchr4q9`; brief §5.4): does a turn of this row
  * declare the target parameter `param` of `operation` — the operation is in
  * the turn and the parameter's cell toward others (from the record's `cele`)
  * passes levels 1, 4 and 5? `runTransagent`'s `project` (`spawn_child_turn`,
- * `threads:dispatch`) is declared only then; no project type has that cell
- * toward others today.
+ * `threads:dispatch`) is declared exactly then — whichever project type's
+ * cell toward others passes presence evaluation.
  */
 export function turnDeclaresTargetParam(
   row: Pick<ContextTypeRow, 'cells'>,

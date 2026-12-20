@@ -9,7 +9,7 @@ import {
 
 export const REFACTOR_FRONTMATTER = `---
 name: c4s-refactor
-description: Detect drift between the claude4spec specification and the code for a given topic, then route the fix — to the spec (a read-only plan via \`c4s ask\`) or to the code (a brief in the code project via \`c4s create-brief\`). Use when reconciling spec with implementation ("check spec vs code for X", "reconcile topic Y"). Optional argument — the topic/scope (module, entity, slug, tag).
+description: Detect drift between a claude4spec specification and the code in your repository for a given topic, classify it, and route the fix — a spec update to a plan in the spec project, or a code change to a brief in the code project. Use when you suspect the spec and the implementation have diverged and you need to decide which side to fix. Analysis and routing only — it never edits the spec or the code.
 ---
 `;
 
@@ -20,7 +20,7 @@ description: Detect drift between the claude4spec specification and the code for
  */
 export const REFACTOR_FRONTMATTER_NO_BRIEFS = `---
 name: c4s-refactor
-description: Detect drift between the claude4spec specification and the code for a given topic, then route the fix — to the spec (a read-only plan via \`c4s ask\`) or, for the code, to a report a human acts on. Use when reconciling spec with implementation ("check spec vs code for X", "reconcile topic Y"). Optional argument — the topic/scope (module, layer, page).
+description: Detect drift between a claude4spec specification and the code in your repository for a given topic, classify it, and route the fix — a spec update to a plan in the spec project, or a code change to a report a human acts on. Use when you suspect the spec and the implementation have diverged and you need to decide which side to fix. Analysis and routing only — it never edits the spec or the code.
 ---
 `;
 
@@ -74,8 +74,8 @@ specification, analyzes the matching code, detects **drift**, classifies it, and
 routes the fix to the right place. It performs **no edits itself** — it classifies
 and hands off:
 
-1. drift that needs a **specification** change → open a read-only planning turn
-   (\`c4s ask\`),
+1. drift that needs a **specification** change → write a **plan in the spec
+   project** (\`c4s create-plan\`),
 ${
     briefs
       ? `2. drift that needs a **code** change → describe it in a **brief in this code
@@ -85,7 +85,13 @@ When the spec and the code are **both** wrong, it is a spec fix: only the spec
 plan is opened, and the code brief comes later, from the release that carries
 the spec change.
 
-Execution is downstream: a human continues the spec plan thread, and the
+**Scope: analysis + routing + STOP.** This skill never edits the spec and never
+edits the code. It produces a drift report and starts at most one follow-up (a
+plan it writes itself in the spec project, or a brief it writes itself in this
+code project) — then stops and hands off to a human or to the
+\`c4s-brief-implementer\` skill.
+
+Execution is downstream: the spec author executes the plan, and the
 \`c4s-brief-implementer\` skill implements the brief.`
       : `2. drift that needs a **code** change → describe it in the **report** for a
    human: what the specification says, what the code does, what to change.
@@ -94,8 +100,13 @@ When the spec and the code are **both** wrong, it is a spec fix: only the spec
 plan is opened, and the code side waits for the release that carries the spec
 change.
 
-Execution is downstream: a human continues the spec plan thread and makes the
-code change the report describes.`
+**Scope: analysis + routing + STOP.** This skill never edits the spec and never
+edits the code. It produces a drift report and starts at most one follow-up (a
+plan it writes itself in the spec project) — then stops and hands off to a
+human.
+
+Execution is downstream: the spec author executes the plan, and a human makes
+the code change the report describes.`
   }
 
 **CLI only — never call \`curl\` or the HTTP API directly.**
@@ -104,7 +115,7 @@ ${
     briefs
       ? `This skill is bound to one specification project and one code project — every
 \`c4s\` command below carries an identity: the specification's
-(\`${identity}\`) for reading the spec, \`c4s ask\`, \`c4s release-list\` and
+(\`${identity}\`) for reading the spec, \`c4s create-plan\`, \`c4s release-list\` and
 \`c4s release-diff\`, this code project's (\`${codebase}\`) for
 \`c4s list-briefs\` and \`c4s create-brief\` — so it works from any cwd. Do NOT
 \`cd\` into the spec repo; the identity is baked in, not derived from cwd.`
@@ -200,19 +211,40 @@ ${
 - **in-sync** — spec and code agree → report "in sync" and **STOP**. Do not
   invent work.
 
-### 5. Path 1 — spec-fix → read-only plan (\`c4s ask\`)
+### 5. Path 1 — spec → plan (\`c4s create-plan\`)
 
-\`c4s ask\` is read-only and forces plan-mode (a peer-consult), so the agent
-**always produces a plan** of spec changes and never mutates the spec:
+When the fix belongs to the **spec**, **you write the plan** and save it in the
+specification project with one command. You are the one holding the context —
+you have just read both the spec and the code — so do not hand that context to
+another agent to reconstruct.
+
+**Step 1 — write the plan body to a local file** (e.g.
+\`/tmp/spec-drift-<topic>.md\`). It must be **self-contained**: whoever executes
+it starts with none of your findings. Cover four things:
+
+1. **What the spec says** — ${entities ? 'the pages and section anchors, and the AC slugs and\n   entity slugs that are stale or wrong' : 'the pages and section anchors that are stale or\n   wrong'}.
+2. **What the code does** — files with line numbers, and the behaviour the spec
+   should describe.
+3. **What must change in the spec** — the concrete edit, per ${entities ? 'page or entity' : 'page'}.
+4. **When the code is wrong too** — a note that the code side waits for the
+   release that carries this change.
+
+**Step 2 — save it.** One command, no agent turn:
 
 \`\`\`sh
-c4s ask "Spec drift on <topic>: <description>. Create a plan of specification \\
-changes — list the entities/pages to change and the exact edits. Plan only, do \\
-not execute." ${identity}
+c4s create-plan --title "Spec drift: <topic>" --body-file /tmp/spec-drift-<topic>.md ${identity}
 \`\`\`
 
-**Record the returned \`threadId\`.** This skill does **not** apply the plan — a human
-continues the thread (\`c4s ask "..." --thread <threadId>\`, or in the UI).
+This creates a plan in the **specification project** (\`${ctx.id}\`), together
+with the thread that carries it; it starts no turn and changes no page or
+entity. The plan's slug is derived from \`--title\` and never changes:
+\`PLAN_ALREADY_EXISTS\` means a plan with that title exists — choose a more
+specific title, never reuse the existing plan. Pass the body **as a file**,
+never inline in the argument.
+
+The command prints \`planPath\`. **Record it.** The spec author executes the
+plan later; this skill does **not** apply it. Do not route a spec-fix through
+\`c4s ask\`: it only answers questions and leaves no plan behind.
 
 ${
     briefs
@@ -314,9 +346,9 @@ Hard rules for this path:
 Print and **finish** (no execution):
 
 - the topic and, per finding, its bucket (spec-fix / code-fix / in-sync),
-- for each **spec-fix**: the \`threadId\` of the plan (Path 1); when the code is
-  wrong too, a note that the code brief comes later, generated from the release
-  that carries the spec change,
+- for each **spec-fix**: the \`planPath\` printed by \`c4s create-plan\` (Path 1);
+  when the code is wrong too, a note that the code brief comes later, generated
+  from the release that carries the spec change,
 - for each **code-fix**: the \`briefPath\` returned by \`c4s create-brief\`
   (Path 2), plus a note to hand it to \`c4s-brief-implementer\` — or, when the
   change is already on its way, the path of the pending brief that carries it,
@@ -324,21 +356,22 @@ Print and **finish** (no execution):
   project; and, when the tail could not be checked (no brief of \`${ctx.id}\`
   carries \`origin\`), a note saying so,
 - "in sync" when nothing diverged,
-- next step: a human continues the spec plan thread;
+- next step: the spec author executes the plan;
   \`c4s-brief-implementer\` implements the brief.`
       : `### 6. Report + STOP
 
 Print and **finish** (no execution, nothing saved):
 
 - the topic and, per finding, its bucket (spec-fix / code-fix / in-sync),
-- for each **spec-fix**: the \`threadId\` of the plan (Path 1); when the code is
-  wrong too, a note that the code side waits for the release that carries the
-  spec change,
+- for each **spec-fix**: the \`planPath\` printed by \`c4s create-plan\` (Path 1);
+  when the code is wrong too, a note that the code side waits for the release
+  that carries the spec change,
 - for **code-fix** — the drift described for a
   human: what the specification says (${entities ? 'the quote and the slugs that carry it' : 'the quote, the page and the section anchor'}), what
   the code does (files with line numbers), and what to change, file by file,
 - "in sync" when nothing diverged,
-- next step: a human continues the spec plan thread and makes the code change.`
+- next step: the spec author executes the plan, and a human makes the code
+  change.`
   }
 
 ${SERVER_REQUIRED_BLOCK}
@@ -349,8 +382,8 @@ ${WORKSPACE_NOT_REGISTERED_STOP}
 
 ${
     entities
-      ? 'Reading the spec and analyzing the code are not an exception to it: \`resolve\`, the \`list-*\` readers and \`single_element\` delegate to the server exactly as \`c4s ask\` / \`c4s agent\` do.'
-      : 'Reading the spec and analyzing the code are not an exception to it: \`resolve\` and the page and section readers delegate to the server exactly as \`c4s ask\` does.'
+      ? 'Reading the spec and analyzing the code are not an exception to it: \`resolve\`, the \`list-*\` readers and \`single_element\` delegate to the server exactly as \`c4s create-plan\` does.'
+      : 'Reading the spec and analyzing the code are not an exception to it: \`resolve\` and the page and section readers delegate to the server exactly as \`c4s create-plan\` does.'
   } With the server down this skill cannot detect drift, let alone route it.
 
 ## Hard dependency & gotchas
@@ -358,7 +391,7 @@ ${
 ${
     briefs
       ? `- **The identity is baked in — never \`cd\`.** \`${identity}\` is injected into
-  every spec read, \`c4s ask\`, \`c4s release-list\` and \`c4s release-diff\`,
+  every spec read, \`c4s create-plan\`, \`c4s release-list\` and \`c4s release-diff\`,
   \`${codebase}\` into \`c4s list-briefs\` and \`c4s create-brief\` — ids,
   not filesystem paths; \`cd\`-ing into the spec repo is unnecessary and, if it's
   reached through a symlink, can even break resolution.`
@@ -366,8 +399,10 @@ ${
   command above; \`cd\`-ing into the spec repo is unnecessary and, if it's reached
   through a symlink, can even break resolution.`
   }
-- **\`c4s ask\` is read-only** — it yields a plan only and never mutates the spec;
-  execution is a separate, human-driven step.
+- **Path 1 writes a plan, nothing else.** \`c4s create-plan\` adds a plan to the
+  spec project and touches no page or entity; executing the plan is the spec
+  author's job. \`c4s ask\` is a question only and leaves no plan, so it is not a
+  route for a spec-fix.
 ${
     briefs
       ? `- **Path 2 mints the brief itself; it starts no turn.** \`c4s create-brief\`

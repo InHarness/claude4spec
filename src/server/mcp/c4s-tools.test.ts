@@ -244,13 +244,16 @@ describe('c4s-tools · ask — contract (2.1.9)', () => {
     expect(ask).toBeDefined();
     // The entity's `description` goes into the tool definition word for word.
     expect(ask!.description).toBe(ASK_TOOL_DESCRIPTION);
+    // 2.2.18 (M11 `o4g1r0g0`): the consultation is read-only — the peer leaves
+    // nothing but the conversation thread, and the answer names no plan or brief.
     expect(ask!.description).toContain(
-      "The peer answers read-only: it never edits the peer's pages or entities. To get a change into the peer's specification — including a project you use as a skill — ask for it: if the peer's consultation can plan, it leaves a plan on its side and the answer names that plan's path.",
+      "The peer answers read-only: it never edits the peer's pages or entities and leaves nothing on its side but the conversation thread. Do not use it to orchestrate work inside the current specification.",
     );
-    // 2.1.151 (M11 `onjle434`): a code project names the bucket and leaves a brief only on request.
-    expect(ask!.description).toContain(
-      "A code project never plans: asked about a mismatch, it names the bucket (`code-fix`, `spec-fix` or `in-sync`) and leaves a brief only on `code-fix` when you explicitly ask for one, naming the brief's path; on `spec-fix` it leaves nothing — the plan is yours to make. Nothing changes on the peer's side until its author applies the plan or implements the brief.",
-    );
+    // The three retired sentences (a plan/brief left on the peer's side) are gone.
+    expect(ask!.description).not.toContain("To get a change into the peer's specification");
+    expect(ask!.description).not.toContain('A code project never plans');
+    expect(ask!.description).not.toContain("Nothing changes on the peer's side until its author applies the plan or implements the brief.");
+    expect(ask!.description).not.toMatch(/leaves a (plan|brief)/);
     expect(ask!.description).not.toContain('a peer that cannot plan');
     // 2.1.8 told the caller not to ask the peer for any write; 2.1.9 sends a change request there.
     expect(ask!.description).not.toContain('do not reach for this tool to make the other side write');
@@ -327,14 +330,15 @@ describe('c4s-tools · ask — contract (2.1.9)', () => {
   });
 
   /**
-   * 2.1.17 — `returns`: when the peer's turn left a plan, `answer` names its
-   * project-relative path (in the text or in a closing ``Plan: `<path>` `` line)
-   * and never the peer's directory. The peer's endpoint closes that form
-   * (`routes/threads.test.ts`); this tool hands the peer's `{ threadId, answer }`
-   * back as is — it neither drops the plan line nor rewrites the answer.
+   * `returns` (2.2.18, M11 `o4g1r0g0`): `answer` is the answer to the question
+   * alone — no `Plan:` / `Brief:` line, since a consultation leaves no artifact
+   * on the peer. Paths it names (a spec page, a code file) are project-relative,
+   * never the peer's directory; the peer's endpoint strips the directory
+   * (`routes/threads.test.ts`). This tool hands the peer's `{ threadId, answer }`
+   * back as is — it neither adds nor rewrites anything.
    */
-  it('[entity:c4s-tools-ask] returns the peer\'s { threadId, answer } verbatim, closing Plan line included', async () => {
-    const peerAnswer = 'I left a plan for the author.\n\nPlan: `.claude4spec/plans/rename-the-endpoint.md`';
+  it('[entity:c4s-tools-ask] returns the peer\'s { threadId, answer } verbatim, adding no Plan/Brief line', async () => {
+    const peerAnswer = 'Rename it in `pages/modules/m05-agent-runtime.md`, section “Tura”.';
     hoisted.nextAnswer = peerAnswer;
     const client = await connectClient('ws-5555');
 
@@ -345,27 +349,30 @@ describe('c4s-tools · ask — contract (2.1.9)', () => {
     const body = JSON.parse(content[0].text) as { threadId: string; answer: string };
     expect(Object.keys(body).sort()).toEqual(['answer', 'threadId']);
     expect(body).toEqual({ threadId: 'peer-thread', answer: peerAnswer });
-    expect(body.answer.split('\n').at(-1)).toBe('Plan: `.claude4spec/plans/rename-the-endpoint.md`');
+    expect(body.answer).not.toMatch(/^(Plan|Brief):/m);
     // A consultation (the peer picks the value) with the final-only output.
     expect(hoisted.calls[0]).toMatchObject({ consultation: true, output: 'final' });
   });
 
   /**
-   * The peer's side of the rule: an `ask` turn may leave a plan (the profile
-   * admits `create_plan` and mounts `plan-tools`) and may not edit pages or
-   * entities (writes are gated out), and its interaction rules tell it that a
-   * change request ENDS with a plan. The plan's path in the answer is pinned by
-   * the endpoint tests in `routes/threads.test.ts`.
+   * The peer's side of the rule (2.2.18, M02 `6exnmup9`, M12 `ecawzsbr`): an
+   * `ask` turn is read-only — the `pages_reader` profile admits neither plan
+   * writes (`create_plan`, `update_plan`) nor page/entity writes, so a change
+   * request ends in an answer. The exact prompt wording is pinned by the
+   * prompt tests (`interaction-rules.test.ts`), not here.
    */
-  it('[ac:ac-tura-ask-z-prosba-o-zmiane-specyfikac] a change request to the peer ends in a plan on its side, never an edit', () => {
-    expect(toolAdmittedByProfile('pages_reader', 'create_plan')).toBe(true);
-    expect(toolAdmittedByProfile('pages_reader', 'update_plan')).toBe(true);
-    expect(CONTEXT_TYPE_REGISTRY.pages_reader.cells.self).toContain('plans:write');
+  it('[ac:ac-tura-ask-z-prosba-o-zmiane-specyfikac] a change request to the peer ends in an answer, never a plan nor an edit', () => {
+    // 2.2.18 (M02 `6exnmup9`, M12 `ecawzsbr`): the row's `self` is `*:read` only —
+    // the profile admits no plan write either.
+    expect(toolAdmittedByProfile('pages_reader', 'create_plan')).toBe(false);
+    expect(toolAdmittedByProfile('pages_reader', 'update_plan')).toBe(false);
+    expect(CONTEXT_TYPE_REGISTRY.pages_reader.cells.self).not.toContain('plans:write');
     for (const write of ['create_page', 'update_page', 'create_tag', 'tag_entity']) {
       expect(toolAdmittedByProfile('pages_reader', write), write).toBe(false);
     }
-    expect(INTERACTION_RULES.pages_reader).toContain('A request to CHANGE this specification ends with a plan, never with an edit');
-    expect(ASK_TOOL_DESCRIPTION).toContain('it leaves a plan on its side and the answer names that plan\'s path');
+    expect(INTERACTION_RULES.pages_reader).toContain('The output of this turn is an ANSWER, not a mutation');
+    expect(ASK_TOOL_DESCRIPTION).toContain("leaves nothing on its side but the conversation thread");
+    expect(ASK_TOOL_DESCRIPTION).not.toMatch(/leaves a plan/);
   });
 });
 

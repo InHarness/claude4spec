@@ -73,6 +73,32 @@ exports[`runAgentTurn — profile tool inventory (2.1.83 snapshot) > the chat (t
 ]
 `;
 
+exports[`runAgentTurn — profile tool inventory (2.1.83 snapshot) > the codebase_chat (plan mode) inventory is unchanged 1`] = `
+[
+  "brief-tools: get_brief, get_brief_version, list_brief_versions, list_briefs, update_brief",
+  "entity-tools: describe_entity_type, get_entities, get_field_content, list_entities, resolve_identity, search_entities",
+  "plan-tools: get_plan, get_plan_version, list_plan_versions",
+  "reference-tools: check_consistency, find_references, get_page, get_page_outline, get_sections, list_pages, list_tags, search_pages",
+  "release-tools: release_diff, release_list, release_show",
+  "skill-tools: load_skill_file",
+  "spec-skill-tools: update_skill_file",
+  "workspace-tools: list_projects",
+]
+`;
+
+exports[`runAgentTurn — profile tool inventory (2.1.83 snapshot) > the codebase_chat inventory is unchanged 1`] = `
+[
+  "brief-tools: get_brief, get_brief_version, list_brief_versions, list_briefs, update_brief",
+  "entity-tools: describe_entity_type, get_entities, get_field_content, list_entities, resolve_identity, search_entities",
+  "plan-tools: get_plan, get_plan_version, list_plan_versions",
+  "reference-tools: check_consistency, find_references, get_page, get_page_outline, get_sections, list_pages, list_tags, search_pages",
+  "release-tools: release_diff, release_list, release_show",
+  "skill-tools: load_skill_file",
+  "spec-skill-tools: update_skill_file",
+  "workspace-tools: list_projects",
+]
+`;
+
 exports[`runAgentTurn — profile tool inventory (2.1.83 snapshot) > the patch inventory is unchanged 1`] = `
 [
   "c4s-tools: ask",

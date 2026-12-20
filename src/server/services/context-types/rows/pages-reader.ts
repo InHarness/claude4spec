@@ -8,11 +8,12 @@
  * consultation another project asks of this one (M11 `m11dcore`), and it can be
  * opened directly as a new thread. Read-only towards the spec comes from two
  * columns — the posture pinned to plan mode (mechanics: M05 `yazwev1g`) and
- * the cells `*:read` + `plans:write` (a consultation may leave a plan, it does
- * not change the peer's spec nor order further turns): a request to change the
- * peer's spec ends with a plan left at the peer (M02 `onjle434`). The row has no
- * `consultations:dispatch`, so a consultation never chains onto another peer
- * (M02 `af4wppr1`).
+ * the cells `*:read` only (2.2.18, M02 `6exnmup9`: the turn answers but writes
+ * nothing in the project — a plan neither — nor orders further turns). The row
+ * has no `consultations:dispatch`, so a consultation never chains onto another
+ * peer (M02 `af4wppr1`). The `mcp` channel counts the same `self` without turn
+ * modifiers, so a `pages_reader` connection lists the plan reads and neither
+ * `create_plan` nor `update_plan` (M12 `ecawzsbr`).
  *
  * `Wymaga możliwości: pages` only — the registry filter (M44 `tug9fzdn`) puts the
  * value into the registry of every project type with that capability, with no
@@ -36,9 +37,9 @@ export const PAGES_READER_ROW: ContextTypeRow = {
   // M02 `6exnmup9`: `Wymaga możliwości: pages` — in a project without pages the
   // consultation runs in that project's `konsultacja` value (M44).
   requires: ['pages'],
-  // 2.2.8 (brief §3.1).
+  // 2.2.8 (brief §3.1); 2.2.18 (M02 `6exnmup9`): `plans:write` is gone.
   cells: {
-    self: ['*:read', 'plans:write'],
+    self: ['*:read'],
     others: ['*:read'],
     except: [{ operation: 'get_patch', reason: 'works only on the patch pinned to a `patch` thread' }],
   },

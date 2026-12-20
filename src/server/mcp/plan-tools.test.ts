@@ -814,7 +814,7 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     const alphaOneRange = { start: lines.indexOf('### Alpha one') + 1, end: anchorLine(beta) - 1 };
     const betaRange = { start: lines.indexOf('## Beta') + 1, end: lines.length };
 
-    type Entry = { level: number; heading: string; anchor?: string; range: { start: number; end: number }; children: Entry[] };
+    type Entry = { level: number; heading: string; anchor?: string; range: { start: number; end: number }; chars: number; children: Entry[] };
     const mounts: Array<[string, Client, Record<string, unknown>]> = [
       ['thread', internal, {}],
       ['explicit', external, { path: created.path }],
@@ -823,7 +823,30 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
       const stat = await call(client, 'get_plan', { ...address, stat: true });
       expect(stat.isError, mode).toBe(false);
       expect(stat.body.plan, mode).not.toHaveProperty('windows');
+      // The header comes whole with the outline: the common fields of the read
+      // contract and the plan's own (`title`, `applied`, `currentVersion`, `createdAt`, `updatedAt`).
+      expect(Object.keys(stat.body.plan).sort(), mode).toEqual(
+        [...GET_PLAN_KEYS.filter((k) => k !== 'windows'), 'outline'].sort(),
+      );
+      expect(stat.body.plan, mode).toMatchObject({
+        path: created.path,
+        hash: created.hash,
+        frontmatter: expect.objectContaining({ type: 'plan', title: 'Pinned plan' }),
+        lines: lines.length,
+        chars: bytes.length,
+        title: 'Pinned plan',
+        applied: false,
+        currentVersion: 1,
+        truncated: false,
+      });
+      expect(stat.body.plan.createdAt, mode).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+      expect(stat.body.plan.updatedAt, mode).toMatch(/^\d{4}-\d{2}-\d{2}T/);
       const outline = stat.body.plan.outline as Entry[];
+      // Every entry, nested ones too, carries its level and the size of its subtree.
+      for (const e of [...outline, ...outline.flatMap((o) => o.children)]) {
+        expect(e.level, `${mode} ${e.heading}`).toBe(e.heading === 'Alpha one' ? 3 : 2);
+        expect(e.chars, `${mode} ${e.heading}`).toBe(lines.slice(e.range.start - 1, e.range.end).join('\n').length);
+      }
       expect(
         outline.map((e) => ({ heading: e.heading, anchor: e.anchor, range: e.range, children: e.children.map((c) => ({ heading: c.heading, anchor: c.anchor, range: c.range })) })),
         mode,

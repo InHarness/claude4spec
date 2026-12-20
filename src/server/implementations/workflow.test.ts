@@ -59,23 +59,32 @@ function fakeSpec(): BriefImplementationSpec {
 
 const AT = { specProject: 'app-spec', release: '2.1.115' };
 
-function plan(over: Record<string, unknown> = {}) {
+/** The run planner's result: waves with their scope, no units. */
+function plan() {
   return {
     waves: [
       {
         id: 'w1',
         title: 'Engine',
-        units: [
-          {
-            id: 'u1',
-            title: 'Declare the workflow',
-            goal: 'the workflow is declared',
-            dependsOn: [],
-            read: [{ kind: 'page', ...AT, path: 'pages/modules/m65.md', sections: ['#aaaaaaaa'] }],
-            portions: [{ id: 'p1', scope: 'the declaration' }],
-            ...over,
-          },
-        ],
+        goal: 'the engine runs the workflow',
+        scope: { sections: ['§1'], criteria: ['ac-one'], entities: [] },
+      },
+    ],
+  };
+}
+
+/** The wave planner's result: the units of one wave, each with its portions. */
+function wavePlan(over: Record<string, unknown> = {}) {
+  return {
+    units: [
+      {
+        id: 'w1-u1',
+        title: 'Declare the workflow',
+        goal: 'the workflow is declared',
+        dependsOn: [],
+        read: [{ kind: 'page', ...AT, path: 'pages/modules/m65.md', sections: ['#aaaaaaaa'] }],
+        portions: [{ id: 'p1', scope: 'the declaration' }],
+        ...over,
       },
     ],
   };
@@ -150,18 +159,49 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
 
   it('[section:yh3s05bw] a plan becomes waves → units → portions with the unit fields', () => {
     expect(problemsOf('planner', plan())).toEqual([]);
-    const [w1] = briefPlanSkeleton(plan()) as Array<{ id: string; title: string; steps: Array<Record<string, unknown>> }>;
+    expect(problemsOf('wavePlanner', wavePlan())).toEqual([]);
+    const twoStep = { waves: plan().waves.map((w) => ({ ...w, units: wavePlan().units })) };
+    const [w1] = briefPlanSkeleton(twoStep) as Array<{ id: string; title: string; steps: Array<Record<string, unknown>> }>;
     expect(w1).toMatchObject({ id: 'w1', title: 'Engine' });
-    expect(w1!.steps[0]).toMatchObject({ id: 'u1', title: 'Declare the workflow', goal: 'the workflow is declared', dependsOn: [] });
+    expect(w1!.steps[0]).toMatchObject({ id: 'w1-u1', title: 'Declare the workflow', goal: 'the workflow is declared', dependsOn: [] });
     expect(w1!.steps[0]!.parts).toEqual([{ id: 'p1', scope: 'the declaration' }]);
   });
 
-  it('[ac:ac-planer-przebiegu-brief-implementation] [section:zz8f1kjj] [section:y25ecgwj] the planner\'s prompt carries the conditions of the plan, the 64 KB reading per portion among them', () => {
-    const text = promptOf('planner');
-    expect(text).toMatch(/unikalne/);
+  it('[ac:ac-planer-przebiegu-brief-implementation] the run planner puts every criterion and every entity of the brief in the scope of exactly one wave', () => {
+    expect(promptOf('planner')).toContain('Każde kryterium i każda encja briefu trafia do `scope` dokładnie jednej fali');
+    // The wave's scope carries its criteria and entities: the schema requires both lists.
+    expect(problemsOf('planner', { waves: [{ id: 'w1', title: 'Engine', goal: 'g', scope: { sections: [] } }] }).map((x) => x.path)).toEqual(
+      expect.arrayContaining(['result.waves[0].scope.criteria', 'result.waves[0].scope.entities']),
+    );
+  });
+
+  it('[ac:ac-planer-przebiegu-brief-implementation-4] the run planner hands waves without units and portions; a wave needs no units', () => {
+    const planner = describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === 'planner')?.node;
+    const wave = planner?.type === 'context-agent' ? (planner.result as { properties: { waves: { items: { required: string[]; properties: Record<string, unknown> } } } }).properties.waves.items : null;
+    expect(wave!.required).toEqual(['id', 'title', 'goal', 'scope']);
+    expect(Object.keys(wave!.properties)).not.toContain('units');
+    expect(Object.keys(wave!.properties)).not.toContain('portions');
+    // A plan of waves without units passes; a wave without goal or scope does not.
+    expect(problemsOf('planner', plan())).toEqual([]);
+    expect(problemsOf('planner', { waves: [{ id: 'w1', title: 'Engine' }] }).map((x) => x.path)).toEqual(
+      expect.arrayContaining(['result.waves[0].goal', 'result.waves[0].scope']),
+    );
+    expect(promptOf('planner')).toMatch(/Podziel brief na fale/);
+    expect(promptOf('planner')).not.toMatch(/porcj/);
+  });
+
+  it('[ac:ac-wynik-planera-fali-z-pusta-lista-unit] an empty list of units breaks the wave planner\'s result schema, so the result is refused', () => {
+    expect(problemsOf('wavePlanner', { units: [] }).map((x) => x.path)).toContain('result.units');
+    expect(problemsOf('wavePlanner', wavePlan())).toEqual([]);
+    expect(promptOf('wavePlanner')).toContain('Never return an empty list of units.');
+  });
+
+  it('[section:zz8f1kjj] [section:y25ecgwj] the wave planner\'s prompt carries the conditions of the plan, the 64 KB reading per portion among them', () => {
+    const text = promptOf('wavePlanner');
+    expect(text).toMatch(/unique/);
     expect(text).toMatch(/dependsOn/);
     expect(text).toMatch(/64 KB/);
-    expect(text).toMatch(/upgrade payloadu/);
+    expect(text).toMatch(/payload upgrade/);
   });
 
   it('[ac:ac-przebieg-brief-implementation-briefu-2] the planner reads the brief with get_run_input and asks about an empty brief before it hands a plan', () => {
@@ -169,8 +209,8 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
     expect(promptOf('planner')).toMatch(/Pusty brief zgłaszasz pytaniem/);
   });
 
-  it('[ac:ac-planer-przebiegu-brief-implementation-2] [ac:ac-walidator-planu-brief-implementation-10] the planner names only releases of the spec scope and asks about a missing release', () => {
-    expect(promptOf('planner')).toContain('wydania specyfikacji `get_spec_project_scope`; specyfikację czytasz tylko w wydaniach');
+  it('[ac:ac-planer-przebiegu-brief-implementation-2] the run planner takes the releases from the spec scope and asks about a missing release', () => {
+    expect(promptOf('planner')).toContain('listę zmian wydań specyfikacji `get_spec_project_scope`');
     expect(promptOf('planner')).toMatch(/brak wydania albo niegotową specyfikację pytaniem/);
   });
 
@@ -178,25 +218,40 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
     expect(promptOf('planner')).toContain('Gdy człowiek każe zakończyć, oddaj puste `waves`');
   });
 
-  it('[ac:ac-walidator-planu-brief-implementation] the planner checks that wave, unit and portion ids are unique', () => {
-    expect(promptOf('planner')).toMatch(/Sprawdź sam, bo silnik tego nie robi: identyfikatory są unikalne/);
+  it('[ac:ac-walidator-planu-brief-implementation] the run planner hands a plan whose wave ids are unique', () => {
+    expect(promptOf('planner')).toMatch(/Identyfikatory fal są unikalne i krótkie, bo zaczynają się od nich identyfikatory unitów/);
   });
 
-  it('[ac:ac-walidator-planu-brief-implementation-2] [ac:ac-walidator-planu-brief-implementation-3] the planner points dependsOn only backward in wave order, so there is no cycle', () => {
-    expect(promptOf('planner')).toMatch(/`dependsOn` wskazuje tylko unity wcześniejsze w kolejności fal, więc nie tworzy cyklu/);
+  it('[ac:ac-planer-fali-przebiegu-brief-implement] the wave planner puts every criterion and every entity of the wave scope in exactly one unit', () => {
+    expect(promptOf('wavePlanner')).toContain('Every criterion and every entity of the wave scope goes into exactly one unit.');
+    expect(promptOf('wavePlanner')).toContain('Wave scope: {{wave.scope}}');
   });
 
-  it('[ac:ac-walidator-planu-brief-implementation-4] [ac:ac-walidator-planu-brief-implementation-7] the planner checks every read exists in its release and counts a rejected entity as missing', () => {
-    expect(promptOf('planner')).toMatch(/wszystko z `read` istnieje w swoim wydaniu, a encja odmówiona przez upgrade payloadu liczy się jak brak/);
+  it('[ac:ac-planer-fali-przebiegu-brief-implement-2] [ac:ac-planer-fali-przebiegu-brief-implement-3] the wave planner checks that unit ids are unique and start with the wave id, and portion ids are unique in their unit', () => {
+    expect(promptOf('wavePlanner')).toMatch(/unit ids are unique and start with `\{\{wave\.id\}\}`, and portion ids are unique within their unit/);
   });
 
-  it('[ac:ac-walidator-planu-brief-implementation-6] the planner keeps the reading per portion at 64 KB of section content', () => {
-    expect(promptOf('planner')).toMatch(/najwyżej 64 KB treści sekcji na porcję/);
+  it('[ac:ac-planer-fali-przebiegu-brief-implement-4] the wave planner asks with a reason about a wave scope it cannot split, and never hands an empty list of units', () => {
+    expect(promptOf('wavePlanner')).toContain('When the wave scope cannot be split into units, ask with a reason. Never return an empty list of units.');
+    expect(problemsOf('wavePlanner', { units: [] }).map((x) => x.path)).toContain('result.units');
   });
 
-  it('[ac:ac-walidator-planu-brief-implementation-5] a unit with no portion is refused by the planner node\'s result schema', () => {
-    expect(promptOf('planner')).toMatch(/unit ma porcję/);
-    expect(problemsOf('planner', plan({ portions: [] })).some((x) => x.path === 'result.waves[0].units[0].portions')).toBe(true);
+  it('[ac:ac-walidator-planu-brief-implementation-2] [ac:ac-walidator-planu-brief-implementation-3] the wave planner points dependsOn only at earlier units of its wave, so there is no cycle', () => {
+    expect(promptOf('wavePlanner')).toMatch(/`dependsOn` points only at earlier units of this wave, so it makes no cycle/);
+  });
+
+  it('[ac:ac-walidator-planu-brief-implementation-4] [ac:ac-walidator-planu-brief-implementation-7] [ac:ac-walidator-planu-brief-implementation-10] the wave planner reads only the scope\'s releases, checks every read exists in its release and counts a rejected entity as missing', () => {
+    expect(promptOf('wavePlanner')).toContain('`get_spec_project_scope` gives the specification releases. Read the specification only in those releases and only within the wave scope.');
+    expect(promptOf('wavePlanner')).toMatch(/everything in `read` exists in its release, and an entity refused by a payload upgrade counts as missing/);
+  });
+
+  it('[ac:ac-walidator-planu-brief-implementation-6] the wave planner keeps the reading per portion at 64 KB of section content', () => {
+    expect(promptOf('wavePlanner')).toMatch(/at most 64 KB of section content per portion/);
+  });
+
+  it('[ac:ac-walidator-planu-brief-implementation-5] a unit with no portion is refused by the wave planner node\'s result schema', () => {
+    expect(promptOf('wavePlanner')).toMatch(/every unit has a portion/);
+    expect(problemsOf('wavePlanner', wavePlan({ portions: [] })).some((x) => x.path === 'result.units[0].portions')).toBe(true);
   });
 
   it('[section:zz8f1kjj] a planner result outside its node\'s result schema is refused', () => {

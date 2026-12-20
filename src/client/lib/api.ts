@@ -13,6 +13,7 @@ import type { PluginActivationState } from '../../shared/plugin-host/types.js';
 import type { ContextTypeShellRow } from '../../shared/context-type-shell.js';
 import type { ElementsMenuEntry } from '../../shared/elements-menu.js';
 import type { ProjectCommand } from '../../shared/project-commands.js';
+import type { CellMode } from '../../shared/project-types.js';
 import type { AppConfigAccessEntry, AppConfigResponse } from '../../shared/app-config.js';
 import type { PluginMigrationInfo } from '../../shared/plugin-host/host-api.js';
 import type { FrontendManifestResponse } from '../../shared/plugin-host/frontend-manifest.js';
@@ -178,6 +179,13 @@ export interface ConfigResponse {
    * cards and elements whose requirements it meets. Absent ⇒ nothing is filtered.
    */
   capabilities?: string[];
+  /**
+   * 2.2.18 (M76 `k2coadcb`, M77 `9ck78djl`): the modes the project's type gives
+   * its cells toward other projects (`subject:action` → `open`/`pick`/`none`,
+   * wildcards allowed). Derived, never a file key. A card writing an `access`
+   * package is shown only when every cell of the package has `pick`.
+   */
+  others?: Record<string, CellMode>;
   /**
    * 2.1.88: the values of the project's context-type registry, in registry
    * order. Derived. 2.2.8 (M52 `qtq9iusb`): the options of the `Attach in`

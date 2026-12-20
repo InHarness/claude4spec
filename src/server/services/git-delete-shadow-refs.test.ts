@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, expectTyp
 import { GitService, type GitHeldRepo } from './git.js';
 import type { GitShadowDeleteResult } from '../../shared/git.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
-import type { WsGateway } from '../ws/gateway.js';
+import { roomsGateway } from '../ws/testing.js';
 
 /**
  * 2.1.97 (M28 kbmq3tvb / ezudoqef / h8tvjbdd, M49 7xmafzkd) — `deleteShadowRefs(pairs, held)`,
@@ -117,7 +117,7 @@ describe('GitService.deleteShadowRefs (2.1.97)', () => {
 
   function withRoom(): { svc: GitService; broadcast: ReturnType<typeof vi.fn> } {
     const gateway = { broadcast: vi.fn() };
-    const svc = new GitService(dir, [dir], () => false, new ProjectWsEmitter(gateway as unknown as WsGateway, 'proj-1'));
+    const svc = new GitService(dir, [dir], () => false, new ProjectWsEmitter(roomsGateway(gateway), 'proj-1'));
     return { svc, broadcast: gateway.broadcast };
   }
 

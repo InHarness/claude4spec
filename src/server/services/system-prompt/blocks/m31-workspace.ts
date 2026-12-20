@@ -7,9 +7,11 @@ import type { PeerProject, PromptBlock } from '../types.js';
  * 2.2.8 (M31 `qtqqqwfp`, brief §5.3): the peers `<workspace_projects>` lists —
  * only those toward which the turn has some cell (levels 1, 2, 4 and 5 of the
  * access evaluation, `cellsToward`). A peer without one is left out; with none
- * left the list is empty and the block is not emitted. With the shipped modes
- * (cells toward others in mode `none`) no peer passes unless an access entry
- * enables a cell.
+ * left the list is empty and the block is not emitted. Which cells pass is the
+ * project type's modes toward others (level 1) and the relation (level 2): an
+ * `open` cell passes toward every peer the relation does not deny, a `pick`
+ * cell (e.g. the Agent type's reads and dispatches) only toward a peer an
+ * access entry connects, a `none` cell toward no peer.
  */
 export function connectedPeers(
   peers: readonly PeerProject[],

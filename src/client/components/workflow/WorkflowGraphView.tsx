@@ -67,7 +67,7 @@ export function useWorkflowDescription() {
 export interface WorkflowGraphViewProps {
   /**
    * What stands in the `empty` state — the slot of the Workflow project type's
-   * contribution (M69: the template choice or „Empty workflow”). The view
+   * contribution (M69: the template choice or „Start without a template”). The view
    * itself brings no action there.
    */
   emptyContent?: ReactNode;

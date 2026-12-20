@@ -10,8 +10,9 @@ import type { McpInventoryEntry, PromptBlock } from '../types.js';
  * `workflow-runs:dispatch` — read from the turn's own mount (a mounted tool
  * whose cell, as the turn's cell filter computed it, is that cell), so the block
  * follows the filter (row, `except`, turn modifiers) rather than a server name.
- * It does not depend on the runner-host registry. No row has that cell today,
- * so the block is absent in every shipped value.
+ * It does not depend on the runner-host registry. 2.2.18: the cell reaches a
+ * turn through the `chat` row's `others` where the project type's mode toward
+ * others lets it (an Agent project), so the block follows that turn.
  */
 export const WORKFLOW_DISPATCH_BLOCK = [
   '<workflow_dispatch>',

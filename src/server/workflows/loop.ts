@@ -226,7 +226,13 @@ export interface WorkflowLoopDeps extends WorkflowStartDeps {
   runTurn: (input: OpenThreadAndRunTurnInput) => Promise<OpenThreadAndRunTurnResult>;
   /** Where the run's workflow thread is found or founded. */
   workflowThreads: WorkflowThreadPort;
-  /** `stop_workflow`: aborts the turn in progress of every sub-thread of the workflow thread. */
+  /**
+   * `stop_workflow`: aborts the turn in progress of every sub-thread of the workflow thread.
+   * 2.2.18 (M46 `hpts6yqk`, `eexh96s5`): the abort of a sub-thread turn is a conscious abort
+   * of a caller — a turn it delegated through `runTransagent` (in this or another project)
+   * is aborted with it through the caller's signal; the delegated thread stays and can be
+   * continued.
+   */
   abortSubThreadTurns?: (workflowThreadId: string) => void;
   git?: Pick<GitServiceProjectless, 'commitPaths'> & WorkflowTreeReader;
   results?: PendingWorkflowResults;
@@ -1452,7 +1458,14 @@ async function oneThread(
   opening: WorkflowSubthreadOpening,
   prompt: string,
 ): Promise<ThreadOutcome> {
-  const pin: WorkflowStepPin = { runPath: ctx.runPath, node: nodeId, path: at };
+  // 2.2.18 (M72 `0n2vkgtm`, M44 `sf7rtxwi`): the pin carries the node's `enableTransagent: false` — the
+  // workflow sub-thread modifier then subtracts `threads:dispatch` too.
+  const pin: WorkflowStepPin = {
+    runPath: ctx.runPath,
+    node: nodeId,
+    path: at,
+    ...(opening.enableTransagent === false ? { enableTransagent: false as const } : {}),
+  };
   const scope = scopeOf(ctx);
   // M66 `surkms5e`, `vhzwphy5`: the snapshot before every instance with a sub-thread, in the working layer of the run file;
   // the writes queued before it (the instance's `attempt`) settle first, so no temp file of theirs is in it.
@@ -1521,7 +1534,8 @@ const THREAD_ARTIFACT_ARGS: ReadonlySet<string> = new Set(['planPath', 'briefPat
  * the value and the opening the type's executor gave (`subthread`, resolved at
  * the instance: `args` as camelCase keys of the value's `Wątek` column,
  * `planMode`, `model` and `effort` — absent or empty, the server's default),
- * the pin `{ runPath, node, path }`, background tasks off and `prompt` as the
+ * the pin `{ runPath, node, path }` with the turn-dispatch setting (its
+ * `enableTransagent: false`, 2.2.18), background tasks off and `prompt` as the
  * first message. `unsupportedArgs` — the keys of `args` the server turn
  * function does not take. The engine names no value. Pure.
  */

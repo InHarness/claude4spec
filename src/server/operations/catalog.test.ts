@@ -7,6 +7,8 @@ import {
   CATALOG,
   HUMAN_DECISION_TAG,
   auditCatalog,
+  isOwnerTag,
+  ownerTagProblem,
   OperationCatalog,
   OperationCatalogError,
   direct,
@@ -16,7 +18,16 @@ import {
   type ContentInputMode,
   type OperationDeclaration,
 } from './catalog.js';
-import { FIELD_CLOSED_RULES, RULE_IDS, type RuleCitation, type RuleId } from './rules.js';
+import {
+  FIELD_CLOSED_RULES,
+  RULE_IDS,
+  WITHDRAWN_RULE_IDS,
+  isWithdrawnRule,
+  recordsCitingUnknownRules,
+  ruleVocabulary,
+  type RuleCitation,
+  type RuleId,
+} from './rules.js';
 import { registerCoreOperations } from './core-operations.js';
 import { KNOWN_OPERATION_CLASSES, PROFILES, classOfCell, mcpServerSetForProfile, operationClassOf, profileAdmits } from './profiles.js';
 import { pluginServerNamesFor, toolAdmittedByProfile, withheldTools } from './profile-gate.js';
@@ -527,10 +538,10 @@ describe('the seeded catalog', () => {
     expect(KNOWN_OPERATION_CLASSES as readonly string[]).not.toContain('turn');
   });
 
-  it('`list_projects` is workspace-scoped and declares its REST gap rather than claiming parity', () => {
+  it('[entity:list-projects] `list_projects` is workspace-scoped and rendered directly on rest (GET /api/workspace/projects)', () => {
     const op = CATALOG.require('list_projects');
     expect(op.scope).toBe('workspace');
-    expect(op.channels.rest.kind).toBe('na');
+    expect(op.channels.rest).toEqual(direct());
   });
 
   it('`create_patch` is not idempotent — two filings of one drift are two files', () => {
@@ -552,9 +563,12 @@ describe('context profiles', () => {
     expect([...PROFILES.patch.operationClasses].sort()).toEqual([...PROFILES.chat.operationClasses].sort());
   });
 
-  it('[ac:ac-profil-pages-reader-w-kanale-mcp-wyst] `pages_reader` admits read and plan, and nothing that writes or delegates', () => {
+  it('[ac:ac-profil-pages-reader-w-kanale-mcp-wyst] `pages_reader` admits reads only — plan reads included — and nothing that writes (a plan neither) or delegates', () => {
     expect(profileAdmits('pages_reader', CATALOG.require('get_page'))).toBe(true);
-    expect(profileAdmits('pages_reader', CATALOG.require('update_plan'))).toBe(true);
+    expect(profileAdmits('pages_reader', CATALOG.require('get_plan'))).toBe(true);
+    // 2.2.18 (M12 `ecawzsbr`, M02 `6exnmup9`): the row's `self` is `*:read` only.
+    expect(profileAdmits('pages_reader', CATALOG.require('create_plan'))).toBe(false);
+    expect(profileAdmits('pages_reader', CATALOG.require('update_plan'))).toBe(false);
     expect(profileAdmits('pages_reader', CATALOG.require('create_entities'))).toBe(false);
     expect(profileAdmits('pages_reader', CATALOG.require('tag_entity'))).toBe(false);
     // The recursion guard is a property of the profile, so no channel routes around it.
@@ -598,6 +612,53 @@ describe('context profiles', () => {
     for (const name of ['list_commands', 'run_command', 'get_dependencies']) {
       expect(profileAdmits('brief_implementation', CATALOG.require(name)), name).toBe(true);
     }
+  });
+
+  it('[entity:get-dependencies] 2.2.18: the description of get_dependencies says it has no refusal state — no pin takes the tool out of the turn — and no error code of the record carries a refusal for a missing pin', () => {
+    const NO_REFUSAL = 'Operacja nie ma stanu, w którym odmawia: brak przypięcia zdejmuje narzędzie z tury, zamiast dawać odmowę.';
+    const record = SPEC_OPERATION_RECORDS.find((r) => r.slug === 'get-dependencies')!;
+    const op = CATALOG.require('get_dependencies');
+    expect(record.zachowanie).toContain(NO_REFUSAL);
+    expect(op.summary).toBe(record.podsumowanie);
+    expect(record.kodyBledow).toEqual(['n/d']);
+    expect(op.errorCodes).toEqual([]);
+    // The row's description in core-operations.ts carries the same sentence.
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const src = fs.readFileSync(path.join(here, 'core-operations.ts'), 'utf8');
+    const doc = src.slice(0, src.indexOf('function registerImplementationToolOperations('));
+    expect(doc.slice(doc.lastIndexOf('/**')).replace(/\s*\n\s*\*\s*/g, ' ')).toContain(NO_REFUSAL);
+  });
+
+  it('[entity:list-commands] 2.2.18: the description of list_commands says it has no refusal state — an empty set is an empty list and no granted set takes the tool out of the turn — and no error code of the record carries a refusal', () => {
+    const NO_REFUSAL = 'a brak przyznanego zestawu zdejmuje narzędzie z tury, więc operacja nie ma stanu, w którym odmawia.';
+    const record = SPEC_OPERATION_RECORDS.find((r) => r.slug === 'list-commands')!;
+    const op = CATALOG.require('list_commands');
+    expect(record.zachowanie).toContain('Pusty zestaw daje pustą listę, nie odmowę, ' + NO_REFUSAL);
+    expect(op.summary).toBe(record.podsumowanie);
+    expect(record.kodyBledow).toEqual(['n/d']);
+    expect(op.errorCodes).toEqual([]);
+    // The row's description in core-operations.ts carries the same sentence.
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const src = fs.readFileSync(path.join(here, 'core-operations.ts'), 'utf8');
+    const doc = src.slice(0, src.indexOf('function registerImplementationToolOperations('));
+    expect(doc.slice(doc.lastIndexOf('/**')).replace(/\s*\n\s*\*\s*/g, ' ')).toContain(NO_REFUSAL);
+  });
+
+  it('[entity:validate-result] 2.2.18: the description of validate_result says it has no refusal state — a draft against the schema is the result and no pin takes the tool out of the turn — and no error code of the record carries a refusal', () => {
+    const NO_REFUSAL = 'a brak przypięcia zdejmuje narzędzie z tury, więc operacja nie ma stanu, w którym odmawia.';
+    const record = SPEC_OPERATION_RECORDS.find((r) => r.slug === 'validate-result')!;
+    const op = CATALOG.require('validate_result');
+    expect(record.zachowanie).toContain('Szkic niezgodny ze schematem jest wynikiem operacji, a nie odmową, ' + NO_REFUSAL);
+    expect(op.summary).toBe(record.podsumowanie);
+    expect(record.kodyBledow).toEqual(['n/d']);
+    expect(op.errorCodes).toEqual([]);
+    expect(op.sideEffects).toEqual(['none']);
+    expect(op.idempotent).toBe(true);
+    // The row's description in core-operations.ts carries the same sentence.
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const src = fs.readFileSync(path.join(here, 'core-operations.ts'), 'utf8');
+    const doc = src.slice(0, src.indexOf("name: 'validate_result',"));
+    expect(doc.slice(doc.lastIndexOf('/**')).replace(/\s*\n\s*\*\s*/g, ' ')).toContain(NO_REFUSAL);
   });
 
   it('[section:ecawzsbr] 2.2.8: the server set of an external connection is DERIVED from the profile\'s cells over the operations the `mcp` channel renders', () => {
@@ -1730,14 +1791,14 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
   const optional = (name: string, key: string): boolean =>
     (CATALOG.require(name).inputSchema[key] as unknown as { isOptional(): boolean }).isOptional();
 
-  it('[entity:ask] ask: workspace, agent-mediated, all four channels direct, file/db, not idempotent, no content input, the nineteen codes with RESUME_CONFIG_LOCKED, WORKSPACE_NOT_REGISTERED, WORKSPACE_FILE_INVALID, PROJECT_WITHOUT_CONSULTATION and WORKFLOW_THREAD_NO_TURN, rendered by c4s-tools-ask in internal and mcp, effort a closed choice', () => {
+  it('[entity:ask] ask: workspace, agent-mediated, all four channels direct, db only (2.2.18), not idempotent, no content input, the nineteen codes with RESUME_CONFIG_LOCKED, WORKSPACE_NOT_REGISTERED, WORKSPACE_FILE_INVALID, PROJECT_WITHOUT_CONSULTATION and WORKFLOW_THREAD_NO_TURN, rendered by c4s-tools-ask in internal and mcp, effort a closed choice', () => {
     const op = expectOperationMatchesRecord(
       {
         nazwa: 'ask',
         zasieg: 'workspace',
         mediacja: 'agent-mediated',
         channels: { internal: D, cli: D, mcp: D, rest: D },
-        efekty: ['file', 'db'],
+        efekty: ['db'],
         idempotencja: false,
         opisTresci: 'n/a',
         kodyBledow: [
@@ -2249,6 +2310,187 @@ describe("the catalogue against the window's 80 records", () => {
     ).toEqual([{ id: 'project-addressing' }]);
   });
 
+  it('[ac:ac-wycofana-regula-zostaje-w-sekcji-dome] a withdrawn rule stays in the M43 vocabulary under its identifier, marked as withdrawn', () => {
+    // M43 2.2.18 withdraws no rule: the marker is empty and lies inside the vocabulary.
+    expect([...WITHDRAWN_RULE_IDS]).toEqual([]);
+    for (const id of WITHDRAWN_RULE_IDS) expect(M43_RULE_IDS).toContain(id);
+    expect(M43_RULE_IDS).toContain('plan-mode-delegation');
+    expect(isWithdrawnRule('plan-mode-delegation')).toBe(false);
+    expect(ruleVocabulary().every((r) => !r.withdrawn)).toBe(true);
+    // The case built on the marker, the list unchanged: withdrawing
+    // `plan-mode-delegation` keeps every identifier, in order, and marks that one.
+    const withdrawn = new Set<RuleId>(['plan-mode-delegation']);
+    const vocabulary = ruleVocabulary(withdrawn);
+    expect(vocabulary.map((r) => r.id)).toEqual(M43_RULE_IDS);
+    expect(vocabulary.filter((r) => r.withdrawn).map((r) => r.id)).toEqual(['plan-mode-delegation']);
+    expect(isWithdrawnRule('plan-mode-delegation', withdrawn)).toBe(true);
+    expect([...RULE_IDS]).toEqual(M43_RULE_IDS);
+  });
+
+  it('[ac:ac-z-dwoch-regul-mowiacych-to-samo-innym] of two rules saying the same thing in other words only the one with the older identifier stays active', () => {
+    // The vocabulary holds each identifier once, so no sense has two active addresses under one id,
+    // and M43 2.2.18 merges no two rules: every identifier is active.
+    expect(new Set(RULE_IDS).size).toBe(RULE_IDS.length);
+    expect([...RULE_IDS]).toEqual(M43_RULE_IDS);
+    const active = ruleVocabulary().filter((r) => !r.withdrawn).map((r) => r.id);
+    expect(active).toEqual(M43_RULE_IDS);
+    // The withdrawn marker (M43 `hdqhc8xp`) carries no successor and M43 2.2.18 names no successor
+    // field, so a merge is read off the marker and the order of `RULE_IDS`: of the two identifiers,
+    // the one declared earlier (older) stays active and the younger is withdrawn under its identifier.
+    for (const id of WITHDRAWN_RULE_IDS) {
+      const index = RULE_IDS.indexOf(id);
+      expect(index, id).toBeGreaterThan(0);
+      expect(
+        RULE_IDS.slice(0, index).some((older) => !isWithdrawnRule(older)),
+        `${id}: no older active identifier precedes it`,
+      ).toBe(true);
+    }
+    // The case built on the marker: M43 merges `error-navigation` into the older `error-code-once`.
+    const older: RuleId = 'error-code-once';
+    const younger: RuleId = 'error-navigation';
+    expect(RULE_IDS.indexOf(older)).toBeLessThan(RULE_IDS.indexOf(younger));
+    const merged = new Set<RuleId>([younger]);
+    const vocabulary = ruleVocabulary(merged);
+    // Both identifiers stay, in order; only the older is active.
+    expect(vocabulary.map((r) => r.id)).toEqual(M43_RULE_IDS);
+    expect(vocabulary.find((r) => r.id === older)).toEqual({ id: older, withdrawn: false });
+    expect(vocabulary.find((r) => r.id === younger)).toEqual({ id: younger, withdrawn: true });
+    expect(vocabulary.filter((r) => r.withdrawn).map((r) => r.id)).toEqual([younger]);
+    // A row bound by the merged sense cites the surviving older identifier, not the withdrawn one.
+    const cat = new OperationCatalog();
+    const row = cat.register(decl({ name: 'get_merged_sense', rules: [{ id: older }] }));
+    expect(row.rules).toEqual([{ id: older }]);
+    expect((row.rules ?? []).some((e) => isWithdrawnRule(e.id as RuleId, merged))).toBe(false);
+    // No catalog row cites, as binding, an identifier M43 withdraws today.
+    for (const op of CATALOG.list()) {
+      for (const element of op.rules ?? []) {
+        if (element.id === 'n/d' || element.exclusion !== undefined) continue;
+        expect(isWithdrawnRule(element.id), `${op.name}: ${element.id}`).toBe(false);
+      }
+    }
+  });
+
+  it('[ac:ac-regula-ktora-przestaje-wiazac-czesc-o] a rule that stops binding some operations but still binds others stays in the M43 vocabulary unchanged under its identifier', () => {
+    // Every rule the catalog still binds — cited by at least one row, or closed by a record field — stays
+    // in `RULE_IDS` under its identifier, at its M43 position, active and without the withdrawn mark.
+    const citedBy = new Map<string, string[]>();
+    for (const op of CATALOG.list()) {
+      for (const element of op.rules ?? []) {
+        if (element.id === 'n/d' || element.exclusion !== undefined) continue;
+        citedBy.set(element.id, [...(citedBy.get(element.id) ?? []), op.name]);
+      }
+    }
+    const binding = new Set<string>([...citedBy.keys(), ...FIELD_CLOSED_RULES]);
+    expect(binding.size).toBeGreaterThan(0);
+    const vocabulary = ruleVocabulary();
+    for (const id of binding) {
+      const index = M43_RULE_IDS.indexOf(id);
+      expect(index, id).toBeGreaterThanOrEqual(0);
+      expect(RULE_IDS[index], id).toBe(id);
+      expect(vocabulary[index], id).toEqual({ id, withdrawn: false });
+      expect(isWithdrawnRule(id as RuleId), id).toBe(false);
+    }
+    // The case itself: a rule several rows cite stops binding part of them.
+    const shared = [...citedBy.entries()].find(([, names]) => names.length >= 2);
+    expect(shared, 'a rule cited by at least two rows').toBeDefined();
+    const ruleId = shared![0] as RuleId;
+    const before = ruleVocabulary();
+    const cat = new OperationCatalog();
+    // Both rows cite it, then the second no longer does: the first still binds it.
+    expect(cat.register(decl({ name: 'get_still_bound', rules: [{ id: ruleId }] })).rules).toEqual([{ id: ruleId }]);
+    expect(cat.register(decl({ name: 'get_once_bound', rules: [{ id: ruleId }] })).rules).toEqual([{ id: ruleId }]);
+    const released = new OperationCatalog();
+    released.register(decl({ name: 'get_still_bound', rules: [{ id: ruleId }] }));
+    expect(released.register(decl({ name: 'get_once_bound', rules: [{ id: 'n/d' }] })).rules).toEqual([{ id: 'n/d' }]);
+    expect(released.list().filter((op) => (op.rules ?? []).some((e) => e.id === ruleId)).map((op) => op.name)).toEqual([
+      'get_still_bound',
+    ]);
+    // The vocabulary does not move: same identifiers, same order, the rule still active.
+    expect(ruleVocabulary()).toEqual(before);
+    expect([...RULE_IDS]).toEqual(M43_RULE_IDS);
+    expect(isWithdrawnRule(ruleId)).toBe(false);
+    expect([...WITHDRAWN_RULE_IDS]).not.toContain(ruleId);
+  });
+
+  it('[ac:ac-regula-wiazaca-wylacznie-operacje-jed] no identifier of the shared rules binds the operations of one module only: every active rule no record field closes is cited, as binding, by records of more than one owner', () => {
+    // The owner tag (L3 `g8adono9`: `mNN` / `srv-{server}`) of the records this check reads, as the
+    // `spec-operation` records of 2.2.18 carry it. The mirror of the records carries no tags, so the
+    // map names the records that witness each rule's owners; a rule's owner set below is therefore a
+    // lower bound, and a rule whose binding citers are not all here must still show two owners.
+    const OWNER_TAG: Record<string, string> = {
+      describe_types: 'm39',
+      find_references: 'm19',
+      get_entities: 'm39',
+      get_page: 'm39',
+      list_tags: 'm39',
+      overview: 'm39',
+      resolve_identity: 'm39',
+      search_pages: 'm39',
+      spawn_child_turn: 'm46',
+      update_plan: 'm10',
+      update_sections: 'm06',
+    };
+    for (const tag of Object.values(OWNER_TAG)) expect(isOwnerTag(tag), tag).toBe(true);
+    /**
+     * The rules M43 2.2.18 declares as shared although only one module's records cite them, with why
+     * the test holds them apart instead of failing. M43 describes no such exception; the contradiction
+     * is filed as a patch to app-spec 2.2.18, and the entry goes away once the release resolves it.
+     */
+    const SINGLE_OWNER_RULES: Record<string, { owner: string; reason: string }> = {
+      'plan-mode-delegation': {
+        owner: 'm46',
+        reason:
+          'M43 `j9aeyfam` declares it in the shared vocabulary, but in 2.2.18 only `spawn-child-turn` (m46) cites it — filed as a patch, not removed from the vocabulary: M43 declares it.',
+      },
+    };
+    const bindingCiters = new Map<string, string[]>();
+    for (const op of CATALOG.list()) {
+      for (const element of op.rules ?? []) {
+        if (element.id === 'n/d' || element.exclusion !== undefined) continue;
+        bindingCiters.set(element.id, [...(bindingCiters.get(element.id) ?? []), op.name]);
+      }
+    }
+    const active = RULE_IDS.filter((id) => !FIELD_CLOSED_RULES.has(id) && !isWithdrawnRule(id));
+    expect(active.length).toBeGreaterThan(0);
+    for (const id of active) {
+      const citers = bindingCiters.get(id) ?? [];
+      expect(citers.length, `${id}: cited as binding by no row`).toBeGreaterThan(0);
+      const owners = new Set(citers.filter((name) => name in OWNER_TAG).map((name) => OWNER_TAG[name]!));
+      const exception = SINGLE_OWNER_RULES[id];
+      if (exception) {
+        // The exception holds only while it is what it says: every binding citer known, one owner.
+        expect(exception.reason.trim().length, id).toBeGreaterThan(0);
+        for (const name of citers) expect(name in OWNER_TAG, `${id}: ${name} has no owner tag here`).toBe(true);
+        expect([...owners], id).toEqual([exception.owner]);
+        continue;
+      }
+      expect(owners.size, `${id}: owners ${[...owners].join(', ') || '(none)'} of ${citers.join(', ')}`).toBeGreaterThan(1);
+    }
+    // Every exception names an active identifier of the vocabulary.
+    for (const id of Object.keys(SINGLE_OWNER_RULES)) expect(active, id).toContain(id);
+    // The rules a record field closes are never cited: their owner set is empty by construction.
+    for (const id of FIELD_CLOSED_RULES) expect(bindingCiters.has(id), id).toBe(false);
+  });
+
+  it('[ac:ac-wyszukiwanie-rekordow-po-reguly-id-wy] searching records by `reguly[].id` lists every record citing an identifier the rules vocabulary does not hold', () => {
+    // The window's records cite only identifiers of the vocabulary (or `n/d`): the search finds none.
+    expect(recordsCitingUnknownRules(SPEC_OPERATION_RECORDS)).toEqual([]);
+    // A set with a made-up identifier: every record citing it is listed, the one citing a real rule is not.
+    const records = [
+      { nazwa: 'first_made_up', reguly: [{ id: 'echo-free' }, { id: 'made-up-rule' }] },
+      { nazwa: 'valid_only', reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }] },
+      { nazwa: 'second_made_up', reguly: [{ id: 'made-up-rule', wykluczenie: 'does not bind' }] },
+      { nazwa: 'no_rule', reguly: [{ id: 'n/d' }] },
+    ];
+    const found = recordsCitingUnknownRules(records);
+    expect(found).toEqual([
+      { nazwa: 'first_made_up', id: 'made-up-rule' },
+      { nazwa: 'second_made_up', id: 'made-up-rule' },
+    ]);
+    expect(found.map((f) => f.nazwa)).not.toContain('valid_only');
+    expect(found.map((f) => f.nazwa)).not.toContain('no_rule');
+  });
+
   it('[ac:ac-kazdy-rekord-spec-operation-odczytu-o] every project-scoped read rendered in `internal` or `mcp` by the reader cites `project-addressing` — bound, or `check_consistency` excluded with its reason; `list_plans` cites it only as an exclusion', () => {
     const PROJECT_ADDRESSED_READS = [
       'describe_types',
@@ -2444,6 +2686,57 @@ describe("the catalogue against the window's 80 records", () => {
       expect(op.renderings ?? {}, record.nazwa).toEqual(expected);
     }
   });
+
+  it('[ac:ac-kazdy-rekord-mcp-tool-hosta-jest-wska] every tool a host server registers is named by a `spec-operation` record — the engine\'s `workflow-tools` included, with no list of exceptions', () => {
+    // M43 `p3th8bt4`: an MCP tool is always the rendering of an operation, so a
+    // host tool without a record pointing at it is a wire contract without an
+    // owner. A plugin type server (`PLUGIN_TYPE_SERVERS`) is owned by its type
+    // page, not by a host module, and stays out of this check.
+    const HOST_SERVERS = Object.keys(SERVER_SOURCES).filter((server) => !PLUGIN_TYPE_SERVERS.includes(server));
+    /** `<server>.<tool>` of every tool any record names in `internal` or `mcp`. */
+    const named = new Set<string>();
+    for (const record of SPEC_OPERATION_RECORDS) {
+      for (const slugs of Object.values(record.narzedzia)) {
+        for (const slug of slugs ?? []) {
+          const tool = CATALOGUE_TOOL_RECORDS[slug];
+          if (tool) named.add(`${tool.server}.${tool.name}`);
+        }
+      }
+    }
+    // The candidate tool names: every catalog row, every `mcp-tool` record, and
+    // every tool a host server's source registers under a literal name.
+    const candidates = new Set<string>([
+      ...CATALOG.list().map((op) => op.name),
+      ...Object.values(CATALOGUE_TOOL_RECORDS).map((tool) => tool.name),
+    ]);
+    for (const server of HOST_SERVERS) {
+      for (const match of (sourceOf(server) ?? '').matchAll(/\bmcpTool\(\s*'([a-z][a-z0-9_]*)'/g)) candidates.add(match[1]!);
+    }
+    // The external surface merges its servers under one name (`c4s-reader`,
+    // `EXTERNAL_MCP_SERVER_NAME`), and the sources it shares with another server
+    // (`skill-tools.ts`, whose `list_skills` only the external build registers)
+    // are rendered there: such a tool is named by the record under that name.
+    const EXTERNAL_SERVER = 'c4s-reader';
+    const sharesExternalSource = (server: string): boolean =>
+      server !== EXTERNAL_SERVER && (SERVER_SOURCES[server] ?? []).every((f) => SERVER_SOURCES[EXTERNAL_SERVER]!.includes(f));
+    const registered: string[] = [];
+    const withoutRecord: string[] = [];
+    for (const server of HOST_SERVERS) {
+      for (const tool of candidates) {
+        const rendering = `${server}.${tool}`;
+        if (!toolExists(rendering)) continue;
+        registered.push(rendering);
+        const covered = named.has(rendering) || (sharesExternalSource(server) && named.has(`${EXTERNAL_SERVER}.${tool}`));
+        if (!covered) withoutRecord.push(rendering);
+      }
+    }
+    expect(withoutRecord.sort()).toEqual([]);
+    // The engine's tools are held like any other: all six are registered and named.
+    for (const tool of ['get_my_step', 'get_run_input', 'submit_result', 'validate_result', 'get_run_overview', 'get_run_diff']) {
+      expect(registered, `workflow-tools.${tool}`).toContain(`workflow-tools.${tool}`);
+      expect(named.has(`workflow-tools.${tool}`), `workflow-tools.${tool}`).toBe(true);
+    }
+  });
 });
 
 /**
@@ -2483,7 +2776,7 @@ describe('the 2.1.43 catalogue wave', () => {
   ])('%s: cli is n/a with the record\'s reason, the other channels direct', (name, reason) => {
     registerCoreOperations();
     expect(CATALOG.require(name).channels.cli).toEqual(na(reason));
-    expect(kinds(name)).toBe(name === 'list_projects' ? 'D/N/D/N' : 'D/N/D/D');
+    expect(kinds(name)).toBe('D/N/D/D');
   });
 
   it('abort_turn: rest is the only rendering, every other channel n/a with the record\'s reason', () => {
@@ -2949,11 +3242,12 @@ describe('workflow run — the fourth form of a turn (2.1.114)', () => {
         'WORKFLOW_RUN_UNSUPPORTED',
         'WORKFLOW_INPUT_NOT_FOUND',
         'WORKFLOW_RUN_NOT_DISPATCHED',
-        'PLAN_MODE_DELEGATION_DENIED',
       ].sort(),
     );
-    // 2.1.199 (M43 `j9aeyfam`): the record's last code; the record cites no `plan-mode-delegation`.
-    expect(op.errorCodes.at(-1)).toBe('PLAN_MODE_DELEGATION_DENIED');
+    // 2.2.18 (M44 `sf7rtxwi`): no plan-mode refusal — the plan-mode modifier takes the tool off the
+    // turn; the record cites no `plan-mode-delegation`.
+    expect(op.errorCodes).not.toContain('PLAN_MODE_DELEGATION_DENIED');
+    expect(op.errorCodes.at(-1)).toBe('WORKFLOW_RUN_NOT_DISPATCHED');
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free' }, { id: 'explicit-addressing' }, { id: 'project-addressing' }]);
   });
 
@@ -2982,9 +3276,34 @@ describe('workflow run — the fourth form of a turn (2.1.114)', () => {
 /**
  * 2.1.67 — the catalog of human decisions (M43 `rp99fpc1`, L3 `g8adono9`): a
  * record whose triggering is itself a human's decision carries the tag
- * `decyzja-czlowieka` next to its one module tag; a record that does not meet
+ * `decyzja-czlowieka` next to its one owner tag; a record that does not meet
  * the criterion does not.
  */
+
+/**
+ * 2.2.18 (L3 `g8adono9`, M43 `p3th8bt4`) — the audit counts the OWNER tag, not
+ * the module tag: exactly one, `mNN` for a host record, `srv-{server}` for a
+ * plugin type page's record.
+ */
+describe('the owner tag of a spec-operation record (L3 g8adono9)', () => {
+  it('a record tagged m43 and srv-x is refused: more than one owner tag', () => {
+    expect(ownerTagProblem(['m43', 'srv-x'])).toMatch(/^więcej niż jeden tag właściciela/);
+  });
+
+  it('a record with the one tag srv-spreadsheet-tools is accepted', () => {
+    expect(ownerTagProblem(['srv-spreadsheet-tools'])).toBeNull();
+  });
+
+  it('a host record with one mNN tag is accepted; decyzja-czlowieka does not count', () => {
+    expect(ownerTagProblem(['m43'])).toBeNull();
+    expect(ownerTagProblem(['m09', HUMAN_DECISION_TAG])).toBeNull();
+  });
+
+  it('two module tags are refused, and a record without an owner tag is refused', () => {
+    expect(ownerTagProblem(['m43', 'm44'])).toMatch(/^więcej niż jeden tag właściciela/);
+    expect(ownerTagProblem([HUMAN_DECISION_TAG])).toMatch(/^brak tagu właściciela/);
+  });
+});
 describe('the human-decision tag (M43 rp99fpc1)', () => {
   const TAGGED: Record<string, string> = {
     'accept-shadow': 'accept_shadow',

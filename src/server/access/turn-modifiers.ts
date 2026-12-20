@@ -1,5 +1,6 @@
 /**
- * 2.2.8 (M44 `sf7rtxwi`, M77 `v11xnvt3`, brief §3.3) — the turn modifiers: the
+ * 2.2.8 (M44 `sf7rtxwi`, M77 `v11xnvt3`, brief §3.3), 2.2.18 (M72 `0n2vkgtm`,
+ * brief §3.2) — the turn modifiers: the
  * host's fixed filters, level 5 of the access evaluation. They act after the
  * row (level 4), towards this project and towards others alike, and they only
  * narrow — no modifier ever admits a cell the row does not have.
@@ -7,15 +8,26 @@
  * | Modifier             | When                                             | Filter |
  * | -------------------- | ------------------------------------------------ | ------ |
  * | plan mode            | the turn's effective plan mode (pinned posture or thread flag, `effectivePlanMode`) | keeps `*:read`, `plans:write`, `consultations:dispatch`, `threads:dispatch` |
- * | consultation turn    | a thread opened with the entry `consultation`    | keeps `*:read`, `plans:write`, `briefs:write` |
- * | workflow sub-thread  | a thread with `workflow_step_pin`                | subtracts `threads:dispatch`, `workflow:dispatch`, `workflow-runs:dispatch`, `remote-runs:dispatch` |
- * | delegated thread     | a thread with `delegated_by`, every turn (also later user turns) | subtracts the same as the workflow sub-thread |
+ * | consultation turn    | a thread opened with the entry `consultation`    | keeps `*:read` |
+ * | workflow sub-thread  | a thread with `workflow_step_pin`                | subtracts `workflow:dispatch`, `workflow-runs:dispatch`, `remote-runs:dispatch`; `threads:dispatch` only when the node has `enableTransagent: false` |
+ * | delegated thread     | a thread with `delegated_by`, every turn (also later user turns) | subtracts `threads:dispatch`, `workflow:dispatch`, `workflow-runs:dispatch`, `remote-runs:dispatch` |
+ *
+ * The workflow sub-thread starts no runs and no Remote Runs: the run's
+ * orchestrator is the workflow graph. It dispatches turns by the
+ * `enableTransagent` field of its `context-agent` node, carried by the step
+ * pin: at `false` the modifier subtracts `threads:dispatch` too; with the field
+ * absent or `true` the value's row and the access evaluation toward the target
+ * decide, as in any other turn. A delegated thread dispatches nothing — also
+ * one delegated from a workflow sub-thread, which is an ordinary delegated
+ * thread (no parent, `delegated_by` naming the sub-thread): depth 1.
  *
  * `threads:dispatch` survives plan mode only for a dispatch of a turn in plan
  * mode; that per-call condition stays with the operation's owner, which keeps
  * refusing any other call with `PLAN_MODE_DELEGATION_DENIED` (M43 `j9aeyfam`).
- * The consultation turn cuts `consultations:dispatch`: it is the only stop of a
- * consultation chain. A delegated thread inherits nothing from its caller but
+ * 2.2.18 (M44 `sf7rtxwi`, M11 `c9fiknse`): the consultation turn answers a
+ * question and leaves nothing behind at the peer — its filter lets no write
+ * through, a plan or a brief included. It cuts `consultations:dispatch` too: it
+ * is the only stop of a consultation chain. A delegated thread inherits nothing from its caller but
  * plan mode — which reaches this module already folded into
  * `effectivePlanMode` of the delegated turn.
  *
@@ -40,6 +52,11 @@ export interface TurnModifierFacts {
   readonly consultationTurn: boolean;
   /** The thread carries a `workflow_step_pin`. */
   readonly workflowSubThread: boolean;
+  /**
+   * 2.2.18 (M72 `0n2vkgtm`): the step pin carries `enableTransagent: false` —
+   * the node's sub-thread dispatches no turns. `false` off a workflow sub-thread.
+   */
+  readonly workflowSubThreadNoTransagent: boolean;
   /** The thread carries `delegated_by` (every turn of it, also later user turns). */
   readonly delegatedThread: boolean;
 }
@@ -50,16 +67,20 @@ export interface TurnModifierInput {
   readonly effectivePlanMode: boolean;
   /** The entry the thread was opened with, when known. */
   readonly entry?: ContextTypeEntryPoint | null;
+  /** The step pin; its `enableTransagent: false` is the node's „no turn dispatch” (M72 `0n2vkgtm`). */
   readonly workflowStepPin?: unknown;
   readonly delegatedBy?: string | null;
 }
 
-/** Reads the four facts from the turn's data. */
+/** Reads the facts from the turn's data. */
 export function turnModifierFacts(input: TurnModifierInput): TurnModifierFacts {
+  const pin = input.workflowStepPin;
   return {
     effectivePlanMode: input.effectivePlanMode,
     consultationTurn: input.entry === 'consultation',
-    workflowSubThread: input.workflowStepPin != null,
+    workflowSubThread: pin != null,
+    workflowSubThreadNoTransagent:
+      pin != null && typeof pin === 'object' && (pin as { enableTransagent?: unknown }).enableTransagent === false,
     delegatedThread: input.delegatedBy != null,
   };
 }
@@ -71,18 +92,21 @@ interface TurnModifierDef {
   readonly active: (facts: TurnModifierFacts) => boolean;
   /** `keep`: only the listed cells pass; `subtract`: the listed cells are removed. */
   readonly kind: 'keep' | 'subtract';
-  readonly cells: readonly Cell[];
+  /** The listed cells, for the turn's facts (the workflow sub-thread's depend on its node). */
+  readonly cells: (facts: TurnModifierFacts) => readonly Cell[];
   /** Does a companion operation follow its dispatch through this modifier? */
   readonly companionFollowsDispatch: boolean;
 }
 
-/** The cells the workflow sub-thread and the delegated thread subtract. */
-export const NO_DISPATCH_CELLS: readonly Cell[] = [
-  'threads:dispatch',
-  'workflow:dispatch',
-  'workflow-runs:dispatch',
-  'remote-runs:dispatch',
-];
+/** The cells the workflow sub-thread always subtracts: no runs, no Remote Runs (the graph orchestrates). */
+export const NO_RUN_DISPATCH_CELLS: readonly Cell[] = ['workflow:dispatch', 'workflow-runs:dispatch', 'remote-runs:dispatch'];
+
+/** The cells the delegated thread subtracts (depth 1), and the workflow sub-thread of a node with `enableTransagent: false`. */
+export const NO_DISPATCH_CELLS: readonly Cell[] = ['threads:dispatch', ...NO_RUN_DISPATCH_CELLS];
+
+const PLAN_MODE_CELLS: readonly Cell[] = ['*:read', 'plans:write', 'consultations:dispatch', 'threads:dispatch'];
+/** 2.2.18 (M44 `sf7rtxwi`): a consultation turn is read-only — no plan, no brief. */
+const CONSULTATION_CELLS: readonly Cell[] = ['*:read'];
 
 /** The modifiers in a fixed order (the first refusing one is reported). */
 export const TURN_MODIFIERS: readonly TurnModifierDef[] = [
@@ -90,28 +114,29 @@ export const TURN_MODIFIERS: readonly TurnModifierDef[] = [
     id: 'plan-mode',
     active: (f) => f.effectivePlanMode,
     kind: 'keep',
-    cells: ['*:read', 'plans:write', 'consultations:dispatch', 'threads:dispatch'],
+    cells: () => PLAN_MODE_CELLS,
     companionFollowsDispatch: false,
   },
   {
     id: 'consultation-turn',
     active: (f) => f.consultationTurn,
     kind: 'keep',
-    cells: ['*:read', 'plans:write', 'briefs:write'],
+    cells: () => CONSULTATION_CELLS,
     companionFollowsDispatch: false,
   },
   {
     id: 'workflow-sub-thread',
     active: (f) => f.workflowSubThread,
     kind: 'subtract',
-    cells: NO_DISPATCH_CELLS,
+    // 2.2.18 (M72 `0n2vkgtm`): `threads:dispatch` only for a node with `enableTransagent: false`.
+    cells: (f) => (f.workflowSubThreadNoTransagent ? NO_DISPATCH_CELLS : NO_RUN_DISPATCH_CELLS),
     companionFollowsDispatch: true,
   },
   {
     id: 'delegated-thread',
     active: (f) => f.delegatedThread,
     kind: 'subtract',
-    cells: NO_DISPATCH_CELLS,
+    cells: () => NO_DISPATCH_CELLS,
     companionFollowsDispatch: true,
   },
 ];
@@ -135,8 +160,8 @@ export function cellCovers(listed: Cell, cell: ConcreteCell): boolean {
   return (subject === '*' || subject === cell.przedmiot) && (action === '*' || action === cell.dzialanie);
 }
 
-function modifierAdmits(m: TurnModifierDef, cell: ConcreteCell): boolean {
-  const listed = m.cells.some((c) => cellCovers(c, cell));
+function modifierAdmits(m: TurnModifierDef, facts: TurnModifierFacts, cell: ConcreteCell): boolean {
+  const listed = m.cells(facts).some((c) => cellCovers(c, cell));
   return m.kind === 'keep' ? listed : !listed;
 }
 
@@ -146,7 +171,7 @@ function modifierAdmits(m: TurnModifierDef, cell: ConcreteCell): boolean {
  */
 export function turnModifierCuttingCell(facts: TurnModifierFacts, cell: ConcreteCell): TurnModifierId | null {
   for (const m of TURN_MODIFIERS) {
-    if (m.active(facts) && !modifierAdmits(m, cell)) return m.id;
+    if (m.active(facts) && !modifierAdmits(m, facts, cell)) return m.id;
   }
   return null;
 }
@@ -178,8 +203,8 @@ export function turnModifierCuttingOperation(
   const dispatch = op.towarzyszy ? lookupDispatch(op.towarzyszy) : undefined;
   for (const m of TURN_MODIFIERS) {
     if (!m.active(facts)) continue;
-    if (!modifierAdmits(m, op)) return m.id;
-    if (dispatch && m.companionFollowsDispatch && !modifierAdmits(m, dispatch)) return m.id;
+    if (!modifierAdmits(m, facts, op)) return m.id;
+    if (dispatch && m.companionFollowsDispatch && !modifierAdmits(m, facts, dispatch)) return m.id;
   }
   return null;
 }

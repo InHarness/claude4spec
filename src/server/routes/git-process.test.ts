@@ -8,7 +8,7 @@ import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitService } from '../services/git.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
-import type { WsGateway } from '../ws/gateway.js';
+import { roomsGateway } from '../ws/testing.js';
 import { gitRouter, reloadProjectsOfRepo, workspaceRepoRootOf } from './git.js';
 import { errorHandler } from './errors.js';
 
@@ -229,7 +229,7 @@ describe('the process git router (2.1.158)', () => {
     const sub = path.join(work, 'sub');
     fs.mkdirSync(sub, { recursive: true });
     const gateway = { broadcast: vi.fn() };
-    const emitter = (id: string) => new ProjectWsEmitter(gateway as unknown as WsGateway, id);
+    const emitter = (id: string) => new ProjectWsEmitter(roomsGateway(gateway), id);
     const a = new GitService(work, [work], () => false, emitter('proj-a'));
     const b = new GitService(sub, [sub], () => turnInSub, emitter('proj-b'));
     const c = new GitService(other, [other], () => false, emitter('proj-c'));

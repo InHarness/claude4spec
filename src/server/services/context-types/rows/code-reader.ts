@@ -8,10 +8,18 @@
  * The code chat, the consultation of a code project, briefs and project skills
  * moved to M74 (`codebase_chat`); this row keeps only the reads.
  *
- * - `Wejście: —` — a thread of this value is opened by a workflow node or by
- *   `c4s agent --ct code_reader` (M11); the interface has no entry to it. The row
- *   therefore takes part neither in the one-default rule nor in the consultation
- *   condition of the registry (M44).
+ * 2.2.18 (M62 `m62ctxreg`, M44 `8rnqx0vu`) — also the consultation value of a code
+ * project: a consultation is a read-only question, so it runs here, with no
+ * `runTransagent`, no `update_skill_file` and no `plans:write` tool.
+ *
+ * - `Wejście: konsultacja` — a thread of this value is opened by a consultation of
+ *   this project by another one (M05 `e16mpnq3`), and otherwise by a workflow
+ *   node or `c4s agent --ct code_reader` (M11). It is the only consultation value
+ *   of a code project and meets the registry's conditions (M44 `8rnqx0vu`):
+ *   posture `niedostępna`, `Subagenci pluginów: nie przyjmuje`, `Zadania w tle:
+ *   wyłączone`. It has no `domyślny`, so it takes no part in the one-default rule.
+ *   In a consultation turn the consultation-turn modifier keeps only `*:read`
+ *   (M44 `sf7rtxwi`) — what the row has anyway.
  * - The row names no servers (2.2.8, M44 `7q3ny9bb`): `code-tools` mounts
  *   because `sources:read` / `releases:read` toward others keep its tools (M62
  *   `hi30kf0r`); the engine tools come from the pin (M66 `8icfbtzp`). No write
@@ -46,8 +54,9 @@ export const CODE_READER_ROW: ContextTypeRow = {
     others: ['releases:read'],
     except: [{ operation: 'get_dependencies', reason: 'needs the pin of a brief unit' }],
   },
-  // `Wejście: —` (2.1.151, M62 `m62ctxreg`): opened by a workflow node or `c4s agent --ct code_reader`.
-  entry: [],
+  // `Wejście: konsultacja` (2.2.18, M62 `m62ctxreg`): a consultation of this
+  // project; otherwise opened by a workflow node or `c4s agent --ct code_reader`.
+  entry: ['consultation'],
   uiChrome: 'overlay',
   posture: { kind: 'unavailable', reason: 'the node only reads, so there is nothing to plan' },
   builtinGroups: 'none',

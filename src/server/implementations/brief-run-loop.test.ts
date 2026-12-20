@@ -253,10 +253,24 @@ function deps(scripts: Record<string, AgentScript>): WorkflowLoopDeps {
   };
 }
 
+/** A wave of the test: what the run planner hands for it, and the units its wave planner hands. */
+type TestWave = { id: string; title: string; units: unknown[] };
+
+/** The run planner's waves: each with its goal and scope, without units (M65 `atirhbai`). */
+const plannedWaves = (waves: TestWave[]) =>
+  waves.map((w) => ({ id: w.id, title: w.title, goal: `${w.title} is done`, scope: { sections: [], criteria: [], entities: [] } }));
+
+/** The units the wave planner of the wave at `waves[<i>]/wavePlanner` hands. */
+const unitsOfWave = (waves: TestWave[], pin: WorkflowStepPin) => {
+  const i = Number(/^waves\[(\d+)\]/.exec(pin.path)?.[1]);
+  return waves[i]!.units;
+};
+
 /** Every builder writes a file of its own instance, so every unit commit has a change; everyone approves. */
-function scripts(waves: unknown[], over: Record<string, AgentScript> = {}): Record<string, AgentScript> {
+function scripts(waves: TestWave[], over: Record<string, AgentScript> = {}): Record<string, AgentScript> {
   return {
-    planner: () => ({ waves }),
+    planner: () => ({ waves: plannedWaves(waves) }),
+    wavePlanner: (pin) => ({ units: unitsOfWave(waves, pin) }),
     builder: (pin) => {
       write(dir, `src/${pin.path.replace(/[^a-z0-9]+/gi, '_')}.ts`, 'export const x = 1;\n');
       return { deviations: [] };
@@ -324,6 +338,7 @@ describe('the loop of fixes of brief-implementation (M65, M66 qeq2ri25, 84y3pgo2
     // The first pass and maxRounds (2) repeats, each with the fixer; no third repeat, no reviewer.
     expect(paths()).toEqual([
       'planner',
+      'waves[0]/wavePlanner',
       'waves[0]/units[0]/portions[0]/builder',
       'waves[0]/units[0]/fixes[0]/verifier',
       'waves[0]/units[0]/fixes[1]/fixer',
@@ -333,7 +348,7 @@ describe('the loop of fixes of brief-implementation (M65, M66 qeq2ri25, 84y3pgo2
     ]);
     expect(ran).toEqual(['typecheck', 'typecheck', 'typecheck']);
     // The fixer of a repeat reads the verifier's findings of the pass before.
-    expect(turns[3]!.prompt).toContain('the route is missing');
+    expect(turns[4]!.prompt).toContain('the route is missing');
 
     const file = runFile();
     expect(file.settings).toMatchObject({ maxRounds: 2 });
@@ -362,7 +377,7 @@ describe('the checks of brief-implementation (M65, M66 qeq2ri25)', () => {
 
     // No check runs; the node checks passes and the verifier follows the builder at once.
     expect(ran).toEqual([]);
-    expect(paths().slice(0, 3)).toEqual(['planner', 'waves[0]/units[0]/portions[0]/builder', 'waves[0]/units[0]/fixes[0]/verifier']);
+    expect(paths().slice(0, 4)).toEqual(['planner', 'waves[0]/wavePlanner', 'waves[0]/units[0]/portions[0]/builder', 'waves[0]/units[0]/fixes[0]/verifier']);
     expect(paths()).not.toContain('waves[0]/units[0]/fixes[1]/fixer');
     const file = runFile();
     expect(file.nodes['waves[0]/units[0]/fixes[0]/checks']).toMatchObject({ status: 'done' });
@@ -383,13 +398,14 @@ describe('the gates of brief-implementation (M65, M66 84y3pgo2)', () => {
     await expect(first.run).resolves.toEqual({ state: 'waiting', reason: 'wave-gate' });
     expect(paths()).toEqual([
       'planner',
+      'waves[0]/wavePlanner',
       'waves[0]/units[0]/portions[0]/builder',
       'waves[0]/units[0]/fixes[0]/verifier',
       'waves[0]/units[0]/fixes[0]/reviewer',
     ]);
     let waiting = runFile().waiting!;
     expect(waiting).toMatchObject({ at: 'waves[0]/waveGate', reason: 'wave-gate' });
-    expect(waiting.question).toContain('Fala `Wave one` zacommitowana. Wdrażać dalej?');
+    expect(waiting.question).toContain('Wave `Wave one` committed. Continue implementing?');
     // The wave's commit comes before the wait; with gates wave no unit gate waits.
     expect(runSteps()).toEqual(['waves[0]/units[0]/unitCommit', 'waves[0]/waveGate']);
     expect(runFile().nodes['waves[0]/units[0]/unitGate']).toBeUndefined();
@@ -398,13 +414,14 @@ describe('the gates of brief-implementation (M65, M66 84y3pgo2)', () => {
     const second = await resume(deps(scripts(waves)), 'approve');
     await expect(second.run).resolves.toEqual({ state: 'waiting', reason: 'wave-gate' });
     expect(paths(before)).toEqual([
+      'waves[1]/wavePlanner',
       'waves[1]/units[0]/portions[0]/builder',
       'waves[1]/units[0]/fixes[0]/verifier',
       'waves[1]/units[0]/fixes[0]/reviewer',
     ]);
     waiting = runFile().waiting!;
     expect(waiting).toMatchObject({ at: 'waves[1]/waveGate', reason: 'wave-gate' });
-    expect(waiting.question).toContain('Fala `Wave two` zacommitowana. Wdrażać dalej?');
+    expect(waiting.question).toContain('Wave `Wave two` committed. Continue implementing?');
     expect(runSteps().slice(-2)).toEqual(['waves[1]/units[0]/unitCommit', 'waves[1]/waveGate']);
 
     const last = await resume(deps(scripts(waves)), 'approve');
@@ -436,7 +453,7 @@ describe('the gates of brief-implementation (M65, M66 84y3pgo2)', () => {
     ]);
     const waiting = runFile().waiting!;
     expect(waiting).toMatchObject({ at: 'waves[0]/units[1]/unitGate', reason: 'unit-gate' });
-    expect(waiting.question).toContain('Unit `The route` zacommitowany. Wdrażać dalej?');
+    expect(waiting.question).toContain('Unit `The route` committed. Continue implementing?');
     expect(runFile().nodes['waves[0]/units[0]/unitGate']).toMatchObject({ status: 'done' });
     expect(runSteps().filter((s) => s === 'waves[0]/units[0]/unitCommit')).toHaveLength(1);
     expect(runSteps().slice(-2)).toEqual(['waves[0]/units[1]/unitCommit', 'waves[0]/units[1]/unitGate']);
@@ -536,7 +553,7 @@ describe('the planner of brief-implementation on a host without a native sandbox
     hoisted.onExecute = () => {
       const threadId = lastSubThread();
       const pin = chat.getWorkflowStepPin(threadId)!;
-      submitted = submitWorkflowResult(threadId, workflowPinKey(dir, pin), { status: 'finished', waves }, results);
+      submitted = submitWorkflowResult(threadId, workflowPinKey(dir, pin), { status: 'finished', waves: plannedWaves(waves) }, results);
     };
     // Only the planner runs on the real server turn; the other nodes stay stubs.
     const stubTurn = d.runTurn;

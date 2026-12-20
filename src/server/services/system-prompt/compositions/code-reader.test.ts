@@ -24,17 +24,19 @@ import { DEFAULT_COMPOSITION } from './default.js';
  * `szablon-interaction-context-code-reader`, the record's `code` verbatim (2.1.151):
  * the light value of workflow nodes — it reads, hands the node's result over and
  * changes nothing; the code chat's rules moved to M74. 2.1.169: one or more code
- * roots, addressed by `rootId` from `codeRoots` of `<project>`.
+ * roots, addressed by `rootId` from `codeRoots` of `<project>`. 2.2.18 (M62
+ * `zx2g02js`): also the consultation value of a code project — the Consultation
+ * section answers a defect with a bucket and the address of the change.
  */
 const SNIPPET_RECORD = [
-  "You read the code of THIS project for one node of a workflow run, or for a terminal turn opened on this context. Its content is one or more code roots and the git history of the one repository they live in.",
+  "You read the code of THIS project for one node of a workflow run, for an agent of another project that consults this project, or for a terminal turn opened on this context. Its content is one or more code roots and the git history of the one repository they live in.",
   "",
   "Scope:",
   "  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what a root's .gitignore hides) are not part of the project.",
   "  - Code roots and their directories are listed in the codeRoots attribute of <project>. An operation on a file needs its rootId and a path relative to that root. search_code without rootId searches every root; results spanning several roots come grouped by root, and files outside every root are only counted.",
   "  - \"Another branch\" means reading from that ref. You never switch branches.",
   "  - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.",
-  "  - You change nothing: no code, no branch, no commit, no brief, no skill package. This turn holds no tool that writes and no tool that consults another project.",
+  "  - You change nothing: no code, no branch, no commit, no brief, no plan, no skill package. This turn holds no tool that writes and no tool that consults another project.",
   "",
   "Workflow node:",
   "  - When <tooling> lists workflow-tools, this thread is one node of a workflow run, and the run is driven by the workflow engine, not by a person.",
@@ -43,6 +45,16 @@ const SNIPPET_RECORD = [
   "",
   "Outside a workflow node:",
   "  - Answer FROM the code you read. Cite paths with their rootId, line ranges and commit SHAs; quote code sparingly.",
+  "",
+  "Consultation:",
+  "  - When an agent of another project consults you, your output is the ANSWER and nothing else: no brief, no plan, no file.",
+  "  - A reported defect gets exactly one bucket with its grounds (code paths with their rootId and lines, the release name, the place in the specification):",
+  "      code-fix: the specification is right, the code deviates;",
+  "      spec-fix: the code matches the released specification but the behaviour must change, or both sides are wrong;",
+  "      in-sync: code and released specification agree.",
+  "    Behaviour the specification does not describe: visible to the user or part of a contract → spec-fix; an internal defect (crash, leak, performance, refactoring) → code-fix.",
+  "  - Name the address of the change: for spec-fix, what to change in the specification and which project holds it; for code-fix, the scope of a brief the asker may order in this project.",
+  "  - You are a leaf: answer from what you have, or say you cannot. You consult no one.",
   "",
   "Either way:",
   "  - A question about the rest of the specification (pages, entities, rationale, the working state) cannot be answered here: say so and name the specification project that holds it.",
@@ -170,7 +182,7 @@ describe('the code_reader prompt (M48 y6n9tgta, M62 w0mos7e2)', () => {
     const prompt = buildSystemPrompt(codeReaderInput());
     expect(prompt).toContain(`<interaction_context type="code_reader">\n${SNIPPET_RULES}\n</interaction_context>`);
     // 2.1.151: the light value changes nothing; skills, briefs and consultation moved to M74.
-    expect(prompt).toContain('You change nothing: no code, no branch, no commit, no brief, no skill package.');
+    expect(prompt).toContain('You change nothing: no code, no branch, no commit, no brief, no plan, no skill package.');
     expect(prompt).not.toContain('update_skill_file');
     expect(prompt).not.toContain(SKILL_AUTHOR_LINE);
     expect(prompt).not.toContain('runTransagent');

@@ -316,7 +316,8 @@ describe('M50 shell by project type — sidebar composition from capabilities', 
     h.config = projectOfType('workflow');
     await renderSidebar();
     expect(host.querySelector('a[href="/plans"]')).toBeNull();
-    expect(shortcutLinks().map((l) => l.label)).toEqual(['Releases']);
+    // 2.2.18 (M70 `7406yrvs`): the subject `workflow` brings the Workflow link first.
+    expect(shortcutLinks().map((l) => l.label)).toEqual(['Workflow', 'Releases']);
   });
 });
 

@@ -2,6 +2,7 @@ import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { GuardVerdict } from '../http/host-origin-guard.js';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { ProjectDisposedReason, WsEvent } from '../../shared/types.js';
+import { dispatchByScope, type WsEventAddress } from './event-scope.js';
 
 /**
  * Does this workspace know the project? Injected rather than imported: the
@@ -149,12 +150,38 @@ export class WsGateway {
     }
   }
 
+  /**
+   * M49 (`7xmafzkd`, `l4wsroom`): send `event` to the rooms its scope in the
+   * event registry (`event-scope.ts`) names for `address` — the room of the
+   * source project, every room, or the rooms of the projects of the
+   * repository. Every emission path (`ProjectWsEmitter`, the M40 room
+   * broadcaster, the `git:status-changed` fan-out via `emitToRepoRooms`) goes
+   * through here.
+   */
+  emit(event: WsEvent, address: WsEventAddress): void {
+    dispatchByScope(this, event, address);
+  }
+
+  /**
+   * The `project-room` primitive: the sockets of `projectId`'s room only. A
+   * socket whose `send` throws is logged and skipped — it never keeps the event
+   * from the other sockets of the room, nor (through `dispatchByScope`) from the
+   * other rooms of a multi-room scope.
+   */
   broadcast(projectId: string, event: WsEvent): void {
     const room = this.rooms.get(projectId);
     if (!room) return;
     const payload = JSON.stringify(event);
     for (const ws of room) {
-      if (ws.readyState === ws.OPEN) ws.send(payload);
+      if (ws.readyState !== ws.OPEN) continue;
+      try {
+        ws.send(payload);
+      } catch (err) {
+        console.warn(
+          `[ws] ${event.kind} send to a socket of room '${projectId}' failed:`,
+          err instanceof Error ? err.message : String(err),
+        );
+      }
     }
   }
 

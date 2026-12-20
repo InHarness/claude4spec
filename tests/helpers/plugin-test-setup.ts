@@ -202,6 +202,7 @@ export async function createPluginTestApp(
     const broadcasts: WsEvent[] = [];
     const gateway = {
       broadcast: (_projectId: string, event: WsEvent) => void broadcasts.push(event),
+      emit: (event: WsEvent) => void broadcasts.push(event),
       closeRoom: () => {},
     } as unknown as WsGateway;
     const watchRuntime = new ScopeRecordingWatchRuntime({

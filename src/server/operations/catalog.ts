@@ -315,7 +315,7 @@ export interface OperationDeclaration {
   readonly contributedBy?: 'host' | 'plugin';
   /**
    * 2.1.67 (L3 `g8adono9`, M43 `rp99fpc1`) — the record's tags beyond its one
-   * module tag. The only one the catalog knows is {@link HUMAN_DECISION_TAG}:
+   * owner tag (see {@link ownerTagProblem}). The only one the catalog knows is {@link HUMAN_DECISION_TAG}:
    * the operation is in the catalog of human decisions, because triggering it
    * is itself a human's decision. An axis apart from `mediation` — a tagged
    * operation may be `direct` and rendered in an agentic channel; the tag takes
@@ -328,9 +328,37 @@ export interface OperationDeclaration {
 /** 2.1.67 — the tag of the human-decision catalog (M43 `rp99fpc1`). */
 export const HUMAN_DECISION_TAG = 'decyzja-czlowieka';
 
-/** The closed vocabulary of non-module tags a catalog row may carry. */
+/** The closed vocabulary of non-owner tags a catalog row may carry. */
 export const OPERATION_TAGS = [HUMAN_DECISION_TAG] as const;
 export type OperationTag = (typeof OPERATION_TAGS)[number];
+
+/**
+ * 2.2.18 (L3 `g8adono9`, M43 `p3th8bt4`) — the shape of an owner tag: `mNN`
+ * for a host module's record, `srv-{server}` for the record of a plugin type
+ * page, whose server coincides with the page 1:1.
+ */
+export const HOST_OWNER_TAG = /^m\d{2}$/;
+export const PLUGIN_OWNER_TAG = /^srv-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** Whether a tag is an owner tag — `mNN` or `srv-{server}`. */
+export function isOwnerTag(tag: string): boolean {
+  return HOST_OWNER_TAG.test(tag) || PLUGIN_OWNER_TAG.test(tag);
+}
+
+/**
+ * 2.2.18 (L3 `g8adono9`) — the audit's owner-tag check on a `spec-operation`
+ * record's tags: exactly one owner tag, `mNN` for a host record and
+ * `srv-{server}` for a plugin record, never both. `decyzja-czlowieka` is not an
+ * owner tag and does not count. Returns the problem, or `null` when the tags
+ * hold. The former check counted module tags only, so a plugin record (tagged
+ * `srv-{server}`) read as tagless and a record tagged `m43` + `srv-x` passed.
+ */
+export function ownerTagProblem(tags: readonly string[]): string | null {
+  const owners = tags.filter(isOwnerTag);
+  if (owners.length > 1) return `więcej niż jeden tag właściciela: ${owners.join(', ')}`;
+  if (owners.length === 0) return 'brak tagu właściciela (mNN dla modułu hosta, srv-{server} dla strony typu pluginu)';
+  return null;
+}
 
 const CHANNELS: readonly ChannelName[] = ['internal', 'cli', 'mcp', 'rest'];
 

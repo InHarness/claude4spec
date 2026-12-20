@@ -135,11 +135,12 @@ describe('M17 release over pages roots only (2.1.55)', () => {
   const releaseIdOf = (rows: Array<{ rootId: string; path: string; release_id: number | null }>, rootId: string, p: string) =>
     rows.find((r) => r.rootId === rootId && r.path === p)?.release_id;
 
-  it(`${AC} a release takes the unreleased rows of every pages root and none of the system roots`, () => {
+  it(`${AC} [ac:ac-artefakty-sa-wykluczone-ze-snapshotu] a release takes the unreleased rows of every pages root and none of the system roots`, () => {
     insertFileVersion('pages', 'a.md', 1, 'base');
     insertFileVersion('notes', 'a.md', 1, 'note');
     insertFileVersion('briefs', 'a.md', 1, 'brief');
     insertFileVersion('plans', 'p.md', 1, 'plan');
+    insertFileVersion('patches', 'x.md', 1, 'patch');
 
     const r1 = releases.createRelease({ name: 'r1', description: 'r1' }, 'user').id;
 
@@ -152,13 +153,15 @@ describe('M17 release over pages roots only (2.1.55)', () => {
     expect(releaseIdOf(rows, 'notes', 'a.md')).toBe(r1);
     expect(releaseIdOf(rows, 'briefs', 'a.md')).toBeNull();
     expect(releaseIdOf(rows, 'plans', 'p.md')).toBeNull();
+    expect(releaseIdOf(rows, 'patches', 'x.md')).toBeNull();
   });
 
-  it(`${AC} the snapshot holds the same path once per pages root and nothing from a system root`, async () => {
+  it(`${AC} [ac:ac-artefakty-sa-wykluczone-ze-snapshotu] the snapshot holds the same path once per pages root and nothing from a system root`, async () => {
     useGit();
     writeFile('pages/a.md', 'base');
     writeFile('notes/a.md', 'note');
     writeFile('.claude4spec/briefs/a.md', 'brief');
+    writeFile('.claude4spec/patches/x.md', 'patch');
     const r1 = releases.createRelease({ name: 'r1', description: 'r1' }, 'user').id;
     commitAll('r1');
 

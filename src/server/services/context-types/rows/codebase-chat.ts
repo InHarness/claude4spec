@@ -6,8 +6,9 @@
  * (M62 `61fgtw04`) and `briefs` (M21 `dcagtfpe`) — its `Moduł wymaga` (`b5gyjl4w`);
  * the row's `Wymaga możliwości` cell is empty, so it inherits both.
  *
- * - `Wejście: domyślny + konsultacja` — the default value of a Codebase project and
- *   the value a consultation of that project runs in. `domyślny` assumes a project
+ * - `Wejście: domyślny` (2.2.18) — the default value of a Codebase project: the
+ *   human's conversation with the code. A consultation of that project runs in
+ *   `code_reader` (M62 `m62ctxreg`), not here. `domyślny` assumes a project
  *   type whose set has no other default value: a type pairing `pages` with
  *   `sources` would have two (`chat`, `codebase_chat`), which the start-up check
  *   refuses (M44 `8rnqx0vu`).
@@ -16,13 +17,13 @@
  *   (`runTransagent` is absent, M46 `exchr4q9`). The engine tools of a workflow
  *   node come from the pin (M66 `8icfbtzp`); in such a sub-thread `ask` stays,
  *   since the row has `consultations:dispatch` toward others.
- * - `Postura: niedostępna` — the agent changes no code; the brief and the plan
- *   come as artifact-proposals, not through plan mode.
+ * - `Postura: niedostępna` — the agent changes no code; the brief comes as an
+ *   artifact-proposal, not through plan mode.
  * - `Grupy wbudowane: delegation` — only to spawn `diff-explore`.
- * - `Subagenci pluginów: nie przyjmuje` — the value runs a consultation, and a
- *   value with `Wejście: konsultacja` rejects plugin subagents (M44 `8rnqx0vu`).
+ * - `Subagenci pluginów: nie przyjmuje` — the turn's only delegation is spawning
+ *   `diff-explore` (2.2.18, M74 `t6h0l0p3`).
  * - `Zadania w tle: dozwolone` — the `diff-explore` fan-out of a brief with
- *   `origin`; a peer turn has them off beyond the row (M44).
+ *   `origin`; a workflow sub-thread has them off beyond the row (M44 `3f5ej79s`).
  * - `Wiążący skill: —` — a code project has no writing style; `brief-authoring` is
  *   an entry of the turn's skill catalog, loaded by a rule of the mode.
  * - `Wątek: chat_thread.brief_path` — OPTIONAL.
@@ -50,16 +51,18 @@ export const CODEBASE_CHAT_ROW: ContextTypeRow = {
       { operation: 'get_dependencies', reason: 'needs the pin of a brief unit' },
     ],
   },
-  entry: ['default', 'consultation'],
+  // 2.2.18 (M74 `t6h0l0p3`): `Wejście: domyślny` only — a consultation of a
+  // Codebase project runs in `code_reader` (M62 `m62ctxreg`).
+  entry: ['default'],
   uiChrome: 'overlay',
   posture: {
     kind: 'unavailable',
-    reason: 'the agent changes no code; a brief and a plan come as artifact-proposals, not through plan mode',
+    reason: 'the agent changes no code; a brief comes as an artifact-proposal, not through plan mode',
   },
   builtinGroups: ['delegation'],
   subagent: 'diff-explore',
-  // `Subagenci pluginów: nie przyjmuje` (M74 `t6h0l0p3`, 2.1.193) — a value with
-  // `Wejście: konsultacja` rejects them (M44 `8rnqx0vu`).
+  // `Subagenci pluginów: nie przyjmuje` (M74 `t6h0l0p3`, 2.2.18) — the turn's only
+  // delegation is spawning `diff-explore`.
   pluginSubagents: 'rejects',
   backgroundTasks: 'allowed',
   // `Reguły domenowe` — M74 `z88ybqlk`.

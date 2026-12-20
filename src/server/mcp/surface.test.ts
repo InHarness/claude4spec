@@ -38,6 +38,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import { cellModeOf } from '../../shared/project-types.js';
+import { CONTEXT_TYPE_REGISTRY } from '../services/chat-context.js';
 
 /**
  * 0.2.13 §3/§4 — composition of the external surface, isolated from transport.
@@ -464,15 +465,22 @@ describe('plugin tools cannot shadow host operations', () => {
     expect(surface.byName.get('list_projects')!.description).toContain('workspace');
   });
 
-  it('the surviving `update_plan` under `pages_reader` is the host tool, not the plugin one', () => {
-    // `pages_reader` admits the `plan` class and mounts plan-tools, so the NAME is present
+  it('the surviving `update_plan` under `chat` is the host tool, not the plugin one', () => {
+    // `chat` passes `plans:write` and mounts plan-tools, so the NAME is present
     // either way — only provenance distinguishes the fix. The stub plugin's
     // descriptions are generated as `<name> description`; the host's are prose.
-    const surface = composeExternalSurface(stubDeps({ profile: 'pages_reader', pluginHost: hostileHost() }));
+    const surface = composeExternalSurface(stubDeps({ profile: 'chat', pluginHost: hostileHost() }));
     const decl = surface.byName.get('update_plan');
     expect(decl).toBeDefined();
     expect(decl!.description).not.toBe('update_plan description');
     expect(surface.toolNames.filter((n) => n === 'update_plan')).toHaveLength(1);
+  });
+
+  it('2.2.18: a plugin `update_plan` does not reach `pages_reader` — neither does the host one', () => {
+    // The row's `self` is `*:read` only: the host `update_plan` (`plans:write`)
+    // is cut, and the plugin tool of that name (`entities:write`, undeclared) is too.
+    const names = composeExternalSurface(stubDeps({ profile: 'pages_reader', pluginHost: hostileHost() })).toolNames;
+    expect(names).not.toContain('update_plan');
   });
 
   it('a declared PLUGIN read still reaches `pages_reader`', () => {
@@ -488,15 +496,18 @@ describe('plugin tools cannot shadow host operations', () => {
      * surface — because with host-first ordering the two defences overlap and
      * the merged NAME looks identical either way.
      *
-     * `pages_reader` passes `plans:write`, so a plugin tool called `update_plan`
-     * taking the host record's cell would be admitted — its own mutating handler
-     * on a connection built to be unable to mutate. Same name, two provenances,
-     * two answers. 2.2.8 (M12 `ecawzsbr`): the connection's cell gate — the
-     * `self` cells of the row, no modifiers, records from the `mcp` channel.
+     * `pages_reader` passes `plans:read`, so a plugin tool called `get_plan`
+     * taking the host record's cell would be admitted — its own (possibly
+     * mutating) handler on a connection built to be unable to mutate. Same name,
+     * two provenances, two answers. 2.2.8 (M12 `ecawzsbr`): the connection's cell
+     * gate — the `self` cells of the row, no modifiers, records from the `mcp`
+     * channel. 2.2.18: the row has no `plans:write`, so even the host
+     * `update_plan` is cut.
      */
     const gate = connectionCellGate('pages_reader');
-    expect(gate.toolPresent({ name: 'update_plan' }, { server: 'plan-tools' })).toBe(true);
-    expect(gate.toolPresent({ name: 'update_plan' }, { server: 'spreadsheet-tools', plugin: true })).toBe(false);
+    expect(gate.toolPresent({ name: 'get_plan' }, { server: 'plan-tools' })).toBe(true);
+    expect(gate.toolPresent({ name: 'get_plan' }, { server: 'spreadsheet-tools', plugin: true })).toBe(false);
+    expect(gate.toolPresent({ name: 'update_plan' }, { server: 'plan-tools' })).toBe(false);
     // 2.1.78 — a plugin tool's cell is `entities:<action>` from ITS OWN
     // declaration, never a catalog row: declared `read` on a base envelope it is
     // admitted, a bare name (no declaration) is `entities:write`.
@@ -528,7 +539,10 @@ describe('plugin tools cannot shadow host operations', () => {
       expect(gate.toolPresent({ name: 'load_skill_file' }, { server: 'skill-tools' })).toBe(true);
       expect(gate.toolPresent({ name: 'list_projects' }, { server: 'workspace-tools' })).toBe(true);
     }
-    // Writes: `chat` passes `*:write`, `pages_reader` only `plans:write`.
+    // Writes: `chat` passes `*:write`, `pages_reader` none (2.2.18: no `plans:write`).
+    expect(chat.toolPresent({ name: 'create_plan' }, { server: 'plan-tools' })).toBe(true);
+    expect(reader.toolPresent({ name: 'create_plan' }, { server: 'plan-tools' })).toBe(false);
+    expect(reader.toolPresent({ name: 'update_plan' }, { server: 'plan-tools' })).toBe(false);
     expect(chat.toolPresent({ name: 'create_entities' }, { server: 'entity-tools' })).toBe(true);
     expect(reader.toolPresent({ name: 'create_entities' }, { server: 'entity-tools' })).toBe(false);
     expect(reader.toolPresent({ name: 'release_create' }, { server: 'release-tools' })).toBe(false);
@@ -569,7 +583,9 @@ describe('plugin tools cannot shadow host operations', () => {
  */
 describe('plan addressing on the threadless channel', () => {
   it('takes an explicit `path`, and offers a way to discover one', () => {
-    const surface = composeExternalSurface(stubDeps({ profile: 'pages_reader' }));
+    // `chat`: the profile that lists every plan tool, its writes included (2.2.18:
+    // `pages_reader` lists the plan reads only).
+    const surface = composeExternalSurface(stubDeps({ profile: 'chat' }));
 
     /**
      * EVERY plan tool on this mount, enumerated from the server rather than
@@ -777,6 +793,8 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
     'release_diff',
   ];
   const PLANS = ['create_plan', 'get_plan', 'update_plan', 'list_plans', 'list_plan_versions', 'get_plan_version', 'mark_plan_applied'];
+  /** 2.2.18 — the plan reads (`plans:read`), the only plan tools `pages_reader` lists. */
+  const PLAN_READS = ['get_plan', 'list_plans', 'list_plan_versions', 'get_plan_version'];
   const BRIEFS = ['get_brief', 'update_brief', 'list_brief_versions', 'get_brief_version'];
   const CHAT_WRITES = [
     'create_page', 'update_page', 'update_sections',
@@ -882,7 +900,7 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
     expect(ask).not.toContain('set_cell');
   });
 
-  it('[section:ecawzsbr] [ac:ac-profil-pages-reader-w-kanale-mcp-wyst] [ac:ac-polaczenie-zewnetrznego-mcp-z-profile-2] the closed profile table: common reads everywhere; chat the full set and the default; pages_reader trimmed to reads, plans and describe_entity_type; patch degenerates to chat; no `brief` row (2.1.121)', () => {
+  it('[section:ecawzsbr] [ac:ac-profil-pages-reader-w-kanale-mcp-wyst] [ac:ac-polaczenie-zewnetrznego-mcp-z-profile-2] the closed profile table: common reads everywhere; chat the full set and the default; pages_reader trimmed to reads, plan reads without plan writes and describe_entity_type; patch degenerates to chat; no `brief` row (2.1.121)', () => {
     const chat = namesFor('chat');
     const ask = namesFor('pages_reader');
     const patch = namesFor('patch');
@@ -900,9 +918,15 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
     }
     expect(chat).not.toContain('ask');
 
-    // pages_reader — trim to common reads + plans with writes + describe_entity_type.
-    for (const name of [...PLANS, 'describe_entity_type']) expect(ask, `pages_reader/${name}`).toContain(name);
-    for (const name of [...CHAT_WRITES, 'ask', ...BRIEFS]) expect(ask, `pages_reader/${name}`).not.toContain(name);
+    // pages_reader — trim to common reads + plan reads + describe_entity_type;
+    // 2.2.18 (M12 `ecawzsbr`, M02 `6exnmup9`): no plan write — the row's `self` is `*:read`.
+    for (const name of [...PLAN_READS, 'describe_entity_type']) expect(ask, `pages_reader/${name}`).toContain(name);
+    for (const name of [...CHAT_WRITES, 'create_plan', 'update_plan', 'ask', ...BRIEFS]) {
+      expect(ask, `pages_reader/${name}`).not.toContain(name);
+    }
+
+    // No profile of the channel exposes `runTransagent` (rendered in `internal` only).
+    for (const names of [chat, ask, patch]) expect(names).not.toContain('runTransagent');
 
     // 2.1.121 — no brief tool on any profile: the threadless brief mount is gone.
     for (const name of BRIEFS) expect(chat, `chat/${name}`).not.toContain(name);
@@ -928,7 +952,7 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
     expect(() => composeExternalSurface(stubDeps({ profile: 'review' as never }))).toThrow(/no rendering in the mcp channel/);
   });
 
-  it('[section:ecawzsbr] [section:6exnmup9] 3.6-12: the pages_reader listing is exactly the catalog entries whose mcp-channel cell is read, plus every plan tool (plans:write), describe_entity_type and the plugin tools whose action is read', () => {
+  it('[section:ecawzsbr] [section:6exnmup9] [ac:ac-profil-pages-reader-w-kanale-mcp-wyst] 3.6-12: the pages_reader listing is exactly the catalog entries whose mcp-channel cell is read (plan reads included, plan writes not), describe_entity_type and the plugin tools whose action is read', () => {
     const listed = namesFor('pages_reader');
     // The operation records as the `mcp` channel counts them — the catalog's cells.
     const cells = mcpChannelOperationCells();
@@ -948,12 +972,13 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
     }
     expect(pluginTools.size).toBeGreaterThan(0);
 
-    // The row's cells, read by the profile: `self` = `*:read` + `plans:write`.
+    // The row's cells, read by the profile without turn modifiers: `self` = `*:read` (2.2.18).
+    expect(CONTEXT_TYPE_REGISTRY.pages_reader.cells.self).toEqual(['*:read']);
     const admitted = (tool: string): boolean => {
       if (pluginTools.has(tool)) return ENVELOPE_CLASSES[tool] === 'read';
       const cell = cellOf(tool);
       if (!cell) return false;
-      return cell.dzialanie === 'read' || (cell.przedmiot === 'plans' && cell.dzialanie === 'write');
+      return cell.dzialanie === 'read';
     };
 
     // Candidates: everything any profile of the table lists, plus every tool the
@@ -967,17 +992,24 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
       }
     }
 
-    // Exactly: nothing outside the read cells and plans:write, nothing of them missing.
+    // Exactly: nothing outside the read cells, nothing of them missing.
     expect(listed).toEqual([...candidates].filter(admitted).sort());
 
-    // Every plan tool the catalog renders in the `mcp` channel is listed, in full —
-    // its writes (plans:write) included.
+    // Every plan READ the catalog renders in the `mcp` channel is listed; no plan
+    // write is — `create_plan` and `update_plan` included.
     const planTools = CATALOG.list().flatMap((op) =>
       (op.renderings?.mcp ?? []).filter((r) => r.startsWith('plan-tools.')).map((r) => r.slice('plan-tools.'.length)),
     );
     expect(planTools.length).toBeGreaterThan(0);
-    for (const tool of planTools) expect(listed, `plan tool ${tool}`).toContain(tool);
-    expect(planTools.some((tool) => cellOf(tool)?.dzialanie === 'write')).toBe(true);
+    for (const tool of planTools) {
+      if (cellOf(tool)?.dzialanie === 'read') expect(listed, `plan read ${tool}`).toContain(tool);
+      else expect(listed, `plan write ${tool}`).not.toContain(tool);
+    }
+    expect(planTools.some((tool) => cellOf(tool)?.dzialanie === 'read')).toBe(true);
+    expect(listed).not.toContain('create_plan');
+    expect(listed).not.toContain('update_plan');
+    // The channel exposes no `runTransagent` (it is rendered in `internal` only).
+    expect(listed).not.toContain('runTransagent');
 
     // describe_entity_type (entities:read of `describe_types`) and the declared plugin reads.
     expect(listed).toContain('describe_entity_type');
@@ -986,12 +1018,12 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
       else expect(listed, tool).not.toContain(tool);
     }
 
-    // No listed host tool carries a write or dispatch cell other than plans:write.
+    // No listed host tool carries a write or dispatch cell.
     for (const tool of listed) {
       if (pluginTools.has(tool)) continue;
       const cell = cellOf(tool);
       expect(cell, tool).toBeDefined();
-      expect(cell!.dzialanie === 'read' || (cell!.przedmiot === 'plans' && cell!.dzialanie === 'write'), tool).toBe(true);
+      expect(cell!.dzialanie, tool).toBe('read');
     }
   });
 

@@ -16,7 +16,7 @@
  * the server process and carries no semantics of its own: it does not map calls
  * onto REST routes, does not know which operations exist, and never touches a
  * database. Every question about scope is answered on the other end by the
- * connection's context profile.
+ * cells of the value row the connection names (M44).
  *
  * It exists ONLY for clients that cannot speak HTTP. The server renders the
  * ready-to-copy entry for it (and for the native HTTP entries) on demand — see

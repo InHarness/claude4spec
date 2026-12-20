@@ -15,7 +15,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitService, projectlessGit, setWorkspaceGitServices, type GitCommitPathsOptions } from './git.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
-import type { WsGateway } from '../ws/gateway.js';
+import { roomsGateway } from '../ws/testing.js';
 
 const pexec = promisify(execFile);
 
@@ -106,7 +106,7 @@ describe('commitWorkspaceComposition(root, opts) (M28 j679fh8k)', () => {
   });
 
   it('nothing changed in the paths → nothing-to-commit, gitPush: null, no event', async () => {
-    const svc = new GitService(path.join(dir, 'a'), [path.join(dir, 'a', 'pages')], () => false, new ProjectWsEmitter({ broadcast } as unknown as WsGateway, 'proj-a'));
+    const svc = new GitService(path.join(dir, 'a'), [path.join(dir, 'a', 'pages')], () => false, new ProjectWsEmitter(roomsGateway({ broadcast }), 'proj-a'));
     setWorkspaceGitServices(() => [svc]);
 
     expect(await projectlessGit.commitWorkspaceComposition(dir, opts)).toEqual({
@@ -186,7 +186,7 @@ describe('commitWorkspaceComposition(root, opts) (M28 j679fh8k)', () => {
   });
 
   it('after committed: git:status-changed { headChanged: false } once to the room of every project of the repository, none to another repository', async () => {
-    const gateway = { broadcast } as unknown as WsGateway;
+    const gateway = roomsGateway({ broadcast });
     const foreign = path.join(tmp, 'foreign');
     fs.mkdirSync(foreign);
     await git(['init', '-b', 'main'], foreign);
@@ -206,7 +206,7 @@ describe('commitWorkspaceComposition(root, opts) (M28 j679fh8k)', () => {
 
   it('the event goes out after committed whatever the push result (no-upstream)', async () => {
     await git(['branch', '--unset-upstream'], dir);
-    const a = new GitService(dir, [dir], () => false, new ProjectWsEmitter({ broadcast } as unknown as WsGateway, 'proj-a'));
+    const a = new GitService(dir, [dir], () => false, new ProjectWsEmitter(roomsGateway({ broadcast }), 'proj-a'));
     setWorkspaceGitServices(() => [a]);
     write(dir, 'workspace.json', '{"projects":["spec"]}\n');
 

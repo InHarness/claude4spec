@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FETCH_FRESHNESS_MS, GitService } from './git.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
-import type { WsGateway } from '../ws/gateway.js';
+import { roomsGateway } from '../ws/testing.js';
 
 /**
  * 2.1.158 (M28 `bd8ffw6w`, `qq85qs6g`, `ux3u0yhz`, `awf7h6j1`, `e5l1zqxa`) —
@@ -168,7 +168,7 @@ describe('GitService — repoRoot operations and the non-blocking fetch (2.1.158
 
     beforeEach(() => {
       broadcast = vi.fn();
-      const gateway = { broadcast } as unknown as WsGateway;
+      const gateway = roomsGateway({ broadcast });
       turnB = false;
       const bDir = path.join(dir, 'b');
       a = new GitService(dir, [dir], () => false, new ProjectWsEmitter(gateway, 'proj-a'));
@@ -243,7 +243,7 @@ describe('GitService — repoRoot operations and the non-blocking fetch (2.1.158
 
     it('[ac:ac-nieblokujace-pobranie-wraca-do-wolaja] returns at once, before the fetch ends; git:status-changed { headChanged: false } comes after fetched', async () => {
       const broadcast = vi.fn();
-      const svc = new GitService(dir, [dir], () => false, new ProjectWsEmitter({ broadcast } as unknown as WsGateway, 'proj-1'));
+      const svc = new GitService(dir, [dir], () => false, new ProjectWsEmitter(roomsGateway({ broadcast }), 'proj-1'));
       const target = svc as unknown as NetworkSpyTarget;
       const original = target.gitNetwork.bind(svc);
       let release!: () => void;

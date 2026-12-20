@@ -1,6 +1,6 @@
 {
   "$schema": "c4s-workflow/1",
-  "description": "Wdraża jeden patch w specyfikacji, weryfikuje zmianę w rundach poprawek, oznacza patch jako zastosowany i zostawia w raporcie rozstrzygnięcie.",
+  "description": "Applies one patch to the specification, verifies the change in fix rounds, marks the patch applied and leaves the resolution in the report.",
   "settings": { "verify": { "type": "boolean", "default": true }, "maxRounds": { "type": "integer", "default": 2, "minimum": 1, "maximum": 10 } },
   "inputs": { "patch": { "type": "artifact", "kind": "patches" } },
   "commitRepository": "spec",

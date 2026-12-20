@@ -270,15 +270,29 @@ describe('buildSystemPrompt — <workspace_projects> (0.1.58)', () => {
     expect(out).toContain('<peer id="legacy"/>');
   });
 
-  it('[ac:ac-prompt-tury-code-reader-poza-tura-pee] a codebase_chat turn outside a peer turn, with a peer, renders the block right behind the inventory', () => {
+  it('[ac:ac-prompt-tury-code-reader-poza-tura-pee] a codebase_chat turn with at least one peer (ask in the turn) renders the block right behind the inventory', () => {
+    // 2.2.18 (M48 `jul8h83f`): position five has no peer-turn condition — only `ask` in the turn and more than zero peers.
     const out = withC4s({ contextType: 'codebase_chat', workspaceProjects: PEERS, brief: null });
     expect(out).toContain('<workspace_projects workspace=');
     expect(out.indexOf('<workspace_projects')).toBeGreaterThan(out.indexOf('</tooling>'));
+    // Without peers the same turn renders no block.
+    expect(withC4s({ contextType: 'codebase_chat', workspaceProjects: [], brief: null })).not.toContain('<workspace_projects');
   });
 
-  it('[ac:ac-prompt-tury-peera-projektu-codebase-n] a codebase_chat peer turn (the gate cut c4s-tools) renders no block', () => {
-    const out = build({ contextType: 'codebase_chat', workspaceProjects: PEERS, brief: null, mcpInventory: [] });
+  it('[ac:ac-prompt-tury-peera-projektu-codebase-n] a code_reader consultation turn renders no <workspace_projects>', () => {
+    // 2.2.18 (M62 `9wwk2bto`): a consultation of a Codebase project runs in code_reader;
+    // the consultation-turn modifier cuts `consultations:dispatch`, so `ask` is not mounted,
+    // and the recipe has no position for the block anyway.
+    const out = build({
+      contextType: 'code_reader',
+      workspaceProjects: PEERS,
+      workspaceName: 'acme',
+      brief: null,
+      mcpInventory: inv(['code-tools', ['get_code_file']]),
+    });
     expect(out).not.toContain('<workspace_projects');
+    // Even if the inventory named ask, the recipe would not render it.
+    expect(withC4s({ contextType: 'code_reader', workspaceProjects: PEERS, brief: null })).not.toContain('<workspace_projects');
   });
 });
 
@@ -822,6 +836,43 @@ describe('subagentsFor (0.1.67)', () => {
     expect(withCap.tools).toEqual(without.tools);
     // A rig with no capability set gets no promise of a parameter its tools do not declare.
     expect(subagentsFor('chat', entityHost, true)[0]!.prompt).toBe(without.prompt);
+  });
+
+  /**
+   * 2.2.18 (M45 `45ftkn3d`, `vof0iiji`): `pages:read` OR `entities:read` toward
+   * others is enough; the rule names the half that declares `project`, the
+   * pointers carry the project read, and the allow-list never changes.
+   */
+  it('[section:45ftkn3d] spec-explore reads another project through the page reads or the entity reads alone, naming the half that declares `project`', () => {
+    const caps = new Set(['pages', 'entities']);
+    const without = subagentsFor('chat', entityHost, true, undefined, undefined, caps)[0]!;
+    const both = subagentsFor('chat', entityHost, true, undefined, undefined, caps, { pages: true, entities: true })[0]!;
+    const pagesOnly = subagentsFor('chat', entityHost, true, undefined, undefined, caps, { pages: true, entities: false })[0]!;
+    const entitiesOnly = subagentsFor('chat', entityHost, true, undefined, undefined, caps, { pages: false, entities: true })[0]!;
+    const none = subagentsFor('chat', entityHost, true, undefined, undefined, caps, { pages: false, entities: false })[0]!;
+
+    expect(both.prompt).toBe(subagentsFor('chat', entityHost, true, undefined, undefined, caps, true)[0]!.prompt);
+    expect(both.prompt).toContain('the read tools take an optional `project`');
+    expect(none.prompt).toBe(without.prompt);
+
+    for (const p of [pagesOnly, entitiesOnly]) {
+      expect(p.prompt).toContain('and, when the parent asks, of another project of this workspace');
+      expect(p.prompt).toContain("Every pointer you report from another project carries that project's `id`");
+      expect(p.tools).toEqual(without.tools);
+    }
+    expect(pagesOnly.prompt).toContain('the page reads (`list_pages`');
+    expect(pagesOnly.prompt).toContain('The entity reads take no `project` here');
+    expect(pagesOnly.prompt).toContain('`<id>: pages/foo.md#anchor`');
+    expect(pagesOnly.prompt).not.toContain('`<id>: <type>/<slug>`');
+    expect(entitiesOnly.prompt).toContain('the entity reads (`get_entities`');
+    expect(entitiesOnly.prompt).toContain('The page reads take no `project` here');
+    expect(entitiesOnly.prompt).toContain('`<id>: <type>/<slug>`');
+    expect(entitiesOnly.prompt).not.toContain('`<id>: pages/foo.md#anchor`');
+
+    // Without the capability `entities` the entity reads are not in the allow-list:
+    // a declared `project` on them is nothing spec-explore could use.
+    const noEntities = subagentsFor('chat', entityHost, true, undefined, undefined, new Set(['pages']), { pages: false, entities: true })[0]!;
+    expect(noEntities.prompt).not.toContain('another project of this workspace');
   });
 
   /* ── 0.2.54: the column's value is a per-turn UNION, not a constant ── */

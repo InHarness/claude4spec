@@ -359,8 +359,9 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     expect(JSON.parse(res.content[0]!.text)).toEqual({ threadId: 'c', summary: 's' });
 
     // 2.2.8 (M46 `exchr4q9`): `runTransagent` is in a turn whose row has the cell
-    // `threads:dispatch` — `chat` only; the delegated-thread and workflow
-    // sub-thread modifiers subtract it (the depth guard).
+    // `threads:dispatch` — `chat` only; the delegated-thread modifier subtracts it
+    // (the depth guard), the workflow sub-thread modifier only for a node with
+    // `enableTransagent: false` (2.2.18, M72 `0n2vkgtm`).
     registerCoreOperations();
     expect(CONTEXT_TYPE_REGISTRY.chat.cells.self).toContain('threads:dispatch');
     expect(PROFILES.code_reader.operationClasses.has('transagent')).toBe(false);
@@ -369,6 +370,13 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     expect(turnOperationPresent(CONTEXT_TYPE_REGISTRY.chat, { parentThreadId: null, delegatedBy: 'ws/p/t' }, 'spawn_child_turn')).toBe(false);
     expect(
       turnOperationPresent(CONTEXT_TYPE_REGISTRY.chat, { parentThreadId: 'parent_1', workflowStep: true }, 'spawn_child_turn'),
+    ).toBe(true);
+    expect(
+      turnOperationPresent(
+        CONTEXT_TYPE_REGISTRY.chat,
+        { parentThreadId: 'parent_1', workflowStep: true, workflowStepNoTransagent: true },
+        'spawn_child_turn',
+      ),
     ).toBe(false);
     for (const ct of ['patch', 'codebase_chat', 'pages_reader', 'code_reader', 'brief_implementation'] as const) {
       expect(turnOperationPresent(CONTEXT_TYPE_REGISTRY[ct], { parentThreadId: null }, 'spawn_child_turn'), ct).toBe(false);

@@ -110,7 +110,7 @@ describe('ProjectSwitcher — large workspace', () => {
     await openSwitcher();
 
     const list = host.querySelector<HTMLElement>('[data-testid="project-switcher-list"]')!;
-    const add = Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.includes('Add project'))!;
+    const add = Array.from(host.querySelectorAll('a')).find((b) => b.textContent?.includes('Add project'))!;
     expect(add).toBeTruthy();
     expect(list.contains(add)).toBe(false);
   });
@@ -146,7 +146,7 @@ describe('ProjectSwitcher — Add project to workspace (M31 `m31l5001` Sloty)', 
   it('[ac:m31-switcher-add-project-navigates-to-create-project] the switcher action "Add project to workspace" navigates from the project route to /create-project?type=<slug> of the current project type with a document reload', async () => {
     const events = await import('../ui/events.js');
     await openSwitcher();
-    const add = Array.from(host.querySelectorAll('button')).find(
+    const add = Array.from(host.querySelectorAll('a')).find(
       (b) => b.textContent?.trim() === 'Add project to workspace',
     );
     expect(add).toBeDefined();
@@ -158,6 +158,91 @@ describe('ProjectSwitcher — Add project to workspace (M31 `m31l5001` Sloty)', 
     expect(events.openModal).not.toHaveBeenCalled();
     // The popover closes behind the navigation.
     expect(host.querySelector('[role="listbox"]')).toBeNull();
+  });
+});
+
+describe('ProjectSwitcher — options and "Add project to workspace" are real links (L5 `tehej2wz`, M31 `m31l5001` Sloty, 2.2.18)', () => {
+  /**
+   * Dispatches `type` on `el` and reports whether a handler of the component
+   * took the event over. A document-level listener (after React's root
+   * listener) reads `defaultPrevented`, then cancels the default action so the
+   * test DOM does not follow the link.
+   */
+  async function fire(el: Element, type: string, init: MouseEventInit): Promise<{ defaultPrevented: boolean }> {
+    const seen = { defaultPrevented: true };
+    const after = (e: Event) => {
+      seen.defaultPrevented = e.defaultPrevented;
+      e.preventDefault();
+    };
+    document.addEventListener(type, after);
+    try {
+      await act(async () => {
+        el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, ...init }));
+      });
+    } finally {
+      document.removeEventListener(type, after);
+    }
+    return seen;
+  }
+
+  const option = (name: string) =>
+    Array.from(host.querySelectorAll<HTMLElement>('[role="option"]')).find((o) => o.textContent === name)!;
+  const addAction = () =>
+    Array.from(host.querySelectorAll<HTMLElement>('a')).find((a) => a.textContent?.trim() === 'Add project to workspace')!;
+
+  it('[ac:ac-cmd-ctrl-klik-pozycji-listy-przelaczn] Cmd/Ctrl+click on an option is left to the browser (new tab) and links /p/<id>/', async () => {
+    await openSwitcher();
+    const other = option('Project 3');
+    expect(other.getAttribute('href')).toBe('/p/p-3/');
+    for (const mod of [{ metaKey: true }, { ctrlKey: true }]) {
+      const res = await fire(other, 'click', { button: 0, ...mod });
+      expect(res.defaultPrevented).toBe(false);
+    }
+    expect(nav.hrefs).toEqual([]);
+    // The popover stays open; a plain click still reloads the document on the project route.
+    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+    const plain = await fire(option('Project 3'), 'click', { button: 0 });
+    expect(plain.defaultPrevented).toBe(true);
+    expect(nav.hrefs).toEqual(['/p/p-3/']);
+  });
+
+  it('[ac:ac-klik-srodkowym-przyciskiem-w-pozycje] a middle-button click on an option is not taken over', async () => {
+    await openSwitcher();
+    const other = option('Project 7');
+    expect(other.getAttribute('href')).toBe('/p/p-7/');
+    const aux = await fire(other, 'auxclick', { button: 1 });
+    expect(aux.defaultPrevented).toBe(false);
+    const click = await fire(other, 'click', { button: 1 });
+    expect(click.defaultPrevented).toBe(false);
+    expect(nav.hrefs).toEqual([]);
+  });
+
+  it('[ac:ac-menu-kontekstowe-przegladarki-na-pozy] an option is an <a href> to the project route and its context menu is not taken over', async () => {
+    await openSwitcher();
+    const options = Array.from(host.querySelectorAll<HTMLElement>('[role="option"]'));
+    expect(options).toHaveLength(30);
+    for (const o of options) {
+      expect(o.tagName).toBe('A');
+      expect(o.getAttribute('href')).toMatch(/^\/p\/p-\d+\/$/);
+    }
+    const menu = await fire(option('Project 12'), 'contextmenu', { button: 2 });
+    expect(menu.defaultPrevented).toBe(false);
+    expect(nav.hrefs).toEqual([]);
+  });
+
+  it('[ac:ac-cmd-ctrl-klik-akcji-add-project-to-wo] "Add project to workspace" links /create-project?type=<slug> and Cmd/Ctrl+click is not taken over', async () => {
+    await openSwitcher();
+    const add = addAction();
+    expect(add.tagName).toBe('A');
+    expect(add.getAttribute('href')).toBe('/create-project?type=spec');
+    for (const mod of [{ metaKey: true }, { ctrlKey: true }]) {
+      const res = await fire(addAction(), 'click', { button: 0, ...mod });
+      expect(res.defaultPrevented).toBe(false);
+    }
+    const aux = await fire(addAction(), 'auxclick', { button: 1 });
+    expect(aux.defaultPrevented).toBe(false);
+    expect(nav.hrefs).toEqual([]);
+    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
   });
 });
 

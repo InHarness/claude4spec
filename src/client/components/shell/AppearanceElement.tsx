@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { useTheme, type Theme } from '../../state/tweaks.js';
+import { readNotificationsPref, writeNotificationsPref } from '../../lib/thread-notifications.js';
 import { EFFECT, type SettingsContribution } from '../settings/registry.js';
 
 const OPTIONS: Array<{ value: Theme; label: string; Icon: typeof Sun; description: string }> = [
@@ -23,6 +25,7 @@ export const APPEARANCE_SETTINGS: SettingsContribution = {
   ],
   elements: [
     { id: 'theme', card: 'appearance', weight: 10, kind: 'custom', owner: 'app-shell', component: AppearanceElement },
+    { id: 'notifications', card: 'appearance', weight: 20, kind: 'custom', owner: 'app-shell', component: NotificationsElement },
   ],
 };
 
@@ -67,6 +70,96 @@ function AppearanceElement() {
       </div>
       <span className="block mt-2 text-[11px]" style={{ color: 'var(--c-subtle)' }}>
         Currently rendering {effectiveTheme}. {EFFECT.immediate}
+      </span>
+    </>
+  );
+}
+
+type NotificationAvailability = 'available' | 'blocked' | 'insecure';
+
+/**
+ * M50 `40q8acam` — no secure context (or no Notification API) is the
+ * unavailable state and wins over a blocked permission.
+ */
+function notificationAvailability(): NotificationAvailability {
+  if (typeof window === 'undefined' || !window.isSecureContext || typeof Notification === 'undefined') {
+    return 'insecure';
+  }
+  return Notification.permission === 'denied' ? 'blocked' : 'available';
+}
+
+function notificationsOn(): boolean {
+  return (
+    readNotificationsPref() && typeof Notification !== 'undefined' && Notification.permission === 'granted'
+  );
+}
+
+/**
+ * M50 `40q8acam` — Notifications in `#appearance`: a switch, off by default (no
+ * key). Stored outside the file in `c4s:settings:notifications` (`{v:1, data}`,
+ * no store field), read by `notifyThreadAttention` at each event. Turning it on
+ * asks the browser for permission and stores `true` only when granted; turning
+ * it off stores `false` at once. The element takes no part in the card's
+ * common save and calls no route.
+ */
+function NotificationsElement() {
+  const [on, setOn] = useState<boolean>(notificationsOn);
+  const [availability, setAvailability] = useState<NotificationAvailability>(notificationAvailability);
+  const [asking, setAsking] = useState(false);
+  const disabled = availability !== 'available' || asking;
+
+  const toggle = async (next: boolean) => {
+    if (!next) {
+      writeNotificationsPref(false);
+      setOn(false);
+      return;
+    }
+    if (typeof Notification === 'undefined') return;
+    setAsking(true);
+    let permission: NotificationPermission | null = null;
+    try {
+      // Turning it on always asks the browser; only a granted permission stores `true`.
+      permission = await Notification.requestPermission();
+      if (permission === 'granted') {
+        writeNotificationsPref(true);
+        setOn(true);
+      } else {
+        setOn(false);
+      }
+    } catch {
+      setOn(false);
+    } finally {
+      setAsking(false);
+      // A refusal in the prompt leaves the element blocked in the browser.
+      setAvailability(permission === 'denied' ? 'blocked' : notificationAvailability());
+    }
+  };
+
+  return (
+    <>
+      <label className="flex items-center gap-2 text-[13px]" style={{ color: 'var(--c-ink)' }}>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label="Notifications"
+          checked={on && availability === 'available'}
+          disabled={disabled}
+          onChange={(e) => void toggle(e.target.checked)}
+        />
+        <span className="font-medium">Notifications</span>
+        {availability === 'blocked' && (
+          <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }}>
+            Notifications are blocked in your browser settings.
+          </span>
+        )}
+        {availability === 'insecure' && (
+          <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }}>
+            Notifications need HTTPS or localhost.
+          </span>
+        )}
+      </label>
+      <span className="block mt-2 text-[11px]" style={{ color: 'var(--c-subtle)' }}>
+        System notifications when a conversation needs your attention. {EFFECT.immediate}
       </span>
     </>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { ChevronsUpDown, Check, Plus } from 'lucide-react';
 import { PROJECT_ID, PROJECT_TYPE } from '../lib/api-core.js';
 
@@ -7,6 +7,11 @@ import { useWorkspace } from '../hooks/useWorkspace.js';
 import { navigateDocument } from '../lib/document-nav.js';
 import { compareProjectNames } from '../../shared/project-order.js';
 import type { WorkspaceProject } from '../lib/workspace.js';
+
+/** A primary-button click with no modifier — the only click the switcher takes over. */
+function isPlainClick(e: ReactMouseEvent): boolean {
+  return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+}
 
 /**
  * M31: workspace project switcher — the `Nagłówek` slot entry of the PROJECT
@@ -32,6 +37,13 @@ import type { WorkspaceProject } from '../lib/workspace.js';
  * 2.1.158 (M31 `m31l5001` Sloty): the entry shows neither the current
  * project's directory nor an action opening it in the file manager; `cwdPath`
  * only feeds the name fallback when the config carries no name.
+ *
+ * 2.2.18 (L5 `tehej2wz`, M31 `m31l5001` Sloty): an option and "Add project to
+ * workspace" are real links (`<a href>`), not buttons with a navigating
+ * onClick. A plain left click keeps the document reload (`preventDefault` +
+ * {@link navigateDocument}); a click with Cmd/Ctrl/Shift/Alt or another button
+ * than the primary one is left to the browser — new tab, new window, context
+ * menu with the link actions.
  */
 export function ProjectSwitcher({
   projectName,
@@ -82,19 +94,22 @@ export function ProjectSwitcher({
   const renderOption = (p: WorkspaceProject) => {
     const current = p.id === PROJECT_ID;
     return (
-      <button
+      <a
         key={p.id}
-        type="button"
+        href={`/p/${p.id}/`}
         role="option"
         aria-selected={current}
         title={p.name}
-        onClick={() => {
+        onClick={(e) => {
+          // Cmd/Ctrl/Shift-click and non-primary buttons stay with the browser.
+          if (!isPlainClick(e)) return;
+          e.preventDefault();
           if (current) {
             setOpen(false);
             return;
           }
           // Full reload — module-load constants must re-initialize.
-          window.location.href = `/p/${p.id}/`;
+          navigateDocument(`/p/${p.id}/`);
         }}
         className="w-full flex items-center gap-2 px-3 py-1.5 text-left"
         style={{
@@ -104,12 +119,13 @@ export function ProjectSwitcher({
       >
         <span className="flex-1 min-w-0 block text-[12.5px] font-medium truncate">{p.name}</span>
         {current ? <Check size={12} style={{ color: 'var(--c-accent)', flexShrink: 0 }} /> : null}
-      </button>
+      </a>
     );
   };
 
   const displayName = projectName ?? (cwdPath.split('/').filter(Boolean).pop() ?? cwdPath);
   const toggle = () => setOpen((v) => !v);
+  const addProjectHref = `/create-project?type=${encodeURIComponent(PROJECT_TYPE)}`;
 
   return (
     <div ref={rootRef} className="relative flex-1 min-w-0">
@@ -175,20 +191,23 @@ export function ProjectSwitcher({
             ) : null}
           </div>
           <div className="shrink-0 my-1" style={{ borderTop: '1px solid var(--c-hair)' }} />
-          <button
-            type="button"
-            onClick={() => {
+          <a
+            href={addProjectHref}
+            onClick={(e) => {
+              // Cmd/Ctrl/Shift-click and non-primary buttons stay with the browser.
+              if (!isPlainClick(e)) return;
+              e.preventDefault();
               setOpen(false);
               // Workspace route, outside the project prefix — a document reload,
               // with the current project's type preselected.
-              navigateDocument(`/create-project?type=${encodeURIComponent(PROJECT_TYPE)}`);
+              navigateDocument(addProjectHref);
             }}
             className="shrink-0 w-full flex items-center gap-2 px-3 py-1.5 text-left text-[12.5px]"
             style={{ color: 'var(--c-muted)' }}
           >
             <Plus size={12} style={{ flexShrink: 0 }} />
             Add project to workspace
-          </button>
+          </a>
         </div>
       ) : null}
 

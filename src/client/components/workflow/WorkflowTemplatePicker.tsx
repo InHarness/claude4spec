@@ -1,24 +1,40 @@
 /**
  * 2.1.129 — M69 (Project Type: Workflow), UI (L5): the contribution to the
  * `empty` state of ui-view `workflow-graph` — the choice between a copy of a
- * template from the engine's template catalog and the empty description.
+ * template from the engine's template catalog and a start without a template.
  *
- * One card per template of `GET /api/workflow-templates` (its slug as the
- * title, its description, its input kind), then the card `Empty workflow`.
- * A click calls `POST /api/workflow-templates/import`; until the answer every
- * card is inactive and the clicked one shows a loading indicator. A refusal
- * puts its `message` above the list and the cards are active again. After a
+ * The cards are templates only, one per row of `GET /api/workflow-templates`
+ * (2.2.18): the card's title is the template's `name` (its catalog entry's
+ * display name, not its slug), its body the `description`, its line
+ * `Runs on <inputKind>`. A template the catalog rejected at process start
+ * (no name, an empty description, a repeated name or slug) is not in the
+ * list, so it has no card. Under the cards, outside them and not as a card,
+ * the link `Start without a template` (2.2.18). A click on a
+ * card calls `POST /api/workflow-templates/import` with the template's slug,
+ * a click on the link with `template: "empty"`; until the answer every card
+ * and the link are inactive and the clicked element shows a loading
+ * indicator. A refusal puts its `message` above the cards and the cards and
+ * the link are active again. After a
  * successful import the description query is invalidated, so the `empty`
  * state gives way to the imported graph without a page reload (a `file:changed`
  * of the root of kind `workflow` does the same).
  *
- * States: list loading — skeleton cards; an empty catalog — only the card
- * `Empty workflow`.
+ * Above the cards (2.2.18), the UI Kit `SegmentedControlTabs` pills: `All`
+ * and one per `inputKind` of the list, in the order of its first occurrence,
+ * labelled with the key capitalised (`Plans`, `Briefs`, `Patches`). `All` is
+ * selected by default; the choice lives in component state, not in the URL,
+ * and narrows the cards to the templates of that `inputKind`. The link
+ * `Start without a template` stands outside the pills and stays under any
+ * filter.
+ *
+ * States: list loading — skeleton cards; an empty catalog — the pill `All`
+ * alone, no cards, only the link `Start without a template`.
  */
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { ApiError } from '../../lib/api-core.js';
+import { SegmentedControlTabs } from '../../host-ui-kit/detail/SegmentedControlTabs.js';
 import { WORKFLOW_DESCRIPTION_QUERY_KEY } from '../../lib/workflow-description-api.js';
 import {
   EMPTY_WORKFLOW_TEMPLATE,
@@ -44,10 +60,26 @@ export function inputKindLabel(inputKind: string): string {
   return `Runs on ${inputKind}`;
 }
 
+/** The pill id of `All` — no `inputKind` is filtered. */
+export const ALL_INPUT_KINDS = 'all';
+
+/** `plans` → `Plans`: the pill label of an input kind, the key capitalised. */
+export function inputKindPillLabel(inputKind: string): string {
+  return inputKind.charAt(0).toUpperCase() + inputKind.slice(1);
+}
+
+/** The pills: `All`, then each `inputKind` of the list in the order of its first occurrence. */
+export function inputKindPills(templates: readonly WorkflowTemplateRow[]): { id: string; label: string }[] {
+  const kinds: string[] = [];
+  for (const t of templates) if (!kinds.includes(t.inputKind)) kinds.push(t.inputKind);
+  return [{ id: ALL_INPUT_KINDS, label: 'All' }, ...kinds.map((k) => ({ id: k, label: inputKindPillLabel(k) }))];
+}
+
 export function WorkflowTemplatePicker() {
   const queryClient = useQueryClient();
   const templates = useWorkflowTemplates();
   const [pending, setPending] = useState<string | null>(null);
+  const [inputKind, setInputKind] = useState<string>(ALL_INPUT_KINDS);
   const importTemplate = useMutation({
     mutationFn: (template: string) => workflowTemplatesApi.import(template),
     onMutate: (template) => setPending(template),
@@ -58,6 +90,10 @@ export function WorkflowTemplatePicker() {
   const busy = pending !== null;
   const error = importTemplate.error;
   const errorMessage = error ? (error instanceof ApiError ? error.message : String(error)) : null;
+  const rows = templates.data ?? [];
+  const pills = inputKindPills(rows);
+  const activePill = pills.some((p) => p.id === inputKind) ? inputKind : ALL_INPUT_KINDS;
+  const shown = activePill === ALL_INPUT_KINDS ? rows : rows.filter((t) => t.inputKind === activePill);
 
   return (
     <section data-testid="workflow-template-picker" aria-label="Start your workflow" className="flex flex-col gap-4 max-w-[720px]">
@@ -66,7 +102,7 @@ export function WorkflowTemplatePicker() {
           Start your workflow
         </h2>
         <p className="text-[13px]" style={{ color: 'var(--c-subtle)' }}>
-          Pick a template to copy into this project, or start from an empty description and ask the agent to build it.
+          Last step of setting up this project: pick a template to copy into it, or start without one and ask the agent to build the workflow.
         </p>
       </div>
       {errorMessage && !busy && (
@@ -79,6 +115,9 @@ export function WorkflowTemplatePicker() {
           {errorMessage}
         </div>
       )}
+      <div data-testid="workflow-template-pills">
+        <SegmentedControlTabs tabs={pills} active={activePill} onChange={setInputKind} />
+      </div>
       <ul className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))' }}>
         {templates.isPending ? (
           [0, 1].map((i) => (
@@ -91,11 +130,11 @@ export function WorkflowTemplatePicker() {
             />
           ))
         ) : (
-          (templates.data ?? []).map((t) => (
+          shown.map((t) => (
             <TemplateCard
               key={t.template}
               template={t.template}
-              title={t.template}
+              title={t.name}
               description={t.description}
               detail={inputKindLabel(t.inputKind)}
               disabled={busy}
@@ -104,15 +143,27 @@ export function WorkflowTemplatePicker() {
             />
           ))
         )}
-        <TemplateCard
-          template={EMPTY_WORKFLOW_TEMPLATE}
-          title="Empty workflow"
-          description="An empty description. The graph will list what is missing until the agent adds the first steps."
-          disabled={busy}
-          loading={pending === EMPTY_WORKFLOW_TEMPLATE}
-          onPick={() => importTemplate.mutate(EMPTY_WORKFLOW_TEMPLATE)}
-        />
       </ul>
+      <div>
+        <button
+          type="button"
+          data-testid="workflow-start-without-template"
+          data-loading={pending === EMPTY_WORKFLOW_TEMPLATE ? 'true' : undefined}
+          disabled={busy}
+          aria-busy={pending === EMPTY_WORKFLOW_TEMPLATE || undefined}
+          onClick={() => importTemplate.mutate(EMPTY_WORKFLOW_TEMPLATE)}
+          className="inline-flex items-center gap-2 text-[13px] underline underline-offset-2 bg-transparent border-0 p-0 cursor-pointer disabled:cursor-not-allowed"
+          style={{
+            color: 'var(--c-accent)',
+            opacity: busy && pending !== EMPTY_WORKFLOW_TEMPLATE ? 0.6 : 1,
+          }}
+        >
+          Start without a template
+          {pending === EMPTY_WORKFLOW_TEMPLATE && (
+            <Loader2 size={13} className="animate-spin" aria-label="Importing" style={{ color: 'var(--c-subtle)' }} />
+          )}
+        </button>
+      </div>
       <p className="text-[12px]" style={{ color: 'var(--c-muted)' }}>
         Other projects run this workflow only after you release this project.
       </p>
@@ -148,7 +199,7 @@ function TemplateCard({ template, title, description, detail, disabled, loading,
         }}
       >
         <span className="flex items-center gap-2">
-          <span className="text-[13px] font-medium" style={{ color: 'var(--c-ink)' }}>
+          <span data-testid="workflow-template-title" className="text-[13px] font-medium" style={{ color: 'var(--c-ink)' }}>
             {title}
           </span>
           {loading && <Loader2 size={13} className="animate-spin" aria-label="Importing" style={{ color: 'var(--c-subtle)' }} />}

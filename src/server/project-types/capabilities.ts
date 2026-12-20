@@ -398,6 +398,10 @@ export class CapabilityRegistry {
    */
   assertRequirement(declaration: string, requires: readonly string[]): void {
     for (const r of requires) {
+      // A cell (`subject:action`, wildcards included) is never a requirement item.
+      if (r.includes(':')) {
+        throw new ProjectTypeRegistryError(declaration, `requires "${r}", a cell — a requirement names only subjects and switches`);
+      }
       const item = this.get(r);
       if (!item) {
         throw new ProjectTypeRegistryError(declaration, `requires "${r}", which is neither a declared subject nor a switch`);

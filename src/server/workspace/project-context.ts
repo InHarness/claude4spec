@@ -44,6 +44,7 @@ import { TagsService } from '../services/tags.js';
 import { VersionService } from '../services/versions.js';
 import { ReferencesService } from '../services/references.js';
 import { ChatService } from '../services/chat.js';
+import { ThreadAttention } from '../services/thread-attention.js';
 import { WorkspaceAgentCredentialStore } from '../services/workspace-agent-credential.js';
 import { adoptProjectAgentCredential } from '../services/agent-credential-adoption.js';
 import { SectionsService } from '../services/sections.js';
@@ -1060,6 +1061,19 @@ async function buildInner(
   // M05 (`h0bp59vl`), M49 (`7xmafzkd`): `thread:changed` of a top-level thread
   // (created / updated / deleted) goes to this project's room.
   chatService.setThreadAnnouncer((threadId, change) => ws.broadcast({ kind: 'thread:changed', threadId, change }));
+  // M05 (`zyaxeyh8`), M49 (`7xmafzkd`): the attention rule — a grace timer per
+  // settled top-level thread, kept in this context's memory, then one
+  // `thread:attention` (scope `każdy pokój`) for a thread standing on a person.
+  const threadAttention = new ThreadAttention({
+    db: db.handle,
+    projectId,
+    projectName: () => readPeerConfigSummary(cwd).name ?? projectId,
+    isThreadLive: (threadId) => activeAdapters.has(threadId),
+    isThreadAwaitingInput,
+    emit: (event) => ws.broadcast(event),
+  });
+  chatService.setSettleScheduler((threadId) => threadAttention.schedule(threadId));
+  cleanup.push(() => threadAttention.dispose());
   // Orphan cleanup: rowsy chat_message.status='streaming' pozostale po crashu poprzedniego
   // procesu (SIGKILL/OOM) — brak aktywnego adaptera po starcie, flipujemy wszystkie na 'complete'.
   chatService.finalizeAllStreamingRows();
@@ -3498,6 +3512,9 @@ async function buildInner(
        * disposed around, which is where this code stood before.
        */
       await abortAllTurns(activeAdapters, pendingInputs);
+      // M05 (`zyaxeyh8`): the release of the context drops every pending grace
+      // period — after the turns unwound, whose settles may have scheduled one.
+      threadAttention.dispose();
       // 2.1.60: an entity rebuild in flight (a manual projection rebuild) ends
       // between its slices without committing through the handle closed below.
       entityIndexer.dispose();

@@ -70,6 +70,10 @@ export interface SpecOperationRecord {
   reguly: Array<{ id: string; wykluczenie?: string }>;
   kodyBledow: string[];
   narzedzia: Partial<Record<'internal' | 'mcp', string[]>>;
+  /** The record's `podsumowanie`, where a test pins it (verbatim). */
+  podsumowanie?: string;
+  /** The record's `zachowanie`, where a test pins it (verbatim). */
+  zachowanie?: string;
 }
 
 /** `project → pages:read` — the project-addressed page reads (brief §4.2). */
@@ -162,7 +166,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     mcp: 'direct',
     rest: 'direct',
     powody: {},
-    efekty: ['plik', 'db'],
+    efekty: ['db'],
     idempotencja: 'nie',
     opisTresci: 'n/d',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'explicit-addressing' }],
@@ -916,8 +920,8 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     internal: 'direct',
     cli: 'n/a',
     mcp: 'direct',
-    rest: 'n/a',
-    powody: { cli: "Komendy nie zaprojektowano; `c4s list-workspaces` czyta rejestr workspace'ów, a nie listę projektów serwera.", rest: 'odłożone do fazy 2 — trasy tej operacji jeszcze nie zbudowano' },
+    rest: 'direct',
+    powody: { cli: "Komendy nie zaprojektowano; `c4s list-workspaces` czyta rejestr workspace'ów, a nie listę projektów serwera." },
     efekty: ['brak'],
     idempotencja: 'tak',
     opisTresci: 'n/d',
@@ -1836,8 +1840,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       'WORKFLOW_SETTING_INVALID',
       'WORKFLOW_RUN_UNSUPPORTED',
       'WORKFLOW_INPUT_NOT_FOUND',
-      // 2.1.199 (M43 `j9aeyfam`): the record's last code — the `internal` channel refuses every call from a plan-mode turn.
-      'PLAN_MODE_DELEGATION_DENIED',
+      // 2.2.18 (M44 `sf7rtxwi`): the plan-mode modifier takes the tool off a plan-mode turn, so there is no plan-mode refusal.
     ],
     narzedzia: { internal: ['dispatch-tools-run-workflow'] },
   },
@@ -2050,6 +2053,10 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     ],
     kodyBledow: ['n/d'],
     narzedzia: { internal: ['workflow-tools-validate-result'] },
+    // 2.2.18 — the record's description: no pin takes the tool out of the turn, so no refusal state.
+    podsumowanie: 'Sprawdza szkic wyniku węzła wobec schematu, którego użyje oddanie wyniku, bez oddawania go.',
+    zachowanie:
+      'Schemat bierze z przypięcia instancji węzła, ten sam co oddanie wyniku, i zwraca wszystkie problemy naraz; pusta lista znaczy, że oddanie wyniku go przyjmie. Szkic niezgodny ze schematem jest wynikiem operacji, a nie odmową, a brak przypięcia zdejmuje narzędzie z tury, więc operacja nie ma stanu, w którym odmawia. Wywołanie nie kończy węzła i niczego nie zapisuje. Narzędzie silnika montuje przypięcie instancji węzła, poza komórkami wiersza (M66 <section_ref anchor="8icfbtzp"/>).',
   },
   // 2.1.89 (M62 `m62l3ops`)
   {
@@ -2695,6 +2702,10 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     reguly: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
     kodyBledow: ['n/d'],
     narzedzia: { internal: ['implementation-tools-get-dependencies'] },
+    // 2.2.18 — the record's description: no pin takes the tool out of the turn, so no refusal state.
+    podsumowanie: 'Podaje unity, od których zależy unit briefu przypięty do węzła, z ich statusem i commitem.',
+    zachowanie:
+      'Unit wskazuje przypięcie instancji węzła, a listę jego zależności — plik przebiegu; status i commit każdego unitu z tej listy operacja znajduje w historii gita po trailerach przebiegu i kroku (M65 <section_ref anchor="lkj9nvd6"/>). Bez przypięcia instancji unitu briefu operacja nie ma unitu, którego zależności mogłaby podać, więc wartości, które przepuszczają jej komórkę, a nie pracują na unicie briefu, wykluczają ją polem `except`. Operacja nie ma stanu, w którym odmawia: brak przypięcia zdejmuje narzędzie z tury, zamiast dawać odmowę. Operacja niczego nie zapisuje.',
   },
   // 2.2.8 (brief §4.3; M68 `vojvlrvo`) — the command set granted by the mount point.
   {
@@ -2718,6 +2729,10 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     reguly: [{ id: 'error-code-once' }, { id: 'reachable-error-code' }, { id: 'error-navigation' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
     kodyBledow: ['n/d'],
     narzedzia: { internal: ['implementation-tools-list-commands'] },
+    // 2.2.18 — the record's description: no granted set takes the tool out of the turn, so no refusal state.
+    podsumowanie: 'Wylicza komendy projektu z zestawu, który miejsce montowania przyznało narzędziom komend.',
+    zachowanie:
+      'Operacja działa na zestawie komend przyznanym przez miejsce montowania i nie czyta pliku konfiguracyjnego (M68 <section_ref anchor="vojvlrvo"/>). Pusty zestaw daje pustą listę, nie odmowę, a brak przyznanego zestawu zdejmuje narzędzie z tury, więc operacja nie ma stanu, w którym odmawia. Operacja niczego nie zapisuje.',
   },
   // 2.2.8 (brief §4.3; M68 `vojvlrvo`, `0gigzc06`) — one command of the granted set.
   {

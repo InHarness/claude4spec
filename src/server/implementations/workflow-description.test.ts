@@ -64,6 +64,7 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
     );
     expect(contextTypes).toEqual({
       planner: 'code_reader',
+      wavePlanner: 'code_reader',
       builder: 'brief_implementation',
       fixer: 'brief_implementation',
       verifier: 'code_reader',
@@ -135,9 +136,38 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
     expect(prompt).toContain('Każda uwaga zaczyna się od `[r{{loop.round}}]`.');
   });
 
-  it('[section:bfkmw9v8] waves → units → portions are nested forEach over the planner\'s plan, the builder per portion', () => {
+  it('[section:atirhbai] the plan in two steps: the planner hands waves only, each wave opens with its wave planner and its commit', () => {
+    const planner = D.nodes.planner;
+    const waveItem = planner?.type === 'context-agent' ? (planner.result as { properties: { waves: { items: unknown } } }).properties.waves.items : null;
+    expect(waveItem).toEqual({
+      type: 'object',
+      required: ['id', 'title', 'goal', 'scope'],
+      properties: {
+        scope: {
+          type: 'object',
+          required: ['sections', 'criteria', 'entities'],
+          properties: { sections: { type: 'array' }, criteria: { type: 'array' }, entities: { type: 'array' } },
+        },
+      },
+    });
+    expect(waves.entry).toBe('wavePlanner');
+    expect(waves.nodes.wavePlanner).toMatchObject({ type: 'context-agent', contextType: 'code_reader' });
+    const wavePlanner = waves.nodes.wavePlanner;
+    expect(wavePlanner?.type === 'context-agent' ? wavePlanner.prompt : '').toContain('You plan wave `{{wave.id}}`');
+    expect(wavePlanner?.type === 'context-agent' ? (wavePlanner.result as { properties: { units: unknown } }).properties.units : null).toMatchObject({
+      type: 'array',
+      minItems: 1,
+      items: { required: ['id', 'title', 'goal', 'dependsOn', 'read', 'portions'], properties: { portions: { type: 'array', minItems: 1 } } },
+    });
+    expect(waves.nodes.wavePlanCommit).toEqual({ type: 'commit', subject: 'Wave plan {{wave.id}} ({{run.id}})' });
+    expect(edge(waves, 'wavePlanner', 'next')).toBe('wavePlanCommit');
+    expect(edge(waves, 'wavePlanCommit', 'next')).toBe('units');
+    expect(edge(waves, 'wavePlanCommit', 'empty')).toBe('units');
+  });
+
+  it('[section:bfkmw9v8] waves → units → portions are nested forEach over the two-step plan, the builder per portion', () => {
     expect(D.nodes.waves).toMatchObject({ type: 'forEach', items: 'nodes.planner.waves', as: 'wave' });
-    expect(waves.nodes.units).toMatchObject({ type: 'forEach', items: 'wave.units', as: 'unit' });
+    expect(waves.nodes.units).toMatchObject({ type: 'forEach', items: 'nodes.wavePlanner.units', as: 'unit' });
     expect(units.nodes.portions).toMatchObject({ type: 'forEach', items: 'unit.portions', as: 'portion' });
     expect(portions.entry).toBe('builder');
     expect(portions.nodes.builder?.type).toBe('context-agent');
@@ -169,8 +199,8 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
   it('[ac:ac-przy-implementation-gates-unit-przebi-2] the engine asks a gate with the question of its node, unit or wave', () => {
     // 2.1.129: the graph executor renders the `question` of the wait node itself (`renderTemplate`).
     const gate = (id: string) => describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === id)?.node;
-    expect(gate('unitGate')).toMatchObject({ type: 'wait', gate: true, question: 'Unit `{{unit.title}}` zacommitowany. Wdrażać dalej?' });
-    expect(gate('waveGate')).toMatchObject({ type: 'wait', gate: true, question: 'Fala `{{wave.title}}` zacommitowana. Wdrażać dalej?' });
+    expect(gate('unitGate')).toMatchObject({ type: 'wait', gate: true, question: 'Unit `{{unit.title}}` committed. Continue implementing?' });
+    expect(gate('waveGate')).toMatchObject({ type: 'wait', gate: true, question: 'Wave `{{wave.title}}` committed. Continue implementing?' });
   });
 
   it('[section:bfkmw9v8] the fix loop starts every pass at checks; a red check reruns through the fixer, not a wait', () => {
@@ -187,7 +217,7 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
   });
 
   it('[ac:ac-przejscie-fixera-przebiegu-brief-impl] [ac:ac-przejscie-fixera-przebiegu-brief-impl-2] [ac:ac-temat-commitu-unitu-przebiegu-brief-i] [section:yobq3eyb] a fixer pass ends in its own commit, subject starting with the unit title, before checks; an empty one goes straight to checks', () => {
-    expect(fixes.nodes.fixCommit).toEqual({ type: 'commit', subject: '{{unit.title}}: poprawki {{loop.round}}' });
+    expect(fixes.nodes.fixCommit).toEqual({ type: 'commit', subject: '{{unit.title}}: fixes {{loop.round}}' });
     expect(edge(fixes, 'fixCommit', 'next')).toBe('checks');
     expect(edge(fixes, 'fixCommit', 'empty')).toBe('checks');
   });

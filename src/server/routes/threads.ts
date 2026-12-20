@@ -18,24 +18,16 @@ import { refuseWorkflowThread } from './chat.js';
 import {
   PLAN_MODE_UNAVAILABLE,
   assertPlanModeAvailable,
-  CONTEXT_TYPE_REGISTRY,
   consultationRowOf,
   defaultRowOf,
   newThreadRowOf,
   opensNewThread,
-  rowSelfPasses,
   rowsOfRegistry,
 } from '../services/context-types/registry.js';
 import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
-import {
-  artifactsLeftByTurn,
-  finalizeAskAnswer,
-  plansLeftByTurn,
-  snapshotBriefs,
-  snapshotPlans,
-} from '../services/ask-answer.js';
+import { scrubProjectDir } from '../services/ask-answer.js';
 import { createHeadlessUserInputHandler, HEADLESS_TURN_PROMPT_NOTE } from './headless-user-input.js';
-import type { ChatContextType, ChatThreadDetail } from '../../shared/entities.js';
+import type { ChatThreadDetail } from '../../shared/entities.js';
 
 export function threadsRouter(deps: AgentTurnDeps): Router {
   const router = Router();
@@ -296,28 +288,14 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
           );
       }
 
-      // 2.1.9 (M11 `m11askrul`): a consultation turn reports the plan it left by
-      // its project-relative path and never leaks the project directory — see
-      // `ask-answer.ts`. The snapshot is taken before the turn starts writing.
-      // 2.1.88 (M05 `za3t91al`): "consultation turn" = a turn of a consultation
+      // 2.2.18 (M05 `za3t91al`, `qyfa6kyj`): the `answer` of a consultation turn
+      // gets one step only — the project directory scrubbed (`ask-answer.ts`).
+      // A consultation is a read-only question (M05 `e16mpnq3`): it leaves no
+      // artifact, so no `Plan:` / `Brief:` line is appended and no plans or
+      // briefs are snapshotted. "Consultation turn" = a turn of a consultation
       // THREAD (`chat_thread.consultation`), not of a value — the same value
       // opened by a user gets its answer unchanged.
       const isConsultation = chat.isConsultationThread(thread.id);
-      // 2.1.89 (M11 `6exnmup9`, MCP `c4s-tools-ask`): only a consultation whose
-      // value can plan (its `self` passes `plans:write`, 2.2.8) reports a plan. A value that
-      // cannot — `codebase_chat` (2.1.151), the consultation of a Codebase project — only
-      // answers: no plan line, whatever the plans directory holds.
-      const threadRow = CONTEXT_TYPE_REGISTRY[thread.contextType as ChatContextType];
-      const consultationPlans = isConsultation && !!threadRow && rowSelfPasses(threadRow, 'plans', 'write');
-      const plansBefore = isConsultation ? snapshotPlans(consultationPlans ? deps.planService : undefined) : undefined;
-      // 2.1.151 (M05 `zv1u4j7y`): the briefs directory is compared the same way — a
-      // brief created or changed in a consultation turn (a codebase project's peer
-      // turn, on explicit request for a code-fix) is named by a `Brief:` line.
-      // Only a value that can write briefs (its `self` passes `briefs:write`) is
-      // snapshotted and reports one — a spec project's `ask` never does, and
-      // its turns do not pay for listing the briefs.
-      const consultationBriefs = isConsultation && !!threadRow && rowSelfPasses(threadRow, 'briefs', 'write');
-      const briefsBefore = consultationBriefs ? snapshotBriefs(deps.briefService) : undefined;
 
       const result = await runAgentTurn(deps, {
         thread,
@@ -341,20 +319,8 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
         timeoutMs: ASK_TURN_TIMEOUT_MS,
       });
 
-      if (isConsultation && plansBefore) {
-        // One flag for both snapshots and the reporting: a value that cannot
-        // plan lists no plans after the turn and reports none.
-        const plansAfter = snapshotPlans(consultationPlans ? deps.planService : undefined);
-        const briefsLeft =
-          consultationBriefs && briefsBefore ? artifactsLeftByTurn(briefsBefore, snapshotBriefs(deps.briefService)) : [];
-        result.answer = finalizeAskAnswer({
-          answer: result.answer,
-          projectDir: deps.cwd,
-          plansRootDir: consultationPlans ? deps.planService?.rootDir : undefined,
-          plansLeft: consultationPlans ? plansLeftByTurn(plansBefore, plansAfter) : [],
-          briefsRootDir: consultationBriefs ? deps.briefService?.rootDir : undefined,
-          briefsLeft,
-        });
+      if (isConsultation) {
+        result.answer = scrubProjectDir(result.answer, deps.cwd);
       }
 
       res.json(result);

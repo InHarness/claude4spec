@@ -63,6 +63,11 @@
  *
  * Abort paths (M46 `hpts6yqk`, `auumb53o`, `tizku246`): only a conscious abort
  * of the caller cascades; a disconnect of the caller does not fire its signal.
+ * 2.2.18: a caller may be a workflow sub-thread — `stop_workflow` aborts its
+ * turn, and that abort cascades here like any other conscious one; the
+ * delegated thread stays and can be continued. Another project's context
+ * released after the thread was founded ends the call `isError` with the
+ * target thread's ids, never with a partial result.
  * An abort in the delegated thread itself, its idle clock and a non-abort error
  * all collapse to the caller's `isError` with the ids — the caller's turn goes
  * on. The source of an abort is read from the registry entry
@@ -359,7 +364,8 @@ export class TransagentDispatcher {
     // the call (`PROJECT_NOT_READY` / `disposed`): it aborts the delegated turn,
     // so no turn keeps running on a disposed project's deps. `forDelegatedTurn`
     // then rejects without waiting for the turn; once the thread was founded,
-    // the refusal still carries its ids (`oyrhae1t`).
+    // the call ends `isError` with its ids (`oyrhae1t`) — never a partial
+    // result, because the release does not outlive the call (M46 `eexh96s5`).
     let inner: Promise<TransagentRunResult> | null = null;
     try {
       return await reader.forDelegatedTurn(target, (context, releaseSignal) => {
@@ -373,13 +379,18 @@ export class TransagentDispatcher {
     } catch (err) {
       if (inner === null || err instanceof TransagentTurnFailedError) throw err;
       // The context was released mid-call: wait for the aborted turn to settle.
-      // A turn that still ended answers normally; a failed one carries the
-      // release refusal as its cause, with the founded thread's ids.
+      // Once the thread was founded the call fails with the release refusal as
+      // its cause and the founded thread's ids, even when the turn still ended:
+      // no partial result is answered (M46 `eexh96s5`); the delegated thread
+      // stays in the target and can be continued.
       const settled = await (inner as Promise<TransagentRunResult>).then(
         (result) => ({ result }),
         (innerErr: unknown) => ({ innerErr }),
       );
-      if ('result' in settled) return settled.result;
+      if ('result' in settled) {
+        const { project, threadId, turnMessageId } = settled.result;
+        throw new TransagentTurnFailedError(err, project, threadId, turnMessageId);
+      }
       if (settled.innerErr instanceof TransagentTurnFailedError) {
         const { project, threadId, turnMessageId } = settled.innerErr;
         throw new TransagentTurnFailedError(err, project, threadId, turnMessageId);

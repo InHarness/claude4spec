@@ -17,6 +17,7 @@ import { absorbOwnEcho, absorbOwnReleaseEcho, resetOwnWrites } from '../lib/own-
 import { workflowRunInvalidationFor } from '../lib/workflow-runs-api.js';
 import { workflowDescriptionInvalidationFor } from '../lib/workflow-description-api.js';
 import { announceThreadChanged, threadListInvalidationFor } from '../chat/useThreadList.js';
+import { notifyThreadAttention } from '../lib/thread-notifications.js';
 
 /**
  * M33 phase 3: window event dispatched once a plugin reload has re-pinned the
@@ -54,6 +55,12 @@ export function useFileWatcher() {
       ws.onmessage = (e) => {
         try {
           const data = JSON.parse(e.data) as WsEvent;
+          // M50 (`n06k1lnp`): `thread:attention` is no cache invalidation — it
+          // skips the batcher and becomes a system notification at once.
+          if (data.kind === 'thread:attention') {
+            notifyThreadAttention(data);
+            return;
+          }
           // 2.1.9: a system root WITH A FACADE (`skills`, M52) is a page tree like
           // any user root — it takes the page branch below, keyed by its rootId.
           const systemRootKind = data.kind === 'file:changed' ? systemRootKindOfProject(data.rootId) : undefined;

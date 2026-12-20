@@ -14,6 +14,7 @@ import { SPEC_SKILLS_SETTINGS } from '../spec-skills/specSkillsSettings.js';
 import { PLUGIN_HOST_SETTINGS } from '../../core/plugin-host/pluginSettings.js';
 import { CODE_SPEC_PROJECTS_SETTINGS } from '../code-spec-projects/codeSpecProjectsSettings.js';
 import { PROJECT_COMMANDS_SETTINGS } from '../project-commands/projectCommandsSettings.js';
+import { CONNECTED_PROJECTS_SETTINGS } from '../connected-projects/connectedProjectsSettings.js';
 
 /**
  * 0.2.113 — every module that declares something on a settings page. The order
@@ -51,6 +52,9 @@ export function staticSettingsContributions(): SettingsContribution[] {
     // settings of a workflow are not the project's; their values are chosen when a run starts.
     // 2.1.117 (M68 L17 `ftz4ykjs`): `#commands`, read-only, in every project type.
     PROJECT_COMMANDS_SETTINGS,
+    // 2.2.18 (M76 L17 `k2coadcb`): `#connected-projects`, only when the type has `pick`
+    // for every cell of its package (the agent type) — never in a `spec` project.
+    CONNECTED_PROJECTS_SETTINGS,
   ];
 }
 

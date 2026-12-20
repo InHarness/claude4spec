@@ -39,7 +39,8 @@ export interface PeerProject {
 
 /**
  * 0.2.50: one mounted MCP server as the prompt sees it — the name it is mounted
- * under, and the tools it declares, AFTER the context profile's gate.
+ * under, and the tools it declares, AFTER the gate of the value row's cells and
+ * the turn modifiers (M44 `317cwhlj`, `sf7rtxwi`).
  *
  * `tools` is optional for the same reason `McpServerFactory.tools` is: a server
  * built against the pre-0.2.13 contract declares nothing, and the honest

@@ -243,6 +243,27 @@ describe('the opening of the sub-thread (M66 4wjznbrz, 8icfbtzp)', () => {
     expect(patched.unsupportedArgs).toEqual(['other']);
   });
 
+  it('[ac:ac-m72-podwatek-enabletransagent-false-bez-runtransagent] [section:0n2vkgtm] the node\'s enableTransagent: false reaches the step pin of its sub-thread; without the field, or with true, the pin has none', async () => {
+    const fieldsOf = (over: Partial<AgentNode>) =>
+      contextAgentSubthreadOpening({ type: 'context-agent', contextType: 'chat', prompt: 'P', result: RESULT_SCHEMA, ...over });
+    expect(fieldsOf({ enableTransagent: false })).toMatchObject({ enableTransagent: false });
+    expect(fieldsOf({ enableTransagent: true })).not.toHaveProperty('enableTransagent');
+    expect(fieldsOf({})).not.toHaveProperty('enableTransagent');
+
+    const off = await startNew(oneAgent({ enableTransagent: false }), (_n, _input, threadId) => submit(threadId, 'finished', { summary: 's' }));
+    await expect(off.run).resolves.toEqual({ state: 'done' });
+    expect(opened()[0]!.thread).toMatchObject({
+      workflowStepPin: { runPath: `${RUN_ID}.json`, node: 'work', path: 'work', enableTransagent: false },
+    });
+  });
+
+  it('[ac:ac-m72-podwatek-bez-enabletransagent-ma-runtransagent] [section:0n2vkgtm] a node without enableTransagent pins its sub-thread with no turn-dispatch restriction', async () => {
+    const started = await startNew(oneAgent(), (_n, _input, threadId) => submit(threadId, 'finished', { summary: 's' }));
+    await expect(started.run).resolves.toEqual({ state: 'done' });
+    const pin = (opened()[0]!.thread as { workflowStepPin?: Record<string, unknown> }).workflowStepPin;
+    expect(pin).toEqual({ runPath: `${RUN_ID}.json`, node: 'work', path: 'work' });
+  });
+
   it('a run opens one sub-thread of the workflow thread, pinned to the instance, with the rendered prompt; snapshots are taken before the node', async () => {
     const seen: { file: WorkflowRunFile | null } = { file: null };
     const started = await startNew(oneAgent(), (_n, _input, threadId) => {

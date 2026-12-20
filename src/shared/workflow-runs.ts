@@ -31,11 +31,17 @@ export const WORKFLOW_RUNS_DIR: string = systemRootDir(WORKFLOW_RUNS_KIND);
  * the instance's path through the containers. All three non-empty. Written
  * once, when the workflow loop founds the sub-thread, and never changed. No
  * invariant with the context type: the pin is shared by every value.
+ *
+ * 2.2.18 (M72 `0n2vkgtm`, M44 `sf7rtxwi`): the node's turn-dispatch setting —
+ * `enableTransagent: false` when the `context-agent` node forbids the
+ * sub-thread to dispatch turns; absent otherwise (field absent or `true` in the
+ * node). The workflow sub-thread modifier reads it.
  */
 export interface WorkflowStepPin {
   runPath: string;
   node: string;
   path: WorkflowInstancePath;
+  enableTransagent?: false;
 }
 
 /**
