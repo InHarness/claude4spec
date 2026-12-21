@@ -75,23 +75,29 @@ function ChatMarkdownBase({
       remarkPlugins={pageRefs ? [remarkGfm, [remarkPageRefs, { index: pagesIndex, breaks: true }]] : [remarkGfm]}
       rehypePlugins={[rehypeHighlight]}
       components={{
+        // A fenced block is `<pre><code>`: recognised here, so a block without a
+        // language still renders as a block (with its own `<pre>`), not inline.
         pre({ children }) {
-          return <>{children}</>;
-        },
-        code({ className: codeClass, children, ...props }) {
+          const child = React.Children.toArray(children)[0];
+          if (!React.isValidElement(child)) return <pre>{children}</pre>;
+          const { className: codeClass, children: codeChildren } = child.props as {
+            className?: string;
+            children?: React.ReactNode;
+          };
           const match = /language-(\w+)/.exec(codeClass || '');
-          if (!match) {
-            return (
-              <code className={codeClass} {...props}>
-                {children}
-              </code>
-            );
-          }
-          const rawCode = extractTextFromNode(children).replace(/\n$/, '');
+          const rawCode = extractTextFromNode(codeChildren).replace(/\n$/, '');
           return (
-            <ChatCodeBlock language={match[1] ?? ''} rawCode={rawCode}>
-              {children}
+            <ChatCodeBlock language={match?.[1] ?? ''} rawCode={rawCode}>
+              {codeChildren}
             </ChatCodeBlock>
+          );
+        },
+        // `node` (the hast element react-markdown passes) must not reach the DOM.
+        code({ node: _node, className: codeClass, children, ...props }) {
+          return (
+            <code className={codeClass} {...props}>
+              {children}
+            </code>
           );
         },
         a: pageRefs ? ChipOrNewTabLink : ChipOrLink,

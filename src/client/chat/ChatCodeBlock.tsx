@@ -49,7 +49,7 @@ export function ChatCodeBlock({ language, rawCode, children }: Props) {
         className="overflow-x-auto px-3 py-2 m-0"
         style={{ maxHeight: 384 }}
       >
-        <code className={`hljs language-${language}`} style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12 }}>
+        <code className={language ? `hljs language-${language}` : 'hljs'} style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12 }}>
           {children}
         </code>
       </pre>
