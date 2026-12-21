@@ -270,7 +270,9 @@ function FileAccessEnforcement(ctx: ElementContext) {
  * editable only through its MCP tools. Read-only, and not part of
  * `agent.disallowedPaths`: it cannot be switched off. 2.1.8: derived from the
  * root registry — the `dir` of every root whose kind has `agentDirectFs = false`,
- * relative to the project directory.
+ * relative to the project directory. 2.2.20: plus the fixed dir of every `code`
+ * kind with `agentDirectFs = false` from the enum (`.claude4spec/workflow`
+ * included), whatever the project's type; `agentDeniedDirs` returns no duplicates.
  */
 function AlwaysExcluded({ config }: ElementContext) {
   const dirs = agentDeniedDirs(config.roots);
@@ -284,8 +286,8 @@ function AlwaysExcluded({ config }: ElementContext) {
         Always excluded
       </span>
       <ul className="flex flex-col gap-0.5">
-        {dirs.map((d, i) => (
-          <li key={i} className="text-[12.5px] font-mono" style={{ color: 'var(--c-subtle)' }}>
+        {dirs.map((d) => (
+          <li key={d} className="text-[12.5px] font-mono" style={{ color: 'var(--c-subtle)' }}>
             {d}
           </li>
         ))}

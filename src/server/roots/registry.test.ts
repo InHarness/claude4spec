@@ -3,11 +3,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { RootRegistry } from './registry.js';
-import { readConfig } from '../config.js';
+import { readConfig, validateRootDirs } from '../config.js';
+import { capabilityModelOf, hostSubjectRegistry } from '../project-types/capabilities.js';
+import { ROOT_REGISTRY_INVALID, assertRootKindSubjects } from './kind-subjects.js';
 import {
+  CODE_KIND_ADDRESSES,
   KIND_DECLARATIONS,
   SYSTEM_ROOTS,
+  USER_ROOT_KINDS,
   agentDeniedDirs,
+  codeKindAddress,
+  codeRootsFor,
+  registryList,
   fileMapEntryOf,
   fileMapFilter,
   globToRegExp,
@@ -56,7 +63,7 @@ describe('RootRegistry', () => {
     expect(reg.selecting('m06-section-indexer').map((r) => r.id)).toEqual(['pages', 'adr']);
   });
 
-  it('the agent deny-set is the dir of every root whose kind has agentDirectFs = false', () => {
+  it('the agent deny-set ("Always excluded") is the user roots with agentDirectFs = false plus the fixed dir of every `code` kind with agentDirectFs = false, workflow included', () => {
     expect(agentDeniedDirs(user)).toEqual([
       '.claude4spec/plans',
       '.claude4spec/briefs',
@@ -64,7 +71,25 @@ describe('RootRegistry', () => {
       '.claude4spec/entities',
       '.claude4spec/releases',
       '.claude4spec/workflow-runs',
+      '.claude4spec/workflow',
     ]);
+    // 2.2.20 (M05 `8lk6hpxp`) — whatever the project's type: a codebase project's
+    // `sources` root comes first, then the enum's dirs, `.claude4spec/plans` and
+    // `.claude4spec/workflow` among them; no duplicates.
+    const codebaseDenied = agentDeniedDirs([{ id: 'code', name: 'Code', dir: 'src', kind: 'sources' }]);
+    expect(codebaseDenied).toEqual([
+      'src',
+      '.claude4spec/plans',
+      '.claude4spec/briefs',
+      '.claude4spec/patches',
+      '.claude4spec/entities',
+      '.claude4spec/releases',
+      '.claude4spec/workflow-runs',
+      '.claude4spec/workflow',
+    ]);
+    expect(agentDeniedDirs([])).toEqual(agentDeniedDirs(user));
+    expect(new Set(codebaseDenied).size).toBe(codebaseDenied.length);
+    expect(agentDeniedDirs(user)).not.toContain('.claude4spec/skills');
     // 2.1.9 — the `skills` system root keeps agentDirectFs = yes (M52): not denied.
     expect(SYSTEM_ROOTS.map((r) => r.dir)).toContain('.claude4spec/skills');
   });
@@ -131,6 +156,7 @@ describe('root kinds', () => {
     const decl = KIND_DECLARATIONS.entities;
     expect(decl).toEqual({
       kind: 'entities',
+      subject: 'entities',
       source: 'code',
       sidebar: 'hidden',
       fileMap: [
@@ -169,6 +195,7 @@ describe('root kinds', () => {
   it('M17 1dufnk2n: the `releases` kind declaration — one root from code at .claude4spec/releases, *.json on track none, only `zapis` = yes, reaction m29-release-cache', () => {
     expect(KIND_DECLARATIONS.releases).toEqual({
       kind: 'releases',
+      subject: 'releases',
       source: 'code',
       sidebar: 'hidden',
       fileMap: [{ pattern: '*.json', format: 'json', track: 'none' }],
@@ -218,7 +245,7 @@ describe('root kinds', () => {
     for (const decl of Object.values(KIND_DECLARATIONS)) {
       expect(Object.keys(decl.flags).sort()).toEqual(['agentDirectFs', 'references', 'release', 'zapis']);
       expect(decl.flags).not.toHaveProperty('gitignore');
-      expect(decl.source).toBe(decl.kind === 'pages' ? 'config' : 'code');
+      expect(decl.source).toBe((USER_ROOT_KINDS as readonly string[]).includes(decl.kind) ? 'config' : 'code');
     }
   });
 });
@@ -308,7 +335,8 @@ describe('2.1.89 — M62 fxwttx2v: the `sources` kind declaration', () => {
         { id: 'api', name: 'API', dir: 'api', kind: 'sources' as const },
         { id: 'frontend', name: 'Frontend', dir: 'frontend', kind: 'sources' as const },
       ],
-      { capabilities: new Set(['sources', 'multi-root']) },
+      // 2.2.20: the project's Capability Model — the type's items plus every `inEveryType` subject.
+      { capabilities: capabilityModelOf(['sources', 'multi-root']) },
     );
     expect(withCode.byKind('sources')).toEqual([
       { id: 'api', name: 'API', dir: 'api', kind: 'sources', builtin: false },
@@ -338,7 +366,7 @@ describe('2.1.115 — M65: the `implementations` kind is gone', () => {
   it('no declaration of the kind; a project that admits brief implementation (`sources` + `commands` + `briefs`) registers no root beyond one with the subject `sources` alone, and nothing under the id `implementations`', () => {
     expect(Object.keys(KIND_DECLARATIONS)).not.toContain('implementations');
     expect(SYSTEM_ROOTS.some((r) => (r.kind as string) === 'implementations')).toBe(false);
-    const reg = new RootRegistry(userRoots, { capabilities: new Set(['sources', 'commands', 'briefs']) });
+    const reg = new RootRegistry(userRoots, { capabilities: capabilityModelOf(['sources', 'commands', 'briefs']) });
     expect(reg.get('implementations')).toBeUndefined();
     expect(reg.withFlag('zapis', false).map((r) => r.id)).toEqual(['workflow-runs']);
     expect(reg.withFlag('agentDirectFs', false).map((r) => r.id)).not.toContain('implementations');
@@ -372,7 +400,7 @@ describe('M66 zqxu0hmm: the `workflow-runs` kind declaration', () => {
     expect(SYSTEM_ROOTS.filter((r) => r.kind === 'workflow-runs')).toHaveLength(1);
     for (const reg of [
       new RootRegistry(userRoots),
-      new RootRegistry(userRoots, { capabilities: new Set(['sources', 'commands', 'briefs']) }),
+      new RootRegistry(userRoots, { capabilities: capabilityModelOf(['sources', 'commands', 'briefs']) }),
     ]) {
       expect(reg.system('workflow-runs')).toEqual({
         id: 'workflow-runs',
@@ -389,6 +417,164 @@ describe('M66 zqxu0hmm: the `workflow-runs` kind declaration', () => {
       }
     }
     expect(agentDeniedDirs(userRoots)).toContain('.claude4spec/workflow-runs');
+    expect(agentDeniedDirs(userRoots)).toContain('.claude4spec/workflow');
+    expect(agentDeniedDirs(userRoots)).toContain('.claude4spec/plans');
     expect(namespacesOverlap('.', '.claude4spec/workflow-runs')).toBe(false);
+  });
+});
+
+describe('2.2.20 — brief §1.1: a `code` kind without its subject has no registry entry', () => {
+  const pagesRoot = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true }];
+  const codeRoot = [{ id: 'code', name: 'Code', dir: '.', kind: 'sources' as const }];
+  const ids = (roots: readonly { id: string }[]) => roots.map((r) => r.id);
+  // The Capability Model of each type of `project-types/entries.ts`: its subjects plus every `inEveryType` one.
+  const spec = () => new RootRegistry(pagesRoot, { capabilities: capabilityModelOf(['pages', 'entities', 'plans', 'patches']) });
+  const skill = () => new RootRegistry(pagesRoot, { capabilities: capabilityModelOf(['pages', 'plans', 'patches']) });
+  const codebase = () => new RootRegistry(codeRoot, { capabilities: capabilityModelOf(['sources', 'briefs', 'commands']) });
+  const workflow = () => new RootRegistry([], { capabilities: capabilityModelOf(['workflow']) });
+  const agent = () => new RootRegistry(pagesRoot, { capabilities: capabilityModelOf(['pages', 'entities', 'plans']) });
+
+  it('per type, the code roots are exactly those of the subjects in the model (releases, skills, workflow-runs in every type)', () => {
+    expect(ids(spec().codeRoots())).toEqual(['plans', 'patches', 'entities', 'releases', 'skills', 'workflow-runs']);
+    expect(ids(skill().codeRoots())).toEqual(['plans', 'patches', 'releases', 'skills', 'workflow-runs']);
+    expect(ids(codebase().codeRoots())).toEqual(['briefs', 'releases', 'skills', 'workflow-runs']);
+    expect(ids(workflow().codeRoots())).toEqual(['releases', 'skills', 'workflow-runs', 'workflow']);
+    expect(ids(agent().codeRoots())).toEqual(['plans', 'entities', 'releases', 'skills', 'workflow-runs']);
+  });
+
+  it('Codebase: no plans/patches/entities entry — absent from list(), byKind(), get(), withFlag(...), selecting(...); system(kind) throws', () => {
+    const reg = codebase();
+    expect(ids(reg.list())).toEqual(['code', 'briefs', 'releases', 'skills', 'workflow-runs']);
+    for (const kind of ['plans', 'patches', 'entities'] as const) {
+      expect(reg.get(kind)).toBeUndefined();
+      expect(reg.byKind(kind)).toEqual([]);
+      expect(() => reg.system(kind)).toThrow(`root registry: no root of kind '${kind}'`);
+    }
+    expect(ids(reg.withFlag('release'))).toEqual(['code']);
+    expect(ids(reg.withFlag('agentDirectFs', false))).toEqual(['code', 'briefs', 'releases', 'workflow-runs']);
+    expect(ids(reg.withFlag('zapis'))).toEqual(['briefs', 'releases', 'skills']);
+    expect(reg.selecting('m29-entity-indexer')).toEqual([]);
+    expect(ids(reg.selecting('m17-capture'))).toEqual(['briefs', 'skills']);
+  });
+
+  it('spec: no briefs entry; agent: no patches entry (patches follows the subject `patches`, not `pages`)', () => {
+    const s = spec();
+    expect(s.get('briefs')).toBeUndefined();
+    expect(() => s.system('briefs')).toThrow(/no root of kind 'briefs'/);
+    expect(ids(s.withFlag('release'))).toEqual(['pages', 'entities']);
+    expect(ids(s.selecting('m17-capture'))).toEqual(['pages', 'plans', 'patches', 'skills']);
+    const a = agent();
+    expect(a.get('patches')).toBeUndefined();
+    expect(a.get('briefs')).toBeUndefined();
+    expect(() => a.system('patches')).toThrow(/no root of kind 'patches'/);
+    expect(ids(a.withFlag('agentDirectFs', false))).toEqual(['plans', 'entities', 'releases', 'workflow-runs']);
+    const sk = skill();
+    expect(sk.get('entities')).toBeUndefined();
+    expect(ids(sk.withFlag('release'))).toEqual(['pages']);
+  });
+
+  it('workflow: only the `workflow` root joins the every-type roots; without the subject it has no entry', () => {
+    const reg = workflow();
+    expect(reg.system('workflow')).toEqual({ id: 'workflow', name: 'Workflow', dir: '.claude4spec/workflow', kind: 'workflow', builtin: false });
+    expect(ids(reg.withFlag('release'))).toEqual(['workflow']);
+    expect(spec().get('workflow')).toBeUndefined();
+  });
+
+  it('the enum of every `code` kind keeps each fixed address (id = kind, fixed dir), `workflow` included, whatever the subjects', () => {
+    expect(CODE_KIND_ADDRESSES.map((r) => [r.id, r.kind, r.dir])).toEqual([
+      ['plans', 'plans', '.claude4spec/plans'],
+      ['briefs', 'briefs', '.claude4spec/briefs'],
+      ['patches', 'patches', '.claude4spec/patches'],
+      ['entities', 'entities', '.claude4spec/entities'],
+      ['releases', 'releases', '.claude4spec/releases'],
+      ['skills', 'skills', '.claude4spec/skills'],
+      ['workflow-runs', 'workflow-runs', '.claude4spec/workflow-runs'],
+      ['workflow', 'workflow', '.claude4spec/workflow'],
+    ]);
+    expect(codeKindAddress('plans')).toEqual({ id: 'plans', name: 'Plans', dir: '.claude4spec/plans', kind: 'plans', builtin: false });
+    // The address does not depend on the project: a Codebase registry has no `plans` root, the enum still has its address.
+    expect(codebase().get('plans')).toBeUndefined();
+    expect(CODE_KIND_ADDRESSES.some((r) => r.kind === 'plans')).toBe(true);
+  });
+
+  it('`workflow` is reserved and its fixed dir is in the collision set also without the subject `workflow`; it stays out of the no-project list (onlyWithSubject)', () => {
+    expect(CODE_KIND_ADDRESSES.some((r) => r.kind === 'workflow')).toBe(true);
+    expect(isSystemRootId('workflow')).toBe(true);
+    // onlyWithSubject still matters: the list a caller without a project gets leaves `workflow` out.
+    expect(KIND_DECLARATIONS.workflow.onlyWithSubject).toBe(true);
+    expect(SYSTEM_ROOTS.some((r) => r.kind === 'workflow')).toBe(false);
+    // The project has no `workflow` root, yet its address is reserved.
+    const caps = capabilityModelOf(['sources', 'briefs', 'commands']);
+    expect(caps.has('workflow')).toBe(false);
+    expect(codebase().get('workflow')).toBeUndefined();
+    for (const d of ['.claude4spec/workflow', '.claude4spec/workflow/x']) {
+      expect(validateRootDirs([{ id: 'code', dir: d }], caps).errors).toEqual(["config.json: 'code' overlaps write-target 'workflow'"]);
+      expect(validateRootDirs([{ id: 'code', dir: d }]).errors).toEqual(["config.json: 'code' overlaps write-target 'workflow'"]);
+    }
+    expect(validateRootDirs([{ id: 'code', dir: '.' }], caps).errors).toEqual([]);
+  });
+
+  it('without a Capability Model (no project: tools, tests) the list carries SYSTEM_ROOTS; an empty model carries no code root', () => {
+    expect(codeRootsFor(undefined)).toEqual([...SYSTEM_ROOTS]);
+    expect(registryList(pagesRoot).slice(1)).toEqual([...SYSTEM_ROOTS]);
+    expect(ids(new RootRegistry(pagesRoot).codeRoots())).toEqual(ids(SYSTEM_ROOTS));
+    expect(codeRootsFor(new Set())).toEqual([]);
+    expect(ids(new RootRegistry(pagesRoot, { capabilities: new Set(['pages']) }).list())).toEqual(['pages']);
+  });
+});
+
+describe('2.2.20 — M57 rdztxzb8: presence of a subject is read from the Capability Model, never from the subject registry', () => {
+  const pagesRoot = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages' as const, builtin: true }];
+  const ids = (roots: readonly { id: string }[]) => roots.map((r) => r.id);
+
+  it('the model of a type carries every inEveryType subject, so the releases/skills/workflow-runs roots stay in every type', () => {
+    const everyType = hostSubjectRegistry().inEveryType();
+    expect(everyType).toEqual(expect.arrayContaining(['releases', 'skills', 'workflow-runs']));
+    // Even a type listing nothing: the model is the inEveryType subjects alone.
+    const bare = capabilityModelOf([]);
+    for (const s of ['releases', 'skills', 'workflow-runs']) expect(bare.has(s)).toBe(true);
+    expect(ids(new RootRegistry(pagesRoot, { capabilities: bare }).codeRoots())).toEqual(['releases', 'skills', 'workflow-runs']);
+    for (const items of [['pages'], ['sources', 'briefs', 'commands'], ['workflow'], ['pages', 'entities', 'plans', 'patches']]) {
+      const reg = new RootRegistry(pagesRoot, { capabilities: capabilityModelOf(items) });
+      for (const kind of ['releases', 'skills', 'workflow-runs'] as const) expect(reg.system(kind).kind).toBe(kind);
+    }
+  });
+
+  it('the type\'s items alone (without the inEveryType subjects) carry no releases/skills/workflow-runs root — the registry adds nothing from the subject registry', () => {
+    const typeOnly = new RootRegistry(pagesRoot, { capabilities: new Set(['pages', 'plans']) });
+    expect(ids(typeOnly.codeRoots())).toEqual(['plans']);
+    for (const kind of ['releases', 'skills', 'workflow-runs'] as const) expect(typeOnly.get(kind)).toBeUndefined();
+  });
+
+  it('a kind whose subject is declared in the subject registry but missing from the model has no entry', () => {
+    const subjects = hostSubjectRegistry();
+    for (const kind of ['plans', 'briefs', 'patches', 'entities', 'workflow'] as const) {
+      expect(subjects.has(KIND_DECLARATIONS[kind].subject)).toBe(true);
+      const reg = new RootRegistry(pagesRoot, { capabilities: capabilityModelOf(['pages']) });
+      expect(reg.get(kind)).toBeUndefined();
+      expect(reg.byKind(kind)).toEqual([]);
+      expect(reg.codeRoots().some((r) => r.kind === kind)).toBe(false);
+    }
+  });
+
+  it('the subject registry serves only the validation of the kind declarations: missing, undeclared or shared subject → ROOT_REGISTRY_INVALID', () => {
+    const subjects = hostSubjectRegistry();
+    expect(() => assertRootKindSubjects(KIND_DECLARATIONS, subjects)).not.toThrow();
+    const err = (kinds: Record<string, { kind: string; subject?: unknown }>) => {
+      try {
+        assertRootKindSubjects(kinds, subjects);
+      } catch (e) {
+        return e as { code?: string; declaration?: string };
+      }
+      return undefined;
+    };
+    expect(err({ releases: { kind: 'releases' } })).toMatchObject({ code: ROOT_REGISTRY_INVALID, declaration: 'releases' });
+    expect(err({ releases: { kind: 'releases', subject: 'no-such-subject' } })).toMatchObject({
+      code: ROOT_REGISTRY_INVALID,
+      declaration: 'releases',
+    });
+    expect(
+      err({ releases: { kind: 'releases', subject: 'releases' }, other: { kind: 'other', subject: 'releases' } }),
+    ).toMatchObject({ code: ROOT_REGISTRY_INVALID, declaration: 'other' });
   });
 });

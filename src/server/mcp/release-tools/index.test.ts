@@ -824,6 +824,45 @@ const toolOf = (name: string) =>
     roots: () => ROOTS,
   }).tools.find((t) => t.name === name);
 
+describe('release_create — the consent rule in the description (M43 rp99fpc1)', () => {
+  const description = () => toolOf('release_create')!.description ?? '';
+
+  it('[ac:ac-opis-narzedzia-release-create-mowi-ze] the description says to call it only after the person\'s explicit consent to this project, name and description, given in this thread after the last change', () => {
+    expect(description()).toContain(
+      "Call it only after the person's explicit consent to this project, this name and this description — given in this thread after your last change",
+    );
+    expect(description()).toContain(
+      'The description covers everything unreleased in the project (`release_diff`), not only this conversation.',
+    );
+  });
+
+  it('[ac:ac-opis-narzedzia-release-create-mowi-ze-2] the description accepts consent quoted in the instruction that dispatched the thread', () => {
+    expect(description()).toContain('or quoted in the instruction that dispatched this thread.');
+  });
+
+  it('[ac:ac-opis-narzedzia-release-create-mowi-ze-3] the description says to read release_diff again just before the call and ask again — or report back in a dispatched thread — when it shows more than was accepted', () => {
+    expect(description()).toContain(
+      'Just before the call read `release_diff` again; if it shows more than the person accepted, ask again — in a dispatched thread, report back instead of releasing.',
+    );
+    // The RELEASE_WORKFLOW_RUNNING sentence stays: consent in a thread does not lift that refusal.
+    expect(description()).toContain('On RELEASE_WORKFLOW_RUNNING do not retry');
+  });
+});
+
+describe('release_update — the consent rule in the description (M43 rp99fpc1)', () => {
+  it('[ac:ac-opis-narzedzia-release-update-mowi-ze] the description says to call it only after the person\'s explicit consent to the new name and description, given in this thread or quoted in the dispatching instruction', () => {
+    const description = toolOf('release_update')!.description ?? '';
+    expect(description).toContain(
+      "Call it only after the person's explicit consent to the new name and description, given in this thread or quoted in the instruction that dispatched it.",
+    );
+    // The sentence sits between the in-place mutation and the error codes, which stay.
+    expect(description).toContain(
+      "Mutates name/description in-place. Call it only after the person's explicit consent",
+    );
+    expect(description).toContain('dispatched it. 409 RELEASE_FROZEN');
+  });
+});
+
 describe('release-tools — the 2.1.26 mcp-tool records', () => {
   it('[entity:release-tools-release-create] release_create: name, description and both required parameters as the record states them, no hints; trims, refuses with VALIDATION / RELEASE_NAME_RESERVED / RELEASE_DESCRIPTION_REQUIRED / RELEASE_DESCRIPTION_TOO_LONG / RELEASE_NAME_CONFLICT / RELEASE_SLUG_CONFLICT, records actor agent, assigns every unreleased version and answers camelCase countBreakdown with gitSync', async () => {
     expectToolMatchesToolRecord(toolOf('release_create'), RELEASE_TOOL_RECORDS['release-tools-release-create']!);

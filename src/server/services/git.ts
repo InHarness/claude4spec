@@ -22,7 +22,7 @@
  * recovery); 2-1-124-to-2-1-125.md (pull commit removed).
  */
 
-import { KIND_DECLARATIONS, SYSTEM_ROOTS, type RootKind } from '../../shared/root-kinds.js';
+import { KIND_DECLARATIONS, SYSTEM_ROOTS, USER_ROOT_KINDS, codeRootsFor, type RootKind } from '../../shared/root-kinds.js';
 import { GITIGNORE_EXCLUSION as GITIGNORE_EXCLUSION_VALUE } from '../roots/namespace.js';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -862,6 +862,32 @@ export function setWorkspaceGitServices(services: () => readonly GitService[]): 
 }
 
 /**
+ * 2.2.20 (M28 `88mvpxhp`, M31 `bblc0pf2`): the registry roots of the
+ * workspace's projects as the shadow list reads them (`setRepoProjectRoots`).
+ * The system roots (kinds with source `code`) of EVERY project record, built or
+ * not: the subjects of the record's type copy (`capabilitiesOfCopy`, read from
+ * the project type registry, no context built) give the roots present in it
+ * (`codeRootsFor`), each at the project's directory plus the kind's fixed dir;
+ * an unknown copy (`null`) gives no system root. The user roots (source
+ * `config`) come, as before, from the built projects' git services. Roots
+ * outside the repository are left out by the list itself.
+ */
+export function workspaceRepoProjectRoots(input: {
+  projects: ReadonlyArray<{ cwd: string; projectType?: string | null }>;
+  capabilitiesOfCopy: (copyType: string | undefined) => ReadonlySet<string> | null;
+  liveGitServices: readonly GitService[];
+}): Array<{ dir: string; kind: RootKind }> {
+  const userKinds = new Set<RootKind>(USER_ROOT_KINDS);
+  const userRoots = input.liveGitServices.flatMap((git) => git.projectRegistryRoots().filter((r) => userKinds.has(r.kind)));
+  const systemRoots = input.projects.flatMap((p) => {
+    const capabilities = input.capabilitiesOfCopy(p.projectType ?? undefined);
+    if (!capabilities) return [];
+    return codeRootsFor(capabilities).map((r) => ({ dir: path.resolve(p.cwd, r.dir), kind: r.kind as RootKind }));
+  });
+  return [...userRoots, ...systemRoots];
+}
+
+/**
  * 2.1.199 (M49 `7xmafzkd`): `git:status-changed { headChanged }` once to the
  * room of every built project lying in the repository at `root` (compared by
  * realpath). Never throws.
@@ -1081,6 +1107,19 @@ export interface GitServiceScope {
    */
   workflowRootDirs?: string[];
   /**
+   * 2.2.20 (M28 `jzw2t6pc`, `4uptz1fz`, M01 `dklcl4nf`): the system roots (kinds
+   * with source `code`) PRESENT in the project's root registry — dir (absolute
+   * or cwd-relative) and kind — without the root of kind `workflow`, which comes
+   * through {@link workflowRootDirs}. The staging set of the release commit and
+   * the project commit reads its system part from here, so a fixed directory of
+   * a `code` kind whose subject the project lacks (a leftover
+   * `.claude4spec/plans` in a Codebase project) is never staged. The project
+   * context passes `rootRegistry.codeRoots()`. Omitted (a call without a
+   * project: tools, tests) — the `SYSTEM_ROOTS`, the set such callers have
+   * always seen (no Capability Model is assumed).
+   */
+  systemRoots?: ReadonlyArray<{ dir: string; kind: RootKind }>;
+  /**
    * Does the project have the subject `pages`? 2.1.111 (M28): no gate of
    * the service reads it — every gate is a detected repository, with or
    * without pages. 2.1.121 (M28 `88mvpxhp`): the shadow list does not read it
@@ -1139,6 +1178,9 @@ export class GitService {
    * alone, so every project of one repository sees the same list. Roots outside
    * the repository are left out by the list itself. Wired by the process
    * (`setRepoProjectRoots`); unwired: this project's roots only.
+   * 2.2.20 (M28 `88mvpxhp`): the process wires `workspaceRepoProjectRoots` —
+   * the system roots of every project record from its type copy's subjects
+   * (built or not), the user roots from the built projects.
    */
   private repoProjectRoots: () => ReadonlyArray<{ dir: string; kind: RootKind }> = () => [];
   setRepoProjectRoots(roots: () => ReadonlyArray<{ dir: string; kind: RootKind }>): void {
@@ -1204,7 +1246,7 @@ export class GitService {
     this.detectRootDirs = [...new Set([...this.pageRootDirs, ...sourceRootDirs, ...workflowRootDirs])];
     this.registryRoots = [
       ...this.pageRootDirs.map((dir) => ({ dir, kind: 'pages' as RootKind })),
-      ...SYSTEM_ROOTS.map((r) => ({ dir: path.resolve(cwd, r.dir), kind: r.kind as RootKind })),
+      ...(scope.systemRoots ?? SYSTEM_ROOTS).map((r) => ({ dir: path.resolve(cwd, r.dir), kind: r.kind as RootKind })),
       ...sourceRootDirs.map((dir) => ({ dir, kind: 'sources' as RootKind })),
       ...workflowRootDirs.map((dir) => ({ dir, kind: 'workflow' as RootKind })),
     ];
@@ -1498,22 +1540,21 @@ export class GitService {
 
   /**
    * Canonicalize the staging targets shared by `commit()` and `commitProject()`:
-   * the dir of every root of a kind with `zapis = tak` + `config.json`, realpath'd
+   * the dir of every registry root whose kind has `zapis = tak` or `release = tak`,
+   * plus `config.json`, realpath'd
    * (each root on its own) and filtered to those actually inside `root`. Root dirs / configPath may be reached through a symlink
    * (e.g. `.claude/skills/specyfikacja` → another repo's worktree). `git add`
    * matches pathspecs lexically against the real worktree root, so an
    * unresolved symlink path reads as "outside repository" — resolve to real
    * paths first.
    *
-   * 2.1.8 (M28 aqys9dje), 2.1.107 (M28 svbcdiz8): the staging set is the dir of
-   * every root of the registry whose KIND carries the `zapis` flag: the `pages`
-   * roots, `entities` (entity files + `tags.json`), `releases` (so a new release's
-   * identity file lands in the same commit as its marker, for `resolveReleaseCommit`
-   * later), `plans`, `briefs`, `patches` and (2.1.52) `skills`. 2.1.121 (M28
-   * `svbcdiz8`, `m28l13rt`): plus the dir of every root whose kind carries the
-   * `release` flag, also with `zapis: nie` (the code root `sources`), in every
-   * project type — one rule for the release commit and the project commit
-   * (`commitProject`). Each root enters with the exclusions of
+   * 2.2.20 (M28 `jzw2t6pc`, `m28l13rt`; M17 `5vn4m7z2`, `p7tegdd8`): the
+   * staging set is the dir of every root of this project's registry whose KIND
+   * carries the `zapis` or the `release` flag, plus `config.json` — membership
+   * is read from the two flags alone, never from a list of kinds or dirs, in
+   * every project type; a kind the project lacks has no registry root, so its
+   * leftover dir is not staged. One rule for the release commit and the
+   * project commit (`commitProject`). Each root enters with the exclusions of
    * its kind, so a root at the whole project directory takes nothing from
    * outside itself (`.claude4spec`, `node_modules`, …); `.gitignore` among the
    * exclusions is git's own ignore rule, which `git add` already applies. Only
@@ -1528,10 +1569,11 @@ export class GitService {
     // is derived from the ROOT REGISTRY — the dir of every root whose kind has
     // `zapis = tak` or `release = tak` plus `config.json`; membership is decided
     // by the two flags alone, never by recognising a kind. No user root is
-    // skipped, whatever a legacy `releasable: false` once said. The page roots
-    // are the EFFECTIVE ones this service was built with (`--pages` override
-    // applied); the system roots come from code; the `sources` roots come with
-    // the subject `sources`, the `workflow` root with the subject `workflow`.
+    // skipped, whatever a legacy `releasable: false` once said. `registryRoots`
+    // is this project's registry as the service was built with it (page roots
+    // with the `--pages` override applied, the `code` roots present in the
+    // registry, the `sources` and `workflow` roots of their subjects); which of
+    // them are staged is read here from the flags of their kinds only.
     const staged = this.registryRoots.filter((r) => {
       const flags = KIND_DECLARATIONS[r.kind].flags;
       return flags.zapis || flags.release;
@@ -1568,9 +1610,9 @@ export class GitService {
 
   /**
    * 2.1.121: `git add` of the staging targets — one command per target, because
-   * an `:(exclude)` pathspec applies to the whole command: the exclusions of the
-   * code root (`**\/.claude4spec/**`) must not drop the system roots under
-   * `.claude4spec` staged beside it.
+   * an `:(exclude)` pathspec applies to the whole command: the exclusions of one
+   * root's kind (e.g. `**\/.claude4spec/**`) must not drop another flagged root
+   * of the staging set that lies under them.
    */
   private async addStagingTargets(root: string, targets: StagingTarget[], env?: NodeJS.ProcessEnv): Promise<void> {
     for (const t of targets) {
@@ -1661,7 +1703,9 @@ export class GitService {
   /**
    * The release commit EXECUTION — reads no config switch of the gate
    * (`enabled`); `commitOnRelease()` is the gated entry that calls it (tests
-   * call it directly). Stages the staging set (`resolveStagingTargets`: roots of kinds with `zapis` or `release`, with their exclusions) + `config.json`
+   * call it directly). Stages the staging set (`resolveStagingTargets`: the dir
+   * of every root of this project's registry whose kind carries `zapis` or
+   * `release` — decided by those two flags alone — with its kind's exclusions) + `config.json`
    * through the real index and commits on the current HEAD with
    * `{name}\n\n{description}` (2.1.131, M28 `33dtpmme` / `8iig9o0i`: the release
    * commit always lands on the current branch — no commit target, no switch).
@@ -1714,8 +1758,9 @@ export class GitService {
   /**
    * 2.1.121 (M28 `av612dpe`, `33dtpmme`): the commit of the scope "the whole
    * project" on the current HEAD — the same staging set as the release commit
-   * (`resolveStagingTargets`: this project's roots of kinds with `zapis` or
-   * `release`, with their exclusions, + `config.json`; nothing of another
+   * (`resolveStagingTargets`: this project's registry roots whose kind carries
+   * `zapis` or `release` — the flags alone decide — with their kind's
+   * exclusions, + `config.json`; nothing of another
    * project of the repository) — with `opts.subject`, the optional `opts.body`
    * and `opts.trailers` last. No marker file is written, so it is no release.
    * No push, no git hook (neither the
@@ -3692,11 +3737,16 @@ export class GitService {
       .catch(() => []);
   }
 
-  /** The `releases` root as a repository-relative pathspec; `null` when it lies outside the worktree. */
+  /**
+   * The `releases` root as a repository-relative pathspec; `null` when it lies
+   * outside the worktree. 2.2.20: read from this project's registry roots (the
+   * subject `releases` is in every type, so the root is always there; absent →
+   * `null`).
+   */
   private releasesPathspec(root: string): string | null {
-    const releasesRoot = SYSTEM_ROOTS.find((r) => r.kind === 'releases');
+    const releasesRoot = this.registryRoots.find((r) => r.kind === 'releases');
     if (!releasesRoot) return null;
-    const real = realpathOfNearestAncestor(path.resolve(this.cwd, releasesRoot.dir));
+    const real = realpathOfNearestAncestor(releasesRoot.dir);
     if (!real) return null;
     const rel = path.relative(root, real);
     if (rel.startsWith('..') || path.isAbsolute(rel)) return null;

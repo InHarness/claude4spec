@@ -45,12 +45,25 @@ describe('release refusal while a workflow run is running (M17 1gm93tt7)', () =>
   const unreleased = (): number =>
     (db.prepare('SELECT COUNT(*) AS n FROM entity_version WHERE release_id IS NULL').get() as { n: number }).n;
 
+  // The runtime's registry of agent turns in flight (M28 `ezudoqef`): the
+  // GitService answers `agentTurnActive()` from it. A test flips `turnActive`
+  // to simulate a turn in progress; `turnChecks` counts every consultation.
+  let turnActive = false;
+  let turnChecks = 0;
   const gitService = {
     commitOnRelease: async () => {
       commits.push('release');
       return { status: 'committed', branch: 'main' };
     },
     pushOnRelease: async () => null,
+    agentTurnActive: () => {
+      turnChecks++;
+      return turnActive;
+    },
+    hasInFlightTurn: () => {
+      turnChecks++;
+      return turnActive;
+    },
   } as unknown as GitService;
 
   const tool = (name: string) => {
@@ -70,6 +83,8 @@ describe('release refusal while a workflow run is running (M17 1gm93tt7)', () =>
   beforeEach(() => {
     resetLoopLocksForTests();
     commits.length = 0;
+    turnActive = false;
+    turnChecks = 0;
     repo = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-release-wf-running-'));
     execFileSync('git', ['init', '-q'], { cwd: repo });
     // A project in a subdirectory of the repository — the lock is the repository's.
@@ -192,6 +207,61 @@ describe('release refusal while a workflow run is running (M17 1gm93tt7)', () =>
       open();
       await holder;
     }
+  });
+
+  it('[ac:ac-release-create-wolane-przy-trwajacej] [section:d8871ce9] release_create called during an agent turn in the project creates the release without refusal and assigns the unreleased rows, the turn\'s own write included; the turn registry is not consulted', async () => {
+    // The turn in progress, as the runtime represents it: the thread's turn is
+    // in flight (the registry answers yes) and has already written, unreleased,
+    // as `agent`. No workflow run holds the loop lock.
+    turnActive = true;
+    db.prepare(
+      `INSERT INTO entity_version (entity_type, entity_slug, version, data, changed_by) VALUES ('endpoint', 'turn-write', 1, '{}', 'agent')`,
+    ).run();
+    expect(unreleased()).toBe(2);
+
+    // Called from the agent thread's own tool call.
+    const res = await tool('release_create')({ name: 'v1', description: 'released from the conversation' });
+
+    expect(res.isError).toBe(false);
+    expect(res.body).toMatchObject({ name: 'v1' });
+    expect(releaseCount()).toBe(1);
+    expect(unreleased()).toBe(0);
+    const release = db.prepare(`SELECT id, created_by FROM spec_release WHERE name = 'v1'`).get() as {
+      id: number;
+      created_by: string;
+    };
+    expect(release.created_by).toBe('agent');
+    const turnWrite = db
+      .prepare(`SELECT release_id FROM entity_version WHERE entity_slug = 'turn-write'`)
+      .get() as { release_id: number | null };
+    expect(turnWrite.release_id).toBe(release.id);
+    expect(commits).toEqual(['release']);
+    // Neither the handler nor ReleaseService asks whether a turn is in flight.
+    expect(turnChecks).toBe(0);
+    await expect(releases.assertNoWorkflowRunning()).resolves.toBeUndefined();
+    expect(turnChecks).toBe(0);
+  });
+
+  it('[section:rp99fpc1] [section:1gm93tt7] consent given in the thread does not lift RELEASE_WORKFLOW_RUNNING: release_create declaring the person\'s consent still refuses 409 while a run is running', async () => {
+    expect(tryTakeLoopLock(repo, RUN_ID)).toBe(true);
+    turnActive = true;
+
+    const res = await tool('release_create')({
+      name: 'v1',
+      description: 'The person explicitly consented in this thread to release v1 with this description.',
+      consent: true,
+      consentedBy: 'person',
+    });
+
+    expect(res.isError).toBe(true);
+    expect(res.body.code).toBe('RELEASE_WORKFLOW_RUNNING');
+    expect(res.body.error).toContain(RUN_ID);
+    expect(releaseCount()).toBe(0);
+    expect(unreleased()).toBe(1);
+    expect(commits).toEqual([]);
+    expect(fs.existsSync(path.join(projectDir, '.claude4spec', 'releases', 'v1.json'))).toBe(false);
+    // The only refusal is the loop lock's; the turn registry plays no part.
+    expect(turnChecks).toBe(0);
   });
 
   it('[section:1gm93tt7] a run holding the lock of ANOTHER repository does not refuse', async () => {

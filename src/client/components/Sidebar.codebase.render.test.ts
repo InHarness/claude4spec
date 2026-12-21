@@ -41,9 +41,14 @@ const otherTrees: Record<string, PageNode[]> = {
   api: [{ type: 'file', name: 'server.ts', path: 'server.ts', fileType: 'code' }] as PageNode[],
 };
 
-/** The registry of a project with these capabilities over {@link CODE_ROOTS} (the kinds it admits only). */
+/**
+ * The registry of a project with these capabilities over {@link CODE_ROOTS} (the kinds it admits only).
+ * 2.2.20 (M02 `l13model0`): built over the project's Capability Model (type items +
+ * `inEveryType` subjects), as the server's registry is — a `code` kind's root is
+ * present only with its subject.
+ */
 function registryOf(capabilities: string[]) {
-  const caps = new Set(capabilities);
+  const caps = capabilityModelOf(capabilities);
   const admitted = admittedUserRootKinds(caps);
   return registryList(codeRoots.filter((r) => admitted.includes(r.kind)), caps);
 }
@@ -98,6 +103,7 @@ import { useFileWatcher } from '../hooks/useFileWatcher.js';
 import { setProjectRegistry } from '../lib/root-kind.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../../server/project-types/entries.js';
 import { typeItemsOf } from '../../server/project-types/registry.js';
+import { capabilityModelOf } from '../../server/project-types/capabilities.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

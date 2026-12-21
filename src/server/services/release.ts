@@ -8,7 +8,7 @@
  * `m17dom001`, `m17dcre01`).
  */
 
-import { PAGES_KIND, SYSTEM_ROOTS, systemRootDir, type RootKind } from '../../shared/root-kinds.js';
+import { PAGES_KIND, codeKindAddress, codeRootsFor, systemRootDir, type RootKind } from '../../shared/root-kinds.js';
 import nodeFs from 'node:fs';
 import nodePath from 'node:path';
 import type Database from 'better-sqlite3';
@@ -111,6 +111,7 @@ import {
   type ReleaseStateRead,
 } from './release-read.js';
 import { extractEntityName } from '../mcp/release-tools/projection.js';
+import { hostProjectTypeRegistry } from '../project-types/registry.js';
 
 /**
  * A workspace project as the release service reads it (M31 `t97gncju`): its
@@ -126,8 +127,12 @@ export interface WorkspaceProjectDir {
   projectType?: string;
 }
 
-/** M61: the slug of the Codebase project type — a project without a plans root. */
-const CODEBASE_PROJECT_TYPE_SLUG = 'codebase';
+/**
+ * 2.2.20 (M28 `88mvpxhp`, M31 `bblc0pf2`): the subjects of a project record's
+ * type copy, read from the project type registry alone — no context is built,
+ * nothing is opened. `null` for a copy the version does not know.
+ */
+export type CapabilitiesOfCopy = (copyType: string | undefined) => ReadonlySet<string> | null;
 
 /**
  * 0.1.122: release names reserved by the `:to`/`:from` diff-route sentinel
@@ -525,6 +530,23 @@ export class ReleaseService {
   private hasEntities = true;
   setEntitiesCapability(has: boolean): void {
     this.hasEntities = has;
+  }
+
+  /**
+   * 2.2.20 (M01 `dklcl4nf`, M56 L13 `n8q4uesw` set R): the system roots
+   * PRESENT in this project's registry (roots of kinds with source `code`),
+   * each with its directory (absolute, or relative to the project). Wired by
+   * the project context from `rootRegistry.codeRoots()`; unwired (tools,
+   * tests without a project) it is `codeRootsFor(undefined)`. The fixed dir
+   * of a `code` kind whose subject the project lacks is not one of its roots,
+   * so a shadow changing it lies outside R (`ACCEPT_OUTSIDE_PROJECTS`).
+   */
+  private systemRoots: ReadonlyArray<{ id: string; kind: RootKind; dir: string }> | null = null;
+  setSystemRoots(roots: ReadonlyArray<{ id: string; kind: RootKind; dir: string }>): void {
+    this.systemRoots = [...roots];
+  }
+  private presentSystemRoots(): ReadonlyArray<{ id: string; kind: RootKind; dir: string }> {
+    return this.systemRoots ?? codeRootsFor(undefined);
   }
 
   setEntityStore(store: import('./entity-store.js').EntityStore): void {
@@ -1052,6 +1074,17 @@ export class ReleaseService {
   private workspaceProjectDirs: () => ReadonlyArray<WorkspaceProjectDir> = () => [];
   setWorkspaceProjectDirs(read: () => ReadonlyArray<WorkspaceProjectDir>): void {
     this.workspaceProjectDirs = read;
+  }
+  /**
+   * 2.2.20 (M28 `88mvpxhp`, M31 `bblc0pf2`): the subjects of another
+   * project's type copy (its record's `projectType`) — its system roots gated by
+   * a subject (`plans`) are read from them (`codeRootsFor`), without building
+   * its context; an unknown copy (`null`) gives no such root. Wired by the
+   * project context; unwired: the host project type registry.
+   */
+  private capabilitiesOfCopy: CapabilitiesOfCopy = (copy) => hostProjectTypeRegistry().capabilitiesOfCopy(copy);
+  setCapabilitiesOfCopy(read: CapabilitiesOfCopy): void {
+    this.capabilitiesOfCopy = read;
   }
   setAcceptShadowRuntime(runtime: AcceptShadowRuntime): void {
     this.acceptRuntime = runtime;
@@ -1852,7 +1885,7 @@ export class ReleaseService {
         const dir = realpathOrSelf(nodePath.resolve(this.cwd, this.pagesKindRootDirs[i]!));
         return { rootId: id, kind: PAGES_KIND as RootKind, dir, release: releaseDirs.has(dir) };
       }),
-      ...SYSTEM_ROOTS.map((r) => {
+      ...this.presentSystemRoots().map((r) => {
         const dir =
           r.kind === 'entities'
             ? deltaRoots.entities.dir
@@ -2012,21 +2045,26 @@ export class ReleaseService {
     };
     const registryRoots = [
       ...this.pagesKindRootDirs.map((d) => ({ kind: PAGES_KIND, dir: realpathOrSelf(nodePath.resolve(this.cwd, d)) })),
-      ...SYSTEM_ROOTS.map((r) => ({ kind: r.kind, dir: storeDirs[r.kind] ?? realpathOrSelf(nodePath.resolve(this.cwd, r.dir)) })),
+      ...this.presentSystemRoots().map((r) => ({ kind: r.kind, dir: storeDirs[r.kind] ?? realpathOrSelf(nodePath.resolve(this.cwd, r.dir)) })),
     ];
     // 2.1.110 (M28 `88mvpxhp`): the roots of kind `plans` of the workspace's projects —
     // the current project's from its registry (by the KIND), another project's at the fixed dir of
-    // the system root (`id = kind`). A Codebase project has no plans root (M61) and gives none.
+    // the system root (`id = kind`). 2.2.20 (M31 `bblc0pf2`): another project has a plans root only
+    // when the subjects of its record's type copy hold `plans` (`codeRootsFor`) — no type slug is
+    // compared, no context is built; an unknown copy gives none.
     // Read by the plan admission of the shadow list (no set E any more, 2.1.121).
-    const plansRoot = SYSTEM_ROOTS.find((r) => r.kind === 'plans');
+    // 2.2.20 (M01 `dklcl4nf`): the current project's `plans` root only when present in its registry.
+    const plansRoot = codeKindAddress('plans');
     const planRoots: ShadowPlanRoot[] = [];
     if (this.projectId !== null) {
       for (const root of registryRoots) {
-        if (root.kind === 'plans') planRoots.push({ projectId: this.projectId, rootId: plansRoot?.id ?? 'plans', dir: root.dir });
+        if (root.kind === 'plans') planRoots.push({ projectId: this.projectId, rootId: plansRoot.id, dir: root.dir });
       }
     }
     for (const p of this.workspaceProjectDirs()) {
-      if (p.id === this.projectId || p.projectType === CODEBASE_PROJECT_TYPE_SLUG || !plansRoot) continue;
+      if (p.id === this.projectId) continue;
+      const capabilities = this.capabilitiesOfCopy(p.projectType);
+      if (!capabilities || !codeRootsFor(capabilities).some((r) => r.kind === 'plans')) continue;
       planRoots.push({
         projectId: p.id,
         rootId: plansRoot.id,

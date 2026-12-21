@@ -407,6 +407,35 @@ describe('M56 shadow diff — GET /api/shadow-diff, addressed by the repository 
     expect(body.outsideProjectFiles).toEqual([]);
   });
 
+  it('[section:88mvpxhp] 2.2.20: the shadow list admits a Remote Run shadow by a plan in `.claude4spec/plans` of another project only when that project\'s type copy has the subject `plans` (agent, spec) — not in a codebase or workflow project, nor under an unknown copy', async () => {
+    const tip = await shadow('run-plan-0009/work', c1, () => {
+      write('.claude4spec/runs/run-plan-0009/run.json', runRecord('run-plan-0009', planTask('app-spec', 'p.md')));
+      write('other/.claude4spec/plans/new.md', '---\ntitle: New in other\n---\n# New\n');
+    });
+    const admits = async (projectType: string | undefined): Promise<boolean> => {
+      appSpec.setWorkspaceProjectDirs(() => [
+        { id: 'app-spec', name: 'App spec', dir },
+        { id: 'other-spec', name: 'Other spec', dir: otherDir, ...(projectType ? { projectType } : {}) },
+        { id: 'app-code', name: 'App code', dir: codeDir, projectType: 'codebase' },
+      ]);
+      return appSpec.shadowListAdmitsByPlans({ id: 'run-plan-0009/work', tipSha: tip, baseSha: c1 }, dir);
+    };
+    // The subjects come from the record's type copy (no context of `other-spec` is built here).
+    expect(await admits(undefined)).toBe(true);
+    expect(await admits('spec')).toBe(true);
+    expect(await admits('agent')).toBe(true);
+    expect(await admits('codebase')).toBe(false);
+    expect(await admits('workflow')).toBe(false);
+    expect(await admits('no-such-type')).toBe(false);
+    // An injected reading of the copies decides: the same record without `plans` gives no plans root.
+    appSpec.setCapabilitiesOfCopy(() => new Set(['pages']));
+    appSpec.setWorkspaceProjectDirs(() => [
+      { id: 'app-spec', name: 'App spec', dir },
+      { id: 'other-spec', name: 'Other spec', dir: otherDir },
+    ]);
+    expect(await appSpec.shadowListAdmitsByPlans({ id: 'run-plan-0009/work', tipSha: tip, baseSha: c1 }, dir)).toBe(false);
+  });
+
   // ── artifactFiles (2.1.149, M56 pd86miv4) ─────────────────────────────────
 
   it('[ac:ac-get-api-shadow-diff-dla-cienia-dodaja] [section:pd86miv4] [entity:shadow-diff-response] a shadow adding a patch in the specification carries that patch in `artifactFiles`, not in `outsideProjectFiles` nor in a project group', async () => {

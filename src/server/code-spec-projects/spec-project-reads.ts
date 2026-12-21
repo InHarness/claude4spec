@@ -161,8 +161,11 @@ export interface SpecProjectCurrentSource {
 
 /** The spec project's own operations, as the loop calls them in that project. */
 export interface SpecProjectWriteSource {
-  /** 2.1.121 (M23 `m23rel01`): `release` is a release NAME of the spec project; unknown → `RELEASE_NOT_FOUND`. */
-  createPatch(input: { release: string; desc: string; patchKind: string; body: string; createdBy: string }): Promise<{ path: string }>;
+  /**
+   * 2.1.121 (M23 `m23rel01`): `release` is a release NAME of the spec project; unknown → `RELEASE_NOT_FOUND`.
+   * 2.2.20 (M23 `m23mcp01`): absent in a spec project without the subject `patches`.
+   */
+  createPatch?(input: { release: string; desc: string; patchKind: string; body: string; createdBy: string }): Promise<{ path: string }>;
   /** Absent in a spec project without the capability `briefs`. */
   markBriefImplemented?(path: string): Promise<void>;
 }
@@ -811,20 +814,30 @@ async function readCurrentState(
  * spec project, over its context released for this call. 2.2.8 (M23
  * `m23mcp01`): the gate evaluates `patches:write` toward `specProject` first
  * (`ACCESS_DENIED`), then the workspace and the readiness; the release is the
- * write's own check (`RELEASE_NOT_FOUND`).
+ * write's own check (`RELEASE_NOT_FOUND`). 2.2.20 (M23 `m23mcp01`): a spec
+ * project whose type has no subject `patches` (e.g. Agent) has no
+ * `createPatch` and ends with `SPEC_PROJECT_UNAVAILABLE`, in the same detail
+ * shape as a project taking no writes of the loop.
  */
 export async function specProjectWrite<T>(
   deps: SpecProjectReadsDeps,
   specProject: string,
-  call: (writes: SpecProjectWriteSource) => Promise<T>,
+  call: (writes: SpecProjectWriteSource & Required<Pick<SpecProjectWriteSource, 'createPatch'>>) => Promise<T>,
 ): Promise<T> {
   gate(deps, specProject, PATCHES_WRITE);
   return overReleased(deps, specProject, async (source) => {
-    if (!source.writes) {
-      throw new SpecProjectReadError('SPEC_PROJECT_UNAVAILABLE', `spec project '${specProject}' takes no writes of the loop`, undefined, {
-        status: 'no-releases',
-      });
+    const writes = source.writes;
+    if (!writes?.createPatch) {
+      throw new SpecProjectReadError(
+        'SPEC_PROJECT_UNAVAILABLE',
+        writes
+          ? `spec project '${specProject}' takes no patches (its type has no subject "patches")`
+          : `spec project '${specProject}' takes no writes of the loop`,
+        undefined,
+        { status: 'no-releases' },
+      );
     }
-    return call(source.writes);
+    const createPatch = writes.createPatch.bind(writes);
+    return call({ ...writes, createPatch });
   });
 }

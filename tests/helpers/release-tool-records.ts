@@ -19,7 +19,7 @@ export const RELEASE_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: "release-tools",
     name: "release_create",
     description:
-      "Create a named release (snapshot of current spec state). Assigns release_id to all unreleased entity_version + file_version rows in one transaction. Always manual — there are no auto-triggers. Both name (UNIQUE) and description (non-empty) are required. On RELEASE_WORKFLOW_RUNNING do not retry: a release over a running workflow run can only be created by a human from the release dialog in the UI, so tell the user that instead.",
+      "Create a named release (snapshot of current spec state). Assigns release_id to all unreleased entity_version + file_version rows in one transaction. Always manual — there are no auto-triggers. Call it only after the person's explicit consent to this project, this name and this description — given in this thread after your last change, or quoted in the instruction that dispatched this thread. The description covers everything unreleased in the project (`release_diff`), not only this conversation. Just before the call read `release_diff` again; if it shows more than the person accepted, ask again — in a dispatched thread, report back instead of releasing. Both name (UNIQUE) and description (non-empty) are required. On RELEASE_WORKFLOW_RUNNING do not retry: a release over a running workflow run can only be created by a human from the release dialog in the UI, so tell the user that instead.",
     params: [
       { name: "name", type: "string", required: true, description:
           "Release name, must be unique. e.g. \"v1.0.0\", \"pre-launch\". The release is addressed by this name everywhere. `current`, `initial` and `null` are reserved (they name states, not releases) → 400 RELEASE_NAME_RESERVED." },
@@ -101,7 +101,7 @@ export const RELEASE_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: "release-tools",
     name: "release_update",
     description:
-      "Update the LATEST release only — older releases are frozen. Mutates name/description in-place. 409 RELEASE_FROZEN if the release is not the latest on the release axis (latest created_at, tie by id). 409 RELEASE_NAME_CONFLICT on rename collision. 400 RELEASE_DESCRIPTION_TOO_LONG / RELEASE_DESCRIPTION_REQUIRED when a given description is over 500 characters or empty.",
+      "Update the LATEST release only — older releases are frozen. Mutates name/description in-place. Call it only after the person's explicit consent to the new name and description, given in this thread or quoted in the instruction that dispatched it. 409 RELEASE_FROZEN if the release is not the latest on the release axis (latest created_at, tie by id). 409 RELEASE_NAME_CONFLICT on rename collision. 400 RELEASE_DESCRIPTION_TOO_LONG / RELEASE_DESCRIPTION_REQUIRED when a given description is over 500 characters or empty.",
     params: [
       { name: "releaseName", type: "string", required: true, description:
           "Name of the release to update — the only input identifier. A literal (`current` / `initial` / `null`) or an unknown name → 404 RELEASE_NOT_FOUND, checked before RELEASE_FROZEN." },

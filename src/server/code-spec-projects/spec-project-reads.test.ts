@@ -24,6 +24,7 @@ import {
   currentPageSections,
   readSpecProjectBrief,
   specProjectStateShow,
+  specProjectWrite,
   SpecProjectReadError,
   validateBriefOrigin,
   type SpecProjectCurrentSource,
@@ -955,6 +956,61 @@ describe('M65 — the workflow brief-implementation reads its brief in its own p
     }
     expect(port).not.toHaveProperty('createPatch');
     expect(port).not.toHaveProperty('markBriefImplemented');
+  });
+});
+
+/**
+ * 2.2.20 — M23 `m23mcp01`: the loop's `create-patch` in the `internal` channel
+ * exists in a spec project only with the subject `patches`; a project whose
+ * type lacks it (e.g. Agent) has no `writes.createPatch`, and the write ends
+ * with `SPEC_PROJECT_UNAVAILABLE` in the detail shape it always had.
+ */
+describe('M23 — create-patch only toward a spec project with the subject `patches` (2.2.20)', () => {
+  const input = { release: 'v2', desc: 'drift', patchKind: 'drift', body: '# Found\n', createdBy: 'agent' };
+  const refusal = async (p: Promise<unknown>) => {
+    const err = await p.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(SpecProjectReadError);
+    return err as SpecProjectReadError;
+  };
+
+  it('[ac:ac-create-patch-z-kanalu-internal-do-spe] a spec project without `patches` (no `createPatch`) refuses with SPEC_PROJECT_UNAVAILABLE', async () => {
+    // The Agent type has `pages` but no `patches`: the context builds its writes without `createPatch`.
+    const agent = hostProjectTypeRegistry().get('agent')!;
+    expect(agent.capabilities.subjects).toContain('pages');
+    expect(agent.capabilities.subjects).not.toContain('patches');
+    const w = await world();
+    const src = w.sources.get('spec-b')!;
+    src.writes = { markBriefImplemented: src.writes!.markBriefImplemented };
+    const err = await refusal(specProjectWrite(w.deps, 'spec-b', (wr) => wr.createPatch(input)));
+    expect(err.code).toBe('SPEC_PROJECT_UNAVAILABLE');
+    expect(err.extra).toEqual({ status: 'no-releases' });
+    expect(src.writeCalls).toEqual([]);
+  });
+
+  it('[ac:ac-create-patch-z-kanalu-internal-do-spe] a spec project with no writes at all keeps the same refusal and detail shape', async () => {
+    const w = await world();
+    const src = w.sources.get('spec-b')!;
+    delete src.writes;
+    const err = await refusal(specProjectWrite(w.deps, 'spec-b', (wr) => wr.createPatch(input)));
+    expect(err.code).toBe('SPEC_PROJECT_UNAVAILABLE');
+    expect(err.extra).toEqual({ status: 'no-releases' });
+  });
+
+  it('[ac:ac-create-patch-z-kanalu-internal-do-spe] with `createPatch` the write goes through, and its own codes pass unchanged', async () => {
+    const w = await world();
+    expect(await specProjectWrite(w.deps, 'spec-a', (wr) => wr.createPatch(input))).toEqual({ path: 'patch-of-v2.md' });
+    expect(w.sources.get('spec-a')!.writeCalls).toEqual([['createPatch', input]]);
+    // RELEASE_NOT_FOUND / VALIDATION / PATCH_WRITE_FAILED come from the spec project's own write, unmapped.
+    for (const code of ['RELEASE_NOT_FOUND', 'VALIDATION', 'PATCH_WRITE_FAILED']) {
+      w.sources.get('spec-a')!.writes!.createPatch = async () => {
+        throw new SpecProjectReadError(code, code, undefined);
+      };
+      const err = await refusal(specProjectWrite(w.deps, 'spec-a', (wr) => wr.createPatch(input)));
+      expect(err.code).toBe(code);
+    }
   });
 });
 

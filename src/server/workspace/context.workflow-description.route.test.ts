@@ -1,16 +1,18 @@
 /**
- * 2.1.129 (M70 `3qm86zd4`, `oo6ingwv`, `eaej3gkh`) — the gate of M70 in a real
- * project context built by `buildProjectContext` (through the plugin-test
- * harness): the reader over the root of kind `workflow` exists only when M70 is
- * mounted (the `workflow` capability) and the registry has that root. Without
- * it there is no `/api/<project>/workflow-description` route and no
- * `workflow-description-tools` factory in the turn's deps; with it the route
- * answers `200` and the factory builds the server.
+ * 2.1.129 (M70 `3qm86zd4`, `oo6ingwv`, `eaej3gkh`); 2.2.20 (M70 `eaej3gkh`,
+ * `bl2pozns`) — in a real project context built by `buildProjectContext`
+ * (through the plugin-test harness) the reader over the root of kind
+ * `workflow` follows that root's existence alone: no root ⇒ no
+ * `/api/<project>/workflow-description` route and no
+ * `workflow-description-tools` factory in the turn's deps (no subject gate of
+ * its own); with the root the route answers `200` and the factory builds the
+ * server. The `workflow` capability matters here only because the registry
+ * holds the root of kind `workflow` only with that subject.
  *
  * No project type carries `workflow` yet, so the suite adds the capability to
- * the set the context settles (`settleProjectType`) — the same set the root
- * registry and `mounted('M70')` read. The deps of the agent turn are the ones
- * the context hands `threadsRouter`.
+ * the set the context settles (`settleProjectType`) — the set the root
+ * registry reads to decide whether the `workflow` root exists. The deps of the
+ * agent turn are the ones the context hands `threadsRouter`.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -68,7 +70,7 @@ async function contextOf(withWorkflow: boolean): Promise<{ app: PluginTestApp; d
   }
 }
 
-describe('M70 — the `workflow` capability gates the route and the tools in a project context (2.1.129)', () => {
+describe('M70 — no `workflow` root ⇒ no route and no workflow-description-tools in a project context (2.1.129, 2.2.20)', () => {
   let without: { app: PluginTestApp; deps: AgentTurnDeps };
   let withWorkflow: { app: PluginTestApp; deps: AgentTurnDeps };
 
@@ -82,13 +84,13 @@ describe('M70 — the `workflow` capability gates the route and the tools in a p
     await withWorkflow?.app.cleanup();
   });
 
-  it('[ac:ac-w-projekcie-bez-mozliwosci-workflow-t] [section:oo6ingwv] without the `workflow` capability `/api/<project>/workflow-description` is 404 and the turn has no workflow-description-tools', async () => {
+  it('[ac:ac-w-projekcie-bez-mozliwosci-workflow-t] [section:oo6ingwv] without the `workflow` subject the registry has no `workflow` root (the directory on disk notwithstanding) — no root ⇒ `/api/<project>/workflow-description` is 404 and the turn has no workflow-description-tools', async () => {
     const res = await request(without.app.app).get(`${without.app.baseUrl}/workflow-description`);
     expect(res.status).toBe(404);
     expect(without.deps.workflowDescriptionTools).toBeUndefined();
   });
 
-  it('[ac:ac-w-projekcie-bez-mozliwosci-workflow-t] [entity:get-api-workflow-description] the same context with `workflow` answers 200 with the description and hands the turn the factory', async () => {
+  it('[ac:ac-w-projekcie-bez-mozliwosci-workflow-t] [entity:get-api-workflow-description] the same context with the `workflow` root answers 200 with the description and hands the turn the factory', async () => {
     const res = await request(withWorkflow.app.app).get(`${withWorkflow.app.baseUrl}/workflow-description`);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(Object.keys(res.body).sort()).toEqual(['content', 'errors', 'hash', 'jsonError', 'planPinnedContextTypes']);

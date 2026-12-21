@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { KIND_DECLARATIONS, PAGES_KIND, type RegistryRoot } from '../../shared/root-kinds.js';
+import { codeKindDeniedDirs, KIND_DECLARATIONS, PAGES_KIND, type RegistryRoot } from '../../shared/root-kinds.js';
 
 /**
  * 0.1.90 (M05): resolve the chat agent's effective filesystem path scope for a turn.
@@ -12,7 +12,11 @@ import { KIND_DECLARATIONS, PAGES_KIND, type RegistryRoot } from '../../shared/r
  *
  * 0.1.130: unconditional **implicit deny-set** over the C4S artifact dirs. 2.1.8: derived
  * from the ROOT REGISTRY — the dir of every root whose kind has `agentDirectFs = false`
- * (today the five `.claude4spec/<kind>` system roots), never from config keys. These are folded into `disallowedPaths`
+ * (the `sources` roots included), never from config keys. 2.2.20 (M05 `nn4361ab`,
+ * `lr7b5blv`): united with the FIXED dir of every kind with source `code` and
+ * `agentDirectFs = false` ({@link codeKindDeniedDirs}, from the enum of `code` kinds) —
+ * also of a kind whose root the project lacks (no subject), since the reservation of the
+ * directory follows the kind; so the deny-set is never empty. These are folded into `disallowedPaths`
  * so the built-in FS channel (Read/Write/Edit/Glob/Grep + spawned Bash) can never hand-edit
  * artifacts; the only write path stays the in-process MCP CRUD servers, which run outside
  * the sandbox. There is no opt-out: precedence (deny > allow > base, enforced downstream)
@@ -84,10 +88,13 @@ export function resolveAgentPathScope(input: ResolveAgentPathScopeInput): Resolv
     .map((r) => toAbs(cwdAbs, r.dir))
     .filter((rootAbs) => !isInside(cwdAbs, rootAbs));
 
-  // Implicit deny-set: every registry root whose kind has `agentDirectFs = false`.
-  const artifactDenyDirs = dedupe(
-    input.roots.filter((r) => !KIND_DECLARATIONS[r.kind].flags.agentDirectFs).map((r) => toAbs(cwdAbs, r.dir)),
-  );
+  // Implicit deny-set: every PRESENT registry root whose kind has `agentDirectFs = false`
+  // (in registry order) ∪ the fixed dir of every `code` kind with `agentDirectFs = false`
+  // (2.2.20, enum order) — absolute, deduped.
+  const artifactDenyDirs = dedupe([
+    ...input.roots.filter((r) => !KIND_DECLARATIONS[r.kind].flags.agentDirectFs).map((r) => toAbs(cwdAbs, r.dir)),
+    ...codeKindDeniedDirs().map((d) => toAbs(cwdAbs, d)),
+  ]);
 
   // 0.2.13 item 28: EVERY page root, whether or not it falls inside cwd — unlike
   // `baseExtras`, which only needs the ones outside. A root under cwd is the common case

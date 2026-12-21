@@ -4,11 +4,10 @@ import path from 'node:path';
 import { type Root } from '../shared/types.js';
 import type { ElementsMenuEntry } from '../shared/elements-menu.js';
 import {
-  RESERVED_WRITE_TARGETS,
-  SYSTEM_ROOTS,
+  RESERVED_SYSTEM_ROOT_IDS,
+  FIXED_COLLISION_TARGETS,
   USER_ROOT_KINDS,
   admittedUserRootKinds,
-  codeRootsFor,
   isSystemRootId,
   isUserRootKind,
   multiRootViolation,
@@ -1003,22 +1002,24 @@ function isPathSafeRelative(dir: string): boolean {
  * 2.1.169 (M01 `m01rootsval` pt 3): the rule is pairwise over EVERY user root,
  * whatever its kind — so a code root × code root pair (`.` and `api`) and a
  * code root × page root pair are checked too; two code roots in disjoint
- * subdirectories (`api`, `frontend`) pass. With `capabilities` the code-source
- * roots gated by a capability of the project's type (other than the user-root
- * kinds) join the system roots of the collision set.
+ * subdirectories (`api`, `frontend`) pass.
+ *
+ * 2.2.20 (M01 `m01rootsval` pt 3, `dklcl4nf`): the collision set is the user
+ * roots (pairwise) ∪ the fixed directory of EVERY kind with source `code`,
+ * read from the enum, ∪ `.claude4spec/plugins` ({@link FIXED_COLLISION_TARGETS})
+ * — never the code roots one project has. A root at or under
+ * `.claude4spec/plans` is refused also in a project without the subject
+ * `plans`. The verdict therefore does not depend on the project's Capability
+ * Model; `_capabilities` stays in the signature for its callers.
  *
  * Returns hard `errors` (→ 400 on PATCH, boot throw).
  */
 export function validateRootDirs(
   roots: readonly Pick<Root, 'id' | 'dir'>[],
-  capabilities?: ReadonlySet<string>,
+  _capabilities?: ReadonlySet<string>,
 ): { errors: string[] } {
   const errors: string[] = [];
-  const codeRoots = capabilities ? codeRootsFor(capabilities).filter((r) => !isUserRootKind(r.kind)) : SYSTEM_ROOTS;
-  const others: Array<{ id: string; dir: string }> = [
-    ...codeRoots.map((r) => ({ id: r.id, dir: r.dir })),
-    ...RESERVED_WRITE_TARGETS.map((d) => ({ id: d, dir: d })),
-  ];
+  const others = FIXED_COLLISION_TARGETS;
   for (let i = 0; i < roots.length; i++) {
     const a = roots[i]!;
     for (let j = i + 1; j < roots.length; j++) {
@@ -1170,9 +1171,11 @@ export function parseRootsArray(
     // them would be a second root at the same address. Refused on read too:
     // there is no reading under which the project has a sane registry. 2.1.9:
     // the reserved set is the registry's roots of kinds with source `code`.
+    // 2.2.20 (M01 `m01rootsval` pt 6): the ids of EVERY `code` kind from the
+    // enum, also of a kind whose root the project lacks — not the roots present.
     if (isSystemRootId(root.id)) {
       throw new Error(
-        `config.json: root id '${root.id}' is reserved for a system root (${SYSTEM_ROOTS.map((r) => r.id).join(', ')})`,
+        `config.json: root id '${root.id}' is reserved for a system root (${RESERVED_SYSTEM_ROOT_IDS.join(', ')})`,
       );
     }
     if (opts.retiredIds?.has(root.id)) {

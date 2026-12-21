@@ -5,7 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitService, SHADOW_SCAN_CONCURRENCY, parseMergeTreeConflicts, supportsTrialMerge, unmergedIndexFiles } from './git.js';
-import { KIND_DECLARATIONS } from '../../shared/root-kinds.js';
+import { CODE_KIND_ADDRESSES, KIND_DECLARATIONS } from '../../shared/root-kinds.js';
+import type { Root } from '../../shared/types.js';
+import { RootRegistry } from '../roots/registry.js';
+import { capabilityModelOf } from '../project-types/capabilities.js';
+import { CODEBASE_PROJECT_TYPE, SPEC_PROJECT_TYPE } from '../project-types/entries.js';
 
 const pexec = promisify(execFile);
 
@@ -409,72 +413,129 @@ describe('GitService — 0.1.118 read-only methods', () => {
       expect(tracked).toContain('.claude4spec/patches/a.md');
     });
 
-    it('[ac:ac-git-commit-przy-createrelease-obejmuje-w] 2.1.107: stages the dir of every root of a kind with `zapis = tak` — a page root whose config entry carries legacy `releasable: false` is still staged, plus all six writable system dirs (2.1.52: `skills` among them)', async () => {
+    /**
+     * 2.2.20 (M28 `jzw2t6pc`, `m28l13rt`; M17 `5vn4m7z2`, `p7tegdd8`): the
+     * release commit of a project of a given type stages exactly the registry
+     * roots whose kind carries `zapis = tak` or `release` (`withFlag`) plus
+     * `config.json`. The expectation is computed from the project's
+     * `RootRegistry` (the type's capabilities) and the kind flags — no list of
+     * directories or kinds. A file is put in the dir of EVERY registry root and
+     * in the fixed dir of every `code` kind (present or not), so a root without
+     * either flag and a leftover dir of a kind the type lacks are both probed.
+     */
+    it.each([
+      {
+        type: SPEC_PROJECT_TYPE,
+        // A user root with a legacy `releasable: false` — the flag of its kind decides, not that field.
+        configRoots: [
+          { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+          { id: 'notes', name: 'Notes', dir: 'notes', kind: 'pages', builtin: false, releasable: false },
+        ] as Array<Record<string, unknown>>,
+      },
+      {
+        type: CODEBASE_PROJECT_TYPE,
+        configRoots: [{ id: 'code', name: 'Code', dir: 'src', kind: 'sources' }] as Array<Record<string, unknown>>,
+      },
+    ])('[ac:ac-git-commit-przy-createrelease-obejmuje-w] type $type.slug: the release commit stages the registry roots whose kind has `zapis = tak` or `release`, plus config.json — no user root skipped, also with legacy `releasable: false`', async ({ type, configRoots }) => {
       await initRepo(dir);
-      writeConfigJson(dir, { enabled: true }, [
-        { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
-        { id: 'notes', name: 'Notes', dir: 'notes', kind: 'pages', builtin: false, releasable: false },
-      ]);
+      writeConfigJson(dir, { enabled: true }, configRoots);
       fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'seed'], dir);
+      // config.json changes after the seed, so the release commit has it to stage.
+      writeConfigJson(dir, { enabled: true, touched: true }, configRoots);
 
-      fs.mkdirSync(path.join(dir, 'pages'), { recursive: true });
-      fs.writeFileSync(path.join(dir, 'pages', 'a.md'), '# a');
-      fs.mkdirSync(path.join(dir, 'notes'), { recursive: true });
-      fs.writeFileSync(path.join(dir, 'notes', 'n.md'), '# n');
-      for (const kind of ['plans', 'briefs', 'patches', 'skills', 'entities', 'releases']) {
-        fs.mkdirSync(path.join(dir, '.claude4spec', kind), { recursive: true });
-        fs.writeFileSync(path.join(dir, '.claude4spec', kind, 'f.md'), kind);
+      // The registry reads only the fields it knows; a legacy `releasable` is ignored.
+      const userRoots = configRoots as unknown as Root[];
+      const registry = new RootRegistry(userRoots, { capabilities: capabilityModelOf(type.capabilities.subjects) });
+      const abs = (r: { dir: string }) => path.resolve(dir, r.dir);
+      // The service as the project context builds it from the registry.
+      const svc = new GitService(dir, registry.byKind('pages').map(abs), undefined, null, null, {
+        sourceRootDirs: registry.byKind('sources').map(abs),
+        workflowRootDirs: registry.byKind('workflow').map(abs),
+        systemRoots: registry
+          .codeRoots()
+          .filter((r) => r.kind !== 'workflow')
+          .map((r) => ({ dir: abs(r), kind: r.kind })),
+      });
+
+      const flagged = [...new Set([...registry.withFlag('zapis'), ...registry.withFlag('release')])];
+      const unflagged = [
+        ...registry.list().filter((r) => !flagged.includes(r)),
+        ...CODE_KIND_ADDRESSES.filter((a) => !registry.list().some((r) => r.kind === a.kind)),
+      ];
+      const rel = (d: string) => path.relative(dir, abs({ dir: d })).split(path.sep).join('/');
+      const fileOf = (r: { dir: string }) => `${rel(r.dir)}/f.md`;
+      for (const r of [...registry.list(), ...CODE_KIND_ADDRESSES]) {
+        fs.mkdirSync(abs(r), { recursive: true });
+        fs.writeFileSync(path.join(abs(r), 'f.md'), r.kind);
       }
-      fs.writeFileSync(path.join(dir, '.claude4spec', 'entities', 'tags.json'), '[]');
       // Not under any root — must stay out of the release commit.
       fs.writeFileSync(path.join(dir, 'outside.txt'), 'x');
 
-      const svc = new GitService(dir, [path.join(dir, 'pages'), path.join(dir, 'notes')]);
+      // Every user root of a kind with `zapis` or `release` is in the set.
+      expect(registry.list().filter((r) => KIND_DECLARATIONS[r.kind].source === 'config').every((r) => flagged.includes(r))).toBe(true);
+
       const result = await svc.commitOnRelease({ name: 'v1', description: 'desc' });
       expect(result?.status).toBe('committed');
 
-      const tracked = (await git(['ls-tree', '-r', '--name-only', 'HEAD'], dir)).split('\n');
-      expect(tracked).toContain('pages/a.md');
-      expect(tracked).toContain('notes/n.md');
-      for (const kind of ['plans', 'briefs', 'patches', 'skills', 'entities', 'releases']) {
-        expect(tracked).toContain(`.claude4spec/${kind}/f.md`);
-      }
-      expect(tracked).toContain('.claude4spec/entities/tags.json');
-      expect(tracked).toContain('.claude4spec/config.json');
-      expect(tracked).not.toContain('outside.txt');
+      const changed = (await git(['show', '--name-only', '--format=', 'HEAD'], dir)).split('\n').filter((l) => l.length > 0);
+      const inside = (file: string, r: { dir: string }) => rel(r.dir) === '' || file.startsWith(`${rel(r.dir)}/`);
+      const expected = [...flagged.map(fileOf), '.claude4spec/config.json'];
+      expect([...changed].sort()).toEqual(
+        // A probe file of an unflagged dir nested in a flagged one is staged with it.
+        [...new Set([...expected, ...unflagged.map(fileOf).filter((f) => flagged.some((r) => inside(f, r)))])].sort(),
+      );
+      expect(changed).not.toContain('outside.txt');
     });
 
-    it('[ac:ac-git-commit-przy-createrelease-obejmuje-w] 2.1.107: a root of a kind with `zapis = nie` stays out of the release commit; the writable roots and config.json are still committed', async () => {
-      const plansFlags = KIND_DECLARATIONS.plans.flags as { zapis: boolean };
-      const previous = plansFlags.zapis;
-      plansFlags.zapis = false;
+    it('[ac:ac-git-commit-przy-createrelease-obejmuje-w] 2.1.107: a root of a kind with `zapis = nie` (and no `release`) stays out of the release commit; the roots flagged `zapis`/`release` and config.json are still committed', async () => {
+      const configRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }];
+      const registry = new RootRegistry(configRoots as unknown as Root[], {
+        capabilities: capabilityModelOf(SPEC_PROJECT_TYPE.capabilities.subjects),
+      });
+      // A `code` kind present in this registry, written (`zapis`) but without `release`.
+      const target = registry
+        .codeRoots()
+        .find((r) => KIND_DECLARATIONS[r.kind].flags.zapis && !KIND_DECLARATIONS[r.kind].flags.release);
+      expect(target).toBeDefined();
+      const targetFlags = KIND_DECLARATIONS[target!.kind].flags as { zapis: boolean };
+      const previous = targetFlags.zapis;
+      targetFlags.zapis = false;
       try {
         await initRepo(dir);
-        writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }]);
+        writeConfigJson(dir, { enabled: true }, configRoots);
         fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
         await git(['add', 'seed.txt'], dir);
         await git(['commit', '-m', 'seed'], dir);
 
-        fs.mkdirSync(path.join(dir, 'pages'), { recursive: true });
-        fs.writeFileSync(path.join(dir, 'pages', 'a.md'), '# a');
-        for (const kind of ['plans', 'briefs']) {
-          fs.mkdirSync(path.join(dir, '.claude4spec', kind), { recursive: true });
-          fs.writeFileSync(path.join(dir, '.claude4spec', kind, 'f.md'), kind);
+        const abs = (r: { dir: string }) => path.resolve(dir, r.dir);
+        const rel = (r: { dir: string }) => path.relative(dir, abs(r)).split(path.sep).join('/');
+        const fileOf = (r: { dir: string }) => `${rel(r)}/f.md`;
+        for (const r of registry.list()) {
+          fs.mkdirSync(abs(r), { recursive: true });
+          fs.writeFileSync(path.join(abs(r), 'f.md'), r.kind);
         }
 
-        const svc = new GitService(dir, [path.join(dir, 'pages')]);
+        const svc = new GitService(dir, registry.byKind('pages').map(abs), undefined, null, null, {
+          sourceRootDirs: registry.byKind('sources').map(abs),
+          workflowRootDirs: registry.byKind('workflow').map(abs),
+          systemRoots: registry
+            .codeRoots()
+            .filter((r) => r.kind !== 'workflow')
+            .map((r) => ({ dir: abs(r), kind: r.kind })),
+        });
         const result = await svc.commitOnRelease({ name: 'v1', description: 'desc' });
         expect(result?.status).toBe('committed');
 
+        const flagged = [...new Set([...registry.withFlag('zapis'), ...registry.withFlag('release')])];
+        expect(flagged).not.toContain(target);
         const tracked = (await git(['ls-tree', '-r', '--name-only', 'HEAD'], dir)).split('\n');
-        expect(tracked).toContain('pages/a.md');
-        expect(tracked).toContain('.claude4spec/briefs/f.md');
+        for (const r of flagged) expect(tracked).toContain(fileOf(r));
         expect(tracked).toContain('.claude4spec/config.json');
-        expect(tracked).not.toContain('.claude4spec/plans/f.md');
+        expect(tracked).not.toContain(fileOf(target!));
       } finally {
-        plansFlags.zapis = previous;
+        targetFlags.zapis = previous;
       }
     });
 

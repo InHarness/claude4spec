@@ -11,6 +11,24 @@ import { resolveSpaRoute } from '../../../src/server/workspace/spa-route.js';
 import type { ProjectContextCache } from '../../../src/server/workspace/context-cache.js';
 import type { WorkspaceRegistry } from '../../../src/server/workspace/registry.js';
 import type { ProjectRecord, WorkspaceRecord } from '../../../src/server/workspace/types.js';
+import type { Root } from '../../../src/shared/types.js';
+import { RootRegistry } from '../../../src/server/roots/registry.js';
+import { capabilityModelOf } from '../../../src/server/project-types/capabilities.js';
+import { HOST_PROJECT_TYPE_ENTRIES } from '../../../src/server/project-types/entries.js';
+import { typeItemsOf } from '../../../src/server/project-types/registry.js';
+import { userRootsFor } from '../../../src/server/project-types/resolve.js';
+
+/**
+ * The directories of a project's registry roots: the root registry built with
+ * the project type's Capability Model (its subjects), not `SYSTEM_ROOTS`.
+ */
+function registryRootDirs(slug: string, userRoots: Root[]): string[] {
+  const capabilities = capabilityModelOf(typeItemsOf(HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === slug)!));
+  return new RootRegistry(userRootsFor(userRoots, capabilities), { capabilities })
+    .list()
+    .map((r) => path.normalize(r.dir))
+    .filter((d) => d !== '.');
+}
 
 /**
  * 0.2.106 (M49 / M31) — the workspace registry routes, outside `/api/projects/:id`.
@@ -116,11 +134,16 @@ describe('workspace project registration routes', () => {
     expect(res.body).toEqual({ error: { code: 'INTERNAL', message: 'boom' } });
   });
 
-  it('purge (M31 `7fgfpqzf`) deletes the db slot and leaves config.json and every registry root dir in cwd untouched', async () => {
+  it('[ac:ac-purge-nie-kasuje-config-json-ani-tres] purge (M31 `7fgfpqzf`) deletes the db slot and leaves config.json and every registry root dir in cwd untouched', async () => {
     const cwd = path.join(tmp, 'project');
     const slot = path.join(tmp, 'slot');
-    // A user root (`kind: pages`) and the code-declared system roots.
-    const rootDirs = ['pages', 'docs', ...['plans', 'briefs', 'patches', 'entities', 'releases'].map((k) => `.claude4spec/${k}`)];
+    // The user roots (`kind: pages`) and the system roots of a Specification
+    // project's registry, built with its subjects.
+    const rootDirs = registryRootDirs('spec', [
+      { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+      { id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages' },
+    ] as Root[]);
+    expect(rootDirs).toEqual(expect.arrayContaining(['pages', 'docs', path.join('.claude4spec', 'entities')]));
     for (const d of rootDirs) {
       fs.mkdirSync(path.join(cwd, d), { recursive: true });
       fs.writeFileSync(path.join(cwd, d, 'keep.md'), '# keep');
@@ -135,6 +158,30 @@ describe('workspace project registration routes', () => {
     expect(fs.existsSync(slot)).toBe(false);
     expect(fs.existsSync(path.join(cwd, '.claude4spec', 'config.json'))).toBe(true);
     for (const d of rootDirs) expect(fs.existsSync(path.join(cwd, d, 'keep.md'))).toBe(true);
+  });
+
+  it('[ac:ac-purge-nie-kasuje-config-json-ani-tres] purge of a project without `entities`/`plans` leaves its registry root dirs and a pre-existing directory of a kind it lacks untouched', async () => {
+    const cwd = path.join(tmp, 'codebase');
+    const slot = path.join(tmp, 'slot');
+    const rootDirs = registryRootDirs('codebase', [{ id: 'src', name: 'Source', dir: 'src', kind: 'sources' }] as Root[]);
+    // A kind the project has no subject for has no root in its registry …
+    const stale = [path.join('.claude4spec', 'entities'), path.join('.claude4spec', 'plans')];
+    for (const d of stale) expect(rootDirs).not.toContain(d);
+    // … yet a directory of that kind already on disk survives the purge as well.
+    for (const d of [...rootDirs, ...stale]) {
+      fs.mkdirSync(path.join(cwd, d), { recursive: true });
+      fs.writeFileSync(path.join(cwd, d, 'keep.md'), '# keep');
+    }
+    fs.writeFileSync(path.join(cwd, '.claude4spec', 'config.json'), '{}');
+    fs.mkdirSync(slot, { recursive: true });
+    fs.writeFileSync(path.join(slot, 'c4s.db'), 'db');
+    workspace.projects = [{ id: 'proj-1', cwd, name: 'c' } as ProjectRecord];
+
+    const res = await request(app()).delete('/api/workspace/projects/proj-1?purgeData=true');
+    expect(res.status).toBe(200);
+    expect(fs.existsSync(slot)).toBe(false);
+    expect(fs.existsSync(path.join(cwd, '.claude4spec', 'config.json'))).toBe(true);
+    for (const d of [...rootDirs, ...stale]) expect(fs.existsSync(path.join(cwd, d, 'keep.md'))).toBe(true);
   });
 
   it('a DELETE whose dispose throws answers the envelope instead of hanging', async () => {

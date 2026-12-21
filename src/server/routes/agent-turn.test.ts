@@ -43,6 +43,9 @@ const ARTIFACT_ABS = [
   '.claude4spec/releases',
   // M66 `zqxu0hmm`: the `workflow-runs` root (agentDirectFs = nie).
   '.claude4spec/workflow-runs',
+  // 2.2.20 (M05 `nn4361ab`): the fixed dir of the `workflow` kind (agentDirectFs = nie),
+  // from the enum — denied even though the rig's project has no `workflow` root.
+  '.claude4spec/workflow',
 ].map((d) => path.resolve(process.cwd(), d));
 
 /**

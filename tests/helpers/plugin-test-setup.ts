@@ -116,6 +116,11 @@ export interface PluginTestApp {
    */
   runWatchChain: (source: string, relPath: string, origin: WatchOrigin) => Promise<void>;
   /**
+   * The M40 sources the context has mounted right now, each with the directory
+   * it observes — what a provider event (or `runWatchChain`) can reach.
+   */
+  mountedSources: () => Array<{ source: string; dir: string }>;
+  /**
    * Disposes the context (watchers, MCP factories, db handle) and only then removes
    * the temporary directory. When it resolves nothing of this instance is running
    * or logging. Idempotent.
@@ -265,6 +270,7 @@ export async function createPluginTestApp(
       runWatchChain: async (source, relPath, origin) => {
         await watchRuntime.runChain(watchScope, source, relPath, 'change', origin);
       },
+      mountedSources: () => watchRuntime.mountsOf(watchScope),
       cleanup: async () => {
         if (cleaned) return;
         cleaned = true;
@@ -290,8 +296,29 @@ export async function createPluginTestApp(
 class ScopeRecordingWatchRuntime extends FileWatchRuntime {
   readonly scopes: WatchScope[] = [];
 
+  private readonly mountDirs = new Map<WatchScope, Map<string, string>>();
+
   override scoped(scope: WatchScope): ScopedWatchRegistrar {
     this.scopes.push(scope);
     return super.scoped(scope);
+  }
+
+  override mountSource(opts: Parameters<FileWatchRuntime['mountSource']>[0]): void {
+    super.mountSource(opts);
+    const dirs = this.mountDirs.get(opts.scope) ?? new Map<string, string>();
+    dirs.set(opts.source, opts.dir);
+    this.mountDirs.set(opts.scope, dirs);
+  }
+
+  override async unmountSource(source: string, scope: WatchScope): Promise<void> {
+    this.mountDirs.get(scope)?.delete(source);
+    await super.unmountSource(source, scope);
+  }
+
+  /** The sources mounted in `scope`, with their observed directories. */
+  mountsOf(scope: WatchScope): Array<{ source: string; dir: string }> {
+    return [...(this.mountDirs.get(scope) ?? new Map<string, string>())]
+      .filter(([source]) => this.isMounted(source, scope))
+      .map(([source, dir]) => ({ source, dir }));
   }
 }

@@ -45,6 +45,7 @@ import { ReleaseFileStore } from '../services/release-store.js';
 import type { TagsService } from '../services/tags.js';
 import { VersionService } from '../services/versions.js';
 import type { ShadowAcceptRequest, ShadowAcceptResponse } from '../../shared/entities.js';
+import { codeRootsFor } from '../../shared/root-kinds.js';
 import type { WsEvent } from '../../shared/types.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import { errorHandler } from './errors.js';
@@ -875,6 +876,44 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     expect((res.body as ErrorBody).error.details).toEqual(['src/app.ts']);
     await expectUntouched(res, 'ACCEPT_OUTSIDE_PROJECTS', before, dbBefore);
   });
+
+  // 2.2.20 (M01 `dklcl4nf`, M56 L13 `n8q4uesw` set R): the system roots of set R are the ones
+  // PRESENT in the project's registry — the leftover dir of a `code` kind whose subject the
+  // project lacks (`.claude4spec/plans` in a Codebase, `.claude4spec/briefs` in a spec) is no root.
+  it.each(['plans', 'briefs'] as const)(
+    '[ac:ac-cien-zmieniajacy-plik-poza-korzeniami-2] a shadow changing the leftover .claude4spec/%s of a project without that subject → 409 ACCEPT_OUTSIDE_PROJECTS, the repository untouched',
+    async (kind) => {
+      releaseService.setSystemRoots(codeRootsFor(undefined).filter((r) => r.kind !== kind));
+      tip = await shadow('run-1/spec', c1, () => {
+        write('pages/a.md', '# A\n\nA shadow\n');
+        write(`.claude4spec/${kind}/leftover.md`, '# Leftover\n');
+      });
+      headSha = await head();
+      const before = await repoState();
+      const dbBefore = dbState();
+      const res = await accept();
+      expect(res.status).toBe(409);
+      expect((res.body as ErrorBody).error.details).toEqual([`.claude4spec/${kind}/leftover.md`]);
+      await expectUntouched(res, 'ACCEPT_OUTSIDE_PROJECTS', before, dbBefore);
+    },
+  );
+
+  it.each(['plans', 'briefs'] as const)(
+    '[ac:ac-cien-zmieniajacy-plik-poza-korzeniami-2] contrast: the same change of .claude4spec/%s in a project whose registry has that root is not ACCEPT_OUTSIDE_PROJECTS',
+    async (kind) => {
+      const present = codeRootsFor(undefined);
+      expect(present.some((r) => r.kind === kind)).toBe(true);
+      releaseService.setSystemRoots(present);
+      tip = await shadow('run-1/spec', c1, () => {
+        write('pages/a.md', '# A\n\nA shadow\n');
+        write(`.claude4spec/${kind}/leftover.md`, '# Leftover\n');
+      });
+      headSha = await head();
+      const res = await accept();
+      expect((res.body as ErrorBody).error?.code).not.toBe('ACCEPT_OUTSIDE_PROJECTS');
+      expect(res.status).toBe(201);
+    },
+  );
 
   // ─── 2.1.64 (M17 nemiv2qh / rnwev4kg): the own Run's record directory ─────────
   // The workspace's home is the repository root (`dir`); the project lives there too.

@@ -48,13 +48,13 @@ vi.mock('../routes/agent-turn.js', async (importOriginal) => {
   };
 });
 
-/** code-snippet `opis-typu-agent-do-promptu`, the record's `code` verbatim (2.2.18). */
+/** code-snippet `opis-typu-agent-do-promptu`, the record's `code` verbatim (2.2.20). */
 const OPIS_AGENT =
-  "This project is an Agent: an orchestrator of the projects its user connected to it. Its own pages hold its instructions, and it may keep entities and plans of its own. It reads the pages and entities of a connected project by passing that project's id as `project`, and it changes another project only by dispatching work there: a turn, or a workflow run. That project's own agent does the work, in that project's style, and the change waits there for that project's release. It never releases anything and never changes which projects it is connected to; both belong to a person.";
+  "This project is an Agent: an orchestrator of the projects its user connected to it. Its own pages hold its instructions, and it may keep entities and plans of its own. It reads the pages and entities of a connected project by passing that project's id as `project`, and it changes another project only by dispatching work there: a turn, or a workflow run. That project's own agent does the work, in that project's style, and the change waits there for that project's release. A release follows the person's consent, as the release tools describe. It never accepts or rejects a shadow and never changes which projects it is connected to; both belong to a person.";
 
-/** code-snippet `szablon-strony-wejscia-agenta` (`pages/index.md`), the record's `code` verbatim (2.2.18). */
+/** code-snippet `szablon-strony-wejscia-agenta` (`pages/index.md`), the record's `code` verbatim (2.2.20). */
 const SZABLON_AGENTA =
-  '---\ntitle: Agent\norder: 0\n---\n\n# Agent\n\nThis page holds the instructions of this Agent. Rewrite it: say which projects it works with and what it should do for them.\n\n## Working with connected projects\n\n- **Read** the pages and entities of a connected project with the reading tools and its id as `project`.\n- **Plans of a connected project** are known here only as addresses from `list_plans`. To read or correct one, dispatch a turn in that project.\n- **Change another project** only by dispatching a turn there with `runTransagent` and `project`:\n  - ask for a plan with `planMode: true`;\n  - have a plan executed with `planPath`;\n  - correct a plan by continuing the same dispatched thread with its `threadId`.\n- **Run a workflow** of a connected project with `run_workflow`: the description comes from a Workflow project (`workflowProject`), and the run happens in the connected project (`project`). Answer each `waiting` it sends back.\n\n## Code\n\n- Ask a code project first, with `ask`.\n- When the answer says `code-fix`, dispatch a turn in the code project without `contextType` and ask for the brief directly — or, after it proposes one, continue that thread with its `threadId` and confirm.\n- When the answer says `spec-fix`, dispatch a turn in the specification project and ask for a plan.\n\n## When something is refused or fails\n\n- `ACCESS_DENIED`: tell the user in one sentence which project and which cell is missing, and at which level; point to where projects are connected, as the hint says. Never try to change the connection yourself.\n- A failed dispatch: when the error carries a `threadId`, continue that thread, or tell the user what is waiting in the other project.\n\n## What this Agent does not do\n\n- It does not release. A release of another project, and accepting a shadow, are done by a person.\n';
+  '---\ntitle: Agent\norder: 0\n---\n\n# Agent\n\nThis page holds the instructions of this Agent. Rewrite it: say which projects it works with and what it should do for them.\n\n## Working with connected projects\n\n- **Read** the pages and entities of a connected project with the reading tools and its id as `project`.\n- **Plans of a connected project** are known here only as addresses from `list_plans`. To read or correct one, dispatch a turn in that project.\n- **Change another project** only by dispatching a turn there with `runTransagent` and `project`:\n  - ask for a plan with `planMode: true`;\n  - have a plan executed with `planPath`;\n  - correct a plan by continuing the same dispatched thread with its `threadId`.\n- **Run a workflow** of a connected project with `run_workflow`: the description comes from a Workflow project (`workflowProject`), and the run happens in the connected project (`project`). Answer each `waiting` it sends back.\n\n## Code\n\n- Ask a code project first, with `ask`.\n- When the answer says `code-fix`, dispatch a turn in the code project without `contextType` and ask for the brief directly — or, after it proposes one, continue that thread with its `threadId` and confirm.\n- When the answer says `spec-fix`, dispatch a turn in the specification project and ask for a plan.\n\n## When something is refused or fails\n\n- `ACCESS_DENIED`: tell the user in one sentence which project and which cell is missing, and at which level; point to where projects are connected, as the hint says. Never try to change the connection yourself.\n- A failed dispatch: when the error carries a `threadId`, continue that thread, or tell the user what is waiting in the other project.\n\n## Releases\n\n- **A release is the person\'s decision.** Never release on your own initiative; at most end a reply by asking. The consent rules are in the description of `release_create`.\n- **Own project:** propose a name and a description of everything unreleased (`release_diff`), and release after the person says yes.\n- **Connected project:** dispatch a turn there with `runTransagent`, `project` and `planMode: true`, asking that project\'s agent to propose a name and a description of everything unreleased. Show the proposal to the person. After yes, dispatch a new turn there without `planMode`, quoting the consent: project, name, description. Do not continue the proposal thread for this: a continued thread keeps its plan mode.\n- **`RELEASE_WORKFLOW_RUNNING`:** tell the person which run blocks it. Release after it ends, or the person releases from the Releases screen. Do not retry in a loop.\n\n## What this Agent does not do\n\n- It does not accept or reject shadows, and it does not change which projects it is connected to; a person does both.\n';
 
 const agentCaps = () => new Set(typeItemsOf(AGENT_PROJECT_TYPE));
 
@@ -144,6 +144,26 @@ describe('M76 — activation of an Agent project (2.2.18)', () => {
     expect(starter.path).toBe('index.md');
     expect(starter.entryKeys).toEqual([]);
     expect(starter.template).not.toMatch(/\{[A-Za-z][\w.-]*\}/);
+  });
+
+  it('[ac:ac-strona-startowa-projektu-typu-agent-m] [ac:ac-strona-startowa-projektu-typu-agent-m-2] [ac:ac-strona-startowa-projektu-typu-agent-m-3] [entity:szablon-strony-wejscia-agenta] the entry page has `## Releases` between the failure section and the "does not do" section, releases on the person\'s consent, and leaves shadows and connections to a person', () => {
+    const template = hostProjectTypeRegistry().get('agent')!.starterContent!.template;
+    const failures = template.indexOf('\n## When something is refused or fails\n');
+    const releases = template.indexOf('\n## Releases\n');
+    const notDo = template.indexOf('\n## What this Agent does not do\n');
+    expect(failures).toBeGreaterThan(0);
+    expect(releases).toBeGreaterThan(failures);
+    expect(notDo).toBeGreaterThan(releases);
+    const section = template.slice(releases, notDo);
+    expect(section).toContain("- **A release is the person's decision.** Never release on your own initiative");
+    expect(section).toContain('- **Own project:** propose a name and a description of everything unreleased (`release_diff`)');
+    expect(section).toContain('- **Connected project:** dispatch a turn there with `runTransagent`, `project` and `planMode: true`');
+    expect(section).toContain('dispatch a new turn there without `planMode`, quoting the consent: project, name, description.');
+    expect(section).toContain('- **`RELEASE_WORKFLOW_RUNNING`:** tell the person which run blocks it.');
+    expect(template.slice(notDo)).toBe(
+      '\n## What this Agent does not do\n\n- It does not accept or reject shadows, and it does not change which projects it is connected to; a person does both.\n',
+    );
+    expect(template).not.toContain('It does not release.');
   });
 
   it('[ac:ac-aktywacja-projektu-typu-agent-zaklada] the activation of an Agent project writes pages/index.md with the template `szablon-strony-wejscia-agenta`', async () => {
@@ -252,5 +272,13 @@ describe('M76 — the `<project_type>` block of an Agent project (2.2.18)', () =
     for (const other of HOST_PROJECT_TYPE_ENTRIES.filter((e) => e.slug !== 'agent')) {
       expect(prompt).not.toContain(other.promptDescription);
     }
+  });
+
+  it('[ac:ac-blok-project-type-projektu-typu-agent] [entity:opis-typu-agent-do-promptu] the `<project_type>` block of an Agent project says that accepting and rejecting a shadow belong to a person, and that a release follows the person\'s consent', () => {
+    const block = buildProjectTypeBlock('agent');
+    expect(block).toContain(
+      "A release follows the person's consent, as the release tools describe. It never accepts or rejects a shadow and never changes which projects it is connected to; both belong to a person.",
+    );
+    expect(block).not.toContain('It never releases anything');
   });
 });

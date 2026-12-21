@@ -11,7 +11,10 @@ import { readConfig } from '../config.js';
 const CWD = '/home/me/project';
 
 // 2.1.8: the implicit deny-set is the dir of every registry root whose kind has
-// `agentDirectFs = false` — the five system roots at their FIXED dirs, in registry order.
+// `agentDirectFs = false`. 2.2.20 (M05 `nn4361ab`): united with the FIXED dir of every
+// `code` kind with `agentDirectFs = false` — the registry's system roots in registry
+// order, then the enum's remaining ones (`workflow`, whose root a project without the
+// subject lacks).
 const SYSTEM_DIRS = [
   '.claude4spec/plans',
   '.claude4spec/briefs',
@@ -20,6 +23,9 @@ const SYSTEM_DIRS = [
   '.claude4spec/releases',
   // M66 `zqxu0hmm`: the `workflow-runs` root (agentDirectFs = nie).
   '.claude4spec/workflow-runs',
+  // M70 `bl2pozns`: the `workflow` kind (agentDirectFs = nie) — denied by its fixed dir
+  // even when the registry holds no `workflow` root (2.2.20).
+  '.claude4spec/workflow',
 ] as const;
 
 /** The absolute artifact deny-set for a given cwd, in resolver order. */
@@ -118,7 +124,7 @@ describe('resolveAgentPathScope', () => {
     for (const d of r.artifactDenyDirs) expect(r.disallowedPaths).toContain(d);
   });
 
-  it('2.1.8: the deny-set is exactly the five .claude4spec/<kind> dirs (absolute), independent of a legacy plansDir in config', () => {
+  it('2.1.8: the deny-set is exactly the fixed .claude4spec/<kind> dirs of the agentDirectFs=false code kinds (absolute), independent of a legacy plansDir in config', () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-path-scope-'));
     try {
       fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
@@ -141,7 +147,7 @@ describe('resolveAgentPathScope', () => {
         disallowedPaths: [],
       });
       expect(r.artifactDenyDirs).toEqual(artifactAbs(cwd));
-      expect(r.artifactDenyDirs).toHaveLength(5);
+      expect(r.artifactDenyDirs).toHaveLength(SYSTEM_DIRS.length);
       for (const d of r.artifactDenyDirs) expect(path.isAbsolute(d)).toBe(true);
       expect(r.artifactDenyDirs).not.toContain(path.resolve(cwd, 'spec/plans'));
       expect(r.artifactDenyDirs).not.toContain('/abs/briefs');
@@ -167,5 +173,36 @@ describe('resolveAgentPathScope', () => {
     // it appears on both lists; precedence (deny > allow) is enforced downstream by the library.
     expect(r.allowedPaths).toContain(plansAbs);
     expect(r.disallowedPaths).toContain(plansAbs);
+  });
+
+  it('[ac:ac-tura-agenta-w-projekcie-bez-przedmiot] a codebase project without the subject `plans` still denies .claude4spec/plans (and .claude4spec/workflow), also when allowedPaths opens them; the deny-list is never empty', () => {
+    // A codebase-like Capability Model: `sources` and `briefs`, no `plans`, no `workflow`.
+    const capabilities = new Set(['sources', 'briefs', 'patches', 'entities', 'releases', 'skills', 'workflow-runs']);
+    const roots = registryList([{ id: 'code', name: 'Code', dir: 'src', kind: 'sources' }], capabilities);
+    // The registry holds no `plans` / `workflow` root…
+    expect(roots.some((r) => r.kind === 'plans' || r.kind === 'workflow')).toBe(false);
+    const plansAbs = path.resolve(CWD, '.claude4spec/plans');
+    const workflowAbs = path.resolve(CWD, '.claude4spec/workflow');
+    const r = resolveAgentPathScope({
+      cwd: CWD,
+      roots,
+      allowedPaths: ['.claude4spec/plans', '.claude4spec/workflow'],
+      disallowedPaths: [],
+    });
+    // …yet their fixed dirs are on the deny-list, beside the present `sources` root.
+    for (const d of [plansAbs, workflowAbs, path.resolve(CWD, 'src')]) {
+      expect(r.artifactDenyDirs).toContain(d);
+      expect(r.disallowedPaths).toContain(d);
+    }
+    // The allow entries do not take them off the deny-list (deny > allow, downstream).
+    expect(r.allowedPaths).toContain(plansAbs);
+    // Absolute and deduped.
+    expect(new Set(r.artifactDenyDirs).size).toBe(r.artifactDenyDirs.length);
+    for (const d of r.artifactDenyDirs) expect(path.isAbsolute(d)).toBe(true);
+
+    // A registry with no root at all still yields a non-empty deny-list.
+    const empty = resolveAgentPathScope({ cwd: CWD, roots: [], allowedPaths: [], disallowedPaths: [] });
+    expect(empty.artifactDenyDirs).toEqual(artifactAbs());
+    expect(empty.disallowedPaths.length).toBeGreaterThan(0);
   });
 });

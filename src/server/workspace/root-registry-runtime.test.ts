@@ -7,6 +7,7 @@ import request from 'supertest';
 import { FileWatchRuntime, type WatchSubscriber } from '../fs/watcher.js';
 import { ReactionBinder, validateKindRequirements, type ReactionHandler } from '../fs/reactions.js';
 import { RootRegistry } from '../roots/registry.js';
+import { capabilityModelOf } from '../project-types/capabilities.js';
 import {
   KIND_DECLARATIONS,
   SIDEBAR_REDUCER_ID,
@@ -540,6 +541,13 @@ describe('2.1.8 — event sources of the `entities` and `releases` roots (M02 m0
 const PAGES_ROOT: Root = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true };
 const CODE_ROOT: Root = { id: 'code', name: 'Code', dir: '.', kind: 'sources' };
 const CODE_SOURCE = 'sources:code';
+/**
+ * 2.2.20 (M02 `l13model0`): a project's registry holds a `code` kind's root only
+ * with its subject — a Capability Model (type + `inEveryType`) with the subject
+ * `sources` and the artifact/entity subjects, so plans/briefs/patches/entities
+ * and the every-type roots are present beside the code root.
+ */
+const SOURCES_MODEL = capabilityModelOf(['sources', 'plans', 'briefs', 'patches', 'entities']);
 
 describe('2.1.89 — the registry loop over the `sources` kind (page-root-runtime-construction)', () => {
   it('[ac:ac-wpis-config-roots-z-kind-sources-mont] [entity:page-root-runtime-construction] 2.1.169: a `config.roots[]` entry with `kind: sources` mounts a root with the `sources` kind\'s map, flags and reactions under the source `sources:<rootId>` — `hasMarkdown || hasFacade` builds the store and a facade with `readOnly: !kind.flags.zapis`; only the base reaction is bound on it', async () => {
@@ -547,7 +555,7 @@ describe('2.1.89 — the registry loop over the `sources` kind (page-root-runtim
     const w = runtime().scoped('context:sources#1');
     const userRoots: Root[] = [PAGES_ROOT, CODE_ROOT];
     // The kind is read from the entry's `kind` field, never from its id or dir.
-    const registry = new RootRegistry(userRoots, { capabilities: new Set(['sources']) });
+    const registry = new RootRegistry(userRoots, { capabilities: SOURCES_MODEL });
     expect(registry.get('code')).toEqual({ id: 'code', name: 'Code', dir: '.', kind: 'sources', builtin: false });
     expect(registry.get('sources')).toBeUndefined();
     expect(new RootRegistry([{ ...CODE_ROOT, id: 'pages' }]).get('pages')?.kind).toBe('sources');
@@ -605,7 +613,7 @@ describe('2.1.89 — the registry loop over the `sources` kind (page-root-runtim
     const w = runtime().scoped('context:sources-exclude#1');
     const mountSpy = vi.spyOn(w, 'mountSource');
     const userRoots: Root[] = [PAGES_ROOT, CODE_ROOT];
-    const registry = new RootRegistry(userRoots, { capabilities: new Set(['sources']) });
+    const registry = new RootRegistry(userRoots, { capabilities: SOURCES_MODEL });
     const mounted = await mountRegistryRoots({ cwd, registry, userRoots, w });
 
     // The namespace of `sources`: the kind's list replaces the dot rule; `.gitignore` adds the file's patterns.
@@ -654,7 +662,7 @@ describe('2.1.89 — the registry loop over the `sources` kind (page-root-runtim
     fs.writeFileSync(path.join(cwd, 'tmp/a.txt'), 'a\n');
     const w = runtime().scoped('context:sources-remount#1');
     const userRoots: Root[] = [PAGES_ROOT, CODE_ROOT];
-    const registry = new RootRegistry(userRoots, { capabilities: new Set(['sources']) });
+    const registry = new RootRegistry(userRoots, { capabilities: SOURCES_MODEL });
     const mounted = await mountRegistryRoots({ cwd, registry, userRoots, w });
     const events: WsEvent[] = [];
     const binder = new ReactionBinder(w, coreCtx(events));
@@ -695,7 +703,7 @@ describe('2.1.89 — the registry loop over the `sources` kind (page-root-runtim
     const cwd = tmp();
     fs.writeFileSync(path.join(cwd, '.gitignore'), 'out/\n');
     const userRoots: Root[] = [PAGES_ROOT, CODE_ROOT];
-    const registry = new RootRegistry(userRoots, { capabilities: new Set(['sources']) });
+    const registry = new RootRegistry(userRoots, { capabilities: SOURCES_MODEL });
 
     // 1. A throw inside the re-mount is caught and logged.
     const w1 = runtime().scoped('context:sources-remount-fail#1');

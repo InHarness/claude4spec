@@ -50,6 +50,7 @@ import {
   type ImplementationSpecSources,
 } from './implementation-tools.js';
 import { RootRegistry } from '../roots/registry.js';
+import { capabilityModelOf } from '../project-types/capabilities.js';
 import { CATALOG } from '../operations/catalog.js';
 import { registerCoreOperations } from '../operations/core-operations.js';
 import * as CODE_WRITE from '../implementations/code-write-schema.js';
@@ -2051,7 +2052,8 @@ describe('implementation-tools — the code writes go through the record store o
       { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
       { id: CODE_ROOT_ID, name: 'Code', dir: '.', kind: 'sources' },
     ];
-    const registry = new RootRegistry(userRoots, { capabilities: new Set(['sources']) });
+    // 2.2.20 (M02 `l13model0`): a Codebase Capability Model, so the code kinds of its subjects are present.
+    const registry = new RootRegistry(userRoots, { capabilities: capabilityModelOf(['sources', 'briefs', 'commands']) });
     const mounted = await mountRegistryRoots({ cwd: w.root, registry, userRoots, w: scoped });
     events = [];
     bindRegistryReactions(registry, mounted.sourceByRootId, new ReactionBinder(scoped, observedCtx(events)), mounted.namespaceByRootId);

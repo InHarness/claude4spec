@@ -8,6 +8,7 @@ import request from 'supertest';
 import { FileWatchRuntime } from '../fs/watcher.js';
 import { RootRegistry } from '../roots/registry.js';
 import { KIND_DECLARATIONS } from '../../shared/root-kinds.js';
+import { capabilityModelOf } from '../project-types/capabilities.js';
 import type { PageNode, Root } from '../../shared/types.js';
 import type { DiscoveryCore } from '../discovery/types.js';
 import { registerCoreReactions } from '../workspace/core-reactions.js';
@@ -35,7 +36,8 @@ const USER_ROOTS: Root[] = [
   { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
   { id: 'code', name: 'Code', dir: '.', kind: 'sources' },
 ];
-const CODE_ROOT = new Set(['sources']);
+/** The Capability Model (type + `inEveryType`), so the system roots (`skills`, …) are present. */
+const CODE_ROOT = capabilityModelOf(['sources']);
 
 const tmpDirs: string[] = [];
 const runtimes: FileWatchRuntime[] = [];

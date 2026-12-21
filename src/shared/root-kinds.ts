@@ -10,8 +10,10 @@
  *  - USER roots come from `config.json` → `roots[]`. 2.1.169: each entry names
  *    its kind in the mandatory `kind` field (`pages` or `sources`, see
  *    {@link UserRootKind}); a `pages` entry also carries `builtin`.
- *  - SYSTEM roots are registered here in code, one per kind whose declaration
- *    has `source: 'code'`, with a fixed directory `.claude4spec/<kind>`. They
+ *  - SYSTEM roots are registered here in code, at most one per kind whose
+ *    declaration has `source: 'code'` — 2.2.20: only for a kind whose subject
+ *    the project has ({@link codeRootsFor}) — with a fixed directory
+ *    `.claude4spec/<kind>` (every such kind's address: {@link CODE_KIND_ADDRESSES}). They
  *    are never written to `config.json` and their directories cannot be moved.
  *    2.1.9: which kinds those are — and so which identifiers are reserved and
  *    which directories are system directories — follows from the declarations
@@ -283,7 +285,10 @@ export interface KindDeclaration {
    * Capability Model holds {@link KindDeclaration.subject} (M70: without the
    * subject `workflow` the `workflow` kind and root disappear). Such a kind is
    * outside {@link SYSTEM_ROOTS}; its root enters the registry only through
-   * {@link codeRootsFor}. Omitted: the root is in every project.
+   * {@link codeRootsFor}. 2.2.20: with a Capability Model EVERY `code` kind is
+   * gated by its subject; the field now only keeps the kind out of the list a
+   * caller without a project gets ({@link registryList} without
+   * `capabilities`). It never removes the kind from {@link CODE_KIND_ADDRESSES}.
    */
   onlyWithSubject?: true;
   /**
@@ -591,11 +596,11 @@ export const CODE_ROOT_KINDS: readonly SystemRootKind[] = (Object.keys(KIND_DECL
 );
 
 /**
- * The kinds whose single root is registered in code in EVERY project — the
- * `code` kinds not gated by their subject (2.2.8: all but `workflow`; M66's
- * `workflow-runs` is one of them). Derived, so
- * a module adding such a kind adds its root, its reserved id and its fixed
- * directory in one place.
+ * The `code` kinds not marked {@link KindDeclaration.onlyWithSubject} (2.2.8:
+ * all but `workflow`). 2.2.20: no longer "in every project" — a project's
+ * registry holds the root of a `code` kind only with its subject
+ * ({@link codeRootsFor}); this list is what a caller without a project (no
+ * Capability Model) gets. Derived from the declarations.
  */
 export const SYSTEM_ROOT_KINDS: readonly SystemRootKind[] = CODE_ROOT_KINDS.filter(
   (kind) => KIND_DECLARATIONS[kind].onlyWithSubject !== true,
@@ -619,20 +624,56 @@ function codeRootOf(kind: SystemRootKind): RegistryRoot {
   };
 }
 
+/**
+ * 2.2.20 (brief §1.1, M01 `dklcl4nf`, L13 `l13slice0`) — the ENUM of every
+ * kind with source `code`: one fixed address `{ id = kind, dir }` per
+ * declaration with `source: 'code'`, in registration order, `workflow`
+ * included. It is NOT the set of roots a project has (that is
+ * {@link codeRootsFor}): a kind's identifier stays reserved and its fixed
+ * directory stays a system directory whether or not the project has the kind's
+ * subject — the address of a `code` kind is fixed, only the root's presence
+ * follows the subject. Consumers that need the reserved ids or the fixed dirs
+ * of every `code` kind read this enum, never the registry of one project.
+ */
+export const CODE_KIND_ADDRESSES: readonly RegistryRoot[] = CODE_ROOT_KINDS.map(codeRootOf);
+
+/** The fixed address (`id = kind`, fixed `dir`) of one `code` kind, from {@link CODE_KIND_ADDRESSES}. */
+export function codeKindAddress(kind: SystemRootKind): RegistryRoot {
+  return CODE_KIND_ADDRESSES.find((r) => r.kind === kind)!;
+}
+
+/**
+ * 2.2.20 (M05 `nn4361ab`, `lr7b5blv`) — the FIXED directories of every kind with
+ * source `code` whose `agentDirectFs` flag is `nie`, read from the enum
+ * ({@link CODE_KIND_ADDRESSES}), in registration order, `workflow` included.
+ * Never the roots one project has: the reservation of a `code` kind's directory
+ * follows the kind, so `.claude4spec/plans` is denied also in a project without
+ * the subject `plans`. Cwd-relative. Never empty — it is what keeps the agent's
+ * deny-list non-empty in every project.
+ */
+export function codeKindDeniedDirs(): string[] {
+  return CODE_KIND_ADDRESSES.filter((r) => !KIND_DECLARATIONS[r.kind].flags.agentDirectFs).map((r) => r.dir);
+}
+
 /** The system roots — one per kind with source `code` not gated by its subject, `id = kind`, `name` = the kind capitalised. */
 export const SYSTEM_ROOTS: readonly RegistryRoot[] = SYSTEM_ROOT_KINDS.map(codeRootOf);
 
 /**
- * The code-source roots of a project whose Capability Model is
- * `capabilities`: the {@link SYSTEM_ROOTS} plus the root of every
- * subject-gated kind whose `subject` is in the model (M70: `workflow`), in
- * registration order.
+ * The code-source roots PRESENT in a project whose Capability Model is
+ * `capabilities` (the type's subjects plus every `inEveryType` subject):
+ * 2.2.20 (brief §1.1, M02 `l13model0`) — the root of EVERY kind with source
+ * `code` whose `subject` is in the model, in registration order. A `code` kind
+ * whose subject the project lacks has no root: no registry entry, no dir, no
+ * source, no share in any set computed from the registry.
+ *
+ * `undefined` (no project, so no Capability Model — tools and tests that build
+ * a list without a project) yields {@link SYSTEM_ROOTS}: the roots of the
+ * `code` kinds not gated by {@link KindDeclaration.onlyWithSubject}, the set
+ * such callers have always seen. A project context always passes its model.
  */
 export function codeRootsFor(capabilities: ReadonlySet<string> | undefined): RegistryRoot[] {
-  return CODE_ROOT_KINDS.filter((kind) => {
-    const decl = KIND_DECLARATIONS[kind];
-    return decl.onlyWithSubject !== true || (capabilities?.has(decl.subject) ?? false);
-  }).map(codeRootOf);
+  if (capabilities === undefined) return [...SYSTEM_ROOTS];
+  return CODE_ROOT_KINDS.filter((kind) => capabilities.has(KIND_DECLARATIONS[kind].subject)).map(codeRootOf);
 }
 
 /** A `config.roots[]` entry as the registry reads it: its kind comes from its own `kind` field. */
@@ -648,9 +689,13 @@ export interface UserRootEntry {
  * The registry list: the user roots (`roots[]` order), each of the kind its
  * entry's `kind` field names — never inferred from its `id` or `dir` (2.1.169,
  * M02 `l13model0`); `builtin` only on a `pages` root. Then the code-source
- * roots — {@link SYSTEM_ROOTS}, plus the capability-gated ones when the
- * project's `capabilities` are given. Shared by the server's `RootRegistry` and
- * the client.
+ * roots present in the project ({@link codeRootsFor}): 2.2.20 — with the
+ * project's `capabilities`, the root of every `code` kind whose subject is in
+ * them and of no other. Without `capabilities` (a call with no project: tools,
+ * tests) the list carries {@link SYSTEM_ROOTS} — no Capability Model is
+ * assumed, so no subject is taken away, and the subject-gated kinds
+ * ({@link KindDeclaration.onlyWithSubject}) stay out as they always have.
+ * Shared by the server's `RootRegistry` and the client.
  */
 export function registryList(userRoots: ReadonlyArray<UserRootEntry>, capabilities?: ReadonlySet<string>): RegistryRoot[] {
   return [
@@ -663,18 +708,23 @@ export function registryList(userRoots: ReadonlyArray<UserRootEntry>, capabiliti
         builtin: r.kind === PAGES_KIND && r.builtin === true,
       }),
     ),
-    ...(capabilities ? codeRootsFor(capabilities) : SYSTEM_ROOTS),
+    ...codeRootsFor(capabilities),
   ];
 }
 
 /**
- * The dirs of every registry root whose kind has `agentDirectFs = false` — the
- * agent's implicit deny-set, cwd-relative (Settings → Agent "Always excluded").
+ * The agent's implicit deny-set, cwd-relative (Settings → Agent "Always
+ * excluded", M05 `8lk6hpxp`, `nn4361ab`). 2.2.20: the dirs of the user roots
+ * whose kind has `agentDirectFs = false` (`roots[]` order) followed by the
+ * FIXED dirs of every `code` kind with `agentDirectFs = false`, read from the
+ * enum ({@link codeKindDeniedDirs}) — never from {@link registryList} without
+ * capabilities, which leaves the subject-gated `workflow` out. So the list
+ * carries `.claude4spec/workflow` and `.claude4spec/plans` whatever the
+ * project's type. No duplicates, first occurrence kept, stable order.
  */
 export function agentDeniedDirs(userRoots: ReadonlyArray<UserRootEntry>): string[] {
-  return registryList(userRoots)
-    .filter((r) => !KIND_DECLARATIONS[r.kind].flags.agentDirectFs)
-    .map((r) => r.dir);
+  const userDenied = userRoots.filter((r) => !KIND_DECLARATIONS[r.kind].flags.agentDirectFs).map((r) => r.dir);
+  return [...new Set([...userDenied, ...codeKindDeniedDirs()])];
 }
 
 /**
@@ -685,21 +735,44 @@ export function agentDeniedDirs(userRoots: ReadonlyArray<UserRootEntry>): string
 export const RESERVED_WRITE_TARGETS = ['.claude4spec/plugins'] as const;
 
 /**
- * The id of the single system root of `kind` — looked up BY KIND in the code
- * source of the registry. Consumers that address a system root (the briefs root
- * a patch resolves its `brief:` against, …) ask this, never spell the id.
+ * 2.2.20 (M01 `m01rootsval` pt 3, `dklcl4nf`) — the FIXED part of the D4
+ * collision set every user root is checked against: the fixed directory of
+ * EVERY kind with source `code`, read from the enum ({@link CODE_KIND_ADDRESSES}),
+ * plus {@link RESERVED_WRITE_TARGETS}. Never the roots one project has: a root
+ * at or under `.claude4spec/plans` is refused also in a project without the
+ * subject `plans` — the address of a `code` kind is fixed, only the root's
+ * presence follows the subject. `.claude/skills` is not in the set (M37 is a
+ * lazy reader). The user roots complete the set pairwise (`validateRootDirs`).
+ * Shared by the server's validator and the client mirror.
+ */
+export const FIXED_COLLISION_TARGETS: readonly { id: string; dir: string }[] = [
+  ...CODE_KIND_ADDRESSES.map((r) => ({ id: r.id, dir: r.dir })),
+  ...RESERVED_WRITE_TARGETS.map((d) => ({ id: d, dir: d })),
+];
+
+/**
+ * The id of the single system root of `kind` — looked up BY KIND in the enum of
+ * `code` kinds ({@link CODE_KIND_ADDRESSES}). Consumers that address a system
+ * root (the briefs root a patch resolves its `brief:` against, …) ask this,
+ * never spell the id. 2.2.20: the address is fixed whether or not a project
+ * has the kind's subject, so every `code` kind (`workflow` included) has one.
  */
 export function systemRootId(kind: SystemRootKind): string {
-  return SYSTEM_ROOTS.find((r) => r.kind === kind)!.id;
+  return codeKindAddress(kind).id;
 }
 
 /**
- * Identifiers a user root may never take — each would be a second root under one
- * address. 2.1.9 (M01 `m01rootsval` pt 6): the ids of the registry's roots of
- * kinds with source `code`, read from the registry's code source, not a list.
+ * The identifiers a user root may never take — each would be a second root under
+ * one address. 2.2.20 (M01 `m01rootsval` pt 6, `m01l13rt` No-hardcode assert):
+ * the ids of EVERY kind with source `code`, read from the enum
+ * ({@link CODE_KIND_ADDRESSES}), never from the roots one project has — `plans`
+ * stays reserved in a project without the subject `plans`. The kinds with the
+ * source „konfiguracja” (`pages`, `sources`) reserve no identifier.
  */
+export const RESERVED_SYSTEM_ROOT_IDS: readonly string[] = CODE_KIND_ADDRESSES.map((r) => r.id);
+
 export function isSystemRootId(id: string): boolean {
-  return SYSTEM_ROOTS.some((r) => r.id === id);
+  return RESERVED_SYSTEM_ROOT_IDS.includes(id);
 }
 
 /**

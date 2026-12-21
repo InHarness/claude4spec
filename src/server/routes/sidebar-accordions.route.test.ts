@@ -5,6 +5,7 @@ import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import { RootRegistry } from '../roots/registry.js';
+import { capabilityModelOf } from '../project-types/capabilities.js';
 import {
   KIND_DECLARATIONS,
   type RootKind,
@@ -414,7 +415,7 @@ describe('2.1.96 — the `skills` root in the sidebar of a Codebase project (M52
     const svc = new SidebarAccordionsService({
       cwd,
       // 2.1.169 (M02 `l13model0`): the code root is a `config.roots[]` entry with `kind: sources`.
-      registry: new RootRegistry([{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }], { capabilities: new Set(['sources']) }),
+      registry: new RootRegistry([{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }], { capabilities: capabilityModelOf(['sources', 'briefs', 'commands']) }),
       ws: { broadcast: () => {} },
       projectKey: cwd,
     });

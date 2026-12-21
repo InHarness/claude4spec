@@ -20,8 +20,6 @@ import {
 import { toProjectPath, workspaceFilePath } from './home-workspace.js';
 import { ensureGitignore } from '../../bin/gitignore.js';
 import {
-  BRIEFS,
-  ENTITIES,
   PAGES,
   multiRootViolation,
   readFileProjectType,
@@ -338,9 +336,18 @@ export function backgroundActivationSteps(
  * code-source roots included (none of them is written to `config.json`).
  * Returns the ids of the roots whose directory this call created.
  *
- * Skipped: 2.1.77 (M01 `hbib9dy0`, step 8) the entity store without
- * `entities`; (M21 `dcagtfpe`) the brief root without `briefs`; (2.1.121,
- * M23 `iifnvhtu`) the patch root without `pages`; and 2.1.89 (`ac-swiezy-bootstrap-tworzy-katalogi-wszy`) a
+ * 2.2.20 (M01 `dklcl4nf`, M02 `l13model0`): `roots` is the list of a
+ * `RootRegistry` built with the project's Capability Model, so it already holds
+ * the root of a `code` kind only when the project has that kind's subject
+ * (`codeRootsFor`) — no `entities` root without `entities`, no `briefs` root
+ * without `briefs`, no `patches` root without `patches` (M23 `yp20j51v`: a
+ * project of type Agent has no patch root and gets no `.claude4spec/patches`).
+ * The function creates the directories of exactly these roots and keeps no
+ * list of kinds of its own. A directory already on disk is never touched —
+ * neither one of a present root nor one of a kind the project lacks.
+ *
+ * Skipped: a root of kind `pages` without `pages` (the default base root the
+ * registry still carries); and 2.1.89 (`ac-swiezy-bootstrap-tworzy-katalogi-wszy`) a
  * root whose `dir` is the project directory itself (`.`, the `sources` kind) —
  * the project directory is not a fixed directory a bootstrap creates.
  */
@@ -358,10 +365,6 @@ export function createRegistryRootDirs(
     // `mountRegistryRoots` (and the facade's `ensureRoot`) still create its
     // directory; removing that root from the registry is left open.
     if (root.kind === PAGES_KIND && !capabilities.has(PAGES)) continue;
-    if (root.kind === 'entities' && !capabilities.has(ENTITIES)) continue;
-    if (root.kind === 'briefs' && !capabilities.has(BRIEFS)) continue;
-    // 2.1.121 (M23 `iifnvhtu`): the patch module requires `pages`, not `briefs`.
-    if (root.kind === 'patches' && !capabilities.has(PAGES)) continue;
     const abs = path.resolve(cwd, root.dir);
     if (abs === project) continue;
     if (fs.existsSync(abs)) continue;

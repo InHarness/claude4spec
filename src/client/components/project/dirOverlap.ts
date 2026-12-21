@@ -5,7 +5,7 @@
  * system) and the plugin dir. The namespace logic itself is shared
  * (`src/shared/root-kinds.ts`); the server re-validates on every PATCH.
  */
-import { RESERVED_WRITE_TARGETS, SYSTEM_ROOTS, namespacesOverlap } from '../../../shared/root-kinds.js';
+import { CODE_KIND_ADDRESSES, RESERVED_WRITE_TARGETS, namespacesOverlap } from '../../../shared/root-kinds.js';
 
 /** A relative directory inside the project: not absolute, no `..` escape. */
 export function isPathSafeRelative(dir: string): boolean {
@@ -18,11 +18,16 @@ export function isPathSafeRelative(dir: string): boolean {
 }
 
 /**
- * The fixed targets a user root may not overlap: the five system roots and the
- * plugin dir. Each with a label for the error under the field.
+ * The fixed targets a user root may not overlap — the client side of the shared
+ * `FIXED_COLLISION_TARGETS`: 2.2.20 (M01 `m01rootsval` pt 3, `dklcl4nf`) the
+ * fixed directory of EVERY kind with source `code`, read from the enum
+ * (`CODE_KIND_ADDRESSES`, `workflow` included), never from the roots one
+ * project has — a dir at or under `.claude4spec/plans` is refused also in a
+ * project without the subject `plans` — plus the plugin dir. Each with a label
+ * for the error under the field.
  */
 export const FIXED_TARGETS: ReadonlyArray<{ id: string; dir: string; label: string }> = [
-  ...SYSTEM_ROOTS.map((r) => ({ id: r.id, dir: r.dir, label: `the ${r.id} root (${r.dir})` })),
+  ...CODE_KIND_ADDRESSES.map((r) => ({ id: r.id, dir: r.dir, label: `the ${r.id} root (${r.dir})` })),
   ...RESERVED_WRITE_TARGETS.map((d) => ({ id: d, dir: d, label: 'the plugin directory' })),
 ];
 

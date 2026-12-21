@@ -20,7 +20,7 @@ import type { PageRootRuntime } from '../routes/pages.js';
 import type { SectionIndexRoot } from '../services/section-indexer.js';
 import { openDb, type Db } from '../db/index.js';
 import { applyProjection } from '../db/projection.js';
-import type { MarkdownFileStore } from '../services/markdown-file-store.js';
+import { MarkdownFileStore } from '../services/markdown-file-store.js';
 import { crossRootPagesRouter, pagesRouter } from '../routes/pages.js';
 import { sidebarAccordionsRouter } from '../routes/sidebar-accordions.js';
 import { SidebarAccordionsService } from '../services/sidebar-accordions.js';
@@ -106,12 +106,25 @@ import {
 } from '../fs/sources.js';
 import { ReactionBinder, type ReactionHandler } from '../fs/reactions.js';
 import { registerCoreReactions, type CoreReactionContext } from './core-reactions.js';
-import { mountRegistryRoots, bindRegistryReactions } from './root-registry-runtime.js';
+import {
+  mountRegistryRoots,
+  bindRegistryReactions,
+  artifactServiceSide,
+  captureSerializersOf,
+} from './root-registry-runtime.js';
 import { RootRegistry, rootDirAbs } from '../roots/registry.js';
 import { headChangeOriginMarker } from '../fs/head-change-origin.js';
 import { isExcludedSubtree } from '../fs/watch-ignore.js';
 import { mountRelPaths } from '../fs/mount-paths.js';
-import { kindSelects, PAGES_KIND, SYSTEM_ROOTS, type RegistryRoot, type RootKind } from '../../shared/root-kinds.js';
+import {
+  codeKindAddress,
+  kindSelects,
+  PAGES_KIND,
+  SYSTEM_ROOTS,
+  type RegistryRoot,
+  type RootKind,
+  type SystemRootKind,
+} from '../../shared/root-kinds.js';
 import { FileVersionCapture } from '../services/file-version-capture.js';
 import { EntityStore } from '../services/entity-store.js';
 import { EntityIndexerService } from '../services/entity-indexer.js';
@@ -240,7 +253,7 @@ import { abortAllTurns, abortChildTurns } from '../routes/agent-turn.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
 import { writeStarterContent, ProjectNeedsActivationError, settleProjectType } from './bootstrap.js';
 import { BRIEFS, ENTITIES, PAGES, multiRootViolation, userRootsFor } from '../project-types/resolve.js';
-import { SOURCES_SUBJECT, WORKFLOW_SUBJECT } from '../../shared/subjects.js';
+import { PATCHES_SUBJECT, SOURCES_SUBJECT, WORKFLOW_SUBJECT } from '../../shared/subjects.js';
 import type { ProjectCapabilities } from '../project-types/capabilities.js';
 import { moduleGatedBinder, moduleMounted } from '../project-types/module-requirements.js';
 import type { WorkspaceRegistry } from './registry.js';
@@ -832,8 +845,18 @@ async function buildInner(
     },
   });
   skillRegistry.registerSource(new ProjectExposedSkillSource(projectId, exposedSkillAccess));
-  const patchesRootDir = rootRegistry.system('patches').dir;
-  const entitiesRootDir = rootRegistry.system('entities').dir;
+  // 2.2.20 (brief §1.1, M02 `l13model0`): a `code` kind whose subject the
+  // project lacks has no registry entry, so `system(kind)` would throw. The
+  // stores built over these dirs regardless of the subject (the entity store,
+  // the patch write deps) take the registry's root when it is present and the
+  // kind's FIXED address otherwise — the dir is the same either way; what the
+  // absent kind lacks is the registry entry, its mount and its reactions.
+  // `releases` is a subject of every type (`inEveryType`), so its root is
+  // always present.
+  const codeKindDir = (kind: SystemRootKind): string =>
+    rootRegistry.byKind(kind)[0]?.dir ?? codeKindAddress(kind).dir;
+  const patchesRootDir = codeKindDir('patches');
+  const entitiesRootDir = codeKindDir('entities');
   const releasesRootDir = rootRegistry.system('releases').dir;
 
   // D4: namespace overlap between a user root and any other registry root (or
@@ -872,13 +895,16 @@ async function buildInner(
   // styles) are not part of a type and stay (`m13plset`).
   const hasEntities = capabilities.has(ENTITIES);
   // 2.1.77 (M21 `msujcqhu`): M21 exists only with the capability `briefs`.
-  // 2.1.121 (M23 `iifnvhtu`): M23 requires `pages`, not `briefs` — its `/patches`
-  // route, `patch` artifact kind and context type and `list_patches` follow `pages`.
+  // 2.1.121 (M23 `iifnvhtu`): M23 requires `pages`, not `briefs`; 2.2.20: its `/patches`
+  // route and the loop's `create-patch` follow the subject `patches` (`hasPatches`).
   const hasBriefs = capabilities.has(BRIEFS);
   // 2.1.89 (L19 `Moduł wymaga`, M02 `6h6zkenb`): the modules requiring `pages`
   // are mounted only when the project has it; read once, at build.
   const mounted = (module: string) => moduleMounted(capabilities, module);
   const hasPages = capabilities.has(PAGES);
+  // 2.2.20 (M23 `m23mcp01`, `yp20j51v`): the `patches` root, the `/patches` route and
+  // the loop's `create-patch` exist only with the subject `patches` (which requires `pages`).
+  const hasPatches = capabilities.has(PATCHES_SUBJECT);
   const contextTypes = contextTypesFor(capabilities);
   const pluginHost: ProjectPluginHost = deps.pluginRegistry.consolidate(
     { entities: hasEntities ? bootConfig.entities : [] },
@@ -1007,9 +1033,12 @@ async function buildInner(
   const pages = pagesRuntime?.pages ?? null;
   const pagesWriter = pagesRuntime?.writer ?? null;
   const pageSerializer = pagesRuntime?.serializer ?? new FileSerializer(null);
-  const briefsMount = artifactMounts.get('brief')!;
-  const patchesMount = artifactMounts.get('patch')!;
-  const plansMount = artifactMounts.get('plan')!;
+  // 2.2.20 (brief §1.1, §1.7): the loop mounts — and builds a `MarkdownFileStore`
+  // for — only the artifact roots PRESENT in the registry. The services of an
+  // absent kind get their detached file side further down
+  // (`artifactServiceSide`), once `pageVersions` exists.
+  const presentPlansMount = artifactMounts.get('plan');
+  const plansRootPresent = presentPlansMount !== undefined;
   // 0.1.127: one-time boot cutover of legacy SQLite plan rows to
   // the `plans` root (`.claude4spec/plans/*.md`) — must run before the initial-sync IIFE below (~line
   // 962) so its file_version capture picks up these files, and before
@@ -1017,14 +1046,18 @@ async function buildInner(
   // 2.1.60: legacy plan ROWS would be written as files into the project — the
   // background build leaves that migration to text to the activation. (An
   // empty legacy table is dropped in the slot alone.)
-  if (noProjectWrites && legacyPlanRowsPending(db.handle)) {
+  // 2.2.20: only into a `plans` root present in the registry — a project
+  // without the subject gets no `.claude4spec/plans` written by the migration.
+  if (plansRootPresent && noProjectWrites && legacyPlanRowsPending(db.handle)) {
     throw new ProjectNeedsActivationError(['text-migration']);
   }
-  await backfillPlansToFilesystem({
-    db: db.handle,
-    plansPages: plansMount.store,
-    backupDb: () => backupDbBeforeMigration(dbSlotDir),
-  });
+  if (presentPlansMount) {
+    await backfillPlansToFilesystem({
+      db: db.handle,
+      plansPages: presentPlansMount.store,
+      backupDb: () => backupDbBeforeMigration(dbSlotDir),
+    });
+  }
   deps.signal?.throwIfAborted();
 
   const tagsService = new TagsService(db.handle);
@@ -1755,6 +1788,17 @@ async function buildInner(
   releaseService.setEntityStore(entityStore);
   // 2.1.77 (M17 `tutwwt5x`, M56 `heqel0ut`): the entity axis of releases follows the capability.
   releaseService.setEntitiesCapability(hasEntities);
+  // 2.2.20 (M01 `dklcl4nf`, M56 L13 `n8q4uesw`): the system roots present in
+  // this project's registry make its share of the shadow comparison's set R —
+  // the fixed dir of a `code` kind whose subject the project lacks is outside
+  // every root (`ACCEPT_OUTSIDE_PROJECTS`). `workflow` reaches the comparison
+  // through the release-flag file roots (`setFileRoots`), so it is not passed twice.
+  releaseService.setSystemRoots(
+    rootRegistry
+      .codeRoots()
+      .filter((root) => root.kind !== 'workflow')
+      .map((root) => ({ id: root.id, kind: root.kind, dir: rootDirAbs(cwd, root) })),
+  );
   // 0.1.118: release create/update writes the on-disk identity file.
   releaseService.setReleaseStore(releaseFileStore);
   // M17 m17reldiff: the git-anchored diff's pathspecs = release-flag roots + `releases`.
@@ -1810,6 +1854,14 @@ async function buildInner(
       workflowRootDirs: capabilities.has(WORKFLOW_SUBJECT)
         ? rootRegistry.byKind('workflow').map((root) => rootDirAbs(cwd, root))
         : [],
+      // 2.2.20 (M28 `jzw2t6pc`, M01 `dklcl4nf`): the system roots present in
+      // this project's registry — the staging set never reaches the fixed dir
+      // of a `code` kind whose subject the project lacks. `workflow` comes
+      // through `workflowRootDirs` above, so it is not passed twice.
+      systemRoots: rootRegistry
+        .codeRoots()
+        .filter((root) => root.kind !== 'workflow')
+        .map((root) => ({ dir: rootDirAbs(cwd, root), kind: root.kind })),
       hasPages,
     },
   );
@@ -1859,6 +1911,10 @@ async function buildInner(
       ...(p.projectType ? { projectType: p.projectType } : {}),
     }));
   });
+  // 2.2.20 (M28 `88mvpxhp`, M31 `bblc0pf2`): another project's subjects from its record's type
+  // copy, read from the project type registry — its `plans` root in the shadow list's plan
+  // admission follows them; no context of that project is built.
+  releaseService.setCapabilitiesOfCopy((copy) => hostProjectTypeRegistry().capabilitiesOfCopy(copy));
   // 2.1.47 (M17 aae2vgem / mghvzn0w, M40 c38qf5p5): the shadow acceptance's
   // file-watch side, on THIS context's mounts (the registry roots) — the
   // operation suppression of the merged paths, their chain run in-band as the
@@ -1894,6 +1950,21 @@ async function buildInner(
     createReleaseToolsServer({ releaseService, gitService, ws, roots: () => rootRegistry.pages() }),
   );
 
+  // 2.2.20 (M02 `m02multidir`, M36 `m36wire01`, brief §1.7): the artifact
+  // services' file side. A kind present in the registry: its mounted store and
+  // the shared `FileVersionService`. An absent kind (no subject): a detached
+  // store in nothing — not in `artifactMounts`, capture, the initial sync, the
+  // frontmatter indexer or the reactions — and a version port refusing every
+  // call, so no `file_version` row ever lands under its root id. The services
+  // themselves are still built: their routes and tools are gated by
+  // `artifactKindsInProject`.
+  const briefsSide = artifactServiceSide(cwd, 'brief', artifactMounts, pageVersions);
+  const patchesSide = artifactServiceSide(cwd, 'patch', artifactMounts, pageVersions);
+  const plansSide = artifactServiceSide(cwd, 'plan', artifactMounts, pageVersions);
+  const briefsMount = briefsSide.mount;
+  const patchesMount = patchesSide.mount;
+  const plansMount = plansSide.mount;
+
   // M21: BriefService — top-level (nie plugin), wzorzec analogiczny do
   // PlanService. Mountowany router /briefs poniżej.
   const briefService = new BriefService({
@@ -1901,7 +1972,7 @@ async function buildInner(
     briefsWatcher: briefsMount.writer,
     briefsRecords: briefsMount.store.records,
     briefsSerializer: briefsMount.serializer,
-    pageVersions,
+    pageVersions: briefsSide.pageVersions,
     chatService,
     // 2.1.121 (M21 `m21srvct`): an `origin` is validated against the attached
     // specification (M64) before the file is allocated. The M64 reads are built
@@ -1930,7 +2001,7 @@ async function buildInner(
     patchesWatcher: patchesMount.writer,
     patchesRecords: patchesMount.store.records,
     patchesSerializer: patchesMount.serializer,
-    pageVersions,
+    pageVersions: patchesSide.pageVersions,
     chatService,
     frontmatterIndexer: pagesFrontmatterIndexer,
     // 2.1.121 (M23 `m23rel01`): the release names a patch's `release` resolves among.
@@ -1945,7 +2016,7 @@ async function buildInner(
     plansWatcher: plansMount.writer,
     plansRecords: plansMount.store.records,
     plansSerializer: plansMount.serializer,
-    pageVersions,
+    pageVersions: plansSide.pageVersions,
     chatService,
     frontmatterIndexer: pagesFrontmatterIndexer,
     ws,
@@ -2086,9 +2157,10 @@ async function buildInner(
         }
       : {}),
   };
-  // 2.1.121 (M36 `ff7ootuy`): patches live in the specification — gated by `pages`,
-  // no longer by `briefs`, which moved to the Codebase type.
-  if (hasPages) router.use('/patches', patchesRouter(patchWriteDeps));
+  // 2.1.121 (M36 `ff7ootuy`): patches live in the specification. 2.2.20 (M23
+  // `m23mcp01`): gated by the subject `patches`, not by `pages` — a project
+  // without it (e.g. Agent) has no route, so `c4s create-patch` has none either.
+  if (hasPatches) router.use('/patches', patchesRouter(patchWriteDeps));
   /**
    * 0.2.13 (tier C) — `search_pages` is project-scoped (`rootId` only NARROWS
    * it), so it mounts at `/pages` with no root segment. **Order is the
@@ -2253,8 +2325,10 @@ async function buildInner(
    * `bblc0pf2`). 2.1.116: no confirmation on the machine — the reads check
    * only the project's membership in the workspace and its state.
    */
-  const specProjectReads: SpecProjectReadsDeps | undefined = mounted('M64')
-    ? (() => {
+  // 2.2.20 (M62 `m62ctxreg`): the reads are built unconditionally; the M64
+  // routes and implementation-tools take them only with M64 mounted, while
+  // code-tools carries them wherever a `sources` root exists (no subject gate).
+  const specProjectReadsDeps: SpecProjectReadsDeps = (() => {
         const types = hostProjectTypeRegistry();
         const release = deps.withReleasedContext;
         return {
@@ -2284,23 +2358,30 @@ async function buildInner(
             });
           },
         };
-      })()
-    : undefined;
+      })();
+  const specProjectReads: SpecProjectReadsDeps | undefined = mounted('M64') ? specProjectReadsDeps : undefined;
   // 2.1.95 (M62 `hi30kf0r`): the server carries every `code-tools-…` rendering
-  // of the catalog, the M64 reads included. Both sources exist exactly with
-  // `code-root` (the `sources` root, and M64 mounted by the same capability).
+  // of the catalog, the M64 reads included. 2.2.20 (M62 `hi30kf0r`, `m62ctxreg`):
+  // no subject gate of its own — the factory exists exactly when a root of kind
+  // `sources` exists (no root ⇒ no server), and a turn mounts it by its cells
+  // (`sources:read` / `releases:read` toward others). The condition is the root
+  // (`codeReader`) alone — no capability or module (M64) check of its own.
   const codeTools: CodeToolsFactory | undefined =
-    codeReader && specProjectReads
-      ? { build: () => buildCodeToolsServer({ reader: codeReader, roots: codeRoots, projectId, specProjects: specProjectReads }) }
+    codeReader
+      ? { build: () => buildCodeToolsServer({ reader: codeReader, roots: codeRoots, projectId, specProjects: specProjectReadsDeps }) }
       : undefined;
   /**
    * 2.1.129 (M70 `glixc8kp`, `eaej3gkh`) — the description read over the
    * registry root of kind `workflow`, found by kind (never by id or a config
-   * key). The root exists only with the `workflow` capability, so without it
-   * there is no reader, no `/api/workflow-description` route and no
-   * `workflow-description-tools` factory.
+   * key). Without that root there is no reader, no `/api/workflow-description`
+   * route and no `workflow-description-tools` factory.
+   *
+   * 2.2.20 (M70 `eaej3gkh`, `bl2pozns`): no subject gate of its own — the
+   * factory follows the root's existence alone (no root ⇒ no server; the
+   * registry holds the root only with its subject `workflow`), and a turn
+   * mounts it by its cells `workflow:read` / `workflow:write`.
    */
-  const workflowRoot = mounted('M70') ? rootRegistry.byKind('workflow')[0] : undefined;
+  const workflowRoot = rootRegistry.byKind('workflow')[0];
   const workflowDescription: WorkflowDescriptionReader | undefined = workflowRoot
     ? workflowDescriptionReader(cwd, workflowRoot)
     : undefined;
@@ -2945,12 +3026,9 @@ async function buildInner(
   // time, not by the order of these lines. There are no wildcards on `source`,
   // so the registry is iterated here explicitly.
   // M17 capture — a serializer for every root selecting `m17-capture`.
-  const captureSerializers = new Map<string, FileSerializer>(
-    rootRegistry
-      .selecting('m17-capture')
-      .filter((r) => serializerByRootId.has(r.id))
-      .map((r): [string, FileSerializer] => [r.id, serializerByRootId.get(r.id)!]),
-  );
+  // 2.2.20 (M02 `m02multidir`): only the roots in the registry — `pages` and the
+  // PRESENT `plans` / `briefs` / `patches`.
+  const captureSerializers = captureSerializersOf(rootRegistry, serializerByRootId);
   const versionCapture = new FileVersionCapture(pageVersions, captureSerializers, (scope, source, relPath) =>
     deps.watchRuntime.peekActor(scope, source, relPath),
   );
@@ -3197,6 +3275,11 @@ async function buildInner(
 
     // 2.1.77 (M01 `hbib9dy0`): a project without `entities` has no step 8 —
     // no entity store is bootstrapped and nothing is exported.
+    // 2.2.20 (M29 `m29mig001`): both branches of migration B — the one-time
+    // export and the divergent-text backup — run only with the subject
+    // `entities`; the root dir is the registry's (`entitiesRootDir`). A
+    // project without it (codebase) leaves a stale `.claude4spec/entities`
+    // and a non-empty legacy table alone: no export, no mkdir, no backup.
     if (!filesPresent && dbEntityCount > 0 && capabilities.has(ENTITIES)) {
       // Pre-M29 project: entities live only in SQLite → export to text once.
       console.log(`[m29] exporting ${dbEntityCount} entities DB→text into ${entitiesRootDir} ...`);
@@ -3214,7 +3297,7 @@ async function buildInner(
       }
       entityStore.persistTags();
       exportingToText = false;
-    } else if (filesPresent && dbEntityCount > 0 && fileEntityCount !== dbEntityCount) {
+    } else if (capabilities.has(ENTITIES) && filesPresent && dbEntityCount > 0 && fileEntityCount !== dbEntityCount) {
       // Edge (brief migrt001 §3): committed files differ from a non-empty DB
       // (e.g. a git pull dropped/added entities). Files win on rebuild — back up
       // the derived DB first so the prior index is recoverable.
@@ -3466,11 +3549,15 @@ async function buildInner(
               },
             },
             // 2.1.103 (M65 `q1eqh2kp`): the writes a Codebase project calls here.
-            // 2.1.121 (M23 `m23mcp01`, `iifnvhtu`): `create-patch` needs `pages` only
-            // (a patch is pinned to a release); the brief's mark needs `briefs`.
+            // 2.2.20 (M23 `m23mcp01`): `create-patch` only with the subject `patches`
+            // (absent → `SPEC_PROJECT_UNAVAILABLE`); the brief's mark needs `briefs`.
             writes: {
-              createPatch: (input: { release: string; desc: string; patchKind: string; body: string; createdBy: string }) =>
-                createPatchOperation(patchWriteDeps, input, input.createdBy),
+              ...(hasPatches
+                ? {
+                    createPatch: (input: { release: string; desc: string; patchKind: string; body: string; createdBy: string }) =>
+                      createPatchOperation(patchWriteDeps, input, input.createdBy),
+                  }
+                : {}),
               ...(hasBriefs
                 ? {
                     markBriefImplemented: async (briefPath: string) => {

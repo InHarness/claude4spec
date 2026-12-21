@@ -52,7 +52,7 @@ export const WORKFLOW_PROMPT_DESCRIPTION =
 
 /** M76 `u5o3oxyx` — code-snippet `opis-typu-agent-do-promptu`, verbatim. */
 export const AGENT_PROMPT_DESCRIPTION =
-  "This project is an Agent: an orchestrator of the projects its user connected to it. Its own pages hold its instructions, and it may keep entities and plans of its own. It reads the pages and entities of a connected project by passing that project's id as `project`, and it changes another project only by dispatching work there: a turn, or a workflow run. That project's own agent does the work, in that project's style, and the change waits there for that project's release. It never releases anything and never changes which projects it is connected to; both belong to a person.";
+  "This project is an Agent: an orchestrator of the projects its user connected to it. Its own pages hold its instructions, and it may keep entities and plans of its own. It reads the pages and entities of a connected project by passing that project's id as `project`, and it changes another project only by dispatching work there: a turn, or a workflow run. That project's own agent does the work, in that project's style, and the change waits there for that project's release. A release follows the person's consent, as the release tools describe. It never accepts or rejects a shadow and never changes which projects it is connected to; both belong to a person.";
 
 /**
  * M76 `9dzeprhi` — code-snippet `szablon-strony-wejscia-agenta` (`pages/index.md`),
@@ -88,9 +88,16 @@ This page holds the instructions of this Agent. Rewrite it: say which projects i
 - \`ACCESS_DENIED\`: tell the user in one sentence which project and which cell is missing, and at which level; point to where projects are connected, as the hint says. Never try to change the connection yourself.
 - A failed dispatch: when the error carries a \`threadId\`, continue that thread, or tell the user what is waiting in the other project.
 
+## Releases
+
+- **A release is the person's decision.** Never release on your own initiative; at most end a reply by asking. The consent rules are in the description of \`release_create\`.
+- **Own project:** propose a name and a description of everything unreleased (\`release_diff\`), and release after the person says yes.
+- **Connected project:** dispatch a turn there with \`runTransagent\`, \`project\` and \`planMode: true\`, asking that project's agent to propose a name and a description of everything unreleased. Show the proposal to the person. After yes, dispatch a new turn there without \`planMode\`, quoting the consent: project, name, description. Do not continue the proposal thread for this: a continued thread keeps its plan mode.
+- **\`RELEASE_WORKFLOW_RUNNING\`:** tell the person which run blocks it. Release after it ends, or the person releases from the Releases screen. Do not retry in a loop.
+
 ## What this Agent does not do
 
-- It does not release. A release of another project, and accepting a shadow, are done by a person.
+- It does not accept or reject shadows, and it does not change which projects it is connected to; a person does both.
 `;
 
 /**

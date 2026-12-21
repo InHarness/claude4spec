@@ -8,7 +8,8 @@ import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitService } from '../services/git.js';
+import { GitService, workspaceRepoProjectRoots } from '../services/git.js';
+import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import { shadowAdmittedByPlans, type ShadowDiffScope } from '../services/release-shadow-diff.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
 import { roomsGateway } from '../ws/testing.js';
@@ -899,6 +900,31 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     expect(fromApp.status).toBe(200);
     expect(ids(fromApp.body)).toEqual(['run-app/work', 'run-other/work']);
     expect(fromOther.body).toEqual(fromApp.body);
+  });
+
+  it('[section:88mvpxhp] 2.2.20: a project of the repository that is not built lets a shadow in by a `release` system root read from its record\'s type copy — a copy without that subject, or an unknown copy, gives no such root', async () => {
+    const otherBase = await commit({ 'other/.claude4spec/entities/tags.json': '{}\n' }, 'the other project');
+    await shadow('run-other/work', otherBase, { 'other/.claude4spec/entities/tags.json': '{"a":1}\n' });
+    const app = service();
+    const types = hostProjectTypeRegistry();
+    // Only `app` is built; `other/` is a record of the workspace, no context, no git service.
+    const wire = (otherType: string): void =>
+      app.setRepoProjectRoots(() =>
+        workspaceRepoProjectRoots({
+          projects: [{ cwd: work }, { cwd: path.join(work, 'other'), projectType: otherType }],
+          capabilitiesOfCopy: (copy) => types.capabilitiesOfCopy(copy),
+          liveGitServices: [app],
+        }),
+      );
+    // A spec copy has `entities` (flag `release`): the shadow is listed.
+    wire('spec');
+    expect(ids((await request(appFor(app)).get(shadowsUrl(work))).body)).toEqual(['run-other/work']);
+    // A codebase copy has no `entities`: no such root, the shadow is not listed.
+    wire('codebase');
+    expect(ids((await request(appFor(app)).get(shadowsUrl(work))).body)).toEqual([]);
+    // An unknown copy: no system root gated by a subject.
+    wire('no-such-type');
+    expect(ids((await request(appFor(app)).get(shadowsUrl(work))).body)).toEqual([]);
   });
 
   // 2.1.68 (M28 dadc3w49, dto git-shadows-response): supersession from the

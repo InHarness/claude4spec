@@ -135,7 +135,10 @@ export function resolveAgentExecutionScope(
     : [];
   const scope = resolveAgentPathScope({
     cwd: input.cwd,
-    // 2.1.8: the root registry — user roots plus the system roots.
+    // 2.1.8: the root registry — user roots plus the code-source roots PRESENT in
+    // the project. 2.2.20 (M05 `nn4361ab`): the resolver unites their
+    // `agentDirectFs: nie` dirs with the fixed dirs of EVERY such `code` kind
+    // (`codeKindDeniedDirs`), so a kind whose root the project lacks is denied too.
     roots: new RootRegistry(
       [...input.roots, ...otherUserRoots],
       input.capabilities ? { capabilities: input.capabilities } : {},

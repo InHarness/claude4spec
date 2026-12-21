@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPluginTestApp, type PluginTestApp } from '../../../tests/helpers/plugin-test-setup.js';
@@ -52,5 +54,49 @@ describe('context of a project without `briefs` — no brief module (2.1.121)', 
   it('M21 `dcagtfpe`: the `/api/briefs` route is not mounted without `briefs`', async () => {
     expect((await request(skill.app).post(`${skill.baseUrl}/briefs`).send({})).status).toBe(404);
     expect((await request(spec.app).post(`${spec.baseUrl}/briefs`).send({})).status).toBe(404);
+  });
+});
+
+/**
+ * 2.2.20 (M36 `ff7ootuy`, `b1uo4ad4`) — the `:kind` set of `/api/artifacts/:kind/...`
+ * follows the project's subjects (`artifactKindsInProject(capabilities)`), never
+ * the disk: a leftover `.claude4spec/briefs` with a file, laid down before the
+ * context is built, gives a `spec` project (no `briefs`) no brief kind.
+ */
+describe('artifact family of a project without `briefs` with a leftover .claude4spec/briefs (2.2.20)', () => {
+  const LEFTOVER = '---\ntitle: Leftover\n---\n\n# Leftover\n';
+  let spec: PluginTestApp;
+  let leftover = '';
+
+  beforeAll(async () => {
+    spec = await createPluginTestApp([], {
+      beforeBuild: (cwd) => {
+        const dir = path.join(cwd, '.claude4spec', 'briefs');
+        fs.mkdirSync(dir, { recursive: true });
+        leftover = path.join(dir, 'leftover.md');
+        fs.writeFileSync(leftover, LEFTOVER);
+      },
+    });
+  }, 120_000);
+
+  afterAll(async () => {
+    await spec?.cleanup();
+  });
+
+  it('[ac:ac-zadanie-artefaktu-rodziny-api-artifac] GET/PUT /api/artifacts/briefs/… and /api/artifacts/brief/… answer 404 UNKNOWN_ARTIFACT_KIND although .claude4spec/briefs holds a file', async () => {
+    for (const kind of ['briefs', 'brief']) {
+      for (const suffix of ['', '/leftover.md', '/leftover.md/versions', '/leftover.md/threads']) {
+        const res = await request(spec.app).get(`${spec.baseUrl}/artifacts/${kind}${suffix}`);
+        expect(res.status, `${kind}${suffix}`).toBe(404);
+        expect(res.body.error?.code, `${kind}${suffix}`).toBe('UNKNOWN_ARTIFACT_KIND');
+      }
+      const put = await request(spec.app)
+        .put(`${spec.baseUrl}/artifacts/${kind}/leftover.md/content`)
+        .send({ content: '# Changed\n', expectedHash: 'x' });
+      expect(put.status, `PUT ${kind}`).toBe(404);
+      expect(put.body.error?.code, `PUT ${kind}`).toBe('UNKNOWN_ARTIFACT_KIND');
+    }
+    // The leftover file stays untouched.
+    expect(fs.readFileSync(leftover, 'utf8')).toBe(LEFTOVER);
   });
 });

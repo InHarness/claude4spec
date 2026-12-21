@@ -37,10 +37,11 @@ describe('resolveAgentExecutionScope', () => {
 
   it('always denies the artifact dirs, even with no config file at all', () => {
     const scope = resolveAgentExecutionScope({ capabilities: undefined, cwd, roots: [] });
-    for (const dir of ['plans', 'briefs', 'patches', 'entities', 'releases', 'workflow-runs']) {
+    // 2.2.20 (M05 `nn4361ab`): every `code` kind with agentDirectFs = nie, `workflow` included.
+    for (const dir of ['plans', 'briefs', 'patches', 'entities', 'releases', 'workflow-runs', 'workflow']) {
       expect(scope.disallowedPaths).toContain(path.join(cwd, '.claude4spec', dir));
     }
-    expect(scope.artifactDenyDirs).toHaveLength(6);
+    expect(scope.artifactDenyDirs).toHaveLength(7);
     expect(scope.userAllowedPaths).toEqual([]);
     expect(scope.userDisallowedPaths).toEqual([]);
   });
@@ -69,7 +70,7 @@ describe('resolveAgentExecutionScope', () => {
     writeConfig({ briefsDir: 'docs/briefs', plansDir: 'docs/plans' });
     const scope = resolveAgentExecutionScope({ capabilities: undefined, cwd, roots: [] });
     expect(scope.artifactDenyDirs).toEqual(
-      ['plans', 'briefs', 'patches', 'entities', 'releases', 'workflow-runs'].map((k) =>
+      ['plans', 'briefs', 'patches', 'entities', 'releases', 'workflow-runs', 'workflow'].map((k) =>
         path.join(cwd, '.claude4spec', k),
       ),
     );
@@ -246,6 +247,31 @@ describe('resolveAgentExecutionScope / resolveAgentTurnScope — the Codebase ca
     const exec = resolveAgentExecutionScope({ cwd, roots: [], capabilities: CODEBASE });
     expect(scope.disallowedPaths).toEqual(exec.disallowedPaths);
     expect(scope.allowedPaths).toEqual(exec.allowedPaths);
+  });
+
+  it('[ac:ac-tura-agenta-w-projekcie-bez-przedmiot] a Codebase turn (no subject `plans`) has .claude4spec/plans and .claude4spec/workflow on the deny-list, also when allowedPaths opens them', () => {
+    fs.writeFileSync(
+      path.join(cwd, '.claude4spec', 'config.json'),
+      JSON.stringify({
+        projectType: 'codebase',
+        roots: [{ id: 'code', name: 'Code', dir: '.', kind: 'sources' }],
+        agent: { disableDirectFilesystemAccess: false, allowedPaths: ['.claude4spec/plans', '.claude4spec/workflow'] },
+      }),
+    );
+    const plansAbs = path.join(cwd, '.claude4spec', 'plans');
+    const workflowAbs = path.join(cwd, '.claude4spec', 'workflow');
+    const exec = resolveAgentExecutionScope({ cwd, roots: [], capabilities: CODEBASE });
+    const turn = resolveAgentTurnScope({ cwd, roots: [], capabilities: CODEBASE });
+    for (const d of [plansAbs, workflowAbs]) {
+      expect(exec.artifactDenyDirs).toContain(d);
+      expect(exec.disallowedPaths).toContain(d);
+      expect(exec.claudeSandbox.filesystem.denyWrite).toContain(d);
+      expect(turn.disallowedPaths).toContain(d);
+    }
+    // The allow entry stays (deny > allow is enforced downstream) and the base is denied too.
+    expect(exec.allowedPaths).toContain(plansAbs);
+    expect(exec.disallowedPaths).toContain(cwd);
+    expect(exec.disallowedPaths.length).toBeGreaterThan(0);
   });
 
   it('[goal:codebase-type] a spec-like set (pages, no subject `sources`) keeps the base off the deny-list', () => {

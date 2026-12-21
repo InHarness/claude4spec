@@ -19,8 +19,13 @@ import { projectDispatchMiddleware } from './middleware.js';
 import { workspaceFilePath } from './home-workspace.js';
 import type { ProjectContext } from './project-context.js';
 import type { ProjectRecord, WorkspaceRecord } from './types.js';
-import { configPath } from '../config.js';
+import { configPath, readConfig } from '../config.js';
 import { ProjectNotInRepoError } from './project-repo.js';
+import { RootRegistry } from '../roots/registry.js';
+import { capabilityModelOf } from '../project-types/capabilities.js';
+import { HOST_PROJECT_TYPE_ENTRIES } from '../project-types/entries.js';
+import { typeItemsOf } from '../project-types/registry.js';
+import { userRootsFor } from '../project-types/resolve.js';
 
 /**
  * 2.1.60 — M01 `dsh8ezbz` («Budowa w tle a aktywacja»): the activation's steps
@@ -153,7 +158,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
     expect(fs.readFileSync(configPath(legacy.cwd), 'utf8')).toBe(text);
 
     const renamed = project('rename-journal');
-    writeRawConfig(renamed.cwd, JSON.stringify({ $schemaVersion: 5, name: 'R', roots: [BASE_ROOT] }));
+    writeRawConfig(renamed.cwd, JSON.stringify({ $schemaVersion: 6, name: 'R', roots: [BASE_ROOT] }));
     fs.writeFileSync(
       path.join(renamed.cwd, '.claude4spec', 'root-rename.journal.json'),
       JSON.stringify({ from: 'pages', to: 'docs' }),
@@ -166,7 +171,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
 
   it('[section:dsh8ezbz] a database found in the project directory ends in «needs activation» (legacy-db) — it is not moved to the slot', async () => {
     const p = project('legacy-db');
-    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 5, name: 'L', roots: [BASE_ROOT] }));
+    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 6, name: 'L', roots: [BASE_ROOT] }));
     fs.writeFileSync(path.join(p.cwd, '.claude4spec', 'db.sqlite'), 'legacy bytes');
     const before = snapshot(p.cwd);
     const { calls, build } = recordingBuild();
@@ -179,7 +184,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
 
   it('[section:dsh8ezbz] a build that meets a migration to text ends in «needs activation» (text-migration); any other build failure is the error state', async () => {
     const p = project('text-migration');
-    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 5, name: 'T', roots: [BASE_ROOT] }));
+    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 6, name: 'T', roots: [BASE_ROOT] }));
 
     const needs = backgroundBuild(registry, async () => {
       throw new ProjectNeedsActivationError(['text-migration']);
@@ -210,7 +215,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
 
   it('[section:dsh8ezbz] a project with a config file is ready: only the missing root directories are created — no file is written (no .gitignore, no welcome page) — and the build runs with projectWrites none', async () => {
     const p = project('ready');
-    const text = JSON.stringify({ $schemaVersion: 5, name: 'Ready', roots: [BASE_ROOT], onboardingCompleted: true });
+    const text = JSON.stringify({ $schemaVersion: 6, name: 'Ready', roots: [BASE_ROOT], onboardingCompleted: true });
     writeRawConfig(p.cwd, text);
     const before = snapshot(p.cwd);
     const { calls, build } = recordingBuild();
@@ -232,9 +237,77 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
     expect(added.every((d) => d === 'pages' || d.startsWith('.claude4spec'))).toBe(true);
   });
 
+  /** 2.2.20 (M01 `aw6yskbw`, M02 `l13model0`): the registry of a project of type `slug`, read off its config file. */
+  const registryRootDirs = (cwd: string, slug: string): string[] => {
+    const capabilities = capabilityModelOf(typeItemsOf(HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === slug)!));
+    return new RootRegistry(userRootsFor(readConfig(cwd).roots, capabilities), { capabilities })
+      .list()
+      .map((r) => path.normalize(r.dir))
+      .filter((d) => d !== '.');
+  };
+  const CODE_ROOT = { id: 'code', name: 'Code', dir: '.', kind: 'sources' as const };
+  const typedProject = (name: string, slug: 'codebase' | 'agent'): ProjectRecord => {
+    const p = registry.registerProject(ws, dirOf(name), slug);
+    writeRawConfig(
+      p.cwd,
+      JSON.stringify({
+        $schemaVersion: 6,
+        name,
+        projectType: slug,
+        roots: slug === 'codebase' ? [CODE_ROOT] : [BASE_ROOT],
+        onboardingCompleted: true,
+      }),
+    );
+    return p;
+  };
+
+  for (const slug of ['codebase', 'agent'] as const) {
+    it(`[section:aw6yskbw] [section:m31boot01] a ${slug} project: the background build creates only the missing directories of its registry roots — no .claude4spec/patches${slug === 'codebase' ? ', no .claude4spec/plans' : ''}, no file`, async () => {
+      const p = typedProject(`typed-${slug}`, slug);
+      const rootDirs = registryRootDirs(p.cwd, slug);
+      // A kind the project lacks has no root in its registry (2.2.20).
+      expect(rootDirs).not.toContain(path.join('.claude4spec', 'patches'));
+      if (slug === 'codebase') expect(rootDirs).not.toContain(path.join('.claude4spec', 'plans'));
+      // One root directory already on disk stays as it is; the rest are missing.
+      const present = rootDirs[0]!;
+      fs.mkdirSync(path.join(p.cwd, present), { recursive: true });
+      fs.writeFileSync(path.join(p.cwd, present, 'kept.txt'), 'kept');
+      const before = snapshot(p.cwd);
+      const { calls, build } = recordingBuild();
+
+      const result = await backgroundBuild(registry, build)(p);
+      expect(result).toEqual({ state: 'ready', context: { projectId: p.id } });
+      expect(calls).toEqual([{ id: p.id, projectWrites: 'none' }]);
+
+      const after = snapshot(p.cwd);
+      // No file created or changed.
+      expect(after.files).toEqual(before.files);
+      // Every registry root's directory exists now …
+      for (const d of rootDirs) expect(fs.statSync(path.join(p.cwd, d)).isDirectory(), d).toBe(true);
+      // … and every added directory is one of them (or a directory on the way to one).
+      const added = after.dirs.filter((d) => !before.dirs.includes(d));
+      expect(added.length).toBeGreaterThan(0);
+      for (const d of added) expect(rootDirs.some((r) => r === d || r.startsWith(d + path.sep)), d).toBe(true);
+      expect(fs.existsSync(path.join(p.cwd, '.claude4spec', 'patches'))).toBe(false);
+      if (slug === 'codebase') expect(fs.existsSync(path.join(p.cwd, '.claude4spec', 'plans'))).toBe(false);
+    });
+
+    it(`[section:aw6yskbw] [section:m31ctx001] a ${slug} project that needs another write (a database to move) ends in «needs activation» — not even its missing root directories are created`, async () => {
+      const p = typedProject(`typed-${slug}-legacy-db`, slug);
+      fs.writeFileSync(path.join(p.cwd, '.claude4spec', 'db.sqlite'), 'legacy bytes');
+      const before = snapshot(p.cwd);
+      const { calls, build } = recordingBuild();
+
+      expect(await backgroundBuild(registry, build)(p)).toEqual({ state: 'needs-activation', needs: ['legacy-db'] });
+      expect(snapshot(p.cwd)).toEqual(before);
+      for (const d of registryRootDirs(p.cwd, slug)) expect(fs.existsSync(path.join(p.cwd, d)), d).toBe(false);
+      expect(calls).toEqual([]);
+    });
+  }
+
   it('[section:dsh8ezbz] the steps read no flag: for a ready project they take the registry and the project, and the config comes from the file', () => {
     const p = project('steps-only');
-    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 5, name: 'From File', roots: [BASE_ROOT] }));
+    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 6, name: 'From File', roots: [BASE_ROOT] }));
     const steps = backgroundActivationSteps(registry, p);
     expect(steps.state).toBe('ready');
     if (steps.state === 'ready') expect(steps.config.name).toBe('From File');
@@ -346,7 +419,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
     const cwd = path.join(tmp, 'vanished');
     const gone = registry.registerProject(ws, cwd);
     const ready = project('still-here');
-    writeRawConfig(ready.cwd, JSON.stringify({ $schemaVersion: 5, name: 'here', roots: [BASE_ROOT] }));
+    writeRawConfig(ready.cwd, JSON.stringify({ $schemaVersion: 6, name: 'here', roots: [BASE_ROOT] }));
     const { cache, built, until } = compose();
     cache.start([gone, ready]);
     expect(await until(gone.id)).toEqual({
@@ -369,7 +442,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
 
   it('[ac:ac-m01-aktywacja-poza-repo-stan-bledu] the background build of a project outside any git repository is the error state with a cause naming the missing repository — nothing is written', async () => {
     const p = projectOutsideRepo('no-repo');
-    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 5, name: 'No Repo', roots: [BASE_ROOT] }));
+    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 6, name: 'No Repo', roots: [BASE_ROOT] }));
     const before = snapshot(p.cwd);
     const { calls, build } = recordingBuild();
 
@@ -405,9 +478,9 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
 
   it('[ac:ac-m01-projekt-poza-repo-nie-blokuje-innych] a project in the error state for a missing repository does not block the other projects of the workspace — they build and serve requests', async () => {
     const stray = projectOutsideRepo('stray');
-    writeRawConfig(stray.cwd, JSON.stringify({ $schemaVersion: 5, name: 'stray', roots: [BASE_ROOT] }));
+    writeRawConfig(stray.cwd, JSON.stringify({ $schemaVersion: 6, name: 'stray', roots: [BASE_ROOT] }));
     const ready = project('in-repo');
-    writeRawConfig(ready.cwd, JSON.stringify({ $schemaVersion: 5, name: 'in repo', roots: [BASE_ROOT] }));
+    writeRawConfig(ready.cwd, JSON.stringify({ $schemaVersion: 6, name: 'in repo', roots: [BASE_ROOT] }));
     const { cache, app, built, until } = compose();
     cache.start([stray, ready]);
 

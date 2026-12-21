@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
-import { configHash, configPath, loadOrCreateConfig, type Config } from '../config.js';
+import { configHash, configPath, loadOrCreateConfig, readConfig, type Config } from '../config.js';
 import { resolveAgentPathScope } from '../services/agent-path-scope.js';
 import { RootRegistry } from '../roots/registry.js';
 import { configRouter } from './config.js';
@@ -498,6 +498,92 @@ describe('PATCH /config — roots[] kind rules over HTTP (2.1.169)', () => {
     expect(res.status).toBe(400);
     expect(res.body.error.details).toEqual({ field: 'roots' });
     expect(res.body.error.message).toMatch(/at most one root of each kind/);
+  });
+
+  // 2.2.20 (M01 `m01rootsval` pt 6): the ids of EVERY `code` kind are reserved,
+  // read from the enum — also `plans` in a codebase project, whose type has no
+  // subject `plans` and so no `plans` root.
+  it('rule 6: in a codebase project (no subject `plans`) a PATCH with a root id `plans` → 400 reserved, config.json untouched', async () => {
+    expect(codebaseMulti().has('plans')).toBe(false);
+    writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase', roots: [code('code', 'src')] });
+    const before = fs.readFileSync(configPath(dir), 'utf8');
+    const res = await request(app(codebaseMulti()))
+      .patch('/config')
+      .send({ roots: [code('code', 'src'), code('plans', 'my-plans')] });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual({ field: 'roots' });
+    expect(res.body.error.message).toMatch(/root id 'plans' is reserved for a system root/);
+    expect(res.body.error.message).toMatch(/\bplans\b.*\bworkflow\b/);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(before);
+  });
+
+  it('rule 6: a codebase config.json with a root id `plans` fails to load', () => {
+    writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase', roots: [code('plans', 'src')] });
+    expect(() => readConfig(dir)).toThrow(/root id 'plans' is reserved for a system root/);
+  });
+
+  // 2.2.20 (M01 `m01rootsval` pt 3, `dklcl4nf`): the collision set carries the
+  // fixed dir of EVERY `code` kind, read from the enum — also `.claude4spec/plans`
+  // in a codebase project, which has no subject `plans` and so no `plans` root.
+  for (const d of ['.claude4spec/plans', '.claude4spec/plans/x']) {
+    it(`rule 3: in a codebase project (no subject \`plans\`) a PATCH with a root on \`${d}\` → 400 overlaps write-target 'plans'`, async () => {
+      expect(codebase().has('plans')).toBe(false);
+      writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase', roots: [code('code', 'src')] });
+      const before = fs.readFileSync(configPath(dir), 'utf8');
+      const res = await request(app(codebase())).patch('/config').send({ roots: [code('code', d)] });
+      expect(res.status).toBe(400);
+      expect(res.body.error.details).toEqual({ field: 'roots' });
+      expect(res.body.error.message).toBe("config.json: 'code' overlaps write-target 'plans'");
+      expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(before);
+    });
+  }
+
+  // 2.2.20 (M01 `m01rootsval` pt 3 and 6, `dklcl4nf`): `workflow` is a `code`
+  // kind of the enum too — its id is reserved and its fixed dir
+  // `.claude4spec/workflow` is in the collision set also in a project without
+  // the subject `workflow` (a codebase project has no `workflow` root).
+  it('rule 6: in a codebase project (no subject `workflow`) a PATCH with a root id `workflow` → 400 reserved, config.json untouched', async () => {
+    expect(codebaseMulti().has('workflow')).toBe(false);
+    writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase', roots: [code('code', 'src')] });
+    const before = fs.readFileSync(configPath(dir), 'utf8');
+    const res = await request(app(codebaseMulti()))
+      .patch('/config')
+      .send({ roots: [code('code', 'src'), code('workflow', 'my-workflow')] });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual({ field: 'roots' });
+    expect(res.body.error.message).toMatch(/root id 'workflow' is reserved for a system root/);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(before);
+  });
+
+  it('rule 6: a codebase config.json with a root id `workflow` fails to load', () => {
+    writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase', roots: [code('workflow', 'src')] });
+    expect(() => readConfig(dir)).toThrow(/root id 'workflow' is reserved for a system root/);
+  });
+
+  for (const d of ['.claude4spec/workflow', '.claude4spec/workflow/x']) {
+    it(`rule 3: in a codebase project (no subject \`workflow\`) a PATCH with a root on \`${d}\` → 400 overlaps write-target 'workflow'`, async () => {
+      expect(codebase().has('workflow')).toBe(false);
+      writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase', roots: [code('code', 'src')] });
+      const before = fs.readFileSync(configPath(dir), 'utf8');
+      const res = await request(app(codebase())).patch('/config').send({ roots: [code('code', d)] });
+      expect(res.status).toBe(400);
+      expect(res.body.error.details).toEqual({ field: 'roots' });
+      expect(res.body.error.message).toBe("config.json: 'code' overlaps write-target 'workflow'");
+      expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(before);
+    });
+  }
+
+  it('rule 4: in a codebase project a root on `.claude/skills` saves — a lazy reader is not in the collision set', async () => {
+    writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase', roots: [code('code', 'src')] });
+    const res = await request(app(codebase())).patch('/config').send({ roots: [code('code', '.claude/skills')] });
+    expect(res.status).toBe(200);
+  });
+
+  it('rule 6: `sources` and `pages` reserve no identifier — a codebase root with id `sources` saves', async () => {
+    writeFile({ $schemaVersion: 5, name: 'demo', projectType: 'codebase', roots: [code('code', 'src')] });
+    const res = await request(app(codebase())).patch('/config').send({ roots: [code('sources', 'src')] });
+    expect(res.status).toBe(200);
+    expect(res.body.roots).toEqual([code('sources', 'src')]);
   });
 
   it('[ac:ac-get-api-config-w-projekcie-typu-codeb] GET /config in a codebase project whose file holds no roots answers no `kind: pages` entry', async () => {

@@ -23,8 +23,9 @@ export function slugify(s: string): string {
 
 /**
  * Why a root's `dir` is refused before saving, or `null`: path safety, and a
- * namespace overlap (2.1.8) with another root, a system root (plans, briefs,
- * patches, entities, releases — fixed under `.claude4spec/`) or the plugin dir.
+ * namespace overlap (2.1.8) with another root, the fixed directory of any kind
+ * with source `code` (2.2.20: every kind of the enum, `workflow` included, also
+ * when the project lacks its subject — M01 `m01rootsval` pt 3) or the plugin dir.
  * A root at `.` passes: its namespace never reaches `.claude4spec/`.
  */
 function dirError(root: Root, roots: Root[]): string | null {
@@ -148,6 +149,8 @@ export function RootsElement({ config, draft }: ElementContext & { decl: Setting
     const errors: { name?: string; dir?: string } = {};
     if (!id) errors.name = 'Enter a label with at least one letter or digit.';
     else if (roots.some((r) => r.id === id)) errors.name = `A root with the id '${id}' already exists.`;
+    // M01 `m01rootsval` pt 6: the ids of EVERY `code` kind of the enum are
+    // reserved (`plans`, `workflow` included), whatever subjects the project has.
     else if (isSystemRootId(id)) errors.name = `The id '${id}' is reserved for a system root.`;
     const dir = newDir.trim() || id;
     // M01 `nai0sy86`, `m26stsec`: the entry names its `kind` — never defaulted

@@ -12,6 +12,7 @@ import { CodeRootReader } from '../code-root/code-root-reader.js';
 import { CodeRoots } from '../code-root/code-roots.js';
 import { GitService } from '../services/git.js';
 import { RootRegistry } from '../roots/registry.js';
+import { capabilityModelOf } from '../project-types/capabilities.js';
 import { FileWatchRuntime } from '../fs/watcher.js';
 import { ReactionBinder } from '../fs/reactions.js';
 import { bindRegistryReactions, mountRegistryRoots } from '../workspace/root-registry-runtime.js';
@@ -30,6 +31,13 @@ import type { PageNode, Root, WsEvent } from '../../shared/types.js';
  * directory (with and without a git repository), and the M62 criteria on the
  * code root's boundary and its tree.
  */
+
+/**
+ * 2.2.20 (M02 `l13model0`): a registry holds a `code` kind's root only with its
+ * subject, so the rigs pass a Codebase Capability Model (type + `inEveryType`),
+ * not a bare set.
+ */
+const CODEBASE_MODEL = capabilityModelOf(['sources', 'briefs', 'commands']);
 
 const HINTS = { readOnlyHint: true, destructiveHint: null, idempotentHint: null, openWorldHint: null };
 
@@ -205,7 +213,7 @@ function project(opts: { repo?: boolean; budgetChars?: number } = {}) {
     git(cwd, 'tag', 'v1');
     git(cwd, 'checkout', '-q', 'main');
   }
-  const registry = new RootRegistry(USER_ROOTS, { capabilities: new Set(['sources']) });
+  const registry = new RootRegistry(USER_ROOTS, { capabilities: CODEBASE_MODEL });
   const root = registry.byKind('sources')[0]!;
   const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, {
     sourceRootDirs: [cwd],
@@ -321,17 +329,17 @@ describe('code-tools — the server and its eight tools (M62 m62l3ops)', () => {
     });
   }
 
-  it('[section:hi30kf0r] 2.2.8: the server has no mount condition of its own — its tools are in a turn whose cell `sources:read` passes, and not without the subject `sources`', () => {
+  it('[section:hi30kf0r] 2.2.20: the server has no mount condition and no subject gate of its own — its tools are in a turn whose cell `sources:read` passes, and not where that cell does not pass', () => {
     const row = CONTEXT_TYPE_REGISTRY.code_reader;
     expect(row.cells.self).toContain('sources:read');
     expect(turnOperationPresent(row, { parentThreadId: null, capabilities: new Set(['sources']) }, 'get_code_file')).toBe(true);
     expect(turnOperationPresent(row, { parentThreadId: null, capabilities: new Set(['pages']) }, 'get_code_file')).toBe(false);
   });
 
-  it('[section:dntcorie] 2.1.169: without a `roots[]` entry of kind `sources` the registry has no code root — nothing for code-tools to read, `sources` or not; with the entry, the root sits at the entry\'s dir', () => {
+  it('[section:dntcorie] [section:hi30kf0r] 2.2.20: without a `roots[]` entry of kind `sources` the registry has no code root — no root ⇒ no code-tools server, whatever the subjects; with the entry, the root sits at the entry\'s dir', () => {
     expect(new RootRegistry(PAGES_ONLY).list().some((r) => r.kind === 'sources')).toBe(false);
-    expect(new RootRegistry(PAGES_ONLY, { capabilities: new Set(['sources']) }).byKind('sources')).toEqual([]);
-    const withEntry = new RootRegistry([...PAGES_ONLY, { ...CODE_ROOT, dir: 'api' }], { capabilities: new Set(['sources']) });
+    expect(new RootRegistry(PAGES_ONLY, { capabilities: CODEBASE_MODEL }).byKind('sources')).toEqual([]);
+    const withEntry = new RootRegistry([...PAGES_ONLY, { ...CODE_ROOT, dir: 'api' }], { capabilities: CODEBASE_MODEL });
     expect(withEntry.byKind('sources').map((r) => [r.id, r.dir])).toEqual([['code', 'api']]);
   });
 });
@@ -441,7 +449,7 @@ describe('code-tools — logic of each tool', () => {
     git(cwd, 'init', '-q', '-b', 'main');
     git(cwd, 'add', '-A');
     git(cwd, 'commit', '-q', '-m', 'big');
-    const registry = new RootRegistry(USER_ROOTS, { capabilities: new Set(['sources']) });
+    const registry = new RootRegistry(USER_ROOTS, { capabilities: CODEBASE_MODEL });
     const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, { sourceRootDirs: [cwd], hasPages: true });
     const reader = new CodeRootReader({ cwd, root: registry.byKind('sources')[0]!, git: gitService, maxFileBytes: 1_000 });
     const expected = createHash('sha256').update(big, 'utf8').digest('hex');
@@ -461,7 +469,7 @@ describe('code-tools — logic of each tool', () => {
     git(cwd, 'init', '-q', '-b', 'main');
     git(cwd, 'add', '-A');
     git(cwd, 'commit', '-q', '-m', 'big');
-    const registry = new RootRegistry(USER_ROOTS, { capabilities: new Set(['sources']) });
+    const registry = new RootRegistry(USER_ROOTS, { capabilities: CODEBASE_MODEL });
     const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, { sourceRootDirs: [cwd], hasPages: true });
     const asked: Array<[string, string]> = [];
     const withHash = (hash: string | null) =>
@@ -1115,7 +1123,7 @@ function multiRootProject(opts: { repo?: boolean } = {}) {
     { id: 'api', name: 'API', dir: 'api', kind: 'sources' },
     { id: 'web', name: 'Web', dir: 'web', kind: 'sources' },
   ];
-  const registry = new RootRegistry(roots, { capabilities: new Set(['sources']) });
+  const registry = new RootRegistry(roots, { capabilities: CODEBASE_MODEL });
   const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, {
     sourceRootDirs: [path.join(cwd, 'api'), path.join(cwd, 'web')],
     hasPages: true,

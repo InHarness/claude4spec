@@ -3,7 +3,8 @@
  *
  * `list()` is `config.roots[]` — 2.1.169: each entry of the kind its own `kind`
  * field names (`pages` or `sources`) — followed by the system roots registered
- * in code (one per kind with source `code`). Every per-file behaviour is gated on a root's KIND or on
+ * in code (2.2.20: at most one per kind with source `code`, and only for a kind
+ * whose subject the project has). Every per-file behaviour is gated on a root's KIND or on
  * a flag of that kind — never on a directory and never on an identifier:
  *  - the base root is recognised only by `builtin`;
  *  - a system root only by `kind`;
@@ -33,11 +34,17 @@ export class RootRegistry {
   private readonly byId: ReadonlyMap<string, RegistryRoot>;
 
   /**
-   * 2.1.89 — `capabilities` (the project type's set) admits the roots of the
-   * subject-gated code kinds (2.2.8: `workflow` with the subject `workflow`);
-   * omitted, the registry holds the system roots every project has. 2.2.8
-   * (brief §1.3): registration fails on a kind whose `subject` is missing,
-   * undeclared or shared with another kind (`ROOT_REGISTRY_INVALID`).
+   * 2.2.20 (brief §1.1, M02 `l13model0`) — `capabilities` is the project's
+   * Capability Model (the type's subjects plus every `inEveryType` subject),
+   * read once here and fixed for the registry's life: a kind with source `code`
+   * gets its root only when its `subject` is in it; a `code` kind whose subject
+   * the project lacks has NO entry — it is absent from `list()`, `codeRoots()`,
+   * `withFlag(...)` and every other set computed here. Omitted (no project:
+   * tools, tests), the registry holds the `SYSTEM_ROOTS` (see
+   * `registryList`). 2.2.8 (brief §1.3): registration fails on a kind whose
+   * `subject` is missing, undeclared or shared with another kind
+   * (`ROOT_REGISTRY_INVALID`) — the subject registry serves only that check,
+   * never the presence of a root.
    */
   constructor(userRoots: readonly Root[], opts: { capabilities?: ReadonlySet<string> } = {}) {
     assertHostRootKindSubjects();
@@ -77,12 +84,20 @@ export class RootRegistry {
     return this.roots.filter((r) => kindHasFacade(r.kind));
   }
 
-  /** 2.1.9 — the roots of kinds with source `code` (the system roots), in registry order. */
+  /**
+   * 2.1.9 — the roots of kinds with source `code` (the system roots) PRESENT in
+   * this registry, in registry order. 2.2.20: a `code` kind without its subject
+   * is not among them; its fixed address lives in `CODE_KIND_ADDRESSES`.
+   */
   codeRoots(): RegistryRoot[] {
     return this.roots.filter((r) => KIND_DECLARATIONS[r.kind].source === 'code');
   }
 
-  /** The single root of a system kind. */
+  /**
+   * The single root of a system kind. 2.2.20: throws for a `code` kind absent
+   * from the registry (its subject is not in the project's Capability Model) —
+   * a caller for which the kind may be absent asks `byKind(kind)[0]` instead.
+   */
   system(kind: SystemRootKind): RegistryRoot {
     const root = this.roots.find((r) => r.kind === kind);
     if (!root) throw new Error(`root registry: no root of kind '${kind}'`);

@@ -1,4 +1,23 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type Database from 'better-sqlite3';
+import { createTestDb } from '../../../tests/helpers/test-db.js';
+import { FileSerializer } from './file-serializer.js';
+import { FileVersionService } from './file-version.js';
+import { FileVersionCapture } from './file-version-capture.js';
+import { RootRegistry } from '../roots/registry.js';
+import { FileWatchRuntime } from '../fs/watcher.js';
+import { NULL_WRITER } from '../fs/sources.js';
+import { registerCoreReactions } from '../workspace/core-reactions.js';
+import {
+  AbsentArtifactRootError,
+  artifactServiceSide,
+  captureSerializersOf,
+  mountRegistryRoots,
+} from '../workspace/root-registry-runtime.js';
+import type { Root } from '../../shared/types.js';
 import {
   ARTIFACT_KIND_OF_ROOT_KIND,
   ARTIFACT_READ_FAMILY,
@@ -22,6 +41,7 @@ import { hostOperationCells } from '../operations/profile-gate.js';
 import {
   HOST_SUBJECT_DECLARATIONS,
   buildSubjectRegistry,
+  capabilityModelOf,
   hostSubjectRegistry,
 } from '../project-types/capabilities.js';
 import { COMMANDS_SUBJECT, SOURCES_SUBJECT } from '../../shared/subjects.js';
@@ -57,10 +77,12 @@ describe('root registry — the kind enumeration includes `sources`', () => {
       'sources',
       // M66 `zqxu0hmm`. 2.1.115: M65's `implementations` kind is gone.
       'workflow-runs',
+      // M70 `bl2pozns`: the subject-gated `workflow` kind.
+      'workflow',
     ]);
     for (const [key, decl] of Object.entries(KIND_DECLARATIONS)) expect(decl.kind).toBe(key);
 
-    expect([...CODE_ROOT_KINDS]).toEqual(['plans', 'briefs', 'patches', 'entities', 'releases', 'skills', 'workflow-runs']);
+    expect([...CODE_ROOT_KINDS]).toEqual(['plans', 'briefs', 'patches', 'entities', 'releases', 'skills', 'workflow-runs', 'workflow']);
     expect([...CODE_ROOT_KINDS]).toEqual(
       Object.values(KIND_DECLARATIONS)
         .filter((d) => d.source === 'code')
@@ -89,10 +111,13 @@ describe('root registry — the kind enumeration includes `sources`', () => {
     expect(sources.reactions).toEqual([]);
     expect(sources.flags).toEqual({ release: true, references: false, agentDirectFs: false, zapis: false });
 
+    // 2.2.20 (M02 `l13model0`): without a project (no Capability Model) the
+    // ungated system roots; with a model, only the `code` kinds whose subject
+    // the model has — `sources`/`commands` bring no code root.
     expect(codeRootsFor(undefined)).toEqual([...SYSTEM_ROOTS]);
-    expect(codeRootsFor(new Set())).toEqual([...SYSTEM_ROOTS]);
-    expect(codeRootsFor(new Set([SOURCES_SUBJECT]))).toEqual([...SYSTEM_ROOTS]);
-    expect(codeRootsFor(new Set([SOURCES_SUBJECT, COMMANDS_SUBJECT]))).toEqual([...SYSTEM_ROOTS]);
+    expect(codeRootsFor(new Set())).toEqual([]);
+    expect(codeRootsFor(new Set([SOURCES_SUBJECT]))).toEqual([]);
+    expect(codeRootsFor(new Set([SOURCES_SUBJECT, COMMANDS_SUBJECT]))).toEqual([]);
   });
 });
 
@@ -231,5 +256,126 @@ describe('M36 pin supplies the address, M43 shapes the parameter (2.1.13)', () =
     expect(bindingAddress('brief', both)).toBe('b.md');
     expect(bindingAddress('plan', both)).toBe('plan.md');
     expect(bindingAddress('patch', both)).toBeNull();
+  });
+});
+
+/**
+ * 2.2.20 (M02 `m02multidir`, `gnxw0ua1`, `m02pv0001`; M36 `m36wire01`; brief
+ * §1.7) — a `MarkdownFileStore` without a facade exists only for the artifact
+ * roots PRESENT in the registry; the shared `FileVersionService` is fed by the
+ * `pages` roots and only the present `plans` / `briefs` / `patches` roots;
+ * `assignToRelease()` still filters by the roots of kind `pages`. The project
+ * is mounted the way the context mounts it (`mountRegistryRoots`), and capture
+ * is wired from the same `captureSerializersOf` the context uses.
+ */
+describe('2.2.20 — artifact stores and file_version only for the present plans/briefs/patches roots', () => {
+  registerCoreReactions();
+  const SPEC_MODEL = capabilityModelOf(['pages', 'entities', 'plans', 'patches']);
+  const CODEBASE_MODEL = capabilityModelOf(['sources', 'briefs', 'commands']);
+  const PAGES_ROOT: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }];
+
+  const tmpDirs: string[] = [];
+  const runtimes: FileWatchRuntime[] = [];
+  const dbs: Database.Database[] = [];
+  afterEach(async () => {
+    for (const r of runtimes.splice(0)) await r.close();
+    for (const db of dbs.splice(0)) db.close();
+    for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  async function mountProject(userRoots: Root[], capabilities: ReadonlySet<string>) {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-present-roots-'));
+    tmpDirs.push(cwd);
+    const registry = new RootRegistry(userRoots, { capabilities });
+    const runtime = new FileWatchRuntime({ fsEvents: false });
+    runtimes.push(runtime);
+    const w = runtime.scoped(`context:present-roots#${tmpDirs.length}`);
+    const mounted = await mountRegistryRoots({ cwd, registry, userRoots, w });
+    const db = createTestDb();
+    dbs.push(db);
+    const versions = new FileVersionService(db, new FileSerializer(null), undefined, (rootId, relPath) =>
+      registry.fileMapEntry(rootId, relPath),
+    );
+    const captureSerializers = captureSerializersOf(registry, mounted.serializerByRootId);
+    const capture = new FileVersionCapture(versions, captureSerializers, () => undefined);
+    /** A file written on disk and handed to `m17-capture` the way the watcher hands it. */
+    const writeAndCapture = async (rootId: string, dir: string, relPath: string, content: string) => {
+      fs.mkdirSync(path.join(cwd, dir), { recursive: true });
+      fs.writeFileSync(path.join(cwd, dir, relPath), content, 'utf-8');
+      const source = mounted.sourceByRootId.get(rootId) ?? `artifacts:${rootId}`;
+      await capture.onChange('process', source, relPath, 'external', { rootId });
+    };
+    const rows = () =>
+      db.prepare('SELECT rootId, path, release_id AS releaseId FROM file_version ORDER BY id').all() as Array<{
+        rootId: string;
+        path: string;
+        releaseId: number | null;
+      }>;
+    return { cwd, registry, mounted, db, versions, captureSerializers, writeAndCapture, rows };
+  }
+
+  it('[section:m02multidir] [section:m36wire01] a Codebase project: a store, capture and file_version for briefs only — none for plans and patches', async () => {
+    const p = await mountProject([], CODEBASE_MODEL);
+    expect([...p.mounted.artifactMounts.keys()]).toEqual(['brief']);
+    expect(p.mounted.storeByRootId.has('briefs')).toBe(true);
+    for (const absent of ['plans', 'patches']) {
+      expect(p.registry.get(absent), absent).toBeUndefined();
+      expect(p.mounted.storeByRootId.has(absent), absent).toBe(false);
+      expect(p.captureSerializers.has(absent), absent).toBe(false);
+    }
+    expect(p.captureSerializers.has('briefs')).toBe(true);
+
+    // The services' file side of an absent kind is detached: in nothing, no dir, no version port.
+    for (const kind of ['plan', 'patch'] as const) {
+      const side = artifactServiceSide(p.cwd, kind, p.mounted.artifactMounts, p.versions);
+      expect(side.present, kind).toBe(false);
+      expect(side.pageVersions, kind).not.toBe(p.versions);
+      expect(side.mount.store.records, kind).toBeNull();
+      expect(side.mount.writer, kind).toBe(NULL_WRITER);
+      expect(side.mount.source, kind).toBe('');
+      expect(() => side.pageVersions.recordVersion('x.md', 'create', 'agent'), kind).toThrow(AbsentArtifactRootError);
+      expect(() => side.pageVersions.listVersions('x.md', side.mount.rootId), kind).toThrow(AbsentArtifactRootError);
+      expect(fs.existsSync(side.mount.store.root), kind).toBe(false);
+    }
+    const briefs = artifactServiceSide(p.cwd, 'brief', p.mounted.artifactMounts, p.versions);
+    expect(briefs.present).toBe(true);
+    expect(briefs.mount).toBe(p.mounted.artifactMounts.get('brief'));
+    expect(briefs.pageVersions).toBe(p.versions);
+
+    // Files dropped into the absent kinds' fixed dirs get no version; a brief does.
+    await p.writeAndCapture('plans', '.claude4spec/plans', 'p.md', '---\ntype: plan\n---\n# P\n');
+    await p.writeAndCapture('patches', '.claude4spec/patches', 'x.md', '---\ntype: patch\n---\n# X\n');
+    await p.writeAndCapture('briefs', '.claude4spec/briefs', 'b.md', '---\ntype: brief\n---\n# B\n');
+    expect(p.rows().map((r) => `${r.rootId}:${r.path}`)).toEqual(['briefs:b.md']);
+  });
+
+  it('[section:m02multidir] [section:m02pv0001] a specification: stores and file_version for pages, plans and patches — none for briefs; assignToRelease takes the pages roots only', async () => {
+    const p = await mountProject(PAGES_ROOT, SPEC_MODEL);
+    expect([...p.mounted.artifactMounts.keys()].sort()).toEqual(['patch', 'plan']);
+    expect(p.registry.get('briefs')).toBeUndefined();
+    expect(p.mounted.storeByRootId.has('briefs')).toBe(false);
+    expect([...p.captureSerializers.keys()].sort()).toEqual(['pages', 'patches', 'plans']);
+    const briefs = artifactServiceSide(p.cwd, 'brief', p.mounted.artifactMounts, p.versions);
+    expect(briefs.present).toBe(false);
+    expect(() => briefs.pageVersions.hasAny('b.md', 'briefs')).toThrow(AbsentArtifactRootError);
+    expect(fs.existsSync(path.join(p.cwd, '.claude4spec/briefs'))).toBe(false);
+
+    await p.writeAndCapture('pages', 'pages', 'a.md', '# A\n');
+    await p.writeAndCapture('plans', '.claude4spec/plans', 'p.md', '---\ntype: plan\n---\n# P\n');
+    await p.writeAndCapture('briefs', '.claude4spec/briefs', 'b.md', '---\ntype: brief\n---\n# B\n');
+    expect(p.rows().map((r) => `${r.rootId}:${r.path}`)).toEqual(['pages:a.md', 'plans:p.md']);
+
+    // M17: the release assignment filters by the roots of kind `pages` — the plan row stays unreleased.
+    const rel = p.db
+      .prepare(`INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES ('r1', 'r1', 'd', 'user', datetime('now'))`)
+      .run();
+    const releaseId = Number(rel.lastInsertRowid);
+    const pagesKindRootIds = p.registry.pages().map((r) => r.id);
+    expect(pagesKindRootIds).toEqual(['pages']);
+    expect(p.versions.assignToRelease(releaseId, pagesKindRootIds)).toBe(1);
+    expect(p.rows()).toEqual([
+      { rootId: 'pages', path: 'a.md', releaseId },
+      { rootId: 'plans', path: 'p.md', releaseId: null },
+    ]);
   });
 });

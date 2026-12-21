@@ -73,7 +73,7 @@ import { shadowFileDiffRouter } from './routes/shadow-file-diff.js';
 import { shadowRejectRouter } from './routes/shadow-reject.js';
 import { shadowAcceptRouter } from './routes/shadow-accept.js';
 import { workspaceShadowRepos } from './routes/shadow-repo.js';
-import { setWorkspaceGitServices, type GitService } from './services/git.js';
+import { setWorkspaceGitServices, workspaceRepoProjectRoots, type GitService } from './services/git.js';
 import { runHostsFromSupervisor } from './runs/run-remote.js';
 import { RemoteAuthService } from './services/remote-auth.js';
 import { remoteAccountRouter } from './routes/remote-account.js';
@@ -513,6 +513,19 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // every project room of its repository by `git:status-changed`, like fetch, sync and push.
   setWorkspaceGitServices(() => liveGitServices());
   /**
+   * 2.2.20 (M28 `88mvpxhp`, M31 `bblc0pf2`): the roots of the workspace's projects for the
+   * shadow list's pathspecs. The system roots (kinds with source `code`) of EVERY project
+   * record, built or not, from the subjects of the record's type copy (`codeRootsFor`) —
+   * the project's directory plus the kind's fixed dir, no context built; an unknown copy
+   * gives none. The user roots (source `config`) from the built projects' git services, as before.
+   */
+  const repoProjectRoots = () =>
+    workspaceRepoProjectRoots({
+      projects: (registry.getWorkspace(workspace.name) ?? workspace).projects,
+      capabilitiesOfCopy: (copy) => projectTypes.capabilitiesOfCopy(copy),
+      liveGitServices: liveGitServices(),
+    });
+  /**
    * 2.1.193 (M66 `1o5r047d`, `0inanmbo`, `zy9c8p6x`; L10 `stke4n4t`): the
    * dispatch index of workflow runs — one per process, over the workspace DB.
    * A run's update is read in the run's project: its ready context, else its
@@ -554,7 +567,7 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       onTurnFinished: () => cache.reapIdle(),
       runs: runSources,
       agentCredentials,
-      repoProjectRoots: () => liveGitServices().flatMap((git) => git.projectRegistryRoots()),
+      repoProjectRoots,
       // 2.1.158 (M28 `bd8ffw6w`): the GIT page's `git:status-changed` reaches every project room of
       // the repository, and its turn guard covers every project of the repository.
       repoGitServices: () => liveGitServices(),

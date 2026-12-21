@@ -3,6 +3,7 @@ import type { FacadeRoot, Root } from '../../shared/types.js';
 import {
   BASE_REACTION_ID,
   SIDEBAR_REDUCER_ID,
+  codeKindAddress,
   kindDeclaration,
   kindHasFacade,
   kindHasMarkdown,
@@ -15,12 +16,14 @@ import { PagesService } from '../services/pages.js';
 import { MarkdownFileStore } from '../services/markdown-file-store.js';
 import { StaticHtmlService } from '../services/static-html.js';
 import { FileSerializer } from '../services/file-serializer.js';
+import type { FileVersionService } from '../services/file-version.js';
 import {
   ARTIFACT_KIND_OF_ROOT_KIND,
+  ARTIFACT_ROOT_KIND,
   type ArtifactKind,
   type ArtifactRootKind,
 } from '../services/chat-artifacts.js';
-import { sourceNameFor, boundWriter, type SelfWriteMarker } from '../fs/sources.js';
+import { sourceNameFor, boundWriter, NULL_WRITER, type SelfWriteMarker } from '../fs/sources.js';
 import { validateKindRequirements, type ReactionBinder } from '../fs/reactions.js';
 import type { ScopedWatchRegistrar } from '../fs/watcher.js';
 import { isExcludedSubtree } from '../fs/watch-ignore.js';
@@ -284,6 +287,91 @@ export async function mountRegistryRoots(opts: {
     }
   }
   return out;
+}
+
+/**
+ * 2.2.20 (M02 `m02multidir`, M36 `m36wire01`) — the capture serializers: one
+ * per registry root whose kind selects `m17-capture` and which has a markdown
+ * store. Only these roots feed the shared `FileVersionService` through capture
+ * (and its initial sync): the roots of kind `pages` and the system roots
+ * `plans` / `briefs` / `patches` PRESENT in the registry — a kind whose subject
+ * the project lacks has no entry, so no serializer here and no `file_version`
+ * row. The `assignToRelease()` filter is a separate list — the roots of kind
+ * `pages` (`registry.pages()`) — so the system roots never enter a release.
+ */
+export function captureSerializersOf(
+  registry: RootRegistry,
+  serializerByRootId: ReadonlyMap<string, FileSerializer>,
+): Map<string, FileSerializer> {
+  return new Map(
+    registry
+      .selecting('m17-capture')
+      .filter((r) => serializerByRootId.has(r.id))
+      .map((r): [string, FileSerializer] => [r.id, serializerByRootId.get(r.id)!]),
+  );
+}
+
+/**
+ * The artifact services' file side for one kind: the mounted system root when
+ * the kind is present, otherwise a DETACHED one (see {@link artifactServiceSide}).
+ */
+export interface ArtifactServiceSide {
+  mount: ArtifactMount;
+  /** The version port the kind's service writes and reads `file_version` through. */
+  pageVersions: FileVersionService;
+  /** True when the kind's root is in the registry (`artifactMounts`). */
+  present: boolean;
+}
+
+/**
+ * 2.2.20 (M02 `m02multidir`, M36 `m36wire01`, brief §1.7) — the file side of
+ * an artifact service. A present kind gets its registry mount and the shared
+ * `FileVersionService`. The services of an ABSENT kind are still constructed
+ * (their routes and tools are gated by `artifactKindsInProject`), so the kind
+ * gets a detached store over its fixed address that is a part of nothing: no
+ * mkdir, no M40 source, no record store (`records = null`), no writer, outside
+ * `artifactMounts` and `storeByRootId` — so no capture, no initial sync, no
+ * frontmatter indexer, no reactions — and a version port that REFUSES every
+ * call, so even a stray service call records no `file_version` row under the
+ * absent root's id.
+ */
+export function artifactServiceSide(
+  cwd: string,
+  kind: ArtifactKind,
+  artifactMounts: ReadonlyMap<ArtifactKind, ArtifactMount>,
+  pageVersions: FileVersionService,
+): ArtifactServiceSide {
+  const mount = artifactMounts.get(kind);
+  if (mount) return { mount, pageVersions, present: true };
+  const rootKind = ARTIFACT_ROOT_KIND[kind];
+  const address = codeKindAddress(rootKind);
+  const store = new MarkdownFileStore({ cwd, rootId: address.id, dir: address.dir, kind: rootKind });
+  return {
+    mount: { kind, rootId: address.id, store, source: '', writer: NULL_WRITER, serializer: new FileSerializer(store) },
+    pageVersions: absentKindVersions(kind),
+    present: false,
+  };
+}
+
+/** The error of the refusing version port of an absent artifact kind. */
+export class AbsentArtifactRootError extends Error {
+  constructor(readonly kind: ArtifactKind) {
+    super(`artifact kind '${kind}': its root is not in this project's registry, so it takes no part in file_version`);
+    this.name = 'AbsentArtifactRootError';
+  }
+}
+
+/** A `FileVersionService` stand-in whose every method throws {@link AbsentArtifactRootError}. */
+export function absentKindVersions(kind: ArtifactKind): FileVersionService {
+  return new Proxy({} as FileVersionService, {
+    get(_target, prop) {
+      // Not a thenable: an `await` on the port must not call into it.
+      if (prop === 'then' || typeof prop === 'symbol') return undefined;
+      return () => {
+        throw new AbsentArtifactRootError(kind);
+      };
+    },
+  });
 }
 
 /**

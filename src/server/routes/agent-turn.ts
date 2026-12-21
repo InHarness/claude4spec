@@ -2145,10 +2145,13 @@ export async function runAgentTurn(
               : {},
           );
         },
-        // 2.1.89 (M62 `hi30kf0r`) code-tools: outside the pool, only with the subject `sources` (its owner's condition).
+        // 2.2.20 (M62 `hi30kf0r`, `m62ctxreg`) code-tools: outside the pool, no subject gate of its
+        // own — the factory exists exactly when a root of kind `sources` exists (no root ⇒ no
+        // server); the turn mounts it by its cells (`sources:read` / `releases:read`).
         [CODE_TOOLS_SERVER]: () => (deps.codeTools ? deps.codeTools.build() : null),
-        // 2.1.129 (M70 `eaej3gkh`) workflow-description-tools: outside the pool, only with
-        // `workflow` (its owner's condition), for a value whose row names it.
+        // 2.2.20 (M70 `eaej3gkh`, `bl2pozns`) workflow-description-tools: outside the pool, no
+        // subject gate of its own — the factory exists exactly when a root of kind `workflow`
+        // exists (no root ⇒ no server); the turn mounts it by its cells (`workflow:read` / `workflow:write`).
         [WORKFLOW_DESCRIPTION_TOOLS_SERVER]: () =>
           deps.workflowDescriptionTools ? deps.workflowDescriptionTools.build() : null,
         // 2.1.103 (M65 `pj3hrslu`) implementation-tools: only on a `brief_implementation` workflow

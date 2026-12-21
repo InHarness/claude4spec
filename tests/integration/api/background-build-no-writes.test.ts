@@ -18,6 +18,12 @@ import { backgroundBuild, type BackgroundBuildResult } from '../../../src/server
 import { bootstrapFixture } from '../../helpers/bootstrap-fixture.js';
 import { errorHandler } from '../../../src/server/routes/errors.js';
 import type { ProjectRecord } from '../../../src/server/workspace/types.js';
+import { readConfig } from '../../../src/server/config.js';
+import { RootRegistry } from '../../../src/server/roots/registry.js';
+import { capabilityModelOf } from '../../../src/server/project-types/capabilities.js';
+import { HOST_PROJECT_TYPE_ENTRIES } from '../../../src/server/project-types/entries.js';
+import { typeItemsOf } from '../../../src/server/project-types/registry.js';
+import { userRootsFor } from '../../../src/server/project-types/resolve.js';
 
 /**
  * 2.1.60 — M01 `dsh8ezbz` («Budowa w tle a aktywacja»), through a REAL
@@ -201,6 +207,71 @@ describe('M01 — the background context build writes nothing into the project',
       await ready.context.bootSettled;
       await ready.context.dispose();
     }
+  });
+
+  for (const slug of ['codebase', 'agent'] as const) {
+    it(`[section:aw6yskbw] [section:m31ctx001] a REAL background build of a ${slug} project writes into its directory only the missing directories of its registry roots — no .claude4spec/patches${slug === 'codebase' ? ', no .claude4spec/plans' : ''}`, async () => {
+      const project = bootstrapFixture(
+        registry,
+        registry.getWorkspace('default')!,
+        path.join(home, `background-${slug}`),
+        undefined,
+        slug,
+      ).project;
+      const capabilities = capabilityModelOf(typeItemsOf(HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === slug)!));
+      const rootDirs = new RootRegistry(userRootsFor(readConfig(project.cwd).roots, capabilities), { capabilities })
+        .list()
+        .map((r) => path.normalize(r.dir))
+        .filter((d) => d !== '.');
+      expect(rootDirs).not.toContain(path.join('.claude4spec', 'patches'));
+      if (slug === 'codebase') expect(rootDirs).not.toContain(path.join('.claude4spec', 'plans'));
+      // The activation created them; the empty ones go missing again.
+      const removed = rootDirs.filter((d) => {
+        const abs = path.join(project.cwd, d);
+        if (!fs.existsSync(abs) || fs.readdirSync(abs).length > 0) return false;
+        fs.rmdirSync(abs);
+        return true;
+      });
+      expect(removed.length).toBeGreaterThan(0);
+      const before = snapshot(project.cwd);
+
+      const result = await background(project);
+      expect(result.state).toBe('ready');
+      if (result.state !== 'ready') return;
+      try {
+        await result.context.bootSettled;
+        const after = snapshot(project.cwd);
+        // No file created or changed …
+        expect(after.files).toEqual(before.files);
+        // … and the only directories added are the registry roots' missing ones.
+        expect(after.dirs.filter((d) => !before.dirs.includes(d))).toEqual([...removed].sort());
+        expect(fs.existsSync(path.join(project.cwd, '.claude4spec', 'patches'))).toBe(false);
+        if (slug === 'codebase') expect(fs.existsSync(path.join(project.cwd, '.claude4spec', 'plans'))).toBe(false);
+      } finally {
+        await result.context.dispose();
+      }
+    });
+  }
+
+  it('[section:aw6yskbw] a REAL background build of a codebase project that needs another write (a database to move) ends in «needs activation» and writes nothing — not even a missing root directory', async () => {
+    const project = bootstrapFixture(
+      registry,
+      registry.getWorkspace('default')!,
+      path.join(home, 'background-codebase-legacy-db'),
+      undefined,
+      'codebase',
+    ).project;
+    const briefs = path.join(project.cwd, '.claude4spec', 'briefs');
+    fs.rmSync(briefs, { recursive: true, force: true });
+    fs.writeFileSync(path.join(project.cwd, '.claude4spec', 'db.sqlite'), 'legacy bytes');
+    // No populated slot owns this project yet: the database in the project directory is the one to move.
+    const slot = registry.slotDir(registry.getWorkspace('default')!, project.id);
+    for (const f of ['db.sqlite', 'db.sqlite-wal', 'db.sqlite-shm']) fs.rmSync(path.join(slot, f), { force: true });
+    const before = snapshot(project.cwd);
+
+    expect(await background(project)).toEqual({ state: 'needs-activation', needs: ['legacy-db'] });
+    expect(snapshot(project.cwd)).toEqual(before);
+    expect(fs.existsSync(briefs)).toBe(false);
   });
 
   it('[ac:ac-budowa-projektu-ktorego-katalog-nie-i] a REAL background build of a project whose directory was removed fails and does not recreate it', async () => {

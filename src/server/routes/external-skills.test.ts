@@ -34,6 +34,8 @@ import type {
   SkillSlug,
 } from '../external-skills/types.js';
 import type { PluginTestApp } from '../../../tests/helpers/plugin-test-setup.js';
+import { parseArgs } from '../../bin/c4s/args.js';
+import { runInstallSkills } from '../../bin/c4s/commands/install-skills.js';
 
 describe('externalSkillsRouter', () => {
   let registryDir: string;
@@ -436,8 +438,10 @@ describe('POST /api/external-skills/local on a Specification (2.1.99)', () => {
     expect([...buildExternalSkillsBundle(ctx, ['refactor']).keys()]).toEqual(['c4s-refactor/SKILL.md']);
   });
 
-  it('[ac:ac-claude4spec-patches-powstaje-wylaczn] no skill generation creates `.claude4spec/patches/` — the local save leaves it as it was, and no FileSet path names it', async () => {
+  it('[ac:ac-claude4spec-patches-powstaje-wylaczn] no skill generation touches `.claude4spec/patches/` — in a Specification (subject `patches`) the directory comes from activation, the local save leaves it as it was, and no FileSet path names it', async () => {
     const patches = path.join(spec.cwd, '.claude4spec', 'patches');
+    // 2.2.20 (M22 `m22edge0`, M23 `yp20j51v`): activation of a project with the subject `patches` creates it.
+    expect(fs.existsSync(patches)).toBe(true);
     const existed = fs.existsSync(patches);
     const before = listTree(patches);
     const res = await saveLocal(spec, {});
@@ -450,9 +454,9 @@ describe('POST /api/external-skills/local on a Specification (2.1.99)', () => {
     for (const [rel] of buildExternalSkillsBundle(harnessContext(spec, spec.projectId))) expect(rel).not.toMatch(/patches/);
   });
 
-  it('[ac:ac-claude4spec-patches-powstaje-wylaczn] `.claude4spec/patches/` is created lazily by the server process at the first patch filed through `POST /patches` (what `c4s create-patch` delegates to) — absent after a skill generation, present after the first patch', async () => {
-    // ASSUMPTION:dev-9902 — "lazy" is read as the server's patch write creating the directory when it is
-    // missing; activation of a project with `pages` (2.1.121, M23 `iifnvhtu`) also creates every registry root directory (M31).
+  it('[ac:ac-claude4spec-patches-powstaje-wylaczn] a missing `.claude4spec/patches/` is recreated by the server process at the first patch filed through `POST /patches` (what `c4s create-patch` and a `brief-implementation` node delegate to) — absent after a skill generation, present after the first patch', async () => {
+    // 2.2.20 (M22 `m22edge0`): the directory is created by activation of a project with the subject
+    // `patches` (M23 `yp20j51v`); when it is missing, the server's patch write recreates it (`mkdir -p`).
     const project = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-lazy-patches-'));
     try {
       const patchesDirAbs = path.join(project, '.claude4spec', 'patches');
@@ -583,6 +587,42 @@ describe('POST /api/external-skills/local on a Codebase project (2.1.99)', () =>
     const unknown = await saveLocal(code, { skills: ['spec-reader', 'nope'] });
     expect(unknown.status).toBe(400);
     expect(unknown.body.error.code).toBe('INVALID_ARGUMENT');
+  });
+
+  it('[ac:ac-claude4spec-patches-powstaje-wylaczn] in a Codebase project (no subject `patches`) no skill generation — the ZIP, `c4s install-skills`, the local save — creates `.claude4spec/patches/`', async () => {
+    const specId = await assignSourceProject();
+    const patches = path.join(code.cwd, '.claude4spec', 'patches');
+    // Activation of a project without the subject `patches` does not create it.
+    expect(fs.existsSync(patches)).toBe(false);
+
+    // The ZIP of `GET /external-skills/bundle`.
+    const zipRes = await fetchZipBuffer(code.app, `${code.baseUrl}/external-skills/bundle`);
+    expect(zipRes.status).toBe(200);
+    for (const rel of readZipEntries(zipRes.body as Buffer).keys()) expect(rel).not.toMatch(/patches/);
+    expect(fs.existsSync(patches)).toBe(false);
+
+    // `c4s install-skills` into the Codebase project's `.claude/skills`, from the harness registry.
+    const prevHome = process.env.C4S_HOME;
+    process.env.C4S_HOME = path.join(path.dirname(code.cwd), 'home');
+    try {
+      await runInstallSkills(
+        parseArgs(['install-skills', '--project', specId, '--workspace', 'plugin-test', '--dir', claudeSkillsDirOf(code)]),
+      );
+    } finally {
+      if (prevHome === undefined) delete process.env.C4S_HOME;
+      else process.env.C4S_HOME = prevHome;
+    }
+    expect(listTree(claudeSkillsDirOf(code)).some((e) => e.split(path.sep)[0] === 'c4s-spec-reader')).toBe(true);
+    expect(fs.existsSync(patches)).toBe(false);
+
+    // The local save into the `skills` root.
+    const res = await saveLocal(code, {});
+    expect(res.status).toBe(200);
+    expect((res.body as SaveExternalSkillsLocallyResponse).skills.length).toBeGreaterThan(0);
+    for (const entry of (res.body as SaveExternalSkillsLocallyResponse).skills) {
+      for (const f of entry.files) expect(f).not.toMatch(/patches/);
+    }
+    expect(fs.existsSync(patches)).toBe(false);
   });
 
   it('[section:ix972143] a package saved by the local save in a Codebase project declares `contextTypes: [chat]`, so it is not on the `<available_skills>` list of a `codebase_chat` or `code_reader` turn (no shell to run `c4s`)', async () => {
