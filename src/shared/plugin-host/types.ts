@@ -245,10 +245,40 @@ export interface SystemPromptContribution {
 }
 
 /**
- * Plugin host activation state, returned by GET /api/_meta/entities.
+ * 2.2.26 (M13 `5brtfqmb`, `m13actv0`) — the per-project partition of plugins
+ * and entity types, returned by `ProjectPluginHost.partition()` and by
+ * GET /api/_meta/entities. Replaces the type-whitelist `PluginActivationState`.
+ *
+ * - `plugins.active`: in the effective pool, not on the plugin blacklist, passed
+ *   the project type's activation filter — in deterministic (name) order.
+ * - `plugins.disabled`: pool plugins named on the blacklist, inactive
+ *   whatever the filter says.
+ * - `plugins.filtered`: rejected by the type filter, with the predicate's reason.
+ * - `plugins.unknown`: blacklist names outside the effective pool,
+ *   with their axis-B status, or `unknown` when the workspace does not know them.
+ * - `types.active`: types contributed by an active plugin (empty in a project
+ *   without the `entities` capability); `types.inactive`: every other type of
+ *   the effective pool.
  */
-export interface PluginActivationState {
-  active: string[];
-  inactive: string[];
-  unknown: string[];
+export interface PluginPartition {
+  plugins: {
+    active: string[];
+    disabled: string[];
+    filtered: { name: string; reason: string }[];
+    unknown: { name: string; status: PluginUnknownStatus }[];
+  };
+  types: { active: string[]; inactive: string[] };
 }
+
+/**
+ * 2.2.26 (DTO `entity-partition-response`) — the 200 body of the per-project
+ * diagnostic route GET /api/_meta/entities: exactly the project's
+ * `PluginPartition` (`ProjectPluginHost.partition()`). Two keys, `plugins`
+ * `{ active, disabled, filtered, unknown }` and `types` `{ active, inactive }`,
+ * every field required; no top-level `active`/`inactive`/`unknown`, no counts,
+ * no schemas (those are `/_meta/types`).
+ */
+export type EntityPartitionResponse = PluginPartition;
+
+/** Axis-B status of a plugin-blacklist name outside the effective pool. */
+export type PluginUnknownStatus = 'skipped' | 'incompatible' | 'failed' | 'untrusted' | 'unknown';

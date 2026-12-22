@@ -21,6 +21,7 @@ import { workspaceFilePath } from './home-workspace.js';
 import type { ProjectContext } from './project-context.js';
 import type { ProjectRecord, WorkspaceRecord } from './types.js';
 import { configPath } from '../config.js';
+import { DISABLED_PLUGINS_KEY } from '../core/plugin-host/disabled-plugins.js';
 import { openDb } from '../db/index.js';
 import { configRouter } from '../routes/config.js';
 import { errorHandler } from '../routes/errors.js';
@@ -342,7 +343,14 @@ describe('M01 lazy project activation (2.1.58)', () => {
   it('[ac:ac-config-json-type-mismatch-np-schem] a config.json type mismatch is a hard error naming the field in the cause of the project\'s failed build — no conversion is guessed — while the start goes through', async () => {
     const cases: Array<[string, Record<string, unknown>, string]> = [
       ['schema-string', { $schemaVersion: '3', name: 'x', roots: [BASE_ROOT] }, "config.json: field '$schemaVersion' expected number, got string"],
-      ['entities-string', { $schemaVersion: 5, name: 'x', roots: [BASE_ROOT], entities: 'endpoint' }, "config.json: field 'entities' expected string[], got string"],
+      // 2.2.26 (M13 `o4ju2d7m`): the type whitelist `entities` is removed — a
+      // leftover one is a key without a registry row, never validated; the
+      // string[] key that replaced it, the plugin blacklist, carries the case.
+      [
+        'disabled-plugins-string',
+        { $schemaVersion: 5, name: 'x', roots: [BASE_ROOT], [DISABLED_PLUGINS_KEY]: 'endpoint' },
+        `config.json: field '${DISABLED_PLUGINS_KEY}' expected string[], got string`,
+      ],
     ];
     for (const [name, cfg, message] of cases) {
       const cwd = dirOf(name);

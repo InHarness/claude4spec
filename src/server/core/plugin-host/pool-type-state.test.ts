@@ -16,6 +16,13 @@
  * `loadBuiltinEnvelopes`, `diagram` among them from the prebuilt
  * `plugins/c4s-plugin-diagram` (needs the built bundles — `pretest`). The overlay
  * is the real project-local loader over a temporary `<cwd>/.claude4spec/plugins/`.
+ *
+ * 2.2.26 — the plugin model (M13 `m13actv0`, `c94tzht6`): activation is a
+ * blacklist, so the composition of the pool is read on each project's rebuild
+ * (`consolidate`) — a plugin added to the pool is active wherever the type's
+ * filter passes it with no config edit, and one taken out with
+ * `unregisterPlugin(name)` is in neither the offer nor the active set of any
+ * project rebuilt after it.
  */
 
 import fs from 'node:fs';
@@ -36,6 +43,8 @@ import { PluginRegistryImpl } from './registry.js';
 import type { ProjectPluginHost } from './types.js';
 import { pluginsRouter } from '../../routes/plugins.js';
 import { registerFixtureEnvelope } from '../../../../tests/helpers/fixture-envelope.js';
+import { SKILL_PROJECT_TYPE, SPEC_PROJECT_TYPE, WRITING_STYLE_NOT_SELECTED } from '../../project-types/entries.js';
+import { HOST_API_VERSION } from '../../../shared/plugin-host/manifest.js';
 
 const PREBUILT = 'c4s-plugin-diagram';
 const FROM_SOURCE = 'c4s-plugin-spreadsheets';
@@ -133,7 +142,7 @@ describe('[section:m13pool0] _meta/plugins — two axes: plugin status and type 
       'endpoint-next': manifest('@local/endpoint-next', [entity('endpoint', 'Endpoint (next)'), entity('glossary')]),
     });
     expect(overlay.overlay).toBeDefined();
-    const host = registry.consolidate(null, overlay.overlay);
+    const host = registry.consolidate({}, SPEC_PROJECT_TYPE, overlay.overlay);
     const basePackages = buildBasePluginPackages(registry, baseRecords);
 
     const meta = await projectMeta(host, basePackages, overlay.records);
@@ -157,7 +166,7 @@ describe('[section:m13pool0] _meta/plugins — two axes: plugin status and type 
     expect(meta.packages.map((p) => p.status)).not.toContain('shadowed');
     expect(meta.types.map((t) => t.state).every((s) => s === 'active' || s === 'shadowed')).toBe(true);
     // Shadowing is a report, not activation: the type stays active, backed by the overlay.
-    expect(host.partition().active).toContain('endpoint');
+    expect(host.partition().types.active).toContain('endpoint');
     expect(host.getAvailable('endpoint')?.label).toBe('Endpoint (next)');
 
     // The process-global route reports the base alone, where nothing is shadowed.
@@ -197,7 +206,7 @@ describe('the real base: built-in envelopes, the prebuilt one included', () => {
       'next-types': manifest('@local/next-types', [entity('spreadsheet', 'Sheet (next)'), entity('diagram', 'Diagram (next)')]),
     });
     expect(overlay.records[0]).toMatchObject({ status: 'loaded', contributedTypes: ['spreadsheet', 'diagram'] });
-    const host = registry.consolidate(null, overlay.overlay);
+    const host = registry.consolidate({}, SPEC_PROJECT_TYPE, overlay.overlay);
 
     // The overlay module backs both types in this project's effective pool…
     expect(host.getAvailable('spreadsheet')?.label).toBe('Sheet (next)');
@@ -233,8 +242,8 @@ describe('the real base: built-in envelopes, the prebuilt one included', () => {
 
     // Project A carries the overlay (e.g. the plugin's repository developing its
     // next version), project B does not — same process, same base.
-    const projectA = registry.consolidate(null, overlay.overlay);
-    const projectB = registry.consolidate(null);
+    const projectA = registry.consolidate({}, SPEC_PROJECT_TYPE, overlay.overlay);
+    const projectB = registry.consolidate({}, SPEC_PROJECT_TYPE);
 
     expect(projectA.getAvailable('diagram')?.label).toBe('Diagram (next)');
     expect(projectB.getAvailable('diagram')).toBe(baseDiagram);
@@ -308,5 +317,135 @@ describe('[section:m13pool0] a duplicate type within one layer is PLUGIN_TYPE_CO
     });
     // The overlay stays unambiguous: one module per type, the first one.
     expect(overlay.overlay?.listLocal().map((m) => [m.type, m.label])).toEqual([['glossary', 'glossary']]);
+  });
+});
+
+describe('[section:m13actv0] the composition of the pool is read on rebuild — a blacklist, not a whitelist', () => {
+  const ADDED = '@acme/glossary';
+  const STYLED = '@acme/house-style';
+
+  /** A plugin contributing the type `glossary` and one editor command — no writing style. */
+  function addedPlugin(): PluginManifest {
+    return {
+      name: ADDED,
+      version: '1.0.0',
+      hostApiVersion: `^${HOST_API_VERSION}`,
+      contributes: {
+        entities: [entity('glossary')],
+        commands: [{ name: 'glossary-insert', trigger: 'glossary', label: 'Insert glossary', popoverKind: 'glossary' }],
+      } as PluginManifest['contributes'],
+    };
+  }
+
+  /** A plugin whose only contribution is a writing style — the Specification's filter reads it. */
+  function styledPlugin(): PluginManifest {
+    return {
+      name: STYLED,
+      version: '1.0.0',
+      hostApiVersion: `^${HOST_API_VERSION}`,
+      contributes: {
+        writingStyles: [{ slug: 'house', title: 'House', description: 'house style', language: 'en', content: '# House' }],
+      } as PluginManifest['contributes'],
+    };
+  }
+
+  /** Two projects of one process: a Specification (filter on `writingStyle`) and a Skill (no filter, no `entities`). */
+  const CONFIG_SPEC = Object.freeze({ writingStyle: null });
+  const CONFIG_SKILL = Object.freeze({});
+  const rebuild = (registry: PluginRegistryImpl) => ({
+    spec: registry.consolidate(CONFIG_SPEC, SPEC_PROJECT_TYPE),
+    skill: registry.consolidate(CONFIG_SKILL, SKILL_PROJECT_TYPE),
+  });
+  const offerOf = (host: ProjectPluginHost): string[] => {
+    const { active, filtered } = host.partition().plugins;
+    return [...active, ...filtered.map((f) => f.name)].sort();
+  };
+
+  it('[ac:ac-plugin-dodany-do-puli-workspace-u-jes] a plugin added to the pool is active on rebuild in every project whose filter passes it — the config untouched, no disabledPlugins key', () => {
+    const registry = new PluginRegistryImpl();
+    registerFixtureEnvelope(registry, fixtureModule('ac'), '@c4s/plugin-ac');
+    const before = rebuild(registry);
+    expect(before.spec.partition().plugins.active).toEqual(['@c4s/plugin-ac']);
+    expect(before.skill.partition().plugins.active).toEqual(['@c4s/plugin-ac']);
+
+    // Hot-reload of the pool composition: the plugins enter the base.
+    registry.registerPlugin(addedPlugin());
+    registry.registerPlugin(styledPlugin());
+    const after = rebuild(registry);
+
+    // The configs are the same frozen objects — nothing was written to them.
+    expect(CONFIG_SPEC).toEqual({ writingStyle: null });
+    expect(CONFIG_SKILL).toEqual({});
+
+    // Specification: the plugin its filter passes is active, type and command included…
+    const spec = after.spec.partition();
+    expect(spec.plugins.active).toEqual([ADDED, '@c4s/plugin-ac']);
+    expect(spec.plugins.disabled).toEqual([]);
+    expect(spec.types.active).toEqual(['ac', 'glossary']);
+    expect(after.spec.isActive('glossary')).toBe(true);
+    expect(after.spec.listContributions('commands').map((c) => c.plugin)).toEqual([ADDED]);
+    // …and the one its filter rejects is in the offer, not active — the filter, not a missing entry, decides.
+    expect(spec.plugins.filtered).toEqual([{ name: STYLED, reason: WRITING_STYLE_NOT_SELECTED }]);
+    expect(after.spec.listContributions('writingStyles', 'offer').map((c) => c.plugin)).toEqual([STYLED]);
+    expect(after.spec.listContributions('writingStyles')).toEqual([]);
+
+    // Skill: no filter — both new plugins are active; without `entities` no type is.
+    const skill = after.skill.partition();
+    expect(skill.plugins.active).toEqual([STYLED, ADDED, '@c4s/plugin-ac'].sort());
+    expect(skill.plugins.filtered).toEqual([]);
+    expect(skill.types.active).toEqual([]);
+    expect(after.skill.listContributions('commands').map((c) => c.plugin)).toEqual([ADDED]);
+    expect(after.skill.listContributions('writingStyles').map((c) => c.plugin)).toEqual([STYLED]);
+
+    // The hosts built before the addition were not touched: activity is per rebuild.
+    expect(before.spec.partition().plugins.active).toEqual(['@c4s/plugin-ac']);
+  });
+
+  it('[ac:ac-plugin-dodany-do-puli-workspace-u-jes] after unregisterPlugin(name) the plugin is in neither the offer nor the active set of any project rebuilt after it', () => {
+    const registry = new PluginRegistryImpl();
+    registerFixtureEnvelope(registry, fixtureModule('ac'), '@c4s/plugin-ac');
+    registry.registerPlugin(addedPlugin());
+    registry.registerPlugin(styledPlugin());
+    const before = rebuild(registry);
+    expect(offerOf(before.spec)).toEqual([STYLED, ADDED, '@c4s/plugin-ac'].sort());
+    expect(offerOf(before.skill)).toEqual([STYLED, ADDED, '@c4s/plugin-ac'].sort());
+
+    registry.unregisterPlugin(ADDED);
+    registry.unregisterPlugin(STYLED);
+    const after = rebuild(registry);
+
+    for (const host of [after.spec, after.skill]) {
+      const part = host.partition();
+      expect(part.plugins).toEqual({ active: ['@c4s/plugin-ac'], disabled: [], filtered: [], unknown: [] });
+      expect(offerOf(host)).toEqual(['@c4s/plugin-ac']);
+      for (const slot of ['commands', 'writingStyles', 'frontend'] as const) {
+        expect(host.listContributions(slot, 'offer').map((c) => c.plugin)).not.toContain(ADDED);
+        expect(host.listContributions(slot, 'offer').map((c) => c.plugin)).not.toContain(STYLED);
+      }
+      expect(host.getAvailable('glossary')).toBeNull();
+      expect(host.isActive('glossary')).toBe(false);
+    }
+    expect(after.spec.partition().types).toEqual({ active: ['ac'], inactive: [] });
+  });
+
+  it('[ac:ac-plugin-dodany-do-puli-workspace-u-jes] a disabledPlugins entry naming a plugin not yet in the pool is `unknown`, and after the addition it disables that plugin — the list is the only opt-out', () => {
+    const registry = new PluginRegistryImpl();
+    registerFixtureEnvelope(registry, fixtureModule('ac'), '@c4s/plugin-ac');
+    const config = { disabledPlugins: [ADDED] };
+
+    const before = registry.consolidate(config, SPEC_PROJECT_TYPE);
+    expect(before.partition().plugins.unknown).toEqual([{ name: ADDED, status: 'unknown' }]);
+
+    registry.registerPlugin(addedPlugin());
+    const after = registry.consolidate(config, SPEC_PROJECT_TYPE);
+    expect(after.partition().plugins).toEqual({
+      active: ['@c4s/plugin-ac'],
+      disabled: [ADDED],
+      filtered: [],
+      unknown: [],
+    });
+    expect(after.isActive('glossary')).toBe(false);
+    // Every other project of the process, without the entry, has it active.
+    expect(registry.consolidate({}, SPEC_PROJECT_TYPE).partition().plugins.active).toEqual([ADDED, '@c4s/plugin-ac']);
   });
 });

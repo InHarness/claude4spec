@@ -3,8 +3,8 @@
  * identity, `1ktdyl10` subjects and modes towards others, `mfl64wcc` no type
  * steps, `9dzeprhi` the entry page), its place in the registry (position 60,
  * right after Workflow), its activation (the entry page from the template), its
- * default context type (`chat`) and its `<project_type>` prompt block
- * (`opis-typu-agent-do-promptu`).
+ * default context type (`chat`) and the body of its `<project>` prompt block
+ * (`opis-typu-agent-do-promptu`; 2.2.26 — the separate `<project_type>` block is gone).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
@@ -24,7 +24,7 @@ import { configRouter } from '../routes/config.js';
 import type { SkillRegistry } from '../services/skill-registry.js';
 import { buildSystemPrompt, contextTypesFor } from '../services/chat-context.js';
 import { defaultContextType, validateContextTypeRegistry } from '../services/context-types/registry.js';
-import { buildProjectTypeBlock } from '../services/system-prompt/blocks/m57-project-types.js';
+import { projectTypePromptBody } from '../services/system-prompt/blocks/m57-project-types.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { ChatService } from '../services/chat.js';
 import { runMigrations } from '../db/migrate.js';
@@ -48,9 +48,9 @@ vi.mock('../routes/agent-turn.js', async (importOriginal) => {
   };
 });
 
-/** code-snippet `opis-typu-agent-do-promptu`, the record's `code` verbatim (2.2.20). */
+/** code-snippet `opis-typu-agent-do-promptu`, the record's `code` verbatim (2.2.26). */
 const OPIS_AGENT =
-  "This project is an Agent: an orchestrator of the projects its user connected to it. Its own pages hold its instructions, and it may keep entities and plans of its own. It reads the pages and entities of a connected project by passing that project's id as `project`, and it changes another project only by dispatching work there: a turn, or a workflow run. That project's own agent does the work, in that project's style, and the change waits there for that project's release. A release follows the person's consent, as the release tools describe. It never accepts or rejects a shadow and never changes which projects it is connected to; both belong to a person.";
+  "You are the agent of this Agent project: an orchestrator of the projects its user connected to it. The pages of this project hold your instructions, and it may keep entities and plans of its own. You read the pages and entities of a connected project by passing that project's id as `project`, and you change another project only by dispatching work there: a turn, or a workflow run. That project's own agent does the work, in that project's style, and the change waits there for that project's release. A release follows a person's consent. You never accept or reject a shadow and never change which projects you are connected to; both belong to a person.";
 
 /** code-snippet `szablon-strony-wejscia-agenta` (`pages/index.md`), the record's `code` verbatim (2.2.20). */
 const SZABLON_AGENTA =
@@ -247,14 +247,14 @@ describe('M76 / M44 — threads of an Agent project (2.2.18)', () => {
   });
 });
 
-describe('M76 — the `<project_type>` block of an Agent project (2.2.18)', () => {
+describe('M76 — the `<project>` block body of an Agent project (2.2.26)', () => {
   it('[entity:opis-typu-agent-do-promptu] the entry carries the snippet verbatim as its prompt description', () => {
     expect(hostProjectTypeRegistry().get('agent')!.promptDescription).toBe(OPIS_AGENT);
   });
 
-  it('[ac:ac-blok-project-type-w-prompcie-projektu-2] [entity:opis-typu-agent-do-promptu] the `<project_type>` block in the prompt of an Agent project carries the Agent type description verbatim', () => {
-    const block = `<project_type>\n${OPIS_AGENT}\n</project_type>`;
-    expect(buildProjectTypeBlock('agent')).toBe(block);
+  it('[ac:ac-blok-project-type-w-prompcie-projektu-2] [ac:ac-kazdy-projekt-niezaleznie-od-typu-dos] [entity:opis-typu-agent-do-promptu] the `<project>` block in the prompt of an Agent project carries the Agent type description verbatim as its body', () => {
+    const block = `<project name="orchestrator" cwd="/w/orchestrator" type="agent">\n${OPIS_AGENT}\n</project>`;
+    expect(projectTypePromptBody('agent')).toBe(OPIS_AGENT);
 
     const prompt = buildSystemPrompt({
       host: { listEntities: () => [] } as unknown as ProjectPluginHost,
@@ -266,18 +266,21 @@ describe('M76 — the `<project_type>` block of an Agent project (2.2.18)', () =
       contextType: 'chat',
       projectType: 'agent',
     });
-    expect(prompt.split('<project_type>')).toHaveLength(2);
+    expect(prompt).not.toContain('<project_type>');
+    expect(prompt.split('<project ')).toHaveLength(2);
     expect(prompt).toContain(block);
+    const body = /^<project [^\n]*>\n([\s\S]*?)\n<\/project>$/m.exec(prompt)?.[1];
+    expect(body).toBe(OPIS_AGENT);
     // … and no other type's description.
     for (const other of HOST_PROJECT_TYPE_ENTRIES.filter((e) => e.slug !== 'agent')) {
       expect(prompt).not.toContain(other.promptDescription);
     }
   });
 
-  it('[ac:ac-blok-project-type-projektu-typu-agent] [entity:opis-typu-agent-do-promptu] the `<project_type>` block of an Agent project says that accepting and rejecting a shadow belong to a person, and that a release follows the person\'s consent', () => {
-    const block = buildProjectTypeBlock('agent');
+  it('[ac:ac-blok-project-type-projektu-typu-agent] [entity:opis-typu-agent-do-promptu] the `<project>` body of an Agent project says that accepting and rejecting a shadow belong to a person, and that a release follows a person\'s consent', () => {
+    const block = projectTypePromptBody('agent')!;
     expect(block).toContain(
-      "A release follows the person's consent, as the release tools describe. It never accepts or rejects a shadow and never changes which projects it is connected to; both belong to a person.",
+      "A release follows a person's consent. You never accept or reject a shadow and never change which projects you are connected to; both belong to a person.",
     );
     expect(block).not.toContain('It never releases anything');
   });

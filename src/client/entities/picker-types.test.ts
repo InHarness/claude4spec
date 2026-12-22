@@ -61,7 +61,10 @@ describe('type pickers', () => {
   });
 
   it('neither picker offers an inactive type', () => {
-    clientPluginHost.applyActivation({ active: ['picker-with-row'] } as never);
+    clientPluginHost.applyActivation({
+      plugins: { active: [], disabled: [], filtered: [], unknown: [] },
+      types: { active: ['picker-with-row'], inactive: [] },
+    });
     expect(listPickerEntityTypes('element')).toEqual(['picker-with-row']);
     expect(listPickerEntityTypes('list')).toEqual(['picker-with-row']);
   });

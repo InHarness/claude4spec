@@ -106,9 +106,9 @@ const RECORDS: Record<string, WriteToolRecord> = {
     server: 'implementation-tools',
     name: 'write_code_file',
     description:
-      "Create or overwrite one text file in one code root of this project, by root and path. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. `path` is relative to that root; an absolute path inside the root's directory works too, and one outside it is refused. Missing directories are created. Overwriting an existing file requires `expectedHash` — the `hash` from get_code_file for the same root and path, or from your previous write. A call without it, or with a stale one, is refused together with the file's current hash, so re-read the file and retry. Content identical to the file returns `unchanged`, so repeating a call is safe. Line endings, BOM and the final newline of an existing file are kept. To change part of a file, prefer smart_replace. Nothing is committed. A refusal says what to do next and carries the data you need to retry.",
+      "Create or overwrite one text file in one code root of this project, by root and path. The code roots and their directories are listed in `<project_roots>`. `path` is relative to that root; an absolute path inside the root's directory works too, and one outside it is refused. Missing directories are created. Overwriting an existing file requires `expectedHash` — the `hash` from get_code_file for the same root and path, or from your previous write. A call without it, or with a stale one, is refused together with the file's current hash, so re-read the file and retry. Content identical to the file returns `unchanged`, so repeating a call is safe. Line endings, BOM and the final newline of an existing file are kept. To change part of a file, prefer smart_replace. Nothing is committed. A refusal says what to do next and carries the data you need to retry.",
     params: [
-      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `codeRoots` of `<project>`.' },
+      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `<project_roots>`.' },
       { name: 'path', type: 'string', required: true, description: "File path relative to the code root, or an absolute path inside the root's directory." },
       { name: 'content', type: 'string', required: true, description: 'The full new text of the file.' },
       {
@@ -125,9 +125,9 @@ const RECORDS: Record<string, WriteToolRecord> = {
     server: 'implementation-tools',
     name: 'smart_replace',
     description:
-      "Change part of one text file in one code root of this project by literal find-and-replace edits, applied all or none. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Each edit's `find` must match `expectedMatches` times (default 1). Matching tries, in order: exact (line endings normalised), ignoring trailing whitespace, ignoring indentation — the first level with a hit decides, and at the indentation level `replaceWith` is re-indented like the matched block. `expectedMatches: \"all\"` replaces exact matches only: if `find` hits only at a tolerant level, the call is refused with the hits and their lines, so state the count instead. Each replacement reports `matchedBy` and its line range; on a tolerant level it also returns `matchedText`, the file lines actually replaced — check it. Use `match: \"literal\"` where whitespace is content (e.g. a Makefile). A miss returns where the match diverged and a near candidate, so fix `find` from that instead of re-reading the whole file. Line endings and BOM are kept. Prefer this over rewriting a file. Nothing is committed.",
+      "Change part of one text file in one code root of this project by literal find-and-replace edits, applied all or none. The code roots and their directories are listed in `<project_roots>`. Each edit's `find` must match `expectedMatches` times (default 1). Matching tries, in order: exact (line endings normalised), ignoring trailing whitespace, ignoring indentation — the first level with a hit decides, and at the indentation level `replaceWith` is re-indented like the matched block. `expectedMatches: \"all\"` replaces exact matches only: if `find` hits only at a tolerant level, the call is refused with the hits and their lines, so state the count instead. Each replacement reports `matchedBy` and its line range; on a tolerant level it also returns `matchedText`, the file lines actually replaced — check it. Use `match: \"literal\"` where whitespace is content (e.g. a Makefile). A miss returns where the match diverged and a near candidate, so fix `find` from that instead of re-reading the whole file. Line endings and BOM are kept. Prefer this over rewriting a file. Nothing is committed.",
     params: [
-      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `codeRoots` of `<project>`.' },
+      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `<project_roots>`.' },
       {
         name: 'path',
         type: 'string',
@@ -160,13 +160,13 @@ const RECORDS: Record<string, WriteToolRecord> = {
     server: 'implementation-tools',
     name: 'move_code_file',
     description:
-      "Move or rename one file, text or binary, within one code root of this project. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`; `from` and `to` are both in the root given by `rootId`, so a file cannot be moved to another code root — an absolute `to` outside the root's directory is refused. Missing target directories are created. The target must not exist, except when only the letter case of the same file changes; an existing target is refused together with its hash, so you can overwrite it deliberately with write_code_file. Moves files only, not directories. Returns `references`: text files of the same root that still contain the old path, as candidates to update — a relative import (`../`) may not be listed, and other code roots are not searched, so check imports near the moved file yourself. Nothing is committed.",
+      "Move or rename one file, text or binary, within one code root of this project. The code roots and their directories are listed in `<project_roots>`; `from` and `to` are both in the root given by `rootId`, so a file cannot be moved to another code root — an absolute `to` outside the root's directory is refused. Missing target directories are created. The target must not exist, except when only the letter case of the same file changes; an existing target is refused together with its hash, so you can overwrite it deliberately with write_code_file. Moves files only, not directories. Returns `references`: text files of the same root that still contain the old path, as candidates to update — a relative import (`../`) may not be listed, and other code roots are not searched, so check imports near the moved file yourself. Nothing is committed.",
     params: [
       {
         name: 'rootId',
         type: 'string',
         required: true,
-        description: 'Identifier of the code root holding both paths, one of the ids in `codeRoots` of `<project>`.',
+        description: 'Identifier of the code root holding both paths, one of the ids in `<project_roots>`.',
       },
       {
         name: 'from',
@@ -187,9 +187,9 @@ const RECORDS: Record<string, WriteToolRecord> = {
     server: 'implementation-tools',
     name: 'delete_code_file',
     description:
-      "Delete one file, text or binary, in one code root of this project. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Deleting a file that does not exist returns `unchanged`, so repeating a call is safe. Returns `references`: text files of the same root that still contain the deleted path, as candidates to update — a relative import (`../`) may not be listed, and other code roots are not searched. Nothing is committed.",
+      "Delete one file, text or binary, in one code root of this project. The code roots and their directories are listed in `<project_roots>`. Deleting a file that does not exist returns `unchanged`, so repeating a call is safe. Returns `references`: text files of the same root that still contain the deleted path, as candidates to update — a relative import (`../`) may not be listed, and other code roots are not searched. Nothing is committed.",
     params: [
-      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `codeRoots` of `<project>`.' },
+      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `<project_roots>`.' },
       { name: 'path', type: 'string', required: true, description: "File path relative to the code root, or an absolute path inside the root's directory." },
     ],
     hints: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },

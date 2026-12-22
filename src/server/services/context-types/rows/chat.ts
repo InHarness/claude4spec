@@ -48,6 +48,8 @@ export const CHAT_ROW: ContextTypeRow = {
   subagent: 'spec-explore',
   pluginSubagents: 'accepts',
   backgroundTasks: 'allowed',
+  // 2.2.26 (M44 `hfp69zte`, snippet `szablon-interaction-context-chat`): the row has a
+  // body — `<interaction_context type="chat">` is no longer self-closing.
   interactionRules: INTERACTION_RULES.chat,
   promptComposition: 'default',
   // `Wiążący skill: styl pisania projektu` (2.1.121, M05 `iatop5pj`).

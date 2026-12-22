@@ -20,6 +20,7 @@ import {
   fieldPath,
   type FieldRegistry,
   getPath,
+  hasEffect,
   hasPath,
   setPath,
   type FieldValidationContext,
@@ -37,12 +38,24 @@ import {
   type ToolGroup,
 } from '@inharness-ai/agent-adapters';
 import { DIRECT_FILESYSTEM_DENY_GROUPS } from '../services/agent-tool-posture.js';
+import { DISABLED_PLUGINS_KEY, pluginBlacklistEntry, readDisabledPlugins } from '../core/plugin-host/disabled-plugins.js';
 import { TURN_ARCHITECTURE } from '../services/agent-execution-scope.js';
 import { hostCapabilityRegistry, projectCapabilitySet, type ProjectCapabilities } from '../project-types/capabilities.js';
 import { contextTypesFor, contextTypeShellRowsFor } from '../services/chat-context.js';
 import { admittedUserRootKinds } from '../../shared/root-kinds.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import type { CellMode } from '../../shared/project-types.js';
+
+/**
+ * 2.2.26 (M13 `h1rio2i1`, L20 `0ws3sjd4`): the config keys the project type's
+ * plugin activation filter reads (for Specification: `writingStyle`). A save of
+ * any of them invalidates the context like a `context-rebuild` field — the
+ * active plugin set is computed at the context's build. `[]` for a type without
+ * a filter or one the registry does not know.
+ */
+export function activationFilterKeysOf(projectType: string): readonly string[] {
+  return hostProjectTypeRegistry().get(projectType)?.pluginActivationFilter?.keys ?? [];
+}
 
 /** 2.2.8 (M77 `9ck78djl`): `{ others }` of a registered type; `{}` for a type the registry does not know. */
 function accessOthersOf(projectType: string): { others?: Readonly<Record<string, CellMode>> } {
@@ -81,8 +94,6 @@ export interface ConfigRouterDeps {
    * onboarding can't leave an orphan index on the old path.
    */
   onOnboardingCompleted?: (effectivePagesDir: string) => void;
-  /** 0.2.113: entity types the host knows — feeds the `entities` unknown-slug warning. */
-  knownEntityTypes?: () => string[];
   /**
    * 0.2.113: the projection registry behind `/_meta/index-status` — the settings
    * module mounts that route together with `/config`. Absent ⇒ not mounted.
@@ -270,7 +281,10 @@ function baseConfigResponse(
     // 2.1.9 (M52): `skill.*` as the file holds it; absent ⇒ `{}`.
     skill: c.skill ?? {},
     onboarding: { completed: c.onboardingCompleted },
-    entities: c.entities,
+    // 2.2.26 (M13 `o4ju2d7m`): no subject requirement — answered in every
+    // project type; absent in the file ⇒ `[]`. Read through the plugin host's
+    // accessor (M13 `no8witqs`).
+    ...pluginBlacklistEntry(readDisabledPlugins(c)),
     // 2.1.50 (M13): the ELEMENTS menu layout as the file holds it; absent ⇒ omitted.
     elementsMenu: c.elementsMenu,
     agent: {
@@ -334,8 +348,7 @@ export function configRouter(deps: ConfigRouterDeps): Router {
   const router = Router();
   const capabilities: ProjectCapabilities =
     deps.capabilities ?? projectCapabilitySet(hostCapabilityRegistry().names());
-  const fullRegistry = () =>
-    buildFieldRegistry(deps.knownEntityTypes ? { knownEntityTypes: deps.knownEntityTypes } : {});
+  const fullRegistry = () => buildFieldRegistry();
 
   // 0.2.113: the settings module's own diagnostics route, mounted beside
   // `/config`. (The root rename under `/config/roots` belongs to the project
@@ -508,12 +521,19 @@ export function configRouter(deps: ConfigRouterDeps): Router {
       // the new set, no process restart; a turn in flight ends on the old context.
       // Only this route triggers it: a hand edit of `config.json` while the server
       // runs is not watched (`.claude4spec/` is an excluded subtree of every mount).
-      const rebuilding = present.filter((d) => d.effect === 'context-rebuild');
+      // 2.2.26 (M26 `kkrparjf`): membership — a row may carry several classes.
+      // 2.2.26 (M13 `h1rio2i1`): a key the type's activation filter reads
+      // rebuilds too — the set is derived from the type entry's filter keys as
+      // well as the effect class, so a filter key never misses the rebuild.
+      const filterKeys = activationFilterKeysOf(currentConfig.projectType);
+      const rebuilding = present.filter((d) => hasEffect(d, 'context-rebuild') || filterKeys.includes(d.key));
       if (rebuilding.length > 0) {
-        // 2.1.16 (M50 `8h2a734u`): an activation-only save (Settings → Entities)
-        // rebuilds the context WITHOUT the M31 page reload — the ELEMENTS tabs
-        // follow in place. Any other rebuilding field keeps the reload contract.
-        const activationOnly = rebuilding.every((d) => d.key === 'entities');
+        // 2.1.16 (M50 `8h2a734u`): an activation-only save rebuilds the context
+        // WITHOUT the M31 page reload — the ELEMENTS tabs follow in place. Any
+        // other rebuilding field keeps the reload contract. 2.2.26: activation is
+        // the plugin blacklist (under the interim bridge it changes only which types
+        // are active).
+        const activationOnly = rebuilding.every((d) => d.key === DISABLED_PLUGINS_KEY);
         deps.onContextConfigChanged?.(activationOnly ? { reason: 'activation-changed' } : undefined);
       }
       res.json({

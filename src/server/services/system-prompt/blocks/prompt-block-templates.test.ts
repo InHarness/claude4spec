@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildSystemPrompt, type SystemPromptInput } from '../../chat-context.js';
 import { INTERACTION_RULES } from '../../interaction-rules.js';
 import { CONTEXT_TYPE_ROWS } from '../../context-types/registry.js';
+import { HOST_PROJECT_TYPE_ENTRIES } from '../../../project-types/entries.js';
 import { SKETCH_SYSTEM_PROMPT } from '../../../../../tests/helpers/fixture-module.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
 import type { PatchDetail, PatchService } from '../../patch.js';
@@ -60,17 +61,6 @@ const T = {
     "<!-- root niesie wyłącznie adnotacja postawiona na stronie bieżącej.",
     "     Adnotacja z innej strony nie zna swojego rootu i atrybutu nie dostaje.",
     "     Atrybut o wartości pustej jest pomijany, nie renderowany jako \"\". -->",
-  ].join('\n'),
-  /** `szablon-claude4spec-identity` */
-  CLAUDE4SPEC_IDENTITY: [
-    "<claude4spec_identity>",
-    "You are a specification writing assistant for project \"{projectName}\". The user is editing a specification that consists of markdown pages and structured entities. The pages are markdown on disk; the entities are structured records reached only through MCP tools. What you can call is listed in the tooling block below, and what each tool does is in the tool's own description.",
-    "</claude4spec_identity>",
-    "",
-    "<!-- projekt bez możliwości entities: bez zdań o encjach -->",
-    "<claude4spec_identity>",
-    "You are a specification writing assistant for project \"{projectName}\". The user is editing a specification that consists of markdown pages on disk. What you can call is listed in the tooling block below, and what each tool does is in the tool's own description.",
-    "</claude4spec_identity>",
   ].join('\n'),
   /** `szablon-claude4spec-plan-mode` — as the record states it at 2.1.128: "Denied" is the preset groups' members, "Available" the `<builtin>` line of the same turn (2.1.121: the plan conforms to the skill named in `<binding_skill/>`; 2.1.82 changed the "Do not call" placeholder's description; 2.1.199 added the "Call only with planMode: true" line; 2.2.8 removed the "Do not call" line, the sentence that plan mode does not gate MCP tools and the plan-tools line — the turn's MCP tools are already narrowed). */
   CLAUDE4SPEC_PLAN_MODE: [
@@ -140,10 +130,11 @@ const T = {
     "Delegate a sweep spanning more than one channel, or a first look at an unfamiliar area, to an explorer subagent: it reads the bulk in its own context and returns paths, anchors and slugs. One targeted lookup you do yourself. The parent synthesizes; the subagent locates. Choose the explorer by its OWN description — the roster you were given is the authority on which ones exist here, and one of them may know this specification's organisation better than the general-purpose one does.",
     "</discovery_and_impact>",
   ].join('\n'),
-  /** `szablon-entities-rama` */
+  /** `szablon-entities-rama` — as the record states it at 2.2.26: three closing sentences. */
   ENTITIES_RAMA: [
     "<entities>",
     "  {wiersz na aktywny typ encji — wkład modułu frameworku encji}",
+    "  Entities are structured records, reached only through operations.",
     "  Call describe_entity_type(type) for a type's fields, enums, required-ness and which reads carry which — before your first write of a type. The rows above state RULES, not shapes.",
     "  Record counts are not in this prompt: call list_entities({ type, mode: \"count\" }) when you need one — it stays current after your own writes mid-turn.",
     "</entities>",
@@ -185,22 +176,25 @@ const T = {
     "Slugs are kebab-case, and the kebab/snake mismatch is the common trap — a table written `user_account` is the entity `user-account`. Resolve the slug with `search_entities` or `list_entities` before you embed it; a wrong slug renders as a broken widget, and a wrong slug passed to `find_references` answers `[]`, which reads exactly like \"nothing uses this\".",
     "</entity_embeds>",
   ].join('\n'),
-  /** `szablon-interaction-context-rama` */
+  /** `szablon-interaction-context-rama` (2.2.26: the body narrows the role of `<project>`, never "You are…"; the bodiless variant is no longer `chat`) */
   INTERACTION_CONTEXT_RAMA: [
     "<interaction_context type=\"{wartość rejestru typów kontekstu projektu}\">",
-    "…reguły domenowe tego typu interakcji (treść z modułu-właściciela gatunku)…",
+    "In this thread… / In this turn… — reguły domenowe tego typu interakcji (treść z modułu-właściciela gatunku), zawężające rolę z <project>, nigdy „You are…”",
     "</interaction_context>",
     "",
     "<!-- wariant bez ciała — gdy moduł-właściciel gatunku nie wnosi żadnej reguły: -->",
-    "<interaction_context type=\"chat\"/>",
+    "<interaction_context type=\"{wartość bez ciała}\"/>",
   ].join('\n'),
-  /** `szablon-project` */
+  /** `szablon-interaction-context-chat` (2.2.26, M05) */
+  INTERACTION_CONTEXT_CHAT: "In this thread you work on this project with whoever writes to you: a person, or an agent of another thread that commissioned this one. A turn may answer, plan, and change this project.",
+  /** `szablon-project` — as the record states it at 2.2.26: the frame with name/cwd/type, the type description as body. */
   PROJECT: [
-    "<project name=\"{projectName}\" cwd=\"{cwd}\" type=\"{projectTypeSlug}\" roots=\"pages={dir}[;{rootId}={dir}…]\"[ codeRoots=\"{rootId}={dir}[;{rootId}={dir}…]\"]/>",
-    "",
-    "<!-- kompozycje code_reader i codebase_chat: ten sam blok bez atrybutu roots, z codeRoots -->",
-    "<project name=\"{projectName}\" cwd=\"{cwd}\" type=\"{projectTypeSlug}\" codeRoots=\"{rootId}={dir}[;{rootId}={dir}…]\"/>",
+    "<project name=\"{projectName}\" cwd=\"{cwd}\" type=\"{projectTypeSlug}\">",
+    "{treść: opis typu do promptu — wnosi moduł rejestru typów}",
+    "</project>",
   ].join('\n'),
+  /** `szablon-project-tresc-typu` (M57) */
+  PROJECT_TRESC_TYPU: "{opis do promptu z wpisu typu projektu — wstawiany dosłownie, bez wstawek z danych projektu}",
   /** `szablon-sections-and-anchors` */
   SECTIONS_AND_ANCHORS: [
     "<sections_and_anchors>",
@@ -235,12 +229,13 @@ const T = {
     "Lightweight inline TODO marker. Lives only in markdown — never persisted as an entity. To survey open TODOs, call `search_pages({ regex: '<todo comment=', mode: 'hits' })` — the regex is matched per LINE, and this marker's opening never spans one, so the sweep is legal. Ask for `hits` explicitly: the default `map` returns identity rows with no prose, which tells you WHICH pages carry a TODO but never what any of them says.",
     "</todo_markers>",
   ].join('\n'),
-  /** `szablon-tooling` — as the record states it at 2.1.128: the line is what the turn may call. */
+  /** `szablon-tooling` — as the record states it at 2.2.26: the line is what the turn may call, and a closing sentence says where a tool's description is. */
   TOOLING: [
     "<tooling>",
     "  <builtin note=\"what this turn may call; other blocks may still forbid a call\">{narzędzia wbudowane}</builtin>",
     "  <mcp name=\"{serwer}\">{operacja}, {operacja}, …</mcp>",
     "  <mcp name=\"{serwer}\"/>",
+    "  What each tool does is in the tool's own description.",
     "</tooling>",
     "",
     "<!-- Jedna linia <mcp> na serwer zamontowany w turze, w kolejności inwentarza.",
@@ -377,6 +372,87 @@ describe('M05 — the turn\'s annotations', () => {
   });
 });
 
+describe('M02 — <project_roots> (2.2.26, `gkdiydfw`)', () => {
+  const rootsOf = (out: string) =>
+    [...block(out, 'project_roots').matchAll(/^ {2}<root (.*)\/>$/gm)].map((m) =>
+      Object.fromEntries([...m[1]!.matchAll(/([a-z]+)="([^"]*)"/g)].map((a) => [a[1], a[2]])),
+    );
+
+  it('[entity:szablon-project-roots] renders one self-closing `<root id kind name dir>` per configured root, `primary="true"` on the base root', () => {
+    const out = build({ codeRoots: [{ id: 'api', name: 'API', dir: 'api' }] });
+    expect(block(out, 'project_roots')).toBe(
+      [
+        '<project_roots>',
+        '  <root id="pages" kind="pages" name="pages" dir="pages" primary="true"/>',
+        '  <root id="adr" kind="pages" name="adr" dir="/outside/adr"/>',
+        '  <root id="api" kind="sources" name="API" dir="api"/>',
+        '</project_roots>',
+      ].join('\n'),
+    );
+  });
+
+  it('[ac:ac-atrybut-roots-bloku-project-wymienia] lists only `config.roots[]` entries — never an artifact root (briefs, patches, plans, releases)', () => {
+    const b = block(build({ codeRoots: [{ id: 'api', dir: 'api' }] }), 'project_roots');
+    expect(rootsOf(b).map((r) => r.id)).toEqual(['pages', 'adr', 'api']);
+    expect(rootsOf(b).map((r) => r.kind)).toEqual(['pages', 'pages', 'sources']);
+    for (const artifact of ['briefs', 'patches', 'plans', 'releases', 'entities', 'skills', 'workflow']) {
+      expect(b).not.toContain(artifact);
+    }
+  });
+
+  it('[ac:ac-wpis-z-builtin-true-jest-pierwszym-el] [ac:ac-blok-project-roots-stawia-primary-tru] the `builtin: true` entry comes first, whatever its config position and id, and is the only one with `primary="true"`', () => {
+    const out = build({
+      roots: [
+        { id: 'adr', name: 'ADR', dir: 'adr', kind: 'pages', builtin: false },
+        { id: 'docs', name: 'Docs', dir: 'docs', kind: 'pages', builtin: true },
+      ],
+      codeRoots: [{ id: 'api', dir: 'api' }],
+    });
+    const rows = rootsOf(out);
+    expect(rows.map((r) => r.id)).toEqual(['docs', 'adr', 'api']);
+    expect(rows.filter((r) => r.primary === 'true').map((r) => r.id)).toEqual(['docs']);
+  });
+
+  it('[ac:ac-wpis-z-builtin-true-jest-pierwszym-el] after the `builtin` entry the roots keep their `config.roots[]` order, page and code roots interleaved as configured', () => {
+    const out = build({
+      configRoots: [
+        { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+        { id: 'api', name: 'API', dir: 'api', kind: 'sources' },
+        { id: 'adr', name: 'ADR', dir: 'adr', kind: 'pages', builtin: false },
+      ],
+    });
+    const rows = rootsOf(out);
+    expect(rows.map((r) => r.id)).toEqual(['pages', 'api', 'adr']);
+    expect(rows.map((r) => r.kind)).toEqual(['pages', 'sources', 'pages']);
+    expect(rows.filter((r) => r.primary === 'true').map((r) => r.id)).toEqual(['pages']);
+  });
+
+  it('[ac:ac-projekt-bez-korzenia-ze-zrodlem-konfi] a project with no configured root gets no `<project_roots>` at all — not an empty one', () => {
+    const out = build({ roots: [], codeRoots: [] });
+    expect(out).not.toContain('<project_roots');
+    // Narrowed to `sources` with no code root: the narrowed set is empty, so no block.
+    expect(build({ contextType: 'codebase_chat', brief: null, projectType: 'codebase' })).not.toContain('<project_roots');
+  });
+
+  it('[ac:ac-prompt-tury-codebase-chat-w-projekcie] [ac:ac-prompt-tury-codebase-chat-w-projekcie-2] a `codebase_chat` turn in a project with code roots `api` and `frontend` carries two `<root kind="sources">` with ids `api` and `frontend`, and no `pages` root', () => {
+    const out = build({
+      contextType: 'codebase_chat',
+      brief: null,
+      projectType: 'codebase',
+      codeRoots: [
+        { id: 'api', dir: 'api' },
+        { id: 'frontend', dir: 'frontend' },
+      ],
+    });
+    const rows = rootsOf(out);
+    expect(rows.map((r) => [r.id, r.kind])).toEqual([
+      ['api', 'sources'],
+      ['frontend', 'sources'],
+    ]);
+    expect(block(out, 'project_roots')).not.toContain('kind="pages"');
+  });
+});
+
 describe('M01 — the two language directives', () => {
   it('[entity:szablon-spec-language] renders the template verbatim with the configured language', () => {
     const out = build({ specLanguage: 'Polski' });
@@ -390,82 +466,64 @@ describe('M01 — the two language directives', () => {
 });
 
 describe('M48 — the frame blocks', () => {
-  it('[entity:szablon-claude4spec-identity] renders both variants verbatim with the project name: with the entity sentences when the project has `entities`, without them when it does not', () => {
-    const [withEntities, withoutEntities] = dropNotes(T.CLAUDE4SPEC_IDENTITY).split(/\n\n+/);
-    expect(block(build({}), 'claude4spec_identity')).toBe(fill(withEntities!, [['{projectName}', 'My Spec']]));
-    expect(block(build({ entities: false, projectType: 'skill' }), 'claude4spec_identity')).toBe(
-      fill(withoutEntities!, [['{projectName}', 'My Spec']]),
-    );
-  });
-
-  it('[entity:szablon-project] renders both variants verbatim, the type slug in each: with `roots` (and `codeRoots` when the project has code roots) in the default composition, with `codeRoots` and without `roots` in the code ones', () => {
-    const [withRoots, withoutRoots] = dropNotes(T.PROJECT).split(/\n+/);
+  it('[entity:szablon-project] [entity:szablon-project-tresc-typu] renders the template verbatim in every composition: name, cwd, type, and the type entry\'s prompt description as the body', () => {
     const CODE_ROOTS = [
       { id: 'api', dir: 'api' },
       { id: 'frontend', dir: 'frontend' },
     ];
-    expect(block(build({ projectType: 'writing-style' }), 'project')).toBe(
-      fill(withRoots!, [
-        ['{projectName}', 'My Spec'],
-        ['{cwd}', '/tmp/my-spec'],
-        ['{projectTypeSlug}', 'writing-style'],
-        ['pages={dir}[;{rootId}={dir}…]', 'pages=pages;adr=/outside/adr'],
-        ['[ codeRoots="{rootId}={dir}[;{rootId}={dir}…]"]', ''],
-      ]),
-    );
-    expect(block(build({ projectType: 'writing-style', codeRoots: CODE_ROOTS }), 'project')).toBe(
-      fill(withRoots!, [
-        ['{projectName}', 'My Spec'],
-        ['{cwd}', '/tmp/my-spec'],
-        ['{projectTypeSlug}', 'writing-style'],
-        ['pages={dir}[;{rootId}={dir}…]', 'pages=pages;adr=/outside/adr'],
-        ['[ codeRoots="{rootId}={dir}[;{rootId}={dir}…]"]', ' codeRoots="api=api;frontend=frontend"'],
-      ]),
-    );
-    expect(
-      block(build({ contextType: 'codebase_chat', brief: null, projectType: 'codebase', codeRoots: CODE_ROOTS }), 'project'),
-    ).toBe(
-      fill(withoutRoots!, [
-        ['{projectName}', 'My Spec'],
-        ['{cwd}', '/tmp/my-spec'],
-        ['{projectTypeSlug}', 'codebase'],
-        ['{rootId}={dir}[;{rootId}={dir}…]', 'api=api;frontend=frontend'],
-      ]),
-    );
+    const scenarios: Array<[string, Partial<SystemPromptInput>]> = [
+      ['writing-style', { projectType: 'writing-style' }],
+      ['writing-style', { projectType: 'writing-style', codeRoots: CODE_ROOTS }],
+      ['codebase', { contextType: 'codebase_chat', brief: null, projectType: 'codebase', codeRoots: CODE_ROOTS }],
+      ['codebase', { contextType: 'code_reader', projectType: 'codebase', codeRoots: CODE_ROOTS }],
+    ];
+    for (const [type, overrides] of scenarios) {
+      const description = HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === type)!.promptDescription;
+      expect(block(build(overrides), 'project'), type).toBe(
+        fill(T.PROJECT, [
+          ['{projectName}', 'My Spec'],
+          ['{cwd}', '/tmp/my-spec'],
+          ['{projectTypeSlug}', type],
+          ['{treść: opis typu do promptu — wnosi moduł rejestru typów}', fill(T.PROJECT_TRESC_TYPU, [[T.PROJECT_TRESC_TYPU, description]])],
+        ]),
+      );
+    }
   });
 
-  it('[ac:ac-prompt-tury-codebase-chat-w-projekcie] [ac:ac-prompt-tury-codebase-chat-w-projekcie-2] a `codebase_chat` turn in a project with code roots `api` and `frontend` carries `codeRoots="api=api;frontend=frontend"` and no `roots` in `<project/>`', () => {
-    const tag = block(
-      build({
-        contextType: 'codebase_chat',
+  it('[ac:ac-blok-project-niesie-wylacznie-name-cw] `<project>` carries only `name`, `cwd` and `type` in every value of the registry — no roots, no counter, no freshness stamp', () => {
+    for (const row of CONTEXT_TYPE_ROWS) {
+      const out = build({
+        contextType: row.value,
         brief: null,
-        projectType: 'codebase',
-        roots: [],
-        codeRoots: [
-          { id: 'api', dir: 'api' },
-          { id: 'frontend', dir: 'frontend' },
-        ],
-      }),
-      'project',
-    );
-    expect(tag).toContain('codeRoots="api=api;frontend=frontend"');
-    expect(tag).not.toMatch(/ roots=/);
+        patch: null,
+        codeRoots: [{ id: 'api', dir: 'api' }],
+        host: typedHost,
+      });
+      const tag = /^<project ([^>\n]*)>$/m.exec(out)?.[1] ?? '';
+      expect(tag, row.value).not.toBe('');
+      const names = [...tag.matchAll(/([A-Za-z]+)="/g)].map((m) => m[1]);
+      expect(names, row.value).toEqual(['name', 'cwd', 'type']);
+      // Never the self-closing variant.
+      expect(out, row.value).not.toMatch(/^<project [^\n]*\/>$/m);
+    }
   });
 
-  it('[ac:ac-blok-project-niesie-wylacznie-name-cw] [ac:ac-atrybut-roots-bloku-project-wymienia] `<project/>` carries only `name`, `cwd`, `type`, `roots` and `codeRoots`, and the root attributes name only `config.roots[]` ids — never an artifact directory', () => {
-    const tag = block(build({ codeRoots: [{ id: 'api', dir: 'api' }] }), 'project');
-    const names = [...tag.matchAll(/ ([A-Za-z]+)="/g)].map((m) => m[1]);
-    expect(names).toEqual(['name', 'cwd', 'type', 'roots', 'codeRoots']);
-    const ids = [...tag.matchAll(/(?:roots|codeRoots)="([^"]*)"/g)].flatMap((m) => m[1]!.split(';').map((p) => p.split('=')[0]));
-    expect(ids).toEqual(['pages', 'adr', 'api']);
-    for (const artifact of ['briefs', 'patches', 'plans', 'releases']) expect(tag).not.toContain(artifact);
+  it('[ac:ac-zaden-prompt-nie-zawiera-bloku-claude] no prompt of any registry value, in any project type, contains `<claude4spec_identity>`', () => {
+    for (const entry of HOST_PROJECT_TYPE_ENTRIES) {
+      for (const row of CONTEXT_TYPE_ROWS) {
+        for (const planMode of [false, true]) {
+          const out = build({ contextType: row.value, brief: null, patch: null, projectType: entry.slug, planMode });
+          expect(out, `${entry.slug}/${row.value}`).not.toContain('claude4spec_identity');
+        }
+      }
+    }
   });
 
-  it('[entity:szablon-tooling] renders the frame verbatim: one <mcp> line per mounted server in inventory order, self-closing when the server lists no operations', () => {
+  it('[entity:szablon-tooling] renders the frame verbatim: one <mcp> line per mounted server in inventory order, self-closing when the server lists no operations, then the closing sentence', () => {
     const b = block(build({ mcpInventory: INVENTORY }), 'tooling');
     const builtins = /<builtin note="[^"]*">([^<]+)<\/builtin>/.exec(b)?.[1] ?? '';
     expect(builtins).not.toBe('');
-    const [open, builtinLine, mcpLine, mcpBare, close] = dropNotes(T.TOOLING).split('\n');
+    const [open, builtinLine, mcpLine, mcpBare, closing, close] = dropNotes(T.TOOLING).split('\n');
     const expected = [
       open!,
       fill(builtinLine!, [['{narzędzia wbudowane}', builtins]]),
@@ -476,6 +534,7 @@ describe('M48 — the frame blocks', () => {
         ]),
       ),
       fill(mcpBare!, [['{serwer}', 'legacy-tools']]),
+      closing!,
       close!,
     ];
     // Inventory order: the bare server is the last one mounted.
@@ -581,13 +640,20 @@ describe('M48 — the frame blocks', () => {
 });
 
 describe('M13 — the entity catalogue', () => {
-  it('[entity:szablon-entities-rama] renders the frame verbatim: the rows, then the two closing lines', () => {
+  it('[entity:szablon-entities-rama] renders the frame verbatim: the rows, then the three closing sentences', () => {
     const b = block(build({ host: endpointOnlyHost() }), 'entities');
     expect(b).toBe(
       fill(T.ENTITIES_RAMA, [
         ['{wiersz na aktywny typ encji — wkład modułu frameworku encji}', '<entity type="endpoint">Endpoints</entity>'],
       ]),
     );
+  });
+
+  it('[section:0ou18tpq] with no active type the frame carries only the three closing sentences; without the capability `entities` there is no block', () => {
+    const b = block(build({ host: emptyHost }), 'entities');
+    const lines = T.ENTITIES_RAMA.split('\n');
+    expect(b).toBe([lines[0], ...lines.slice(2)].join('\n'));
+    expect(build({ host: endpointOnlyHost(), entities: false, projectType: 'skill' })).not.toContain('<entities');
   });
 
   it('[entity:szablon-entities-wiersz] one row per active type in the host\'s order — narrativeBlock, else roleNoun — and none for a type with an empty roleNoun', () => {
@@ -614,39 +680,64 @@ describe('M13 — the entity catalogue', () => {
 
 describe('M44 / M36 — the carriers', () => {
   it('[entity:szablon-interaction-context-rama] renders both variants verbatim for every value of the registry: the row\'s value as type, the genre\'s rules as body, self-closing when the genre brings none', () => {
-    // The record's code, verbatim (2.1.88): `type` is a registry value, not a closed list.
+    // The record's code, verbatim (2.2.26): `type` is a registry value, not a closed list;
+    // the body narrows the role of `<project>` and never says "You are…".
+    const BODY_PLACEHOLDER =
+      'In this thread… / In this turn… — reguły domenowe tego typu interakcji (treść z modułu-właściciela gatunku), zawężające rolę z <project>, nigdy „You are…”';
     expect(T.INTERACTION_CONTEXT_RAMA).toBe(
       '<interaction_context type="{wartość rejestru typów kontekstu projektu}">\n' +
-        '…reguły domenowe tego typu interakcji (treść z modułu-właściciela gatunku)…\n' +
+        `${BODY_PLACEHOLDER}\n` +
         '</interaction_context>\n\n' +
         '<!-- wariant bez ciała — gdy moduł-właściciel gatunku nie wnosi żadnej reguły: -->\n' +
-        '<interaction_context type="chat"/>',
+        '<interaction_context type="{wartość bez ciała}"/>',
     );
     const [withBody, bare] = dropNotes(T.INTERACTION_CONTEXT_RAMA).split(/\n\n+/);
-    let bodied = 0;
-    let bareSeen = 0;
+    // 2.2.26: every row of the registry brings a body (`chat` included).
     for (const row of CONTEXT_TYPE_ROWS) {
+      expect(row.interactionRules.trim(), row.value).not.toBe('');
       const rendered = block(
         build({ contextType: row.value, interactionRules: row.interactionRules, brief: null, patch: null }),
         'interaction_context',
       );
-      if (row.interactionRules.trim() === '') {
-        bareSeen++;
-        expect(rendered, row.value).toBe(bare!.replace('type="chat"', `type="${row.value}"`));
-      } else {
-        bodied++;
-        expect(rendered, row.value).toBe(
-          fill(withBody!, [
-            ['{wartość rejestru typów kontekstu projektu}', row.value],
-            ['…reguły domenowe tego typu interakcji (treść z modułu-właściciela gatunku)…', row.interactionRules.trim()],
-          ]),
-        );
-      }
+      expect(rendered, row.value).toBe(
+        fill(withBody!, [
+          ['{wartość rejestru typów kontekstu projektu}', row.value],
+          [BODY_PLACEHOLDER, row.interactionRules.trim()],
+        ]),
+      );
     }
-    // Both variants are exercised by the real rows: `chat` brings no rules.
-    expect(bodied).toBeGreaterThan(0);
-    expect(bareSeen).toBeGreaterThan(0);
-    expect(block(build({ contextType: 'chat', interactionRules: INTERACTION_RULES.chat }), 'interaction_context')).toBe(bare);
+    // The bodiless variant stays for a value whose owner brings no rule.
+    for (const row of CONTEXT_TYPE_ROWS) {
+      expect(block(build({ contextType: row.value, interactionRules: '', brief: null, patch: null }), 'interaction_context'), row.value).toBe(
+        bare!.replace('{wartość bez ciała}', row.value),
+      );
+    }
+  });
+
+  it('[ac:ac-tresc-interaction-context-zadnej-wart] no <interaction_context> body of any registry value starts with "You are": each starts "In this thread…" or "In this turn…"', () => {
+    expect(CONTEXT_TYPE_ROWS.length).toBeGreaterThan(0);
+    for (const row of CONTEXT_TYPE_ROWS) {
+      const body = row.interactionRules.trim();
+      expect(body.startsWith('You are'), row.value).toBe(false);
+      expect(/^In this (thread|turn)\b/.test(body), row.value).toBe(true);
+      const rendered = block(
+        build({ contextType: row.value, interactionRules: row.interactionRules, brief: null, patch: null }),
+        'interaction_context',
+      );
+      expect(rendered.split('\n')[1]!.startsWith('You are'), row.value).toBe(false);
+    }
+    for (const [value, rules] of Object.entries(INTERACTION_RULES)) {
+      expect(rules.trim().startsWith('You are'), value).toBe(false);
+    }
+  });
+
+  it('[entity:szablon-interaction-context-chat] [ac:ac-prompt-watku-chat-niesie-interaction] the chat prompt carries <interaction_context type="chat"> with its body, not a self-closing tag', () => {
+    expect(INTERACTION_RULES.chat).toBe(T.INTERACTION_CONTEXT_CHAT);
+    const prompt = build({ contextType: 'chat', interactionRules: INTERACTION_RULES.chat });
+    expect(prompt).not.toContain('<interaction_context type="chat"/>');
+    expect(block(prompt, 'interaction_context')).toBe(
+      `<interaction_context type="chat">\n${T.INTERACTION_CONTEXT_CHAT}\n</interaction_context>`,
+    );
   });
 
   it('[entity:szablon-current-patch-rama] renders the carrier frame verbatim: the address, the genre\'s attributes, the genre\'s prose', () => {
@@ -725,16 +816,20 @@ function escapeRe(s: string): string {
  *
  * `CODEBASE_CHAT_RECORD` is the record's `code`, verbatim; the code renders it
  * byte for byte.
+ *
+ * 2.2.26 (M74 `z88ybqlk`, `zg0v451r`): the opening paragraph says what the thread is
+ * ("In this thread…"), roots are in `<project_roots>`, and the `ask` point ends
+ * "…not from a release: present it as such."
  */
 const CODEBASE_CHAT_RECORD = [
-  "You are the code assistant of THIS project. Its content is one or more code roots, listed in the codeRoots attribute of <project> as id=directory pairs, and the git history of their one repository. A person talks to you here about how the code works or reports a defect. Besides the answer, a turn leaves at most ONE proposal artifact, and only with explicit consent: a brief in this project when the code deviates from the specification. When the specification must change, the answer says what to change in it and in which project, and leaves no artifact.",
+  "In this thread a person talks to you about how the code works or reports a defect. Code roots are listed in <project_roots>. Besides the answer, a turn leaves at most ONE proposal artifact, and only with explicit consent: a brief in this project when the code deviates from the specification. When the specification must change, the answer says what to change in it and in which project, and leaves no artifact.",
   "",
   "Scope:",
   "  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.",
-  "  - A code file is addressed by (rootId, path): rootId is one of the ids in <project codeRoots>, path is relative to that root. search_code without rootId searches every code root and groups its hits by root. Commits and diffs group their files by root; files outside every code root are not listed, only counted (omittedOutsideRoots).",
+  "  - A code file is addressed by (rootId, path): rootId is one of the ids in <project_roots>, path is relative to that root. search_code without rootId searches every code root and groups its hits by root. Commits and diffs group their files by root; files outside every code root are not listed, only counted (omittedOutsideRoots).",
   "  - \"Another branch\" means reading from that ref. You never switch branches; a person does that in the sidebar.",
   "  - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.",
-  "  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.",
+  "  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.",
   "  - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.",
   "  - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.",
   "",
@@ -787,11 +882,12 @@ const CODEBASE_CHAT_RECORD = [
 const RETIRED_BRIEF_OPENING = 'You are operating in BRIEF mode';
 
 describe('M74 — <interaction_context type="codebase_chat"> body (2.1.151)', () => {
-  it('[entity:szablon-interaction-context-codebase-chat] [ac:ac-prompt-watku-codebase-chat-zaczyna-si] renders the record verbatim, as the first block of the codebase_chat prompt', () => {
+  it('[entity:szablon-interaction-context-codebase-chat] [ac:ac-prompt-watku-codebase-chat-zaczyna-si] renders the record verbatim, as the second block of the codebase_chat prompt, right behind <project>', () => {
     expect(INTERACTION_RULES.codebase_chat).toBe(CODEBASE_CHAT_RECORD);
     const prompt = build({ contextType: 'codebase_chat', interactionRules: INTERACTION_RULES.codebase_chat, brief: null, patch: null });
     expect(block(prompt, 'interaction_context')).toBe(`<interaction_context type="codebase_chat">\n${CODEBASE_CHAT_RECORD}\n</interaction_context>`);
-    expect(prompt.startsWith('<interaction_context type="codebase_chat">')).toBe(true);
+    expect(prompt.startsWith('<project ')).toBe(true);
+    expect(prompt.indexOf('<interaction_context type="codebase_chat">')).toBe(prompt.indexOf('</project>\n\n') + '</project>\n\n'.length);
   });
 
   it('[entity:szablon-interaction-context-brief] the retired brief body is rendered by no value', () => {
@@ -930,13 +1026,16 @@ describe('M21 — the brief artifact blocks (2.1.121)', () => {
     expect(withBrief).toContain('<brief_tools_usage>');
   });
 
-  it('[ac:ac-prompt-watku-brief-zawiera-blok-proje] the brief composition opens like code_reader: interaction context, project, project type, then tooling', () => {
+  it('[ac:ac-prompt-watku-brief-zawiera-blok-proje] [ac:ac-prompt-watku-codebase-chat-zaczyna-si] the codebase_chat composition opens like code_reader: project (with the type description), interaction context, project roots, then tooling', () => {
     const out = build({ contextType: 'codebase_chat', roots: CODEBASE_ROOTS, projectType: 'codebase', brief: null, interactionRules: INTERACTION_RULES.codebase_chat });
     const at = (tag: string) => out.search(new RegExp(`^<${tag}(?=[ >/])`, 'm'));
-    expect(at('project_type')).toBeGreaterThan(-1);
-    expect(at('interaction_context')).toBeLessThan(at('project'));
-    expect(at('project')).toBeLessThan(at('project_type'));
-    expect(at('project_type')).toBeLessThan(at('tooling'));
+    expect(at('project')).toBe(0);
+    expect(out).not.toContain('<project_type>');
+    expect(at('project')).toBeLessThan(at('interaction_context'));
+    expect(at('interaction_context')).toBeLessThan(at('project_roots'));
+    expect(at('project_roots')).toBeLessThan(at('tooling'));
     expect(block(out, 'project')).toContain('type="codebase"');
+    const description = HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'codebase')!.promptDescription;
+    expect(block(out, 'project')).toContain(`\n${description}\n</project>`);
   });
 });

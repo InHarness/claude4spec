@@ -18,7 +18,7 @@
  * no meaning. PRAGMA output is the semantics.
  *
  * Scope: unconditional. `mountBackend` migrates every AVAILABLE module, not just
- * the active ones, so narrowing `config.entities` does NOT shrink the schema — a
+ * the active ones, so disabling a plugin in `disabledPlugins` does NOT shrink the schema — a
  * deactivated type keeps an empty table, exactly as it did when the DDL lived in
  * the host chain. An earlier revision migrated only active modules and a
  * deactivated `design-system` then had no table at all, which turned
@@ -34,6 +34,7 @@ import { CODE_MIGRATIONS } from '../../../src/server/db/code-migrations.js';
 import { PluginRegistryImpl } from '../../../src/server/core/plugin-host/registry.js';
 import { applyProjection } from '../../../src/server/db/projection.js';
 import { loadBuiltinEnvelopes } from '../../../src/server/core/plugin-host/loader.js';
+import { SPEC_PROJECT_TYPE } from '../../../src/server/project-types/entries.js';
 
 const MIGRATIONS_DIR = path.join(import.meta.dirname, '../../../src/server/db/migrations');
 
@@ -136,7 +137,7 @@ async function baselineDb(): Promise<Database.Database> {
 
   const registry = new PluginRegistryImpl();
   await loadBuiltinEnvelopes(registry);
-  const host = registry.consolidate(null);
+  const host = registry.consolidate({}, SPEC_PROJECT_TYPE);
   // The same call ProjectContext makes, over the same set.
   applyProjection(db, host.listAvailable());
   return db;

@@ -27,8 +27,14 @@ import {
   projectCommandsError,
   type ProjectCommand,
 } from '../shared/project-commands.js';
+import { pluginBlacklistEntry, parseDisabledPluginsField, type DisabledPluginsConfig } from './core/plugin-host/disabled-plugins.js';
 
-export interface Config {
+/**
+ * 2.2.26 (M13 `no8witqs`, `o4ju2d7m`): the per-project plugin blacklist is the
+ * plugin host's slice ({@link DisabledPluginsConfig}) — this type does not name
+ * its key, and only the plugin host reads it.
+ */
+export interface Config extends DisabledPluginsConfig {
   $schemaVersion: number;
   name: string;
   /**
@@ -66,12 +72,10 @@ export interface Config {
    */
   language: string | null;
   onboardingCompleted: boolean;
-  /**
-   * Whitelist of active entity-plugin types (M13). Absent (undefined) =
-   * all registered plugins are active — backward compat with $schemaVersion: 1
-   * projects. Empty array [] = no plugins active (markdown-only project).
-   */
-  entities?: string[];
+  // 2.2.26 (M13 `o4ju2d7m`, `m13actv0`): the plugin blacklist comes from the
+  // plugin host's slice (`extends DisabledPluginsConfig`). The type whitelist
+  // `entities` it replaces is gone: a leftover `entities` key is a key without a
+  // registry row — ignored, warned about once per project, left in the file.
   /**
    * 2.1.50 (M13 `o4ju2d7m`): the team's ELEMENTS menu layout — committed with
    * the rest of the shared config. Absent = flat list in `sidebarTab.order`.
@@ -369,11 +373,9 @@ export interface NormalizedAgentConfig {
  * job of exactly one function ({@link normalizeConfig}); `defaults()` remains
  * the only source of the VALUES.
  *
- * `entities` is deliberately NOT part of the guarantee: `undefined` carries
- * meaning there ("all registered entity types active", see
- * plugin-host/types.ts) and is not interchangeable with `[]` ("no types").
- * Normalizing it would destroy that three-valued semantic — as it would for any
- * future field whose absent state is not equivalent to a default.
+ * 2.2.26: the plugin blacklist stays optional in the type (its absent state is
+ * equivalent to `[]`, which `defaults()` supplies); its one reader, the plugin
+ * host, treats `undefined` as `[]`.
  *
  * Assignable to `Config`, so every consumer typed against `Config` keeps
  * compiling; only consumers that WANT the guarantee widen their param type to
@@ -494,6 +496,8 @@ export function defaults(cwd: string): NormalizedConfig {
     description: null,
     // 2.2.8 (M77 `m5rt1n64`): no access entries, in every project type.
     access: {},
+    // 2.2.26 (M13 `o4ju2d7m`): no plugin disabled (the plugin host's slice).
+    ...pluginBlacklistEntry([]),
     // M26/0.1.51/0.1.90: agent flags. 0.2.112: `claudeUsePreset` default false —
     // the agent gets only the project's prompt; the Claude Code preset is opt-in.
     agent: {
@@ -1380,13 +1384,12 @@ function validate(raw: unknown, opts: { projectType?: string } = {}): Partial<Co
     if (typeof r.onboardingCompleted !== 'boolean') throw typeError('onboardingCompleted', 'boolean', r.onboardingCompleted);
     out.onboardingCompleted = r.onboardingCompleted;
   }
-  if ('entities' in r) {
-    if (!Array.isArray(r.entities)) throw typeError('entities', 'string[]', r.entities);
-    if (!r.entities.every((e) => typeof e === 'string')) {
-      throw new Error("config.json: field 'entities' expected string[], got non-string element");
-    }
-    out.entities = r.entities as string[];
-  }
+  // 2.2.26 (M13 `o4ju2d7m`): type only here — a name outside the pool is not a
+  // load error (warned about by the plugin host at context build). A leftover
+  // `entities` (the removed type whitelist) is neither validated nor copied.
+  // The check itself is the plugin host's (M13 `no8witqs`).
+  const disabled = parseDisabledPluginsField(r);
+  if (disabled !== undefined) Object.assign(out, pluginBlacklistEntry(disabled));
   if ('elementsMenu' in r) {
     try {
       out.elementsMenu = parseElementsMenu(r.elementsMenu);
@@ -1773,7 +1776,7 @@ function readValidatedFile(cwd: string): Partial<Config> | null {
   const loaded = validate(withoutInactiveKeys(parsed));
   warnLegacyDirKeys(cwd, parsed as Record<string, unknown>);
   warnUnregisteredKeys(cwd, parsed);
-  // Auto-bump older schemas in memory (v1→v2: `entities` undefined = all
+  // Auto-bump older schemas in memory (v1→v2: no activation key = all
   // plugins active; v2→v3: stale port/mode ignored; v3→v4: legacy pagesDir →
   // pages root; v4→5: `implementation.checks` → `commands`; v5→6: the legacy
   // `code.specProjects` / `skill.uses` are unknown keys, moved into `access`
@@ -2377,6 +2380,13 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
       cur = cur[seg] as Record<string, unknown>;
     }
     cur[segs[segs.length - 1]!] = structuredClone(getRawPath(raw, segs));
+  }
+  // 2.2.26 (M26 `hozcm4w5`; deviation recorded for brief 2-2-20-to-2-2-26): a
+  // leftover `entities` (the removed type whitelist) is a key without a
+  // registry row — never read, never taken from a patch, and a save leaves it
+  // in the file as written.
+  if (isPlainObject(raw) && Object.prototype.hasOwnProperty.call(raw, 'entities')) {
+    setOwn(merged as Record<string, unknown>, 'entities', structuredClone(raw.entities));
   }
   // 2.1.117: a write before the activation's step `4 → 5` keeps the file's own
   // version while it still holds `implementation.checks` — stamping 5 there

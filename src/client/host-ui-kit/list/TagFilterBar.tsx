@@ -173,6 +173,7 @@ function CollapsedChips({
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Filter tags…"
                   aria-label="Filter tags"
+                  data-c4s-text-field=""
                   className="w-full rounded-md px-2 py-1 text-[12px]"
                   style={{ background: 'var(--c-card)', color: 'var(--c-ink)', border: '1px solid var(--c-hair)' }}
                   autoFocus

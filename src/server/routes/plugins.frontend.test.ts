@@ -29,7 +29,9 @@ import { PluginRegistryImpl } from '../core/plugin-host/registry.js';
 import { loadWorkspacePlugins, type PluginLoadRecord } from '../core/plugin-host/loader.js';
 import type { BuiltinEnvelope } from '../core/plugin-host/builtin-envelopes.js';
 import { buildImportMap } from '../core/plugin-host/runtime-shims.js';
-import { HOST_API_VERSION } from '../../shared/plugin-host/manifest.js';
+import { HOST_API_VERSION, type PluginManifest } from '../../shared/plugin-host/manifest.js';
+import { SPEC_PROJECT_TYPE } from '../project-types/entries.js';
+import { DISABLED_PLUGINS_KEY } from '../core/plugin-host/disabled-plugins.js';
 import { SHARED_PEER_SPECIFIERS } from '../../shared/plugin-host/frontend-manifest.js';
 
 let tmp: string;
@@ -88,6 +90,13 @@ const loaded = (pkg: string, contributedTypes?: string[]): PluginLoadRecord => (
   ...(contributedTypes ? { contributedTypes } : {}),
 });
 
+/** The active set of a project where every plugin is active (the default of `makeApp`). */
+const ALL_ACTIVE: ReadonlySet<string> = new (class extends Set<string> {
+  override has(): boolean {
+    return true;
+  }
+})();
+
 interface ProjectOpts {
   id: string;
   cwd: string;
@@ -95,10 +104,10 @@ interface ProjectOpts {
   trusted: boolean | (() => boolean);
   /** Overlay folders whose backend is `loaded` in the project's context instance. */
   loaded: string[];
-  /** Entity types each loaded overlay folder contributed (default: none). */
-  overlayTypes?: Record<string, string[]>;
-  /** The project's active entity types (`config.entities`); absent ⇒ every type active. */
-  activeTypes?: string[];
+  /** The manifest name each loaded overlay folder declared (default: the folder). */
+  overlayNames?: Record<string, string>;
+  /** The project's active plugins (the host's active set); absent ⇒ every plugin active. */
+  activePlugins?: () => ReadonlySet<string>;
 }
 
 interface AppOpts {
@@ -106,9 +115,9 @@ interface AppOpts {
   workspacePackages?: string[];
   envelopes?: BuiltinEnvelope[];
   /** Shorthand for project `p1` (directory `cwd`). Default: untrusted, nothing loaded. */
-  overlay?: { trusted: boolean | (() => boolean); loaded: string[]; types?: Record<string, string[]> };
-  /** Project `p1`'s active entity types (`config.entities`); absent ⇒ every type active. */
-  activeTypes?: string[];
+  overlay?: { trusted: boolean | (() => boolean); loaded: string[]; names?: Record<string, string> };
+  /** Project `p1`'s active plugin names; absent ⇒ every plugin active. */
+  activePlugins?: string[] | (() => ReadonlySet<string>);
   /** Further projects of the same process. */
   projects?: ProjectOpts[];
 }
@@ -128,14 +137,16 @@ function makeApp(opts: AppOpts): express.Express {
       cwd,
       trusted: opts.overlay?.trusted ?? false,
       loaded: opts.overlay?.loaded ?? [],
-      overlayTypes: opts.overlay?.types,
-      activeTypes: opts.activeTypes,
+      overlayNames: opts.overlay?.names,
+      activePlugins: Array.isArray(opts.activePlugins)
+        ? ((list) => () => new Set(list))(opts.activePlugins)
+        : opts.activePlugins,
     },
     ...(opts.projects ?? []),
   ];
   for (const p of projects) {
     const trusted = p.trusted;
-    const active = p.activeTypes;
+    const active = p.activePlugins;
     app.use(
       `/api/projects/${p.id}`,
       projectPluginsFrontendRouter({
@@ -145,10 +156,10 @@ function makeApp(opts: AppOpts): express.Express {
         overlayRecords: p.loaded.map((folder) => ({
           package: folder,
           status: 'loaded',
-          contributedTypes: p.overlayTypes?.[folder] ?? [],
+          ...(p.overlayNames?.[folder] ? { manifestName: p.overlayNames[folder] } : {}),
         })),
         base,
-        isTypeActive: active ? (type) => active.includes(type) : () => true,
+        activePlugins: active ?? (() => ALL_ACTIVE),
       }),
     );
   }
@@ -581,85 +592,131 @@ describe('project manifest — overlay condition and name collisions', () => {
   });
 });
 
-describe('project manifest — type activation is the second condition of an entry (2.1.57)', () => {
-  it('[section:9g96q3pp] the manifest consults config.entities: a plugin contributing entity types is announced only when one of them is active, a plugin without entity types is not subject to it — for the npm package, the envelope and the overlay alike', async () => {
+describe('project manifest — plugin activity is the second condition of an entry (2.2.26)', () => {
+  it('[section:9g96q3pp] a source is announced iff its plugin is active in the project — with or without entity types, for the npm package, the envelope and the overlay alike', async () => {
     npmPackage('npm-on', {}, { 'dist/frontend.js': 'export {}' });
     npmPackage('npm-off', {}, { 'dist/frontend.js': 'export {}' });
     npmPackage('npm-typeless', {}, { 'dist/frontend.js': 'export {}' });
+    npmPackage('npm-typeless-off', {}, { 'dist/frontend.js': 'export {}' });
     const envOn = envelope('env-on', {}, { 'dist/frontend.js': 'export {}' });
     const envOff = envelope('env-off', {}, { 'dist/frontend.js': 'export {}' });
     overlayPlugin('local-on', '1.0.0', { 'dist/frontend.js': 'export {}' });
     overlayPlugin('local-off', '1.0.0', { 'dist/frontend.js': 'export {}' });
-    overlayPlugin('local-typeless', '1.0.0', { 'dist/frontend.js': 'export {}' });
+    overlayPlugin('local-typeless-off', '1.0.0', { 'dist/frontend.js': 'export {}' });
     const opts: AppOpts = {
       records: [
         loaded('npm-on', ['glossary']),
         loaded('npm-off', ['gadget']),
         loaded('npm-typeless', []),
+        loaded('npm-typeless-off', []),
         loaded('env-on', ['diagramish']),
         loaded('env-off', ['widget']),
       ],
-      workspacePackages: ['npm-on', 'npm-off', 'npm-typeless'],
+      workspacePackages: ['npm-on', 'npm-off', 'npm-typeless', 'npm-typeless-off'],
       envelopes: [envOn, envOff],
-      overlay: {
-        trusted: true,
-        loaded: ['local-on', 'local-off', 'local-typeless'],
-        types: { 'local-on': ['note'], 'local-off': ['memo'] },
-      },
+      overlay: { trusted: true, loaded: ['local-on', 'local-off', 'local-typeless-off'] },
     };
 
-    // Field absent: every type active — every plugin announced.
+    // Every plugin active — every plugin announced.
     const all = (await manifest(makeApp(opts))).plugins.map((p) => p.name).sort();
     expect(all).toEqual(
-      ['env-off', 'env-on', 'local-off', 'local-on', 'local-typeless', 'npm-off', 'npm-on', 'npm-typeless'].sort(),
+      [
+        'env-off',
+        'env-on',
+        'local-off',
+        'local-on',
+        'local-typeless-off',
+        'npm-off',
+        'npm-on',
+        'npm-typeless',
+        'npm-typeless-off',
+      ].sort(),
     );
 
-    // A whitelist: the plugins whose every type is off drop out of the manifest.
-    const whitelisted = (
-      await manifest(makeApp({ ...opts, activeTypes: ['glossary', 'diagramish', 'note'] }))
+    // Only the active plugins are announced; an inactive plugin WITHOUT entity types drops out too.
+    const some = (
+      await manifest(makeApp({ ...opts, activePlugins: ['npm-on', 'npm-typeless', 'env-on', 'local-on'] }))
     ).plugins.map((p) => p.name).sort();
-    expect(whitelisted).toEqual(['env-on', 'local-on', 'local-typeless', 'npm-on', 'npm-typeless'].sort());
-    for (const off of ['npm-off', 'env-off', 'local-off']) expect(whitelisted).not.toContain(off);
+    expect(some).toEqual(['env-on', 'local-on', 'npm-on', 'npm-typeless']);
+    for (const off of ['npm-off', 'env-off', 'local-off', 'npm-typeless-off', 'local-typeless-off']) {
+      expect(some).not.toContain(off);
+    }
 
-    // An empty list: only the plugins without entity types stay.
-    const none = (await manifest(makeApp({ ...opts, activeTypes: [] }))).plugins.map((p) => p.name).sort();
-    expect(none).toEqual(['local-typeless', 'npm-typeless']);
+    // No active plugin: nothing is announced, typeless plugins included.
+    expect((await manifest(makeApp({ ...opts, activePlugins: [] }))).plugins).toEqual([]);
   });
 
-  it('[section:m13actv0] one activation gate for the backend and the frontend: a partly disabled plugin is announced, and a plugin is dropped only once all its types are off', async () => {
-    npmPackage('@acme/contracts', {}, { 'dist/frontend.js': 'export {}' });
+  it('[section:m13plset] a source is matched to its plugin by the manifest name its load record carries (an overlay folder or a listed package named otherwise)', async () => {
+    npmPackage('listed-pkg', {}, { 'dist/frontend.js': 'export {}' });
+    overlayPlugin('glossary-dir', '1.0.0', { 'dist/frontend.js': 'export {}' });
     const opts: AppOpts = {
-      records: [loaded('@acme/contracts', ['endpoint', 'dto'])],
-      workspacePackages: ['@acme/contracts'],
+      records: [{ ...loaded('listed-pkg'), manifestName: '@acme/listed' }],
+      workspacePackages: ['listed-pkg'],
+      overlay: { trusted: true, loaded: ['glossary-dir'], names: { 'glossary-dir': '@acme/glossary' } },
     };
-    const names = async (activeTypes: string[]) =>
-      (await manifest(makeApp({ ...opts, activeTypes }))).plugins.map((p) => p.name);
+    const names = async (activePlugins: string[]) =>
+      (await manifest(makeApp({ ...opts, activePlugins }))).plugins.map((p) => p.name).sort();
 
-    // One of its two types active → the frontend is announced (its client mount takes only `endpoint`).
-    expect(await names(['endpoint'])).toEqual(['@acme/contracts']);
-    expect(await names(['dto', 'ui-view'])).toEqual(['@acme/contracts']);
-    // None of its types active → not announced, even though the backend is `loaded` and the bundle exists.
-    expect(await names(['ui-view'])).toEqual([]);
+    expect(await names(['@acme/listed', '@acme/glossary'])).toEqual(['glossary-dir', 'listed-pkg']);
+    expect(await names(['@acme/glossary'])).toEqual(['glossary-dir']);
+    // The folder / listed id is not the plugin's name in the pool.
+    expect(await names(['glossary-dir', 'listed-pkg'])).toEqual([]);
   });
 
-  it('[section:j1jk3ykt] "active" in the manifest is backend loaded + a resolvable frontend entry + (for a plugin contributing entity types) one type active — each condition is necessary', async () => {
+  it('[ac:ac-manifest-frontendu-projektu-nie-oglas] [entity:get-api-plugins-frontend-manifest] the project manifest, fed by the real project host, omits a disabled plugin and a filter-rejected style plugin — plugins without entity types', async () => {
+    const plugin = (name: string, contributes: PluginManifest['contributes']): PluginManifest => ({
+      name,
+      version: '1.0.0',
+      hostApiVersion: `^${HOST_API_VERSION}`,
+      contributes,
+    });
+    const command = (trigger: string) => ({ name: `${trigger}-insert`, trigger, label: trigger, popoverKind: trigger });
+    const registry = new PluginRegistryImpl();
+    registry.registerPlugin(plugin('@acme/kept', { commands: [command('kept')] }));
+    registry.registerPlugin(plugin('@acme/off', { commands: [command('off')] }));
+    registry.registerPlugin(
+      plugin('@acme/style', {
+        writingStyles: [{ slug: 'acme-style', title: 'Acme', description: 'style', language: 'en', content: 'body' }],
+      }),
+    );
+    for (const name of ['@acme/kept', '@acme/off', '@acme/style']) {
+      npmPackage(name, {}, { 'dist/frontend.js': 'export {}' });
+    }
+    const opts: AppOpts = {
+      records: [loaded('@acme/kept', []), loaded('@acme/off', []), loaded('@acme/style', [])],
+      workspacePackages: ['@acme/kept', '@acme/off', '@acme/style'],
+    };
+    const announced = async (config: Record<string, unknown>) => {
+      const host = registry.consolidate(config, SPEC_PROJECT_TYPE);
+      const activePlugins = () => new Set(host.listContributions('frontend').map((c) => c.plugin));
+      return (await manifest(makeApp({ ...opts, activePlugins }))).plugins.map((p) => p.name).sort();
+    };
+
+    // `@acme/off` is on the project's blacklist; `@acme/style` is rejected by the Specification
+    // filter (its style is not the selected one). Neither has an entity type, and neither is announced.
+    expect(await announced({ [DISABLED_PLUGINS_KEY]: ['@acme/off'], writingStyle: null })).toEqual(['@acme/kept']);
+    // Enabled again and its style selected: both come back.
+    expect(await announced({ writingStyle: 'acme-style' })).toEqual(['@acme/kept', '@acme/off', '@acme/style']);
+  });
+
+  it('[section:j1jk3ykt] "active" in the manifest is backend loaded + a resolvable frontend entry + the plugin active in the project — each condition is necessary', async () => {
     npmPackage('ok', {}, { 'dist/frontend.js': 'export {}' });
     npmPackage('no-entry', {}, {}); // backend loaded, no resolvable frontend entry
     npmPackage('not-loaded', {}, { 'dist/frontend.js': 'export {}' });
-    npmPackage('type-off', {}, { 'dist/frontend.js': 'export {}' });
+    npmPackage('plugin-off', {}, { 'dist/frontend.js': 'export {}' });
     const app = makeApp({
       records: [
         loaded('ok', ['glossary']),
         loaded('no-entry', ['glossary']),
         { package: 'not-loaded', status: 'failed', layer: 'base', contributedTypes: ['glossary'] },
-        loaded('type-off', ['gadget']),
+        loaded('plugin-off', ['gadget']),
       ],
-      workspacePackages: ['ok', 'no-entry', 'not-loaded', 'type-off'],
-      activeTypes: ['glossary'],
+      workspacePackages: ['ok', 'no-entry', 'not-loaded', 'plugin-off'],
+      activePlugins: ['ok', 'no-entry', 'not-loaded'],
     });
     expect((await manifest(app)).plugins.map((p) => p.name)).toEqual(['ok']);
-    // The asset route is not the manifest: a disabled type's bundle stays servable (nothing mounts it).
-    await request(app).get('/api/plugins/type-off/frontend.js').expect(200);
+    // The asset route is not the manifest: an inactive plugin's bundle stays servable (nothing mounts it).
+    await request(app).get('/api/plugins/plugin-off/frontend.js').expect(200);
   });
 });
 

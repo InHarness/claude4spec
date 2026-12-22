@@ -389,7 +389,7 @@ describe('endpoint envelope — on a real host', () => {
   });
 });
 
-describe('endpoint envelope — deactivated through config.entities', () => {
+describe('endpoint envelope — deactivated through config.disabledPlugins', () => {
   let t: PluginTestApp;
 
   beforeEach(async () => {
@@ -397,7 +397,7 @@ describe('endpoint envelope — deactivated through config.entities', () => {
       beforeBuild: (cwd) => {
         const file = path.join(cwd, '.claude4spec', 'config.json');
         const config = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
-        fs.writeFileSync(file, JSON.stringify({ ...config, entities: ['dto', 'ac'] }, null, 2));
+        fs.writeFileSync(file, JSON.stringify({ ...config, disabledPlugins: [manifest.name] }, null, 2));
       },
     });
   });
@@ -410,8 +410,9 @@ describe('endpoint envelope — deactivated through config.entities', () => {
     expect(t.host.getEntity('endpoint')).toBeNull();
     expect(t.host.isActive('endpoint')).toBe(false);
     expect(t.host.listEntities().map((m) => m.type)).not.toContain('endpoint');
-    // The sibling type of the same envelope stays.
-    expect(t.host.isActive('dto')).toBe(true);
+    // 2.2.26 (M13 `o4ju2d7m`): activation is per plugin — disabling the
+    // package switches off the sibling type of the same envelope too.
+    expect(t.host.isActive('dto')).toBe(false);
 
     // Generated CRUD routes and the envelope's relation routes are not mounted.
     expect((await request(t.app).get(`${t.baseUrl}/endpoints`)).status).toBe(404);

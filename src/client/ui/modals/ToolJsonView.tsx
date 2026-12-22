@@ -52,7 +52,7 @@ export function ToolJsonView({ request, onClose: close }: ModalFormProps<'tool-j
       <div
         style={{
           width: 'min(1100px, 100%)',
-          maxHeight: 'calc(100vh - 48px)',
+          maxHeight: 'calc(100dvh - 48px)',
           background: 'var(--c-card)',
           border: '1px solid var(--c-hair-strong)',
           borderRadius: 8,

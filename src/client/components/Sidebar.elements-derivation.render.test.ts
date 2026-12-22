@@ -18,7 +18,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FileText, Tag } from 'lucide-react';
 import type { PageNode, Root as PageRoot, SidebarAccordion } from '../../shared/types.js';
-import type { PluginActivationState } from '../../shared/plugin-host/types.js';
+import type { PluginPartition } from '../../shared/plugin-host/types.js';
 import type { ElementsMenuEntry } from '../../shared/elements-menu.js';
 
 const h = vi.hoisted(() => ({
@@ -113,8 +113,17 @@ clientPluginHost.registerFrontendModule(moduleOf('ed-tabless', null));
 clientPluginHost.registerFrontendModule(moduleOf('ed-off', { label: 'Off', order: 1 }));
 
 const ACTIVE = ['ed-alpha', 'ed-bravo', 'ed-charlie', 'ed-tabless'];
-const activation = (active: string[]): PluginActivationState =>
-  ({ active, inactive: ['ed-off'], unknown: [] }) as PluginActivationState;
+// 2.2.26 (M13 `5yr06jez`): `ed-off` is inactive because its plugin is disabled;
+// with no active type every type-contributing plugin is disabled.
+const activation = (active: string[]): PluginPartition => ({
+  plugins: {
+    active: active.length > 0 ? ['@ed/plugin-on'] : [],
+    disabled: active.length > 0 ? ['@ed/plugin-off'] : ['@ed/plugin-on', '@ed/plugin-off'],
+    filtered: [],
+    unknown: [],
+  },
+  types: { active, inactive: [...ACTIVE, 'ed-off'].filter((t) => !active.includes(t)) },
+});
 
 // Config not read (`useConfig` → undefined): every item of the closed list (M50 `8h2a734u`; 2.1.193: Plans,
 // Releases and Briefs live in the `Skróty` slot; no runner host record, so no "Remote runs").
@@ -237,8 +246,9 @@ describe('ELEMENTS entries derive from the active modules (M13 m13ui000, e8xcx6g
     expect(treeRows()).toEqual(baseTree);
     expect(await othersItems()).toEqual(OTHERS);
 
-    // No active module at all: ELEMENTS has nothing to derive, the tree and
-    // OTHERS are untouched.
+    // No active type (every type-contributing plugin inactive): ELEMENTS has
+    // nothing to derive and shows the host's message, the tree and OTHERS are
+    // untouched.
     h.layout = undefined;
     clientPluginHost.applyActivation(activation([]));
     await render();

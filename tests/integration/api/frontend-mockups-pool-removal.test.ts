@@ -17,7 +17,7 @@ import { buildSystemPrompt } from '../../../src/server/services/chat-context.js'
 import { errorHandler } from '../../../src/server/routes/errors.js';
 import { configPath } from '../../../src/server/config.js';
 import { bootstrapFixture } from '../../helpers/bootstrap-fixture.js';
-import type { PluginActivationState } from '../../../src/shared/plugin-host/types.js';
+import type { PluginPartition } from '../../../src/shared/plugin-host/types.js';
 import type { ProjectRecord, WorkspaceRecord } from '../../../src/server/workspace/types.js';
 
 /**
@@ -39,7 +39,7 @@ const TYPES = ['ui-view', 'design-system'] as const;
 /** What one context shows of the envelope's contributions — taken while it is live. */
 interface Observed {
   available: string[];
-  partition: PluginActivationState;
+  partition: PluginPartition;
   commands: string[];
   prompt: string;
   routeStatus: Record<string, number>;
@@ -83,7 +83,7 @@ describe('M33 — the c4s-plugin-frontend-mockups envelope removed from the pool
       typeToolsStatus[type] = res.status;
       typeToolsBody[type] = JSON.stringify(res.body);
     }
-    const partition = (await request(app).get(`${base}/_meta/entities`).expect(200)).body as PluginActivationState;
+    const partition = (await request(app).get(`${base}/_meta/entities`).expect(200)).body as PluginPartition;
     const commands = (
       (await request(app).get(`${base}/_meta/plugin-commands`).expect(200)).body.commands as Array<{ name: string; trigger: string }>
     ).map((c) => c.trigger);
@@ -126,10 +126,11 @@ describe('M33 — the c4s-plugin-frontend-mockups envelope removed from the pool
     workspace = registry.getWorkspace('default')!;
     project = bootstrapFixture(registry, workspace, cwd).project;
     workspace = registry.getWorkspace('default')!;
-    // Both types of the envelope ACTIVE in the project: what disappears below
-    // disappears because of the pool, not because of `config.entities`.
+    // Both types of the envelope ACTIVE in the project: no `disabledPlugins`
+    // names it, so what disappears below disappears because of the pool, not
+    // because of a per-project deactivation.
     const config = JSON.parse(fs.readFileSync(configPath(cwd), 'utf8')) as Record<string, unknown>;
-    fs.writeFileSync(configPath(cwd), JSON.stringify({ ...config, entities: [...TYPES] }, null, 2));
+    expect(config.disabledPlugins ?? []).not.toContain(ENVELOPE);
 
     const c: ProjectContextCache = new ProjectContextCache((p, signal) =>
       buildProjectContext({
@@ -202,8 +203,8 @@ describe('M33 — the c4s-plugin-frontend-mockups envelope removed from the pool
     // `plugin:reloaded`). The frontend half is
     // `src/client/core/plugin-host/frontend-mockups-pool-removal-elements.render.test.ts`.
     for (const type of TYPES) {
-      expect(before.partition.active).toContain(type);
-      expect(after.partition.active).not.toContain(type);
+      expect(before.partition.types.active).toContain(type);
+      expect(after.partition.types.active).not.toContain(type);
     }
   });
 

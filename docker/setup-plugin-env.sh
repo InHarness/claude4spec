@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Usage: docker/setup-plugin-env.sh <env-name> --entity-type=<type>[,<type>...] [--reset]
+# Usage: docker/setup-plugin-env.sh <env-name> [--entity-type=<type>[,<type>...]] [--reset]
+#
+# `--entity-type` is optional and only reported: the script no longer touches
+# config.json (it writes no activation). It is still accepted so existing
+# callers (c4s-plugin-scaffold's docker/plugin-smoke.sh) keep working.
 #
 # Wraps docker/setup-env.sh for the Docker plugin smoke-test flow (see
 # c4s-plugin-scaffold's docker/plugin-smoke.sh, the only intended caller):
 #   1. Delegates provisioning of docker/environments/<env>/... to setup-env.sh.
-#   2. Idempotently widens the seeded/runtime workspace's
-#      .claude4spec/config.json `entities` whitelist to include the plugin's
-#      contributed type(s) — a no-op when the key is absent (absent = all
-#      types already active, see src/server/config.ts's doc comment on
-#      `entities`). The container starts a workspace (M01 `uxlvmu4n`): the
-#      runtime `workspace` directory is mounted as WORKSPACE_DIR (/workspace),
-#      the root of the repository, so its config.json sits directly under it
-#      — never under a `project/` subdirectory, which the container refuses
-#      with LEGACY_PROJECT_MOUNT.
+#   2. Writes no activation: a freshly installed plugin is active unless the
+#      project names its package in `disabledPlugins` (2.2.26, M13
+#      `o4ju2d7m`; the former `entities` whitelist is no config key any more).
+#      `--entity-type` is kept for the caller and only reported. The container
+#      starts a workspace (M01 `uxlvmu4n`): the runtime `workspace` directory
+#      is mounted as WORKSPACE_DIR (/workspace), the root of the repository.
 #   3. Sets trustProjectPlugins=true for /workspace BEFORE any container
 #      starts, via `c4s trust-plugins` run directly against the runtime data
 #      dir docker-compose.yml mounts as /data — see
@@ -34,13 +35,12 @@ for arg in "$@"; do
   case "$arg" in
     --reset) RESET=1 ;;
     --entity-type=*) ENTITY_TYPES="${arg#--entity-type=}" ;;
-    -*) echo "Usage: $0 <env-name> --entity-type=<type>[,<type>...] [--reset]" >&2; exit 1 ;;
+    -*) echo "Usage: $0 <env-name> [--entity-type=<type>[,<type>...]] [--reset]" >&2; exit 1 ;;
     *) ENV_NAME="$arg" ;;
   esac
 done
 
 if [ -z "$ENV_NAME" ]; then echo "env-name required" >&2; exit 1; fi
-if [ -z "$ENTITY_TYPES" ]; then echo "--entity-type=<type>[,<type>...] required" >&2; exit 1; fi
 
 cd "$(dirname "$0")/.."
 REPO_ROOT="$(pwd)"
@@ -58,38 +58,6 @@ else
 fi
 
 ENV_DIR="$REPO_ROOT/docker/environments/$ENV_NAME"
-SEED_CONFIG="$ENV_DIR/seed/workspace/.claude4spec/config.json"
-
-patch_config() {
-  local config_file="$1"
-  node -e '
-    const fs = require("fs");
-    const path = require("path");
-    const configPath = process.argv[1];
-    const types = process.argv[2].split(",");
-    let cfg = {};
-    if (fs.existsSync(configPath)) cfg = JSON.parse(fs.readFileSync(configPath, "utf8"));
-    if (Array.isArray(cfg.entities)) {
-      const merged = new Set([...cfg.entities, ...types]);
-      cfg.entities = [...merged];
-      fs.mkdirSync(path.dirname(configPath), { recursive: true });
-      fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2) + "\n");
-      console.log(`[setup-plugin-env] appended [${types.join(", ")}] to entities whitelist in ${configPath}`);
-    } else {
-      console.log(`[setup-plugin-env] ${configPath}: no explicit "entities" whitelist (absent = all types already active) — leaving untouched`);
-    }
-  ' "$config_file" "$ENTITY_TYPES"
-}
-
-for MODE in registry local; do
-  RUNTIME_WORKSPACE="$ENV_DIR/runtime/$MODE/workspace"
-  if [ -f "$RUNTIME_WORKSPACE/.claude4spec/config.json" ]; then
-    patch_config "$RUNTIME_WORKSPACE/.claude4spec/config.json"
-  fi
-done
-if [ -f "$SEED_CONFIG" ]; then
-  patch_config "$SEED_CONFIG"
-fi
 
 # Trust, before any container starts. --cwd is WORKSPACE_DIR as the container
 # sees it (/workspace, the root of the mounted repository — docker/entrypoint.sh
@@ -103,6 +71,10 @@ for MODE in registry local; do
   C4S_HOME="$DATA_DIR" node "$CLI" trust-plugins --cwd /workspace --mode prod true
 done
 
-echo "Plugin smoke-test env '$ENV_NAME' ready — trusted, entity types: $ENTITY_TYPES"
+if [ -n "$ENTITY_TYPES" ]; then
+  echo "Plugin smoke-test env '$ENV_NAME' ready — trusted, entity types: $ENTITY_TYPES"
+else
+  echo "Plugin smoke-test env '$ENV_NAME' ready — trusted"
+fi
 echo "Run with: PLUGIN_ROOT=<path> PLUGIN_MOUNT_NAME=<name> C4S_ENV=$ENV_NAME PORT_HOST=<port> \\"
 echo "  docker compose -f docker-compose.yml -f docker-compose.plugin.yml up -d app-registry"

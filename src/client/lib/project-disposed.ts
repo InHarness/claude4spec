@@ -16,13 +16,20 @@ import type { ProjectDisposedReason } from '../../shared/types.js';
  * its ELEMENTS tabs change in place; any other tab keeps its tabs until the page
  * is reloaded. Cached queries are refetched against the rebuilt context; the
  * socket reconnects on its own (`onclose`).
+ *
+ * 2.2.26 (M13 `m13plset`, M33 `m33l8cmd`): the plugin is the unit of
+ * activation, so its slash commands follow it in EVERY open tab of the project:
+ * `refreshPluginCommands` refetches `/_meta/plugin-commands` from the rebuilt
+ * context and registers exactly that set, dropping the trigger of a plugin that
+ * became inactive.
  */
 export function handleProjectDisposed(
   event: { reason?: ProjectDisposedReason },
-  deps: { reload(): void; invalidateAll(): void },
+  deps: { reload(): void; invalidateAll(): void; refreshPluginCommands(): void },
 ): void {
   if (event.reason === 'activation-changed') {
     deps.invalidateAll();
+    deps.refreshPluginCommands();
     return;
   }
   deps.reload();

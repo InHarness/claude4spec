@@ -10,6 +10,11 @@ import { withStability } from '../stability.js';
  * Pure-presentational: children only. No scrolling of its own (2.1.33): the
  * container sets no `overflow`, the parent (e.g. `DetailPanelShell`'s content
  * region) scrolls it.
+ *
+ * 2.2.26 (M33 `3wlhpmel`) — a `FieldRow` with `layout: 'stacked'` is never
+ * split into columns: the grid stretches every child across its full width
+ * (`align-items: stretch`), and the stacked row also spans every grid track
+ * (`grid-column: 1 / -1`). No prop changes here.
  */
 export interface FieldGridProps {
   children: ReactNode;
@@ -19,7 +24,10 @@ export interface FieldGridProps {
 
 function FieldGridImpl({ children, maxWidth = 1000 }: FieldGridProps) {
   return (
-    <div className="mx-auto flex flex-col gap-3" style={{ maxWidth, padding: '16px 32px 48px' }}>
+    <div
+      className="mx-auto flex flex-col gap-3"
+      style={{ maxWidth, padding: '16px 32px 48px', alignItems: 'stretch' }}
+    >
       {children}
     </div>
   );

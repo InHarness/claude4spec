@@ -56,6 +56,7 @@ import type { CrudFacade, ProjectPluginHost } from '../../src/server/core/plugin
 import type { GitService } from '../../src/server/services/git.js';
 import { FileWatchRuntime, type ScopedWatchRegistrar, type WatchOrigin, type WatchScope } from '../../src/server/fs/watcher.js';
 import { errorHandler } from '../../src/server/routes/errors.js';
+import { hostProjectTypeRegistry } from '../../src/server/project-types/registry.js';
 import { bootstrapProject } from '../../src/server/workspace/bootstrap.js';
 import { buildProjectContext } from '../../src/server/workspace/project-context.js';
 import { WorkspaceRegistry } from '../../src/server/workspace/registry.js';
@@ -131,8 +132,10 @@ export interface PluginTestApp {
 /**
  * Stand a host up in this process on a temporary project, with `manifests`
  * registered next to the built-in types and envelopes and active without any
- * configuration (the project carries no `config.entities` whitelist, so every
- * available type is active — built-ins keep their default activation).
+ * configuration: the project disables no plugin in `disabledPlugins`, and in a
+ * type whose activation filter reads `writingStyle` (the Specification) the
+ * project's `writingStyle` is a style the passed manifests contribute, so the
+ * filter passes every one of them (built-ins keep their default activation).
  *
  * A manifest the registration point rejects is rejected here with the SAME
  * error `registry.registerPlugin` raises under the loader (the loader records
@@ -198,8 +201,14 @@ export async function createPluginTestApp(
     const registry = new WorkspaceRegistry(path.join(tmp, 'home'));
     let workspace = registry.selectOrCreate({ name: HARNESS_WORKSPACE });
     const cwd = path.join(tmp, 'project');
-    const { project } = bootstrapProject(registry, workspace, cwd, undefined, opts.projectType ?? 'spec');
+    const projectType = opts.projectType ?? 'spec';
+    const { project } = bootstrapProject(registry, workspace, cwd, undefined, projectType);
     workspace = registry.getWorkspace(HARNESS_WORKSPACE) ?? workspace;
+    // 2.2.26 (M13 `m13actv0`): the passed manifests are active with no extra
+    // configuration — the project disables none, and the type's activation
+    // filter is fed so that it passes them. Before `beforeBuild`, so a suite
+    // that hand-edits the config still has the last word.
+    selectWritingStyleOfManifests(project.cwd, projectType, manifests);
     opts.beforeBuild?.(project.cwd, { registry, workspace, projectId: project.id });
 
     // Captured broadcasts: the project's room (services, routes, the crud door)
@@ -290,6 +299,36 @@ export async function createPluginTestApp(
     removeTmp();
     throw err;
   }
+}
+
+/**
+ * 2.2.26 (M13 `m13actv0`, M58 `d4zumign`): a project type whose plugin
+ * activation filter reads `writingStyle` (the Specification) rejects a plugin
+ * contributing writing styles unless one of its styles is the project's
+ * `writingStyle`. When passed manifests contribute styles, the harness writes
+ * into the bootstrapped `config.json` a style slug every one of them
+ * contributes, so the filter passes each. The key holds one slug, so manifests
+ * contributing disjoint style sets cannot all be active in such a type: that is
+ * refused here, naming them — pass `projectType` of a type without a filter, or
+ * open one harness per manifest. A type without such a filter writes nothing.
+ */
+function selectWritingStyleOfManifests(cwd: string, projectType: string, manifests: PluginManifest[]): void {
+  const filter = hostProjectTypeRegistry().get(projectType)?.pluginActivationFilter;
+  if (!filter?.keys.includes('writingStyle')) return;
+  const styled = manifests.filter((m) => (m.contributes.writingStyles ?? []).length > 0);
+  if (styled.length === 0) return;
+  const slugSets = styled.map((m) => new Set((m.contributes.writingStyles ?? []).map((s) => s.slug)));
+  const common = [...slugSets[0]!].find((slug) => slugSets.every((set) => set.has(slug)));
+  if (common === undefined) {
+    throw new Error(
+      `plugin-test-setup: project type "${projectType}" activates a writing-style plugin only when one of its ` +
+        `styles is the project's writingStyle; the passed manifests ${styled.map((m) => `"${m.name}"`).join(', ')} ` +
+        `share no style, so they cannot all be active — pass a projectType without an activation filter or one manifest per harness`,
+    );
+  }
+  const configFile = path.join(cwd, '.claude4spec', 'config.json');
+  const config = JSON.parse(fs.readFileSync(configFile, 'utf8')) as Record<string, unknown>;
+  fs.writeFileSync(configFile, JSON.stringify({ ...config, writingStyle: common }, null, 2) + '\n');
 }
 
 /** The runtime, recording the scope the context registers under — `runWatchChain` needs it. */

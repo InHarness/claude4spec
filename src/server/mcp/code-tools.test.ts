@@ -47,9 +47,9 @@ const RECORDS: Record<string, WriteToolRecord & { defaults: Record<string, unkno
     server: 'code-tools',
     name: 'list_code_tree',
     description:
-      "List the entries of one directory in one code root of this project, read-only. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Paths are relative to the code root; excluded paths (`.git`, `node_modules`, `.claude4spec`, everything matched by the root's `.gitignore`) never appear. Use it to orient yourself before reading files. Returns entries sorted by path ascending, paginated with `total` and `hasMore`.",
+      "List the entries of one directory in one code root of this project, read-only. The code roots and their directories are listed in `<project_roots>`. Paths are relative to the code root; excluded paths (`.git`, `node_modules`, `.claude4spec`, everything matched by the root's `.gitignore`) never appear. Use it to orient yourself before reading files. Returns entries sorted by path ascending, paginated with `total` and `hasMore`.",
     params: [
-      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `codeRoots` of `<project>`.' },
+      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `<project_roots>`.' },
       { name: 'path', type: 'string', required: false, description: 'Directory relative to the code root; empty string means the top level of the root.' },
       { name: 'limit', type: 'number', required: false, description: 'Maximum number of entries to return.' },
       { name: 'offset', type: 'number', required: false, description: 'Number of entries to skip.' },
@@ -61,9 +61,9 @@ const RECORDS: Record<string, WriteToolRecord & { defaults: Record<string, unkno
     server: 'code-tools',
     name: 'get_code_file',
     description:
-      "Read one text file in one code root of this project, by root and path, optionally as it is on another git ref. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Use `ref` to read a different branch, tag or commit WITHOUT switching anything. A file larger than the response budget is read in a line window: pass `startLine`/`endLine` and continue from `endLine + 1`. Binary files are refused. Returns the text with line numbers bounds and `totalLines`.",
+      "Read one text file in one code root of this project, by root and path, optionally as it is on another git ref. The code roots and their directories are listed in `<project_roots>`. Use `ref` to read a different branch, tag or commit WITHOUT switching anything. A file larger than the response budget is read in a line window: pass `startLine`/`endLine` and continue from `endLine + 1`. Binary files are refused. Returns the text with line numbers bounds and `totalLines`.",
     params: [
-      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `codeRoots` of `<project>`.' },
+      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `<project_roots>`.' },
       { name: 'path', type: 'string', required: true, description: 'File path relative to the code root.' },
       { name: 'ref', type: 'string', required: false, description: 'Branch, tag or commit SHA to read the file from; omitted means the working tree.' },
       { name: 'startLine', type: 'number', required: false, description: 'First line of the window, 1-based.' },
@@ -76,7 +76,7 @@ const RECORDS: Record<string, WriteToolRecord & { defaults: Record<string, unkno
     server: 'code-tools',
     name: 'search_code',
     description:
-      "Search the text files of this project's code roots with a regular expression, matched per line, case-sensitive. Pass `rootId` to search one code root (ids are in the `codeRoots` attribute of `<project>`); omit it to search all of them. Narrow the scan with `pathPrefix`, which needs `rootId`. Use it to find where a symbol, string or route is defined or used. Returns matching lines grouped by code root, sorted by path, then line, paginated with `total` and `hasMore`.",
+      "Search the text files of this project's code roots with a regular expression, matched per line, case-sensitive. Pass `rootId` to search one code root (ids are in `<project_roots>`); omit it to search all of them. Narrow the scan with `pathPrefix`, which needs `rootId`. Use it to find where a symbol, string or route is defined or used. Returns matching lines grouped by code root, sorted by path, then line, paginated with `total` and `hasMore`.",
     params: [
       { name: 'pattern', type: 'string', required: true, description: 'JavaScript regular expression body, matched against each line.' },
       { name: 'rootId', type: 'string', required: false, description: 'Identifier of the code root to search; omitted means every code root.' },
@@ -103,7 +103,7 @@ const RECORDS: Record<string, WriteToolRecord & { defaults: Record<string, unkno
       "List commits of this project's repository, newest first, optionally limited to a ref range and to one path in one code root. The repository is one for all code roots. Use it to find when and why a file changed. Returns commit summaries and `hasMore`; read one commit in full with `get_code_commit`.",
     params: [
       { name: 'range', type: 'string', required: false, description: 'A ref or a git range such as `main..feature`; omitted means the history of HEAD.' },
-      { name: 'rootId', type: 'string', required: false, description: 'Only commits touching this code root (an id from `codeRoots` of `<project>`); omitted means the whole repository.' },
+      { name: 'rootId', type: 'string', required: false, description: 'Only commits touching this code root (an id from `<project_roots>`); omitted means the whole repository.' },
       { name: 'path', type: 'string', required: false, description: 'Only commits touching this path, relative to the code root `rootId`. Requires `rootId`.' },
       { name: 'limit', type: 'number', required: false, description: 'Maximum number of commits to return.' },
     ],
@@ -127,7 +127,7 @@ const RECORDS: Record<string, WriteToolRecord & { defaults: Record<string, unkno
     params: [
       { name: 'from', type: 'string', required: true, description: 'Base ref: branch, tag or commit SHA.' },
       { name: 'to', type: 'string', required: true, description: 'Compared ref: branch, tag or commit SHA.' },
-      { name: 'rootId', type: 'string', required: false, description: 'Only changes in this code root (an id from `codeRoots` of `<project>`); omitted means every code root.' },
+      { name: 'rootId', type: 'string', required: false, description: 'Only changes in this code root (an id from `<project_roots>`); omitted means every code root.' },
       { name: 'path', type: 'string', required: false, description: 'Only changes under this path, relative to the code root `rootId`. Requires `rootId`.' },
     ],
     hints: HINTS,
@@ -137,9 +137,9 @@ const RECORDS: Record<string, WriteToolRecord & { defaults: Record<string, unkno
     server: 'code-tools',
     name: 'get_code_blame',
     description:
-      'Show which commit last changed each line of a range of one file in one code root, on a given ref. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Use it to find the commit behind a specific piece of code, then read that commit with `get_code_commit`.',
+      'Show which commit last changed each line of a range of one file in one code root, on a given ref. The code roots and their directories are listed in `<project_roots>`. Use it to find the commit behind a specific piece of code, then read that commit with `get_code_commit`.',
     params: [
-      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `codeRoots` of `<project>`.' },
+      { name: 'rootId', type: 'string', required: true, description: 'Identifier of the code root, one of the ids in `<project_roots>`.' },
       { name: 'path', type: 'string', required: true, description: 'File path relative to the code root.' },
       { name: 'ref', type: 'string', required: false, description: 'Branch, tag or commit SHA to blame at.' },
       { name: 'startLine', type: 'number', required: true, description: 'First line of the range, 1-based.' },

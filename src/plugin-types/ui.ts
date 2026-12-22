@@ -62,6 +62,11 @@ export interface FieldRowProps {
   children: ReactNode;
   /** Default `'center'`; `'start'` drops the label (2 px `padding-top`) to the value's first line. */
   align?: 'center' | 'start';
+  /**
+   * Host API 2.4.0. Default `'inline'` (label column beside the value); `'stacked'` puts the label
+   * on its own line above a full-width value, ignores `align` and spans the full `FieldGrid` width.
+   */
+  layout?: 'inline' | 'stacked';
 }
 export declare const FieldRow: ComponentType<FieldRowProps>;
 
@@ -327,7 +332,7 @@ export interface DialogProps {
   footer?: ReactNode;
   /** The dialog body; scrollable. */
   children: ReactNode;
-  /** Width tier: `sm` 420 px, `md` 560 px, `lg` 760 px. Defaults to `md`. The height cap, `calc(100vh - 48px)`, is one for every tier (there is no `maxHeight` prop — a taller body scrolls under a pinned footer). */
+  /** Width tier: `sm` 420 px, `md` 560 px, `lg` 760 px. Defaults to `md`. The height cap, `calc(100dvh - 48px)` (the dynamic viewport height, so the panel fits above an on-screen keyboard), is one for every tier (there is no `maxHeight` prop — a taller body scrolls under a pinned footer). */
   size?: 'sm' | 'md' | 'lg';
   /** Exact panel width in px, taking precedence over `size`. It does not touch the overflow contract — the height cap is the same with or without it. */
   width?: number;
@@ -613,6 +618,7 @@ export type HostTokenName =
   | '--text-sm'
   | '--text-xs'
   | '--text-2xs'
+  | '--text-field-touch'
   | '--weight-heading'
   | '--weight-body'
   | '--weight-lede'

@@ -39,7 +39,7 @@ import {
 import { admitSubagentContextTypes, hostApiContextTypesFor, scopeSkills, type ScopedPluginSkill } from './contribution-scope.js';
 import { attachComposition } from './composition-validation.js';
 import { installPluginRuntimeResolver } from './plugin-runtime-resolver.js';
-import type { BackendModule, ProjectPluginOverlay, UnloadedSkillSlug } from './types.js';
+import type { BackendModule, OverlayPluginRecord, ProjectPluginOverlay, UnloadedSkillSlug } from './types.js';
 import type {
   PluginCommandContribution,
   PluginSubagentContribution,
@@ -94,6 +94,46 @@ export function enumerateOverlayPackages(cwd: string): string[] {
     return [];
   }
   return entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
+}
+
+/**
+ * 2.2.26 (M13 `m13actv0`, M33 `m33trst0`) — the name a project-local package
+ * declares in its `package.json`, read as data: no code runs, so it is safe
+ * before the trust decision. Before consent the manifest is never read, so this
+ * (beside the package directory id) is the only name under which a
+ * `disabledPlugins` entry can be recognised as an overlay plugin of the
+ * untrusted layer. `undefined` when the file is absent, unreadable or carries
+ * no string `name`.
+ */
+export function readOverlayPackageName(cwd: string, pkg: string): string | undefined {
+  try {
+    const raw = fs.readFileSync(path.join(projectPluginsDir(cwd), pkg, 'package.json'), 'utf8');
+    const name = (JSON.parse(raw) as { name?: unknown }).name;
+    return typeof name === 'string' && name.length > 0 ? name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 2.2.26 (M13 `m13actv0`) — for the REFUSED records of an untrusted overlay
+ * (`PLUGIN_PROJECT_UNTRUSTED`), package directory id → the name its
+ * `package.json` declares. Fed to `consolidate` as
+ * `PoolDiagnostics.overlayDeclaredNames`, so a `disabledPlugins` name of an
+ * overlay plugin written before consent is reported `untrusted`, not `unknown`.
+ * Code-free, like `enumerateOverlayPackages`.
+ */
+export function untrustedOverlayDeclaredNames(
+  cwd: string,
+  records: readonly PluginLoadRecord[],
+): Record<string, string> {
+  const names: Record<string, string> = {};
+  for (const record of records) {
+    if (record.code !== 'PLUGIN_PROJECT_UNTRUSTED') continue;
+    const name = readOverlayPackageName(cwd, record.package);
+    if (name) names[record.package] = name;
+  }
+  return names;
 }
 
 /** True when the project ships at least one local plugin package. */
@@ -171,6 +211,11 @@ export async function loadProjectOverlay(
   const commands: PluginCommandContribution[] = [];
   const subagents: PluginSubagentContribution[] = [];
   const teardowns: Array<() => void> = [];
+  // 2.2.26 (M13 `m13pool0`, `m13actv0`): one record per LOADED trusted package —
+  // with or without entities — named by its manifest, so `disabledPlugins`, the
+  // shadowing by plugin name and the type's activation filter see the overlay
+  // plugin under the name the user writes, with its contributions.
+  const plugins: OverlayPluginRecord[] = [];
 
   // Bind the bare `@c4s/plugin-runtime` alias before the first overlay import. This
   // layer needs it most: a project-local package is loaded by raw `import()` of its
@@ -304,7 +349,7 @@ export async function loadProjectOverlay(
       originByType.set(m.type, origin);
     }
     skills.push(...pkgSkills);
-    scopedSkills.push(...scopeSkills(pkgSkills, declaredSet.contextTypes));
+    scopedSkills.push(...scopeSkills(pkgSkills, declaredSet.contextTypes, { plugin: manifest.name, layer: 'overlay' }));
     for (const slug of rejectedSkills) {
       unloadedSkills.push({
         slug,
@@ -324,6 +369,11 @@ export async function loadProjectOverlay(
     if (typeof manifest.onUnregister === 'function') {
       teardowns.push(manifest.onUnregister.bind(manifest));
     }
+    plugins.push({
+      name: manifest.name,
+      contributedTypes: lowered.map((m) => m.type),
+      contributes: manifest.contributes ?? {},
+    });
     records.push({
       ...base,
       manifestName: manifest.name,
@@ -348,26 +398,24 @@ export async function loadProjectOverlay(
     }
     modules.clear();
     originByType.clear();
+    plugins.length = 0;
   };
 
-  // No capabilities at all ⇒ no overlay host layer, but a plugin may still have
-  // contributed writing styles — return those so the caller can push them.
-  // M33: an entity-less plugin with only commands/subagents DOES
-  // produce an overlay so the host surfaces those capabilities (axis B).
-  // `subagents` belongs in this test for the same reason `commands` does: a
-  // project-local package whose ONLY contribution is a subagent would otherwise
-  // yield no overlay and be dropped in silence.
-  if (
-    modules.size === 0 &&
-    commands.length === 0 &&
-    subagents.length === 0
-  ) {
+  // No loaded trusted package ⇒ no overlay host layer. 2.2.26 (M13 `m13pool0`):
+  // ANY loaded package — also one contributing only writing styles, skills,
+  // commands or subagents — is a plugin of the effective pool (it can be
+  // disabled, and the type's activation filter judges it), so it produces an
+  // overlay. M33: the host attributes the commands and subagents of an
+  // entity-less overlay plugin to that plugin, and hands them out only while
+  // it is active (`listContributions`).
+  if (plugins.length === 0) {
     return { overlay: undefined, records, skills, scopedSkills, unloadedSkills, dispose };
   }
 
   const overlay: ProjectPluginOverlay = {
     listLocal: () => Array.from(modules.values()),
     origin: (type) => originByType.get(type) ?? '',
+    listPlugins: () => plugins,
     listCommands: () => commands,
     listSubagents: () => subagents,
   };

@@ -462,14 +462,14 @@ describe('Dialog — open, tiers and the layer constant (M34/L12, 2.1.33)', () =
     expect(widths).toEqual(['420px', '560px', '760px']);
   });
 
-  it('[entity:dialog] maxHeight calc(100vh - 48px) and maxWidth calc(100vw - 32px) are the same for every tier', () => {
+  it('[entity:dialog] [section:8aa780te] maxHeight calc(100dvh - 48px) (dynamic viewport height — fits above an on-screen keyboard) and maxWidth calc(100vw - 32px) are the same for every tier', () => {
     for (const size of ['sm', 'md', 'lg'] as const) {
       render({ open: true, size });
-      expect(part('panel')!.style.maxHeight).toBe('calc(100vh - 48px)');
+      expect(part('panel')!.style.maxHeight).toBe('calc(100dvh - 48px)');
       expect(part('panel')!.style.maxWidth).toBe('calc(100vw - 32px)');
     }
     // One cap, not a per-tier one: a tier carries a width and nothing else.
-    expect(DIALOG_MAX_HEIGHT).toBe('calc(100vh - 48px)');
+    expect(DIALOG_MAX_HEIGHT).toBe('calc(100dvh - 48px)');
     for (const tier of Object.values(DIALOG_SIZE_TIERS)) expect(Object.keys(tier)).toEqual(['width']);
   });
 

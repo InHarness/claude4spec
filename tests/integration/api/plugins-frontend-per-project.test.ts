@@ -154,9 +154,18 @@ describe('plugin frontend serving per project — real contexts, no initial proj
 
     const pluginRegistry = new PluginRegistryImpl();
     const envelopeLoad = await loadBuiltinEnvelopes(pluginRegistry);
+    // A `loaded` base record is one the loader registered (2.2.26, M13 `m13plset`:
+    // the manifest announces a plugin iff it is active in the project, and the
+    // project host knows a plugin only by its registration in the pool).
+    pluginRegistry.registerPlugin({
+      name: 'base-glossary',
+      version: '1.4.0',
+      hostApiVersion: `^${HOST_API_VERSION}`,
+      contributes: {},
+    });
     const pluginRecords: PluginLoadRecord[] = [
       ...envelopeLoad.records,
-      { package: 'base-glossary', status: 'loaded', layer: 'base' },
+      { package: 'base-glossary', status: 'loaded', layer: 'base', manifestName: 'base-glossary' },
     ];
     const frontendBase = {
       workspacePackages: ['base-glossary'],

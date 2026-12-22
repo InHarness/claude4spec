@@ -1,6 +1,7 @@
 /**
- * 2.1.77 — the keys of the capability `entities` (M13 `o4ju2d7m`: `entities`,
- * `elementsMenu[]`; M19 `6tdzzl38`: `consistency.*`) in a project whose type
+ * 2.1.77 — the keys of the capability `entities` (M13 `o4ju2d7m`:
+ * `elementsMenu[]` — 2.2.26: the removed `entities` whitelist rides along as a
+ * key without a registry row, kept in the file all the same; M19 `6tdzzl38`: `consistency.*`) in a project whose type
  * lacks it (`skill`). M26 `hozcm4w5`: the type is settled first, then the keys
  * — the `readConfig` normalizer skips an inactive key, `writeConfig` keeps it in
  * the file untouched, GET does not return it, PATCH skips it without an error.
@@ -71,18 +72,24 @@ describe('config.json keys of the capability `entities` in a project without it 
     // The same file in a project WITH the capability returns the key.
     writeFile({ $schemaVersion: 4, projectType: 'spec', name: 'Review', ...ENTITY_KEYS });
     const spec = await request(app('spec')).get('/config');
-    expect(spec.body.entities).toEqual(ENTITY_KEYS.entities);
+    expect(spec.body.elementsMenu).toEqual(ENTITY_KEYS.elementsMenu);
+    // 2.2.26: `entities` is no key at all any more — never answered.
+    expect(spec.body).not.toHaveProperty('entities');
   });
 
-  it('[ac:ac-patch-api-config-z-kluczem-mozliwosci] PATCH /api/config with `entities` in a project without the capability succeeds and leaves the value of the key in the file unchanged', async () => {
+  it('[ac:ac-patch-api-config-z-kluczem-mozliwosci] PATCH /api/config with `elementsMenu` in a project without the capability succeeds and leaves the value of the key in the file unchanged', async () => {
     writeFile({ $schemaVersion: 4, projectType: 'skill', name: 'Review', ...ENTITY_KEYS });
-    const res = await request(app('skill')).patch('/config').send({ entities: ['dto'], name: 'Renamed' });
+    const res = await request(app('skill'))
+      .patch('/config')
+      .send({ elementsMenu: [{ type: 'dto' }], entities: ['dto'], name: 'Renamed' });
     expect(res.status).toBe(200);
     const file = fileJson();
     // The active key was written…
     expect(file.name).toBe('Renamed');
-    // …the inactive one was skipped, its value as before.
+    // …the inactive one was skipped, its value as before (and so was the removed `entities`).
+    expect(file.elementsMenu).toEqual(ENTITY_KEYS.elementsMenu);
     expect(file.entities).toEqual(ENTITY_KEYS.entities);
+    expect(res.body).not.toHaveProperty('elementsMenu');
     expect(res.body).not.toHaveProperty('entities');
   });
 
@@ -94,7 +101,7 @@ describe('config.json keys of the capability `entities` in a project without it 
     const before = fileJson();
 
     // The normalizer skipped the keys: no `entities` in the normalized view.
-    expect(readConfig(dir).entities).toBeUndefined();
+    expect(readConfig(dir).elementsMenu).toBeUndefined();
 
     const res = await request(app('skill')).patch('/config').send({ description: 'Saved from the settings page' });
     expect(res.status).toBe(200);

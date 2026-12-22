@@ -24,6 +24,11 @@ import {
   type WritingStyleSummary,
 } from '../../shared/writing-styles.js';
 import { configRouter } from './config.js';
+import { PluginRegistryImpl } from '../core/plugin-host/registry.js';
+import { SPEC_PROJECT_TYPE } from '../project-types/entries.js';
+import { HOST_API_VERSION, type PluginManifest } from '../../shared/plugin-host/manifest.js';
+import { fanPluginSkills } from '../workspace/project-skills.js';
+import { DISABLED_PLUGINS_KEY } from '../core/plugin-host/disabled-plugins.js';
 
 /**
  * 2.1.9 — M15 Writing Styles over every source of the skill registry (M37
@@ -273,6 +278,59 @@ describe('PATCH /api/config { writingStyle } over every source (M15 L17, 2.1.9)'
     const res = await request(app).patch('/config').send({ writingStyle: slug });
     expect(res.status).toBe(200);
     expect(readConfig(cwd).writingStyle).toBe(slug);
+  });
+});
+
+/**
+ * 2.2.26 (M13 `m13actv0`, M15 `iki28xmv`/`m6ukdbsc`/`u8umzmas`, M58 `d4zumign`) —
+ * the catalogue (`listSelectable`, GET /writing-styles, the PATCH validation)
+ * reads the OFFER: a plugin the Specification filter rejects keeps its style
+ * selectable; a plugin on the project's blacklist takes its style out of it.
+ */
+describe('the style catalogue reads the plugin offer (2.2.26)', () => {
+  function styleOnlyPlugin(name: string, slug: string): PluginManifest {
+    return {
+      name,
+      version: '1.0.0',
+      hostApiVersion: `^${HOST_API_VERSION}`,
+      contributes: {
+        writingStyles: [{ slug, title: `Title ${slug}`, description: `${slug} style`, language: 'en', content: `# ${slug}` }],
+      } as PluginManifest['contributes'],
+    };
+  }
+
+  /** `blacklisted` — the plugin names the project's blacklist key lists. */
+  function pluginRig(opts: { writingStyle: string | null; blacklisted?: string[] }) {
+    const config = { writingStyle: opts.writingStyle, [DISABLED_PLUGINS_KEY]: opts.blacklisted ?? [] };
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-writing-styles-offer-'));
+    cleanups.push(() => fs.rmSync(cwd, { recursive: true, force: true }));
+    fs.mkdirSync(path.dirname(configPath(cwd)), { recursive: true });
+    fs.writeFileSync(configPath(cwd), JSON.stringify({ $schemaVersion: 4, writingStyle: opts.writingStyle }));
+    const plugins = new PluginRegistryImpl();
+    plugins.registerPlugin(styleOnlyPlugin('@acme/house-style', 'house'));
+    const host = plugins.consolidate({ ...config }, SPEC_PROJECT_TYPE);
+    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    fanPluginSkills(registry, plugins, undefined, host);
+    const app = express().use(express.json()).use(configRouter({ cwd, skillRegistry: registry }));
+    return { cwd, app, host };
+  }
+
+  it('[ac:ac-styl-pisania-z-pluginu-jest-do-wybran] a plugin style is offered by GET /writing-styles and accepted by PATCH in a Specification project that has not selected it', async () => {
+    const { app, cwd, host } = pluginRig({ writingStyle: null });
+    expect(host.partition().plugins.filtered.map((f) => f.name)).toEqual(['@acme/house-style']);
+    expect((await available(app)).find((s) => s.slug === 'house')).toMatchObject({ source: 'plugin', title: 'Title house' });
+    const res = await request(app).patch('/config').send({ writingStyle: 'house' });
+    expect(res.status).toBe(200);
+    expect(readConfig(cwd).writingStyle).toBe('house');
+  });
+
+  it('[ac:ac-plugin-bez-typow-encji-wnoszacy-sam-s] a blacklisted style-only plugin (no entity types) is gone from GET /writing-styles with its style, and PATCH refuses the slug', async () => {
+    const { app, cwd, host } = pluginRig({ writingStyle: null, blacklisted: ['@acme/house-style'] });
+    expect(host.partition().plugins.disabled).toEqual(['@acme/house-style']);
+    expect((await available(app)).map((s) => s.slug)).not.toContain('house');
+    const res = await request(app).patch('/config').send({ writingStyle: 'house' });
+    expect(res.status).toBe(400);
+    expect(readConfig(cwd).writingStyle).toBeNull();
   });
 });
 

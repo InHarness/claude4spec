@@ -7,7 +7,7 @@
  *
  * Types are added by host code only — plugins contribute no entries (M57 `ngwtfpdd`).
  */
-import type { CellMode, ProjectTypeEntry } from './registry.js';
+import type { CellMode, PluginActivationFilter, ProjectTypeEntry } from './registry.js';
 import { PROJECT_TYPE_ONBOARDING } from '../../shared/onboarding-steps.js';
 
 /*
@@ -32,27 +32,27 @@ const COMMON_OTHERS: Readonly<Record<string, CellMode>> = {
 
 /** M58 `zs0xo5cw` — code-snippet `opis-typu-spec-do-promptu`, verbatim. */
 export const SPEC_PROMPT_DESCRIPTION =
-  'This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.';
+  'You are the agent of this Specification project: you answer for this specification — what it says, and how it changes. A Specification describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that pages reference. Changes to the specification are released; codebase projects that declare it read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.';
 
 /** M59 `2qss50k7` — code-snippet `opis-typu-skill-do-promptu`, verbatim. */
 export const SKILL_PROMPT_DESCRIPTION =
-  'This project is a Skill: its pages are, as a whole, one package of instructions for agents, exposed to the other projects of the workspace. The entry page is what an agent reads first when the skill is loaded; every other page is a subfile of the package that the entry page may point to. Write each page for the agent that will follow it, not for a human reader of a specification. The project has no entities and no briefs.';
+  'You are the agent of this Skill project: you answer for one package of instructions that agents of other projects in this workspace load and follow. The pages of this project, as a whole, are that package. The entry page is what an agent reads first when the skill is loaded; every other page is a subfile the entry page may point to. Every page is written for the agent that will follow it, not for a human reader of a specification.';
 
 /** M60 `yroe6cwl` — code-snippet `opis-typu-writing-style-do-promptu`, verbatim. */
 export const WRITING_STYLE_PROMPT_DESCRIPTION =
-  "This project is a Writing Style: its pages are, as a whole, one writing style that other projects of the workspace can select as binding on everything their agent writes. The entry page is what an agent reads first when the style is active; every other page is a subfile of the style — a workflow, a template, a checklist — that the entry page routes to. Write each page as a rule an agent will follow in someone else's specification. The project has no entities and no briefs.";
+  "You are the agent of this Writing Style project: you answer for one writing style that other projects of this workspace can select as binding on everything their agent writes. The pages of this project, as a whole, are that style. The entry page is what an agent reads first when the style is active; every other page is a subfile — a workflow, a template, a checklist — that the entry page routes to. Every page is a rule an agent will follow in someone else's specification.";
 
 /** M61 `noxcjuor` — code-snippet `opis-typu-codebase-do-promptu`, verbatim. */
 export const CODEBASE_PROMPT_DESCRIPTION =
-  "This project is a Codebase: its content is one or more code roots. It has no pages and no entities. Its agent reads the code, its git history, and the released changes of the specification projects it declares, and answers; it changes no code. It may write a package of this project's own skills, and it turns a request for a code-only change into a brief. Briefs live in this project; code changes come only from a brief implementation a person starts, which commits step by step on the current branch. Releases of this project carry the code.";
+  'You are the agent of this Codebase project: you work with its code and with the specifications it declares. Its content is one or more code roots and the git history of their repository. The specifications it follows live in other projects, and its code is held to their released changes. Code changes here come only from implementing a brief: briefs live in this project, and a brief implementation run a person starts commits step by step on the current branch. Releases of this project carry the code.';
 
 /** M69 `z9pcgm2n` — code-snippet `opis-typu-workflow-do-promptu`, verbatim. */
 export const WORKFLOW_PROMPT_DESCRIPTION =
-  "This project is a Workflow: its content is one workflow description, a JSON graph of agent steps kept in a single file. It has no pages, no entities and no plans. Its agent edits the description on the author's request, and the author sees it as a read-only graph that lists the errors the workflow registry would reject. Other projects of this workspace run only the description from this project's latest release, never the working copy, and a release is created only with a person's consent. Editing the description changes nothing that runs until the next release.";
+  "You are the agent of this Workflow project: you work on one workflow description, a JSON graph of agent steps kept in a single file. Other projects of this workspace run only the description from this project's latest release, never the working copy, so an edit changes nothing that runs until the next release. A release is created only with a person's consent.";
 
 /** M76 `u5o3oxyx` — code-snippet `opis-typu-agent-do-promptu`, verbatim. */
 export const AGENT_PROMPT_DESCRIPTION =
-  "This project is an Agent: an orchestrator of the projects its user connected to it. Its own pages hold its instructions, and it may keep entities and plans of its own. It reads the pages and entities of a connected project by passing that project's id as `project`, and it changes another project only by dispatching work there: a turn, or a workflow run. That project's own agent does the work, in that project's style, and the change waits there for that project's release. A release follows the person's consent, as the release tools describe. It never accepts or rejects a shadow and never changes which projects it is connected to; both belong to a person.";
+  "You are the agent of this Agent project: an orchestrator of the projects its user connected to it. The pages of this project hold your instructions, and it may keep entities and plans of its own. You read the pages and entities of a connected project by passing that project's id as `project`, and you change another project only by dispatching work there: a turn, or a workflow run. That project's own agent does the work, in that project's style, and the change waits there for that project's release. A release follows a person's consent. You never accept or reject a shadow and never change which projects you are connected to; both belong to a person.";
 
 /**
  * M76 `9dzeprhi` — code-snippet `szablon-strony-wejscia-agenta` (`pages/index.md`),
@@ -180,6 +180,26 @@ State the rules every page written in this style follows.
 List the workflows, templates and checklists the route points to.
 `;
 
+/**
+ * 2.2.26 — M58 `d4zumign`: the Specification's plugin activation filter. Key
+ * `writingStyle` (M15). A plugin contributing at least one writing style is
+ * rejected with `Writing style not selected` when none of its styles is the
+ * value of `writingStyle`; a plugin with no writing style passes. Reads only
+ * `contributes.*`, never the package name.
+ */
+export const WRITING_STYLE_NOT_SELECTED = 'Writing style not selected';
+export const SPEC_PLUGIN_ACTIVATION_FILTER: PluginActivationFilter = {
+  keys: ['writingStyle'],
+  predicate(manifest, keyValues) {
+    const styles = manifest.contributes?.writingStyles ?? [];
+    if (styles.length === 0) return { pass: true };
+    const selected = keyValues.writingStyle;
+    return styles.some((s) => s.slug === selected)
+      ? { pass: true }
+      : { pass: false, reason: WRITING_STYLE_NOT_SELECTED };
+  },
+};
+
 /** M58 — Project Type: Specification. Also the type of every project that wrote none. */
 export const SPEC_PROJECT_TYPE: ProjectTypeEntry = {
   slug: 'spec',
@@ -197,6 +217,8 @@ export const SPEC_PROJECT_TYPE: ProjectTypeEntry = {
     switches: ['multi-root'],
     others: { ...COMMON_OTHERS },
   },
+  // 2.2.26 (M58 `d4zumign`).
+  pluginActivationFilter: SPEC_PLUGIN_ACTIVATION_FILTER,
   // M58 `7yg36c76`: `— brak` — the onboarding is the common steps only.
   onboarding: PROJECT_TYPE_ONBOARDING.spec ?? null,
   starterContent: {
@@ -227,6 +249,8 @@ export const SKILL_PROJECT_TYPE: ProjectTypeEntry = {
     switches: ['skill-exposure'],
     others: { ...COMMON_OTHERS },
   },
+  // 2.2.26: plugin activation filter `— brak`.
+  pluginActivationFilter: null,
   onboarding: PROJECT_TYPE_ONBOARDING.skill ?? null,
   starterContent: {
     path: 'index.md',
@@ -256,6 +280,8 @@ export const WRITING_STYLE_PROJECT_TYPE: ProjectTypeEntry = {
     switches: ['skill-exposure'],
     others: { ...COMMON_OTHERS },
   },
+  // 2.2.26: plugin activation filter `— brak`.
+  pluginActivationFilter: null,
   onboarding: PROJECT_TYPE_ONBOARDING['writing-style'] ?? null,
   starterContent: {
     path: 'index.md',
@@ -288,6 +314,8 @@ export const CODEBASE_PROJECT_TYPE: ProjectTypeEntry = {
     switches: ['multi-root'],
     others: { ...COMMON_OTHERS, 'releases:read': 'pick', 'patches:write': 'pick' },
   },
+  // 2.2.26: plugin activation filter `— brak`.
+  pluginActivationFilter: null,
   onboarding: PROJECT_TYPE_ONBOARDING.codebase ?? null,
   starterContent: null,
 };
@@ -313,6 +341,8 @@ export const WORKFLOW_PROJECT_TYPE: ProjectTypeEntry = {
     switches: [],
     others: { ...COMMON_OTHERS },
   },
+  // 2.2.26 (M69 `8dofdqrb`): plugin activation filter `— brak`.
+  pluginActivationFilter: null,
   onboarding: PROJECT_TYPE_ONBOARDING.workflow ?? null,
   starterContent: null,
 };
@@ -352,6 +382,8 @@ export const AGENT_PROJECT_TYPE: ProjectTypeEntry = {
       'workflow:dispatch': 'open',
     },
   },
+  // 2.2.26: plugin activation filter `— brak`.
+  pluginActivationFilter: null,
   onboarding: PROJECT_TYPE_ONBOARDING.agent ?? null,
   starterContent: {
     path: 'index.md',

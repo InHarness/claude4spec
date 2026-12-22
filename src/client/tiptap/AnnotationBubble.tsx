@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useChatStore } from '../state/chat.js';
 import { annotationSelectionText, refreshAnnotations } from './extensions/AnnotationHighlight.js';
+import { releaseKeyboardAfterSend } from '../lib/touch-keyboard.js';
 
 interface Props {
   editor: Editor | null;
@@ -44,6 +45,7 @@ export function AnnotationBubble({ editor, currentPage }: Props) {
   const [comment, setComment] = useState('');
   const [, setTick] = useState(0);
   const popupRef = useRef<HTMLDivElement>(null);
+  const commentRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (!editor) return;
@@ -113,6 +115,8 @@ export function AnnotationBubble({ editor, currentPage }: Props) {
       page: currentPage,
       range: selectedRange,
     });
+    // M50 `8aa780te` „Wysłanie”: on a touch screen the keyboard goes down, focus stays in the popup.
+    releaseKeyboardAfterSend(commentRef.current, popupRef.current);
     setComment('');
     setOpen(false);
     if (editor) refreshAnnotations(editor.view);
@@ -196,7 +200,7 @@ export function AnnotationBubble({ editor, currentPage }: Props) {
   return (
     <div
       ref={popupRef}
-      className="fixed z-50 rounded-md shadow-lg"
+      className="fixed z-50 rounded-md shadow-lg focus:outline-none"
       style={{
         top: pos.top,
         left: pos.left,
@@ -259,6 +263,7 @@ export function AnnotationBubble({ editor, currentPage }: Props) {
             "{selectedText.slice(0, 100)}{selectedText.length > 100 ? '…' : ''}"
           </div>
           <textarea
+            ref={commentRef}
             autoFocus
             rows={2}
             value={comment}

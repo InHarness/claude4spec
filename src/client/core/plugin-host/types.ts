@@ -21,7 +21,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { AnyRoute } from '@tanstack/react-router';
 import type {
   EntityModuleManifest,
-  PluginActivationState,
+  PluginPartition,
 } from '../../../shared/plugin-host/types.js';
 import type {
   EntityChipProps,
@@ -155,8 +155,8 @@ export interface FrontendModule extends EntityModuleManifest {
 
 export interface ClientPluginHost {
   registerFrontendModule(module: FrontendModule): void;
-  /** Apply activation state — usually fed from GET /api/_meta/entities. */
-  applyActivation(state: PluginActivationState | null): void;
+  /** Apply the project's partition — usually fed from GET /api/_meta/entities; reads `types.active`. */
+  applyActivation(state: PluginPartition | null): void;
   listAvailable(): FrontendModule[];
   listEntities(): FrontendModule[];
   getEntity(type: string): FrontendModule | null;

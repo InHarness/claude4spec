@@ -7,6 +7,10 @@
  * the registered instance, `null` for an inactive type, and `requireService`
  * throws where `getEntityService` would answer `null`), and no host source file
  * imports a class a plugin contributes as its `backend.service`.
+ *
+ * 2.2.26 (M13 `m13actv0`) — plugin model: a type is inactive because the
+ * plugin that contributed it is listed in the project's `disabledPlugins`; the
+ * type stays available, its service follows activity.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -17,6 +21,7 @@ import { FIXTURE_DATA, FIXTURE_SLUG_PATTERN } from '../../../../tests/helpers/fi
 import { registerFixtureEnvelope } from '../../../../tests/helpers/fixture-envelope.js';
 import { PluginRegistryImpl } from './registry.js';
 import type { BackendModule } from './types.js';
+import { SPEC_PROJECT_TYPE } from '../../project-types/entries.js';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 
@@ -51,7 +56,7 @@ describe('entity services are resolved by lookup, never by import (M13, 2.1.118)
     const registry = new PluginRegistryImpl();
     registerFixtureEnvelope(registry, mod('helper'));
     registerFixtureEnvelope(registry, mod('dormant'));
-    const host = registry.consolidate({ entities: ['helper'] });
+    const host = registry.consolidate({ disabledPlugins: ['@fixture/envelope-dormant'] }, SPEC_PROJECT_TYPE);
 
     class HelperService {
       resolve(): string {
@@ -66,6 +71,9 @@ describe('entity services are resolved by lookup, never by import (M13, 2.1.118)
     expect(host.getEntityService('helper')).toBe(instance);
     expect(host.requireService('helper')).toBe(instance);
     expect((host.getEntityService('helper') as { resolve(): string }).resolve()).toBe('resolved');
+    // The disabled plugin's type stays available but is not active in this context.
+    expect(host.getAvailable('dormant')).not.toBeNull();
+    expect(host.isActive('dormant')).toBe(false);
     // An inactive type has no service, however it was registered; `requireService` says so loudly.
     expect(host.getEntityService('dormant')).toBeNull();
     expect(() => host.requireService('dormant')).toThrow(/dormant/);

@@ -40,6 +40,8 @@ import {
   fixtureModule,
 } from '../../../../tests/helpers/fixture-module.js';
 import { registerFixtureEnvelope } from '../../../../tests/helpers/fixture-envelope.js';
+import { SPEC_PROJECT_TYPE } from '../../project-types/entries.js';
+import { DISABLED_PLUGINS_KEY } from '../../core/plugin-host/disabled-plugins.js';
 
 /**
  * A type that declares its data and registers no `EntityService`.
@@ -64,7 +66,7 @@ const sketchModule: BackendModule = fixtureModule('sketch', {
 function serviceLessHost(db: ReturnType<typeof createTestDb>, module: BackendModule): ProjectPluginHost {
   const registry = new PluginRegistryImpl();
   registerFixtureEnvelope(registry, module);
-  const host = registry.consolidate(null);
+  const host = registry.consolidate({}, SPEC_PROJECT_TYPE);
   applyProjection(db, host.listAvailable());
   host.setRawReader(new RawEntityReader(db, host));
   return host;
@@ -128,10 +130,10 @@ describe('classifyVerifies', () => {
     const db = createTestDb();
     try {
       const registry = new PluginRegistryImpl();
-      registerFixtureEnvelope(registry, sketchModule);
-      // Whitelist a type that is not this one: `sketch` stays AVAILABLE but
+      registerFixtureEnvelope(registry, sketchModule, '@fixture/sketch');
+      // Disable the plugin that contributes it: `sketch` stays AVAILABLE but
       // not active.
-      const host = registry.consolidate({ entities: ['ac'] } as never);
+      const host = registry.consolidate({ [DISABLED_PLUGINS_KEY]: ['@fixture/sketch'] }, SPEC_PROJECT_TYPE);
       applyProjection(db, host.listAvailable());
       host.setRawReader(new RawEntityReader(db, host));
 
@@ -168,7 +170,7 @@ describe('classifyVerifies', () => {
 function readerOver(db: ReturnType<typeof createTestDb>): RawEntityReader {
   const registry = new PluginRegistryImpl();
   registerFixtureEnvelope(registry, acFixtureModule);
-  const host = registry.consolidate(null);
+  const host = registry.consolidate({}, SPEC_PROJECT_TYPE);
   applyProjection(db, host.listAvailable());
   return new RawEntityReader(db, host);
 }

@@ -21,7 +21,7 @@ vi.mock('@c4s/plugin-runtime/ui', async () => await import('../../runtime/plugin
 
 import { clientPluginHost } from './host.js';
 import { composeElementsSlot } from './elements-menu.js';
-import type { PluginActivationState } from '../../../shared/plugin-host/types.js';
+import type { PluginPartition } from '../../../shared/plugin-host/types.js';
 import type { FrontendModule } from './types.js';
 
 /**
@@ -39,12 +39,12 @@ let designSystemModule: FrontendModule;
 let UI_VIEW_TYPE: string;
 let DESIGN_SYSTEM_TYPE: string;
 /** With the envelope in the pool: both types active. */
-let IN_POOL: PluginActivationState;
+let IN_POOL: PluginPartition;
 /**
- * After it left the pool: `config.entities` still names the types, but the
- * pool has no module for them — so they are `unknown`, never `active`.
+ * After it left the pool: no plugin of the pool contributes the types, so
+ * they are in neither set — never `active`.
  */
-let OUT_OF_POOL: PluginActivationState;
+let OUT_OF_POOL: PluginPartition;
 
 beforeAll(async () => {
   const uiView = (await import(/* @vite-ignore */ UI_VIEW_MODULE)) as { uiViewFrontendModule: unknown };
@@ -54,8 +54,14 @@ beforeAll(async () => {
   designSystemModule = designSystem.designSystemFrontendModule as FrontendModule;
   UI_VIEW_TYPE = identity.UI_VIEW_TYPE;
   DESIGN_SYSTEM_TYPE = identity.DESIGN_SYSTEM_TYPE;
-  IN_POOL = { active: [DESIGN_SYSTEM_TYPE, UI_VIEW_TYPE], inactive: [], unknown: [] };
-  OUT_OF_POOL = { active: [], inactive: [], unknown: [DESIGN_SYSTEM_TYPE, UI_VIEW_TYPE] };
+  IN_POOL = {
+    plugins: { active: ['c4s-plugin-frontend-mockups'], disabled: [], filtered: [], unknown: [] },
+    types: { active: [DESIGN_SYSTEM_TYPE, UI_VIEW_TYPE], inactive: [] },
+  };
+  OUT_OF_POOL = {
+    plugins: { active: [], disabled: [], filtered: [], unknown: [] },
+    types: { active: [], inactive: [] },
+  };
 });
 
 const typeEntries = (): string[] =>

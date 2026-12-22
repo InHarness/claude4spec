@@ -5,7 +5,7 @@ import { writingStyleOptionLabel } from '../../../shared/writing-styles.js';
 /**
  * 0.2.113 — the writing-styles module's element on the Project card. The choice
  * reaches the first turn of a NEW conversation; a running one keeps the style it
- * started with.
+ * started with. 2.2.26: the save also rebuilds the project context (server-side).
  */
 export const WRITING_STYLE_SETTINGS: SettingsContribution = {
   elements: [
@@ -21,7 +21,7 @@ export const WRITING_STYLE_SETTINGS: SettingsContribution = {
       label: 'Writing style',
       nullOption: '(none — default tone)',
       help: 'The convention every piece of specification content in this project follows.',
-      effectMessage: EFFECT.newThread,
+      effectMessage: EFFECT.writingStyle,
       useOptions: () =>
         useWritingStyles().data?.available.map((s) => ({
           value: s.slug,

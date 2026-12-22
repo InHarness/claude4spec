@@ -256,7 +256,8 @@ describe('M22 source project in a Codebase project (2.1.99)', () => {
       ['spec-reader'],
     );
     expect(two).toBe(expected.get('c4s-spec-reader/SKILL.md'));
-    // Without the subject `sources` the source is the current project itself (when it has `pages`).
+    // Without the subject `sources` the source is the current project itself — 2.2.26
+    // (M22 `1mr6c6fq`): the module is then mounted only with `pages`.
     expect(
       resolveSourceProject({
         current: { id: 'cur', name: 'Cur', capabilities: SPEC_CAPABILITIES },

@@ -227,7 +227,8 @@ import { v6MigrationInput } from './config-v6-input.js';
 import { specSkillsRouter } from '../routes/spec-skills.js';
 import { forkWritingStyle } from '../services/style-fork.js';
 import { checkWritingStyleAtStart } from '../services/writing-style-start.js';
-import { fanPluginSkills, loadOverlayLayer } from './project-skills.js';
+import { disabledStyleCarrier, fanPluginSkills, loadOverlayLayer } from './project-skills.js';
+import { DISABLED_PLUGINS_KEY } from '../core/plugin-host/disabled-plugins.js';
 import { chatRouter } from '../routes/chat.js';
 import { threadsRouter } from '../routes/threads.js';
 import { sectionsRouter } from '../routes/sections.js';
@@ -242,7 +243,7 @@ import { planCarrierContextType } from '../services/context-types/registry.js';
 import type { PluginRegistry, ProjectPluginHost, ProjectPluginOverlay } from '../core/plugin-host/types.js';
 import { SerializationEngine } from '../core/plugin-host/serialization-engine.js';
 import { pluginHostRouter } from '../core/plugin-host/cross-cutting.js';
-import { projectPluginsDir, type PluginImporter } from '../core/plugin-host/overlay-loader.js';
+import { projectPluginsDir, untrustedOverlayDeclaredNames, type PluginImporter } from '../core/plugin-host/overlay-loader.js';
 import { buildBasePluginPackages } from '../routes/plugins.js';
 import { logRefRegistrationWarnings, overlayRefWarnings } from '../core/plugin-host/ref-warnings.js';
 import { projectPluginsFrontendRouter } from '../routes/plugins-project.js';
@@ -875,10 +876,6 @@ async function buildInner(
   const overlay: ProjectPluginOverlay | undefined = overlayResult?.overlay;
   const overlayRecords: PluginLoadRecord[] = overlayLayer.records;
 
-  // M15 phase 2 / M37 (+ 2.1.9 M33 → M37): plugin skills — and the slugs of
-  // envelopes that did not load — into this project's SkillRegistry. Overlay
-  // skills only on the trusted path (see `fanPluginSkills`).
-  fanPluginSkills(skillRegistry, deps.pluginRegistry, overlayResult);
   // 2.1.122 (M37 `zscui1qz`, `fgehgc8h`): the `host` source and its entries are
   // brought by the modules of the processes the skills serve; M65 has no host
   // package any more (no `brief-implementation` skill), so the one entry is
@@ -906,22 +903,55 @@ async function buildInner(
   // the loop's `create-patch` exist only with the subject `patches` (which requires `pages`).
   const hasPatches = capabilities.has(PATCHES_SUBJECT);
   const contextTypes = contextTypesFor(capabilities);
+  // 2.2.26 (M13 `yhb005so` step 2, `m13pool0`, `m13actv0`): pool → offer →
+  // active per plugin. The host reads the project's plugin blacklist and the
+  // values of the keys the type's activation filter reads off the config
+  // itself, and empties the active types of a type without `entities`.
+  // The base package records are built once: the host reads the axis-B status
+  // of a blacklisted plugin name outside the pool off them (`m13actv0`), and
+  // `GET /_meta/plugins` reports the same list.
+  const basePackages = buildBasePluginPackages(deps.pluginRegistry, deps.pluginRecords);
   const pluginHost: ProjectPluginHost = deps.pluginRegistry.consolidate(
-    { entities: hasEntities ? bootConfig.entities : [] },
+    { ...bootConfig },
+    projectTypeResolved.entry,
     overlay,
+    // 2.2.26 (M13 `m13actv0`): the overlay's refused records name their
+    // packages by directory id only; the names their `package.json` declares
+    // (read as data, no code runs) let a blacklisted overlay plugin named
+    // before consent be reported `untrusted`.
+    {
+      base: basePackages,
+      overlay: overlayRecords,
+      overlayDeclaredNames: untrustedOverlayDeclaredNames(cwd, overlayRecords),
+    },
   );
   // 2.1.12 (M31 L10): the context's MCP servers live exactly as long as this
   // context instance — released by `dispose`, and by the partial-build cleanup
   // (reverse acquisition order) when the build fails after this point.
   cleanup.push(() => pluginHost.clearMcpFactories());
+  // M15 phase 2 / M37 (+ 2.1.9 M33 → M37): plugin skills — and the slugs of
+  // envelopes that did not load — into this project's SkillRegistry. Overlay
+  // skills only on the trusted path (see `fanPluginSkills`). 2.2.26 (M13
+  // `m13plset`, `f4sm0v9h`): after the host is consolidated, because the host
+  // decides which entries enter — skills of the active plugins only, writing
+  // styles of the offer — before anything reads the registry (the style check
+  // at start below).
+  fanPluginSkills(skillRegistry, deps.pluginRegistry, overlayResult, pluginHost);
   // 2.1.41 (M13) — the overlay's ref warnings (the base pool's were logged at
   // bootstrap), judged against base ∪ overlay.
   logRefRegistrationWarnings(overlayRefWarnings(pluginHost.listAvailable(), overlayRecords));
-  const hostState = pluginHost.partition();
+  // 2.2.26 (M13 `m13actv0`): a blacklisted plugin name outside the pool is
+  // logged with its axis-B status (`unknown` when the workspace does not know it).
+  const { plugins: pluginPart } = pluginHost.partition();
   console.log(
-    `[plugin-host] active: [${hostState.active.join(', ') || '∅'}]` +
-      (hostState.inactive.length ? `, inactive: [${hostState.inactive.join(', ')}]` : '') +
-      (hostState.unknown.length ? `, unknown: [${hostState.unknown.join(', ')}]` : ''),
+    `[plugin-host] active: [${pluginPart.active.join(', ') || '∅'}]` +
+      (pluginPart.disabled.length ? `, disabled: [${pluginPart.disabled.join(', ')}]` : '') +
+      (pluginPart.filtered.length
+        ? `, filtered: [${pluginPart.filtered.map((f) => `${f.name} (${f.reason})`).join(', ')}]`
+        : '') +
+      (pluginPart.unknown.length
+        ? `, unknown: [${pluginPart.unknown.map((u) => `${u.name} (${u.status})`).join(', ')}]`
+        : ''),
   );
   // 2.1.9 (M01 `7yzu5k8u`): an unresolvable writing style STOPS the start, and
   // the message tells the cause apart — a slug outside the selectable styles
@@ -931,10 +961,27 @@ async function buildInner(
   // 2.1.89 (M15 `ponc12lm`): without the module (no `pages`) the key is not the
   // project's — no style is in force, so the start check has nothing to refuse.
   const initialWritingStyle = mounted('M15') ? bootConfig.writingStyle : null;
-  const styleVerdict = checkWritingStyleAtStart(skillRegistry, initialWritingStyle);
+  let styleVerdict = checkWritingStyleAtStart(skillRegistry, initialWritingStyle);
+  // 2.2.26 (M13 `m13actv0`, M15 `m15edg001`): a selected style whose carrier the
+  // project lists in its plugin blacklist does not stop the start — the style left
+  // the catalogue with its plugin; the project starts with a warning and its
+  // turns get no `<binding_skill/>` (the resolver finds no such style). Any
+  // other unresolvable slug keeps the hard stop.
+  if (!styleVerdict.ok && initialWritingStyle !== null) {
+    const carrier = disabledStyleCarrier(initialWritingStyle, deps.pluginRegistry, overlayResult, pluginHost);
+    if (carrier !== null) {
+      styleVerdict = {
+        ok: true,
+        warning:
+          `config.json: writingStyle "${initialWritingStyle}" is contributed by plugin "${carrier}", ` +
+          `which ${DISABLED_PLUGINS_KEY} switches off in this project. The project starts without a writing style.`,
+      };
+    }
+  }
   if (!styleVerdict.ok) throw new Error(styleVerdict.message);
   // 2.1.9: a style of an attached project whose provider is unreachable starts
-  // with a warning and is treated as absent (no `<binding_skill/>`).
+  // with a warning and is treated as absent (no `<binding_skill/>`); 2.2.26: so
+  // does a style whose carrier is on the plugin blacklist.
   if (styleVerdict.warning) console.warn(`[skill] ${styleVerdict.warning}`);
   // 0.1.51: fail fast on a hand-edited language value outside SUPPORTED_LANGUAGES so
   // a bogus display name never reaches the system prompt. PATCH /config enforces
@@ -2062,7 +2109,6 @@ async function buildInner(
        * further down and before it, so the two never contend for the path.
        */
       projectionStatus,
-      knownEntityTypes: () => pluginHost.listAvailable().map((m) => m.type),
     }),
   );
 
@@ -2076,8 +2122,9 @@ async function buildInner(
       isTrusted: () => registry.getProjectTrust(workspace, projectId) === true,
       overlayRecords,
       base: { pluginRecords: deps.pluginRecords, ...deps.frontendBase },
-      // M13 `m13actv0`: one activation gate for the backend and the frontend.
-      isTypeActive: (type) => pluginHost.isActive(type),
+      // M13 `h1rio2i1` / `m13plset`: plugin activity is one gate for the backend
+      // and the frontend — the manifest announces only this project's active plugins.
+      activePlugins: () => new Set(pluginHost.listContributions('frontend').map((c) => c.plugin)),
     }),
   );
   router.use(
@@ -2086,7 +2133,7 @@ async function buildInner(
       registry,
       workspace,
       projectId,
-      basePackages: buildBasePluginPackages(deps.pluginRegistry, deps.pluginRecords),
+      basePackages,
       overlayRecords,
       localPluginsPresent,
       trust,
@@ -2602,14 +2649,16 @@ async function buildInner(
     // removed): `transagent-tools` needs no capability; it reads `pages` only for
     // its lists of patches and plans (`qq84x14h`).
     capabilities,
-    // 2.1.77 (M48 `7yqp77g8`, M57 `7ngvgv5z`): `<project type>` and `<project_type>`.
+    // 2.1.77 (M48 `7yqp77g8`, M57 `7ngvgv5z`): `<project type>` and, 2.2.26, the `<project>` body.
     projectType: projectTypeResolved.entry.slug,
     contextTypes,
     ws,
     cwd,
     roots: effectiveRoots,
-    // 2.1.169 (M48 `y4du1cvp`): the `sources` roots, as configured — `<project codeRoots>`.
+    // 2.1.169 (M48 `y4du1cvp`): the `sources` roots, as configured — 2.2.26: `<project_roots>`, no longer a `<project>` attribute.
     codeRoots: userRoots.filter((root) => root.kind === 'sources'),
+    // 2.2.26 (M02 `gkdiydfw`): the configured roots in configuration order — `<project_roots>`.
+    configRoots: userRoots,
     mode,
     db,
     workspaceName: workspace.name,

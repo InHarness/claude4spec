@@ -42,6 +42,9 @@ describe('M13/M33 — invalidation triggers rebuild the context at once', () => 
   let app: express.Express;
   let seq = 0;
   const OWN_RESOURCES = '@c4s-fixture/own-resources';
+  /** Two base plugins whose only contribution is one writing style each — the Specification's filter reads them. */
+  const STYLE_A = { plugin: '@c4s-fixture/style-a', slug: 'invalidation-style-a' };
+  const STYLE_B = { plugin: '@c4s-fixture/style-b', slug: 'invalidation-style-b' };
   const baseOnUnregister = vi.fn();
 
   beforeAll(async () => {
@@ -63,6 +66,16 @@ describe('M13/M33 — invalidation triggers rebuild the context at once', () => 
         commands: [{ name: 'own-resources-insert', trigger: 'own', label: 'Insert own', popoverKind: 'own' }],
       },
     } as PluginManifest);
+    for (const s of [STYLE_A, STYLE_B]) {
+      pluginRegistry.registerPlugin({
+        name: s.plugin,
+        version: '1.0.0',
+        hostApiVersion: '^2.0.0',
+        contributes: {
+          writingStyles: [{ slug: s.slug, title: s.slug, description: `${s.slug} style`, language: 'en', content: `# ${s.slug}` }],
+        },
+      } as PluginManifest);
+    }
     httpServer = http.createServer();
     gateway = new WsGateway(httpServer, () => true);
     watchRuntime = new FileWatchRuntime({ broadcaster: { broadcast: () => {} } });
@@ -133,57 +146,175 @@ describe('M13/M33 — invalidation triggers rebuild the context at once', () => 
     return active.includes('diagram') ? 'diagram' : active[active.length - 1]!;
   }
 
-  it('[ac:ac-aktywacja-bez-restartu-procesu-zmiana] [section:m13actv0] [section:mbladez6] PATCH /api/config { entities } rebuilds the ProjectContext with the new set of types at once — no request after the save, the same process', async () => {
+  /**
+   * 2.2.26 (M13 `m13actv0`): activation is per plugin — the plugin contributing
+   * the type to drop, and the active types it takes with it when disabled.
+   */
+  function pluginToDisable(active: string[]): { name: string; types: string[] } {
+    const type = typeToDrop(active);
+    const record = pluginRegistry.listPluginRecords().find((r) => r.contributedTypes.includes(type))!;
+    return { name: record.name, types: record.contributedTypes.filter((t) => active.includes(t)) };
+  }
+
+  it('[ac:ac-aktywacja-bez-restartu-procesu-zmiana] [ac:ac-zmiana-pol-per-projekt-rebuildujacych-ko] [section:m13actv0] [section:mbladez6] PATCH /api/config { disabledPlugins } rebuilds the ProjectContext with the new set of types at once — no request after the save, the same process', async () => {
     const project = setup();
     const base = `/api/projects/${project.id}`;
     const before = await cache!.get(project);
-    const active = before.pluginHost.partition().active;
+    const active = before.pluginHost.partition().types.active;
     expect(active.length).toBeGreaterThan(1);
     const dropped = typeToDrop(active);
+    const plugin = pluginToDisable(active);
     const states: ProjectBuildStateChange[] = [];
     cache!.onStateChange((change) => states.push(change));
 
-    const res = await request(app).patch(`${base}/config`).send({ entities: active.filter((t) => t !== dropped) });
+    const res = await request(app).patch(`${base}/config`).send({ disabledPlugins: [plugin.name] });
     expect(res.status).toBe(200);
     // The file is written: the activation is the config's.
-    expect(readConfig(project.cwd).entities).not.toContain(dropped);
+    expect(readConfig(project.cwd).disabledPlugins).toEqual([plugin.name]);
 
     // The rebuild started from the invalidation itself — no request was sent.
     const after = await rebuiltAfter(project, before);
     expect(states.map((s) => s.state)).toEqual(['queued', 'building', 'ready']);
     // `consolidate` + `mountBackend` with the new set: the type is inactive now.
     const partition = after.pluginHost.partition();
-    expect(partition.active).not.toContain(dropped);
-    expect(partition.inactive).toContain(dropped);
-    expect(partition.active).toEqual(active.filter((t) => t !== dropped));
+    expect(partition.types.active).not.toContain(dropped);
+    expect(partition.types.inactive).toContain(dropped);
+    expect(partition.plugins.disabled).toEqual([plugin.name]);
+    expect(partition.types.active).toEqual(active.filter((t) => !plugin.types.includes(t)));
+    // 2.2.26 (M13 `h1rio2i1`, `yhb005so`): the plugin partition is computed anew —
+    // the disabled plugin leaves the active plugins, every other active plugin stays.
+    const pluginsBefore = before.pluginHost.partition().plugins;
+    expect(pluginsBefore.active).toContain(plugin.name);
+    expect(pluginsBefore.disabled).toEqual([]);
+    expect(partition.plugins.active).not.toContain(plugin.name);
+    expect(partition.plugins.active).toEqual(pluginsBefore.active.filter((n) => n !== plugin.name));
+    // The disabled plugin contributes nothing in any slot of the new context.
+    expect(after.pluginHost.listContributions('commands').map((c) => c.plugin)).not.toContain(plugin.name);
+    expect(after.pluginHost.listContributions('entities').map((c) => c.plugin)).not.toContain(plugin.name);
+    // M13 `7usv5daw`: the backend is remounted for the active plugins only — the
+    // mounted modules are the old context's minus the disabled plugin's types,
+    // read from the module registry itself, not from `partition()`.
+    const mountedBefore = before.pluginHost.listEntities().map((m) => m.type);
+    expect(mountedBefore).toEqual(expect.arrayContaining(plugin.types));
+    expect(after.pluginHost.listEntities().map((m) => m.type)).toEqual(
+      mountedBefore.filter((t) => !plugin.types.includes(t)),
+    );
+    for (const t of plugin.types) expect(after.pluginHost.getEntity(t)).toBeNull();
+    // The MCP layer of the remount: the plugin servers are the old context's
+    // minus those of the disabled plugin's types (`${type}-tools`, registered only
+    // for a module with an `mcpServer` slot); every other plugin server is mounted again.
+    const serversBefore = [...before.pluginHost.pluginServerLayers!().keys()];
+    const droppedServers = serversBefore.filter((n) => plugin.types.some((t) => n === `${t}-tools`));
+    const serversAfter = [...after.pluginHost.pluginServerLayers!().keys()];
+    for (const n of droppedServers) expect(serversAfter).not.toContain(n);
+    expect([...serversAfter].sort()).toEqual(serversBefore.filter((n) => !droppedServers.includes(n)).sort());
+    // The old context keeps the set it was built on.
+    expect(before.pluginHost.partition().plugins.active).toEqual(pluginsBefore.active);
     // Served by the same process, through the same dispatch.
     const meta = await request(app).get(`${base}/_meta/entities`);
     expect(meta.status).toBe(200);
-    expect(meta.body.active).not.toContain(dropped);
-    expect(meta.body.inactive).toContain(dropped);
+    expect(meta.body.types.active).not.toContain(dropped);
+    expect(meta.body.types.inactive).toContain(dropped);
+    expect(meta.body.plugins.disabled).toEqual([plugin.name]);
+    expect(meta.body.plugins.active).not.toContain(plugin.name);
   }, 90_000);
 
-  it('[ac:ac-tura-w-locie-w-chwili-zmiany-config-e] [section:m13actv0] a turn in flight when config.entities changes ends on the context from before the change; that context is released once the turn ends', async () => {
+  it('[ac:ac-zmiana-writingstyle-na-styl-innego-pl] [section:h1rio2i1] [section:kkrparjf] PATCH /api/config { writingStyle } A→B rebuilds the context at once: the previous style\'s plugin is filtered, the new style\'s plugin active', async () => {
+    const project = setup();
+    const base = `/api/projects/${project.id}`;
+    const initial = await cache!.get(project);
+    const filteredNames = (ctx: ProjectContext) => ctx.pluginHost.partition().plugins.filtered.map((f) => f.name);
+    // No style selected: both style plugins are in the offer, rejected by the filter.
+    expect(filteredNames(initial)).toEqual(expect.arrayContaining([STYLE_A.plugin, STYLE_B.plugin]));
+
+    // Select A — the filter key invalidates the context; the rebuild activates A.
+    await request(app).patch(`${base}/config`).send({ writingStyle: STYLE_A.slug }).expect(200);
+    expect(readConfig(project.cwd).writingStyle).toBe(STYLE_A.slug);
+    const onA = await rebuiltAfter(project, initial);
+    expect(onA.pluginHost.partition().plugins.active).toContain(STYLE_A.plugin);
+    expect(filteredNames(onA)).toContain(STYLE_B.plugin);
+    expect(filteredNames(onA)).not.toContain(STYLE_A.plugin);
+
+    // A → B: from the rebuild on, A is filtered with the filter's reason and B active.
+    const states: ProjectBuildStateChange[] = [];
+    cache!.onStateChange((change) => states.push(change));
+    await request(app).patch(`${base}/config`).send({ writingStyle: STYLE_B.slug }).expect(200);
+    expect(readConfig(project.cwd).writingStyle).toBe(STYLE_B.slug);
+    const onB = await rebuiltAfter(project, onA);
+    expect(states.map((s) => s.state)).toEqual(['queued', 'building', 'ready']);
+    const partition = onB.pluginHost.partition();
+    expect(partition.plugins.active).toContain(STYLE_B.plugin);
+    expect(partition.plugins.active).not.toContain(STYLE_A.plugin);
+    expect(partition.plugins.filtered).toContainEqual({ name: STYLE_A.plugin, reason: 'Writing style not selected' });
+    expect(partition.plugins.filtered.map((f) => f.name)).not.toContain(STYLE_B.plugin);
+    const styleOwners = onB.pluginHost.listContributions('writingStyles').map((c) => c.plugin);
+    expect(styleOwners).toContain(STYLE_B.plugin);
+    expect(styleOwners).not.toContain(STYLE_A.plugin);
+    // The context from before the change keeps the set it was built on.
+    expect(onA.pluginHost.partition().plugins.active).toContain(STYLE_A.plugin);
+    // Served by the same process, through the same dispatch.
+    const meta = await request(app).get(`${base}/_meta/entities`);
+    expect(meta.status).toBe(200);
+    expect(meta.body.plugins.active).toContain(STYLE_B.plugin);
+    expect(meta.body.plugins.active).not.toContain(STYLE_A.plugin);
+  }, 90_000);
+
+  it('[ac:ac-tura-w-locie-w-chwili-zmiany-config-e] [section:m13actv0] [section:h1rio2i1] [section:x09lvb44] [section:xocjjal4] a turn in flight when config.disabledPlugins changes ends on the context from before the change — its host, partition and contributions — while the next turn gets the rebuilt context; the old context is released once the turn ends', async () => {
     const project = setup();
     const before = await cache!.get(project);
-    const active = before.pluginHost.partition().active;
+    const active = before.pluginHost.partition().types.active;
     const dropped = typeToDrop(active);
+    const plugin = pluginToDisable(active);
     const dispose = vi.spyOn(before, 'dispose');
     // A turn in flight holds the context it captured (the turn registry is the
-    // one `hasInFlightTurn` reads).
+    // one `hasInFlightTurn` reads) — and, through it, the host the turn reads.
     before.activeAdapters.set('turn-in-flight', {} as ActiveAdapter);
+    expect(before.hasInFlightTurn()).toBe(true);
+    const turnHost = before.pluginHost;
+    const partitionBefore = turnHost.partition();
+    expect(partitionBefore.plugins.active).toContain(plugin.name);
+    const owners = (slot: 'commands' | 'entities') => turnHost.listContributions(slot).map((c) => c.plugin);
+    const entityOwnersBefore = owners('entities');
+    const commandOwnersBefore = owners('commands');
+    expect(entityOwnersBefore).toContain(plugin.name);
+    const mountedBefore = turnHost.listEntities().map((m) => m.type);
 
     await request(app)
       .patch(`/api/projects/${project.id}/config`)
-      .send({ entities: active.filter((t) => t !== dropped) })
+      .send({ disabledPlugins: [plugin.name] })
       .expect(200);
     const after = await rebuiltAfter(project, before);
 
     // The new context has the new set; the turn's context still has the old one
     // and is not released under the turn.
-    expect(after.pluginHost.partition().active).not.toContain(dropped);
-    expect(before.pluginHost.partition().active).toContain(dropped);
-    expect(before.pluginHost.partition().active).toEqual(active);
+    expect(after.pluginHost.partition().types.active).not.toContain(dropped);
+    expect(before.pluginHost.partition().types.active).toContain(dropped);
+    expect(before.pluginHost.partition().types.active).toEqual(active);
+    expect(dispose).not.toHaveBeenCalled();
+    // The turn keeps its host: the same object, the partition it was built on
+    // (the disabled plugin still active there, nothing disabled), the same
+    // contributions and the same mounted modules.
+    expect(before.pluginHost).toBe(turnHost);
+    expect(after.pluginHost).not.toBe(turnHost);
+    expect(turnHost.partition()).toEqual(partitionBefore);
+    expect(turnHost.partition().plugins.disabled).toEqual([]);
+    expect(owners('entities')).toEqual(entityOwnersBefore);
+    expect(owners('commands')).toEqual(commandOwnersBefore);
+    expect(turnHost.listEntities().map((m) => m.type)).toEqual(mountedBefore);
+    for (const t of plugin.types) expect(turnHost.getEntity(t)).not.toBeNull();
+    // The rebuilt context has the new partition and no contribution of the plugin.
+    expect(after.pluginHost.partition().plugins.disabled).toEqual([plugin.name]);
+    expect(after.pluginHost.partition().plugins.active).not.toContain(plugin.name);
+    expect(after.pluginHost.listContributions('entities').map((c) => c.plugin)).not.toContain(plugin.name);
+    for (const t of plugin.types) expect(after.pluginHost.getEntity(t)).toBeNull();
+
+    // The next turn, started while the old one is still in flight, gets the
+    // rebuilt context — through the cache and through the dispatch.
+    expect(await cache!.get(project)).toBe(after);
+    const meta = await request(app).get(`/api/projects/${project.id}/_meta/entities`);
+    expect(meta.status).toBe(200);
+    expect(meta.body.plugins.disabled).toEqual([plugin.name]);
+    expect(meta.body.types.active).not.toContain(dropped);
     expect(dispose).not.toHaveBeenCalled();
 
     // The turn ends (its `finally` → `onTurnFinished`): the old context goes.
@@ -193,15 +324,73 @@ describe('M13/M33 — invalidation triggers rebuild the context at once', () => 
     expect(cache!.getLive(project.id)).toBe(after);
   }, 90_000);
 
+  it('[ac:ac-tura-w-locie-w-chwili-zmiany-klucza-c] [section:x09lvb44] [section:fx7bhlre] [section:0ws3sjd4] [section:d4zumign] a turn in flight when the type-filter key writingStyle changes (Specification) ends on the context from before the change — the old active plugins — while the next turn gets the rebuilt context; the old context is released once the turn ends', async () => {
+    const project = setup();
+    const base = `/api/projects/${project.id}`;
+    const initial = await cache!.get(project);
+    // Select style A first: the context the turn will hold has A active, B filtered.
+    await request(app).patch(`${base}/config`).send({ writingStyle: STYLE_A.slug }).expect(200);
+    const onA = await rebuiltAfter(project, initial);
+    const dispose = vi.spyOn(onA, 'dispose');
+    // A turn in flight holds the context it captured — and, through it, the host.
+    onA.activeAdapters.set('turn-in-flight', {} as ActiveAdapter);
+    expect(onA.hasInFlightTurn()).toBe(true);
+    const turnHost = onA.pluginHost;
+    const partitionBefore = turnHost.partition();
+    expect(partitionBefore.plugins.active).toContain(STYLE_A.plugin);
+    expect(partitionBefore.plugins.filtered.map((f) => f.name)).toContain(STYLE_B.plugin);
+    const styleOwners = (ctx: ProjectContext) =>
+      ctx.pluginHost.listContributions('writingStyles').map((c) => c.plugin);
+    const styleOwnersBefore = styleOwners(onA);
+    expect(styleOwnersBefore).toContain(STYLE_A.plugin);
+    expect(styleOwnersBefore).not.toContain(STYLE_B.plugin);
+
+    // The filter key changes during the turn: A → B.
+    await request(app).patch(`${base}/config`).send({ writingStyle: STYLE_B.slug }).expect(200);
+    expect(readConfig(project.cwd).writingStyle).toBe(STYLE_B.slug);
+    const onB = await rebuiltAfter(project, onA);
+
+    // The turn ends on the pre-change context: same host, same partition (A
+    // active, B filtered), same writing-style contributions; it is not released.
+    expect(dispose).not.toHaveBeenCalled();
+    expect(onA.pluginHost).toBe(turnHost);
+    expect(onB.pluginHost).not.toBe(turnHost);
+    expect(turnHost.partition()).toEqual(partitionBefore);
+    expect(turnHost.partition().plugins.active).toContain(STYLE_A.plugin);
+    expect(turnHost.partition().plugins.active).not.toContain(STYLE_B.plugin);
+    expect(styleOwners(onA)).toEqual(styleOwnersBefore);
+    // The rebuilt context runs activation on the new value.
+    const partition = onB.pluginHost.partition();
+    expect(partition.plugins.active).toContain(STYLE_B.plugin);
+    expect(partition.plugins.filtered).toContainEqual({ name: STYLE_A.plugin, reason: 'Writing style not selected' });
+    expect(styleOwners(onB)).toContain(STYLE_B.plugin);
+    expect(styleOwners(onB)).not.toContain(STYLE_A.plugin);
+
+    // The next turn, started while the old one is still in flight, gets the
+    // rebuilt context — through the cache and through the dispatch.
+    expect(await cache!.get(project)).toBe(onB);
+    const meta = await request(app).get(`${base}/_meta/entities`);
+    expect(meta.status).toBe(200);
+    expect(meta.body.plugins.active).toContain(STYLE_B.plugin);
+    expect(meta.body.plugins.active).not.toContain(STYLE_A.plugin);
+    expect(dispose).not.toHaveBeenCalled();
+
+    // The turn ends (its `finally` → `onTurnFinished`): the old context goes.
+    onA.activeAdapters.delete('turn-in-flight');
+    cache!.reapIdle();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(cache!.getLive(project.id)).toBe(onB);
+  }, 90_000);
+
   it('[section:m13plenv] the dispose of a ProjectContext (its invalidation and release) does not call a base plugin\'s onUnregister — the host releases the context, the pool keeps the plugin', async () => {
     const project = setup();
     const before = await cache!.get(project);
-    const active = before.pluginHost.partition().active;
+    const active = before.pluginHost.partition().types.active;
     const dispose = vi.spyOn(before, 'dispose');
 
     await request(app)
       .patch(`/api/projects/${project.id}/config`)
-      .send({ entities: active.filter((t) => t !== typeToDrop(active)) })
+      .send({ disabledPlugins: [pluginToDisable(active).name] })
       .expect(200);
     const after = await rebuiltAfter(project, before);
     await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(1));
@@ -209,14 +398,16 @@ describe('M13/M33 — invalidation triggers rebuild the context at once', () => 
 
     expect(baseOnUnregister).not.toHaveBeenCalled();
     expect(pluginRegistry.listPluginRecords().map((r) => r.name)).toContain(OWN_RESOURCES);
-    expect(after.pluginHost.listCommands().map((c) => c.name)).toContain('own-resources-insert');
+    expect(after.pluginHost.listContributions('commands').map((c) => c.contribution.name)).toContain(
+      'own-resources-insert',
+    );
   }, 90_000);
 
   it('[ac:ac-user-edytuje-config-json-przy-uruchomi] a hand edit of config.json while the server runs does not rebuild the ProjectContext', async () => {
     const project = setup();
     const ctx = await cache!.get(project);
     await ctx.bootSettled;
-    const active = ctx.pluginHost.partition().active;
+    const active = ctx.pluginHost.partition().types.active;
     const dropped = typeToDrop(active);
     const states: ProjectBuildStateChange[] = [];
     cache!.onStateChange((change) => states.push(change));
@@ -227,7 +418,7 @@ describe('M13/M33 — invalidation triggers rebuild the context at once', () => 
     // The hand edit: the same field the settings save writes, outside the app.
     const file = configPath(project.cwd);
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
-    raw.entities = active.filter((t) => t !== dropped);
+    raw.disabledPlugins = [pluginToDisable(active).name];
     fs.writeFileSync(file, JSON.stringify(raw, null, 2));
     // Then a watched change, written AFTER the edit: once the watcher has
     // delivered it, it has had every chance to deliver the config edit too.
@@ -245,9 +436,9 @@ describe('M13/M33 — invalidation triggers rebuild the context at once', () => 
     // No invalidation, no rebuild: the same context, with the set it was built on.
     expect(states).toEqual([]);
     expect(cache!.getLive(project.id)).toBe(ctx);
-    expect(ctx.pluginHost.partition().active).toEqual(active);
+    expect(ctx.pluginHost.partition().types.active).toEqual(active);
     const meta = await request(app).get(`/api/projects/${project.id}/_meta/entities`);
-    expect(meta.body.active).toContain(dropped);
+    expect(meta.body.types.active).toContain(dropped);
     expect(broadcast).not.toHaveBeenCalledWith(project.id, expect.objectContaining({ kind: 'project:disposed' }));
   }, 90_000);
 
@@ -289,6 +480,8 @@ describe('M13/M33 — invalidation triggers rebuild the context at once', () => 
     await request(app).post(`${base}/trust-plugins`).send({ trust: false }).expect(200);
     const revoked = await rebuiltAfter(project, trusted);
     expect(overlayRecord(revoked)).toMatchObject({ code: 'PLUGIN_PROJECT_UNTRUSTED' });
-    expect(revoked.pluginHost.listCommands().map((c) => c.name)).not.toContain('local-insert');
+    expect(revoked.pluginHost.listContributions('commands').map((c) => c.contribution.name)).not.toContain(
+      'local-insert',
+    );
   }, 90_000);
 });

@@ -70,14 +70,24 @@ export interface ScopedPluginSkill {
   skill: PluginSkillContribution;
   /** The `ContextType` set of the plugin's declared Host API version. */
   declaredContextTypes: readonly string[];
+  /**
+   * 2.2.26 (M13 `m13plset`) — the owner of the entry, carried from admission
+   * like the declared set: `manifest.name` of the plugin and the pool layer it
+   * came from. The fan-out reads the plugin's activity by this pair, never by
+   * matching the entry against the manifest's raw objects, so no copy of the
+   * entry can drop it.
+   */
+  plugin: string;
+  layer: 'base' | 'overlay';
 }
 
-/** Pair every admitted entry of one manifest with that manifest's declared set. */
+/** Pair every admitted entry of one manifest with that manifest's declared set and owner. */
 export function scopeSkills(
   skills: readonly PluginSkillContribution[],
   declaredContextTypes: readonly string[],
+  owner: { plugin: string; layer: 'base' | 'overlay' },
 ): ScopedPluginSkill[] {
-  return skills.map((skill) => ({ skill, declaredContextTypes }));
+  return skills.map((skill) => ({ skill, declaredContextTypes, plugin: owner.plugin, layer: owner.layer }));
 }
 
 /**

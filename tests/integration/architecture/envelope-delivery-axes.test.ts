@@ -9,11 +9,10 @@
  * a fixed, single-target ref — so the target must exist from the first
  * registration, and unregistering the envelope takes both types down at once.
  *
- * **Axis B, activation — per PROJECT, per TYPE.** The `config.entities`
- * whitelist still operates on a single type. Deactivating `ui-view` must NOT
- * deactivate `design-system`, and vice versa, despite the shared envelope. This
- * is the assertion that would catch someone "simplifying" activation to work on
- * the envelope, which is the natural mistake once the two ship together.
+ * **Axis B, activation — per PROJECT, per PLUGIN.** 2.2.26 (M13 `m13plset`):
+ * the plugin is the unit of activation, so `disabledPlugins` naming the envelope
+ * takes BOTH its types out of the project at once, and no config key can
+ * deactivate one of them alone. The envelope is never active partially.
  *
  * Driven through the real loader against the real `plugins/` tree — a fixture
  * envelope would prove the machinery and not the wiring, and the wiring is what
@@ -27,6 +26,7 @@ import path from 'node:path';
 import { SkillRegistry, SkillResolver, findSkillsRoots } from '../../../src/server/services/skill-registry.js';
 import { loadBuiltinEnvelopes } from '../../../src/server/core/plugin-host/loader.js';
 import { PluginRegistryImpl } from '../../../src/server/core/plugin-host/registry.js';
+import { SPEC_PROJECT_TYPE } from '../../../src/server/project-types/entries.js';
 
 const ENVELOPE = 'c4s-plugin-frontend-mockups';
 const PAIR = ['design-system', 'ui-view'];
@@ -87,33 +87,31 @@ describe('axis A — registration is per envelope', () => {
   });
 });
 
-describe('axis B — activation is per project, per type', () => {
+describe('axis B — activation is per project, per plugin', () => {
   let registry: PluginRegistryImpl;
   beforeAll(async () => {
     registry = await loadedRegistry();
   });
 
-  it.each([
-    ['design-system', 'ui-view'],
-    ['ui-view', 'design-system'],
-  ])('whitelisting %s leaves %s available but inactive', (kept, dropped) => {
-    const host = registry.consolidate({ entities: [kept] });
+  it('[section:m13plset] disabling the envelope leaves both its types available but inactive — together', () => {
+    const host = registry.consolidate({ disabledPlugins: [ENVELOPE] }, SPEC_PROJECT_TYPE);
 
     // Both are in the POOL — the envelope contributed them regardless.
     const available = host.listAvailable().map((m) => m.type);
-    expect(available).toContain(kept);
-    expect(available).toContain(dropped);
+    for (const type of PAIR) expect(available).toContain(type);
 
-    // Only one is ACTIVE. This is the assertion the brief asks for by name.
-    const active = host.listEntities().map((m) => m.type);
-    expect(active).toEqual([kept]);
-    expect(host.isActive(kept)).toBe(true);
-    expect(host.isActive(dropped)).toBe(false);
+    // Neither is ACTIVE: the envelope is the unit, never active partially.
+    for (const type of PAIR) expect(host.isActive(type)).toBe(false);
+    expect(host.partition().plugins.disabled).toEqual([ENVELOPE]);
+    // The other envelopes are untouched.
+    expect(host.isActive('endpoint')).toBe(true);
   });
 
-  it('an undefined whitelist activates both, as it does every other type', () => {
-    const active = registry.consolidate(null).listEntities().map((m) => m.type);
+  it('[ac:ac-projekt-bez-klucza-disabledplugins-ma] without disabledPlugins the envelope is active with both its types, as every other plugin the type filter passes', () => {
+    const host = registry.consolidate({}, SPEC_PROJECT_TYPE);
+    const active = host.listEntities().map((m) => m.type);
     for (const type of PAIR) expect(active).toContain(type);
+    expect(host.partition().plugins.active).toContain(ENVELOPE);
   });
 });
 
@@ -331,8 +329,10 @@ describe('the coupling-class envelope — a style that mandates its own type', (
    * regardless — the host generates its whole write path.
    */
   it('is an ordinary active type, with no backend slot of its own', () => {
-    const module = registry.consolidate(null).getEntity(TYPE);
-    expect(module, `${TYPE} is not active`).toBeDefined();
+    // The envelope contributes a writing style, so the Specification's activation
+    // filter passes it only in a project that selected that style.
+    const module = registry.consolidate({ writingStyle: 'layered-vertical-slices' }, SPEC_PROJECT_TYPE).getEntity(TYPE);
+    expect(module, `${TYPE} is not active`).not.toBeNull();
     expect(module!.pathPrefix).toBe('/module-dependencies');
   });
 

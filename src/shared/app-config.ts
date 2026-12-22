@@ -1,5 +1,6 @@
 import type { ElementsMenuEntry } from './elements-menu.js';
 import type { Root } from './types.js';
+import { DISABLED_PLUGINS_KEY, type DisabledPluginsResponse } from '../server/core/plugin-host/disabled-plugins.js';
 
 /**
  * 2.1.90 (M26 `ournm78e`, dto `app-config-response`): the body of `GET /api/config`
@@ -12,8 +13,14 @@ import type { Root } from './types.js';
  * optional, because the read leaves out a key of a capability the project lacks —
  * `roots`, `writingStyle` and `language` need `pages`, so a `codebase` project
  * gets none of them.
+ *
+ * 2.2.26 (M13 `o4ju2d7m`, `no8witqs`): the plugin blacklist is the plugin host's
+ * slice ({@link DisabledPluginsResponse}): plugin package names switched off in
+ * this project, as saved (names outside the effective pool included); absent in
+ * the file = `[]`. Required: its declarant requires no subject, so it is in
+ * every project type.
  */
-export interface AppConfigResponse {
+export interface AppConfigResponse extends DisabledPluginsResponse {
   /** Display name of the project; default `path.basename(cwd)`. */
   name: string;
   /** One-line "elevator pitch" (0–200); `null` = none. */
@@ -28,8 +35,8 @@ export interface AppConfigResponse {
   writingStyleUnavailable?: { reason: string } | null;
   /** Spec-authoring language (display name) or `null`. Present only with `pages`. */
   language?: string | null;
-  /** Whitelist of active entity plugins; absent = all registered active. */
-  entities?: string[];
+  // 2.2.26 (M13 `o4ju2d7m`): no `entities` — the type whitelist left the file;
+  // plugin activation is the plugin host's own key (M13 `m13actv0`), inherited above.
   /** ELEMENTS menu layout; absent = flat list in `sidebarTab.order`. */
   elementsMenu?: ElementsMenuEntry[];
   agent?: {
@@ -70,7 +77,7 @@ export interface AppConfigAccessEntry {
 export type AppConfigAccess = Record<string, AppConfigAccessEntry>;
 
 /** The fields of `AppConfigResponse` present in every project type. */
-export const APP_CONFIG_RESPONSE_REQUIRED = ['name', 'configHash', 'access', 'onboarding', '$schemaVersion'] as const satisfies readonly (keyof AppConfigResponse)[];
+export const APP_CONFIG_RESPONSE_REQUIRED = ['name', 'configHash', DISABLED_PLUGINS_KEY, 'access', 'onboarding', '$schemaVersion'] as const satisfies readonly (keyof AppConfigResponse)[];
 
 /** Every field `AppConfigResponse` names — required or capability-dependent. */
 export const APP_CONFIG_RESPONSE_FIELDS = [
@@ -81,7 +88,7 @@ export const APP_CONFIG_RESPONSE_FIELDS = [
   'writingStyle',
   'writingStyleUnavailable',
   'language',
-  'entities',
+  DISABLED_PLUGINS_KEY,
   'elementsMenu',
   'agent',
   'access',

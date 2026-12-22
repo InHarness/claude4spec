@@ -7,9 +7,17 @@ import request from 'supertest';
 import { configPath } from '../config.js';
 import { configRouter } from '../routes/config.js';
 import type { SkillRegistry } from '../services/skill-registry.js';
-import { FieldRegistrationError, FieldRegistry, checkFieldType, type FieldDeclaration } from './field-registry.js';
+import {
+  FieldRegistrationError,
+  FieldRegistry,
+  checkFieldType,
+  effectClasses,
+  hasEffect,
+  type FieldDeclaration,
+} from './field-registry.js';
 import { STATIC_FIELD_REGISTRY, buildFieldRegistry } from './registry.js';
 import { hostCapabilityRegistry } from '../project-types/capabilities.js';
+import { DISABLED_PLUGINS_KEY } from '../core/plugin-host/disabled-plugins.js';
 
 const field = (key: string, owner: string): FieldDeclaration => ({
   key,
@@ -47,7 +55,7 @@ describe('field registry — one declarant per key (0.2.113)', () => {
   });
 
   it('[section:vm9rajvn] the registry is the sum of the modules\' field tables only — no plugin-contributed field, no reserved plugins.<package> namespace', () => {
-    const registry = buildFieldRegistry({ knownEntityTypes: () => ['endpoint'] });
+    const registry = buildFieldRegistry();
     const keys = registry.list().map((d) => d.key);
     expect(keys.length).toBeGreaterThan(0);
     expect(keys.filter((k) => k === 'plugins' || k.startsWith('plugins.'))).toEqual([]);
@@ -61,7 +69,7 @@ describe('field registry — one declarant per key (0.2.113)', () => {
 
   it('[section:alfjoj17] the registry is assembled from the declarations on every call — no shared instance, and nothing taken from the plugin pool', () => {
     const a = buildFieldRegistry();
-    const b = buildFieldRegistry({ knownEntityTypes: () => ['endpoint'] });
+    const b = buildFieldRegistry();
     expect(a).not.toBe(b);
     expect(a).not.toBe(STATIC_FIELD_REGISTRY);
     expect(a.list().map((d) => d.key)).toEqual(b.list().map((d) => d.key));
@@ -71,8 +79,9 @@ describe('field registry — one declarant per key (0.2.113)', () => {
 
   it('derives the rebuild and resume-lock sets from the declarations', () => {
     // 2.1.8: the artifact `*Dir` keys are gone — system roots are code-registered.
+    // 2.2.26 (M15 `u8umzmas`): `writingStyle` carries `context-rebuild` among its classes.
     expect(new Set(STATIC_FIELD_REGISTRY.contextRebuildKeys())).toEqual(
-      new Set(['roots', 'entities']),
+      new Set(['roots', DISABLED_PLUGINS_KEY, 'writingStyle']),
     );
     expect(new Set(STATIC_FIELD_REGISTRY.resumeLockedKeys())).toEqual(
       new Set(['agent.allowedPaths', 'agent.disallowedPaths', 'agent.disableDirectFilesystemAccess']),
@@ -80,6 +89,39 @@ describe('field registry — one declarant per key (0.2.113)', () => {
     for (const k of ['plansDir', 'briefsDir', 'patchesDir', 'entitiesDir', 'releasesDir']) {
       expect(STATIC_FIELD_REGISTRY.get(k)).toBeUndefined();
     }
+  });
+
+  it('[section:kkrparjf] a field may carry several effect classes — normalised to a list, rebuild set by membership', () => {
+    const multi: FieldDeclaration = { ...field('multi', 'test'), effect: ['context-rebuild', 'new-thread'] };
+    const single = field('single', 'test');
+    const registry = new FieldRegistry().register(multi, single);
+    expect(effectClasses(multi)).toEqual(['context-rebuild', 'new-thread']);
+    expect(effectClasses(single)).toEqual(['per-operation']);
+    expect(hasEffect(multi, 'new-thread')).toBe(true);
+    expect(hasEffect(multi, 'per-turn')).toBe(false);
+    expect(hasEffect(single, 'context-rebuild')).toBe(false);
+    expect(registry.contextRebuildKeys()).toEqual(['multi']);
+    // Active filtering keeps the classes untouched.
+    expect(registry.active(new Set()).get('multi')?.effect).toEqual(['context-rebuild', 'new-thread']);
+  });
+
+  it('[section:u8umzmas] writingStyle is context-rebuild + new-thread; shape unchanged, no resume lock', () => {
+    const d = STATIC_FIELD_REGISTRY.get('writingStyle')!;
+    expect(new Set(effectClasses(d))).toEqual(new Set(['context-rebuild', 'new-thread']));
+    expect([d.type, d.default, d.resumeLock, d.apiWritable]).toEqual(['string|null', null, false, true]);
+    expect(STATIC_FIELD_REGISTRY.resumeLockedKeys()).not.toContain('writingStyle');
+  });
+
+  it('[section:o4ju2d7m] the plugin blacklist replaces entities: string[], default [], context-rebuild, no resume lock, API-writable, no subject requirement; elementsMenu stays', () => {
+    expect(STATIC_FIELD_REGISTRY.get('entities')).toBeUndefined();
+    const d = STATIC_FIELD_REGISTRY.get(DISABLED_PLUGINS_KEY)!;
+    expect(d.owner).toBe('entity-framework');
+    expect([d.type, d.default, d.resumeLock, d.apiWritable]).toEqual(['string[]', [], false, true]);
+    expect(effectClasses(d)).toEqual(['context-rebuild']);
+    expect(d.requires ?? []).toEqual([]);
+    // Active in a project with no capability at all — every project type has it.
+    expect(STATIC_FIELD_REGISTRY.active(new Set()).get(DISABLED_PLUGINS_KEY)).toBeDefined();
+    expect(STATIC_FIELD_REGISTRY.get('elementsMenu')?.requires).toEqual(['entities']);
   });
 
   it('consistency.* is declared but not writable through the API', () => {
@@ -182,15 +224,84 @@ describe('PATCH /config on the field registry (0.2.113)', () => {
     expect(onDisk()).not.toHaveProperty('briefsDir');
   });
 
-  it('an unknown entity slug is saved with a warning', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const res = await request(app({ knownEntityTypes: () => ['endpoint'] }))
+  it('[section:o4ju2d7m] the plugin blacklist: any package name is saved (no pool check at save), [] is a value, a non-list is refused on the key', async () => {
+    const res = await request(app())
       .patch('/config')
-      .send({ entities: ['endpoint', 'nope'] });
+      .send({ [DISABLED_PLUGINS_KEY]: ['@c4s/plugin-api-contracts', 'not-installed-anywhere'] });
     expect(res.status).toBe(200);
-    expect(res.body.entities).toEqual(['endpoint', 'nope']);
-    expect(res.body.warnings?.[0]).toMatch(/"nope"/);
-    expect(warn.mock.calls.flat().join('\n')).toMatch(/unknown type/);
+    expect(onDisk()[DISABLED_PLUGINS_KEY]).toEqual(['@c4s/plugin-api-contracts', 'not-installed-anywhere']);
+
+    await request(app()).patch('/config').send({ [DISABLED_PLUGINS_KEY]: [] }).expect(200);
+    expect(onDisk()[DISABLED_PLUGINS_KEY]).toEqual([]);
+
+    const bad = await request(app()).patch('/config').send({ [DISABLED_PLUGINS_KEY]: 'x' });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.details.field).toBe(DISABLED_PLUGINS_KEY);
+    expect(onDisk()[DISABLED_PLUGINS_KEY]).toEqual([]);
+  });
+
+  it('the removed `entities` key sent to PATCH is dropped silently — nothing written, no rebuild', async () => {
+    const onContextConfigChanged = vi.fn();
+    const res = await request(app({ onContextConfigChanged })).patch('/config').send({ entities: ['endpoint'] });
+    expect(res.status).toBe(200);
+    expect(onDisk()).not.toHaveProperty('entities');
+    expect(onContextConfigChanged).not.toHaveBeenCalled();
+  });
+
+  it('[ac:ac-zmiana-pol-per-projekt-rebuildujacych-ko] a PATCH of the plugin blacklist invalidates the built context (full rebuild, no restart, activation-only — no page reload)', async () => {
+    const onContextConfigChanged = vi.fn();
+    await request(app({ onContextConfigChanged })).patch('/config').send({ [DISABLED_PLUGINS_KEY]: ['@c4s/plugin-x'] }).expect(200);
+    expect(onContextConfigChanged).toHaveBeenCalledTimes(1);
+    expect(onContextConfigChanged).toHaveBeenCalledWith({ reason: 'activation-changed' });
+    await request(app({ onContextConfigChanged })).patch('/config').send({ [DISABLED_PLUGINS_KEY]: [] }).expect(200);
+    expect(onContextConfigChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('[ac:ac-zmiana-pol-per-projekt-rebuildujacych-ko] a PATCH of roots invalidates the built context (full rebuild, no restart)', async () => {
+    const onContextConfigChanged = vi.fn();
+    await request(app({ onContextConfigChanged }))
+      .patch('/config')
+      .send({
+        roots: [
+          { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true },
+          { id: 'adr', name: 'ADRs', dir: 'docs/adr', kind: 'pages', builtin: false },
+        ],
+      })
+      .expect(200);
+    expect(onContextConfigChanged).toHaveBeenCalledTimes(1);
+    expect(onContextConfigChanged).toHaveBeenCalledWith(undefined);
+  });
+
+  it('[ac:ac-zapis-writingstyle-przez-patch-api-co] [ac:ac-zmiana-pol-per-projekt-rebuildujacych-ko] a PATCH of writingStyle invalidates the built context (full rebuild, no restart)', async () => {
+    const onContextConfigChanged = vi.fn();
+    const skillRegistry = {
+      isSelectable: (slug: string) => slug === 'concise',
+      unselectableReason: () => 'is not a selectable writing style',
+      listSelectable: () => [],
+    } as unknown as SkillRegistry;
+    const res = await request(app({ onContextConfigChanged, skillRegistry })).patch('/config').send({ writingStyle: 'concise' });
+    expect(res.status).toBe(200);
+    expect(onDisk().writingStyle).toBe('concise');
+    expect(onContextConfigChanged).toHaveBeenCalledTimes(1);
+    // Not the activation-only reason: the ordinary rebuild contract.
+    expect(onContextConfigChanged).toHaveBeenCalledWith(undefined);
+
+    // Back to `null` (a value of its own, not a removal) rebuilds too.
+    await request(app({ onContextConfigChanged, skillRegistry })).patch('/config').send({ writingStyle: null }).expect(200);
+    expect(onDisk().writingStyle).toBeNull();
+    expect(onContextConfigChanged).toHaveBeenCalledTimes(2);
+
+    // A rejected slug writes nothing and rebuilds nothing.
+    const bad = await request(app({ onContextConfigChanged, skillRegistry })).patch('/config').send({ writingStyle: 'nope' });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.details.field).toBe('writingStyle');
+    expect(onContextConfigChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('a PATCH of only non-rebuilding fields does not invalidate the context', async () => {
+    const onContextConfigChanged = vi.fn();
+    await request(app({ onContextConfigChanged })).patch('/config').send({ name: 'Renamed' }).expect(200);
+    expect(onContextConfigChanged).not.toHaveBeenCalled();
   });
 
   it('[section:vm9rajvn] a `plugins` body is an unknown key now — dropped silently (even in a wrong shape), nothing written under plugins', async () => {

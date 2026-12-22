@@ -21,6 +21,8 @@ import { loadWorkspacePlugins } from '../core/plugin-host/loader.js';
 import { PluginRegistryImpl } from '../core/plugin-host/registry.js';
 import { fanPluginSkills, loadOverlayLayer } from '../workspace/project-skills.js';
 import { configRouter } from '../routes/config.js';
+import { SPEC_PROJECT_TYPE } from '../project-types/entries.js';
+import { pluginBlacklistEntry } from '../core/plugin-host/disabled-plugins.js';
 import type {
   PluginManifest,
   PluginSkillContribution,
@@ -363,7 +365,10 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
 
     // The start path throws the verdict's message — the project build stops.
     const build = fs.readFileSync(path.join(import.meta.dirname, '../workspace/project-context.ts'), 'utf8');
-    expect(build).toMatch(/checkWritingStyleAtStart\(skillRegistry, initialWritingStyle\);\s*if \(!styleVerdict\.ok\) throw new Error\(styleVerdict\.message\);/);
+    // 2.2.26 (M13 `m13actv0`, M15 `m15edg001`): between the check and the throw
+    // sits only the disabled-carrier exception (start with a warning); any other
+    // unresolvable slug still throws.
+    expect(build).toMatch(/checkWritingStyleAtStart\(skillRegistry, initialWritingStyle\);[\s\S]{0,1500}?if \(!styleVerdict\.ok\) throw new Error\(styleVerdict\.message\);/);
   });
 
   it('[ac:ac-config-writingstyle-ustawiony-na-slug-2] config.writingStyle on a contextual skill stops the start — rejected like an unknown slug', () => {
@@ -454,7 +459,8 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
     registry.addPluginSkill(contextual('from-plugin'));
     const resolver = new SkillResolver(registry, tmp);
 
-    for (const ct of ['chat', 'codebase_chat', 'patch', 'ask'] as const) {
+    // 2.1.176 (M44 `3f5ej79s`): 'pages_reader' replaced the retired value 'ask'.
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
       expect(resolver.resolveForContext(ct, { writingStyle: null }).listing.map((s) => s.slug)).toEqual(['from-plugin']);
     }
     expect(resolver.resolveAll().listing.map((s) => s.slug)).toEqual(['from-plugin']);
@@ -506,6 +512,71 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
     // A slug that some source still delivers stays resolved.
     registry.addUnloadedPluginSkill('fine', 'reported, but delivered anyway');
     expect(registry.unresolvedReason('fine')).toBeNull();
+  });
+
+  it('[ac:ac-skille-pluginu-nieaktywnego-w-projekc] [section:m13plset] [section:f4sm0v9h] a disabled plugin\'s skill is in no listing of the project; the same skill is listed where the plugin is active', async () => {
+    const plugins = new PluginRegistryImpl();
+    const importer = fakeImporter({
+      'pkg-mock': { manifest: pluginManifest('@acme/mock', { skills: [contextual('mockups')] }) },
+      'pkg-other': { manifest: pluginManifest('@acme/other', { skills: [contextual('other-rules')] }) },
+    });
+    await loadWorkspacePlugins(plugins, ['pkg-mock', 'pkg-other'], importer);
+    const contextTypes = ['chat', 'codebase_chat', 'patch', 'ask'] as const;
+
+    const build = (blacklist: string[]) => {
+      const host = plugins.consolidate({ ...pluginBlacklistEntry(blacklist), writingStyle: null }, SPEC_PROJECT_TYPE);
+      const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+      fanPluginSkills(registry, plugins, undefined, host);
+      return { registry, resolver: new SkillResolver(registry, tmp) };
+    };
+
+    // Disabled in this project: absent from the registry and from the listing of every context type.
+    const off = build(['@acme/mock']);
+    expect(off.registry.has('mockups')).toBe(false);
+    for (const ct of contextTypes) {
+      expect(off.resolver.resolveForContext(ct, { writingStyle: null }).listing.map((s) => s.slug), ct).not.toContain(
+        'mockups',
+      );
+    }
+    expect(off.resolver.resolveAll().listing.map((s) => s.slug)).toEqual(['other-rules']);
+
+    // Active in another project of the same process pool: listed, with no selection.
+    const on = build([]);
+    expect(on.resolver.resolveForContext('chat', { writingStyle: null }).listing.map((s) => s.slug)).toEqual([
+      'mockups',
+      'other-rules',
+    ]);
+    expect(on.resolver.resolveAll().listing.map((s) => s.slug)).toEqual(['mockups', 'other-rules']);
+    expect(on.registry.resolve('mockups').metadata.source).toBe('plugin');
+  });
+
+  it('[section:m13plset] a plugin the type filter rejects brings no contextual skill, but its writing style stays in the registry for the catalogue', () => {
+    const plugins = new PluginRegistryImpl();
+    plugins.registerPlugin(
+      pluginManifest('@acme/styled', { skills: [contextual('styled-rules')], writingStyles: [style('styled-style')] }),
+    );
+
+    // Specification: a plugin carrying writing styles is active only with one of them selected.
+    const filtered = plugins.consolidate({ writingStyle: null }, SPEC_PROJECT_TYPE);
+    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    fanPluginSkills(registry, plugins, undefined, filtered);
+    expect(registry.has('styled-rules')).toBe(false);
+    expect(registry.listSelectable().map((s) => s.slug)).toEqual(['styled-style']);
+
+    const active = plugins.consolidate({ writingStyle: 'styled-style' }, SPEC_PROJECT_TYPE);
+    const activeRegistry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    fanPluginSkills(activeRegistry, plugins, undefined, active);
+    expect(activeRegistry.has('styled-rules')).toBe(true);
+    expect(activeRegistry.listSelectable().map((s) => s.slug)).toEqual(['styled-style']);
+
+    // Out of the offer (disabled): no style either.
+    const disabled = plugins.consolidate(
+      { ...pluginBlacklistEntry(['@acme/styled']), writingStyle: null },
+      SPEC_PROJECT_TYPE,
+    );
+    const disabledRegistry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    fanPluginSkills(disabledRegistry, plugins, undefined, disabled);
+    expect(disabledRegistry.list()).toEqual([]);
   });
 
   it('[ac:ac-ten-sam-slug-w-cwd-claude-skills-i] the same slug in <cwd>/.claude/skills and ~/.claude/skills — the project wins and the skipped global entry is logged', () => {

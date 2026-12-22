@@ -37,6 +37,8 @@ const h = vi.hoisted(() => ({
   /** 2.1.193: the release list (`['releases']`), newest first; `'error'` = a failed read. */
   releases: [] as Array<{ id: number; name: string }> | 'error',
   pathname: '/',
+  /** `GET /api/sidebar-accordions`; `[]` = no page-tree slot (M02 `66se825m`). */
+  accordions: [] as Array<{ rootId: string; key: string; label: string; path: string }>,
 }));
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {
@@ -66,7 +68,7 @@ vi.mock('../hooks/useConfig.js', async () => {
 
 vi.mock('../hooks/usePages.js', () => ({
   usePages: () => ({ data: [] }),
-  useSidebarAccordions: () => ({ data: [], isSuccess: true }),
+  useSidebarAccordions: () => ({ data: h.accordions, isSuccess: true }),
   usePagesSearch: () => ({ data: [], isFetching: false }),
 }));
 vi.mock('./ProjectSwitcher.js', () => ({
@@ -116,6 +118,7 @@ beforeEach(() => {
   h.runnerHosts = [];
   h.releases = [];
   h.pathname = '/';
+  h.accordions = [];
   vi.stubGlobal('fetch', async (url: string) => {
     if (String(url).endsWith('/api/releases')) {
       if (h.releases === 'error') {
@@ -336,6 +339,7 @@ function shortcutLinks() {
 describe('M50 `Skróty` slot (2.1.193)', () => {
   it('[ac:ac-slot-skroty-sidebara-nie-ma-naglowka] [ac:ac-slot-skroty-sidebara-stoi-bezposredni] the slot has no section heading and stands right under the header, above the page-tree slot', async () => {
     h.config = projectOfType('spec');
+    h.accordions = [{ rootId: 'pages', key: 'pages', label: 'Docs', path: '' }];
     await renderSidebar();
     const aside = host.querySelector('aside')!;
     const slot = aside.querySelector('[data-shortcuts-slot]')!;

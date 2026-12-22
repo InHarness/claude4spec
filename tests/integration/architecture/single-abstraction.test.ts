@@ -92,21 +92,25 @@ function hits(pattern: RegExp, filter: (file: string) => boolean = () => true): 
 const isProduction = (file: string) => !/\.test\.tsx?$/.test(file) && !file.includes('__fixtures__');
 
 describe('Single Abstraction Rule', () => {
-  it('only the plugin host reads `config.entities`', () => {
-    // `config.entitiesDir` is a different field (a filesystem path) and does not
-    // count; the boundary is the `\b` after `entities`.
+  it('nothing reads the removed `config.entities` key', () => {
+    // 2.2.26 (M13 `o4ju2d7m`): `entities` is no config key any more — activation
+    // is `disabledPlugins`. `config.entitiesDir` is a different field (a
+    // filesystem path) and does not count; the boundary is the `\b` after
+    // `entities`. (BrokenChip.tsx, the one user-facing sentence that named the
+    // field, now names `disabledPlugins`.)
+    expect(hits(/config\.entities\b/, (f) => isProduction(f) && !f.includes('core/plugin-host/'))).toEqual([]);
+  });
+
+  it('only the plugin host and the config plumbing read `disabledPlugins`', () => {
+    // The activation key is parsed by `config.ts`, answered by the config route
+    // and applied by the plugin host (`consolidate`). Nothing else in the host
+    // core branches on which plugins a project disables. A property read is the
+    // `.disabledPlugins` access; the BrokenChip.tsx hint names the key in a
+    // sentence (no property access) and is allowed explicitly.
+    const allowed = ['src/server/config.ts', 'src/server/routes/config.ts', 'core/plugin-host/'];
     expect(
-      hits(/config\.entities\b/, (f) => isProduction(f) && !f.includes('core/plugin-host/')),
-    ).toEqual([
-      // (0.2.113: the Entities settings card — whose whole job is EDITING the
-      // activation set — is declared by the plugin host itself now, under
-      // `core/plugin-host/`, and drops off this list.)
-      //
-      // A user-facing sentence that happens to name the field.
-      expect.stringContaining('BrokenChip.tsx'),
-      // (2.1.55: the release bundle module — which copied the field into the
-      // archive and named it in an import refusal — is gone with the bundle.)
-    ]);
+      hits(/\.disabledPlugins\b/, (f) => isProduction(f) && !allowed.some((a) => f.includes(a))),
+    ).toEqual([]);
   });
 
   it('the host does not branch on an entity type literal', () => {

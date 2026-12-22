@@ -248,7 +248,10 @@ describe('categoriseBrokenChip — inactive plugin vs unknown type', () => {
   it('reports inactive-plugin for a registered but deactivated type, and null once active again', async () => {
     const { categoriseBrokenChip } = await import('./host.js');
     clientPluginHost.registerFrontendModule(baseModule('m090-switched-off'));
-    clientPluginHost.applyActivation({ active: [], inactive: ['m090-switched-off'], unknown: [] });
+    clientPluginHost.applyActivation({
+      plugins: { active: [], disabled: [], filtered: [], unknown: [] },
+      types: { active: [], inactive: ['m090-switched-off'] },
+    });
     try {
       expect(clientPluginHost.getEntity('m090-switched-off')).toBeNull();
       expect(categoriseBrokenChip('m090-switched-off')).toBe('inactive-plugin');

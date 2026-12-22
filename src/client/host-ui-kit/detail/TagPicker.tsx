@@ -51,6 +51,7 @@ function CreateInput({ onCreate, onDone }: { onCreate: (name: string) => void; o
           }
         }}
         placeholder="New tag…"
+        data-c4s-text-field=""
         className="flex-1 rounded-md px-2 py-1 text-[12px]"
         style={{ background: 'var(--c-card)', color: 'var(--c-ink)', border: '1px solid var(--c-hair)' }}
         autoFocus

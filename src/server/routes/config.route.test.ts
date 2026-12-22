@@ -11,11 +11,12 @@ import { configRouter } from './config.js';
 import type { SkillRegistry } from '../services/skill-registry.js';
 import { WorkspaceRegistry } from '../workspace/registry.js';
 import { activateProjectDir } from '../workspace/bootstrap.js';
-import { CODEBASE_PROJECT_TYPE, SPEC_PROJECT_TYPE } from '../project-types/entries.js';
+import { CODEBASE_PROJECT_TYPE, SKILL_PROJECT_TYPE, SPEC_PROJECT_TYPE } from '../project-types/entries.js';
 import { typeItemsOf } from '../project-types/registry.js';
 import { projectCapabilitySet, type ProjectCapabilities } from '../project-types/capabilities.js';
 import { APP_CONFIG_RESPONSE_FIELDS, APP_CONFIG_RESPONSE_REQUIRED } from '../../shared/app-config.js';
 import { accessEntryStatus } from '../access/entry-status.js';
+import { DISABLED_PLUGINS_KEY } from '../core/plugin-host/disabled-plugins.js';
 
 // 0.1.91 — the project `name` is display-only (folder identity is sha1(cwd), not the
 // name), so the PATCH /config DTO accepts full Unicode and rejects only control chars.
@@ -667,7 +668,8 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
     expect(body.writingStyle).toBeNull();
     expect(body.writingStyleUnavailable).toBeNull();
     expect(body.language).toBeNull();
-    expect(body.entities).toEqual(['endpoint']);
+    // 2.2.26: `entities` left the file — a leftover one is never echoed.
+    expect('entities' in body).toBe(false);
     // 2.1.50: the optional ELEMENTS menu layout, as the file holds it.
     expect(body.elementsMenu).toEqual([
       { type: 'endpoint' },
@@ -703,11 +705,13 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
         name: 'Renamed',
         description: 'short pitch',
         roots: [base, adr],
-        entities: ['endpoint'],
+        [DISABLED_PLUGINS_KEY]: ['@c4s/plugin-x'],
         elementsMenu: [{ group: 'API', icon: 'globe', types: ['endpoint', 'dto'] }, { type: 'ac', hidden: true }],
         writingStyle: null,
         language: 'English',
         agent: { claudeUsePreset: true, conversationalLanguage: 'Polski', allowedPaths: ['/opt/x'], disallowedPaths: ['/opt/y'], disableDirectFilesystemAccess: false },
+        // 2.2.26: the removed type whitelist is no field any more — dropped silently.
+        entities: ['endpoint'],
         // 2.1.158 (M28): `git` is no field any more — dropped silently.
         git: { enabled: true, syncPushOnRelease: true, syncPushOnPush: true },
         onboardingCompleted: true,
@@ -726,7 +730,7 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
       name: 'Renamed',
       description: 'short pitch',
       roots: [base, adr],
-      entities: ['endpoint'],
+      [DISABLED_PLUGINS_KEY]: ['@c4s/plugin-x'],
       elementsMenu: [{ group: 'API', icon: 'globe', types: ['endpoint', 'dto'] }, { type: 'ac', hidden: true }],
       writingStyle: null,
       language: 'English',
@@ -736,7 +740,7 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
     expect('git' in file).toBe(false);
     expect('git' in res.body).toBe(false);
     expect(res.body.elementsMenu).toEqual(file.elementsMenu);
-    for (const k of ['plansDir', 'releasesDir', 'configHash', 'writingStyleUnavailable', 'plugins', 'remoteProjectId']) expect(k in file, k).toBe(false);
+    for (const k of ['plansDir', 'releasesDir', 'configHash', 'writingStyleUnavailable', 'plugins', 'remoteProjectId', 'entities']) expect(k in file, k).toBe(false);
     expect('plugins' in res.body).toBe(false);
     expect('remoteProjectId' in res.body).toBe(false);
     // A roots[] entry missing one of its fields (here `kind` and `builtin`) is refused.
@@ -816,18 +820,20 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
     expect(rebuilds).toBe(1);
   });
 
-  it('[ac:ac-multi-select-entities-w-m26-sekcja-ent] PATCH { entities: [] } is written as an empty whitelist and invalidates the ProjectContext — no process restart', async () => {
+  it('[ac:ac-zmiana-pol-per-projekt-rebuildujacych-ko] PATCH of the plugin blacklist is written atomically and invalidates the ProjectContext — no process restart; a leftover `entities` stays in the file', async () => {
     writeFile({ $schemaVersion: 4, name: 'demo', entities: ['endpoint', 'dto'], onboardingCompleted: true });
-    const res = await request(app()).patch('/config').send({ entities: [] });
+    const res = await request(app()).patch('/config').send({ [DISABLED_PLUGINS_KEY]: ['@c4s/plugin-api-contracts'] });
     expect(res.status).toBe(200);
-    expect(res.body.entities).toEqual([]);
-    // The whole file was rewritten in one piece: valid JSON, the other keys kept,
-    // and no temp file left beside it.
-    expect(onDisk()).toMatchObject({ name: 'demo', entities: [] });
+    // The whole file was rewritten in one piece: valid JSON, the other keys kept
+    // (the leftover `entities` too, untouched), and no temp file left beside it.
+    expect(onDisk()).toMatchObject({ name: 'demo', entities: ['endpoint', 'dto'], [DISABLED_PLUGINS_KEY]: ['@c4s/plugin-api-contracts'] });
     expect(fs.readdirSync(path.dirname(configPath(dir))).filter((f) => f.startsWith('config.json') && f !== 'config.json')).toEqual([]);
-    // `entities` is a context-rebuild field: the context is invalidated, rebuilt
-    // on the next request (the sidebar half lives in SidebarElements.render.test.ts).
+    // The plugin blacklist is a context-rebuild field: the context is invalidated,
+    // rebuilt on the next request.
     expect(rebuilds).toBe(1);
+    await request(app()).patch('/config').send({ [DISABLED_PLUGINS_KEY]: [] }).expect(200);
+    expect(onDisk()[DISABLED_PLUGINS_KEY]).toEqual([]);
+    expect(rebuilds).toBe(2);
   });
 
   it('[ac:ac-skip-nie-wysyla-roots-dir-builtin-roo] the [Skip] body leaves the base root at its bootstrap dir and identifier, with no rename recorded', async () => {
@@ -1022,7 +1028,6 @@ describe('PATCH /config — elementsMenu save rules (2.1.50)', () => {
     const router = configRouter({
       cwd: dir,
       skillRegistry: {} as unknown as SkillRegistry,
-      knownEntityTypes: () => ['endpoint', 'dto', 'ac'],
       onContextConfigChanged: () => {
         rebuilds++;
       },
@@ -1109,7 +1114,7 @@ describe('PATCH /config — elementsMenu save rules (2.1.50)', () => {
     expect(rebuilds).toBe(0);
   });
 
-  it('[ac:ac-reset-to-default-order-usuwa-klucz-el] the #entities card\'s save after Reset to default order (elementsMenu: null) removes the elementsMenu key from the file', async () => {
+  it('[ac:ac-reset-to-default-order-usuwa-klucz-el] the #sidebar-menu card\'s save after Reset to default order (elementsMenu: null) removes the elementsMenu key from the file', async () => {
     const layout = [{ group: 'API', icon: 'globe', types: ['endpoint'] }, { type: 'ac', hidden: true }];
     expect((await request(app()).patch('/config').send({ elementsMenu: layout })).status).toBe(200);
     expect(onDisk().elementsMenu).toEqual(layout);
@@ -1125,7 +1130,7 @@ describe('PATCH /config — elementsMenu save rules (2.1.50)', () => {
     expect(rebuilds).toBe(0);
   });
 
-  it('[ac:ac-przy-dwoch-zapisach-karty-entities-pl] after two saves of the #entities card the file carries the elementsMenu layout of the last one', async () => {
+  it('[ac:ac-przy-dwoch-zapisach-karty-entities-pl] after two saves of the #sidebar-menu card the file carries the elementsMenu layout of the last one', async () => {
     // Two editors (two tabs) each save the whole menu, as the card does; the
     // second was opened before the first saved and knows nothing of its group.
     const fromTabA = [{ group: 'API', types: ['endpoint', 'dto'] }, { type: 'ac' }];
@@ -1275,8 +1280,8 @@ describe('GET/PATCH /config — the identity fields in every project type (2.1.9
     fs.writeFileSync(
       configPath(cwd),
       JSON.stringify(
-        // `entities` and `elementsMenu` are answered as the file holds them — absent ⇒ omitted — so the file carries both.
-        { $schemaVersion: 4, name: 'demo', roots: [base], entities: ['endpoint'], elementsMenu: [{ type: 'endpoint' }] },
+        // `elementsMenu` is answered as the file holds it — absent ⇒ omitted — so the file carries it.
+        { $schemaVersion: 4, name: 'demo', roots: [base], elementsMenu: [{ type: 'endpoint' }] },
         null,
         2,
       ) + '\n',
@@ -1288,6 +1293,29 @@ describe('GET/PATCH /config — the identity fields in every project type (2.1.9
     expect(spec.body.roots).toEqual([base]);
     // Every DTO field is answered in a Spec project, which has every capability they need.
     for (const k of APP_CONFIG_RESPONSE_FIELDS) expect(k in spec.body, k).toBe(true);
+  });
+
+  it('[section:o4ju2d7m] [entity:app-config-response] GET /config answers the plugin blacklist in every project type — absent in the file ⇒ [] — and a PATCH of it is read back', async () => {
+    // Codebase project, key absent in the bootstrapped file.
+    const codebase = await request(appFor(codebaseCaps)).get('/config');
+    expect(codebase.status).toBe(200);
+    expect(codebase.body[DISABLED_PLUGINS_KEY]).toEqual([]);
+
+    // A `skill`-type project, key absent too.
+    const skillCaps = projectCapabilitySet(typeItemsOf(SKILL_PROJECT_TYPE));
+    const skill = await request(appFor(skillCaps)).get('/config');
+    expect(skill.status).toBe(200);
+    expect(skill.body[DISABLED_PLUGINS_KEY]).toEqual([]);
+
+    // The PATCH answer and the next GET carry the saved list as saved.
+    const saved = ['@c4s/plugin-api-contracts', 'not-in-the-pool'];
+    const patched = await request(appFor(skillCaps)).patch('/config').send({ [DISABLED_PLUGINS_KEY]: saved });
+    expect(patched.status).toBe(200);
+    expect(patched.body[DISABLED_PLUGINS_KEY]).toEqual(saved);
+    const again = await request(appFor(skillCaps)).get('/config');
+    expect(again.body[DISABLED_PLUGINS_KEY]).toEqual(saved);
+    const fromCodebase = await request(appFor(codebaseCaps)).get('/config');
+    expect(fromCodebase.body[DISABLED_PLUGINS_KEY]).toEqual(saved);
   });
 
   it('[entity:patch-api-config] [entity:app-config-response] PATCH /config in a Codebase project answers 200 with the required fields and without the `pages`-gated ones', async () => {

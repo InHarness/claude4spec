@@ -1,8 +1,8 @@
 /**
  * M31: process-level plugin catalog. Replaces the mutable `pluginHost`
  * singleton — the registry is immutable after the loader fills it at process
- * start (built-in envelopes, then packages), and `consolidate(config.entities)` is a pure factory
- * producing one ProjectPluginHost per project context.
+ * start (built-in envelopes, then packages), and `consolidate(config, projectType, overlay)`
+ * is a pure factory producing one ProjectPluginHost per project context.
  *
  * M33: the base layer is no longer process-immutable — the hot-reload
  * pipeline mutates it via `registerPlugin` / `unregisterPlugin` and then
@@ -14,9 +14,11 @@
 
 import type {
   BackendModule,
+  ConsolidateConfig,
   PluginRegistry,
   ProjectPluginHost,
   ProjectPluginOverlay,
+  PoolDiagnostics,
   RegisteredPluginRecord,
   UnloadedSkillSlug,
 } from './types.js';
@@ -40,6 +42,7 @@ import {
 } from './manifest-adapter.js';
 import { admitSubagentContextTypes, hostApiContextTypesFor, scopeSkills, type ScopedPluginSkill } from './contribution-scope.js';
 import { attachComposition } from './composition-validation.js';
+import type { ProjectTypeEntry } from '../../project-types/registry.js';
 
 /** Internal record: the public one plus the skills + the registered module
  *  instances, so unregister can drop skills and delete ONLY the modules this
@@ -237,6 +240,7 @@ export class PluginRegistryImpl implements PluginRegistry {
         contributedTypes: entityModules.map((m) => m.type),
         commands,
         subagents,
+        contributes: manifest.contributes,
         skills,
         declaredContextTypes: declaredSet.contextTypes,
         rejectedSkills,
@@ -315,6 +319,13 @@ export class PluginRegistryImpl implements PluginRegistry {
    *
    * Mounted things — Express routes, MCP factories, DI services — are NOT
    * removed here; they come down on the `ProjectContext` rebuild.
+   *
+   * 2.2.26 (M13 `c94tzht6`, `m13actv0`) — the registry is the process pool,
+   * not any project's active set: activation is a blacklist computed by
+   * `consolidate` from this pool. So a plugin registered here is active on the
+   * next rebuild of every project whose type filter passes it, with no config
+   * edit, and one unregistered here is in neither the offer nor the active set
+   * of any project rebuilt after it.
    */
   unregisterPlugin(name: string): void {
     const record = this.plugins.get(name);
@@ -334,6 +345,7 @@ export class PluginRegistryImpl implements PluginRegistry {
       contributedTypes: [...r.contributedTypes],
       commands: r.commands,
       subagents: r.subagents,
+      contributes: r.contributes,
       onUnregister: r.onUnregister,
     }));
   }
@@ -344,7 +356,7 @@ export class PluginRegistryImpl implements PluginRegistry {
 
   listScopedSkills(): ScopedPluginSkill[] {
     return Array.from(this.plugins.values()).flatMap((r) =>
-      scopeSkills(r.skills, r.declaredContextTypes),
+      scopeSkills(r.skills, r.declaredContextTypes, { plugin: r.name, layer: 'base' }),
     );
   }
 
@@ -360,9 +372,11 @@ export class PluginRegistryImpl implements PluginRegistry {
   }
 
   consolidate(
-    config: { entities?: string[] } | null | undefined,
+    config: ConsolidateConfig,
+    projectType: ProjectTypeEntry,
     overlay?: ProjectPluginOverlay,
+    diagnostics?: PoolDiagnostics,
   ): ProjectPluginHost {
-    return new ProjectPluginHostImpl(this, config?.entities, overlay);
+    return new ProjectPluginHostImpl(this, config, projectType, overlay, diagnostics);
   }
 }

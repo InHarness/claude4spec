@@ -6,6 +6,7 @@ import { SettingsCheckboxRow } from '../settings/SettingsCheckboxRow.js';
 import { accessTargetsAllowing } from '../code-spec-projects/codeSpecProjectsSettings.js';
 import { SOURCES_SUBJECT } from '../../../shared/subjects.js';
 import type { McpConfigResponse } from '../../../shared/mcp-config.js';
+import type { RequirementSpec } from '../../../shared/project-types.js';
 import type { ElementContext, SettingsContribution } from '../settings/registry.js';
 
 interface ExternalSkillSummary {
@@ -32,8 +33,11 @@ interface ExternalSkillsListResponse {
  *    `requires`: a project without `pages` (Codebase) has neither the card nor
  *    its anchor.
  *  - `#external-skills` "External Skills" (M22, Integrations, weight 20) with the
- *    one element "Agent skills" (weight 10). M22 requires no capability — the
- *    card exists in every type; its set follows the source project.
+ *    one element "Agent skills" (weight 10). 2.2.26: M22 requires
+ *    `pages | sources` (L19, M22 `1mr6c6fq`) and every layer section inherits
+ *    it, so the card and its element carry it as `requires`: a type with
+ *    neither (Workflow) has neither the `#external-skills` card nor its anchor.
+ *    Its set follows the source project.
  *
  * Neither card has a file-backed element, so neither has [Save]; nothing on
  * them mutates `config.json`. M22 no longer places anything in M12's card, so
@@ -44,6 +48,8 @@ export const EXTERNAL_SKILLS_CARD = 'external-skills';
 
 /** M12 `Moduł wymaga` (L19 `umup8tps`). */
 const M12_REQUIRES = ['pages'] as const;
+/** M22 `Moduł wymaga` (L19, M22 `1mr6c6fq`, 2.2.26). */
+export const M22_REQUIRES: RequirementSpec = 'pages | sources';
 
 export const EXTERNAL_MCP_SETTINGS: SettingsContribution = {
   cards: [
@@ -79,6 +85,7 @@ export const EXTERNAL_SKILLS_SETTINGS: SettingsContribution = {
       weight: 20,
       owner: 'external-skills',
       scope: 'project',
+      requires: M22_REQUIRES,
     },
   ],
   elements: [
@@ -88,6 +95,7 @@ export const EXTERNAL_SKILLS_SETTINGS: SettingsContribution = {
       weight: 10,
       kind: 'custom',
       owner: 'external-skills',
+      requires: M22_REQUIRES,
       component: SkillsBlock,
     },
   ],

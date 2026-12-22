@@ -106,15 +106,23 @@ export interface SystemPromptInput {
   projectName: string;
   cwd: string;
   /** 0.1.96 multiroot: every configured page root (replaces the single `pagesDir`).
-   *  Drives the `<project roots="…">` attr and the `<agent_path_scope>` allow-list. */
+   *  Drives `<project_roots>` (without `configRoots`) and the `<agent_path_scope>` allow-list. */
   roots: Root[];
   /**
    * 2.1.169 (M48 `y4du1cvp`): the project's code roots — the `config.roots[]`
-   * entries of kind `sources`, in configuration order. Drives the
-   * `<project codeRoots="…">` attr, which stands only when the list is
-   * non-empty. Absent = none.
+   * entries of kind `sources`, in configuration order. Absent = none.
+   * 2.2.26 (M02 `gkdiydfw`): one `<root kind="sources">` each in
+   * `<project_roots>`, named by `name` (absent = the id); `<project>` no longer
+   * carries a `codeRoots` attribute (M48 `ctuh3exj`).
    */
-  codeRoots?: readonly Pick<Root, 'id' | 'dir'>[];
+  codeRoots?: readonly (Pick<Root, 'id' | 'dir'> & { name?: string })[];
+  /**
+   * 2.2.26 (M02 `gkdiydfw`): every `config.roots[]` entry, in configuration
+   * order (kinds `pages` and `sources` interleaved as configured) — the one list
+   * `<project_roots>` is rendered from. Absent (hand-rolled rigs) = `roots`
+   * followed by `codeRoots`, the only order the two separate lists can give.
+   */
+  configRoots?: readonly Root[];
   currentPagePath: string | null;
   /** 0.1.96: which root the current page belongs to — the `root="…"` attr on `<current_page>`. */
   currentPageRootId?: string;
@@ -147,16 +155,15 @@ export interface SystemPromptInput {
   entities?: boolean;
   /**
    * 2.1.89 (M48 `j9sxaiqy`): whether the project has the capability `pages`.
-   * `false` ⇒ `<claude4spec_identity>` and `<discovery_and_impact>` are not
-   * emitted in any composition — there is no specification for the editor's
-   * identity to describe, and no graph for the discovery rule to walk. Absent =
-   * present (the hand-rolled rigs carry no capability set).
+   * `false` ⇒ `<discovery_and_impact>` is not emitted in any composition —
+   * there is no graph for the discovery rule to walk. Absent = present (the
+   * hand-rolled rigs carry no capability set).
    */
   pages?: boolean;
   /**
    * 2.1.77 (M48 `7yqp77g8`, M57 `7ngvgv5z`): the current project's type slug —
-   * the `type="…"` attribute of `<project>` (both variants) and the key of the
-   * type entry whose prompt description `<project_type>` carries. Absent = `spec`
+   * the `type="…"` attribute of `<project>` and the key of the type entry whose
+   * prompt description is the body of the same block (2.2.26). Absent = `spec`
    * (the hand-rolled rigs carry no type).
    */
   projectType?: string;
@@ -283,8 +290,9 @@ export interface SystemPromptInput {
  * plus LOCALITY OF REFERENCE: a block sits next to what it talks about, and the
  * more often its content changes, the further down it goes.
  *
- *   A — the frame.     Who you are, and which of the four interactions this is.
- *   B — this project.  What exists here: entity types, skills, the turn's binding skill.
+ *   A — the frame.     Which of the interactions this is.
+ *   B — this project.  Who you are in it and what exists here: roots, entity types,
+ *                      skills, the turn's binding skill.
  *   C — access.        What you can call, and where you may reach.
  *   D — conventions.   How to write, including whatever the active types add.
  *   E — current state. This page, these annotations, this plan, this turn's mode.

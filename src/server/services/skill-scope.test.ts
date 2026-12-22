@@ -80,8 +80,9 @@ function contextual(slug: string, over: Partial<PluginSkillContribution> = {}): 
 }
 
 /** Plugin skills as the loader hands them over: each WITH its declared Host API version's set. */
-function fanned(registry: SkillRegistry, scoped: ScopedPluginSkill[]): void {
-  fanPluginSkills(registry, { listScopedSkills: () => scoped, listUnloadedSkills: () => [] });
+function fanned(registry: SkillRegistry, scoped: Omit<ScopedPluginSkill, 'plugin' | 'layer'>[]): void {
+  const owned: ScopedPluginSkill[] = scoped.map((s) => ({ ...s, plugin: '@acme/test', layer: 'base' }));
+  fanPluginSkills(registry, { listScopedSkills: () => owned, listUnloadedSkills: () => [] });
 }
 
 describe('skill scope in every value of the project registry (2.1.88)', () => {

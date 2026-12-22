@@ -15,8 +15,9 @@
  *    The `"*"` entry gives access but never designates a source: the choice
  *    reads only the entries of concrete targets. Without such an entry there
  *    is none;
- *  - without `sources`: the source is the current project when it has
- *    `pages`; without `pages` there is none.
+ *  - without `sources`: the source is the current project. 2.2.26 (M22
+ *    `1mr6c6fq`): the module requires `pages | sources`, so without `sources`
+ *    the current project always has `pages` — there is no "no `pages`" branch.
  *
  * The module consumes the status alone — its conditions belong to M64 and are
  * computed by the shared chain, never re-derived here. The render reads no
@@ -87,7 +88,9 @@ export function resolveSourceProject(input: ResolveSourceProjectInput): SourcePr
       capabilities: input.capabilitiesOfCopy(entry.projectType ?? undefined) ?? UNKNOWN_TYPE_CAPABILITIES,
     };
   }
-  if (!current.capabilities.has(PAGES_SUBJECT) || current.id === null) return null;
+  // Without `sources` the module is mounted only with `pages` (M22 `1mr6c6fq`):
+  // the current project is the source. An unregistered project has no id to name.
+  if (current.id === null) return null;
   return { id: current.id, name: current.name, capabilities: current.capabilities };
 }
 

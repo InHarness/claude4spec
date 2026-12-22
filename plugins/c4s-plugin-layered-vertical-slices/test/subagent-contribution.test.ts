@@ -12,11 +12,12 @@ import { layeredSpecScout as sub } from '../src/subagents/layered-spec-scout.js'
  * explaining truncation or the no-mutation rule would be duplication that drifts
  * the moment the host's copy changes.
  */
-/** A host whose pool contributes the given subagents; the entity half is inert here. */
+/** A host whose active plugins contribute the given subagents; the entity half is inert here. */
 const hostWith = (contributions: Array<typeof sub>) =>
   ({
     listEntities: () => [],
-    listSubagents: () => contributions,
+    listContributions: (slot: string) =>
+      slot === 'subagents' ? contributions.map((contribution) => ({ plugin: '@test/p', contribution })) : [],
   }) as unknown as ProjectPluginHost;
 
 describe('c4s-plugin-layered-vertical-slices — the scout it contributes', () => {
@@ -121,15 +122,15 @@ describe('c4s-plugin-layered-vertical-slices — the scout it contributes', () =
   });
 
   it('[ac:ac-layered-spec-scout-jest-rozwiazywany] is resolved in a chat turn', () => {
-    expect(subagentsFor('chat', hostWith([sub])).map((s) => s.name)).toContain('layered-spec-scout');
+    expect(subagentsFor({ pluginHost: hostWith([sub]) }, 'chat').map((s) => s.name)).toContain('layered-spec-scout');
   });
 
   it('[ac:ac-layered-spec-scout-jest-rozwiazywany-2] is resolved in a patch turn', () => {
-    expect(subagentsFor('patch', hostWith([sub])).map((s) => s.name)).toContain('layered-spec-scout');
+    expect(subagentsFor({ pluginHost: hostWith([sub]) }, 'patch').map((s) => s.name)).toContain('layered-spec-scout');
   });
 
   it('[ac:ac-layered-spec-scout-nie-jest-rozwiazyw] is not resolved in a pages_reader turn', () => {
-    const names = subagentsFor('pages_reader', hostWith([sub])).map((s) => s.name);
+    const names = subagentsFor({ pluginHost: hostWith([sub]) }, 'pages_reader').map((s) => s.name);
     expect(names).not.toContain('layered-spec-scout');
   });
 

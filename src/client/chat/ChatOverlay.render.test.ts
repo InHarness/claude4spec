@@ -10,7 +10,7 @@
  * same imperative handle — the `chat-input` editor has tests of its own.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, createElement, forwardRef, useImperativeHandle } from 'react';
+import { act, createElement, forwardRef, useEffect, useImperativeHandle } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { ChatThreadMeta } from '../../shared/entities.js';
 import type { ChatConfigResponse } from '../lib/api.js';
@@ -18,11 +18,13 @@ import type { ThreadChange } from '../../shared/types.js';
 
 const composer = vi.hoisted(() => ({
   text: '',
-  props: null as null | { onSubmit: () => void; onChange?: (has: boolean) => void; disabled?: boolean; placeholder?: string },
+  props: null as null | { onSubmit: () => void; onChange?: (has: boolean) => void; onReady?: () => void; disabled?: boolean; placeholder?: string },
+  /** When false the stub's editor is not ready on mount — the test calls `props.onReady` itself. */
+  readyOnMount: true,
 }));
 vi.mock('./ChatInputEditor.js', () => ({
   ChatInputEditor: forwardRef(function FakeComposer(
-    props: { onSubmit: () => void; onChange?: (has: boolean) => void; disabled?: boolean; placeholder?: string },
+    props: { onSubmit: () => void; onChange?: (has: boolean) => void; onReady?: () => void; disabled?: boolean; placeholder?: string },
     ref,
   ) {
     // React dev may call a component once more without props (component stack).
@@ -42,7 +44,12 @@ vi.mock('./ChatInputEditor.js', () => ({
       }),
       [],
     );
-    return createElement('div', { 'data-composer': '', 'data-disabled': String(Boolean(props?.disabled)) });
+    // Like the real editor: ready once per instance, after the handle is live.
+    useEffect(() => {
+      if (composer.readyOnMount) composer.props?.onReady?.();
+    }, []);
+    // Focusable, like the editor's contenteditable: the touch-screen send tests focus it.
+    return createElement('div', { 'data-composer': '', 'data-disabled': String(Boolean(props?.disabled)), tabIndex: 0 });
   }),
 }));
 
@@ -186,11 +193,13 @@ import { CHAT_ENDPOINTS } from './useChat.js';
 import { THREAD_CHANGED_EVENT } from './useThreadList.js';
 import { useChatStore } from '../state/chat.js';
 import { NARROW_OVERLAY_Z, NARROW_WINDOW_QUERY } from '../hooks/useNarrowWindow.js';
-import { CHAT_EDGE_WIDTH } from '../components/ChatEdgeAffordance.js';
-import { TYPE_RAIL_WIDTH } from '../components/workspace/TypeRail.js';
+import { TOUCH_SCREEN_QUERY } from '../lib/touch-keyboard.js';
+import { SidebarToggleButton, TYPE_RAIL_WIDTH } from '../components/workspace/TypeRail.js';
 import { contextTypeShellRowsFor } from '../../server/services/chat-context.js';
 import { encodeBriefPath } from '../lib/briefs-api.js';
 import { encodePatchPath } from '../lib/patches-api.js';
+import { draftsStorageKey, NO_THREAD_DRAFT_TARGET, readDrafts, writeDraft } from './composerDrafts.js';
+import { requestChatPrefill } from './chatPrefill.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -253,7 +262,8 @@ function chatValue(over: Record<string, unknown> = {}): Record<string, unknown> 
     messages: [],
     isStreaming: false,
     isResuming: false,
-    sendMessage: vi.fn(async () => {}),
+    // Resolves with whether the server accepted the message (M53 `03dshmgx`).
+    sendMessage: vi.fn(async () => true),
     abort: vi.fn(),
     usage: null,
     contextSize: null,
@@ -311,6 +321,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   composer.text = '';
   composer.props = null;
+  composer.readyOnMount = true;
+  window.localStorage.removeItem(draftsStorageKey());
   chat.opts = null;
   chat.value = chatValue();
   batched.count = 0;
@@ -1089,13 +1101,15 @@ describe('composer', () => {
 });
 
 describe('thread seeded with a prompt', () => {
-  it('[ac:ac-klik-fix-it-with-agent-w-giterrorrecov] [section:m05seedthr] the seeded-thread action opens a closed chat on no current thread and sends the prompt as a visible user message', () => {
+  it('[ac:ac-klik-fix-it-with-agent-w-giterrorrecov] [section:m05seedthr] the seeded-thread action opens a closed chat on no current thread and sends the prompt as a visible user message', async () => {
     useChatStore.setState({ chatOpen: false, chatThreadId: 't1' });
     render();
     expect(host.querySelector('aside')).toBeNull();
     act(() => useChatStore.getState().startSeededThread('Please fix the push safely.', { autoSubmit: true }));
-    act(() => {
+    // The composer empties once the server accepted the message.
+    await act(async () => {
       vi.advanceTimersByTime(60);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
     });
     expect(useChatStore.getState().chatOpen).toBe(true);
     // No thread founded on the client: the server creates a plain `chat` thread on the first message.
@@ -1103,6 +1117,293 @@ describe('thread seeded with a prompt', () => {
     expect(chat.opts!.threadId).toBeNull();
     expect(chat.value.sendMessage).toHaveBeenCalledWith('Please fix the push safely.', [], null, null);
     expect(composer.text).toBe('');
+  });
+});
+
+/** M53 `03dshmgx` — the composer draft, per target, in `c4s:m05:chat-drafts::<projectId>`. */
+describe('composer draft (M53 03dshmgx)', () => {
+  /** A page refresh: the overlay and its editor go, the stored drafts stay; a fresh editor starts empty. */
+  function reload() {
+    act(() => root.unmount());
+    composer.text = '';
+    root = createRoot(host);
+    render();
+  }
+  const switchTo = (id: string | null) => {
+    act(() => useChatStore.getState().setChatThreadId(id));
+    act(() => {
+      vi.advanceTimersByTime(60);
+    });
+  };
+  const settle = () =>
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+
+  it('[ac:ac-tekst-wpisany-w-composerze-wraca-po-o] text typed in the composer comes back after a page refresh, links and section markers included', () => {
+    render();
+    type('look at @modules/m53.md and <section_ref anchor="03dshmgx"/>');
+    settle();
+    reload();
+    expect(composer.text).toBe('look at @modules/m53.md and <section_ref anchor="03dshmgx"/>');
+    expect((byTitle('Send (↵)') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('[ac:ac-tekst-wpisany-w-composerze-wraca-po-o] the draft comes back when the composer mounts later than the overlay, and when the overlay is reopened', () => {
+    writeDraft('t1', 'stored text');
+    composer.readyOnMount = false;
+    render();
+    // The editor is not ready yet: nothing was put into a no-op handle.
+    expect(composer.text).toBe('');
+    act(() => composer.props!.onReady!());
+    expect(composer.text).toBe('stored text');
+    composer.readyOnMount = true;
+    act(() => useChatStore.getState().setChatOpen(false));
+    composer.text = '';
+    act(() => useChatStore.getState().setChatOpen(true));
+    expect(composer.text).toBe('stored text');
+  });
+
+  it('[ac:ac-znaki-wpisane-tuz-przed-odswiezeniem] characters typed right before a refresh are flushed on pagehide/beforeunload and come back', () => {
+    render();
+    type('almost');
+    settle();
+    type('almost done');
+    // No debounce tick: the page goes away at once.
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(readDrafts()['t1']).toBe('almost done');
+    type('almost done!');
+    act(() => {
+      window.dispatchEvent(new Event('beforeunload'));
+    });
+    expect(readDrafts()['t1']).toBe('almost done!');
+    reload();
+    expect(composer.text).toBe('almost done!');
+  });
+
+  it('[ac:ac-po-odswiezeniu-strony-szkic-wraca-bez] after a refresh the draft comes back without the annotations of the buffer', () => {
+    const ann = { id: 'a1', text: 'the quoted part', comment: 'why?', page: 'a.md', range: { from: 1, to: 5 } };
+    useChatStore.setState({ annotations: [ann] });
+    render();
+    expect(host.textContent).toContain('Annotations (1)');
+    type('about the quote');
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(window.localStorage.getItem(draftsStorageKey())).not.toContain('the quoted part');
+    // The annotation buffer is not persistent: a refresh starts with none.
+    useChatStore.setState({ annotations: [] });
+    reload();
+    expect(composer.text).toBe('about the quote');
+    expect(useChatStore.getState().annotations).toEqual([]);
+    expect(host.textContent).not.toContain('Annotations (');
+  });
+
+  it('[ac:ac-po-odswiezeniu-strony-w-stanie-bez-wa] after a refresh in the no-thread state the composer shows that state\'s draft', () => {
+    useChatStore.setState({ chatThreadId: null });
+    render();
+    type('nothing founded yet');
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(readDrafts()).toEqual({ [NO_THREAD_DRAFT_TARGET]: 'nothing founded yet' });
+    reload();
+    expect(composer.text).toBe('nothing founded yet');
+  });
+
+  it('[ac:ac-tekst-wpisany-w-nowej-rozmowie-wraca] text typed in a new conversation comes back after opening another thread and returning to it', async () => {
+    threads.value = threadList([thread(), thread({ id: 't2', title: 'Second thread' })]);
+    writeDraft('t2', 'second thread draft');
+    render();
+    await click(byTitle('New conversation'));
+    act(() => {
+      vi.advanceTimersByTime(60);
+    });
+    expect(useChatStore.getState().chatThreadId).toBe('t-new');
+    expect(composer.text).toBe('');
+    type('fresh idea');
+    // Switching away right after typing: the pending save goes under the new conversation.
+    switchTo('t2');
+    expect(composer.text).toBe('second thread draft');
+    switchTo('t-new');
+    expect(composer.text).toBe('fresh idea');
+    expect(readDrafts()).toEqual({ t2: 'second thread draft', 't-new': 'fresh idea' });
+  });
+
+  it('[ac:ac-tekst-wpisany-w-stanie-bez-watku-nie] text typed in the no-thread state never shows in a thread composer, and a thread draft never shows there', () => {
+    useChatStore.setState({ chatThreadId: null });
+    writeDraft('t1', 'thread one draft');
+    render();
+    expect(composer.text).toBe('');
+    type('no-thread secret');
+    switchTo('t1');
+    expect(composer.text).toBe('thread one draft');
+    switchTo('t2');
+    expect(composer.text).toBe('');
+    switchTo(null);
+    expect(composer.text).toBe('no-thread secret');
+    expect(readDrafts()).toEqual({ t1: 'thread one draft', [NO_THREAD_DRAFT_TARGET]: 'no-thread secret' });
+  });
+
+  it('[ac:ac-tekst-wpisany-w-drugiej-karcie-tego-s] text typed in a second tab of the same project keeps another thread\'s draft', () => {
+    // The first tab saved a draft of t2 before this (second) tab loaded …
+    writeDraft('t2', 'first tab, thread two');
+    render();
+    // … and one of t3 after it: a write this tab only sees in localStorage.
+    writeDraft('t3', 'first tab, thread three');
+    window.dispatchEvent(new StorageEvent('storage', { key: draftsStorageKey() }));
+    type('second tab, thread one');
+    settle();
+    type('');
+    settle();
+    type('second tab again');
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(readDrafts()).toEqual({
+      t1: 'second tab again',
+      t2: 'first tab, thread two',
+      t3: 'first tab, thread three',
+    });
+  });
+
+  it('[ac:ac-wyslanie-pierwszej-wiadomosci-w-stani] [section:03dshmgx] sending clears only the sent target\'s draft; in the no-thread state it is cleared, not moved to the founded thread', async () => {
+    writeDraft('t2', 'kept');
+    useChatStore.setState({ chatThreadId: null });
+    render();
+    type('first message');
+    settle();
+    await click(byTitle('Send (↵)'));
+    expect(chat.value.sendMessage).toHaveBeenCalledWith('first message', [], null, null);
+    // What `onThreadCreated` does once the server founded the thread.
+    switchTo('t-founded');
+    expect(composer.text).toBe('');
+    expect(readDrafts()).toEqual({ t2: 'kept' });
+  });
+
+  it('[ac:ac-wyslanie-pierwszej-wiadomosci-w-stani] the composer and the no-thread draft stay until the server accepts the first message', async () => {
+    useChatStore.setState({ chatThreadId: null });
+    let accept!: (ok: boolean) => void;
+    chat.value = chatValue({ sendMessage: vi.fn(() => new Promise<boolean>((r) => (accept = r))) });
+    render();
+    type('first message');
+    settle();
+    await click(byTitle('Send (↵)'));
+    // Not accepted yet: nothing is gone.
+    expect(composer.text).toBe('first message');
+    expect(readDrafts()).toEqual({ [NO_THREAD_DRAFT_TARGET]: 'first message' });
+    await act(async () => {
+      accept(true);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(composer.text).toBe('');
+    expect(readDrafts()).toEqual({});
+  });
+
+  it('[ac:ac-gdy-wyslanie-wiadomosci-sie-nie-powie] when sending fails the text stays in the composer and in the draft', async () => {
+    chat.value = chatValue({ sendMessage: vi.fn(async () => false) });
+    render();
+    type('this one fails');
+    settle();
+    await click(byTitle('Send (↵)'));
+    expect(chat.value.sendMessage).toHaveBeenCalledWith('this one fails', [], null, null);
+    expect(composer.text).toBe('this one fails');
+    expect((byTitle('Send (↵)') as HTMLButtonElement).disabled).toBe(false);
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(readDrafts()['t1']).toBe('this one fails');
+    // A refresh brings it back.
+    act(() => root.unmount());
+    composer.text = '';
+    root = createRoot(host);
+    render();
+    expect(composer.text).toBe('this one fails');
+  });
+
+  it('[ac:ac-gdy-wyslanie-wiadomosci-sie-nie-powie] a message the queue refuses stays in the composer and in the draft', async () => {
+    chat.value = chatValue({ isStreaming: true, queueMessage: vi.fn(async () => false) });
+    render();
+    type('not queued');
+    settle();
+    await click(byTitle('Queue (↵)'));
+    expect(composer.text).toBe('not queued');
+    expect(readDrafts()['t1']).toBe('not queued');
+  });
+
+  it('[ac:ac-akcja-zakladajaca-watek-z-gotowym-pro] the seeded-prompt action leaves the no-thread draft unchanged, and it comes back when the no-thread state appears again', async () => {
+    writeDraft(NO_THREAD_DRAFT_TARGET, 'my own idea');
+    render();
+    expect(composer.text).toBe('');
+    act(() => useChatStore.getState().startSeededThread('Please fix the push safely.', { autoSubmit: true }));
+    await act(async () => {
+      vi.advanceTimersByTime(60);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(chat.value.sendMessage).toHaveBeenCalledWith('Please fix the push safely.', [], null, null);
+    // Neither shown over the prompt nor overwritten by it.
+    expect(composer.text).toBe('');
+    settle();
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(readDrafts()).toEqual({ [NO_THREAD_DRAFT_TARGET]: 'my own idea' });
+    // The server founded the thread; later the no-thread state appears again.
+    switchTo('t-founded');
+    expect(composer.text).toBe('');
+    switchTo(null);
+    expect(composer.text).toBe('my own idea');
+  });
+
+  it('[ac:ac-akcja-zakladajaca-watek-z-gotowym-pro] a seeded prompt that is not auto-submitted is not saved as the no-thread draft', () => {
+    writeDraft(NO_THREAD_DRAFT_TARGET, 'my own idea');
+    render();
+    act(() => useChatStore.getState().startSeededThread('Review this release.'));
+    act(() => {
+      vi.advanceTimersByTime(60);
+    });
+    expect(composer.text).toBe('Review this release.');
+    expect(chat.value.sendMessage).not.toHaveBeenCalled();
+    settle();
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(readDrafts()).toEqual({ [NO_THREAD_DRAFT_TARGET]: 'my own idea' });
+  });
+
+  it('[section:m05seedthr] a plan run founds its own thread, whose editable prompt is that thread\'s draft', () => {
+    writeDraft(NO_THREAD_DRAFT_TARGET, 'my own idea');
+    render();
+    // What PlanPage does after `post-api-plans-planid-create-thread` answered.
+    act(() => {
+      useChatStore.getState().setChatThreadId('t-plan');
+      requestChatPrefill({ prompt: 'Run the plan.', autoSend: false });
+    });
+    act(() => {
+      vi.advanceTimersByTime(60);
+    });
+    expect(composer.text).toBe('Run the plan.');
+    settle();
+    expect(readDrafts()).toEqual({ [NO_THREAD_DRAFT_TARGET]: 'my own idea', 't-plan': 'Run the plan.' });
+  });
+
+  it('[section:03dshmgx] deleting a thread deletes its draft', async () => {
+    threads.value = threadList([thread(), thread({ id: 't2', title: 'Second thread' })]);
+    writeDraft('t1', 'draft of one');
+    writeDraft('t2', 'draft of two');
+    useChatStore.setState({ chatScreen: 'list' });
+    render();
+    await click(host.querySelector('[data-thread-row="t2"] button[title="Delete thread"]'));
+    expect(readDrafts()).toEqual({ t1: 'draft of one' });
+  });
+
+  it('[section:03dshmgx] texts back from the queue go to the thread\'s draft like typed text', () => {
+    render();
+    act(() => chat.opts!.onQueueCleared!(['queued elsewhere']));
+    settle();
+    expect(readDrafts()['t1']).toBe('queued elsewhere');
   });
 });
 
@@ -2059,14 +2360,15 @@ describe('ChatOverlay — the frame on a narrow window (M50 8h2a734u)', () => {
     expect(frame()!.style.position).toBe('');
   });
 
-  it('[ac:ac-na-waskim-oknie-otwarty-overlay-czatu] [section:8h2a734u] on a narrow window the open overlay lies over the outlet, across the whole width between the rail and the chat handle, under popovers', () => {
+  it('[ac:ac-na-waskim-oknie-otwarty-overlay-czatu-2] [section:8h2a734u] on a narrow window the open overlay lies over the outlet, across the whole width from the rail to the right window edge, under popovers', () => {
     narrow = true;
     render();
     const el = frame()!;
     expect(el.getAttribute('data-narrow')).toBe('true');
     expect(el.style.position).toBe('absolute');
     expect(el.style.left).toBe(`${TYPE_RAIL_WIDTH}px`);
-    expect(el.style.right).toBe(`${CHAT_EDGE_WIDTH}px`);
+    // Flush with the right window edge — no room left for the chat handle.
+    expect(['0', '0px']).toContain(el.style.right);
     expect(Number(el.style.zIndex)).toBe(NARROW_OVERLAY_Z);
     expect(NARROW_OVERLAY_Z).toBeLessThan(1100);
   });
@@ -2082,6 +2384,219 @@ describe('ChatOverlay — the frame on a narrow window (M50 8h2a734u)', () => {
     });
     expect(useChatStore.getState().chatWidth).toBe(width);
     expect(window.localStorage.getItem('c4s:shell:chat-overlay-width')).toBeNull();
+  });
+
+  const frameClose = () => host.querySelector<HTMLButtonElement>('[data-testid="chat-frame-close"]');
+  /** The close button stands in the top-right corner of the header that holds `anchor`. */
+  const expectInHeaderCorner = (anchor: Element | null) => {
+    const btn = frameClose();
+    expect(btn).not.toBeNull();
+    expect(anchor).not.toBeNull();
+    const header = btn!.parentElement!;
+    expect(header.contains(anchor)).toBe(true);
+    expect(header.lastElementChild).toBe(btn);
+    expect(btn!.getAttribute('aria-label')).toBe('Close chat');
+    expect(btn!.getAttribute('title')).toBe('Close chat');
+  };
+
+  it('[ac:ac-na-waskim-oknie-przycisk-zamkniecia-w] [section:8h2a734u] on a narrow window the frame close button stands in the top-right corner of the header of every overlay screen and closes the overlay', async () => {
+    narrow = true;
+    listTabs.rows = [
+      {
+        id: 'workflow-runs',
+        label: 'Workflow runs',
+        Body: () => createElement('div', { 'data-fake-tab-body': '' }),
+        ItemScreen: {
+          Body: ({ itemKey }: { itemKey: string }) => createElement('div', { 'data-fake-item-body': itemKey }),
+          title: (key: string) => `Run ${key}`,
+        },
+      },
+    ];
+
+    // The thread screen.
+    render();
+    expectInHeaderCorner(byTitle('Back to thread list'));
+    expect(host.querySelectorAll('[title="Close chat"]')).toHaveLength(1);
+
+    // The thread list screen.
+    act(() => useChatStore.getState().openThreadList());
+    expectInHeaderCorner(host.querySelector('[data-chat-list-tabs]'));
+    expect(host.querySelectorAll('[title="Close chat"]')).toHaveLength(1);
+
+    // The item screen of a contributed list tab.
+    act(() => useChatStore.getState().openTabItem('workflow-runs', 'run-7'));
+    expect(host.querySelector('[data-chat-tab-item-screen="workflow-runs"]')).not.toBeNull();
+    expectInHeaderCorner(host.querySelector('[data-chat-tab-item-title]'));
+    expect(host.querySelectorAll('[title="Close chat"]')).toHaveLength(1);
+
+    await click(frameClose());
+    expect(useChatStore.getState().chatOpen).toBe(false);
+    expect(frame()).toBeNull();
+  });
+
+  it('[section:8h2a734u] on a wide window there is no frame close button of the narrow window; the header keeps its small "Close chat"', async () => {
+    render();
+    expect(frameClose()).toBeNull();
+    act(() => useChatStore.getState().openThreadList());
+    expect(frameClose()).toBeNull();
+    await click(byTitle('Close chat'));
+    expect(useChatStore.getState().chatOpen).toBe(false);
+  });
+
+  it('[ac:ac-na-waskim-oknie-obszar-dotyku-przycis] [section:8h2a734u] on a narrow window the close button\'s touch area is at least the sidebar button\'s size and lies in the header\'s own row', () => {
+    narrow = true;
+    render();
+    const btn = frameClose()!;
+
+    // The sidebar button: the rail width minus its `mx-1` margins, its own min height.
+    const railHost = document.createElement('div');
+    document.body.appendChild(railHost);
+    const railRoot = createRoot(railHost);
+    act(() => railRoot.render(createElement(SidebarToggleButton, { open: false, onToggle: () => {} })));
+    const sidebarBtn = railHost.querySelector<HTMLElement>('[data-testid="rail-sidebar-toggle"]')!;
+    const sidebarWidth = TYPE_RAIL_WIDTH - 8;
+    const sidebarHeight = parseFloat(sidebarBtn.style.minHeight);
+    act(() => railRoot.unmount());
+    railHost.remove();
+
+    expect(sidebarHeight).toBeGreaterThan(0);
+    expect(parseFloat(btn.style.width)).toBeGreaterThanOrEqual(sidebarWidth);
+    expect(parseFloat(btn.style.minHeight)).toBeGreaterThanOrEqual(sidebarHeight);
+    expect(btn.style.flexShrink).toBe('0');
+    // In flow inside the header — never positioned over the message list or the composer.
+    expect(btn.style.position).toBe('');
+    expect(btn.closest('[data-composer]')).toBeNull();
+    expect(host.querySelector('[data-composer]')!.parentElement!.contains(btn)).toBe(false);
+  });
+
+  it('[ac:ac-tapniecie-w-przycisk-send-na-waskim-o] [section:8h2a734u] on a narrow window a tap on Send sends and leaves the overlay open; no close hit area overlaps the composer', async () => {
+    narrow = true;
+    render();
+    const send = byTitle('Send (↵)')!;
+    // Neither the frame close button nor a chat handle lies in the composer's row.
+    expect(send.parentElement!.querySelector('[title="Close chat"]')).toBeNull();
+    expect(host.querySelector('[data-testid="chat-edge-affordance"]')).toBeNull();
+    type('hello');
+    await click(send);
+    expect(chat.value.sendMessage).toHaveBeenCalledWith('hello', [], null, null);
+    expect(useChatStore.getState().chatOpen).toBe(true);
+    expect(frame()).not.toBeNull();
+  });
+
+  it('[ac:ac-wyslanie-wiadomosci-z-composera-nie-z] [section:impolq96] sending from the composer (Enter) keeps the overlay open, on a narrow and on a wide window', async () => {
+    for (const n of [true, false]) {
+      narrow = n;
+      useChatStore.setState({ chatOpen: true });
+      chat.value = chatValue();
+      render();
+      type(`hello ${n}`);
+      await act(async () => {
+        composer.props!.onSubmit();
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+      });
+      expect(chat.value.sendMessage).toHaveBeenCalledWith(`hello ${n}`, [], null, null);
+      expect(useChatStore.getState().chatOpen).toBe(true);
+      expect(frame()).not.toBeNull();
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
+  });
+});
+
+/**
+ * M50 `8aa780te` („Wysłanie”), M53 `impolq96` — a send from the composer takes the
+ * on-screen keyboard down on a touch screen (`(hover: none)`), focus staying in
+ * the chat panel; without an on-screen keyboard the composer keeps its focus.
+ */
+describe('composer — the on-screen keyboard after a send (M50 8aa780te)', () => {
+  const realMatchMedia = window.matchMedia;
+  let touch = false;
+  const field = () => host.querySelector<HTMLElement>('[data-composer]')!;
+  const panel = () => host.querySelector<HTMLElement>('aside[data-shell]')!;
+
+  beforeEach(() => {
+    touch = false;
+    window.matchMedia = ((query: string) => ({
+      matches: query === TOUCH_SCREEN_QUERY ? touch : false,
+      media: query,
+      onchange: null,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+  });
+
+  afterEach(() => {
+    window.matchMedia = realMatchMedia;
+  });
+
+  it('[ac:ac-na-ekranie-dotykowym-wyslanie-z-pola] [section:8aa780te] on a touch screen Send and Enter take the focus out of the field and leave it in the chat panel', async () => {
+    touch = true;
+    render();
+    field().focus();
+    expect(document.activeElement).toBe(field());
+    type('hello');
+    await click(byTitle('Send (↵)'));
+    expect(chat.value.sendMessage).toHaveBeenCalledWith('hello', [], null, null);
+    expect(document.activeElement).not.toBe(field());
+    expect(panel().contains(document.activeElement)).toBe(true);
+
+    field().focus();
+    type('again');
+    await act(async () => {
+      composer.props!.onSubmit();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(chat.value.sendMessage).toHaveBeenCalledWith('again', [], null, null);
+    expect(document.activeElement).not.toBe(field());
+    expect(panel().contains(document.activeElement)).toBe(true);
+  });
+
+  it('[ac:ac-wiadomosc-wyslana-do-kolejki-na-ekran] [section:impolq96] on a touch screen a message queued during a live turn takes the focus out of the field, into the chat panel', async () => {
+    touch = true;
+    chat.value = chatValue({ isStreaming: true });
+    render();
+    field().focus();
+    type('one more thing');
+    await act(async () => {
+      composer.props!.onSubmit();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(chat.value.queueMessage).toHaveBeenCalledWith('one more thing');
+    expect(document.activeElement).not.toBe(field());
+    expect(panel().contains(document.activeElement)).toBe(true);
+  });
+
+  it('[section:impolq96] a refused enqueue leaves the focus in the field', async () => {
+    touch = true;
+    chat.value = chatValue({ isStreaming: true, queueMessage: vi.fn(async () => false) });
+    render();
+    field().focus();
+    type('not taken');
+    await click(byTitle('Queue (↵)'));
+    expect(document.activeElement).toBe(field());
+  });
+
+  it('[ac:ac-bez-wysunietej-klawiatury-ekranowej-p] [section:8aa780te] without an on-screen keyboard the field keeps its focus after a send and after an enqueue', async () => {
+    render();
+    field().focus();
+    type('hello');
+    await click(byTitle('Send (↵)'));
+    expect(chat.value.sendMessage).toHaveBeenCalled();
+    expect(document.activeElement).toBe(field());
+
+    chat.value = chatValue({ isStreaming: true });
+    rerender();
+    field().focus();
+    type('queued');
+    await act(async () => {
+      composer.props!.onSubmit();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    expect(chat.value.queueMessage).toHaveBeenCalledWith('queued');
+    expect(document.activeElement).toBe(field());
   });
 });
 

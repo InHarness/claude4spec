@@ -2,7 +2,7 @@ import type { ComponentType, ReactNode } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import type { AnyRouter } from '@tanstack/react-router';
 import type { ConfigResponse } from '../../lib/api.js';
-import { satisfies } from '../../../shared/project-types.js';
+import { satisfies, type RequirementSpec } from '../../../shared/project-types.js';
 
 /**
  * 0.2.113 — the settings module as INFRASTRUCTURE: the card registry.
@@ -133,8 +133,9 @@ export interface SettingsElementDecl {
    * 2.1.77 (L17 `Wymaga możliwości`, M26 `7f76eszm`): capabilities the element
    * needs — its own cell plus its declaring module's requirements. It also
    * inherits its card's. Unmet ⇒ the element does not exist on the page.
+   * 2.2.26 (L19 `5r0h4h6i`): written in the requirement grammar.
    */
-  requires?: readonly string[];
+  requires?: RequirementSpec;
 }
 
 export interface AfterSaveEnv {
@@ -159,8 +160,9 @@ export interface SettingsCardDecl {
    * 2.1.77 (L17 `Wymaga możliwości`, M26 `7f76eszm`): capabilities the card
    * needs — its own cell plus its declaring module's. Unmet ⇒ the registry skips
    * the row: neither the card nor its URL anchor renders. Workspace cards carry none.
+   * 2.2.26 (L19 `5r0h4h6i`): written in the requirement grammar.
    */
-  requires?: readonly string[];
+  requires?: RequirementSpec;
 }
 
 /** The page a card stands on — an undeclared scope is `project`. */
@@ -207,7 +209,7 @@ export function assembleSettings(
    */
   capabilities?: ReadonlySet<string>,
 ): AssembledCard[] {
-  const meets = (requires: readonly string[] | undefined) => !capabilities || satisfies(capabilities, requires);
+  const meets = (requires: RequirementSpec | undefined) => !capabilities || satisfies(capabilities, requires);
   const declaredCards = contributions.flatMap((x) => x.cards ?? []);
   const allElements = contributions.flatMap((x) => x.elements ?? []);
   const cardRequires = new Map(declaredCards.map((c) => [c.anchor, c.requires] as const));
@@ -354,4 +356,10 @@ export const EFFECT = {
   rebuildResumeBreak:
     'Applied — the project context will be rebuilt on the next request. Existing conversations can no longer be resumed — start a new one to continue.',
   immediate: 'Applies immediately.',
+  /**
+   * 2.2.26 (M15 `m6ukdbsc`): `writingStyle` — `context-rebuild` + `new-thread`; the
+   * message speaks of the latest of the two (L17 `ata1r5sz`).
+   */
+  writingStyle:
+    'Applied — new conversations use the new style; resumed conversations keep the style of their first turn.',
 } as const;

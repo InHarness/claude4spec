@@ -8,14 +8,16 @@
  * versions. The manifest carries no project identity field: the project appears
  * only in the addresses of overlay entries.
  *
- * 2.1.57 (M13 `m13actv0`, M33 `j1jk3ykt` / `9g96q3pp`): type activation is the
- * second condition of an entry. `config.entities` is one activation gate for the
- * backend and the frontend, so a plugin that contributes entity types is
- * announced only when at least one of its types is active in the project; a
- * partly disabled plugin is announced and the client mounts only the modules of
- * its active types. A plugin without entity types is not subject to the filter
- * (like commands and subagents, `m13plset`). The filter is the host's: the
- * contract a plugin sees does not change.
+ * 2.2.26 (M13 `h1rio2i1`, `m13plset`; M33 `j1jk3ykt` / `9g96q3pp`): plugin
+ * activity is the second condition of an entry. A plugin is the unit of
+ * activation, and its activity is one gate for the backend and the frontend:
+ * a source is announced iff its plugin is active in the project — the project
+ * host's `listContributions('frontend')` (= `partition().plugins.active`),
+ * after `disabledPlugins` and the project type's activation filter. This holds
+ * for every plugin alike, a plugin without entity types included (before
+ * 2.2.26 such a plugin escaped the old type-based gate). The client still mounts
+ * only the modules of the project's active types. The filter is the host's:
+ * the contract a plugin sees does not change.
  *
  * `importMap` is an informational copy of the map the server injects into the
  * page (`injectImportMap` in `server/index.ts`): the host's peer shims and both
@@ -65,23 +67,19 @@ function toEntry(src: FrontendSource, projectId: string): PluginFrontendEntry {
   };
 }
 
-/** The project's type activation, as the manifest's second condition reads it. */
+/** The project's plugin activity, as the manifest's second condition reads it. */
 export interface ManifestActivation {
-  /** The entity types the plugin of `src` contributed (its load record's `contributedTypes`). */
-  typesOf: (src: FrontendSource) => readonly string[];
-  /** Whether `type` is active in the project's `config.entities`. */
-  isActive: (type: string) => boolean;
+  /**
+   * The name the plugin of `src` carries in the project's effective pool — its
+   * load record's manifest name (an overlay source is addressed by its folder,
+   * the pool knows the plugin by its manifest name).
+   */
+  pluginOf: (src: FrontendSource) => string;
+  /** Whether the plugin `name` is active in the project (the project host's active set). */
+  isPluginActive: (name: string) => boolean;
 }
 
-/**
- * The activation condition of one plugin: without entity types it always holds;
- * with them, at least one must be active.
- */
-export function passesActivation(types: readonly string[], isActive: (type: string) => boolean): boolean {
-  return types.length === 0 || types.some(isActive);
-}
-
-/** Build the boot manifest of project `projectId` from its effective frontend pool and type activation. */
+/** Build the boot manifest of project `projectId` from its effective frontend pool and plugin activity. */
 export function buildFrontendManifest(
   projectId: string,
   pool: FrontendPool,
@@ -91,7 +89,7 @@ export function buildFrontendManifest(
     hostApiVersion: HOST_API_VERSION,
     importMap: buildImportMap(),
     plugins: effectiveFrontendSources(pool)
-      .filter((src) => passesActivation(activation.typesOf(src), activation.isActive))
+      .filter((src) => activation.isPluginActive(activation.pluginOf(src)))
       .map((src) => toEntry(src, projectId)),
   };
 }

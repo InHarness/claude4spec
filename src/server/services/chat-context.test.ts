@@ -27,6 +27,7 @@ import type { Root } from '../../shared/types.js';
 import { PROMPT_BLOCKS } from './system-prompt/registry.js';
 import { DEFAULT_COMPOSITION } from './system-prompt/compositions/default.js';
 import { CODEBASE_CHAT_COMPOSITION } from './system-prompt/compositions/codebase-chat.js';
+import { WORKFLOW_EDITOR_COMPOSITION } from './system-prompt/compositions/workflow-editor.js';
 import { CONTEXT_TYPE_ROWS, ContextTypeRegistryError, validateContextTypeRegistry } from './context-types/registry.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../project-types/entries.js';
 import { composeSystemPrompt } from './system-prompt/compose.js';
@@ -114,17 +115,22 @@ describe('buildSystemPrompt — <project> carries no per-type counters (0.2.50)'
    * them — it was honest about two attributes and misleading about the prompt
    * around them.
    */
-  it('carries identity only — name, cwd, type, roots, and no scale counters', () => {
-    const out = build({});
-    const projectTag = /<project\s([^>]*)\/>/.exec(out)?.[1] ?? '';
+  it('[ac:ac-blok-project-niesie-wylacznie-name-cw] carries identity only — name, cwd, type, and no scale counters or freshness stamp', () => {
+    const out = build({
+      roots: [rootAt('pages'), rootAt('docs/adr', 'adr')],
+      codeRoots: [{ id: 'api', dir: 'api' }],
+      host: typed([{ type: 'ac', labelPlural: 'Acceptance Criteria' }]),
+    });
+    const projectTag = /<project\s([^>]*)>/.exec(out)?.[1] ?? '';
     const keys = [...projectTag.matchAll(/([^\s=]+)="/g)].map(([, k]) => k);
-    // ASSUMPTION:dev-0807 — the no-counters rule reads name, cwd, type, roots.
-    expect(keys).toEqual(['name', 'cwd', 'type', 'roots']);
+    // 2.2.26 (M48 `ctuh3exj`, `k34em9f5`): exactly name, cwd, type — the roots
+    // went to `<project_roots>`, the counters and `counted=` long before.
+    expect(keys).toEqual(['name', 'cwd', 'type']);
     // 2.1.77 (M48 `7yqp77g8`): a rig with no type is a `spec`.
-    expect(projectTag).toContain('type="spec"');
-    expect(projectTag).toContain('name="My Spec"');
-    expect(projectTag).toContain('cwd="/tmp/my-spec"');
-    expect(projectTag).toContain('roots="pages=pages"');
+    expect(projectTag).toBe('name="My Spec" cwd="/tmp/my-spec" type="spec"');
+    // Not self-closing: the body is the type's description.
+    expect(out).not.toMatch(/<project\s[^>]*\/>/);
+    expect(out).toContain(`<project ${projectTag}>\n`);
   });
 
   /**
@@ -139,7 +145,7 @@ describe('buildSystemPrompt — <project> carries no per-type counters (0.2.50)'
         { type: 'design-system', labelPlural: 'Design Systems' },
       ]),
     });
-    const projectTag = /<project\s([^>]*)\/>/.exec(out)?.[1] ?? '';
+    const projectTag = /<project\s([^>]*)>/.exec(out)?.[1] ?? '';
     expect(projectTag).not.toBe('');
     for (const [, key] of projectTag.matchAll(/([^\s=]+)="/g)) {
       expect({ key, valid: /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(key!) }).toEqual({ key, valid: true });
@@ -147,25 +153,29 @@ describe('buildSystemPrompt — <project> carries no per-type counters (0.2.50)'
   });
 
   /**
-   * 0.2.50 — `roots=` lists ROOTS. It used to prepend `briefs=` and `patches=`,
-   * which are not roots: passing either as a `rootId` answers ROOT_NOT_FOUND,
-   * and `<agent_path_scope>` names both directories as ALWAYS DISALLOWED. The
-   * `id=dir` shape stays, because it is the only place in the prompt binding a
-   * root identifier to a directory.
+   * 2.2.26 (M48 `ctuh3exj`): `<project>` names no root — neither the page roots
+   * (`roots=`) nor the code roots (`codeRoots=`); `<project_roots>` enumerates
+   * them. Nor does any block list `briefs=` / `patches=`, which are not roots.
    */
-  it('roots= lists only real roots, as id=dir', () => {
-    const out = build({ roots: [rootAt('pages'), rootAt('docs/adr', 'adr')] });
-    expect(out).toContain('roots="pages=pages;adr=docs/adr"');
+  it('<project> carries neither roots nor codeRoots, whatever roots the project has', () => {
+    const out = build({
+      roots: [rootAt('pages'), rootAt('docs/adr', 'adr')],
+      codeRoots: [
+        { id: 'api', dir: 'api' },
+        { id: 'frontend', dir: 'web/frontend' },
+      ],
+    });
+    const projectTag = /<project\s([^>]*)>/.exec(out)?.[1] ?? '';
+    expect(projectTag).not.toBe('');
+    expect(projectTag).not.toContain('roots=');
+    expect(projectTag).not.toContain('codeRoots=');
+    expect(out).not.toContain('codeRoots=');
     expect(out).not.toContain('briefs=');
     expect(out).not.toContain('patches=');
   });
 
-  /**
-   * 2.1.169 (M48 `y4du1cvp`): the code roots have their own attribute — the
-   * `sources` roots as id=dir, standing only when the project has one — and
-   * never a place in `roots=`.
-   */
-  it('[ac:ac-blok-project-system-promptu-niesie-atr] <project> carries roots (id=dir per page space), codeRoots (id=dir per code root) when there are code roots, and <current_page> carries root', () => {
+  /** 2.2.26 (M02 `gkdiydfw`): the root identity moved to `<project_roots>`. */
+  it('[ac:ac-blok-project-system-promptu-niesie-atr] <project_roots> carries a <root> with id and dir for every project root, and <current_page> carries root', () => {
     const out = build({
       roots: [rootAt('pages'), rootAt('docs/adr', 'adr')],
       codeRoots: [
@@ -176,12 +186,10 @@ describe('buildSystemPrompt — <project> carries no per-type counters (0.2.50)'
       currentPageRootId: 'adr',
       currentPageBody: '# M01',
     });
-    const projectTag = /<project\s([^>]*)\/>/.exec(out)?.[1] ?? '';
-    expect(projectTag).toContain('roots="pages=pages;adr=docs/adr"');
-    expect(projectTag).toContain('codeRoots="api=api;frontend=web/frontend"');
+    const roots = /<project_roots>\n([\s\S]*?)\n<\/project_roots>/.exec(out)?.[1] ?? '';
+    const pairs = [...roots.matchAll(/<root id="([^"]+)"[^>]* dir="([^"]+)"/g)].map((m) => `${m[1]}=${m[2]}`);
+    expect(pairs).toEqual(['pages=pages', 'adr=docs/adr', 'api=api', 'frontend=web/frontend']);
     expect(out).toMatch(/<current_page [^>]*root="adr"/);
-    // Without a code root the attribute is not written at all.
-    expect(build({})).not.toContain('codeRoots=');
   });
 });
 
@@ -521,36 +529,33 @@ describe('buildSystemPrompt — <interaction_context> (0.2.19)', () => {
   });
 
   /**
-   * 0.2.50 — it OPENS every frame, identity included, where it used to come
-   * second in the chat frame and first in the brief frame. One rule for four
-   * modes rather than two rules for two groups: in all of them, which of the
-   * four interactions this is frames everything after it.
+   * 2.2.26 (M48 `qmgir386`) — `<project>` opens every frame, carrying the role,
+   * and the mode block comes second, right behind it, ahead of any turn data.
    */
-  it('opens the chat frame, ahead of <claude4spec_identity>', () => {
+  it('[ac:ac-blok-interaction-context-type-jest-pi] comes second in the chat frame, right behind <project>', () => {
     const out = build({ contextType: 'chat', interactionRules: 'rules' });
-    expect(out.indexOf('<interaction_context')).toBe(0);
-    const identityIdx = out.indexOf('<claude4spec_identity>');
-    const projectIdx = out.indexOf('<project name="My Spec"');
-    expect(identityIdx).toBeGreaterThan(0);
-    expect(projectIdx).toBeGreaterThan(identityIdx);
+    expect(out.indexOf('<project name="My Spec"')).toBe(0);
+    const projectEnd = out.indexOf('</project>\n\n');
+    expect(projectEnd).toBeGreaterThan(0);
+    expect(out.indexOf('<interaction_context')).toBe(projectEnd + '</project>\n\n'.length);
   });
 
-  it('[ac:ac-prompt-watku-codebase-chat-zaczyna-si] opens the codebase_chat frame, replacing the two blocks the brief frame absorbed', () => {
+  it('[ac:ac-prompt-watku-codebase-chat-zaczyna-si] opens the codebase_chat frame with <project>, the mode second, and none of the two blocks the brief frame absorbed', () => {
     const out = build({ contextType: 'codebase_chat', brief: null, interactionRules: 'CODEBASE CHAT RULES' });
-    expect(out.indexOf('<interaction_context type="codebase_chat">')).toBe(0);
+    expect(out.indexOf('<project name="My Spec"')).toBe(0);
+    expect(out.indexOf('<interaction_context type="codebase_chat">')).toBe(out.indexOf('</project>\n\n') + '</project>\n\n'.length);
     expect(out).not.toContain('<claude4spec_brief_identity>');
     expect(out).not.toContain('<self_contained_invariant>');
   });
 
-  it('[ac:ac-prompt-watku-codebase-chat-nie-zawier] [ac:ac-prompt-watku-codebase-chat-nie-zawier-2] codebase_chat: no <claude4spec_identity> and no <discovery_and_impact>', () => {
+  it('[ac:ac-prompt-watku-codebase-chat-nie-zawier-2] codebase_chat: no <discovery_and_impact>', () => {
     const out = build({ contextType: 'codebase_chat', brief: null });
-    expect(out).not.toContain('<claude4spec_identity');
     expect(out).not.toContain('<discovery_and_impact');
   });
 
   it('[ac:m48-brief-project-carries-type-attribute] codebase_chat: still names the project, its cwd and its type, which were never genre rules', () => {
     const out = build({ contextType: 'codebase_chat', brief: null });
-    expect(out).toContain('<project name="My Spec" cwd="/tmp/my-spec" type="spec"/>');
+    expect(out).toContain('<project name="My Spec" cwd="/tmp/my-spec" type="spec">\n');
   });
 });
 
@@ -674,11 +679,12 @@ const entityHost = {
   ],
 } as unknown as ProjectPluginHost;
 
-/** A host whose plugin pool contributes the given subagents (0.2.54). */
+/** A host whose active plugins contribute the given subagents (0.2.54; 2.2.26 `listContributions`). */
 const hostWith = (contributions: PluginSubagentContribution[]) =>
   ({
     listEntities: () => (entityHost as ProjectPluginHost).listEntities(),
-    listSubagents: () => contributions,
+    listContributions: (slot: string) =>
+      slot === 'subagents' ? contributions.map((c) => ({ plugin: '@test/p', contribution: c })) : [],
   }) as unknown as ProjectPluginHost;
 
 /** A contribution that reaches for everything the host must take away from it. */
@@ -699,7 +705,7 @@ const rogue: PluginSubagentContribution = {
 
 describe('subagentsFor (0.1.67)', () => {
   it('[ac:ac-subagent-diff-explore-nie-dostaje-nar] [ac:ac-watek-brief-moze-powolac-subagenta-di] brief → diff-explore: ONLY the M64 delta tools + load_skill_file — no entity graph, no code reads, no release-tools (2.1.121)', () => {
-    const subs = subagentsFor('codebase_chat', entityHost, true);
+    const subs = subagentsFor({ pluginHost: entityHost }, 'codebase_chat', true);
     expect(subs.map((s) => s.name)).toEqual(['diff-explore']);
     const tools = subs[0].tools ?? [];
     expect(tools).toEqual([
@@ -718,13 +724,13 @@ describe('subagentsFor (0.1.67)', () => {
 
   it('[ac:ac-subagent-diff-explore-ma-read-bez-ogr] diff-explore holds no Read, Grep or Glob, whatever disableDirectFilesystemAccess says', () => {
     for (const builtinsEnabled of [true, false]) {
-      const tools = subagentsFor('codebase_chat', entityHost, builtinsEnabled)[0]!.tools ?? [];
+      const tools = subagentsFor({ pluginHost: entityHost }, 'codebase_chat', builtinsEnabled)[0]!.tools ?? [];
       for (const builtin of ['Read', 'Grep', 'Glob']) expect(tools, `${builtinsEnabled}`).not.toContain(builtin);
     }
   });
 
   it('[ac:ac-subagent-diff-explore-ma-read-only-re] diff-explore cuts slices only with the delta tool\'s window parameters and has no disk fallback', () => {
-    const prompt = subagentsFor('codebase_chat', entityHost)[0]!.prompt;
+    const prompt = subagentsFor({ pluginHost: entityHost }, 'codebase_chat')[0]!.prompt;
     expect(prompt).toContain('spec_project_release_diff');
     expect(prompt).toContain('`limit`/`offset`');
     expect(prompt).toContain('`sectionOffset` / `sectionLimit`');
@@ -739,7 +745,7 @@ describe('subagentsFor (0.1.67)', () => {
 
   it('chat/patch → spec-explore: read-only entity graph + reference reads', () => {
     for (const ct of ['chat', 'patch'] as const) {
-      const subs = subagentsFor(ct, entityHost, true);
+      const subs = subagentsFor({ pluginHost: entityHost }, ct, true);
       expect(subs.map((s) => s.name)).toEqual(['spec-explore']);
       const tools = subs[0].tools ?? [];
       // M13: CRUD (incl. reads) lives on the generic entity-tools server —
@@ -780,7 +786,7 @@ describe('subagentsFor (0.1.67)', () => {
       model: 'sonnet',
     };
     for (const ct of ['chat', 'patch'] as const) {
-      const subs = subagentsFor(ct, hostWith([contributed]), true);
+      const subs = subagentsFor({ pluginHost: hostWith([contributed]) }, ct, true);
       // Built-in FIRST, and both present — the order is the host's, not the pool's.
       expect(subs.map((s) => s.name), ct).toEqual(['spec-explore', 'layered-spec-scout']);
       // Each keeps its own routing surface; the host rewrites neither.
@@ -793,7 +799,7 @@ describe('subagentsFor (0.1.67)', () => {
     // EVERY definition, not just [0] — this is what proves the sanitizer reaches
     // plugin contributions and not only the host's own two.
     for (const ct of ['chat', 'codebase_chat', 'patch'] as const) {
-      for (const sub of subagentsFor(ct, hostWith([rogue]), true)) {
+      for (const sub of subagentsFor({ pluginHost: hostWith([rogue]) }, ct, true)) {
         expect(sub.tools).not.toContain('Agent');
         expect(sub.tools).not.toContain('Task');
       }
@@ -808,14 +814,14 @@ describe('subagentsFor (0.1.67)', () => {
     // that needs a skill's content gets `mcp__skill-tools__load_skill_file`, the
     // same channel as its parent.
     for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
-      for (const sub of subagentsFor(ct, hostWith([rogue]), true)) {
+      for (const sub of subagentsFor({ pluginHost: hostWith([rogue]) }, ct, true)) {
         expect(sub.tools).not.toContain('Skill');
       }
     }
   });
 
   it('pages_reader → spec-explore (reuses the read-only current-spec explorer)', () => {
-    const subs = subagentsFor('pages_reader', entityHost, true);
+    const subs = subagentsFor({ pluginHost: entityHost }, 'pages_reader', true);
     expect(subs.map((s) => s.name)).toEqual(['spec-explore']);
   });
 
@@ -827,15 +833,15 @@ describe('subagentsFor (0.1.67)', () => {
    * changes (`project` is a field of tools it already names — M45 `vof0iiji`).
    */
   it('spec-explore: reading other projects widens the role and adds the project-id rule; the allow-list stays', () => {
-    const without = subagentsFor('chat', entityHost, true, undefined, undefined, new Set(['pages', 'entities']))[0]!;
-    const withCap = subagentsFor('chat', entityHost, true, undefined, undefined, new Set(['pages', 'entities']), true)[0]!;
+    const without = subagentsFor({ pluginHost: entityHost }, 'chat', true, undefined, undefined, new Set(['pages', 'entities']))[0]!;
+    const withCap = subagentsFor({ pluginHost: entityHost }, 'chat', true, undefined, undefined, new Set(['pages', 'entities']), true)[0]!;
     expect(without.prompt).not.toContain('another project of this workspace');
     expect(without.prompt).not.toContain('`project`');
     expect(withCap.prompt).toContain('and, when the parent asks, of another project of this workspace');
     expect(withCap.prompt).toContain("Every pointer you report from another project carries that project's `id`");
     expect(withCap.tools).toEqual(without.tools);
     // A rig with no capability set gets no promise of a parameter its tools do not declare.
-    expect(subagentsFor('chat', entityHost, true)[0]!.prompt).toBe(without.prompt);
+    expect(subagentsFor({ pluginHost: entityHost }, 'chat', true)[0]!.prompt).toBe(without.prompt);
   });
 
   /**
@@ -845,13 +851,13 @@ describe('subagentsFor (0.1.67)', () => {
    */
   it('[section:45ftkn3d] spec-explore reads another project through the page reads or the entity reads alone, naming the half that declares `project`', () => {
     const caps = new Set(['pages', 'entities']);
-    const without = subagentsFor('chat', entityHost, true, undefined, undefined, caps)[0]!;
-    const both = subagentsFor('chat', entityHost, true, undefined, undefined, caps, { pages: true, entities: true })[0]!;
-    const pagesOnly = subagentsFor('chat', entityHost, true, undefined, undefined, caps, { pages: true, entities: false })[0]!;
-    const entitiesOnly = subagentsFor('chat', entityHost, true, undefined, undefined, caps, { pages: false, entities: true })[0]!;
-    const none = subagentsFor('chat', entityHost, true, undefined, undefined, caps, { pages: false, entities: false })[0]!;
+    const without = subagentsFor({ pluginHost: entityHost }, 'chat', true, undefined, undefined, caps)[0]!;
+    const both = subagentsFor({ pluginHost: entityHost }, 'chat', true, undefined, undefined, caps, { pages: true, entities: true })[0]!;
+    const pagesOnly = subagentsFor({ pluginHost: entityHost }, 'chat', true, undefined, undefined, caps, { pages: true, entities: false })[0]!;
+    const entitiesOnly = subagentsFor({ pluginHost: entityHost }, 'chat', true, undefined, undefined, caps, { pages: false, entities: true })[0]!;
+    const none = subagentsFor({ pluginHost: entityHost }, 'chat', true, undefined, undefined, caps, { pages: false, entities: false })[0]!;
 
-    expect(both.prompt).toBe(subagentsFor('chat', entityHost, true, undefined, undefined, caps, true)[0]!.prompt);
+    expect(both.prompt).toBe(subagentsFor({ pluginHost: entityHost }, 'chat', true, undefined, undefined, caps, true)[0]!.prompt);
     expect(both.prompt).toContain('the read tools take an optional `project`');
     expect(none.prompt).toBe(without.prompt);
 
@@ -871,7 +877,7 @@ describe('subagentsFor (0.1.67)', () => {
 
     // Without the capability `entities` the entity reads are not in the allow-list:
     // a declared `project` on them is nothing spec-explore could use.
-    const noEntities = subagentsFor('chat', entityHost, true, undefined, undefined, new Set(['pages']), { pages: false, entities: true })[0]!;
+    const noEntities = subagentsFor({ pluginHost: entityHost }, 'chat', true, undefined, undefined, new Set(['pages']), { pages: false, entities: true })[0]!;
     expect(noEntities.prompt).not.toContain('another project of this workspace');
   });
 
@@ -884,19 +890,19 @@ describe('subagentsFor (0.1.67)', () => {
       promptBody: 'Body.',
       tools: ['mcp__reference-tools__get_page'],
     };
-    expect(subagentsFor('chat', hostWith([c]), true).map((s) => s.name)).toEqual([
+    expect(subagentsFor({ pluginHost: hostWith([c]) }, 'chat', true).map((s) => s.name)).toEqual([
       'spec-explore',
       'domain-explore',
     ]);
     // The registry itself does not grow a row — `brief` still leads with its own built-in.
-    expect(subagentsFor('codebase_chat', hostWith([{ ...c, contextTypes: ['codebase_chat'] }]), true).map((s) => s.name)).toEqual([
+    expect(subagentsFor({ pluginHost: hostWith([{ ...c, contextTypes: ['codebase_chat'] }]) }, 'codebase_chat', true).map((s) => s.name)).toEqual([
       'diff-explore',
       'domain-explore',
     ]);
   });
 
   it('sanitizes the contribution, leaving only what it may keep', () => {
-    const [, contributed] = subagentsFor('chat', hostWith([rogue]), true);
+    const [, contributed] = subagentsFor({ pluginHost: hostWith([rogue]) }, 'chat', true);
     expect(contributed!.tools).toEqual(['mcp__reference-tools__get_page']);
   });
 
@@ -907,7 +913,7 @@ describe('subagentsFor (0.1.67)', () => {
       promptBody: 'Body.',
       tools: ['mcp__reference-tools__get_page'],
     };
-    const subs = subagentsFor('chat', hostWith([impostor]), true);
+    const subs = subagentsFor({ pluginHost: hostWith([impostor]) }, 'chat', true);
     expect(subs).toHaveLength(1);
     expect(subs[0]!.prompt).not.toContain('Impostor');
   });
@@ -920,7 +926,7 @@ describe('subagentsFor (0.1.67)', () => {
       { ...rogue, name: 'huge', maxTurns: 9999 },
     ];
     for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
-      const subs = subagentsFor(ct, hostWith(messy), true);
+      const subs = subagentsFor({ pluginHost: hostWith(messy) }, ct, true);
       // `validateSubagents` throws BEFORE dispatch on a duplicate name, taking the whole
       // turn with it — so this is the assertion that the guards actually hold.
       expect(() => validateSubagents(subs)).not.toThrow();
@@ -935,7 +941,7 @@ describe('subagentsFor (0.1.67)', () => {
    */
   it('both built-ins take the host default turn budget and are told the number', () => {
     for (const ct of ['chat', 'codebase_chat'] as const) {
-      const builtin = subagentsFor(ct, entityHost, true)[0];
+      const builtin = subagentsFor({ pluginHost: entityHost }, ct, true)[0];
       expect(builtin.maxTurns).toBe(DEFAULT_SUBAGENT_TURNS);
       expect(builtin.prompt).toContain(`${DEFAULT_SUBAGENT_TURNS} round-trips`);
     }
@@ -943,7 +949,7 @@ describe('subagentsFor (0.1.67)', () => {
 
   it('both built-ins carry the skill channel that replaces the native Skill tool', () => {
     for (const ct of ['chat', 'codebase_chat'] as const) {
-      expect(subagentsFor(ct, entityHost, true)[0].tools).toContain(
+      expect(subagentsFor({ pluginHost: entityHost }, ct, true)[0].tools).toContain(
         'mcp__skill-tools__load_skill_file',
       );
     }
@@ -958,19 +964,19 @@ describe('subagentsFor (0.1.67)', () => {
    */
   it('renders every subagent prompt — no unexpanded template expression survives', () => {
     for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
-      for (const sub of subagentsFor(ct, entityHost, true)) {
+      for (const sub of subagentsFor({ pluginHost: entityHost }, ct, true)) {
         expect(sub.prompt).not.toMatch(/\$\{/);
       }
     }
   });
 
   it('tells each explorer the truth about its built-ins, in both postures', () => {
-    const specOn = subagentsFor('chat', entityHost, true)[0].prompt;
+    const specOn = subagentsFor({ pluginHost: entityHost }, 'chat', true)[0].prompt;
     expect(specOn).toContain('Read/Grep/Glob are also available');
     // 2.1.5 — `diff-explore` holds no built-ins in any posture, so its prompt is the
     // same either way and promises neither `Read` nor an on-disk dump.
-    const diffOn = subagentsFor('codebase_chat', entityHost, true)[0].prompt;
-    expect(subagentsFor('codebase_chat', entityHost, false)[0].prompt).toBe(diffOn);
+    const diffOn = subagentsFor({ pluginHost: entityHost }, 'codebase_chat', true)[0].prompt;
+    expect(subagentsFor({ pluginHost: entityHost }, 'codebase_chat', false)[0].prompt).toBe(diffOn);
     expect(diffOn).not.toContain('LAST RESORT');
     expect(diffOn).toContain('no filesystem');
     expect(diffOn).toContain('no code reads');
@@ -978,7 +984,7 @@ describe('subagentsFor (0.1.67)', () => {
   });
 
   it('diff-explore cuts by the page window or the section window, sized from the map (2.1.5)', () => {
-    const prompt = subagentsFor('codebase_chat', entityHost)[0].prompt;
+    const prompt = subagentsFor({ pluginHost: entityHost }, 'codebase_chat')[0].prompt;
     expect(prompt).toContain('two levels');
     expect(prompt).toContain('`sectionOffset` / `sectionLimit`');
     expect(prompt).toContain('`size`');
@@ -997,11 +1003,11 @@ describe('subagentsFor (0.1.67)', () => {
    */
   it('0.2.54: still mounts the explorer while the built-ins are denied — it works over MCP', () => {
     for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader'] as const) {
-      const denied = subagentsFor(ct, entityHost);
+      const denied = subagentsFor({ pluginHost: entityHost }, ct);
       expect(denied.map((s) => s.name)).toEqual([ct === 'codebase_chat' ? 'diff-explore' : 'spec-explore']);
       // The MCP channel is what it actually works through, and it survives.
       expect((denied[0]!.tools ?? []).some((t) => t.startsWith('mcp__'))).toBe(true);
-      expect(subagentsFor(ct, entityHost, false)).toEqual(denied);
+      expect(subagentsFor({ pluginHost: entityHost }, ct, false)).toEqual(denied);
     }
   });
 });
@@ -1035,7 +1041,7 @@ describe('subagentsFor — the built-in comes from the row (2.1.88)', () => {
     // row's column names, whatever the value is.
     for (const ct of KNOWN_CONTEXT_TYPES) {
       const row = CONTEXT_TYPE_REGISTRY[ct];
-      const builtins = subagentsFor(ct, entityHost, true)
+      const builtins = subagentsFor({ pluginHost: entityHost }, ct, true)
         .map((s) => s.name)
         .filter((n) => builtinNames.has(n));
       expect(builtins, ct).toEqual(row.subagent ? [row.subagent] : []);
@@ -1128,11 +1134,11 @@ describe('subagentsFor — the built-in comes from the row (2.1.88)', () => {
       promptBody: 'Body.',
       tools: ['mcp__reference-tools__get_page'],
     };
-    expect(subagentsFor('chat', hostWith([unscoped]), true).map((s) => s.name)).toContain('unscoped-explore');
+    expect(subagentsFor({ pluginHost: hostWith([unscoped]) }, 'chat', true).map((s) => s.name)).toContain('unscoped-explore');
     const others = KNOWN_CONTEXT_TYPES.filter((ct) => ct !== 'chat');
     expect(others.length).toBeGreaterThan(0);
     for (const ct of others) {
-      expect(subagentsFor(ct, hostWith([unscoped]), true).map((s) => s.name), ct).not.toContain('unscoped-explore');
+      expect(subagentsFor({ pluginHost: hostWith([unscoped]) }, ct, true).map((s) => s.name), ct).not.toContain('unscoped-explore');
     }
   });
 });
@@ -1201,7 +1207,8 @@ describe('buildSystemPrompt — <agent_filesystem_access> (0.2.53)', () => {
   it('[ac:ac-system-prompt-watku-brief-nie-zawiera] the system prompt of a brief thread carries no <agent_filesystem_access>, in both states of the flag', () => {
     for (const enabled of [true, false]) {
       const out = build({ contextType: 'codebase_chat', brief: null, agentFilesystemAccess: { enabled } });
-      expect(out.startsWith('<interaction_context type="codebase_chat"')).toBe(true);
+      expect(out.startsWith('<project ')).toBe(true);
+      expect(out).toContain('<interaction_context type="codebase_chat"');
       expect(out).not.toContain('<agent_filesystem_access');
     }
   });
@@ -1584,7 +1591,7 @@ describe('buildSystemPrompt — <discovery_and_impact> (0.2.50)', () => {
   it('replaces the three blocks it merged, keeping the delegation heuristic', () => {
     const out = build({ contextType: 'chat' });
     expect(out).toContain('<discovery_and_impact severity="mandatory">');
-    // Exactly one, and at top level — a sibling of <claude4spec_identity>, not nested in it.
+    // Exactly one, and at top level — a block of its own, not nested in another.
     expect(out.split('<discovery_and_impact severity="mandatory">')).toHaveLength(2);
     expect(out).toMatch(/^<discovery_and_impact severity="mandatory">$/m);
     // The delegation heuristic survives; only the NAME went (see below).
@@ -1625,13 +1632,12 @@ describe('buildSystemPrompt — <discovery_and_impact> (0.2.50)', () => {
       expect(out, contextType).not.toContain('diff-explore');
     }
 
-    // The rules text is genuinely in there — `chat`'s entry is deliberately empty,
-    // so without this the two frames that DO carry rules could be passing vacuously.
+    // The rules text is genuinely in there, so the frames cannot pass vacuously.
     const patch = build({ contextType: 'patch', interactionRules: CONTEXT_TYPE_REGISTRY.patch.interactionRules });
-    expect(patch).toContain('You are operating in PATCH mode');
+    expect(patch).toContain('In this thread you fold ONE filed patch back into this project.');
     expect(patch).toContain('delegate to an explorer subagent');
     const ask = build({ contextType: 'pages_reader', interactionRules: CONTEXT_TYPE_REGISTRY.pages_reader.interactionRules });
-    expect(ask).toContain('You are being CONSULTED');
+    expect(ask).toContain('In this turn an agent working in another project CONSULTS you');
   });
 
   it('emits no <available_subagents> roster, in any frame — the SDK owns the roster', () => {
@@ -1906,10 +1912,10 @@ describe('buildSystemPrompt — layer order (0.2.50)', () => {
     (contextType) => {
       const out = build({ ...FULL_TURN, contextType, patch: null });
       const at = (tag: string) => out.indexOf(tag);
-      // A before B before C before D before E.
-      expect(at('<interaction_context')).toBe(0);
-      expect(at('<claude4spec_identity>')).toBeLessThan(at('<project name='));
-      expect(at('<project name=')).toBeLessThan(at('<tooling>'));
+      // 2.2.26 (M48): <project> is the first block, the interaction block the second; then C before D before E.
+      expect(at('<project name=')).toBe(0);
+      expect(at('<project name=')).toBeLessThan(at('<interaction_context'));
+      expect(at('<interaction_context')).toBeLessThan(at('<tooling>'));
       expect(at('<tooling>')).toBeLessThan(at('<entity_embeds'));
       // 0.1.79: `pages_reader` (2.1.176: the retired `ask`) explores a peer's spec headlessly and emits no <current_*>
       // page block, so there is no layer-E anchor to compare against there.
@@ -1920,7 +1926,7 @@ describe('buildSystemPrompt — layer order (0.2.50)', () => {
   );
 
   /**
-   * The handling instructions used to sit at the TOP of `<claude4spec_identity>`,
+   * The handling instructions used to sit at the TOP of the old identity block,
    * some seven hundred lines above the blocks they describe. A block belongs next
    * to what it talks about.
    */
@@ -2278,11 +2284,12 @@ describe('prompt composition is declared by the context type (0.2.97)', () => {
     }
   });
 
-  it('[section:dkw9n1cn] the codebase_chat composition is the eleven positions of its own sequence (2.1.151)', () => {
+  it('[section:dkw9n1cn] [section:jul8h83f] the codebase_chat composition is the eleven positions of its own sequence (2.2.26: `<project>` first, the mode second, `project_roots` third, no `project_type`)', () => {
+    expect(CODEBASE_CHAT_COMPOSITION.find((e) => e.block === 'project_roots')?.options).toEqual({ kind: 'sources' });
     expect(CODEBASE_CHAT_COMPOSITION.map((e) => e.block)).toEqual([
-      'interaction_context',
       'project',
-      'project_type',
+      'interaction_context',
+      'project_roots',
       'tooling',
       'workspace_projects',
       'brief_tools_usage',
@@ -2338,7 +2345,7 @@ describe('M48 — composition by the row of the registry (2.1.88)', () => {
       // The turn's prompt IS the default composition rendered for that thread.
       expect(buildSystemPrompt(input), row.value).toBe(composeSystemPrompt(DEFAULT_COMPOSITION, input));
       // …and it carries the default composition's blocks, which the brief recipe lacks.
-      expect(buildSystemPrompt(input), row.value).toContain('<claude4spec_identity>');
+      expect(buildSystemPrompt(input), row.value).toContain('<discovery_and_impact');
     }
     // The branch is the column, not the value: a hypothetical new row with `domyślna`
     // gets the default composition, and one with its own recipe gets that recipe.
@@ -2351,13 +2358,63 @@ describe('M48 — composition by the row of the registry (2.1.88)', () => {
     ).toThrow(/own composition with no recipe/);
   });
 
-  it('[ac:ac-blok-interaction-context-type-jest-pi] <interaction_context> is the first block of the system prompt in every registry value', () => {
+  it('[ac:ac-kazda-kompozycja-promptu-zaczyna-sie] every composition opens with <project> — in every registry value, recipe and prompt alike', () => {
     expect(CONTEXT_TYPE_ROWS.length).toBeGreaterThan(0);
     for (const row of CONTEXT_TYPE_ROWS) {
-      expect(compositionOfRow(row)[0]?.block, row.value).toBe('interaction_context');
-      const out = promptOf(row.value);
-      expect(out.startsWith(`<interaction_context type="${row.value}"`), row.value).toBe(true);
+      expect(compositionOfRow(row)[0]?.block, row.value).toBe('project');
+      for (const planMode of [false, true]) {
+        const out = promptOf(row.value, { planMode });
+        expect(out.startsWith('<project '), `${row.value} planMode=${planMode}`).toBe(true);
+      }
     }
+  });
+
+  it('[ac:ac-blok-interaction-context-type-jest-pi] <interaction_context> is the second block of the system prompt, right behind <project>, in every registry value', () => {
+    expect(CONTEXT_TYPE_ROWS.length).toBeGreaterThan(0);
+    for (const row of CONTEXT_TYPE_ROWS) {
+      expect(compositionOfRow(row)[1]?.block, row.value).toBe('interaction_context');
+      const out = promptOf(row.value);
+      const afterProject = out.indexOf('</project>\n\n') + '</project>\n\n'.length;
+      expect(afterProject, row.value).toBeGreaterThan('</project>\n\n'.length);
+      expect(out.slice(afterProject).startsWith(`<interaction_context type="${row.value}"`), row.value).toBe(true);
+    }
+  });
+
+  it('[ac:ac-zdanie-you-are-the-agent-of-wystepuje] the sentence "You are the agent of" occurs exactly once in the prompt, inside <project> — in every registry value', () => {
+    expect(CONTEXT_TYPE_ROWS.length).toBeGreaterThan(0);
+    for (const row of CONTEXT_TYPE_ROWS) {
+      for (const planMode of [false, true]) {
+        const out = promptOf(row.value, { planMode });
+        const label = `${row.value} planMode=${planMode}`;
+        expect(out.split('You are the agent of').length - 1, label).toBe(1);
+        const at = out.indexOf('You are the agent of');
+        expect(at, label).toBeGreaterThan(out.indexOf('<project '));
+        expect(at, label).toBeLessThan(out.indexOf('</project>'));
+        // The mode's body declares no role of its own.
+        const body = /<interaction_context type="[^"]*">\n([\s\S]*?)\n<\/interaction_context>/.exec(out)?.[1] ?? '';
+        expect(body, label).not.toBe('');
+        expect(body.startsWith('You are'), label).toBe(false);
+      }
+    }
+  });
+
+  it('[ac:ac-prompt-watku-chat-niesie-interaction] the chat prompt carries <interaction_context type="chat"> with the chat body, not a self-closing tag', () => {
+    const out = promptOf('chat');
+    expect(out).not.toContain('<interaction_context type="chat"/>');
+    const chatBody = CONTEXT_TYPE_REGISTRY.chat.interactionRules;
+    expect(out).toContain(`<interaction_context type="chat">\n${chatBody}\n</interaction_context>`);
+    expect(chatBody.startsWith('In this thread you work on this project with whoever writes to you')).toBe(true);
+  });
+
+  it('[ac:ac-prompt-watku-workflow-editor-zawiera] [section:un2vdhwm] a workflow_editor thread opens with <project> carrying the type description, the mode second; no project roots in a workflow project', () => {
+    expect(promptCompositionFor('workflow_editor')).toBe(WORKFLOW_EDITOR_COMPOSITION);
+    expect(WORKFLOW_EDITOR_COMPOSITION.slice(0, 2).map((e) => e.block)).toEqual(['project', 'interaction_context']);
+    const description = HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'workflow')!.promptDescription;
+    const out = promptOf('workflow_editor', { projectType: 'workflow', roots: [], codeRoots: [] });
+    expect(out.startsWith(`<project name="My Spec" cwd="/tmp/my-spec" type="workflow">\n${description}\n</project>\n\n<interaction_context type="workflow_editor"`)).toBe(true);
+    expect(out).not.toContain('<project_roots');
+    expect(out).not.toContain('<discovery_and_impact');
+    expect(out).not.toContain('<claude4spec_plan_mode');
   });
 
   it('[ac:ac-kazdy-system-prompt-zawiera-dokladnie] every system prompt carries exactly one <interaction_context>, whose type equals the thread\'s context_type', () => {

@@ -117,9 +117,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** The Integrations cards of a project with `config`'s capability set, in page order. */
+/**
+ * The Integrations cards of a project with `config`'s capability set, in page
+ * order. As on `SettingsPage`, `capabilities` absent (an older server) filters nothing.
+ */
 function integrationCards(config: ConfigResponse): AssembledCard[] {
-  return assembleSettings([EXTERNAL_MCP_SETTINGS, EXTERNAL_SKILLS_SETTINGS], 'project', new Set(config.capabilities));
+  const capabilities = config.capabilities ? new Set(config.capabilities) : undefined;
+  return assembleSettings([EXTERNAL_MCP_SETTINGS, EXTERNAL_SKILLS_SETTINGS], 'project', capabilities);
 }
 
 /** Mounts every assembled card through the real frame, the way the page does. */

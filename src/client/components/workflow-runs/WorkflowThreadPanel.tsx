@@ -30,7 +30,7 @@
  * run file. Sub-threads come from the detail's `threads[]` — no thread event is
  * mapped.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ChatThread } from '../../../shared/entities.js';
 import type { WorkflowRunDetail, WorkflowRunListRow, WorkflowRunStartRequest } from '../../../shared/workflow-runs.js';
@@ -54,6 +54,7 @@ import { WorkflowRunStateBadge, useWorkflowRunsList, workflowInputLabel, workflo
 import { workflowStartRefusalMessage } from './WorkflowRunPage.js';
 import { workflowWaitingReasonLabel } from './workflow-run-labels.js';
 import { WorkflowInstanceTree } from './WorkflowInstanceTree.js';
+import { releaseKeyboardAfterSend } from '../../lib/touch-keyboard.js';
 
 /**
  * Opens a thread in the agent panel: the chat overlay shows it and opens.
@@ -124,6 +125,8 @@ function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail }) {
   const [sending, setSending] = useState(false);
   const [answer, setAnswer] = useState('');
   const openThread = useOpenThreadInAgentPanel();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const answerRef = useRef<HTMLTextAreaElement>(null);
 
   // M66 `k4f5501k` „Stan”: the answer, „Resume” and „Stop” invalidate the three prefixes right after the route answers.
   const invalidate = () => {
@@ -153,13 +156,16 @@ function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail }) {
   async function sendAnswer() {
     const text = answer.trim();
     if (!text || detail.state !== 'waiting') return;
+    // M50 `8aa780te` „Wysłanie”: the field is disabled while the answer goes out, so on a
+    // touch screen the keyboard goes down as the send starts; focus stays in the panel.
+    releaseKeyboardAfterSend(answerRef.current, panelRef.current);
     if (await start({ id: detail.id, answer: text })) setAnswer('');
   }
 
   const waiting = detail.state === 'waiting' ? detail.waiting : null;
 
   return (
-    <div data-workflow-thread-panel={detail.state} data-workflow-run-id={detail.id} className="flex-1 flex flex-col min-h-0">
+    <div ref={panelRef} data-workflow-thread-panel={detail.state} data-workflow-run-id={detail.id} className="flex-1 flex flex-col min-h-0 focus:outline-none">
       <div className="flex-1 overflow-auto nice-scroll px-3 py-3">
         <div className="flex items-center gap-2 flex-wrap">
           <span data-workflow-thread-workflow className="text-[12.5px] font-mono font-semibold" style={{ color: 'var(--c-ink)' }}>
@@ -213,6 +219,7 @@ function WorkflowRunPanelBody({ detail }: { detail: WorkflowRunDetail }) {
         )}
         <div className="flex items-end gap-2">
           <textarea
+            ref={answerRef}
             data-workflow-thread-answer
             value={answer}
             disabled={!waiting || sending}

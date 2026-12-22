@@ -321,18 +321,17 @@ async function main() {
     if (firstCall.isError) throw new Error(`list_projects on the MCP session failed: ${JSON.stringify(firstCall.content)}`);
     const sessionId = transport.sessionId;
 
-    // The invalidation trigger of M13 `m13actv0`: a save of `entities` (a
-    // `context-rebuild` field) with the CURRENT effective set, so every cycle
-    // rebuilds the same project.
+    // The invalidation trigger of M13 `m13actv0`: a save of `disabledPlugins`
+    // (a `context-rebuild` field) with its CURRENT value, so every cycle rebuilds
+    // the same project. PATCH /api/config rebuilds on any present rebuilding
+    // field, an unchanged value included.
     const config = await api('GET', `${projectApi}/config`);
-    const entities = Array.isArray(config.entities)
-      ? config.entities
-      : (await api('GET', `${projectApi}/_meta/types`)).types.map((t) => t.type);
+    const disabledPlugins = Array.isArray(config.disabledPlugins) ? config.disabledPlugins : [];
 
     const cycles = [];
     for (let k = 0; k < opts.cycles; k++) {
       const t0 = Date.now();
-      await api('PATCH', `${projectApi}/config`, { entities });
+      await api('PATCH', `${projectApi}/config`, { disabledPlugins });
       // Served by the successor: the request waits in the queue for the rebuild.
       await api('GET', `${projectApi}/config`);
       const rebuildMs = Date.now() - t0;

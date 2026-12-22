@@ -28,6 +28,7 @@ import {
   builtinPagesRoot,
   bootstrapCodeRoot,
 } from './config.js';
+import { DISABLED_PLUGINS_KEY, readDisabledPlugins } from './core/plugin-host/disabled-plugins.js';
 import type { Root } from '../shared/types.js';
 
 // 0.1.58: additive `description` field (string | null, 0–200). Type validation
@@ -1010,11 +1011,32 @@ describe('config — central default normalizer (C23, 0.2.8)', () => {
     expect(cfg.agent.allowedPaths).toEqual(['/only']);
   });
 
-  it('leaves `entities` undefined when absent — undefined means "all types", not "none"', () => {
+  it('[section:o4ju2d7m] the plugin blacklist: absent reads as [] (no plugin disabled), [] and any names are kept, a non-list stops the load', () => {
     write({});
-    expect(readConfig(dir).entities).toBeUndefined();
-    write({ entities: [] });
-    expect(readConfig(dir).entities).toEqual([]);
+    expect(readDisabledPlugins(readConfig(dir))).toEqual([]);
+    write({ [DISABLED_PLUGINS_KEY]: [] });
+    expect(readDisabledPlugins(readConfig(dir))).toEqual([]);
+    write({ [DISABLED_PLUGINS_KEY]: ['@c4s/plugin-api-contracts', 'not-in-the-pool'] });
+    expect(readDisabledPlugins(readConfig(dir))).toEqual(['@c4s/plugin-api-contracts', 'not-in-the-pool']);
+    write({ [DISABLED_PLUGINS_KEY]: 'all' });
+    expect(() => readConfig(dir)).toThrow(new RegExp(DISABLED_PLUGINS_KEY));
+  });
+
+  it('a leftover `entities` key (the removed type whitelist) is ignored with a warning and left in the file untouched', () => {
+    write({ entities: ['endpoint'] });
+    const before = fs.readFileSync(configPath(dir), 'utf8');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setRegisteredConfigPaths([['name'], ['roots'], [DISABLED_PLUGINS_KEY]]);
+    try {
+      const cfg = readConfig(dir) as unknown as Record<string, unknown>;
+      expect(cfg.entities).toBeUndefined();
+      expect(cfg[DISABLED_PLUGINS_KEY]).toEqual([]);
+      expect(warn.mock.calls.map(([m]) => String(m)).some((m) => m.includes("'entities' has no row in the settings registry"))).toBe(true);
+    } finally {
+      setRegisteredConfigPaths(null);
+      warn.mockRestore();
+    }
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(before);
   });
 
   it('does not persist the normalized branches — defaults stay live for the project', () => {
@@ -1077,7 +1099,7 @@ describe('config — the config.json envelope (2.1.8)', () => {
     'language',
     'writingStyle',
     'roots',
-    'entities',
+    // 2.2.26: `entities` (the removed type whitelist) is no envelope key any more.
     'elementsMenu',
     'agent',
     'git',
@@ -1105,7 +1127,6 @@ describe('config — the config.json envelope (2.1.8)', () => {
     writeConfig(dir, {
       description: 'd',
       language: 'English',
-      entities: ['endpoint'],
       agent: { claudeUsePreset: true } as never,
       git: { enabled: true } as never,
     });

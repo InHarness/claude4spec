@@ -553,8 +553,17 @@ export class SkillRegistry {
      * `addPluginStyle` sugar) omits it and is held to the running version's set.
      */
     declaredContextTypes: readonly string[] = HOST_API_CONTEXT_TYPES,
+    /**
+     * 2.2.26 (M13 `m13plset`, M15 `fviol01i`) — whether the contributing plugin is
+     * ACTIVE in this project. A writing style of a plugin that is only in the
+     * OFFER (pool − the plugin blacklist, rejected by the type's activation filter)
+     * is held for the selectable catalogue (`listSelectable`) but is no turn's
+     * style: `SkillResolver.resolveWritingStyle` skips it. Default `true` — a push
+     * with no project host behind it.
+     */
+    active = true,
   ): void {
-    if (this.plugin.push(c, declaredContextTypes)) this.lastScanAt = 0;
+    if (this.plugin.push(c, declaredContextTypes, active)) this.lastScanAt = 0;
   }
 
   /** M15 sugar: a `WritingStyleContribution` is a `PluginSkillContribution` with `scope: 'writing-style'`. */
@@ -575,6 +584,18 @@ export class SkillRegistry {
   /** True when this slug was pushed by a plugin (used by the loader's collision warning). */
   hasPluginSkill(slug: string): boolean {
     return this.plugin.has(slug);
+  }
+
+  /**
+   * 2.2.26 (M13 `m13plset`, M15 `fviol01i`) — true when the slug's precedence
+   * winner is a plugin entry whose plugin is NOT active in this project (held
+   * from the offer for the catalogue only). Such a style is selectable, but it
+   * is the style of no turn until the project's active set holds its plugin.
+   */
+  isInactivePluginEntry(slug: string): boolean {
+    this.ensureFresh();
+    const winner = this.winners.get(slug);
+    return winner !== undefined && winner.reg === this.plugin && this.plugin.isInactive(slug);
   }
 
   /**
@@ -774,9 +795,15 @@ class PluginSkillSource implements SkillSourceRegistration {
   private meta = new Map<string, SkillMetadata>();
   private bodies = new Map<string, SkillFileRead>();
   private unloaded = new Map<string, UnresolvedSkillSlug>();
+  // 2.2.26: slugs whose contributing plugin is in the offer but not active.
+  private inactive = new Set<string>();
 
   has(slug: string): boolean {
     return this.meta.has(slug);
+  }
+
+  isInactive(slug: string): boolean {
+    return this.inactive.has(slug);
   }
 
   /**
@@ -787,8 +814,9 @@ class PluginSkillSource implements SkillSourceRegistration {
    * `project-rooted`). A contribution arrives with its package, whose compatibility
    * with the host the loader's `hostApiVersion` gate already decided.
    */
-  push(c: PluginSkillContribution, declaredContextTypes: readonly string[]): boolean {
+  push(c: PluginSkillContribution, declaredContextTypes: readonly string[], active = true): boolean {
     if (this.meta.has(c.slug)) return false;
+    if (!active) this.inactive.add(c.slug);
     this.meta.set(c.slug, {
       slug: c.slug,
       title: c.title,
@@ -984,6 +1012,12 @@ export class SkillResolver {
     const meta = this.registry.listSelectable().find((m) => m.slug === slug);
     if (!meta) {
       console.warn(`[skill] config.writingStyle="${slug}" resolves to a contextual skill, skipping`);
+      return null;
+    }
+    // 2.2.26 (M13 `m13plset`, M15 `fviol01i`): the style in force comes only from
+    // ACTIVE plugins — a style held from the offer is selectable, never a turn's.
+    if (this.registry.isInactivePluginEntry(slug)) {
+      console.warn(`[skill] writingStyle="${slug}" belongs to a plugin not active in this project, skipping`);
       return null;
     }
     return meta;

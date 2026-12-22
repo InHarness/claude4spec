@@ -197,7 +197,7 @@ describe.skipIf(!BASE)('generated SQLite projection — end to end', () => {
 
   it('reports every contributed type as ACTIVE, not merely loaded', async () => {
     const res = await api(`/api/projects/${projectId}/_meta/entities`);
-    for (const type of ALL_TYPES) expect(res.body.active).toContain(type);
+    for (const type of ALL_TYPES) expect(res.body.types.active).toContain(type);
   });
 
   it.each(PAGED_TYPES)('%s: list and detail pages render real content', async (type) => {

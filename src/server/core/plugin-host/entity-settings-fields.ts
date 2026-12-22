@@ -2,31 +2,30 @@ import type { FieldDeclaration } from '../../settings/field-registry.js';
 import { parseElementsMenu } from '../../config.js';
 import { elementsMenuSaveIssues, type ElementsMenuEntry } from '../../../shared/elements-menu.js';
 
+import { DISABLED_PLUGINS_KEY } from './disabled-plugins.js';
+
+export { DISABLED_PLUGINS_KEY };
+
 /**
- * 0.2.113 — `entities`, declared by the entity framework: axis A, the per-project
- * activation of entity types. Absent = every type active; `[]` = none (a
- * markdown-only project) — so an empty list is a value, not a missing one.
+ * 2.2.26 (M13 `o4ju2d7m`, `m13actv0`) — `disabledPlugins`, declared by the
+ * entity framework: the per-project list of plugin PACKAGE NAMES the project
+ * turns off. It replaces the type whitelist `entities` (removed; a leftover
+ * `entities` key in a file is a key without a registry row — it loads with a
+ * warning and stays in the file untouched).
  *
- * An unknown slug is saved (the plugin may simply not be installed YET) but warned
- * about; `GET /_meta/entities` reports it as `unknown`.
+ * Missing = `[]` (no plugin disabled), and `[]` is a valid value. A name outside
+ * the effective pool is SAVED, not rejected: it is warned about when the
+ * project context is built (the plugin host's partition), not here. No subject
+ * requirement — the key is active in every project type, because plugins
+ * contribute more than entity types (`m13plset`).
  */
-export function entitySettingsFields(knownEntityTypes?: () => string[]): FieldDeclaration[] {
+export function entitySettingsFields(): FieldDeclaration[] {
   return [
     {
-      key: 'entities',
+      key: DISABLED_PLUGINS_KEY,
       owner: 'entity-framework',
-      // 2.1.77 (M13 `o4ju2d7m`): `Wymaga możliwości` = `entities`.
-      requires: ['entities'],
       type: 'string[]',
-      default: undefined,
-      validate: (value) => {
-        if (!knownEntityTypes) return { ok: true };
-        const known = new Set(knownEntityTypes());
-        const unknown = (value as string[]).filter((slug) => !known.has(slug));
-        return unknown.length > 0
-          ? { ok: true, warning: `entities: unknown type(s) ${unknown.map((s) => `"${s}"`).join(', ')} — saved, reported as unknown` }
-          : { ok: true };
-      },
+      default: [],
       effect: 'context-rebuild',
       resumeLock: false,
       apiWritable: true,

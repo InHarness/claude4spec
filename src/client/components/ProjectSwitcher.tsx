@@ -164,7 +164,7 @@ export function ProjectSwitcher({
             background: 'var(--c-card)',
             border: '1px solid var(--c-hair-strong)',
             // Bounded so every project and "Add project to workspace" stay reachable in large workspaces.
-            maxHeight: 'min(420px, calc(100vh - 80px))',
+            maxHeight: 'min(420px, calc(100dvh - 80px))',
           }}
         >
           <div

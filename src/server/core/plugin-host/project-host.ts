@@ -8,19 +8,28 @@ import { CLAUDE_CODE_RESERVED_MCP_SERVER_KEYS } from '@inharness-ai/agent-adapte
 import type { McpServerFactory, McpToolDeclaration } from '../../../shared/plugin-host/mcp.js';
 import type {
   BackendModule,
+  ConsolidateConfig,
+  ContributionSlot,
   EntityRenamedEvent,
   EntityServiceLike,
   MountContext,
+  OverlayPluginRecord,
+  PluginContribution,
   PluginRegistry,
+  PoolDiagnostics,
   ProjectPluginHost,
   ProjectPluginOverlay,
   ShadowedType,
 } from './types.js';
-import type { PluginActivationState } from '../../../shared/plugin-host/types.js';
+import type { PluginPartition, PluginUnknownStatus } from '../../../shared/plugin-host/types.js';
+import type { PluginLoadRecord } from './loader.js';
 import type {
   PluginCommandContribution,
+  PluginManifest,
   PluginSubagentContribution,
 } from '../../../shared/plugin-host/manifest.js';
+import { pluginActivationFilterOf, type ProjectTypeEntry } from '../../project-types/registry.js';
+import { readDisabledPlugins } from './disabled-plugins.js';
 import type {
   EntityDiff,
   RestoreContext,
@@ -68,9 +77,70 @@ function assertDistinctToolNames(name: string, factory: () => McpServerFactory):
   }
 }
 
+/**
+ * 2.2.26 (M13 `m13pool0`) — one plugin of a project's effective pool, after
+ * shadowing: the layer it came from, the types it owns in THIS pool (a base
+ * plugin loses the types an overlay module shadows) and its contributions.
+ */
+interface PoolPlugin {
+  name: string;
+  layer: 'base' | 'overlay';
+  types: string[];
+  contributes: PluginManifest['contributes'];
+  /** Its editor commands. */
+  commands: PluginCommandContribution[];
+  /** Its subagents, after the loader's `contextTypes` admission. */
+  subagents: PluginSubagentContribution[];
+}
+
+const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * 2.2.26 (M13 `m13actv0`, M33 `854vqiup`) — the axis-B status of one package
+ * record outside the pool: `skipped` for want of trust is `untrusted`; any other
+ * non-loaded status is carried as is. A `loaded` record says nothing about a
+ * name outside the pool, so it gives no status.
+ */
+function poolStatusOf(record: PluginLoadRecord): Exclude<PluginUnknownStatus, 'unknown'> | null {
+  if (record.status === 'loaded') return null;
+  if (record.status === 'skipped' && record.code === 'PLUGIN_PROJECT_UNTRUSTED') return 'untrusted';
+  return record.status;
+}
+
+/**
+ * 2.2.26 (M13 `m13actv0`) — the axis-B status of a `disabledPlugins` name
+ * outside the effective pool: the status of the package of the pool
+ * diagnostics it names (base or overlay, by its manifest name or its package
+ * id) — `skipped`, `incompatible`, `failed`, `untrusted`; `unknown` when the
+ * workspace does not know it at all. Overlay records are consulted first —
+ * they are this project's own. An overlay record refused for want of trust
+ * carries no manifest name (no code ran), so it is also matched by the name
+ * its `package.json` declares (`overlayDeclaredNames`): the consent gates the
+ * entry into the pool, and before it the plugin is `untrusted`, never an error.
+ */
+function unknownStatusOf(name: string, diagnostics: PoolDiagnostics | undefined): PluginUnknownStatus {
+  const declared = diagnostics?.overlayDeclaredNames ?? {};
+  const overlayRecords = (diagnostics?.overlay ?? []).map((record) => ({ record, declaredName: declared[record.package] }));
+  const baseRecords = (diagnostics?.base ?? []).map((record) => ({ record, declaredName: undefined as string | undefined }));
+  for (const { record, declaredName } of [...overlayRecords, ...baseRecords]) {
+    if (record.manifestName !== name && record.package !== name && declaredName !== name) continue;
+    const status = poolStatusOf(record);
+    if (status) return status;
+  }
+  return 'unknown';
+}
+
 export class ProjectPluginHostImpl implements ProjectPluginHost {
-  private activeTypes: Set<string> | null = null; // null = all active
-  private unknownTypes: string[] = [];
+  /** Types contributed by an active plugin — empty without the `entities` capability. */
+  private readonly activeTypes = new Set<string>();
+  /** The project's plugin partition, computed once at construction (pure per context). */
+  private readonly plugins: PluginPartition['plugins'];
+  /** Names of the active plugins (`listContributions` default). */
+  private readonly activeNames: ReadonlySet<string>;
+  /** Names of the offer — pool − `disabledPlugins`, before the type filter. */
+  private readonly offerNames: ReadonlySet<string>;
+  /** Whether the project type has the `entities` subject. */
+  private readonly hasEntities: boolean;
   private mcpServerFactories = new Map<string, () => McpServerFactory>();
   private entityServices = new Map<string, unknown>();
   private renameListeners: Array<(ev: EntityRenamedEvent) => void> = [];
@@ -96,31 +166,145 @@ export class ProjectPluginHostImpl implements ProjectPluginHost {
     return this.serverLayers;
   }
 
+  /**
+   * 2.2.26 (M13 `m13pool0`, `m13actv0`, `m13plset`) — activation per plugin,
+   * computed once here, in the order the spec fixes:
+   *
+   * 1. `effective_pool = base ∪ overlay`. The overlay shadows the base: by
+   *    type (an overlay module wins the type, so the base plugin no longer owns
+   *    it in this pool) and by plugin name (an overlay plugin named like a base
+   *    one replaces it). Built-in envelopes are base plugins like any other.
+   * 2. `offer = effective_pool − disabledPlugins`, the names matched after
+   *    shadowing. A name outside the pool is kept and reported, never an error.
+   * 3. `active = filter(offer)` — the project type's activation filter fed with
+   *    the values of its keys read off `config`; `null` filter passes all.
+   *
+   * A type is active iff an active plugin contributed it. In a project type
+   * without the `entities` subject no type is active (non-entity
+   * contributions of active plugins are unaffected).
+   */
   constructor(
     private readonly registry: PluginRegistry,
-    activeWhitelist: string[] | null | undefined,
+    config: ConsolidateConfig,
+    projectType: ProjectTypeEntry,
     private readonly overlay?: ProjectPluginOverlay,
+    diagnostics?: PoolDiagnostics,
   ) {
-    // Effective pool = base ∪ overlay. Overlay wins on cross-layer collision
-    // (shadow) — `getAvailable`/`listAvailable` consult the overlay first.
     for (const m of overlay?.listLocal() ?? []) {
       this.overlayModules.set(m.type, m);
     }
-    if (activeWhitelist == null) {
-      this.activeTypes = null;
-      this.unknownTypes = [];
-      return;
+    const pool = this.effectivePool();
+    const poolByName = new Map(pool.map((p) => [p.name, p]));
+
+    const disabledNames = new Set(readDisabledPlugins(config));
+    const disabled: string[] = [];
+    const unknown: PluginPartition['plugins']['unknown'] = [];
+    for (const name of disabledNames) {
+      if (poolByName.has(name)) disabled.push(name);
+      else unknown.push({ name, status: unknownStatusOf(name, diagnostics) });
     }
-    // The whitelist is applied to the merged pool, not the base alone — an
-    // overlay type is activatable exactly like a base type.
-    const active = new Set<string>();
-    const unknown: string[] = [];
-    for (const type of activeWhitelist) {
-      if (this.getAvailable(type)) active.add(type);
-      else unknown.push(type);
+    if (unknown.length > 0) {
+      console.warn(
+        `[plugin-host] disabledPlugins: ${unknown.map((u) => `"${u.name}"`).join(', ')} ` +
+          `not in the effective plugin pool — kept in the config, nothing to disable`,
+      );
     }
-    this.activeTypes = active;
-    this.unknownTypes = unknown;
+
+    const filter = pluginActivationFilterOf(projectType);
+    const keyValues: Record<string, unknown> = {};
+    for (const key of filter?.keys ?? []) keyValues[key] = config[key];
+
+    const active: string[] = [];
+    const offer: string[] = [];
+    const filtered: { name: string; reason: string }[] = [];
+    for (const plugin of pool) {
+      if (disabledNames.has(plugin.name)) continue;
+      offer.push(plugin.name);
+      const verdict = filter ? filter.predicate({ contributes: plugin.contributes }, keyValues) : { pass: true as const };
+      if (verdict.pass) active.push(plugin.name);
+      else filtered.push({ name: plugin.name, reason: verdict.reason });
+    }
+
+    this.activeNames = new Set(active);
+    this.offerNames = new Set(offer);
+    const hasEntities = projectType.capabilities.subjects.includes('entities');
+    this.hasEntities = hasEntities;
+    if (hasEntities) {
+      for (const name of active) {
+        for (const type of poolByName.get(name)!.types) this.activeTypes.add(type);
+      }
+    }
+
+    this.plugins = {
+      active: active.sort(byName),
+      disabled: disabled.sort(byName),
+      filtered: filtered.sort((a, b) => byName(a.name, b.name)),
+      unknown: unknown.sort((a, b) => byName(a.name, b.name)),
+    };
+  }
+
+  /**
+   * The effective pool of THIS context as plugins (step 1 of `m13pool0`): the
+   * base records minus those an overlay plugin of the same name shadows, each
+   * keeping only the types no overlay module shadows, then the overlay plugins.
+   *
+   * Shadowing by NAME drops the whole base record: a type that base plugin
+   * contributed and the same-named overlay plugin does not re-contribute stays
+   * in `listAvailable()` (the base registry still holds its module) but has no
+   * owner in this pool, so no active plugin contributed it and it lands in
+   * `types.inactive`. The overlay plugin replaces the base one as a whole,
+   * with all its contributions.
+   *
+   * An overlay plugin's commands and subagents are the entries of its
+   * `contributes` that the overlay admitted (`listCommands()` /
+   * `listSubagents()`, matched by identity), so the loader's `contextTypes`
+   * admission holds per plugin as it does for a base record.
+   */
+  private effectivePool(): PoolPlugin[] {
+    const overlayPlugins = this.overlayPlugins();
+    const overlayNames = new Set(overlayPlugins.map((p) => p.name));
+    const base: PoolPlugin[] = this.registry
+      .listPluginRecords()
+      .filter((r) => !overlayNames.has(r.name))
+      .map((r) => ({
+        name: r.name,
+        layer: 'base' as const,
+        types: r.contributedTypes.filter((t) => !this.overlayModules.has(t)),
+        contributes: r.contributes ?? {},
+        commands: r.commands ?? [],
+        subagents: r.subagents ?? [],
+      }));
+    const admittedCommands = new Set<object>(this.overlay?.listCommands() ?? []);
+    const admittedSubagents = new Set<object>(this.overlay?.listSubagents() ?? []);
+    const local: PoolPlugin[] = overlayPlugins.map((p) => ({
+      name: p.name,
+      layer: 'overlay' as const,
+      types: p.contributedTypes.filter((t) => this.overlayModules.has(t)),
+      contributes: p.contributes ?? {},
+      commands: (p.contributes?.commands ?? []).filter((c) => admittedCommands.has(c)),
+      subagents: (p.contributes?.subagents ?? []).filter((s) => admittedSubagents.has(s)),
+    }));
+    return [...base, ...local];
+  }
+
+  /**
+   * The overlay's plugins: `listPlugins()`, which the real overlay loader
+   * always provides (one record per loaded trusted package, by manifest name).
+   * The fallback — modules grouped by source path, one plugin per
+   * `origin(type)` named by it — serves only hand-rolled test overlays.
+   */
+  private overlayPlugins(): OverlayPluginRecord[] {
+    if (!this.overlay) return [];
+    const listed = this.overlay.listPlugins?.();
+    if (listed) return listed;
+    const byOrigin = new Map<string, OverlayPluginRecord>();
+    for (const type of this.overlayModules.keys()) {
+      const name = this.overlay.origin(type) || type;
+      const entry = byOrigin.get(name) ?? { name, contributedTypes: [], contributes: {} };
+      entry.contributedTypes.push(type);
+      byOrigin.set(name, entry);
+    }
+    return [...byOrigin.values()];
   }
 
   listAvailable(): BackendModule[] {
@@ -135,23 +319,56 @@ export class ProjectPluginHostImpl implements ProjectPluginHost {
     return this.listAvailable().filter((m) => this.isActive(m.type));
   }
 
-  listCommands(): PluginCommandContribution[] {
-    // Axis B (pool + trust), NOT axis A: deliberately unfiltered by
-    // `config.entities` — editor commands are not entities. Base records are
-    // always loaded+trusted; the overlay is only constructed on the trusted path.
-    const base = this.registry.listPluginRecords().flatMap((r) => r.commands);
-    return [...base, ...(this.overlay?.listCommands() ?? [])];
+  /**
+   * 2.2.26 (M13 `5brtfqmb`, `m13plset`) — every slot follows plugin activity:
+   * only plugins of the chosen set (active by default, the offer on request)
+   * contribute, commands and subagents included.
+   *
+   * Read by pull over the CURRENT effective pool, filtered by the names
+   * computed at construction: a plugin unregistered from the pool contributes
+   * nothing from the next call on, with no teardown step here.
+   *
+   * Subagents are CONCATENATED in pool order — base first, then the overlay —
+   * and not deduped by their `name`: that is resolved downstream with
+   * first-by-discovery wins. Project-local plugins contribute on equal footing
+   * with npm-installed ones; the host's own built-in names are reserved
+   * against both by the resolver.
+   */
+  listContributions<S extends ContributionSlot>(
+    slot: S,
+    from: 'active' | 'offer' = 'active',
+  ): PluginContribution<S>[] {
+    const names = from === 'offer' ? this.offerNames : this.activeNames;
+    const out: PluginContribution<S>[] = [];
+    for (const plugin of this.effectivePool()) {
+      if (!names.has(plugin.name)) continue;
+      for (const contribution of this.slotOf(plugin, slot)) {
+        out.push({ plugin: plugin.name, contribution } as PluginContribution<S>);
+      }
+    }
+    return out;
   }
 
-  listSubagents(): PluginSubagentContribution[] {
-    // CONCATENATION, not shadowing by plugin name: the dedupe key is
-    // the subagent `name`, and it is resolved downstream with first-by-discovery
-    // wins — so base must come first and the overlay must not overwrite it by
-    // plugin name. Project-local contributes on equal footing with an
-    // npm-installed package; the only asymmetry left is that the host's own
-    // built-in names are reserved against both.
-    const base = this.registry.listPluginRecords().flatMap((r) => r.subagents);
-    return [...base, ...(this.overlay?.listSubagents() ?? [])];
+  /** One plugin's contributions in `slot`. */
+  private slotOf(plugin: PoolPlugin, slot: ContributionSlot): readonly unknown[] {
+    switch (slot) {
+      case 'entities':
+        // Same rule as `listEntities()`: no type without the `entities` subject.
+        if (!this.hasEntities) return [];
+        return plugin.types.map((t) => this.getAvailable(t)).filter((m): m is BackendModule => m != null);
+      case 'skills':
+        return plugin.contributes.skills ?? [];
+      case 'writingStyles':
+        return plugin.contributes.writingStyles ?? [];
+      case 'subagents':
+        return plugin.subagents;
+      case 'commands':
+        return plugin.commands;
+      case 'frontend':
+        return [{ name: plugin.name, layer: plugin.layer }];
+      default:
+        return [];
+    }
   }
 
   getEntity(type: string): BackendModule | null {
@@ -171,17 +388,23 @@ export class ProjectPluginHostImpl implements ProjectPluginHost {
   }
 
   isActive(type: string): boolean {
-    if (!this.getAvailable(type)) return false;
-    if (this.activeTypes == null) return true;
-    return this.activeTypes.has(type);
+    return this.activeTypes.has(type) && this.getAvailable(type) != null;
   }
 
-  partition(): PluginActivationState {
+  partition(): PluginPartition {
     const active = this.listEntities().map((m) => m.type);
     const inactive = this.listAvailable()
       .filter((m) => !this.isActive(m.type))
       .map((m) => m.type);
-    return { active, inactive, unknown: [...this.unknownTypes] };
+    return {
+      plugins: {
+        active: [...this.plugins.active],
+        disabled: [...this.plugins.disabled],
+        filtered: this.plugins.filtered.map((f) => ({ ...f })),
+        unknown: this.plugins.unknown.map((u) => ({ ...u })),
+      },
+      types: { active, inactive },
+    };
   }
 
   shadowReport(): ShadowedType[] {
@@ -397,7 +620,7 @@ export class ProjectPluginHostImpl implements ProjectPluginHost {
    *
    * Reads `mcpServerFactories` — literally the map `buildMcpServers()` iterates —
    * so `GET /api/entities/:type/tools` and the MCP mount cannot disagree about
-   * what a type can do. Deactivating a type through `config.entities` removes it
+   * what a type can do. Deactivating a type (its plugin in `disabledPlugins`) removes it
    * from `listEntities()`, `mountBackend` never registers its server, and the
    * operation disappears from BOTH renderings in the same breath. That is the
    * property being bought here; a separately-maintained list would not have it.

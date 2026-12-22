@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
  * M34/L12 — the token bridge of `@c4s/plugin-runtime/ui`: the closed list of
- * host token names (21 colour + 15 typography + 2 layering), the one-shot
+ * host token names (21 colour + 16 typography + 2 layering), the one-shot
  * `readHostTokens()` and the `useHostTokens()` hook that re-reads on a theme
  * mode switch — plus the bridge-only colouring of `GroupedEntityList`.
  *
@@ -51,6 +51,7 @@ const TYPOGRAPHY = [
   '--font-heading', '--font-body', '--font-mono',
   '--text-h1', '--text-h2', '--text-h3', '--text-body', '--text-lede', '--text-code',
   '--text-sm', '--text-xs', '--text-2xs',
+  '--text-field-touch',
   '--weight-heading', '--weight-body', '--weight-lede',
 ];
 const LAYERING = ['--z-popover', '--z-toast'];
@@ -88,10 +89,10 @@ async function setDark(on: boolean) {
 }
 
 describe('token bridge — closed name list (M34/L12)', () => {
-  it('[ac:ac-most-tokenow-c4s-plugin-runtime-ui-eksp] HOST_TOKEN_NAMES is exactly 21 colour + 15 typography + 2 layering names', () => {
+  it('[ac:ac-most-tokenow-c4s-plugin-runtime-ui-eksp] HOST_TOKEN_NAMES is exactly 21 colour + 16 typography + 2 layering names', () => {
     expect([...HOST_TOKEN_NAMES]).toEqual([...COLOR, ...TYPOGRAPHY, ...LAYERING]);
-    expect(TYPOGRAPHY).toHaveLength(15);
-    expect(HOST_TOKEN_NAMES).toHaveLength(38);
+    expect(TYPOGRAPHY).toHaveLength(16);
+    expect(HOST_TOKEN_NAMES).toHaveLength(39);
   });
 
   it('[ac:ac-most-tokenow-c4s-plugin-runtime-ui-eksp] the bridge is exported from @c4s/plugin-runtime/ui', () => {
@@ -128,6 +129,7 @@ describe('token bridge — closed name list (M34/L12)', () => {
     expect(t['--text-sm']).toBe('13.5px');
     expect(t['--text-xs']).toBe('12px');
     expect(t['--text-2xs']).toBe('11px');
+    expect(t['--text-field-touch']).toBe('16px');
     expect(t['--weight-heading']).toBe('600');
     expect(t['--weight-body']).toBe('400');
     expect(t['--weight-lede']).toBe('400');
@@ -138,9 +140,9 @@ describe('token bridge — closed name list (M34/L12)', () => {
     for (const name of HOST_TOKEN_NAMES) expect(t[name], name).not.toBe('');
   });
 
-  it('[ac:ac-zmienne-typografii-mostu-tokenow-maja] every one of the 15 typography variables resolves to the same value in Base and dark mode', async () => {
+  it('[ac:ac-zmienne-typografii-mostu-tokenow-maja] every one of the 16 typography variables resolves to the same value in Base and dark mode', async () => {
     const typography = TYPOGRAPHY as HostTokenName[];
-    expect(typography).toEqual(expect.arrayContaining(['--text-sm', '--text-xs', '--text-2xs']));
+    expect(typography).toEqual(expect.arrayContaining(['--text-sm', '--text-xs', '--text-2xs', '--text-field-touch']));
     const base = readHostTokens();
     await setDark(true);
     const dark = readHostTokens();
@@ -194,6 +196,7 @@ const PAPER_TERRA: ReadonlyArray<[HostTokenName, string, string, string?]> = [
   ['--text-sm', 'text-sm', '13.5px'],
   ['--text-xs', 'text-xs', '12px'],
   ['--text-2xs', 'text-2xs', '11px'],
+  ['--text-field-touch', 'text-field-touch ← text-md', '16px'],
   ['--weight-heading', 'weight-semibold', '600'],
   ['--weight-body', 'weight-regular', '400'],
   ['--weight-lede', 'weight-regular', '400'],
@@ -210,6 +213,17 @@ describe('token bridge — identity with c4s-paper-terra (M34/L12)', () => {
     expect(t['--text-sm']).toBe('13.5px');
     expect(t['--text-xs']).toBe('12px');
     expect(t['--text-2xs']).toBe('11px');
+  });
+
+  it('[ac:ac-most-tokenow-wystawia-rozmiar-text-fi] --text-field-touch carries the c4s-paper-terra text-field-touch value ({text-md}, 16px), one value in both modes (the manual entity check, written down)', async () => {
+    expect(pluginRuntimeUi.HOST_TOKEN_NAMES).toContain('--text-field-touch');
+    expect(pluginRuntimeUi.readHostTokens()['--text-field-touch']).toBe('16px');
+    await setDark(true);
+    expect(pluginRuntimeUi.readHostTokens()['--text-field-touch']).toBe('16px');
+  });
+
+  it('[section:806cm5nd] on a touch screen the host theme sizes catalogue text-edit fields with --text-field-touch', () => {
+    expect(THEME_CSS).toMatch(/@media \(pointer: coarse\)\s*\{[^@]*\[data-c4s-text-field\][^}]*\{\s*font-size: var\(--text-field-touch\);/);
   });
 
   it('[ac:ac-tokeny-wystawiane-przez-c4s-plugin-runt] every token exposed by @c4s/plugin-runtime/ui resolves to its c4s-paper-terra value, in Base and dark mode', async () => {

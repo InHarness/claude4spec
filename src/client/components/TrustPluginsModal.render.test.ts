@@ -43,7 +43,10 @@ vi.mock('../lib/api.js', () => ({
       h.trustCalls.push(trust);
       return { trust };
     },
-    entities: async () => ({ active: ['endpoint', 'evil-type'], inactive: [], unknown: [] }),
+    entities: async () => ({
+      plugins: { active: ['@acme/base', '@local/evil'], disabled: [], filtered: [], unknown: [] },
+      types: { active: ['endpoint', 'evil-type'], inactive: [] },
+    }),
     plugins: async () => ({}),
   },
 }));
@@ -171,7 +174,12 @@ describe('[section:m13l11sc] a trust decision applies activation to the client r
         button(label)!.click();
       });
       expect(h.trustCalls).toEqual([trust]);
-      expect(h.applied).toEqual([{ active: ['endpoint', 'evil-type'], inactive: [], unknown: [] }]);
+      expect(h.applied).toEqual([
+        {
+          plugins: { active: ['@acme/base', '@local/evil'], disabled: [], filtered: [], unknown: [] },
+          types: { active: ['endpoint', 'evil-type'], inactive: [] },
+        },
+      ]);
     });
   }
 });

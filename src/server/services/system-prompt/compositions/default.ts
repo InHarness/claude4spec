@@ -13,12 +13,16 @@ import type { CompositionEntry } from '../types.js';
  * decides WHERE it stands — the one property no contributor could write down,
  * because it follows from the relations between blocks, not from any one of them.
  *
- * Two placements are worth defending because they look wrong:
+ * Two placements are worth defending (M48 `qmgir386`):
  *
- *   `<interaction_context>` is FIRST, ahead of identity. The brief frame already
- *   opened with it, so this makes one rule for four modes rather than two rules
- *   for two groups — and in every mode, which of the four interactions this is
- *   frames everything after it.
+ *   `<project>` is FIRST and `<interaction_context>` SECOND, both ahead of any
+ *   turn data — one rule for every composition, since every composition opens
+ *   with `<project>`. `<project>` carries the agent's role, constant for the
+ *   project type: it is no turn data and does not change meaning with the mode,
+ *   so it may precede the mode. The mode block must be settled before the first
+ *   artifact — the project roots included — because the same artifact means
+ *   different things in two modes; placed lower, the mode could be inferred from
+ *   the presence of other blocks, the very thing it is meant to settle.
  *
  *   `<claude4spec_plan_mode>` is LAST despite being tool policy, which by layer
  *   would put it in C. It is a per-turn switch — state, not contract — and it is
@@ -28,16 +32,16 @@ import type { CompositionEntry } from '../types.js';
  */
 export const DEFAULT_COMPOSITION: readonly CompositionEntry[] = [
   // ── A — the frame ───────────────────────────────────────────────────────
+  // 2.2.26 (M48 `ctuh3exj`): name, cwd and type, around the type's role
+  // description — the one place of the prompt that declares the agent's role.
+  { layer: 'A', block: 'project' },
+  // Second, right behind `<project>`: which interaction this turn runs in.
   { layer: 'A', block: 'interaction_context' },
-  { layer: 'A', block: 'claude4spec_identity' },
 
   // ── B — this project ────────────────────────────────────────────────────
-  { layer: 'B', block: 'project' },
-  // 2.1.77 (M57 `7ngvgv5z`): what kind of project this is — band B ("this
-  // project"); no adjacency rule binds it, so it rides beside the identity it
-  // describes. ASSUMPTION:dev-0806 — M48 names no position for it; the brief
-  // composition keeps its ten positions without it.
-  { layer: 'B', block: 'project_type' },
+  // 2.2.26 (M02 `gkdiydfw`, M48 `wpgmam5d`): where the project's content lies —
+  // its configured roots — first in the band, before what describes it.
+  { layer: 'B', block: 'project_roots' },
   { layer: 'B', block: 'entities' },
   /**
    * `<available_skills>` IMMEDIATELY BEFORE `<binding_skill>` (2.1.121; before it,
@@ -80,7 +84,7 @@ export const DEFAULT_COMPOSITION: readonly CompositionEntry[] = [
   { layer: 'E', block: 'current_patch' },
   { layer: 'E', block: 'current_page' },
   // Handling instructions sit BELOW the block they are about. They used to live
-  // at the top of `<claude4spec_identity>`, some seven hundred lines above the
+  // at the top of the old identity block, some seven hundred lines above the
   // thing they described.
   { layer: 'E', block: 'current_page_handling' },
   // 2.1.9 (M52): the open file of the `skills` root — the other kind of "what the

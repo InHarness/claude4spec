@@ -20,11 +20,14 @@ import { acAuditSubagent as sub } from '../src/subagents/ac-audit.js';
  * skiplist entries instead.
  */
 
-/** A host whose pool contributes the given subagents; the entity half is inert here. */
+/** A host whose active plugins contribute the given subagents; the entity half is inert here. */
 const hostWith = (contributions: typeof acPlugin.contributes.subagents) =>
   ({
     listEntities: () => [],
-    listSubagents: () => contributions ?? [],
+    listContributions: (slot: string) =>
+      slot === 'subagents'
+        ? (contributions ?? []).map((contribution) => ({ plugin: acPlugin.name, contribution }))
+        : [],
   }) as unknown as ProjectPluginHost;
 
 describe('c4s-plugin-ac — the ac-audit subagent it contributes', () => {
@@ -40,7 +43,7 @@ describe('c4s-plugin-ac — the ac-audit subagent it contributes', () => {
   });
 
   it('[ac:ac-subagentsfor-chat-zwraca-ac-audit-tur] subagentsFor(chat) returns ac-audit', () => {
-    expect(subagentsFor('chat', hostWith([sub])).map((s) => s.name)).toContain('ac-audit');
+    expect(subagentsFor({ pluginHost: hostWith([sub]) }, 'chat').map((s) => s.name)).toContain('ac-audit');
   });
 
   it('[ac:ac-subagentsfor-dla-wartosci-innej-niz-c] subagentsFor for a value other than chat does not return ac-audit', () => {
@@ -49,7 +52,7 @@ describe('c4s-plugin-ac — the ac-audit subagent it contributes', () => {
     const others = KNOWN_CONTEXT_TYPES.filter((ct) => ct !== 'chat');
     expect(others.length).toBeGreaterThan(0);
     for (const ct of others) {
-      expect(subagentsFor(ct, hostWith([sub])).map((s) => s.name), ct).not.toContain('ac-audit');
+      expect(subagentsFor({ pluginHost: hostWith([sub]) }, ct).map((s) => s.name), ct).not.toContain('ac-audit');
     }
   });
 

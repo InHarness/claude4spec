@@ -40,7 +40,7 @@ import { rootRoute } from '../../router.js';
 import { getEntityDef, listPickerEntityTypes } from '../../entities/registry.js';
 import { SingleElementRender } from '../../xml-markup/tags/references/SingleElement.js';
 import { ElementListRender } from '../../xml-markup/tags/references/ElementList.js';
-import type { PluginActivationState } from '../../../shared/plugin-host/types.js';
+import type { PluginPartition } from '../../../shared/plugin-host/types.js';
 import type { FrontendModule } from './types.js';
 
 /**
@@ -62,7 +62,7 @@ let AC_EDIT_POPOVER_KIND: string;
 let AC_PATH_PREFIX: string;
 let AC_TYPE: string;
 /** What the server reports when `config.entities` does not list `ac`. */
-let AC_OFF: PluginActivationState;
+let AC_OFF: PluginPartition;
 let AC_PATHS: string[];
 
 beforeAll(async () => {
@@ -73,7 +73,10 @@ beforeAll(async () => {
   AC_EDIT_POPOVER_KIND = popover.AC_EDIT_POPOVER_KIND;
   AC_PATH_PREFIX = identity.AC_PATH_PREFIX;
   AC_TYPE = identity.AC_TYPE;
-  AC_OFF = { active: ['endpoint', 'dto'], inactive: [AC_TYPE], unknown: [] };
+  AC_OFF = {
+    plugins: { active: [], disabled: [], filtered: [], unknown: [] },
+    types: { active: ['endpoint', 'dto'], inactive: [AC_TYPE] },
+  };
   AC_PATHS = [AC_PATH_PREFIX, `${AC_PATH_PREFIX}/$slug`, `${AC_PATH_PREFIX}/$slug/history`];
 });
 

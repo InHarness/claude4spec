@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MODULE_REQUIREMENT_ALTERNATIVES,
   MODULE_REQUIREMENTS,
   assertRequirementDeclarations,
   moduleGatedBinder,
   moduleMounted,
+  moduleRequirement,
   reactionModule,
 } from './module-requirements.js';
 import { STATIC_FIELD_REGISTRY } from '../settings/registry.js';
@@ -17,9 +17,13 @@ const PAGES = 'pages';
 
 const rowOfWorkflowEditor = () => CONTEXT_TYPE_ROWS.find((r) => r.value === 'workflow_editor')!;
 
+/** The modules whose requirement is the single group `pages`. */
+const pagesOnlyModules = () =>
+  Object.keys(MODULE_REQUIREMENTS).filter((m) => JSON.stringify(moduleRequirement(m)) === JSON.stringify([['pages']]));
+
 describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
   it('[section:iifnvhtu] the modules whose `Moduł wymaga` lists `pages` (M08, M12, M14, M15, M19, M23, M56) require exactly it, and it is a declared capability owned by M02', () => {
-    const pagesModules = Object.keys(MODULE_REQUIREMENTS).filter((m) => MODULE_REQUIREMENTS[m]!.includes('pages'));
+    const pagesModules = pagesOnlyModules();
     // 2.1.121: M36 requires nothing (`z89ez33c`), M06 requires `pages` albo `briefs`
     // (`5w73z01e`). 2.1.129 (M63 `cgkfbaha`): Plan Execution Template requires nothing.
     // 2.1.176 (M10 `xb00jvp3`): Plans requires `plans`, not `pages`.
@@ -36,26 +40,26 @@ describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
     // project's `code_reader` orders a brief through it.
     expect(MODULE_REQUIREMENTS).not.toHaveProperty('M46');
     expect(moduleMounted(projectCapabilitySet(['sources', 'briefs', 'commands']), 'M46')).toBe(true);
-    expect(MODULE_REQUIREMENTS).not.toHaveProperty('M06');
-    // 2.1.99 (M22 `me0mgrms` removed): External Skills requires nothing — mounted in every type.
-    expect(MODULE_REQUIREMENTS).not.toHaveProperty('M22');
-    expect(moduleMounted(projectCapabilitySet(['sources']), 'M22')).toBe(true);
-    for (const m of pagesModules) expect(MODULE_REQUIREMENTS[m]).toEqual(['pages']);
+    // 2.2.26 (L19 `5r0h4h6i`): M06's alternatives are an ordinary grammar requirement.
+    expect(MODULE_REQUIREMENTS.M06).toBe('pages | briefs | plans');
+    // 2.2.26 (M22 `1mr6c6fq`): External Skills requires `pages | sources`.
+    expect(MODULE_REQUIREMENTS.M22).toBe('pages | sources');
+    for (const m of pagesModules) expect(moduleRequirement(m)).toEqual([['pages']]);
     // 2.1.93 (M64 `mj4u0rz8`): `sources`. 2.2.8 (brief §1.5): Brief Implementation
     // `sources` + `commands` + `briefs`, Project Commands `commands`, Workflow
     // Description `workflow`, Codebase Chat `sources` + `briefs`.
     expect(
       Object.keys(MODULE_REQUIREMENTS).filter((m) => !pagesModules.includes(m) && m !== 'M10'),
-    ).toEqual(['M64', 'M65', 'M68', 'M70', 'M74']);
+    ).toEqual(['M06', 'M22', 'M64', 'M65', 'M68', 'M70', 'M74']);
     expect(MODULE_REQUIREMENTS.M64).toEqual(['sources']);
     expect(MODULE_REQUIREMENTS.M65).toEqual(['sources', 'commands', 'briefs']);
     expect(MODULE_REQUIREMENTS.M68).toEqual(['commands']);
     expect(MODULE_REQUIREMENTS.M70).toEqual(['workflow']);
     expect(MODULE_REQUIREMENTS.M74).toEqual(['sources', 'briefs']);
-    // 2.2.8 (brief §1.5): M22, M36, M46, M55, M63 and M77 require nothing.
-    for (const m of ['M22', 'M36', 'M46', 'M55', 'M63', 'M77']) {
+    // 2.2.8 (brief §1.5): M36, M46, M55, M63 and M77 require nothing.
+    for (const m of ['M36', 'M46', 'M55', 'M63', 'M77']) {
       expect(MODULE_REQUIREMENTS, m).not.toHaveProperty(m);
-      expect(MODULE_REQUIREMENT_ALTERNATIVES, m).not.toHaveProperty(m);
+      expect(moduleRequirement(m), m).toEqual([]);
       expect(moduleMounted(projectCapabilitySet([]), m), m).toBe(true);
     }
     expect(hostCapabilityRegistry().get('pages')).toEqual({ kind: 'subject', name: 'pages', owner: 'M02', requires: [], inEveryType: false });
@@ -64,16 +68,31 @@ describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
   it('a requiring module is not mounted without `pages`, is mounted with it; a module without a requirement is mounted in every type', () => {
     const none = projectCapabilitySet([]);
     const pages = projectCapabilitySet(['pages']);
-    for (const m of Object.keys(MODULE_REQUIREMENTS).filter((k) => MODULE_REQUIREMENTS[k]!.includes('pages'))) {
+    for (const m of pagesOnlyModules()) {
       expect(moduleMounted(none, m), m).toBe(false);
       expect(moduleMounted(pages, m), m).toBe(true);
     }
     expect(moduleMounted(none, 'M05')).toBe(true);
   });
 
+  it('[ac:ac-modul-z-wymaganiem-pages-sources-istn] [section:1mr6c6fq] M22 (`pages | sources`) is mounted with `sources` without `pages` (Codebase), with `pages`, and not with neither', () => {
+    expect(moduleRequirement('M22')).toEqual([['pages'], ['sources']]);
+    expect(moduleMounted(projectCapabilitySet(['sources']), 'M22')).toBe(true);
+    expect(moduleMounted(projectCapabilitySet(['sources', 'briefs', 'commands']), 'M22')).toBe(true);
+    expect(moduleMounted(projectCapabilitySet(['pages']), 'M22')).toBe(true);
+    expect(moduleMounted(projectCapabilitySet([]), 'M22')).toBe(false);
+    expect(moduleMounted(projectCapabilitySet(['workflow']), 'M22')).toBe(false);
+    const types = hostProjectTypeRegistry();
+    for (const entry of types.list()) {
+      const caps = types.modelOf(entry);
+      expect(moduleMounted(caps, 'M22'), entry.slug).toBe(caps.has('pages') || caps.has('sources'));
+    }
+    expect(moduleMounted(types.modelOf(types.list().find((e) => e.slug === 'codebase')!), 'M22')).toBe(true);
+  });
+
   it('[section:5w73z01e] M06 is mounted with `pages` or with `briefs`, and not without both; [section:z89ez33c] M36 is mounted in every type (2.1.121)', () => {
     // 2.1.176 (`m06-requires-m10`): `plans` is the third alternative.
-    expect(MODULE_REQUIREMENT_ALTERNATIVES.M06).toEqual(['pages', 'briefs', 'plans']);
+    expect(moduleRequirement('M06')).toEqual([['pages'], ['briefs'], ['plans']]);
     expect(moduleMounted(projectCapabilitySet([]), 'M06')).toBe(false);
     expect(moduleMounted(projectCapabilitySet(['plans']), 'M06')).toBe(true);
     expect(moduleMounted(projectCapabilitySet(['pages']), 'M06')).toBe(true);
@@ -90,7 +109,7 @@ describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
       const caps = types.modelOf(entry);
       const mounted = entry.slug !== 'codebase' && entry.slug !== 'workflow';
       expect(caps.has('pages'), entry.slug).toBe(mounted);
-      for (const m of Object.keys(MODULE_REQUIREMENTS).filter((k) => MODULE_REQUIREMENTS[k]!.includes('pages'))) {
+      for (const m of pagesOnlyModules()) {
         expect(moduleMounted(caps, m), `${entry.slug}/${m}`).toBe(mounted);
       }
       // 2.1.93 (M64): mounted exactly in the types with the subject `sources` (Codebase).
@@ -179,11 +198,42 @@ describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
     }
     expect(() =>
       assertRequirementDeclarations(vocabulary, {
-        moduleAlternatives: { ...MODULE_REQUIREMENT_ALTERNATIVES, M98: ['briefs', 'briefs:read'] },
+        modules: { ...MODULE_REQUIREMENTS, M98: 'briefs | briefs:read' },
       }),
     ).toThrow(/^PROJECT_TYPE_REGISTRY_INVALID: M98/);
     // The host's own module lists pass.
     expect(() => assertRequirementDeclarations(vocabulary)).not.toThrow();
+  });
+
+  it('[ac:ac-wymaganie-ktore-nie-parsuje-sie-w-gra] a module, settings-field or context-type requirement that does not parse is PROJECT_TYPE_REGISTRY_INVALID naming the declaration; a parsable alternative passes', () => {
+    const vocabulary = hostCapabilityRegistry();
+    const cases: Array<[Parameters<typeof assertRequirementDeclarations>[1], string]> = [
+      [{ modules: { M99: 'pages ||' } }, 'M99'],
+      [{ modules: { M99: '+ sources' } }, 'M99'],
+      [{ modules: { M99: 'pages sources' } }, 'M99'],
+      [{ modules: { M99: '(pages | sources)' } }, 'M99'],
+      [{ fields: [{ key: 'x.y', requires: 'pages + | sources' }] }, 'settings field x.y'],
+      [{ contextTypeRows: [{ value: 'v', moduleRequires: [], requires: '| pages' }] }, 'context type v'],
+    ];
+    for (const [declarations, declaration] of cases) {
+      let err: unknown;
+      try {
+        assertRequirementDeclarations(vocabulary, declarations);
+      } catch (e) {
+        err = e;
+      }
+      expect(err, declaration).toBeInstanceOf(ProjectTypeRegistryError);
+      expect((err as ProjectTypeRegistryError).code).toBe('PROJECT_TYPE_REGISTRY_INVALID');
+      expect((err as ProjectTypeRegistryError).declaration).toBe(declaration);
+      expect((err as Error).message).toContain('does not parse');
+    }
+    // `+` binds tighter than `|`; an alternative item that is not declared is refused too.
+    expect(() => assertRequirementDeclarations(vocabulary, { modules: { M99: 'sources + briefs | pages' } })).not.toThrow();
+    expect(() => assertRequirementDeclarations(vocabulary, { modules: { M99: 'pages | nonexistent' } })).toThrow(
+      /^PROJECT_TYPE_REGISTRY_INVALID: M99/,
+    );
+    // `—` and empty are no requirement.
+    expect(() => assertRequirementDeclarations(vocabulary, { modules: { M99: '—', M98: '' } })).not.toThrow();
   });
 
   it('[goal:pages-capability] the reaction binder drops M06 / M08 / M14 reactions without `pages`, M10 without `plans`, and passes every other reaction', () => {

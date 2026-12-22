@@ -10,7 +10,7 @@ import { PROJECT_ID } from '../lib/api-core.js';
 import { useFileEventsStore } from '../state/fileEvents.js';
 import { isHtmlPreviewPath, previewFileTypeOf, useHtmlViewerStore } from '../state/htmlViewer.js';
 import { artifactVersionsKey } from './useArtifactVersions.js';
-import { reloadFrontendPlugins } from '../runtime/boot-plugins.js';
+import { refreshProjectPluginCommands, reloadFrontendPlugins } from '../runtime/boot-plugins.js';
 import { entityChangeKeys, tagChangeKeys } from '../lib/entity-invalidation.js';
 import { releaseDiffInvalidationFor, shadowDiffInvalidationFor } from '../lib/release-diff-invalidation.js';
 import { absorbOwnEcho, absorbOwnReleaseEcho, resetOwnWrites } from '../lib/own-writes.js';
@@ -269,6 +269,7 @@ export function useFileWatcher() {
             handleProjectDisposed(data, {
               reload: () => window.location.reload(),
               invalidateAll: () => void qc.invalidateQueries(),
+              refreshPluginCommands: () => void refreshProjectPluginCommands(),
             });
           }
         } catch {

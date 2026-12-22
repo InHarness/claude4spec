@@ -9,12 +9,13 @@ import type {
   TodoCounts,
   TodoHit,
 } from '../../shared/types.js';
-import type { PluginActivationState } from '../../shared/plugin-host/types.js';
+import type { EntityPartitionResponse } from '../../shared/plugin-host/types.js';
 import type { ContextTypeShellRow } from '../../shared/context-type-shell.js';
 import type { ElementsMenuEntry } from '../../shared/elements-menu.js';
 import type { ProjectCommand } from '../../shared/project-commands.js';
 import type { CellMode } from '../../shared/project-types.js';
 import type { AppConfigAccessEntry, AppConfigResponse } from '../../shared/app-config.js';
+import type { DisabledPluginsPatch, DisabledPluginsResponse } from '../../server/core/plugin-host/disabled-plugins.js';
 import type { PluginMigrationInfo } from '../../shared/plugin-host/host-api.js';
 import type { FrontendManifestResponse } from '../../shared/plugin-host/frontend-manifest.js';
 import type {
@@ -168,7 +169,12 @@ function encodePath(p: string): string {
   return p.split('/').map(encodeURIComponent).join('/');
 }
 
-export interface ConfigResponse {
+/**
+ * 2.2.26 (M13 `o4ju2d7m`, `no8witqs`): the plugin blacklist is the plugin host's
+ * slice ({@link DisabledPluginsResponse}) — package names of the plugins this
+ * project disables; `[]` when the file has no such key.
+ */
+export interface ConfigResponse extends DisabledPluginsResponse {
   /** M01: display name — default the project directory's name (written at first activation; no start flag sets it). */
   name: string;
   /** 2.1.77 (M57 `y47yl4xt`): the project's fixed type slug — `spec` when the file has none. No settings control. */
@@ -240,8 +246,6 @@ export interface ConfigResponse {
   /** 0.1.58: local one-line "elevator pitch" (0–200); surfaced to peer agents. */
   description: string | null;
   onboarding: { completed: boolean };
-  /** M13: whitelist of active entity-plugin types; undefined = all registered active. */
-  entities?: string[];
   /**
    * 2.1.50 (M13): the ELEMENTS menu layout as `config.json` holds it (save rules
    * are not re-applied on read); absent ⇒ flat list in `sidebarTab.order`.
@@ -300,7 +304,7 @@ export interface ConfigResponse {
   appVersion?: string;
   /**
    * 0.2.113: PATCH only — validation warnings that did not block the save (an
-   * artifact dir overlapping a page root, an unknown entity slug).
+   * artifact dir overlapping a page root).
    */
   warnings?: string[];
   /**
@@ -318,7 +322,11 @@ export interface ConfigResponse {
  */
 export type { AppConfigResponse };
 
-export interface ConfigPatch {
+/**
+ * 2.2.26 (M13 `o4ju2d7m`): the plugin host's slice ({@link DisabledPluginsPatch})
+ * replaces the whole list of disabled plugin package names.
+ */
+export interface ConfigPatch extends DisabledPluginsPatch {
   name?: string;
   /**
    * A full roots array replaces the whole set server-side. 0.2.101: replacing
@@ -352,7 +360,6 @@ export interface ConfigPatch {
    * and targets the body does not name stay untouched.
    */
   access?: Record<string, ConfigPatchAccessEntry | null>;
-  entities?: string[];
   /**
    * 2.1.50 (M13): replaces the whole layout (last save wins); a broken rule is a
    * 400 on `elementsMenu`. `null` removes the key — Reset to default order.
@@ -752,9 +759,11 @@ export interface BasePoolTypeState {
 }
 
 /**
- * Per-project plugin diagnostics (`/api/projects/<id>/_meta/plugins`) — the part
- * the client reads, for the trust gate: whether the project carries local
- * plugins, the trust decision, and the packages (the window lists the overlay).
+ * Per-project plugin diagnostics (`/api/projects/<id>/_meta/plugins`, DTO
+ * `project-plugins-response`) — the part the client reads: whether the project
+ * carries local plugins, the trust decision (the trust gate), and the packages
+ * of the effective pool `base ∪ overlay` (the trust window lists the overlay;
+ * the `#plugins` settings card offers the loaded ones, M13 `4ckqwi8t`).
  */
 export interface ProjectPluginsMeta {
   localPluginsPresent: boolean;
@@ -777,10 +786,14 @@ export interface BasePluginsMeta {
 }
 
 export const metaApi = {
-  async entities(): Promise<PluginActivationState> {
-    return handle<PluginActivationState>(await apiFetch('/api/_meta/entities'));
+  /** The project's plugin/type partition — DTO `entity-partition-response`. */
+  async entities(): Promise<EntityPartitionResponse> {
+    return handle<EntityPartitionResponse>(await apiFetch('/api/_meta/entities'));
   },
-  /** M33 phase 2: per-project plugin pool (base/overlay), trust, shadowed types. */
+  /**
+   * M33 phase 2: per-project plugin pool (base/overlay), trust, shadowed types —
+   * `GET /api/projects/<id>/_meta/plugins` through the project prefix.
+   */
   async plugins(): Promise<ProjectPluginsMeta> {
     return handle<ProjectPluginsMeta>(await apiFetch('/api/_meta/plugins'));
   },

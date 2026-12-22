@@ -14,6 +14,9 @@ import { KIND_DECLARATIONS, SYSTEM_ROOTS } from '../../../shared/root-kinds.js';
 import { SUPPORTED_LANGUAGES } from '../../../shared/languages.js';
 import type { ConfigResponse } from '../../lib/api.js';
 import { staticSettingsContributions } from './SettingsPage.js';
+import { formatRequirement } from '../../../shared/project-types.js';
+import { MODULE_REQUIREMENTS } from '../../../server/project-types/module-requirements.js';
+import { DISABLED_PLUGINS_KEY } from '../../../server/core/plugin-host/disabled-plugins.js';
 
 /**
  * 0.2.113 §1.6 — the card catalog after the move to owning modules. The page is
@@ -32,10 +35,13 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
       'spec-projects',
       // 2.1.158 (M28 `rqw08s3l`): no `#git` card — the module contributes nothing to settings.
       'directories',
-      'entities',
+      // 2.2.26 (M13 `4ckqwi8t`): `#sidebar-menu` replaces `#entities` — Project group, weight 50.
+      'sidebar-menu',
       // 2.1.99: the old External Integrations card split — M12 `#external-mcp` (10), M22 `#external-skills` (20).
       'external-mcp',
       'external-skills',
+      // 2.2.26 (M13 `4ckqwi8t`): `#plugins` — Plugins group, weight 5, no requirement.
+      'plugins',
       'agent',
       'skills',
       // 2.1.129 (M65 `t7fw7nwq`, M63 `kxc054ww`): no `#implementation` nor `#plan-execution`.
@@ -59,7 +65,8 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     ['m26agsec', 'anthropic-api-key', 'workspace'],
     ['m26psec', 'project', 'project'],
     ['m26psec', 'directories', 'project'],
-    ['4ckqwi8t', 'entities', 'project'],
+    ['4ckqwi8t', 'sidebar-menu', 'project'],
+    ['4ckqwi8t', 'plugins', 'project'],
     ['9xlpfbip', 'external-mcp', 'project'],
     ['f9j5likb', 'external-skills', 'project'],
     ['m26agsec', 'agent', 'project'],
@@ -142,6 +149,18 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     ]);
     expect(byAnchor.get('agent')!.elements.find((e) => e.id === 'workspace-api-key')!.weight).toBe(80);
     expect(byAnchor.get('external-mcp')!.elements.map((e) => [e.id, e.weight])).toEqual([['mcp-connection', 20]]);
+    // 2.2.26 (M13 `4ckqwi8t`): `#plugins` (Plugins, 5, no requirement) holds one element, Plugins (10),
+    // writing the plugin blacklist alone, with the context-rebuild message.
+    const pluginsCard = byAnchor.get('plugins')!;
+    expect([pluginsCard.decl.title, pluginsCard.decl.group, pluginsCard.decl.weight, pluginsCard.decl.requires]).toEqual([
+      'Plugins',
+      'Plugins',
+      5,
+      undefined,
+    ]);
+    expect(pluginsCard.elements.map((e) => [e.id, e.label, e.weight, e.keys, e.effectMessage])).toEqual([
+      ['plugins', 'Plugins', 10, [[DISABLED_PLUGINS_KEY]], 'Applied — the project context will be rebuilt on the next request'],
+    ]);
     expect(byAnchor.get('external-skills')!.elements.map((e) => [e.id, e.weight])).toEqual([['agent-skills', 10]]);
     // 2.1.99: the old single card is gone.
     expect(byAnchor.has('external-integrations')).toBe(false);
@@ -166,7 +185,7 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
   it('only file-backed cards get a [Save] — External MCP and External Skills never do', () => {
     const fileBacked = (anchor: string) =>
       byAnchor.get(anchor)!.elements.some((e) => e.configKey !== undefined || (e.keys?.length ?? 0) > 0);
-    expect(['project', 'spec-projects', 'directories', 'entities', 'agent', 'skills'].every(fileBacked)).toBe(true);
+    expect(['project', 'spec-projects', 'directories', 'sidebar-menu', 'plugins', 'agent', 'skills'].every(fileBacked)).toBe(true);
     expect(
       ['user-section', 'appearance', 'external-mcp', 'external-skills', 'plugin-pool', 'anthropic-api-key', 'about', 'index-status', 'danger-zone'].some(
         fileBacked,
@@ -176,7 +195,13 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
 
   it('every file-backed Project/Agent element names when it acts — or deliberately nothing', () => {
     const project = byAnchor.get('project')!.elements;
-    expect(project.every((e) => e.effectMessage === 'Applies from the next new conversation.')).toBe(true);
+    expect(
+      project.filter((e) => e.id !== 'writing-style').every((e) => e.effectMessage === 'Applies from the next new conversation.'),
+    ).toBe(true);
+    // 2.2.26 (M15 `m6ukdbsc`): Writing style names the latest of its two effects.
+    expect(project.find((e) => e.id === 'writing-style')?.effectMessage).toBe(
+      'Applied — new conversations use the new style; resumed conversations keep the style of their first turn.',
+    );
     const preset = byAnchor.get('agent')!.elements.find((e) => e.id === 'claude-use-preset')!;
     expect(preset.effectMessage).toBe('Applies from the next agent turn, also in ongoing conversations.');
   });
@@ -428,17 +453,18 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
 /**
  * 2.1.89 (L19 `Moduł wymaga`): M15's writing-style element and M12's MCP
  * connection exist only with `pages` — a project without it has neither on its
- * active page. 2.1.99 (M22 `me0mgrms` removed): M22 requires nothing, so its
- * agent-skills element is there in every type (its set follows the source
- * project, `8tvwx2ry`).
+ * active page. 2.2.26 (M22 `1mr6c6fq`): M22 requires `pages | sources`, so its
+ * agent-skills element is there with `pages` or with `sources`, and absent with
+ * neither (its set follows the source project, `8tvwx2ry`).
  */
 describe('/settings elements of the modules that require `pages` (2.1.89)', () => {
   const ids = (caps: readonly string[]) =>
     assembleSettings(staticSettingsContributions(), 'project', new Set(caps)).flatMap((c) => c.elements.map((e) => e.id));
 
-  it('[goal:pages-capability] without `pages` there is no writing-style or mcp-connection element, but agent-skills stays; with it all three are there', () => {
+  it('[goal:pages-capability] without `pages` there is no writing-style or mcp-connection element, and agent-skills stays only with `sources`; with `pages` all three are there', () => {
     const none = ids([]);
     for (const id of ['writing-style', 'mcp-connection']) expect(none, id).not.toContain(id);
+    expect(none).not.toContain('agent-skills');
     expect(ids(['sources'])).toContain('agent-skills');
     const withPages = ids(['pages']);
     for (const id of ['writing-style', 'agent-skills', 'mcp-connection']) expect(withPages, id).toContain(id);
@@ -471,16 +497,22 @@ describe('/settings cards gated by subject or switch (2.2.8)', () => {
     expect(anchors([])).toContain('about');
   });
 
-  it('[section:7f76eszm] #spec-projects requires the subject `sources`, #directories the switch `multi-root`, #entities the subject `entities`', () => {
+  it('[section:7f76eszm] #spec-projects requires the subject `sources`, #directories the switch `multi-root`, #sidebar-menu the subject `entities`', () => {
     expect(declared('spec-projects')!.requires).toEqual(['sources']);
     expect(declared('directories')!.requires).toEqual(['multi-root']);
-    expect(declared('entities')!.requires).toEqual(['entities']);
+    expect(declared('sidebar-menu')!.requires).toEqual(['entities']);
+    expect(declared('entities')).toBeUndefined();
     const spec = anchors(['pages', 'entities', 'plans', 'briefs', 'patches', 'multi-root', 'skill-exposure']);
     expect(spec).not.toContain('spec-projects');
-    expect(spec).toEqual(expect.arrayContaining(['directories', 'entities', 'index-status']));
+    expect(spec).toEqual(expect.arrayContaining(['directories', 'sidebar-menu', 'index-status']));
     const codebase = anchors(['briefs', 'commands', 'sources']);
     expect(codebase).toContain('spec-projects');
-    for (const a of ['directories', 'entities', 'index-status']) expect(codebase, a).not.toContain(a);
+    for (const a of ['directories', 'sidebar-menu', 'index-status']) expect(codebase, a).not.toContain(a);
+    // Without `entities` the card and its `elementsMenu` element go; `#plugins`
+    // (the plugin blacklist key) stays (M13 `j03nl2kr`).
+    expect(codebase).toContain('plugins');
+    expect(ids(['briefs', 'commands', 'sources'])).not.toContain('sidebar-menu');
+    expect(ids(['briefs', 'commands', 'sources'])).toContain('plugins');
   });
 
   it('[section:7f76eszm] the skill-exposure elements exist only with the switch `skill-exposure`', () => {
@@ -489,5 +521,46 @@ describe('/settings cards gated by subject or switch (2.2.8)', () => {
     for (const id of exposure) expect(without, id).not.toContain(id);
     const withSwitch = ids(['pages', 'skill-exposure']);
     for (const id of exposure) expect(withSwitch, id).toContain(id);
+  });
+});
+
+/**
+ * 2.2.26 (M22 `1mr6c6fq`, `f9j5likb`, `stegqpdx`; M69 `czqzscsb`, `0pcdt4br`):
+ * M22 requires `pages | sources` and every layer section inherits it, so the
+ * `#external-skills` card and its "Agent skills" element exist only in a type
+ * with `pages` or `sources`. A Workflow project (subject `workflow` alone) has
+ * neither; Specification and Codebase keep both. The capability sets below are
+ * those of the built-in type entries (server `project-types/entries.ts`).
+ */
+describe('/settings `#external-skills` card follows M22 `pages | sources` (2.2.26)', () => {
+  const page = (caps: readonly string[]) => assembleSettings(staticSettingsContributions(), 'project', new Set(caps));
+  const anchors = (caps: readonly string[]) => page(caps).map((c) => c.decl.anchor);
+  const ids = (caps: readonly string[]) => page(caps).flatMap((c) => c.elements.map((e) => e.id));
+  const WORKFLOW = ['workflow'];
+  const SPEC = ['pages', 'entities', 'plans', 'patches', 'multi-root'];
+  const CODEBASE = ['sources', 'briefs', 'commands', 'multi-root'];
+
+  it('[section:1mr6c6fq] the card and its element declare exactly the M22 module requirement', () => {
+    const contributions = staticSettingsContributions();
+    const card = contributions.flatMap((c) => c.cards ?? []).find((c) => c.anchor === 'external-skills')!;
+    const element = contributions.flatMap((c) => c.elements ?? []).find((e) => e.id === 'agent-skills')!;
+    expect(formatRequirement(card.requires)).toBe(formatRequirement(MODULE_REQUIREMENTS.M22));
+    expect(formatRequirement(element.requires)).toBe(formatRequirement(MODULE_REQUIREMENTS.M22));
+  });
+
+  it('[ac:ac-projekt-workflow-nie-ma-karty-externa] a Workflow project has no `#external-skills` card and no "Agent skills" element; Spec and Codebase keep them', () => {
+    expect(anchors(WORKFLOW)).not.toContain('external-skills');
+    expect(ids(WORKFLOW)).not.toContain('agent-skills');
+    for (const [name, caps] of [['spec', SPEC], ['codebase', CODEBASE]] as const) {
+      expect(anchors(caps), name).toContain('external-skills');
+      expect(ids(caps), name).toContain('agent-skills');
+    }
+  });
+
+  it('[section:1mr6c6fq] the card exists with `pages` alone or `sources` alone, and not with neither', () => {
+    expect(anchors(['pages'])).toContain('external-skills');
+    expect(anchors(['sources'])).toContain('external-skills');
+    expect(anchors([])).not.toContain('external-skills');
+    expect(ids([])).not.toContain('agent-skills');
   });
 });

@@ -125,7 +125,7 @@ describe('M57 L20 — a faulty type entry stops the server start (2.1.77)', () =
     ).catch((e: unknown) => e);
     expect(err).toMatchObject({ ...refusal, declaration: 'skill' });
     // The key IS declared — the refusal is the capability fit, not an unknown key.
-    expect((err as Error).message).toContain('requires "entities"');
+    expect((err as Error).message).toContain('onboarding key "testOnly.entityBoundKey" requires "entities"');
   });
 
   it('[ac-wpis-typu-bez-mozliwosci-pages-z-szab] an entry without `pages` but with a starter-content template makes startServer reject with PROJECT_TYPE_REGISTRY_INVALID (2.1.89)', async () => {
@@ -183,6 +183,34 @@ describe('M57 L20 — a faulty type entry stops the server start (2.1.77)', () =
       expect((err as Error).message).toContain('"pages:read", a cell');
     } finally {
       vi.doUnmock('./module-requirements.js');
+    }
+  });
+
+  it('[ac:ac-wymaganie-ktore-nie-parsuje-sie-w-gra] a requirement that does not parse in the requirement grammar makes startServer reject with PROJECT_TYPE_REGISTRY_INVALID naming the declaration', async () => {
+    for (const bad of ['pages ||', '+ sources', 'pages sources', '(pages | sources)']) {
+      vi.resetModules();
+      vi.doMock('./module-requirements.js', async (importOriginal) => {
+        const actual = await importOriginal<typeof import('./module-requirements.js')>();
+        return {
+          ...actual,
+          assertRequirementDeclarations: (
+            vocabulary: Parameters<typeof actual.assertRequirementDeclarations>[0],
+            declarations: Parameters<typeof actual.assertRequirementDeclarations>[1] = {},
+          ) =>
+            actual.assertRequirementDeclarations(vocabulary, {
+              ...declarations,
+              modules: { ...actual.MODULE_REQUIREMENTS, M99: bad },
+            }),
+        };
+      });
+      try {
+        const { startServer } = await import('../index.js');
+        const err = await startServer(START_OPTS).catch((e: unknown) => e);
+        expect(err, bad).toMatchObject({ ...refusal, declaration: 'M99' });
+        expect((err as Error).message, bad).toContain('does not parse');
+      } finally {
+        vi.doUnmock('./module-requirements.js');
+      }
     }
   });
 });

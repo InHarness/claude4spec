@@ -10,10 +10,12 @@
  *  - Fields: in the order of `properties` of its type's fragment from the
  *    projection of the registry (`['workflow-node-types']`, `staleTime`
  *    infinite, `m70-requires-m66`); label — the key, hint — its `description`;
- *    each a `FieldRow` in a `FieldGrid` (`m70-requires-m13`), `align: start`
- *    for a multi-line value. A container's body field is left out; a type
- *    outside the registry shows the node's raw JSON; a field outside the
- *    type's schema stands in a separate `unknown fields` group below.
+ *    each a `FieldRow` with `layout: stacked` in a `FieldGrid`
+ *    (`m70-requires-m13`, 2.2.26): the label (the property's key) stands
+ *    above its value. A container's body field is left out; a type outside
+ *    the registry shows the node's raw JSON; a field outside the type's
+ *    schema stands in a separate `unknown fields` group below, in the same
+ *    stacked row: label above value.
  *  - Values (`q214yq82`): boolean → `yes`/`no`; enum and string → text;
  *    template → multi-line monospace with `{{…}}` insertions highlighted;
  *    object → nested key–value list; a schema-valued field → formatted JSON;
@@ -41,7 +43,6 @@ import { errorsOfNode, graphNodePathOf, layoutWorkflowDescription } from './work
 import {
   explorerContent,
   findWorkflowNode,
-  isMultiline,
   templateParts,
   type ExplorerField,
   type ExplorerValue,
@@ -166,11 +167,8 @@ function NodeErrors({ errors }: { errors: readonly WorkflowDescriptionError[] })
 
 function ExplorerRow({ field }: { field: ExplorerField }) {
   return (
-    <div data-explorer-field={field.key}>
-      <FieldRow
-        label={<span title={field.hint ?? undefined}>{field.key}</span>}
-        align={isMultiline(field.value) ? 'start' : 'center'}
-      >
+    <div data-explorer-field={field.key} style={{ gridColumn: '1 / -1' }}>
+      <FieldRow layout="stacked" label={<span title={field.hint ?? undefined}>{field.key}</span>}>
         <Value value={field.value} />
       </FieldRow>
     </div>

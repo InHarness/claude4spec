@@ -1,5 +1,6 @@
 import type { ChipBrokenCategory } from '../../../core/plugin-host/host.js';
 import { Badge } from '../../../host-ui-kit/actions/Badge.js';
+import { DISABLED_PLUGINS_KEY } from '../../../../server/core/plugin-host/disabled-plugins.js';
 
 /**
  * `rejected-slot` (0.2.88): the plugin is active and the entity may well exist,
@@ -18,7 +19,7 @@ const CATEGORY_LABEL: Record<BrokenChipCategory, string> = {
 
 const CATEGORY_HINT: Record<BrokenChipCategory, string> = {
   'inactive-plugin':
-    'Type registered but disabled via config.entities. Re-enable in project config to render.',
+    `Type registered but its plugin is disabled in this project (${DISABLED_PLUGINS_KEY}). Re-enable it in project config to render.`,
   'unknown-type':
     'No plugin registered for this type. Likely a typo or a plugin that was removed.',
   'broken-reference':

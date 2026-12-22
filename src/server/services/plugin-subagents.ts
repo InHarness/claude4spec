@@ -1,8 +1,11 @@
 /* ─────────────────── M05/M33: policy for plugin-contributed subagents ───────────────────
  * A plugin may contribute programmatic subagents through `contributes.subagents[]`. The
- * raw contributions ride the plugin record and the project-local overlay untouched (see
- * `ProjectPluginHost.listSubagents()`); EVERYTHING that turns them into something safe to
- * hand the runtime lives here, and is applied per turn by `subagentsFor()`.
+ * raw contributions ride the plugin record and the project-local overlay untouched and are
+ * read through `ProjectPluginHost.listContributions('subagents')` — the subagents of the
+ * plugins ACTIVE in the project only (2.2.26, M13 `m13plset`: an inactive plugin contributes
+ * nothing); EVERYTHING that turns them into something safe to hand the runtime lives here,
+ * and is applied per turn by `subagentsFor(project, contextType)`, which reads them off the
+ * project's own plugin host.
  *
  * Why the guards are heavier than the ones the internal-skill resolver needs: the shape is
  * borrowed from `resolveForContext` — a union of a hardcoded source and a plugin fan-out,

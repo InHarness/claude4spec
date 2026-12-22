@@ -9,12 +9,12 @@
 
 import type { ClientPluginHost, FrontendModule } from './types.js';
 import { checkSlotShapes } from './slot-rules.js';
-import type { PluginActivationState } from '../../../shared/plugin-host/types.js';
+import type { PluginPartition } from '../../../shared/plugin-host/types.js';
 
 /**
  * Categorisation for broken chip rendering (M13 Phase 5):
  *   - 'active'           — host.getEntity(type) succeeded; entity may still be missing.
- *   - 'inactive-plugin'  — type registered but not active in current config.entities.
+ *   - 'inactive-plugin'  — type registered but its plugin is not active in the project.
  *   - 'unknown-type'     — type never registered (typo, removed plugin, ...).
  */
 export type ChipBrokenCategory = 'inactive-plugin' | 'unknown-type';
@@ -62,13 +62,15 @@ class ClientPluginHostImpl implements ClientPluginHost {
     this.notify();
   }
 
-  applyActivation(state: PluginActivationState | null): void {
+  applyActivation(state: PluginPartition | null): void {
     if (state == null) {
       this.activeTypes = null;
       this.notify();
       return;
     }
-    this.activeTypes = new Set(state.active);
+    // 2.2.26 (M13 `5brtfqmb`): the types active in the project — those an
+    // active plugin contributed.
+    this.activeTypes = new Set(state.types.active);
     this.notify();
   }
 

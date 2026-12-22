@@ -758,7 +758,7 @@ describe.each(READER_TYPES)('cross-project-read — the positive path in a proje
   it('[ac:ac-odpowiedz-ask-oparta-na-odczycie-inne] scenario 9: the prompts of A carry the cross-project rules (spec-explore role and project-id rule, the ask source rule); a plain project\'s do not', () => {
     const host = { listEntities: () => [] } as unknown as ProjectPluginHost;
     const exploreOf = (copy: string) =>
-      subagentsFor('chat', host, true, undefined, undefined, capsOf(copy), readsOthers(copy)).find((s) => s.name === 'spec-explore')!;
+      subagentsFor({ pluginHost: host }, 'chat', true, undefined, undefined, capsOf(copy), readsOthers(copy)).find((s) => s.name === 'spec-explore')!;
     const withCap = exploreOf(readerType);
     const without = exploreOf(TEST_PLAIN.slug);
     expect(withCap.prompt).toContain('and, when the parent asks, of another project of this workspace');

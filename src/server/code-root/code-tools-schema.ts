@@ -27,10 +27,10 @@ export type CodeRootErrorCode =
 // 2.1.169 (M62 `bo0doz5l`): the file operations address a file by `(rootId, path)`.
 
 /** The `rootId` parameter of the file operations, verbatim from the records. */
-const CODE_ROOT_ID = z.string().describe('Identifier of the code root, one of the ids in `codeRoots` of `<project>`.');
+const CODE_ROOT_ID = z.string().describe('Identifier of the code root, one of the ids in `<project_roots>`.');
 
 export const LIST_CODE_TREE_DESCRIPTION =
-  "List the entries of one directory in one code root of this project, read-only. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Paths are relative to the code root; excluded paths (`.git`, `node_modules`, `.claude4spec`, everything matched by the root's `.gitignore`) never appear. Use it to orient yourself before reading files. Returns entries sorted by path ascending, paginated with `total` and `hasMore`.";
+  "List the entries of one directory in one code root of this project, read-only. The code roots and their directories are listed in `<project_roots>`. Paths are relative to the code root; excluded paths (`.git`, `node_modules`, `.claude4spec`, everything matched by the root's `.gitignore`) never appear. Use it to orient yourself before reading files. Returns entries sorted by path ascending, paginated with `total` and `hasMore`.";
 
 export const LIST_CODE_TREE_INPUT_SCHEMA = {
   rootId: CODE_ROOT_ID,
@@ -47,7 +47,7 @@ export const LIST_CODE_TREE_ERROR_CODES = ['ROOT_NOT_FOUND', 'CODE_PATH_NOT_FOUN
 // --- get_code_file ----------------------------------------------------------
 
 export const GET_CODE_FILE_DESCRIPTION =
-  "Read one text file in one code root of this project, by root and path, optionally as it is on another git ref. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Use `ref` to read a different branch, tag or commit WITHOUT switching anything. A file larger than the response budget is read in a line window: pass `startLine`/`endLine` and continue from `endLine + 1`. Binary files are refused. Returns the text with line numbers bounds and `totalLines`.";
+  "Read one text file in one code root of this project, by root and path, optionally as it is on another git ref. The code roots and their directories are listed in `<project_roots>`. Use `ref` to read a different branch, tag or commit WITHOUT switching anything. A file larger than the response budget is read in a line window: pass `startLine`/`endLine` and continue from `endLine + 1`. Binary files are refused. Returns the text with line numbers bounds and `totalLines`.";
 
 export const GET_CODE_FILE_INPUT_SCHEMA = {
   rootId: CODE_ROOT_ID,
@@ -84,7 +84,7 @@ export const GET_CODE_FILE_ERROR_CODES = [
 // counted.
 
 export const SEARCH_CODE_DESCRIPTION =
-  "Search the text files of this project's code roots with a regular expression, matched per line, case-sensitive. Pass `rootId` to search one code root (ids are in the `codeRoots` attribute of `<project>`); omit it to search all of them. Narrow the scan with `pathPrefix`, which needs `rootId`. Use it to find where a symbol, string or route is defined or used. Returns matching lines grouped by code root, sorted by path, then line, paginated with `total` and `hasMore`.";
+  "Search the text files of this project's code roots with a regular expression, matched per line, case-sensitive. Pass `rootId` to search one code root (ids are in `<project_roots>`); omit it to search all of them. Narrow the scan with `pathPrefix`, which needs `rootId`. Use it to find where a symbol, string or route is defined or used. Returns matching lines grouped by code root, sorted by path, then line, paginated with `total` and `hasMore`.";
 
 export const SEARCH_CODE_INPUT_SCHEMA = {
   pattern: z.string().describe('JavaScript regular expression body, matched against each line.'),
@@ -131,7 +131,7 @@ export const LIST_CODE_COMMITS_INPUT_SCHEMA = {
   rootId: z
     .string()
     .optional()
-    .describe('Only commits touching this code root (an id from `codeRoots` of `<project>`); omitted means the whole repository.'),
+    .describe('Only commits touching this code root (an id from `<project_roots>`); omitted means the whole repository.'),
   path: z
     .string()
     .optional()
@@ -175,7 +175,7 @@ export const GET_CODE_DIFF_INPUT_SCHEMA = {
   rootId: z
     .string()
     .optional()
-    .describe('Only changes in this code root (an id from `codeRoots` of `<project>`); omitted means every code root.'),
+    .describe('Only changes in this code root (an id from `<project_roots>`); omitted means every code root.'),
   path: z
     .string()
     .optional()
@@ -196,7 +196,7 @@ export const GET_CODE_DIFF_ERROR_CODES = [
 // --- get_code_blame ---------------------------------------------------------
 
 export const GET_CODE_BLAME_DESCRIPTION =
-  'Show which commit last changed each line of a range of one file in one code root, on a given ref. The code roots and their directories are listed in the `codeRoots` attribute of `<project>`. Use it to find the commit behind a specific piece of code, then read that commit with `get_code_commit`.';
+  'Show which commit last changed each line of a range of one file in one code root, on a given ref. The code roots and their directories are listed in `<project_roots>`. Use it to find the commit behind a specific piece of code, then read that commit with `get_code_commit`.';
 
 export const GET_CODE_BLAME_INPUT_SCHEMA = {
   rootId: CODE_ROOT_ID,

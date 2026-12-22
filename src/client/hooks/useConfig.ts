@@ -7,6 +7,7 @@ import type { ElementsMenuEntry } from '../../shared/elements-menu.js';
 import { recordRootRename } from '../state/rootRenames.js';
 import { setEditorEntitiesCapability } from '../tiptap/contextSpec.js';
 import { setProjectRegistry } from '../lib/root-kind.js';
+import { DISABLED_PLUGINS_KEY } from '../../server/core/plugin-host/disabled-plugins.js';
 import {
   hasBriefsCapability,
   hasEntitiesCapability,
@@ -24,9 +25,12 @@ import {
 const CONTEXT_DEFINING_FIELDS = [
   // Must mirror the server's `context-rebuild` fields (the field registry's
   // `contextRebuildKeys()`, `src/server/settings/registry.ts`). 2.1.8: the
-  // `*Dir` keys are gone — the system roots are fixed in code.
+  // `*Dir` keys are gone — the system roots are fixed in code. 2.2.26 (M26
+  // `kkrparjf`): `entities` is gone, the plugin blacklist (the plugin host's key) and
+  // `writingStyle` rebuild.
   'roots',
-  'entities',
+  DISABLED_PLUGINS_KEY,
+  'writingStyle',
 ] as const satisfies readonly (keyof ConfigPatch)[];
 
 export function useConfig() {

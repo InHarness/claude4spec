@@ -2,16 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { buildSystemPrompt, type SystemPromptInput } from '../../chat-context.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../../../project-types/entries.js';
+import { CONTEXT_TYPE_ROWS } from '../../context-types/registry.js';
 import { workspacePeers } from '../../../workspace/peer-config.js';
+import { projectTypePromptBody } from './m57-project-types.js';
 
 /**
- * 2.1.77 (u06) — the project type in the agent's prompt:
- *   - M57 `7ngvgv5z`: `<project_type>` (template `szablon-project-type`), its body
- *     the type entry's prompt description (`opis-typu-*-do-promptu`), verbatim;
- *   - M48 `7yqp77g8`: `type="…"` on `<project>`, in both variants (the brief
- *     composition's too);
- *   - M48 `j9sxaiqy`: `<entities>` and the body of `<claude4spec_identity>` read
- *     the capability `entities`;
+ * 2.1.77 (u06), 2.2.26 — the project type in the agent's prompt:
+ *   - M57 `7ngvgv5z`: the BODY of `<project>` (template `szablon-project-tresc-typu`)
+ *     is the type entry's prompt description (`opis-typu-*-do-promptu`), verbatim;
+ *     the separate `<project_type>` block is gone;
+ *   - M48 `7yqp77g8`: `type="…"` on `<project>`, in every composition;
+ *   - M48 `j9sxaiqy`: `<entities>` reads the capability `entities`;
  *   - M31 `qtqqqwfp` / `gofah0an`: `type="…"` on every `<peer>`, from the copy
  *     of the type in the peer's registry record; no `skill` attribute.
  *
@@ -20,25 +21,32 @@ import { workspacePeers } from '../../../workspace/peer-config.js';
  * `agent-turn.ts`).
  */
 
-/** `szablon-project-type`, verbatim. */
-const SZABLON_PROJECT_TYPE =
-  '<project_type>\n{opis do promptu z wpisu typu projektu — wstawiany dosłownie, bez wstawek z danych projektu}\n</project_type>';
-const PLACEHOLDER = '{opis do promptu z wpisu typu projektu — wstawiany dosłownie, bez wstawek z danych projektu}';
+/** `szablon-project-tresc-typu`, verbatim. */
+const SZABLON_PROJECT_TRESC_TYPU = '{opis do promptu z wpisu typu projektu — wstawiany dosłownie, bez wstawek z danych projektu}';
 
 /** The `code` of `opis-typu-spec-do-promptu`, verbatim. */
 const OPIS_SPEC =
-  'This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.';
+  'You are the agent of this Specification project: you answer for this specification — what it says, and how it changes. A Specification describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that pages reference. Changes to the specification are released; codebase projects that declare it read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.';
 /** The `code` of `opis-typu-skill-do-promptu`, verbatim. */
 const OPIS_SKILL =
-  'This project is a Skill: its pages are, as a whole, one package of instructions for agents, exposed to the other projects of the workspace. The entry page is what an agent reads first when the skill is loaded; every other page is a subfile of the package that the entry page may point to. Write each page for the agent that will follow it, not for a human reader of a specification. The project has no entities and no briefs.';
+  'You are the agent of this Skill project: you answer for one package of instructions that agents of other projects in this workspace load and follow. The pages of this project, as a whole, are that package. The entry page is what an agent reads first when the skill is loaded; every other page is a subfile the entry page may point to. Every page is written for the agent that will follow it, not for a human reader of a specification.';
 /** The `code` of `opis-typu-writing-style-do-promptu`, verbatim. */
 const OPIS_WRITING_STYLE =
-  "This project is a Writing Style: its pages are, as a whole, one writing style that other projects of the workspace can select as binding on everything their agent writes. The entry page is what an agent reads first when the style is active; every other page is a subfile of the style — a workflow, a template, a checklist — that the entry page routes to. Write each page as a rule an agent will follow in someone else's specification. The project has no entities and no briefs.";
+  "You are the agent of this Writing Style project: you answer for one writing style that other projects of this workspace can select as binding on everything their agent writes. The pages of this project, as a whole, are that style. The entry page is what an agent reads first when the style is active; every other page is a subfile — a workflow, a template, a checklist — that the entry page routes to. Every page is a rule an agent will follow in someone else's specification.";
+/** The `code` of `opis-typu-workflow-do-promptu`, verbatim. */
+const OPIS_WORKFLOW =
+  "You are the agent of this Workflow project: you work on one workflow description, a JSON graph of agent steps kept in a single file. Other projects of this workspace run only the description from this project's latest release, never the working copy, so an edit changes nothing that runs until the next release. A release is created only with a person's consent.";
 
 const emptyHost = { listEntities: () => [] } as unknown as ProjectPluginHost;
 const endpointHost = {
   listEntities: () => [{ type: 'endpoint', systemPrompt: { roleNoun: 'Endpoints' } }],
 } as unknown as ProjectPluginHost;
+
+const descriptionOf = (type: string): string => {
+  const entry = HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === type);
+  if (!entry) throw new Error(`no host type ${type}`);
+  return entry.promptDescription;
+};
 
 /** The turn's input for a project of `type`, its `entities` taken from the type's entry. */
 function promptFor(type: string, overrides: Partial<SystemPromptInput> = {}): string {
@@ -64,64 +72,105 @@ function block(out: string, tag: string): string {
   return new RegExp(`^<${tag}(?: [^\\n]*)?/>$`, 'm').exec(out)?.[0] ?? '';
 }
 
-describe('M57 — <project_type> (L16 `7ngvgv5z`)', () => {
-  it('[entity:szablon-project-type] renders the template verbatim, its placeholder filled with the type entry\'s prompt description', () => {
-    expect(block(promptFor('spec'), 'project_type')).toBe(SZABLON_PROJECT_TYPE.replace(PLACEHOLDER, OPIS_SPEC));
+/** The body of `<project>`: what stands between its opening and closing tag lines. */
+function projectBody(out: string): string {
+  const m = /^<project [^\n]*>\n([\s\S]*?)\n<\/project>$/m.exec(out);
+  return m?.[1] ?? '';
+}
+
+describe('M57 — the body of <project> (L16 `7ngvgv5z`)', () => {
+  it('[entity:szablon-project-tresc-typu] the body is the template verbatim, its placeholder filled with the type entry\'s prompt description', () => {
+    expect(projectBody(promptFor('spec'))).toBe(SZABLON_PROJECT_TRESC_TYPU.replace(SZABLON_PROJECT_TRESC_TYPU, descriptionOf('spec')));
+    expect(projectTypePromptBody('spec')).toBe(descriptionOf('spec'));
   });
 
   it('[entity:opis-typu-spec-do-promptu] the Specification entry\'s prompt description is the snippet\'s code, verbatim', () => {
-    expect(HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'spec')?.promptDescription).toBe(OPIS_SPEC);
+    expect(descriptionOf('spec')).toBe(OPIS_SPEC);
   });
 
   it('[entity:opis-typu-skill-do-promptu] the Skill entry\'s prompt description is the snippet\'s code, verbatim', () => {
-    expect(HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'skill')?.promptDescription).toBe(OPIS_SKILL);
+    expect(descriptionOf('skill')).toBe(OPIS_SKILL);
   });
 
   it('[entity:opis-typu-writing-style-do-promptu] the Writing Style entry\'s prompt description is the snippet\'s code, verbatim', () => {
-    expect(HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'writing-style')?.promptDescription).toBe(OPIS_WRITING_STYLE);
+    expect(descriptionOf('writing-style')).toBe(OPIS_WRITING_STYLE);
   });
 
-  it('[ac:ac-blok-project-type-w-projekcie-typu-sk] in a Skill project <project_type> holds the Skill description verbatim', () => {
-    expect(block(promptFor('skill'), 'project_type')).toBe(`<project_type>\n${OPIS_SKILL}\n</project_type>`);
+  it('[ac:ac-blok-project-type-w-projekcie-typu-sk] in a Skill project the <project> body holds the Skill description verbatim', () => {
+    expect(projectBody(promptFor('skill'))).toBe(descriptionOf('skill'));
   });
 
-  it('[ac:ac-blok-project-type-w-projekcie-typu-sp] in a Specification project <project_type> holds the Specification description verbatim', () => {
-    expect(block(promptFor('spec'), 'project_type')).toBe(`<project_type>\n${OPIS_SPEC}\n</project_type>`);
+  it('[ac:ac-blok-project-type-w-projekcie-typu-sp] in a Specification project the <project> body holds the Specification description verbatim', () => {
+    expect(projectBody(promptFor('spec'))).toBe(descriptionOf('spec'));
   });
 
-  it('[ac:ac-blok-project-type-w-projekcie-typu-wr] in a Writing Style project <project_type> holds the Writing Style description verbatim', () => {
-    expect(block(promptFor('writing-style'), 'project_type')).toBe(`<project_type>\n${OPIS_WRITING_STYLE}\n</project_type>`);
+  it('[ac:ac-blok-project-type-w-projekcie-typu-wr] in a Writing Style project the <project> body holds the Writing Style description verbatim', () => {
+    expect(projectBody(promptFor('writing-style'))).toBe(descriptionOf('writing-style'));
+    expect(projectBody(promptFor('writing-style'))).toBe(OPIS_WRITING_STYLE);
   });
 
-  it('[ac:ac-dwa-projekty-tego-samego-typu-dostaja] two projects of the same type get <project_type> with identical content — whatever their name, directory, roots or language', () => {
-    for (const type of ['spec', 'skill', 'writing-style']) {
-      const a = block(promptFor(type), 'project_type');
-      const b = block(
-        promptFor(type, {
-          projectName: 'Beta',
-          cwd: '/srv/beta',
-          roots: [{ id: 'docs', name: 'docs', dir: 'docs', kind: 'pages', builtin: true }],
-          specLanguage: 'Polski',
-          conversationalLanguage: 'Deutsch',
-          host: endpointHost,
-        }),
-        'project_type',
-      );
-      expect(a).not.toBe('');
-      expect(b).toBe(a);
-      // No insertion from the project's data, and the slug is not repeated.
-      expect(b).not.toContain('Beta');
-      expect(b).not.toContain('/srv/beta');
-      expect(b).not.toContain(`"${type}"`);
+  it('[ac:ac-blok-project-type-w-prompcie-projektu-workflow] in a Workflow project the <project> body holds the Workflow description verbatim', () => {
+    const out = promptFor('workflow', { contextType: 'workflow_editor', brief: null, patch: null });
+    expect(projectBody(out)).toBe(descriptionOf('workflow'));
+    expect(projectBody(out)).toBe(OPIS_WORKFLOW);
+  });
+
+  it('every type description declares the agent\'s role: it starts with "You are the agent of this … project:"', () => {
+    for (const entry of HOST_PROJECT_TYPE_ENTRIES) {
+      expect(entry.promptDescription, entry.slug).toMatch(/^You are the agent of this [A-Z][A-Za-z ]+ project: /);
+      expect(entry.promptDescription, entry.slug).not.toContain('This project is a');
     }
   });
 
-  it('[ac:ac-kazdy-projekt-niezaleznie-od-typu-dos] every project, whatever its type, gets a <project_type> block in the agent prompt — in every context type of the default composition', () => {
+  it('a type the registry does not know supplies no body and no fallback text', () => {
+    expect(projectTypePromptBody('notebook')).toBeNull();
+  });
+
+  it('no prompt carries a separate <project_type> block any more', () => {
     for (const entry of HOST_PROJECT_TYPE_ENTRIES) {
-      for (const contextType of ['chat', 'patch', 'ask'] as const) {
-        const out = promptFor(entry.slug, { contextType });
-        expect(out.split('<project_type>')).toHaveLength(2);
-        expect(block(out, 'project_type')).toBe(`<project_type>\n${entry.promptDescription}\n</project_type>`);
+      for (const row of CONTEXT_TYPE_ROWS) {
+        const out = promptFor(entry.slug, { contextType: row.value, brief: null, patch: null });
+        expect(out, `${entry.slug}/${row.value}`).not.toContain('<project_type');
+      }
+    }
+  });
+
+  it('[ac:ac-dwa-projekty-tego-samego-typu-dostaja] two projects of the same type get a <project> block of identical content — whatever their name, directory, roots or language', () => {
+    for (const entry of HOST_PROJECT_TYPE_ENTRIES) {
+      for (const row of CONTEXT_TYPE_ROWS) {
+        const a = projectBody(promptFor(entry.slug, { contextType: row.value, brief: null, patch: null }));
+        const b = projectBody(
+          promptFor(entry.slug, {
+            contextType: row.value,
+            brief: null,
+            patch: null,
+            projectName: 'Beta',
+            cwd: '/srv/beta',
+            roots: [{ id: 'docs', name: 'docs', dir: 'docs', kind: 'pages', builtin: true }],
+            codeRoots: [{ id: 'api', dir: 'api' }],
+            specLanguage: 'Polski',
+            conversationalLanguage: 'Deutsch',
+            host: endpointHost,
+          }),
+        );
+        expect(a, `${entry.slug}/${row.value}`).not.toBe('');
+        expect(b, `${entry.slug}/${row.value}`).toBe(a);
+        // No insertion from the project's data, and the slug is not repeated.
+        expect(b).not.toContain('Beta');
+        expect(b).not.toContain('/srv/beta');
+        expect(b).not.toContain(`"${entry.slug}"`);
+      }
+    }
+  });
+
+  it('[ac:ac-kazdy-projekt-niezaleznie-od-typu-dos] every project, whatever its type, gets a <project> block with the type description as its body — in every value of the registry', () => {
+    for (const entry of HOST_PROJECT_TYPE_ENTRIES) {
+      for (const row of CONTEXT_TYPE_ROWS) {
+        const out = promptFor(entry.slug, { contextType: row.value, brief: null, patch: null });
+        expect(out.match(/^<project /gm), `${entry.slug}/${row.value}`).toHaveLength(1);
+        expect(block(out, 'project'), `${entry.slug}/${row.value}`).toBe(
+          `<project name="Alpha" cwd="/tmp/alpha" type="${entry.slug}">\n${entry.promptDescription}\n</project>`,
+        );
       }
     }
     // A rig with no type is a Specification and still gets the block.
@@ -133,7 +182,7 @@ describe('M57 — <project_type> (L16 `7ngvgv5z`)', () => {
       currentPagePath: null,
       currentPageBody: null,
     });
-    expect(block(untyped, 'project_type')).toBe(`<project_type>\n${OPIS_SPEC}\n</project_type>`);
+    expect(block(untyped, 'project')).toBe(`<project name="Alpha" cwd="/tmp/alpha" type="spec">\n${descriptionOf('spec')}\n</project>`);
   });
 });
 
@@ -141,7 +190,7 @@ describe('M48 — the type on <project> (`7yqp77g8`)', () => {
   it('[ac:m48-project-carries-type-attribute] <project> in the default composition carries `type` with the current project\'s type slug', () => {
     for (const type of ['spec', 'skill', 'writing-style']) {
       const tag = block(promptFor(type), 'project');
-      expect(tag).toBe(`<project name="Alpha" cwd="/tmp/alpha" type="${type}" roots="pages=pages"/>`);
+      expect(tag.split('\n')[0]).toBe(`<project name="Alpha" cwd="/tmp/alpha" type="${type}">`);
     }
   });
 
@@ -149,7 +198,7 @@ describe('M48 — the type on <project> (`7yqp77g8`)', () => {
     for (const type of ['spec', 'skill', 'writing-style']) {
       const out = promptFor(type, { contextType: 'codebase_chat', brief: null });
       expect(out).toContain('<interaction_context type="codebase_chat"');
-      expect(block(out, 'project')).toBe(`<project name="Alpha" cwd="/tmp/alpha" type="${type}"/>`);
+      expect(block(out, 'project').split('\n')[0]).toBe(`<project name="Alpha" cwd="/tmp/alpha" type="${type}">`);
     }
   });
 });
@@ -163,23 +212,14 @@ describe('M48 — what reads the capability `entities` (`j9sxaiqy`)', () => {
     expect(promptFor('spec', { contextType: 'chat', host: endpointHost })).toContain('<entities>');
   });
 
-  it('[ac:m48-entities-block-empty-whitelist] in a `spec` project with an empty `config.entities` the `chat` prompt has <entities> with an empty list of types', () => {
+  it('[ac:m48-entities-block-empty-whitelist] in a `spec` project with an empty `config.entities` the `chat` prompt has <entities> with no rows of types, only the closing sentences', () => {
     // `config.entities = []` ⇒ no active type ⇒ the host lists no entity.
     const b = block(promptFor('spec', { contextType: 'chat', host: emptyHost }), 'entities');
-    expect(b.startsWith('<entities>\n')).toBe(true);
+    expect(b.startsWith('<entities>\n  Entities are structured records, reached only through operations.\n')).toBe(true);
     expect(b.endsWith('\n</entities>')).toBe(true);
     expect(b).not.toMatch(/<entity\s/);
     expect(b).toContain('Call describe_entity_type(type)');
     expect(b).toContain('Record counts are not in this prompt');
-  });
-
-  it('[ac:m48-identity-without-entities] in a `skill` project <claude4spec_identity> does not contain the word “entities”', () => {
-    const identity = block(promptFor('skill'), 'claude4spec_identity');
-    expect(identity).toContain('You are a specification writing assistant for project "Alpha".');
-    expect(identity).toContain('markdown pages on disk');
-    expect(identity).not.toMatch(/entities/i);
-    // Control: a `spec` project's identity speaks of entities.
-    expect(block(promptFor('spec'), 'claude4spec_identity')).toContain('entities');
   });
 });
 

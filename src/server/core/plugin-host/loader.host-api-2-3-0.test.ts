@@ -10,7 +10,7 @@ import { fanPluginSkills } from '../../workspace/project-skills.js';
 import type { ChatContextType } from '../../../shared/entities.js';
 
 /**
- * 2.1.89 (M33 `tdap83ol` / `9734yj2e`, M13 `irsmg4jn`) — Host API 2.3.0: the
+ * 2.1.89 (M33 `tdap83ol` / `9734yj2e`, M13 `irsmg4jn`) — Host API `2.3.0`: the
  * `ContextType` set gains `code_reader`. A skill omitting `contextTypes` gets the
  * set of the DECLARED version — the lower bound of its `hostApiVersion` range —
  * not of the host it loads on. Through the real loader, the fan-out into the
@@ -24,6 +24,9 @@ import type { ChatContextType } from '../../../shared/entities.js';
  *
  * 2.1.176 (M33 `adfgortd`) — inside the baseline `ask` of the 2.3.0 set is
  * renamed `pages_reader`, without an alias; the 2.2.0 set keeps `ask`.
+ *
+ * 2.2.26 (M33 `3wlhpmel`) — the running host is at 2.4.0 with the same set as
+ * 2.3.0, so every claim here holds on it unchanged.
  */
 
 const CODEBASE_CHAT = 'codebase_chat' as ChatContextType;
@@ -73,9 +76,9 @@ async function load(modules: Record<string, { manifest: PluginManifest }>) {
   return { records, plugins, skills, listedIn };
 }
 
-describe('M33 — Host API 2.3.0: code_reader, codebase_chat and the declared version', () => {
-  it('[ac:ac-skill-pluginu-z-hostapiversion-2-2-0] a ^2.2.0 plugin skill with no contextTypes is not listed in the codebase_chat conversation on a 2.3.0 host', async () => {
-    expect(HOST_API_VERSION).toBe('2.3.0');
+describe('M33 — Host API `2.3.0`: code_reader, codebase_chat and the declared version', () => {
+  it('[ac:ac-skill-pluginu-z-hostapiversion-2-2-0] a ^2.2.0 plugin skill with no contextTypes is not listed in the codebase_chat conversation on a 2.3.0-or-later host', async () => {
+    expect(HOST_API_VERSION).toBe('2.4.0');
     const { records, skills, listedIn } = await load({ 'pkg-22': pkg('@acme/p22', '^2.2.0', [contextual('open-22')]) });
     expect(records.map((r) => r.status)).toEqual(['loaded']);
     // The entry carries the 2.2.0 set — not the running host's.
@@ -127,7 +130,7 @@ describe('M33 — Host API 2.3.0: code_reader, codebase_chat and the declared ve
     expect(plugins.listUnloadedSkills().map((u) => u.slug)).toEqual(['brief-23']);
   });
 
-  it('[section:tdap83ol] caret ranges ^2.0.0 / ^2.1.0 / ^2.2.0 / ^2.3.0 load on 2.3.0; tilde / exact 2.2.x ranges are skipped with PLUGIN_HOST_API_MISMATCH', () => {
+  it('[section:tdap83ol] caret ranges ^2.0.0 / ^2.1.0 / ^2.2.0 / ^2.3.0 load on the running host; tilde / exact 2.2.x ranges are skipped with PLUGIN_HOST_API_MISMATCH', () => {
     const m = (hostApiVersion: string) =>
       ({ name: '@acme/c4s-plugin-probe', version: '1.0.0', hostApiVersion, contributes: {} }) as PluginManifest;
     for (const range of ['^2.0.0', '^2.1.0', '^2.2.0', '^2.3.0']) expect(gateManifest(m(range)), range).toBeNull();

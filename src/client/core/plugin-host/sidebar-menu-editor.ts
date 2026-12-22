@@ -6,7 +6,7 @@ import {
 
 /**
  * 2.1.50 (M13 `lbqrd6xh`) — the model of the Sidebar menu editor on the
- * `#entities` card: pure operations over the layout list, each returning a NEW
+ * `#sidebar-menu` card: pure operations over the layout list, each returning a NEW
  * list. Nothing here removes a type the user did not remove: every action moves,
  * hides or restores, and only an explicit Remove drops a slug.
  */

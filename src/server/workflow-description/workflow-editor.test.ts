@@ -54,12 +54,12 @@ import {
 
 const WORKFLOW = projectCapabilitySet(['workflow']);
 
-/** `szablon-interaction-context-workflow-editor`, the record's `code` verbatim. */
+/** `szablon-interaction-context-workflow-editor`, the record's `code` verbatim (2.2.26: "In this thread…" opening, no "no pages" sentence). */
 const SNIPPET_RULES = [
-  'You are the workflow editor of THIS project. Its content is one workflow description: a JSON file in the `c4s-workflow/1` format, which the workflow engine runs in the projects of this workspace once this project is released. A person asks you here to create or change it, and sees it as a read-only graph.',
+  'In this thread a person asks you to create or change the workflow description, a file in the `c4s-workflow/1` format, and sees it as a read-only graph.',
   '',
   'Scope:',
-  '  - Read the description with get_workflow_description and write it with update_workflow_description, always as the whole file. This project has no pages, no entities and no plans.',
+  '  - Read the description with get_workflow_description and write it with update_workflow_description, always as the whole file.',
   '  - Before an edit, read the description and keep its hash; pass it as expectedHash. On a conflict, read again and redo the edit on the fresh content.',
   "  - The workflow is addressed by this project's id; the description has no name of its own.",
   "  - A release of this project is created with release_create, and only with the person's consent.",
@@ -189,10 +189,13 @@ describe('M70 — the `workflow_editor` row (2.1.129)', () => {
 });
 
 describe('M70 — the `workflow_editor` prompt (2.1.129)', () => {
-  it('[entity:szablon-interaction-context-workflow-editor] the prompt starts with <interaction_context type="workflow_editor">, its body the template verbatim', () => {
+  it('[entity:szablon-interaction-context-workflow-editor] the prompt opens with <project>, then <interaction_context type="workflow_editor">, its body the template verbatim', () => {
     expect(INTERACTION_RULES.workflow_editor).toBe(SNIPPET_RULES);
     const prompt = buildSystemPrompt(workflowEditorInput());
-    expect(prompt.startsWith(`<interaction_context type="workflow_editor">\n${SNIPPET_RULES}\n</interaction_context>`)).toBe(true);
+    // 2.2.26 (M70 `un2vdhwm`, M48): every composition opens with <project>; the interaction block is second.
+    const blocks = prompt.split('\n\n<');
+    expect(blocks[0]!.startsWith('<project ')).toBe(true);
+    expect(`<${blocks[1]}`.startsWith(`<interaction_context type="workflow_editor">\n${SNIPPET_RULES}\n</interaction_context>`)).toBe(true);
   });
 
   it('[section:un2vdhwm] the composition is the default without identity, discovery_and_impact and plan mode', () => {
@@ -235,7 +238,7 @@ describe('M70 — the release with the person\'s consent, in the rendered rules 
   /** The rendered body of the block, split into its sections by their heading line. */
   const renderedSections = (): Record<string, string[]> => {
     const prompt = buildSystemPrompt(workflowEditorInput());
-    const body = /^<interaction_context type="workflow_editor">\n([\s\S]*?)\n<\/interaction_context>/.exec(prompt)?.[1] ?? '';
+    const body = /^<interaction_context type="workflow_editor">\n([\s\S]*?)\n<\/interaction_context>/m.exec(prompt)?.[1] ?? '';
     const sections: Record<string, string[]> = {};
     let current = '';
     for (const line of body.split('\n')) {

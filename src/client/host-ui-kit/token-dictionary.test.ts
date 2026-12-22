@@ -51,9 +51,10 @@ describe('token bridge — one name set in code (M34/L12)', () => {
     const constant = [...HOST_TOKEN_NAMES].sort();
     // No duplicates in the constant, so its set is its list.
     expect(new Set(constant).size).toBe(constant.length);
-    // 2.1.38 — 38 names, the UI text sizes among them, in all three.
-    expect(constant).toHaveLength(38);
-    expect(constant).toEqual(expect.arrayContaining(['--text-sm', '--text-xs', '--text-2xs']));
+    // 2.1.38 — the UI text sizes; 2.2.26 — the touch text size of edit fields:
+    // 39 names, all of them in all three.
+    expect(constant).toHaveLength(39);
+    expect(constant).toEqual(expect.arrayContaining(['--text-sm', '--text-xs', '--text-2xs', '--text-field-touch']));
     expect([...publishedUnionNames()].sort()).toEqual(constant);
     expect([...themeStylesheetNames()].sort()).toEqual(constant);
     expect(unionsAreSame).toBe(true);

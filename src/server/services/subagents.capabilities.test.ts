@@ -39,7 +39,7 @@ describe('M45 subagents in a `skill` project (2.1.77)', () => {
     const caps = capsOf('skill');
     expect(caps.has('entities')).toBe(false);
     for (const ct of skill.contextTypes as ChatContextType[]) {
-      const explore = subagentsFor(ct, skill.host, false, () => true, undefined, caps).find((s) => s.name === 'spec-explore');
+      const explore = subagentsFor({ pluginHost: skill.host }, ct, false, () => true, undefined, caps).find((s) => s.name === 'spec-explore');
       expect(explore, ct).toBeDefined();
       const tools = explore!.tools ?? [];
       expect(tools.filter(entityServerTool), ct).toEqual([]);
@@ -58,7 +58,7 @@ describe('M45 subagents in a `skill` project (2.1.77)', () => {
     }
     // Control: a `spec` project's `spec-explore` reads the entity graph.
     const specTools =
-      subagentsFor('chat', spec.host, false, () => true, undefined, capsOf('spec')).find((s) => s.name === 'spec-explore')!
+      subagentsFor({ pluginHost: spec.host }, 'chat', false, () => true, undefined, capsOf('spec')).find((s) => s.name === 'spec-explore')!
         .tools ?? [];
     expect(specTools).toEqual(
       expect.arrayContaining(['mcp__entity-tools__get_entities', 'mcp__reference-tools__find_references']),
@@ -71,18 +71,18 @@ describe('M45 subagents in a `skill` project (2.1.77)', () => {
     // Every turn the project can run is one of its registered context types…
     expect(skill.contextTypes).not.toContain('codebase_chat');
     for (const ct of skill.contextTypes as ChatContextType[]) {
-      const names = subagentsFor(ct, skill.host, false, () => true, undefined, caps).map((s) => s.name);
+      const names = subagentsFor({ pluginHost: skill.host }, ct, false, () => true, undefined, caps).map((s) => s.name);
       expect(names, ct).not.toContain('diff-explore');
       expect(names, ct).toContain('spec-explore');
     }
     // …and even asked for the code map's every row, the definition is not built.
     for (const ct of KNOWN_CONTEXT_TYPES) {
-      expect(subagentsFor(ct, skill.host, false, () => true, undefined, caps).map((s) => s.name), ct).not.toContain(
+      expect(subagentsFor({ pluginHost: skill.host }, ct, false, () => true, undefined, caps).map((s) => s.name), ct).not.toContain(
         'diff-explore',
       );
     }
     // Control: a `spec` project's brief turn (`codebase_chat`, M74) carries it.
-    expect(subagentsFor('codebase_chat', spec.host, false, () => true, undefined, capsOf('spec')).map((s) => s.name)).toContain(
+    expect(subagentsFor({ pluginHost: spec.host }, 'codebase_chat', false, () => true, undefined, capsOf('spec')).map((s) => s.name)).toContain(
       'diff-explore',
     );
   });
@@ -99,12 +99,12 @@ describe('M45 subagents in a `skill` project (2.1.77)', () => {
     ] as const) {
       const caps = capsOf(slug);
       const explore = (readsOthers: boolean) =>
-        subagentsFor('chat', app.host, false, () => true, undefined, caps, readsOthers).find(
+        subagentsFor({ pluginHost: app.host }, 'chat', false, () => true, undefined, caps, readsOthers).find(
           (s) => s.name === 'spec-explore',
         )!;
       expect(explore(true).tools, slug).toEqual(explore(false).tools);
       const names = (readsOthers: boolean) =>
-        subagentsFor('chat', app.host, false, () => true, undefined, caps, readsOthers).map((s) => s.name);
+        subagentsFor({ pluginHost: app.host }, 'chat', false, () => true, undefined, caps, readsOthers).map((s) => s.name);
       expect(names(true), slug).toEqual(names(false));
     }
   });

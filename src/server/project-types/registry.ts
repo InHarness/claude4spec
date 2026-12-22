@@ -19,8 +19,14 @@
  *    scope is not `host` (or `*`) and the action `read`, `write` or
  *    `dispatch` (or `*`), its mode is `open`, `pick` or `none`, and a cell
  *    covering `write` has at most `pick`;
- *  - every type key is declared in the project settings layer, and the
- *    capabilities it requires fit in the type's set;
+ *  - every type key is declared in the project settings layer, and the type's
+ *    set satisfies its requirement (2.2.26: `satisfies` over the groups of the
+ *    requirement grammar — some group in full); the refusal names the entry
+ *    and the key;
+ *  - 2.2.26: every key of the plugin activation filter is declared in the
+ *    project settings layer, the type's set satisfies its requirement and
+ *    `context-rebuild` is among its effect classes; `— brak` (`null`) passes;
+ *    the refusal names the entry and the key;
  *  - every type step writes type keys only, and a step replacing a common step
  *    writes every key of the replaced step;
  *  - 2.1.89: starter content `— brak` (`null`) is allowed; a set without
@@ -41,21 +47,26 @@
  * 2.2.8: the modes of the cells towards others for the Access Model (M77), also
  * for a project that is not active; the
  * starter content (possibly `— brak`) for activation; onboarding steps and type
- * keys for the wizard; the prompt description for the `<project_type>` prompt
- * block.
+ * keys for the wizard; the prompt description for the body of the `<project>`
+ * prompt block.
  */
-import type { FieldRegistry } from '../settings/field-registry.js';
+import { hasEffect, type FieldRegistry } from '../settings/field-registry.js';
+import type { PluginManifest } from '../../shared/plugin-host/manifest.js';
 import { buildFieldRegistry } from '../settings/registry.js';
 import {
   CELL_ACTIONS,
   CELL_MODES,
   type CellMode,
+  formatRequirement,
+  normalizeRequirement,
+  satisfies,
   type ProjectTypeCapabilities,
   type ProjectTypeCard,
 } from '../../shared/project-types.js';
 import {
   ProjectTypeRegistryError,
   hostCapabilityRegistry,
+  unmetRequirementMessage,
   type CapabilityRegistry,
   type ProjectCapabilities,
 } from './capabilities.js';
@@ -92,6 +103,32 @@ export interface ProjectTypeStarterContent {
   entryKeys: readonly string[];
 }
 
+/**
+ * 2.2.26 (L20 `Filtr aktywacji pluginów`): the predicate's verdict — pass, or
+ * reject with a literal English reason the project settings UI shows.
+ */
+export type PluginActivationVerdict = { pass: true } | { pass: false; reason: string };
+
+/** 2.2.26: what the predicate reads of a plugin manifest — its contributions only, never the package name. */
+export type PluginActivationManifest = Pick<PluginManifest, 'contributes'>;
+
+/**
+ * 2.2.26 (L20 `Filtr aktywacji pluginów`, M57 `91ci7cqx`, `y7od19e7`): the
+ * plugin activation filter of a type. `keys` are the project config keys the
+ * predicate reads — each declared in the project settings layer, its
+ * requirement met by the type's set, with `context-rebuild` among its effect
+ * classes. The predicate reads only `contributes.*`. M57 validates and hands
+ * the filter out; the project plugin host (M13) calls it when building
+ * `ProjectContext`.
+ */
+export interface PluginActivationFilter {
+  keys: readonly string[];
+  predicate(
+    manifest: PluginActivationManifest,
+    keyValues: Readonly<Record<string, unknown>>,
+  ): PluginActivationVerdict;
+}
+
 /** One entry of the type registry — the L20 schema, nothing more (M57 `gd3ct7xo`). */
 export interface ProjectTypeEntry {
   /** Kebab-case, immutable after the first release; the `projectType` value. */
@@ -116,7 +153,7 @@ export interface ProjectTypeEntry {
    * plural; required, non-empty, at most 10 characters.
    */
   railLabel: string;
-  /** The text the `<project_type>` prompt block gives the agent verbatim. */
+  /** The text the `<project>` prompt block gives the agent verbatim as its body (M57 `7ngvgv5z`). */
   promptDescription: string;
   /**
    * 2.2.8 (L20 `Możliwości`): the type's subjects (never a subject in every
@@ -126,8 +163,19 @@ export interface ProjectTypeEntry {
    * the modes stay out of it.
    */
   capabilities: ProjectTypeCapabilities;
+  /**
+   * 2.2.26 (L20 `Filtr aktywacji pluginów`): `null` is `— brak` — the type
+   * passes every plugin. An absent field reads as `null`
+   * ({@link pluginActivationFilterOf}).
+   */
+  pluginActivationFilter?: PluginActivationFilter | null;
   onboarding: ProjectTypeOnboarding | null;
   starterContent: ProjectTypeStarterContent | null;
+}
+
+/** 2.2.26: the plugin activation filter of an entry; `null` for `— brak`. */
+export function pluginActivationFilterOf(entry: Pick<ProjectTypeEntry, 'pluginActivationFilter'>): PluginActivationFilter | null {
+  return entry.pluginActivationFilter ?? null;
 }
 
 /** 2.2.8: the subjects and switches a type entry names — the items of its Capability Model it lists. */
@@ -196,6 +244,16 @@ export class ProjectTypeRegistry {
 
   get(slug: string): ProjectTypeEntry | undefined {
     return this.bySlug.get(slug);
+  }
+
+  /**
+   * 2.2.26 (M57 `y7od19e7`): the plugin activation filter of a type — its keys
+   * and predicate — for the project plugin host (M13). `null` for `— brak` and
+   * for a slug the registry does not know. M57 never calls the predicate.
+   */
+  pluginActivationFilter(slug: string): PluginActivationFilter | null {
+    const entry = this.bySlug.get(slug);
+    return entry ? pluginActivationFilterOf(entry) : null;
   }
 
   /** Every entry, in registry order (ascending by position). */
@@ -308,9 +366,27 @@ function validateEntry(
   for (const key of typeKeys) {
     const field = deps.fields.get(key);
     if (!field) fail(`onboarding key "${key}" is not declared in the project settings layer`);
-    for (const c of field!.requires ?? []) {
-      if (!typeSet.has(c)) {
-        fail(`onboarding key "${key}" requires "${c}", which the type's set does not contain`);
+    // 2.2.26 (L19 `5r0h4h6i`): the type's set meets the field's requirement — some group in full.
+    if (!satisfies(typeSet, field!.requires)) {
+      fail(unmetRequirementMessage(`onboarding key "${key}" requires`, field!.requires, typeSet));
+    }
+  }
+
+  // 2.2.26 (M57 `91ci7cqx`): every key of the plugin activation filter is
+  // declared in the project settings layer, its requirement is met by the
+  // type's set and `context-rebuild` is among its effect classes — the active
+  // plugin set is computed when the project context is built. `— brak` has no keys.
+  const filter = pluginActivationFilterOf(entry);
+  if (filter) {
+    if (typeof filter.predicate !== 'function') fail('plugin activation filter has no predicate');
+    for (const key of filter.keys) {
+      const field = deps.fields.get(key);
+      if (!field) fail(`plugin activation filter key "${key}" is not declared in the project settings layer`);
+      if (!satisfies(typeSet, field!.requires)) {
+        fail(unmetRequirementMessage(`plugin activation filter key "${key}" requires`, field!.requires, typeSet));
+      }
+      if (!hasEffect(field!, 'context-rebuild')) {
+        fail(`plugin activation filter key "${key}" does not have the effect class context-rebuild`);
       }
     }
   }
@@ -319,8 +395,12 @@ function validateEntry(
   // 2.1.89 (M16 `wkpeiwtx`): the wizard leaves out a common step whose
   // `requires` the type's set lacks, and a type step placed at it or replacing
   // it would silently go with it — refused here, against the type's set.
-  const missingRequirement = (name: string): string | undefined =>
-    (common.get(name)?.requires ?? []).find((c) => !typeSet.has(c));
+  const missingRequirement = (name: string): string | undefined => {
+    const requires = common.get(name)?.requires;
+    if (satisfies(typeSet, requires)) return undefined;
+    const groups = normalizeRequirement(requires);
+    return groups.length === 1 ? groups[0]!.find((c) => !typeSet.has(c)) : formatRequirement(groups);
+  };
   for (const step of entry.onboarding?.steps ?? []) {
     if (!common.has(step.position.commonStep)) {
       fail(`step "${step.title}" is placed relative to unknown common step "${step.position.commonStep}"`);
@@ -418,7 +498,9 @@ export function hostProjectTypeRegistry(): ProjectTypeRegistry {
     const fields = buildFieldRegistry();
     // 2.2.8 (M57 `rgkqgr2b`, brief §1.5): the requirements of the modules and
     // of the settings fields name only subjects and switches — never a cell,
-    // an access entry or a subject in every type.
+    // an access entry or a subject in every type. 2.2.26 (L19 `5r0h4h6i`):
+    // each parses in the requirement grammar, or the start stops with
+    // PROJECT_TYPE_REGISTRY_INVALID naming the declaration.
     assertRequirementDeclarations(capabilities, { fields: fields.list() });
     hostRegistry = buildProjectTypeRegistry(HOST_PROJECT_TYPE_ENTRIES, {
       capabilities,

@@ -32,8 +32,9 @@
  * plugin diagnostics under the same prefix (`/_meta/entities`, `/_meta/plugins`,
  * `/_meta/plugin-commands`). The paths are disjoint, so
  * both routers mount happily. Worth keeping straight: `/_meta/entities` reports
- * the ACTIVATION partition (active/inactive/unknown), while `/_meta/types` below
- * introspects SCHEMAS. Neither is a substitute for the other.
+ * the project's `PluginPartition` (DTO `entity-partition-response`: `plugins`
+ * { active, disabled, filtered, unknown } and `types` { active, inactive }),
+ * while `/_meta/types` below introspects SCHEMAS. Neither is a substitute for the other.
  */
 
 import { Router } from 'express';

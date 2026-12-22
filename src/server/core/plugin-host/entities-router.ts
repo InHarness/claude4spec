@@ -730,7 +730,6 @@ export function entitiesRouter(host: ProjectPluginHost, tags: TagsService, versi
     }
   });
 
-  router.use(errorHandler);
   /**
    * Registered HERE, below every pre-existing `/:type/:slug/...` route, and not
    * up beside its `GET` sibling.
@@ -746,6 +745,10 @@ export function entitiesRouter(host: ProjectPluginHost, tags: TagsService, versi
    * entity is SLUGGED `tools` is a collision no ordering can resolve.
    */
   router.post('/:type/tools/:tool', invokeTypeTool);
+
+  // Last, so the proxy's refusals (INVALID_TYPE, NOT_FOUND, VALIDATION) render
+  // through the same taxonomy as every other route of this router.
+  router.use(errorHandler);
 
   return router;
 }

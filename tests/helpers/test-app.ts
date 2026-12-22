@@ -57,6 +57,7 @@ import type { ChatContextType } from '../../src/shared/entities.js';
 import { SkillRegistry, SkillResolver } from '../../src/server/services/skill-registry.js';
 import { skillsRouter } from '../../src/server/routes/skills.js';
 import { registerFixtureEnvelope } from './fixture-envelope.js';
+import { SPEC_PROJECT_TYPE } from '../../src/server/project-types/entries.js';
 
 /** One synthetic context scope for the whole harness — production uses `context:<projectId>`. */
 const TEST_SCOPE: WatchScope = 'context:test';
@@ -115,7 +116,9 @@ export async function createTestApp(opts: { extraModules?: BackendModule[] } = {
   // reusing an envelope's type is `PLUGIN_TYPE_CONFLICT` (2.1.63) — use the
   // envelope's type as loaded instead.
   for (const mod of opts.extraModules ?? []) registerFixtureEnvelope(registry, mod);
-  const host = registry.consolidate(null);
+  // 2.2.26 (M13 `m13actv0`): a Specification project without a plugin
+  // blacklist — every pool plugin the type's activation filter passes is active.
+  const host = registry.consolidate({}, SPEC_PROJECT_TYPE);
 
   /**
    * Recorded rather than dropped: the broadcast is the only part of the crud

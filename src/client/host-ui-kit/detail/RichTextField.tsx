@@ -167,7 +167,7 @@ function RichTextFieldImpl({
           })}
         </div>
       )}
-      <div className="px-3 py-2 text-[13px] nice-scroll" style={{ color: 'var(--c-ink)' }}>
+      <div data-c4s-text-field="" className="px-3 py-2 text-[13px] nice-scroll" style={{ color: 'var(--c-ink)' }}>
         <EditorContent editor={editor} />
       </div>
     </div>

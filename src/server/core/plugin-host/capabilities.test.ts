@@ -4,6 +4,14 @@ import { PluginRegistryImpl } from './registry.js';
 import type { PluginManifest } from '../../../shared/plugin-host/manifest.js';
 import type { ProjectPluginOverlay } from './types.js';
 import { fooManifest } from './__fixtures__/plugins.js';
+import { SPEC_PROJECT_TYPE } from '../../project-types/entries.js';
+import type { ProjectTypeEntry } from '../../project-types/registry.js';
+
+/** A project type without the `entities` subject: no type is active in it. */
+const NO_ENTITIES: ProjectTypeEntry = {
+  ...SPEC_PROJECT_TYPE,
+  capabilities: { ...SPEC_PROJECT_TYPE.capabilities, subjects: ['pages'] },
+};
 
 /** Manifest with one entity contribution (to assert module drop on unregister). */
 function entityManifest(over: Partial<PluginManifest> = {}): PluginManifest {
@@ -167,8 +175,9 @@ describe('M33 — registry capability records', () => {
  * 2.1.21 (M33 `m33l2001`, M13 `z7l89jhf` / `m13plenv`) — the envelope's fan-out is
  * exactly five slots, none of which is `settings`: entities → registerEntityModule,
  * writingStyles + skills → the M37 SkillRegistry (pull-read via `listSkills`),
- * commands → the editor-extension channel (`listCommands`), subagents → the
- * subagent-contribution registry (`listSubagents`). The envelope carries no XML
+ * commands → the editor-extension channel (`listContributions('commands')`),
+ * subagents → the subagent-contribution registry
+ * (`listContributions('subagents')`). The envelope carries no XML
  * reference types. A stale `settings` / `referenceTypes` key on an old manifest
  * reaches no registry at all.
  */
@@ -206,7 +215,8 @@ describe('M33 — registerPlugin fan-out (2.1.21)', () => {
   it('[ac:ac-registerplugin-fan-outuje-wylacznie-c] [section:m33l2001] [section:m13plenv] fans out exactly entities, writingStyles, skills, commands and subagents — no settings, no XML reference types', () => {
     const registry = new PluginRegistryImpl();
     registry.registerPlugin(fiveSlotManifest());
-    const host = registry.consolidate({});
+    // The plugin carries a writing style: the Specification filter keeps it active only with that style selected.
+    const host = registry.consolidate({ writingStyle: 'terse' }, SPEC_PROJECT_TYPE);
 
     // entities → registerEntityModule
     expect(registry.getAvailable('widget')?.type).toBe('widget');
@@ -216,13 +226,13 @@ describe('M33 — registerPlugin fan-out (2.1.21)', () => {
       ['terse', 'writing-style'],
     ]);
     // commands → editor-extension channel; subagents → subagent-contribution registry
-    expect(host.listCommands().map((c) => c.trigger)).toEqual(['five']);
-    expect(host.listSubagents().map((s) => s.name)).toEqual(['five-explore']);
+    expect(host.listContributions('commands').map((c) => c.contribution.trigger)).toEqual(['five']);
+    expect(host.listContributions('subagents').map((s) => s.contribution.name)).toEqual(['five-explore']);
 
     // No settings channel: neither the record nor the host exposes one.
     const record = registry.listPluginRecords()[0]!;
     expect(Object.keys(record).sort()).toEqual(
-      ['commands', 'contributedTypes', 'name', 'onUnregister', 'subagents', 'version'].sort(),
+      ['commands', 'contributedTypes', 'contributes', 'name', 'onUnregister', 'subagents', 'version'].sort(),
     );
     expect('listSettings' in host).toBe(false);
     // No XML reference types: the plugin contributed only its entity type.
@@ -233,37 +243,136 @@ describe('M33 — registerPlugin fan-out (2.1.21)', () => {
     const registry = new PluginRegistryImpl();
     registry.registerPlugin(fiveSlotManifest());
     registry.unregisterPlugin('@c4s/plugin-five');
-    const host = registry.consolidate({});
+    const host = registry.consolidate({}, SPEC_PROJECT_TYPE);
     expect(registry.getAvailable('widget')).toBeNull();
     expect(registry.listSkills()).toEqual([]);
-    expect(host.listCommands()).toEqual([]);
-    expect(host.listSubagents()).toEqual([]);
+    expect(host.listContributions('commands')).toEqual([]);
+    expect(host.listContributions('subagents')).toEqual([]);
     expect(registry.listPluginRecords()).toEqual([]);
   });
 });
 
-describe('M33 — host.listCommands / listSubagents ignore config.entities', () => {
-  it('[section:m13plset] surfaces base-plugin commands + subagents even when the entity whitelist is empty', () => {
+/**
+ * 2.2.26 (M13 `5brtfqmb`, `m13plset`) — the plugin is the unit of activation:
+ * `listContributions(slot)` hands out every slot from ACTIVE plugins only, so a
+ * disabled or filter-rejected plugin contributes nothing — commands and
+ * subagents included, which until 2.2.26 ignored activation (axis B only).
+ */
+describe('M13 — host.listContributions follows plugin activity', () => {
+  const SLOTS = ['entities', 'skills', 'writingStyles', 'subagents', 'commands', 'frontend'] as const;
+
+  /** One plugin filling every slot: an entity type, a skill, a style, a command and a subagent. */
+  function everySlotManifest(name = '@c4s/plugin-every'): PluginManifest {
+    const base = entityManifest({ name });
+    return {
+      ...base,
+      contributes: {
+        entities: base.contributes.entities,
+        skills: [
+          { slug: 'every-rules', title: 'Rules', description: 'on', language: 'en', scope: 'contextual', content: '#' },
+        ],
+        writingStyles: [{ slug: 'every-style', title: 'Every', description: 'style', language: 'en', content: 'body' }],
+        commands: [{ name: 'every-insert', trigger: 'every', label: 'Insert every', popoverKind: 'every' }],
+        subagents: [{ name: 'every-explore', description: 'Explores.', promptBody: 'Explore.', tools: ['Read'] }],
+      },
+    };
+  }
+
+  it('[ac:ac-plugin-nieaktywny-w-projekcie-nie-wno] [section:m13plset] a disabled plugin contributes no entity type to listEntities and nothing in any slot', () => {
     const registry = new PluginRegistryImpl();
-    registry.registerPlugin(fooManifest());
-    // entities: [] ⇒ axis A says NOTHING active; axis B (pool + trust) must still
-    // surface the plugin's commands + subagents.
-    const host = registry.consolidate({ entities: [] });
-    expect(host.listCommands().map((c) => c.trigger)).toEqual(['foo']);
-    expect(host.listSubagents().map((s) => s.name)).toEqual(['foo-explore']);
+    registry.registerPlugin(everySlotManifest());
+
+    const on = registry.consolidate({ writingStyle: 'every-style' }, SPEC_PROJECT_TYPE);
+    expect(on.listEntities().map((m) => m.type)).toEqual(['widget']);
+    for (const slot of SLOTS) {
+      expect(on.listContributions(slot).map((c) => c.plugin), slot).toEqual(['@c4s/plugin-every']);
+    }
+
+    const off = registry.consolidate(
+      { disabledPlugins: ['@c4s/plugin-every'], writingStyle: 'every-style' },
+      SPEC_PROJECT_TYPE,
+    );
+    expect(off.listEntities()).toEqual([]);
+    expect(off.isActive('widget')).toBe(false);
+    // Still available in the pool — only this project leaves it out.
+    expect(off.listAvailable().map((m) => m.type)).toEqual(['widget']);
+    for (const slot of SLOTS) {
+      expect(off.listContributions(slot), slot).toEqual([]);
+      // Disabled means out of the offer too.
+      expect(off.listContributions(slot, 'offer'), slot).toEqual([]);
+    }
   });
 
-  it('merges base + trusted overlay commands', () => {
+  it('[ac:ac-plugin-nieaktywny-w-projekcie-nie-wno] a plugin rejected by the type filter contributes nothing from the active set, but the offer still lists it', () => {
+    const registry = new PluginRegistryImpl();
+    registry.registerPlugin(everySlotManifest());
+    // Specification filter: a plugin carrying writing styles is active only with one of them selected.
+    const host = registry.consolidate({ writingStyle: null }, SPEC_PROJECT_TYPE);
+    expect(host.partition().plugins.filtered.map((f) => f.name)).toEqual(['@c4s/plugin-every']);
+    expect(host.listEntities()).toEqual([]);
+    for (const slot of SLOTS) expect(host.listContributions(slot), slot).toEqual([]);
+
+    expect(host.listContributions('writingStyles', 'offer')).toEqual([
+      { plugin: '@c4s/plugin-every', contribution: expect.objectContaining({ slug: 'every-style' }) },
+    ]);
+    expect(host.listContributions('commands', 'offer').map((c) => c.contribution.trigger)).toEqual(['every']);
+    expect(host.listContributions('frontend', 'offer')).toEqual([
+      { plugin: '@c4s/plugin-every', contribution: { name: '@c4s/plugin-every', layer: 'base' } },
+    ]);
+  });
+
+  it('[section:m13plset] an active plugin keeps its commands + subagents in a project type without entities, where no type is active', () => {
     const registry = new PluginRegistryImpl();
     registry.registerPlugin(fooManifest());
+    // No `entities` subject ⇒ no type is active; the non-entity contributions
+    // of the active plugin still work in every project type.
+    const host = registry.consolidate({}, NO_ENTITIES);
+    expect(host.partition().types.active).toEqual([]);
+    expect(host.listContributions('entities')).toEqual([]);
+    expect(host.listContributions('commands').map((c) => c.contribution.trigger)).toEqual(['foo']);
+    expect(host.listContributions('subagents').map((s) => s.contribution.name)).toEqual(['foo-explore']);
+  });
+
+  it('merges base + trusted overlay commands of active plugins, base first, each with its plugin', () => {
+    const registry = new PluginRegistryImpl();
+    registry.registerPlugin(fooManifest());
+    const bar = { name: 'bar-cmd', trigger: 'bar', label: 'Bar', popoverKind: 'bar' };
     const overlay: ProjectPluginOverlay = {
       listLocal: () => [],
       origin: () => '',
-      listCommands: () => [{ name: 'bar-cmd', trigger: 'bar', label: 'Bar', popoverKind: 'bar' }],
+      listPlugins: () => [{ name: '@local/bar', contributedTypes: [], contributes: { commands: [bar] } }],
+      listCommands: () => [bar],
       listSubagents: () => [],
     };
-    const host = registry.consolidate({ entities: [] }, overlay);
-    expect(host.listCommands().map((c) => c.trigger).sort()).toEqual(['bar', 'foo']);
+    const host = registry.consolidate({}, NO_ENTITIES, overlay);
+    expect(host.listContributions('commands').map((c) => [c.plugin, c.contribution.trigger])).toEqual([
+      ['@c4s/plugin-foo', 'foo'],
+      ['@local/bar', 'bar'],
+    ]);
+    expect(host.listContributions('frontend').map((c) => c.contribution)).toEqual([
+      { name: '@c4s/plugin-foo', layer: 'base' },
+      { name: '@local/bar', layer: 'overlay' },
+    ]);
+
+    // Disabling the overlay plugin takes its command with it.
+    const off = registry.consolidate({ disabledPlugins: ['@local/bar'] }, NO_ENTITIES, overlay);
+    expect(off.listContributions('commands').map((c) => c.contribution.trigger)).toEqual(['foo']);
+  });
+
+  it('hands out an overlay plugin\'s entries only as the overlay admitted them', () => {
+    const registry = new PluginRegistryImpl();
+    const kept = { name: 'kept', description: 'd', promptBody: 'b', tools: ['Read'] };
+    const dropped = { name: 'dropped', description: 'd', promptBody: 'b', tools: ['Read'] };
+    const overlay: ProjectPluginOverlay = {
+      listLocal: () => [],
+      origin: () => '',
+      listPlugins: () => [{ name: '@local/subs', contributedTypes: [], contributes: { subagents: [kept, dropped] } }],
+      listCommands: () => [],
+      // The loader's `contextTypes` admission dropped `dropped`.
+      listSubagents: () => [kept],
+    };
+    const host = registry.consolidate({}, NO_ENTITIES, overlay);
+    expect(host.listContributions('subagents').map((s) => s.contribution.name)).toEqual(['kept']);
   });
 });
 

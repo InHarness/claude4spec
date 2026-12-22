@@ -1,8 +1,74 @@
 import { attrs, selfClose } from '../glue.js';
 import { PAGES_KIND } from '../../../../shared/root-kinds.js';
-import type { PromptBlock } from '../types.js';
+import type { BlockOptions, PromptBlock, PromptContext } from '../types.js';
+import type { Root } from '../../../../shared/types.js';
 
-/* M02 — Pages: the page the user has open, and how to read it. */
+/* M02 — Pages: the page the user has open, and how to read it; and the roots of the project. */
+
+/** One row of `<project_roots>`: a `config.roots[]` entry as the prompt names it. */
+interface ProjectRootRow {
+  id: string;
+  kind: string;
+  name: string;
+  dir: string;
+  builtin: boolean;
+}
+
+/** The kinds of the roots whose source is the configuration. */
+const CONFIG_ROOT_KINDS: ReadonlySet<string> = new Set([PAGES_KIND, 'sources']);
+
+type ConfigRootRecord = Pick<Root, 'id' | 'dir'> & { name?: string; kind?: string; builtin?: boolean };
+
+/**
+ * 2.2.26 (M02 `gkdiydfw`, template `szablon-project-roots`): the roots of the
+ * project whose source is the CONFIGURATION — the `config.roots[]` entries of
+ * kind `pages` and `sources`, read from the one list `ctx.configRoots` in
+ * configuration order. The roots of the code-source kinds (plans, briefs,
+ * patches, entities, releases, skills, workflow) never reach the block. The
+ * `builtin` entry leads; the rest keep their configuration order. `builtin` is
+ * read from each root record alike, whatever its kind.
+ *
+ * A rig without `configRoots` gives `roots` (absent `kind` = `pages`) then
+ * `codeRoots` (kind `sources`) — the only order two separate lists can give.
+ * Absent `name` = the id.
+ */
+function configRoots(c: PromptContext): ProjectRootRow[] {
+  const records: readonly ConfigRootRecord[] = c.configRoots ?? [
+    ...c.roots.map((r) => ({ ...r, kind: r.kind ?? PAGES_KIND })),
+    ...(c.codeRoots ?? []).map((r) => ({ ...r, kind: 'sources' })),
+  ];
+  const rows: ProjectRootRow[] = records
+    .filter((r) => CONFIG_ROOT_KINDS.has(r.kind ?? PAGES_KIND))
+    .map((r) => ({
+      id: r.id,
+      kind: r.kind ?? PAGES_KIND,
+      name: r.name ?? r.id,
+      dir: r.dir,
+      builtin: r.builtin === true,
+    }));
+  return [...rows.filter((r) => r.builtin), ...rows.filter((r) => !r.builtin)];
+}
+
+/**
+ * The composition may narrow the set to one kind (`{ kind: 'sources' }`); the
+ * emission condition is then counted on the narrowed set, and an empty set
+ * omits the block entirely — never an empty `<project_roots>`. Identity only:
+ * no file counts, no freshness markers.
+ */
+function buildProjectRoots(c: PromptContext, options?: BlockOptions): string | null {
+  const kind = typeof options?.kind === 'string' ? options.kind : undefined;
+  const rows = configRoots(c).filter((r) => kind === undefined || r.kind === kind);
+  if (rows.length === 0) return null;
+  const lines = rows.map(
+    (r) =>
+      '  ' +
+      selfClose(
+        'root',
+        attrs({ id: r.id, kind: r.kind, name: r.name, dir: r.dir, primary: r.builtin ? 'true' : undefined }),
+      ),
+  );
+  return ['<project_roots>', ...lines, '</project_roots>'].join('\n');
+}
 
 /**
  * 0.2.105 — `<current_page_handling>` is the ONLY place in the prompt that names the
@@ -56,6 +122,7 @@ const hasCurrentPage = (c: {
   (c.currentPageRootKind ?? PAGES_KIND) === PAGES_KIND;
 
 export const M02_PROMPT_BLOCKS: readonly PromptBlock[] = [
+  { name: 'project_roots', render: (c, options) => buildProjectRoots(c, options) },
   {
     name: 'current_page',
     render: (c) =>

@@ -1,15 +1,16 @@
 // @vitest-environment happy-dom
 /**
- * 2.1.50 (M13 `lbqrd6xh`, `4ckqwi8t`) — the Sidebar menu element of the
- * `#entities` card: the editor's actions land in the card's draft, the card's
+ * 2.2.26 (M13 `lbqrd6xh`, `4ckqwi8t`) — the Sidebar menu element of the
+ * `#sidebar-menu` card: the editor's actions land in the card's draft, the card's
  * shared [Save] sends the whole menu (the types that stood unplaced at the end
  * included), and the sidebar on the same page shows the saved layout at once.
  *
- * Rendered for real: the `#entities` card as the host declares it
+ * Rendered for real: the `#sidebar-menu` card as the host declares it
  * (`SettingsCardFrame` over `PLUGIN_HOST_SETTINGS`) beside the sidebar's
  * ELEMENTS section fed by `useElementsMenuLayout`, both on one query cache.
  * Only the network (`fetch`) and the router's `Link`/`useRouter` are stubbed;
- * no test saves the Entity types, so the activation refresh never runs.
+ * The card has no Entity types element any more (it left with the `entities`
+ * config key), so no save runs the activation refresh.
  * The server half — what `PATCH /config` writes to the file — is pinned in
  * `src/server/routes/config.route.test.ts`.
  */
@@ -18,7 +19,7 @@ import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FileText, Tag } from 'lucide-react';
-import type { PluginActivationState } from '../../../shared/plugin-host/types.js';
+import type { PluginPartition } from '../../../shared/plugin-host/types.js';
 import type { ElementsMenuEntry } from '../../../shared/elements-menu.js';
 import type { ConfigResponse } from '../../lib/api.js';
 
@@ -69,19 +70,16 @@ clientPluginHost.registerFrontendModule(moduleOf('sm-bravo', 'Bravo', 20));
 clientPluginHost.registerFrontendModule(moduleOf('sm-charlie', 'Charlie', 30));
 clientPluginHost.registerFrontendModule(moduleOf('sm-off', 'Off', 5));
 
-const ACTIVATION: PluginActivationState = {
-  active: ['sm-alpha', 'sm-bravo', 'sm-charlie'],
-  inactive: ['sm-off'],
-  unknown: [],
-} as unknown as PluginActivationState;
+const ACTIVATION: PluginPartition = {
+  plugins: { active: [], disabled: [], filtered: [], unknown: [] },
+  types: { active: ['sm-alpha', 'sm-bravo', 'sm-charlie'], inactive: ['sm-off'] },
+};
 
 const configWith = (elementsMenu: ElementsMenuEntry[] | undefined): ConfigResponse =>
   ({
     name: 'demo',
     configHash: 'h',
     agent: {},
-    // The Entity types draft: the three active types ticked.
-    entities: ['sm-alpha', 'sm-bravo', 'sm-charlie'],
     ...(elementsMenu ? { elementsMenu } : {}),
   }) as unknown as ConfigResponse;
 
@@ -128,6 +126,7 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
+  rendered = false;
 });
 
 afterEach(() => {
@@ -136,9 +135,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const [ENTITIES_CARD] = assembleSettings([PLUGIN_HOST_SETTINGS], 'project').filter((c) => c.decl.anchor === 'entities');
+const [SIDEBAR_MENU_CARD] = assembleSettings([PLUGIN_HOST_SETTINGS], 'project').filter((c) => c.decl.anchor === 'sidebar-menu');
 
-/** The settings page's `#entities` card and the shell's ELEMENTS section, on one page. */
+/** The settings page's `#sidebar-menu` card and the shell's ELEMENTS section, on one page. */
 function Page() {
   const { data } = useConfig();
   const layout = useElementsMenuLayout();
@@ -155,11 +154,20 @@ function Page() {
         layoutPending: !layout.ready,
       }),
     ),
-    data ? createElement(SettingsCardFrame, { card: ENTITIES_CARD!, config: data }) : null,
+    data ? createElement(SettingsCardFrame, { card: SIDEBAR_MENU_CARD!, config: data }) : null,
   );
 }
 
+let rendered = false;
 async function render(elementsMenu: ElementsMenuEntry[] | undefined) {
+  // A second render in one test is a fresh page load: the card's draft is
+  // seeded once per mount, so re-rendering into the same root would keep the
+  // first file's draft.
+  if (rendered) {
+    act(() => root.unmount());
+    root = createRoot(host);
+  }
+  rendered = true;
   stored = configWith(elementsMenu);
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(['config'], stored);
@@ -180,7 +188,7 @@ async function click(label: string) {
 }
 async function save() {
   await act(async () => {
-    host.querySelector<HTMLButtonElement>('[data-testid="settings-save-entities"]')!.click();
+    host.querySelector<HTMLButtonElement>('[data-testid="settings-save-sidebar-menu"]')!.click();
   });
   await flush();
 }
@@ -195,13 +203,19 @@ const treeTypes = () =>
 const hiddenTypes = () =>
   Array.from(editor().querySelectorAll('[data-menu-hidden-type]')).map((el) => el.getAttribute('data-menu-hidden-type'));
 
-describe('Sidebar menu element on #entities (M13 lbqrd6xh)', () => {
-  it('[section:4ckqwi8t] sits on the #entities card after Entity types, saved by the card\'s [Save] with the "Applies immediately." message', async () => {
-    expect(ENTITIES_CARD!.elements.map((e) => [e.id, e.weight, e.kind])).toEqual([
-      ['entity-types', 10, 'multiselect'],
+describe('Sidebar menu element on #sidebar-menu (M13 lbqrd6xh)', () => {
+  it('[section:4ckqwi8t] sits on the #sidebar-menu card (group Project, weight 50, requires entities), saved by the card\'s [Save] with the "Applies immediately." message', async () => {
+    expect(SIDEBAR_MENU_CARD!.decl).toMatchObject({
+      title: 'Sidebar menu',
+      group: 'Project',
+      weight: 50,
+      scope: 'project',
+      requires: ['entities'],
+    });
+    expect(SIDEBAR_MENU_CARD!.elements.map((e) => [e.id, e.weight, e.kind])).toEqual([
       ['sidebar-menu', 20, 'custom'],
     ]);
-    const decl = ENTITIES_CARD!.elements[1]!;
+    const decl = SIDEBAR_MENU_CARD!.elements[0]!;
     expect(decl.label).toBe('Sidebar menu');
     expect(decl.keys).toEqual([['elementsMenu']]);
     expect(decl.effectMessage).toBe('Applies immediately.');
@@ -228,7 +242,7 @@ describe('Sidebar menu element on #entities (M13 lbqrd6xh)', () => {
         el.dispatchEvent(new Event('change', { bubbles: true }));
       });
     }
-    const saveButton = () => host.querySelector<HTMLButtonElement>('[data-testid="settings-save-entities"]')!;
+    const saveButton = () => host.querySelector<HTMLButtonElement>('[data-testid="settings-save-sidebar-menu"]')!;
 
     await act(async () => {
       textButton('New group').click();
@@ -296,7 +310,7 @@ describe('Sidebar menu element on #entities (M13 lbqrd6xh)', () => {
     await click('Hide Charlie');
     // No rule-5 error, [Save] is free.
     expect(editor().querySelector('[role="alert"]')).toBeNull();
-    expect(host.querySelector<HTMLButtonElement>('[data-testid="settings-save-entities"]')!.disabled).toBe(false);
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="settings-save-sidebar-menu"]')!.disabled).toBe(false);
     await save();
     expect(lastMenu()).toEqual([
       { type: 'sm-alpha' },
@@ -373,7 +387,7 @@ describe('Sidebar menu element on #entities (M13 lbqrd6xh)', () => {
     expect(menu.some((e) => 'group' in e && e.types.includes('sm-alpha'))).toBe(false);
   });
 
-  it('[ac:ac-slug-nieaktywnego-typu-zostaje-w-elem] an inactive type\'s slug stays in elementsMenu after a save of the #entities card', async () => {
+  it('[ac:ac-slug-nieaktywnego-typu-zostaje-w-elem] an inactive type\'s slug stays in elementsMenu after a save of the #sidebar-menu card', async () => {
     await render([{ type: 'sm-off' }, { type: 'sm-bravo' }, { group: 'G', types: ['sm-gone', 'sm-alpha'] }]);
     // Shown greyed, by its slug.
     const off = editor().querySelector<HTMLElement>('[data-menu-type="sm-off"]')!;
@@ -394,7 +408,23 @@ describe('Sidebar menu element on #entities (M13 lbqrd6xh)', () => {
     ]);
   });
 
-  it('[ac:ac-usuniety-w-edytorze-sidebar-menu-wpis] an inactive entry removed in the Sidebar menu editor is gone from the file after a save of the #entities card', async () => {
+  it('[ac:ac-zmiana-pol-per-projekt-rebuildujacych-ko] a type of a plugin disabled in the project is no option: never appended, shown greyed and removable when the file places it', async () => {
+    // `sm-off` stands for the type of a disabled plugin: registered (available)
+    // but outside the activation's `active` list. It is first in the default
+    // order (5), so offering it would put it at the top.
+    await render(undefined);
+    expect(treeTypes()).toEqual(['sm-alpha', 'sm-bravo', 'sm-charlie']);
+    expect(editor().querySelector('[data-menu-type="sm-off"]')).toBeNull();
+
+    await render([{ type: 'sm-alpha' }, { type: 'sm-off', hidden: true }]);
+    const off = editor().querySelector<HTMLElement>('[data-menu-hidden-type="sm-off"]')!;
+    expect(off.getAttribute('data-greyed')).toBe('true');
+    expect(off.textContent).toContain('sm-off');
+    expect(button('Remove sm-off')).not.toBeNull();
+    expect(button('Remove Alpha')).toBeNull();
+  });
+
+  it('[ac:ac-usuniety-w-edytorze-sidebar-menu-wpis] an inactive entry removed in the Sidebar menu editor is gone from the file after a save of the #sidebar-menu card', async () => {
     await render([{ type: 'sm-off' }, { group: 'G', types: ['sm-alpha', 'sm-gone'] }, { type: 'sm-bravo' }]);
     // Only inactive / unknown slugs are removable — an active type is not.
     expect(button('Remove Alpha')).toBeNull();
@@ -410,7 +440,7 @@ describe('Sidebar menu element on #entities (M13 lbqrd6xh)', () => {
     expect(JSON.stringify(stored.elementsMenu)).not.toContain('sm-gone');
   });
 
-  it('[ac:ac-reset-to-default-order-usuwa-klucz-el] Reset to default order sends the removal of the elementsMenu key with the #entities card\'s save', async () => {
+  it('[ac:ac-reset-to-default-order-usuwa-klucz-el] Reset to default order sends the removal of the elementsMenu key with the #sidebar-menu card\'s save', async () => {
     await render([{ group: 'API', types: ['sm-charlie'] }, { type: 'sm-alpha', hidden: true }]);
     // The reset button is a labelled button, not an icon button.
     const reset = Array.from(editor().querySelectorAll('button')).find((b) => b.textContent === 'Reset to default order')!;
@@ -426,7 +456,7 @@ describe('Sidebar menu element on #entities (M13 lbqrd6xh)', () => {
     expect('elementsMenu' in stored).toBe(false);
   });
 
-  it('[ac:ac-po-zapisie-karty-entities-sidebar-pok] after a save of the #entities card the sidebar shows the new ELEMENTS layout without a page reload', async () => {
+  it('[ac:ac-po-zapisie-karty-entities-sidebar-pok] after a save of the #sidebar-menu card the sidebar shows the new ELEMENTS layout without a page reload', async () => {
     await render([{ type: 'sm-charlie' }]);
     expect(sidebar()).toEqual(['Charlie', 'Alpha', 'Bravo']);
 

@@ -138,6 +138,7 @@ function GroupRow({
                 onSearch(e.target.value);
               }}
               placeholder="Search…"
+              data-c4s-text-field=""
               className="rounded px-2 py-1 text-[12px]"
               style={{ background: 'var(--c-panel)', border: '1px solid var(--c-hair)', color: 'var(--c-ink)' }}
             />
@@ -214,6 +215,7 @@ function GroupedRelationPickerImpl({
               onSearch!(e.target.value);
             }}
             placeholder="Search all…"
+            data-c4s-text-field=""
             className="w-full rounded px-2 py-1 text-[12px]"
             style={{ background: 'var(--c-panel)', border: '1px solid var(--c-hair)', color: 'var(--c-ink)' }}
           />

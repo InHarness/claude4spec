@@ -6,10 +6,17 @@ import { useQuery } from '@tanstack/react-query';
 import { Send, Square, X, Plus, MessageSquare, ChevronDown, FileText, FileWarning, Cpu, Trash2, ClipboardList, Clock, Loader2, CornerUpLeft, ArrowLeft } from 'lucide-react';
 import { batchToolBlocks } from '@inharness-ai/agent-chat';
 import { CHAT_MIN_WIDTH, CONVERSATIONS_TAB, useChatStore, configToThinking, type ChatModel, type ChatThinking } from '../state/chat.js';
-import { usePersistedState, projectKey } from '../state/persisted.js';
+import {
+  createDraftSaver,
+  draftTarget,
+  flushDraftsOnUnload,
+  NO_THREAD_DRAFT_TARGET,
+  readDraft,
+  removeDraft,
+  type DraftSaver,
+} from './composerDrafts.js';
 import { ResizeHandle } from '../components/ResizeHandle.js';
 import { NARROW_OVERLAY_Z, useNarrowWindow } from '../hooks/useNarrowWindow.js';
-import { CHAT_EDGE_WIDTH } from '../components/ChatEdgeAffordance.js';
 import { TYPE_RAIL_WIDTH } from '../components/workspace/TypeRail.js';
 import { useChat, holdEndingLabel } from './useChat.js';
 import { useThreadListContext } from './ThreadListContext.js';
@@ -48,8 +55,7 @@ import { DelegatedByLabel } from './DelegatedBy.js';
 import { threadFromLocation } from './projectRoutes.js';
 import { registerChatPanel } from './threadEntry.js';
 import { RunUpdateBar } from './RunUpdateBar.js';
-
-const NEW_THREAD_DRAFT_KEY = '__new__';
+import { releaseKeyboardAfterSend } from '../lib/touch-keyboard.js';
 
 /**
  * Jak długo prefill „w locie" ma pierwszeństwo nad restore draftu. Obie ścieżki
@@ -175,6 +181,9 @@ export function ChatOverlay() {
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<ChatInputEditorHandle>(null);
+  /** M50 `8aa780te` „Wysłanie”: the composer's field and the region focus stays in after a send on a touch screen. */
+  const composerFieldRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const stickToBottomRef = useRef(true); // start: przyklejony do dołu
   // M53 (`z6vql548`): the thread entered from a list row with `hasUnread` and no
   // live turn — its view opens at the start of the last agent text block of the
@@ -199,14 +208,21 @@ export function ChatOverlay() {
   const [systemPromptCache, setSystemPromptCache] = useState<Record<string, string | null>>({});
   const [systemPromptLoading, setSystemPromptLoading] = useState(false);
 
-  const [drafts, setDrafts] = usePersistedState<Record<string, string>>(
-    projectKey('c4s:m05:chat-drafts'),
-    {},
-    1,
-  );
-  const draftsRef = useRef(drafts);
-  draftsRef.current = drafts;
-  const draftSaveTimer = useRef<number | null>(null);
+  // M53 `03dshmgx`: the composer's draft, per target (thread or the no-thread
+  // state), in `c4s:m05:chat-drafts::<projectId>` — see `composerDrafts.ts`.
+  // No in-memory copy of the stored map: every read/write goes to the latest
+  // localStorage value, so tabs never overwrite each other's targets.
+  const draftSaverRef = useRef<DraftSaver | null>(null);
+  if (!draftSaverRef.current) draftSaverRef.current = createDraftSaver();
+  const draftSaver = draftSaverRef.current;
+  const chatThreadIdRef = useRef(chatThreadId);
+  chatThreadIdRef.current = chatThreadId;
+  /** Editor instances of the composer seen so far (bumped by `onReady`); 0 = no live handle yet. */
+  const composerGenRef = useRef(0);
+  /** The composer instance and target the composer was last restored for. */
+  const restoredForRef = useRef<{ gen: number; target: string } | null>(null);
+  /** The target the text now in the composer belongs to. */
+  const composerTarget = () => restoredForRef.current?.target ?? draftTarget(chatThreadIdRef.current);
 
   const routerPage = useCurrentPage();
   // Dismiss key is composite (`rootId::path`) so detaching a page in one root does
@@ -241,6 +257,9 @@ export function ChatOverlay() {
     const restored = [...texts, existing].filter(Boolean).join('\n\n');
     handle.setMarkdown(restored);
     setHasInput(!handle.isEmpty());
+    // M53 `03dshmgx` „Kolejka”: texts back from the queue go to the draft like typed text.
+    draftSaver.schedule(composerTarget(), handle.getMarkdown());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const {
@@ -471,61 +490,78 @@ export function ChatOverlay() {
     };
   }, [readTargetId, markRead]);
 
-  // Restore draft wpisanego promptu z localStorage przy zmianie watku.
-  // Klucz `__new__` dla `chatThreadId === null`. Anulujemy in-flight save z poprzedniego watku,
-  // zeby nie zapisac jego markdown'a pod nowym kluczem.
-  // Defer setMarkdown przez setTimeout — editor Tiptap inicjalizuje sie async, na pierwszym
-  // render handle ma metody no-op (analogicznie do CHAT_PREFILL_EVENT powyzej).
-  useEffect(() => {
-    if (draftSaveTimer.current) {
-      window.clearTimeout(draftSaveTimer.current);
-      draftSaveTimer.current = null;
+  // M53 `03dshmgx`: put the target's text into the composer — on a target
+  // change (thread switch, no-thread state) and whenever a composer editor
+  // becomes ready (refresh, overlay reopened, composer mounted later than the
+  // overlay). Once per composer instance and target, so a later call does not
+  // wipe what the user has typed since. Precedence: fresh prefill > one-shot
+  // seed > stored draft > empty.
+  const restoreComposer = useCallback((reason: 'target' | 'ready') => {
+    const handle = inputRef.current;
+    // Before the editor is ready its handle is a no-op: the `onReady` call does the restore.
+    if (!handle || composerGenRef.current === 0) return;
+    const gen = composerGenRef.current;
+    const target = draftTarget(chatThreadIdRef.current);
+    const last = restoredForRef.current;
+    if (last && last.gen === gen && last.target === target) return;
+    restoredForRef.current = { gen, target };
+    // A rebuilt editor of the same target that carried its text over keeps it.
+    if (reason === 'ready' && last?.target === target && !handle.isEmpty()) return;
+    // Anything still pending is written before the stored text is read.
+    draftSaver.flush();
+    const draft = readDraft(target);
+    // Prefill wyslany razem z ta zmiana watku (np. „Run plan" na stronie planu)
+    // ma pierwszenstwo nad seedem/draftem/clear — inaczej skasowalibysmy prompt,
+    // ktory listener wlasnie wstawil albo za chwile wstawi. Okno swiezosci
+    // odcina prefille bez zmiany watku: ich flaga zostaje ustawiona, ale nie
+    // moze wstrzyknac sie w JAKIS pozniejszy switch.
+    const prefill = pendingPrefillRef.current;
+    if (prefill) {
+      pendingPrefillRef.current = null;
+      if (Date.now() - prefill.at < PREFILL_HANDOFF_MS) {
+        handle.setMarkdown(prefill.prompt);
+        setHasInput(!handle.isEmpty());
+        return;
+      }
     }
-    const key = chatThreadId ?? NEW_THREAD_DRAFT_KEY;
-    const draft = draftsRef.current[key] ?? '';
-    const t = window.setTimeout(() => {
-      const handle = inputRef.current;
-      if (!handle) return;
-      // Prefill wyslany razem z ta zmiana watku (np. „Run plan" na stronie planu)
-      // ma pierwszenstwo nad seedem/draftem/clear — inaczej skasowalibysmy prompt,
-      // ktory listener wlasnie wstawil albo za chwile wstawi. Okno swiezosci
-      // odcina prefille bez zmiany watku: ich flaga zostaje ustawiona, ale nie
-      // moze wstrzyknac sie w JAKIS pozniejszy switch.
-      const prefill = pendingPrefillRef.current;
-      if (prefill) {
-        pendingPrefillRef.current = null;
-        if (Date.now() - prefill.at < PREFILL_HANDOFF_MS) {
-          handle.setMarkdown(prefill.prompt);
-          setHasInput(!handle.isEmpty());
-          return;
-        }
-      }
-      // One-shot seed (np. „Run new thread" na patchu) ma pierwszenstwo nad
-      // draftem/clear. Czytamy swiezo ze store (nie z closure), konsumujemy raz.
-      const seed = useChatStore.getState().seedPrompt;
-      if (seed) {
-        handle.setMarkdown(seed);
-        setHasInput(!handle.isEmpty());
-        useChatStore.getState().setSeedPrompt(null);
-      } else if (draft) {
-        handle.setMarkdown(draft);
-        setHasInput(!handle.isEmpty());
-      } else {
-        handle.clear();
-        setHasInput(false);
-      }
-    }, 50);
+    // One-shot seed (np. „Run new thread" na patchu) ma pierwszenstwo nad
+    // draftem/clear. Czytamy swiezo ze store (nie z closure), konsumujemy raz.
+    const seed = useChatStore.getState().seedPrompt;
+    if (seed) {
+      handle.setMarkdown(seed);
+      setHasInput(!handle.isEmpty());
+      useChatStore.getState().setSeedPrompt(null);
+    } else if (draft) {
+      // Markdown only (`@path.md` links, section markers): annotations are not part of a draft.
+      handle.setMarkdown(draft);
+      setHasInput(!handle.isEmpty());
+    } else {
+      handle.clear();
+      setHasInput(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Target change: the pending save of the previous target is written under
+  // THAT target right away; the restore is deferred so a prefill sent together
+  // with the switch (its own 50 ms timer, registered first) keeps precedence.
+  useEffect(() => {
+    draftSaver.flush();
+    const t = window.setTimeout(() => restoreComposer('target'), 50);
     return () => window.clearTimeout(t);
-    // celowo bez `drafts` w deps — restore tylko przy zmianie watku
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatThreadId]);
 
-  useEffect(
-    () => () => {
-      if (draftSaveTimer.current) window.clearTimeout(draftSaveTimer.current);
-    },
-    [],
-  );
+  // The last characters typed before a refresh or a tab close survive the
+  // debounce: the pending save is flushed on pagehide/beforeunload/hidden, and
+  // when the overlay goes away.
+  useEffect(() => {
+    const off = flushDraftsOnUnload(draftSaver);
+    return () => {
+      off();
+      draftSaver.flush();
+    };
+  }, [draftSaver]);
 
   const handleToggleSystemPrompt = useCallback(async () => {
     if (!chatThreadId || !activeThread?.hasSystemPrompt) return;
@@ -675,13 +711,33 @@ export function ChatOverlay() {
         // Auto-send: pierwsza wiadomość w świeżym threadzie (np. initial-thread
         // po POST /api/briefs). Reload strony nie zdubluje wysyłki, bo thread
         // ma już wtedy messages.length > 0.
+        // M53 `m05seedthr`: the target the prompt was put into — read from the
+        // store, the action may have switched it a moment ago.
+        const target = draftTarget(useChatStore.getState().chatThreadId);
         if (detail.autoSend && messageCountRef.current === 0) {
           // Prompt poszedl jako wiadomosc — draft-restore nie ma juz czego
           // przywracac, inaczej wstawilby wyslany tekst z powrotem do inputu.
           pendingPrefillRef.current = null;
-          handle.clear();
-          setHasInput(false);
-          void sendMessage(detail.prompt, [], currentPage, currentPageRootId);
+          // The seeded prompt is never a draft: nothing is saved for it, and the
+          // composer counts as restored for its target, so the stored draft of
+          // that target (the no-thread state's) is neither shown over the prompt
+          // nor touched — it comes back when that state appears again.
+          if (composerGenRef.current > 0) restoredForRef.current = { gen: composerGenRef.current, target };
+          const prompt = detail.prompt;
+          void sendMessage(prompt, [], currentPage, currentPageRootId).then((accepted) => {
+            // M53 `03dshmgx`: cleared once accepted; a failed send leaves the prompt in the composer.
+            if (!accepted) return;
+            const h = inputRef.current;
+            if (h && composerTarget() === target && h.getMarkdown().trim() === prompt.trim()) {
+              h.clear();
+              setHasInput(false);
+            }
+          });
+        } else if (!detail.autoSend && target !== NO_THREAD_DRAFT_TARGET) {
+          // A plan run founds its own thread first (`post-api-plans-planid-create-thread`):
+          // the editable prompt is that thread's draft. In the no-thread state a
+          // seeded prompt is not saved, so that state's draft stays as it is.
+          draftSaver.schedule(target, handle.getMarkdown());
         }
       }, 50);
     };
@@ -698,23 +754,30 @@ export function ChatOverlay() {
     return () => window.removeEventListener('keydown', onKey);
   }, [settingsOpen]);
 
-  const handleSend = useCallback(async () => {
+  /** A send/queue in flight: the composer still shows its text, so a second Send/↵ must not repeat it. */
+  const sendInFlightRef = useRef(false);
+  const sendFromComposer = async () => {
     const handle = inputRef.current;
     const text = handle?.getMarkdown().trim() ?? '';
 
-    // Wyczysc draft dla biezacego watku — robimy to PRZED sendMessage, bo `onThreadCreated`
-    // moze przelaczyc `chatThreadId` zanim handler wroci, a chcemy zlapac stary klucz.
-    const clearDraft = () => {
-      if (draftSaveTimer.current) {
-        window.clearTimeout(draftSaveTimer.current);
-        draftSaveTimer.current = null;
-      }
-      const draftKey = chatThreadId ?? NEW_THREAD_DRAFT_KEY;
-      const currentDrafts = draftsRef.current;
-      if (draftKey in currentDrafts) {
-        const next = { ...currentDrafts };
-        delete next[draftKey];
-        setDrafts(next);
+    // M53 `03dshmgx` „Wysłanie”: the composer and the draft are cleared only once
+    // the server (or the queue) accepted the message; a failed send keeps both.
+    // The target is captured now — `onThreadCreated` switches `chatThreadId`
+    // as the server accepts a first message — so in the no-thread state it is
+    // that state's draft that goes, never moved to the thread the message founds.
+    const target = composerTarget();
+    const onAccepted = () => {
+      const now = inputRef.current;
+      // Text typed while the send was in flight is the user's new draft: kept.
+      const stillShown = composerTarget() === target && (now?.getMarkdown().trim() ?? '') === text;
+      if (stillShown) {
+        now?.clear();
+        setHasInput(false);
+        // A pending save of this text is written, then the entry goes.
+        draftSaver.flush();
+        removeDraft(target);
+      } else if (readDraft(target).trim() === text) {
+        removeDraft(target);
       }
     };
 
@@ -725,23 +788,32 @@ export function ChatOverlay() {
       if (!text) return;
       const ok = await queueMessage(text);
       if (ok) {
-        handle?.clear();
-        setHasInput(false);
-        clearDraft();
+        onAccepted();
+        releaseKeyboardAfterSend(composerFieldRef.current, panelRef.current);
       }
       return;
     }
 
     if (!text && annotations.length === 0) return;
     const annotationsSnapshot = annotations;
-    handle?.clear();
-    setHasInput(false);
     clearAnnotations();
     setSystemPromptViewOpen(false);
-    clearDraft();
-    await sendMessage(text, annotationsSnapshot, currentPage, currentPageRootId);
+    releaseKeyboardAfterSend(composerFieldRef.current, panelRef.current);
+    const accepted = await sendMessage(text, annotationsSnapshot, currentPage, currentPageRootId);
+    if (!accepted) return;
+    onAccepted();
     await threadList.refresh();
-  }, [sendMessage, annotations, currentPage, currentPageRootId, clearAnnotations, threadList, chatThreadId, setDrafts, isBusy, queueMessage]);
+  };
+  const handleSend = useCallback(async () => {
+    if (sendInFlightRef.current) return;
+    sendInFlightRef.current = true;
+    try {
+      await sendFromComposer();
+    } finally {
+      sendInFlightRef.current = false;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sendMessage, annotations, currentPage, currentPageRootId, clearAnnotations, threadList, isBusy, queueMessage]);
 
   const handleCreateThread = useCallback(async () => {
     const t = await threadList.createThread();
@@ -753,9 +825,12 @@ export function ChatOverlay() {
   const handleDeleteThread = useCallback(
     async (id: string) => {
       await threadList.deleteThread(id);
+      // M53 `03dshmgx`: deleting a thread deletes its draft.
+      draftSaver.flush();
+      removeDraft(draftTarget(id));
       if (useChatStore.getState().chatThreadId === id) useChatStore.setState({ chatThreadId: null });
     },
-    [threadList],
+    [threadList, draftSaver],
   );
 
   const onResizeDrag = useCallback(
@@ -769,6 +844,11 @@ export function ChatOverlay() {
 
   const modelLabel = model ? modelDisplayLabel(model) : '—';
 
+  // M50 `8h2a734u` („Wąskie okno”), M53 `9fg6yjcp`: the close button is the
+  // frame's, not a slot entry — every overlay screen leaves the top-right corner
+  // of its header to it and places its own elements to its left.
+  const closeButton = <ChatFrameCloseButton narrow={narrow} onClose={() => setChatOpen(false)} />;
+
   if (!chatOpen) return null;
 
   return (
@@ -780,26 +860,29 @@ export function ChatOverlay() {
       style={
         narrow
           ? // M50 `8h2a734u` („Wąskie okno”): over the outlet, the whole width
-            // between the rail and `<ChatEdgeAffordance />`; no resize handle,
-            // the remembered width (`c4s:shell:chat-overlay-width`) untouched.
-            { position: 'absolute', top: 0, bottom: 0, left: TYPE_RAIL_WIDTH, right: CHAT_EDGE_WIDTH, zIndex: NARROW_OVERLAY_Z }
+            // from the rail to the right window edge — the chat handle is not
+            // there while the overlay is open; under popovers/modals/toasts; no
+            // resize handle, the remembered width (`c4s:shell:chat-overlay-width`)
+            // untouched.
+            { position: 'absolute', top: 0, bottom: 0, left: TYPE_RAIL_WIDTH, right: 0, zIndex: NARROW_OVERLAY_Z }
           : { width: chatWidth, minWidth: CHAT_MIN_WIDTH, maxWidth: '50vw', flexShrink: 0 }
       }
     >
       {narrow ? null : <ResizeHandle onDrag={onResizeDrag} />}
       <aside
+        ref={panelRef}
         // 2.1.88 (M53 `64xb1u7b`): the panel's chrome variant is the row's `Powłoka`;
         // `overlay` (M53 `9fg6yjcp`) for a value the shell does not know.
         data-shell={activeRow?.shell ?? 'overlay'}
         data-thread-kind={threadKind}
-        className="flex-1 flex flex-col min-w-0 min-h-0 relative"
+        className="flex-1 flex flex-col min-w-0 min-h-0 relative focus:outline-none"
         style={{ background: 'var(--c-bg)' }}
       >
         {/* 2.1.28 (M53 rehyxchp): the chat-aware EditorBridge — chips in the
             message tree call the editorBridge singleton, which reaches it. */}
         <ChatEditorBridgeProvider>
         {chatScreen === 'tab-item' ? (
-          <TabItemScreen onClose={() => setChatOpen(false)} />
+          <TabItemScreen closeButton={closeButton} />
         ) : chatScreen === 'list' ? (
           <ThreadListScreen
             threads={threadList.threads}
@@ -815,7 +898,7 @@ export function ChatOverlay() {
             onCreate={() => void handleCreateThread()}
             onDelete={(id) => void handleDeleteThread(id)}
             onLoadMore={() => void threadList.loadMore()}
-            onClose={() => setChatOpen(false)}
+            closeButton={closeButton}
           />
         ) : (
         <>
@@ -888,7 +971,7 @@ export function ChatOverlay() {
             </button>
           </span>
           <IconBtn icon={Plus} title="New conversation" onClick={handleCreateThread} />
-          <IconBtn icon={X} title="Close chat" onClick={() => setChatOpen(false)} />
+          {closeButton}
         </div>
 
         {/* M53 (`9fg6yjcp`): the composition below the header is the `agent` kind's;
@@ -1152,7 +1235,7 @@ export function ChatOverlay() {
                 </span>
               </div>
             )}
-            <div className="chat-input-wrap px-2.5 pt-1.5 pb-1" style={{ color: 'var(--c-ink)' }}>
+            <div ref={composerFieldRef} className="chat-input-wrap px-2.5 pt-1.5 pb-1" style={{ color: 'var(--c-ink)' }}>
               <ChatInputEditor
                 ref={inputRef}
                 // M53: composer stays unlocked during a live turn — Send/↵ queues.
@@ -1166,22 +1249,14 @@ export function ChatOverlay() {
                 onSubmit={() => void handleSend()}
                 onChange={(hasContent) => {
                   setHasInput(hasContent);
-                  if (draftSaveTimer.current) window.clearTimeout(draftSaveTimer.current);
-                  draftSaveTimer.current = window.setTimeout(() => {
-                    draftSaveTimer.current = null;
-                    const md = inputRef.current?.getMarkdown() ?? '';
-                    const key = chatThreadId ?? NEW_THREAD_DRAFT_KEY;
-                    const current = draftsRef.current;
-                    const trimmed = md.trim();
-                    if (trimmed) {
-                      if (current[key] === md) return;
-                      setDrafts({ ...current, [key]: md });
-                    } else if (key in current) {
-                      const next = { ...current };
-                      delete next[key];
-                      setDrafts(next);
-                    }
-                  }, 250);
+                  // M53 `03dshmgx`: save while typing — the text is captured now, the
+                  // write is debounced and flushed on unload / target change.
+                  const handle = inputRef.current;
+                  if (handle) draftSaver.schedule(composerTarget(), handle.getMarkdown());
+                }}
+                onReady={() => {
+                  composerGenRef.current += 1;
+                  restoreComposer('ready');
                 }}
               />
             </div>
@@ -1288,6 +1363,45 @@ function IconBtn({
   );
 }
 
+/**
+ * On a narrow window the touch area of the frame's close button is at least the
+ * size of the rail's sidebar button (the rail width minus its `mx-1` margins,
+ * 40 px tall).
+ */
+export const CHAT_FRAME_CLOSE_NARROW_WIDTH = TYPE_RAIL_WIDTH - 8;
+export const CHAT_FRAME_CLOSE_NARROW_HEIGHT = 40;
+
+/**
+ * M50 `8h2a734u` („Wąskie okno”): the frame's „Close chat” button, standing in
+ * the top-right corner of the header of every overlay screen. On a narrow window
+ * — where the chat handle is gone while the overlay is open — it is the way to
+ * close the overlay: label and tooltip „Close chat”, a touch area of at least
+ * the sidebar button's size, taken in the header's own row (in flow, as its last
+ * element), so it never lies over the message list, the composer or Send. On a
+ * wide window the header keeps its small icon button.
+ */
+function ChatFrameCloseButton({ narrow, onClose }: { narrow: boolean; onClose(): void }) {
+  if (!narrow) return <IconBtn icon={X} title="Close chat" onClick={onClose} />;
+  return (
+    <button
+      type="button"
+      title="Close chat"
+      aria-label="Close chat"
+      data-testid="chat-frame-close"
+      onClick={onClose}
+      className="rounded-md inline-flex items-center justify-center btn-ghost"
+      style={{
+        width: CHAT_FRAME_CLOSE_NARROW_WIDTH,
+        minHeight: CHAT_FRAME_CLOSE_NARROW_HEIGHT,
+        flexShrink: 0,
+        color: 'var(--c-muted)',
+      }}
+    >
+      <X size={18} aria-hidden="true" />
+    </button>
+  );
+}
+
 // --- Thread list screen (fills the overlay) ---
 
 interface ThreadListScreenProps {
@@ -1300,19 +1414,20 @@ interface ThreadListScreenProps {
   onCreate(): void;
   onDelete(id: string): void;
   onLoadMore(): void;
-  onClose(): void;
+  /** The frame's close button, for the header's top-right corner. */
+  closeButton: ReactNode;
 }
 
 /**
  * M53 (`9fg6yjcp`, `oder1nd8`, `dw2o8n3x`): the item screen of a contributed list
  * tab (`chatScreen` = `tab-item`). The shell sets the header — a back arrow to the
  * list screen on the same tab (`openThreadList`, `chatListTab` unchanged), the
- * title and „Close chat” — and under it the body the tab's module contributes for
+ * title and the frame's „Close chat” — and under it the body the tab's module contributes for
  * `chatTabItem.key`. A `chatTabItem` whose tab no longer contributes an item
  * screen (e.g. after F5, once the contribution is gone), or whose item the body
  * reports missing, falls back to the list screen.
  */
-function TabItemScreen({ onClose }: { onClose(): void }) {
+function TabItemScreen({ closeButton }: { closeButton: ReactNode }) {
   const chatTabItem = useChatStore((s) => s.chatTabItem);
   const openThreadList = useChatStore((s) => s.openThreadList);
   const resolved = chatTabItem ? chatTabItemScreen(chatTabItem.tab) : null;
@@ -1339,7 +1454,7 @@ function TabItemScreen({ onClose }: { onClose(): void }) {
         >
           {title}
         </div>
-        <IconBtn icon={X} title="Close chat" onClick={onClose} />
+        {closeButton}
       </div>
       <div data-chat-tab-item-body={tab.id} className="flex-1 min-h-0 flex flex-col">
         <ItemBody key={`${tab.id}::${chatTabItem.key}`} itemKey={chatTabItem.key} onMissing={openThreadList} />
@@ -1386,7 +1501,7 @@ function ThreadListScreen({
   onCreate,
   onDelete,
   onLoadMore,
-  onClose,
+  closeButton,
 }: ThreadListScreenProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const chatListTab = useChatStore((s) => s.chatListTab);
@@ -1479,7 +1594,7 @@ function ThreadListScreen({
             <Plus size={12} /> New conversation
           </button>
         )}
-        <IconBtn icon={X} title="Close chat" onClick={onClose} />
+        {closeButton}
       </div>
       {ActiveTabBody ? (
         <div data-chat-list-tab-body={activeTab!.id} className="flex-1 min-h-0 flex flex-col">

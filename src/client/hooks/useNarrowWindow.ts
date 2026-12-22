@@ -11,13 +11,13 @@ export const NARROW_WINDOW_QUERY = `(max-width: ${NARROW_WINDOW_BREAKPOINT - 0.0
 
 /**
  * M50 `8h2a734u` („Wąskie okno”) — the narrow-window layers, in one place.
- * Their order is: backdrop < sidebar/chat overlay < chat edge handle. All of
- * them sit above the editor's `ActionBar` (900) and MUST stay below
+ * Their order is: backdrop < sidebar/chat overlay. The chat edge handle is not
+ * rendered while the chat overlay is open, so it needs no layer of its own.
+ * All of them sit above the editor's `ActionBar` (900) and MUST stay below
  * `--z-popover` (1100), so popovers, modals and toasts cover the overlays.
  */
 export const NARROW_BACKDROP_Z = 999;
 export const NARROW_OVERLAY_Z = 1000;
-export const NARROW_CHAT_HANDLE_Z = 1001;
 
 function mediaQuery(): MediaQueryList | null {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return null;

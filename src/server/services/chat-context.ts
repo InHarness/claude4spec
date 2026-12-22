@@ -1,5 +1,6 @@
 import type { ChatContextType } from '../../shared/entities.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
+import type { ProjectContext } from '../workspace/project-context.js';
 import type { SubagentDefinition } from '@inharness-ai/agent-adapters';
 import { composeSystemPrompt } from './system-prompt/compose.js';
 import { DEFAULT_COMPOSITION } from './system-prompt/compositions/default.js';
@@ -484,7 +485,8 @@ export function subagentsForRow(
   // `as unknown as ProjectPluginHost` cast that predates the method.
   const contributed = resolvePluginSubagents({
     contextType: row.value,
-    contributions: pluginHost.listSubagents?.() ?? [],
+    // 2.2.26 (M13 `m13plset`): subagents of the plugins active in this project only.
+    contributions: pluginHost.listContributions?.('subagents').map((c) => c.contribution) ?? [],
     hasSkillSlug,
     // The row's own built-in name is reserved whether or not it was built here (a
     // project without `briefs` builds no `diff-explore`); every built-in name is
@@ -504,10 +506,16 @@ export function subagentsForRow(
  * code map. `hasSkillSlug` is injected rather than imported: `skill-registry.ts`
  * imports `CONTEXT_TYPE_REGISTRY` from this module, so reaching back for the
  * registry would close a cycle. It defaults to accept-all.
+ *
+ * 2.2.26 (M13 `m13plset`, `8yjkwm6y`): `subagentsFor(project, contextType)` — the
+ * project's context supplies its plugin host, and the contributed subagents come only
+ * from `listContributions('subagents')`, i.e. from the plugins ACTIVE in that project,
+ * in every context type. A disabled plugin contributes nothing to any turn of the
+ * project; there is no per-subagent switch.
  */
 export function subagentsFor(
+  project: Pick<ProjectContext, 'pluginHost'>,
   contextType: ChatContextType,
-  pluginHost: ProjectPluginHost,
   builtinsEnabled = false,
   hasSkillSlug: (slug: string) => boolean = () => true,
   /** 0.2.87 (M45): the turn's reachable surface — the MCP servers mounted for it and,
@@ -525,7 +533,7 @@ export function subagentsFor(
 ): SubagentDefinition[] {
   return subagentsForRow(
     CONTEXT_TYPE_REGISTRY[contextType],
-    pluginHost,
+    project.pluginHost,
     builtinsEnabled,
     hasSkillSlug,
     surface,

@@ -84,9 +84,11 @@ export const DIALOG_SIZE_TIERS: Record<NonNullable<DialogProps['size']>, { width
 
 /**
  * The panel's height cap — one for every tier, and untouched by `width`. Past
- * it the body scrolls inside the panel, under the pinned footer.
+ * it the body scrolls inside the panel, under the pinned footer. Measured on
+ * the dynamic viewport height (`dvh`), so the panel fits in the visible height
+ * above an on-screen keyboard (M50 8aa780te).
  */
-export const DIALOG_MAX_HEIGHT = 'calc(100vh - 48px)';
+export const DIALOG_MAX_HEIGHT = 'calc(100dvh - 48px)';
 
 /** The panel's width cap — one for every tier. */
 export const DIALOG_MAX_WIDTH = 'calc(100vw - 32px)';

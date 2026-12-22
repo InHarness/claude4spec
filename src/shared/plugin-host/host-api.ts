@@ -221,6 +221,21 @@ export interface UiKitStableDelta {
  */
 export const HOST_API_UNVERSIONED_CHANGES: readonly HostApiUnversionedChange[] = [
   {
+    release: '2.2.26',
+    slot: '@c4s/plugin-runtime/ui: HOST_TOKEN_NAMES / HostTokenName (--text-field-touch)',
+    kind: 'slot-added',
+    summary:
+      'The token bridge gains one typography name, `--text-field-touch` — the text size of edit ' +
+      'fields on a touch screen — in `HOST_TOKEN_NAMES` and the `HostTokenName` union, so the ' +
+      'dictionary grows from 38 to 39 names (16 typography). It carries the `text-field-touch` ' +
+      'token of `c4s-paper-terra` (`{text-md}`, 16px) and, like all typography, has one value in ' +
+      'both theme modes; the catalogue\'s text-edit fields use it on a touch screen. ' +
+      '`readHostTokens()` and `useHostTokens()` keep their signatures; the returned record has one ' +
+      'more key. A new name beside the existing ones: additive (rule (2)) within the current ' +
+      'baseline; the token dictionary does not count towards `hostApiVersion`, so ' +
+      '`HOST_API_VERSION` stays `2.4.0`. The `stable` list is unchanged (M33 `806cm5nd`).',
+  },
+  {
     release: '2.1.193',
     slot: 'contributes.subagents / contributes.skills: registry column Plugin subagents, contextTypes: []',
     kind: 'behaviour-changed',
@@ -1010,7 +1025,8 @@ export interface HostApiMinorRelease {
 /**
  * The `ContextType` set announced at 2.0.0, the first real major — the four
  * turn kinds the host has had since the field was introduced (0.2.66). It held
- * through 2.2.0; 2.3.0 adds `code_reader` and `codebase_chat` and drops `brief`.
+ * through 2.2.0; 2.3.0 adds `code_reader` and `codebase_chat` and drops `brief`;
+ * 2.4.0 keeps the 2.3.0 set.
  * Typed as plain strings: `brief` is no longer a value of the running
  * `ContextType` union (`manifest.ts`), yet it stays in the sets of the older versions.
  */
@@ -1100,6 +1116,27 @@ export const HOST_API_MINOR_RELEASES: readonly HostApiMinorRelease[] = [
       },
     ],
     contextTypes: ['chat', 'patch', 'pages_reader', 'code_reader', 'codebase_chat'],
+  },
+  /*
+   * 2.2.26 (M33 `3wlhpmel`) — one item: the `stable` catalogue component
+   * `FieldRow` gains the optional prop `layout` with a default. A new optional
+   * prop changes no existing call, so it is additive and rule (2) bumps the
+   * minor. The `ContextType` set is unchanged from 2.3.0, so the entry
+   * announces none and inherits that set.
+   */
+  {
+    version: '2.4.0',
+    title: '`FieldRow.layout` in the UI catalogue',
+    changes: [
+      {
+        slot: '@c4s/plugin-runtime/ui FieldRowProps.layout',
+        kind: 'slot-added',
+        summary:
+          "`FieldRow` gains the optional prop `layout?: 'inline' | 'stacked'` (default `'inline'`). A plugin " +
+          'whose `hostApiVersion` lower bound is at least 2.4.0 may pass `layout`. Caret ranges `^2.0.0` to ' +
+          '`^2.3.0` still load; tilde and exact `2.3.x` ranges are skipped with `PLUGIN_HOST_API_MISMATCH`.',
+      },
+    ],
   },
 ];
 

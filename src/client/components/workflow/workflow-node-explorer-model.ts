@@ -72,13 +72,6 @@ export type ExplorerValue =
   | { kind: 'object'; entries: Array<{ key: string; value: ExplorerValue }> }
   | { kind: 'list'; items: ExplorerValue[] };
 
-/** A value is multi-line when its row aligns to `start` (FieldRow `align: start`). */
-export function isMultiline(value: ExplorerValue): boolean {
-  if (value.kind === 'json' || value.kind === 'object' || value.kind === 'list') return true;
-  if (value.kind === 'template' || value.kind === 'text') return value.text.includes('\n');
-  return false;
-}
-
 /** The content of the panel for one node. */
 export type ExplorerContent =
   | {

@@ -16,7 +16,7 @@ import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Database, FileText, Folder, Tag } from 'lucide-react';
-import type { PluginActivationState } from '../../shared/plugin-host/types.js';
+import type { PluginPartition } from '../../shared/plugin-host/types.js';
 import type { ElementsMenuEntry } from '../../shared/elements-menu.js';
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {
@@ -79,15 +79,29 @@ clientPluginHost.registerFrontendModule(moduleOf('em-delta', { label: 'Delta', o
 clientPluginHost.registerFrontendModule(moduleOf('em-tabless', null));
 clientPluginHost.registerFrontendModule(moduleOf('em-off', { label: 'Off', order: 1 }));
 
+/**
+ * 2.2.26 (M13 `5yr06jez`): a type is inactive because its PLUGIN is — `em-off`
+ * is the one type of `@em/plugin-off`, which is either on the project's plugin
+ * blacklist (`disabled`) or rejected by the project type's activation filter
+ * (`filtered`). Every other test type comes from the active `@em/plugin-on`.
+ */
 const ACTIVE = ['em-alpha', 'em-bravo', 'em-charlie', 'em-delta', 'em-tabless'];
-const activation = (active: string[]): PluginActivationState =>
-  ({ active, inactive: ['em-off'], unknown: [] }) as PluginActivationState;
+const OFF_PLUGIN = '@em/plugin-off';
+const activation = (offBy: 'disabled' | 'filtered' = 'disabled'): PluginPartition => ({
+  plugins: {
+    active: ['@em/plugin-on'],
+    disabled: offBy === 'disabled' ? [OFF_PLUGIN] : [],
+    filtered: offBy === 'filtered' ? [{ name: OFF_PLUGIN, reason: 'not for this project type' }] : [],
+    unknown: [],
+  },
+  types: { active: ACTIVE, inactive: ['em-off'] },
+});
 
 let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
-  clientPluginHost.applyActivation(activation(ACTIVE));
+  clientPluginHost.applyActivation(activation());
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -233,12 +247,20 @@ describe('ELEMENTS groups (M13 m13ui000, 8a4oxdg4, 8mwihe60)', () => {
     expect(menuItems()).toEqual(['Charlie', 'Alpha', 'Bravo']);
   });
 
-  it('[ac:ac-typ-nieaktywny-w-grupie-nie-ma-pozycj] an inactive type in a group has no item in the group menu', async () => {
-    await render([{ group: 'Contracts', types: ['em-alpha', 'em-off', 'em-bravo'] }]);
-    await openGroup('Contracts');
-    expect(menuItems()).toEqual(['Alpha', 'Bravo']);
-    expect(menuItems()).not.toContain('Off');
-  });
+  it.each(['disabled', 'filtered'] as const)(
+    '[ac:ac-typ-nieaktywny-w-grupie-nie-ma-pozycj] a type of an inactive plugin (%s) in a group has no item in the group menu; the layout keeps it',
+    async (offBy) => {
+      clientPluginHost.applyActivation(activation(offBy));
+      const layout: ElementsMenuEntry[] = [{ group: 'Contracts', types: ['em-alpha', 'em-off', 'em-bravo'] }];
+      await render(layout);
+      await openGroup('Contracts');
+      expect(menuItems()).toEqual(['Alpha', 'Bravo']);
+      expect(menuItems()).not.toContain('Off');
+      // The entry stays in the layout — the sidebar only skips it.
+      expect(layout).toEqual([{ group: 'Contracts', types: ['em-alpha', 'em-off', 'em-bravo'] }]);
+      expect(clientPluginHost.isActive('em-off')).toBe(false);
+    },
+  );
 
   it('[ac:ac-licznik-wpisu-grupy-rowna-sie-sumie-l] the counter of a group entry equals the sum of its visible members counters', async () => {
     // The inactive member's counter (100) is not part of the sum.
@@ -299,11 +321,19 @@ describe('hidden and inactive types (M13 8mwihe60)', () => {
     expect(entries.filter((el) => isActive(el as HTMLElement))).toEqual([]);
   });
 
-  it('[ac:ac-wpis-typu-nieaktywnego-w-elementsmenu] a type entry of an inactive type in elementsMenu gives no entry in ELEMENTS', async () => {
-    await render([{ type: 'em-off' }, { type: 'em-nowhere' }, { type: 'em-alpha' }]);
-    expect(topLevel()).not.toContain('Off');
-    expect(topLevel()).toEqual(['Alpha', 'Delta', 'Bravo', 'Charlie']);
-  });
+  it.each(['disabled', 'filtered'] as const)(
+    '[ac:ac-wpis-typu-nieaktywnego-w-elementsmenu] a type entry of an inactive plugin (%s) in elementsMenu gives no entry in ELEMENTS; the layout keeps it',
+    async (offBy) => {
+      clientPluginHost.applyActivation(activation(offBy));
+      const layout: ElementsMenuEntry[] = [{ type: 'em-off' }, { type: 'em-nowhere' }, { type: 'em-alpha' }];
+      await render(layout);
+      expect(topLevel()).not.toContain('Off');
+      expect(topLevel()).toEqual(['Alpha', 'Delta', 'Bravo', 'Charlie']);
+      // The entry stays in the layout — the sidebar only skips it.
+      expect(layout[0]).toEqual({ type: 'em-off' });
+      expect(clientPluginHost.isActive('em-off')).toBe(false);
+    },
+  );
 });
 
 describe('a file breaking the save rules loads normalized (M13 5kkkih9i)', () => {

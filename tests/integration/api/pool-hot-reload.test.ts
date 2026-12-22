@@ -17,6 +17,7 @@ import { projectDispatchMiddleware } from '../../../src/server/workspace/middlew
 import { buildProjectContext, type ProjectContext } from '../../../src/server/workspace/project-context.js';
 import { WorkspaceRegistry } from '../../../src/server/workspace/registry.js';
 import { bootstrapFixture } from '../../helpers/bootstrap-fixture.js';
+import { configPath } from '../../../src/server/config.js';
 import type { PluginManifest } from '../../../src/shared/plugin-host/manifest.js';
 import type { WsEvent } from '../../../src/shared/types.js';
 import type { ProjectRecord, WorkspaceRecord } from '../../../src/server/workspace/types.js';
@@ -191,7 +192,8 @@ describe('M33 — hot-reload of the pool composition without a process restart',
     return cache!.getLive(project.id)!;
   }
 
-  const commandNames = (ctx: ProjectContext): string[] => ctx.pluginHost.listCommands().map((c) => c.name);
+  const commandNames = (ctx: ProjectContext): string[] =>
+    ctx.pluginHost.listContributions('commands').map((c) => c.contribution.name);
   const overlayRecord = (ctx: ProjectContext, pkg: string): PluginLoadRecord | undefined =>
     ctx.overlayRecords?.find((r) => r.package === pkg);
 
@@ -329,4 +331,73 @@ describe('M33 — hot-reload of the pool composition without a process restart',
       pluginRegistry.unregisterPlugin(PKG);
     }
   }, 90_000);
+
+  it('[ac:ac-plugin-dodany-do-puli-workspace-u-jes] a plugin added to the workspace pool is active in every project on its rebuild with no config edit; after unregisterPlugin it leaves the offer and the active set of every project', async () => {
+    // Two projects of one process, behind one cache. Neither config names the plugin.
+    const PKG = '@c4s-fixture/pool-added';
+    const { project: first } = setup();
+    const secondCwd = path.join(home, `project-${++seq}`);
+    fs.mkdirSync(secondCwd, { recursive: true });
+    const second = bootstrapFixture(registry, workspace, secondCwd).project;
+    workspace = registry.getWorkspace('default')!;
+    const projects = [first, second];
+    const configsBefore = projects.map((p) => fs.readFileSync(configPath(p.cwd), 'utf8'));
+
+    const active = (ctx: ProjectContext): string[] => ctx.pluginHost.partition().plugins.active;
+    const offered = (ctx: ProjectContext): string[] =>
+      ctx.pluginHost.listContributions('frontend', 'offer').map((c) => c.plugin);
+
+    const before = await Promise.all(projects.map((p) => cache!.get(p)));
+    for (const ctx of before) {
+      expect(active(ctx)).not.toContain(PKG);
+      expect(commandNames(ctx)).not.toContain('pool-added-insert');
+    }
+
+    // Hot-reload of the pool composition: the package enters the base, the dependent contexts are invalidated.
+    pluginRegistry.registerPlugin({
+      name: PKG,
+      version: '1.0.0',
+      hostApiVersion: '^2.0.0',
+      contributes: {
+        commands: [{ name: 'pool-added-insert', trigger: 'pool-added', label: 'Insert pool-added', popoverKind: 'pool-added' }],
+      },
+    } as PluginManifest);
+    try {
+      cache!.invalidateAll();
+      const added = await Promise.all(
+        projects.map((p, i) => liveWhen(p, before[i]!, (ctx) => active(ctx).includes(PKG))),
+      );
+      for (const ctx of added) {
+        expect(commandNames(ctx)).toContain('pool-added-insert');
+        expect(ctx.pluginHost.partition().plugins.disabled).toEqual([]);
+        expect(ctx.pluginHost.partition().plugins.unknown).toEqual([]);
+      }
+      // No config edit: both files are byte-identical, neither carries the name.
+      projects.forEach((p, i) => {
+        const now = fs.readFileSync(configPath(p.cwd), 'utf8');
+        expect(now).toBe(configsBefore[i]);
+        expect(now).not.toContain(PKG);
+      });
+      // What the editor reads, through the project's own route.
+      const res = await request(app).get(`/api/projects/${first.id}/_meta/plugin-commands`).expect(200);
+      expect((res.body.commands as Array<{ name: string }>).map((c) => c.name)).toContain('pool-added-insert');
+
+      // Out of the pool again: every project rebuilt after it has it in neither set.
+      pluginRegistry.unregisterPlugin(PKG);
+      cache!.invalidateAll();
+      const removed = await Promise.all(
+        projects.map((p, i) => liveWhen(p, added[i]!, (ctx) => !active(ctx).includes(PKG))),
+      );
+      for (const ctx of removed) {
+        expect(offered(ctx)).not.toContain(PKG);
+        const plugins = ctx.pluginHost.partition().plugins;
+        expect(plugins.filtered.map((f) => f.name)).not.toContain(PKG);
+        expect(plugins.disabled).not.toContain(PKG);
+        expect(commandNames(ctx)).not.toContain('pool-added-insert');
+        expect(ctx.pluginHost.listContributions('commands', 'offer').map((c) => c.plugin)).not.toContain(PKG);
+      }
+    } finally {
+      pluginRegistry.unregisterPlugin(PKG);
+    }
+  }, 120_000);
 });

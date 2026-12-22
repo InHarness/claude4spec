@@ -195,8 +195,15 @@ import type { EntityModuleManifest, SystemPromptContribution } from './types.js'
  * (the entry is skipped with a warning) and an omitted `contextTypes` does not
  * reach it. Caret `^2.0.0` / `^2.1.0` / `^2.2.0` still load; tilde/exact `2.2.x`
  * ranges are skipped with `PLUGIN_HOST_API_MISMATCH`.
+ *
+ * 2.4.0 (brief 2.2.20 → 2.2.26, M33 `3wlhpmel`) — one item: the `stable`
+ * catalogue component `FieldRow` gains the optional prop `layout` with a
+ * default. A new optional prop is additive, so rule (2) bumps the minor. A
+ * plugin whose lower bound is at least `2.4.0` may pass `layout`. Caret
+ * `^2.0.0` … `^2.3.0` still load; tilde/exact `2.3.x` ranges are skipped with
+ * `PLUGIN_HOST_API_MISMATCH`. The `ContextType` set is unchanged from 2.3.0.
  */
-export const HOST_API_VERSION = '2.3.0';
+export const HOST_API_VERSION = '2.4.0';
 
 /** Node/host engine constraints — checked by the loader before registration. */
 export interface PluginEngines {

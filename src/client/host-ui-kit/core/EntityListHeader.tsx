@@ -215,6 +215,7 @@ function EntityListHeaderImpl({
             <input
               value={search}
               onChange={(e) => onSearchChange?.(e.target.value)}
+              data-c4s-text-field=""
               className="bg-transparent flex-1 min-w-0 text-[13px] outline-none"
               placeholder={searchPlaceholder}
               style={{ color: 'var(--c-ink)' }}

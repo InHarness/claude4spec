@@ -12,11 +12,12 @@ import { layeredSpecScout as scout } from '../src/subagents/layered-spec-scout.j
  * and exhaustion returns NOTHING), the dependency protocol is spliced from its
  * one source, and the report is incremental so a partial read still arrives.
  */
-/** A host whose pool contributes the given subagents; the entity half is inert here. */
+/** A host whose active plugins contribute the given subagents; the entity half is inert here. */
 const hostWith = (contributions: Array<typeof sub>) =>
   ({
     listEntities: () => [],
-    listSubagents: () => contributions,
+    listContributions: (slot: string) =>
+      slot === 'subagents' ? contributions.map((contribution) => ({ plugin: '@test/p', contribution })) : [],
   }) as unknown as ProjectPluginHost;
 
 describe('c4s-plugin-layered-vertical-slices — the slice reader it contributes', () => {
@@ -74,15 +75,15 @@ describe('c4s-plugin-layered-vertical-slices — the slice reader it contributes
   });
 
   it('[ac:ac-layered-slice-reader-jest-rozwiazywan] is resolved in a chat turn', () => {
-    expect(subagentsFor('chat', hostWith([sub])).map((s) => s.name)).toContain('layered-slice-reader');
+    expect(subagentsFor({ pluginHost: hostWith([sub]) }, 'chat').map((s) => s.name)).toContain('layered-slice-reader');
   });
 
   it('[ac:ac-layered-slice-reader-jest-rozwiazywan-2] is resolved in a patch turn', () => {
-    expect(subagentsFor('patch', hostWith([sub])).map((s) => s.name)).toContain('layered-slice-reader');
+    expect(subagentsFor({ pluginHost: hostWith([sub]) }, 'patch').map((s) => s.name)).toContain('layered-slice-reader');
   });
 
   it('[ac:ac-layered-slice-reader-nie-jest-rozwiaz] is not resolved in a pages_reader turn', () => {
-    const names = subagentsFor('pages_reader', hostWith([sub])).map((s) => s.name);
+    const names = subagentsFor({ pluginHost: hostWith([sub]) }, 'pages_reader').map((s) => s.name);
     expect(names).not.toContain('layered-slice-reader');
   });
 

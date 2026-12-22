@@ -3,6 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SkillRegistry, SkillResolver, type SkillRoot } from './skill-registry.js';
+import { checkWritingStyleAtStart } from './writing-style-start.js';
+import { PluginRegistryImpl } from '../core/plugin-host/registry.js';
+import { SPEC_PROJECT_TYPE } from '../project-types/entries.js';
+import { HOST_API_VERSION, type PluginManifest } from '../../shared/plugin-host/manifest.js';
+import { disabledStyleCarrier, fanPluginSkills } from '../workspace/project-skills.js';
+import { DISABLED_PLUGINS_KEY } from '../core/plugin-host/disabled-plugins.js';
 
 /** Write a SKILL.md with arbitrary frontmatter overrides and return the root spec. */
 function writeSkill(
@@ -459,5 +465,107 @@ describe('SkillRegistry.listSelectable', () => {
 
     expect(registry.has('writing-style-author')).toBe(false);
     expect(registry.listSelectable().map((s) => s.slug)).toEqual(['house-style']);
+  });
+});
+
+/**
+ * 2.2.26 (M13 `m13plset`, `m13actv0`; M15 `fviol01i`, `iki28xmv`, `m15edg001`;
+ * M58 `d4zumign`) — the style in force for a turn comes from ACTIVE plugins only;
+ * the selectable catalogue reads the OFFER (pool − the plugin blacklist, before the
+ * type's filter). Built the way `project-context.ts` builds it: the project host
+ * consolidated first, then `fanPluginSkills` over the same pool.
+ */
+describe('plugin writing styles follow plugin activity (2.2.26)', () => {
+  let tmp: string;
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-skill-style-activity-'));
+  });
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  /** A plugin with no entity types whose only contribution is one writing style. */
+  function styleOnlyPlugin(name: string, slug: string): PluginManifest {
+    return {
+      name,
+      version: '1.0.0',
+      hostApiVersion: `^${HOST_API_VERSION}`,
+      contributes: {
+        writingStyles: [{ slug, title: `Title ${slug}`, description: `${slug} style`, language: 'en', content: `# ${slug}` }],
+      } as PluginManifest['contributes'],
+    };
+  }
+
+  /** `blacklisted` — the plugin names the project's blacklist key lists. */
+  function project(config: { writingStyle: string | null; blacklisted?: string[] }) {
+    const plugins = new PluginRegistryImpl();
+    plugins.registerPlugin(styleOnlyPlugin('@acme/house-style', 'house'));
+    plugins.registerPlugin(styleOnlyPlugin('@acme/other-style', 'other'));
+    const host = plugins.consolidate(
+      { writingStyle: config.writingStyle, [DISABLED_PLUGINS_KEY]: config.blacklisted ?? [] },
+      SPEC_PROJECT_TYPE,
+    );
+    const registry = SkillRegistry.load([]);
+    fanPluginSkills(registry, plugins, undefined, host);
+    writeConfig(tmp, config.writingStyle);
+    return { plugins, host, registry, resolver: new SkillResolver(registry, tmp) };
+  }
+
+  it('[ac:ac-styl-pisania-pluginu-nieaktywnego-w-p] the style of a plugin not active in the project is the style of no turn — not even pinned by a thread', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      // Selected `house`: `@acme/house-style` passes the Spec filter, `@acme/other-style` does not.
+      const { host, registry, resolver } = project({ writingStyle: 'house' });
+      expect(host.partition().plugins.filtered.map((f) => f.name)).toEqual(['@acme/other-style']);
+      expect(resolver.resolveForContext('chat').bindingSkill).toEqual({ slug: 'house', title: 'Title house', source: 'writing-style' });
+      // `other` is held for the catalogue, yet a thread pinning it gets no style block.
+      expect(registry.isSelectable('other')).toBe(true);
+      expect(registry.isInactivePluginEntry('other')).toBe(true);
+      expect(resolver.resolveWritingStyle('other')).toBeNull();
+      for (const ct of ['chat', 'patch'] as const) {
+        expect(resolver.resolveForContext(ct, { writingStyle: 'other' }).bindingSkill).toBeNull();
+      }
+      // A disabled carrier's style is not even held: no turn gets it.
+      const off = project({ writingStyle: 'house', blacklisted: ['@acme/other-style'] });
+      expect(off.registry.has('other')).toBe(false);
+      expect(off.resolver.resolveForContext('chat', { writingStyle: 'other' }).bindingSkill).toBeNull();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[ac:ac-styl-pisania-z-pluginu-jest-do-wybran] in a Specification project that has not selected it, a plugin style stays selectable — the type filter does not take it off the catalogue', () => {
+    const { host, registry } = project({ writingStyle: null });
+    expect(host.partition().plugins.filtered.map((f) => f.name).sort()).toEqual(['@acme/house-style', '@acme/other-style']);
+    expect(host.listContributions('writingStyles')).toEqual([]);
+    expect(registry.listSelectable().map((s) => s.slug)).toEqual(['house', 'other']);
+    expect(registry.isSelectable('house')).toBe(true);
+  });
+
+  it('[ac:ac-plugin-bez-typow-encji-wnoszacy-sam-s] a plugin with no entity types contributing only a style leaves the catalogue with its style once blacklisted', () => {
+    const on = project({ writingStyle: null });
+    expect(on.registry.listSelectable().map((s) => s.slug)).toContain('house');
+    const off = project({ writingStyle: null, blacklisted: ['@acme/house-style'] });
+    expect(off.host.partition().plugins.disabled).toEqual(['@acme/house-style']);
+    expect(off.registry.listSelectable().map((s) => s.slug)).toEqual(['other']);
+    expect(off.registry.isSelectable('house')).toBe(false);
+  });
+
+  it('[ac:ac-projekt-ktorego-wybrany-styl-pisania] a selected style whose carrier is blacklisted: the carrier is found (the start warns instead of stopping) and turns get no style block; an unknown slug keeps the hard stop', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { plugins, host, registry, resolver } = project({ writingStyle: 'house', blacklisted: ['@acme/house-style'] });
+      // The bare registry check alone would stop the start: the style left the catalogue.
+      expect(checkWritingStyleAtStart(registry, 'house')).toMatchObject({ ok: false });
+      // The context build recognises the switched-off carrier and starts with a warning.
+      expect(disabledStyleCarrier('house', plugins, undefined, host)).toBe('@acme/house-style');
+      for (const ct of ['chat', 'patch'] as const) expect(resolver.resolveForContext(ct).bindingSkill).toBeNull();
+      // Any other unresolvable slug has no disabled carrier — the hard stop stays.
+      expect(disabledStyleCarrier('no-such-style', plugins, undefined, host)).toBeNull();
+      expect(disabledStyleCarrier('other', plugins, undefined, host)).toBeNull();
+      expect(checkWritingStyleAtStart(registry, 'no-such-style')).toMatchObject({ ok: false, reason: 'outside-registry' });
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

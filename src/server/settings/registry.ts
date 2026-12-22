@@ -12,18 +12,13 @@ import { IMPLEMENTATION_SETTINGS_FIELDS } from './implementation-checks-field.js
 import { PROJECT_COMMANDS_SETTINGS_FIELDS } from '../project-commands/project-commands-settings-fields.js';
 import { ACCESS_SETTINGS_FIELDS } from './access-settings-field.js';
 
-export interface BuildFieldRegistryInput {
-  /** Entity types the host knows, for the `entities` unknown-slug warning. */
-  knownEntityTypes?: () => string[];
-}
-
 /**
  * 0.2.113 — `config.json` as the SUM of what the modules declare. 2.1.21 (M26
  * `vm9rajvn`): the sum of the layer's field tables ONLY — plugins contribute no
  * fields and have no reserved `plugins.<package>` namespace. Built per request
  * (M26 `alfjoj17`): nothing outlives the call.
  */
-export function buildFieldRegistry(input: BuildFieldRegistryInput = {}): FieldRegistry {
+export function buildFieldRegistry(): FieldRegistry {
   return new FieldRegistry()
     .register(
       ...PROJECT_SETTINGS_FIELDS,
@@ -35,7 +30,7 @@ export function buildFieldRegistry(input: BuildFieldRegistryInput = {}): FieldRe
       // 2.1.142 (M24): no `remoteApiUrl` — the remote address is the production
       // constant, overridden only by the `--remote-url` start flag.
       ...CONSISTENCY_SETTINGS_FIELDS,
-      ...entitySettingsFields(input.knownEntityTypes),
+      ...entitySettingsFields(),
       ...CODE_SPEC_PROJECTS_SETTINGS_FIELDS,
       ...IMPLEMENTATION_SETTINGS_FIELDS,
       // 2.1.129 (M63 `kxc054ww`, M65 `t7fw7nwq`): no `planExecution.*` nor
@@ -49,5 +44,5 @@ export function buildFieldRegistry(input: BuildFieldRegistryInput = {}): FieldRe
     .registerCrossFieldRule(ROOTS_OVERLAP_RULE);
 }
 
-/** The registry without the known-entity-types probe — what the resume-config snapshot locks. */
+/** The assembled registry — what the resume-config snapshot locks. */
 export const STATIC_FIELD_REGISTRY = buildFieldRegistry();

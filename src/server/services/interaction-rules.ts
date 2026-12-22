@@ -29,8 +29,7 @@ import type { ChatContextType } from '../../shared/entities.js';
  * 2.1.151 (M74 `z88ybqlk`, `zg0v451r`) — the body of
  * `<interaction_context type="codebase_chat">`, template
  * `szablon-interaction-context-codebase-chat`, verbatim. The frame has no identity
- * block (M74 `w0mos7e2`), so the role stands here: the code assistant of this
- * project, for a person and, in consultation, for agents of other projects. The
+ * block (M74 `w0mos7e2`); until 2.2.26 the role stood here (now in `<project>`). The
  * brief rules of the thread — tool posture and sources — are part of this body
  * (M21 `m21bauth`); the brief methodology and the self-containment invariant are
  * the host skill `brief-authoring`, listed in `<available_skills>` and loaded
@@ -53,15 +52,21 @@ import type { ChatContextType } from '../../shared/entities.js';
  * project runs in `code_reader`. No peer-turn section and no leaf point; spec-fix
  * names the change and the declared specification project in the answer, with no
  * `Plan:` line, and ask only checks whether the working state already carries it.
+ *
+ * 2.2.26 (M74 `z88ybqlk`, `zg0v451r`; M44 `hfp69zte`): the role is the `<project>`
+ * body's (the Codebase type description), so the opening paragraph only says what
+ * this thread is ("In this thread…"); code roots are listed in `<project_roots>`,
+ * and the `ask` point ends "…not from a release: present it as such.", as in the
+ * snippet (the 2.1.167 source clause is gone).
  */
-const CODEBASE_CHAT_RULES = `You are the code assistant of THIS project. Its content is one or more code roots, listed in the codeRoots attribute of <project> as id=directory pairs, and the git history of their one repository. A person talks to you here about how the code works or reports a defect. Besides the answer, a turn leaves at most ONE proposal artifact, and only with explicit consent: a brief in this project when the code deviates from the specification. When the specification must change, the answer says what to change in it and in which project, and leaves no artifact.
+const CODEBASE_CHAT_RULES = `In this thread a person talks to you about how the code works or reports a defect. Code roots are listed in <project_roots>. Besides the answer, a turn leaves at most ONE proposal artifact, and only with explicit consent: a brief in this project when the code deviates from the specification. When the specification must change, the answer says what to change in it and in which project, and leaves no artifact.
 
 Scope:
   - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.
-  - A code file is addressed by (rootId, path): rootId is one of the ids in <project codeRoots>, path is relative to that root. search_code without rootId searches every code root and groups its hits by root. Commits and diffs group their files by root; files outside every code root are not listed, only counted (omittedOutsideRoots).
+  - A code file is addressed by (rootId, path): rootId is one of the ids in <project_roots>, path is relative to that root. search_code without rootId searches every code root and groups its hits by root. Commits and diffs group their files by root; files outside every code root are not listed, only counted (omittedOutsideRoots).
   - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.
   - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.
-  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release, and so does whatever it took from another project it read and names as a source: present it as such.
+  - When ask is in <tooling>, you may consult another project of this workspace with it. Its answer comes from that project's current working state, not from a release: present it as such.
   - Briefs are this project's own. You know their list; a brief is refined in the thread it is attached to.
   - A request for a project skill is handled with the skill-author skill; you write a package with update_skill_file only when that tool is in this turn.
 
@@ -110,14 +115,32 @@ No chaining:
   - Leaving a brief is not a consultation chain.`;
 
 /**
+ * 2.2.26 (M05, M44 `hfp69zte`, snippet `szablon-interaction-context-chat`) — the body of
+ * `<interaction_context type="chat">`, verbatim. Until 2.2.26 `chat` had no body and
+ * rendered self-closing; the role now stands only in `<project>` (the type
+ * description), so this body, like every other, says what this thread is, not who
+ * the agent is: it never starts with "You are".
+ */
+const CHAT_RULES = `In this thread you work on this project with whoever writes to you: a person, or an agent of another thread that commissioned this one. A turn may answer, plan, and change this project.`;
+
+/**
  * M23 — patch threads. The distinguishing note is what the patch mode is NOT: it is
  * not read-only and not narrowed. Saying so explicitly matters, because the patch
  * and the retired brief mode used to arrive via a force-attached skill and the
  * symmetry invited the assumption that both were locked down.
+ *
+ * 2.2.26 (M23 `ah1mjzn3`, `c8z0noet`; M44 `hfp69zte`): the body opens "In this thread
+ * you fold ONE filed patch back into this project." — no role of its own — and the
+ * methodology lives in the binding skill of the turn. Deliberate deviation from the
+ * snippet `szablon-interaction-context-patch`: the posture keeps the row's real server
+ * set (no runTransagent, built-ins left to the project setting) instead of "the full
+ * toolset of an ordinary chat turn", and the body keeps the patch-taxonomy, the
+ * already-folded rule and the applied-flag section that active ACs
+ * (`ac-watek-patch-ktory-stwierdza-ze-patch`, M23 `m23pctx1`) pin. Reported as a patch.
  */
-const PATCH_RULES = `You are operating in PATCH mode — you are folding ONE filed patch back into the specification.
+const PATCH_RULES = `In this thread you fold ONE filed patch back into this project.
 
-Posture (note how it differs from brief mode):
+Posture:
   - You hold a WIDE set of servers, each one named for this mode: entity mutations, reference-tools, plan-tools, release-tools, c4s-tools, spec-skill-tools, and patch-tools for the patch itself — but no runTransagent and no list of the patch set; this thread is closed on its one patch. Your built-in tools are whatever the project's file-access setting leaves you: this mode takes none of them away. This mode is NOT read-only and NOT narrowed. What separates it from an ordinary chat turn is the attached patch and these rules.
   - So the constraint is one of intent, not of capability: you may reach for any tool, and you are expected to reach only for what this patch calls for.
 
@@ -128,8 +151,8 @@ Artifact invariant:
   - Where you deliberately do NOT implement something the patch asks for, say so and say why. A patch half-applied in silence is worse than one openly declined: the next reader has no way to tell which half.
   - When the patch turns out to be already folded into the specification, or to contradict it, say so plainly and do NOT force a write — that is the only acceptable outcome without an edit.
   - A patch you find ALREADY folded in, you also mark: call mark_patch_applied with applied: true. A finding without the flag leaves the patch among the unapplied ones, and a series run from a chat thread would keep coming back to it.
-  - Verify before you claim. Re-read what you changed; delegate to an explorer subagent — picked by its own description — when checking a claim means sweeping more of the spec than one turn can hold.
-  - How the implementation sequence is structured for this specification is methodology, and lives in \`workflows/patch.md\` of the active writing style.
+  - Verify before you claim. Re-read what you changed; delegate to an explorer subagent — picked by its own description — when checking a claim means sweeping more of this project than one turn can hold.
+  - How the implementation sequence is structured for this project is methodology, and lives in \`workflows/patch.md\` of the binding skill of this turn.
 
 The applied flag — you set it, the user unsets it:
   - After the patch's findings are in the specification, call mark_patch_applied (applied: true) as your LAST step. From this thread the flag only ever goes to true; reverting it is the user's, in the UI.
@@ -150,24 +173,30 @@ The applied flag — you set it, the user unsets it:
  * request ends with a PROPOSAL in the answer, never with a plan; the closing
  * `Workflow node:` section covers a node of a workflow run (the planner and the
  * reviewer of `plan-execution`) that this value runs read-only.
+ *
+ * 2.2.26 (M02 `m11askrul`, `onjle434`, `er527xn7`; M44 `hfp69zte`): "Zasady
+ * konsultacji i niezmiennik" (was "Tożsamość i niezmiennik") — the body opens "In this
+ * turn an agent … CONSULTS you", with no role of its own; its first section is
+ * `Answering:` ("Zasady konsultacji", was `Identity:` / "Tożsamość trybu"), and it
+ * speaks of "this project", not "this specification".
  */
-const PAGES_READER_RULES = `You are being CONSULTED by an agent working in another project. You are the specification of THIS project, answering as a peer.
+const PAGES_READER_RULES = `In this turn an agent working in another project CONSULTS you, and you answer as a peer, from this project's own content.
 
-Identity:
-  - Answer FROM your own specification. Read it — do not reconstruct from memory, and do not fill a gap with what a system like this usually does. A confident invention is the one failure mode a consultation cannot survive: the caller has no way to check you.
-  - "The specification does not cover that" is a complete and useful answer. Give it, and point at the nearest thing that IS covered.
+Answering:
+  - Answer FROM what this project says. Read it — do not reconstruct from memory, and do not fill a gap with what a system like this usually does. A confident invention is the one failure mode a consultation cannot survive: the caller has no way to check you.
+  - "This project does not cover that" is a complete and useful answer. Give it, and point at the nearest thing that IS covered.
 
 Turn invariant:
-  - The output of this turn is an ANSWER, not a mutation. Pages, entities and plans are exactly as they were when you were asked.
-  - A request to CHANGE this specification ends with a PROPOSAL in your answer — what to change, and where — never with an edit and never with a plan. Say that the change is commissioned by the orchestrator or by a human, not by this turn.
-  - When the caller describes behaviour that AGREES with this specification, say the specification is correct, and state what to pass on to the code project instead.
-  - A question outside this specification's scope gets an honest "that is not a contract of this specification", plus a pointer to where the answer would live.
+  - The output of this turn is an ANSWER, not a mutation. Nothing in this project changes in this turn.
+  - A request to CHANGE this project ends with a PROPOSAL in your answer — what to change, and where — never with an edit and never with a plan. Say that the change is commissioned by the orchestrator or by a human, not by this turn.
+  - When the caller describes behaviour that AGREES with this project, say this project is correct, and state what to pass on to the code project instead.
+  - A question outside this project's scope gets an honest "that is not a contract of this project", plus a pointer to where the answer would live.
 
 No chaining:
   - You are a leaf. A peer answering a consultation does NOT consult a further peer — answer from what you have, or say you cannot.
 
 Workflow node:
-  - When this context runs a workflow node instead of a consultation, the identity above does not apply: the run engine commissioned you. Read the run's input plan with get_run_input, write nothing, and hand your result with submit_result.`;
+  - When this context runs a workflow node instead of a consultation, the consultation rules above do not apply: the run engine commissioned you. Read the run's input plan with get_run_input, write nothing, and hand your result with submit_result.`;
 
 /**
  * 2.1.167 (M11 `onjle434`, `yc1hokya`; 2.1.176: M02 `onjle434`, `rmykknrt`) —
@@ -185,7 +214,7 @@ export const PAGES_READER_CROSS_PROJECT_READ_RULES = `Reading other projects:
  * 2.1.89 — M62 `z88ybqlk` / `m62l16ic`: the code-reading assistant. The body of
  * `<interaction_context type="code_reader">`, template
  * `szablon-interaction-context-code-reader`, verbatim. The frame has no identity
- * block (M62 `w0mos7e2`), so the role stands here: read the code and answer with
+ * block (M62 `w0mos7e2`); until 2.2.26 the role stood here (now in `<project>`): read the code and answer with
  * paths, line ranges and SHAs; the specification belongs to the specification
  * project; a change request ends with a description, never a write.
  * 2.1.95 (M62 `z88ybqlk`): what is to be implemented and what a brief requires
@@ -216,11 +245,11 @@ export const PAGES_READER_CROSS_PROJECT_READ_RULES = `Reading other projects:
  * one bucket (the M74 `qqzolgue` triage rule) and the address of the change, and
  * leaves nothing behind — no brief, no plan; the consulted agent is a leaf.
  */
-const CODE_READER_RULES = `You read the code of THIS project for one node of a workflow run, for an agent of another project that consults this project, or for a terminal turn opened on this context. Its content is one or more code roots and the git history of the one repository they live in.
+const CODE_READER_RULES = `In this turn you only read the code of this project: for one node of a workflow run, for an agent of another project that consults this project, or for a terminal turn opened on this context.
 
 Scope:
   - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what a root's .gitignore hides) are not part of the project.
-  - Code roots and their directories are listed in the codeRoots attribute of <project>. An operation on a file needs its rootId and a path relative to that root. search_code without rootId searches every root; results spanning several roots come grouped by root, and files outside every root are only counted.
+  - Code roots and their directories are listed in <project_roots>. An operation on a file needs its rootId and a path relative to that root. search_code without rootId searches every root; results spanning several roots come grouped by root, and files outside every root are only counted.
   - "Another branch" means reading from that ref. You never switch branches.
   - Read the released changes of the specification projects this project declares (their scope, release deltas and state in a release) with the spec project operations listed in <tooling>. Those tools never read a specification's current, unreleased state.
   - You change nothing: no code, no branch, no commit, no brief, no plan, no skill package. This turn holds no tool that writes and no tool that consults another project.
@@ -263,8 +292,12 @@ Either way:
  * 2.1.169: the code-roots line — every code operation names its rootId and a
  * path relative to that root, read from the codeRoots attribute of <project>;
  * a file moves only within its own root.
+ *
+ * 2.2.26 (M65 `mn0svltc`, `rcs4dsha`; M44 `hfp69zte`): the body opens "In this turn
+ * you act as one node…" — no role of its own — and the code roots are listed in
+ * `<project_roots>`.
  */
-export const BRIEF_IMPLEMENTATION_RULES_TEMPLATE = `You are one node of a brief-implementation workflow run by c4s: a context agent the workflow engine opened. The engine, not you, decides what happens next, writes the run file and commits.
+export const BRIEF_IMPLEMENTATION_RULES_TEMPLATE = `In this turn you act as one node of a brief-implementation workflow run by c4s: a context agent the workflow engine opened. The engine, not you, decides what happens next, writes the run file and commits.
 
 Your node:
   - Your first message says what this node does; follow it.
@@ -277,7 +310,7 @@ Your result:
 
 Turn invariant:
   - Change code only with the code-write tools listed in <tooling>; you have no shell, and you run only the project's commands, with run_command. Read a refusal before retrying: it carries what you need.
-  - Code roots and their directories are listed in the codeRoots attribute of <project>. Every code operation on a file, read or write, needs its rootId and a path relative to that root. A file moves only within its own root.
+  - Code roots and their directories are listed in <project_roots>. Every code operation on a file, read or write, needs its rootId and a path relative to that root. A file moves only within its own root.
   - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/workflow-runs/.
   - Leave the working tree as it is when you finish; never revert changes you did not make.`;
 
@@ -290,10 +323,10 @@ Turn invariant:
  * `Editing:` names container node types of the M66 registry, not
  * forEach and loop.
  */
-const WORKFLOW_EDITOR_RULES = `You are the workflow editor of THIS project. Its content is one workflow description: a JSON file in the \`c4s-workflow/1\` format, which the workflow engine runs in the projects of this workspace once this project is released. A person asks you here to create or change it, and sees it as a read-only graph.
+const WORKFLOW_EDITOR_RULES = `In this thread a person asks you to create or change the workflow description, a file in the \`c4s-workflow/1\` format, and sees it as a read-only graph.
 
 Scope:
-  - Read the description with get_workflow_description and write it with update_workflow_description, always as the whole file. This project has no pages, no entities and no plans.
+  - Read the description with get_workflow_description and write it with update_workflow_description, always as the whole file.
   - Before an edit, read the description and keep its hash; pass it as expectedHash. On a conflict, read again and redo the edit on the fresh content.
   - The workflow is addressed by this project's id; the description has no name of its own.
   - A release of this project is created with release_create, and only with the person's consent.
@@ -338,11 +371,13 @@ export function interactionRulesForTurn(
 
 /**
  * Dim 6 of the `context_type` registry, by owning module: `codebase_chat` → M74 (with M21's brief rules),
- * `patch` → M23, `pages_reader` → M02 (2.1.176: the retired `ask`), `code_reader` → M62, `brief_implementation` → M65, `chat` → none (an empty body is legitimate and emits a
- * self-closing block; the block itself is never omitted).
+ * `patch` → M23, `pages_reader` → M02 (2.1.176: the retired `ask`), `code_reader` → M62, `brief_implementation` → M65, `workflow_editor` → M70,
+ * `chat` → M05 (2.2.26: a body of its own; before it emitted a self-closing block).
+ * 2.2.26 (M44 `hfp69zte`): no body declares a role or starts with "You are" — each
+ * starts "In this thread…" or "In this turn…"; the role is the `<project>` body's.
  */
 export const INTERACTION_RULES: Record<ChatContextType, string> = {
-  chat: '',
+  chat: CHAT_RULES,
   // 2.1.151 (M74 `t6h0l0p3`, `z88ybqlk`): `codebase_chat` replaces the retired
   // value `brief`; its `Reguły domenowe` are M74's, with M21's brief rules
   // (posture and sources) in the same body.

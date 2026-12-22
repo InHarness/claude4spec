@@ -8,6 +8,7 @@ import { IMPLEMENTATION_ROLES, type ImplementationRole } from '../../../../share
 import type { WorkflowStepPin } from '../../../../shared/workflow-runs.js';
 import { BRIEF_IMPLEMENTATION_COMPOSITION } from './brief-implementation.js';
 import { DEFAULT_COMPOSITION } from './default.js';
+import { projectTypePromptBody } from '../blocks/m57-project-types.js';
 
 /**
  * 2.1.122 — the `brief_implementation` value's prompt (M65 `2zbutmzh`: the L16
@@ -24,9 +25,9 @@ import { DEFAULT_COMPOSITION } from './default.js';
  * rules' write line and the tooling line are the snippets verbatim.
  */
 
-/** `szablon-interaction-context-brief-implementation` (2.1.169: the code-roots line), verbatim. */
+/** `szablon-interaction-context-brief-implementation` (2.2.26: "In this turn you act as…", roots in `<project_roots>`), verbatim. */
 const SNIPPET_RULES =
-  "You are one node of a brief-implementation workflow run by c4s: a context agent the workflow engine opened. The engine, not you, decides what happens next, writes the run file and commits.\n\nYour node:\n  - Your first message says what this node does; follow it.\n  - Read the specification only in released versions, and only where your first message points; never read its current state.\n  - When you cannot do what your first message asks, ask your question instead of submitting a result.\n\nYour result:\n  - End the turn by calling submit_result exactly once, in the shape your first message gives. A result that fails validation is fixed and submitted again in this same turn.\n  - A turn without an accepted submit_result is a failed node.\n\nTurn invariant:\n  - Change code only with the code-write tools listed in <tooling>; you have no shell, and you run only the project's commands, with run_command. Read a refusal before retrying: it carries what you need.\n  - Code roots and their directories are listed in the codeRoots attribute of <project>. Every code operation on a file, read or write, needs its rootId and a path relative to that root. A file moves only within its own root.\n  - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/workflow-runs/.\n  - Leave the working tree as it is when you finish; never revert changes you did not make.";
+  "In this turn you act as one node of a brief-implementation workflow run by c4s: a context agent the workflow engine opened. The engine, not you, decides what happens next, writes the run file and commits.\n\nYour node:\n  - Your first message says what this node does; follow it.\n  - Read the specification only in released versions, and only where your first message points; never read its current state.\n  - When you cannot do what your first message asks, ask your question instead of submitting a result.\n\nYour result:\n  - End the turn by calling submit_result exactly once, in the shape your first message gives. A result that fails validation is fixed and submitted again in this same turn.\n  - A turn without an accepted submit_result is a failed node.\n\nTurn invariant:\n  - Change code only with the code-write tools listed in <tooling>; you have no shell, and you run only the project's commands, with run_command. Read a refusal before retrying: it carries what you need.\n  - Code roots and their directories are listed in <project_roots>. Every code operation on a file, read or write, needs its rootId and a path relative to that root. A file moves only within its own root.\n  - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/workflow-runs/.\n  - Leave the working tree as it is when you finish; never revert changes you did not make.";
 
 /** `szablon-tooling-implementation-tools` (2.1.122), verbatim. */
 const SNIPPET_TOOLING =
@@ -90,11 +91,12 @@ describe('the brief_implementation prompt (M65 2zbutmzh: rcs4dsha, 217rn60s; 804
     expect(INTERACTION_RULES.brief_implementation).toBe(SNIPPET_RULES);
     expect(CONTEXT_TYPE_REGISTRY.brief_implementation.interactionRules).toBe(SNIPPET_RULES);
     expect(interactionRulesForTurn('brief_implementation')).toBe(SNIPPET_RULES);
-    // No variant by node: nothing to fill, every node's prompt opens with the same block.
+    // No variant by node: nothing to fill, every node's prompt carries the same block, right behind <project>.
     expect(SNIPPET_RULES).not.toMatch(/\{role/);
     for (const role of IMPLEMENTATION_ROLES) {
       const prompt = buildSystemPrompt(nodeInput(role));
-      expect(prompt.startsWith(`<interaction_context type="brief_implementation">\n${SNIPPET_RULES}\n</interaction_context>`), role).toBe(true);
+      const afterProject = prompt.indexOf('</project>\n\n') + '</project>\n\n'.length;
+      expect(prompt.slice(afterProject).startsWith(`<interaction_context type="brief_implementation">\n${SNIPPET_RULES}\n</interaction_context>`), role).toBe(true);
     }
     // Another value's rules stay its own.
     expect(interactionRulesForTurn('code_reader')).toBe(INTERACTION_RULES.code_reader);
@@ -131,12 +133,11 @@ describe('the brief_implementation prompt (M65 2zbutmzh: rcs4dsha, 217rn60s; 804
     expect(withIt).toContain(SNIPPET_TOOLING);
   });
 
-  it('[section:8042q158] the own composition: the default minus identity, discovery, plan mode, the skill listing, the path scope and the filesystem-access block — no skill is attached', () => {
+  it('[section:8042q158] the own composition: the default minus discovery, plan mode, the skill listing, the path scope and the filesystem-access block — no skill is attached', () => {
     expect(CONTEXT_TYPE_REGISTRY.brief_implementation.promptComposition).toEqual({ own: BRIEF_IMPLEMENTATION_COMPOSITION });
     expect(promptCompositionFor('brief_implementation')).toBe(BRIEF_IMPLEMENTATION_COMPOSITION);
-    // The default's order, with six positions removed.
+    // The default's order, with five positions removed (2.2.26: `claude4spec_identity` is in no composition).
     const removed = [
-      'claude4spec_identity',
       'discovery_and_impact',
       'claude4spec_plan_mode',
       'available_skills',
@@ -147,7 +148,6 @@ describe('the brief_implementation prompt (M65 2zbutmzh: rcs4dsha, 217rn60s; 804
     for (const role of IMPLEMENTATION_ROLES) {
       // Not by the capability read alone: even a turn saying nothing about `pages` gets neither block.
       for (const prompt of [buildSystemPrompt(nodeInput(role)), buildSystemPrompt(nodeInput(role, { pages: undefined }))]) {
-        expect(prompt, role).not.toContain('<claude4spec_identity>');
         expect(prompt, role).not.toContain('<discovery_and_impact');
         // Plan mode requested, and still absent: the posture is `niedostępna`.
         expect(prompt, role).not.toContain('<claude4spec_plan_mode');
@@ -157,7 +157,7 @@ describe('the brief_implementation prompt (M65 2zbutmzh: rcs4dsha, 217rn60s; 804
       expect(prompt, role).not.toContain('<available_skills');
       expect(prompt, role).not.toContain('brief-implementation"');
       expect(prompt, role).not.toContain('c4s-spec-reader');
-      expect(topLevelTags(prompt)[0], role).toBe('interaction_context');
+      expect(topLevelTags(prompt).slice(0, 3), role).toEqual(['project', 'interaction_context', 'project_roots']);
     }
     // No turn of this value holds built-in tools, so neither block is there — whatever the turn hands the composer.
     for (const role of IMPLEMENTATION_ROLES) {
@@ -167,12 +167,35 @@ describe('the brief_implementation prompt (M65 2zbutmzh: rcs4dsha, 217rn60s; 804
         expect(prompt, role).not.toContain('<agent_filesystem_access');
       }
     }
-    // The same inputs in a default-composition thread keep the identity and the whole skill listing.
+    // The same inputs in a default-composition thread keep the project block and the whole skill listing.
     const chat = buildSystemPrompt(nodeInput('verifier', { contextType: 'chat', interactionRules: '', pages: true }));
-    expect(chat).toContain('<claude4spec_identity>');
+    expect(chat).toContain('<project ');
     expect(chat).toContain('<available_skills');
     expect(chat).toContain('c4s-spec-reader');
     expect(chat).toContain('<agent_path_scope>');
     expect(chat).toContain('<agent_filesystem_access');
+  });
+
+  it('[ac:ac-prompt-watku-brief-implementation-zaw] [section:8042q158] the prompt opens with <project> carrying the type description, then the mode, then <project_roots> narrowed to `sources`', () => {
+    expect(BRIEF_IMPLEMENTATION_COMPOSITION.slice(0, 3).map((e) => e.block)).toEqual(['project', 'interaction_context', 'project_roots']);
+    expect(BRIEF_IMPLEMENTATION_COMPOSITION[2]?.options).toEqual({ kind: 'sources' });
+    const description = projectTypePromptBody('codebase');
+    expect(description).not.toBeNull();
+    for (const role of IMPLEMENTATION_ROLES) {
+      const prompt = buildSystemPrompt(
+        nodeInput(role, {
+          projectType: 'codebase',
+          roots: [
+            { id: 'pages', name: 'pages', dir: 'pages', builtin: true, kind: 'pages' },
+            { id: 'self', name: 'self', dir: '.', builtin: false, kind: 'sources' },
+          ] as unknown as SystemPromptInput['roots'],
+        }),
+      );
+      expect(prompt.startsWith(`<project name="shop-backend" cwd="/w/shop-backend" type="codebase">\n${description}\n</project>`), role).toBe(true);
+      expect(topLevelTags(prompt).slice(0, 3), role).toEqual(['project', 'interaction_context', 'project_roots']);
+      const roots = /^<project_roots[\s\S]*?^<\/project_roots>$/m.exec(prompt)?.[0] ?? '';
+      expect(roots, role).toContain('<root id="self" kind="sources"');
+      expect(roots, role).not.toContain('id="pages"');
+    }
   });
 });

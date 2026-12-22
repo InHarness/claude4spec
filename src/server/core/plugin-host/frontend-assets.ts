@@ -26,9 +26,10 @@
  *     `loaded` after the `hostApiVersion` / `engines` gate — one rule for all three
  *     sources. A package without a backend entry never reaches `loaded`, so it
  *     never announces a frontend (no frontend-only plugins). The second condition
- *     of a manifest entry — type activation in `config.entities` (2.1.57, M13
- *     `m13actv0`) — is the manifest builder's (`frontend-manifest.ts`), applied
- *     to this effective pool; the asset routes do not consult it.
+ *     of a manifest entry — the plugin is active in the project (2.2.26, M13
+ *     `m13plset`: `disabledPlugins` and the type's activation filter, read from
+ *     the project host) — is the manifest builder's (`frontend-manifest.ts`),
+ *     applied to this effective pool; the asset routes do not consult it.
  *   • Precedence on a name collision, counted among backend-`loaded` plugins only:
  *     overlay over npm package over envelope. An overlay whose backend is `loaded`
  *     shadows the npm package even without a frontend entry of its own. The
@@ -217,8 +218,8 @@ export interface FrontendPool {
 export interface FrontendLoadRecord {
   package: string;
   status: string;
-  /** Entity types the package contributed (present on `loaded` records). */
-  contributedTypes?: readonly string[];
+  /** The name the package's manifest declares (present on `loaded` records) — its plugin name in the pool. */
+  manifestName?: string;
 }
 
 /** The `loaded` ids of a list of load records. */
@@ -226,9 +227,12 @@ export function loadedRecordKeys(records: ReadonlyArray<FrontendLoadRecord>): Se
   return new Set(records.filter((r) => r.status === 'loaded').map((r) => r.package));
 }
 
-/** The entity types each `loaded` record contributed, by load-record id. */
-export function loadedRecordTypes(records: ReadonlyArray<FrontendLoadRecord>): Map<string, readonly string[]> {
-  return new Map(records.filter((r) => r.status === 'loaded').map((r) => [r.package, r.contributedTypes ?? []]));
+/**
+ * The plugin name of each `loaded` record, by load-record id: its manifest name,
+ * else the load-record id itself.
+ */
+export function loadedRecordNames(records: ReadonlyArray<FrontendLoadRecord>): Map<string, string> {
+  return new Map(records.filter((r) => r.status === 'loaded').map((r) => [r.package, r.manifestName ?? r.package]));
 }
 
 /**

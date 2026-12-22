@@ -15,7 +15,10 @@ import {
   buildSubjectRegistry,
   hostCapabilityRegistry,
   hostSubjectRegistry,
+  fitsWithin,
+  parseRequirement,
   projectCapabilitySet,
+  requirementAnd,
   satisfies,
   type SubjectDeclaration,
   type SwitchDeclaration,
@@ -228,6 +231,91 @@ describe('M57 L19 — switch registry (2.2.8)', () => {
     expect(satisfies(caps, ['entities', 'briefs'])).toBe(true);
     expect(satisfies(caps, ['skill-exposure'])).toBe(false);
     expect(satisfies(caps, undefined)).toBe(true);
+  });
+});
+
+describe('L19 `5r0h4h6i` — the requirement grammar (2.2.26)', () => {
+  it('parses `+` groups joined by `|`, `+` binding tighter; `—` and empty are no requirement', () => {
+    expect(parseRequirement('pages')).toEqual([['pages']]);
+    expect(parseRequirement('pages | sources')).toEqual([['pages'], ['sources']]);
+    expect(parseRequirement('sources + briefs | pages')).toEqual([['sources', 'briefs'], ['pages']]);
+    expect(parseRequirement(' sources+commands+briefs ')).toEqual([['sources', 'commands', 'briefs']]);
+    expect(parseRequirement('—')).toEqual([]);
+    expect(parseRequirement('')).toEqual([]);
+  });
+
+  it('[ac:ac-wymaganie-ktore-nie-parsuje-sie-w-gra] refuses an empty alternative or item, parentheses and items without an operator', () => {
+    for (const bad of ['pages ||', '+ sources', '| pages', 'pages +', 'pages + + sources', '(pages | sources)', 'pages sources', 'pages | —']) {
+      expect(() => parseRequirement(bad), bad).toThrow(/does not parse/);
+    }
+  });
+
+  it('satisfies: a set meets a requirement when it contains some group in full; the array form is one group', () => {
+    const caps = projectCapabilitySet(['sources', 'briefs']);
+    expect(satisfies(caps, 'pages | sources')).toBe(true);
+    expect(satisfies(caps, 'sources + briefs | pages')).toBe(true);
+    expect(satisfies(caps, 'sources + commands | pages')).toBe(false);
+    expect(satisfies(caps, [['sources', 'commands'], ['briefs']])).toBe(true);
+    expect(satisfies(caps, ['sources', 'commands'])).toBe(false);
+    expect(satisfies(caps, '—')).toBe(true);
+    expect(satisfies(caps, [])).toBe(true);
+    expect(satisfies(projectCapabilitySet([]), 'pages | sources')).toBe(false);
+  });
+
+  it('fitsWithin: A fits within B when every set meeting B meets A', () => {
+    expect(fitsWithin('pages', 'pages + sources')).toBe(true);
+    expect(fitsWithin('pages | sources', 'pages')).toBe(true);
+    expect(fitsWithin('pages', 'pages | sources')).toBe(false);
+    expect(fitsWithin('pages | sources', 'sources + briefs | pages')).toBe(true);
+    expect(fitsWithin('sources + briefs', 'sources + briefs | pages')).toBe(false);
+    expect(fitsWithin('—', 'pages')).toBe(true);
+    expect(fitsWithin('—', '—')).toBe(true);
+    expect(fitsWithin('pages', '—')).toBe(false);
+    expect(fitsWithin(['pages'], ['pages', 'sources'])).toBe(true);
+  });
+
+  it('requirementAnd: the conjunction of two requirements', () => {
+    expect(requirementAnd(['sources'], 'briefs | pages')).toEqual([['sources', 'briefs'], ['sources', 'pages']]);
+    expect(requirementAnd([], '—')).toEqual([]);
+    expect(requirementAnd(['pages'], [])).toEqual([['pages']]);
+  });
+
+  it('[section:rgkqgr2b] a cycle running through one alternative only is refused with PROJECT_TYPE_REGISTRY_INVALID', () => {
+    const err = refusal(() =>
+      buildCapabilityRegistry([
+        ...HOST_SWITCH_DECLARATIONS,
+        { name: 'alpha', owner: 'MX', requires: 'pages | beta' },
+        { name: 'beta', owner: 'MY', requires: 'sources + alpha' },
+      ]),
+    );
+    expect(err.code).toBe(PROJECT_TYPE_REGISTRY_INVALID);
+    expect(['alpha', 'beta']).toContain(err.declaration);
+    expect(err.message).toMatch(/cycle/);
+    expect(() =>
+      buildCapabilityRegistry([
+        ...HOST_SWITCH_DECLARATIONS,
+        { name: 'alpha', owner: 'MX', requires: 'pages | beta' },
+        { name: 'beta', owner: 'MY', requires: 'sources' },
+      ]),
+    ).not.toThrow();
+  });
+
+  it('a switch requirement that does not parse, or names an undeclared item in any group, is refused naming the switch', () => {
+    const unparsable = refusal(() => buildCapabilityRegistry([{ name: 'flag', owner: 'MX', requires: 'pages ||' }]));
+    expect(unparsable.declaration).toBe('flag');
+    expect(unparsable.message).toContain('does not parse');
+    const ghost = refusal(() => buildCapabilityRegistry([{ name: 'flag', owner: 'MX', requires: 'pages | ghost' }]));
+    expect(ghost.declaration).toBe('flag');
+    expect(ghost.message).toContain('ghost');
+  });
+
+  it('a type\'s set meets an alternative requirement of its switch when it holds any group', () => {
+    const reg = buildCapabilityRegistry([...HOST_SWITCH_DECLARATIONS, { name: 'flag', owner: 'MX', requires: 'pages | sources + briefs' }]);
+    expect(() => reg.assertTypeCapabilities('a', ['pages', 'flag'])).not.toThrow();
+    expect(() => reg.assertTypeCapabilities('b', ['sources', 'briefs', 'flag'])).not.toThrow();
+    const unmet = refusal(() => reg.assertTypeCapabilities('c', ['sources', 'flag']));
+    expect(unmet.declaration).toBe('c');
+    expect(unmet.message).toContain('pages | sources + briefs');
   });
 });
 

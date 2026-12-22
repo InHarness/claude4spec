@@ -29,18 +29,27 @@ function buildEntityRows(pluginHost: ProjectPluginHost): string {
  * rows keep only what the tool does not answer: when to reach for the type, and
  * the conventions no validator enforces.
  */
+/*
+ * 2.2.26 (M48 `0ou18tpq`, template `szablon-entities-rama`): the frame and its
+ * three closing sentences are M48's own — records reached only through
+ * operations, the type description before the first write, and where counts come
+ * from. They speak of operations, not of types, so with no active type the frame
+ * carries them alone, without an empty line where the rows would stand.
+ */
 function buildEntitiesBlock(pluginHost: ProjectPluginHost): string {
-  const schemaPointer =
+  const closing =
+    '  Entities are structured records, reached only through operations.\n' +
     '  Call describe_entity_type(type) for a type\'s fields, enums, required-ness and which reads ' +
     'carry which — before your first write of a type. The rows above state RULES, not shapes.\n' +
     '  Record counts are not in this prompt: call list_entities({ type, mode: "count" }) when you need one — it stays current after your own writes mid-turn.';
-  return `<entities>\n${buildEntityRows(pluginHost)}\n${schemaPointer}\n</entities>`;
+  const rows = buildEntityRows(pluginHost);
+  return `<entities>\n${rows ? `${rows}\n` : ''}${closing}\n</entities>`;
 }
 
 export const M13_PROMPT_BLOCKS: readonly PromptBlock[] = [
   /**
    * 2.1.77 (M48 `j9sxaiqy`): with the capability `entities` the frame always
-   * renders (rows, or an empty body when no type is active — `config.entities = []`);
+   * renders (rows, or only the closing sentences when no type is active — `config.entities = []`);
    * without it there is no block in any composition: the project has no notion
    * of an entity type, so an empty frame would talk about a dimension it lacks.
    */

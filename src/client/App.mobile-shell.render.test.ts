@@ -217,7 +217,7 @@ afterEach(() => {
 describe('the application document (M50 k4fhsrkz)', () => {
   it('[ac:ac-dokument-aplikacji-na-telefonie-rende] [section:k4fhsrkz] index.html declares the device-width viewport, so a phone renders the document at its own width', () => {
     const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'index.html'), 'utf8');
-    expect(html).toMatch(/<meta\s+name="viewport"\s+content="width=device-width, initial-scale=1"\s*\/?>/);
+    expect(html).toMatch(/<meta\s+name="viewport"\s+content="width=device-width, initial-scale=1(, [^"]*)?"\s*\/?>/);
   });
 });
 
@@ -400,7 +400,7 @@ describe('the narrow window (M50 8h2a734u „Wąskie okno”, l5pkeysm)', () => 
     expect(column()).toBeNull();
   });
 
-  it('[ac:ac-na-waskim-oknie-otwarcie-overlaya-cza] [ac:ac-na-waskim-oknie-przy-otwartym-overlay] [section:8h2a734u] opening the chat overlay hides the sidebar, and expanding the sidebar closes the chat: at most one is open', async () => {
+  it('[ac:ac-na-waskim-oknie-otwarcie-overlaya-cza] [ac:ac-na-waskim-oknie-przy-otwartym-overlay-2] [section:8h2a734u] opening the chat overlay hides the sidebar, and expanding the sidebar closes the chat: at most one is open', async () => {
     narrow = true;
     await openProjectShell();
     await click(toggle());
@@ -409,12 +409,29 @@ describe('the narrow window (M50 8h2a734u „Wąskie okno”, l5pkeysm)', () => 
     await click(chatHandle());
     expect(useChatStore.getState().chatOpen).toBe(true);
     expect(column()).toBeNull();
-    // The chat handle stays visible over the open chat.
-    expect(chatHandle()).not.toBeNull();
+    // While the chat overlay is open there is no chat handle.
+    expect(chatHandle()).toBeNull();
 
     await click(toggle());
     expect(column()).not.toBeNull();
     expect(useChatStore.getState().chatOpen).toBe(false);
+    expect(chatHandle()).not.toBeNull();
+  });
+
+  it('[ac:ac-obszar-dotyku-uchwytu-czatu-nie-zacho] [section:8h2a734u] the closed chat handle takes its own place in the row after the outlet, at the right window edge, so its touch area never lies over the outlet', async () => {
+    narrow = true;
+    await openProjectShell();
+    const handle = chatHandle()!;
+    expect(handle).not.toBeNull();
+    // In the flow, right after the outlet: the outlet ends where the handle begins.
+    expect(handle.previousElementSibling?.getAttribute('data-testid')).toBe('probe-outlet');
+    expect(handle.style.position).toBe('');
+    expect(handle.style.flexShrink).toBe('0');
+    // No hit box inside it is positioned out of the flow toward the outlet.
+    const sticking = Array.from(handle.querySelectorAll<HTMLElement>('*')).filter(
+      (el) => ['absolute', 'fixed'].includes(el.style.position) || /(^|\s)(absolute|fixed)(\s|$)/.test(el.className),
+    );
+    expect(sticking).toEqual([]);
   });
 
   it('[ac:ac-zwezenie-okna-ponizej-progu-przy-rozw] [ac:ac-zwezenie-okna-ponizej-progu-nie-zmien] [section:8h2a734u] narrowing below the threshold with the sidebar expanded hides it and leaves c4s:shell:sidebar-open as it was', async () => {

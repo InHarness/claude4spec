@@ -67,6 +67,9 @@ export const HOST_TOKEN_NAMES = [
   '--text-sm',
   '--text-xs',
   '--text-2xs',
+  // 2.2.26 (M33 `806cm5nd`) — the text size of edit fields on a touch screen
+  // (`c4s-paper-terra` `text-field-touch` = `{text-md}`).
+  '--text-field-touch',
   '--weight-heading',
   '--weight-body',
   '--weight-lede',

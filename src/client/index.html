@@ -2,7 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- M50 k4fhsrkz: layout width = device width; the on-screen keyboard
+         resizes the layout (interactive-widget=resizes-content) instead of
+         shifting the document; pinch zoom stays enabled (no maximum-scale,
+         no user-scalable=no) — it is an accessibility need. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <title>claude4spec</title>
     <script>
       // M26 §7 anti-FOUC — apply the `.dark` class synchronously before React

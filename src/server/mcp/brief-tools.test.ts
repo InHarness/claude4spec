@@ -1597,7 +1597,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     for (const g of [...DIRECT_FILESYSTEM_DENY_GROUPS, 'web', 'delegation'] as const) expect(chatGroups).not.toContain(g);
 
     // diff-explore, the brief's subagent, names no built-in at all.
-    const [diffExplore] = subagentsFor('codebase_chat', { listEntities: () => [] } as unknown as ProjectPluginHost, true);
+    const [diffExplore] = subagentsFor({ pluginHost: { listEntities: () => [] } as unknown as ProjectPluginHost }, 'codebase_chat', true);
     expect(diffExplore!.name).toBe('diff-explore');
     expect(diffExplore!.tools!.every((t) => t.startsWith('mcp__'))).toBe(true);
     expect(diffExplore!.tools).not.toContain('Read');

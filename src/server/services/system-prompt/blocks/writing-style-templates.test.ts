@@ -142,9 +142,10 @@ describe('config.writingStyle === null in a codebase_chat thread (M15 edge cases
     const rules = block(out, 'interaction_context');
     expect(rules).toContain('<interaction_context type="codebase_chat">');
     expect(rules).toContain(INTERACTION_RULES.codebase_chat);
-    // Role, posture and the rule naming the brief methodology (2.1.151: the
-    // self-containment invariant travels in brief-authoring, not in the prompt).
-    expect(rules).toContain('You are the code assistant of THIS project.');
+    // The mode's opening (2.2.26: the role is <project>'s), posture and the rule naming
+    // the brief methodology (2.1.151: the self-containment invariant travels in
+    // brief-authoring, not in the prompt).
+    expect(rules).toContain('In this thread a person talks to you about how the code works or reports a defect.');
     expect(rules).toContain('You have NO plan tools and NO entity tools.');
     expect(rules).toContain('load the brief-authoring skill with load_skill_file');
     // No methodology: no style to open, so no order to read one.

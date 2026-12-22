@@ -16,18 +16,18 @@ import { fillStarterPlaceholders } from '../workspace/bootstrap.js';
 import { COMMON_ONBOARDING_STEPS } from '../../shared/onboarding-steps.js';
 import { cellModeOf } from '../../shared/project-types.js';
 
-/** The code-snippets' `code`, verbatim at 2.1.77. */
+/** The code-snippets' `code`, verbatim (the type descriptions at 2.2.26). */
 const SNIPPET = {
   'opis-typu-spec-do-promptu':
-    'This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.',
+    'You are the agent of this Specification project: you answer for this specification — what it says, and how it changes. A Specification describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that pages reference. Changes to the specification are released; codebase projects that declare it read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.',
   'opis-typu-codebase-do-promptu':
-    "This project is a Codebase: its content is one or more code roots. It has no pages and no entities. Its agent reads the code, its git history, and the released changes of the specification projects it declares, and answers; it changes no code. It may write a package of this project's own skills, and it turns a request for a code-only change into a brief. Briefs live in this project; code changes come only from a brief implementation a person starts, which commits step by step on the current branch. Releases of this project carry the code.",
+    'You are the agent of this Codebase project: you work with its code and with the specifications it declares. Its content is one or more code roots and the git history of their repository. The specifications it follows live in other projects, and its code is held to their released changes. Code changes here come only from implementing a brief: briefs live in this project, and a brief implementation run a person starts commits step by step on the current branch. Releases of this project carry the code.',
   'opis-typu-workflow-do-promptu':
-    "This project is a Workflow: its content is one workflow description, a JSON graph of agent steps kept in a single file. It has no pages, no entities and no plans. Its agent edits the description on the author's request, and the author sees it as a read-only graph that lists the errors the workflow registry would reject. Other projects of this workspace run only the description from this project's latest release, never the working copy, and a release is created only with a person's consent. Editing the description changes nothing that runs until the next release.",
+    "You are the agent of this Workflow project: you work on one workflow description, a JSON graph of agent steps kept in a single file. Other projects of this workspace run only the description from this project's latest release, never the working copy, so an edit changes nothing that runs until the next release. A release is created only with a person's consent.",
   'opis-typu-skill-do-promptu':
-    'This project is a Skill: its pages are, as a whole, one package of instructions for agents, exposed to the other projects of the workspace. The entry page is what an agent reads first when the skill is loaded; every other page is a subfile of the package that the entry page may point to. Write each page for the agent that will follow it, not for a human reader of a specification. The project has no entities and no briefs.',
+    'You are the agent of this Skill project: you answer for one package of instructions that agents of other projects in this workspace load and follow. The pages of this project, as a whole, are that package. The entry page is what an agent reads first when the skill is loaded; every other page is a subfile the entry page may point to. Every page is written for the agent that will follow it, not for a human reader of a specification.',
   'opis-typu-writing-style-do-promptu':
-    "This project is a Writing Style: its pages are, as a whole, one writing style that other projects of the workspace can select as binding on everything their agent writes. The entry page is what an agent reads first when the style is active; every other page is a subfile of the style — a workflow, a template, a checklist — that the entry page routes to. Write each page as a rule an agent will follow in someone else's specification. The project has no entities and no briefs.",
+    "You are the agent of this Writing Style project: you answer for one writing style that other projects of this workspace can select as binding on everything their agent writes. The pages of this project, as a whole, are that style. The entry page is what an agent reads first when the style is active; every other page is a subfile — a workflow, a template, a checklist — that the entry page routes to. Every page is a rule an agent will follow in someone else's specification.",
   'welcome-template-index':
     '---\ntitle: "Welcome"\norder: 0\n---\n\n# Welcome to your specification\n\nStart by creating pages in the sidebar, or use the chat to generate content with AI assistance.\n\n## Quick start\n\n1. Create pages in **Pages** sidebar\n2. Define entities (Endpoints, DTOs) in **Entities** sidebar\n3. Reference entities in pages using slash commands (`/mention`, `/element`)\n4. Use **Chat** to get AI help writing your specification\n',
   'szablon-strony-wejscia-skilla':
@@ -178,7 +178,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     expect(slugs.indexOf('writing-style')).toBe(slugs.indexOf('skill') + 1);
   });
 
-  it('[ac:ac-blok-project-type-w-prompcie-projektu-workflow] [snippet:opis-typu-workflow-do-promptu] the Workflow entry carries the snippet verbatim as its prompt description (2.1.129)', () => {
+  it('[snippet:opis-typu-workflow-do-promptu] the Workflow entry carries the snippet verbatim as its prompt description (2.1.129; text 2.2.26)', () => {
     expect(hostProjectTypeRegistry().get('workflow')!.promptDescription).toBe(SNIPPET['opis-typu-workflow-do-promptu']);
   });
 

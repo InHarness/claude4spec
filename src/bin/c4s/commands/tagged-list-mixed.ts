@@ -33,7 +33,7 @@ export async function runTaggedListMixed(args: ParsedArgs): Promise<void> {
   /**
    * TWO calls, because the buckets and the rows come from different questions.
    *
-   * `_meta/entities` is the ACTIVATION PARTITION — `active` plus `inactive` is
+   * `_meta/entities` is the ACTIVATION PARTITION — `types.active` plus `types.inactive` is
    * the installed set, which is what seeds the empty buckets. `overview` reports
    * only the active types, and seeding from those would make a deactivated type
    * VANISH from the payload rather than report `[]`. That distinction is the
@@ -41,11 +41,10 @@ export async function runTaggedListMixed(args: ParsedArgs): Promise<void> {
    * cannot tell "this type has nothing" from "this key was never emitted".
    */
   const partition = (await delegateGet(args, '/_meta/entities')) as {
-    active?: string[];
-    inactive?: string[];
+    types?: { active?: string[]; inactive?: string[] };
   };
-  const activeTypes = partition.active ?? [];
-  const seedTypes = [...activeTypes, ...(partition.inactive ?? [])];
+  const activeTypes = partition.types?.active ?? [];
+  const seedTypes = [...activeTypes, ...(partition.types?.inactive ?? [])];
 
   const grouped: Record<string, unknown[]> = Object.fromEntries(
     seedTypes.map((t) => [`${t}s`, [] as unknown[]]),

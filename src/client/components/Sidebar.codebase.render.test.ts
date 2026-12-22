@@ -301,17 +301,22 @@ describe('M50 — the sidebar of a Codebase project (2.1.89)', () => {
     expect(aside.querySelector('[data-elements-list]')).not.toBeNull();
   });
 
-  it('without `pages` the tree slot carries no `Pages` section header (codebase-ui rev-0004)', async () => {
+  it('[ac:ac-projekt-bez-przedmiotu-pages-nie-ma-p] [section:rmykknrt] without `pages` the page-tree group with accordions of other kinds stays, its header has no `+` and there is no page search', async () => {
+    expect(h.config!.capabilities).not.toContain('pages');
     await renderShell();
     const headers = () =>
       Array.from(host.querySelectorAll('aside span.uppercase.tracking-wider')).map((s) => s.textContent);
-    expect(headers()).not.toContain('Pages');
+    expect(headers()).toContain('Pages');
+    expect(host.querySelector('[data-page-tree-slot]')).not.toBeNull();
+    expect(host.querySelector('button[title="New page"]')).toBeNull();
+    expect(host.querySelector('input[placeholder="Search pages…"]')).toBeNull();
     act(() => root.unmount());
     root = createRoot(host);
-    const spec = HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'spec')!;
-    h.config = { projectType: 'spec', capabilities: typeItemsOf(spec) };
+    // The same accordions with the subject `pages`: the header carries the `+`.
+    h.config = { projectType: 'codebase', capabilities: [...h.config!.capabilities, 'pages'] };
     await renderShell();
     expect(headers()).toContain('Pages');
+    expect(host.querySelector('button[title="New page"]')).not.toBeNull();
   });
 
   it('[ac:ac-w-projekcie-typu-codebase-slot-skroty] with `briefs` and without `plans` the `Skróty` slot carries Briefs and Releases; without `pages` and `entities` and without a runner host OTHERS has no item (so no link); no link to /spec-briefs', async () => {

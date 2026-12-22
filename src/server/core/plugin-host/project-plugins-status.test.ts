@@ -36,7 +36,9 @@ import { pluginHostRouter, type ProjectPluginsMetaResponse } from './cross-cutti
 import { loadWorkspacePlugins, type PluginLoadRecord } from './loader.js';
 import { loadProjectOverlay } from './overlay-loader.js';
 import { PluginRegistryImpl } from './registry.js';
-import type { ProjectPluginHost } from './types.js';
+import type { PluginPartition, ProjectPluginHost } from './types.js';
+import type { EntityPartitionResponse } from '../../../shared/plugin-host/types.js';
+import { SPEC_PROJECT_TYPE } from '../../project-types/entries.js';
 import { loadOverlayLayer } from '../../workspace/project-skills.js';
 
 const STATUSES = ['loaded', 'skipped', 'incompatible', 'failed'];
@@ -141,7 +143,7 @@ describe('[section:854vqiup] per-project _meta/plugins — load status of every 
         }),
       ),
     );
-    const host = registry.consolidate(null, overlay.overlay);
+    const host = registry.consolidate({}, SPEC_PROJECT_TYPE, overlay.overlay);
 
     const meta = await projectMeta(host, basePackages, overlay.records, true);
 
@@ -176,7 +178,7 @@ describe('[section:854vqiup] per-project _meta/plugins — load status of every 
     const importer = vi.fn(importerOf(layOutOverlay({ 'a-good': manifest('@local/good', ['glossary']) })));
 
     const layer = await loadOverlayLayer(cwd, undefined, importer);
-    const meta = await projectMeta(registry.consolidate(null), basePackages, layer.records, undefined);
+    const meta = await projectMeta(registry.consolidate({}, SPEC_PROJECT_TYPE), basePackages, layer.records, undefined);
 
     expect(importer).not.toHaveBeenCalled();
     expect(meta.packages.find((p) => p.package === 'a-good')).toMatchObject({
@@ -195,7 +197,7 @@ describe('[section:854vqiup] per-project _meta/plugins — load status of every 
 
     // Refused: the decision is `false`, the package is `untrusted` AND `skipped` + its code.
     const refused = await loadOverlayLayer(cwd, false, vi.fn(importerOf(modules)));
-    const untrusted = await projectMeta(registry.consolidate(null), basePackages, refused.records, false);
+    const untrusted = await projectMeta(registry.consolidate({}, SPEC_PROJECT_TYPE), basePackages, refused.records, false);
     expect(untrusted.trust).toBe(false);
     expect(untrusted.packages.find((p) => p.package === 'a-good')).toMatchObject({
       layer: 'overlay',
@@ -206,7 +208,7 @@ describe('[section:854vqiup] per-project _meta/plugins — load status of every 
 
     // Granted: the decision is `true`, the package is `trusted` and `loaded`.
     const overlay = await loadProjectOverlay(cwd, importerOf(modules));
-    const trusted = await projectMeta(registry.consolidate(null, overlay.overlay), basePackages, overlay.records, true);
+    const trusted = await projectMeta(registry.consolidate({}, SPEC_PROJECT_TYPE, overlay.overlay), basePackages, overlay.records, true);
     expect(trusted.trust).toBe(true);
     expect(trusted.packages.find((p) => p.package === 'a-good')).toMatchObject({
       layer: 'overlay',
@@ -237,11 +239,151 @@ describe('[section:854vqiup] per-project _meta/plugins — load status of every 
         }),
       ),
     );
-    const meta = await projectMeta(registry.consolidate(null, overlay.overlay), basePackages, overlay.records, true);
+    const meta = await projectMeta(registry.consolidate({}, SPEC_PROJECT_TYPE, overlay.overlay), basePackages, overlay.records, true);
 
     expect(meta.packages.filter((p) => p.layer === 'overlay').map((p) => p.status)).toEqual(['loaded', 'loaded']);
     expect(meta.packages.some((p) => p.layer === 'base' && p.status === 'failed')).toBe(true);
     expect(overlayLoadVerdict(meta.packages)).toBe(true);
+  });
+});
+
+/** `GET /_meta/entities` over the same router the per-project context mounts. */
+async function projectEntities(
+  host: ProjectPluginHost,
+  basePackages: PluginLoadRecord[],
+  overlayRecords: PluginLoadRecord[],
+): Promise<PluginPartition> {
+  const app = express().use(
+    pluginHostRouter({
+      host,
+      registry: {} as never,
+      workspace: {} as never,
+      projectId: 'p1',
+      basePackages,
+      overlayRecords,
+      localPluginsPresent: overlayRecords.length > 0,
+      trust: true,
+    }),
+  );
+  const res = await request(app).get('/_meta/entities');
+  expect(res.status).toBe(200);
+  return res.body as PluginPartition;
+}
+
+describe('[section:m13actv0] GET /_meta/entities — a disabledPlugins name outside the pool in plugins.unknown', () => {
+  it('[ac:ac-plugin-w-config-entities-ktorego-nie] a name the workspace does not know at all warns at context build, blocks nothing, and is listed `{ name, status: \'unknown\' }`', async () => {
+    const registry = new PluginRegistryImpl();
+    const basePackages = await baseLayer(registry);
+    const overlay = await loadProjectOverlay(cwd, importerOf(layOutOverlay({ 'a-good': manifest('@local/good', ['glossary']) })));
+
+    const host = registry.consolidate({ disabledPlugins: ['@nowhere/ghost'] }, SPEC_PROJECT_TYPE, overlay.overlay, {
+      base: basePackages,
+      overlay: overlay.records,
+    });
+
+    // Warned once at build, naming it; the context built and nothing was disabled.
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('"@nowhere/ghost"'))).toBe(true);
+    const part = await projectEntities(host, basePackages, overlay.records);
+    expect(part.plugins.unknown).toEqual([{ name: '@nowhere/ghost', status: 'unknown' }]);
+    expect(part.plugins.disabled).toEqual([]);
+    expect(part.plugins.active).toEqual(expect.arrayContaining(['@acme/api', '@local/good']));
+    expect(part.types.active).toEqual(expect.arrayContaining(['endpoint', 'glossary']));
+  });
+
+  it('[ac:ac-plugin-w-config-entities-ktorego-nie] a name known to axis B but outside the pool carries its pool status (skipped | incompatible | failed)', async () => {
+    const registry = new PluginRegistryImpl();
+    const basePackages = await baseLayer(registry);
+    const overlay = await loadProjectOverlay(
+      cwd,
+      importerOf(
+        layOutOverlay({
+          'a-good': manifest('@local/good', ['glossary']),
+          'b-engine': manifest('@local/engine', ['term'], { engines: { node: '>=99.0.0' } }),
+          'c-old': manifest('@local/old', ['note'], { hostApiVersion: '^1.0.0' }),
+        }),
+      ),
+    );
+    const host = registry.consolidate(
+      { disabledPlugins: ['@local/good', '@local/engine', '@local/old', '@acme/broken', '@nowhere/ghost'] },
+      SPEC_PROJECT_TYPE,
+      overlay.overlay,
+      { base: basePackages, overlay: overlay.records },
+    );
+
+    const part = await projectEntities(host, basePackages, overlay.records);
+    // A pool member is disabled, not unknown.
+    expect(part.plugins.disabled).toEqual(['@local/good']);
+    expect(part.plugins.unknown).toEqual([
+      { name: '@acme/broken', status: 'failed' },
+      { name: '@local/engine', status: 'skipped' },
+      { name: '@local/old', status: 'incompatible' },
+      { name: '@nowhere/ghost', status: 'unknown' },
+    ]);
+    // The route serves the host's own partition: `partition()` carries the same statuses.
+    expect(host.partition()).toEqual(part);
+  });
+
+  it('[ac:ac-plugin-w-config-entities-ktorego-nie] a package of an untrusted overlay named in disabledPlugins is `untrusted`', async () => {
+    const registry = new PluginRegistryImpl();
+    const basePackages = await baseLayer(registry);
+    const importer = vi.fn(importerOf(layOutOverlay({ 'a-good': manifest('@local/good', ['glossary']) })));
+    const layer = await loadOverlayLayer(cwd, false, importer);
+
+    const host = registry.consolidate({ disabledPlugins: ['a-good'] }, SPEC_PROJECT_TYPE, undefined, {
+      base: basePackages,
+      overlay: layer.records,
+    });
+    const part = await projectEntities(host, basePackages, layer.records);
+
+    expect(importer).not.toHaveBeenCalled();
+    expect(part.plugins.unknown).toEqual([{ name: 'a-good', status: 'untrusted' }]);
+  });
+});
+
+describe('[section:5brtfqmb] [section:m13api00] GET /_meta/entities — the body is the EntityPartitionResponse', () => {
+  it('[ac:ac-diagnostic-endpoint-get-api-meta-ent] answers `{ plugins: { active, disabled, filtered, unknown }, types: { active, inactive } }` equal to the context\'s partition()', async () => {
+    const registry = new PluginRegistryImpl();
+    registry.registerPlugin(manifest('@acme/on', ['alpha']));
+    registry.registerPlugin(manifest('@acme/off', ['beta']));
+    // Specification filter: a plugin carrying writing styles is active only with one of them selected.
+    registry.registerPlugin(
+      manifest('@acme/styled', [], {
+        contributes: {
+          entities: [entity('gamma')],
+          writingStyles: [{ slug: 'styled-style', title: 'Styled', description: 'style', language: 'en', content: 'body' }],
+        },
+      }),
+    );
+    const host = registry.consolidate(
+      { disabledPlugins: ['@acme/off', '@nowhere/ghost'], writingStyle: null },
+      SPEC_PROJECT_TYPE,
+    );
+
+    const body: EntityPartitionResponse = await projectEntities(host, [], []);
+
+    expect(body).toEqual(host.partition());
+    // Exactly the two keys — no top-level active/inactive/unknown, no counts, no schemas.
+    expect(Object.keys(body).sort()).toEqual(['plugins', 'types']);
+    expect(Object.keys(body.plugins).sort()).toEqual(['active', 'disabled', 'filtered', 'unknown']);
+    expect(Object.keys(body.types).sort()).toEqual(['active', 'inactive']);
+    for (const list of [
+      body.plugins.active,
+      body.plugins.disabled,
+      body.plugins.filtered,
+      body.plugins.unknown,
+      body.types.active,
+      body.types.inactive,
+    ]) {
+      expect(Array.isArray(list)).toBe(true);
+    }
+
+    expect(body.plugins.active).toEqual(['@acme/on']);
+    expect(body.plugins.disabled).toEqual(['@acme/off']);
+    expect(body.plugins.filtered).toEqual([{ name: '@acme/styled', reason: expect.any(String) }]);
+    expect(body.plugins.filtered[0]!.reason).not.toBe('');
+    expect(body.plugins.unknown).toEqual([{ name: '@nowhere/ghost', status: 'unknown' }]);
+    expect(body.types.active).toEqual(['alpha']);
+    expect([...body.types.inactive].sort()).toEqual(['beta', 'gamma']);
   });
 });
 

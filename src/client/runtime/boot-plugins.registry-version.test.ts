@@ -11,7 +11,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FrontendManifestResponse } from '../../shared/plugin-host/frontend-manifest.js';
-import type { PluginActivationState } from '../../shared/plugin-host/types.js';
+import type { PluginPartition } from '../../shared/plugin-host/types.js';
 
 vi.mock('../tiptap/mountFrontend.js', () => ({ mountFrontend: () => {} }));
 vi.mock('../tiptap/pluginCommands.js', () => ({ registerPluginCommands: () => {} }));
@@ -26,7 +26,13 @@ const json = (status: number, body: unknown) =>
 
 const manifest: FrontendManifestResponse = { hostApiVersion: '2.1.0', importMap: {}, plugins: [] };
 
-let activation: PluginActivationState;
+let activation: PluginPartition;
+
+/** A partition with the given active / inactive types. */
+const partitionOf = (active: string[], inactive: string[]): PluginPartition => ({
+  plugins: { active: [], disabled: [], filtered: [], unknown: [] },
+  types: { active, inactive },
+});
 let fetchMock: ReturnType<typeof vi.fn>;
 
 const metaCalls = () => fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.endsWith('/_meta/entities'));
@@ -43,7 +49,7 @@ async function loadModules() {
 
 beforeEach(() => {
   (window as Win).__C4S_PROJECT__ = { id: 'app-spec' };
-  activation = { active: ['endpoint'], inactive: [], unknown: [] };
+  activation = partitionOf(['endpoint'], []);
   fetchMock = vi.fn(async (input: unknown) => {
     const url = String(input);
     if (url.endsWith('/_meta/entities')) return json(200, activation);
@@ -82,7 +88,7 @@ describe('[section:m13l11sc] every application of activation grows the client re
     await boot.refreshPluginActivation(router);
     expect(clientPluginHost.registryVersion()).toBe(before + 1);
 
-    activation = { active: [], inactive: ['endpoint'], unknown: [] };
+    activation = partitionOf([], ['endpoint']);
     await boot.refreshPluginActivation(router);
     expect(clientPluginHost.registryVersion()).toBe(before + 2);
   });

@@ -26,6 +26,7 @@ import { runMigrations } from '../../../src/server/db/migrate.js';
 import { PluginRegistryImpl } from '../../../src/server/core/plugin-host/registry.js';
 import { loadBuiltinEnvelopes } from '../../../src/server/core/plugin-host/loader.js';
 import { applyProjection } from '../../../src/server/db/projection.js';
+import { SPEC_PROJECT_TYPE } from '../../../src/server/project-types/entries.js';
 
 const MIGRATIONS_DIR = path.join(import.meta.dirname, '../../../src/server/db/migrations');
 
@@ -68,7 +69,7 @@ describe('upgrading a pre-0.2.2 database', () => {
       const applied = runMigrations(db);
       const registry = new PluginRegistryImpl();
       await loadBuiltinEnvelopes(registry);
-      const host = registry.consolidate(null);
+      const host = registry.consolidate({}, SPEC_PROJECT_TYPE);
       let result!: ReturnType<typeof applyProjection>;
       expect(() => {
         result = applyProjection(db, host.listAvailable());
@@ -178,7 +179,7 @@ describe('upgrading a pre-0.2.2 database', () => {
     try {
       const registry = new PluginRegistryImpl();
       await loadBuiltinEnvelopes(registry);
-      const modules = registry.consolidate(null).listAvailable();
+      const modules = registry.consolidate({}, SPEC_PROJECT_TYPE).listAvailable();
 
       applyProjection(db, modules);
       const second = applyProjection(db, modules);
@@ -216,10 +217,13 @@ describe('a deactivated type keeps its (empty) table', () => {
       const registry = new PluginRegistryImpl();
       await loadBuiltinEnvelopes(registry);
 
-      // A project that enables only `endpoint` — everything else is available
-      // but deactivated.
-      const host = registry.consolidate({ entities: ['endpoint'] });
-      expect(host.listEntities().map((m) => m.type)).toEqual(['endpoint']);
+      // A project that disables every plugin but the one carrying `endpoint` —
+      // everything else is available but deactivated.
+      const records = registry.listPluginRecords();
+      const keeper = records.find((r) => r.contributedTypes.includes('endpoint'))!;
+      const disabledPlugins = records.filter((r) => r !== keeper).map((r) => r.name);
+      const host = registry.consolidate({ disabledPlugins }, SPEC_PROJECT_TYPE);
+      expect(host.listEntities().map((m) => m.type)).toEqual([...keeper.contributedTypes].sort());
 
       applyProjection(db, host.listAvailable());
 

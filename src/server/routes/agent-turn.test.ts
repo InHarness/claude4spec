@@ -231,6 +231,15 @@ interface Recorded {
   toolName: string | null;
 }
 
+/**
+ * 2.2.26 (M13 `m13plset`): make the stub host's active plugins contribute the given
+ * subagents, through `listContributions('subagents')`.
+ */
+function contributeSubagents(pluginHost: unknown, contributions: unknown[]): void {
+  (pluginHost as { listContributions: (slot: string) => unknown[] }).listContributions = (slot) =>
+    slot === 'subagents' ? contributions.map((contribution) => ({ plugin: '@test/p', contribution })) : [];
+}
+
 function makeDeps() {
   const messages: Recorded[] = [];
   // 0.2.8 (C15): the turn-1 resume snapshot, captured instead of persisted.
@@ -1078,14 +1087,14 @@ describe('runAgentTurn — the native Skill tool in the main turn and in a nativ
         settle();
         hoisted.agent = { disableDirectFilesystemAccess: flag };
         const { deps } = makeDeps();
-        (deps.pluginHost as unknown as { listSubagents: () => unknown[] }).listSubagents = () => [
+        contributeSubagents(deps.pluginHost, [
           {
             name: 'skill-seeker',
             description: 'Wants the native Skill tool.',
             promptBody: 'Body.',
             tools: ['Skill', 'mcp__reference-tools__get_page'],
           },
-        ];
+        ]);
         const input = makeInput();
         (input.thread as { planMode: boolean }).planMode = planMode;
         await runAgentTurn(deps, input);
@@ -1382,9 +1391,7 @@ describe('runAgentTurn — plugin subagent contributions reach adapter.execute (
     settle();
     hoisted.agent = { disableDirectFilesystemAccess: false };
     const { deps } = makeDeps();
-    (deps.pluginHost as unknown as { listSubagents: () => unknown[] }).listSubagents = () => [
-      contribution,
-    ];
+    contributeSubagents(deps.pluginHost, [contribution]);
     (deps.skillRegistry as unknown as { has: (s: string) => boolean }).has = (slug) =>
       slug === 'real';
 
@@ -4192,7 +4199,8 @@ describe('runAgentTurn — no M10 / M15 prompt block without `pages` (2.1.89)', 
 /**
  * M26 `#project` card → `PATCH /api/config { writingStyle }` (effect `new-thread`):
  * the settings save is read by the next NEW thread's first turn straight from
- * config.json — no server restart, no context rebuild in between.
+ * config.json — no server restart. 2.2.26: the save also rebuilds the context
+ * (the key is read by the type's plugin activation filter).
  */
 describe('runAgentTurn — a writingStyle saved on the settings page reaches the next new thread (M26)', () => {
   it('[ac:ac-zmiana-writingstyle-w-m26-sekcja-proje] after PATCH /api/config { writingStyle } the first turn of a new thread uses the new style, without a server restart', async () => {
@@ -4236,8 +4244,11 @@ describe('runAgentTurn — a writingStyle saved on the settings page reaches the
       const res = await request(server).patch('/config').send({ writingStyle: 'new-style' });
       expect(res.status).toBe(200);
       expect(res.body.writingStyle).toBe('new-style');
-      // `new-thread` effect: nothing is rebuilt or restarted.
-      expect(onContextConfigChanged).not.toHaveBeenCalled();
+      // 2.2.26 (M26 `kkrparjf`, M13 `h1rio2i1`): `writingStyle` is both `new-thread`
+      // and a key of the Specification type's activation filter — the save
+      // invalidates the context (rebuild, with the page-reload contract), no restart.
+      expect(onContextConfigChanged).toHaveBeenCalledTimes(1);
+      expect(onContextConfigChanged).toHaveBeenCalledWith(undefined);
 
       // The first turn of a NEW thread, same process: the new style.
       hoisted.events = [{ type: 'result', sessionId: 's-2' }];
@@ -5503,8 +5514,9 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
       const { prompt } = await turnFor('codebase_chat', { briefPath: 'b.md', setup: await styleRig({ styleActive }) });
       // The whole body, verbatim — the composition renders the rules, it does not rewrite them.
       expect(interactionBody(prompt, 'codebase_chat'), `style=${styleActive}`).toBe(INTERACTION_RULES.codebase_chat.trim());
-      // It opens the composition, and the rules do not appear a second time elsewhere.
-      expect(prompt.indexOf('<interaction_context type="codebase_chat">')).toBe(0);
+      // 2.2.26 (M02): it stands right behind <project>, which opens the composition, and the rules do not appear a second time elsewhere.
+      expect(prompt.startsWith('<project ')).toBe(true);
+      expect(prompt.indexOf('<interaction_context type="codebase_chat">')).toBe(prompt.indexOf('</project>\n\n') + '</project>\n\n'.length);
       expect(prompt.split('Defect triage:').length - 1).toBe(1);
       // 2.1.151: the self-containment invariant is content of brief-authoring, not of the prompt.
       expect(prompt).not.toContain('THE SELF-CONTAINMENT INVARIANT');
@@ -5517,8 +5529,10 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     for (const styleActive of [true, false]) {
       const { prompt } = await turnFor('patch', { patchPath: 'p.md', setup: await styleRig({ styleActive }) });
       expect(interactionBody(prompt, 'patch'), `style=${styleActive}`).toBe(INTERACTION_RULES.patch.trim());
-      expect(prompt.indexOf('<interaction_context type="patch">')).toBe(0);
-      expect(prompt.split('You are operating in PATCH mode').length - 1).toBe(1);
+      // 2.2.26 (M02): right behind <project>, which opens the composition.
+      expect(prompt.startsWith('<project ')).toBe(true);
+      expect(prompt.indexOf('<interaction_context type="patch">')).toBe(prompt.indexOf('</project>\n\n') + '</project>\n\n'.length);
+      expect(prompt.split('In this thread you fold ONE filed patch back into this project.').length - 1).toBe(1);
     }
   });
 
@@ -5580,7 +5594,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
   it('[ac:ac-agent-watku-patch-czyta-metodologie-p] the patch agent reads the patch methodology from workflows/patch.md of the active writing style, through the mounted skill-tools', async () => {
     const { prompt, servers, toolsOf } = await turnFor('patch', { patchPath: 'p.md', setup: await styleRig({ styleActive: true }) });
     expect(prompt).toContain('<binding_skill slug="house-style" title="House Style">');
-    expect(interactionBody(prompt, 'patch')).toContain('`workflows/patch.md` of the active writing style');
+    expect(interactionBody(prompt, 'patch')).toContain('`workflows/patch.md` of the binding skill of this turn');
     expect(toolsOf('skill-tools')).toEqual(['load_skill_file']);
     const read = await callMounted(servers, 'skill-tools', 'load_skill_file', { slug: 'house-style', file: 'workflows/patch.md' });
     expect(read.isError).toBe(false);
@@ -6894,7 +6908,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
       hoisted.pathScopeCapability = true;
       hoisted.agent = { disableDirectFilesystemAccess: flag };
       const { deps } = codeRootDeps();
-      (deps.pluginHost as unknown as { listSubagents: () => unknown[] }).listSubagents = () => [
+      contributeSubagents(deps.pluginHost, [
         {
           name: 'plugin-explore',
           description: 'A plugin subagent that names a value whose row brings none.',
@@ -6902,7 +6916,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
           tools: ['mcp__code-tools__get_code_file'],
           contextTypes: ['code_reader'],
         },
-      ];
+      ]);
       await runAgentTurn(deps, codeReaderInput());
       expect(hoisted.executes, `flag=${flag}`).toHaveLength(1);
       const opts = hoisted.executes.at(-1)!;
@@ -7523,22 +7537,27 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     const block = `<interaction_context type="brief_implementation">\n${INTERACTION_RULES.brief_implementation}\n</interaction_context>`;
     for (const node of ['planner', 'builder', 'verifier', 'reviewer', 'finalize'] as const) {
       const turn = await roleTurn(node);
-      expect(turn.prompt.startsWith(block), node).toBe(true);
-      expect(turn.prompt, node).toContain('You are one node of a brief-implementation workflow run by c4s');
+      // 2.2.26 (M02): <project> opens the composition; the mode block stands right behind it.
+      expect(turn.prompt.startsWith('<project '), node).toBe(true);
+      const afterProject = turn.prompt.indexOf('</project>\n\n') + '</project>\n\n'.length;
+      expect(turn.prompt.slice(afterProject).startsWith(block), node).toBe(true);
+      expect(turn.prompt, node).toContain('In this turn you act as one node of a brief-implementation workflow run by c4s');
       expect(turn.prompt, node).not.toContain('{role');
       expect(turn.prompt, node).not.toContain('modes/');
     }
   });
 
-  it('[section:8042q158] no node gets <agent_path_scope> or <agent_filesystem_access>; no identity, discovery, plan-mode block or skill listing', async () => {
+  it('[section:8042q158] no node gets <agent_path_scope> or <agent_filesystem_access>; no discovery, plan-mode block or skill listing; <project> stands', async () => {
     for (const role of ['planner', 'builder', 'verifier', 'reviewer'] as const) {
       const turn = await roleTurn(role);
       expect(turn.prompt, role).not.toContain('<agent_path_scope');
       expect(turn.prompt, role).not.toContain('<agent_filesystem_access');
       // 2.1.122: the value attaches no skill.
-      for (const tag of ['<claude4spec_identity>', '<discovery_and_impact', '<claude4spec_plan_mode', '<available_skills']) {
+      for (const tag of ['<discovery_and_impact', '<claude4spec_plan_mode', '<available_skills']) {
         expect(turn.prompt, role).not.toContain(tag);
       }
+      // 2.2.26 (M48 `ctuh3exj`): the role stands in `<project>`, the old identity block is gone.
+      expect(turn.prompt, role).toMatch(/^<project name="[^"]*" cwd="[^"]*" type="[^"]*">$/m);
     }
   });
 });

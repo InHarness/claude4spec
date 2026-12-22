@@ -3,16 +3,17 @@
  * 2.1.16 (M50 `8h2a734u`, `6z6uzzhv`; M13 `m13actv0`) — the ELEMENTS section of
  * the sidebar follows the project's activation:
  *
- *  - `config.entities = []` → the host's "No entity types configured." message,
+ *  - no active type → the host's "No entity types configured." message,
  *    never a type's `sidebarTab.emptyState`;
- *  - a save on Settings → Entities (the `entity-types` element's `afterSave`)
- *    re-applies activation in THIS tab — the tabs change with no page reload
- *    and no server restart (a Trust plugins answer keeps the M31 reload — see
- *    `activation-change-no-reload.test.ts`);
+ *  - `refreshPluginActivation` re-applies activation in THIS tab — the tabs
+ *    change with no page reload and no server restart (a Trust plugins answer
+ *    keeps the M31 reload — see `activation-change-no-reload.test.ts`). The
+ *    Settings → Entities `entity-types` multiselect that used to call it left
+ *    with the `entities` config key;
  *  - a change saved elsewhere (another browser tab, a hand edit of
  *    `config.json`) is not picked up: the tabs stay until the page reloads.
  *
- * The server half of the first criterion (`PATCH { entities: [] }` written and
+ * The server half (a context-rebuilding PATCH — the plugin blacklist — written and
  * the context invalidated, not the process restarted) is pinned in
  * `src/server/routes/config.route.test.ts`. The server-side consequence of the
  * same save — the rebuilt context's `project:disposed` carries
@@ -23,11 +24,14 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { FileText, Tag } from 'lucide-react';
-import type { PluginActivationState } from '../../shared/plugin-host/types.js';
+import type { PluginPartition } from '../../shared/plugin-host/types.js';
 import type { FrontendManifestResponse } from '../../shared/plugin-host/frontend-manifest.js';
 
 const server = vi.hoisted(() => ({
-  activation: { active: [], inactive: [], unknown: [] } as PluginActivationState,
+  activation: {
+    plugins: { active: [], disabled: [], filtered: [], unknown: [] },
+    types: { active: [], inactive: [] },
+  } as PluginPartition,
   manifest: { hostApiVersion: '1', importMap: { imports: {} }, plugins: [] } as unknown as FrontendManifestResponse,
   entitiesCalls: 0,
   mounts: 0,
@@ -68,11 +72,9 @@ vi.mock('../runtime/shared-runtime.js', () => ({ sharedRuntimeReady: Promise.res
 
 import { SidebarElements, isElementsEntryActive } from './Sidebar.js';
 import { clientPluginHost } from '../core/plugin-host/host.js';
-import { PLUGIN_HOST_SETTINGS } from '../core/plugin-host/pluginSettings.js';
 import { bootFrontendPlugins, reloadFrontendPlugins, refreshPluginActivation } from '../runtime/boot-plugins.js';
 import { FIXTURE_DATA, FIXTURE_SLUG_PATTERN } from '../../../tests/helpers/fixture-module.js';
 import type { FrontendModule } from '../core/plugin-host/types.js';
-import type { AfterSaveEnv } from './settings/registry.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -103,19 +105,25 @@ const moduleOf = (type: string, label: string, order: number): FrontendModule =>
 clientPluginHost.registerFrontendModule(moduleOf('sbx-widget', 'Widgets', 10));
 clientPluginHost.registerFrontendModule(moduleOf('sbx-gadget', 'Gadgets', 20));
 
-const entityTypes = PLUGIN_HOST_SETTINGS.elements!.find((e) => e.id === 'entity-types')!;
-const invalidated: unknown[] = [];
-const env = {
-  router: {},
-  queryClient: {
-    invalidateQueries: async (q?: unknown) => {
-      invalidated.push(q ?? 'all');
-    },
-  },
-} as unknown as AfterSaveEnv;
+/** A router stand-in: `refreshPluginActivation` re-pins routes through it. */
+const router = {} as never;
 
-const activation = (active: string[]): PluginActivationState =>
-  ({ active, inactive: ['sbx-widget', 'sbx-gadget'].filter((t) => !active.includes(t)), unknown: [] }) as PluginActivationState;
+/**
+ * 2.2.26 (M13 `5yr06jez`): activation is per PLUGIN — each test type is the one
+ * type of its own plugin (`@sbx/<type>`); a type is inactive because its plugin
+ * is on the project's plugin blacklist (`plugins.disabled`).
+ */
+const SBX_TYPES = ['sbx-widget', 'sbx-gadget'];
+const pluginOf = (type: string) => `@sbx/${type}`;
+const activation = (active: string[]): PluginPartition => ({
+  plugins: {
+    active: active.map(pluginOf),
+    disabled: SBX_TYPES.filter((t) => !active.includes(t)).map(pluginOf),
+    filtered: [],
+    unknown: [],
+  },
+  types: { active, inactive: SBX_TYPES.filter((t) => !active.includes(t)) },
+});
 
 let host: HTMLDivElement;
 let root: Root;
@@ -134,9 +142,8 @@ const tabs = () => Array.from(host.querySelectorAll('a[data-tab]')).map((a) => a
 beforeEach(async () => {
   server.entitiesCalls = 0;
   server.mounts = 0;
-  invalidated.length = 0;
-  // `afterSave` falls back to a full reload when the refresh fails — that is
-  // exactly what these criteria rule out, so it is watched, never performed.
+  // A page reload is exactly what these criteria rule out, so it is watched,
+  // never performed.
   reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
   // The page as loaded: both test types active (whatever else is registered stays out).
   clientPluginHost.applyActivation(activation(['sbx-widget', 'sbx-gadget']));
@@ -166,10 +173,10 @@ describe('Sidebar ELEMENTS follows activation (M50 8h2a734u)', () => {
     expect(host.textContent).not.toContain('No entity types configured.');
   });
 
-  it('[ac:ac-multi-select-entities-w-m26-sekcja-ent] saving entities: [] on Settings → Entities leaves the "No entity types configured." message — not the type emptyState — with no reload', async () => {
+  it('an activation refresh with no active type (every type-contributing plugin inactive) leaves the "No entity types configured." message — not the type emptyState — with no reload', async () => {
     server.activation = activation([]);
     await act(async () => {
-      await entityTypes.afterSave!(env);
+      await refreshPluginActivation(router);
     });
     await flush();
 
@@ -183,10 +190,10 @@ describe('Sidebar ELEMENTS follows activation (M50 8h2a734u)', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('[ac:ac-po-zapisie-aktywnych-typow-w-ustawien] after a save on Settings → Entities the ELEMENTS tabs show the new set without a page reload', async () => {
+  it('after an activation refresh the ELEMENTS tabs show the new set without a page reload', async () => {
     server.activation = activation(['sbx-gadget']);
     await act(async () => {
-      await entityTypes.afterSave!(env);
+      await refreshPluginActivation(router);
     });
     await flush();
     expect(tabs()).toEqual(['Gadgets']);
@@ -194,12 +201,11 @@ describe('Sidebar ELEMENTS follows activation (M50 8h2a734u)', () => {
     // And back: a re-activated type gets its tab (and its route re-pinned).
     server.activation = activation(['sbx-widget', 'sbx-gadget']);
     await act(async () => {
-      await entityTypes.afterSave!(env);
+      await refreshPluginActivation(router);
     });
     await flush();
     expect(tabs()).toEqual(['Widgets', 'Gadgets']);
     expect(server.mounts).toBeGreaterThanOrEqual(2);
-    expect(invalidated.length).toBe(2);
     expect(reload).not.toHaveBeenCalled();
   });
 
@@ -227,7 +233,7 @@ describe('Sidebar ELEMENTS follows activation (M50 8h2a734u)', () => {
     await act(async () => {
       await bootFrontendPlugins({} as never);
     });
-    // Another tab saved `entities: ['sbx-gadget']`: the server answers the new
+    // Another tab disabled the widget plugin: the server answers the new
     // activation from now on, and this tab gets the generic signals — a
     // `plugin:reloaded` manifest refetch and a query invalidation.
     server.activation = activation(['sbx-gadget']);

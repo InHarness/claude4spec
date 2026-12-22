@@ -10,6 +10,7 @@ import { PluginRegistryImpl } from './registry.js';
 import type { PluginManifest } from '../../../shared/plugin-host/manifest.js';
 import { SkillRegistry, SkillResolver } from '../../services/skill-registry.js';
 import { fanPluginSkills } from '../../workspace/project-skills.js';
+import { SPEC_PROJECT_TYPE } from '../../project-types/entries.js';
 
 /**
  * 2.1.88 — unit contribution-scope, through the real loader and the M37
@@ -153,6 +154,27 @@ describe('[goal:contribution-scope] m33-requires-m13 — the declared set is car
       resolver.resolveForContext(ct, { writingStyle: null }).listing.map((l) => l.slug);
     expect(listedIn('ask')).not.toContain('old-open');
     expect(listedIn('ask')).toContain('new-open');
+  });
+
+  it('[goal:contribution-scope] m33-requires-m13: on the production path (a consolidated project host) a cloned entry is still listed and keeps its declared set', async () => {
+    const modules = {
+      'pkg-old': pkg('@acme/old', '^2.0.0', [contextual('old-open')]),
+      'pkg-new': pkg('@acme/new', '^2.2.0', [contextual('new-open')]),
+    };
+    const plugins = new PluginRegistryImpl();
+    await loadWorkspacePlugins(plugins, Object.keys(modules), importerOf(modules));
+    const host = plugins.consolidate({}, SPEC_PROJECT_TYPE);
+
+    // Clone every entry between admission and fan-out: activity is read by the
+    // owner the entry carries, not by the identity of the manifest's object.
+    const cloned = {
+      listScopedSkills: () => plugins.listScopedSkills().map((s) => ({ ...s, skill: { ...s.skill } })),
+      listUnloadedSkills: () => plugins.listUnloadedSkills(),
+    };
+    const skills = SkillRegistry.load([], { rescanTtlMs: 0 });
+    fanPluginSkills(skills, cloned, undefined, host);
+    expect(skills.list().map((m) => m.slug)).toEqual(['old-open', 'new-open']);
+    expect(skills.list().find((m) => m.slug === 'old-open')!.contextTypes).toEqual(['chat', 'brief']);
   });
 
   it('[goal:contribution-scope] m33-requires-m13: a base subagent naming a value outside its declared set is dropped with a warning; the package still loads', async () => {

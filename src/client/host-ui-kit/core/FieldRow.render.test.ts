@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { FieldRow, type FieldRowProps } from './FieldRow.js';
+import { FieldGrid } from './FieldGrid.js';
 import type * as Published from '../../../plugin-types/ui.js';
 import { VERSIONED_UI_KIT_COMPONENTS } from '../../../shared/plugin-host/host-api.js';
 
@@ -19,6 +20,7 @@ interface RecordFieldRowProps {
   label: ReactNode;
   children: ReactNode;
   align?: 'center' | 'start';
+  layout?: 'inline' | 'stacked';
 }
 
 let host: HTMLDivElement;
@@ -42,7 +44,7 @@ describe('FieldRow ↔ record `field-row` (M13/M34, 2.1.28)', () => {
     const a: Same<FieldRowProps, RecordFieldRowProps> = true;
     const b: Same<Published.FieldRowProps, RecordFieldRowProps> = true;
     expect([a, b]).toEqual([true, true]);
-    const keys: Array<keyof FieldRowProps> = ['label', 'children', 'align'];
+    const keys: Array<keyof FieldRowProps> = ['label', 'children', 'align', 'layout'];
     expect(keys).not.toContain('value');
     expect(VERSIONED_UI_KIT_COMPONENTS).toContain('FieldRow');
   });
@@ -89,5 +91,53 @@ describe('FieldRow ↔ record `field-row` (M13/M34, 2.1.28)', () => {
     const centred = host.firstElementChild as HTMLElement;
     expect(centred.style.alignItems).toBe('center');
     expect((centred.children[0] as HTMLElement).style.paddingTop).not.toBe('2px');
+  });
+
+  it('[ac:ac-fieldrow-z-layout-stacked-stawia-etyk] layout="stacked" puts the label on its own line above the value, with no 140 px label column and the value from the left edge at full width', () => {
+    mount({ label: 'Prompt', children: createElement('span', { 'data-testid': 'v' }, 'long value'), layout: 'stacked' });
+    const row = host.firstElementChild as HTMLElement;
+    expect(row.children).toHaveLength(2);
+    const [field, value] = [...row.children] as HTMLElement[];
+    // Label first, value after it, one above the other (a column, not a row).
+    expect(field!.textContent).toBe('Prompt');
+    expect(value!.querySelector('[data-testid="v"]')?.textContent).toBe('long value');
+    expect(row.className).toContain('flex-col');
+    // No fixed label column; the value takes the full width.
+    expect(field!.style.width).toBe('');
+    expect(value!.style.width).toBe('100%');
+    expect(row.style.width).toBe('100%');
+  });
+
+  it('[entity:field-row] layout="stacked" ignores align, and the default layout stays inline', () => {
+    mount({ label: 'Prompt', children: 'v', layout: 'stacked', align: 'start' });
+    const stacked = host.firstElementChild as HTMLElement;
+    expect(stacked.style.alignItems).toBe('');
+    expect((stacked.children[0] as HTMLElement).style.paddingTop).toBe('');
+    mount({ label: 'Status', children: 'draft' });
+    const inline = host.firstElementChild as HTMLElement;
+    expect((inline.children[0] as HTMLElement).style.width).toBe('140px');
+    expect(inline.className).not.toContain('flex-col');
+  });
+
+  it('[ac:ac-fieldrow-z-layout-stacked-stawia-etyk] FieldGrid does not split a stacked row into columns and spans it across its full width', () => {
+    act(() =>
+      root.render(
+        createElement(
+          FieldGrid,
+          null,
+          createElement(FieldRow, { key: 'a', label: 'Status', children: 'draft' }),
+          createElement(FieldRow, { key: 'b', label: 'Prompt', children: 'long value', layout: 'stacked' }),
+        ),
+      ),
+    );
+    const grid = host.firstElementChild as HTMLElement;
+    expect(grid.style.alignItems).toBe('stretch');
+    const stacked = grid.children[1] as HTMLElement;
+    expect(stacked.dataset.layout).toBe('stacked');
+    expect(stacked.style.gridColumn).toBe('1 / -1');
+    expect(stacked.style.width).toBe('100%');
+    // Still one label + one value, label above value.
+    expect(stacked.children).toHaveLength(2);
+    expect((stacked.children[0] as HTMLElement).textContent).toBe('Prompt');
   });
 });

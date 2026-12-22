@@ -228,6 +228,29 @@ describe('M70 node explorer (2.1.149)', () => {
     expect(field('result').compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('[ac:ac-etykieta-pola-w-eksploratorze-wezla-s] a field label in the node explorer stands above its value (stacked FieldRow), also in `unknown fields`', async () => {
+    await render();
+    await select('build');
+    const assertStacked = (el: HTMLElement, key: string) => {
+      const row = el.querySelector<HTMLElement>('[data-layout="stacked"]')!;
+      expect(row).not.toBeNull();
+      expect(row.className).toContain('flex-col');
+      expect(row.children).toHaveLength(2);
+      const label = row.children[0] as HTMLElement;
+      const value = row.children[1] as HTMLElement;
+      expect(label.textContent).toBe(key);
+      expect(label.compareDocumentPosition(value) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // No 140 px label column and no `align: start` padding of the inline row.
+      expect(label.style.width).toBe('');
+      expect(label.style.paddingTop).toBe('');
+      expect(value.style.width).toBe('100%');
+    };
+    for (const key of ['contextType', 'args', 'planMode', 'prompt', 'result']) assertStacked(field(key), key);
+    expect(field('contextType').querySelector('[data-layout="stacked"] > :last-child')!.textContent).toContain('builder');
+    const group = panel().querySelector('[data-explorer-unknown-fields]')!;
+    assertStacked(group.querySelector<HTMLElement>('[data-explorer-field="colour"]')!, 'colour');
+  });
+
   it('[ac:ac-eksplorator-wezla-typu-spoza-rejestru] a node whose type is outside the registry shows its raw JSON', async () => {
     await render();
     await select('odd');

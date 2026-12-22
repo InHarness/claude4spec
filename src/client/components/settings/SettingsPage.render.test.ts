@@ -114,8 +114,13 @@ describe('SettingsPage — composition without a plugin settings channel (2.1.21
     for (const anchor of workspaceCards) expect(anchors, anchor).not.toContain(anchor);
     expect(host.querySelector('#appearance')).toBeNull();
     expect(host.querySelector('#plugin-pool')).toBeNull();
-    // Nothing on the page reads the base pool diagnostics of the workspace card.
-    expect(fetched.some((url) => url.includes('_meta/plugins'))).toBe(false);
+    // 2.2.26 (M13 `4ckqwi8t`): the project page's `#plugins` card reads the PROJECT's
+    // `GET /api/projects/:id/_meta/plugins` (through the project prefix), never the
+    // process-level base diagnostics of the workspace card: no plain `fetch` of it
+    // outside a project document, and every pool read the page makes goes through `apiFetch`.
+    const { API_BASE } = await import('../../lib/api-core.js');
+    for (const url of fetched.filter((u) => u.includes('_meta/plugins'))) expect(url).toBe(`${API_BASE}/_meta/plugins`);
+    expect(anchors).toContain('plugins');
   });
 
   it('[section:7f76eszm] the card registry is the declared cards plus About and Index status — nothing is generated for plugins, and the page never asks for plugin settings', async () => {
@@ -160,21 +165,27 @@ describe('SettingsPage — the active registry of the project type (2.1.77, M01 
     expect(spec).toContain('directories');
   });
 
-  it('[ac:ac-strona-ustawien-projektu-nie-renderuj] the project settings page does not render a card whose required capability the project lacks — `#entities` (requires `entities`) in a `skill` project', async () => {
-    // The card declares the requirement (M13 `4ckqwi8t`), and so do both its elements.
-    const entitiesCard = staticSettingsContributions().flatMap((c) => c.cards ?? []).find((c) => c.anchor === 'entities');
-    expect(entitiesCard?.requires).toEqual(['entities']);
-    const elements = staticSettingsContributions().flatMap((c) => c.elements ?? []).filter((e) => e.card === 'entities');
-    expect(elements.map((e) => e.id).sort()).toEqual(['entity-types', 'sidebar-menu']);
+  it('[ac:ac-strona-ustawien-projektu-nie-renderuj] the project settings page does not render a card whose required capability the project lacks — `#sidebar-menu` (requires `entities`) in a `skill` project, while `#plugins` stays', async () => {
+    // The card declares the requirement (M13 `4ckqwi8t`, `j03nl2kr`), and so
+    // does its element; the former `#entities` card is gone.
+    const cards = staticSettingsContributions().flatMap((c) => c.cards ?? []);
+    expect(cards.find((c) => c.anchor === 'entities')).toBeUndefined();
+    const sidebarMenuCard = cards.find((c) => c.anchor === 'sidebar-menu');
+    expect(sidebarMenuCard?.requires).toEqual(['entities']);
+    const elements = staticSettingsContributions().flatMap((c) => c.elements ?? []).filter((e) => e.card === 'sidebar-menu');
+    expect(elements.map((e) => e.id).sort()).toEqual(['sidebar-menu']);
     for (const e of elements) expect(e.requires, e.id).toEqual(['entities']);
 
     const skill = await render({ ...CONFIG, projectType: 'skill', capabilities: ['skill-exposure'] } as ConfigResponse);
-    expect(skill).not.toContain('entities');
-    expect(host.querySelector('#entities')).toBeNull();
+    expect(skill).not.toContain('sidebar-menu');
+    expect(host.querySelector('#sidebar-menu')).toBeNull();
+    // Without the `entities` subject `#plugins` (the plugin blacklist key) stays.
+    expect(skill).toContain('plugins');
     // A project with the capability renders it.
     act(() => root.unmount());
     root = createRoot(host);
     const spec = await render({ ...CONFIG, projectType: 'spec', capabilities: ['briefs', 'entities', 'multi-root'] } as ConfigResponse);
-    expect(spec).toContain('entities');
+    expect(spec).toContain('sidebar-menu');
+    expect(spec).not.toContain('entities');
   });
 });

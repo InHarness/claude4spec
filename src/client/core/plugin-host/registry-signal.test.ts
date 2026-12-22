@@ -64,7 +64,10 @@ describe('clientPluginHost.onRegistryChanged', () => {
     const seen = vi.fn();
     const off = clientPluginHost.onRegistryChanged(seen);
     try {
-      clientPluginHost.applyActivation({ active: ['signal-probe-a'] } as never);
+      clientPluginHost.applyActivation({
+        plugins: { active: [], disabled: [], filtered: [], unknown: [] },
+        types: { active: ['signal-probe-a'], inactive: [] },
+      });
       clientPluginHost.applyActivation(null);
       expect(seen).toHaveBeenCalledTimes(2);
     } finally {

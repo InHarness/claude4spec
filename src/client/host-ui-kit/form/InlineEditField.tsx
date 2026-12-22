@@ -74,6 +74,7 @@ function InlineEditFieldImpl({ value, onCommit, placeholder, mono }: InlineEditF
           }
         }}
         placeholder={placeholder}
+        data-c4s-text-field=""
         className={`w-full text-[13.5px] bg-transparent outline-none px-2 py-1 rounded ${fontClass}`}
         style={{ color: 'var(--c-ink)', border: '1px solid var(--c-hair)' }}
       />

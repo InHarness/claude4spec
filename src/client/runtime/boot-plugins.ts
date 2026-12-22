@@ -176,6 +176,23 @@ async function registerProjectPluginCommands(): Promise<void> {
 }
 
 /**
+ * 2.2.26 (M13 `m13plset`, M33 `m33l8cmd`) — re-register this project's slash
+ * commands from `/_meta/plugin-commands`, nothing else.
+ *
+ * The answer to `project:disposed { reason: 'activation-changed' }`: the server
+ * rebuilt the context because the set of active plugins changed, and every open
+ * tab of the project — not only the one that saved — must drop the trigger of a
+ * plugin that became inactive (and gain one that became active) without a page
+ * reload. Activation and ELEMENTS tabs stay as M50 `6z6uzzhv` describes; only
+ * the declarative commands, which need no frontend import, follow at once.
+ * A document without a project asks nothing.
+ */
+export async function refreshProjectPluginCommands(): Promise<void> {
+  if (!PROJECT_ID) return;
+  await registerProjectPluginCommands();
+}
+
+/**
  * Whether the first plugin boot is still in flight.
  *
  * The boot deliberately does not block first paint, which leaves a window where
@@ -284,8 +301,8 @@ export async function reloadFrontendPlugins(
  * 2.1.16 (M50 `8h2a734u`) — re-read the project's plugin activation in THIS tab,
  * without a page reload and without a server restart.
  *
- * Called after a save on Settings → Entities (the `entity-types` element's
- * `afterSave`) — a project route, so always in a project document. It re-seeds the host's activation from `GET /api/_meta/entities`,
+ * Called in a project document (it formerly ran after a save of the
+ * `entity-types` element, which left with the `entities` config key). It re-seeds the host's activation from `GET /api/_meta/entities`,
  * refetches the frontend manifest and imports what is new. (A Trust plugins
  * answer does not use it: it swaps the overlay layer — commands, settings,
  * shadowing — so the server's `project:disposed` reloads the page instead.) No cache-bust: an entry this tab already imported resolves to the
@@ -304,6 +321,16 @@ export async function reloadFrontendPlugins(
  */
 export async function refreshPluginActivation(router: AppRouter | null = activeRouter): Promise<void> {
   clientPluginHost.applyActivation(await metaApi.entities());
+  // 2.2.26 (M13 `m13plset`): the plugin is the unit of activation, so its
+  // slash-commands follow it. The server rebuilt the context with the new
+  // activation; `/_meta/plugin-commands` now lists the commands of the plugins
+  // active in it, and the replace in `registerPluginCommands` drops the trigger
+  // of a plugin that became inactive — in this tab, without a page reload.
+  // Unlike `reloadFrontendPlugins`, the commands are refreshed BEFORE the
+  // manifest on purpose: they are declarative and need no frontend import, and
+  // a failed manifest refetch below must not leave the inactive plugin's
+  // trigger in the slash menu.
+  if (PROJECT_ID) await registerProjectPluginCommands();
   if (!router) return;
   activeRouter = router;
   let manifest: FrontendManifestResponse;

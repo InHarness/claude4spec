@@ -426,3 +426,33 @@ describe('no SANDBOX_REQUIRED composer message (2.1.167)', () => {
     toastSpy.mockRestore();
   });
 });
+
+/** M53 `03dshmgx` „Wysłanie”: the composer learns whether the server accepted the message. */
+describe('sendMessage reports whether the server accepted the message', () => {
+  it('[ac:ac-wyslanie-pierwszej-wiadomosci-w-stani] resolves true once the server accepted the turn (`connected`), while the turn goes on', async () => {
+    const turn = sse();
+    routes[CHAT_ENDPOINTS.chat] = () => stream(turn);
+    await mount(baseOpts());
+    let result: boolean | undefined;
+    await act(async () => {
+      void hook.sendMessage('hello').then((ok) => (result = ok));
+      await flush();
+    });
+    expect(result).toBeUndefined();
+    await emit(turn, 'connected', { requestId: 'r1', threadId: 't-new' });
+    expect(result).toBe(true);
+  });
+
+  it('[ac:ac-gdy-wyslanie-wiadomosci-sie-nie-powie] resolves false when the server refuses the message', async () => {
+    const toastSpy = vi.spyOn(toast, 'error');
+    routes[CHAT_ENDPOINTS.chat] = () => json({ error: { code: 'VALIDATION', message: 'refused' } }, 400);
+    await mount(baseOpts());
+    let result: boolean | undefined;
+    await act(async () => {
+      result = await hook.sendMessage('hello');
+      await flush();
+    });
+    expect(result).toBe(false);
+    toastSpy.mockRestore();
+  });
+});

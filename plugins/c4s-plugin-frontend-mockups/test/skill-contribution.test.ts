@@ -382,7 +382,7 @@ describe('the body carries what belongs to saving, not to research', () => {
   });
 
   it('names `ask` as the only context without a write path, and no longer `brief`', () => {
-    // Host API 2.3.0 has no `brief` context type (M33 `rr72s1tg`); pkg `p7vdcifn`
+    // The Host API `2.3.0` set has no `brief` context type (M33 `rr72s1tg`); pkg `p7vdcifn`
     // leaves `ask` (plan mode) as the one case where the skill only describes.
     expect(body).toMatch(/One context reaches this skill without a write path/);
     expect(body).toMatch(/\*\*`ask`\*\*, pinned to plan mode/);

@@ -134,6 +134,8 @@ describe('M44 — chat_thread.context_type edge cases (m44-edge)', () => {
     const before = buildSystemPrompt(PROMPT_BASE);
     const after = buildSystemPrompt({ ...PROMPT_BASE, contextType: thread.contextType });
     expect(after).toBe(before);
-    expect(after).toContain('<claude4spec_identity>');
+    // The default composition's blocks: `<project>` and the discovery rule.
+    expect(after).toMatch(/^<project name="[^"]*" cwd="[^"]*" type="[^"]*">$/m);
+    expect(after).toContain('<discovery_and_impact');
   });
 });

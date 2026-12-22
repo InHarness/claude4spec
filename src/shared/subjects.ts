@@ -10,7 +10,11 @@
  *
  * The registry itself (owners, scope, root, artifact, `inEveryType`, `requires`
  * and the start validation `SUBJECT_REGISTRY_INVALID`) lives on the server, in
- * `server/project-types/capabilities.ts`.
+ * `server/project-types/capabilities.ts`. 2.2.26 (M77 `v7127atc`): a subject's
+ * `requires` (`wymaga`) is written in the requirement grammar — items joined by
+ * `+` into groups, groups joined by `|`; every item of every group is a
+ * declared subject or switch and the graph with an edge to every item has no
+ * cycle, or the start stops with `SUBJECT_REGISTRY_INVALID`.
  */
 
 export const PAGES_SUBJECT = 'pages' as const;

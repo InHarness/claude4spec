@@ -1,9 +1,5 @@
-import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { metaApi } from '../../lib/api.js';
-import { refreshPluginActivation } from '../../runtime/boot-plugins.js';
-import { clientPluginHost } from './host.js';
 import { PluginPoolElement } from './PluginPoolElement.js';
+import { PLUGINS_KEY, PluginsElement } from './PluginsElement.js';
 import { ELEMENTS_MENU_KEY, SIDEBAR_MENU_HELP, SidebarMenuElement } from './SidebarMenuElement.js';
 import { EFFECT, type SettingsContribution } from '../../components/settings/registry.js';
 
@@ -11,8 +7,10 @@ import { EFFECT, type SettingsContribution } from '../../components/settings/reg
  * 0.2.113 — what the plugin host declares on the settings pages. Two separate
  * things, kept apart on purpose:
  *
- *  - axis A — which entity types are ACTIVE in this project (`entities`), edited
- *    on the Entities card of the project settings page;
+ *  - axis A — which plugins are disabled in this project (the plugin host's
+ *    blacklist key, `DISABLED_PLUGINS_KEY`); 2.2.26 (M13 `4ckqwi8t`): the
+ *    `#plugins` card edits it as the inverse of a multiselect over the
+ *    project's effective pool, and writes nothing else;
  *  - axis B — what the pool CONTAINS; 2.1.58: the Plugin pool card shows the
  *    workspace's base, read-only, on the workspace settings page (M33 `df0ri1ao`).
  *
@@ -22,17 +20,29 @@ import { EFFECT, type SettingsContribution } from '../../components/settings/reg
 export const PLUGIN_HOST_SETTINGS: SettingsContribution = {
   cards: [
     {
-      anchor: 'entities',
-      title: 'Entities',
+      // 2.2.26 (M13 `4ckqwi8t`, `m26esec`): axis A — the plugins of the project's
+      // effective pool `base ∪ overlay` and their activation. No requirement:
+      // every project type has plugins.
+      anchor: 'plugins',
+      title: 'Plugins',
       description:
-        "Which entity types are active in this project. This edits activation only — the workspace settings page shows the workspace's plugin pool.",
-      // The spec gives this card no group; it orders with the Project cards.
+        "The plugins of this project's pool. Untick a plugin to disable it in this project; the pool itself is the workspace's plugin list and the project's own plugins directory.",
+      group: 'Plugins',
+      weight: 5,
+      owner: 'entity-framework',
+      scope: 'project',
+    },
+    {
+      // 2.2.26 (M13 `4ckqwi8t`, `lbqrd6xh`): the ELEMENTS layout editor has its
+      // own card; the former `#entities` card is gone. Requires the subject
+      // `entities` (M13 `j03nl2kr`): without it the card and `elementsMenu`
+      // disappear, while `#plugins` and the plugin blacklist key stay.
+      anchor: 'sidebar-menu',
+      title: 'Sidebar menu',
       group: 'Project',
       weight: 50,
       owner: 'entity-framework',
       scope: 'project',
-      // 2.1.77 (M13 `4ckqwi8t`): `Wymaga możliwości` = `entities` — the card with
-      // both its elements is gone in a project without the capability.
       requires: ['entities'],
     },
     {
@@ -51,40 +61,29 @@ export const PLUGIN_HOST_SETTINGS: SettingsContribution = {
   ],
   elements: [
     {
-      id: 'entity-types',
-      card: 'entities',
+      // 2.2.26 (M13 `4ckqwi8t`): the multiselect whose stored value is the
+      // inverse of the selection; saved by the card's [Save], the blacklist key only.
+      id: 'plugins',
+      card: 'plugins',
       weight: 10,
-      kind: 'multiselect',
+      kind: 'custom',
       owner: 'entity-framework',
-      requires: ['entities'],
-      configKey: ['entities'],
-      label: 'Entity types',
-      // No key in the file = every type active.
-      allWhenAbsent: true,
+      keys: [PLUGINS_KEY],
+      label: 'Plugins',
       effectMessage: EFFECT.rebuild,
-      useOptions: useEntityTypeOptions,
-      /**
-       * Activation decides routes as well as the sidebar: re-apply it live and
-       * rebuild the plugin routes, or a re-activated type would get its tab back
-       * while its route stays absent until a reload. 2.1.16 (M50 `8h2a734u`):
-       * the ELEMENTS tabs follow in this tab, with no page reload and no server
-       * restart — `[]` leaves the "No entity types configured." message.
-       */
-      afterSave: async ({ router, queryClient }) => {
-        try {
-          await refreshPluginActivation(router);
-          await queryClient.invalidateQueries();
-        } catch {
-          window.location.reload();
-        }
+      component: PluginsElement,
+      // The client host follows the new activation in this tab, without a reload.
+      afterSave: async () => {
+        const { refreshPluginActivation } = await import('../../runtime/boot-plugins.js');
+        await refreshPluginActivation();
       },
     },
     {
-      // 2.1.50 (M13 `4ckqwi8t`, `lbqrd6xh`): the ELEMENTS layout editor, saved
-      // with the card's shared [Save]. The sidebar follows the save at once —
-      // `usePatchConfig` replaces the page's layout seed.
+      // 2.2.26 (M13 `4ckqwi8t`, `lbqrd6xh`): the ELEMENTS layout editor, saved
+      // with the `#sidebar-menu` card's shared [Save]. The sidebar follows the
+      // save at once — `usePatchConfig` replaces the page's layout seed.
       id: 'sidebar-menu',
-      card: 'entities',
+      card: 'sidebar-menu',
       weight: 20,
       kind: 'custom',
       owner: 'entity-framework',
@@ -105,17 +104,3 @@ export const PLUGIN_HOST_SETTINGS: SettingsContribution = {
     },
   ],
 };
-
-/** The effective pool (`active ∪ inactive` from `GET /api/meta/entities`), by type. */
-function useEntityTypeOptions() {
-  const { data } = useQuery({ queryKey: ['meta-entities'], queryFn: () => metaApi.entities() });
-  return useMemo(() => {
-    if (!data) return undefined;
-    return [...data.active, ...data.inactive]
-      .sort((a, b) => a.localeCompare(b))
-      .map((type) => {
-        const m = clientPluginHost.getAvailable(type);
-        return { value: type, label: `${m?.labelPlural ?? m?.label ?? type}${m ? '' : ' (overlay)'}` };
-      });
-  }, [data]);
-}

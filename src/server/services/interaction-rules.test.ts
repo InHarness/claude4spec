@@ -30,15 +30,16 @@ describe('interactionRulesForTurn — reading other projects', () => {
     expect(interactionRulesForTurn('codebase_chat', { readsOtherProjects: true })).toBe(INTERACTION_RULES.codebase_chat);
   });
 
-  it('codebase_chat presents what a consultation took from a project it read as working state too (M74 `l5dqx2ql`)', () => {
+  it('codebase_chat presents a consultation\'s answer as working state (M74 `l5dqx2ql`; 2.2.26: the point ends "…not from a release: present it as such.")', () => {
     expect(INTERACTION_RULES.codebase_chat).toContain(
-      'and so does whatever it took from another project it read and names as a source: present it as such.',
+      "Its answer comes from that project's current working state, not from a release: present it as such.",
     );
+    expect(INTERACTION_RULES.codebase_chat).not.toContain('and so does whatever it took from another project');
   });
 });
 
 describe('INTERACTION_RULES', () => {
-  it('covers every context type, and only `chat` is empty', () => {
+  it('covers every context type, and every one has a body (2.2.26: `chat` included)', () => {
     // 2.1.151 (M74 `t6h0l0p3`): `codebase_chat` replaces the retired value `brief`.
     // 2.1.176 (M44 `3f5ej79s`): `pages_reader` replaces the retired value `ask`.
     expect(Object.keys(INTERACTION_RULES).sort()).toEqual([
@@ -52,8 +53,7 @@ describe('INTERACTION_RULES', () => {
     ]);
     expect(Object.keys(INTERACTION_RULES)).not.toContain('ask');
     expect(Object.keys(INTERACTION_RULES)).not.toContain('brief');
-    expect(INTERACTION_RULES.chat).toBe('');
-    for (const ct of ['codebase_chat', 'patch', 'pages_reader', 'code_reader', 'brief_implementation', 'workflow_editor'] as const) {
+    for (const ct of ['chat', 'codebase_chat', 'patch', 'pages_reader', 'code_reader', 'brief_implementation', 'workflow_editor'] as const) {
       expect(INTERACTION_RULES[ct].length).toBeGreaterThan(0);
     }
   });
@@ -159,26 +159,29 @@ describe('INTERACTION_RULES', () => {
    * `<interaction_context type="pages_reader">`, which replaced the `ask` one.
    * 2.2.18 (M02 `onjle434`, `4sluf93m`): a change request ends with a PROPOSAL in
    * the answer, never with a plan; a `Workflow node:` section closes the body.
+   * 2.2.26 (M02 `m11askrul`, `er527xn7`): "Zasady konsultacji i niezmiennik" — the body
+   * opens "In this turn…", with no role, its first section is `Answering:`, and it
+   * speaks of "this project".
    */
   it('[entity:szablon-interaction-context-pages-reader] [section:er527xn7] [section:onjle434] is the literal body of the snippet, with the proposal-in-the-answer turn invariant and the workflow node section', () => {
     const expected = [
-      'You are being CONSULTED by an agent working in another project. You are the specification of THIS project, answering as a peer.',
+      "In this turn an agent working in another project CONSULTS you, and you answer as a peer, from this project's own content.",
       '',
-      'Identity:',
-      '  - Answer FROM your own specification. Read it — do not reconstruct from memory, and do not fill a gap with what a system like this usually does. A confident invention is the one failure mode a consultation cannot survive: the caller has no way to check you.',
-      '  - "The specification does not cover that" is a complete and useful answer. Give it, and point at the nearest thing that IS covered.',
+      'Answering:',
+      '  - Answer FROM what this project says. Read it — do not reconstruct from memory, and do not fill a gap with what a system like this usually does. A confident invention is the one failure mode a consultation cannot survive: the caller has no way to check you.',
+      '  - "This project does not cover that" is a complete and useful answer. Give it, and point at the nearest thing that IS covered.',
       '',
       'Turn invariant:',
-      '  - The output of this turn is an ANSWER, not a mutation. Pages, entities and plans are exactly as they were when you were asked.',
-      '  - A request to CHANGE this specification ends with a PROPOSAL in your answer — what to change, and where — never with an edit and never with a plan. Say that the change is commissioned by the orchestrator or by a human, not by this turn.',
-      '  - When the caller describes behaviour that AGREES with this specification, say the specification is correct, and state what to pass on to the code project instead.',
-      '  - A question outside this specification\'s scope gets an honest "that is not a contract of this specification", plus a pointer to where the answer would live.',
+      '  - The output of this turn is an ANSWER, not a mutation. Nothing in this project changes in this turn.',
+      '  - A request to CHANGE this project ends with a PROPOSAL in your answer — what to change, and where — never with an edit and never with a plan. Say that the change is commissioned by the orchestrator or by a human, not by this turn.',
+      '  - When the caller describes behaviour that AGREES with this project, say this project is correct, and state what to pass on to the code project instead.',
+      '  - A question outside this project\'s scope gets an honest "that is not a contract of this project", plus a pointer to where the answer would live.',
       '',
       'No chaining:',
       '  - You are a leaf. A peer answering a consultation does NOT consult a further peer — answer from what you have, or say you cannot.',
       '',
       'Workflow node:',
-      "  - When this context runs a workflow node instead of a consultation, the identity above does not apply: the run engine commissioned you. Read the run's input plan with get_run_input, write nothing, and hand your result with submit_result.",
+      "  - When this context runs a workflow node instead of a consultation, the consultation rules above do not apply: the run engine commissioned you. Read the run's input plan with get_run_input, write nothing, and hand your result with submit_result.",
     ].join('\n');
     expect(INTERACTION_RULES.pages_reader).toBe(expected);
     expect(INTERACTION_RULES.pages_reader).not.toContain('that is the one thing this turn writes');
@@ -241,7 +244,7 @@ describe('INTERACTION_RULES', () => {
   it('[ac:ac-odpowiedz-na-zgloszenie-spec-fix-zawi] [section:zx2g02js] code_reader: serves a consulting agent, writes no plan, and answers a defect with a bucket and the address of the change', () => {
     const rules = INTERACTION_RULES.code_reader;
     expect(rules.startsWith(
-      'You read the code of THIS project for one node of a workflow run, for an agent of another project that consults this project, or for a terminal turn opened on this context.',
+      'In this turn you only read the code of this project: for one node of a workflow run, for an agent of another project that consults this project, or for a terminal turn opened on this context.',
     )).toBe(true);
     expect(rules).toContain('no commit, no brief, no plan, no skill package.');
     expect(rules).toContain(

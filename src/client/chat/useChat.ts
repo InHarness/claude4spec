@@ -471,6 +471,12 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
   // Sygnal dla efektu load-thread, ze zmiana threadId NIE jest switchem watku
   // i nie wolno robic teardownu trwajacej tury.
   const createdByActiveStreamRef = useRef<string | null>(null);
+  /**
+   * M53 `03dshmgx` „Wysłanie”: settles the promise of the `sendMessage` in
+   * flight — `true` once the server accepted the turn (its `connected` frame),
+   * `false` when the request failed before that. Idempotent; null = none pending.
+   */
+  const sendAcceptRef = useRef<((accepted: boolean) => void) | null>(null);
   const isStreamingRef = useRef(false);
   /** C21: makes each synthetic warning block's toolUseId unique within a session. */
   const warningSeqRef = useRef(0);
@@ -880,6 +886,8 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
   );
   const onError = useCallback(
     (error: Error) => {
+      // A send not yet accepted by the server has failed.
+      sendAcceptRef.current?.(false);
       setIsParked(false);
       setTurnStartedAt(null);
       handleWireEvent({ type: 'error', error: error.message, code: 'NETWORK_ERROR' });
@@ -889,6 +897,8 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
   );
   const onConnected = useCallback(
     (_requestId: string, tid: string, frame: ConnectedFrame) => {
+      // M53 `03dshmgx`: the server accepted the message of the pending send.
+      sendAcceptRef.current?.(true);
       // Guard: ignoruj `connected` ze streamow ktorych watek juz nie jest aktywny
       // w UI (uzytkownik przelaczyl sie zanim doszedl event z poprzedniego streamu).
       if (currentThreadIdRef.current && tid !== currentThreadIdRef.current) return;
@@ -937,9 +947,9 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
       annotations: Annotation[] = [],
       currentPage?: string | null,
       currentPageRootId?: string | null,
-    ) => {
-      if (state.isStreaming) return;
-      if (!prompt.trim() && annotations.length === 0) return;
+    ): Promise<boolean> => {
+      if (state.isStreaming) return false;
+      if (!prompt.trim() && annotations.length === 0) return false;
 
       // Nowa tura przejmuje transport — `startStream` sam abortuje ewentualny join z F5.
       setIsResuming(false);
@@ -974,7 +984,29 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
         planMode?: boolean;
       };
 
-      await startStream(body);
+      // M53 `03dshmgx` „Wysłanie”: resolve as soon as the server accepts the
+      // turn (`connected`), or with `false` when the request fails before that —
+      // the composer keeps its text and draft until then. A send still pending
+      // from before is settled as not accepted.
+      sendAcceptRef.current?.(false);
+      let settled = false;
+      let resolveAccepted!: (accepted: boolean) => void;
+      const accepted = new Promise<boolean>((resolve) => {
+        resolveAccepted = resolve;
+      });
+      const settle = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (sendAcceptRef.current === settle) sendAcceptRef.current = null;
+        resolveAccepted(ok);
+      };
+      sendAcceptRef.current = settle;
+      // The stream runs for the whole turn; ending without `connected` = not accepted.
+      startStream(body).then(
+        () => settle(false),
+        () => settle(false),
+      );
+      return accepted;
     },
     [state.isStreaming, sendUserMessage, startStream, selectedModel, thinking, planMode],
   );

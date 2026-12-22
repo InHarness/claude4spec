@@ -171,7 +171,7 @@ plugin's own repo (e.g. `c4s-plugin-scaffold`), not something you normally
 run by hand.
 
 ```bash
-docker/setup-plugin-env.sh myplugin --entity-type=my-plugin:widget
+docker/setup-plugin-env.sh myplugin [--entity-type=my-plugin:widget]
 PLUGIN_ROOT=/absolute/path/to/my-plugin-package \
 PLUGIN_MOUNT_NAME=my-plugin \
 C4S_ENV=myplugin PORT_HOST=3002 \
@@ -267,15 +267,15 @@ production server's boot path entirely (it's a one-off CLI mutation of
 ### Caveats
 
 - The flow follows the workspace container: the plugin is mounted at
-  `/workspace/.claude4spec/plugins/...`, `setup-plugin-env.sh` patches
-  `seed/workspace/` and `runtime/<mode>/workspace/` and trusts `/workspace`.
+  `/workspace/.claude4spec/plugins/...`. `setup-plugin-env.sh` writes no
+  activation (it no longer touches any `config.json`) and only trusts
+  `/workspace`. A freshly mounted plugin is active unless the project names
+  its package in `disabledPlugins`. `--entity-type` is optional and only
+  reported in the script's closing message; it is still accepted so existing
+  callers keep working.
   A seed in the old layout (`seed/project/` with `.claude4spec/config.json`)
   is refused by the container with `LEGACY_PROJECT_MOUNT` — move its content
   to `seed/workspace/`.
-- `docker/setup-plugin-env.sh`'s `config.json` whitelist patch is a no-op on
-  a brand-new environment (no `entities` key = all plugin types already
-  active by default) — it only matters when reusing/seeding an environment
-  that already narrows `entities`.
 - Don't rely on hot-reload after rebuilding your plugin's `dist/` — Docker
   bind-mount file-watch propagation (especially Docker Desktop/macOS) isn't
   guaranteed to fire the host's file watcher. Recreate the container

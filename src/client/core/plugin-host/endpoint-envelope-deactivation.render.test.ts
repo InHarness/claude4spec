@@ -40,7 +40,7 @@ import { rootRoute } from '../../router.js';
 import { getEntityDef, listPickerEntityTypes } from '../../entities/registry.js';
 import { SingleElementRender } from '../../xml-markup/tags/references/SingleElement.js';
 import { ElementListRender } from '../../xml-markup/tags/references/ElementList.js';
-import type { PluginActivationState } from '../../../shared/plugin-host/types.js';
+import type { PluginPartition } from '../../../shared/plugin-host/types.js';
 import type { FrontendModule } from './types.js';
 
 /**
@@ -62,7 +62,7 @@ let ENDPOINT_EDIT_POPOVER_KIND: string;
 let ENDPOINT_PATH_PREFIX: string;
 let ENDPOINT_TYPE: string;
 /** What the server reports when `config.entities` does not list `endpoint`. */
-let ENDPOINT_OFF: PluginActivationState;
+let ENDPOINT_OFF: PluginPartition;
 let ENDPOINT_PATHS: string[];
 
 beforeAll(async () => {
@@ -73,7 +73,10 @@ beforeAll(async () => {
   ENDPOINT_EDIT_POPOVER_KIND = popover.ENDPOINT_EDIT_POPOVER_KIND;
   ENDPOINT_PATH_PREFIX = identity.ENDPOINT_PATH_PREFIX;
   ENDPOINT_TYPE = identity.ENDPOINT_TYPE;
-  ENDPOINT_OFF = { active: ['dto', 'ac'], inactive: [ENDPOINT_TYPE], unknown: [] };
+  ENDPOINT_OFF = {
+    plugins: { active: [], disabled: [], filtered: [], unknown: [] },
+    types: { active: ['dto', 'ac'], inactive: [ENDPOINT_TYPE] },
+  };
   ENDPOINT_PATHS = [ENDPOINT_PATH_PREFIX, `${ENDPOINT_PATH_PREFIX}/$slug`, `${ENDPOINT_PATH_PREFIX}/$slug/history`];
 });
 

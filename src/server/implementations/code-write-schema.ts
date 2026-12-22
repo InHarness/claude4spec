@@ -16,7 +16,7 @@ import { z } from 'zod';
  */
 
 /** The `rootId` parameter of the code write tools, as the records word it. */
-const rootIdParam = (description = 'Identifier of the code root, one of the ids in `codeRoots` of `<project>`.') =>
+const rootIdParam = (description = 'Identifier of the code root, one of the ids in `<project_roots>`.') =>
   z.string().describe(description);
 
 // --- write_code_file --------------------------------------------------------
@@ -89,7 +89,7 @@ export const SMART_REPLACE_ERROR_CODES = [
 // --- move_code_file ---------------------------------------------------------
 
 export const MOVE_CODE_FILE_INPUT_SCHEMA = {
-  rootId: rootIdParam('Identifier of the code root holding both paths, one of the ids in `codeRoots` of `<project>`.'),
+  rootId: rootIdParam('Identifier of the code root holding both paths, one of the ids in `<project_roots>`.'),
   from: z.string().describe("Current file path relative to the code root, or an absolute path inside the root's directory."),
   to: z.string().describe("New file path relative to the same code root, or an absolute path inside the root's directory."),
 };

@@ -31,6 +31,13 @@ export interface ChatInputEditorHandle {
 interface Props {
   onSubmit: () => void;
   onChange?: (hasContent: boolean) => void;
+  /**
+   * Called once per editor instance, as soon as the handle works (the Tiptap
+   * editor initialises after the first render, when the handle is a no-op).
+   * M53 `03dshmgx`: the overlay restores the draft here, so a composer that
+   * mounts later than the overlay still gets its text.
+   */
+  onReady?: () => void;
   disabled?: boolean;
   placeholder?: string;
   /** Max height in pixels before the composer starts scrolling. Default 240 (12 × 20px). */
@@ -44,7 +51,7 @@ interface Props {
  */
 export const ChatInputEditor = forwardRef<ChatInputEditorHandle, Props>(
   function ChatInputEditor(
-    { onSubmit, onChange, disabled, placeholder, maxHeight = 240 },
+    { onSubmit, onChange, onReady, disabled, placeholder, maxHeight = 240 },
     ref,
   ) {
     const qc = useQueryClient();
@@ -176,6 +183,13 @@ export const ChatInputEditor = forwardRef<ChatInputEditorHandle, Props>(
       }),
       [editor],
     );
+
+    // After `useImperativeHandle` (a layout effect), so the handle is live here.
+    const onReadyRef = useRef(onReady);
+    onReadyRef.current = onReady;
+    useEffect(() => {
+      if (editor && !editor.isDestroyed) onReadyRef.current?.();
+    }, [editor]);
 
     return (
       <div

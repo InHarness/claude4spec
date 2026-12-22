@@ -4,8 +4,8 @@
  * deletes nor exports them, and the context build's timestamp backfill leaves
  * them alone too. Reactivating the type indexes them.
  *
- * Deactivation is modelled the way the host sees it after `consolidate` with a
- * narrower `config.entities`: the type stays AVAILABLE (its table, its files)
+ * Deactivation is modelled the way the host sees it after `consolidate` with its
+ * plugin in `disabledPlugins`: the type stays AVAILABLE (its table, its files)
  * and drops out of `getEntity` / `listEntities`.
  */
 

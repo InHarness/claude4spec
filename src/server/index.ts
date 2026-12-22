@@ -308,7 +308,8 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   const projectTypes = hostProjectTypeRegistry();
   // 2.2.8 (M57 `rgkqgr2b`, brief §1.5): the context-type values' requirements
   // name only subjects and switches (the modules' and the settings fields' were
-  // checked with the type registry); a violation throws
+  // checked with the type registry); 2.2.26 (L19 `5r0h4h6i`): each parses in
+  // the requirement grammar (`+` groups joined by `|`). A violation throws
   // `PROJECT_TYPE_REGISTRY_INVALID` and the server does not start.
   assertRequirementDeclarations(hostCapabilityRegistry(), { contextTypeRows: CONTEXT_TYPE_ROWS });
   // 2.1.88 (M44 `8rnqx0vu`): then the context-type registry, against the capability

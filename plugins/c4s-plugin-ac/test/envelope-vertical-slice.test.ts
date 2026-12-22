@@ -245,7 +245,7 @@ describe('ac envelope — on a real host', () => {
   });
 });
 
-describe('ac envelope — deactivated through config.entities', () => {
+describe('ac envelope — deactivated through config.disabledPlugins', () => {
   let t: PluginTestApp;
 
   beforeEach(async () => {
@@ -253,7 +253,7 @@ describe('ac envelope — deactivated through config.entities', () => {
       beforeBuild: (cwd) => {
         const file = path.join(cwd, '.claude4spec', 'config.json');
         const config = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
-        fs.writeFileSync(file, JSON.stringify({ ...config, entities: ['endpoint', 'dto'] }, null, 2));
+        fs.writeFileSync(file, JSON.stringify({ ...config, disabledPlugins: [manifest.name] }, null, 2));
       },
     });
   });

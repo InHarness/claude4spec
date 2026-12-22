@@ -10,8 +10,6 @@ import type { CompositionEntry } from '../types.js';
  *
  * What it deliberately does not carry, and why (M74 `w0mos7e2`):
  *
- *   - `<claude4spec_identity>` — the role stands in the body of
- *     `<interaction_context type="codebase_chat">`;
  *   - `<discovery_and_impact>` — it describes the specification graph, which the
  *     project does not have;
  *   - `<agent_path_scope>` and `<agent_filesystem_access>` — the turn has no
@@ -23,15 +21,18 @@ import type { CompositionEntry } from '../types.js';
  * Blocks absent by their own emission conditions are not this recipe's decision.
  */
 export const CODEBASE_CHAT_COMPOSITION: readonly CompositionEntry[] = [
-  // 1. First, the same rule as in the default composition. It also carries the
-  //    agent's role, because this frame has no identity block.
+  // 1. First, the same rule as in the default composition (M48 `qmgir386`):
+  //    `<project>` — name, cwd and type around the type's role description — so
+  //    the agent knows who it is in this code project before the inventory names
+  //    the operations that read it.
+  { block: 'project' },
+  // 2. Second, the same rule as in the default composition: the mode narrows the
+  //    turn and declares no role.
   { block: 'interaction_context' },
-  // 2. With `codeRoots` (the code roots the code reads address), without the
-  //    `roots` attribute: the page spaces come in a scope block of their own
-  //    (position nine), so the attribute would be their second source.
-  { block: 'project', options: { roots: false } },
-  // 3. The same block as in the `code_reader` recipe, right behind the identity.
-  { block: 'project_type' },
+  // 3. 2.2.26 (M02 `gkdiydfw`): the code roots the code reads address, narrowed
+  //    to kind `sources` — the page spaces come in the brief-scope block
+  //    (position 9), so a `pages` root would be their second source.
+  { block: 'project_roots', options: { kind: 'sources' } },
   // 4. The base set and the servers of the row (2.2.18, M48 `jul8h83f`): the code
   //    reads and the release scope, delta and state of the declared specification
   //    projects, the brief operations, the peer consultation (`ask`) and the write

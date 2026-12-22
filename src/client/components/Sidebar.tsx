@@ -106,7 +106,10 @@ export function Sidebar({
   const hasPages = hasPagesCapability(useConfig().data?.capabilities);
   // 2.1.9 (M02): the page-tree slot is fed by `GET /api/sidebar-accordions` —
   // one accordion per element, in the route's order, whatever the root's kind.
-  const { data: accordions = [], isSuccess: accordionsLoaded } = useSidebarAccordions();
+  // 2.2.26 (M02 `66se825m`): with an empty array (or before it is read) the
+  // slot is absent entirely — no PAGES header, no `+`, no search, no message.
+  const { data: accordions = [] } = useSidebarAccordions();
+  const hasTreeSlot = accordions.length > 0;
   const pathname = stripBase(useRouterState({ select: (s) => s.location.pathname }));
   // /space/<rootId>/<path…>
   const spaceMatch = /^\/space\/([^/]+)\/(.*)$/.exec(pathname);
@@ -175,11 +178,13 @@ export function Sidebar({
       <ShortcutsSlot pathname={pathname} />
 
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-        {/* Without `pages` there is no Pages section: no label, no New page, no search. */}
-        {hasPages && <SectionHeader
+        {/* M02 `66se825m` / `rmykknrt`: the page-tree group header stands whenever
+            the slot does; its `+` (New page, always in the base root) and the
+            search exist only with the subject `pages`. */}
+        {hasTreeSlot && <SectionHeader
           label="Pages"
           right={
-            <button
+            hasPages ? <button
               ref={newPageRef}
               onClick={() => {
                 const rect = newPageRef.current?.getBoundingClientRect();
@@ -191,11 +196,11 @@ export function Sidebar({
               aria-label="New page"
             >
               <Plus size={12} />
-            </button>
+            </button> : undefined
           }
         />}
 
-        {hasPages && <div className="px-2 pt-1 pb-1">
+        {hasTreeSlot && hasPages && <div className="px-2 pt-1 pb-1">
           <div
             className="flex items-center gap-1.5 rounded-md px-2 py-1"
             style={{
@@ -224,8 +229,9 @@ export function Sidebar({
           </div>
         </div>}
 
-        <div
+        {hasTreeSlot && <div
           className={`${hasRoutePanel ? 'flex-initial max-h-[50%]' : 'flex-1'} min-h-0 overflow-auto nice-scroll px-1.5 pt-1 pb-2`}
+          data-page-tree-slot=""
         >
           {searching ? (
             <SearchResults
@@ -235,7 +241,7 @@ export function Sidebar({
               activePath={activeRootId === baseRootId ? activePagePath : null}
               onClose={() => setQuery('')}
             />
-          ) : accordions.length > 0 ? (
+          ) : (
             accordions.map((accordion, i) => (
               <TreeAccordion
                 key={`${accordion.rootId}\u0000${accordion.key}`}
@@ -247,15 +253,8 @@ export function Sidebar({
                 todoCountByPath={todoCountByPath}
               />
             ))
-          ) : !accordionsLoaded ? null : (
-            <div
-              className="text-[11.5px] px-3 py-2 italic"
-              style={{ color: 'var(--c-subtle)' }}
-            >
-              No page roots configured.
-            </div>
           )}
-        </div>
+        </div>}
 
         {hasEntities && (
           <SidebarElements
@@ -266,8 +265,9 @@ export function Sidebar({
           />
         )}
 
-        {/* 2.1.149 (M50 `8h2a734u`): `Panel trasy` — between ELEMENTS and OTHERS,
-            directly under the page-tree slot when there is no ELEMENTS section. */}
+        {/* 2.1.149 (M50 `8h2a734u`): `Panel trasy` — between ELEMENTS and OTHERS;
+            without ELEMENTS directly under the last present slot above it (page
+            trees, or `Skróty` when the tree slot is absent). */}
         <RoutePanel pathname={pathname} />
       </div>
 
@@ -293,18 +293,22 @@ export function Sidebar({
  * (non-blocking boot), and nothing else guarantees this component re-renders
  * then — until 0.2.110 an incidental root re-render on every router change hid
  * that the tabs never asked for one. The same signal carries activation: a save
- * on Settings → Entities re-applies it in this tab (`refreshPluginActivation`),
- * so the tabs follow without a reload or a server restart. A Trust plugins
+ * of the plugin blacklist on Settings → Plugins re-applies it in this tab
+ * (`refreshPluginActivation`), so the tabs follow without a reload or a server
+ * restart. A Trust plugins
  * answer rebuilds the context in-process too, but reloads the project's tabs
  * (the overlay layer changed, not only activation). Nothing else re-applies it
  * — a change made in another browser tab or by hand in `config.json` shows
  * after a page reload (M50 `8h2a734u`); the layout follows the same rule
  * (`useElementsMenuLayout`).
  *
- * 2.1.16: with no active type that has a tab (`config.entities = []`) the
- * section shows the host's "No entity types configured." message. A project
- * whose visible types are all hidden by the layout shows an empty section — the
- * types are configured. (2.1.20: `sidebarTab` carries only `icon`, `label` and
+ * 2.2.26 (M13 `5yr06jez`): a type is active when its PLUGIN is — the host reads
+ * the partition's `types.active`; a type of a disabled or filter-rejected plugin
+ * gets no ELEMENTS entry and no item in a group's menu, while its layout entry
+ * stays in the file. With no active type that has a tab (every type-contributing
+ * plugin inactive) the section shows the host's "No entity types configured."
+ * message. A project whose visible types are all hidden by the layout shows an
+ * empty section — the types are active. (2.1.20: `sidebarTab` carries only `icon`, `label` and
  * `order` — `emptyState` left the contract.)
  */
 export function SidebarElements({
@@ -321,14 +325,15 @@ export function SidebarElements({
   layoutPending?: boolean;
 }) {
   useRegistryVersion();
+  // The types of the active plugins (partition `types.active`).
   const active = clientPluginHost.listEntities();
-  const anyTab = active.some((m) => m.sidebarTab !== undefined);
+  const anyActiveTab = active.some((m) => m.sidebarTab !== undefined);
   const entries = layoutPending ? [] : composeElementsSlot(active, elementsMenu);
   return (
     <>
       <SectionHeader label="Elements" />
       <div className="px-1.5 pb-3 space-y-0.5" data-elements-list="">
-        {!anyTab ? (
+        {!anyActiveTab ? (
           <div
             className="text-[11.5px] px-3 py-2 italic"
             style={{ color: 'var(--c-subtle)' }}

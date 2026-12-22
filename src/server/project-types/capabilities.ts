@@ -23,9 +23,25 @@
  * subjects, plus every subject with `inEveryType: yes`, plus the type's
  * switches ({@link CapabilityRegistry.modelOf}). It is fixed for the life of
  * the project context.
+ *
+ * 2.2.26 (L19 `5r0h4h6i`, M57 `rgkqgr2b`): every requirement — a subject's
+ * and a switch's `Wymaga`, a module's, a settings field's and a context-type
+ * value's — is written in ONE grammar: items joined by `+` into groups, groups
+ * joined by `|` ({@link normalizeRequirement}). The array form of older
+ * declarations is one group. The requirement graph has an edge to every item
+ * of every group, so a cycle running through one alternative only is refused.
  */
 
 import { KIND_DECLARATIONS, type RootKind } from '../../shared/root-kinds.js';
+import {
+  RequirementParseError,
+  formatRequirement,
+  normalizeRequirement,
+  requirementItems,
+  satisfies,
+  type Requirement,
+  type RequirementSpec,
+} from '../../shared/project-types.js';
 import {
   BRIEFS_SUBJECT,
   COMMANDS_SUBJECT,
@@ -95,8 +111,11 @@ export interface SubjectDeclaration {
   artifact: boolean;
   /** Every project type has the subject, and no type lists it. Always `true` for `workspace` / `host`. */
   inEveryType: boolean;
-  /** Subjects or switches the subject makes no sense without; forbidden with `inEveryType`. */
-  requires: readonly string[];
+  /**
+   * Subjects or switches the subject makes no sense without, in the
+   * requirement grammar (an array = one group); forbidden with `inEveryType`.
+   */
+  requires: RequirementSpec;
   /**
    * 2.2.8 (M77 `v11xnvt3`, level 3) — the switches (or subjects) a TARGET
    * project must have for another project to read this subject from outside
@@ -114,7 +133,7 @@ const subject = (
   root: RootKind | null,
   artifact: boolean,
   inEveryType: boolean,
-  requires: readonly string[] = [],
+  requires: RequirementSpec = [],
   externalReadRequires?: readonly string[],
 ): SubjectDeclaration => ({
   id,
@@ -248,7 +267,14 @@ export function buildSubjectRegistry(
     if ((d.scope === 'workspace' || d.scope === 'host') && !d.inEveryType) {
       fail(`a ${d.scope} subject must have inEveryType: yes`);
     }
-    if (d.inEveryType && d.requires.length > 0) fail('a subject in every type has no requirements');
+    let requirement: Requirement = [];
+    try {
+      requirement = normalizeRequirement(d.requires);
+    } catch (err) {
+      if (!(err instanceof RequirementParseError)) throw err;
+      fail(err.message);
+    }
+    if (d.inEveryType && requirement.length > 0) fail('a subject in every type has no requirements');
     byId.set(d.id, d);
   }
   // A root kind pointing at a subject points at the subject whose root it is.
@@ -261,7 +287,7 @@ export function buildSubjectRegistry(
     }
   }
   for (const d of byId.values()) {
-    for (const r of d.requires) {
+    for (const r of requirementItems(d.requires)) {
       const required = byId.get(r);
       if (!required && !switchNames.has(r)) {
         throw new SubjectRegistryError(d.id, `requires "${r}", which is neither a declared subject nor a switch`);
@@ -278,7 +304,7 @@ export function buildSubjectRegistry(
   }
   assertAcyclic(
     [...byId.keys()],
-    (id) => (byId.get(id)?.requires ?? []).filter((r) => byId.has(r)),
+    (id) => requirementItems(byId.get(id)?.requires).filter((r) => byId.has(r)),
     (id, cycle) => new SubjectRegistryError(id, `subject requirements form a cycle: ${cycle}`),
   );
   return new SubjectRegistry(byId);
@@ -292,8 +318,12 @@ export interface SwitchDeclaration {
   name: string;
   /** The module that wrote the row — the only module that says what disappears without it. */
   owner: string;
-  /** `Wymaga` — subjects or switches this one makes no sense without; `[]` for `—`. */
-  requires: readonly string[];
+  /**
+   * `Wymaga` — the requirement this one makes no sense without, in the
+   * requirement grammar (`pages | sources`; an array = one group); `[]` or
+   * `—` for none.
+   */
+  requires: RequirementSpec;
 }
 
 /** M01 `9t587fj1` — more than one root of a subject whose root has the source „konfiguracja”. */
@@ -313,10 +343,13 @@ export const HOST_SWITCH_DECLARATIONS: readonly SwitchDeclaration[] = [
 
 // ── the Capability Model registry ──────────────────────────────────────────────
 
-/** A subject or a switch, as the type registry and the requirement readers see it. */
+/**
+ * A subject or a switch, as the type registry and the requirement readers see
+ * it; `requires` is the parsed requirement (groups; `[]` = none).
+ */
 export type CapabilityItem =
-  | { kind: 'subject'; name: string; owner: string; requires: readonly string[]; inEveryType: boolean }
-  | { kind: 'switch'; name: string; owner: string; requires: readonly string[]; inEveryType: false };
+  | { kind: 'subject'; name: string; owner: string; requires: Requirement; inEveryType: boolean }
+  | { kind: 'switch'; name: string; owner: string; requires: Requirement; inEveryType: false };
 
 /**
  * The validated vocabulary of the Capability Model: the subject registry and
@@ -347,9 +380,11 @@ export class CapabilityRegistry {
   /** A declared subject or switch. */
   get(name: string): CapabilityItem | undefined {
     const s = this.subjects.get(name);
-    if (s) return { kind: 'subject', name: s.id, owner: s.owner, requires: s.requires, inEveryType: s.inEveryType };
+    if (s) {
+      return { kind: 'subject', name: s.id, owner: s.owner, requires: normalizeRequirement(s.requires), inEveryType: s.inEveryType };
+    }
     const w = this.switchByName.get(name);
-    if (w) return { kind: 'switch', name: w.name, owner: w.owner, requires: w.requires, inEveryType: false };
+    if (w) return { kind: 'switch', name: w.name, owner: w.owner, requires: normalizeRequirement(w.requires), inEveryType: false };
     return undefined;
   }
 
@@ -369,11 +404,12 @@ export class CapabilityRegistry {
   /**
    * The project-type check (M57 `rgkqgr2b`, `91ci7cqx`): a type names only
    * declared subjects and switches, never a subject in every type, and its set
-   * is closed under requirements (a subject in every type is always present).
+   * (with the subjects in every type) meets the requirement of each of its
+   * subjects and switches — some group in full (2.2.26).
    * Throws {@link ProjectTypeRegistryError} naming the type entry.
    */
   assertTypeCapabilities(typeSlug: string, items: readonly string[]): void {
-    const set = new Set(items);
+    const set = this.modelOf(items);
     for (const c of items) {
       const item = this.get(c);
       if (!item) {
@@ -382,10 +418,8 @@ export class CapabilityRegistry {
       if (item.inEveryType) {
         throw new ProjectTypeRegistryError(typeSlug, `names subject "${c}", which every type has — a type never lists it`);
       }
-      for (const r of item.requires) {
-        if (!set.has(r) && !(this.subjects.get(r)?.inEveryType ?? false)) {
-          throw new ProjectTypeRegistryError(typeSlug, `"${c}" requires "${r}", which the type's set does not contain`);
-        }
+      if (!satisfies(set, item.requires)) {
+        throw new ProjectTypeRegistryError(typeSlug, unmetRequirementMessage(`"${c}" requires`, item.requires, set));
       }
     }
   }
@@ -393,11 +427,13 @@ export class CapabilityRegistry {
   /**
    * A requirement (of a module, a settings field or a context-type value)
    * names only subjects and switches — never a cell, an access entry or a
-   * subject in every type (M57 `rgkqgr2b`). Throws
-   * {@link ProjectTypeRegistryError} naming `declaration`.
+   * subject in every type (M57 `rgkqgr2b`). 2.2.26: it first parses in the
+   * requirement grammar, and every item of every group is checked. Throws
+   * {@link ProjectTypeRegistryError} naming `declaration`; returns the groups.
    */
-  assertRequirement(declaration: string, requires: readonly string[]): void {
-    for (const r of requires) {
+  assertRequirement(declaration: string, requires: RequirementSpec | undefined): Requirement {
+    const requirement = parseOrRefuse(declaration, requires);
+    for (const r of requirementItems(requirement)) {
       // A cell (`subject:action`, wildcards included) is never a requirement item.
       if (r.includes(':')) {
         throw new ProjectTypeRegistryError(declaration, `requires "${r}", a cell — a requirement names only subjects and switches`);
@@ -410,6 +446,7 @@ export class CapabilityRegistry {
         throw new ProjectTypeRegistryError(declaration, `requires "${r}", a subject in every type — never a requirement`);
       }
     }
+    return requirement;
   }
 
   /**
@@ -448,7 +485,7 @@ export function buildCapabilityRegistry(
     byName.set(d.name, d);
   }
   for (const d of byName.values()) {
-    for (const r of d.requires) {
+    for (const r of requirementItems(parseOrRefuse(d.name, d.requires))) {
       const s = subjects.get(r);
       if (!s && !byName.has(r)) {
         throw new ProjectTypeRegistryError(d.name, `requires "${r}", which is neither a declared subject nor a switch`);
@@ -461,20 +498,50 @@ export function buildCapabilityRegistry(
   // Subjects may require switches too: the subject registry knew only the
   // static switch names, so every switch a subject requires must exist here.
   for (const s of subjects.list()) {
-    for (const r of [...s.requires, ...(s.externalReadRequires ?? [])]) {
+    for (const r of [...requirementItems(parseOrRefuse(s.id, s.requires)), ...(s.externalReadRequires ?? [])]) {
       if (!subjects.has(r) && !byName.has(r)) {
         throw new ProjectTypeRegistryError(s.id, `requires "${r}", which is neither a declared subject nor a switch`);
       }
     }
   }
-  // Acyclicity of the whole requirement graph of subjects and switches.
-  const requiresOf = (name: string): readonly string[] => subjects.get(name)?.requires ?? byName.get(name)?.requires ?? [];
+  // Acyclicity of the whole requirement graph of subjects and switches, with
+  // an edge to every item of every group (L19 `5r0h4h6i`): a cycle through one
+  // alternative is enough to refuse.
+  const requiresOf = (name: string): readonly string[] =>
+    requirementItems(subjects.get(name)?.requires ?? byName.get(name)?.requires);
   assertAcyclic(
     [...subjects.ids(), ...byName.keys()],
     requiresOf,
     (name, cycle) => new ProjectTypeRegistryError(name, `requirements form a cycle: ${cycle}`),
   );
   return new CapabilityRegistry(subjects, byName);
+}
+
+/**
+ * Parses `requires` of `declaration` in the requirement grammar; a requirement
+ * that does not parse throws {@link ProjectTypeRegistryError} naming it.
+ */
+function parseOrRefuse(declaration: string, requires: RequirementSpec | undefined): Requirement {
+  try {
+    return normalizeRequirement(requires);
+  } catch (err) {
+    if (err instanceof RequirementParseError) throw new ProjectTypeRegistryError(declaration, err.message);
+    throw err;
+  }
+}
+
+/**
+ * The refusal text of a requirement a set does not meet: for one group, the
+ * first missing item (`requires "x", which the type's set does not contain`);
+ * for alternatives, the whole requirement in the grammar.
+ */
+export function unmetRequirementMessage(subject: string, requires: RequirementSpec | undefined, set: ReadonlySet<string>): string {
+  const groups = normalizeRequirement(requires);
+  if (groups.length === 1) {
+    const missing = groups[0]!.find((c) => !set.has(c));
+    return `${subject} "${missing}", which the type's set does not contain`;
+  }
+  return `${subject} "${formatRequirement(groups)}", which the type's set does not meet`;
 }
 
 /** Depth-first with a grey/black colouring; the first back edge names the declaration that closes the cycle. */
@@ -532,5 +599,18 @@ export function capabilityModelOf(items: readonly string[]): ProjectCapabilities
   return hostCapabilityRegistry().modelOf(items);
 }
 
-/** `true` when every name of `requires` is in the project's model — the shared active-row rule. */
-export { satisfies } from '../../shared/project-types.js';
+/**
+ * `satisfies` — `true` when the project's model contains some group of the
+ * requirement in full (the shared active-row rule); `fitsWithin` — every set
+ * meeting the second requirement meets the first; the grammar's parser.
+ */
+export {
+  fitsWithin,
+  normalizeRequirement,
+  parseRequirement,
+  requirementAnd,
+  requirementItems,
+  satisfies,
+  type Requirement,
+  type RequirementSpec,
+} from '../../shared/project-types.js';

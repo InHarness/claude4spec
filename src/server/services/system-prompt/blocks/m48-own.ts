@@ -1,72 +1,24 @@
 import { PLAN_MODE_DENY_GROUPS } from '@inharness-ai/agent-adapters';
 import { buildClaudeCodeToolPolicy } from '@inharness-ai/agent-adapters/claude-code';
-import type { Root } from '../../../../shared/types.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
 import { DEFAULT_PROJECT_TYPE } from '../../../config.js';
 import { registerCoreOperations } from '../../../operations/core-operations.js';
 import { resolveHostToolRecord } from '../../../operations/host-tool-record.js';
 import { isPinMountedServer } from '../../pin-mounted-servers.js';
-import { attrs, selfClose } from '../glue.js';
+import { attrs } from '../glue.js';
+import { projectTypePromptBody } from './m57-project-types.js';
 import type { McpInventoryEntry, PromptBlock } from '../types.js';
 
 /*
  * M48 — the blocks no module contributes: the composer's own. They talk about
- * the prompt itself, the agent's identity and the posture it works in, and the
- * writing conventions no single module owns.
+ * the prompt itself, the project frame and the posture the agent works in, and
+ * the writing conventions no single module owns.
  *
  * `<claude4spec_plan_mode>` reads each mounted host tool's catalog record for
  * the `plan-mode-delegation` citation, and on an unseeded catalog no tool has
  * a record — so the catalog is seeded here too. Idempotent.
  */
 registerCoreOperations();
-
-/**
- * 0.1.96 multiroot: serialize the `roots="…"` attr on `<project>`. Format is a
- * `;`-separated list of `id=dir` pairs: the built-in `pages` root first, then
- * every user root in `roots[]` order. Example: `pages=pages;adr=docs/adr`.
- *
- * The `id=dir` shape is the point of the attribute and the reason it survives
- * unabbreviated: this is the ONLY place in the prompt that binds a root
- * IDENTIFIER — the token every page tool takes as `rootId` — to a directory.
- * `<agent_path_scope>` names the same directories and no identifiers, which
- * makes it useless for constructing a call.
- *
- * 0.2.50 — `briefs=` and `patches=` are gone. They were listed "for the agent's
- * spatial map" while being neither roots nor reachable: `rootId: "briefs"`
- * answers ROOT_NOT_FOUND ("active roots: […]"), and `<agent_path_scope>` names
- * both directories as ALWAYS DISALLOWED. An attribute called `roots` carrying
- * two entries that are not roots, cannot be passed anywhere, and are forbidden
- * to touch is worse than an attribute that omits them: it invites exactly one
- * kind of call, and that call fails.
- */
-function buildRootsAttr(roots: Root[]): string {
-  // 2.1.169 (M48 `2frdq6hw`): only roots of kind `pages` — a root of another
-  // kind is never named here; the code roots have their own attribute.
-  roots = roots.filter((r) => r.kind === undefined || r.kind === 'pages');
-  const parts: string[] = [];
-  // 0.2.101: the base root leads the list because it is the base root (the
-  // `builtin` flag), not because it is spelled `pages`. It is announced under
-  // its own identifier — that is the address the agent must actually pass.
-  const baseRoot = roots.find((r) => r.builtin);
-  if (baseRoot) parts.push(`${baseRoot.id}=${baseRoot.dir}`);
-  for (const r of roots) {
-    if (r.builtin) continue;
-    parts.push(`${r.id}=${r.dir}`);
-  }
-  return parts.join(';');
-}
-
-/**
- * 2.1.169 (M48 `y4du1cvp`): the `codeRoots="…"` attr on `<project>` — the same
- * `;`-separated `id=dir` list, of the roots of kind `sources` only, in
- * configuration order. The code operations address a file by `(rootId, path)`,
- * and this is the only place in the prompt that binds a code root's identifier
- * to its directory. Empty when the project has no code root, and an empty
- * attribute is not written at all.
- */
-function buildCodeRootsAttr(codeRoots: readonly Pick<Root, 'id' | 'dir'>[] | undefined): string {
-  return (codeRoots ?? []).map((r) => `${r.id}=${r.dir}`).join(';');
-}
 
 function buildEntityEmbedTypeUnion(pluginHost: ProjectPluginHost): string {
   // Used inside the entity_embeds section, e.g. "endpoint|dto|database-table".
@@ -90,23 +42,15 @@ function buildEntityEmbedTypeUnion(pluginHost: ProjectPluginHost): string {
  * They are separate builders now, assigned to layers by the default composition
  * (`compositions/default.ts`), so that a block sits next to what it talks about
  * and the order is a value you can read rather than a history you have to
- * reconstruct. `identity` keeps the four sentences that are actually identity.
+ * reconstruct.
+ *
+ * 2.2.26 (M48 `ctuh3exj`) — `<claude4spec_identity>` itself is gone, both of its
+ * variants. The agent's role is declared in one place only: the body of
+ * `<project>`, the current project type's prompt description (M57 `7ngvgv5z`),
+ * true in every interaction mode; `<interaction_context>` only narrows the turn.
+ * The project's roots left `<project>` too (`roots=`/`codeRoots=`): the
+ * separate `<project_roots>` block, contributed by M02, enumerates them.
  */
-/*
- * 2.1.77 (M48 `j9sxaiqy`, template `szablon-claude4spec-identity`): the body
- * reads the capability `entities` — without it the artefact is markdown pages
- * on disk, and no sentence about entities stands in the block.
- */
-function buildIdentity(projectName: string, entities: boolean): string {
-  if (!entities) {
-    return `<claude4spec_identity>
-You are a specification writing assistant for project "${projectName}". The user is editing a specification that consists of markdown pages on disk. What you can call is listed in the tooling block below, and what each tool does is in the tool's own description.
-</claude4spec_identity>`;
-  }
-  return `<claude4spec_identity>
-You are a specification writing assistant for project "${projectName}". The user is editing a specification that consists of markdown pages and structured entities. The pages are markdown on disk; the entities are structured records reached only through MCP tools. What you can call is listed in the tooling block below, and what each tool does is in the tool's own description.
-</claude4spec_identity>`;
-}
 
 /* ─────────────────────────── LAYER D — writing conventions ───────────────── */
 
@@ -446,26 +390,24 @@ function buildTooling(inventory: readonly McpInventoryEntry[], callableBuiltins:
         : `  <mcp name="${name}"/>`,
     );
   }
+  // 2.2.26 (M48 `kaasgyj8`, `szablon-tooling`): the block is an inventory of
+  // names, and it says so — what a tool does lives in its own description.
+  lines.push(`  What each tool does is in the tool's own description.`);
   lines.push(`</tooling>`);
   return lines.join('\n');
 }
 
 export const M48_PROMPT_BLOCKS: readonly PromptBlock[] = [
-  // 2.1.89 (M48 `j9sxaiqy`): not emitted without the capability `pages`; with it,
-  // the body reads `entities`.
-  {
-    name: 'claude4spec_identity',
-    render: (c) => (c.pages === false ? null : buildIdentity(c.projectName, c.entities !== false)),
-  },
   {
     name: 'project',
     /**
-     * Option `roots: false` — the `code_reader` and `codebase_chat`
-     * compositions' `<project/>`, without the page-space attribute (M48
-     * `2frdq6hw`). `codeRoots` stands in every variant whenever the project has
-     * a code root (M48 `y4du1cvp`).
+     * 2.2.26 (M48 `ctuh3exj`, `k34em9f5`, template `szablon-project`): one
+     * variant in every composition — the frame with `name`, `cwd` and `type`
+     * and nothing else, around the type's prompt description (M57
+     * `7ngvgv5z`, `szablon-project-tresc-typu`), inserted verbatim. No
+     * self-closing variant, no roots, no option.
      */
-    render: (c, options) => {
+    render: (c) => {
       /**
        * 0.2.50 — `<project>` carries IDENTITY, not statistics: every counter is
        * gone, `pages` and `sections` included.
@@ -488,17 +430,16 @@ export const M48_PROMPT_BLOCKS: readonly PromptBlock[] = [
        * implied was fresh — and it cost a `listTree()` walk plus a
        * `sections.count()` on the way to every turn's prompt.
        */
-      const projectAttrs: Record<string, string | number> = {
-        name: c.projectName,
-        cwd: c.cwd,
-        // 2.1.77 (M48 `7yqp77g8`): the project-type slug, verbatim, in both
-        // variants (the brief composition's too). Only the slug — the type's
-        // prompt description is `<project_type>`'s body, never this block's.
-        type: c.projectType ?? DEFAULT_PROJECT_TYPE,
-        ...(options?.roots === false ? {} : { roots: buildRootsAttr(c.roots) }),
-        codeRoots: buildCodeRootsAttr(c.codeRoots),
-      };
-      return selfClose('project', attrs(projectAttrs));
+      // 2.1.77 (M48 `7yqp77g8`): the project-type slug, verbatim, in every
+      // composition — a discriminator readable without the prose of the body.
+      const projectType = c.projectType ?? DEFAULT_PROJECT_TYPE;
+      // M57 `7ngvgv5z`: a type the registry does not know is never activated,
+      // so no live thread reaches the `null` branch — and no fallback text is
+      // invented for it.
+      const body = projectTypePromptBody(projectType);
+      if (body === null) return null;
+      const projectAttrs = attrs({ name: c.projectName, cwd: c.cwd, type: projectType });
+      return `<project ${projectAttrs}>\n${body}\n</project>`;
     },
   },
   { name: 'tooling', render: (c) => buildTooling(c.mcpInventory, c.callableBuiltins) },

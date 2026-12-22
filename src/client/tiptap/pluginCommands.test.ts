@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeAll } from 'vitest';
 import type { Editor } from '@tiptap/core';
 import { registerPluginCommands } from './pluginCommands.js';
-import { getRegisteredSlashCommandsForContext } from './registry.js';
+import { ALL_EDITOR_CONTEXTS, getRegisteredSlashCommandsForContext } from './registry.js';
 
 // Plugin commands are offered on pages (the derived `page` spec admits every
 // registered command id); the static contexts whitelist by id.
@@ -43,16 +43,19 @@ describe('M33 — plugin command routing', () => {
     warn.mockRestore();
   });
 
-  it('re-registering a shrunken list drops the departed plugin\'s command (replace, not merge)', () => {
+  it('[ac:ac-slash-commandy-pluginu-nieaktywnego-w] re-registering a shrunken list drops the departed plugin\'s command (replace, not merge) from every editor context', () => {
     // 0.2.29 — the editor extension registry is a push cache, not a pull-read
     // consumer: `registerEditorExtension` upserts and never removes. So when the
     // host unregisters a plugin, every server-side consumer notices, but a
     // departed package's trigger would sit in the slash menu until a full page
     // reload. `registerPluginCommands` therefore replaces the whole
     // `plugin-cmd:` namespace rather than merging into it.
+    // 2.2.26 (M13 `m13plset`) — the same replace drops the trigger of a plugin
+    // that became inactive in the project (the refetch after an activation
+    // refresh is pinned in `runtime/boot-plugins.plugin-commands.test.ts`).
     registerPluginCommands([
       { name: 'stays', trigger: 'stays', label: 'Stays', popoverKind: 'stays' },
-      { name: 'departs', trigger: 'departs', label: 'Departs', popoverKind: 'departs' },
+      { name: 'departs', trigger: 'departs', label: 'Departs', popoverKind: 'departs', availableIn: [...ALL_EDITOR_CONTEXTS] },
     ]);
     expect(getRegisteredSlashCommands().map((c) => c.id)).toEqual(
       expect.arrayContaining(['stays', 'departs']),
@@ -66,6 +69,10 @@ describe('M33 — plugin command routing', () => {
     expect(ids).not.toContain('departs');
     // Exactly one entry — a replace must not leave a duplicate behind either.
     expect(ids.filter((id) => id === 'stays')).toHaveLength(1);
+    for (const context of ALL_EDITOR_CONTEXTS) {
+      const commands = getRegisteredSlashCommandsForContext(context);
+      expect(commands.some((c) => c.id === 'departs' || c.hint === '/departs'), context).toBe(false);
+    }
   });
 
   it('invokeSlash dispatches a generic popover event for a plugin command (no id switch)', async () => {

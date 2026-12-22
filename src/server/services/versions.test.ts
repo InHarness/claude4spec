@@ -11,6 +11,7 @@ import type { MountContext, PluginHost } from '../core/plugin-host/types.js';
 import type { EntityStore } from './entity-store.js';
 import type { TagsService } from './tags.js';
 import { registerFixtureEnvelope } from '../../../tests/helpers/fixture-envelope.js';
+import { SPEC_PROJECT_TYPE } from '../project-types/entries.js';
 
 describe('VersionService.restore', () => {
   let db: Database.Database;
@@ -141,7 +142,8 @@ describe('VersionService.captureEntitySnapshot — generic plugin types (M17)', 
     runMigrations(db);
     const registry = new PluginRegistryImpl();
     registerFixtureEnvelope(registry, fixtureModule(type, opts));
-    const host = registry.consolidate({ entities: [type] });
+    // The fixture envelope is the whole pool and no plugin is disabled: `type` is active.
+    const host = registry.consolidate({}, SPEC_PROJECT_TYPE);
     // 2.0.0: the fixture's table comes from its `data.schema`, generated here
     // exactly as ProjectContext generates it — before mount, not by it.
     applyProjection(db, host.listAvailable());

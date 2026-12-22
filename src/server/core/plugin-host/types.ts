@@ -12,11 +12,13 @@ import type { ZodRawShape } from 'zod';
 import type { McpServerFactory, McpToolDeclaration } from '../../../shared/plugin-host/mcp.js';
 import type {
   EntityModuleManifest,
-  PluginActivationState,
+  PluginPartition,
   SystemPromptContribution,
 } from '../../../shared/plugin-host/types.js';
+import type { ProjectTypeEntry } from '../../project-types/registry.js';
 import type { ChangedBy } from '../../../shared/entities.js';
 import type { ScopedPluginSkill } from './contribution-scope.js';
+import type { PluginLoadRecord } from './loader.js';
 import type { Root } from '../../../shared/types.js';
 import type {
   DescribeTypesInput,
@@ -41,6 +43,7 @@ import type {
   PluginSubagentContribution,
   PluginManifest,
   PluginSkillContribution,
+  WritingStyleContribution,
 } from '../../../shared/plugin-host/manifest.js';
 import type {
   EntityDiff,
@@ -460,9 +463,30 @@ export interface ProjectPluginOverlay {
   listLocal(): BackendModule[];
   /** Source path under `<cwd>/.claude4spec/plugins/` for the given type. */
   origin(type: string): string;
-  /** M33 — declarative editor commands from trusted project-local plugins. */
+  /**
+   * 2.2.26 (M13 `m13pool0`, `m13actv0`) — the project-local PLUGINS of this
+   * overlay: package name, the types each contributed and its contributions
+   * (what the type's activation filter reads). The unit of activation is the
+   * plugin, so the host needs names to apply `disabledPlugins` to the overlay.
+   * The overlay loader always provides it — one record per loaded trusted
+   * package, named by its manifest, also for a package with no entities.
+   * Optional only for hand-rolled test overlays: one without it is grouped by
+   * `origin(type)` — one plugin per source path, named by that path, with no
+   * contributions besides its types.
+   */
+  listPlugins?(): OverlayPluginRecord[];
+  /**
+   * M33 — declarative editor commands from trusted project-local plugins. The
+   * host attributes each entry to the `listPlugins()` record whose
+   * `contributes.commands` holds it (by identity) and hands it out only while
+   * that plugin is active (`ProjectPluginHost.listContributions('commands')`).
+   */
   listCommands(): PluginCommandContribution[];
-  /** M33/M05 — subagent contributions from trusted project-local plugins. */
+  /**
+   * M33/M05 — subagent contributions from trusted project-local plugins, after
+   * the loader's `contextTypes` admission. Attributed to their plugin like
+   * `listCommands()`; handed out by `listContributions('subagents')`.
+   */
   listSubagents(): PluginSubagentContribution[];
 }
 
@@ -482,6 +506,12 @@ export interface RegisteredPluginRecord {
   /** M33/M05 — raw subagent contributions; policy is applied at turn build. */
   subagents: PluginSubagentContribution[];
   /**
+   * 2.2.26 (M13 `m13actv0`, L20 `Filtr aktywacji pluginów`) — the manifest's
+   * `contributes`, what the project type's activation filter reads. Optional so
+   * a hand-rolled record in a test needs none; absent reads as `{}`.
+   */
+  contributes?: PluginManifest['contributes'];
+  /**
    * 0.2.29 — OPTIONAL teardown hook for the plugin's OWN resources (see
    * `PluginManifest.onUnregister`). `undefined` when the manifest declares none,
    * which is the normal case for a purely declarative package. The registry does
@@ -489,6 +519,16 @@ export interface RegisteredPluginRecord {
    * version's hook before `unregisterPlugin`.
    */
   onUnregister?: () => void;
+}
+
+/** 2.2.26 — one trusted project-local plugin of an overlay (see `ProjectPluginOverlay.listPlugins`). */
+export interface OverlayPluginRecord {
+  /** `manifest.name` of the package. */
+  name: string;
+  /** Entity types it contributed to the overlay. */
+  contributedTypes: string[];
+  /** Its `contributes` — the input of the project type's activation filter. */
+  contributes: PluginManifest['contributes'];
 }
 
 /** One overlay type that shadows a same-named base type (cross-layer collision). */
@@ -607,17 +647,101 @@ export interface PluginRegistry {
   listUnloadedSkills(): UnloadedSkillSlug[];
 
   /**
-   * Derive a per-project host. The effective pool is `base ∪ overlay`
-   * (base ∪ overlay); the `config.entities` whitelist is applied to that merged
-   * pool, not to the base alone. `config.entities === undefined` ⇒ all available
-   * active (v1 backward compat). `overlay === undefined` ⇒ effective pool =
-   * base (parity with the base-only case). No side effects.
+   * Derive a per-project host — a PURE factory (M13 `tvqcehf5`, `m13pool0`):
+   *
+   * 1. `effective_pool = base ∪ overlay` (plugins; the overlay shadows the base,
+   *    by type and by plugin name). `overlay === undefined` ⇒ pool = base.
+   * 2. `offer = effective_pool − config.disabledPlugins` (names matched after
+   *    shadowing; built-in envelopes are disableable too).
+   * 3. `active = filter(offer)` — the project type's plugin activation filter
+   *    (`pluginActivationFilterOf(projectType)`) fed with the values of its keys
+   *    read off `config`; a `null` filter passes every plugin.
+   *
+   * A type is active iff an active plugin contributed it; in a project type
+   * without the `entities` subject no type is active. No side effects.
+   *
+   * `diagnostics` (2.2.26, M13 `m13actv0`) — the pool diagnostics of this
+   * project (axis B: base and overlay package records). A `disabledPlugins`
+   * name outside the pool that names one of them carries its status in
+   * `partition().plugins.unknown`; absent, every such name is `unknown`.
    */
   consolidate(
-    config: { entities?: string[] } | null | undefined,
+    config: ConsolidateConfig,
+    projectType: ProjectTypeEntry,
     overlay?: ProjectPluginOverlay,
+    diagnostics?: PoolDiagnostics,
   ): ProjectPluginHost;
 }
+
+/**
+ * 2.2.26 (M13 `m13actv0`, M33 `854vqiup`) — the axis-B package records of one
+ * project's pool, as `GET /_meta/plugins` reports them: base (synthetic
+ * built-in + workspace/npm) and this project's overlay.
+ */
+export interface PoolDiagnostics {
+  readonly base?: readonly PluginLoadRecord[];
+  readonly overlay?: readonly PluginLoadRecord[];
+  /**
+   * Package directory id → the name its `package.json` declares, for the
+   * overlay records refused for want of trust (`untrustedOverlayDeclaredNames`).
+   * Before consent the manifest is never read, so a `disabledPlugins` name of
+   * an overlay plugin is matched against the package id or this name.
+   */
+  readonly overlayDeclaredNames?: Readonly<Record<string, string>>;
+}
+
+/**
+ * What `consolidate` reads off a project's config: `disabledPlugins` (M13
+ * `o4ju2d7m`) and the values of the keys the project type's activation filter
+ * reads. Structural, so the normalized config can be passed as is.
+ */
+export interface ConsolidateConfig {
+  /** Package names of the plugins the project disables; absent = `[]`. */
+  readonly disabledPlugins?: readonly string[];
+  /** Values of the activation filter's keys (e.g. `writingStyle` for Specification). */
+  readonly [filterKey: string]: unknown;
+}
+
+/** 2.2.26 (M13 `5brtfqmb`) — the `contributes.*` slots a host hands out per plugin. */
+export type ContributionSlot = 'entities' | 'skills' | 'writingStyles' | 'subagents' | 'commands' | 'frontend';
+
+/**
+ * 2.2.26 (M13 `m13plset`) — the plugin's entry in the project's frontend
+ * manifest: one per plugin, whether or not the plugin ships a frontend entry.
+ * The manifest announces a frontend source only when its plugin is named here.
+ */
+export interface FrontendContribution {
+  /** `manifest.name` of the plugin. */
+  name: string;
+  /** The pool layer the plugin came from. */
+  layer: 'base' | 'overlay';
+}
+
+/** 2.2.26 — what one slot of `listContributions` carries per contribution. */
+export interface ContributionBySlot {
+  /** The type's module as the effective pool holds it (an overlay module shadows the base one). */
+  entities: BackendModule;
+  /** `contributes.skills` entries as the manifest declares them. */
+  skills: PluginSkillContribution;
+  /** `contributes.writingStyles` entries as the manifest declares them. */
+  writingStyles: WritingStyleContribution;
+  /** Raw subagent contributions after the loader's `contextTypes` admission; policy is `subagentsFor`'s. */
+  subagents: PluginSubagentContribution;
+  /** Declarative editor slash-commands. */
+  commands: PluginCommandContribution;
+  /** The plugin's frontend-manifest entry. */
+  frontend: FrontendContribution;
+}
+
+export type Contribution<S extends ContributionSlot> = ContributionBySlot[S];
+
+/** One contribution with the name of the plugin that brought it. */
+export interface PluginContribution<S extends ContributionSlot> {
+  plugin: string;
+  contribution: Contribution<S>;
+}
+
+export type { PluginPartition, PluginUnknownStatus } from '../../../shared/plugin-host/types.js';
 
 /** Plugin self-registration hook — exported by each entities/*\/plugin.ts. */
 export type PluginOnRegister = (registry: PluginRegistry) => void;
@@ -626,31 +750,26 @@ export interface ProjectPluginHost {
   /** All registered modules, regardless of activation (delegates to the registry). */
   listAvailable(): BackendModule[];
 
-  /** Active modules only (filtered by the consolidated whitelist). */
+  /** Active modules only — the types of the plugins active in this project. */
   listEntities(): BackendModule[];
 
   /**
-   * M33 — declarative editor slash-commands of ALL loaded + trusted plugins in
-   * the effective pool (base ∪ trusted overlay). Deliberately does NOT filter
-   * by `config.entities` (contrast with `listEntities()`): editor commands are
-   * not entities, so a plugin whose every type is deactivated keeps its
-   * commands. This is axis B (pool + trust), not axis A (entity whitelist).
-   * Routed into the editor via `registerEditorExtension`.
-   */
-  listCommands(): PluginCommandContribution[];
-
-  /**
-   * M33/M05 — raw subagent contributions of ALL loaded + trusted plugins, base
-   * pool then project-local overlay, in discovery order. Same two-axis
-   * rationale as `listCommands()`: pool + trust, NOT `config.entities` — an
-   * entity-less plugin may contribute nothing but a subagent.
+   * 2.2.26 (M13 `5brtfqmb`, `m13plset`) — the contributions of one
+   * `contributes.*` slot, each with the name of its plugin. The plugin is the
+   * unit of activation: by default (`from: 'active'`) only plugins active in
+   * this project contribute — a disabled or filter-rejected plugin contributes
+   * nothing in any slot, commands and subagents included. `from: 'offer'` reads
+   * the offer (pool − `disabledPlugins`, before the type filter): the source of
+   * the options of a key the type filter reads.
    *
-   * Deliberately UNVALIDATED and unsanitized: policy (reserved names, dedupe,
-   * model/maxTurns/skill-slug checks, the prompt frame, the tool sanitizer)
-   * belongs to `services/plugin-subagents.ts`, applied per turn by
-   * `subagentsFor()`. Order is the dedupe key — first by discovery wins.
+   * Order is the effective pool's: base plugins first, then the project-local
+   * overlay, in discovery order. Subagents are concatenated, not deduped by
+   * their `name` — first-by-discovery wins downstream (`subagentsFor()`), so the
+   * base must lead. Contributions are read by pull: a plugin unregistered from
+   * the pool contributes nothing from the next call on. `entities` is empty in
+   * a project type without the `entities` subject.
    */
-  listSubagents(): PluginSubagentContribution[];
+  listContributions<S extends ContributionSlot>(slot: S, from?: 'active' | 'offer'): PluginContribution<S>[];
 
   /** Lookup by type — returns null for inactive or unknown. */
   getEntity(type: string): BackendModule | null;
@@ -667,10 +786,11 @@ export interface ProjectPluginHost {
    */
   packageVersionOf?(type: string): string | null;
 
+  /** True iff a plugin active in this project contributed `type` (and the project has `entities`). */
   isActive(type: string): boolean;
 
-  /** Activation snapshot — input for GET /_meta/entities. (Rename of `state()`.) */
-  partition(): PluginActivationState;
+  /** Partition of plugins and types — input for GET /_meta/entities. */
+  partition(): PluginPartition;
 
   /**
    * M33: overlay types that shadow a same-named base type. Empty when

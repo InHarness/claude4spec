@@ -46,6 +46,30 @@ function gadgetManifest(mount?: (ctx: Record<string, unknown>) => void): PluginM
   };
 }
 
+/** A plugin contributing a writing style (and an entity type) — the Specification's filter reads it. */
+function styledManifest(name = '@acme/c4s-plugin-house-style', slug = 'acme-house'): PluginManifest {
+  return {
+    name,
+    version: '1.0.0',
+    hostApiVersion: '^2.0.0',
+    contributes: {
+      entities: [
+        {
+          type: `${slug}-note`,
+          data: { schema: { title: { type: 'string', required: true, maxLength: 200 } } },
+          slugPattern: [{ op: 'slugify', field: 'title' }],
+          payloadVersion: 1,
+          label: 'Note',
+          labelPlural: 'Notes',
+          pathPrefix: `/${slug}-notes`,
+          systemPrompt: { roleNoun: 'note', mcpToolsLine: 'note-tools: ...' },
+        },
+      ],
+      writingStyles: [{ slug, title: 'House', description: 'house style', language: 'en', content: '# House' }],
+    },
+  };
+}
+
 describe('createPluginTestApp (internal test setup) — a real host in process', () => {
   const opened: PluginTestApp[] = [];
   afterEach(async () => {
@@ -60,14 +84,14 @@ describe('createPluginTestApp (internal test setup) — a real host in process',
   it('[ac:ac-typ-encji-z-manifestu-przekazanego-do] a type from a passed manifest is active in the temporary project with no configuration', async () => {
     const t = await open([gadgetManifest()]);
 
-    // No configuration: the temporary project's config.json carries no
-    // `entities` whitelist, and nothing else was written to activate the type.
+    // No configuration: the temporary project's config.json disables no plugin,
+    // and nothing was written to activate the type.
     const config = JSON.parse(fs.readFileSync(path.join(t.cwd, '.claude4spec', 'config.json'), 'utf8'));
-    expect(config).not.toHaveProperty('entities');
+    expect(config.disabledPlugins ?? []).toEqual([]);
 
     // Active on the host facade…
     expect(t.host.isActive('gadget')).toBe(true);
-    expect(t.host.partition().active).toContain('gadget');
+    expect(t.host.partition().types.active).toContain('gadget');
     // …next to the built-in envelopes' types (here `diagram`, from the prebuilt
     // envelope), which keep their default activation.
     expect(t.host.isActive('diagram')).toBe(true);
@@ -78,8 +102,31 @@ describe('createPluginTestApp (internal test setup) — a real host in process',
     expect(created.body.data.slug).toBe('first-gadget');
     const partition = await request(t.app).get(`${t.baseUrl}/_meta/entities`);
     expect(partition.status).toBe(200);
-    expect(partition.body.active).toContain('gadget');
-    expect(partition.body.inactive).not.toContain('gadget');
+    expect(partition.body.types.active).toContain('gadget');
+    expect(partition.body.types.inactive).not.toContain('gadget');
+  }, 60_000);
+
+  it('[ac:ac-typ-encji-z-manifestu-przekazanego-do] a passed manifest contributing a writing style is active in a Specification harness project, next to one without a style', async () => {
+    const t = await open([styledManifest(), gadgetManifest()]);
+
+    // No plugin disabled; the Specification's filter is fed with a style the
+    // passed manifest contributes.
+    const config = JSON.parse(fs.readFileSync(path.join(t.cwd, '.claude4spec', 'config.json'), 'utf8'));
+    expect(config.projectType ?? 'spec').toBe('spec');
+    expect(config.disabledPlugins ?? []).toEqual([]);
+    expect(config.writingStyle).toBe('acme-house');
+
+    const { plugins, types } = t.host.partition();
+    expect(plugins.active).toEqual(expect.arrayContaining(['@acme/c4s-plugin-house-style', '@acme/c4s-plugin-gadgets']));
+    expect(plugins.filtered.map((f) => f.name)).not.toContain('@acme/c4s-plugin-house-style');
+    expect(types.active).toEqual(expect.arrayContaining(['acme-house-note', 'gadget']));
+    expect(t.host.isActive('acme-house-note')).toBe(true);
+  }, 60_000);
+
+  it('refuses passed manifests whose writing styles a Specification project cannot select together', async () => {
+    await expect(
+      createPluginTestApp([styledManifest('@acme/c4s-plugin-a', 'style-a'), styledManifest('@acme/c4s-plugin-b', 'style-b')]),
+    ).rejects.toThrow(/share no style/);
   }, 60_000);
 
   it('hands back the HTTP app, entity CRUD, host facade, working directory, db handle, captured broadcasts and cleanup', async () => {

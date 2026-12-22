@@ -134,6 +134,25 @@ describe('M33 m33l5man — the manifest of the own project', () => {
     warn.mockRestore();
   });
 
+  it('[ac:ac-manifest-frontendu-projektu-nie-oglas] a plugin inactive in the project is absent from its manifest, so the client never imports its entry', async () => {
+    (window as Win).__C4S_PROJECT__ = { id: 'app-spec' };
+    const kept = { name: '@acme/kept', version: '1.0.0', entry: '/api/plugins/@acme%2Fkept/frontend.js' };
+    // The server announces only the active plugin: `@acme/off` (disabled) and `@acme/style`
+    // (rejected by the type filter, no entity types) are not in the manifest.
+    manifestAnswer = () => json(200, manifestOf([kept]));
+    const { boot, imports } = await loadModules();
+
+    await boot.bootFrontendPlugins(router);
+    await boot.frontendPluginsBooted;
+
+    expect(imports).toEqual([kept.entry]);
+    expect([...boot.importedPluginEntries().keys()]).toEqual(['@acme/kept']);
+    for (const name of ['@acme/off', '@acme/style']) {
+      expect(imports.some((e) => e.includes(encodeURIComponent(name)))).toBe(false);
+      expect(boot.importedPluginEntries().has(name)).toBe(false);
+    }
+  });
+
   it('[ac:ac-blad-manifestu-host-bez-pluginow] when the frontend manifest request fails, the client renders the host without plugin frontends', async () => {
     (window as Win).__C4S_PROJECT__ = { id: 'app-spec' };
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

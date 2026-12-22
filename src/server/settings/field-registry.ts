@@ -16,8 +16,8 @@ import type { CellMode } from '../../shared/project-types.js';
  *   Key | Type | Default | Validation | Effect class | Resume lock | API writable
  *
  * and everything the settings module does with a field is derived from that row:
- * the PATCH whitelist (`apiWritable`), the rebuild trigger (`effect ===
- * 'context-rebuild'`), and the resume-config snapshot (`resumeLock`).
+ * the PATCH whitelist (`apiWritable`), the rebuild trigger (`'context-rebuild'`
+ * among the row's effect classes), and the resume-config snapshot (`resumeLock`).
  *
  * Two declarants of one key is a REGISTRATION error, thrown at build time — the
  * whole point is that nobody has to guess which module answers for a field.
@@ -121,7 +121,14 @@ export interface FieldDeclaration {
    * marks `UI:` lives only in the browser and never appears here.
    */
   validate?: FieldRule;
-  effect: EffectClass;
+  /**
+   * 2.2.26 (L17 `ata1r5sz`, M26 `kkrparjf`): one class, or several when the value
+   * has several uses acting at different times (M15 `writingStyle`:
+   * `context-rebuild` — the project's active plugin set; `new-thread` — the style
+   * in a thread's prompt). The server reacts to EVERY listed class; read it
+   * through {@link effectClasses} / {@link hasEffect}, never by comparing.
+   */
+  effect: EffectClass | readonly EffectClass[];
   /**
    * `true` puts the field into the resume-config snapshot: resuming a thread founded
    * under another value of it is refused with `409 RESUME_CONFIG_LOCKED`. A save of
@@ -263,8 +270,18 @@ export class FieldRegistry {
 
   /** Keys whose save invalidates the `ProjectContext`. */
   contextRebuildKeys(): string[] {
-    return this.list().filter((d) => d.effect === 'context-rebuild').map((d) => d.key);
+    return this.list().filter((d) => hasEffect(d, 'context-rebuild')).map((d) => d.key);
   }
+}
+
+/** The row's effect classes as a list (a single class normalised to one element). */
+export function effectClasses(d: Pick<FieldDeclaration, 'effect'>): readonly EffectClass[] {
+  return typeof d.effect === 'string' ? [d.effect] : d.effect;
+}
+
+/** `true` when `cls` is among the row's effect classes. */
+export function hasEffect(d: Pick<FieldDeclaration, 'effect'>, cls: EffectClass): boolean {
+  return effectClasses(d).includes(cls);
 }
 
 // ── helpers shared by the PATCH handler and the declarants ──────────────────────

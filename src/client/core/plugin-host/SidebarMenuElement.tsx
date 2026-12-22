@@ -29,18 +29,16 @@ import {
 } from './sidebar-menu-editor.js';
 
 export const ELEMENTS_MENU_KEY: ConfigKeyPath = ['elementsMenu'];
-const ENTITIES_KEY: ConfigKeyPath = ['entities'];
 
 /** The helper text of the element (M13 `4ckqwi8t`, verbatim). */
 export const SIDEBAR_MENU_HELP =
   'Arrange entity types and groups in any order, or hide a type from the sidebar. Hidden types stay active. Types you have not placed appear at the end.';
 
 /**
- * How one slug shows in the editor: an option (ticked in the Entity types draft
- * and declaring a `sidebarTab`) with its tab's label and icon; an active type
- * unticked in the draft — greyed, with its label, staying in place; or an
- * inactive / unknown / tab-less slug — greyed, shown by its slug, kept on save
- * and removable.
+ * How one slug shows in the editor: an option (an active type declaring a
+ * `sidebarTab`) with its tab's label and icon; or an inactive (its plugin
+ * disabled in the project, or outside the pool) / unknown / tab-less slug — greyed,
+ * shown by its slug, kept on save and removable.
  */
 interface TypeView {
   slug: string;
@@ -54,7 +52,7 @@ interface TypeView {
 const bare = (message: string) => message.replace(/^elementsMenu(\[\d+\])?: /, '');
 
 /**
- * 2.1.50 (M13 `lbqrd6xh`) — the Sidebar menu element of the `#entities` card:
+ * 2.2.26 (M13 `lbqrd6xh`) — the Sidebar menu element of the `#sidebar-menu` card:
  * the ELEMENTS menu as the sidebar shows it (the file's entries, then the types
  * the menu does not place, in `sidebarTab.order`; no key — the flat default
  * list), with the Hidden list below. Every action edits the card's draft; the
@@ -64,14 +62,14 @@ const bare = (message: string) => message.replace(/^elementsMenu(\[\d+\])?: /, '
 export function SidebarMenuElement({ draft }: ElementContext & { decl: SettingsElementDecl }) {
   const registryVersion = useRegistryVersion();
   const raw = draft.get(ELEMENTS_MENU_KEY) as ElementsMenuEntry[] | null | undefined;
-  const ticked = draft.get(ENTITIES_KEY) as string[] | undefined;
 
-  // The options: types ticked in the Entity types draft (absent ⇒ every type of
-  // the pool) that declare a sidebarTab, in the default order.
-  const options = useMemo(() => {
-    const pool = Array.isArray(ticked) ? ticked : clientPluginHost.listAvailable().map((m) => m.type);
-    return byDefaultOrder(pool.map((t) => clientPluginHost.getAvailable(t)).filter(hasSidebarTab)).map((m) => m.type);
-  }, [ticked, registryVersion]);
+  // The options: the active types (a disabled plugin's types are not) that
+  // declare a sidebarTab, in the default order.
+  const options = useMemo(
+    () => byDefaultOrder(clientPluginHost.listEntities().filter(hasSidebarTab)).map((m) => m.type),
+    // The host is a singleton; its registry version is the dependency.
+    [registryVersion],
+  );
 
   const list = useMemo(() => materializeLayout(raw, options), [raw, options]);
   const dirty = draft.isDirty(ELEMENTS_MENU_KEY);
@@ -79,7 +77,7 @@ export function SidebarMenuElement({ draft }: ElementContext & { decl: SettingsE
   const firstIssue = dirty ? (issues[0]?.message ?? null) : null;
 
   // A broken rule (2–5) holds the card's [Save] — only once the menu is edited,
-  // so a file broken by a merge never blocks a save of the Entity types.
+  // so a file broken by a merge never blocks a save of the card's other fields.
   // The draft object is rebuilt on every edit; its setters are not, so the
   // effects read it through a ref and run only when the issue itself changes.
   const draftRef = useRef(draft);
@@ -90,13 +88,10 @@ export function SidebarMenuElement({ draft }: ElementContext & { decl: SettingsE
   useEffect(() => () => draftRef.current.setLiveError(ELEMENTS_MENU_KEY, null), []);
 
   const view = (slug: string): TypeView => {
-    const m = clientPluginHost.getAvailable(slug);
-    const tab = clientPluginHost.isActive(slug) ? m?.sidebarTab : undefined;
     if (options.includes(slug)) {
-      const t = m!.sidebarTab!;
+      const t = clientPluginHost.getAvailable(slug)!.sidebarTab!;
       return { slug, label: t.label, icon: t.icon, greyed: false, removable: false };
     }
-    if (tab) return { slug, label: tab.label, icon: tab.icon, greyed: true, removable: false };
     return { slug, label: slug, icon: null, greyed: true, removable: true };
   };
 

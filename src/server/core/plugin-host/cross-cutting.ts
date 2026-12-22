@@ -3,13 +3,15 @@
  * router (so paths resolve under `/api/projects/:id`). Provides overlay-aware
  * diagnostics + the machine-local trust gate:
  *
- *   GET  /_meta/entities  → activation partition (active/inactive/unknown)
+ *   GET  /_meta/entities  → `EntityPartitionResponse` = the project's `PluginPartition`:
+ *                           plugins { active, disabled, filtered, unknown }, types { active, inactive }
  *   GET  /_meta/plugins   → base ∪ overlay package diagnostics + per-type state (active/shadowed)
  *   POST /trust-plugins   → persist trustProjectPlugins, trigger context rebuild
  */
 
 import { Router } from 'express';
 import { HOST_API_VERSION } from '../../../shared/plugin-host/manifest.js';
+import type { EntityPartitionResponse } from '../../../shared/plugin-host/types.js';
 import type { PluginHost } from './types.js';
 import type { PluginLoadRecord } from './loader.js';
 import { poolTypeStates } from './base-packages.js';
@@ -75,17 +77,24 @@ export function pluginHostRouter(deps: PluginHostRouterDeps): Router {
   } = deps;
   const router = Router();
 
+  // 2.2.26 (M13 `5brtfqmb`): the project's `PluginPartition` — plugins
+  // (active, disabled, filtered, unknown) and types (active, inactive).
+  // M13 `m13actv0`: a `disabledPlugins` name outside the pool carries its
+  // axis-B status, computed by the host from the pool diagnostics it was
+  // consolidated with (`unknown` when the workspace does not know it at all).
+  // The 200 body is exactly `partition()` (DTO `entity-partition-response`):
+  // no counts, no schemas, no top-level active/inactive/unknown.
   router.get('/_meta/entities', (_req, res) => {
-    res.json(host.partition());
+    const body: EntityPartitionResponse = host.partition();
+    res.json(body);
   });
 
-  // M33: commands of all loaded+trusted plugins in the effective pool —
-  // axis B, deliberately NOT filtered by `config.entities` (so a plugin's
-  // slash-commands survive deactivation of its entity types). The editor
-  // registers each command as a slash extension. 2.1.21: there is no
+  // M33 / 2.2.26 (M13 `m13plset`): the commands of the plugins ACTIVE in this
+  // project — a disabled or filter-rejected plugin contributes no slash-command.
+  // The editor registers each command as a slash extension. 2.1.21: there is no
   // `/_meta/plugin-settings` any more — plugins contribute no settings.
   router.get('/_meta/plugin-commands', (_req, res) => {
-    res.json({ commands: host.listCommands() });
+    res.json({ commands: host.listContributions('commands').map((c) => c.contribution) });
   });
 
   const overlayWithWarnings = (): PluginLoadRecord[] =>

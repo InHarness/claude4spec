@@ -170,8 +170,8 @@ export interface AgentTurnDeps {
   capabilities?: ReadonlySet<string>;
   /**
    * 2.1.77 (M48 `7yqp77g8`, M57 `7ngvgv5z`): the project's type slug — the
-   * `type` attribute of `<project>` and the entry `<project_type>` reads its
-   * prompt description from. Absent (rigs) = `spec`.
+   * `type` attribute of `<project>` and the entry whose prompt description is
+   * that block's body (2.2.26). Absent (rigs) = `spec`.
    */
   projectType?: string;
   /**
@@ -182,14 +182,20 @@ export interface AgentTurnDeps {
   ws: WsEmitter;
   cwd: string;
   /** 0.1.96 multiroot: every configured page root (was the single `pagesDir` scalar).
-   *  Folded into the agent's FS path scope and rendered in the `<project roots>` attr. */
+   *  Folded into the agent's FS path scope; the roots are listed by `<project_roots>` (2.2.26). */
   roots: Root[];
   /**
    * 2.1.169 (M48 `y4du1cvp`): the `config.roots[]` entries of kind `sources`,
-   * in configuration order — rendered in the `<project codeRoots>` attr.
-   * Absent (rigs) = none.
+   * in configuration order — listed as `<root kind="sources">` in `<project_roots>`
+   * (2.2.26; `<project>` no longer carries a `codeRoots` attr). Absent (rigs) = none.
    */
   codeRoots?: readonly Root[];
+  /**
+   * 2.2.26 (M02 `gkdiydfw`): every `config.roots[]` entry in configuration
+   * order — the one list `<project_roots>` is rendered from. Absent (rigs) =
+   * `roots` then `codeRoots`.
+   */
+  configRoots?: readonly Root[];
   mode: 'dev' | 'prod';
   db: Db;
   /**
@@ -1706,8 +1712,9 @@ export async function runAgentTurn(
       cwd: deps.cwd,
       roots: deps.roots,
       codeRoots: deps.codeRoots ?? [],
+      ...(deps.configRoots ? { configRoots: deps.configRoots } : {}),
       // 0.2.50: `briefsDir`/`patchesDir` no longer travel here. They were rendered into
-      // the `<project roots>` attr as `briefs=…;patches=…` for a "full spatial map",
+      // the (since removed) `<project roots>` attr as `briefs=…;patches=…` for a "full spatial map",
       // which made that attribute self-contradicting: neither is a root, passing either
       // id to page-tools answers ROOT_NOT_FOUND, and `<agent_path_scope>` names the same
       // two dirs as ALWAYS DISALLOWED. They keep the one home where they mean something.
@@ -1720,8 +1727,8 @@ export async function runAgentTurn(
       currentSkill,
       skillsRootHasFiles: deps.skillsRootHasFiles?.() ?? false,
       ...(deps.hasEntities === false ? { entities: false } : {}),
-      // 2.1.89 (M48 `j9sxaiqy`): without `pages`, no `<claude4spec_identity>` and
-      // no `<discovery_and_impact>` in any composition; 2.1.176 (M06): no `<sections_and_anchors>`.
+      // 2.1.89 (M48 `j9sxaiqy`): without `pages`, no `<discovery_and_impact>` in
+      // any composition; 2.1.176 (M06): no `<sections_and_anchors>`.
       ...(deps.capabilities && !deps.capabilities.has('pages') ? { pages: false } : {}),
       ...(deps.projectType ? { projectType: deps.projectType } : {}),
       annotations,
@@ -2374,9 +2381,11 @@ export async function runAgentTurn(
        * definitions keep naming Read/Grep/Glob and simply lose them here; only
        * the prompt has to stop PROMISING them, which is what the flag below does.
        */
+      // 2.2.26 (M13 `m13plset`): the project's context supplies its host — only the
+      // subagents of the plugins active in this project reach the turn.
       subagents: subagentsFor(
+        { pluginHost: deps.pluginHost },
         thread.contextType,
-        deps.pluginHost,
         !directFilesystemDenied,
         (slug) => deps.skillRegistry.has(slug),
         {

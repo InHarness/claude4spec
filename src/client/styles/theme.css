@@ -65,6 +65,9 @@
   --text-sm: 13.5px;
   --text-xs: 12px;
   --text-2xs: 11px;
+  /* Text fields — edit-field text on a touch screen (c4s-paper-terra
+     text-field-touch = {text-md}). */
+  --text-field-touch: 16px;
 
   --weight-heading: 600;
   --weight-body: 400;
@@ -74,10 +77,52 @@
   --z-toast: 1300;
 }
 
+/* Catalogue text-edit fields on a touch screen (M33 806cm5nd): a field marked
+   `data-c4s-text-field` takes --text-field-touch instead of its desktop size.
+   `html` lifts the specificity above the single-class size utilities and the
+   `.prose-spec` paragraph rules (a rich-text field marks its wrapper). */
+@media (pointer: coarse) {
+  html [data-c4s-text-field],
+  html [data-c4s-text-field] :is(p, li, td, th) {
+    font-size: var(--text-field-touch);
+  }
+}
+
+/* Touch screen (M50 8aa780te) = a device without hover, at any width — also a
+   touch screen wider than the 768 px narrow threshold. Focusing a text edit
+   field never changes the page scale: every field (single-line, multi-line,
+   rich-text editor — chat composer, annotation composer, page editor, sidebar
+   search, catalogue fields) takes --text-field-touch. The rule is about the
+   field's property, not named components, so `!important` also beats inline
+   sizes. Double tap does not zoom (`touch-action: manipulation`), pinch zoom
+   keeps working on every route (the viewport never disables it). */
+@media (hover: none) {
+  html {
+    touch-action: manipulation;
+  }
+  html input:not(:is([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'], [type='button'], [type='submit'], [type='reset'], [type='image'])),
+  html textarea,
+  html select,
+  html [contenteditable]:not([contenteditable='false']),
+  html [contenteditable]:not([contenteditable='false']) :is(p, li, td, th, blockquote, pre, code) {
+    font-size: var(--text-field-touch) !important;
+  }
+}
+
+/* While the on-screen keyboard is up the layout shrinks to the visible height
+   (index.html interactive-widget=resizes-content); the shell follows the
+   dynamic viewport height so every edge region — chat overlay, dialogs,
+   drawers, full-screen routes — fits above the keyboard. `100%` stays as the
+   fallback for engines without `dvh`. */
 html,
 body,
 #root {
   height: 100%;
+}
+
+body,
+#root {
+  height: 100dvh;
 }
 
 body {

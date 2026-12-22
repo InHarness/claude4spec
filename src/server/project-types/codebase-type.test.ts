@@ -5,7 +5,8 @@
  * no type steps, `04pej948` no starter content), its place in the registry
  * (2.1.150: position 20, right after Specification), its activation (no starter page), its
  * context-type registry (`code_reader` alone, the `domyślny` value) and its
- * `<project_type>` prompt block (`opis-typu-codebase-do-promptu`).
+ * `<project>` prompt block body (`opis-typu-codebase-do-promptu`; 2.2.26 — the
+ * separate `<project_type>` block is gone).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
@@ -28,7 +29,7 @@ import {
   projectContextTypeRows,
   validateContextTypeRegistry,
 } from '../services/context-types/registry.js';
-import { buildProjectTypeBlock } from '../services/system-prompt/blocks/m57-project-types.js';
+import { projectTypePromptBody } from '../services/system-prompt/blocks/m57-project-types.js';
 import { buildSystemPrompt, type SystemPromptInput } from '../services/chat-context.js';
 import { CONTEXT_TYPE_REGISTRY } from '../services/context-types/registry.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
@@ -57,10 +58,11 @@ vi.mock('../routes/agent-turn.js', async (importOriginal) => {
  * code-snippet `opis-typu-codebase-do-promptu`, the record's `code` verbatim (2.1.96: it changes no code; it may write a
  * package of the project's own skills; 2.1.103: no longer "browsed read-only" — code changes come only from a brief
  * implementation a person starts; 2.1.121: briefs live in this project, written from released changes or from a
- * request for a code-only change, and its releases carry the code).
+ * request for a code-only change, and its releases carry the code; 2.2.26: the text declares the agent's role —
+ * "You are the agent of this Codebase project").
  */
 const SNIPPET =
-  "This project is a Codebase: its content is one or more code roots. It has no pages and no entities. Its agent reads the code, its git history, and the released changes of the specification projects it declares, and answers; it changes no code. It may write a package of this project's own skills, and it turns a request for a code-only change into a brief. Briefs live in this project; code changes come only from a brief implementation a person starts, which commits step by step on the current branch. Releases of this project carry the code.";
+  'You are the agent of this Codebase project: you work with its code and with the specifications it declares. Its content is one or more code roots and the git history of their repository. The specifications it follows live in other projects, and its code is held to their released changes. Code changes here come only from implementing a brief: briefs live in this project, and a brief implementation run a person starts commits step by step on the current branch. Releases of this project carry the code.';
 
 const codebaseCaps = () =>
   new Set(typeItemsOf(CODEBASE_PROJECT_TYPE));
@@ -331,15 +333,15 @@ describe('M61 / M44 — the context-type registry of a Codebase project (2.1.89)
   });
 });
 
-describe('M61 — the `<project_type>` block of a Codebase project (2.1.89)', () => {
+describe('M61 — the `<project>` block body of a Codebase project (2.2.26)', () => {
   it('[entity:opis-typu-codebase-do-promptu] the entry carries the snippet verbatim as its prompt description', () => {
     expect(CODEBASE_PROMPT_DESCRIPTION).toBe(SNIPPET);
     expect(hostProjectTypeRegistry().get('codebase')!.promptDescription).toBe(SNIPPET);
   });
 
-  it('[ac:ac-blok-project-type-w-prompcie-projektu] [entity:opis-typu-codebase-do-promptu] the `<project_type>` block in the prompt of a Codebase project carries the Codebase type description', () => {
-    const block = `<project_type>\n${SNIPPET}\n</project_type>`;
-    expect(buildProjectTypeBlock('codebase')).toBe(block);
+  it('[ac:ac-blok-project-type-w-prompcie-projektu] [ac:ac-kazdy-projekt-niezaleznie-od-typu-dos] [entity:opis-typu-codebase-do-promptu] the `<project>` block in the prompt of a Codebase project carries the Codebase type description as its body', () => {
+    const block = `<project name="shop-backend" cwd="/w/shop-backend" type="codebase">\n${SNIPPET}\n</project>`;
+    expect(projectTypePromptBody('codebase')).toBe(SNIPPET);
 
     // The prompt of the project's only value (`code_reader`, own composition) carries it.
     const input: SystemPromptInput = {
@@ -362,6 +364,8 @@ describe('M61 — the `<project_type>` block of a Codebase project (2.1.89)', ()
     } as SystemPromptInput;
     const prompt = buildSystemPrompt(input);
     expect(prompt).toContain(block);
+    expect(/^<project [^\n]*>\n([\s\S]*?)\n<\/project>$/m.exec(prompt)?.[1]).toBe(SNIPPET);
+    expect(prompt).not.toContain('<project_type>');
     // … and no other type's description.
     for (const other of HOST_PROJECT_TYPE_ENTRIES.filter((e) => e.slug !== 'codebase')) {
       expect(prompt).not.toContain(other.promptDescription);

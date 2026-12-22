@@ -81,11 +81,9 @@ describe('a project context without `pages` mounts no module that requires it (2
     for (const p of paths) {
       expect((await request(none.app).get(`${none.baseUrl}${p}`)).status, p).toBe(404);
     }
-    // 2.1.99 (M22 `me0mgrms` removed): M22 requires nothing — its list answers
-    // without `pages`, with no source project and an empty set (`8tvwx2ry`).
-    const skills = await request(none.app).get(`${none.baseUrl}/external-skills`);
-    expect(skills.status).toBe(200);
-    expect(skills.body).toEqual({ skills: [], sourceProject: null });
+    // 2.2.26 (M22 `1mr6c6fq`): M22 requires `pages | sources` — a type with
+    // neither has no `/external-skills` route.
+    expect((await request(none.app).get(`${none.baseUrl}/external-skills`)).status).toBe(404);
     // Control: in `spec` at least the list routes answer.
     expect((await request(spec.app).get(`${spec.baseUrl}/todos`)).status).toBe(200);
     expect((await request(spec.app).get(`${spec.baseUrl}/artifacts/plan`)).status).toBe(200);
