@@ -547,6 +547,7 @@ export const runWorkflowCommand: CliCommandContribution = {
     'WORKFLOW_RUN_UNSUPPORTED',
     'WORKFLOW_INPUT_NOT_FOUND',
     'WORKFLOW_RUN_NOT_FOUND',
+    'WORKFLOW_RUN_NOT_DISPATCHED',
     'ANSWER_NOT_EXPECTED',
     'ANSWER_REQUIRED',
     // `run-workflow plan-execution`: the plan-execution workflow's own refusals.

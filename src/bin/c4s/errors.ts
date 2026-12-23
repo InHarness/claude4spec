@@ -211,6 +211,7 @@ export type CliErrorCode =
   | 'WORKFLOW_HEAD_MOVED'
   | 'WORKFLOW_NOT_FOUND'
   | 'WORKFLOW_RUN_NOT_FOUND'
+  | 'WORKFLOW_RUN_NOT_DISPATCHED'
   // 2.1.129 (M66 `1rjdg8u6`, `vhzwphy5`): a run starts from the description of
   // a Workflow project — the registry's availability reasons, the settings, the
   // input and the run file's version, passed through 1:1 by `c4s run-workflow`.
