@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RUN_ID_PATTERN } from './run-id.js';
 import {
   compareVersions,
+  PROGRESS_FILE_MARKER,
   REMOTE_RUN_MIN_C4S_VERSION,
   RESULT_FILE_MARKER,
+  RUN_PROGRESS_CAPABILITY,
   runHostsFromSupervisor,
   runRemote,
   RunRemoteError,
@@ -209,6 +211,38 @@ describe('run_remote (M55)', () => {
         RESULT_FILE_MARKER,
       ]);
       expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plans', projectId: 'app', path: 'p1.md' } });
+    });
+
+    it('[ac:ac-argv-pierwszego-zlecenia-do-hosta-z-r] [section:4lg02grk] 2.2.30: the first order to a host with `run-progress` carries `--progress-file {{progressFile}}` after `--handoff {{resultFile}}`; the registry row has progress_requested 1', async () => {
+      expect(RUN_PROGRESS_CAPABILITY).toBe('run-progress');
+      expect(PROGRESS_FILE_MARKER).toBe('{{progressFile}}');
+      fx.hosts[0] = host('a', url, { capabilities: ['runs', RUN_PROGRESS_CAPABILITY] });
+      const result = await run(fx.deps(), {});
+      expect(put().body.command).toEqual([
+        'c4s',
+        'run-workflow',
+        'plan-execution',
+        'p1.md',
+        '--release-sha',
+        fx.markerSha,
+        '--wait',
+        '--project',
+        'app',
+        '--handoff',
+        RESULT_FILE_MARKER,
+        '--progress-file',
+        PROGRESS_FILE_MARKER,
+      ]);
+      expect(fx.registry.get(result.runId)!.progressRequested).toBe(1);
+    });
+
+    it('[ac:ac-argv-pierwszego-zlecenia-do-hosta-bez] [section:4lg02grk] 2.2.30: the first order to a host without `run-progress` carries no `--progress-file` and no `{{progressFile}}` — no refusal; the registry row has progress_requested 0', async () => {
+      const result = await run(fx.deps(), {});
+      const command = put().body.command as string[];
+      expect(command).not.toContain('--progress-file');
+      expect(command.some((a) => a.includes(PROGRESS_FILE_MARKER))).toBe(false);
+      expect(command.slice(-2)).toEqual(['--handoff', RESULT_FILE_MARKER]);
+      expect(fx.registry.get(result.runId)!.progressRequested).toBe(0);
     });
 
     it('[ac:ac-zlecenie-remote-runu-z-new-niesie-new] `new` goes to the command as `--new`; 2.1.121: no `--input-project` — the artifact lies in the project of `--project`', async () => {
@@ -844,9 +878,10 @@ describe('run_remote (M55)', () => {
       await fx.pushAll('add specification project spec with brief b1.md');
       // 2.1.193 — the release with the readiness commands, the run report's `id`, the stop signal,
       // the resume in a following Remote Run, `--new` and `--answered-by` of a resume with an answer.
-      expect(REMOTE_RUN_MIN_C4S_VERSION).toBe('2.1.193');
-      // The release before it — and 2.1.116, without `--answered-by` — is no longer enough.
-      for (const below of ['2.1.116', '2.1.192']) {
+      // 2.2.30: also `--progress-file` of the stage mirror (ASSUMPTION: the spec gives no number).
+      expect(REMOTE_RUN_MIN_C4S_VERSION).toBe('2.2.30');
+      // The releases before it — 2.1.116 without `--answered-by`, 2.1.193 without `--progress-file` — are no longer enough.
+      for (const below of ['2.1.116', '2.1.193', '2.2.29']) {
         recipe({ schemaVersion: 1, c4sVersion: below });
         await fx.pushAll(`recipe below the minimum ${below}`);
         expect((await refusal(run(fx.deps(), {}))).code, below).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
@@ -1348,6 +1383,18 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(put().body.command).not.toContain('plan-execution');
     expect(put().body.command).not.toContain('--release-sha');
     expect(put().body.command).not.toContain('--set');
+    // 2.2.30 (`4lg02grk`): a host without `run-progress` — no `--progress-file`, progress_requested 0.
+    expect(put().body.command).not.toContain('--progress-file');
+    const child = fx.rowsWithParent().find((r) => r.parent_run_id === PARENT)!;
+    expect(fx.registry.get(child.run_id)!.progressRequested).toBe(0);
+  });
+
+  it('[ac:ac-argv-kontynuacji-do-hosta-z-run-progr] [section:1ebjftvg] 2.2.30: the continuation to a host with `run-progress` carries `--progress-file {{progressFile}}` after `--handoff {{resultFile}}`; the registry row has progress_requested 1', async () => {
+    fx.hosts[0] = host('a', url, { capabilities: [...CONTINUATION, RUN_PROGRESS_CAPABILITY] });
+    await parentWithResult();
+    const result = await run(fx.deps(), { fromRunId: PARENT, instruction: 'Take B.' });
+    expect(put().body.command).toEqual([...resumeCommand('Take B.'), '--progress-file', PROGRESS_FILE_MARKER]);
+    expect(fx.registry.get(result.runId)!.progressRequested).toBe(1);
   });
 
   it('[section:1ebjftvg] 2.1.129: a continuation takes no `settings` — it keeps its parent\'s (INVALID_ARGS before the push and the registry row)', async () => {
@@ -1378,7 +1425,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
   it('[ac:ac-kontynuacja-z-instruction-zawierajaca] a continuation with an instruction containing `{{resultFile}}` ends with INVALID_ARGS — before fetch(), no row, no PUT', async () => {
     await parentWithResult();
     const fetch = vi.spyOn(fx.git, 'fetch');
-    for (const instruction of [RESULT_FILE_MARKER, `answer with ${RESULT_FILE_MARKER} inside`]) {
+    for (const instruction of [RESULT_FILE_MARKER, `answer with ${RESULT_FILE_MARKER} inside`, `answer with ${PROGRESS_FILE_MARKER} inside`]) {
       expect((await refusal(run(fx.deps(), { fromRunId: PARENT, instruction }))).code, instruction).toBe('INVALID_ARGS');
     }
     expect(fetch).not.toHaveBeenCalled();
@@ -2218,8 +2265,16 @@ describe('run_remote of a Workflow project\'s latest release (M55 2.1.129)', () 
     expect(put().body.command).not.toContain('--set');
   });
 
-  it('[section:gwi3zty5] a setting value or key with `{{resultFile}}` is INVALID_ARGS before the start commit and the registry row', async () => {
-    for (const settings of [{ note: `x${RESULT_FILE_MARKER}` }, { [RESULT_FILE_MARKER]: 'x' }, { 'a=b': 'x' }, { k: { nested: true } }]) {
+  it('[section:gwi3zty5] [ac:ac-wartosc-ustawienia-zawierajaca-progre] a setting value or key with `{{resultFile}}` or (2.2.30) `{{progressFile}}` is INVALID_ARGS before the start commit and the registry row', async () => {
+    for (const settings of [
+      { note: `x${RESULT_FILE_MARKER}` },
+      { [RESULT_FILE_MARKER]: 'x' },
+      { note: PROGRESS_FILE_MARKER },
+      { note: `see ${PROGRESS_FILE_MARKER} here` },
+      { [PROGRESS_FILE_MARKER]: 'x' },
+      { 'a=b': 'x' },
+      { k: { nested: true } },
+    ]) {
       const { deps, commitProject } = withCommitSpy();
       const err = await refusal(run(deps, { settings: settings as Record<string, unknown> }));
       expect(err.code, JSON.stringify(settings)).toBe('INVALID_ARGS');

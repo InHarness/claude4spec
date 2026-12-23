@@ -389,7 +389,20 @@ export function workspaceRouter(deps: WorkspaceRoutesDeps): Router {
       // 2.1.89 (M31 `bzgfftsf`): inside another project, or around one — on both
       // paths, before the registry is written (ASSUMPTION:dev-0602 — a 400 like
       // the other path refusals).
-      if (err instanceof ProjectPathError || err instanceof ProjectNestedError) {
+      // 2.2.30 (M31 `c79b10cv`, dto `add-project-error`): PROJECT_NESTED stays a
+      // 400 and carries every collision as `conflicts` ({ projectId, name, path,
+      // relation }, `inside` first, then `contains`, each by registry-form path).
+      // Envelope decision: the app-wide envelope `{ error: { code, message,
+      // hint?, conflicts? } }` is kept, `conflicts` stands next to `code` and
+      // `message` (only for PROJECT_NESTED). It differs from the flat released
+      // DTO `AddProjectError` (`{ error: string, code, conflicts?, hint? }`) by
+      // the envelope only; the refusal codes and their triggers are unchanged.
+      if (err instanceof ProjectNestedError) {
+        return res.status(400).json({
+          error: { code: err.code, message: err.message, conflicts: err.conflicts },
+        });
+      }
+      if (err instanceof ProjectPathError) {
         return res.status(400).json({ error: { code: err.code, message: err.message } });
       }
       // 2.1.112 (M31 `p0iwgg4o`): the hint is the interface's — the caller of

@@ -22,11 +22,15 @@ import { PROJECT_TYPE_ONBOARDING } from '../../shared/onboarding-steps.js';
 
 /**
  * The modes towards others every type carries (M58 `5ylk3vu8`, M59 `fewej42u`,
- * M60 `wygqnjx3`, M61 `ed29txvc`, M69 `0pcdt4br`).
+ * M60 `wygqnjx3`, M61 `ed29txvc`, M69 `0pcdt4br`). 2.2.30 (M66 `7w38upm7`):
+ * `workflow-run-states:read` is `open` — a run's state is workspace operational
+ * metadata, not project content; a relation's `deny` entry still turns it off
+ * towards a chosen target. `workflow-runs:read` (diff, input) keeps its modes.
  */
 const COMMON_OTHERS: Readonly<Record<string, CellMode>> = {
   'consultations:dispatch': 'open',
   'workflow:dispatch': 'open',
+  'workflow-run-states:read': 'open',
   'skills:read': 'pick',
 };
 
@@ -353,7 +357,9 @@ export const WORKFLOW_PROJECT_TYPE: ProjectTypeEntry = {
  * Subjects `pages`, `entities`, `plans`, no switches (`1ktdyl10`); its modes
  * towards others are its own — reading and dispatching to connected projects
  * is `pick`, consultations and workflow descriptions are `open`, and every
- * other cell (`sources:read`, `plans:read`, every `write`) is `none`: a change
+ * other cell (`sources:read`, `plans:read`, `workflow-runs:read`, every
+ * `write`) is `none`; 2.2.30: the state of another project's run is read by
+ * `workflow-run-states:read`, `open` (M66 `7w38upm7`). A change
  * in another project comes from that project's own thread, dispatched by a
  * turn. No onboarding steps of its own (`mfl64wcc`); the starter content is
  * the Agent's entry page, with no placeholders and no entry keys (`9dzeprhi`).
@@ -380,6 +386,7 @@ export const AGENT_PROJECT_TYPE: ProjectTypeEntry = {
       'skills:read': 'pick',
       'consultations:dispatch': 'open',
       'workflow:dispatch': 'open',
+      'workflow-run-states:read': 'open',
     },
   },
   // 2.2.26: plugin activation filter `— brak`.

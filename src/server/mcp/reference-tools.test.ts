@@ -2,7 +2,7 @@ import { FIXTURE_DATA, FIXTURE_SLUG_PATTERN } from '../../../tests/helpers/fixtu
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type Database from 'better-sqlite3';
@@ -1156,6 +1156,10 @@ describe('reference-tools — the read tools as their 2.1.26 records declare the
     expectToolMatchesRecord(declared, 'reference-tools-search-pages');
     // One contract text, pasted by both renderings of the operation.
     expect(declared!.description).toBe(SEARCH_PAGES_DESCRIPTION);
+    // 2.2.30 — the budget is the pattern's, and the valves are all three.
+    expect(SEARCH_PAGES_DESCRIPTION).toMatch(
+      /and a run whose pattern matching exhausts the core time budget answers SEARCH_BUDGET_EXCEEDED, whose message names the valves \(`rootId`, `pathInclude`\/`pathExclude`, `anchors`\)\.$/,
+    );
     const args = {
       query: '/v1/widgets',
       rootId: 'pages',
@@ -1168,5 +1172,80 @@ describe('reference-tools — the read tools as their 2.1.26 records declare the
       offset: 40,
     };
     await expectPassThroughAdapter('search_pages', 'searchPages', args, args);
+  });
+});
+
+/**
+ * 2.2.30 — `ac-przebieg-wyszukiwania-ktory-wyczerpie` on `reference-tools ·
+ * search_pages`, through a REAL discovery core with a small injected budget.
+ * `Date.now` is faked to advance one step per read, so each timed chunk of
+ * matching costs exactly one step and the cost of a run is the number of pages
+ * it matches — what the valves narrow — never the speed of the machine.
+ */
+describe('reference-tools — search_pages under an exhausted pattern budget (2.2.30)', () => {
+  let cwd: string;
+  let db: Database.Database;
+
+  beforeEach(async () => {
+    cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'c4s-reference-tools-budget-'));
+    db = createTestDb();
+    applyProjection(db, fakeHost().listAvailable());
+    await fs.mkdir(path.join(cwd, 'pages'), { recursive: true });
+    for (const name of ['a', 'b', 'c', 'd', 'e']) {
+      await fs.writeFile(path.join(cwd, 'pages', `${name}.md`), `# Page ${name}\n\nthe needle is here\n`, 'utf-8');
+    }
+  });
+  afterEach(async () => {
+    db.close();
+    await fs.rm(cwd, { recursive: true, force: true });
+  });
+
+  async function call(args: Record<string, unknown>): Promise<{ isError: boolean; body: Record<string, any> }> {
+    const pluginHost = fakeHost();
+    const client = await connectClient({
+      pluginHost,
+      discovery: createDiscoveryCore({
+        reader: new RawEntityReader(db, pluginHost),
+        db,
+        host: pluginHost,
+        serialization: new SerializationEngine(pluginHost),
+        roots: [builtinPagesRoot()],
+        projectDir: cwd,
+        packageVersion: 'test',
+        // One page = one timed chunk = 10 ms: the check before the fourth page
+        // sees 30 ms of this budget.
+        searchBudgetMs: 25,
+      }),
+      tagsService: { getEntityTagSlugs: () => [], list: () => [] } as unknown as ReferenceToolsDeps['tagsService'],
+      referencesService: {} as ReferenceToolsDeps['referencesService'],
+      ws: { broadcast: () => {} } as unknown as ReferenceToolsDeps['ws'],
+      entityStore: {} as ReferenceToolsDeps['entityStore'],
+    });
+    let now = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 10));
+    try {
+      const res = await client.callTool({ name: 'search_pages', arguments: args });
+      const text = (res.content as Array<{ type: string; text?: string }>)[0]?.text ?? '{}';
+      return { isError: res.isError === true, body: JSON.parse(text) as Record<string, any> };
+    } finally {
+      clock.mockRestore();
+      await client.close();
+    }
+  }
+
+  it('[ac:ac-przebieg-wyszukiwania-ktory-wyczerpie] [entity:reference-tools-search-pages] SEARCH_BUDGET_EXCEEDED naming the valves, then the same pattern completes with rootId + pathInclude', async () => {
+    const wide = await call({ regex: 'needle' });
+    expect(wide.isError).toBe(true);
+    expect(wide.body.code).toBe('SEARCH_BUDGET_EXCEEDED');
+    expect(wide.body.code).not.toBe('INVALID_ARGUMENT');
+    expect(wide.body.error).toMatch(/rootId/);
+    expect(wide.body.error).toMatch(/pathInclude \/ pathExclude/);
+    expect(wide.body.error).toMatch(/anchors/);
+
+    // The same UNCHANGED pattern; a rejected path is not charged.
+    const narrow = await call({ regex: 'needle', rootId: 'pages', pathInclude: '^c\\.md$' });
+    expect(narrow.isError, JSON.stringify(narrow.body)).toBe(false);
+    expect(narrow.body.total).toBe(1);
+    expect(narrow.body.items.map((i: { path: string }) => i.path)).toEqual(['c.md']);
   });
 });

@@ -195,7 +195,19 @@ export const OPERATION_CELLS: Readonly<Record<string, OperationCell>> = {
 
   // ── workflow-runs ───────────────────────────────────────────────────────
   get_run_diff: cell('workflow-runs', 'read'),
-  get_run_overview: cell('workflow-runs', 'read', [target('project', 'workflow-runs', 'read')], 'run_workflow'),
+  /**
+   * 2.2.30 (M66 `7w38upm7`, `drq85i8v`): the overview reads a run's state —
+   * workspace operational metadata — so its subject is `workflow-run-states`,
+   * `open` in every project type; a relation `deny` turns it off toward one
+   * target. Still a companion of `run_workflow`. The diff and the input show
+   * project content and stay on `workflow-runs:read`.
+   */
+  get_run_overview: cell(
+    'workflow-run-states',
+    'read',
+    [target('project', 'workflow-run-states', 'read')],
+    'run_workflow',
+  ),
   run_workflow: cell('workflow-runs', 'dispatch', [
     target('workflowProject', 'workflow', 'dispatch'),
     target('project', 'workflow-runs', 'dispatch'),

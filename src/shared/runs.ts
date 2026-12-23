@@ -1,3 +1,5 @@
+import type { WorkflowStageRow } from './workflow-runs.js';
+
 /**
  * 2.1.109 (M55 `7afo6tc0`, `ffb3rhrs`) — the DTOs of `POST /api/runs`, the REST
  * channel of `run_remote`, from the window where the workflow engine starts
@@ -196,6 +198,20 @@ export interface RunCancelResponse {
  */
 export type RemoteRunShadowStatus = 'visible' | 'filtered' | 'accepted' | 'superseded' | 'missing' | 'pending';
 
+/**
+ * 2.2.30 (dto `remote-run-row`, field `stages`, M55 `1btn7zo7`): one stage of a Remote Run — a row
+ * of the stage tree the M66 build (`r3tnjzdv`) made from the run's mirror, in execution order.
+ */
+export type RemoteRunStage = WorkflowStageRow;
+
+/**
+ * 2.2.30 (dto `remote-run-row`, field `stagesStatus`, M55 `1btn7zo7`): `present` — the build gave
+ * stages; `pending` — non-terminal, `progress_requested` = 1, no mirror yet; `not-requested` —
+ * `progress_requested` = 0; `unreadable` — the mirror is unreadable or the build refused it;
+ * `missing` — finished or restored from the record, `progress_requested` not 0, no mirror.
+ */
+export type RemoteRunStagesStatus = 'present' | 'pending' | 'not-requested' | 'unreadable' | 'missing';
+
 /** 2.1.124 (dto `remote-run-row`, field `handoff`): the report of the workflow run, as `get_run` gives it. */
 export interface RemoteRunHandoff {
   summary: string;
@@ -216,7 +232,8 @@ export interface RemoteRunHandoff {
  * with the state read from the host or from the Run record in git and with the
  * shadow's status. The state, outcome, reason, `stopSignal`, handoff and time
  * fields carry the names and values of the `get_run` answer, verbatim. With
- * `readError` the row has no state fields.
+ * `readError` the row has no state fields. 2.2.30: the stage fields (`stages`,
+ * `progressAt`, `stagesStatus`) only on the list filtered by `runId`.
  */
 export interface RemoteRunRow {
   /** The Remote Run's runId, a ULID minted by the master. */
@@ -261,4 +278,13 @@ export interface RemoteRunRow {
   shadow?: { status: RemoteRunShadowStatus; supersededBy?: string[] };
   /** The refusal of reading this row, with the code and wording of `get_run`. */
   readError?: { code: string; message: string };
+  /**
+   * 2.2.30 (M55 `1btn7zo7`): the Remote Run's stages, in execution order. Only on the list filtered
+   * by `runId` and only with `stagesStatus = present`; never in `get_run`, never with `readError`.
+   */
+  stages?: RemoteRunStage[];
+  /** 2.2.30: the moment of the mirror the `stages` were built from (`run.progressAt` or the stored one). Only with the `runId` filter. */
+  progressAt?: string;
+  /** 2.2.30 (M55 `1btn7zo7`): the status of the stages. Only with the `runId` filter; absent with `readError` and in the other cases. */
+  stagesStatus?: RemoteRunStagesStatus;
 }

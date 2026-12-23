@@ -390,7 +390,9 @@ describe('M66 dispatch-tools — calls', () => {
  * `3wkpfj2n`) — the call checks of the dispatch tools through the access
  * evaluation: `workflowProject` → `workflow:dispatch` toward the Workflow
  * project, a foreign `project` → `workflow-runs:dispatch` (start, resume,
- * stop) or `workflow-runs:read` (a read of a foreign run). The refusal is
+ * stop) or, since 2.2.30 (M66 `7w38upm7`), `workflow-run-states:read` (a read
+ * of a foreign run's overview; `open` in every type, so only a relation `deny`
+ * turns it off toward a target). The refusal is
  * ACCESS_DENIED, before the admissibility step of the target project (the
  * project addressing) and before the dispatcher check. The turn's row is a
  * test row carrying the cells.
@@ -398,7 +400,7 @@ describe('M66 dispatch-tools — calls', () => {
 describe('M66 dispatch-tools — call checks (ACCESS_DENIED before admissibility and the dispatcher check)', () => {
   const ROW: RowCells = {
     self: ['*:read', 'workflow-runs:dispatch'],
-    others: ['workflow:dispatch', 'workflow-runs:dispatch', 'workflow-runs:read'],
+    others: ['workflow:dispatch', 'workflow-runs:dispatch', 'workflow-run-states:read'],
     except: [],
   };
 
@@ -407,7 +409,7 @@ describe('M66 dispatch-tools — call checks (ACCESS_DENIED before admissibility
     const reader = createCrossProjectReader({
       currentProjectId: 'spec',
       currentCapabilities: projectCapabilitySet(['pages', 'entities', 'plans', 'patches']),
-      currentOthers: { 'workflow:dispatch': 'pick', 'workflow-runs:dispatch': 'pick', 'workflow-runs:read': 'pick' },
+      currentOthers: { 'workflow:dispatch': 'pick', 'workflow-runs:dispatch': 'pick', 'workflow-run-states:read': 'open' },
       readAccess: () => access,
       workspaceProjects: () => [],
       capabilitiesOfCopy: () => null,
@@ -460,19 +462,44 @@ describe('M66 dispatch-tools — call checks (ACCESS_DENIED before admissibility
     expect(fx.code.stops).toEqual([]);
   });
 
-  it('[section:drq85i8v] [section:3wkpfj2n] a read of a run of a foreign project the relation does not connect is ACCESS_DENIED (workflow-runs:read) — before admissibility and the dispatcher check', async () => {
-    const fx = checked({ code: { allow: ['workflow-runs:dispatch'] } }, fakeRuns('code', WORKFLOW_RUN_NOT_DISPATCHED));
+  it('[ac:ac-get-run-overview-z-dispatch-tools-wob] [section:drq85i8v] [section:7w38upm7] [section:3wkpfj2n] a relation entry of the turn project with `workflow-run-states:read` in `deny` makes get_run_overview against that project ACCESS_DENIED naming workflow-run-states:read, not workflow-runs:read — before admissibility and the dispatcher check', async () => {
+    const fx = checked(
+      { code: { allow: ['workflow-runs:dispatch'], deny: ['workflow-run-states:read'] } },
+      fakeRuns('code', WORKFLOW_RUN_NOT_DISPATCHED),
+    );
     const client = await connect(fx.ctx);
     const res = await call(client, 'get_run_overview', { project: 'code', runId: 'r1' });
     expect(res.isError).toBe(true);
     expect(res.body.code).toBe('ACCESS_DENIED');
-    expect(res.body.details).toMatchObject({ level: 2, cell: 'workflow-runs:read', target: 'code' });
+    expect(res.body.details).toMatchObject({ level: 2, cell: 'workflow-run-states:read', target: 'code' });
+    expect((res.body.details as Record<string, unknown>).cell).not.toBe('workflow-runs:read');
     expect(fx.addressed).toEqual([]);
     expect(fx.code.overviews).toEqual([]);
   });
 
+  it('[section:7w38upm7] [section:drq85i8v] `workflow-run-states:read` is open: a foreign project without a relation entry passes the cell and reaches the admissibility step and the dispatcher check', async () => {
+    const fx = checked({}, fakeRuns('code', WORKFLOW_RUN_NOT_DISPATCHED));
+    const client = await connect(fx.ctx);
+    const res = await call(client, 'get_run_overview', { project: 'code', runId: 'r1' });
+    expect(res.isError).toBe(true);
+    expect(res.body.code).toBe(WORKFLOW_RUN_NOT_DISPATCHED);
+    expect(fx.addressed).toEqual(['code']);
+  });
+
+  it('[section:7w38upm7] get_run_overview reads `workflow-run-states`; get_run_diff and get_run_input stay on `workflow-runs:read`', () => {
+    expect(OPERATION_CELLS.get_run_overview).toEqual({
+      przedmiot: 'workflow-run-states',
+      dzialanie: 'read',
+      cele: [{ parametr: 'project', przedmiot: 'workflow-run-states', dzialanie: 'read' }],
+      towarzyszy: 'run_workflow',
+    });
+    for (const op of ['get_run_diff', 'get_run_input']) {
+      expect(OPERATION_CELLS[op], op).toMatchObject({ przedmiot: 'workflow-runs', dzialanie: 'read' });
+    }
+  });
+
   it('[section:drq85i8v] with the cells passing, WORKFLOW_RUN_NOT_DISPATCHED is unchanged: a run not dispatched from here is refused by the run project under its own code', async () => {
-    const access: AccessConfig = { code: { allow: ['workflow-runs:dispatch', 'workflow-runs:read'] } };
+    const access: AccessConfig = { code: { allow: ['workflow-runs:dispatch'] } };
     const fx = checked(access, fakeRuns('code', WORKFLOW_RUN_NOT_DISPATCHED));
     const client = await connect(fx.ctx);
     for (const [name, args] of [
@@ -510,7 +537,7 @@ describe('M66 dispatch-tools — call checks (ACCESS_DENIED before admissibility
  * `run_workflow` and `stop_workflow` take `workflow-runs:dispatch`, which the
  * plan-mode, workflow sub-thread and delegated-thread modifiers subtract;
  * `get_run_overview` is the companion of `run_workflow` and stays in plan mode
- * where the row passes `workflow-runs:read`.
+ * where the row passes `workflow-run-states:read` (2.2.30, M66 `7w38upm7`).
  */
 describe('M66 dispatch-tools — presence with a row carrying `workflow-runs:dispatch`', () => {
   const NO_MODIFIERS: TurnModifierFacts = {
@@ -522,7 +549,11 @@ describe('M66 dispatch-tools — presence with a row carrying `workflow-runs:dis
   };
   const lookup = (name: string): ConcreteCell | undefined => OPERATION_CELLS[name];
   const filter = (facts: Partial<TurnModifierFacts> = {}) => turnCellFilter({ ...NO_MODIFIERS, ...facts }, lookup);
-  const SOURCE: AccessSource = { id: 'spec', capabilities: new Set(['pages', 'workflow-runs', 'workflow', 'projects', 'host']), others: {} };
+  const SOURCE: AccessSource = {
+    id: 'spec',
+    capabilities: new Set(['pages', 'workflow-runs', 'workflow-run-states', 'workflow', 'projects', 'host']),
+    others: {},
+  };
   const WITH_DISPATCH: RowCells = { self: ['*:read', 'workflow-runs:dispatch'], others: [], except: [] };
   const at = (row: RowCells, facts: Partial<TurnModifierFacts> = {}) => ({ source: SOURCE, row, modifiers: filter(facts) });
 
@@ -530,14 +561,19 @@ describe('M66 dispatch-tools — presence with a row carrying `workflow-runs:dis
     for (const op of DISPATCH_TOOLS) expect(toolPresent(op, at(WITH_DISPATCH)), op).toBe(true);
   });
 
-  it('[section:8icfbtzp] [section:vk0kul02] [section:n9aokqj2] in plan mode run_workflow and stop_workflow go, get_run_overview stays where the row passes workflow-runs:read', () => {
+  it('[section:8icfbtzp] [section:vk0kul02] [section:n9aokqj2] in plan mode run_workflow and stop_workflow go, get_run_overview stays where the row passes workflow-run-states:read', () => {
     const plan = at(WITH_DISPATCH, { effectivePlanMode: true });
     expect(toolPresent('run_workflow', plan)).toBe(false);
     expect(toolPresent('stop_workflow', plan)).toBe(false);
     expect(toolPresent('get_run_overview', plan)).toBe(true);
-    // Without `workflow-runs:read` in the row the companion goes too.
+    // Without `workflow-run-states:read` in the row the companion goes too.
     const noRead: RowCells = { self: ['workflow-runs:dispatch'], others: [], except: [] };
     expect(toolPresent('get_run_overview', at(noRead, { effectivePlanMode: true }))).toBe(false);
+    // 2.2.30 (M66 `7w38upm7`): presence follows `workflow-run-states:read`, not `workflow-runs:read`.
+    const statesOnly: RowCells = { self: ['workflow-runs:dispatch', 'workflow-run-states:read'], others: [], except: [] };
+    expect(toolPresent('get_run_overview', at(statesOnly, { effectivePlanMode: true }))).toBe(true);
+    const contentOnly: RowCells = { self: ['workflow-runs:dispatch', 'workflow-runs:read'], others: [], except: [] };
+    expect(toolPresent('get_run_overview', at(contentOnly, { effectivePlanMode: true }))).toBe(false);
   });
 
   it('[section:sf7rtxwi] in a plan-mode turn run_workflow is not declared: the plan-mode modifier takes it off the turn, so there is nothing to refuse with PLAN_MODE_DELEGATION_DENIED', () => {

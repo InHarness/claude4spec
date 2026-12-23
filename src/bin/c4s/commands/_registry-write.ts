@@ -53,7 +53,14 @@ export function registryWriteCliError(err: unknown): CliError | null {
   if (err instanceof WorkspaceSelectionError) return new CliError(err.code, err.message, err.hint);
   // 2.1.89 (M31 `bzgfftsf`): `trust-plugins` registers through the same core.
   if (err instanceof ProjectNestedError) {
-    return new CliError(err.code, err.message, 'run the command for the directory of the project itself, not one inside or around it');
+    // 2.2.30 (M31 `c79b10cv`): the message is the core's, built from every
+    // conflict; the conflicts themselves travel as details.
+    return new CliError(
+      err.code,
+      err.message,
+      'run the command for the directory of the project itself, not one inside or around it',
+      { conflicts: err.conflicts.map((c) => ({ ...c })) },
+    );
   }
   // 2.1.111 (M31 `bzgfftsf`): the directory lies in no git repository — the
   // registration core refused before the record and the trust were written.

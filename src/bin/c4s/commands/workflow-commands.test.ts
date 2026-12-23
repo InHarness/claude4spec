@@ -58,6 +58,19 @@ describe('c4s run-workflow / stop-workflow', () => {
   let onDetailRead: (() => void) | null;
   /** The HTTP status of `GET /workflow-runs/:id` (an error body goes in `details`). */
   let detailStatus: number;
+  /** The state of the last answer of `GET /workflow-runs/:id`. */
+  let lastState: unknown;
+  /** How many `GET /workflow-runs/:id?view=operation` were answered. */
+  let viewReads: number;
+  /** Called on every `GET /workflow-runs/:id?view=operation`, before it is answered. */
+  let onViewRead: (() => void) | null;
+  /** `GET /workflow-runs/:id?view=operation` answers 500. */
+  let viewFails: boolean;
+  /**
+   * `GET /workflow-runs/:id?…` is answered as the mirror's projection (the
+   * `--progress-file` tests), not from `details` (the run-overview tests).
+   */
+  let mirrorViews: boolean;
 
   beforeEach(async () => {
     registryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-wf-registry-'));
@@ -72,6 +85,11 @@ describe('c4s run-workflow / stop-workflow', () => {
     stopReply = { status: 200, body: { data: { id: 'silnik-workflow', state: 'running' } } };
     onDetailRead = null;
     detailStatus = 200;
+    lastState = undefined;
+    viewReads = 0;
+    onViewRead = null;
+    viewFails = false;
+    mirrorViews = false;
     server = http.createServer((req, res) => {
       const url = req.url ?? '';
       res.setHeader('content-type', 'application/json');
@@ -84,10 +102,21 @@ describe('c4s run-workflow / stop-workflow', () => {
           res.statusCode = stopReply.status;
           return res.end(JSON.stringify(stopReply.body));
         }
+        if (mirrorViews && req.method === 'GET' && /\/workflow-runs\/[^/?]+\?/.test(url)) {
+          // The overview projection: it mirrors the state of the last read of the run.
+          onViewRead?.();
+          viewReads += 1;
+          if (viewFails) {
+            res.statusCode = 500;
+            return res.end(JSON.stringify({ error: { code: 'INTERNAL', message: 'the projection read fails' } }));
+          }
+          return res.end(JSON.stringify({ data: { view: 'operation', state: lastState, read: viewReads } }));
+        }
         if (req.method === 'GET' && /\/workflow-runs\/[^/]+$/.test(url)) {
           onDetailRead?.();
           res.statusCode = detailStatus;
           const next = details.length > 1 ? details.shift() : details[0];
+          lastState = (next as { state?: unknown } | undefined)?.state;
           return res.end(JSON.stringify(detailStatus === 200 ? { data: next } : next));
         }
         res.statusCode = status;
@@ -216,6 +245,7 @@ describe('c4s run-workflow / stop-workflow', () => {
         ['flow', 'p.md', '--answer', 'yes'],
         ['--answer', 'yes'],
         ['flow', 'p.md', '--handoff', path.join(projectDir, 'h.json')],
+        ['flow', 'p.md', '--progress-file', path.join(projectDir, 'progress.json')],
       ];
       for (const argv of cases) {
         const err = await runRunWorkflow(runArgs(...argv)).then(
@@ -230,9 +260,24 @@ describe('c4s run-workflow / stop-workflow', () => {
       expect(runWorkflowCommand.errorCodes).toContain(RUN_WORKFLOW_ARGS_CONFLICT);
     });
 
-    it('[entity:run-workflow] the flags are --input-project, --set, --draft, --release-sha, --new, --resume, --answer, --answered-by, --wait, --handoff; it renders the catalog operation run_workflow (cli direct)', () => {
-      expect([...runWorkflowCommand.flags].sort()).toEqual(['answer', 'answered-by', 'draft', 'handoff', 'input-project', 'new', 'release-sha', 'resume', 'set', 'wait']);
+    it('[entity:run-workflow] the flags are --input-project, --set, --draft, --release-sha, --new, --resume, --answer, --answered-by, --wait, --handoff, --progress-file; it renders the catalog operation run_workflow (cli direct)', () => {
+      expect([...runWorkflowCommand.flags].sort()).toEqual([
+        'answer',
+        'answered-by',
+        'draft',
+        'handoff',
+        'input-project',
+        'new',
+        'progress-file',
+        'release-sha',
+        'resume',
+        'set',
+        'wait',
+      ]);
       expect(() => assertKnownFlags(runArgs('f', 'p.md', '--wait', '--handoff', 'h.json'), runWorkflowCommand)).not.toThrow();
+      expect(() =>
+        assertKnownFlags(runArgs('f', 'p.md', '--wait', '--handoff', 'h.json', '--progress-file', 'progress.json'), runWorkflowCommand),
+      ).not.toThrow();
       expect(() => assertKnownFlags(runArgs('f', '--follow'), runWorkflowCommand)).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
       expect(() => runWorkflowRequest(runArgs('f', 'a.md', 'b.md'))).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
       registerCoreOperations();
@@ -271,6 +316,129 @@ describe('c4s run-workflow / stop-workflow', () => {
       expect(gets.every((r) => r.url === `${runsUrl()}/silnik-workflow`)).toBe(true);
       expect(printed()).toEqual({ ...report, id: 'silnik-workflow' });
       expect(JSON.parse(fs.readFileSync(handoff, 'utf8'))).toEqual({ ...report, id: 'silnik-workflow' });
+    });
+
+    it('[entity:run-workflow] [ac:ac-z-wait-progress-file-plik-kazde-odpyt] with `--wait --progress-file <file>` every read of the state is followed by one GET ?view=operation without scope, whose body lands in <file>', async () => {
+      const report = { outcome: 'done', summary: 'Run done.', commits: [], decisions: [], conflicts: [] };
+      details = [{ state: 'running' }, { state: 'running' }, { state: 'done', report }];
+      mirrorViews = true;
+      const progress = path.join(projectDir, 'progress.json');
+      const mirrored: unknown[] = [];
+      // Before each read of the run, the file holds the projection of the previous read.
+      onDetailRead = () => {
+        if (fs.existsSync(progress)) mirrored.push(JSON.parse(fs.readFileSync(progress, 'utf8')));
+      };
+      await runRunWorkflow(runArgs('plan-execution', 'silnik-workflow.md', '--wait', '--progress-file', progress), { pollMs: 1 });
+      const gets = seen.filter((r) => r.method === 'GET').map((r) => r.url);
+      const detailUrl = `${runsUrl()}/silnik-workflow`;
+      const viewUrl = `${detailUrl}?view=operation`;
+      expect(gets).toEqual([detailUrl, viewUrl, detailUrl, viewUrl, detailUrl, viewUrl]);
+      expect(gets.some((u) => u.includes('scope'))).toBe(false);
+      expect(mirrored).toEqual([
+        { view: 'operation', state: 'running', read: 1 },
+        { view: 'operation', state: 'running', read: 2 },
+      ]);
+      expect(JSON.parse(fs.readFileSync(progress, 'utf8'))).toEqual({ view: 'operation', state: 'done', read: 3 });
+      // The other delegated calls are unchanged: one POST of the start.
+      expect(seen.filter((r) => r.method === 'POST').map((r) => r.url)).toEqual([runsUrl()]);
+      // Atomic write: no temp file is left next to <file>.
+      expect(fs.readdirSync(projectDir).filter((f) => f.includes('progress'))).toEqual(['progress.json']);
+    });
+
+    it('[entity:run-workflow] [ac:ac-po-wyjsciu-przebiegu-z-running-plik-l] once the run left `running` the mirror holds its final state, written before the handoff', async () => {
+      const report = { outcome: 'partial', runState: 'waiting', summary: 'Waiting.', commits: [], decisions: [], conflicts: [] };
+      details = [{ state: 'running' }, { state: 'waiting', report }];
+      mirrorViews = true;
+      const progress = path.join(projectDir, 'progress-final.json');
+      const handoff = path.join(projectDir, 'handoff-progress.json');
+      const handoffAtViewRead: boolean[] = [];
+      onViewRead = () => handoffAtViewRead.push(fs.existsSync(handoff));
+      // Every rename onto its target, in order, with the state a mirror carried.
+      const renames: Array<{ target: string; state?: unknown }> = [];
+      const rename = fs.renameSync.bind(fs);
+      vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        rename(from, to);
+        const target = String(to);
+        renames.push(
+          target === progress ? { target, state: (JSON.parse(fs.readFileSync(target, 'utf8')) as { state?: unknown }).state } : { target },
+        );
+      });
+      await runRunWorkflow(runArgs('--resume', 'silnik-workflow', '--wait', '--handoff', handoff, '--progress-file', progress), { pollMs: 1 });
+      expect(JSON.parse(fs.readFileSync(progress, 'utf8'))).toMatchObject({ view: 'operation', state: 'waiting' });
+      // Every mirror was read before the handoff existed.
+      expect(handoffAtViewRead).toEqual([false, false]);
+      // The mirror of the final state was in place before the handoff was written.
+      expect(renames).toEqual([
+        { target: progress, state: 'running' },
+        { target: progress, state: 'waiting' },
+        { target: path.resolve(handoff) },
+      ]);
+      expect(JSON.parse(fs.readFileSync(handoff, 'utf8'))).toMatchObject({ outcome: 'partial', id: 'silnik-workflow' });
+    });
+
+    it('[entity:run-workflow] [ac:ac-progress-file-bez-wait-konczy-sie-run] `--progress-file` without `--wait` ends with RUN_WORKFLOW_ARGS_CONFLICT before the server is addressed', async () => {
+      const progress = path.join(projectDir, 'progress-no-wait.json');
+      for (const argv of [
+        ['plan-execution', 'p.md', '--progress-file', progress],
+        ['--resume', 'silnik-workflow', '--progress-file', progress],
+      ]) {
+        const err = await runRunWorkflow(runArgs(...argv)).then(
+          () => null,
+          (e: unknown) => e,
+        );
+        expect(err, argv.join(' ')).toBeInstanceOf(CliError);
+        expect((err as CliError).code, argv.join(' ')).toBe(RUN_WORKFLOW_ARGS_CONFLICT);
+        expect((err as CliError).hint).toContain('--progress-file only with --wait');
+      }
+      expect(seen).toEqual([]);
+      expect(fs.existsSync(progress)).toBe(false);
+    });
+
+    it('[entity:run-workflow] [ac:ac-c4s-run-workflow-bez-progress-file-ni] without `--progress-file` no view=operation is read and no mirror file is created', async () => {
+      const report = { outcome: 'done', summary: 'Run done.', commits: [], decisions: [], conflicts: [] };
+      mirrorViews = true;
+      details = [{ state: 'running' }, { state: 'done', report }];
+      const before = fs.readdirSync(projectDir);
+      await runRunWorkflow(runArgs('plan-execution', 'silnik-workflow.md', '--wait'), { pollMs: 1 });
+      expect(viewReads).toBe(0);
+      expect(seen.some((r) => r.url.includes('view=operation'))).toBe(false);
+      expect(fs.readdirSync(projectDir)).toEqual(before);
+    });
+
+    it('[entity:run-workflow] [ac:ac-c4s-run-workflow-wait-progress-file-p] [ac:ac-nieudany-zapis-lustra-z-progress-file] an unwritable <file> still ends with the run\'s result and the same exit code', async () => {
+      const report = { outcome: 'done', summary: 'Run done.', commits: ['abc'], decisions: [], conflicts: [] };
+      // A regular file where the mirror's directory should be: every write of the mirror fails.
+      mirrorViews = true;
+      const blocker = path.join(projectDir, 'not-a-dir');
+      fs.writeFileSync(blocker, 'x');
+      const progress = path.join(blocker, 'progress.json');
+      const handoff = path.join(projectDir, 'handoff-unwritable.json');
+
+      details = [{ state: 'running' }, { state: 'done', report }];
+      await runRunWorkflow(runArgs('plan-execution', 'silnik-workflow.md', '--wait', '--handoff', handoff, '--progress-file', progress), { pollMs: 1 });
+      const withMirror = { printed: printed(), handoff: JSON.parse(fs.readFileSync(handoff, 'utf8')) as unknown };
+      expect(viewReads).toBe(2);
+      expect(withMirror.printed).toEqual({ ...report, id: 'silnik-workflow' });
+      expect(withMirror.handoff).toEqual({ ...report, id: 'silnik-workflow' });
+
+      // The same run without the flag: the same result (the command resolves: exit 0 both times).
+      seen = [];
+      stdout = '';
+      details = [{ state: 'running' }, { state: 'done', report }];
+      fs.rmSync(handoff);
+      await runRunWorkflow(runArgs('plan-execution', 'silnik-workflow.md', '--wait', '--handoff', handoff), { pollMs: 1 });
+      expect(printed()).toEqual(withMirror.printed);
+      expect(JSON.parse(fs.readFileSync(handoff, 'utf8'))).toEqual(withMirror.handoff);
+
+      // A failed read of the projection is swallowed too.
+      seen = [];
+      stdout = '';
+      details = [{ state: 'done', report }];
+      viewFails = true;
+      const progressOk = path.join(projectDir, 'progress-read-fails.json');
+      await runRunWorkflow(runArgs('plan-execution', 'silnik-workflow.md', '--wait', '--progress-file', progressOk), { pollMs: 1 });
+      expect(printed()).toEqual(withMirror.printed);
+      expect(fs.existsSync(progressOk)).toBe(false);
     });
 
     it('[ac:ac-raport-w-plik-po-c4s-run-workflow-naz] [section:6eai970x] the report in `<file>` of a run that started carries that run\'s `id`, right after `outcome`', async () => {

@@ -6,12 +6,12 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CapturedMcpServer } from '../plugin-runtime/index.js';
 import { createC4sReaderServer } from './c4s-reader.js';
-import { EXTERNAL_PROJECT_PARAM_DESCRIPTION, GET_PAGE_OUTLINE_RETURN } from './tool-contract-text.js';
+import { EXTERNAL_PROJECT_PARAM_DESCRIPTION, GET_PAGE_OUTLINE_RETURN, SEARCH_PAGES_DESCRIPTION } from './tool-contract-text.js';
 import { getPage } from '../discovery/ops/pages.js';
 import { PageSource } from '../discovery/page-source.js';
 import { RootSet } from '../discovery/roots.js';
 import type { DiscoveryCore } from '../discovery/types.js';
-import type { RawEntityReader } from '../discovery/raw-entity-reader.js';
+import { RawEntityReader } from '../discovery/raw-entity-reader.js';
 import type Database from 'better-sqlite3';
 import type { Root } from '../../shared/types.js';
 import { DiscoveryError } from '../discovery/errors.js';
@@ -20,6 +20,10 @@ import { createTestApp, type TestApp } from '../../../tests/helpers/test-app.js'
 import { EntityIndexerService } from '../services/entity-indexer.js';
 import { createDiscoveryCore } from '../discovery/index.js';
 import { SerializationEngine } from '../core/plugin-host/serialization-engine.js';
+import { createTestDb } from '../../../tests/helpers/test-db.js';
+import { applyProjection } from '../db/projection.js';
+import { FIXTURE_DATA, FIXTURE_SLUG_PATTERN } from '../../../tests/helpers/fixture-module.js';
+import type { BackendModule, ProjectPluginHost } from '../core/plugin-host/types.js';
 
 /**
  * 2.1.8 — the contract of the `c4s-reader` page tools, as the tool list
@@ -127,6 +131,20 @@ describe('c4s-reader — the page tools as declared (2.1.8)', () => {
     // An anchorless hit means a match outside every section — never "a root without an index".
     expect(tool.description).toContain('a `kind: "page"` hit falls outside every section');
     expect(tool.description).not.toMatch(/root without (a|an) (section )?index/i);
+  });
+
+  it('[entity:c4s-reader-search-pages] [entity:c4s-reader-search-entities] the descriptions name the pattern budget and each operation\'s own valves (2.2.30)', () => {
+    const pages = find(tools, 'search_pages');
+    expect(pages.description).toBe(SEARCH_PAGES_DESCRIPTION);
+    expect(pages.description).toContain(
+      'and a run whose pattern matching exhausts the core time budget answers SEARCH_BUDGET_EXCEEDED, whose message names the valves (`rootId`, `pathInclude`/`pathExclude`, `anchors`).',
+    );
+    const entities = find(tools, 'search_entities');
+    expect(entities.description).toMatch(
+      /An over-long `regex` is INVALID_ARGUMENT naming the ceiling; a run whose pattern matching exhausts the core time budget answers SEARCH_BUDGET_EXCEEDED, whose message names the valve \(`fields`\)\.$/,
+    );
+    // `type` is a required parameter, never a valve.
+    expect(entities.description).not.toContain('(`type`, `fields`)');
   });
 });
 
@@ -682,5 +700,140 @@ describe('c4s-reader — check_consistency reports rule 17 (2.1.118)', () => {
         reason: expect.stringMatching(/600 characters/),
       },
     ]);
+  });
+});
+
+/**
+ * 2.2.30 — `ac-przebieg-wyszukiwania-ktory-wyczerpie` at the tool level: through
+ * a REAL discovery core with a small injected budget, a run whose pattern
+ * matching spends it answers SEARCH_BUDGET_EXCEEDED (not INVALID_ARGUMENT, not a
+ * hang), and the same unchanged pattern completes over a narrower scope.
+ *
+ * The clock is `Date.now`, faked to advance a fixed step on every read: each
+ * timed pattern execution (`budget.run`) costs exactly one step, so the cost of
+ * a run is the NUMBER of match units it executes — which is what the scope
+ * valves narrow — and the assertion never rests on timing luck.
+ */
+describe('c4s-reader — a run that exhausts the pattern budget (2.2.30)', () => {
+  const STEP_MS = 10;
+  const widget: BackendModule = {
+    type: 'widget',
+    data: FIXTURE_DATA,
+    slugPattern: FIXTURE_SLUG_PATTERN,
+    payloadVersion: 1,
+    label: 'Widget',
+    labelPlural: 'Widgets',
+    pathPrefix: '/widgets',
+    systemPrompt: { roleNoun: 'Widgets' },
+  };
+  const pluginHost = (): ProjectPluginHost =>
+    ({
+      listAvailable: () => [widget],
+      listEntities: () => [widget],
+      listCommands: () => [],
+      listSubagents: () => [],
+      getEntity: (type: string) => (type === 'widget' ? widget : null),
+      getAvailable: (type: string) => (type === 'widget' ? widget : null),
+      isActive: (type: string) => type === 'widget',
+      partition: () => ({ active: ['widget'], inactive: [], unknown: [] }),
+      shadowReport: () => [],
+      mountBackend: () => {},
+      registerMcpServer: () => {},
+      buildMcpServers: () => [],
+      entityExists: () => false,
+      registerEntityService: () => {},
+      getEntityService: () => null,
+      snapshot: () => ({}) as never,
+      restore: () => ({}) as never,
+      diff: () => ({}) as never,
+      clearMcpFactories: () => {},
+    }) as unknown as ProjectPluginHost;
+  const pagesRoot: Root = { id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true };
+
+  let cwd: string;
+  let db: Database.Database;
+
+  beforeEach(() => {
+    cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-reader-budget-'));
+    db = createTestDb();
+    applyProjection(db, [widget]);
+  });
+  afterEach(() => {
+    db.close();
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
+  function server(searchBudgetMs: number): CapturedMcpServer {
+    const host = pluginHost();
+    const reader = new RawEntityReader(db, host);
+    const discovery = createDiscoveryCore({
+      reader,
+      db,
+      host,
+      serialization: new SerializationEngine(host),
+      roots: [pagesRoot],
+      projectDir: cwd,
+      packageVersion: 'test',
+      searchBudgetMs,
+    });
+    return createC4sReaderServer({ reader, discovery, db, projectDir: cwd, packageVersion: 'test' });
+  }
+
+  async function call(
+    captured: CapturedMcpServer,
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<{ isError: boolean; body: Record<string, any> }> {
+    const handler = captured.tools.find((x) => x.name === name)!.handler;
+    let now = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += STEP_MS));
+    try {
+      const res = (await handler(args, {})) as { content: Array<{ text: string }>; isError?: boolean };
+      return { isError: res.isError === true, body: JSON.parse(res.content[0]!.text) as Record<string, any> };
+    } finally {
+      clock.mockRestore();
+    }
+  }
+
+  it('[ac:ac-przebieg-wyszukiwania-ktory-wyczerpie] [entity:c4s-reader-search-entities] search_entities: SEARCH_BUDGET_EXCEEDED naming `fields`, then the same pattern completes with a narrower `fields`', async () => {
+    for (const slug of ['kaucja-a', 'kaucja-b', 'kaucja-c']) {
+      db.prepare('INSERT INTO widget (slug, title) VALUES (?, ?)').run(slug, `Kaucja ${slug}`);
+    }
+    // Default scope: title, slug, tags[] — three timed units per entity (30 ms),
+    // so the check before the third entity sees 60 ms of a 35 ms budget.
+    const captured = server(35);
+    const wide = await call(captured, 'search_entities', { type: 'widget', regex: 'kaucja' });
+    expect(wide.isError).toBe(true);
+    expect(wide.body.code).toBe('SEARCH_BUDGET_EXCEEDED');
+    expect(wide.body.code).not.toBe('INVALID_ARGUMENT');
+    expect(wide.body.error).toContain('fields');
+
+    // The same UNCHANGED pattern over one field: one unit per entity, 20 ms
+    // before the last check.
+    const narrow = await call(captured, 'search_entities', { type: 'widget', regex: 'kaucja', fields: ['title'] });
+    expect(narrow.isError, JSON.stringify(narrow.body)).toBe(false);
+    expect(narrow.body.items.map((i: { slug: string }) => i.slug)).toEqual(['kaucja-a', 'kaucja-b', 'kaucja-c']);
+    expect(narrow.body.searchedFields).toEqual(['title']);
+  });
+
+  it('[ac:ac-przebieg-wyszukiwania-ktory-wyczerpie] [entity:c4s-reader-search-pages] search_pages: SEARCH_BUDGET_EXCEEDED naming the valves, then the same pattern completes with rootId + pathInclude', async () => {
+    for (const name of ['a', 'b', 'c', 'd', 'e']) {
+      fs.mkdirSync(path.join(cwd, 'pages'), { recursive: true });
+      fs.writeFileSync(path.join(cwd, 'pages', `${name}.md`), `# Page ${name}\n\nthe needle is here\n`);
+    }
+    // One timed chunk per page (10 ms); the check before the fourth page sees
+    // 30 ms of a 25 ms budget.
+    const captured = server(25);
+    const wide = await call(captured, 'search_pages', { regex: 'needle' });
+    expect(wide.isError).toBe(true);
+    expect(wide.body.code).toBe('SEARCH_BUDGET_EXCEEDED');
+    expect(wide.body.code).not.toBe('INVALID_ARGUMENT');
+    expect(`${wide.body.error} ${wide.body.hint}`).toMatch(/pathInclude/);
+
+    // A rejected path is not charged, so one page in scope spends one step.
+    const narrow = await call(captured, 'search_pages', { regex: 'needle', rootId: 'pages', pathInclude: '^c\\.md$' });
+    expect(narrow.isError, JSON.stringify(narrow.body)).toBe(false);
+    expect(narrow.body.total).toBe(1);
+    expect(narrow.body.items.map((i: { path: string }) => i.path)).toEqual(['c.md']);
   });
 });

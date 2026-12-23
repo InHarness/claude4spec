@@ -165,8 +165,17 @@ export function indexStale(
 }
 
 /**
- * 0.2.95 (M39) — the scan ran out of TIME, and the two codes it is deliberately
- * NOT are the whole point of it existing.
+ * 0.2.95 (M39) — executing the caller's pattern ran out of TIME, and the two
+ * codes it is deliberately NOT are the whole point of it existing.
+ *
+ * 2.2.30 (M39 `natn4nos`, `7dad4wt0`; M43 `pattern-barrier`) — the budget is
+ * the PATTERN-EXECUTION budget, not a scan budget: enumerating the scope,
+ * reading content and I/O are never charged, so the message speaks of
+ * executing the pattern and names only the operation's scope valves —
+ * `search_pages`: `rootId`, `pathInclude`/`pathExclude`, `anchors`;
+ * `search_entities`: `fields`. Neither `type` (a required address, not a
+ * narrowing) nor `limit`/`offset`/`mode` (they shape the answer, not the
+ * pattern's work) is offered as a valve.
  *
  * Not `INVALID_ARGUMENT`: the argument was valid, and the very same pattern
  * completes over a narrower scope. Answering with an argument error would send
@@ -189,25 +198,27 @@ export function searchBudgetExceeded(
   const { valves, retry } = SEARCH_NARROWING[operation];
   return new DiscoveryError(
     'SEARCH_BUDGET_EXCEEDED',
-    `${operation} spent its ${budgetMs} ms scan budget and stopped between match units — ` +
-      `the pattern is valid, the SCOPE is too wide. Narrow it with ${valves}.`,
+    `${operation}: executing the pattern in this run used up its ${budgetMs} ms budget before finishing ` +
+      `(stopped between match units) — the pattern is valid, the scope it ran over is too wide. ` +
+      `Retry with the pattern unchanged and the scope narrowed with ${valves}.`,
     retry,
   );
 }
 
 const SEARCH_NARROWING = {
   search_pages: {
-    valves: '--root-id (one root at a time) / --path-include (a path prefix)',
+    valves:
+      'rootId (one root at a time), pathInclude / pathExclude (only the pages worth matching) ' +
+      'or anchors (only the named sections)',
     retry:
       // No literal root id here: the core has no default root and must not name
       // one even as an example — `list_pages` is where a caller learns its ids.
-      'search_pages({ regex: "<the same pattern>", rootId: "<one of your roots>", pathInclude: "^modules/" }) — ' +
-      'or mode: "count" first, which sizes the answer without rendering it.',
+      'search_pages({ regex: "<the same pattern>", rootId: "<one of your roots>", pathInclude: "^modules/" })',
   },
   search_entities: {
-    valves: '--type (one type at a time) / --fields (only the paths worth scanning)',
-    retry:
-      'search_entities({ type: "<one type>", fields: ["title"], regex: "<the same pattern>" }) — ' +
-      'or mode: "count" first, which sizes the answer without rendering it.',
+    // `fields` is the ONE valve: the type stays the type the caller asked
+    // about, and limit/offset cut only the materialized answer (M39 `xjm4tqik`).
+    valves: 'fields (only the field paths worth matching)',
+    retry: 'search_entities({ type: "<the same type>", fields: ["title"], regex: "<the same pattern>" })',
   },
 } as const;

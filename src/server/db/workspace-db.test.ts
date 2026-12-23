@@ -195,6 +195,8 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
       { name: 'artifact_path', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
       { name: 'resume_id', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
       { name: 'task_version', type: 'INTEGER', notnull: 0, dflt: null, pk: 0 },
+      // 2.2.30 (migration 009): appended, nullable INTEGER without a default.
+      { name: 'progress_requested', type: 'INTEGER', notnull: 0, dflt: null, pk: 0 },
     ]);
   });
 
@@ -319,6 +321,7 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
       '006_remote_run_outcome',
       '007_workflow_run_dispatch',
       '008_remote_run_wake',
+      '009_remote_run_progress',
     ]);
     expect(WORKSPACE_MIGRATIONS[2]!.sql).toContain('ADD COLUMN plan_path');
     expect(WORKSPACE_MIGRATIONS[3]!.sql).toContain('ADD COLUMN brief_project_id');
@@ -371,8 +374,56 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
       artifactPath: 'jezyk-master-runner.md',
       resumeId: 'wr_01jexample',
       taskVersion: 1,
+      progressRequested: null,
       createdAt: expect.any(String),
     });
+  });
+
+  it('[entity:remote-run] [section:ewyyt9a2] 2.2.30: insert writes progress_requested (1 or 0) and get reads it back; a row without it (restored from the record) and any other value is NULL', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const registry = remoteRunRegistry(() => db);
+    registry.insert({ runId: '01jprog000000000000000000a', hostId: 'host-a', progressRequested: 1 });
+    registry.insert({ runId: '01jprog000000000000000000b', hostId: 'host-a', progressRequested: 0 });
+    registry.insert({ runId: '01jprog000000000000000000c', hostId: 'host-a' });
+    registry.insert({ runId: '01jprog000000000000000000d', hostId: 'host-a', progressRequested: 2 });
+    expect(registry.get('01jprog000000000000000000a')!.progressRequested).toBe(1);
+    expect(registry.get('01jprog000000000000000000b')!.progressRequested).toBe(0);
+    expect(registry.get('01jprog000000000000000000c')!.progressRequested).toBeNull();
+    expect(registry.get('01jprog000000000000000000d')!.progressRequested).toBeNull();
+    expect(registry.listWindow({ limit: 10 }).map((r) => [r.runId, r.progressRequested])).toEqual([
+      ['01jprog000000000000000000d', null],
+      ['01jprog000000000000000000c', null],
+      ['01jprog000000000000000000b', 0],
+      ['01jprog000000000000000000a', 1],
+    ]);
+    expect(db.prepare('SELECT progress_requested FROM remote_run WHERE run_id = ?').get('01jprog000000000000000000a')).toEqual({
+      progress_requested: 1,
+    });
+  });
+
+  it('[section:8eat4b2c] [entity:remote-run] [entity:remote-run-outcome] 2.2.30: a workspace DB from before (001–008) gets progress_requested, progress and progress_at from ONE new entry 009 — existing rows have NULL in them; no new index; the ledger records 009 once', () => {
+    const file = path.join(tmp, 'pre-2230.sqlite');
+    const db = new Database(file);
+    try {
+      db.pragma('foreign_keys = ON');
+      runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 8));
+      db.prepare('INSERT INTO remote_run (run_id, host_id) VALUES (?, ?)').run('01jold00000000000000000000', 'host-a');
+      db.prepare('INSERT INTO remote_run_outcome (run_id, state, source) VALUES (?, ?, ?)').run('01jold00000000000000000000', 'finished', 'host');
+      expect(WORKSPACE_MIGRATIONS[8]!.sql).toContain('ALTER TABLE remote_run ADD COLUMN progress_requested INTEGER;');
+      expect(runWorkspaceMigrations(db)).toEqual(['009_remote_run_progress']);
+      expect(runWorkspaceMigrations(db)).toEqual([]);
+      expect(db.prepare('SELECT progress_requested FROM remote_run').get()).toEqual({ progress_requested: null });
+      expect(db.prepare('SELECT progress, progress_at FROM remote_run_outcome').get()).toEqual({ progress: null, progress_at: null });
+      expect((db.pragma('index_list(remote_run)') as Array<{ origin: string }>).map((i) => i.origin)).toEqual(['pk']);
+      expect((db.pragma('index_list(remote_run_outcome)') as Array<{ origin: string }>).map((i) => i.origin)).toEqual(['pk']);
+      const registry = remoteRunRegistry(() => db);
+      expect(registry.get('01jold00000000000000000000')!.progressRequested).toBeNull();
+      expect(registry.getOutcome('01jold00000000000000000000')).toMatchObject({ progress: null, progressAt: null });
+      const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: string }>).map((r) => r.version);
+      expect(versions).toEqual(WORKSPACE_MIGRATIONS.map((m) => m.version));
+    } finally {
+      db.close();
+    }
   });
 
   it('[entity:remote-run] 2.1.116: each missing task field is a NULL column on its own; \'\' is NULL and the thread pair is both-or-neither', () => {
@@ -544,7 +595,30 @@ describe('M55 remote_run_outcome — the remembered final state (database-table 
       { name: 'deadline', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
       { name: 'source', type: 'TEXT', notnull: 1, dflt: null, pk: 0 },
       { name: 'created_at', type: 'TEXT', notnull: 1, dflt: "datetime('now')", pk: 0 },
+      // 2.2.30 (migration 009): the stages mirror, appended, nullable TEXT without a default.
+      { name: 'progress', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'progress_at', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
     ]);
+  });
+
+  it('[section:fmkwqu3h] [entity:remote-run-outcome] 2.2.30: insertOutcome writes progress (verbatim JSON text) and progress_at, getOutcome reads them back; NULL without them, progress_at NULL without progress, and both NULL for source record', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const registry = remoteRunRegistry(() => db);
+    for (const s of ['a', 'b', 'c', 'd']) insertRun(db, `01jprog000000000000000000${s}`);
+    const mirror = '{"stages":[{"id":"build","state":"done"}],  "extra": 1}';
+    expect(
+      registry.insertOutcome({ runId: '01jprog000000000000000000a', state: 'finished', outcome: 'succeeded', source: 'host', progress: mirror, progressAt: '2026-12-22T10:00:00Z' }),
+    ).toBe(true);
+    registry.insertOutcome({ runId: '01jprog000000000000000000b', state: 'finished', source: 'host' });
+    registry.insertOutcome({ runId: '01jprog000000000000000000c', state: 'finished', source: 'host', progress: '', progressAt: '2026-12-22T10:00:00Z' });
+    registry.insertOutcome({ runId: '01jprog000000000000000000d', state: 'finished', source: 'record', progress: mirror, progressAt: '2026-12-22T10:00:00Z' });
+    expect(registry.getOutcome('01jprog000000000000000000a')).toMatchObject({ progress: mirror, progressAt: '2026-12-22T10:00:00Z' });
+    for (const s of ['b', 'c', 'd']) {
+      expect(registry.getOutcome(`01jprog000000000000000000${s}`)).toMatchObject({ progress: null, progressAt: null });
+    }
+    // Write-once: a second insert never overwrites the stored mirror.
+    expect(registry.insertOutcome({ runId: '01jprog000000000000000000a', state: 'finished', source: 'host', progress: '{}' })).toBe(false);
+    expect(registry.getOutcome('01jprog000000000000000000a')!.progress).toBe(mirror);
   });
 
   it('[section:fmkwqu3h] [entity:remote-run-outcome] only the primary key, and one FK run_id → remote_run.run_id ON DELETE CASCADE', () => {
@@ -665,8 +739,10 @@ describe('M55 remote_run_wake — the wake of the ordering thread (database-tabl
       runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 7));
       insertRun(db, '01jold0000000000000000000a', ['t-old', 'app']);
       insertRun(db, '01jold0000000000000000000b');
-      expect(runWorkspaceMigrations(db)).toEqual(['008_remote_run_wake']);
-      expect(runWorkspaceMigrations(db)).toEqual([]);
+      expect(runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 8))).toEqual(['008_remote_run_wake']);
+      expect(runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 8))).toEqual([]);
+      // The rest of the chain (009) applies after it, touching no wake row.
+      expect(runWorkspaceMigrations(db)).toEqual(['009_remote_run_progress']);
       expect(db.prepare('SELECT run_id, result FROM remote_run_wake').all()).toEqual([{ run_id: '01jold0000000000000000000a', result: 'legacy' }]);
       const registry = remoteRunRegistry(() => db);
       expect(registry.listUnwoken()).toEqual([]);

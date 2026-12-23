@@ -391,19 +391,61 @@ describe('create-project-page (/create-project)', () => {
     expect(nav.hrefs).toEqual([]);
   });
 
-  it('[entity:create-project-page] state `directory-error` (2.1.89): PROJECT_NESTED stands inline under the list as `This directory is inside another project or contains one.`, on both paths, and the type choice stays', async () => {
+  const nested = (conflicts?: unknown[]): Answer => ({
+    status: 400,
+    body: { error: { code: 'PROJECT_NESTED', message: 'server wording', ...(conflicts ? { conflicts } : {}) } },
+  });
+
+  it('[entity:create-project-page] [ac:ac-przy-project-nested-komunikat-pod-lis] [ac:ac-przy-project-nested-komunikat-pod-lis-2] state `directory-error`: the 400 PROJECT_NESTED refusal stands inline under the list naming the colliding project and its directory, on both paths, and the type choice stays', async () => {
     await render();
     await click(card('Skill'));
     await enter('fresh');
-    postAnswer = { status: 409, body: { error: { code: 'PROJECT_NESTED', message: 'server wording' } } };
+    postAnswer = nested([{ projectId: 'api', name: 'API', path: 'code/app/api', relation: 'contains' }]);
     await click(button('Create project'));
-    expect(dirErrors()).toEqual(['This directory is inside another project or contains one.']);
+    const expected = 'This directory contains the project "API" (code/app/api).';
+    expect(dirErrors()).toEqual([expected]);
+    expect(dirErrors()[0]).toContain('API');
+    expect(dirErrors()[0]).toContain('code/app/api');
+    // The name is plain text, not a link.
+    expect(host.querySelector('[data-testid="directory-list-error"] a')).toBeNull();
     expect(card('Skill').getAttribute('aria-checked')).toBe('true');
+
+    postAnswer = nested([{ projectId: 'mono', name: 'Mono', path: '/home/u', relation: 'inside' }]);
     await click(tab('Add existing directory'));
     await click(button('Add project'));
-    expect(dirErrors()).toEqual(['This directory is inside another project or contains one.']);
+    expect(dirErrors()).toEqual(['This directory is inside the project "Mono" (/home/u).']);
     expect(toasts).toEqual([]);
     expect(nav.hrefs).toEqual([]);
+  });
+
+  it('[entity:create-project-page] [ac:ac-gdy-wskazany-katalog-zawiera-wiecej-n] PROJECT_NESTED with five `contains` conflicts names exactly three of them, in the refusal order, and `and 2 more`', async () => {
+    await render();
+    await click(tab('Add existing directory'));
+    postAnswer = nested(
+      ['a', 'b', 'c', 'd', 'e'].map((id) => ({ projectId: id, name: id.toUpperCase(), path: `code/${id}`, relation: 'contains' })),
+    );
+    await click(button('Add project'));
+    expect(dirErrors()).toEqual(['This directory contains 5 projects: "A" (code/a), "B" (code/b), "C" (code/c) and 2 more.']);
+    expect(dirErrors()[0]).not.toContain('code/d');
+    expect(dirErrors()[0]).not.toContain('code/e');
+  });
+
+  it('[entity:create-project-page] PROJECT_NESTED with both directions: the `inside` sentence comes first, then the `contains` one; no `conflicts` falls back to a generic text', async () => {
+    await render();
+    await click(tab('Add existing directory'));
+    postAnswer = nested([
+      { projectId: 'outer', name: 'Outer', path: 'code', relation: 'inside' },
+      { projectId: 'api', name: 'API', path: 'code/app/api', relation: 'contains' },
+      { projectId: 'web', name: 'Web', path: 'code/app/web', relation: 'contains' },
+    ]);
+    await click(button('Add project'));
+    expect(dirErrors()).toEqual([
+      'This directory is inside the project "Outer" (code). This directory contains 2 projects: "API" (code/app/api), "Web" (code/app/web).',
+    ]);
+
+    postAnswer = nested();
+    await click(button('Add project'));
+    expect(dirErrors()).toEqual(['This directory is inside another project or contains one.']);
   });
 
   it('[entity:create-project-page] [ac:ac-m31-rejestracja-poza-repo-podpowiedz] state `directory-error` (2.1.111): PROJECT_NOT_IN_REPO stands inline under the list with the hint `git init && git commit --allow-empty`, on both paths, and nothing navigates', async () => {

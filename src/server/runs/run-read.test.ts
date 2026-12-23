@@ -5,7 +5,9 @@ import {
   cancelRun,
   FILTER_NO_RELEASE_CHANGE,
   getRun,
+  mirrorSource,
   PLAN_HINT,
+  readStoredOutcome,
   RUN_HOST_WITHOUT_RUNS_MESSAGE,
   RUN_REASON_HINTS,
   RUN_RECORD_UNREADABLE_MESSAGE,
@@ -1000,6 +1002,81 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect((await refusal(getRun(deps, { runId: RUN }))).code).toBe('RUN_HOST_WITHOUT_RUNS');
       fx.registry.insertOutcome({ runId: RUN, state: 'finished', outcome: 'cancelled', stopSignal: 'cancel', source: 'host' });
       expect(await getRun(deps, { runId: RUN })).toMatchObject({ source: 'host', outcome: 'cancelled', stopSignal: 'cancel', shadow: null });
+    });
+  });
+
+  describe('the stored stages mirror (2.2.30, M55 1da8v4m7, remote_run_outcome progress / progress_at)', () => {
+    const PROGRESS = { workflowProject: 'plan-execution', id: 'r1', releaseSha: 'a'.repeat(40), overview: { nodes: [{ id: 'build' }] } };
+    const PROGRESS_AT = '2026-10-30T10:40:00Z';
+
+    it('[entity:remote-run-outcome] the host answer\'s progress and progressAt are stored verbatim with the final state; get_run carries no stage fields', async () => {
+      register();
+      stub.reply = () => ({ status: 200, body: runBody({ progress: PROGRESS, progressAt: PROGRESS_AT }) });
+      const result = await getRun(deps, { runId: RUN });
+      const row = fx.registry.getOutcome(RUN);
+      expect(row).toMatchObject({ state: 'finished', source: 'host', progress: JSON.stringify(PROGRESS), progressAt: PROGRESS_AT });
+      expect(result).not.toHaveProperty('progress');
+      expect(result).not.toHaveProperty('progressAt');
+      expect(result).not.toHaveProperty('stages');
+      expect(result).not.toHaveProperty('stagesStatus');
+      const stored = readStoredOutcome(deps, RUN);
+      expect(stored).toMatchObject({ state: 'finished', progress: JSON.stringify(PROGRESS), progressAt: PROGRESS_AT });
+      expect(mirrorSource({ stored: stored! })).toEqual({ progress: JSON.stringify(PROGRESS), progressAt: PROGRESS_AT, state: 'finished' });
+      // A later read answers from the row, without asking the host.
+      await getRun(deps, { runId: RUN });
+      expect(stub.requests).toHaveLength(1);
+    });
+
+    it('[entity:remote-run-outcome] a progress the host sends as a string is stored as that raw text', async () => {
+      register();
+      stub.reply = () => ({ status: 200, body: runBody({ progress: '{"raw": true}', progressAt: PROGRESS_AT }) });
+      await getRun(deps, { runId: RUN });
+      expect(fx.registry.getOutcome(RUN)).toMatchObject({ progress: '{"raw": true}', progressAt: PROGRESS_AT });
+    });
+
+    it('[entity:remote-run-outcome] a host answer without progress stores NULL in both columns, never an empty string', async () => {
+      register();
+      stub.reply = () => ({ status: 200, body: runBody({ progressAt: PROGRESS_AT }) });
+      await getRun(deps, { runId: RUN });
+      expect(fx.registry.getOutcome(RUN)).toMatchObject({ progress: null, progressAt: null });
+    });
+
+    it('[entity:remote-run-outcome] a state taken from the git record stores NULL in progress and progress_at', async () => {
+      register();
+      await fx.pushRunRecord(RUN, record({ progress: PROGRESS, progressAt: PROGRESS_AT }), { 'ws/app/pages/run.md': '# by the Run\n' });
+      stub.reply = () => apiError(404, 'run_not_found');
+      await getRun(deps, { runId: RUN });
+      expect(fx.registry.getOutcome(RUN)).toMatchObject({ source: 'record', progress: null, progressAt: null });
+      expect(mirrorSource({ stored: readStoredOutcome(deps, RUN)! })).toEqual({ progress: null, progressAt: null, state: 'finished' });
+    });
+
+    it('[entity:remote-run-outcome] a stored row with garbage progress still reads: no delete, no re-fetch, the text kept', async () => {
+      register();
+      fx.registry.insertOutcome({ runId: RUN, state: 'finished', outcome: 'done', source: 'host', progress: '{not json', progressAt: PROGRESS_AT });
+      stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed' }) });
+      const result = await getRun(deps, { runId: RUN });
+      expect(result).toMatchObject({ source: 'host', state: 'finished', outcome: 'done' });
+      expect(stub.requests).toHaveLength(0);
+      expect(fx.registry.getOutcome(RUN)).toMatchObject({ outcome: 'done', progress: '{not json', progressAt: PROGRESS_AT });
+      expect(readStoredOutcome(deps, RUN)).toMatchObject({ progress: '{not json', progressAt: PROGRESS_AT });
+    });
+
+    it('[entity:remote-run-outcome] rows written before the progress columns (NULL) read fine', async () => {
+      register();
+      fx.registry.insertOutcome({ runId: RUN, state: 'finished', outcome: 'done', source: 'host' });
+      expect(fx.registry.getOutcome(RUN)).toMatchObject({ progress: null, progressAt: null });
+      expect(readStoredOutcome(deps, RUN)).toMatchObject({ state: 'finished', progress: null, progressAt: null });
+      expect(await getRun(deps, { runId: RUN })).toMatchObject({ source: 'host', outcome: 'done' });
+      expect(fx.registry.getOutcome(RUN)).not.toBeNull();
+    });
+
+    it('[entity:remote-run-outcome] the mirror source of a non-terminal host answer is its progress, progressAt and state', () => {
+      expect(mirrorSource({ body: runBody({ state: 'running', progress: PROGRESS, progressAt: PROGRESS_AT }) })).toEqual({
+        progress: PROGRESS,
+        progressAt: PROGRESS_AT,
+        state: 'running',
+      });
+      expect(mirrorSource({ body: runBody({ state: 'running' }) })).toEqual({ progress: null, progressAt: null, state: 'running' });
     });
   });
 });

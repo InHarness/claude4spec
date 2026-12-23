@@ -20,7 +20,9 @@
  *
  * What the two DO share lives in `./guards.ts` — the pattern-length refusal and
  * the time budget, both properties of a hostile pattern rather than of either
- * unit of matching.
+ * unit of matching. 2.2.30: the budget charges only pattern execution —
+ * `matcher.count` per entity and, in `hits`, the span finding behind the
+ * fragments — never listing the slugs, reading a row or sorting (M39 `natn4nos`).
  */
 
 import {
@@ -38,7 +40,7 @@ import {
   valuesAtPath,
   type SearchableField,
 } from './fields.js';
-import { assertPatternWithinLimit, startSearchBudget } from './guards.js';
+import { assertPatternWithinLimit, startSearchBudget, type SearchBudget } from './guards.js';
 import { requireActiveType, titleOf } from '../ops/entities.js';
 import {
   contentFieldsOf,
@@ -144,8 +146,9 @@ export function searchEntities(
   for (const slug of deps.reader.listSlugs(input.type)) {
     /*
      * BETWEEN entities — the interruption point the brief names, and the reason
-     * this loop is in the host rather than in SQL. Checked before any work on
-     * this entity, so a run that spends all its time being filtered still stops.
+     * this loop is in the host rather than in SQL. The budget holds only the
+     * pattern execution of the entities before this one: filtering, listing and
+     * reading are not charged, however slow (M39 `natn4nos`, `hri6aqef`).
      */
     budget.assertNotExhausted();
     if (matching && !matching.has(slug)) continue;
@@ -158,7 +161,12 @@ export function searchEntities(
     let score = 0;
     for (const field of fields) {
       const values = valuesAtPath(record, field.path);
-      for (const value of values) matchCount += matcher.count(value);
+      // Pattern execution — the only part of this loop charged to the budget.
+      matchCount += budget.run(() => {
+        let n = 0;
+        for (const value of values) n += matcher.count(value);
+        return n;
+      });
       // Only a phrase has a relevance relation to realise; a pattern hit is
       // binary, and ordering it by anything would invent a gradation.
       if (matcher.kind === 'query') {
@@ -213,7 +221,7 @@ export function searchEntities(
    */
   const { limit, offset } = resolvePageRequest(input, DEFAULT_LIMITS.searchEntities);
   const window = hits.slice(offset, offset + limit);
-  const evidence = mode === 'hits' ? makeEvidenceBuilder(schema, fields, matcher) : null;
+  const evidence = mode === 'hits' ? makeEvidenceBuilder(schema, fields, matcher, budget) : null;
   const rows: SearchEntityHit[] = window.map((hit) => {
     const raw = deps.reader.getEntity(input.type, hit.slug);
     const row: SearchEntityHit = {
@@ -368,6 +376,7 @@ function makeEvidenceBuilder(
   schema: Readonly<Record<string, FieldNode>>,
   fields: readonly SearchableField[],
   matcher: EntityMatcher,
+  budget: SearchBudget,
 ): (raw: RawEntity | null | undefined) => { hunks: SearchEntityHunk[]; omittedChars: number } {
   /**
    * Since 2.2.8 the search path's first segment IS the schema name, which is
@@ -406,7 +415,9 @@ function makeEvidenceBuilder(
       const name = selectNameOf(field.path, selectable);
       if (name === null || contentBearing.has(name)) continue;
       for (const value of valuesAtPath(record, field.path)) {
-        for (const window of windowsOf(matcher.spans(value), value.length)) {
+        // Computing the fragments executes the pattern, so it is charged.
+        const windows = budget.run(() => windowsOf(matcher.spans(value), value.length));
+        for (const window of windows) {
           const text = value.slice(window.start, window.end);
           if (hunks.length >= MAX_HUNKS_PER_HIT) {
             // Dropped, but never silently: the characters land in `omittedChars`.

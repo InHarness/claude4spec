@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { runsRouter, RUN_CANCEL_REST_STATUS, RUN_REMOTE_REST_STATUS } from './runs.js';
-import { RESULT_FILE_MARKER, RUN_REMOTE_ERROR_CODES, TRUST_WARNING_PLUGINS } from '../runs/run-remote.js';
+import {
+  PROGRESS_FILE_MARKER,
+  RESULT_FILE_MARKER,
+  RUN_PROGRESS_CAPABILITY,
+  RUN_REMOTE_ERROR_CODES,
+  TRUST_WARNING_PLUGINS,
+} from '../runs/run-remote.js';
 import { RUN_READ_ERROR_CODES, RUN_UNKNOWN_MESSAGE } from '../runs/run-read.js';
 import { RUN_REQUEST_KEYS } from '../runs/run-request.js';
 import { RUN_ID_PATTERN } from '../runs/run-id.js';
@@ -163,12 +169,41 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[entity:post-api-runs] an artifact carrying `{{resultFile}}` ends with 400 INVALID_ARGS before the registry row', async () => {
-    const res = await post({ ...PLAN, artifact: `p${RESULT_FILE_MARKER}.md` });
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('INVALID_ARGS');
+  it('[entity:post-api-runs] an artifact carrying `{{resultFile}}` or (2.2.30) `{{progressFile}}` ends with 400 INVALID_ARGS before the registry row', async () => {
+    for (const marker of [RESULT_FILE_MARKER, PROGRESS_FILE_MARKER]) {
+      const res = await post({ ...PLAN, artifact: `p${marker}.md` });
+      expect(res.status, marker).toBe(400);
+      expect(res.body.error.code, marker).toBe('INVALID_ARGS');
+    }
     expect(fx.rows()).toEqual([]);
     expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[ac:ac-argv-pierwszego-zlecenia-do-hosta-z-r] [ac:ac-argv-pierwszego-zlecenia-do-hosta-bez] [entity:post-api-runs] 2.2.30: the first order carries `--progress-file {{progressFile}}` only to a host with `run-progress`; progress_requested 1 or 0', async () => {
+    const without = await post(PLAN);
+    expect(without.status).toBe(201);
+    expect(stub.requests[0]!.body.command).not.toContain('--progress-file');
+    expect(fx.registry.get((without.body as { data: { runId: string } }).data.runId)!.progressRequested).toBe(0);
+
+    fx.hosts[0] = host('a', fx.hosts[0]!.url, { capabilities: ['runs', RUN_PROGRESS_CAPABILITY] });
+    const withProgress = await post(PLAN);
+    expect(withProgress.status).toBe(201);
+    expect(stub.requests[1]!.body.command).toEqual([
+      'c4s',
+      'run-workflow',
+      'plan-execution',
+      'p1.md',
+      '--release-sha',
+      fx.markerSha,
+      '--wait',
+      '--project',
+      'app',
+      '--handoff',
+      RESULT_FILE_MARKER,
+      '--progress-file',
+      PROGRESS_FILE_MARKER,
+    ]);
+    expect(fx.registry.get((withProgress.body as { data: { runId: string } }).data.runId)!.progressRequested).toBe(1);
   });
 
   it('[entity:post-api-runs] [entity:remote-run-request] 2.1.193: `fromRunId` together with a field of a first order (`workflow`, `artifact`, `settings`, `new`) and `instruction` without `fromRunId` end with 400 INVALID_ARGS — no new row, no new PUT', async () => {
@@ -334,6 +369,16 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     expect(stub.requests).toHaveLength(1);
   });
 
+  it('[ac:ac-wartosc-ustawienia-zawierajaca-progre] [entity:post-api-runs] 2.2.30: a setting value (or key) containing `{{progressFile}}` ends with 400 INVALID_ARGS — no registry row, no PUT', async () => {
+    for (const settings of [{ note: PROGRESS_FILE_MARKER }, { note: `a ${PROGRESS_FILE_MARKER} b` }, { [PROGRESS_FILE_MARKER]: 'x' }]) {
+      const bad = await post({ ...PLAN, settings });
+      expect(bad.status, JSON.stringify(settings)).toBe(400);
+      expect(bad.body.error.code, JSON.stringify(settings)).toBe('INVALID_ARGS');
+    }
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
   it('[entity:post-api-runs] [ac:ac-zlecenie-runu-briefu-dla-projektu-cod] a project of the route outside the repository of the workspace home ends with 400 RUN_PROJECT_OUTSIDE_HOME', async () => {
     const outside = fx.deps({
       projects: () => fx.projects.map((p) => (p.id === 'app' ? { ...p, plansRoot: `${fx.tmp}/elsewhere/app/.claude4spec/plans` } : p)),
@@ -495,6 +540,32 @@ describe('POST /api/runs with fromRunId — the continuation (endpoint post-api-
       '--handoff',
       RESULT_FILE_MARKER,
     ]);
+    expect(fx.registry.get(CHILD)!.progressRequested).toBe(0);
+  });
+
+  it('[ac:ac-argv-kontynuacji-do-hosta-z-run-progr] [section:1ebjftvg] 2.2.30: the continuation to a host with `run-progress` carries `--progress-file {{progressFile}}` after `--handoff {{resultFile}}`; progress_requested 1', async () => {
+    fx.hosts[0] = host('a', fx.hosts[0]!.url, { capabilities: [...CONTINUATION, RUN_PROGRESS_CAPABILITY] });
+    await parentInState('waiting');
+    const res = await post({ fromRunId: PARENT, instruction: 'Take B.' });
+    expect(res.status).toBe(201);
+    expect(stub.requests[0]!.body.command).toEqual([
+      'c4s',
+      'run-workflow',
+      '--resume',
+      RESUME,
+      '--answer',
+      'Take B.',
+      '--answered-by',
+      'user',
+      '--wait',
+      '--project',
+      'app',
+      '--handoff',
+      RESULT_FILE_MARKER,
+      '--progress-file',
+      PROGRESS_FILE_MARKER,
+    ]);
+    expect(fx.registry.get(CHILD)!.progressRequested).toBe(1);
   });
 
   it('[entity:post-api-runs] an `instruction` at a parent not `waiting` is 409 ANSWER_NOT_EXPECTED — no row of a child, no PUT', async () => {

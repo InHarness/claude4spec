@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { optionalString, repeatedStrings, type ParsedArgs } from '../args.js';
 import { delegateGet, delegatePost, delegateProjectId } from '../delegate.js';
 import { CliError, cliErrorFromDiscovery } from '../errors.js';
@@ -13,8 +15,8 @@ import type { WorkflowRunReportView } from '../../../shared/workflow-runs.js';
  * a workflow module brings no start command of its own.
  *
  *   c4s run-workflow <workflow> <artefakt> [--input-project <id>] [--set <klucz=wartość>]...
- *                    [--draft | --release-sha <sha>] [--new] [--wait [--handoff <file>]]
- *   c4s run-workflow --resume <id> [--answer <text> [--answered-by user|agent]] [--wait [--handoff <file>]]
+ *                    [--draft | --release-sha <sha>] [--new] [--wait [--handoff <file>] [--progress-file <file>]]
+ *   c4s run-workflow --resume <id> [--answer <text> [--answered-by user|agent]] [--wait [--handoff <file>] [--progress-file <file>]]
  *
  * 2.1.129 (M66 `1rjdg8u6`, cli-command `run-workflow`): `<workflow>` is the id
  * of a Workflow project of the registry; a new run sends `{ workflowProject,
@@ -58,6 +60,14 @@ import type { WorkflowRunReportView } from '../../../shared/workflow-runs.js';
  *    or of the waiting — writes a `failed` report with `code` and `message`
  *    before the command ends with the error envelope. The report carries the
  *    run's `id` whenever the run exists.
+ *  - 2.2.30 (cli-command `run-workflow` `logic` 6): with `--progress-file
+ *    <file>` (only with `--wait`), after every read of the run's state the
+ *    command reads the overview projection (`GET /api/workflow-runs/:id?view=operation`,
+ *    no `scope`) and writes it to `<file>` verbatim and atomically (a temp file
+ *    in the same directory, then a rename). The last write follows the read
+ *    that saw the run leave `running`, so it holds the final state, and it
+ *    always comes before the handoff. A failed mirror (read, write or rename)
+ *    is swallowed: it changes neither the result nor the exit code.
  *
  * The argv combinations are checked here, before the server is addressed
  * (`RUN_WORKFLOW_ARGS_CONFLICT`); every other refusal is the server's
@@ -67,7 +77,7 @@ import type { WorkflowRunReportView } from '../../../shared/workflow-runs.js';
 export const RUN_WORKFLOW_ARGS_CONFLICT = 'RUN_WORKFLOW_ARGS_CONFLICT' as const;
 
 const FIX =
-  'give a Workflow project id with its input (`c4s run-workflow <workflow> <artefakt>`) or --resume <id> (`c4s run-workflow --resume <id> [--answer <text>]`); --draft or --release-sha, not both; every --set as key=value, once per key; --answer only with --resume, --handoff only with --wait';
+  'give a Workflow project id with its input (`c4s run-workflow <workflow> <artefakt>`) or --resume <id> (`c4s run-workflow --resume <id> [--answer <text>]`); --draft or --release-sha, not both; every --set as key=value, once per key; --answer only with --resume, --handoff and --progress-file only with --wait';
 
 /** How often `--wait` reads the run's state. */
 export const RUN_WORKFLOW_POLL_MS = 2_000;
@@ -243,13 +253,13 @@ export async function runRunWorkflow(args: ParsedArgs, opts: RunWorkflowRunOptio
   const sink = handoffSink(runWorkflowHandoffPath(args));
   try {
     // Every argv check comes before the server is addressed.
-    const { wait } = runWorkflowWaitOptions(args);
+    const { wait, progressFile } = runWorkflowWaitOptions(args);
     const request = runWorkflowRequest(args);
 
     // 2.1.116 (M66 `wkck84tf`): with --wait a termination signal stops the run instead of the process.
     const onSignal = wait ? stopWorkflowOnSignal(args, opts.signals ?? PROCESS_SIGNALS) : null;
     try {
-      await orderAndReport(args, opts, request, wait, sink, onSignal);
+      await orderAndReport(args, opts, request, wait, sink, onSignal, progressFile);
     } finally {
       onSignal?.dispose();
     }
@@ -266,6 +276,7 @@ async function orderAndReport(
   wait: boolean,
   sink: HandoffSink,
   onSignal: ReturnType<typeof stopWorkflowOnSignal> | null,
+  progressFile?: string,
 ): Promise<void> {
   let started: { id?: unknown; state?: unknown; threadId?: unknown };
   try {
@@ -322,19 +333,26 @@ async function orderAndReport(
     throw new CliError('AGENT_ERROR', 'the server ordered the workflow run but returned no run id to wait for');
   }
   void onSignal?.setRunId(id);
-  const report = await waitForWorkflowReport(args, id, opts.pollMs ?? RUN_WORKFLOW_POLL_MS);
+  const report = await waitForWorkflowReport(args, id, opts.pollMs ?? RUN_WORKFLOW_POLL_MS, progressFile);
   sink.write(report);
   writeOutput(report, args);
 }
 
-/** `--wait` and `--handoff` from argv; `--handoff` without `--wait` is a conflict. */
-export function runWorkflowWaitOptions(args: ParsedArgs): { wait: boolean; handoff?: string } {
+/**
+ * `--wait`, `--handoff` and `--progress-file` from argv; `--handoff` or
+ * `--progress-file` without `--wait` is a conflict.
+ */
+export function runWorkflowWaitOptions(args: ParsedArgs): { wait: boolean; handoff?: string; progressFile?: string } {
   const wait = args.flags.get('wait') === true;
   const handoff = optionalString(args, 'handoff');
+  const progressFile = optionalString(args, 'progress-file');
   if (handoff !== undefined && !wait) {
     throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, '--handoff goes only with --wait', FIX);
   }
-  return { wait, ...(handoff !== undefined ? { handoff } : {}) };
+  if (progressFile !== undefined && !wait) {
+    throw new CliError(RUN_WORKFLOW_ARGS_CONFLICT, '--progress-file goes only with --wait', FIX);
+  }
+  return { wait, ...(handoff !== undefined ? { handoff } : {}), ...(progressFile !== undefined ? { progressFile } : {}) };
 }
 
 /** The order from argv; refuses a conflicting combination locally. */
@@ -440,11 +458,19 @@ function runUrl(id: string): string {
  * Poll `GET /api/workflow-runs/:id` until the state is not `running`; return the
  * report it carries, with the run's `id`. No deadline: the run's own state ends
  * the wait. A run that is not running and carries no report ends the wait with
- * an `AGENT_ERROR`.
+ * an `AGENT_ERROR`. With `progressFile`, every read of the state is followed by
+ * the mirror of the overview projection ({@link writeProgressMirror}), the last
+ * one after the run left `running` and before this function returns.
  */
-export async function waitForWorkflowReport(args: ParsedArgs, id: string, pollMs: number): Promise<RunWorkflowReport> {
+export async function waitForWorkflowReport(
+  args: ParsedArgs,
+  id: string,
+  pollMs: number,
+  progressFile?: string,
+): Promise<RunWorkflowReport> {
   for (;;) {
     const detail = (await delegateGet(args, runUrl(id))) as { state?: unknown; report?: unknown } | undefined;
+    if (progressFile !== undefined) await writeProgressMirror(args, id, progressFile);
     const state = detail?.state;
     if (state !== 'running') {
       const report = pickWorkflowReport(detail?.report);
@@ -455,6 +481,32 @@ export async function waitForWorkflowReport(args: ParsedArgs, id: string, pollMs
       );
     }
     await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+}
+
+/**
+ * 2.2.30 (cli-command `run-workflow` `logic` 6): one mirror of the run's
+ * overview — `GET /api/workflow-runs/:id?view=operation` without `scope` —
+ * written to `file` verbatim and atomically: a temp file in the same
+ * directory, then a rename onto `file`. Every failure (the read, the write,
+ * the rename) is swallowed; the mirror never changes the command's result.
+ */
+export async function writeProgressMirror(args: ParsedArgs, id: string, file: string): Promise<void> {
+  let tmp: string | undefined;
+  try {
+    const view = await delegateGet(args, `${runUrl(id)}?view=operation`);
+    const target = path.resolve(file);
+    tmp = path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.tmp`);
+    fs.writeFileSync(tmp, `${JSON.stringify(view ?? null, null, 2)}\n`, 'utf8');
+    fs.renameSync(tmp, target);
+  } catch {
+    if (tmp !== undefined) {
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        // nothing to clean up
+      }
+    }
   }
 }
 
@@ -527,7 +579,7 @@ export const runWorkflowCommand: CliCommandContribution = {
     unit: 'one ordered workflow run; with --wait its final report',
     fields: ['id', 'state', 'threadId', 'outcome', 'summary', 'decisions', 'conflicts', 'commits', 'runState', 'code', 'message'],
   },
-  flags: ['input-project', 'set', 'draft', 'release-sha', 'new', 'resume', 'answer', 'answered-by', 'wait', 'handoff'],
+  flags: ['input-project', 'set', 'draft', 'release-sha', 'new', 'resume', 'answer', 'answered-by', 'wait', 'handoff', 'progress-file'],
   errorCodes: [
     ...SERVER_DELEGATING_CODES,
     'INVALID_ARGS',

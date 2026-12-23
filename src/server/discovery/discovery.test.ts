@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestDb } from '../../../tests/helpers/test-db.js';
 import { applyPagesOverride } from './pages-override.js';
 import { applyProjection } from '../db/projection.js';
@@ -26,6 +26,7 @@ import {
 } from './index.js';
 import { DEFAULT_BUDGET_CHARS, MAX_HUNK_CHARS, MAX_PATTERN_CHARS } from './budget.js';
 import { RawEntityReader } from './raw-entity-reader.js';
+import { PageSource } from './page-source.js';
 import { hostDefaultFields } from './search/fields.js';
 import { RootRegistry } from '../roots/registry.js';
 import { PagesService } from '../services/pages.js';
@@ -903,8 +904,8 @@ describe('discovery core', () => {
       }
       expect(refused.code).toBe('SEARCH_BUDGET_EXCEEDED');
       expect(refused.code).not.toBe('INVALID_ARGUMENT');
-      expect(refused.message).toContain('--type');
-      expect(refused.message).toContain('--fields');
+      expect(refused.message).toContain('fields');
+      expect(refused.message).not.toMatch(/\btype\b/);
 
       /*
        * The same UNCHANGED pattern, over a run that fits. The narrowing is
@@ -917,6 +918,65 @@ describe('discovery core', () => {
       const fine = gadgetCore().searchEntities({ type: 'gadget', regex: pattern });
       if (fine.mode !== 'map') throw new Error('expected map');
       expect(fine.items.map((i) => i.slug)).toEqual(['g1', 'g2']);
+    });
+
+    it('[ac:ac-przebieg-ktorego-wykonanie-wzorca-mie] reads slower than the budget do not end a run whose matching fits', () => {
+      gadgets([
+        { slug: 'g1', title: 'Kaucja' },
+        { slug: 'g2', title: 'Kaucja' },
+        { slug: 'g3', title: 'Kaucja' },
+      ]);
+      /*
+       * Every entity read stalls 40 ms of wall time against a 50 ms budget, so
+       * the run spends well over the budget READING. Matching "kaucja" against a
+       * title takes microseconds. A wall-clock deadline refused this run at the
+       * second entity; the pattern-execution budget must not.
+       */
+      const stall = (ms: number) => {
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+          /* busy: a synchronous read the clock cannot tell from a slow disk */
+        }
+      };
+      const original = RawEntityReader.prototype.getEntity;
+      const spy = vi.spyOn(RawEntityReader.prototype, 'getEntity').mockImplementation(function (
+        this: RawEntityReader,
+        type: string,
+        slug: string,
+      ) {
+        stall(40);
+        return original.call(this, type, slug);
+      });
+      try {
+        const started = Date.now();
+        const result = gadgetCore(50).searchEntities({ type: 'gadget', regex: 'kaucja' });
+        expect(Date.now() - started).toBeGreaterThan(50);
+        if (result.mode !== 'map') throw new Error('expected map');
+        expect(result.items.map((i) => i.slug)).toEqual(['g1', 'g2', 'g3']);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('[ac:ac-kazdy-parametr-ktory-odmowa-search-bu] SEARCH_BUDGET_EXCEEDED of search_entities names `fields` as its only valve, never `type`', () => {
+      gadgets([{ slug: 'g1', title: 'Kaucja' }]);
+      let refused: { code?: string; message?: string; hint?: string } = {};
+      try {
+        gadgetCore(0).searchEntities({ type: 'gadget', regex: 'kaucja' });
+      } catch (err) {
+        refused = err as typeof refused;
+      }
+      expect(refused.code).toBe('SEARCH_BUDGET_EXCEEDED');
+      expect(refused.message).toContain('fields');
+      expect(refused.message).toContain('executing the pattern');
+      // `type` stays a required parameter of the retry, but nothing calls it a
+      // narrowing; limit/offset/mode are not valves either.
+      expect(refused.message).not.toMatch(/\btype\b/);
+      for (const notAValve of ['--type', 'limit', 'offset', 'mode']) {
+        expect(refused.message).not.toContain(notAValve);
+        expect(refused.hint).not.toContain(notAValve);
+      }
+      expect(refused.hint).toContain('fields: [');
     });
 
     it('[ac:ac-kazdy-hunk-zwrocony-przez-search-enti] a hunk`s field is a legal `select` value, even when the column was renamed', () => {
@@ -3257,6 +3317,61 @@ describe('discovery core', () => {
       expect(Object.keys(hits.items[0]!).sort()).toEqual([
         'anchor', 'heading', 'headingPath', 'hunks', 'kind', 'matchCount', 'omittedChars', 'path', 'rootId',
       ]);
+    });
+
+    // ── 2.2.30 — the budget charges pattern execution only ──────────────────────
+
+    it('[ac:ac-przebieg-ktorego-wykonanie-wzorca-mie] page reads slower than the budget do not end a run whose matching fits', async () => {
+      for (const name of ['a.md', 'b.md', 'c.md']) await writePage('pages', name, 'a needle line\n');
+      /*
+       * Every page read waits 40 ms against a 50 ms budget, so the run spends
+       * well over the budget on I/O. A wall-clock deadline refused it at the
+       * third page; the pattern-execution budget must not.
+       */
+      const original = PageSource.prototype.read;
+      const spy = vi.spyOn(PageSource.prototype, 'read').mockImplementation(async function (
+        this: PageSource,
+        rootId: string,
+        rel: string,
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return original.call(this, rootId, rel);
+      });
+      try {
+        const c = core([pagesRoot()], undefined, undefined, 50);
+        const started = Date.now();
+        for (const mode of ['map', 'hits'] as const) {
+          const result = await c.searchPages({ query: 'needle', mode });
+          if (result.mode !== mode) throw new Error(`expected ${mode}`);
+          expect(result.items.map((i) => i.path)).toEqual(['a.md', 'b.md', 'c.md']);
+        }
+        expect(Date.now() - started).toBeGreaterThan(50);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('[ac:ac-kazdy-parametr-ktory-odmowa-search-bu] SEARCH_BUDGET_EXCEEDED of search_pages names rootId, pathInclude/pathExclude and anchors, and nothing else as a valve', async () => {
+      await writePage('pages', 'a.md', 'a needle line\n');
+      const c = core([pagesRoot()], undefined, undefined, 0);
+      let refused: { code?: string; message?: string; hint?: string } = {};
+      try {
+        await c.searchPages({ query: 'needle' });
+      } catch (err) {
+        refused = err as typeof refused;
+      }
+      expect(refused.code).toBe('SEARCH_BUDGET_EXCEEDED');
+      expect(refused.message).toContain('executing the pattern');
+      for (const valve of ['rootId', 'pathInclude', 'pathExclude', 'anchors']) {
+        expect(refused.message).toContain(valve);
+      }
+      for (const notAValve of ['--root-id', '--path-include', 'limit', 'offset', 'mode']) {
+        expect(refused.message).not.toContain(notAValve);
+        expect(refused.hint).not.toContain(notAValve);
+      }
+      // The retry example narrows with those valves only.
+      expect(refused.hint).toContain('rootId:');
+      expect(refused.hint).toContain('pathInclude:');
     });
   });
 

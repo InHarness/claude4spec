@@ -30,7 +30,13 @@ import {
 import type { ProjectTypeEntry } from '../project-types/registry.js';
 import { legacyDbToMove, migrateLegacyDbIfNeeded } from './db-migration.js';
 import { readRenameJournal, recoverPendingRootRename } from '../root-renames.js';
-import { assertNotNested, canonicalDirPath, findProjectByCwd, type WorkspaceRegistry } from './registry.js';
+import {
+  assertNotNested,
+  canonicalDirPath,
+  findProjectByCwd,
+  nestingCandidatesOf,
+  type WorkspaceRegistry,
+} from './registry.js';
 import { assertProjectInRepo, isInsideWorktreeSync, ProjectNotInRepoError } from './project-repo.js';
 import type { ProjectRecord, WorkspaceRecord } from './types.js';
 import { v6MigrationInput } from './config-v6-input.js';
@@ -242,10 +248,11 @@ function refuseNestedProject(
 ): void {
   if (!workspace) return;
   const self = canonicalDirPath(project.cwd);
-  const others = currentProjects(registry, workspace)
-    .filter((p) => p.id !== project.id && canonicalDirPath(p.cwd) !== self)
-    .map((p) => p.cwd);
-  assertNotNested(project.cwd, others);
+  const others = currentProjects(registry, workspace).filter(
+    (p) => p.id !== project.id && canonicalDirPath(p.cwd) !== self,
+  );
+  // 2.2.30 (M31 `c79b10cv`): every collision, each with id, name and registry-form path.
+  assertNotNested(project.cwd, nestingCandidatesOf(others, workspace.home));
 }
 
 /**
@@ -656,7 +663,7 @@ export function bootstrapProject(
   // `PROJECT_NESTED` before the file steps write anything; `registerProject`
   // re-checks under the lock against the stored list. rev-0001: checked against
   // the stored projects, not the (possibly stale) view's.
-  assertNotNested(cwd, currentProjects(registry, workspace).map((p) => p.cwd));
+  assertNotNested(cwd, nestingCandidatesOf(currentProjects(registry, workspace), workspace.home));
   // 2.1.77 (M31 `m31boot01`, `bzgfftsf`): the path is told by the presence of a
   // type; a directory that does not fit it — or an unknown type, or a type that
   // conflicts with the file (`settleProjectType` below) — is refused before any write.

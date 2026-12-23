@@ -60,6 +60,7 @@ import {
   SKILLS_SUBJECT,
   SOURCES_SUBJECT,
   THREADS_SUBJECT,
+  WORKFLOW_RUN_STATES_SUBJECT,
   WORKFLOW_RUNS_SUBJECT,
   WORKFLOW_SUBJECT,
 } from '../../shared/subjects.js';
@@ -163,6 +164,8 @@ export const HOST_SUBJECT_DECLARATIONS: readonly SubjectDeclaration[] = [
   subject(COMMANDS_SUBJECT, 'M68', 'project', null, false, false),
   subject(WORKFLOW_SUBJECT, 'M70', 'project', 'workflow', false, false),
   subject(WORKFLOW_RUNS_SUBJECT, 'M66', 'project', 'workflow-runs', false, true),
+  // 2.2.30 (M66 `4s4i9ntm`) — a run's state, apart from its content; no root.
+  subject(WORKFLOW_RUN_STATES_SUBJECT, 'M66', 'project', null, false, true),
   subject(THREADS_SUBJECT, 'M05', 'project', null, false, true),
   subject(CONSULTATIONS_SUBJECT, 'M11', 'project', null, false, true),
   subject(PROJECTS_SUBJECT, 'M31', 'workspace', null, false, true),

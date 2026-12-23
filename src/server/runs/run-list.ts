@@ -1,12 +1,16 @@
 import type { GitShadow } from '../../shared/git.js';
 import type { GitRepoRoot } from '../services/git.js';
 import type { RemoteRunRow, RemoteRunShadowStatus } from '../../shared/runs.js';
+import { WORKFLOW_RUN_STATES, type WorkflowRunState } from '../../shared/workflow-runs.js';
+import { buildStageTree, parseOverviewProjection } from '../workflows/run-stage-tree.js';
+import type { WorkflowDescriptionSource } from '../workflows/workflow-candidates.js';
 import type { RemoteRunRow as RegistryRow } from './remote-run-registry.js';
 import {
   RUN_RECORD_UNREADABLE_MESSAGE,
   RunReadError,
   askHost,
   lineageOf,
+  mirrorSource,
   readShadowFrom,
   readStoredOutcome,
   recordFilePath,
@@ -17,6 +21,7 @@ import {
   viewOf,
   type RunReadDeps,
   type RunReadErrorCode,
+  type MirrorSource,
   type RunReadGit,
   type RunShadowView,
   type RunView,
@@ -75,6 +80,17 @@ import { getRunForListOverHttp } from './runner-runs-client.js';
  *   state (`remote_run_outcome`) takes it and asks neither the host nor the
  *   record; a row read as `finished` from the source stores it once. A row
  *   with `readError` stores nothing.
+ * - **Stages** (2.2.30, M55 `1btn7zo7`, `list-runs` „Etapy”). Only with the
+ *   `runId` filter: `stages`, `progressAt` and `stagesStatus` from the mirror
+ *   (the host's `run.progress` / `run.progressAt`, or the stored ones after
+ *   the end) built by M66 (`buildStageTree`); `progress_requested` of the
+ *   registry decides the status without a mirror. Before the build the trust
+ *   rule checks the mirror against the registry (`workflowProject` = `workflow`,
+ *   run `id` = `resume_id` / handoff `id` when known, `releaseSha` a release
+ *   marker of that Workflow project); an untrusted mirror is `unreadable`.
+ *   A mirror problem never gives
+ *   `readError` and never changes the state fields; a row with `readError`
+ *   has no stage fields. The unfiltered list never carries them.
  */
 
 export type RunListErrorCode = 'INVALID_ARGS';
@@ -142,6 +158,12 @@ export interface RunListDeps extends RunReadDeps {
   git: RunListGit;
   /** The runner host records of the supervisor (M54 `list()`), read per call. */
   hostRecords(): RunListHostRecord[];
+  /**
+   * 2.2.30 (M55 `1btn7zo7`): the reader of Workflow descriptions the stages build uses for a
+   * Remote Run of the project `projectId` (the registry's project); without one — or `undefined`
+   * for that project — every stage label is the node id.
+   */
+  workflowSource?(projectId: string | null): WorkflowDescriptionSource | undefined;
 }
 
 export interface ListRunsInput {
@@ -378,6 +400,128 @@ type CallGit = ReturnType<typeof sharedGit>;
 interface CallContext {
   git: CallGit;
   shadows: boolean;
+  /** 2.2.30: the call is filtered by `runId`, so its row carries the stage fields. */
+  stages: boolean;
+}
+
+/** The only terminal state of a Remote Run (`1da8v4m7`). */
+const TERMINAL_STATE = 'finished';
+
+/**
+ * The run state handed to the stages build: the host's `running` is `running`; any other state
+ * is not, so a `running` instance shows `interrupted` (M66 `r3tnjzdv`). A finished run takes its
+ * report's `runState` when it is a workflow run state, else `interrupted`.
+ * ASSUMPTION: the spec gives the build "`run.state` or the stored state" (`1btn7zo7`) while the
+ * build reads only whether that state is `running`; the mapping of the other runner states is ours.
+ */
+function buildStateOf(state: string, out: RemoteRunRow): WorkflowRunState {
+  if (state === 'running') return 'running';
+  const runState = out.handoff?.runState;
+  if (runState !== undefined && runState !== 'running' && (WORKFLOW_RUN_STATES as readonly string[]).includes(runState)) {
+    return runState as WorkflowRunState;
+  }
+  return 'interrupted';
+}
+
+/** The `id` of the raw handoff of the source (the workflow run's id), when it carries one. */
+export function handoffIdOf(fields: Record<string, unknown>): string | undefined {
+  const handoff = fields.handoff;
+  if (handoff === null || typeof handoff !== 'object' || Array.isArray(handoff)) return undefined;
+  const id = (handoff as Record<string, unknown>).id;
+  return typeof id === 'string' && id !== '' ? id : undefined;
+}
+
+/**
+ * 2.2.30 (M55 `1btn7zo7`, zasada zaufania): whether the untrusted mirror (already read by
+ * `parseOverviewProjection`) may be built. `workflowProject` and the run input come from the
+ * registry, never from the mirror: the mirror's `workflowProject` must equal the registry's
+ * `workflow`; its run `id` must equal the registry's `resume_id` and the handoff's `id`, each
+ * when known; its `releaseSha` must be a release marker of the registry's Workflow project —
+ * resolved through the description source (`releaseOfMarker`, the same reading a resume of
+ * `releaseSha` uses). Anything else — or no way to resolve the marker — is not trusted.
+ */
+async function mirrorTrusted(
+  source: WorkflowDescriptionSource | undefined,
+  row: RegistryRow,
+  body: Record<string, unknown>,
+  handoffId: string | undefined,
+): Promise<boolean> {
+  const workflow = row.workflow;
+  if (workflow === null || body.workflowProject !== workflow) return false;
+  if (row.resumeId !== null && body.id !== row.resumeId) return false;
+  if (handoffId !== undefined && body.id !== handoffId) return false;
+  const releaseSha = body.releaseSha;
+  if (typeof releaseSha !== 'string' || releaseSha === '' || source === undefined) return false;
+  try {
+    const read = await source.read(workflow, { kind: 'sha', sha: releaseSha });
+    return read.kind === 'read' && read.releaseSha === releaseSha;
+  } catch {
+    // RELEASE_CONTENT_UNAVAILABLE: the SHA is no marker of the project's releases (or it cannot be read now).
+    return false;
+  }
+}
+
+/**
+ * 2.2.30 (M55 `1btn7zo7`): the stage fields of a row read with the `runId` filter. `mirror` is the
+ * mirror source (`null` for a row read from the record in git, which carries no mirror);
+ * `restored` marks a row whose state comes from the record; `handoffId` is the `id` of the
+ * source's handoff, when known. The mirror is read (size, envelope, shape), checked by the trust
+ * rule ({@link mirrorTrusted}) and only then built by M66, with the registry's Workflow project
+ * given to the description source. An untrusted mirror and a refused build are `unreadable` —
+ * never `readError`, and the state fields stay as they are (also for a stale `progressAt`).
+ */
+async function applyStages(
+  deps: RunListDeps,
+  row: RegistryRow,
+  out: RemoteRunRow,
+  mirror: MirrorSource | null,
+  restored: boolean,
+  handoffId?: string,
+): Promise<void> {
+  const progress = mirror?.progress ?? null;
+  if (mirror !== null && progress !== null) {
+    let content: string | undefined;
+    try {
+      content = typeof progress === 'string' ? progress : JSON.stringify(progress);
+    } catch {
+      content = undefined;
+    }
+    if (typeof content !== 'string') {
+      out.stagesStatus = 'unreadable';
+      return;
+    }
+    try {
+      const parsed = parseOverviewProjection(content);
+      const source = deps.workflowSource?.(row.projectId);
+      if (!parsed.ok || !(await mirrorTrusted(source, row, parsed.body, handoffId))) {
+        out.stagesStatus = 'unreadable';
+        return;
+      }
+      // The Workflow project is the registry's, never the mirror's (equal here after the trust rule).
+      const workflow = row.workflow!;
+      const registrySource: WorkflowDescriptionSource | undefined = source && { read: (_mirrored, version) => source.read(workflow, version) };
+      const built = await buildStageTree({ kind: 'projection', content, state: buildStateOf(mirror.state, out) }, registrySource);
+      if (!built.ok) {
+        out.stagesStatus = 'unreadable';
+        return;
+      }
+      out.stages = built.rows;
+      if (mirror.progressAt !== null) out.progressAt = mirror.progressAt;
+      out.stagesStatus = 'present';
+    } catch {
+      out.stagesStatus = 'unreadable';
+    }
+    return;
+  }
+  const requested = row.progressRequested;
+  if (requested === 0) {
+    out.stagesStatus = 'not-requested';
+    return;
+  }
+  const finished = restored || out.state === TERMINAL_STATE;
+  if (finished) out.stagesStatus = 'missing';
+  else if (requested === 1) out.stagesStatus = 'pending';
+  // Otherwise (a non-terminal run with `progress_requested` NULL and no mirror): no stage fields.
 }
 
 /**
@@ -411,6 +555,8 @@ async function readRow(deps: RunListDeps, row: RegistryRow, out: RemoteRunRow, c
   const stored = readStoredOutcome(deps, row.runId);
   if (stored) {
     applyState(out, viewOf(row.runId, stored.source, stored.fields, stored.state), stored.fields);
+    // 2.2.30 (`1btn7zo7`): after the end the mirror is the stored one; a state from the record has none.
+    if (ctx.stages) await applyStages(deps, row, out, mirrorSource({ stored }), stored.source === 'record', handoffIdOf(stored.fields));
     if (!ctx.shadows || (out.resultSha === undefined && stored.source !== 'record')) return;
     const g = await shadowGit(git);
     if (!g.repo) return;
@@ -431,6 +577,8 @@ async function readRow(deps: RunListDeps, row: RegistryRow, out: RemoteRunRow, c
     applyState(out, view, answer.body);
     // 2.1.158 (`1da8v4m7`): the first `finished` from the host is stored.
     storeOutcome(deps, row.runId, 'host', view.state, answer.body);
+    // 2.2.30 (`1btn7zo7`): the host's `run.progress` / `run.progressAt` and `run.state`.
+    if (ctx.stages) await applyStages(deps, row, out, mirrorSource({ body: answer.body }), false, handoffIdOf(answer.body));
     if (ctx.shadows && out.resultSha !== undefined) {
       const g = await shadowGit(git);
       if (g.repo) {
@@ -461,6 +609,8 @@ async function readRow(deps: RunListDeps, row: RegistryRow, out: RemoteRunRow, c
   applyState(out, stateView, fields);
   // 2.1.158 (`g9939pj0`, `1da8v4m7`): a found record also stores the final state.
   storeOutcome(deps, row.runId, 'record', stateView.state, fields);
+  // 2.2.30 (`1btn7zo7`, `j8svkkoq`): the record carries no mirror — a restored row is `missing` unless not requested.
+  if (ctx.stages) await applyStages(deps, row, out, null, true);
   if (!ctx.shadows || n.status === 'skipped' || !n.repo) return;
   const view: RunShadowView =
     found.from === 'head'
@@ -470,9 +620,22 @@ async function readRow(deps: RunListDeps, row: RegistryRow, out: RemoteRunRow, c
   if (shadow) out.shadow = shadow;
 }
 
-/** Drop the state fields of a row whose read was refused (dto `remote-run-row`: with `readError` no state). */
+/** Drop the state and stage fields of a row whose read was refused (dto `remote-run-row`: with `readError` neither). */
 function clearState(out: RemoteRunRow): void {
-  for (const key of ['state', 'outcome', 'reason', 'reasonHint', 'stopSignal', 'handoff', 'resultSha', 'shadow', ...TIME_FIELDS] as const) {
+  for (const key of [
+    'state',
+    'outcome',
+    'reason',
+    'reasonHint',
+    'stopSignal',
+    'handoff',
+    'resultSha',
+    'shadow',
+    ...TIME_FIELDS,
+    'stages',
+    'progressAt',
+    'stagesStatus',
+  ] as const) {
     delete out[key];
   }
 }
@@ -485,7 +648,7 @@ export async function listRuns(deps: RunListDeps, input: ListRunsInput, options:
   const total = registry.count();
   if (rows.length === 0) return { runs: [], total };
   const records = deps.hostRecords();
-  const ctx: CallContext = { git: sharedGit(deps), shadows: options.shadows !== false };
+  const ctx: CallContext = { git: sharedGit(deps), shadows: options.shadows !== false, stages: input.runId !== undefined };
   const runs = await Promise.all(
     rows.map(async (row) => {
       const out = baseRow(row, records);

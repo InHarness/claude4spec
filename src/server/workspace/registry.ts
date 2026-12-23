@@ -115,22 +115,88 @@ export function canonicalDirPath(dir: string): string {
   }
 }
 
+/** Direction of a nesting collision, seen from the directory passed in. */
+export type NestingRelation = 'inside' | 'contains';
+
+/**
+ * 2.2.30 (M31 `c79b10cv`, dto `add-project-error`): one colliding record of the
+ * registry — its `id`, name, directory in its registry form (relative to the
+ * home in a home workspace, canonical in a registry workspace) and the
+ * direction: `inside` = the passed directory lies within that project's
+ * directory, `contains` = the passed directory contains it.
+ */
+export interface NestingConflict {
+  projectId: string;
+  name: string;
+  path: string;
+  relation: NestingRelation;
+}
+
+/**
+ * Another project of the registry, as the nesting check takes it: `id` and
+ * registry-form `path` (what a conflict reports) plus the absolute `dir` the
+ * canonical comparison runs on. `name` is optional: when absent it is read
+ * from that project's `config.json` only if the project collides, so the
+ * check stays pure path work in the normal (no-collision) case.
+ */
+export interface NestingCandidate {
+  id: string;
+  name?: string;
+  path: string;
+  dir: string;
+}
+
+/** The display name of a project for a conflict: `config.json` `name`, falling back to the id. */
+function nestingNameOf(id: string, dir: string): string {
+  const name = readPeerConfigSummary(dir).name;
+  return name && name.trim() !== '' ? name : id;
+}
+
+/**
+ * The nesting candidates of a list of project records: `home` given = a home
+ * workspace (path relative to the home, `/`-separated), absent = a registry
+ * workspace (canonical path).
+ */
+export function nestingCandidatesOf(
+  projects: ReadonlyArray<{ id: string; cwd: string }>,
+  home: string | undefined,
+): NestingCandidate[] {
+  return projects.map((p) => {
+    const dir = path.resolve(p.cwd);
+    const registryPath =
+      home !== undefined ? path.relative(path.resolve(home), dir).split(path.sep).join('/') : canonicalDirPath(dir);
+    return { id: p.id, path: registryPath, dir };
+  });
+}
+
+function nestingSentence(relation: NestingRelation, conflicts: readonly NestingConflict[]): string {
+  const verb = relation === 'inside' ? 'is inside' : 'contains';
+  if (conflicts.length === 1) {
+    const [c] = conflicts;
+    return `This directory ${verb} the project "${c!.name}" (${c!.path}).`;
+  }
+  return `This directory ${verb} ${conflicts.length} projects.`;
+}
+
 /**
  * 2.1.89 (M31 `bzgfftsf`): the registration's nesting refusal. A project
  * directory may neither lie inside the directory of another project of the
- * registry nor contain one.
+ * registry nor contain one. 2.2.30 (M31 `c79b10cv`): it carries EVERY
+ * collision, never only the first — `conflicts` is always non-empty, ordered
+ * `inside` first, then `contains`, each group ascending by registry-form path.
  */
 export class ProjectNestedError extends Error {
   readonly code = 'PROJECT_NESTED';
   constructor(
     readonly dir: string,
-    readonly other: string,
-    readonly relation: 'inside' | 'contains',
+    readonly conflicts: readonly NestingConflict[],
   ) {
     super(
-      relation === 'inside'
-        ? `${dir} lies inside the directory of another project of the workspace (${other})`
-        : `${dir} contains the directory of another project of the workspace (${other})`,
+      (['inside', 'contains'] as const)
+        .map((relation) => conflicts.filter((c) => c.relation === relation))
+        .filter((group) => group.length > 0)
+        .map((group) => nestingSentence(group[0]!.relation, group))
+        .join(' '),
     );
     this.name = 'ProjectNestedError';
   }
@@ -142,18 +208,42 @@ export class ProjectNestedError extends Error {
  * existing directory, `c4s trust-plugins`), and so does the first step of a
  * registered project's activation (M01 `dsh8ezbz`), because a hand edit of
  * `workspace.json` bypasses the registration. `projects` are the other
- * projects' directories; one canonically equal to `dir` is a reuse of that
- * record, not a nesting — and the registration looks the reuse up the same
- * way (`findProjectByCanonicalDir`). Throws {@link ProjectNestedError}.
+ * projects (see {@link NestingCandidate}); one whose directory is canonically
+ * equal to `dir` is a reuse of that record, not a nesting — and the
+ * registration looks the reuse up the same way (`findProjectByCanonicalDir`).
+ * 2.2.30 (M31 `c79b10cv`): every collision is collected, then thrown at once
+ * as {@link ProjectNestedError}, in an order independent of the registry's.
  */
-export function assertNotNested(dir: string, projects: readonly string[]): void {
+export function assertNotNested(dir: string, projects: readonly NestingCandidate[]): void {
   const self = canonicalDirPath(dir);
+  const conflicts: NestingConflict[] = [];
   for (const other of projects) {
-    const canon = canonicalDirPath(other);
+    const canon = canonicalDirPath(other.dir);
     if (canon === self) continue;
-    if (isPathWithin(canon, self)) throw new ProjectNestedError(path.resolve(dir), path.resolve(other), 'inside');
-    if (isPathWithin(self, canon)) throw new ProjectNestedError(path.resolve(dir), path.resolve(other), 'contains');
+    const relation: NestingRelation | null = isPathWithin(canon, self)
+      ? 'inside'
+      : isPathWithin(self, canon)
+        ? 'contains'
+        : null;
+    if (relation) {
+      // The name is resolved only for a colliding record (I/O on the refusal path only).
+      const name = other.name ?? nestingNameOf(other.id, other.dir);
+      conflicts.push({ projectId: other.id, name, path: other.path, relation });
+    }
   }
+  if (conflicts.length === 0) return;
+  conflicts.sort((a, b) =>
+    a.relation !== b.relation
+      ? a.relation === 'inside'
+        ? -1
+        : 1
+      : a.path < b.path
+        ? -1
+        : a.path > b.path
+          ? 1
+          : 0,
+  );
+  throw new ProjectNestedError(path.resolve(dir), conflicts);
 }
 
 /** The entry whose directory is canonically `dir` (see {@link canonicalDirPath}); the reuse lookup of a registration. */
@@ -779,7 +869,7 @@ export class WorkspaceRegistry {
       let p = findProjectByCwd(projects, absCwd) ?? findProjectByCanonicalDir(projects.map((x) => [x.cwd, x] as const), absCwd);
       if (!p) {
         // 2.1.89 (M31 `bzgfftsf`): refused before the write, under the lock.
-        assertNotNested(absCwd, projects.map((x) => x.cwd));
+        assertNotNested(absCwd, nestingCandidatesOf(projects, undefined));
         const live = new Set(projects.map((x) => x.id));
         const recovered = findSlotIdForCwd(wsDir, absCwd);
         const name = readPeerConfigSummary(absCwd).name;
@@ -827,7 +917,13 @@ export class WorkspaceRegistry {
           findProjectByCanonicalDir(data.projects.map((p) => [path.resolve(home, p.path), p] as const), absCwd);
         if (existing) return { next: null, result: existing.id };
         // 2.1.89 (M31 `bzgfftsf`): refused before the write, under the file's lock.
-        assertNotNested(absCwd, data.projects.map((p) => path.resolve(home, p.path)));
+        assertNotNested(
+          absCwd,
+          nestingCandidatesOf(
+            data.projects.map((p) => ({ id: p.id, cwd: path.resolve(home, p.path) })),
+            home,
+          ),
+        );
         const name = readPeerConfigSummary(absCwd).name;
         const minted = mintProjectId(
           name && name.trim() !== '' ? name : path.basename(absCwd),

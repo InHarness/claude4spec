@@ -43,7 +43,10 @@
  * `evaluateOperationCall`) — `run_workflow`'s `workflowProject` →
  * `workflow:dispatch` toward the Workflow project, `project` naming another
  * project → `workflow-runs:dispatch` toward it (also for `stop_workflow`), and
- * `get_run_overview`'s foreign `project` → `workflow-runs:read`. The refusal is
+ * `get_run_overview`'s foreign `project` → `workflow-run-states:read` (2.2.30,
+ * M66 `7w38upm7`: the overview reads a run's state, not project content). The
+ * tool is in the turn when `workflow-run-states:read` passes the row's cell
+ * filter and the turn modifiers, as a companion of `run_workflow`. The refusal is
  * `ACCESS_DENIED`, before the admissibility step of the target project (M31
  * `bblc0pf2`, `PROJECT_NOT_IN_WORKSPACE` / `PROJECT_NOT_READY`) and before the
  * dispatcher check (`WORKFLOW_RUN_NOT_DISPATCHED`, unchanged).
@@ -283,7 +286,9 @@ export function buildDispatchToolsServer(ctx: DispatchToolsContext): CapturedMcp
         .describe('Return only the instance rows (`path`, `status`, `size`, counters) without their content.'),
     },
     guarded('get_run_overview', async (args) => {
-      // 2.2.8 (M66 `drq85i8v`): reading a run of a foreign `project` → `workflow-runs:read` first.
+      // 2.2.30 (M66 `drq85i8v`, `7w38upm7`): reading the overview of a run of a
+      // foreign `project` → `workflow-run-states:read` first (`ACCESS_DENIED`),
+      // then the admissibility step, then the dispatcher check.
       ctx.admitCall?.('get_run_overview', args);
       return ctx.dispatchIn(projectArg(args), async (target) => {
         const scope = typeof args.scope === 'string' || Array.isArray(args.scope) ? (args.scope as string | string[]) : undefined;

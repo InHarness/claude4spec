@@ -14,6 +14,8 @@ import { GitService, type GitRepoRoot } from '../services/git.js';
 import net, { type AddressInfo } from 'node:net';
 import { getRun, RUN_UNTRACEABLE_MESSAGE } from './run-read.js';
 import { RUN_CALL_TIMEOUT_MS } from './runner-runs-client.js';
+import { STAGE_TREE_MAX_CONTENT_BYTES } from '../workflows/run-stage-tree.js';
+import type { WorkflowDescriptionSource, WorkflowDescriptionVersion } from '../workflows/workflow-candidates.js';
 import { deadUrl, host, makeRunRemoteFixture, RunsApiStub, type RunRemoteFixture } from '../../../tests/helpers/run-remote-fixture.js';
 
 /**
@@ -493,6 +495,285 @@ describe('list_runs (spec-operation list-runs)', () => {
       const [row] = (await listRuns(deps, { limit: 10 })).runs;
       expect(stub.requests).toHaveLength(0);
       expect(row).toMatchObject({ state: 'finished', outcome: 'done' });
+    });
+  });
+
+  describe('the stages of a Remote Run (2.2.30, M55 1btn7zo7)', () => {
+    /** The release marker of the Workflow project `plan-execution` the description source knows. */
+    const MARKER = 'a'.repeat(40);
+    const markerReads: { workflowProject: string; version: WorkflowDescriptionVersion }[] = [];
+    /** A description source whose only release marker is MARKER of `plan-execution`; any other SHA is no marker. */
+    const source: WorkflowDescriptionSource = {
+      read: async (workflowProject, version) => {
+        markerReads.push({ workflowProject, version });
+        if (workflowProject !== 'plan-execution') return { kind: 'not-found' };
+        if (version.kind === 'sha' && version.sha === MARKER) {
+          return { kind: 'read', release: '1.0.0', releaseSha: MARKER, file: { kind: 'path-not-found' } };
+        }
+        throw new Error('RELEASE_CONTENT_UNAVAILABLE: the commit is not the marker of a release of this project');
+      },
+    };
+    beforeEach(() => {
+      markerReads.length = 0;
+      deps = { ...deps, workflowSource: (projectId) => (projectId === 'app' ? source : undefined) };
+    });
+    const registerWith = (runId: string, progressRequested: number | null, over: { resumeId?: string } = {}) =>
+      fx.registry.insert({
+        runId,
+        hostId: 'h_a',
+        projectId: 'app',
+        workflow: 'plan-execution',
+        artifactKind: 'plan',
+        artifactProjectId: 'app',
+        artifactPath: 'p1.md',
+        progressRequested,
+        ...over,
+      });
+    const projection = (state = 'running', over: Record<string, unknown> = {}) => ({
+      $schemaVersion: 3,
+      id: 'wr_01',
+      workflowProject: 'plan-execution',
+      release: '1.0.0',
+      releaseSha: MARKER,
+      cursor: 'plan',
+      state,
+      truncated: false,
+      nodes: [{ path: 'plan', status: 'running', size: 10 }],
+      ...over,
+    });
+    /** The row of NEW read once without a mirror, then with `progress`, both from a running host. */
+    const withAndWithout = async (progress: unknown) => {
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url)) });
+      const without = await one(NEW);
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url), { progress, progressAt: '2026-12-07T10:05:00Z' }) });
+      const row = await one(NEW);
+      return { without, row };
+    };
+    const one = async (runId: string) => (await listRuns(deps, { runId, limit: 10 })).runs[0]!;
+
+    it('[ac:ac-remote-run-zlecony-do-hosta-bez-run-p] a Remote Run ordered to a host without run-progress (progress_requested 0) has stagesStatus not-requested', async () => {
+      registerWith(NEW, 0);
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url)) });
+      const row = await one(NEW);
+      expect(row.stagesStatus).toBe('not-requested');
+      expect(row).not.toHaveProperty('stages');
+      expect(row).not.toHaveProperty('progressAt');
+      // Also after the end.
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url), { state: 'finished', outcome: 'done' }) });
+      expect((await one(NEW)).stagesStatus).toBe('not-requested');
+    });
+
+    it('[ac:ac-remote-run-na-hoscie-bez-progress-w-o] a host announcing run-progress that gives no progress: pending while the Remote Run is non-terminal', async () => {
+      registerWith(NEW, 1);
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url)) });
+      const row = await one(NEW);
+      expect(row).toMatchObject({ state: 'running', stagesStatus: 'pending' });
+      expect(row).not.toHaveProperty('stages');
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url), { state: 'queued' }) });
+      expect((await one(NEW)).stagesStatus).toBe('pending');
+    });
+
+    it('[ac:ac-remote-run-na-hoscie-bez-progress-w-o-2] a host announcing run-progress that gives no progress: missing once the Remote Run has finished — from the host and from the stored state', async () => {
+      registerWith(NEW, 1);
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url), { state: 'finished', outcome: 'done' }) });
+      const fromHost = await one(NEW);
+      expect(fromHost).toMatchObject({ state: 'finished', stagesStatus: 'missing' });
+      expect(fromHost).not.toHaveProperty('stages');
+      // The next call answers from the stored final state, without a stored mirror.
+      const fromStored = await one(NEW);
+      expect(stub.requests).toHaveLength(1);
+      expect(fromStored.stagesStatus).toBe('missing');
+    });
+
+    it('[ac:ac-wiersz-odtworzony-z-rekordu-w-gicie-m] a row restored from the record in git has stagesStatus missing', async () => {
+      // No registry row: get_run restores it from the record (progress_requested NULL).
+      await fx.pushRunRecord(NEW, record(NEW), { 'ws/app/pages/run.md': '# run\n' });
+      expect((await getRun(deps, { runId: NEW })).source).toBe('record');
+      expect(fx.registry.get(NEW)!.progressRequested).toBeNull();
+      stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
+      const row = await one(NEW);
+      expect(row).toMatchObject({ state: 'finished', stagesStatus: 'missing' });
+      expect(row).not.toHaveProperty('stages');
+      // Read from the record itself, without a stored state.
+      fx.registry.deleteOutcome(NEW);
+      expect((await one(NEW)).stagesStatus).toBe('missing');
+    });
+
+    it('[ac:ac-remote-run-zlecony-do-hosta-bez-run-p] a row read from the record with progress_requested 0 is not-requested', async () => {
+      registerWith(NEW, 0);
+      await fx.pushRunRecord(NEW, record(NEW), { 'ws/app/pages/run.md': '# run\n' });
+      expect((await fx.git.fetch()).status).toBe('fetched');
+      stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
+      expect((await one(NEW)).stagesStatus).toBe('not-requested');
+    });
+
+    it('[entity:remote-run-row] a non-terminal Remote Run with progress_requested NULL and no mirror has neither stages nor stagesStatus', async () => {
+      registerWith(NEW, null);
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url)) });
+      const row = await one(NEW);
+      expect(row.state).toBe('running');
+      expect(row).not.toHaveProperty('stages');
+      expect(row).not.toHaveProperty('stagesStatus');
+      expect(row).not.toHaveProperty('progressAt');
+    });
+
+    it('[entity:remote-run-row] a mirror the build turns into stages gives present, the stages and progressAt; the stored mirror answers after the end', async () => {
+      registerWith(NEW, 1);
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url), { progress: projection(), progressAt: '2026-12-07T10:05:00Z' }) });
+      const row = await one(NEW);
+      expect(row).toMatchObject({ state: 'running', stagesStatus: 'present', progressAt: '2026-12-07T10:05:00Z' });
+      expect(row.stages).toEqual([expect.objectContaining({ path: 'plan', status: 'running', label: 'plan', omitted: false })]);
+      stub.reply = (req) => ({
+        status: 200,
+        body: runBody(runIdOf(req.url), { state: 'finished', outcome: 'done', progress: projection('done'), progressAt: '2026-12-07T10:30:00Z' }),
+      });
+      await one(NEW);
+      const stored = await one(NEW);
+      expect(stub.requests).toHaveLength(2);
+      expect(stored).toMatchObject({ state: 'finished', stagesStatus: 'present', progressAt: '2026-12-07T10:30:00Z' });
+      // At a run state other than `running` a `running` instance shows `interrupted` (M66 `r3tnjzdv`).
+      expect(stored.stages).toEqual([expect.objectContaining({ path: 'plan', status: 'interrupted' })]);
+    });
+
+    it('[entity:remote-run-row] a mirror the build refuses gives unreadable — no readError, the state fields as without a mirror', async () => {
+      registerWith(NEW, 1);
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url)) });
+      const without = await one(NEW);
+      expect(without.stagesStatus).toBe('pending');
+      delete without.stagesStatus;
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url), { progress: 'not json', progressAt: '2026-12-07T10:05:00Z' }) });
+      const row = await one(NEW);
+      expect(row.stagesStatus).toBe('unreadable');
+      delete row.stagesStatus;
+      expect(row).toEqual(without);
+      expect(row).not.toHaveProperty('readError');
+      expect(row).not.toHaveProperty('stages');
+      expect(row).not.toHaveProperty('progressAt');
+    });
+
+    it('[ac:ac-lustro-z-workflowproject-innym-niz-wo] a mirror whose workflowProject differs from the registry\'s workflow is unreadable', async () => {
+      registerWith(NEW, 1);
+      const { row } = await withAndWithout(projection('running', { workflowProject: 'brief-implementation' }));
+      expect(row).toMatchObject({ state: 'running', stagesStatus: 'unreadable' });
+      expect(row).not.toHaveProperty('stages');
+      expect(row).not.toHaveProperty('readError');
+      // A mirror without workflowProject is no match either.
+      const noProject: Record<string, unknown> = projection();
+      delete noProject.workflowProject;
+      expect((await withAndWithout(noProject)).row.stagesStatus).toBe('unreadable');
+    });
+
+    it('[ac:ac-lustro-z-releasesha-ktory-nie-jest-ma] a mirror whose releaseSha is not a release marker of the registry\'s Workflow project is unreadable', async () => {
+      registerWith(NEW, 1);
+      const { row } = await withAndWithout(projection('running', { releaseSha: 'b'.repeat(40) }));
+      expect(row).toMatchObject({ state: 'running', stagesStatus: 'unreadable' });
+      expect(row).not.toHaveProperty('stages');
+      expect(row).not.toHaveProperty('readError');
+      // The marker is resolved for the registry's Workflow project, not the mirror's.
+      expect(markerReads).toContainEqual({ workflowProject: 'plan-execution', version: { kind: 'sha', sha: 'b'.repeat(40) } });
+      // Without a description source the marker cannot be resolved: no trust.
+      deps = { ...deps, workflowSource: () => undefined };
+      expect((await withAndWithout(projection())).row.stagesStatus).toBe('unreadable');
+    });
+
+    it('[ac:ac-lustro-ponad-limit-rozmiaru-mastera-d] a mirror over the master\'s size limit is unreadable', async () => {
+      registerWith(NEW, 1);
+      const big = JSON.stringify(projection('done', { padding: 'x'.repeat(STAGE_TREE_MAX_CONTENT_BYTES) }));
+      expect(Buffer.byteLength(big, 'utf8')).toBeGreaterThan(STAGE_TREE_MAX_CONTENT_BYTES);
+      fx.registry.insertOutcome({
+        runId: NEW,
+        state: 'finished',
+        outcome: 'done',
+        finishedAt: '2026-12-07T10:40:00Z',
+        source: 'host',
+        progress: big,
+        progressAt: '2026-12-07T10:30:00Z',
+      });
+      const row = await one(NEW);
+      expect(row).toMatchObject({ state: 'finished', outcome: 'done', stagesStatus: 'unreadable' });
+      expect(row).not.toHaveProperty('stages');
+      expect(row).not.toHaveProperty('readError');
+    });
+
+    it('[ac:ac-budowa-drzewa-etapow-z-projekcji-prze] a mirror with $schemaVersion other than 3 is unreadable', async () => {
+      registerWith(NEW, 1);
+      const { row } = await withAndWithout(projection('running', { $schemaVersion: 2 }));
+      expect(row).toMatchObject({ state: 'running', stagesStatus: 'unreadable' });
+      expect(row).not.toHaveProperty('stages');
+      expect(row).not.toHaveProperty('readError');
+    });
+
+    it('[section:1btn7zo7] a mirror whose run id differs from the registry\'s resume_id or from the handoff\'s id is unreadable; matching ids are present', async () => {
+      registerWith(NEW, 1, { resumeId: 'wr_parent' });
+      expect((await withAndWithout(projection())).row.stagesStatus).toBe('unreadable');
+      expect((await withAndWithout(projection('running', { id: 'wr_parent' }))).row.stagesStatus).toBe('present');
+      // A first Remote Run (no resume_id) with a finished handoff naming another run.
+      registerWith(MID, 1);
+      const handoff = { summary: 'Done.', decisions: [], conflicts: [], commits: [], runState: 'done', id: 'wr_other' };
+      stub.reply = (req) => ({
+        status: 200,
+        body: runBody(runIdOf(req.url), { state: 'finished', outcome: 'done', handoff, progress: projection('done'), progressAt: '2026-12-07T10:30:00Z' }),
+      });
+      const finished = await one(MID);
+      expect(finished).toMatchObject({ state: 'finished', stagesStatus: 'unreadable' });
+      // The stored final state keeps the handoff: the stored mirror is checked the same way.
+      expect((await one(MID)).stagesStatus).toBe('unreadable');
+    });
+
+    it('[ac:ac-nieczytelne-lustro-nie-zmienia-pol-st] an unreadable mirror (trust rule or build refusal) leaves the state fields as without a mirror and sets no readError', async () => {
+      registerWith(NEW, 1);
+      for (const bad of [
+        projection('running', { workflowProject: 'brief-implementation' }),
+        projection('running', { releaseSha: 'b'.repeat(40) }),
+        projection('running', { $schemaVersion: 2 }),
+      ]) {
+        const { without, row } = await withAndWithout(bad);
+        expect(without.stagesStatus).toBe('pending');
+        expect(row.stagesStatus).toBe('unreadable');
+        delete without.stagesStatus;
+        delete row.stagesStatus;
+        expect(row).toEqual(without);
+        expect(row).not.toHaveProperty('readError');
+        expect(row).not.toHaveProperty('progressAt');
+      }
+      // A stale progressAt on a running run changes nothing about the state.
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url), { progress: projection(), progressAt: '2020-01-01T00:00:00Z' }) });
+      expect(await one(NEW)).toMatchObject({ state: 'running', stagesStatus: 'present', progressAt: '2020-01-01T00:00:00Z' });
+    });
+
+    it('[ac:ac-lista-remote-runow-bez-filtra-runid-n] the list without the runId filter carries no stages, progressAt or stagesStatus', async () => {
+      registerWith(OLD, 0);
+      registerWith(NEW, 1);
+      stub.reply = (req) => ({ status: 200, body: runBody(runIdOf(req.url), { progress: projection(), progressAt: '2026-12-07T10:05:00Z' }) });
+      const result = await listRuns(deps, { limit: 10 });
+      expect(result.runs).toHaveLength(2);
+      for (const row of result.runs) {
+        expect(row).not.toHaveProperty('stages');
+        expect(row).not.toHaveProperty('progressAt');
+        expect(row).not.toHaveProperty('stagesStatus');
+      }
+      // The same row with the filter carries them.
+      expect((await one(NEW)).stagesStatus).toBe('present');
+    });
+
+    it('[entity:remote-run-row] a row with readError carries no stage fields', async () => {
+      fx.hosts.push(host('b', await deadUrl(), { status: 'unreachable' }));
+      fx.registry.insert({ runId: NEW, hostId: 'h_b', progressRequested: 1 });
+      const row = await one(NEW);
+      expect(row.readError?.code).toBe('RUN_HOST_UNREACHABLE');
+      expect(row).not.toHaveProperty('stages');
+      expect(row).not.toHaveProperty('progressAt');
+      expect(row).not.toHaveProperty('stagesStatus');
+    });
+
+    it('[entity:remote-run-row] a row read from a record without a readable task has readError and no stage fields', async () => {
+      registerWith(NEW, 1);
+      await fx.pushRunRecord(NEW, record(NEW, { task: undefined }), { 'ws/app/pages/run.md': '# run\n' });
+      expect((await fx.git.fetch()).status).toBe('fetched');
+      stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'gone' } });
+      const row = await one(NEW);
+      expect(row.readError?.code).toBe('RUN_RECORD_UNREADABLE');
+      expect(row).not.toHaveProperty('stagesStatus');
     });
   });
 

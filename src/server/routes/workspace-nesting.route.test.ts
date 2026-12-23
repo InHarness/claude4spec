@@ -5,12 +5,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { WorkspaceRegistry, assertNotNested } from '../workspace/registry.js';
+import { WorkspaceRegistry, assertNotNested, canonicalDirPath, nestingCandidatesOf } from '../workspace/registry.js';
+import { readPeerConfigSummary } from '../workspace/peer-config.js';
 import { activateProject, backgroundActivationSteps, bootstrapProject } from '../workspace/bootstrap.js';
 import { workspaceFilePath } from '../workspace/home-workspace.js';
 import { workspaceRouter } from '../workspace/routes.js';
 import { errorHandler } from './errors.js';
-import { configPath } from '../config.js';
+import { CURRENT_SCHEMA_VERSION, configPath } from '../config.js';
 import { setPluginTrustForDirectory } from '../workspace/trust-plugins.js';
 import { registryWriteCliError } from '../../bin/c4s/commands/_registry-write.js';
 import type { ProjectContextCache } from '../workspace/context-cache.js';
@@ -34,12 +35,16 @@ describe('[entity:post-api-workspace-projects] nesting refusal and the record co
     fs.mkdirSync(dir, { recursive: true });
     return dir;
   };
+  // The fixture config is written at the CURRENT schema version: an older one
+  // leaves a pending config migration, so `backgroundActivationSteps` reports
+  // `needs-activation` instead of `ready` and the activation tests below would
+  // test the migration step rather than the nesting check.
   const writeConfigFile = (cwd: string, body: Record<string, unknown> = {}) => {
     fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
     fs.writeFileSync(
       configPath(cwd),
       JSON.stringify(
-        { $schemaVersion: 5, name: path.basename(cwd), roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }], ...body },
+        { $schemaVersion: CURRENT_SCHEMA_VERSION, name: path.basename(cwd), roots: [{ id: 'pages', name: 'Pages', dir: 'pages', kind: 'pages', builtin: true }], ...body },
         null,
         2,
       ) + '\n',
@@ -106,6 +111,113 @@ describe('[entity:post-api-workspace-projects] nesting refusal and the record co
     expect(res.status).toBe(201);
     return res.body.projectId as string;
   };
+
+  /** A project's directory as it stands in the registry: relative to the home (team), canonical (solo). */
+  const registryPathOf = (ws: 'team' | 'solo', dir: string) =>
+    ws === 'team' ? path.relative(home, dir).split(path.sep).join('/') : canonicalDirPath(dir);
+  /** The name a conflict carries: `config.json` `name`, falling back to the id. */
+  const nameOf = (id: string, dir: string) => readPeerConfigSummary(dir).name ?? id;
+
+  for (const ws of ['team', 'solo'] as const) {
+    const base = () => (ws === 'team' ? home : tmp);
+
+    it(`[ac:ac-odmowa-project-nested-rejestracji-pro] [ac:ac-rejestracja-katalogu-lezacego-wewnatr-2] (${ws}) a directory inside a registered project is refused 400 PROJECT_NESTED naming that project in conflicts: relation inside, id, name, registry-form path`, async () => {
+      const outer = dirOf(base(), 'c-outer');
+      const id = await register(ws, outer);
+      const inner = dirOf(outer, 'sub', 'inner');
+      const res = await request(appFor(ws).app).post('/api/workspace/projects').send({ cwd: inner, projectType: 'spec' });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('PROJECT_NESTED');
+      expect(res.body.error.conflicts).toEqual([
+        { projectId: id, name: nameOf(id, outer), path: registryPathOf(ws, outer), relation: 'inside' },
+      ]);
+      expect(res.body.error.message).toBe(
+        `This directory is inside the project "${nameOf(id, outer)}" (${registryPathOf(ws, outer)}).`,
+      );
+    });
+
+    it(`[ac:ac-odmowa-project-nested-rejestracji-pro] [ac:ac-rejestracja-katalogu-ktory-zawiera-ka-3] (${ws}) a directory containing a registered project is refused 400 PROJECT_NESTED naming it with relation contains`, async () => {
+      const parent = dirOf(base(), 'c-parent');
+      const child = dirOf(parent, 'deep', 'child');
+      const id = await register(ws, child);
+      const res = await request(appFor(ws).app).post('/api/workspace/projects').send({ cwd: parent, projectType: 'spec' });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('PROJECT_NESTED');
+      expect(res.body.error.conflicts).toEqual([
+        { projectId: id, name: nameOf(id, child), path: registryPathOf(ws, child), relation: 'contains' },
+      ]);
+    });
+
+    it(`[ac:ac-odmowa-project-nested-rejestracji-pro] [ac:ac-rejestracja-katalogu-ktory-zawiera-ka-2] (${ws}) a directory containing two registered projects lists both in conflicts, ascending by registry-form path, whatever the registration order`, async () => {
+      const parent = dirOf(base(), 'c-two');
+      const web = dirOf(parent, 'web');
+      const api = dirOf(parent, 'api');
+      // Registered in the reverse of the expected order.
+      const webId = await register(ws, web);
+      const apiId = await register(ws, api);
+      const res = await request(appFor(ws).app).post('/api/workspace/projects').send({ cwd: parent });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('PROJECT_NESTED');
+      expect(res.body.error.conflicts).toEqual([
+        { projectId: apiId, name: nameOf(apiId, api), path: registryPathOf(ws, api), relation: 'contains' },
+        { projectId: webId, name: nameOf(webId, web), path: registryPathOf(ws, web), relation: 'contains' },
+      ]);
+      expect(res.body.error.message).toBe('This directory contains 2 projects.');
+    });
+  }
+
+  it('[ac:ac-rejestracja-katalogu-lezacego-wewnatr-2] [ac:ac-rejestracja-katalogu-ktory-zawiera-ka-2] with a hand-written nested pair the refusal lists every inside conflict before every contains conflict, each by path, independent of the registry order (registry workspace)', async () => {
+    const a = dirOf(tmp, 'hand-a');
+    const b = dirOf(a, 'b');
+    const x = dirOf(b, 'x');
+    const c = dirOf(x, 'c');
+    const d = dirOf(x, 'd');
+    const data = JSON.parse(fs.readFileSync(registryFile(), 'utf8')) as { workspaces: Array<Record<string, unknown>> };
+    data.workspaces.find((w) => w.name === 'solo')!.projects = [
+      { id: 'd', cwd: d, projectType: 'spec' },
+      { id: 'b', cwd: b, projectType: 'spec' },
+      { id: 'c', cwd: c, projectType: 'spec' },
+      { id: 'a', cwd: a, projectType: 'spec' },
+    ];
+    fs.writeFileSync(registryFile(), JSON.stringify(data));
+    const res = await request(appFor('solo').app).post('/api/workspace/projects').send({ cwd: x, projectType: 'spec' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('PROJECT_NESTED');
+    expect(res.body.error.conflicts).toEqual([
+      { projectId: 'a', name: nameOf('a', a), path: canonicalDirPath(a), relation: 'inside' },
+      { projectId: 'b', name: nameOf('b', b), path: canonicalDirPath(b), relation: 'inside' },
+      { projectId: 'c', name: nameOf('c', c), path: canonicalDirPath(c), relation: 'contains' },
+      { projectId: 'd', name: nameOf('d', d), path: canonicalDirPath(d), relation: 'contains' },
+    ]);
+    expect(res.body.error.message).toBe('This directory is inside 2 projects. This directory contains 2 projects.');
+    expect(fs.existsSync(path.join(x, '.claude4spec'))).toBe(false);
+  });
+
+  it('[ac:ac-rejestracja-katalogu-lezacego-wewnatr-2] the core names a project without a readable name by its id, and a canonically equal directory is a reuse, not a conflict', () => {
+    const outer = dirOf(tmp, 'core-outer');
+    const inner = dirOf(outer, 'inner');
+    fs.mkdirSync(path.join(outer, '.claude4spec'), { recursive: true });
+    fs.writeFileSync(configPath(outer), '{ not json');
+    let caught: unknown;
+    try {
+      assertNotNested(
+        inner,
+        nestingCandidatesOf(
+          [
+            { id: 'self', cwd: inner },
+            { id: 'core-outer', cwd: outer },
+          ],
+          undefined,
+        ),
+      );
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toMatchObject({
+      code: 'PROJECT_NESTED',
+      conflicts: [{ projectId: 'core-outer', name: 'core-outer', path: canonicalDirPath(outer), relation: 'inside' }],
+    });
+  });
 
   for (const ws of ['team', 'solo'] as const) {
     const base = () => (ws === 'team' ? home : tmp);
@@ -187,10 +299,12 @@ describe('[entity:post-api-workspace-projects] nesting refusal and the record co
     const caseInsensitive = fs.existsSync(otherCase);
     if (caseInsensitive) {
       // One directory under two spellings: still inside the project.
-      expect(() => assertNotNested(otherCase, [outer])).toThrow(expect.objectContaining({ code: 'PROJECT_NESTED' }));
+      expect(() => assertNotNested(otherCase, [{ id: 'outer', name: 'Outer', path: outer, dir: outer }])).toThrow(
+        expect.objectContaining({ code: 'PROJECT_NESTED' }),
+      );
     } else {
       // Two distinct directories: no nesting.
-      expect(() => assertNotNested(otherCase, [outer])).not.toThrow();
+      expect(() => assertNotNested(otherCase, [{ id: 'outer', name: 'Outer', path: outer, dir: outer }])).not.toThrow();
     }
   });
 
@@ -207,7 +321,11 @@ describe('[entity:post-api-workspace-projects] nesting refusal and the record co
       caught = err;
     }
     expect(caught).toMatchObject({ code: 'PROJECT_NESTED' });
-    expect(registryWriteCliError(caught)).toMatchObject({ code: 'PROJECT_NESTED' });
+    expect(registryWriteCliError(caught)).toMatchObject({
+      code: 'PROJECT_NESTED',
+      message: (caught as Error).message,
+      details: { conflicts: [expect.objectContaining({ relation: 'inside', path: canonicalDirPath(outer) })] },
+    });
     expect(fs.readFileSync(registryFile(), 'utf8')).toBe(before);
   });
 

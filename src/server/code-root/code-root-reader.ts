@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import { kindDeclaration, type RegistryRoot } from '../../shared/root-kinds.js';
 import type { GitCommitSummary, GitHistoryFile, GitRefs } from '../../shared/git.js';
 import type { GitService } from '../services/git.js';
-import { DEFAULT_BUDGET_CHARS, SEARCH_TIME_BUDGET_MS } from '../discovery/budget.js';
+import { DEFAULT_BUDGET_CHARS, MAX_PATTERN_CHARS, SEARCH_TIME_BUDGET_MS } from '../discovery/budget.js';
 import { namespaceExclusions, type RootNamespace } from '../roots/namespace.js';
 import type { CodeRootErrorCode } from './code-tools-schema.js';
 
@@ -64,8 +64,18 @@ export interface CodeRootReaderOptions {
   git: CodeHistoryGit;
   /** Response budget in characters of serialized JSON (default: the discovery core's). */
   budgetChars?: number;
-  /** Time budget of one `search_code` run (default: the discovery core's). */
+  /**
+   * Pattern-execution budget of one `search_code` run (default: the discovery
+   * core's): the accumulated time the caller's pattern runs, never the time of
+   * enumerating or reading files (rule `pattern-barrier`, M39 `natn4nos`).
+   */
   searchTimeBudgetMs?: number;
+  /**
+   * The clock the pattern budget measures with (default `Date.now`). Only a
+   * test passes it, to trip — or not trip — the budget deterministically; no
+   * transport exposes it.
+   */
+  searchClock?: () => number;
   /** A file is read up to this many bytes, in the working tree and at a ref (default 32 MiB). */
   maxFileBytes?: number;
 }
@@ -468,11 +478,10 @@ export class CodeRootReader {
    * checked against real paths — exclusions subtracted, symlinked dirs inside
    * not followed.
    */
-  private async collectFiles(startDir: string, deadline: number): Promise<string[]> {
+  private async collectFiles(startDir: string): Promise<string[]> {
     const rootReal = await this.rootReal();
     const out: string[] = [];
     const walk = async (dirRel: string): Promise<void> => {
-      if (Date.now() > deadline) throw searchBudgetExceeded();
       const dirents = await fs.promises.readdir(path.join(rootReal, dirRel), { withFileTypes: true }).catch(() => []);
       for (const d of dirents) {
         const rel = dirRel === '' ? d.name : `${dirRel}/${d.name}`;
@@ -492,18 +501,24 @@ export class CodeRootReader {
     return sortedNames(out);
   }
 
-  /** The deadline of a `search_code` run starting now (the time budget of this root's reader). */
-  searchDeadline(): number {
-    return Date.now() + this.searchTimeBudgetMs;
+  /**
+   * 2.2.30 (rule `pattern-barrier`, M39 `natn4nos`) — the pattern-execution
+   * budget of a `search_code` run starting now, with this reader's budget and
+   * clock. One run creates it once and shares it across all its roots.
+   */
+  startPatternBudget(): PatternBudget {
+    return new PatternBudget(this.searchTimeBudgetMs, this.opts.searchClock ?? (() => Date.now()));
   }
 
   /**
    * `search_code` over this root — every hit of `re`, per line over the text
    * files of the root (exclusions and binary files skipped), by path then
    * line, unpaged: the caller ({@link CodeRoots}) pages one order over the
-   * roots. A run past `deadline` refuses `SEARCH_BUDGET_EXCEEDED`.
+   * roots. Only the pattern's own execution is charged to `budget` — walking
+   * the tree and reading the files are not; a run whose pattern execution
+   * uses up the budget refuses `SEARCH_BUDGET_EXCEEDED`.
    */
-  async searchHits(args: { re: RegExp; pathPrefix?: string }, deadline: number): Promise<CodeSearchHit[]> {
+  async searchHits(args: { re: RegExp; pathPrefix?: string }, budget: PatternBudget): Promise<CodeSearchHit[]> {
     this.refresh();
     const re = args.re;
     const prefix = args.pathPrefix === undefined || args.pathPrefix === '' ? '' : this.address(args.pathPrefix);
@@ -537,21 +552,22 @@ export class CodeRootReader {
       const tail = startReal === '' ? realRel : realRel.slice(startReal.length + 1);
       return startDir === '' ? tail : `${startDir}/${tail}`;
     };
-    const files = (await this.collectFiles(startReal, deadline))
+    const files = (await this.collectFiles(startReal))
       .map((real) => ({ real, rel: shown(real) }))
       // The reported path is checked too: excluded by its own name is excluded.
       .filter((f) => (prefix === '' || f.rel.startsWith(prefix)) && !this.excluded(f.rel, false)); // one shared prefix swapped: order kept
     const hits: CodeSearchHit[] = [];
     const matcher = new LineMatcher(re);
     for (const { real, rel } of files) {
-      if (Date.now() > deadline) throw searchBudgetExceeded();
+      // Between files: an exhausted pattern budget stops the run here.
+      budget.assertNotExhausted();
       const read = await readCapped(path.join(rootReal, real), this.maxFileBytes).catch(() => null);
       if (!read || isBinaryContent(read.buf)) continue;
       const lines = splitLines(read.buf.toString('utf8'));
-      // The pattern runs under the time budget's remaining time: a pattern
-      // that backtracks catastrophically is stopped, not left to block the
-      // event loop.
-      for (const i of matcher.match(lines, deadline)) {
+      // The pattern runs under the remaining pattern budget: a pattern that
+      // backtracks catastrophically is stopped, not left to block the event
+      // loop.
+      for (const i of matcher.match(lines, budget)) {
         const line = lines[i]!;
         const text = line.length > SEARCH_HIT_MAX_CHARS ? line.slice(0, SEARCH_HIT_MAX_CHARS) + CUT_MARKER : line;
         hits.push({ path: rel, line: i + 1, text });
@@ -780,9 +796,47 @@ function markCut<T extends Omit<CodeFileResult, 'hash'>>(result: T, cut: boolean
 }
 
 /**
+ * 2.2.30 (rule `pattern-barrier`, M39 `natn4nos`, `imdnjxvd`) — the
+ * pattern-execution budget of ONE `search_code` run, shared by every root the
+ * run scans. An accumulator, not a deadline: only the time spent inside
+ * {@link PatternBudget.run} — the caller's pattern executing over a file's
+ * lines — is charged; enumerating the tree, reading files, awaiting I/O,
+ * paging and serializing cost it nothing, however long they take.
+ */
+export class PatternBudget {
+  private spentMs = 0;
+
+  constructor(
+    readonly budgetMs: number,
+    private readonly now: () => number,
+  ) {}
+
+  /** The pattern time still left (may be ≤ 0 once spent). */
+  remainingMs(): number {
+    return this.budgetMs - this.spentMs;
+  }
+
+  /** Executes `fn` — pattern execution only — and charges its elapsed time, also when it throws. */
+  run<T>(fn: () => T): T {
+    const started = this.now();
+    try {
+      return fn();
+    } finally {
+      this.spentMs += this.now() - started;
+    }
+  }
+
+  /** `SEARCH_BUDGET_EXCEEDED` once the pattern time used up the budget; called between files. */
+  assertNotExhausted(): void {
+    if (this.spentMs >= this.budgetMs) throw searchBudgetExceeded();
+  }
+}
+
+/**
  * Runs the agent's pattern over the lines of a file inside a `vm` context with
- * a timeout, so a catastrophically backtracking pattern is interrupted once
- * the search's time budget is spent (`SEARCH_BUDGET_EXCEEDED`).
+ * a timeout set to the REMAINING pattern budget, so a catastrophically
+ * backtracking pattern is interrupted once the budget is spent
+ * (`SEARCH_BUDGET_EXCEEDED`). Its own elapsed time is charged to the budget.
  */
 class LineMatcher {
   private readonly context: vm.Context;
@@ -795,11 +849,11 @@ class LineMatcher {
     this.context = vm.createContext({ re: new RegExp(re.source, re.flags.replace(/[gy]/g, '')), lines: [] as string[] });
   }
 
-  match(lines: string[], deadline: number): number[] {
-    const timeout = Math.max(1, deadline - Date.now());
+  match(lines: string[], budget: PatternBudget): number[] {
+    const timeout = Math.max(1, Math.ceil(budget.remainingMs()));
     this.context.lines = lines;
     try {
-      return LineMatcher.script.runInContext(this.context, { timeout }) as number[];
+      return budget.run(() => LineMatcher.script.runInContext(this.context, { timeout }) as number[]);
     } catch (err) {
       if ((err as { code?: string }).code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw searchBudgetExceeded();
       throw err;
@@ -824,15 +878,27 @@ function refNotFound(ref: string): CodeRootError {
 function searchBudgetExceeded(): CodeRootError {
   return new CodeRootError(
     'SEARCH_BUDGET_EXCEEDED',
-    'the search ran out of its time budget before scanning every file',
-    'narrow the scan to one code root with `rootId`, or to a directory with `pathPrefix`',
+    'executing the pattern used up its time budget before every file was scanned; the pattern is valid, the scope is too wide for it',
+    'narrow the scan to one code root with `rootId`, or to a directory with `pathPrefix`, and retry with the same pattern',
   );
 }
 
-/** 2.1.169: the `pattern` of `search_code`, compiled; missing or invalid → `INVALID_ARGUMENT`. */
+/**
+ * 2.1.169: the `pattern` of `search_code`, compiled; missing or invalid →
+ * `INVALID_ARGUMENT`. 2.2.30 (rule `pattern-barrier`, M39 `natn4nos`): a
+ * pattern longer than `MAX_PATTERN_CHARS` is refused BEFORE it is compiled —
+ * compiling is itself the cost the ceiling exists to refuse.
+ */
 export function compileSearchPattern(pattern: unknown): RegExp {
   if (typeof pattern !== 'string' || pattern === '') {
     throw new CodeRootError('INVALID_ARGUMENT', '`pattern` is required');
+  }
+  if (pattern.length > MAX_PATTERN_CHARS) {
+    throw new CodeRootError(
+      'INVALID_ARGUMENT',
+      `\`pattern\` is ${pattern.length} characters; search_code accepts at most ${MAX_PATTERN_CHARS}`,
+      'shorten the pattern — a long alternation is almost always several narrower searches',
+    );
   }
   try {
     return new RegExp(pattern);

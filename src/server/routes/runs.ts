@@ -108,8 +108,10 @@ class InvalidRemoteRunRequest extends Error {}
  * `prompt`, `planPath`, `briefPath`, `specProjectId`, `agent`, `fromRunId`,
  * `instruction`, `projectId` and (2.1.121) `inputProjectId` included — is
  * refused; `workflow`, `artifact` and `host` are non-empty strings,
- * `timeoutMinutes` a number and `new` a boolean when given. The `{{resultFile}}`
- * marker in the artifact is the operation's refusal, with the same code.
+ * `timeoutMinutes` a number and `new` a boolean when given. A runner marker —
+ * `{{resultFile}}` or (2.2.30, M55 `gwi3zty5`) `{{progressFile}}` — in the
+ * artifact, a setting key or value or the instruction is the operation's
+ * refusal, with the same code (`INVALID_ARGS`), before any registry row.
  * 2.1.129: `settings`, when given, is an object of setting key to string; `draft`
  * and `releaseSha` are fields outside the DTO — refused like any other.
  */

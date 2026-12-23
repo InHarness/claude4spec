@@ -35,6 +35,7 @@ const row = (runId: string, hostId: string): RemoteRunArtifactRow => ({
   artifactPath: 'p.md',
   resumeId: null,
   taskVersion: 1,
+  progressRequested: null,
   createdAt: '2026-12-01T00:00:00.000Z',
 });
 

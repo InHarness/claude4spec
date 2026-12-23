@@ -535,6 +535,28 @@ export interface WorkflowRunOverviewResponse
 }
 
 /**
+ * 2.2.30 (M66 `r3tnjzdv`): one row of the stage tree built from a run file or
+ * from an externally supplied overview projection, in execution order.
+ *  - `status`: the instance status verbatim (unknown values included), but a
+ *    `running` instance at a run state other than `running` is `interrupted`;
+ *  - `label`: from the Presentation of the node type in the description at
+ *    `releaseSha`, or the node id when the description cannot be read or the
+ *    type is unknown;
+ *  - `data`: the instance data the Presentation names; absent when `omitted`
+ *    or when there is none;
+ *  - `container`: the node is a container;
+ *  - `omitted`: the instance was cut by the projection's size budget.
+ */
+export interface WorkflowStageRow {
+  path: WorkflowInstancePath;
+  status: string;
+  label: string;
+  data?: Record<string, unknown>;
+  container: boolean;
+  omitted: boolean;
+}
+
+/**
  * The body's `data` of the `202` of `POST /api/workflow-runs` (dto
  * `workflow-run-started-response`): it comes back before the loop's first
  * step, with the run's workflow thread already made sure of by the start.

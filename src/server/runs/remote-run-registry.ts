@@ -45,6 +45,13 @@ export interface RemoteRunRow {
   /** `task.version` — the version of the task shape the row was filled from. */
   taskVersion: number | null;
   /**
+   * 2.2.30 (M55 `ewyyt9a2`, column `progress_requested`): whether the order's
+   * argv carries `--progress-file` — 1 when it does, 0 when the host does not
+   * announce `run-progress`; NULL in a row from before migration 009 and in a
+   * row restored from the Run record (the registry keeps no argv).
+   */
+  progressRequested: number | null;
+  /**
    * The column `created_at`: the moment of the entry (the dispatch, or the
    * restoration from the record). The dispatch moment of dto `remote-run-row`
    * comes from the runId instead (`run-list.ts` `dispatchedAtOf`, M55 `j8svkkoq`).
@@ -81,6 +88,11 @@ export interface RemoteRunEntry extends RemoteRunTaskColumns {
   threadId?: string | null;
   /** The `id` of that thread's project (`workspace.json`); NULL exactly when `threadId` is. */
   threadProjectId?: string | null;
+  /**
+   * 2.2.30: `progress_requested` — 1 or 0, set at dispatch; any other value,
+   * and an omitted one (a row restored from the record), is NULL.
+   */
+  progressRequested?: number | null;
 }
 
 export interface RemoteRunRegistry {
@@ -157,6 +169,10 @@ export interface RemoteRunOutcomeRow {
   deadline: string | null;
   source: string;
   createdAt: string;
+  /** 2.2.30 (`fmkwqu3h`): the last stages mirror (`run.progress`) as JSON text, verbatim; NULL when none. */
+  progress: string | null;
+  /** 2.2.30: the moment of that mirror (`run.progressAt`); NULL together with `progress`. */
+  progressAt: string | null;
 }
 
 /** What one outcome INSERT writes; an omitted or empty value is NULL. */
@@ -174,6 +190,13 @@ export interface RemoteRunOutcomeEntry {
   finishedAt?: string | null;
   deadline?: string | null;
   source: 'host' | 'record';
+  /**
+   * 2.2.30: the stages mirror as JSON text, verbatim, unchecked. NULL when
+   * omitted or empty, and always NULL for `source: 'record'`.
+   */
+  progress?: string | null;
+  /** 2.2.30: the mirror's moment; NULL whenever `progress` is NULL. */
+  progressAt?: string | null;
 }
 
 /** The window of {@link RemoteRunRegistry.listWindow}. */
@@ -255,7 +278,7 @@ export function readRemoteRunTask(task: unknown): Required<RemoteRunTaskColumns>
 }
 
 const SELECT_COLUMNS =
-  'run_id, host_id, parent_run_id, project_id, workflow, artifact_kind, artifact_project_id, artifact_path, resume_id, task_version, created_at';
+  'run_id, host_id, parent_run_id, project_id, workflow, artifact_kind, artifact_project_id, artifact_path, resume_id, task_version, progress_requested, created_at';
 
 interface DbRow {
   run_id: string;
@@ -268,6 +291,7 @@ interface DbRow {
   artifact_path: string | null;
   resume_id: string | null;
   task_version: number | null;
+  progress_requested: number | null;
   created_at: string;
 }
 
@@ -284,7 +308,12 @@ interface OutcomeDbRow {
   deadline: string | null;
   source: string;
   created_at: string;
+  progress: string | null;
+  progress_at: string | null;
 }
+
+/** `progress_requested`: 1 or 0, anything else NULL. */
+const progressRequestedOrNull = (v: number | null | undefined): number | null => (v === 0 || v === 1 ? v : null);
 
 function rowOf(row: DbRow): RemoteRunRow {
   return {
@@ -298,6 +327,7 @@ function rowOf(row: DbRow): RemoteRunRow {
     artifactPath: row.artifact_path,
     resumeId: row.resume_id,
     taskVersion: row.task_version,
+    progressRequested: row.progress_requested,
     createdAt: row.created_at,
   };
 }
@@ -312,8 +342,8 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
       db()
         .prepare(
           `INSERT INTO remote_run (run_id, host_id, parent_run_id, thread_id, thread_project_id, project_id,
-             workflow, artifact_kind, artifact_project_id, artifact_path, resume_id, task_version)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             workflow, artifact_kind, artifact_project_id, artifact_path, resume_id, task_version, progress_requested)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           entry.runId,
@@ -328,6 +358,7 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
           orNull(entry.artifactPath),
           orNull(entry.resumeId),
           versionOrNull(entry.taskVersion),
+          progressRequestedOrNull(entry.progressRequested),
         );
     },
     delete(runId) {
@@ -381,7 +412,8 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
     getOutcome(runId) {
       const row = db()
         .prepare(
-          `SELECT run_id, state, outcome, reason, stop_signal, handoff, result_sha, started_at, finished_at, deadline, source, created_at
+          `SELECT run_id, state, outcome, reason, stop_signal, handoff, result_sha, started_at, finished_at, deadline, source, created_at,
+             progress, progress_at
            FROM remote_run_outcome WHERE run_id = ?`,
         )
         .get(runId) as OutcomeDbRow | undefined;
@@ -399,16 +431,21 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
         deadline: row.deadline,
         source: row.source,
         createdAt: row.created_at,
+        progress: row.progress,
+        progressAt: row.progress_at,
       };
     },
     insertOutcome(entry) {
       const stopSignal = entry.stopSignal === 'deadline' || entry.stopSignal === 'cancel' ? entry.stopSignal : null;
+      // The stages mirror: never from a record; its moment only together with it.
+      const progress = entry.source === 'record' ? null : orNull(entry.progress);
+      const progressAt = progress === null ? null : orNull(entry.progressAt);
       // INSERT only next to a registry row, never over an existing row (`mvlrtwrl`): no UPDATE, no upsert.
       const info = db()
         .prepare(
           `INSERT INTO remote_run_outcome (run_id, state, outcome, reason, stop_signal, handoff, result_sha,
-             started_at, finished_at, deadline, source)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+             started_at, finished_at, deadline, source, progress, progress_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
            WHERE EXISTS (SELECT 1 FROM remote_run WHERE run_id = ?)
              AND NOT EXISTS (SELECT 1 FROM remote_run_outcome WHERE run_id = ?)`,
         )
@@ -424,6 +461,8 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
           orNull(entry.finishedAt),
           orNull(entry.deadline),
           entry.source,
+          progress,
+          progressAt,
           entry.runId,
           entry.runId,
         );

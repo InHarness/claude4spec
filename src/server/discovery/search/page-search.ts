@@ -50,15 +50,20 @@ import type { RootSet } from '../roots.js';
 import type { SearchPageHit, SearchPagesInput, SearchPagesResult } from '../types.js';
 
 /**
- * How many lines into a page the scan gets before it consults the clock again.
+ * How many lines of a page are matched as one charge to the pattern budget, and
+ * how often the budget is checked within a page.
  *
  * The budget's natural checkpoint here is the PAGE — the unit this operation
  * opens, filters and rejects by, and the analogue of `search_entities`' "between
  * entities". But a single page can be tens of thousands of lines, so a per-page
  * check alone would let one pathological file overrun the whole budget; and a
- * check per LINE means a clock read for every line of the corpus. This is the
- * compromise, and it is deliberately coarse: the cost is one `Date.now()` per
- * 256 lines, and the worst-case overrun is 256 lines of matching.
+ * charge per LINE means two clock reads for every line of the corpus. This is
+ * the compromise, and it is deliberately coarse: one timed `budget.run` per 256
+ * lines of matching, and the worst-case overrun is 256 lines of matching.
+ *
+ * 2.2.30 — only the matching inside `budget.run` is charged. Listing the roots,
+ * reading a page and the bookkeeping of a hit happen outside it, so a slow disk
+ * or a loaded machine never ends a run whose pattern is cheap (M39 `natn4nos`).
  */
 const BUDGET_CHECK_EVERY_LINES = 256;
 
@@ -103,8 +108,9 @@ export async function searchPages(
     const anchors = anchorIndex(db, root.id);
 
     for (const rel of await safeList(pages, root.id)) {
-      // Before the path filter, not after: a run that spends its whole budget
-      // REJECTING paths across a huge corpus has to be able to stop too.
+      // BETWEEN pages: the budget holds only the pattern execution of the pages
+      // before this one. Rejecting a path is not charged — it does not execute
+      // the caller's pattern, and its wall time is the scope valves' business.
       budget.assertNotExhausted();
       // Valve 2: reject the page BEFORE opening it. The point of a path filter
       // is to not pay for the read, so it cannot live after `readBody`.
@@ -130,10 +136,12 @@ export async function searchPages(
       } catch {
         continue;
       }
-      if (!anchorFilter) {
-        for (const text of frontmatterLines) {
-          if (!matcher(text)) continue;
-          matches++;
+      if (!anchorFilter && frontmatterLines.length > 0) {
+        // Pattern execution — charged to the budget. Everything after it is
+        // bookkeeping and is not.
+        const fmMatches = budget.run(() => frontmatterLines.filter((text) => matcher(text)).length);
+        if (fmMatches > 0) {
+          matches += fmMatches;
           const key = `${root.id} ${rel}`;
           let acc = bySection.get(key);
           if (!acc) {
@@ -142,41 +150,50 @@ export async function searchPages(
           }
           // Counted, never hunked: the hunk coordinates are the body's. The
           // content of a page-level hit is read with `get_page`.
-          acc.matchCount++;
+          acc.matchCount += fmMatches;
         }
       }
       const lines = content.split('\n');
-      for (let i = 0; i < lines.length; i++) {
-        if (i > 0 && i % BUDGET_CHECK_EVERY_LINES === 0) budget.assertNotExhausted();
-        const text = lines[i] ?? '';
-        if (!matcher(text)) continue;
-        const line = i + 1;
-        const section = pageAnchors ? innermost(pageAnchors, line) : undefined;
-        // Valve 3: the sharpest one — only the named sections count at all.
-        if (anchorFilter && !(section && anchorFilter.has(section.anchor))) continue;
-        matches++;
+      for (let from = 0; from < lines.length; from += BUDGET_CHECK_EVERY_LINES) {
+        // BETWEEN match units: never inside a timed chunk.
+        if (from > 0) budget.assertNotExhausted();
+        const to = Math.min(from + BUDGET_CHECK_EVERY_LINES, lines.length);
+        // Only the pattern execution is charged; the 0-based indexes it returns
+        // are turned into hits below, outside the budget.
+        const matched = budget.run(() => {
+          const found: number[] = [];
+          for (let i = from; i < to; i++) if (matcher(lines[i] ?? '')) found.push(i);
+          return found;
+        });
+        for (const i of matched) {
+          const line = i + 1;
+          const section = pageAnchors ? innermost(pageAnchors, line) : undefined;
+          // Valve 3: the sharpest one — only the named sections count at all.
+          if (anchorFilter && !(section && anchorFilter.has(section.anchor))) continue;
+          matches++;
 
-        const key = section ? `${root.id} ${rel} ${section.anchor}` : `${root.id} ${rel}`;
-        let acc = bySection.get(key);
-        if (!acc) {
-          acc = {
-            kind: section ? 'section' : 'page',
-            rootId: root.id,
-            path: rel,
-            anchor: section?.anchor,
-            heading: section?.headingText,
-            headingPath: section?.headingPath,
-            // The SORT key: a section sorts by where the section starts, a page
-            // by its first match. Both are stable across calls, which is what
-            // `offset` stands on.
-            sortLine: section ? section.start : line,
-            matchCount: 0,
-            matchLines: [],
-          };
-          bySection.set(key, acc);
+          const key = section ? `${root.id} ${rel} ${section.anchor}` : `${root.id} ${rel}`;
+          let acc = bySection.get(key);
+          if (!acc) {
+            acc = {
+              kind: section ? 'section' : 'page',
+              rootId: root.id,
+              path: rel,
+              anchor: section?.anchor,
+              heading: section?.headingText,
+              headingPath: section?.headingPath,
+              // The SORT key: a section sorts by where the section starts, a page
+              // by its first match. Both are stable across calls, which is what
+              // `offset` stands on.
+              sortLine: section ? section.start : line,
+              matchCount: 0,
+              matchLines: [],
+            };
+            bySection.set(key, acc);
+          }
+          acc.matchCount++;
+          if (mode === 'hits') acc.matchLines.push(line);
         }
-        acc.matchCount++;
-        if (mode === 'hits') acc.matchLines.push(line);
       }
     }
   }
@@ -232,7 +249,9 @@ export async function searchPages(
      * and adjacent sections of one page share the read below.
      */
     const body = await readBodyLines(acc.rootId, acc.path);
-    const { hunks, omittedChars } = buildHunks(acc, context, body);
+    // The fragment computation of `hits` is charged to the pattern budget (M39
+    // `natn4nos`); the read above is not.
+    const { hunks, omittedChars } = budget.run(() => buildHunks(acc, context, body));
     rows.push({ ...row, hunks, omittedChars });
   }
   const items = fitToBudget(rows);

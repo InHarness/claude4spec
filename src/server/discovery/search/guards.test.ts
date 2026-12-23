@@ -56,14 +56,48 @@ describe('search guards: the time budget', () => {
   it('stays quiet while the budget holds', () => {
     const c = clock();
     const budget = startSearchBudget('search_entities', 100, c.now);
-    c.advance(99);
+    budget.run(() => c.advance(99));
     expect(() => budget.assertNotExhausted()).not.toThrow();
+  });
+
+  it('[ac:ac-przebieg-ktorego-wykonanie-wzorca-mie] time spent OUTSIDE run() — a slow enumeration, a slow read — never exhausts the budget', () => {
+    const c = clock();
+    const budget = startSearchBudget('search_pages', 100, c.now);
+    for (let unit = 0; unit < 10; unit++) {
+      c.advance(1_000); // listing the scope / reading the unit: ten times the budget each
+      budget.assertNotExhausted();
+      budget.run(() => c.advance(5)); // matching the unit: cheap
+    }
+    // 10 × 1 000 ms of reads, 50 ms of pattern execution: under a 100 ms budget.
+    expect(() => budget.assertNotExhausted()).not.toThrow();
+  });
+
+  it('[ac:ac-przebieg-ktorego-wykonanie-wzorca-mie] time spent INSIDE run() accumulates across units and exhausts the budget', () => {
+    const c = clock();
+    const budget = startSearchBudget('search_entities', 100, c.now);
+    budget.run(() => c.advance(60));
+    expect(() => budget.assertNotExhausted()).not.toThrow();
+    budget.run(() => c.advance(40));
+    expect(refusal(() => budget.assertNotExhausted()).code).toBe('SEARCH_BUDGET_EXCEEDED');
+  });
+
+  it('run() returns what the pattern phase returns, and charges its time even when it throws', () => {
+    const c = clock();
+    const budget = startSearchBudget('search_pages', 100, c.now);
+    expect(budget.run(() => 42)).toBe(42);
+    expect(() =>
+      budget.run(() => {
+        c.advance(100);
+        throw new Error('boom');
+      }),
+    ).toThrow('boom');
+    expect(refusal(() => budget.assertNotExhausted()).code).toBe('SEARCH_BUDGET_EXCEEDED');
   });
 
   it('[ac:ac-przebieg-wyszukiwania-ktory-wyczerpie] answers SEARCH_BUDGET_EXCEEDED, never INVALID_ARGUMENT', () => {
     const c = clock();
     const budget = startSearchBudget('search_entities', 100, c.now);
-    c.advance(100);
+    budget.run(() => c.advance(100));
     const err = refusal(() => budget.assertNotExhausted());
     // The distinction the code exists for: the pattern was VALID, so an argument
     // error would send the caller to fix the one thing that was right.
@@ -71,17 +105,37 @@ describe('search guards: the time budget', () => {
     expect(err.code).not.toBe('INVALID_ARGUMENT');
   });
 
-  it('[ac:ac-przebieg-wyszukiwania-ktory-wyczerpie] names the narrowing valves of the operation that ran', () => {
+  it('[ac:ac-kazdy-parametr-ktory-odmowa-search-bu] names the scope valves of the operation that ran, and only those', () => {
     const c = clock();
     const entities = startSearchBudget('search_entities', 0, c.now);
     const entityErr = refusal(() => entities.assertNotExhausted());
-    expect(entityErr.message).toContain('--type');
-    expect(entityErr.message).toContain('--fields');
+    // search_entities has ONE valve: `fields`. `type` is a required address,
+    // not a narrowing, and limit/offset/mode shape only the answer.
+    expect(entityErr.message).toContain('fields');
+    expect(entityErr.message).not.toMatch(/\btype\b/);
+    for (const notAValve of ['--type', 'limit', 'offset', 'mode']) {
+      expect(entityErr.message).not.toContain(notAValve);
+      expect(entityErr.hint).not.toContain(notAValve);
+    }
+    // The retry keeps the required `type` as it was — it narrows with `fields`.
+    expect(entityErr.hint).toContain('fields: [');
+    expect(entityErr.hint).toContain('type: "<the same type>"');
 
     const pages = startSearchBudget('search_pages', 0, c.now);
     const pageErr = refusal(() => pages.assertNotExhausted());
-    expect(pageErr.message).toContain('--root-id');
-    expect(pageErr.message).toContain('--path-include');
+    for (const valve of ['rootId', 'pathInclude', 'pathExclude', 'anchors']) {
+      expect(pageErr.message).toContain(valve);
+    }
+    for (const notAValve of ['--root-id', '--path-include', 'limit', 'offset', 'mode']) {
+      expect(pageErr.message).not.toContain(notAValve);
+      expect(pageErr.hint).not.toContain(notAValve);
+    }
+
+    // The message speaks of executing the pattern, not of a scan.
+    for (const err of [entityErr, pageErr]) {
+      expect(err.message).toContain('executing the pattern in this run used up its 0 ms budget before finishing');
+      expect(err.message).not.toContain('scan budget');
+    }
 
     // Every refusal in this catalogue owes navigation, and a budget error's
     // navigation is the narrower CALL — not a restatement of the refusal.
@@ -92,9 +146,9 @@ describe('search guards: the time budget', () => {
   it('defaults to the core constant when no override is passed', () => {
     const c = clock();
     const budget = startSearchBudget('search_pages', undefined, c.now);
-    c.advance(SEARCH_TIME_BUDGET_MS - 1);
+    budget.run(() => c.advance(SEARCH_TIME_BUDGET_MS - 1));
     expect(() => budget.assertNotExhausted()).not.toThrow();
-    c.advance(1);
+    budget.run(() => c.advance(1));
     expect(refusal(() => budget.assertNotExhausted()).code).toBe('SEARCH_BUDGET_EXCEEDED');
   });
 });

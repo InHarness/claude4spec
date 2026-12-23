@@ -107,10 +107,12 @@ export class CodeRoots {
     const readers = one ? [one] : this.all();
     const first = readers[0];
     if (!first) return { roots: [], total: 0, hasMore: false, truncated: false };
-    const deadline = first.searchDeadline();
+    // 2.2.30 (rule `pattern-barrier`): one pattern-execution budget per run,
+    // shared across its roots; enumeration and reads are never charged to it.
+    const budget = first.startPatternBudget();
     const all: Array<{ rootId: string; hit: CodeSearchHit }> = [];
     for (const reader of readers) {
-      const hits = await reader.searchHits({ re, ...(one ? { pathPrefix: args.pathPrefix } : {}) }, deadline);
+      const hits = await reader.searchHits({ re, ...(one ? { pathPrefix: args.pathPrefix } : {}) }, budget);
       for (const hit of hits) all.push({ rootId: reader.rootId, hit });
     }
     const page = all.slice(offset, offset + limit);

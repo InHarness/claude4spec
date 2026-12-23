@@ -18,7 +18,16 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-import { ALL_REMOTE_RUNS_LABEL, WorkspaceRunPage, runNotFoundMessage } from './workspace-runs/WorkspaceRunPage.js';
+import {
+  ALL_REMOTE_RUNS_LABEL,
+  STAGES_STATUS_MESSAGE,
+  WorkspaceRunPage,
+  runNotFoundMessage,
+  stagesUpdatedText,
+} from './workspace-runs/WorkspaceRunPage.js';
+import { STAGE_DETAILS_OMITTED_LABEL, WorkflowInstanceTree } from './workflow-runs/WorkflowInstanceTree.js';
+import type { RemoteRunStage } from '../../shared/runs.js';
+import type { WorkflowRunDetail } from '../../shared/workflow-runs.js';
 import {
   CANCEL_RUN_LABEL,
   GONE_LABEL,
@@ -440,6 +449,171 @@ describe('/workspace/runs/:runId — polling (ui-view workspace-run, 2.1.127)', 
     });
     await flush();
     expect(pollIntervalOf(FULL)).toBe(false);
+  });
+});
+
+describe('/workspace/runs/:runId — Stages (ui-view workspace-run, 2.2.30)', () => {
+  const STAGES: RemoteRunStage[] = [
+    { path: 'plan', status: 'done', label: 'Plan', data: { summary: 'ok' }, container: false, omitted: false },
+    { path: 'units', status: 'running', label: 'units', container: true, omitted: false },
+    { path: 'units[0]', status: 'done', label: 'units[0]', container: false, omitted: false },
+    { path: 'units[0]/builder', status: 'done', label: 'Builder', container: false, omitted: false },
+    { path: 'units[1]', status: 'running', label: 'units[1]', container: false, omitted: false },
+    { path: 'units[1]/builder', status: 'running', label: 'Builder', container: false, omitted: false },
+  ];
+  const running = (over: Partial<RemoteRunRow> = {}) => {
+    const r = run(FULL, { state: 'running', ...over });
+    delete r.outcome;
+    return r;
+  };
+  const instancePaths = (scope: ParentNode) =>
+    [...scope.querySelectorAll('[data-workflow-instance]')].map((el) => [el.getAttribute('data-workflow-instance'), el.getAttribute('data-status')]);
+  const iterationPaths = (scope: ParentNode) =>
+    [...scope.querySelectorAll('[data-workflow-iteration]')].map((el) => [el.getAttribute('data-workflow-iteration'), el.getAttribute('data-status')]);
+
+  it('[ac:ac-strona-remote-runu-w-stanie-running-p] a `running` row shows the stages of its latest mirror, between the header and the cause', async () => {
+    answer = one(running({ stages: STAGES, progressAt: '2026-12-01T10:02:00.000Z', stagesStatus: 'present' }));
+    await mount();
+    const block = q('run-stages')!;
+    expect(block).not.toBeNull();
+    expect(instancePaths(block).map(([p]) => p)).toEqual(['plan', 'units', 'units[0]/builder', 'units[1]/builder']);
+    expect(block.querySelector('[data-workflow-instance="units[1]/builder"]')!.getAttribute('data-status')).toBe('running');
+    expect(block.querySelector('[data-workflow-instance="plan"] [data-stage-label]')!.textContent).toBe('Plan');
+    expect(block.querySelector('[data-workflow-instance="plan"] [data-stage-data]')!.textContent).toContain('summary: ok');
+    const sections = [...q('run-details')!.children].map((el) => el.getAttribute('data-testid'));
+    expect(sections.indexOf('run-stages')).toBe(sections.indexOf('run-header') + 1);
+
+    // The next read of the same row query shows the newer mirror.
+    answer = one(
+      running({ stages: STAGES.map((s) => (s.path === 'units[1]/builder' ? { ...s, status: 'done' } : s)), progressAt: '2026-12-01T10:03:00.000Z', stagesStatus: 'present' }),
+    );
+    await act(async () => {
+      await qc.refetchQueries({ queryKey: remoteRunKey(FULL) });
+    });
+    await flush();
+    expect(q('run-stages')!.querySelector('[data-workflow-instance="units[1]/builder"]')!.getAttribute('data-status')).toBe('done');
+    expect(runsRequests().every((u) => u === `${RUNS}?runId=${FULL}`)).toBe(true);
+  });
+
+  it('[ac:ac-strona-remote-runu-w-stanie-running-z] a `running` row with an old mirror shows „Updated {progressAt}” and its state stays `running`', async () => {
+    const progressAt = '2026-11-01T08:00:00.000Z';
+    answer = one(running({ stages: STAGES, progressAt, stagesStatus: 'present' }));
+    await mount();
+    const updated = q('run-stages-updated')!;
+    expect(updated.textContent).toBe(stagesUpdatedText(progressAt));
+    expect(updated.textContent!.startsWith('Updated ')).toBe(true);
+    expect(q('run-state')!.textContent).toContain('running');
+    expect(q('run-cancel')).not.toBeNull();
+    expect(pollIntervalOf(FULL)).toBe(REMOTE_RUNS_ACTIVE_POLL_MS);
+  });
+
+  it('[ac:ac-strona-zakonczonego-remote-runu-pokaz] a finished row shows the stages of the stored final state', async () => {
+    const final = STAGES.map((s) => ({ ...s, status: 'done' }));
+    answer = one(run(FULL, { stages: final, progressAt: '2026-12-01T10:05:00.000Z', stagesStatus: 'present' }));
+    await mount();
+    expect(q('run-state')!.textContent).toContain('finished');
+    const block = q('run-stages')!;
+    expect(instancePaths(block).every(([, status]) => status === 'done')).toBe(true);
+    expect(instancePaths(block).length).toBe(4);
+  });
+
+  it('[ac:ac-zakonczony-remote-run-ktorego-host-ju] a finished row the host no longer knows shows the stages of the stored `progress`', async () => {
+    // The row is read from the stored final state (no readError): its stages come from the stored progress.
+    answer = one(
+      run(FULL, {
+        reason: 'completed',
+        stages: [{ path: 'plan', status: 'interrupted', label: 'Plan', container: false, omitted: false }],
+        progressAt: '2026-12-01T10:05:00.000Z',
+        stagesStatus: 'present',
+      }),
+    );
+    await mount();
+    expect(q('run-unreadable')).toBeNull();
+    const block = q('run-stages')!;
+    expect(instancePaths(block)).toEqual([['plan', 'interrupted']]);
+  });
+
+  it('[ac:ac-etap-na-stronie-remote-runu-nie-ma-ak] a stage has no Open thread action and no thread content', async () => {
+    answer = one(running({ stages: STAGES, progressAt: '2026-12-01T10:02:00.000Z', stagesStatus: 'present' }));
+    await mount();
+    const block = q('run-stages')!;
+    expect(block.querySelector('[data-workflow-thread-subthread]')).toBeNull();
+    expect(block.querySelector('[data-workflow-instance-other-threads]')).toBeNull();
+    expect(block.textContent).not.toContain('Open thread');
+  });
+
+  it('[ac:ac-drzewo-etapow-zbudowane-z-projekcji-p] without omitted instances the stages show the same paths and statuses as the workflow thread panel tree', async () => {
+    answer = one(running({ stages: STAGES, progressAt: '2026-12-01T10:02:00.000Z', stagesStatus: 'present' }));
+    await mount();
+    const block = q('run-stages')!;
+
+    const detail = {
+      id: 'r',
+      workflowProject: 'wf',
+      cursor: null,
+      waiting: null,
+      state: 'running',
+      threads: [],
+      nodes: Object.fromEntries(STAGES.map((s) => [s.path, { status: s.status }])),
+    } as unknown as WorkflowRunDetail;
+    const panel = document.createElement('div');
+    document.body.appendChild(panel);
+    const panelRoot = createRoot(panel);
+    await act(async () => {
+      panelRoot.render(createElement(WorkflowInstanceTree, { detail, onOpenThread: () => {}, dense: true }));
+    });
+    try {
+      expect(instancePaths(block)).toEqual(instancePaths(panel));
+      expect(iterationPaths(block)).toEqual(iterationPaths(panel));
+      expect(block.querySelector('[data-stage-omitted]')).toBeNull();
+    } finally {
+      act(() => panelRoot.unmount());
+      panel.remove();
+    }
+  });
+
+  it('[entity:workspace-run] an instance with `omitted` is marked „details omitted”', async () => {
+    answer = one(
+      running({
+        stages: [
+          { path: 'plan', status: 'done', label: 'Plan', container: false, omitted: true },
+          { path: 'review', status: 'running', label: 'Review', data: { round: 1 }, container: false, omitted: false },
+        ],
+        progressAt: '2026-12-01T10:02:00.000Z',
+        stagesStatus: 'present',
+      }),
+    );
+    await mount();
+    const block = q('run-stages')!;
+    expect(block.querySelector('[data-workflow-instance="plan"] [data-stage-omitted]')!.textContent).toBe(STAGE_DETAILS_OMITTED_LABEL);
+    expect(block.querySelector('[data-workflow-instance="review"] [data-stage-omitted]')).toBeNull();
+  });
+
+  for (const status of ['pending', 'not-requested', 'unreadable', 'missing'] as const) {
+    it(`[entity:workspace-run] without stages, \`stagesStatus = ${status}\` shows „${STAGES_STATUS_MESSAGE[status]}”`, async () => {
+      answer = one(status === 'pending' ? running({ stagesStatus: status }) : run(FULL, { stagesStatus: status }));
+      await mount();
+      const block = q('run-stages')!;
+      expect(q('run-stages-message', block)!.textContent).toBe(STAGES_STATUS_MESSAGE[status]);
+      expect(block.querySelector('[data-workflow-instance-tree]')).toBeNull();
+      expect(q('run-stages-updated', block)).toBeNull();
+    });
+  }
+
+  it('[entity:workspace-run] the four messages are the literal texts of the view', () => {
+    expect(STAGES_STATUS_MESSAGE).toEqual({
+      pending: 'No stage progress yet.',
+      'not-requested': 'This run does not report stage progress.',
+      unreadable: 'Stage progress is unreadable.',
+      missing: 'Stage progress was not recorded for this run.',
+    });
+  });
+
+  it('[entity:workspace-run] without `stagesStatus` there is no stages block', async () => {
+    answer = one(run(FULL));
+    await mount();
+    expect(q('run-details')).not.toBeNull();
+    expect(q('run-stages')).toBeNull();
   });
 });
 

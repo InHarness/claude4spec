@@ -71,16 +71,58 @@ const WRONG_PATH: Record<string, { message: string; switchTo: CreateProjectPath;
 };
 
 /**
- * 2.1.89 — the `directory-error` refusals whose inline text is fixed by the
- * view rather than taken from the server's message (`PROJECT_NESTED`).
+ * The `directory-error` refusals whose inline text is fixed by the view rather
+ * than taken from the server's message. `PROJECT_NESTED` is not here: its text
+ * is built from the refusal's `conflicts` (`nestedMessage`).
  */
 const DIRECTORY_ERROR_MESSAGE: Record<string, string> = {
-  PROJECT_NESTED: 'This directory is inside another project or contains one.',
   // 2.1.111 (M31 `bzgfftsf`): a project must lie in a git repository; the
   // refusal carries the command that creates one.
   PROJECT_NOT_IN_REPO:
     'This directory is not in a git repository. Create one first: git init && git commit --allow-empty',
 };
+
+/** One colliding project of a `PROJECT_NESTED` refusal (dto `add-project-error`, field `conflicts`). */
+export interface NestedConflict {
+  projectId: string;
+  name: string;
+  path: string;
+  relation: 'inside' | 'contains';
+}
+
+/** Generic text of a `PROJECT_NESTED` refusal that carries no `conflicts`. */
+const NESTED_FALLBACK = 'This directory is inside another project or contains one.';
+
+/** At most this many projects are named in one sentence; the rest are counted. */
+const NESTED_LIST_MAX = 3;
+
+/**
+ * 2.2.30 (`create-project-page`, state `directory-error`) — the inline text of a
+ * `PROJECT_NESTED` refusal, built from its `conflicts`: one sentence per
+ * direction present, `inside` first, then `contains`. One project names it
+ * (`… the project "<name>" (<path>).`); several give the count and at most three
+ * `"<name>" (<path>)` items in the refusal's order, ended with `and <k> more`
+ * when there are more than three. Missing `conflicts` → the generic text.
+ */
+export function nestedMessage(conflicts: readonly NestedConflict[] | null | undefined): string {
+  if (!Array.isArray(conflicts) || conflicts.length === 0) return NESTED_FALLBACK;
+  const sentences: string[] = [];
+  for (const relation of ['inside', 'contains'] as const) {
+    const group = conflicts.filter((c) => c.relation === relation);
+    if (group.length === 0) continue;
+    const lead = relation === 'inside' ? 'This directory is inside' : 'This directory contains';
+    const item = (c: NestedConflict) => `"${c.name}" (${c.path})`;
+    if (group.length === 1) {
+      sentences.push(`${lead} the project ${item(group[0]!)}.`);
+      continue;
+    }
+    const items = group.slice(0, NESTED_LIST_MAX).map(item);
+    const rest = group.length - items.length;
+    const list = rest > 0 ? `${items.join(', ')} and ${rest} more` : items.join(', ');
+    sentences.push(`${lead} ${group.length} projects: ${list}.`);
+  }
+  return sentences.length > 0 ? sentences.join(' ') : NESTED_FALLBACK;
+}
 
 /** The `type` query parameter of the page's URL, or `null`. */
 function readTypeParam(): string | null {
@@ -136,11 +178,14 @@ export function CreateProjectPage() {
         body: JSON.stringify(body),
       });
       const answer = (await res.json().catch(() => null)) as
-        | (Partial<AddProjectResponse> & { error?: { code?: string; message?: string } })
+        | (Partial<AddProjectResponse> & {
+            error?: { code?: string; message?: string; conflicts?: NestedConflict[] };
+          })
         | null;
       if (!res.ok || !answer?.projectId) {
         const code = answer?.error?.code;
         if (code && WRONG_PATH[code]) setWrongPath(code);
+        else if (code === 'PROJECT_NESTED') setDirectoryError(nestedMessage(answer?.error?.conflicts));
         else setDirectoryError((code && DIRECTORY_ERROR_MESSAGE[code]) ?? answer?.error?.message ?? `HTTP ${res.status}`);
         setSubmitting(false);
         return;

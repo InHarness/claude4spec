@@ -41,6 +41,7 @@ import type {
   WorkflowRunDetail,
   WorkflowRunDetailInstance,
   WorkflowRunThread,
+  WorkflowStageRow,
 } from '../../../shared/workflow-runs.js';
 import { Badge } from '../../host-ui-kit/actions/Badge.js';
 import { workflowContainerTypeOfInstance, workflowInstanceOutcome, workflowNodePresentation } from '../../../shared/workflow-node-presentation.js';
@@ -184,11 +185,66 @@ function itemLabel(item: unknown): string | null {
   return null;
 }
 
+/**
+ * What the tree reads of a run: its instances, cursor, state, `waiting` and
+ * sub-threads. A run detail is one; 2.2.30 the Remote Run page builds one from
+ * the stage rows of its row (M55 `1btn7zo7`).
+ */
+export type WorkflowInstanceTreeSource = Pick<WorkflowRunDetail, 'nodes' | 'cursor' | 'threads'> & {
+  state: WorkflowRunDetail['state'] | string;
+  waiting?: WorkflowRunDetail['waiting'];
+};
+
+/** The text the tree marks an instance cut by the projection's size budget with (2.2.30, ui-view `workspace-run`). */
+export const STAGE_DETAILS_OMITTED_LABEL = 'details omitted';
+
 interface TreeContext {
-  detail: WorkflowRunDetail;
+  detail: WorkflowInstanceTreeSource;
   threadsAt: Map<string, WorkflowRunThread[]> | null;
   onOpenThread?: (threadId: string) => void;
   dense: boolean;
+  /** 2.2.30: the stage rows by path — each instance then also shows its label, its data and `details omitted`. */
+  stageRows: ReadonlyMap<string, WorkflowStageRow> | null;
+}
+
+/** A data value of a stage as text: a string as it is, anything else as JSON. */
+function stageValueText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+/** The label, data and `details omitted` mark of a stage row (2.2.30). */
+function StageExtras({ id, row, small }: { id: string; row: WorkflowStageRow | undefined; small: string }) {
+  if (!row) return null;
+  const data = row.data ? Object.entries(row.data) : [];
+  return (
+    <>
+      {row.label && row.label !== id && (
+        <span data-stage-label={row.label} className={small} style={{ color: 'var(--c-ink)' }}>
+          {row.label}
+        </span>
+      )}
+      {row.omitted && (
+        <span data-stage-omitted className={`${small} italic`} style={{ color: 'var(--c-subtle)' }}>
+          {STAGE_DETAILS_OMITTED_LABEL}
+        </span>
+      )}
+      {data.length > 0 && (
+        <span data-stage-data className={`${small} font-mono break-all`} style={{ color: 'var(--c-subtle)' }}>
+          {data.map(([k, v], i) => (
+            <span key={k} data-stage-data-key={k}>
+              {i > 0 ? ' · ' : ''}
+              {k}: {stageValueText(v)}
+            </span>
+          ))}
+        </span>
+      )}
+    </>
+  );
 }
 
 /**
@@ -200,14 +256,16 @@ export function WorkflowInstanceTree({
   detail,
   onOpenThread,
   dense = false,
+  stageRows,
 }: {
-  detail: WorkflowRunDetail;
+  detail: WorkflowInstanceTreeSource;
   onOpenThread?: (threadId: string) => void;
   dense?: boolean;
+  stageRows?: ReadonlyMap<string, WorkflowStageRow>;
 }) {
   const tree = workflowInstanceTree(detail.nodes);
   const placed = onOpenThread ? workflowThreadsByInstance(tree, detail.threads ?? []) : null;
-  const ctx: TreeContext = { detail, threadsAt: placed?.at ?? null, onOpenThread, dense };
+  const ctx: TreeContext = { detail, threadsAt: placed?.at ?? null, onOpenThread, dense, stageRows: stageRows ?? null };
   return (
     <div data-workflow-instance-tree>
       {tree.length === 0 ? (
@@ -302,6 +360,7 @@ function InstanceItem({ node, ctx }: { node: WorkflowInstanceTreeNode; ctx: Tree
             waiting
           </span>
         )}
+        <StageExtras id={node.id} row={ctx.stageRows?.get(node.path)} small={small} />
       </div>
       {threads.length > 0 && ctx.onOpenThread && (
         <ul className="pl-3 flex flex-col gap-0.5">
@@ -333,6 +392,12 @@ function IterationItem({ node, iteration, ctx }: { node: WorkflowInstanceTreeNod
       <div className={`${small} font-mono`} style={{ color: 'var(--c-muted)' }}>
         {label}
         {item ? <span style={{ color: 'var(--c-ink)' }}> · {item}</span> : null}
+        {ctx.stageRows?.has(iteration.path) && (
+          <span className="inline-flex items-baseline gap-1.5 flex-wrap ml-1.5">
+            {iteration.state?.status && <span data-instance-status={iteration.state.status}>{iteration.state.status}</span>}
+            <StageExtras id={label} row={ctx.stageRows.get(iteration.path)} small={small} />
+          </span>
+        )}
       </div>
       {threads.length > 0 && ctx.onOpenThread && (
         <ul className="pl-3 flex flex-col gap-0.5">

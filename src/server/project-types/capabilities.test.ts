@@ -57,7 +57,7 @@ const subj = (over: Partial<SubjectDeclaration> & { id: string }): SubjectDeclar
 });
 
 describe('L24 / M77 — subject registry (2.2.8)', () => {
-  it('the host registry holds the 17 subjects of the brief §1.2 table, in order, with owner, scope, root, artifact, inEveryType and requires', () => {
+  it('the host registry holds the 18 subjects of the brief §1.2 table (2.2.30: + workflow-run-states), in order, with owner, scope, root, artifact, inEveryType and requires', () => {
     const reg = hostSubjectRegistry();
     expect(reg.list().map((s) => [s.id, s.owner, s.scope, s.root, s.artifact, s.inEveryType, s.requires])).toEqual([
       ['pages', 'M02', 'project', 'pages', false, false, []],
@@ -71,6 +71,7 @@ describe('L24 / M77 — subject registry (2.2.8)', () => {
       ['commands', 'M68', 'project', null, false, false, []],
       ['workflow', 'M70', 'project', 'workflow', false, false, []],
       ['workflow-runs', 'M66', 'project', 'workflow-runs', false, true, []],
+      ['workflow-run-states', 'M66', 'project', null, false, true, []],
       ['threads', 'M05', 'project', null, false, true, []],
       ['consultations', 'M11', 'project', null, false, true, []],
       ['projects', 'M31', 'workspace', null, false, true, []],
@@ -78,7 +79,7 @@ describe('L24 / M77 — subject registry (2.2.8)', () => {
       ['shadows', 'M56', 'workspace', null, false, true, []],
       ['host', 'M77', 'host', null, false, true, []],
     ]);
-    expect(HOST_SUBJECT_DECLARATIONS).toHaveLength(17);
+    expect(HOST_SUBJECT_DECLARATIONS).toHaveLength(18);
     expect(reg.artifacts()).toEqual(['plans', 'briefs', 'patches']);
   });
 
@@ -218,7 +219,7 @@ describe('M57 L19 — switch registry (2.2.8)', () => {
 
   it('the Capability Model = the type\'s subjects + every inEveryType subject + the type\'s switches', () => {
     const model = hostCapabilityRegistry().modelOf(['sources', 'briefs', 'commands', 'multi-root']);
-    for (const s of ['sources', 'briefs', 'commands', 'multi-root', 'releases', 'skills', 'workflow-runs', 'threads', 'consultations', 'projects', 'remote-runs', 'shadows', 'host']) {
+    for (const s of ['sources', 'briefs', 'commands', 'multi-root', 'releases', 'skills', 'workflow-runs', 'workflow-run-states', 'threads', 'consultations', 'projects', 'remote-runs', 'shadows', 'host']) {
       expect(model.has(s), s).toBe(true);
     }
     expect(model.has('pages')).toBe(false);

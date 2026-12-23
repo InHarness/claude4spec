@@ -746,6 +746,9 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
     hosts: () => runSources.hosts(),
     registry: () => workspaceRunsRegistry,
     hostRecords: () => runnerHosts.list().map((view) => view.record),
+    // 2.2.30 (M55 `1btn7zo7`): the stages build reads Workflow descriptions through the Remote Run's
+    // project context when it is built; otherwise every stage label is the node id.
+    workflowSource: (projectId) => (projectId === null ? undefined : cache.getLive(projectId)?.workflowRunsSource?.project.workflowSource),
   });
   // 2.1.193 (M55 `7afo6tc0`): no continuation route here any more — a continuation goes through
   // the project route `POST /api/projects/:id/runs` with `fromRunId`.

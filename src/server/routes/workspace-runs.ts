@@ -73,7 +73,8 @@ function refuseCancel(res: express.Response, code: RunReadErrorCode, message: st
  *   `list_runs`: `limit` (1–200, default 50), the cursor `before` and the
  *   filter `runId`; a bad value is `400 INVALID_ARGS`. `200 { data, total }`,
  *   a row's refused read being the row's `readError`. Without a workspace home
- *   the list is empty.
+ *   the list is empty. 2.2.30: the stage fields of a row (`stages`,
+ *   `progressAt`, `stagesStatus`) come only with the `runId` filter.
  * - `POST /:runId/cancel` (endpoint `post-api-workspace-runs-run-id-cancel`) —
  *   the REST channel of `cancel_run` for ANY Remote Run of the registry,
  *   whatever its project. `RUN_UNKNOWN` only for a Remote Run with neither a

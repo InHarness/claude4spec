@@ -19,12 +19,22 @@
  * `pending`, and not at all once the Remote Run is terminal with a settled
  * shadow.
  *
+ * 2.2.30 (ui-view `workspace-run` → „Stages”, M55 `1btn7zo7`): the block of the
+ * Remote Run's stages between the header and the cause of the outcome — the
+ * tree of `stages` laid out as the workflow thread panel's tree, without
+ * „Open thread”, with „Updated {progressAt}” above it; without stages the
+ * message of `stagesStatus`, and no block without `stagesStatus`. It refreshes
+ * with the row's own query above, never with a query of its own.
+ *
  * States: `run-loading`, `run-error` (the route refused, e.g. `400
  * INVALID_ARGS` for a bad runId), `run-unreadable` (the row has `readError`),
  * `run-not-found` (the registry of this machine has no such row).
  */
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import type { RemoteRunStage, RemoteRunStagesStatus } from '../../../shared/runs.js';
+import type { WorkflowNodeInstanceStatus, WorkflowRunDetailInstance } from '../../../shared/workflow-runs.js';
+import { WorkflowInstanceTree, type WorkflowInstanceTreeSource } from '../workflow-runs/WorkflowInstanceTree.js';
 import { RUNNER_HOSTS_QUERY_KEY, runnerHostsApi } from '../../lib/runner-hosts.js';
 import { formatServerDate } from '../../lib/server-time.js';
 import { workspaceRunsApi, type RemoteRunRow } from '../../lib/workspace-runs-api.js';
@@ -72,6 +82,26 @@ export function runNotFoundMessage(runId: string): string {
 
 /** The heading of the block of the cause of a `failed` report. */
 export const FAILURE_CAUSE_HEADING = 'Why it failed';
+
+/** The heading of the block of the stages (ui-view `workspace-run` → „Stages”). */
+export const STAGES_HEADING = 'Stages';
+
+/** The message of the stages block without stages, by `stagesStatus` (ui-view `workspace-run` → „Stages”). */
+export const STAGES_STATUS_MESSAGE: Record<Exclude<RemoteRunStagesStatus, 'present'>, string> = {
+  pending: 'No stage progress yet.',
+  'not-requested': 'This run does not report stage progress.',
+  unreadable: 'Stage progress is unreadable.',
+  missing: 'Stage progress was not recorded for this run.',
+};
+
+/**
+ * „Updated {progressAt}” above the stage tree: the moment of the mirror, as a
+ * local time like the page's other times. It only shows the mirror's age; the
+ * page never infers the Remote Run's state from it.
+ */
+export function stagesUpdatedText(progressAt: string): string {
+  return `Updated ${formatTime(progressAt)}`;
+}
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -278,6 +308,8 @@ function RunDetails({ row, hostLabel }: { row: RemoteRunRow; hostLabel: string }
         )}
       </Section>
 
+      <StagesBlock row={row} />
+
       {handoff && isFailedReport(row) && (
         <Section title={FAILURE_CAUSE_HEADING} testId="run-failure-cause">
           {handoff.code && (
@@ -378,6 +410,45 @@ function RunDetails({ row, hostLabel }: { row: RemoteRunRow; hostLabel: string }
         </Section>
       )}
     </div>
+  );
+}
+
+/** The tree source of the stage rows: each row an instance under its path with its status. */
+function stagesTreeSource(stages: readonly RemoteRunStage[]): WorkflowInstanceTreeSource {
+  const nodes: Record<string, WorkflowRunDetailInstance> = {};
+  for (const s of stages) nodes[s.path] = { status: s.status as WorkflowNodeInstanceStatus };
+  return { nodes, cursor: null, threads: [], state: '', waiting: null };
+}
+
+/**
+ * The stages block (ui-view `workspace-run` → „Stages”): no block without
+ * `stagesStatus`; with stages „Updated {progressAt}” and the tree, with no
+ * „Open thread” (no `onOpenThread`); without stages the message of its status.
+ */
+function StagesBlock({ row }: { row: RemoteRunRow }) {
+  const stages = row.stages;
+  const source = useMemo(() => stagesTreeSource(stages ?? []), [stages]);
+  const rows = useMemo(() => new Map((stages ?? []).map((s) => [s.path, s])), [stages]);
+  const status = row.stagesStatus;
+  if (!status) return null;
+  const hasStages = !!stages && stages.length > 0;
+  return (
+    <Section title={STAGES_HEADING} testId="run-stages">
+      {hasStages ? (
+        <>
+          {row.progressAt && (
+            <div className="text-[12px]" style={MUTED_STYLE} data-testid="run-stages-updated">
+              {stagesUpdatedText(row.progressAt)}
+            </div>
+          )}
+          <WorkflowInstanceTree detail={source} stageRows={rows} dense />
+        </>
+      ) : status !== 'present' ? (
+        <div style={MUTED_STYLE} data-testid="run-stages-message" data-stages-status={status}>
+          {STAGES_STATUS_MESSAGE[status]}
+        </div>
+      ) : null}
+    </Section>
   );
 }
 

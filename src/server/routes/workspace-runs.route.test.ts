@@ -105,6 +105,33 @@ describe('M55 workspace Remote Runs routes — /api/workspace/runs', () => {
     expect(row).not.toHaveProperty('readError');
   });
 
+  it('[ac:ac-lista-remote-runow-bez-filtra-runid-n] [ac:ac-remote-run-zlecony-do-hosta-bez-run-p] [ac:ac-remote-run-na-hoscie-bez-progress-w-o] [endpoint:get-api-workspace-runs] (2.2.30) the stage fields come only with `runId`: not-requested for a host without run-progress, pending for one that gives no progress', async () => {
+    fx.registry.insert({ runId: OLD, hostId: 'h_a', projectId: 'app', progressRequested: 0 });
+    fx.registry.insert({ runId: NEW, hostId: 'h_a', projectId: 'app', progressRequested: 1 });
+    stub.reply = (req) => ({ status: 200, body: { runId: runIdOf(req.url), hostId: 'h_a', state: 'running', task: TASK } });
+    const all = await request(app()).get(BASE);
+    expect(all.status).toBe(200);
+    for (const row of all.body.data) {
+      expect(row).not.toHaveProperty('stages');
+      expect(row).not.toHaveProperty('progressAt');
+      expect(row).not.toHaveProperty('stagesStatus');
+    }
+    const old = await request(app()).get(BASE).query({ runId: OLD });
+    expect(old.status).toBe(200);
+    expect(old.body.data[0]).toMatchObject({ runId: OLD, state: 'running', stagesStatus: 'not-requested' });
+    const pending = await request(app()).get(BASE).query({ runId: NEW });
+    expect(pending.body.data[0]).toMatchObject({ runId: NEW, state: 'running', stagesStatus: 'pending' });
+    expect(pending.body.data[0]).not.toHaveProperty('stages');
+  });
+
+  it('[ac:ac-remote-run-na-hoscie-bez-progress-w-o-2] [endpoint:get-api-workspace-runs] (2.2.30) GET with `runId` of a finished Remote Run whose host gave no progress has stagesStatus missing', async () => {
+    fx.registry.insert({ runId: NEW, hostId: 'h_a', projectId: 'app', progressRequested: 1 });
+    stub.reply = (req) => ({ status: 200, body: { runId: runIdOf(req.url), hostId: 'h_a', state: 'finished', outcome: 'done', task: TASK } });
+    const res = await request(app()).get(BASE).query({ runId: NEW });
+    expect(res.status).toBe(200);
+    expect(res.body.data[0]).toMatchObject({ runId: NEW, state: 'finished', stagesStatus: 'missing' });
+  });
+
   it('[endpoint:get-api-workspace-runs] a refused read of one row is the row\'s `readError`, not a refusal of the route', async () => {
     register(NEW);
     fx.hosts.length = 0;

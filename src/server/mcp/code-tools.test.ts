@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +10,7 @@ import { buildCodeToolsServer, codeToolsOperations, CODE_TOOLS_SERVER } from './
 import { CATALOG } from '../operations/catalog.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
 import { CodeRoots } from '../code-root/code-roots.js';
+import { MAX_PATTERN_CHARS } from '../discovery/budget.js';
 import { GitService } from '../services/git.js';
 import { RootRegistry } from '../roots/registry.js';
 import { capabilityModelOf } from '../project-types/capabilities.js';
@@ -770,14 +771,127 @@ describe('code-tools — logic of each tool', () => {
     expect(leaks((await call(client, 'get_code_diff', { from: 'feature', to: 'main' })).body)).toBe(false);
   });
 
-  it('[entity:search-code] a run that spends its time budget refuses SEARCH_BUDGET_EXCEEDED with a hint to narrow the prefix', async () => {
+  it('[entity:search-code] a run whose pattern budget is spent refuses SEARCH_BUDGET_EXCEEDED naming only the scope valves', async () => {
     const { cwd, root } = project();
     const reader = new CodeRootReader({ cwd, root, git: {} as never, searchTimeBudgetMs: -1 });
     const { client } = await connect(reader);
     const { isError, body } = await call(client, 'search_code', { pattern: 'main' });
     expect(isError).toBe(true);
     expect(body.code).toBe('SEARCH_BUDGET_EXCEEDED');
-    expect(body.hint).toMatch(/pathPrefix/);
+    expect(body.error ?? body.message).toMatch(/pattern/);
+    expect(body.hint).toMatch(/`rootId`/);
+    expect(body.hint).toMatch(/`pathPrefix`/);
+    for (const other of ['limit', 'offset', 'timeout', 'budget']) expect(body.hint).not.toMatch(new RegExp(other));
+  });
+
+  it('[entity:code-tools-search-code] [ac:ac-wzorzec-search-code-dluzszy-niz-max-p] a pattern over MAX_PATTERN_CHARS refuses INVALID_ARGUMENT quoting the limit; exactly MAX_PATTERN_CHARS is accepted', async () => {
+    const { reader } = project();
+    const { client } = await connect(reader);
+    const tooLong = await call(client, 'search_code', { pattern: 'a'.repeat(MAX_PATTERN_CHARS + 1) });
+    expect(tooLong.isError).toBe(true);
+    expect(tooLong.body.code).toBe('INVALID_ARGUMENT');
+    expect(JSON.stringify(tooLong.body)).toContain(String(MAX_PATTERN_CHARS));
+    expect(JSON.stringify(tooLong.body)).toContain(String(MAX_PATTERN_CHARS + 1));
+    // The ceiling is checked before compiling: an over-long INVALID pattern still names the limit.
+    const longInvalid = await call(client, 'search_code', { pattern: `(${'a'.repeat(MAX_PATTERN_CHARS)}` });
+    expect(longInvalid.body.code).toBe('INVALID_ARGUMENT');
+    expect(JSON.stringify(longInvalid.body)).toContain(String(MAX_PATTERN_CHARS));
+    const atLimit = await call(client, 'search_code', { pattern: 'a'.repeat(MAX_PATTERN_CHARS) });
+    expect(atLimit.isError).toBe(false);
+    expect(atLimit.body.total).toBe(0);
+    // An invalid pattern under the ceiling stays INVALID_ARGUMENT.
+    expect((await call(client, 'search_code', { pattern: '(' })).body.code).toBe('INVALID_ARGUMENT');
+  });
+
+  it('[entity:search-code] a run whose enumeration and reads are slow but whose matching is cheap does not refuse — only pattern execution is charged', async () => {
+    const { cwd, root } = project();
+    for (let i = 0; i < 20; i += 1) write(cwd, `src/many/f${String(i).padStart(2, '0')}.ts`, `export const main${i} = ${i};\n`);
+    // A fake clock: every directory listing and every file open "takes" ten
+    // seconds, matching takes no fake time at all.
+    let fakeNow = 0;
+    const clock = () => fakeNow;
+    const readdir = fs.promises.readdir.bind(fs.promises);
+    const open = fs.promises.open.bind(fs.promises);
+    const readdirSpy = vi.spyOn(fs.promises, 'readdir').mockImplementation(((...a: Parameters<typeof readdir>) => {
+      fakeNow += 10_000;
+      return readdir(...a);
+    }) as never);
+    const openSpy = vi.spyOn(fs.promises, 'open').mockImplementation(((...a: Parameters<typeof open>) => {
+      fakeNow += 10_000;
+      return open(...a);
+    }) as never);
+    try {
+      const reader = new CodeRootReader({ cwd, root, git: {} as never, searchTimeBudgetMs: 100, searchClock: clock });
+      const { client } = await connect(reader);
+      const res = await call(client, 'search_code', { pattern: 'main' });
+      expect(res.isError, JSON.stringify(res.body)).toBe(false);
+      expect(res.body.total).toBeGreaterThanOrEqual(22);
+      expect(fakeNow).toBeGreaterThan(100);
+    } finally {
+      readdirSpy.mockRestore();
+      openSpy.mockRestore();
+    }
+  });
+
+  it('[entity:search-code] [entity:code-tools-search-code] [ac:ac-przebieg-wyszukiwania-ktory-wyczerpie] the pattern budget is charged by matching alone; a narrower pathPrefix completes', async () => {
+    const { cwd, root } = project();
+    // Each match "takes" 30 fake ms (two clock reads 30 ms apart); the budget
+    // is 100 ms, so the run refuses once matching alone has spent it.
+    for (let i = 0; i < 10; i += 1) write(cwd, `src/many/f${i}.ts`, 'export const x = 1;\n');
+    let reads = 0;
+    const clock = () => {
+      reads += 1;
+      return Math.floor(reads / 2) * 30;
+    };
+    const reader = new CodeRootReader({ cwd, root, git: {} as never, searchTimeBudgetMs: 100, searchClock: clock });
+    const { client } = await connect(reader);
+    const wide = await call(client, 'search_code', { pattern: 'x' });
+    expect(wide.isError).toBe(true);
+    expect(wide.body.code).toBe('SEARCH_BUDGET_EXCEEDED');
+    expect(wide.body.code).not.toBe('INVALID_ARGUMENT');
+    expect(wide.body.hint).toMatch(/`pathPrefix`/);
+    // The same pattern over a narrower prefix completes.
+    reads = 0;
+    const narrow = await call(client, 'search_code', { pattern: 'x', pathPrefix: 'src/many/f1.ts' });
+    expect(narrow.isError, JSON.stringify(narrow.body)).toBe(false);
+    expect(narrow.body.total).toBe(1);
+  });
+
+  it('[entity:search-code] the pattern budget is shared across the roots of one run', async () => {
+    const cwd = tmp('c4s-code-roots-budget-');
+    write(cwd, 'pages/doc.md', '# Doc\n');
+    for (const dir of ['api', 'web']) {
+      for (let i = 0; i < 3; i += 1) write(cwd, `${dir}/src/f${i}.ts`, 'export const x = 1;\n');
+    }
+    // Each match "takes" 30 fake ms (two clock reads 30 ms apart); the budget
+    // is 100 ms. One root alone spends 90 ms over its three files and
+    // completes; both roots in one run spend past 100 ms and refuse — only
+    // if the one budget is carried from the first root into the second.
+    let reads = 0;
+    const clock = () => {
+      reads += 1;
+      return Math.floor(reads / 2) * 30;
+    };
+    const roots: Root[] = [
+      ...PAGES_ONLY,
+      { id: 'api', name: 'API', dir: 'api', kind: 'sources' },
+      { id: 'web', name: 'Web', dir: 'web', kind: 'sources' },
+    ];
+    const registry = new RootRegistry(roots, { capabilities: CODEBASE_MODEL });
+    const readers = registry
+      .byKind('sources')
+      .map((root) => new CodeRootReader({ cwd, root, git: {} as never, searchTimeBudgetMs: 100, searchClock: clock }));
+    const { client } = await connectRoots(new CodeRoots(readers));
+    for (const rootId of ['api', 'web']) {
+      reads = 0;
+      const alone = await call(client, 'search_code', { pattern: 'x', rootId });
+      expect(alone.isError, `${rootId}: ${JSON.stringify(alone.body)}`).toBe(false);
+      expect(alone.body.total, rootId).toBe(3);
+    }
+    reads = 0;
+    const both = await call(client, 'search_code', { pattern: 'x' });
+    expect(both.body.code).toBe('SEARCH_BUDGET_EXCEEDED');
+    expect(both.body.hint).toMatch(/`rootId`/);
   });
 
   it('[entity:code-tools-list-code-refs] [entity:list-code-refs] HEAD, local branches, tags, names ascending — and nothing is switched', async () => {
@@ -1060,6 +1174,10 @@ describe('code-tools — review fixes (code-root rev-0002…rev-0006)', () => {
     expect(Date.now() - started).toBeLessThan(5_000);
     // An ordinary pattern still matches under the same budget.
     expect((await call(client, 'search_code', { pattern: 'main', pathPrefix: 'src' })).body.total).toBe(2);
+    // The same hostile pattern completes over a narrower prefix that leaves the evil file out.
+    const narrow = await call(client, 'search_code', { pattern: '^(a+)+$', pathPrefix: 'src/main.ts' });
+    expect(narrow.isError, JSON.stringify(narrow.body)).toBe(false);
+    expect(narrow.body.total).toBe(0);
   });
 
   it('get_code_file and search_code read a working-tree file only up to the cap; the window is marked truncated (rev-0003)', async () => {

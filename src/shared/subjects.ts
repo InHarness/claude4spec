@@ -30,6 +30,14 @@ export const SOURCES_SUBJECT = 'sources' as const;
 export const COMMANDS_SUBJECT = 'commands' as const;
 export const WORKFLOW_SUBJECT = 'workflow' as const;
 export const WORKFLOW_RUNS_SUBJECT = 'workflow-runs' as const;
+/**
+ * 2.2.30 (M66 `4s4i9ntm`, `7w38upm7`) — the state of a workflow run (its
+ * overview: state, cursor, `waiting`, `endReason`, instance statuses and
+ * results), a subject apart from the run's content. Scope `project`, no root,
+ * `inEveryType`; its cell `workflow-run-states:read` is `open` in every
+ * project type, while diff and input stay on `workflow-runs:read`.
+ */
+export const WORKFLOW_RUN_STATES_SUBJECT = 'workflow-run-states' as const;
 export const THREADS_SUBJECT = 'threads' as const;
 export const CONSULTATIONS_SUBJECT = 'consultations' as const;
 export const PROJECTS_SUBJECT = 'projects' as const;
@@ -55,6 +63,7 @@ export const HOST_SUBJECT_IDS = [
   COMMANDS_SUBJECT,
   WORKFLOW_SUBJECT,
   WORKFLOW_RUNS_SUBJECT,
+  WORKFLOW_RUN_STATES_SUBJECT,
   THREADS_SUBJECT,
   CONSULTATIONS_SUBJECT,
   PROJECTS_SUBJECT,

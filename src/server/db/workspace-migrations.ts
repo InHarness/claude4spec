@@ -183,6 +183,23 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
         SELECT run_id, 'legacy' FROM remote_run WHERE thread_id IS NOT NULL;
     `,
   },
+  {
+    // 2.2.30 (M55 `ewyyt9a2`, `fmkwqu3h`, database-tables `remote-run` and
+    // `remote-run-outcome`): the stages mirror of a Remote Run.
+    // `remote_run.progress_requested` says whether the order's argv carries
+    // `--progress-file` (1) or not (0); NULL in a row from before this
+    // migration and in a row restored from the Run record. `remote_run_outcome`
+    // keeps the last mirror verbatim (`progress`, JSON text) and its moment
+    // (`progress_at`); NULL in rows written before. `ADD COLUMN` appends at the
+    // end of each table; nullable, no default, no new index. Both tables stay
+    // append-only (INSERT and DELETE only).
+    version: '009_remote_run_progress',
+    sql: `
+      ALTER TABLE remote_run ADD COLUMN progress_requested INTEGER;
+      ALTER TABLE remote_run_outcome ADD COLUMN progress TEXT;
+      ALTER TABLE remote_run_outcome ADD COLUMN progress_at TEXT;
+    `,
+  },
 ];
 
 /**

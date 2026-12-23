@@ -2,6 +2,9 @@ import { FIXTURE_DATA, FIXTURE_SLUG_PATTERN } from '../../../tests/helpers/fixtu
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
+import os from 'node:os';
+import { createDiscoveryCore } from '../discovery/index.js';
+import { SerializationEngine } from '../core/plugin-host/serialization-engine.js';
 import { buildEntityTools, type EntityToolsDeps } from './entity-tools.js';
 import { hostDefaultFields } from '../discovery/search/fields.js';
 import type { EntityCrudService } from '../core/plugin-host/entity-crud-service.js';
@@ -1226,6 +1229,68 @@ describe('entity-tools — search_entities as its 2.1.26 record declares it', ()
         code: err.code,
       });
     }
+  });
+
+  it('[entity:entity-tools-search-entities] the description names the pattern budget and `fields` as the only valve (2.2.30)', () => {
+    const { deps } = fakeDeps();
+    const t = tool(deps, 'search_entities');
+    expect(t.description).toMatch(
+      /An over-long `regex` is refused with INVALID_ARGUMENT naming the ceiling; a run whose pattern matching exhausts the core time budget answers SEARCH_BUDGET_EXCEEDED, whose message names the valve \(`fields`\)\.$/,
+    );
+    expect(t.description).not.toContain('(`type`, `fields`)');
+  });
+
+  /**
+   * 2.2.30 — `ac-przebieg-wyszukiwania-ktory-wyczerpie` at the tool level, over a
+   * REAL discovery core with a small injected budget. `Date.now` is faked to
+   * advance one step per read, so each timed pattern execution costs exactly one
+   * step and the cost of a run is the number of field matches it executes.
+   */
+  it('[ac:ac-przebieg-wyszukiwania-ktory-wyczerpie] [entity:entity-tools-search-entities] a run that exhausts the core budget rejects SEARCH_BUDGET_EXCEEDED; the same pattern completes with a narrower `fields`', async () => {
+    const { deps, db } = fakeDeps();
+    for (const slug of ['kaucja-a', 'kaucja-b', 'kaucja-c']) {
+      db.prepare('INSERT INTO widget (slug, title) VALUES (?, ?)').run(slug, `Kaucja ${slug}`);
+    }
+    // Four widgets (the seeded one included). Default scope title, slug, tags[]:
+    // 30 ms per entity, 60 ms at the check before the third of a 35 ms budget.
+    // `fields: ["title"]`: 10 ms per entity, 30 ms before the fourth.
+    const real: EntityToolsDeps = {
+      ...deps,
+      discovery: createDiscoveryCore({
+        reader: deps.reader,
+        db,
+        host: deps.host,
+        serialization: new SerializationEngine(deps.host),
+        roots: [],
+        projectDir: os.tmpdir(),
+        packageVersion: 'test',
+        searchBudgetMs: 35,
+      }),
+    };
+    const run = async (args: Record<string, unknown>) => {
+      let now = 0;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 10));
+      try {
+        return await tool(real, 'search_entities').handler(args, {});
+      } finally {
+        clock.mockRestore();
+      }
+    };
+
+    const wide = await run({ type: 'widget', regex: 'kaucja' }).then(
+      () => ({ code: 'NONE', message: '' }),
+      (err: { code?: string; message?: string }) => ({ code: err.code, message: err.message ?? '' }),
+    );
+    expect(wide.code).toBe('SEARCH_BUDGET_EXCEEDED');
+    expect(wide.code).not.toBe('INVALID_ARGUMENT');
+    expect(wide.message).toContain('fields');
+
+    const narrow = parse((await run({ type: 'widget', regex: 'kaucja', fields: ['title'] })) as never) as {
+      items: Array<{ slug: string }>;
+      searchedFields: string[];
+    };
+    expect(narrow.items.map((i) => i.slug)).toEqual(['kaucja-a', 'kaucja-b', 'kaucja-c']);
+    expect(narrow.searchedFields).toEqual(['title']);
   });
 });
 

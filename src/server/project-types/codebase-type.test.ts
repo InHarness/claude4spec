@@ -88,6 +88,7 @@ describe('M61 — the Codebase type entry (2.1.89)', () => {
     expect(entry.capabilities.others).toEqual({
       'consultations:dispatch': 'open',
       'workflow:dispatch': 'open',
+      'workflow-run-states:read': 'open',
       'skills:read': 'pick',
       'releases:read': 'pick',
       'patches:write': 'pick',

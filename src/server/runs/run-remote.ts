@@ -408,6 +408,11 @@ export const KNOWN_RECIPE_SCHEMA_VERSION = 1;
 export const RUNS_CAPABILITY = 'runs';
 /** 2.1.68 (`hcdxxeja`): the host capability a continuation needs (`c4s-runner` M03 #30ufu17m). */
 export const RUN_CONTINUATION_CAPABILITY = 'run-continuation';
+/**
+ * 2.2.30 (`4lg02grk`): the host capability `--progress-file {{progressFile}}` needs. It is
+ * optional: a host without it gets the order without the flag, never a refusal.
+ */
+export const RUN_PROGRESS_CAPABILITY = 'run-progress';
 
 const fail = (code: RunRemoteErrorCode, message: string, hint?: string, extra?: Record<string, unknown>): never => {
   throw new RunRemoteError(code, message, hint, extra);
@@ -572,7 +577,8 @@ export function compareVersions(a: string, b: string): number | null {
  * answer): the c4s release that brings the machine-readiness commands, the run
  * report with `id`, the stop signal, the resume in a following Remote Run,
  * `--new` and the `--answered-by` flag of a resume with an answer (the argv of
- * a continuation, {@link continuationCommand}). The runner does not check it,
+ * a continuation, {@link continuationCommand}); 2.2.30 also the `--progress-file`
+ * flag of the stage mirror of `run-workflow`. The runner does not check it,
  * and a c4s too old for the commands of `prepare` or for `--answered-by` ends
  * the Remote Run `failed` — so the master refuses.
  *
@@ -580,8 +586,13 @@ export function compareVersions(a: string, b: string): number | null {
  * release it implements; `--answered-by` of `c4s run-workflow` arrives with
  * the release implementing specification 2.1.193, so that release is
  * numbered 2.1.193; no published release fixes the number yet.
+ *
+ * ASSUMPTION — 2.2.30 (`kcxoa7qg`): the specification names no number for the
+ * c4s release that brings `run-workflow --progress-file`; by the same rule as
+ * above (the package version follows the specification release it implements)
+ * that release is taken to be 2.2.30.
  */
-export const REMOTE_RUN_MIN_C4S_VERSION = '2.1.193';
+export const REMOTE_RUN_MIN_C4S_VERSION = '2.2.30';
 
 /** `kcxoa7qg`: only a known `schemaVersion` with a readable `c4sVersion` lower than {@link REMOTE_RUN_MIN_C4S_VERSION} refuses. */
 function checkRecipeVersion(recipeText: string | null): void {
@@ -720,6 +731,8 @@ export function firstOrderCommand(opts: {
   settings?: Readonly<Record<string, string>>;
   new?: boolean;
   projectId: string;
+  /** 2.2.30 (`gwi3zty5`, `4lg02grk`): the host offers `run-progress` — append `--progress-file {{progressFile}}`. */
+  progress?: boolean;
 }): string[] {
   return [
     'c4s',
@@ -735,6 +748,7 @@ export function firstOrderCommand(opts: {
     opts.projectId,
     '--handoff',
     RESULT_FILE_MARKER,
+    ...(opts.progress === true ? ['--progress-file', PROGRESS_FILE_MARKER] : []),
   ];
 }
 
@@ -775,6 +789,8 @@ export function continuationCommand(opts: {
   projectId: string;
   /** 2.1.193 (`1ebjftvg`): the author of the answer, by the channel — `user` on REST, `agent` on the agent's channel. */
   answeredBy?: 'user' | 'agent';
+  /** 2.2.30 (`1ebjftvg`, `4lg02grk`): the host offers `run-progress` — append `--progress-file {{progressFile}}`. */
+  progress?: boolean;
 }): string[] {
   const answer = opts.instruction !== undefined && opts.instruction.trim() !== '' ? opts.instruction : undefined;
   return [
@@ -789,6 +805,7 @@ export function continuationCommand(opts: {
     opts.projectId,
     '--handoff',
     RESULT_FILE_MARKER,
+    ...(opts.progress === true ? ['--progress-file', PROGRESS_FILE_MARKER] : []),
   ];
 }
 
@@ -894,7 +911,7 @@ async function recognizeParent(
   const handoff = fromRef.handoff as { id?: unknown } | null | undefined;
   const resumeId =
     handoff !== null && typeof handoff === 'object' && !Array.isArray(handoff) && typeof handoff.id === 'string' ? handoff.id.trim() : '';
-  if (resumeId === '' || resumeId.includes(RESULT_FILE_MARKER)) {
+  if (resumeId === '' || runnerMarkerIn(resumeId) !== undefined) {
     return fail(
       'RUN_PARENT_WITHOUT_RESULT',
       `the handoff of Remote Run '${parentRunId}' carries no id of its workflow run — there is no run to resume`,
@@ -1024,6 +1041,8 @@ interface PreparedOrder {
   task: RemoteRunTask;
   /** 2.1.116 (`4nq84ypu`): the order's argv. */
   command: string[];
+  /** 2.2.30 (`4lg02grk`): the argv carries `--progress-file {{progressFile}}` (the host offers `run-progress`). */
+  progress: boolean;
   continuation?: RunContinuation;
 }
 
@@ -1044,6 +1063,13 @@ export interface ResolvedOrderInput {
 
 /** The marker of the result file the runner substitutes everywhere in `command` (`4nq84ypu`). */
 export const RESULT_FILE_MARKER = '{{resultFile}}';
+/** 2.2.30 (`4lg02grk`): the optional marker of the stage-mirror file, substituted like {@link RESULT_FILE_MARKER}. */
+export const PROGRESS_FILE_MARKER = '{{progressFile}}';
+/** 2.2.30 (`gwi3zty5`): every marker the runner substitutes in `command`. */
+const RUNNER_MARKERS = [RESULT_FILE_MARKER, PROGRESS_FILE_MARKER] as const;
+/** The runner marker a caller's text holds, if any — a value with one is `INVALID_ARGS`. */
+const runnerMarkerIn = (text: string): string | undefined => RUNNER_MARKERS.find((m) => text.includes(m));
+const MARKERS_TEXT = RUNNER_MARKERS.map((m) => `\`${m}\``).join(' or ');
 
 /** Every capability present: the context-type registry of a project whose capabilities are not told. */
 const EVERY_CAPABILITY = { has: () => true };
@@ -1104,7 +1130,8 @@ async function resolveOrderInput(
 /**
  * 2.1.129 (`gwi3zty5`, `4nq84ypu`): the settings of a first order as the strings `--set` carries.
  * An object of keys to strings (a number or a boolean is taken as its string); a key that is
- * empty or holds `=`, and a key or value with the result-file marker, are `INVALID_ARGS`.
+ * empty or holds `=`, and a key or value with a runner marker (2.2.30: `{{resultFile}}` or
+ * `{{progressFile}}`), are `INVALID_ARGS`.
  */
 function orderSettings(raw: unknown): Record<string, string> | undefined {
   if (raw === undefined) return undefined;
@@ -1120,8 +1147,8 @@ function orderSettings(raw: unknown): Record<string, string> | undefined {
       fail('INVALID_ARGS', `the value of setting ${JSON.stringify(key)} must be a string`);
     }
     const text = String(value);
-    if (key.includes(RESULT_FILE_MARKER) || text.includes(RESULT_FILE_MARKER)) {
-      fail('INVALID_ARGS', `a setting must not contain \`${RESULT_FILE_MARKER}\` — the runner substitutes it in the order's command`);
+    if (runnerMarkerIn(key) !== undefined || runnerMarkerIn(text) !== undefined) {
+      fail('INVALID_ARGS', `a setting must not contain ${MARKERS_TEXT} — the runner substitutes it in the order's command`);
     }
     settings[key] = text;
   }
@@ -1190,8 +1217,8 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
   }
   if (input.fromRunId !== undefined) {
     const extra = (['workflow', 'artifact', 'settings', 'projectId', 'new'] as const).filter((k) => input[k] !== undefined);
-    if (input.instruction !== undefined && (typeof input.instruction !== 'string' || input.instruction.includes(RESULT_FILE_MARKER))) {
-      fail('INVALID_ARGS', `\`instruction\` must be a string without \`${RESULT_FILE_MARKER}\` — the runner substitutes it in the order's command`);
+    if (input.instruction !== undefined && (typeof input.instruction !== 'string' || runnerMarkerIn(input.instruction) !== undefined)) {
+      fail('INVALID_ARGS', `\`instruction\` must be a string without ${MARKERS_TEXT} — the runner substitutes it in the order's command`);
     }
     if (extra.length > 0) {
       fail(
@@ -1207,9 +1234,9 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
         fail('INVALID_ARGS', `\`${field}\` must be a non-empty string — a Remote Run takes a workflow and its input artifact`);
       }
     }
-    // `4nq84ypu`: the runner substitutes the result-file marker also inside a longer string of `command`.
-    if (input.artifact!.includes(RESULT_FILE_MARKER)) {
-      fail('INVALID_ARGS', `the artifact must not contain \`${RESULT_FILE_MARKER}\` — the runner substitutes it in the order's command`);
+    // `4nq84ypu`, 2.2.30 `gwi3zty5`: the runner substitutes its markers also inside a longer string of `command`.
+    if (runnerMarkerIn(input.artifact!) !== undefined) {
+      fail('INVALID_ARGS', `the artifact must not contain ${MARKERS_TEXT} — the runner substitutes it in the order's command`);
     }
     if (input.new !== undefined && typeof input.new !== 'boolean') fail('INVALID_ARGS', '`new` must be a boolean');
     // 2.1.129 (`gwi3zty5`): the settings as `--set` strings; the marker in one is INVALID_ARGS.
@@ -1292,6 +1319,8 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
     threadId,
     threadProjectId,
     ...remoteRunTaskColumns(order.task),
+    // 2.2.30 (`ewyyt9a2`): whether the order's argv carries `--progress-file {{progressFile}}`.
+    progressRequested: order.progress ? 1 : 0,
   });
   const result: RunRemoteResult = {
     runId,
@@ -1459,6 +1488,8 @@ async function prepareOrder(
   // 5. The order's `task` and `command` (`4nq84ypu`): the Remote Run's project, the workflow and the
   // artifact as resolved (its path relative to the root of its kind) — the master recomputes nothing;
   // the argv names the artifact as the caller gave it (2.1.121: in the project of `--project`).
+  // 2.2.30 (`4lg02grk`): `--progress-file {{progressFile}}` only to a host offering `run-progress`.
+  const progress = host.capabilities.includes(RUN_PROGRESS_CAPABILITY);
   return {
     host,
     repoUrl: base.remote,
@@ -1472,7 +1503,9 @@ async function prepareOrder(
       ...(settings !== undefined ? { settings } : {}),
       ...(input.new === true ? { new: true } : {}),
       projectId,
+      progress,
     }),
+    progress,
   };
 }
 
@@ -1548,6 +1581,8 @@ async function prepareContinuation(
   // `artifact` and adds `resumeId`; `command` resumes the parent's workflow run by its `id`, with a
   // non-empty `instruction` as the answer. `continuation` is only `{ parentRunId }` (`e9ce6072`).
   const continuation: RunContinuation = { parentRunId };
+  // 2.2.30 (`1ebjftvg`, `4lg02grk`): `--progress-file {{progressFile}}` only to a host offering `run-progress`.
+  const progress = host.capabilities.includes(RUN_PROGRESS_CAPABILITY);
   return {
     host,
     repoUrl: (upstream as { status: 'ok'; remote: string }).remote,
@@ -1559,7 +1594,9 @@ async function prepareContinuation(
       ...(input.instruction !== undefined ? { instruction: input.instruction } : {}),
       projectId: task.projectId,
       answeredBy: channel === 'rest' ? 'user' : 'agent',
+      progress,
     }),
+    progress,
     continuation,
   };
 }

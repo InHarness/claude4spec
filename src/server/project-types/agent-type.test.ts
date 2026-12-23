@@ -80,11 +80,14 @@ describe('M76 — the Agent type entry (2.2.18)', () => {
       'skills:read': 'pick',
       'consultations:dispatch': 'open',
       'workflow:dispatch': 'open',
+      'workflow-run-states:read': 'open',
     });
-    // Cells not listed are `none` — `sources:read`, `plans:read` and every `write`.
+    // Cells not listed are `none` — `sources:read`, `plans:read`, `workflow-runs:read` (2.2.30: the run's
+    // content — diff and input; its state is `workflow-run-states:read`) and every `write`.
     for (const [subject, action] of [
       ['sources', 'read'],
       ['plans', 'read'],
+      ['workflow-runs', 'read'],
       ['pages', 'write'],
       ['entities', 'write'],
       ['plans', 'write'],

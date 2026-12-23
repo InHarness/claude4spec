@@ -11,7 +11,8 @@ import {
 import { HOST_PROJECT_TYPE_ENTRIES } from './entries.js';
 import { FieldRegistry } from '../settings/field-registry.js';
 import { buildFieldRegistry } from '../settings/registry.js';
-import { DEFAULT_PROJECT_TYPE } from '../config.js';
+import { DEFAULT_PROJECT_TYPE, effectiveCellMode } from '../config.js';
+import { relationAdmits } from '../access/evaluate.js';
 import { fillStarterPlaceholders } from '../workspace/bootstrap.js';
 import { COMMON_ONBOARDING_STEPS } from '../../shared/onboarding-steps.js';
 import { cellModeOf } from '../../shared/project-types.js';
@@ -45,8 +46,13 @@ const caps = (
   others: Record<string, CellMode> = {},
 ): ProjectTypeCapabilities => ({ subjects, switches, others });
 
-/** The modes every host type carries (M58, M59, M60, M61, M69). */
-const COMMON_OTHERS: Record<string, CellMode> = { 'consultations:dispatch': 'open', 'workflow:dispatch': 'open', 'skills:read': 'pick' };
+/** The modes every host type carries (M58, M59, M60, M61, M69); 2.2.30: + `workflow-run-states:read` open. */
+const COMMON_OTHERS: Record<string, CellMode> = {
+  'consultations:dispatch': 'open',
+  'workflow:dispatch': 'open',
+  'workflow-run-states:read': 'open',
+  'skills:read': 'pick',
+};
 
 const entry = (over: Partial<ProjectTypeEntry> = {}): ProjectTypeEntry => ({
   slug: 'x-type',
@@ -139,6 +145,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
           'skills:read': 'pick',
           'consultations:dispatch': 'open',
           'workflow:dispatch': 'open',
+          'workflow-run-states:read': 'open',
         }),
       ],
     ]);
@@ -146,6 +153,30 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     // The config default names a registered type.
     expect(reg.has(DEFAULT_PROJECT_TYPE)).toBe(true);
     expect(reg.get('spec')!.onboarding).toBeNull();
+  });
+
+  it('[section:7w38upm7] 2.2.30 — every one of the six types has `workflow-run-states:read` open in `others`; `workflow-runs:read` keeps its modes; a relation deny turns the new cell off toward one target', () => {
+    const reg = hostProjectTypeRegistry();
+    expect(reg.list().map((e) => e.slug)).toEqual(['spec', 'codebase', 'skill', 'writing-style', 'workflow', 'agent']);
+    for (const e of reg.list()) {
+      const others = e.capabilities.others;
+      expect(others['workflow-run-states:read'], e.slug).toBe('open');
+      expect(cellModeOf(others, 'workflow-run-states', 'read'), e.slug).toBe('open');
+      // No type opens the run's content (diff, input): `workflow-runs:read` is not listed, so `none`.
+      expect(others['workflow-runs:read'], e.slug).toBeUndefined();
+      expect(cellModeOf(others, 'workflow-runs', 'read'), e.slug).toBe('none');
+      // Like any project-scoped open cell, a deny entry turns it off toward the chosen target only.
+      expect(effectiveCellMode(others, 'workflow-run-states', 'read', { deny: ['workflow-run-states:read'] })).toBe('pick');
+      const source = {
+        id: 'src',
+        capabilities: new Set(e.capabilities.subjects),
+        others,
+        access: { p2: { deny: ['workflow-run-states:read'] } },
+      };
+      expect(relationAdmits(source, 'p2', 'workflow-run-states', 'read'), e.slug).toBe(false);
+      expect(relationAdmits(source, 'p3', 'workflow-run-states', 'read'), e.slug).toBe(true);
+    }
+    expect(cellModeOf(reg.get('agent')!.capabilities.others, 'workflow-runs', 'read')).toBe('none');
   });
 
   it('[snippet:opis-typu-spec-do-promptu] the Specification entry carries the snippet verbatim as its prompt description', () => {

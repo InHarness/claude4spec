@@ -500,6 +500,22 @@ describe('run-tools · get_run and cancel_run (mcp-tools run-tools-get-run, run-
     expect(res.body.shadow).toEqual({ id: `${RUN}/work`, visible: true, accepted: false });
   });
 
+  it('[entity:remote-run-row] (2.2.30) get_run never carries the stage fields (`stages`, `progressAt`, `stagesStatus`), even when the host answers with a mirror', async () => {
+    fx.registry.insert({ runId: RUN, hostId: 'h_a', progressRequested: 1 });
+    const progress = { $schemaVersion: 3, id: 'wr_01', cursor: null, state: 'running', truncated: false, nodes: [] };
+    stub.reply = () => ({
+      status: 200,
+      body: { runId: RUN, hostId: 'h_a', state: 'running', resultRef: `refs/runs/${RUN}/work`, progress, progressAt: '2026-12-07T10:00:00Z' },
+    });
+    const { client } = await connectTo(fx.deps(), fx.readDeps())();
+    const res = await call(client, { runId: RUN }, 'get_run');
+    expect(res.isError).toBe(false);
+    expect(res.body).not.toHaveProperty('stages');
+    expect(res.body).not.toHaveProperty('progressAt');
+    expect(res.body).not.toHaveProperty('stagesStatus');
+    expect(res.body).not.toHaveProperty('progress');
+  });
+
   /** A finished, failed Run whose runner answer carries `reason` (`c4s-runner` dto `run`). */
   async function getRunWithReason(reason: string) {
     fx.registry.insert({ runId: RUN, hostId: 'h_a' });

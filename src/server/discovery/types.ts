@@ -58,9 +58,11 @@ export interface DiscoveryDeps {
    *
    * A seam for tests and for an embedder on pathologically slow storage, not a
    * caller's dial: no transport carries it, and no search input exposes it. The
-   * valves a caller gets are the SCOPE (`--type`/`--fields`,
-   * `--root-id`/`--path-include`) — a caller able to raise its own budget would
-   * only move the hang further out. Absent ⇒ the core constant applies.
+   * valves a caller gets are the SCOPE (`search_entities`: `fields`;
+   * `search_pages`: `rootId`, `pathInclude`/`pathExclude`, `anchors`) — a caller
+   * able to raise its own budget would only move the hang further out. The
+   * budget charges pattern execution only (M39 `natn4nos`). Absent ⇒ the core
+   * constant applies.
    */
   searchBudgetMs?: number;
   /**

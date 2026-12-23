@@ -592,6 +592,13 @@ export interface StoredOutcome {
   source: RunView['source'];
   state: string;
   fields: Record<string, unknown>;
+  /**
+   * 2.2.30 (`1da8v4m7`, `fmkwqu3h`): the stored stages mirror (`run.progress`) as JSON text,
+   * verbatim — never parsed or checked here; `null` when none was stored (always for `source = record`).
+   */
+  progress: string | null;
+  /** 2.2.30: the moment of that mirror (`run.progressAt`); `null` together with `progress`. */
+  progressAt: string | null;
 }
 
 const OUTCOME_TEXT_FIELDS = ['outcome', 'reason', 'stopSignal', 'resultSha', 'startedAt', 'finishedAt', 'deadline'] as const;
@@ -616,7 +623,56 @@ function parseOutcomeRow(row: RemoteRunOutcomeRow): StoredOutcome | null {
     const v = row[key];
     if (typeof v === 'string' && v !== '') fields[key] = v;
   }
-  return { source, state: row.state, fields };
+  // 2.2.30 (`mvlrtwrl`): `progress` never makes the row unreadable — it is kept as text and only
+  // a later stages build may find it unreadable. Rows from before migration 009 carry NULL.
+  const progress = source === 'record' || typeof row.progress !== 'string' || row.progress === '' ? null : row.progress;
+  const progressAt = progress !== null && typeof row.progressAt === 'string' && row.progressAt !== '' ? row.progressAt : null;
+  return { source, state: row.state, fields, progress, progressAt };
+}
+
+/**
+ * 2.2.30 (`1da8v4m7`, `fmkwqu3h`): a source's `run.progress` as the JSON text stored verbatim —
+ * a string is taken as the raw text, any other value is `JSON.stringify`-ed, its content not
+ * checked; `null` when the source carries none (never `''`).
+ */
+function progressText(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v === 'string') return v === '' ? null : v;
+  try {
+    const text = JSON.stringify(v);
+    return typeof text === 'string' && text !== '' ? text : null;
+  } catch {
+    // ASSUMPTION:dev-0007 — a value that has no JSON text (impossible for a parsed HTTP body) is stored as none.
+    return null;
+  }
+}
+
+/**
+ * 2.2.30 (M55 `1btn7zo7`, `1da8v4m7`): where the stages mirror of a Remote Run comes from, with the
+ * run state given to the build. `progress` is the mirror verbatim — the host's `run.progress` as the
+ * host sent it, or the stored JSON text; a string is the mirror's JSON text. Never validated here.
+ */
+export interface MirrorSource {
+  progress: unknown;
+  /** The mirror's moment (`run.progressAt`); `null` when the source gives none. */
+  progressAt: string | null;
+  /** `run.state` of the host, or the stored state. */
+  state: string;
+}
+
+/**
+ * The mirror source of a Remote Run: for a host's `run` answer (non-terminal) its `progress`,
+ * `progressAt` and `state`; for a stored final state the stored `progress` / `progressAt` and
+ * state — the source is not asked. `progress` is `null` when there is no mirror.
+ */
+export function mirrorSource(from: { body: Record<string, unknown> } | { stored: StoredOutcome }): MirrorSource {
+  if ('stored' in from) {
+    return { progress: from.stored.progress, progressAt: from.stored.progressAt, state: from.stored.state };
+  }
+  const { body } = from;
+  const progress = body.progress === undefined ? null : body.progress;
+  const progressAt = progress !== null && typeof body.progressAt === 'string' && body.progressAt !== '' ? body.progressAt : null;
+  return { progress, progressAt, state: typeof body.state === 'string' ? body.state : '' };
 }
 
 /**
@@ -652,6 +708,9 @@ export function storeOutcome(
     const v = fields[key];
     return typeof v === 'string' && v !== '' ? v : null;
   };
+  // 2.2.30 (`1da8v4m7`): the host's mirror goes in verbatim, like the handoff; a record carries none.
+  const progress = source === 'record' ? null : progressText(fields.progress);
+  const progressAt = progress === null ? null : text('progressAt');
   try {
     deps.registry().insertOutcome({
       runId,
@@ -665,6 +724,8 @@ export function storeOutcome(
       finishedAt: text('finishedAt'),
       deadline: text('deadline'),
       source,
+      progress,
+      progressAt,
     });
   } catch {
     // ASSUMPTION:dev-0007 — the stored state is a read trail, not the truth: a failed write does not fail the read.
