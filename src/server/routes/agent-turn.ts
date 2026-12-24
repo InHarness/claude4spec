@@ -48,7 +48,7 @@ import { WORKFLOW_TOOLS_SERVER, type WorkflowToolsFactory } from '../mcp/workflo
 import { DISPATCH_TOOLS_SERVER, type DispatchToolsFactory } from '../mcp/dispatch-tools.js';
 import { interactionRulesForTurn } from '../services/interaction-rules.js';
 import { BRIEF_IMPLEMENTATION_CONTEXT_TYPE } from '../../shared/implementations.js';
-import { hostOperationCells, overlayServerNamesFor, pluginServerNamesFor, turnToolCell } from '../operations/profile-gate.js';
+import { hostOperationCells, overlayServerNamesFor, pluginServerNamesFor, turnToolCell, type ToolCell } from '../operations/profile-gate.js';
 import {
   assembleTurnMcpServers,
   turnCellGateFor,
@@ -1705,6 +1705,20 @@ export async function runAgentTurn(
         ),
       }),
     );
+    /**
+     * 2.2.33 (M45 `hmz4m74c`, `fzhla3cc`; M44 `3f5ej79s`) — the same cells, keyed by the
+     * qualified `mcp__<server>__<tool>` a subagent definition names. The subagent
+     * sanitizer reads its "mutating" verdict off this lookup and nothing else:
+     * `undefined` is a tool with no cell (a host tool without a record, a record without
+     * `przedmiot`/`dzialanie`, or a tool this turn did not mount) and is dropped. The
+     * key is only the address; no consumer reads a verb out of it.
+     */
+    const turnToolCells = new Map<string, ToolCell>(
+      mcpInventory.flatMap((entry) =>
+        Object.entries(entry.toolCells).map(([tool, cell]) => [`mcp__${entry.name}__${tool}`, cell] as const),
+      ),
+    );
+    const turnToolCellLookup = (qualified: string): ToolCell | undefined => turnToolCells.get(qualified);
 
     const systemPrompt = buildSystemPrompt({
       host: deps.pluginHost,
@@ -2391,6 +2405,9 @@ export async function runAgentTurn(
         {
           mcpServers: new Set(mcpInventory.map((entry) => entry.name)),
           builtins: new Set(callableBuiltins),
+          // 2.2.33 (M45 `hmz4m74c`): the effective cell of each mounted tool — for the
+          // contributions and the built-in alike.
+          toolCell: turnToolCellLookup,
         },
         // 2.1.77 (M45 `37ogwcgx`): the project's capabilities shape the built-ins.
         {

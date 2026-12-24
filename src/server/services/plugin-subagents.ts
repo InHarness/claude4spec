@@ -24,6 +24,7 @@ import type { SubagentDefinition } from '@inharness-ai/agent-adapters';
 import { buildClaudeCodeToolPolicy } from '@inharness-ai/agent-adapters/claude-code';
 import type { ChatContextType } from '../../shared/entities.js';
 import type { PluginSubagentContribution } from '../../shared/plugin-host/manifest.js';
+import type { ToolCell } from '../operations/profile-gate.js';
 
 /** Names owned by the host. A contribution claiming one is dropped, in EITHER layer —
  *  base pool or project-local overlay. This is the single asymmetry that survives between
@@ -131,59 +132,29 @@ export function __resetSubagentWarnings(): void {
 }
 
 /**
- * Is this a MUTATING MCP tool, by the VERBS appearing anywhere in its TOOL segment?
- *
- * A BLACKLIST on mutating prefixes — deliberately not a `get_`/`list_` whitelist, and the
- * distinction is not cosmetic. This sanitizer runs over EVERY definition including the two
- * built-ins, and a whitelist would strip `release_diff`, `search_pages`, `get_sections`'s
- * siblings `find_references` and `check_consistency`, `describe_entity_type` and
- * `load_skill_file` — every one of which an explorer depends on to do its job. The
- * `/^(get|list)_/` filter in `entityReadMcpTools` is a different job: DISCOVERY over an
- * open-ended set nobody has enumerated, where a false negative merely omits a tool.
- *
- * The split takes `slice(2).join('__')` so a tool whose own name contains `__` survives,
- * and it tests the tool segment rather than the whole string so a SERVER called
- * `link-tools` does not make its read tools look mutating.
- *
- * The verb may sit in ANY `_`-separated position, not just the first. A prefix-only test
- * reads well and catches almost nothing this repo actually ships: `release_create`,
- * `release_update`, `tag_entity`, `untag_entity`, `mark_plan_applied`, `create_patch` and
- * `update_brief` all name the noun first or the verb second, and every one of them writes.
- * A subagent granted one of those would be told by `hostFrame()` that it cannot mutate
- * while holding a tool that does — the frame lying to the model being strictly worse than
- * no frame. Matching per segment keeps the read surface intact: no segment of
- * `check_consistency`, `describe_entity_type`, `find_references`, `resolve_identity`,
- * `search_pages`, `release_diff`, `release_show`, `overview` or `load_skill_file` is a verb
- * on this list.
- *
- * Exported (2.2.33, M13 `g2q8gg1v`) for the plugin host's registration warning
- * "declares operationClass 'read' but its name starts with a write verb" — the
- * same vocabulary, read there off the FIRST segment only; this sanitizer's own
- * use of it is unchanged.
+ * 2.2.33 (M45 `fzhla3cc`, M44 `3f5ej79s`): the turn's EFFECTIVE CELL of one mounted MCP
+ * tool, looked up by its qualified `mcp__<server>__<tool>` name — the cell the turn's own
+ * filter computed with `turnToolCell` (a plugin tool's `entities:<action>` honouring the
+ * base/overlay layer; a host tool's record cell). `undefined` means NO CELL: a host tool
+ * without a record, a record without `przedmiot`/`dzialanie`, or a tool the turn did not
+ * mount at all. The qualified name is only the ADDRESS of the lookup, never a
+ * classification input: nothing here reads a verb out of it.
  */
-export const MUTATING_VERBS: ReadonlySet<string> = new Set([
-  'create', 'update', 'delete', 'link', 'unlink', 'remove', 'add', 'set', 'write',
-  'apply', 'applied', 'mark', 'tag', 'untag', 'patch', 'move', 'rename', 'archive',
-]);
+export type ToolCellLookup = (qualified: string) => ToolCell | undefined;
 
 /**
- * 2.1.4: after a LEADING read verb, a word that is also a noun (`patch`, `tag`, `link`,
- * `set`, `move`, `archive`) names the object read, not an action — `get_patch` (the patch
- * thread's read) would otherwise be classed as a write by its noun. Verb-only words keep
- * their force in any position, so `get_or_create_tag` / `list_and_delete_x` stay writes.
+ * 0.2.87 (M45): what the RUN actually has — step (1) of the plugin sanitizer. A
+ * contributed tool is kept only if this turn can reach it: an `mcp__<server>__<tool>`
+ * whose server is mounted, or a built-in the runtime knows. Everything else is an
+ * unknown entry, dropped with a warning — never a run error.
+ *
+ * 2.2.33 (M45 `hmz4m74c`): `toolCell` — the turn's effective-cell lookup, read by the
+ * second half of step (2). Omitted = no cell source (see {@link sanitizeSubagentDefinition}).
  */
-const READ_VERBS = new Set(['get', 'list', 'search', 'read', 'find']);
-const NOUN_VERBS = new Set(['patch', 'tag', 'link', 'set', 'move', 'archive']);
-
-export function isMutatingMcpTool(tool: string): boolean {
-  if (!tool.startsWith('mcp__')) return false;
-  const parts = tool.split('__');
-  if (parts.length < 3) return false;
-  const segments = parts.slice(2).join('__').split('_');
-  const leadsWithRead = READ_VERBS.has(segments[0]!);
-  return segments.some(
-    (segment) => MUTATING_VERBS.has(segment) && !(leadsWithRead && NOUN_VERBS.has(segment)),
-  );
+export interface SubagentRunSurface {
+  mcpServers: ReadonlySet<string>;
+  builtins: ReadonlySet<string>;
+  toolCell?: ToolCellLookup;
 }
 
 /**
@@ -191,31 +162,36 @@ export function isMutatingMcpTool(tool: string): boolean {
  * too, which is the point: the rules "no `Skill`" and "no `runTransagent` in
  * `SubagentDefinition.tools`" used to be upheld by code review, and are now upheld by code.
  *
+ * The steps, in order (M45 `hmz4m74c`):
+ * 1. intersection with what the run has (`surface.mcpServers` / `surface.builtins`) —
+ *    contributions only; the built-ins pass no intersection surface;
+ * 2. the closed NON-DELEGABLE list first, then every MUTATING MCP tool by its effective
+ *    cell (M45 `fzhla3cc`): an `mcp__*` tool whose cell has no action `read`, or which has
+ *    no cell at all, is dropped. The sanitizer classifies nothing itself and the tool name
+ *    is not an input — the cell comes from `toolCell`, the turn's lookup;
+ * 3. an unknown or subtracted entry is skipped with a warning.
+ *
+ * `toolCell` defaults to `surface.toolCell`; the built-ins pass it alone (no intersection).
+ * WITHOUT A LOOKUP (rigs and fixtures that build no turn) there is no cell to read, so the
+ * cell half of step (2) is not applied — it never falls back to guessing from the name. Every
+ * real turn hands the lookup (`agent-turn.ts`), so this only affects callers that mount
+ * nothing a subagent could call anyway.
+ *
  * NEVER THROWS. A removed or unrecognised entry is dropped with a warning and the turn
  * starts without that tool; the alternative — failing the run — would let a plugin's typo
  * take down a turn it has no business affecting.
  */
-/**
- * 0.2.87 (M45): what the RUN actually has — step (1) of the plugin sanitizer. A
- * contributed tool is kept only if this turn can reach it: an `mcp__<server>__<tool>`
- * whose server is mounted, or a built-in the runtime knows. Everything else is an
- * unknown entry, dropped with a warning — never a run error.
- */
-export interface SubagentRunSurface {
-  mcpServers: ReadonlySet<string>;
-  builtins: ReadonlySet<string>;
-}
-
 export function sanitizeSubagentDefinition(
   def: SubagentDefinition,
   warn: SubagentWarn = defaultWarn,
   surface?: SubagentRunSurface,
+  toolCell: ToolCellLookup | undefined = surface?.toolCell,
 ): SubagentDefinition {
   if (!def.tools) return def;
   const kept: string[] = [];
   for (const tool of def.tools) {
     // The manifest is plain JSON, so `tools: [null]` type-checks nowhere and arrives here
-    // intact. `isMutatingMcpTool(null)` would throw out of `subagentsFor()` and take the
+    // intact. `null.startsWith` would throw out of `subagentsFor()` and take the
     // whole turn with it — the one outcome this module promises never to cause.
     if (typeof tool !== 'string' || tool.trim() === '') {
       warn(`[subagents] "${def.name}": dropping a non-string entry from its toolset`);
@@ -237,9 +213,22 @@ export function sanitizeSubagentDefinition(
       warn(`[subagents] "${def.name}": dropping non-delegable tool "${tool}" from its toolset`);
       continue;
     }
-    if (isMutatingMcpTool(tool)) {
-      warn(`[subagents] "${def.name}": dropping mutating MCP tool "${tool}" — subagents report, they do not write`);
-      continue;
+    if (toolCell && tool.startsWith('mcp__')) {
+      // The lookup may be supplied by a caller; a throwing one must still cost only the tool.
+      let cell: ToolCell | undefined;
+      try {
+        cell = toolCell(tool);
+      } catch {
+        cell = undefined;
+      }
+      if (!cell) {
+        warn(`[subagents] "${def.name}": dropping MCP tool "${tool}" — it has no effective cell in this turn, so it counts as mutating`);
+        continue;
+      }
+      if (cell.dzialanie !== 'read') {
+        warn(`[subagents] "${def.name}": dropping mutating MCP tool "${tool}" (cell ${cell.przedmiot}:${cell.dzialanie}) — subagents report, they do not write`);
+        continue;
+      }
     }
     kept.push(tool);
   }

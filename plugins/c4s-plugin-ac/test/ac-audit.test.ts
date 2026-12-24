@@ -4,9 +4,9 @@ import { KNOWN_CONTEXT_TYPES, subagentsFor } from '../../../src/server/services/
 import {
   DEFAULT_SUBAGENT_TURNS,
   NON_DELEGABLE_TOOLS,
-  isMutatingMcpTool,
   resolvePluginSubagents,
 } from '../../../src/server/services/plugin-subagents.js';
+import { turnToolCell } from '../../../src/server/operations/profile-gate.js';
 import { manifest as acPlugin } from '../src/manifest.js';
 import { acAuditSubagent as sub } from '../src/subagents/ac-audit.js';
 
@@ -73,7 +73,10 @@ describe('c4s-plugin-ac — the ac-audit subagent it contributes', () => {
     expect(def.tools?.some((tool) => tool.startsWith('mcp__ac-tools__'))).toBe(false);
     for (const tool of def.tools ?? []) {
       expect(NON_DELEGABLE_TOOLS).not.toContain(tool);
-      expect(isMutatingMcpTool(tool)).toBe(false);
+      // 2.2.33 (M45 `fzhla3cc`): "mutating" is the effective cell, not the name — each of
+      // the generic entity reads has a host record with action `read`.
+      const [, server, ...rest] = tool.split('__');
+      expect(turnToolCell({ name: rest.join('__') }, { server: server! })?.dzialanie, tool).toBe('read');
     }
   });
 

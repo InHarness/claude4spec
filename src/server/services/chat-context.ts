@@ -24,6 +24,7 @@ import {
   sanitizeSubagentDefinition,
   withTurnBudget,
   type SubagentRunSurface,
+  type ToolCellLookup,
 } from './plugin-subagents.js';
 
 /* ─────────────────────────── M44: context-type registry ───────────────────────────
@@ -389,6 +390,15 @@ export interface BuiltinSubagentContext {
    * per half; `true` = both.
    */
   readsOtherProjects?: boolean | SpecExploreProjectReads;
+  /**
+   * 2.2.33 (M45 `hmz4m74c`, `fzhla3cc`): the turn's effective-cell lookup. The
+   * sanitizer drops a built-in's MCP tool whose cell has no `read` or which has no
+   * cell — the same rule as for a contribution. The host reads of `spec-explore`
+   * (`reference-tools`, `skill-tools`, `entity-tools`) and the `code-tools` delta
+   * tools of `diff-explore` all have records with `read`, so they pass it. Absent
+   * (rigs) = the cell step is not applied (see `sanitizeSubagentDefinition`).
+   */
+  toolCell?: ToolCellLookup;
 }
 
 /**
@@ -432,7 +442,11 @@ export function builtinSubagentForRow(
   const build =
     name !== null && Object.prototype.hasOwnProperty.call(BUILTIN_SUBAGENTS, name) ? BUILTIN_SUBAGENTS[name] : undefined;
   const definition = build ? build(ctx) : null;
-  return definition ? withTurnBudget(sanitizeSubagentDefinition(definition), DEFAULT_SUBAGENT_TURNS) : null;
+  // No intersection surface for a built-in (its `Read`/`Grep`/`Glob` fall out by the
+  // library's deny-group intersection), only the cell lookup.
+  return definition
+    ? withTurnBudget(sanitizeSubagentDefinition(definition, undefined, undefined, ctx.toolCell), DEFAULT_SUBAGENT_TURNS)
+    : null;
 }
 
 /**
@@ -480,7 +494,14 @@ export function subagentsForRow(
   /** 2.2.8: the turn's read tools may read other projects ({@link BuiltinSubagentContext.readsOtherProjects}). */
   readsOtherProjects: boolean | SpecExploreProjectReads = false,
 ): SubagentDefinition[] {
-  const builtin = builtinSubagentForRow(row, { pluginHost, builtinsEnabled, capabilities, readsOtherProjects });
+  const builtin = builtinSubagentForRow(row, {
+    pluginHost,
+    builtinsEnabled,
+    capabilities,
+    readsOtherProjects,
+    // 2.2.33 (M45 `hmz4m74c`): the same cell lookup the contributions are sanitized with.
+    ...(surface?.toolCell ? { toolCell: surface.toolCell } : {}),
+  });
   // Optional call: several fixtures reach this function through an
   // `as unknown as ProjectPluginHost` cast that predates the method.
   const contributed = resolvePluginSubagents({

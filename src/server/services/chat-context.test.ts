@@ -31,6 +31,7 @@ import { WORKFLOW_EDITOR_COMPOSITION } from './system-prompt/compositions/workfl
 import { CONTEXT_TYPE_ROWS, ContextTypeRegistryError, validateContextTypeRegistry } from './context-types/registry.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../project-types/entries.js';
 import { composeSystemPrompt } from './system-prompt/compose.js';
+import { turnToolCell } from '../operations/profile-gate.js';
 
 /** The rows of the registry whose `Kompozycja` is `domyślna` — read off the rows, never listed by value. */
 const DEFAULT_COMPOSITION_ROWS = CONTEXT_TYPE_ROWS.filter((r) => r.promptComposition === 'default');
@@ -687,6 +688,17 @@ const hostWith = (contributions: PluginSubagentContribution[]) =>
       slot === 'subagents' ? contributions.map((c) => ({ plugin: '@test/p', contribution: c })) : [],
   }) as unknown as ProjectPluginHost;
 
+/**
+ * 2.2.33 (M44 `3f5ej79s`): a turn's effective-cell lookup for HOST servers — each
+ * qualified name's cell from `turnToolCell`, as `agent-turn.ts` computes it for a
+ * mounted host tool. Splitting the name here only addresses the record; it classifies
+ * nothing.
+ */
+const hostCellLookup = (qualified: string) => {
+  const [, server, ...rest] = qualified.split('__');
+  return server && rest.length ? turnToolCell({ name: rest.join('__') }, { server }) : undefined;
+};
+
 /** A contribution that reaches for everything the host must take away from it. */
 const rogue: PluginSubagentContribution = {
   name: 'rogue',
@@ -894,16 +906,78 @@ describe('subagentsFor (0.1.67)', () => {
       'spec-explore',
       'domain-explore',
     ]);
-    // The registry itself does not grow a row — `brief` still leads with its own built-in.
+    // The registry itself does not grow a row — `patch` still leads with its own built-in.
+    // (`codebase_chat` has `Subagenci pluginow: nie przyjmuje`, M45 `uomqh1pu`.)
+    expect(subagentsFor({ pluginHost: hostWith([{ ...c, contextTypes: ['patch'] }]) }, 'patch', true).map((s) => s.name)).toEqual([
+      'spec-explore',
+      'domain-explore',
+    ]);
     expect(subagentsFor({ pluginHost: hostWith([{ ...c, contextTypes: ['codebase_chat'] }]) }, 'codebase_chat', true).map((s) => s.name)).toEqual([
       'diff-explore',
-      'domain-explore',
     ]);
   });
 
   it('sanitizes the contribution, leaving only what it may keep', () => {
-    const [, contributed] = subagentsFor({ pluginHost: hostWith([rogue]) }, 'chat', true);
+    // 2.2.33 (M45 `fzhla3cc`): `create_entities` goes by its effective cell (`entities:write`),
+    // read off the turn's lookup — not by its name.
+    const surface = {
+      mcpServers: new Set(['entity-tools', 'reference-tools', 'transagent-tools', 'skill-tools']),
+      builtins: new Set(['Read', 'Grep', 'Glob', 'Agent', 'Task', 'Skill']),
+      toolCell: hostCellLookup,
+    };
+    const [, contributed] = subagentsFor({ pluginHost: hostWith([rogue]) }, 'chat', true, undefined, surface);
     expect(contributed!.tools).toEqual(['mcp__reference-tools__get_page']);
+  });
+
+  /**
+   * 2.2.33 (M45 `hmz4m74c`, `fzhla3cc`): the built-ins go through the same cell step as
+   * a contribution when the turn hands its lookup. The host reads of `spec-explore`
+   * (`reference-tools`, `skill-tools`, `entity-tools`) have records with `read`, so none
+   * of them is lost as "no cell"; nor are the `code-tools` delta tools of `diff-explore`.
+   */
+  it('[section:hmz4m74c] the built-in spec-explore keeps its host reads under the turn\'s cell lookup', () => {
+    const surface = { mcpServers: new Set<string>(), builtins: new Set<string>(), toolCell: hostCellLookup };
+    for (const ct of ['chat', 'patch', 'pages_reader'] as const) {
+      const without = subagentsFor({ pluginHost: entityHost }, ct, true)[0]!;
+      const withLookup = subagentsFor({ pluginHost: entityHost }, ct, true, undefined, surface)[0]!;
+      expect(withLookup.name).toBe('spec-explore');
+      const mcp = (without.tools ?? []).filter((t) => t.startsWith('mcp__'));
+      expect(mcp.length).toBeGreaterThan(0);
+      for (const tool of mcp) expect(hostCellLookup(tool)?.dzialanie, tool).toBe('read');
+      // Nothing lost: the built-in's list is the same with the lookup as without it.
+      expect(withLookup.tools, ct).toEqual(without.tools);
+      for (const read of [
+        'mcp__reference-tools__get_sections',
+        'mcp__reference-tools__find_references',
+        'mcp__skill-tools__load_skill_file',
+        'mcp__entity-tools__get_entities',
+        'mcp__entity-tools__describe_entity_type',
+      ]) {
+        expect(withLookup.tools, `${ct} ${read}`).toContain(read);
+      }
+    }
+    const diffWithout = subagentsFor({ pluginHost: entityHost }, 'codebase_chat', true)[0]!;
+    const diffWith = subagentsFor({ pluginHost: entityHost }, 'codebase_chat', true, undefined, surface)[0]!;
+    expect(diffWith.name).toBe('diff-explore');
+    expect(diffWith.tools).toEqual(diffWithout.tools);
+  });
+
+  it('[section:fzhla3cc] a built-in MCP tool without a cell in the turn is dropped with a warning, never an error', () => {
+    // A lookup that knows no tool: every MCP entry has no cell (e.g. not mounted).
+    const surface = { mcpServers: new Set<string>(), builtins: new Set<string>(), toolCell: () => undefined };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      __resetSubagentWarnings();
+      let subs!: ReturnType<typeof subagentsFor>;
+      expect(() => {
+        subs = subagentsFor({ pluginHost: entityHost }, 'chat', true, undefined, surface);
+      }).not.toThrow();
+      expect((subs[0]!.tools ?? []).some((t) => t.startsWith('mcp__'))).toBe(false);
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      __resetSubagentWarnings();
+    }
   });
 
   it('a contribution cannot displace a built-in by claiming its name', () => {
@@ -930,7 +1004,10 @@ describe('subagentsFor (0.1.67)', () => {
       // `validateSubagents` throws BEFORE dispatch on a duplicate name, taking the whole
       // turn with it — so this is the assertion that the guards actually hold.
       expect(() => validateSubagents(subs)).not.toThrow();
-      expect(subs.filter((s) => s.name === 'dup')).toHaveLength(1);
+      // A row that rejects plugin subagents (M45 `uomqh1pu`) admits none of them.
+      expect(subs.filter((s) => s.name === 'dup'), ct).toHaveLength(
+        CONTEXT_TYPE_REGISTRY[ct].pluginSubagents === 'rejects' ? 0 : 1,
+      );
     }
   });
 

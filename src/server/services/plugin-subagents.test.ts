@@ -4,14 +4,15 @@ import { buildClaudeCodeToolPolicy } from '@inharness-ai/agent-adapters/claude-c
 import {
   resolvePluginSubagents,
   sanitizeSubagentDefinition,
-  isMutatingMcpTool,
   hostFrame,
   NON_DELEGABLE_TOOLS,
   RESERVED_SUBAGENT_NAMES,
   DEFAULT_SUBAGENT_TURNS,
   MAX_SUBAGENT_TURNS,
   __resetSubagentWarnings,
+  type ToolCellLookup,
 } from './plugin-subagents.js';
+import { turnToolCell, type ToolCell } from '../operations/profile-gate.js';
 import { TRANSAGENT_TOOL_FULL_NAME } from '../mcp/transagent-tools.js';
 import type { PluginSubagentContribution } from '../../shared/plugin-host/manifest.js';
 
@@ -49,80 +50,112 @@ beforeEach(() => {
   __resetSubagentWarnings();
 });
 
-describe('isMutatingMcpTool — blacklist on the TOOL segment', () => {
-  it('catches the four mutating prefixes', () => {
-    for (const t of [
-      'mcp__entity-tools__create_entities',
-      'mcp__entity-tools__update_entities',
-      'mcp__entity-tools__delete_entities',
-      'mcp__endpoint-tools__link_dto',
-    ]) {
-      expect(isMutatingMcpTool(t)).toBe(true);
+/**
+ * 2.2.33 (M45 `hmz4m74c`, `fzhla3cc`; M44 `3f5ej79s`) — a turn's effective-cell lookup,
+ * built the way `agent-turn.ts` builds it: each mounted tool's cell from `turnToolCell`,
+ * keyed by its qualified name. `servers` maps a server to its layer (`host` | `base` |
+ * `overlay`) and its tool declarations.
+ */
+function cellLookup(
+  servers: Record<string, { layer: 'host' | 'base' | 'overlay'; tools: { name: string; operationClass?: 'read' | 'write' }[] }>,
+): ToolCellLookup {
+  const cells = new Map<string, ToolCell>();
+  for (const [server, { layer, tools }] of Object.entries(servers)) {
+    for (const tool of tools) {
+      const cell = turnToolCell(tool, { server, plugin: layer !== 'host', overlay: layer === 'overlay' });
+      if (cell) cells.set(`mcp__${server}__${tool.name}`, cell);
     }
+  }
+  return (qualified) => cells.get(qualified);
+}
+
+describe('sanitizeSubagentDefinition — mutating means no `read` in the effective cell (2.2.33)', () => {
+  const sanitize = (tools: string[], toolCell: ToolCellLookup) => {
+    const s = sink();
+    let out!: ReturnType<typeof sanitizeSubagentDefinition>;
+    expect(() => {
+      out = sanitizeSubagentDefinition({ name: 'x', description: 'd', prompt: 'p', tools }, s.warn, undefined, toolCell);
+    }).not.toThrow();
+    return { tools: out.tools, messages: s.messages };
+  };
+
+  it('a plugin tool without operationClass is removed', () => {
+    const lookup = cellLookup({ 'widget-tools': { layer: 'base', tools: [{ name: 'get_widget' }] } });
+    const { tools, messages } = sanitize(['mcp__widget-tools__get_widget', 'Read'], lookup);
+    expect(tools).toEqual(['Read']);
+    expect(messages.some((m) => m.includes('mcp__widget-tools__get_widget') && m.includes('entities:write'))).toBe(true);
   });
 
-  /**
-   * The regression guard that matters most. A `get_`/`list_` WHITELIST would read as an
-   * equivalent simplification and would strip every one of these — each of which a
-   * built-in explorer depends on to do its job.
-   */
-  it('keeps read tools whose names do not begin with get_/list_', () => {
-    for (const t of [
-      'mcp__release-tools__release_diff',
-      'mcp__reference-tools__search_pages',
-      'mcp__reference-tools__find_references',
-      'mcp__reference-tools__check_consistency',
-      'mcp__entity-tools__describe_entity_type',
-      'mcp__skill-tools__load_skill_file',
-      'mcp__reference-tools__get_page',
-      'mcp__release-tools__release_show',
-      'mcp__release-tools__release_list',
-      'mcp__entity-tools__resolve_identity',
-      'mcp__entity-tools__describe_types',
-      'mcp__c4s-tools__overview',
-    ]) {
-      expect(isMutatingMcpTool(t)).toBe(false);
-    }
+  it('a base-layer tool declaring read passes, whatever write verb its name carries (link_x)', () => {
+    const lookup = cellLookup({ 'widget-tools': { layer: 'base', tools: [{ name: 'link_x', operationClass: 'read' }] } });
+    const { tools, messages } = sanitize(['mcp__widget-tools__link_x'], lookup);
+    expect(tools).toEqual(['mcp__widget-tools__link_x']);
+    expect(messages).toEqual([]);
   });
 
-  /**
-   * The finding that made the verb test per-segment rather than prefix-only: every one of
-   * these is a real, mounted, WRITING tool in this repo, and a prefix test matches none of
-   * them. `release_update` in particular lands in `brief`, right next to `diff-explore`.
-   */
-  it('catches a mutating verb that is not the first segment', () => {
-    for (const t of [
-      'mcp__release-tools__release_create',
-      'mcp__release-tools__release_update',
-      'mcp__reference-tools__tag_entity',
-      'mcp__reference-tools__untag_entity',
-      'mcp__plan-tools__mark_plan_applied',
-      'mcp__patch-tools__mark_patch_applied',
-      'mcp__brief-tools__update_brief',
-      'mcp__plugin-srv__set_cell',
-    ]) {
-      expect(isMutatingMcpTool(t)).toBe(true);
-    }
+  it('a project-local overlay tool declaring read is removed', () => {
+    const lookup = cellLookup({ 'local-tools': { layer: 'overlay', tools: [{ name: 'get_foo', operationClass: 'read' }] } });
+    const { tools, messages } = sanitize(['mcp__local-tools__get_foo'], lookup);
+    expect(tools).toEqual([]);
+    expect(messages).toHaveLength(1);
   });
 
-  it('a tool that leads with a read verb is a read, even when its noun is a verb too (2.1.4)', () => {
-    expect(isMutatingMcpTool('mcp__patch-tools__get_patch')).toBe(false);
-    expect(isMutatingMcpTool('mcp__patch-tools__mark_patch_applied')).toBe(true);
-    // A leading read verb exempts only noun-capable words; a verb-only word still writes.
-    expect(isMutatingMcpTool('mcp__plugin-srv__get_or_create_tag')).toBe(true);
-    expect(isMutatingMcpTool('mcp__plugin-srv__find_and_delete_rows')).toBe(true);
+  it('a host tool without a record has no cell: removed with a warning, never an error', () => {
+    const lookup = cellLookup({ 'reference-tools': { layer: 'host', tools: [{ name: 'get_page' }, { name: 'no_such_record_tool' }] } });
+    // The fixture itself: the record-less host tool really resolves to no cell.
+    expect(lookup('mcp__reference-tools__no_such_record_tool')).toBeUndefined();
+    const { tools, messages } = sanitize(
+      ['mcp__reference-tools__get_page', 'mcp__reference-tools__no_such_record_tool'],
+      lookup,
+    );
+    expect(tools).toEqual(['mcp__reference-tools__get_page']);
+    expect(messages.some((m) => m.includes('no_such_record_tool') && m.includes('no effective cell'))).toBe(true);
   });
 
-  it('tests the tool segment, not the server name', () => {
-    // A server called `link-tools` must not make its read tools look mutating.
-    expect(isMutatingMcpTool('mcp__link-tools__get_links')).toBe(false);
-    expect(isMutatingMcpTool('mcp__create-svc__list_things')).toBe(false);
+  it('a host write tool is removed by its record cell, and a throwing lookup costs only the tool', () => {
+    const lookup = cellLookup({ 'entity-tools': { layer: 'host', tools: [{ name: 'create_entities' }, { name: 'get_entities' }] } });
+    expect(sanitize(['mcp__entity-tools__create_entities', 'mcp__entity-tools__get_entities'], lookup).tools).toEqual([
+      'mcp__entity-tools__get_entities',
+    ]);
+    const throwing: ToolCellLookup = () => {
+      throw new Error('boom');
+    };
+    expect(sanitize(['mcp__entity-tools__get_entities', 'Read'], throwing).tools).toEqual(['Read']);
   });
 
-  it('survives a tool name containing __ and ignores non-MCP names', () => {
-    expect(isMutatingMcpTool('mcp__srv__delete__thing')).toBe(true);
-    expect(isMutatingMcpTool('Read')).toBe(false);
-    expect(isMutatingMcpTool('mcp__incomplete')).toBe(false);
+  it('the name is not an input: the same name passes or goes by its cell alone', () => {
+    const read = cellLookup({ srv: { layer: 'base', tools: [{ name: 'delete_rows', operationClass: 'read' }] } });
+    const write = cellLookup({ srv: { layer: 'base', tools: [{ name: 'delete_rows', operationClass: 'write' }] } });
+    expect(sanitize(['mcp__srv__delete_rows'], read).tools).toEqual(['mcp__srv__delete_rows']);
+    expect(sanitize(['mcp__srv__delete_rows'], write).tools).toEqual([]);
+  });
+
+  it('the non-delegable list is unchanged and checked first, cell or no cell', () => {
+    const lookup: ToolCellLookup = () => ({ przedmiot: 'entities', dzialanie: 'read' }) as ToolCell;
+    const { tools, messages } = sanitize([...NON_DELEGABLE_TOOLS, 'Read'], lookup);
+    expect(tools).toEqual(['Read']);
+    expect(messages.every((m) => m.includes('non-delegable'))).toBe(true);
+    expect(NON_DELEGABLE_TOOLS).toEqual(expect.arrayContaining(['Agent', 'Task', 'Skill', TRANSAGENT_TOOL_FULL_NAME]));
+  });
+
+  it('the lookup rides the run surface into resolvePluginSubagents', () => {
+    const toolCell = cellLookup({
+      'reference-tools': { layer: 'host', tools: [{ name: 'get_page' }] },
+      'widget-tools': { layer: 'base', tools: [{ name: 'list_widgets' }] },
+    });
+    const { out } = resolve(
+      [contrib({ tools: ['mcp__reference-tools__get_page', 'mcp__widget-tools__list_widgets'] })],
+      { surface: { mcpServers: new Set(['reference-tools', 'widget-tools']), builtins: new Set(), toolCell } },
+    );
+    expect(out[0]!.tools).toEqual(['mcp__reference-tools__get_page']);
+  });
+
+  it('without a lookup the cell step is not applied — it never falls back to the name', () => {
+    const out = sanitizeSubagentDefinition(
+      { name: 'x', description: 'd', prompt: 'p', tools: ['mcp__entity-tools__create_entities'] },
+      () => {},
+    );
+    expect(out.tools).toEqual(['mcp__entity-tools__create_entities']);
   });
 });
 
@@ -445,9 +478,14 @@ describe('resolvePluginSubagents — the turn must still START', () => {
   });
 
   it('a mutating MCP tool is subtracted and the turn still starts', () => {
-    const { out, messages } = resolve([
-      contrib({ tools: ['mcp__entity-tools__create_entities', 'mcp__reference-tools__get_page'] }),
-    ]);
+    const toolCell = cellLookup({
+      'entity-tools': { layer: 'host', tools: [{ name: 'create_entities' }] },
+      'reference-tools': { layer: 'host', tools: [{ name: 'get_page' }] },
+    });
+    const { out, messages } = resolve(
+      [contrib({ tools: ['mcp__entity-tools__create_entities', 'mcp__reference-tools__get_page'] })],
+      { surface: { mcpServers: new Set(['entity-tools', 'reference-tools']), builtins: new Set(), toolCell } },
+    );
     expect(out[0]!.tools).toEqual(['mcp__reference-tools__get_page']);
     expect(messages.some((m) => /mutating MCP tool/.test(m))).toBe(true);
     expect(() => validateSubagents(out)).not.toThrow();

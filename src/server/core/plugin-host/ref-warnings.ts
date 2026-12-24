@@ -23,7 +23,6 @@
 import { collectRefFields, REF_PLACEMENT_REASONS } from '../../../shared/plugin-host/ref-fields.js';
 import type { BackendModule } from './types.js';
 import type { PluginLoadRecord } from './loader.js';
-import { MUTATING_VERBS } from '../../services/plugin-subagents.js';
 
 export interface RefRegistrationWarning {
   /** The type whose `data.schema` carries the flag. */
@@ -118,6 +117,18 @@ export function logRefRegistrationWarnings(warnings: readonly RefRegistrationWar
  * record of the package that contributed the mounting type in the per-project
  * `/_meta/plugins` → `c4s plugins doctor`.
  */
+/**
+ * The write-verb vocabulary of the second warning above, read off the FIRST
+ * `_`-segment of a tool name. 2.2.33 (M45 `fzhla3cc`): this is its ONLY use — the
+ * subagent sanitizer no longer classifies by name (it reads the tool's effective
+ * cell), so the list moved here from `plugin-subagents.ts`. A warning, never a
+ * classification: it changes no cell and no availability.
+ */
+export const MUTATING_VERBS: ReadonlySet<string> = new Set([
+  'create', 'update', 'delete', 'link', 'unlink', 'remove', 'add', 'set', 'write',
+  'apply', 'applied', 'mark', 'tag', 'untag', 'patch', 'move', 'rename', 'archive',
+]);
+
 export interface ToolRegistrationWarning extends RefRegistrationWarning {
   /** The layer of the module that registered the server — picks the package record. */
   layer: 'base' | 'overlay';
