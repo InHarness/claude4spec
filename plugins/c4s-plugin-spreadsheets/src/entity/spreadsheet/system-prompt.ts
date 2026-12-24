@@ -10,12 +10,13 @@ export const spreadsheetSystemPrompt: SystemPromptContribution = {
   /**
    * 0.2.50 — reduced to the canonical `server: tool, tool` form, and this was a
    * correction rather than a trim. Since #171 this slot no longer feeds
-   * `<tooling>`; what still reads it is `entityReadMcpTools`
-   * (`chat-context.ts`), which splits it on `:` and `,` to build the
-   * `spec-explore` subagent's tool allow-list. This was the repo's only line
+   * `<tooling>`; at the time it was still parsed (split on `:` and `,`) into
+   * the `spec-explore` subagent's tool allow-list. This was the repo's only line
    * written as prose, so that parse produced the server name "Tools under
    * `spreadsheet-tools`" and two tool names that carried their own
-   * parentheticals — four impossible entries in an allow-list.
+   * parentheticals — four impossible entries in an allow-list. Since 2.2.33
+   * (M45 `45ftkn3d`) that allow-list is built from the entity servers' tools
+   * whose effective cell is `entities:read`, and no longer reads this line.
    *
    * The growth rule that used to close this line was the one RULE in a slot
    * that is now a manifest. It moved to `narrativeBlock` below, which is still

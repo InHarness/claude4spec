@@ -132,8 +132,10 @@ describe('M45 subagents in a `skill` project (2.1.77)', () => {
         'diff-explore',
       );
     }
-    // Control: a `spec` project's brief turn (`codebase_chat`, M74) carries it.
-    expect(subagentsFor({ pluginHost: spec.host }, 'codebase_chat', false, () => true, undefined, capsOf('spec')).map((s) => s.name)).toContain(
+    // Control: a project with `briefs` (a `codebase` project, M74 — `spec` has no
+    // `briefs`) carries it in its brief turn (`codebase_chat`).
+    expect(capsOf('codebase').has('briefs')).toBe(true);
+    expect(subagentsFor({ pluginHost: spec.host }, 'codebase_chat', false, () => true, undefined, capsOf('codebase')).map((s) => s.name)).toContain(
       'diff-explore',
     );
   });
