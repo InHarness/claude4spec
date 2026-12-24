@@ -60,6 +60,12 @@ export type FacadeMcpToolDefinition = McpToolDefinition & {
  * `tools/list`, which the host does not vouch for. So the class is NOT derived
  * from `readOnlyHint` here, and a tool without a declaration stays without one.
  *
+ * The derivation runs the other way only (2.2.33, M13 `yyq2ywp9`): a tool
+ * declared `'read'` WITHOUT `annotations` is published with
+ * `readOnlyHint: true` — `createMcpServer` below adds it to the frozen
+ * declaration the external mount lists. Explicit `annotations` win whole (no
+ * merge), and the derived hint is still not read by the gate.
+ *
  * Additive (`hostApiVersion` stays `2.1.0`): every five-argument call keeps
  * compiling and behaving as before.
  */
@@ -159,7 +165,13 @@ export function createMcpServer(options: CreateMcpServerOptions): CapturedMcpSer
       description: t.description,
       inputSchema: t.inputSchema,
       handler: t.handler,
-      ...(t.annotations ? { annotations: t.annotations } : {}),
+      // 2.2.33 (M13 `yyq2ywp9`) — a `'read'` tool without annotations publishes
+      // `readOnlyHint: true`; explicit annotations are kept whole, never merged.
+      ...(t.annotations
+        ? { annotations: t.annotations }
+        : t.operationClass === 'read'
+          ? { annotations: { readOnlyHint: true } }
+          : {}),
       // 2.1.78 — carried so the profile gate can read the declared class off
       // the handle, exactly as the plugin registered it.
       ...(t.operationClass ? { operationClass: t.operationClass } : {}),

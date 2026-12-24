@@ -254,6 +254,55 @@ describe('composeExternalSurface', () => {
     }
   });
 
+  /**
+   * 2.2.33 (M13 `yyq2ywp9`) — a plugin tool declared `'read'` without
+   * annotations is published with `readOnlyHint: true`; explicit annotations
+   * win whole (no merge); `'write'` and an undeclared tool get no derived hint.
+   */
+  it('[section:yyq2ywp9] a \'read\' plugin tool without annotations shows readOnlyHint: true in the external tools/list; explicit annotations win whole', async () => {
+    const handler = async () => ({ content: [] });
+    const shape = { x: z.string().optional() };
+    const pluginServer = createMcpServer({
+      name: 'spreadsheet-tools',
+      tools: [
+        mcpTool('derived_read', 'read without annotations', shape, handler, undefined, 'read'),
+        mcpTool('titled_read', 'read with explicit annotations', shape, handler, { title: 'X' }, 'read'),
+        mcpTool('plain_write', 'write without annotations', shape, handler, undefined, 'write'),
+        mcpTool('undeclared_op', 'no declaration', shape, handler),
+      ],
+    }) as unknown as McpServerFactory;
+    const pluginHost = {
+      buildMcpServers: () => [{ name: 'spreadsheet-tools', server: pluginServer }],
+      listEntities: () => [{ type: 'spreadsheet' }],
+    } as unknown as ExternalSurfaceDeps['pluginHost'];
+    const deps = stubDeps({ profile: 'chat', pluginHost });
+
+    const byName = composeExternalSurface(deps).byName;
+    expect(byName.get('derived_read')?.annotations).toEqual({ readOnlyHint: true });
+    expect(byName.get('titled_read')?.annotations).toEqual({ title: 'X' });
+    expect(byName.get('plain_write')?.annotations).toBeUndefined();
+    expect(byName.get('undeclared_op')?.annotations).toBeUndefined();
+
+    const server = buildExternalMcpSurface(deps);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      const { tools } = await client.listTools();
+      const listed = (name: string) => tools.find((t) => t.name === name);
+      expect(listed('derived_read')?.annotations?.readOnlyHint).toBe(true);
+      expect(listed('titled_read')?.annotations?.title).toBe('X');
+      expect(listed('titled_read')?.annotations?.readOnlyHint).toBeUndefined();
+      expect(listed('plain_write')).toBeDefined();
+      expect(listed('plain_write')!.annotations?.readOnlyHint).toBeUndefined();
+      expect(listed('undeclared_op')).toBeDefined();
+      expect(listed('undeclared_op')!.annotations?.readOnlyHint).toBeUndefined();
+    } finally {
+      await client.close();
+    }
+  });
+
   it('2.2.8 (M12 `ecawzsbr`, M77 `nwxg2305`): the peer tool `ask` (`consultations:dispatch`) is on no connection whose row lacks the cell in `self` — neither `chat` nor `pages_reader`', () => {
     // `chat` has `consultations:dispatch` in `others` only, and a connection
     // counts `self`: no `c4s-tools` is mounted.

@@ -621,6 +621,23 @@ describe('plugin tools — the cell entities:<action> from mcpTool operationClas
     expect(names(out)).not.toContain('notes-tools');
   });
 
+  it('[section:yyq2ywp9] the derived readOnlyHint of a \'read\' tool is not gate input: the cell is the one the declaration gives', () => {
+    const base = pluginTool('notes_list', undefined, 'read');
+    // The derived hint is on the declaration the external mount lists…
+    expect(base.annotations).toEqual({ readOnlyHint: true });
+    // …and the cell is still the declaration's, exactly as without the hint.
+    expect(turnToolCell(base, { server: 'notes-tools', plugin: true })).toEqual({ przedmiot: 'entities', dzialanie: 'read' });
+    expect(turnToolCell({ name: 'notes_list', operationClass: 'read' }, { server: 'notes-tools', plugin: true })).toEqual({
+      przedmiot: 'entities',
+      dzialanie: 'read',
+    });
+    // An overlay envelope keeps entities:write, the derived hint notwithstanding.
+    expect(turnToolCell(base, { server: 'notes-tools', plugin: true, overlay: true })).toEqual({
+      przedmiot: 'entities',
+      dzialanie: 'write',
+    });
+  });
+
   it('[section:sxzegart] a plugin never declares dispatch: mcpTool refuses it, and any other value gives entities:write', () => {
     expect(() => pluginTool('notes_run', undefined, 'dispatch' as unknown as McpToolOperationClass)).toThrow(TypeError);
     expect(pluginToolCell({ operationClass: 'dispatch' })).toEqual({ przedmiot: 'entities', dzialanie: 'write' });
