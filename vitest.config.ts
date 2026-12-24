@@ -10,6 +10,16 @@ import { defineConfig, configDefaults } from 'vitest/config';
  */
 const here = (rel: string) => fileURLToPath(new URL(rel, import.meta.url));
 
+/**
+ * The suite runs in test mode whatever the shell says. An inherited
+ * NODE_ENV=production (the Docker image sets it) makes Vite treat the happy-dom
+ * (client) transform as a production one — a static `node:*` import in a render
+ * test then fails with "No such built-in module: node:" — and loads React's
+ * production build, where `act()` does not exist. Set here, before Vite resolves
+ * its config and before the test forks are spawned (they inherit it).
+ */
+process.env.NODE_ENV = 'test';
+
 export default defineConfig({
   /**
    * 0.2.2 — resolve the plugin runtime for builtin envelopes.
