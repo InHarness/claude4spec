@@ -803,6 +803,36 @@ describe('string constraints — the named validator', () => {
     expect(describeValidator('sql-identifier')).toMatch(/ASCII/);
   });
 
+  /**
+   * M13 `tf658c10` — the two shape-only validators. Each refuses with the `shape`
+   * arm only; neither has a reserved-word list.
+   */
+  it('accepts kebab-slug and pascal-case at registration', () => {
+    expect(check(withName({ type: 'string', kind: 'kebab-slug' }))).not.toThrow();
+    expect(check(withName({ type: 'string', kind: 'pascal-case' }))).not.toThrow();
+  });
+
+  it('kebab-slug: lowercase ASCII and digits in segments joined by a single hyphen', () => {
+    expect(checkValidator('kebab-slug', 'typ-2')).toBeNull();
+    expect(checkValidator('kebab-slug', 'moj-typ')).toBeNull();
+    expect(checkValidator('kebab-slug', 'moj-typ-')).toBe('shape');
+    expect(checkValidator('kebab-slug', '-moj-typ')).toBe('shape');
+    expect(checkValidator('kebab-slug', 'moj--typ')).toBe('shape');
+    expect(checkValidator('kebab-slug', 'MojTyp')).toBe('shape');
+    expect(checkValidator('kebab-slug', '')).toBe('shape');
+    expect(describeValidator('kebab-slug')).toMatch(/single hyphen/);
+  });
+
+  it('pascal-case: an uppercase ASCII letter, then ASCII letters and digits', () => {
+    expect(checkValidator('pascal-case', 'FileText2')).toBeNull();
+    expect(checkValidator('pascal-case', 'X')).toBeNull();
+    expect(checkValidator('pascal-case', 'fileText')).toBe('shape');
+    expect(checkValidator('pascal-case', 'File-Text')).toBe('shape');
+    expect(checkValidator('pascal-case', '2File')).toBe('shape');
+    expect(checkValidator('pascal-case', '')).toBe('shape');
+    expect(describeValidator('pascal-case')).toMatch(/uppercase ASCII letter/);
+  });
+
   for (const leaf of ['number', 'boolean'] as const) {
     it(`rejects kind on a ${leaf} leaf`, () => {
       expect(check(withName({ type: leaf, kind: 'sql-identifier' }))).toThrow(/carries `kind`/);
@@ -822,6 +852,18 @@ describe('string constraints — the named validator', () => {
 
   it('names the registered validators in that message', () => {
     expect(check(withName({ type: 'string', kind: 'postcode' }))).toThrow(/sql-identifier/);
+    expect(check(withName({ type: 'string', kind: 'postcode' }))).toThrow(/kebab-slug/);
+    expect(check(withName({ type: 'string', kind: 'postcode' }))).toThrow(/pascal-case/);
+  });
+
+  /**
+   * The registry stays CLOSED after it grew: a near miss of a new name is as
+   * unknown as any other.
+   */
+  it('still rejects an unregistered name beside the new entries', () => {
+    for (const kind of ['camel-case', 'kebab_slug', 'PascalCase', 'snake-case']) {
+      expect(check(withName({ type: 'string', kind })), kind).toThrow(/not a registered validator/);
+    }
   });
 
   it('reaches a leaf nested inside a collection item', () => {

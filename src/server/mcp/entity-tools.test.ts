@@ -404,6 +404,53 @@ describe('entity-tools: a named validator, at the MCP door', () => {
   });
 });
 
+/**
+ * M13 `tf658c10` — `kebab-slug` and `pascal-case` at the same door: a value that
+ * breaks the shape is refused per item as `VALIDATION_ERROR`, a well-shaped one
+ * is written. One field per validator, beside an unconstrained `title`.
+ */
+describe('entity-tools: kebab-slug and pascal-case, at the MCP door', () => {
+  const shaped = () =>
+    widgetModule({
+      data: {
+        schema: {
+          title: { type: 'string', required: true, maxLength: 200 },
+          typeSlug: { type: 'string', kind: 'kebab-slug' },
+          icon: { type: 'string', kind: 'pascal-case' },
+        },
+      },
+    });
+
+  const cases: Array<{ field: 'typeSlug' | 'icon'; value: string; passes: boolean }> = [
+    { field: 'typeSlug', value: 'moj-typ-', passes: false },
+    { field: 'typeSlug', value: 'moj--typ', passes: false },
+    { field: 'typeSlug', value: 'MojTyp', passes: false },
+    { field: 'typeSlug', value: 'typ-2', passes: true },
+    { field: 'icon', value: 'fileText', passes: false },
+    { field: 'icon', value: 'File-Text', passes: false },
+    { field: 'icon', value: 'FileText2', passes: true },
+  ];
+
+  for (const { field, value, passes } of cases) {
+    it(`${field} = '${value}' ${passes ? 'is written' : 'is refused with VALIDATION_ERROR'}`, async () => {
+      const { deps } = fakeDeps([shaped()]);
+      const result = await tool(deps, 'create_entities').handler({
+        type: 'widget',
+        items: [{ title: 'probe', [field]: value }],
+      });
+      const body = parse(result) as { results: Array<Record<string, unknown>> };
+      if (passes) {
+        expect(body.results[0]).toMatchObject({ slug: 'probe' });
+      } else {
+        expect(body.results[0]).toMatchObject({ code: 'VALIDATION_ERROR' });
+        expect(String(body.results[0]?.error)).toContain(
+          `is not a valid ${field === 'typeSlug' ? 'kebab-slug' : 'pascal-case'}`,
+        );
+      }
+    });
+  }
+});
+
 describe('entity-tools: update_entities rename', () => {
   it('newSlug renames; result.slug is the NEW slug and its hash the hash of the file at the new slug; propagateSlugChange is called', async () => {
     const { deps, rows, files } = fakeDeps();

@@ -23,8 +23,11 @@
 
 import { SQL_RESERVED_WORDS } from './sql-reserved-words.js';
 
-/** The name a declaration may put in `kind`. Closed — two entries today. */
-export type ValidatorKind = 'sql-identifier' | 'non-empty';
+/**
+ * The name a declaration may put in `kind`. Closed — every entry is listed here
+ * and in `VALIDATORS` below; a name outside it is refused at registration.
+ */
+export type ValidatorKind = 'sql-identifier' | 'non-empty' | 'kebab-slug' | 'pascal-case';
 
 /** Why a value was refused. The two arms carry DIFFERENT messages on purpose. */
 export type ValidatorFailure = 'shape' | 'reserved';
@@ -43,6 +46,21 @@ export type ValidatorFailure = 'shape' | 'reserved';
  * belongs to `slugify`; a shape check has no business repeating it.
  */
 const SQL_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Lowercase ASCII letters and digits in segments joined by a SINGLE hyphen —
+ * no leading, trailing or doubled hyphen. Strictly lowercase on purpose: unlike
+ * `sql-identifier`, the value guarded here is itself the slug (a type slug), so
+ * there is no later `slugify` step to fold the case.
+ */
+const KEBAB_SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/**
+ * An uppercase ASCII letter, then ASCII letters and digits. SHAPE ONLY: the rule
+ * says nothing about whether the name exists in any catalogue (an icon set, for
+ * one) — that is not a host-side fact a shape check can know.
+ */
+const PASCAL_CASE_RE = /^[A-Z][A-Za-z0-9]*$/;
 
 interface NamedValidator {
   /** Prose for `describe_*`, so a caller learns the rule before a rejection teaches it. */
@@ -90,6 +108,20 @@ const VALIDATORS: Readonly<Record<ValidatorKind, NamedValidator>> = {
     describe: 'at least one non-whitespace character',
     check(value) {
       return value.trim() === '' ? 'shape' : null;
+    },
+  },
+  'kebab-slug': {
+    describe:
+      'lowercase ASCII letters and digits in segments separated by a single hyphen, with no hyphen at the start or end',
+    check(value) {
+      return KEBAB_SLUG_RE.test(value) ? null : 'shape';
+    },
+  },
+  'pascal-case': {
+    describe:
+      'an uppercase ASCII letter, then ASCII letters and digits (the shape of the name only, not its presence in any catalogue)',
+    check(value) {
+      return PASCAL_CASE_RE.test(value) ? null : 'shape';
     },
   },
 };

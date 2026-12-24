@@ -10,8 +10,9 @@
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import * as backendLeg from './index.js';
+import type { ValidatorKind } from './index.js';
 import { getRuntimeShim } from '../core/plugin-host/runtime-shims.js';
 import { PLUGIN_RUNTIME_LEGS, pluginRuntimeLegOf } from '../../shared/plugin-host/runtime-legs.js';
 import { HOST_API_VERSION } from '../../shared/plugin-host/manifest.js';
@@ -116,6 +117,15 @@ describe('L11 names of the consumer modules, per leg', () => {
     expect(published).toMatch(/export declare function useVersionDetail\([^)]*\): QueryLike<VersionDetail>;/);
     // lineDiffHunks speaks the one hunk vocabulary of DiffView.
     expect(published).toMatch(/export declare function lineDiffHunks\([\s\S]*?\): \{ op: 'add' \| 'del' \| 'ctx'; line: string \}\[\];/);
+    // The validator registry behind `checkValidator` / `validatorMessage`: the
+    // published `ValidatorKind` union is pinned name for name (M13 `tf658c10`),
+    // so an entry added or dropped is a deliberate change of this surface.
+    expect(published).toMatch(/export declare function checkValidator\(kind: ValidatorKind, value: string\): ValidatorFailure \| null;/);
+    expect(published).toMatch(/export type \{ ValidatorKind, ValidatorFailure \} from '\.\.\/shared\/plugin-host\/named-validators\.js';/);
+    expectTypeOf<ValidatorKind>().toEqualTypeOf<'sql-identifier' | 'non-empty' | 'kebab-slug' | 'pascal-case'>();
+    expect(backendLeg.checkValidator('kebab-slug', 'typ-2')).toBeNull();
+    expect(backendLeg.checkValidator('pascal-case', 'fileText')).toBe('shape');
+    expect(backendLeg.validatorMessage('pascal-case', 'shape', 'fileText')).toContain('is not a valid pascal-case');
     // Recorded inside the current baseline: no version bump.
     expect(HOST_API_VERSION).toBe('2.4.0');
   });

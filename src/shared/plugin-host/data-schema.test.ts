@@ -5,6 +5,7 @@ import {
   normalizePayload,
   type FieldNode,
 } from './data-schema.js';
+import { describeValidator } from './named-validators.js';
 
 const language: FieldNode = {
   type: 'string',
@@ -102,5 +103,30 @@ describe('constraintsOf', () => {
     });
     // and still publishes the screening constraints beside it
     expect(constraints).toContainEqual({ field: 'language', type: 'maxLength', maxLength: 30 });
+  });
+
+  /**
+   * M13 `tf658c10` — the two new named validators reach `describe_*` WITH their
+   * prose, the same text the write path quotes when it refuses a value.
+   */
+  it('publishes kebab-slug and pascal-case with their describe prose', () => {
+    const constraints = constraintsOf({
+      typeSlug: { type: 'string', kind: 'kebab-slug' },
+      icon: { type: 'string', kind: 'pascal-case' },
+    });
+    expect(constraints).toContainEqual({
+      field: 'typeSlug',
+      type: 'kind',
+      kind: 'kebab-slug',
+      describe: describeValidator('kebab-slug'),
+    });
+    expect(constraints).toContainEqual({
+      field: 'icon',
+      type: 'kind',
+      kind: 'pascal-case',
+      describe: describeValidator('pascal-case'),
+    });
+    expect(describeValidator('kebab-slug')).toMatch(/single hyphen/);
+    expect(describeValidator('pascal-case')).toMatch(/uppercase ASCII letter/);
   });
 });
