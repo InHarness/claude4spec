@@ -285,7 +285,11 @@ const GENERIC_ENTITY_SERVER = 'entity-tools';
  * The cell comes from the turn's lookup (`toolCell`), the one the turn's own filter
  * computed — so a tool the turn did not mount has no cell and is not listed, an
  * undeclared plugin tool (`entities:write`) is not listed, and neither is a tool of a
- * project-local overlay, whatever it declares (`entities:write`).
+ * project-local overlay, whatever it declares (`entities:write`). When the turn also
+ * hands the qualified names it mounted (`mcpTools`), they are walked directly, in mount
+ * order: the turn's pool is not built again for this list (each `buildMcpServers` runs
+ * every factory, and a turn builds its pool once per adapter call plus once for
+ * `<tooling>`). A lookup without that list (fixtures) reads the tools off the pool.
  *
  * WITHOUT A LOOKUP (rigs and fixtures that build no turn): the same effective cell is
  * computed here from the same sources the turn uses — `turnToolCell` over the host
@@ -296,7 +300,11 @@ const GENERIC_ENTITY_SERVER = 'entity-tools';
  * gets every entity read of the pool. A fixture host without `buildMcpServers` has no
  * pool, so its entity half is empty.
  */
-function entityServerReadTools(pluginHost: ProjectPluginHost, toolCell: ToolCellLookup | undefined): string[] {
+function entityServerReadTools(
+  pluginHost: ProjectPluginHost,
+  toolCell: ToolCellLookup | undefined,
+  mcpTools?: readonly string[],
+): string[] {
   const layers = pluginHost.pluginServerLayers?.();
   const pluginServers = pluginServerNamesFor(
     pluginHost.listEntities().map((m) => m.type),
@@ -304,6 +312,26 @@ function entityServerReadTools(pluginHost: ProjectPluginHost, toolCell: ToolCell
   );
   const overlayServers = overlayServerNamesFor(layers);
   const isEntityServer = (name: string) => name === GENERIC_ENTITY_SERVER || pluginServers.has(name);
+  const isEntityRead = (cell: ToolCell | undefined) =>
+    cell?.przedmiot === ENTITIES_SUBJECT && cell.dzialanie === 'read';
+  if (toolCell && mcpTools) {
+    const out: string[] = [];
+    for (const qualified of mcpTools) {
+      // `mcp__<server>__<tool>`: the server is the segment between the prefix and the next `__`.
+      if (!qualified.startsWith('mcp__')) continue;
+      const rest = qualified.slice('mcp__'.length);
+      const at = rest.indexOf('__');
+      if (at <= 0 || !isEntityServer(rest.slice(0, at))) continue;
+      let cell: ToolCell | undefined;
+      try {
+        cell = toolCell(qualified);
+      } catch {
+        cell = undefined;
+      }
+      if (isEntityRead(cell) && !out.includes(qualified)) out.push(qualified);
+    }
+    return out;
+  }
   // Optional call: several fixtures reach this through an `as unknown as ProjectPluginHost`
   // cast without a pool.
   const servers = pluginHost.buildMcpServers?.({ include: isEntityServer }) ?? [];
@@ -324,7 +352,7 @@ function entityServerReadTools(pluginHost: ProjectPluginHost, toolCell: ToolCell
     if (!isEntityServer(name)) continue;
     for (const tool of server.tools ?? []) {
       const cell = cellOf(name, tool);
-      if (cell?.przedmiot === ENTITIES_SUBJECT && cell.dzialanie === 'read') {
+      if (isEntityRead(cell)) {
         const qualified = `mcp__${name}__${tool.name}`;
         if (!out.includes(qualified)) out.push(qualified);
       }
@@ -346,6 +374,8 @@ function buildSpecExploreSubagent(
   projectReads: SpecExploreProjectReads = NO_PROJECT_READS,
   /** 2.2.33 (M45 `45ftkn3d`): the turn's effective-cell lookup; absent (rigs) — see {@link entityServerReadTools}. */
   toolCell?: ToolCellLookup,
+  /** 2.2.33 (M45 `45ftkn3d`): the qualified names the turn mounted ({@link SubagentRunSurface.mcpTools}). */
+  mcpTools?: readonly string[],
 ): SubagentDefinition {
   // Without the capability `entities` no entity read is in the allow-list, so
   // a declared `project` on one is nothing `spec-explore` could use.
@@ -360,7 +390,7 @@ function buildSpecExploreSubagent(
     ? [
         // 2.2.33 (M45 `45ftkn3d`): the tools of the entity servers whose effective
         // cell is `entities:read` — chosen by cell, never by name.
-        ...entityServerReadTools(pluginHost, toolCell),
+        ...entityServerReadTools(pluginHost, toolCell, mcpTools),
         // `find_references` is rendered by `reference-tools` only with `entities` (M19 `wjjr1oc0`).
         'mcp__reference-tools__find_references',
       ]
@@ -453,6 +483,12 @@ export interface BuiltinSubagentContext {
    * (see `entityServerReadTools`).
    */
   toolCell?: ToolCellLookup;
+  /**
+   * 2.2.33 (M45 `45ftkn3d`): the qualified `mcp__<server>__<tool>` names the turn
+   * mounted — what `toolCell` answers for. With both, `spec-explore` walks this list
+   * instead of building the pool again. Absent = read the tools off the pool.
+   */
+  mcpTools?: readonly string[];
 }
 
 /**
@@ -467,13 +503,14 @@ export const BUILTIN_SUBAGENTS: Readonly<Record<string, (ctx: BuiltinSubagentCon
   // tools declare `project` (2.2.8: presence evaluation of their cell toward
   // others; 2.2.18 M45 `45ftkn3d`: `pages:read` or `entities:read`), so a turn
   // without it gets no promise of a parameter its tools do not carry.
-  'spec-explore': ({ pluginHost, builtinsEnabled, capabilities, readsOtherProjects, toolCell }) =>
+  'spec-explore': ({ pluginHost, builtinsEnabled, capabilities, readsOtherProjects, toolCell, mcpTools }) =>
     buildSpecExploreSubagent(
       pluginHost,
       builtinsEnabled,
       capabilities ? capabilities.has('entities') : true,
       specExploreProjectReads(readsOtherProjects),
       toolCell,
+      mcpTools,
     ),
   'diff-explore': ({ capabilities }) => (!capabilities || capabilities.has('briefs') ? buildDiffExploreSubagent() : null),
 };
@@ -556,6 +593,8 @@ export function subagentsForRow(
     readsOtherProjects,
     // 2.2.33 (M45 `hmz4m74c`): the same cell lookup the contributions are sanitized with.
     ...(surface?.toolCell ? { toolCell: surface.toolCell } : {}),
+    // 2.2.33 (M45 `45ftkn3d`): the mounted tools the lookup answers for.
+    ...(surface?.mcpTools ? { mcpTools: surface.mcpTools } : {}),
   });
   // Optional call: several fixtures reach this function through an
   // `as unknown as ProjectPluginHost` cast that predates the method.

@@ -240,6 +240,18 @@ function contributeSubagents(pluginHost: unknown, contributions: unknown[]): voi
     slot === 'subagents' ? contributions.map((contribution) => ({ plugin: '@test/p', contribution })) : [];
 }
 
+/**
+ * 2.2.8 (M44 `3f5ej79s`): real tool declarations for a hand-built pool entry — a server
+ * is mounted only when one of its tools passes the turn's cell filter, and a tool needs
+ * its input schema for the turn to read it. The entry keeps its own `config.instance`.
+ */
+function declaredTools(server: string, names: string[]) {
+  return createMcpServer({
+    name: server,
+    tools: names.map((t) => mcpTool(t, `${t} fixture`, { x: z.string().optional() }, async () => ({ content: [] }))),
+  }).tools;
+}
+
 function makeDeps() {
   const messages: Recorded[] = [];
   // 0.2.8 (C15): the turn-1 resume snapshot, captured instead of persisted.
@@ -475,6 +487,8 @@ describe('runTransagent banka — plan mode through the shared turn policy (2.1.
         briefService: {},
         patchService: { getPatch: async () => ({}) },
         activeAdapters: new Map(),
+        // `AgentTurnDeps.pendingInputs` — the dispatcher walks it after the banka's turn.
+        pendingInputs: new Map(),
       } as unknown as AgentTurnDeps,
       {
         model: 'claude-opus-5' as never,
@@ -1512,10 +1526,16 @@ describe('runAgentTurn — entity-tools mcpServers wiring (M13, 0-1-112-to-0-1-1
   it('chat thread: entity-tools (from pluginHost.buildMcpServers) reaches adapter.execute mcpServers', async () => {
     hoisted.events = [{ type: 'text_delta', text: 'ok' }, { type: 'result', sessionId: 's1' }];
     const { deps } = makeDeps();
+    // 2.2.8 (M44 `3f5ej79s`): a server is mounted only when one of its tools passes the
+    // turn's cell filter — so each fixture carries a tool with a cell: `get_entities`
+    // (host record, `entities:read`) and a plugin tool of `endpoint-tools`, a plugin
+    // server by the provenance the host records at mount (`entities:write`, undeclared).
     (deps.pluginHost as unknown as { buildMcpServers: () => unknown }).buildMcpServers = () => [
-      { name: 'entity-tools', server: { config: { type: 'sdk', name: 'entity-tools', instance: {} } } },
-      { name: 'endpoint-tools', server: { config: { type: 'sdk', name: 'endpoint-tools', instance: {} } } },
+      { name: 'entity-tools', server: { config: { type: 'sdk', name: 'entity-tools', instance: {} }, tools: declaredTools('entity-tools', ['get_entities']) } },
+      { name: 'endpoint-tools', server: { config: { type: 'sdk', name: 'endpoint-tools', instance: {} }, tools: declaredTools('endpoint-tools', ['link_dto']) } },
     ];
+    (deps.pluginHost as unknown as { pluginServerLayers: () => ReadonlyMap<string, 'base' | 'overlay'> }).pluginServerLayers =
+      () => new Map([['endpoint-tools', 'base']]);
 
     await runAgentTurn(deps, makeInput());
 
@@ -1600,8 +1620,9 @@ describe('runAgentTurn — one MCP server set per adapter.execute (0-2-23-to-nex
     let built = 0;
     (deps.pluginHost as unknown as { buildMcpServers: () => unknown }).buildMcpServers = () => {
       built += 1;
+      // 2.2.8: a tool with a cell (`get_entities`, `entities:read`), so the server is mounted.
       return [
-        { name: 'entity-tools', server: { config: { type: 'sdk', name: 'entity-tools', instance: { build: built } } } },
+        { name: 'entity-tools', server: { config: { type: 'sdk', name: 'entity-tools', instance: { build: built } }, tools: declaredTools('entity-tools', ['get_entities']) } },
       ];
     };
     queueOneFollowUp(deps);
@@ -1646,11 +1667,14 @@ describe('runAgentTurn — one MCP server set per adapter.execute (0-2-23-to-nex
     let factoryRuns = 0;
     (deps.pluginHost as unknown as { buildMcpServers: () => unknown }).buildMcpServers = () => {
       factoryRuns += 1;
+      // 2.2.8: each server carries a tool with a cell, so it is mounted (see the wiring test above).
       return [
-        { name: 'entity-tools', server: { config: { type: 'sdk', name: 'entity-tools', instance: { run: factoryRuns } } } },
-        { name: 'endpoint-tools', server: { config: { type: 'sdk', name: 'endpoint-tools', instance: { run: factoryRuns } } } },
+        { name: 'entity-tools', server: { config: { type: 'sdk', name: 'entity-tools', instance: { run: factoryRuns } }, tools: declaredTools('entity-tools', ['get_entities']) } },
+        { name: 'endpoint-tools', server: { config: { type: 'sdk', name: 'endpoint-tools', instance: { run: factoryRuns } }, tools: declaredTools('endpoint-tools', ['link_dto']) } },
       ];
     };
+    (deps.pluginHost as unknown as { pluginServerLayers: () => ReadonlyMap<string, 'base' | 'overlay'> }).pluginServerLayers =
+      () => new Map([['endpoint-tools', 'base']]);
     queueOneFollowUp(deps);
 
     await runAgentTurn(deps, makeInput());
@@ -5740,9 +5764,19 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
   });
 
   it('[ac:ac-watek-brief-moze-powolac-subagenta-di] a thread with a brief can spawn the diff-explore subagent: the turn carries its definition and keeps the delegation group', async () => {
+    /**
+     * 2.2.33 (M45 `hmz4m74c`): the built-in is sanitized with the turn's cell lookup, so
+     * its delta tools survive only where the turn MOUNTS them — as a brief turn of a
+     * project with a `sources` root does. The stand-in factory renders both.
+     */
+    const withDeltaTools = (deps: AgentTurnDeps) => {
+      (deps as { codeTools?: AgentTurnDeps['codeTools'] }).codeTools = {
+        build: () => fixture('code-tools', ['spec_project_release_diff', 'spec_project_release_show']) as never,
+      };
+    };
     for (const flag of [true, false]) {
       hoisted.agent = { disableDirectFilesystemAccess: flag };
-      await turnFor('codebase_chat', { briefPath: 'b.md' });
+      await turnFor('codebase_chat', { briefPath: 'b.md', setup: withDeltaTools });
       const subs = (hoisted.lastExecute?.subagents ?? []) as { name: string; tools?: string[] }[];
       // The row's subagent is in the turn…
       expect(subs.map((s) => s.name), `flag=${flag}`).toContain('diff-explore');

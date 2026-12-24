@@ -150,11 +150,17 @@ export type ToolCellLookup = (qualified: string) => ToolCell | undefined;
  *
  * 2.2.33 (M45 `hmz4m74c`): `toolCell` — the turn's effective-cell lookup, read by the
  * second half of step (2). Omitted = no cell source (see {@link sanitizeSubagentDefinition}).
+ *
+ * 2.2.33 (M45 `45ftkn3d`): `mcpTools` — the qualified `mcp__<server>__<tool>` names of
+ * the tools the turn mounted, in mount order: the address list `toolCell` answers for.
+ * The built-in `spec-explore` walks it for the entity servers' tools whose cell is
+ * `entities:read`, so the turn's pool is not built once more for the allow-list.
  */
 export interface SubagentRunSurface {
   mcpServers: ReadonlySet<string>;
   builtins: ReadonlySet<string>;
   toolCell?: ToolCellLookup;
+  mcpTools?: readonly string[];
 }
 
 /**

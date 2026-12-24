@@ -2408,6 +2408,9 @@ export async function runAgentTurn(
           // 2.2.33 (M45 `hmz4m74c`): the effective cell of each mounted tool — for the
           // contributions and the built-in alike.
           toolCell: turnToolCellLookup,
+          // 2.2.33 (M45 `45ftkn3d`): the addresses that lookup answers for, in mount
+          // order — `spec-explore` picks its entity half off them without another pool build.
+          mcpTools: [...turnToolCells.keys()],
         },
         // 2.1.77 (M45 `37ogwcgx`): the project's capabilities shape the built-ins.
         {
