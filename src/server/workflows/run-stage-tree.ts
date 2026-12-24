@@ -46,8 +46,8 @@ import type { WorkflowDescriptionSource } from './workflow-candidates.js';
 
 /**
  * The largest projection content the build accepts, in UTF-8 bytes.
- * ASSUMPTION: the spec ties it to the runner-side mirror read limit, whose
- * value releases 2.2.26–2.2.30 do not state; 1 MiB is assumed here.
+ * Equal to the runner-side mirror read limit, 1048576 B, as M66 `r3tnjzdv`
+ * states it outright since 2.2.33 (`c4s-runner` M07 #62hzw1k0).
  */
 export const STAGE_TREE_MAX_CONTENT_BYTES = 1024 * 1024;
 

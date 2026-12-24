@@ -153,6 +153,20 @@ describe('buildStageTree from an overview projection', () => {
     expect(out.ok).toBe(true);
   });
 
+  it('pins the size limit at the runner-side mirror read limit, 1048576 B', () => {
+    // 2.2.33 — M66 `r3tnjzdv` states the value outright.
+    expect(STAGE_TREE_MAX_CONTENT_BYTES).toBe(1048576);
+  });
+
+  it('accepts content of exactly the size limit and refuses one byte more', async () => {
+    const base = JSON.stringify(projection({ createdBy: '' }));
+    const pad = STAGE_TREE_MAX_CONTENT_BYTES - Buffer.byteLength(base, 'utf8');
+    const atLimit = await build(projection({ createdBy: 'x'.repeat(pad) }));
+    expect(atLimit.ok).toBe(true);
+    const overLimit = await build(projection({ createdBy: 'x'.repeat(pad + 1) }));
+    expect(overLimit.ok).toBe(false);
+  });
+
   it('refuses content over the size limit', async () => {
     const big = projection({ createdBy: 'x'.repeat(STAGE_TREE_MAX_CONTENT_BYTES) });
     const out = await build(big);
