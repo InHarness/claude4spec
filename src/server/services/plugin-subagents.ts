@@ -155,8 +155,13 @@ export function __resetSubagentWarnings(): void {
  * `check_consistency`, `describe_entity_type`, `find_references`, `resolve_identity`,
  * `search_pages`, `release_diff`, `release_show`, `overview` or `load_skill_file` is a verb
  * on this list.
+ *
+ * Exported (2.2.33, M13 `g2q8gg1v`) for the plugin host's registration warning
+ * "declares operationClass 'read' but its name starts with a write verb" — the
+ * same vocabulary, read there off the FIRST segment only; this sanitizer's own
+ * use of it is unchanged.
  */
-const MUTATING_VERBS = new Set([
+export const MUTATING_VERBS: ReadonlySet<string> = new Set([
   'create', 'update', 'delete', 'link', 'unlink', 'remove', 'add', 'set', 'write',
   'apply', 'applied', 'mark', 'tag', 'untag', 'patch', 'move', 'rename', 'archive',
 ]);

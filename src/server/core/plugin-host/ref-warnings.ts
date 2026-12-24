@@ -23,6 +23,7 @@
 import { collectRefFields, REF_PLACEMENT_REASONS } from '../../../shared/plugin-host/ref-fields.js';
 import type { BackendModule } from './types.js';
 import type { PluginLoadRecord } from './loader.js';
+import { MUTATING_VERBS } from '../../services/plugin-subagents.js';
 
 export interface RefRegistrationWarning {
   /** The type whose `data.schema` carries the flag. */
@@ -100,4 +101,63 @@ export function withRefWarnings(
 /** Server-log channel — one line per warning, prefixed like the loader's own lines. */
 export function logRefRegistrationWarnings(warnings: readonly RefRegistrationWarning[]): void {
   for (const w of warnings) console.warn(`[plugin-host] REF_WARNING ${w.message}`);
+}
+
+/**
+ * 2.2.33 (M13 `g2q8gg1v`, M33 `9uq3kui1`) — the two registration WARNINGS a
+ * tool of a plugin's tool server can earn when the host builds that server once
+ * at plugin load (`mountBackend`):
+ *
+ *   - no `operationClass` — the tool's cell is `entities:write`, so it is
+ *     withheld from plugin subagents and `spec-explore`;
+ *   - `operationClass: 'read'` while the first `_`-segment of its name is a
+ *     write verb (`MUTATING_VERBS`) — the declaration is honoured all the same.
+ *
+ * Neither changes the tool's cell or its availability, and neither stops the
+ * build. Routed like the ref warnings: once to the server log, and onto the
+ * record of the package that contributed the mounting type in the per-project
+ * `/_meta/plugins` → `c4s plugins doctor`.
+ */
+export interface ToolRegistrationWarning extends RefRegistrationWarning {
+  /** The layer of the module that registered the server — picks the package record. */
+  layer: 'base' | 'overlay';
+  server: string;
+  tool: string;
+}
+
+export function toolRegistrationWarnings(
+  server: string,
+  tools: readonly { readonly name: string; readonly operationClass?: unknown }[],
+  owner: { type: string; layer: 'base' | 'overlay' },
+): ToolRegistrationWarning[] {
+  const out: ToolRegistrationWarning[] = [];
+  for (const tool of tools) {
+    const at = { type: owner.type, layer: owner.layer, server, tool: tool.name };
+    if (tool.operationClass === undefined) {
+      out.push({
+        ...at,
+        message: `${server}: tool "${tool.name}" declares no operationClass — it is treated as write and withheld from subagents`,
+      });
+    } else if (tool.operationClass === 'read' && MUTATING_VERBS.has(tool.name.split('_')[0]!)) {
+      out.push({
+        ...at,
+        message: `${server}: tool "${tool.name}" declares operationClass 'read' but its name starts with a write verb — the declaration is honoured`,
+      });
+    }
+  }
+  return out;
+}
+
+/** Attach the tool warnings of one layer to that layer's records, by the types they contributed. */
+export function withToolWarnings(
+  records: PluginLoadRecord[],
+  warnings: readonly ToolRegistrationWarning[],
+  layer: 'base' | 'overlay',
+): PluginLoadRecord[] {
+  return withRefWarnings(records, warnings.filter((w) => w.layer === layer));
+}
+
+/** Server-log channel of the tool warnings — one line per warning. */
+export function logToolRegistrationWarnings(warnings: readonly ToolRegistrationWarning[]): void {
+  for (const w of warnings) console.warn(`[plugin-host] TOOL_WARNING ${w.message}`);
 }

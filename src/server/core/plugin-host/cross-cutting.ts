@@ -16,7 +16,7 @@ import type { PluginHost } from './types.js';
 import type { PluginLoadRecord } from './loader.js';
 import { poolTypeStates } from './base-packages.js';
 import { toBaseMetaRecord, toOverlayMetaRecord, type ProjectPluginsMetaResponse } from './meta-plugins.js';
-import { overlayRefWarnings, withRefWarnings } from './ref-warnings.js';
+import { overlayRefWarnings, withRefWarnings, withToolWarnings } from './ref-warnings.js';
 import type { WorkspaceRegistry } from '../../workspace/registry.js';
 import type { WorkspaceRecord } from '../../workspace/types.js';
 import type { ContextInvalidation } from '../../../shared/types.js';
@@ -97,8 +97,16 @@ export function pluginHostRouter(deps: PluginHostRouterDeps): Router {
     res.json({ commands: host.listContributions('commands').map((c) => c.contribution) });
   });
 
+  // 2.2.33 (M13 `g2q8gg1v`) — the tool registration warnings `mountBackend`
+  // raised land on the record of the package of the mounting type, per layer.
+  const toolWarnings = () => host.toolRegistrationWarnings?.() ?? [];
+  const baseWithWarnings = (): PluginLoadRecord[] => withToolWarnings(basePackages, toolWarnings(), 'base');
   const overlayWithWarnings = (): PluginLoadRecord[] =>
-    withRefWarnings(overlayRecords, overlayRefWarnings(host.listAvailable(), overlayRecords));
+    withToolWarnings(
+      withRefWarnings(overlayRecords, overlayRefWarnings(host.listAvailable(), overlayRecords)),
+      toolWarnings(),
+      'overlay',
+    );
 
   router.get('/_meta/plugins', (_req, res) => {
     const response: ProjectPluginsMetaResponse = {
@@ -108,7 +116,7 @@ export function pluginHostRouter(deps: PluginHostRouterDeps): Router {
       ...(typeof trust === 'boolean' ? { trust } : {}),
       // 2.1.41 — an overlay type's ref warnings are judged against base ∪ overlay.
       packages: [
-        ...basePackages.map((r) => toBaseMetaRecord(r)),
+        ...baseWithWarnings().map((r) => toBaseMetaRecord(r)),
         ...overlayWithWarnings().map((r) => toOverlayMetaRecord(r)),
       ],
       types: poolTypeStates(host.listAvailable().map((m) => m.type), basePackages, {

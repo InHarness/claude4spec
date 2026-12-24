@@ -39,6 +39,11 @@ import type {
 import { RawEntityReader } from '../../discovery/raw-entity-reader.js';
 import { diffEntity, restoreEntity, snapshotEntity } from '../../serialization/snapshot.js';
 import { isPluginToolConflict, PluginToolConflictError } from '../../plugin-runtime/create-mcp-server.js';
+import {
+  logToolRegistrationWarnings,
+  toolRegistrationWarnings,
+  type ToolRegistrationWarning,
+} from './ref-warnings.js';
 
 /**
  * A factory handed back a server it had already handed back in the same
@@ -64,16 +69,28 @@ export class McpServerReuseError extends Error {
  * propagates, attributed to the server's registered name. Every other failure
  * of the factory keeps its per-query posture in `buildMcpServers()` (one broken
  * plugin degrades to "its tools are missing"), so it is not raised here.
+ *
+ * 2.2.33 (M13 `g2q8gg1v`) — returns the `.tools` of the server it built (empty
+ * when the factory failed or built no tool list), so the caller can raise the
+ * registration warnings off the same single build.
  */
-function assertDistinctToolNames(name: string, factory: () => McpServerFactory): void {
+function assertDistinctToolNames(
+  name: string,
+  factory: () => McpServerFactory,
+): readonly { readonly name: string; readonly operationClass?: unknown }[] {
   try {
-    const server: unknown = factory();
+    let server: unknown = factory();
     // A pre-0.1.133 thunk builds its server one call later.
-    if (typeof server === 'function') (server as () => unknown)();
+    if (typeof server === 'function') server = (server as () => unknown)();
+    const tools = (server as { tools?: unknown } | null | undefined)?.tools;
+    return Array.isArray(tools)
+      ? tools.filter((t): t is { name: string; operationClass?: unknown } => typeof t?.name === 'string')
+      : [];
   } catch (err) {
     if (isPluginToolConflict(err)) {
       throw new PluginToolConflictError(`MCP server "${name}" — ${err.message.replace(`${err.code}: `, '')}`, name);
     }
+    return [];
   }
 }
 
@@ -164,6 +181,14 @@ export class ProjectPluginHostImpl implements ProjectPluginHost {
 
   pluginServerLayers(): ReadonlyMap<string, 'base' | 'overlay'> {
     return this.serverLayers;
+  }
+
+  // 2.2.33 (M13 `g2q8gg1v`) — the registration warnings `mountBackend` raised
+  // for the tools of the plugin servers it built (see `toolRegistrationWarnings`).
+  private readonly toolWarnings: ToolRegistrationWarning[] = [];
+
+  toolRegistrationWarnings(): readonly ToolRegistrationWarning[] {
+    return this.toolWarnings;
   }
 
   /**
@@ -458,9 +483,19 @@ export class ProjectPluginHostImpl implements ProjectPluginHost {
       // name it declares twice is refused now with `PLUGIN_TOOL_CONFLICT` rather
       // than dropping the whole server from every turn with a warning
       // (ASSUMPTION:dev-0009 — the refusal fails this context's build, M31).
+      //
+      // 2.2.33 (M13 `g2q8gg1v`) — the same build yields the warnings for a tool
+      // with no `operationClass` and for a `'read'` tool named with a write
+      // verb: logged once here and kept for the package record of
+      // `/_meta/plugins`. They never throw and never change the tool's cell.
+      const raised: ToolRegistrationWarning[] = [];
       for (const [name, factory] of this.mcpServerFactories) {
-        if (!known.has(name)) assertDistinctToolNames(name, factory);
+        if (known.has(name)) continue;
+        const tools = assertDistinctToolNames(name, factory);
+        raised.push(...toolRegistrationWarnings(name, tools, { type: m.type, layer }));
       }
+      logToolRegistrationWarnings(raised);
+      this.toolWarnings.push(...raised);
     }
   }
 

@@ -14,6 +14,7 @@ import { SPEC_PROJECT_TYPE, WRITING_STYLE_NOT_SELECTED } from '../../project-typ
 import type { PluginActivationFilter, PluginActivationManifest, ProjectTypeEntry } from '../../project-types/registry.js';
 import type { PluginManifest } from '../../../shared/plugin-host/manifest.js';
 import { HOST_API_VERSION } from '../../../shared/plugin-host/manifest.js';
+import { pluginToolCell } from '../../operations/profile-gate.js';
 
 /** A project type with the `entities` subject and no activation filter (`— brak`). */
 const TYPE: ProjectTypeEntry = { ...SPEC_PROJECT_TYPE, pluginActivationFilter: null };
@@ -1135,5 +1136,128 @@ describe('[section:m33load01] PLUGIN_TOOL_CONFLICT — tool server refusals at p
     expect(built.map((e) => e.name)).toEqual(['glossary-tools']);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('boom'));
     warn.mockRestore();
+  });
+});
+
+describe('[section:g2q8gg1v] tool registration warnings — no operationClass, and \'read\' named with a write verb', () => {
+  const handler = async () => ({ content: [] });
+  const NO_CLASS = 'glossary-tools: tool "lookup" declares no operationClass — it is treated as write and withheld from subagents';
+  const READ_WRITE_VERB =
+    "glossary-tools: tool \"create_note\" declares operationClass 'read' but its name starts with a write verb — the declaration is honoured";
+
+  /** A module whose declarative server carries: an undeclared tool, a 'read' tool with a write verb, a clean 'read' and a 'write'. */
+  function glossary(): BackendModule {
+    return {
+      ...mod('glossary'),
+      backend: {
+        mcpServer: () =>
+          createMcpServer({
+            name: 'glossary-tools',
+            tools: [
+              mcpTool('lookup', 'lookup', { q: z.string() }, handler),
+              mcpTool('create_note', 'create note', { q: z.string() }, handler, undefined, 'read'),
+              mcpTool('get_term', 'get term', { q: z.string() }, handler, undefined, 'read'),
+              mcpTool('update_term', 'update term', { q: z.string() }, handler, undefined, 'write'),
+            ],
+          }),
+      },
+    };
+  }
+
+  function mountCtx(host: { registerMcpServer: MountContext['registerMcpServer'] }): MountContext {
+    return { registerMcpServer: (name, factory) => host.registerMcpServer(name, factory) } as MountContext;
+  }
+
+  it('[section:g2q8gg1v] both warnings go once to the server log and onto the package record of /_meta/plugins; the build succeeds', async () => {
+    const registry = new PluginRegistryImpl();
+    registerFixtureEnvelope(registry, glossary());
+    const host = registry.consolidate({}, TYPE);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(() => host.mountBackend(mountCtx(host))).not.toThrow();
+      const logged = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('TOOL_WARNING'));
+      expect(logged).toEqual([`[plugin-host] TOOL_WARNING ${NO_CLASS}`, `[plugin-host] TOOL_WARNING ${READ_WRITE_VERB}`]);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(host.toolRegistrationWarnings().map((w) => w.message)).toEqual([NO_CLASS, READ_WRITE_VERB]);
+    // The server is built and keeps every tool.
+    const built = host.buildMcpServers().find((s) => s.name === 'glossary-tools')!;
+    expect(built.server.tools?.map((t) => t.name)).toEqual(['lookup', 'create_note', 'get_term', 'update_term']);
+
+    const app = express().use(
+      pluginHostRouter({
+        host,
+        registry: {} as never,
+        workspace: {} as never,
+        projectId: 'p1',
+        basePackages: [
+          { package: '@acme/c4s-plugin-glossary', status: 'loaded', layer: 'base', contributedTypes: ['glossary'] },
+          { package: '@acme/c4s-plugin-other', status: 'loaded', layer: 'base', contributedTypes: ['other'] },
+        ],
+        overlayRecords: [],
+        localPluginsPresent: false,
+        trust: undefined,
+      }),
+    );
+    const res = await request(app).get('/_meta/plugins');
+    expect(res.status).toBe(200);
+    const packages = res.body.packages as Array<{ package: string; warnings?: string[] }>;
+    expect(packages.find((p) => p.package === '@acme/c4s-plugin-glossary')?.warnings).toEqual([NO_CLASS, READ_WRITE_VERB]);
+    expect(packages.find((p) => p.package === '@acme/c4s-plugin-other')?.warnings).toBeUndefined();
+  });
+
+  it('[section:g2q8gg1v] the name↔class warning leaves the cell alone: a \'read\' tool named with a write verb stays entities:read on a base server', () => {
+    const registry = new PluginRegistryImpl();
+    registerFixtureEnvelope(registry, glossary());
+    const host = registry.consolidate({}, TYPE);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      host.mountBackend(mountCtx(host));
+    } finally {
+      warn.mockRestore();
+    }
+    expect(host.pluginServerLayers().get('glossary-tools')).toBe('base');
+    const tools = host.buildMcpServers().find((s) => s.name === 'glossary-tools')!.server.tools ?? [];
+    const cell = (name: string) => pluginToolCell(tools.find((t) => t.name === name)!, { overlay: false });
+    expect(cell('create_note')).toEqual({ przedmiot: 'entities', dzialanie: 'read' });
+    expect(cell('get_term')).toEqual({ przedmiot: 'entities', dzialanie: 'read' });
+    expect(cell('lookup')).toEqual({ przedmiot: 'entities', dzialanie: 'write' });
+  });
+
+  it('[section:g2q8gg1v] warnings never replace PLUGIN_TOOL_CONFLICT: a duplicate tool or server name is still refused', () => {
+    const dupTool = new PluginRegistryImpl();
+    registerFixtureEnvelope(dupTool, {
+      ...mod('glossary'),
+      backend: {
+        mcpServer: () =>
+          createMcpServer({
+            name: 'glossary-tools',
+            tools: [mcpTool('lookup', 'a', { q: z.string() }, handler), mcpTool('lookup', 'b', { q: z.string() }, handler)],
+          }),
+      },
+    });
+    const h1 = dupTool.consolidate({}, TYPE);
+    expect(() => h1.mountBackend(mountCtx(h1))).toThrow(/PLUGIN_TOOL_CONFLICT/);
+
+    const mounting = (type: string): BackendModule => ({
+      ...mod(type),
+      backend: {
+        mount: (ctx: MountContext) =>
+          ctx.registerMcpServer('shared-tools', () =>
+            createMcpServer({ name: 'shared-tools', tools: [mcpTool(`create_${type}`, 'x', { q: z.string() }, handler)] }),
+          ),
+      },
+    });
+    const dupServer = new PluginRegistryImpl();
+    registerFixtureEnvelope(dupServer, mounting('alpha'));
+    registerFixtureEnvelope(dupServer, mounting('beta'));
+    const h2 = dupServer.consolidate({}, TYPE);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(() => h2.mountBackend(mountCtx(h2))).toThrow(/PLUGIN_TOOL_CONFLICT.*"shared-tools"/);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

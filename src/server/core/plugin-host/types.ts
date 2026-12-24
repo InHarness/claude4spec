@@ -19,6 +19,7 @@ import type { ProjectTypeEntry } from '../../project-types/registry.js';
 import type { ChangedBy } from '../../../shared/entities.js';
 import type { ScopedPluginSkill } from './contribution-scope.js';
 import type { PluginLoadRecord } from './loader.js';
+import type { ToolRegistrationWarning } from './ref-warnings.js';
 import type { Root } from '../../../shared/types.js';
 import type {
   DescribeTypesInput,
@@ -833,6 +834,16 @@ export interface ProjectPluginHost {
    * absent means "no plugin server recorded".
    */
   pluginServerLayers?(): ReadonlyMap<string, 'base' | 'overlay'>;
+
+  /**
+   * 2.2.33 (M13 `g2q8gg1v`) — the registration warnings `mountBackend` raised
+   * for the tools of the plugin servers it built: no `operationClass`, or
+   * `'read'` on a name starting with a write verb. Each names the mounting type
+   * and its layer, so the per-project `/_meta/plugins` attaches it to that
+   * package record. Optional so a hand-rolled test double still type-checks;
+   * absent means none.
+   */
+  toolRegistrationWarnings?(): readonly ToolRegistrationWarning[];
 
   /**
    * 0.2.2 — rename listeners contributed by modules at mount time. The host
