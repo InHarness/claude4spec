@@ -1210,10 +1210,12 @@ describe('M12/M19 2.1.27 — the reference-graph operations on the external read
       expect(seenExternal, c.name).toEqual(seenInternal);
       expect(seenInternal, c.name).toHaveLength(1);
 
-      // Same parameters on both renderings (the descriptions differ by channel, the shape does not).
+      // Same parameters on both renderings (the descriptions differ by channel, the shape does not),
+      // except the external `project` every c4s-reader tool lists last since 2.1.167 (M12 `np1dkobs`).
       const internalKeys = Object.keys(internalWith({}).tools!.find((t) => t.name === c.name)!.inputSchema).sort();
       const externalKeys = Object.keys(externalWith({}).tools!.find((t) => t.name === c.name)!.inputSchema).sort();
-      expect(externalKeys, c.name).toEqual(internalKeys);
+      expect(externalKeys, c.name).toContain('project');
+      expect(externalKeys.filter((k) => k !== 'project'), c.name).toEqual(internalKeys);
 
       // Error navigation from the core survives both renderings identically.
       const refusal = new DiscoveryError('INVALID_ARGUMENT', 'refused by the core', 'the call that would have worked');
