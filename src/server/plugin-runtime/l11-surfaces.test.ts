@@ -127,7 +127,7 @@ describe('L11 names of the consumer modules, per leg', () => {
     expect(backendLeg.checkValidator('pascal-case', 'fileText')).toBe('shape');
     expect(backendLeg.validatorMessage('pascal-case', 'shape', 'fileText')).toContain('is not a valid pascal-case');
     // Recorded inside the current baseline: no version bump.
-    expect(HOST_API_VERSION).toBe('2.4.0');
+    expect(HOST_API_VERSION).toBe('2.5.0');
   });
 
   it('[section:m05l11sc] M05 carries startSeededThread, on the browser leg only', async () => {
@@ -211,6 +211,6 @@ describe('L11 names of the consumer modules, per leg', () => {
     // The `c4s:*` window events are not plugin surface: nothing published names them.
     expect(published).not.toMatch(/'c4s:(?:popover-open|modal-open|confirm-open|toast)'/);
     // Additive within the current baseline: no version bump.
-    expect(HOST_API_VERSION).toBe('2.4.0');
+    expect(HOST_API_VERSION).toBe('2.5.0');
   });
 });

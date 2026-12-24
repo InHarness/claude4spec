@@ -221,6 +221,17 @@ export interface UiKitStableDelta {
  */
 export const HOST_API_UNVERSIONED_CHANGES: readonly HostApiUnversionedChange[] = [
   {
+    release: '2.2.32',
+    slot: 'contributes.subagents / spec-explore: plugin tool class from the effective cell (operationClass), not the tool name',
+    kind: 'behaviour-changed',
+    summary:
+      'A tool without an `operationClass` declaration is no longer available to plugin subagents or to ' +
+      '`spec-explore`. A write verb in the name no longer excludes a tool declared `\'read\'` from a ' +
+      'base-layer envelope: a plugin subagent keeps it when it selected it in `tools`, and `spec-explore` ' +
+      'gets it when an entity server exposes it. A project-local overlay contributes no tool there, which ' +
+      'is a narrowing for the overlay. `HOST_API_VERSION` stays `2.4.0` (M33 `9uq3kui1`).',
+  },
+  {
     release: '2.2.26',
     slot: '@c4s/plugin-runtime/ui: HOST_TOKEN_NAMES / HostTokenName (--text-field-touch)',
     kind: 'slot-added',
@@ -1026,7 +1037,7 @@ export interface HostApiMinorRelease {
  * The `ContextType` set announced at 2.0.0, the first real major — the four
  * turn kinds the host has had since the field was introduced (0.2.66). It held
  * through 2.2.0; 2.3.0 adds `code_reader` and `codebase_chat` and drops `brief`;
- * 2.4.0 keeps the 2.3.0 set.
+ * 2.4.0 and 2.5.0 keep the 2.3.0 set.
  * Typed as plain strings: `brief` is no longer a value of the running
  * `ContextType` union (`manifest.ts`), yet it stays in the sets of the older versions.
  */
@@ -1135,6 +1146,32 @@ export const HOST_API_MINOR_RELEASES: readonly HostApiMinorRelease[] = [
           "`FieldRow` gains the optional prop `layout?: 'inline' | 'stacked'` (default `'inline'`). A plugin " +
           'whose `hostApiVersion` lower bound is at least 2.4.0 may pass `layout`. Caret ranges `^2.0.0` to ' +
           '`^2.3.0` still load; tilde and exact `2.3.x` ranges are skipped with `PLUGIN_HOST_API_MISMATCH`.',
+      },
+    ],
+  },
+  /*
+   * 2.2.33 (M33 `zzyzt6zn`) — one item: the named-validator registry behind the
+   * field constraint `kind` gains `kebab-slug` and `pascal-case`. A registry
+   * entry is a surface member (M13 `m18788k3`) and a new name is additive, so
+   * rule (2) bumps the minor. The `ContextType` set is unchanged from 2.4.0, so
+   * the entry announces none and inherits that set. The tool-class change made
+   * inside the 2.4.0 baseline (M33 `9uq3kui1`) is guaranteed by this release
+   * through its "within the current baseline" clause and stays in
+   * `HOST_API_UNVERSIONED_CHANGES` — it is deliberately not listed here.
+   */
+  {
+    version: '2.5.0',
+    title: '`kebab-slug` and `pascal-case` in the `kind` registry',
+    changes: [
+      {
+        slot: 'data field constraint kind: kebab-slug, pascal-case (named-validator registry)',
+        kind: 'slot-added',
+        summary:
+          "The named-validator registry gains `kebab-slug` and `pascal-case`. A plugin whose `hostApiVersion` " +
+          "lower bound is at least 2.5.0 may declare `kind: 'kebab-slug'` or `kind: 'pascal-case'` on a text " +
+          'field; a plugin declaring either with a lower bound below 2.5.0 registers on a 2.5.0 host but is ' +
+          'rejected at registration on an older one, so it declares `^2.5.0`. Caret ranges `^2.0.0` to ' +
+          '`^2.4.0` still load; tilde and exact `2.4.x` ranges are skipped with `PLUGIN_HOST_API_MISMATCH`.',
       },
     ],
   },

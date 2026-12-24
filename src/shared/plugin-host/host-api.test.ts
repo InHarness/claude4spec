@@ -41,7 +41,7 @@ describe('M34/L12 — the version gate counts contribution, not consumption', ()
     // reverted that under the stabilisation rule. Either way the claim this
     // case makes is unchanged — consuming an experimental component moved
     // nothing.
-    expect(HOST_API_VERSION).toBe('2.4.0');
+    expect(HOST_API_VERSION).toBe('2.5.0');
     expect(migrationsBetween(1, 1)).toEqual([]);
   });
 
@@ -143,7 +143,7 @@ describe('M33 — Host API versioning helpers', () => {
 
   it('returns null when the plugin targets the current major (no migration needed)', () => {
     expect(buildMigrationInfo('^2.0.0')).toBeNull();
-    expect(buildMigrationInfo('^2.5.0')).toBeNull(); // same major, even if unsatisfiable
+    expect(buildMigrationInfo('^2.6.0')).toBeNull(); // same major, even if unsatisfiable
   });
 
   /**
@@ -231,8 +231,8 @@ describe('2.3.0 — code_reader in ContextType', () => {
     expect(record!.slot).toContain('brief');
     expect(record!.summary).toMatch(/deliberate exception/);
     expect(record!.uiKitStable).toBeUndefined();
-    expect(HOST_API_VERSION).toBe('2.4.0');
-    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0']);
+    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0', '2.5.0']);
   });
 });
 
@@ -242,10 +242,9 @@ describe('2.3.0 — code_reader in ContextType', () => {
  * set is unchanged from 2.3.0.
  */
 describe('2.4.0 — FieldRow.layout in the UI catalogue', () => {
-  it('[ac:ac-host-zglasza-host-api-version-rowne-2] the host reports HOST_API_VERSION equal to 2.4.0', () => {
-    expect(HOST_API_VERSION).toBe('2.4.0');
-    // The running version is the last entry of the release registry.
-    expect(HOST_API_RELEASES[HOST_API_RELEASES.length - 1]!.version).toBe('2.4.0');
+  it('[section:3wlhpmel] 2.4.0 stays a minor entry of the release registry, directly before 2.5.0', () => {
+    const versions = HOST_API_RELEASES.map((r) => r.version);
+    expect(versions.indexOf('2.5.0')).toBe(versions.indexOf('2.4.0') + 1);
   });
 
   it('[section:3wlhpmel] the 2.4.0 minor release has one additive item — FieldRow.layout — and carries the 2.3.0 ContextType set', () => {
@@ -271,6 +270,50 @@ describe('2.4.0 — FieldRow.layout in the UI catalogue', () => {
 });
 
 /**
+ * 2.2.33 (M33 `zzyzt6zn` / `b99k5iyl`) — Host API 2.5.0: one item, the named
+ * validators `kebab-slug` and `pascal-case` in the `kind` registry; the
+ * `ContextType` set is unchanged from 2.4.0. The tool-class change made inside
+ * the 2.4.0 baseline (M33 `9uq3kui1`) is an unversioned record, not a 2.5.0 item.
+ */
+describe('2.5.0 — kebab-slug and pascal-case in the kind registry', () => {
+  it('[section:b99k5iyl] the host reports HOST_API_VERSION equal to 2.5.0, the last entry of the release registry', () => {
+    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_RELEASES[HOST_API_RELEASES.length - 1]!.version).toBe('2.5.0');
+  });
+
+  it('[section:zzyzt6zn] the 2.5.0 minor release has one additive item — the two validators — and inherits the 2.4.0 ContextType set', () => {
+    const minor = HOST_API_MINOR_RELEASES.find((r) => r.version === '2.5.0')!;
+    expect(minor).toBeDefined();
+    expect(minor.changes).toHaveLength(1);
+    expect(minor.changes[0]).toMatchObject({ kind: 'slot-added' });
+    expect(minor.changes[0]!.slot).toContain('kebab-slug');
+    expect(minor.changes[0]!.slot).toContain('pascal-case');
+    // It announces no ContextType set of its own.
+    expect(minor.contextTypes).toBeUndefined();
+    const versions = HOST_API_MINOR_RELEASES.map((r) => r.version);
+    expect(versions.indexOf('2.5.0')).toBe(versions.indexOf('2.4.0') + 1);
+    const release = HOST_API_RELEASES.find((r) => r.version === '2.5.0')!;
+    expect(release.kind).toBe('minor');
+    expect(release.migrations).toBeUndefined();
+    expect(release.uiKitStableDelta).toBeUndefined();
+    const set = (v: string) => [...HOST_API_RELEASES.find((r) => r.version === v)!.contextTypes];
+    expect(set('2.5.0')).toEqual(['chat', 'patch', 'pages_reader', 'code_reader', 'codebase_chat']);
+    expect(set('2.5.0')).toEqual(set('2.4.0'));
+  });
+
+  it('[section:9uq3kui1] the tool-class change is an unversioned behaviour-changed record, not an item of the 2.5.0 release', () => {
+    const record = HOST_API_UNVERSIONED_CHANGES.find((c) => c.summary.includes('M33 `9uq3kui1`'));
+    expect(record).toBeDefined();
+    expect(record!.kind).toBe('behaviour-changed');
+    expect(record!.summary).toMatch(/without an `operationClass` declaration/);
+    expect(record!.summary).toMatch(/`HOST_API_VERSION` stays `2\.4\.0`/);
+    expect(record!.uiKitStable).toBeUndefined();
+    const minor = HOST_API_MINOR_RELEASES.find((r) => r.version === '2.5.0')!;
+    expect(JSON.stringify(minor)).not.toMatch(/operationClass|9uq3kui1|spec-explore/);
+  });
+});
+
+/**
  * 2.1.20 (M33 `m33load01`) — the specification's Host API changelog has its
  * counterpart in code: every versioned entry in the release registry, every
  * in-baseline entry in the unversioned-changes registry, and the composition of
@@ -286,7 +329,7 @@ describe('[section:m33load01] the Host API changelog and its two registries in c
   };
 
   it('[section:m33load01] the release registry holds each versioned changelog entry, oldest first, ending at HOST_API_VERSION', () => {
-    expect(HOST_API_RELEASES.map((r) => `${r.version}:${r.kind}`)).toEqual(['2.0.0:major', '2.1.0:minor', '2.2.0:minor', '2.3.0:minor', '2.4.0:minor']);
+    expect(HOST_API_RELEASES.map((r) => `${r.version}:${r.kind}`)).toEqual(['2.0.0:major', '2.1.0:minor', '2.2.0:minor', '2.3.0:minor', '2.4.0:minor', '2.5.0:minor']);
     for (let i = 1; i < HOST_API_RELEASES.length; i++) {
       expect(compare(HOST_API_RELEASES[i - 1]!.version, HOST_API_RELEASES[i]!.version)).toBeLessThan(0);
     }
@@ -340,8 +383,8 @@ describe('[section:m33load01] the Host API changelog and its two registries in c
       expect(retired?.slot).toContain(name);
     }
     // No bump: the version is still the 2.1.0 baseline and no release carries the retirement.
-    expect(HOST_API_VERSION).toBe('2.4.0');
-    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0']);
+    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0', '2.5.0']);
     for (const release of HOST_API_RELEASES) {
       expect(JSON.stringify(release)).not.toMatch(/contributes\.settings|PluginSetting/);
     }
@@ -357,8 +400,8 @@ describe('[section:m33load01] the Host API changelog and its two registries in c
     expect(added?.uiKitStable).toBeUndefined();
     expect(removed?.uiKitStable).toBeUndefined();
     // …so no release records it, and the version stays the baseline.
-    expect(HOST_API_VERSION).toBe('2.4.0');
-    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0']);
+    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0', '2.5.0']);
     for (const release of HOST_API_RELEASES) {
       expect(JSON.stringify(release)).not.toMatch(/STABLE_UI_KIT_COMPONENTS/);
     }
@@ -376,8 +419,8 @@ describe('[section:m33load01] the Host API changelog and its two registries in c
     expect(retired[0]!.uiKitStable).toBeUndefined();
     // No bump: the version is still the 2.1.0 baseline, no release and no
     // major-crossing descriptor carries the retirement.
-    expect(HOST_API_VERSION).toBe('2.4.0');
-    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0']);
+    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0', '2.5.0']);
     for (const release of HOST_API_RELEASES) {
       expect(JSON.stringify(release)).not.toMatch(/displayOrder/);
     }
@@ -392,8 +435,8 @@ describe('[section:m33load01] the Host API changelog and its two registries in c
       expect(added[0]!.slot).toContain(name);
     }
     expect(added[0]!.uiKitStable).toBeUndefined();
-    expect(HOST_API_VERSION).toBe('2.4.0');
-    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0']);
+    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0', '2.5.0']);
   });
 
   it('[section:806cm5nd] 2.2.26: the touch text size of the token bridge is an unversioned addition, with no bump and no stable-list delta', () => {
@@ -403,8 +446,8 @@ describe('[section:m33load01] the Host API changelog and its two registries in c
     expect(added[0]!.kind).toBe('slot-added');
     for (const name of ['HOST_TOKEN_NAMES', 'HostTokenName']) expect(added[0]!.slot).toContain(name);
     expect(added[0]!.uiKitStable).toBeUndefined();
-    expect(HOST_API_VERSION).toBe('2.4.0');
-    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0']);
+    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0', '2.5.0']);
     for (const release of HOST_API_RELEASES) expect(JSON.stringify(release)).not.toMatch(/text-field-touch/);
   });
 
@@ -417,8 +460,8 @@ describe('[section:m33load01] the Host API changelog and its two registries in c
     }
     expect(added[0]!.summary).toMatch(/additive/i);
     expect(added[0]!.uiKitStable).toBeUndefined();
-    expect(HOST_API_VERSION).toBe('2.4.0');
-    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0']);
+    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0', '2.5.0']);
   });
 
   it('[section:m33load01] 2.1.41: refLookup in RowProps/CardProps, useRefLookup and the ref placement rule are an unversioned addition placed after the tagLookup entry, with no bump and no stable-list delta', () => {
@@ -432,7 +475,7 @@ describe('[section:m33load01] the Host API changelog and its two registries in c
     expect(added[0]!.uiKitStable).toBeUndefined();
     const releases = HOST_API_UNVERSIONED_CHANGES.map((c) => c.release);
     expect(releases.indexOf('2.1.41')).toBe(releases.indexOf('2.1.40') + 1);
-    expect(HOST_API_VERSION).toBe('2.4.0');
+    expect(HOST_API_VERSION).toBe('2.5.0');
     expect(UI_KIT_STABLE_COMPONENTS).not.toContain('EntityRefValue');
   });
 
@@ -454,8 +497,8 @@ describe('[section:m33load01] the Host API changelog and its two registries in c
     const releases = HOST_API_UNVERSIONED_CHANGES.map((c) => c.release);
     expect(releases.indexOf('2.1.57')).toBe(releases.lastIndexOf('2.1.41') + 1);
     // No bump, no release and no major-crossing descriptor carries either.
-    expect(HOST_API_VERSION).toBe('2.4.0');
-    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0']);
+    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0', '2.5.0']);
     for (const release of HOST_API_RELEASES) {
       expect(JSON.stringify(release)).not.toMatch(/slugCollision|PLUGIN_TOOL_CONFLICT/);
     }
@@ -474,8 +517,8 @@ describe('[section:m33load01] the Host API changelog and its two registries in c
     expect(added[0]!.uiKitStable).toBeUndefined();
     const releases = HOST_API_UNVERSIONED_CHANGES.map((c) => c.release);
     expect(releases.indexOf('2.1.63')).toBe(releases.lastIndexOf('2.1.57') + 1);
-    expect(HOST_API_VERSION).toBe('2.4.0');
-    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0']);
+    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0', '2.5.0']);
     expect(JSON.stringify(migrationsBetween(0, Number.MAX_SAFE_INTEGER))).not.toMatch(/onCaptionChange|EntityOverlayProps/);
   });
 
@@ -498,8 +541,8 @@ describe('[section:m33load01] the Host API changelog and its two registries in c
     // Recorded after the 2.1.63 entry; no release was cut and no migration descriptor names them.
     const releases = HOST_API_UNVERSIONED_CHANGES.map((c) => c.release);
     expect(releases.indexOf('2.1.65')).toBe(releases.lastIndexOf('2.1.63') + 1);
-    expect(HOST_API_VERSION).toBe('2.4.0');
-    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0']);
+    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0', '2.5.0']);
     expect(JSON.stringify(migrationsBetween(0, Number.MAX_SAFE_INTEGER))).not.toMatch(/lineDiffHunks|getEntityService|maxTurns/);
   });
 
@@ -517,8 +560,8 @@ describe('[section:m33load01] the Host API changelog and its two registries in c
     }
     const releases = HOST_API_UNVERSIONED_CHANGES.map((c) => c.release);
     expect(releases.indexOf('2.1.78')).toBe(releases.lastIndexOf('2.1.65') + 1);
-    expect(HOST_API_VERSION).toBe('2.4.0');
-    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0']);
+    expect(HOST_API_VERSION).toBe('2.5.0');
+    expect(HOST_API_RELEASES.map((r) => r.version)).toEqual(['2.0.0', '2.1.0', '2.2.0', '2.3.0', '2.4.0', '2.5.0']);
   });
 
   it('[section:m33load01] the composition of UI_KIT_STABLE_COMPONENTS is exactly what the registries record', () => {

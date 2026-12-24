@@ -65,9 +65,9 @@ describe('loadWorkspacePlugins', () => {
 
   it('skips a same-major hostApiVersion that the host cannot satisfy (no migration path)', async () => {
     const registry = new PluginRegistryImpl();
-    // `^2.5.0` needs a newer minor than the 2.0.0 host — unsatisfiable but SAME
+    // `^2.6.0` needs a newer minor than the running host — unsatisfiable but SAME
     // major, so it is `skipped` (not `incompatible`) with no migration descriptor.
-    const importer = fakeImporter({ 'pkg-b': { manifest: manifest({ hostApiVersion: '^2.5.0' }) } });
+    const importer = fakeImporter({ 'pkg-b': { manifest: manifest({ hostApiVersion: '^2.6.0' }) } });
 
     const { records } = await loadWorkspacePlugins(registry, ['pkg-b'], importer);
 
@@ -86,7 +86,7 @@ describe('loadWorkspacePlugins', () => {
     const { records } = await loadWorkspacePlugins(registry, ['pkg-old'], importer);
 
     expect(records[0]).toMatchObject({ status: 'incompatible', code: 'PLUGIN_HOST_API_MISMATCH' });
-    expect(records[0]?.migration?.targetHostApiVersion).toBe('2.4.0');
+    expect(records[0]?.migration?.targetHostApiVersion).toBe('2.5.0');
     /**
      * The 1 → 2 crossing, which is what makes this record useful: a plugin one
      * major behind gets the six descriptors naming exactly what it must change

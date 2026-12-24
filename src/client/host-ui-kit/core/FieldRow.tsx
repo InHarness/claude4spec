@@ -6,7 +6,7 @@ import { withStability } from '../stability.js';
  * a detail view. The label sits in a fixed-width column, the value fills the
  * rest. Compose many inside a {@link FieldGrid}.
  *
- * 2.2.26 (Host API 2.4.0, M33 `3wlhpmel`) — `layout: 'stacked'` puts the label
+ * 2.2.26 (Host API `2.4.0`, M33 `3wlhpmel`) — `layout: 'stacked'` puts the label
  * on its own line above the value instead: no label column, the value starts
  * at the left edge and takes the full width, `align` is ignored, and there is
  * no switching by width. A stacked row spans the full width of its

@@ -63,7 +63,7 @@ export interface FieldRowProps {
   /** Default `'center'`; `'start'` drops the label (2 px `padding-top`) to the value's first line. */
   align?: 'center' | 'start';
   /**
-   * Host API 2.4.0. Default `'inline'` (label column beside the value); `'stacked'` puts the label
+   * Host API `2.4.0`. Default `'inline'` (label column beside the value); `'stacked'` puts the label
    * on its own line above a full-width value, ignores `align` and spans the full `FieldGrid` width.
    */
   layout?: 'inline' | 'stacked';

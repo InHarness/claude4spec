@@ -202,8 +202,21 @@ import type { EntityModuleManifest, SystemPromptContribution } from './types.js'
  * plugin whose lower bound is at least `2.4.0` may pass `layout`. Caret
  * `^2.0.0` … `^2.3.0` still load; tilde/exact `2.3.x` ranges are skipped with
  * `PLUGIN_HOST_API_MISMATCH`. The `ContextType` set is unchanged from 2.3.0.
+ *
+ * 2.5.0 (brief 2.2.30 → 2.2.33, M33 `zzyzt6zn`) — one item: the named-validator
+ * registry behind the field constraint `kind` gains `kebab-slug` and
+ * `pascal-case`. A registry entry is a surface member and a new name is
+ * additive, so rule (2) bumps the minor. A plugin declaring either `kind`
+ * declares `^2.5.0`: with a lower bound below it, it registers on a 2.5.0 host
+ * but is rejected at registration on an older one (unknown `kind`). Caret
+ * `^2.0.0` … `^2.4.0` still load; tilde/exact `2.4.x` ranges are skipped with
+ * `PLUGIN_HOST_API_MISMATCH`. The `ContextType` set is unchanged from 2.4.0.
+ * The release also guarantees every change logged "within the current
+ * baseline" while the baseline was 2.4.0 — in particular the plugin tool class
+ * read from the effective cell (M33 `9uq3kui1`), which stays an unversioned
+ * entry and is not listed in the 2.5.0 release.
  */
-export const HOST_API_VERSION = '2.4.0';
+export const HOST_API_VERSION = '2.5.0';
 
 /** Node/host engine constraints — checked by the loader before registration. */
 export interface PluginEngines {
