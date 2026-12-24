@@ -3464,9 +3464,11 @@ describe('runAgentTurn — mounting is loud (0-2-35-to-next)', () => {
     // A memoizing factory: one instance handed out under two names. Mounting it
     // twice is the 'Already connected to a transport' rejection the SDK hides.
     const shared = { server: {} };
+    // 2.2.8 (M44 `3f5ej79s`): a server is mounted only when one of its tools passes the
+    // turn's cell filter, so each entry declares a read with a host record.
     (deps.pluginHost as unknown as { buildMcpServers: () => unknown }).buildMcpServers = () => [
-      { name: 'entity-tools', server: { config: { type: 'sdk', name: 'entity-tools', instance: shared } } },
-      { name: 'release-tools', server: { config: { type: 'sdk', name: 'release-tools', instance: shared } } },
+      { name: 'entity-tools', server: { config: { type: 'sdk', name: 'entity-tools', instance: shared }, tools: declaredTools('entity-tools', ['get_entities']) } },
+      { name: 'release-tools', server: { config: { type: 'sdk', name: 'release-tools', instance: shared }, tools: declaredTools('release-tools', ['release_diff']) } },
     ];
 
     await expect(runAgentTurn(deps, makeInput())).rejects.toThrow(
