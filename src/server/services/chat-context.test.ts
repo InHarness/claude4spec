@@ -31,7 +31,8 @@ import { WORKFLOW_EDITOR_COMPOSITION } from './system-prompt/compositions/workfl
 import { CONTEXT_TYPE_ROWS, ContextTypeRegistryError, validateContextTypeRegistry } from './context-types/registry.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../project-types/entries.js';
 import { composeSystemPrompt } from './system-prompt/compose.js';
-import { turnToolCell } from '../operations/profile-gate.js';
+import { hostOperationCells, turnToolCell } from '../operations/profile-gate.js';
+import { OPERATION_CELLS } from '../operations/operation-cells.js';
 
 /** The rows of the registry whose `Kompozycja` is `domyślna` — read off the rows, never listed by value. */
 const DEFAULT_COMPOSITION_ROWS = CONTEXT_TYPE_ROWS.filter((r) => r.promptComposition === 'default');
@@ -667,26 +668,68 @@ describe('buildSystemPrompt — brief frame <tooling> (0.2.50)', () => {
 });
 
 // 0.1.67 m05ctxreg: czwarty wymiar rejestru context_type — wbudowany subagent.
-// M13: post-migration mcpToolsLine values — endpoint keeps only its custom
-// relation tools; dto has no custom server left at all (no mcpToolsLine).
-const entityHost = {
-  listEntities: () => [
-    {
-      systemPrompt: {
-        mcpToolsLine: 'endpoint-tools: link_dto, unlink_dto',
-      },
-    },
-    { systemPrompt: {} },
-  ],
-} as unknown as ProjectPluginHost;
+// M13: post-migration — endpoint keeps only its custom relation tools on
+// `endpoint-tools`; dto has no custom server left at all.
+/** The tools of the generic `entity-tools` server, as the pool declares them (names only: host server). */
+const ENTITY_TOOLS_DECLARED = [
+  'get_entities',
+  'list_entities',
+  'search_entities',
+  'describe_entity_type',
+  'resolve_identity',
+  'get_field_content',
+  'create_entities',
+  'update_entities',
+  'delete_entities',
+  'restore_entity_version',
+];
 
-/** A host whose active plugins contribute the given subagents (0.2.54; 2.2.26 `listContributions`). */
-const hostWith = (contributions: PluginSubagentContribution[]) =>
+type FakeServer = { name: string; tools: Array<{ name: string; operationClass?: 'read' | 'write' }> };
+
+/**
+ * 2.2.33 (M45 `45ftkn3d`): a fixture plugin host with a POOL — `buildMcpServers`
+ * honouring `include` like the real host, and the plugin server layers recorded at
+ * mount. `spec-explore`'s entity half is read off this pool by cell.
+ */
+const poolHost = (
+  types: string[],
+  servers: FakeServer[],
+  layers: Array<[string, 'base' | 'overlay']> = [],
+  contributions: PluginSubagentContribution[] = [],
+) =>
   ({
-    listEntities: () => (entityHost as ProjectPluginHost).listEntities(),
+    listEntities: () => types.map((type) => ({ type, systemPrompt: {} })),
+    pluginServerLayers: () => new Map(layers),
+    buildMcpServers: (o?: { include?: (name: string) => boolean }) =>
+      servers
+        .filter(({ name }) => !o?.include || o.include(name))
+        .map(({ name, tools }) => ({ name, server: { config: { type: 'sdk', name, instance: {} }, tools } })),
     listContributions: (slot: string) =>
       slot === 'subagents' ? contributions.map((c) => ({ plugin: '@test/p', contribution: c })) : [],
   }) as unknown as ProjectPluginHost;
+
+const ENTITY_POOL: FakeServer[] = [
+  { name: 'entity-tools', tools: ENTITY_TOOLS_DECLARED.map((name) => ({ name })) },
+  // An undeclared plugin tool is `entities:write`.
+  { name: 'endpoint-tools', tools: [{ name: 'link_dto' }, { name: 'unlink_dto' }] },
+  // A host server of the pool that is no entity server.
+  { name: 'reference-tools', tools: [{ name: 'get_page' }, { name: 'find_references' }] },
+];
+
+const entityHost = poolHost(['endpoint', 'dto'], ENTITY_POOL);
+
+/** A host whose active plugins contribute the given subagents (0.2.54; 2.2.26 `listContributions`). */
+const hostWith = (contributions: PluginSubagentContribution[]) => poolHost(['endpoint', 'dto'], ENTITY_POOL, [], contributions);
+
+/** The entity reads of `entity-tools`, each resolving through its host record to `entities:read`. */
+const ENTITY_TOOLS_READS = [
+  'mcp__entity-tools__get_entities',
+  'mcp__entity-tools__list_entities',
+  'mcp__entity-tools__search_entities',
+  'mcp__entity-tools__describe_entity_type',
+  'mcp__entity-tools__resolve_identity',
+  'mcp__entity-tools__get_field_content',
+];
 
 /**
  * 2.2.33 (M44 `3f5ej79s`): a turn's effective-cell lookup for HOST servers — each
@@ -760,18 +803,136 @@ describe('subagentsFor (0.1.67)', () => {
       const subs = subagentsFor({ pluginHost: entityHost }, ct, true);
       expect(subs.map((s) => s.name)).toEqual(['spec-explore']);
       const tools = subs[0].tools ?? [];
-      // M13: CRUD (incl. reads) lives on the generic entity-tools server —
-      // hardcoded here since per-type mcpToolsLine no longer carries get_/list_.
-      expect(tools).toContain('mcp__entity-tools__get_entities');
-      expect(tools).toContain('mcp__entity-tools__list_entities');
-      expect(tools).toContain('mcp__entity-tools__search_entities');
-      expect(tools).toContain('mcp__entity-tools__describe_entity_type');
-      expect(tools).toContain('mcp__reference-tools__find_references');
-      expect(tools).toContain('mcp__reference-tools__check_consistency');
-      expect(tools).toContain('mcp__reference-tools__get_page_outline');
-      expect(tools.some((t) => /create_|update_|delete_|link_/.test(t))).toBe(false);
+      // 2.2.33 (M45 `45ftkn3d`): the entity half is the entity servers' tools whose
+      // effective cell is `entities:read`, each named in full — then the fixed
+      // `reference-tools` / `skill-tools` rows and the built-ins, unchanged.
+      expect(tools, ct).toEqual([
+        'Read',
+        'Grep',
+        'Glob',
+        ...ENTITY_TOOLS_READS,
+        'mcp__reference-tools__find_references',
+        'mcp__reference-tools__check_consistency',
+        'mcp__reference-tools__get_page_outline',
+        'mcp__reference-tools__list_pages',
+        'mcp__reference-tools__search_pages',
+        'mcp__reference-tools__get_page',
+        'mcp__reference-tools__get_sections',
+        'mcp__skill-tools__load_skill_file',
+      ]);
+      expect(tools.some((t) => /create_|update_|delete_|link_|restore_/.test(t))).toBe(false);
+      expect(tools.some((t) => t.includes('*'))).toBe(false);
       expect(subs[0].model).toBe('sonnet');
     }
+  });
+
+  /**
+   * 2.2.33 (M44 `3f5ej79s`, M43 `l3route0`): the five entity reads of `entity-tools`
+   * resolve through their host records (`hostOperationCells`, `OPERATION_CELLS`) to
+   * `entities:read` — `describe_entity_type` through the record that renders it
+   * (`describe_types`).
+   */
+  it('[section:3f5ej79s] get_entities, list_entities, search_entities, describe_entity_type and resolve_identity have the cell entities:read', () => {
+    const records = hostOperationCells();
+    for (const tool of ['get_entities', 'list_entities', 'search_entities', 'describe_entity_type', 'resolve_identity']) {
+      expect(turnToolCell({ name: tool }, { server: 'entity-tools' }, records), tool).toEqual({
+        przedmiot: 'entities',
+        dzialanie: 'read',
+      });
+    }
+    for (const name of ['get_entities', 'list_entities', 'search_entities', 'describe_types', 'resolve_identity']) {
+      expect(OPERATION_CELLS[name], name).toMatchObject({ przedmiot: 'entities', dzialanie: 'read' });
+    }
+  });
+
+  /**
+   * 2.2.33 (M45 `45ftkn3d`, M44 `3f5ej79s`): the entity half is chosen by the effective
+   * cell, never by the name. A `get_*` of a plugin server with the cell `entities:write`
+   * — undeclared, or declared `read` by a project-local overlay — is not listed; a
+   * base-layer plugin tool declared `read` is, on its own server, under any name.
+   */
+  it('[section:45ftkn3d] spec-explore names no get_* whose cell is entities:write (undeclared plugin get_foo, overlay get_foo)', () => {
+    const pool: FakeServer[] = [
+      { name: 'entity-tools', tools: ENTITY_TOOLS_DECLARED.map((name) => ({ name })) },
+      // `${type}-tools` of an active type: an undeclared get_foo (write) and a declared read.
+      { name: 'widget-tools', tools: [{ name: 'get_foo' }, { name: 'peek_widget', operationClass: 'read' }] },
+      // A server an envelope registered under another name (base layer).
+      { name: 'acme-insights', tools: [{ name: 'get_foo' }, { name: 'link_insight', operationClass: 'read' }] },
+      // A project-local overlay server: its `read` declaration is not honoured.
+      { name: 'local-tools', tools: [{ name: 'get_foo', operationClass: 'read' }] },
+    ];
+    const layers: Array<[string, 'base' | 'overlay']> = [
+      ['acme-insights', 'base'],
+      ['local-tools', 'overlay'],
+    ];
+    const pHost = poolHost(['widget'], pool, layers);
+    // The turn's lookup as `agent-turn.ts` builds it: `turnToolCell` with the plugin/overlay flags.
+    const plugin = new Set(['widget-tools', 'acme-insights', 'local-tools']);
+    const overlay = new Set(['local-tools']);
+    const cells = new Map<string, ReturnType<typeof turnToolCell>>();
+    for (const { name, tools } of pool) {
+      for (const t of tools) {
+        cells.set(`mcp__${name}__${t.name}`, turnToolCell(t, { server: name, plugin: plugin.has(name), overlay: overlay.has(name) }));
+      }
+    }
+    expect(cells.get('mcp__widget-tools__get_foo')).toEqual({ przedmiot: 'entities', dzialanie: 'write' });
+    expect(cells.get('mcp__acme-insights__get_foo')).toEqual({ przedmiot: 'entities', dzialanie: 'write' });
+    expect(cells.get('mcp__local-tools__get_foo')).toEqual({ przedmiot: 'entities', dzialanie: 'write' });
+    const surface = {
+      mcpServers: new Set(pool.map((s) => s.name)),
+      builtins: new Set(['Read', 'Grep', 'Glob']),
+      toolCell: (q: string) => cells.get(q) ?? hostCellLookup(q),
+    };
+    // With the turn's lookup and without it (a rig computes the same cell from the same sources).
+    for (const tools of [
+      subagentsFor({ pluginHost: pHost }, 'chat', true, undefined, surface)[0]!.tools ?? [],
+      subagentsFor({ pluginHost: pHost }, 'chat', true)[0]!.tools ?? [],
+    ]) {
+      const entityHalf = tools.filter((t) => t.startsWith('mcp__') && !/^mcp__(reference|skill)-tools__/.test(t));
+      expect(entityHalf).toEqual([
+        ...ENTITY_TOOLS_READS,
+        'mcp__widget-tools__peek_widget',
+        // A write verb in the name is no input: the cell is `entities:read`.
+        'mcp__acme-insights__link_insight',
+      ]);
+      expect(tools.some((t) => t.endsWith('__get_foo'))).toBe(false);
+    }
+  });
+
+  /**
+   * 2.2.33 (M45 `45ftkn3d`): the turn's lookup bounds the entity half — a tool the turn
+   * did not mount has no cell there, so it is not listed.
+   */
+  it('[section:45ftkn3d] with the turn\'s lookup, spec-explore lists only the entity reads the turn mounted', () => {
+    const mounted = new Set(['mcp__entity-tools__get_entities', 'mcp__entity-tools__list_entities']);
+    const surface = {
+      mcpServers: new Set(['entity-tools', 'reference-tools', 'skill-tools']),
+      builtins: new Set<string>(),
+      toolCell: (q: string) => (q.startsWith('mcp__entity-tools__') && !mounted.has(q) ? undefined : hostCellLookup(q)),
+    };
+    const tools = subagentsFor({ pluginHost: entityHost }, 'chat', true, undefined, surface)[0]!.tools ?? [];
+    expect(tools.filter((t) => t.startsWith('mcp__entity-tools__'))).toEqual([...mounted]);
+  });
+
+  it('[section:37ogwcgx] without the capability entities spec-explore has no entity half; diff-explore is untouched', () => {
+    const tools = subagentsFor({ pluginHost: entityHost }, 'chat', true, undefined, undefined, new Set(['pages', 'briefs']))[0]!.tools ?? [];
+    expect(tools).toEqual([
+      'Read',
+      'Grep',
+      'Glob',
+      'mcp__reference-tools__check_consistency',
+      'mcp__reference-tools__get_page_outline',
+      'mcp__reference-tools__list_pages',
+      'mcp__reference-tools__search_pages',
+      'mcp__reference-tools__get_page',
+      'mcp__reference-tools__get_sections',
+      'mcp__skill-tools__load_skill_file',
+    ]);
+    // `diff-explore` reads no entity server, with or without a pool.
+    const bare = { listEntities: () => [] } as unknown as ProjectPluginHost;
+    expect(subagentsFor({ pluginHost: entityHost }, 'codebase_chat', true)[0]!.tools).toEqual(
+      subagentsFor({ pluginHost: bare }, 'codebase_chat', true)[0]!.tools,
+    );
   });
 
   /**

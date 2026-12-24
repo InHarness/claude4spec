@@ -4,6 +4,7 @@ import { hostProjectTypeRegistry, typeItemsOf } from '../project-types/registry.
 import { projectCapabilitySet } from '../project-types/capabilities.js';
 import { KNOWN_CONTEXT_TYPES, subagentsFor } from './chat-context.js';
 import type { ChatContextType } from '../../shared/entities.js';
+import { overlayServerNamesFor, pluginServerNamesFor, turnToolCell } from '../operations/profile-gate.js';
 
 /**
  * 2.1.77 (M45 `37ogwcgx`, Odczyt możliwości) — the built-in subagents follow the
@@ -63,6 +64,56 @@ describe('M45 subagents in a `skill` project (2.1.77)', () => {
     expect(specTools).toEqual(
       expect.arrayContaining(['mcp__entity-tools__get_entities', 'mcp__reference-tools__find_references']),
     );
+  });
+
+  /**
+   * 2.2.33 (M45 `45ftkn3d`, M44 `3f5ej79s`) — on a real `spec` project the entity half
+   * of `spec-explore` is exactly the tools of the entity servers (the generic
+   * `entity-tools` and every plugin server of the pool) whose effective cell is
+   * `entities:read`, each named `mcp__<server>__<tool>`; no tool of those servers with
+   * the cell `entities:write` is listed. Computed here independently, from the pool and
+   * the one cell definition (`turnToolCell`).
+   */
+  it('[section:45ftkn3d] a spec project\'s spec-explore lists exactly the entity-server tools with the cell entities:read', () => {
+    const host = spec.host;
+    const layers = host.pluginServerLayers?.();
+    const plugin = pluginServerNamesFor(host.listEntities().map((m) => m.type), layers);
+    const overlay = overlayServerNamesFor(layers);
+    const isEntityServer = (name: string) => name === 'entity-tools' || plugin.has(name);
+    const reads: string[] = [];
+    const writes: string[] = [];
+    for (const { name, server } of host.buildMcpServers({ include: isEntityServer })) {
+      for (const t of server.tools ?? []) {
+        const cell = turnToolCell(t, { server: name, plugin: plugin.has(name) || overlay.has(name), overlay: overlay.has(name) });
+        const qualified = `mcp__${name}__${t.name}`;
+        if (cell?.przedmiot === 'entities' && cell.dzialanie === 'read') reads.push(qualified);
+        else writes.push(qualified);
+      }
+    }
+    for (const t of ['get_entities', 'list_entities', 'search_entities', 'describe_entity_type', 'resolve_identity']) {
+      expect(reads).toContain(`mcp__entity-tools__${t}`);
+    }
+    expect(writes).toContain('mcp__entity-tools__create_entities');
+    const tools =
+      subagentsFor({ pluginHost: host }, 'chat', false, () => true, undefined, capsOf('spec')).find((s) => s.name === 'spec-explore')!
+        .tools ?? [];
+    const entityHalf = tools.filter((t) => isEntityServer(t.split('__')[1] ?? ''));
+    expect([...entityHalf].sort()).toEqual([...reads].sort());
+    for (const w of writes) expect(tools, w).not.toContain(w);
+    // The rest of the list is unchanged: built-ins, `find_references`, the `reference-tools` rows, the skill channel.
+    expect(tools.filter((t) => !entityHalf.includes(t))).toEqual([
+      'Read',
+      'Grep',
+      'Glob',
+      'mcp__reference-tools__find_references',
+      'mcp__reference-tools__check_consistency',
+      'mcp__reference-tools__get_page_outline',
+      'mcp__reference-tools__list_pages',
+      'mcp__reference-tools__search_pages',
+      'mcp__reference-tools__get_page',
+      'mcp__reference-tools__get_sections',
+      'mcp__skill-tools__load_skill_file',
+    ]);
   });
 
   it('[ac:ac-w-projekcie-typu-skill-tablica-subage] in a `skill` project the `subagents` array of no turn contains the `diff-explore` definition', () => {

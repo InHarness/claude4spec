@@ -1328,6 +1328,73 @@ describe('runAgentTurn — exclusive spawn and the built-in subagents (M45)', ()
   });
 
   /**
+   * 2.2.33 (M45 `45ftkn3d`): the stub host's pool — `entity-tools` with its reads and a
+   * write, `widget-tools` (a base-layer plugin server) with an
+   * undeclared `get_foo` (`entities:write`) and a declared read, and an overlay
+   * envelope's `local-tools` whose `get_foo` declares `read` (`entities:write` all the
+   * same). Fresh handles per call; `include` applied by name, like the real host.
+   */
+  function installEntityPool(deps: AgentTurnDeps): void {
+    const handler = async () => ({ content: [{ type: 'text' as const, text: 'ok' }] });
+    const shape = { x: z.string().optional() };
+    const servers: Array<[string, () => ReturnType<typeof createMcpServer>]> = [
+      [
+        'entity-tools',
+        () =>
+          createMcpServer({
+            name: 'entity-tools',
+            tools: ['get_entities', 'list_entities', 'search_entities', 'describe_entity_type', 'resolve_identity', 'create_entities'].map(
+              (t) => mcpTool(t, `${t} fixture`, shape, handler),
+            ),
+          }),
+      ],
+      [
+        'widget-tools',
+        () =>
+          createMcpServer({
+            name: 'widget-tools',
+            tools: [
+              mcpTool('get_foo', 'Undeclared.', shape, handler),
+              mcpTool('peek_widget', 'Declared read.', shape, handler, undefined, 'read'),
+            ],
+          }),
+      ],
+      [
+        'local-tools',
+        () =>
+          createMcpServer({
+            name: 'local-tools',
+            tools: [mcpTool('get_foo', 'Overlay read.', shape, handler, undefined, 'read')],
+          }),
+      ],
+      // The host's `reference-tools`, registered in the pool: every read of the definition table.
+      [
+        'reference-tools',
+        () =>
+          createMcpServer({
+            name: 'reference-tools',
+            tools: ['find_references', 'check_consistency', 'get_page_outline', 'list_pages', 'search_pages', 'get_page', 'get_sections'].map(
+              (t) => mcpTool(t, `${t} fixture`, shape, handler),
+            ),
+          }),
+      ],
+    ];
+    const host = deps.pluginHost as unknown as {
+      buildMcpServers: (o?: HostBuildOpts) => unknown;
+      pluginServerLayers: () => ReadonlyMap<string, 'base' | 'overlay'>;
+    };
+    host.buildMcpServers = (o) =>
+      servers.filter(([name]) => !o?.include || o.include(name)).map(([name, build]) => ({ name, server: build() }));
+    // The layers the project host records at `mountBackend` — a plugin server by
+    // provenance, whatever its name.
+    host.pluginServerLayers = () =>
+      new Map<string, 'base' | 'overlay'>([
+        ['widget-tools', 'base'],
+        ['local-tools', 'overlay'],
+      ]);
+  }
+
+  /**
    * Under the default posture the intersection cuts `Read`/`Grep`/`Glob` out of
    * `spec-explore`; what remains covers every intent of the three.
    */
@@ -1337,6 +1404,10 @@ describe('runAgentTurn — exclusive spawn and the built-in subagents (M45)', ()
       hoisted.events = [{ type: 'result', sessionId: 's1' }];
       hoisted.agent = { disableDirectFilesystemAccess: true };
       const { deps } = makeDeps();
+      // 2.2.33 (M45 `45ftkn3d`): a pool with entity servers — the generic `entity-tools`
+      // (host records), the `${type}-tools` server of an active type and a server an
+      // overlay envelope registered — so the entity half is chosen by the turn's cells.
+      installEntityPool(deps);
       const input = makeInput();
       (input.thread as { planMode: boolean }).planMode = planMode;
       await runAgentTurn(deps, input);
@@ -1347,6 +1418,30 @@ describe('runAgentTurn — exclusive spawn and the built-in subagents (M45)', ()
       );
       const spec = ((exec?.subagents ?? []) as { name: string; tools?: string[] }[]).find((s) => s.name === 'spec-explore');
       expect(spec, label).toBeDefined();
+      // No `mcp` field: every MCP tool is a full `mcp__<server>__<tool>` in `tools`.
+      expect(spec, label).not.toHaveProperty('mcp');
+      expect(spec!.tools, label).toEqual(
+        expect.arrayContaining(['Read', 'Grep', 'Glob']),
+      );
+      expect((spec!.tools ?? []).filter((t) => t.startsWith('mcp__')), label).toEqual([
+        'mcp__entity-tools__get_entities',
+        'mcp__entity-tools__list_entities',
+        'mcp__entity-tools__search_entities',
+        'mcp__entity-tools__describe_entity_type',
+        'mcp__entity-tools__resolve_identity',
+        'mcp__widget-tools__peek_widget',
+        'mcp__reference-tools__find_references',
+        'mcp__reference-tools__check_consistency',
+        'mcp__reference-tools__get_page_outline',
+        'mcp__reference-tools__list_pages',
+        'mcp__reference-tools__search_pages',
+        'mcp__reference-tools__get_page',
+        'mcp__reference-tools__get_sections',
+        'mcp__skill-tools__load_skill_file',
+      ]);
+      // No `get_*` whose cell is `entities:write`: undeclared plugin tool, overlay tool.
+      expect((spec!.tools ?? []).some((t) => t.endsWith('__get_foo')), label).toBe(false);
+      expect(spec!.tools, label).not.toContain('mcp__entity-tools__create_entities');
       const effective = (spec!.tools ?? []).filter((t) => !removedTools.includes(t));
 
       // No built-in survives…
@@ -5695,7 +5790,9 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
       expect(hoisted.lastExecute, ct).not.toBeNull();
       const names = ((hoisted.lastExecute?.subagents ?? []) as { name: string }[]).map((s) => s.name);
       expect(names, ct).not.toContain('diff-explore');
-      if (ct === 'codebase_chat') expect(names, ct).toContain('spec-explore');
+      // The `codebase_chat` row's `Subagent` column names `diff-explore` (M74): without
+      // `briefs` that built-in is not built, and no other takes its place.
+      if (ct === 'codebase_chat') expect(names, ct).not.toContain('spec-explore');
     }
     // Control: with the subject the brief row's turn carries it.
     await turnFor('codebase_chat', { briefPath: 'b.md' });
@@ -5709,9 +5806,30 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
       ((hoisted.lastExecute?.subagents ?? []) as { name: string; tools?: string[] }[]).find(
         (s) => s.name === 'spec-explore',
       );
+    /**
+     * 2.2.33 (M45 `45ftkn3d`, `hmz4m74c`): the built-in passes the turn's cell lookup,
+     * so `spec-explore` keeps exactly the reads the turn MOUNTED. This pool mounts every
+     * `reference-tools` read of its definition table, plus an entity read and a write.
+     */
+    const SPEC_EXPLORE_POOL: ReadonlyArray<readonly [string, string[]]> = [
+      ['entity-tools', ['get_entities', 'create_entities']],
+      [
+        'reference-tools',
+        ['find_references', 'check_consistency', 'get_page_outline', 'list_pages', 'search_pages', 'get_page', 'get_sections', 'create_tag'],
+      ],
+      ['release-tools', ['release_diff']],
+    ];
+    const withSpecExplorePool = (deps: AgentTurnDeps) => {
+      (deps.pluginHost as unknown as { buildMcpServers: (o?: HostBuildOpts) => unknown }).buildMcpServers = (o) =>
+        SPEC_EXPLORE_POOL.filter(([name]) => !o?.include || o.include(name)).map(([name, tools]) => ({
+          name,
+          server: fixture(name, tools),
+        }));
+    };
     hoisted.lastExecute = null;
     await turnFor('chat', {
       setup: (deps) => {
+        withSpecExplorePool(deps);
         deps.hasEntities = false;
       },
     });
@@ -5729,14 +5847,26 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
       'mcp__reference-tools__get_sections',
       'mcp__skill-tools__load_skill_file',
     ]);
-    // Control: with `entities` the allow-list reads the entity graph.
+    // Control: with `entities` the allow-list reads the entity graph — 2.2.33 (M45
+    // `45ftkn3d`): the mounted entity-server tools whose effective cell is
+    // `entities:read` (`get_entities`), never one with `entities:write` (`create_entities`).
     hoisted.lastExecute = null;
-    await turnFor('chat');
+    await turnFor('chat', { setup: withSpecExplorePool });
     expect(hoisted.lastExecute).not.toBeNull();
     expect(specExploreDef()).toBeDefined();
-    expect(specExploreTools()).toEqual(
-      expect.arrayContaining(['mcp__entity-tools__get_entities', 'mcp__reference-tools__find_references']),
-    );
+    expect(specExploreDef()).not.toHaveProperty('mcp');
+    expect(specExploreTools().filter((t) => t.startsWith('mcp__'))).toEqual([
+      'mcp__entity-tools__get_entities',
+      'mcp__reference-tools__find_references',
+      'mcp__reference-tools__check_consistency',
+      'mcp__reference-tools__get_page_outline',
+      'mcp__reference-tools__list_pages',
+      'mcp__reference-tools__search_pages',
+      'mcp__reference-tools__get_page',
+      'mcp__reference-tools__get_sections',
+      'mcp__skill-tools__load_skill_file',
+    ]);
+    expect(specExploreTools()).not.toContain('mcp__entity-tools__create_entities');
   });
 
   it('[ac:ac-liczba-encji-mcp-tool-serwera-brief-t] the number of brief-tools mcp-tool entities equals the number of tools mounted in a codebase_chat thread — with a brief and without one', async () => {
