@@ -477,7 +477,7 @@ describe('resolvePluginSubagents — the turn must still START', () => {
     expect(() => validateSubagents(out)).not.toThrow();
   });
 
-  it('a mutating MCP tool is subtracted and the turn still starts', () => {
+  it('[section:jc7a48zm] a mutating MCP tool is subtracted and the turn still starts', () => {
     const toolCell = cellLookup({
       'entity-tools': { layer: 'host', tools: [{ name: 'create_entities' }] },
       'reference-tools': { layer: 'host', tools: [{ name: 'get_page' }] },
@@ -491,7 +491,7 @@ describe('resolvePluginSubagents — the turn must still START', () => {
     expect(() => validateSubagents(out)).not.toThrow();
   });
 
-  it('[ac:ac-wklad-pluginowy-enumerujacy-agent-ski] Agent / Skill / runTransagent are subtracted and the turn still starts', () => {
+  it('[ac:ac-wklad-pluginowy-enumerujacy-agent-ski] [section:jc7a48zm] Agent / Skill / runTransagent are subtracted and the turn still starts', () => {
     const { out } = resolve([
       contrib({ tools: ['Agent', 'Skill', TRANSAGENT_TOOL_FULL_NAME, 'Read'] }),
     ]);

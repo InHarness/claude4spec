@@ -777,7 +777,7 @@ describe('subagentsFor (0.1.67)', () => {
     expect(subs[0].model).toBe('sonnet');
   });
 
-  it('[ac:ac-subagent-diff-explore-ma-read-bez-ogr] diff-explore holds no Read, Grep or Glob, whatever disableDirectFilesystemAccess says', () => {
+  it('[ac:ac-subagent-diff-explore-ma-read-bez-ogr] [section:vf86tl18] diff-explore holds no Read, Grep or Glob, whatever disableDirectFilesystemAccess says', () => {
     for (const builtinsEnabled of [true, false]) {
       const tools = subagentsFor({ pluginHost: entityHost }, 'codebase_chat', builtinsEnabled)[0]!.tools ?? [];
       for (const builtin of ['Read', 'Grep', 'Glob']) expect(tools, `${builtinsEnabled}`).not.toContain(builtin);

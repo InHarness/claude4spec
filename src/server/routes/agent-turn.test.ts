@@ -1147,7 +1147,7 @@ describe('runAgentTurn — the native Skill tool in the main turn and in a nativ
    * leaves the sanitizer without it. Holds in plan mode and outside it, with the
    * `shell` group kept (where the main turn still has `Skill`) and without it.
    */
-  it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-4] no subagent spawned in a turn has the Skill tool, in plan mode or outside it', async () => {
+  it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-4] [section:jt5an1uu] no subagent spawned in a turn has the Skill tool, in plan mode or outside it', async () => {
     for (const planMode of [true, false]) {
       for (const flag of [false, true]) {
         settle();
@@ -1464,7 +1464,7 @@ describe('runAgentTurn — exclusive spawn and the built-in subagents (M45)', ()
    * Under the default posture the intersection cuts `Read`/`Grep`/`Glob` out of
    * `spec-explore`; what remains covers every intent of the three.
    */
-  it('[ac:ac-subagent-spec-explore-wykonuje-pelna] spec-explore keeps its whole exploration channel after the run\'s groups cut every built-in', async () => {
+  it('[ac:ac-subagent-spec-explore-wykonuje-pelna] [section:vf86tl18] spec-explore keeps its whole exploration channel after the run\'s groups cut every built-in', async () => {
     for (const planMode of [false, true]) {
       const label = `planMode=${planMode}`;
       hoisted.events = [{ type: 'result', sessionId: 's1' }];

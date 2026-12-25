@@ -1168,7 +1168,7 @@ describe('[section:g2q8gg1v] tool registration warnings — no operationClass, a
     return { registerMcpServer: (name, factory) => host.registerMcpServer(name, factory) } as MountContext;
   }
 
-  it('[section:g2q8gg1v] both warnings go once to the server log and onto the package record of /_meta/plugins; the build succeeds', async () => {
+  it('[section:g2q8gg1v] [section:9uq3kui1] both warnings go once to the server log and onto the package record of /_meta/plugins; the build succeeds', async () => {
     const registry = new PluginRegistryImpl();
     registerFixtureEnvelope(registry, glossary());
     const host = registry.consolidate({}, TYPE);

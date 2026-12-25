@@ -259,7 +259,7 @@ describe('composeExternalSurface', () => {
    * annotations is published with `readOnlyHint: true`; explicit annotations
    * win whole (no merge); `'write'` and an undeclared tool get no derived hint.
    */
-  it('[section:yyq2ywp9] a \'read\' plugin tool without annotations shows readOnlyHint: true in the external tools/list; explicit annotations win whole', async () => {
+  it('[section:yyq2ywp9] [section:9uq3kui1] a \'read\' plugin tool without annotations shows readOnlyHint: true in the external tools/list; explicit annotations win whole', async () => {
     const handler = async () => ({ content: [] });
     const shape = { x: z.string().optional() };
     const pluginServer = createMcpServer({

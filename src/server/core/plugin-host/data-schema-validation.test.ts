@@ -807,12 +807,12 @@ describe('string constraints — the named validator', () => {
    * M13 `tf658c10` — the two shape-only validators. Each refuses with the `shape`
    * arm only; neither has a reserved-word list.
    */
-  it('accepts kebab-slug and pascal-case at registration', () => {
+  it('[section:tf658c10] accepts kebab-slug and pascal-case at registration', () => {
     expect(check(withName({ type: 'string', kind: 'kebab-slug' }))).not.toThrow();
     expect(check(withName({ type: 'string', kind: 'pascal-case' }))).not.toThrow();
   });
 
-  it('kebab-slug: lowercase ASCII and digits in segments joined by a single hyphen', () => {
+  it('[section:tf658c10] kebab-slug: lowercase ASCII and digits in segments joined by a single hyphen', () => {
     expect(checkValidator('kebab-slug', 'typ-2')).toBeNull();
     expect(checkValidator('kebab-slug', 'moj-typ')).toBeNull();
     expect(checkValidator('kebab-slug', 'moj-typ-')).toBe('shape');
@@ -823,7 +823,7 @@ describe('string constraints — the named validator', () => {
     expect(describeValidator('kebab-slug')).toMatch(/single hyphen/);
   });
 
-  it('pascal-case: an uppercase ASCII letter, then ASCII letters and digits', () => {
+  it('[section:tf658c10] pascal-case: an uppercase ASCII letter, then ASCII letters and digits', () => {
     expect(checkValidator('pascal-case', 'FileText2')).toBeNull();
     expect(checkValidator('pascal-case', 'X')).toBeNull();
     expect(checkValidator('pascal-case', 'fileText')).toBe('shape');
