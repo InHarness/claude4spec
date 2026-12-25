@@ -1596,14 +1596,20 @@ describe('runAgentTurn — entity-tools mcpServers wiring (M13, 0-1-112-to-0-1-1
     expect(mcpKeys).toContain('endpoint-tools');
   });
 
-  it('[section:pmm7cm4c] codebase_chat thread: entity-tools is excluded, same as every other per-type plugin server', async () => {
+  it('[section:pmm7cm4c] [section:t6h0l0p3] codebase_chat thread: entity-tools is excluded, same as every other per-type plugin server; release-tools is mounted with release_list, release_show and release_diff', async () => {
     hoisted.events = [{ type: 'text_delta', text: 'ok' }, { type: 'result', sessionId: 's1' }];
     const { deps } = makeDeps('codebase');
     // Honours `include` like the real host: the name predicate runs before a factory.
     (deps.pluginHost as unknown as { buildMcpServers: (o?: HostBuildOpts) => unknown }).buildMcpServers = (o) =>
       [
         { name: 'entity-tools', server: { config: { type: 'sdk', name: 'entity-tools', instance: {} } } },
-        { name: 'release-tools', server: { config: { type: 'sdk', name: 'release-tools', instance: {} } } },
+        {
+          name: 'release-tools',
+          server: {
+            config: { type: 'sdk', name: 'release-tools', instance: {} },
+            tools: declaredTools('release-tools', ['release_list', 'release_show', 'release_diff']),
+          },
+        },
       ].filter(({ name }) => !o?.include || o.include(name));
     const input = makeInput();
     (input.thread as unknown as { contextType: string }).contextType = 'codebase_chat';
@@ -1612,8 +1618,12 @@ describe('runAgentTurn — entity-tools mcpServers wiring (M13, 0-1-112-to-0-1-1
 
     const mcpKeys = Object.keys((hoisted.lastExecute?.mcpServers ?? {}) as Record<string, unknown>);
     expect(mcpKeys).not.toContain('entity-tools');
-    // No assertion on release-tools: M74 `t6h0l0p3` and AC
-    // `ac-watek-brief-nie-ma-serwera-release-to` contradict each other on it.
+    // M74 `t6h0l0p3`: release_list / release_show / release_diff of the own project pass
+    // through `*:read` — the releases of a code project carry the code (M61 `9uti5l4s`).
+    expect(mcpKeys).toContain('release-tools');
+    const prompt = String(hoisted.lastExecute?.systemPrompt);
+    const line = /<mcp name="release-tools">([^<]*)<\/mcp>/.exec(prompt);
+    expect(line?.[1]?.split(/,\s*/).sort()).toEqual(['release_diff', 'release_list', 'release_show']);
   });
 });
 
@@ -5518,27 +5528,48 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     };
   };
 
-  it('[ac:ac-watek-brief-w-projekcie-codebase-ma-s] a codebase_chat thread with a brief mounts brief-tools, code-tools and skill-tools — no entity servers, no reference-tools, no plan-tools, no transagent-tools', async () => {
-    const { mounted } = await turnFor('codebase_chat', { briefPath: 'b.md', setup: withCodeTools });
+  /**
+   * M74 `t6h0l0p3`: the pool's release-tools carrying every release tool, so the turn's
+   * cell filter decides which of them a codebase_chat turn keeps; plus the stand-in code-tools.
+   */
+  const withCodeToolsAndReleasePool = (deps: AgentTurnDeps) => {
+    withCodeTools(deps);
+    const pool: ReadonlyArray<readonly [string, string[]]> = [
+      ...POOL_FACTORIES.filter(([name]) => name !== 'release-tools'),
+      ['release-tools', ['release_list', 'release_show', 'release_diff', 'release_create', 'release_update']],
+    ];
+    (deps.pluginHost as unknown as { buildMcpServers: (o?: HostBuildOpts) => unknown }).buildMcpServers = (o) =>
+      pool
+        .filter(([name]) => !o?.include || o.include(name))
+        .map(([name, tools]) => ({ name, server: fixture(name, tools) }));
+  };
+  /** The own-project release reads a codebase_chat turn keeps through `*:read` (M74 `t6h0l0p3`). */
+  const CODEBASE_RELEASE_READS = ['release_diff', 'release_list', 'release_show'];
+
+  it('[ac:ac-watek-brief-w-projekcie-codebase-ma-s] [section:t6h0l0p3] a codebase_chat thread with a brief mounts brief-tools, code-tools, skill-tools and release-tools with release_list, release_show and release_diff — no entity servers, no reference-tools, no plan-tools, no transagent-tools', async () => {
+    const { mounted, toolsOf } = await turnFor('codebase_chat', { briefPath: 'b.md', setup: withCodeToolsAndReleasePool });
     // ASSUMPTION:dev-0014 — the M44 row adds workspace-tools to every type, codebase_chat included.
     for (const name of ['brief-tools', 'code-tools', 'skill-tools', 'workspace-tools']) expect(mounted, name).toContain(name);
-    // No assertion on release-tools either way: M74 `t6h0l0p3` contradicts AC
-    // `ac-watek-brief-nie-ma-serwera-release-to` on it.
+    // M74 `t6h0l0p3`: the own project's release reads pass through `*:read`; the writes do not.
+    expect(mounted).toContain('release-tools');
+    expect([...(toolsOf('release-tools') ?? [])].sort()).toEqual(CODEBASE_RELEASE_READS);
     for (const name of ['entity-tools', 'reference-tools', 'plan-tools', 'transagent-tools', 'workflow-tools']) {
       expect(mounted, name).not.toContain(name);
     }
   });
 
-  it('[section:3f5ej79s] [section:pmm7cm4c] [section:dcb29sjo] a codebase_chat turn mounts neither the entity-tools nor the reference-tools pool server', async () => {
-    const { mounted, prompt } = await turnFor('codebase_chat', { briefPath: 'b.md', setup: withCodeTools });
+  it('[section:3f5ej79s] [section:pmm7cm4c] [section:dcb29sjo] [section:t6h0l0p3] a codebase_chat turn mounts neither the entity-tools nor the reference-tools pool server, but mounts release-tools with release_list, release_show and release_diff', async () => {
+    const { mounted, prompt, toolsOf } = await turnFor('codebase_chat', { briefPath: 'b.md', setup: withCodeToolsAndReleasePool });
     // Whether a pool factory runs before the cell filter drops its server is not specified;
     // the mount is (M44 `3f5ej79s`).
     for (const name of ['entity-tools', 'reference-tools']) {
       expect(mounted, name).not.toContain(name);
       expect(prompt, name).not.toContain(`<mcp name="${name}"`);
     }
-    // No assertion on release-tools either way: M74 `t6h0l0p3` contradicts AC
-    // `ac-watek-brief-nie-ma-serwera-release-to` on it.
+    // M74 `t6h0l0p3`: release-tools stays, with the own project's release reads.
+    expect(mounted).toContain('release-tools');
+    expect(prompt).toContain('<mcp name="release-tools"');
+    expect([...(toolsOf('release-tools') ?? [])].sort()).toEqual(CODEBASE_RELEASE_READS);
     // A chat turn, by contrast, builds the whole pool.
     const chat = await turnFor('chat');
     expect(new Set(chat.built)).toEqual(new Set(['entity-tools', 'reference-tools', 'release-tools']));
@@ -6870,7 +6901,7 @@ describe('runAgentTurn — servers of a turn per row × project type', () => {
     expect(inv.get('dispatch-tools')).toEqual(expect.arrayContaining(['run_workflow', 'stop_workflow', 'get_run_overview']));
   });
 
-  it('[section:t6h0l0p3] [ac:ac-liczba-encji-mcp-tool-serwera-brief-t] [ac:ac-tura-codebase-chat-nie-ma-narzedzia-r] codebase_chat × codebase: ask, brief-tools with five tools (with and without a brief), code-tools, spec-skill-tools; no transagent, dispatch, implementation, entity or reference tools', async () => {
+  it('[section:t6h0l0p3] [ac:ac-liczba-encji-mcp-tool-serwera-brief-t] [ac:ac-tura-codebase-chat-nie-ma-narzedzia-r] codebase_chat × codebase: ask, brief-tools with five tools (with and without a brief), code-tools, spec-skill-tools, release-tools with release_list, release_show and release_diff; no transagent, dispatch, implementation, entity or reference tools', async () => {
     for (const briefPath of ['b.md', null]) {
       const inv = await inventoryFor('codebase_chat', { slug: 'codebase', briefPath });
       const label = `briefPath=${briefPath}`;
@@ -6883,8 +6914,8 @@ describe('runAgentTurn — servers of a turn per row × project type', () => {
       expect(inv.get('brief-tools'), label).toEqual(
         ['get_brief', 'get_brief_version', 'list_brief_versions', 'list_briefs', 'update_brief'].sort(),
       );
-      // No assertion on release-tools either way: M74 `t6h0l0p3` contradicts AC
-      // `ac-watek-brief-nie-ma-serwera-release-to` on it.
+      // M74 `t6h0l0p3`: the real release-tools server, cut to the own project's reads by `*:read`.
+      expect(inv.get('release-tools'), label).toEqual(['release_diff', 'release_list', 'release_show']);
     }
   });
 
