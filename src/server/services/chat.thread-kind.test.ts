@@ -220,23 +220,15 @@ describe('ChatService.createThread — thread kinds (M05)', () => {
     expect(count()).toBe(2);
   });
 
-  it('[section:4paokjdg] a non-empty spawned_by_tool_use_id is refused, with or without a parent, and leaves no row', () => {
-    const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
-    // createThread no longer takes the retired option; the rule is enforced on the
-    // fields every write is checked against.
-    expect(() => assertThreadKindInvariants(fields({ spawnedByToolUseId: 'tu' }), null)).toThrow(/spawned_by_tool_use_id/);
-    expect(() =>
-      assertThreadKindInvariants(
-        fields({ parentThreadId: wf.id, spawnedByToolUseId: 'tu', workflowStepPin: { runPath: 'r.json', node: 'builder', path: 'builder' } }),
-        chat.getThreadKind(wf.id),
-      ),
-    ).toThrow(/spawned_by_tool_use_id/);
-    // Whatever extra key a caller smuggles in, the column stays NULL.
+  it('[section:4paokjdg] createThread never writes spawned_by_tool_use_id', () => {
+    // createThread no longer takes the retired option (its refusal on the row is
+    // covered by the assertThreadKindInvariants suite above). Whatever extra key a
+    // caller smuggles in, the column stays NULL.
     const top = chat.createThread('top', { spawnedByToolUseId: 'tu' } as never);
     expect(
       (db.prepare(`SELECT spawned_by_tool_use_id AS v FROM chat_thread WHERE id = ?`).get(top.id) as { v: string | null }).v,
     ).toBeNull();
-    expect(count()).toBe(2);
+    expect(count()).toBe(1);
   });
 
   it('[ac:ac-rodzicem-podwatku-workflow-wiersza-z] a sub-thread whose parent does not exist is refused and leaves no row', () => {
@@ -246,10 +238,9 @@ describe('ChatService.createThread — thread kinds (M05)', () => {
     expect(count()).toBe(0);
   });
 
-  it('[entity:chat-thread] a banka under a workflow thread and a sub-thread under an agent thread are refused', () => {
+  it('[ac:ac-rodzicem-podwatku-workflow-wiersza-z] a sub-thread under a non-workflow parent is refused and leaves no row', () => {
     const agentParent = chat.createThread('caller');
-    const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
-    expect(() => chat.createThread(null, { parentThreadId: wf.id, spawnedByToolUseId: 'tu' })).toThrow(/workflow_step_pin/);
+    chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
     expect(() =>
       chat.createThread(null, { parentThreadId: agentParent.id, workflowStepPin: { runPath: 'r.json', node: 'builder', path: 'builder' } }),
     ).toThrow(/sub-thread/);
