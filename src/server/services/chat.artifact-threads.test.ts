@@ -169,13 +169,22 @@ describe('ChatService.listThreadsByArtifact', () => {
 });
 
 /**
- * M05 / M46 — transagent child threads (`parent_thread_id IS NOT NULL`): hidden
- * from every list and counter, and gone with their parent. Real SQLite with
- * `foreign_keys = ON`, as production opens the handle (`db/index.ts`).
+ * M05 — child threads (`parent_thread_id IS NOT NULL`), i.e. workflow
+ * sub-threads (`4paokjdg`, `6sj17ahs`): hidden from every list and counter, and
+ * gone with their parent. Real SQLite with `foreign_keys = ON`, as production
+ * opens the handle (`db/index.ts`).
  */
-describe('ChatService — transagent child threads (M05, M46)', () => {
+describe('ChatService — child threads (M05)', () => {
   let db: Database.Database;
   let chat: ChatService;
+  let runSeq = 0;
+  /** A workflow thread — the only kind of parent a child thread may have. */
+  const workflowThread = (title: string) =>
+    chat.createThread(title, {
+      threadKind: 'workflow',
+      workflowRunPin: { runPath: `runs/${title}-${++runSeq}.json`, workflow: 'w', input: null },
+    });
+  const step = (path: string) => ({ runPath: 'runs/r.json', node: 'builder', path });
 
   beforeEach(() => {
     db = new Database(':memory:');
@@ -192,12 +201,13 @@ describe('ChatService — transagent child threads (M05, M46)', () => {
     const top = chat.createThread('top');
     const brief = chat.createThread('brief', { contextType: 'codebase_chat', briefPath: 'b.md' });
     const patch = chat.createThread('patch', { contextType: 'patch', patchPath: 'p.md' });
+    const wf = workflowThread('run');
     chat.attachPlanToThread(top.id, 'plan.md');
-    // One child per artifact, each spawned by a top-level thread, each the freshest row.
+    // One child per artifact, each a sub-thread of the workflow thread, each the freshest row.
     const kids = [
-      chat.createThread('kid-chat', { parentThreadId: top.id, spawnedByToolUseId: 'tu_1', planPath: 'plan.md' }),
-      chat.createThread('kid-brief', { contextType: 'codebase_chat', briefPath: 'b.md', parentThreadId: top.id, spawnedByToolUseId: 'tu_2' }),
-      chat.createThread('kid-patch', { contextType: 'patch', patchPath: 'p.md', parentThreadId: top.id, spawnedByToolUseId: 'tu_3' }),
+      chat.createThread('kid-chat', { parentThreadId: wf.id, workflowStepPin: step('a'), planPath: 'plan.md' }),
+      chat.createThread('kid-brief', { contextType: 'codebase_chat', briefPath: 'b.md', parentThreadId: wf.id, workflowStepPin: step('b') }),
+      chat.createThread('kid-patch', { contextType: 'patch', patchPath: 'p.md', parentThreadId: wf.id, workflowStepPin: step('c') }),
     ];
     db.prepare(`UPDATE chat_thread SET updated_at = datetime('now', '+1 hour') WHERE parent_thread_id IS NOT NULL`).run();
     const kidIds = new Set(kids.map((k) => k.id));
@@ -217,22 +227,20 @@ describe('ChatService — transagent child threads (M05, M46)', () => {
     expect(chat.listThreadsByArtifact({ threadColumn: 'patch_path', path: 'p.md' }).map((r) => r.id)).toEqual([patch.id]);
     expect(chat.threadCountForPatch('p.md')).toBe(1);
     // The children exist — they are filtered, not missing.
-    for (const id of kidIds) expect(chat.getThreadMeta(id)?.parentThreadId).toBe(top.id);
+    for (const id of kidIds) expect(chat.getThreadMeta(id)?.parentThreadId).toBe(wf.id);
   });
 
-  it('deleting a parent thread cascades to ALL its transagent children, leaving no orphan child row', () => {
-    const parent = chat.createThread('parent');
-    const other = chat.createThread('other');
-    const a = chat.createThread('a', { parentThreadId: parent.id, spawnedByToolUseId: 'tu_a' });
-    const b = chat.createThread('b', { contextType: 'patch', patchPath: 'p.md', parentThreadId: parent.id, spawnedByToolUseId: 'tu_b' });
-    // A continuation row is a child of the caller too.
-    const c = chat.createContinuationThread(a.id, { parentThreadId: parent.id, spawnedByToolUseId: 'tu_c' });
-    const otherKid = chat.createThread('other-kid', { parentThreadId: other.id, spawnedByToolUseId: 'tu_o' });
+  it('deleting a workflow thread cascades to ALL its sub-threads, leaving no orphan child row', () => {
+    const parent = workflowThread('parent');
+    const other = workflowThread('other');
+    const a = chat.createThread('a', { parentThreadId: parent.id, workflowStepPin: step('a') });
+    const b = chat.createThread('b', { contextType: 'patch', patchPath: 'p.md', parentThreadId: parent.id, workflowStepPin: step('b') });
+    const otherKid = chat.createThread('other-kid', { parentThreadId: other.id, workflowStepPin: step('o') });
     chat.addMessage(a.id, 'user', JSON.stringify({ text: 'hi' }));
 
     chat.deleteThread(parent.id);
 
-    for (const id of [parent.id, a.id, b.id, c.id]) expect(chat.getThreadMeta(id)).toBeNull();
+    for (const id of [parent.id, a.id, b.id]) expect(chat.getThreadMeta(id)).toBeNull();
     // No orphan: no row points at a parent that no longer exists, and the children's messages went too.
     expect(
       db.prepare(`SELECT COUNT(*) AS n FROM chat_thread WHERE parent_thread_id IS NOT NULL AND parent_thread_id NOT IN (SELECT id FROM chat_thread)`).get(),
@@ -258,9 +266,9 @@ describe('ChatService — transagent child threads (M05, M46)', () => {
     }
 
     // Behaviour: the children go with the parent; threads that share its artifact paths stay.
-    const parent = chat.createThread('parent', { contextType: 'codebase_chat', briefPath: 'b.md' });
-    chat.attachPlanToThread(parent.id, 'plan.md');
-    const kid = chat.createThread('kid', { contextType: 'codebase_chat', briefPath: 'b.md', parentThreadId: parent.id, spawnedByToolUseId: 'tu_1' });
+    const parent = workflowThread('parent');
+    const kid = chat.createThread('kid', { contextType: 'codebase_chat', briefPath: 'b.md', parentThreadId: parent.id, workflowStepPin: step('k') });
+    chat.attachPlanToThread(kid.id, 'plan.md');
     const sameBrief = chat.createThread('same-brief', { contextType: 'codebase_chat', briefPath: 'b.md' });
     const samePlan = chat.createThread('same-plan');
     chat.attachPlanToThread(samePlan.id, 'plan.md');
@@ -278,7 +286,7 @@ describe('ChatService — transagent child threads (M05, M46)', () => {
     const b = chat.createThread('b', { contextType: 'codebase_chat', briefPath: 'b.md' });
     chat.createThread('no-brief', { contextType: 'codebase_chat' });
     chat.createThread('other', { contextType: 'codebase_chat', briefPath: 'other.md' });
-    chat.createThread('kid', { contextType: 'codebase_chat', briefPath: 'b.md', parentThreadId: a.id, spawnedByToolUseId: 'tu_k' });
+    chat.createThread('kid', { contextType: 'codebase_chat', briefPath: 'b.md', parentThreadId: workflowThread('run').id, workflowStepPin: step('k') });
     // A malformed row (manual DB edit, brief_path on a non-codebase_chat thread) is still pinned to the brief.
     db.prepare(`INSERT INTO chat_thread (id, title, context_type, brief_path) VALUES (?, ?, ?, ?)`).run(
       'malformed',

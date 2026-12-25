@@ -297,13 +297,12 @@ export class ChatService {
       briefPath?: string | null;
       patchPath?: string | null;
       /**
-       * 0.1.69 Transagents: set to mark this thread as a hidden child. M05
-       * (`2wvhusb1`): together with exactly one marker — `spawnedByToolUseId`
-       * (a banka, child of an `agent` thread) or `workflowStepPin` (a workflow
-       * sub-thread, child of a `workflow` thread).
+       * M05 (`4paokjdg`, `6sj17ahs`): the parent of a workflow sub-thread — the
+       * only kind of child thread. A row with a parent carries a
+       * `workflowStepPin`, and its parent is an existing `workflow` thread.
+       * A delegated thread has no parent (`delegatedBy` instead).
        */
       parentThreadId?: string | null;
-      spawnedByToolUseId?: string | null;
       /**
        * M05 (`nue74ncb`, `oxnbtn9p`, `chat_thread.delegated_by`): the delegation
        * marker — `<workspace>/<project>/<threadId>` of the calling thread, in this
@@ -364,7 +363,6 @@ export class ChatService {
     const briefPath = opts.briefPath ?? null;
     const patchPath = opts.patchPath ?? null;
     const parentThreadId = opts.parentThreadId ?? null;
-    const spawnedByToolUseId = opts.spawnedByToolUseId ?? null;
     const delegatedBy = opts.delegatedBy ?? null;
     const planMode = opts.planMode ?? false;
     const planPath = opts.planPath ?? null;
@@ -383,7 +381,8 @@ export class ChatService {
         planMode,
         consultation,
         parentThreadId,
-        spawnedByToolUseId,
+        // M05 (`4paokjdg`): the retired column is never written.
+        spawnedByToolUseId: null,
         delegatedBy,
         workflowStepPin,
         workflowRunPin,
@@ -416,8 +415,8 @@ export class ChatService {
     if (workflowStepPin) assertWorkflowStepPin(workflowStepPin);
     this.db
       .prepare(
-        `INSERT INTO chat_thread (id, title, thread_kind, context_type, brief_path, patch_path, parent_thread_id, spawned_by_tool_use_id, delegated_by, plan_mode, plan_path, consultation, workflow_step_pin, workflow_run_pin)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO chat_thread (id, title, thread_kind, context_type, brief_path, patch_path, parent_thread_id, delegated_by, plan_mode, plan_path, consultation, workflow_step_pin, workflow_run_pin)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -427,7 +426,6 @@ export class ChatService {
         briefPath,
         patchPath,
         parentThreadId,
-        spawnedByToolUseId,
         delegatedBy,
         planMode ? 1 : 0,
         planPath,
@@ -1987,14 +1985,15 @@ export interface ThreadKindFields {
  *  - a `workflow` thread has no parent, no `plan_path`/`brief_path`/`patch_path`,
  *    plan mode off, no consultation, and none of the agent markers
  *    (`spawned_by_tool_use_id`, `workflow_step_pin`);
- *  - `spawned_by_tool_use_id` is set only on a child row (`parent_thread_id IS NULL ⇒ NULL`);
- *  - a row with a parent carries exactly one marker: `spawned_by_tool_use_id`
- *    (a banka) or `workflow_step_pin` (a workflow sub-thread);
- *  - when the parent's kind is known: a banka's parent is an `agent` thread, a
- *    workflow sub-thread's parent is a `workflow` thread.
+ *  - `spawned_by_tool_use_id` is retired (`4paokjdg`): no row carries it, with
+ *    or without a parent;
+ *  - a row with a parent is a workflow sub-thread (`6sj17ahs`): it carries
+ *    `workflow_step_pin`, and its parent exists and is a `workflow` thread;
+ *  - a delegated row (`delegated_by`) has no parent, no `spawned_by_tool_use_id`
+ *    and no `workflow_step_pin` (`oxnbtn9p`).
  *
- * `parentKind` is the kind of the row `parentThreadId` names, `null` when it
- * is unknown (the foreign key refuses a missing parent anyway). Throws
+ * `parentKind` is the kind of the row `parentThreadId` names, `null` when no
+ * such row exists — a missing parent is refused. Throws
  * `DomainError('VALIDATION')` on the first broken rule.
  */
 export function assertThreadKindInvariants(f: ThreadKindFields, parentKind: ThreadKind | null): void {
@@ -2047,24 +2046,23 @@ export function assertThreadKindInvariants(f: ThreadKindFields, parentKind: Thre
     }
     return;
   }
-  if (f.parentThreadId === null) {
-    if (f.spawnedByToolUseId !== null) {
-      throw new DomainError('VALIDATION', 'spawned_by_tool_use_id requires parent_thread_id');
-    }
-    return;
+  // M05 (`4paokjdg`): the retired column is written by no one — refused on
+  // every row, whatever its parent.
+  if (f.spawnedByToolUseId !== null) {
+    throw new DomainError('VALIDATION', 'spawned_by_tool_use_id is retired — no thread carries it');
   }
-  const banka = f.spawnedByToolUseId !== null;
-  const subthread = f.workflowStepPin !== null;
-  if (banka === subthread) {
+  if (f.parentThreadId === null) return;
+  // M05 (`4paokjdg`, `6sj17ahs`): the only child is a workflow sub-thread.
+  if (f.workflowStepPin === null) {
     throw new DomainError(
       'VALIDATION',
-      'a row with parent_thread_id has exactly one of spawned_by_tool_use_id (banka) or workflow_step_pin (workflow sub-thread)',
+      'a row with parent_thread_id is a workflow sub-thread and carries workflow_step_pin',
     );
   }
-  if (banka && parentKind === 'workflow') {
-    throw new DomainError('VALIDATION', "a banka (spawned_by_tool_use_id) is a child of a thread_kind='agent' thread");
+  if (parentKind === null) {
+    throw new DomainError('VALIDATION', 'the parent_thread_id of a workflow sub-thread names no existing thread');
   }
-  if (subthread && parentKind === 'agent') {
+  if (parentKind !== 'workflow') {
     throw new DomainError(
       'VALIDATION',
       "a workflow sub-thread (workflow_step_pin) is a child of a thread_kind='workflow' thread",

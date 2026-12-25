@@ -6,9 +6,8 @@ import { DomainError } from './tags.js';
 import { CONTEXT_TYPE_ROWS, rowOfValue } from './context-types/registry.js';
 
 /**
- * M05 (`vxt6l2bs`, "Wątki-dzieci poza listami") — a child thread of either kind,
- * a transagent banka and a workflow sub-thread, is off every list and counter
- * of threads; a workflow thread is top-level, but the main thread list
+ * M05 (`vxt6l2bs`, "Wątki-dzieci poza listami") — a child thread, i.e. a
+ * workflow sub-thread (`4paokjdg`), is off every list and counter of threads; a workflow thread is top-level, but the main thread list
  * (`GET /api/threads`) carries only conversations, so it is not there. `DELETE` of a thread of either kind cascades to its
  * messages and its children of both kinds. M44 (`3f5ej79s`): a workflow
  * thread has no registry value — the kind is checked before the registry.
@@ -22,7 +21,6 @@ describe('top-level threads of both kinds (M05)', () => {
   let chat: ChatService;
   let agent: string;
   let wf: string;
-  let banka: string;
   let sub: string;
 
   const ids = (rows: Array<{ id: string }>) => rows.map((r) => r.id).sort();
@@ -37,8 +35,6 @@ describe('top-level threads of both kinds (M05)', () => {
     chat = new ChatService(db);
     agent = chat.createThread('conversation', { planPath: 'p.md' }).id;
     wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN }).id;
-    // A banka of the conversation, bound to the same plan.
-    banka = chat.createThread('banka', { parentThreadId: agent, spawnedByToolUseId: 'tu_1', planPath: 'p.md' }).id;
     // A workflow sub-thread executing the same plan.
     sub = chat.createThread('builder', {
       contextType: 'chat',
@@ -74,14 +70,13 @@ describe('top-level threads of both kinds (M05)', () => {
     expect(chat.listThreads(100, 0).map((r) => r.id)).not.toContain(wf);
   });
 
-  it('[ac:ac-podwatek-workflow-nie-pojawia-sie-w-g] listThreads carries no workflow sub-thread and no banka', () => {
+  it('[ac:ac-podwatek-workflow-nie-pojawia-sie-w-g] listThreads carries no workflow sub-thread', () => {
     const listed = chat.listThreads(100, 0).map((r) => r.id);
     expect(listed).not.toContain(sub);
-    expect(listed).not.toContain(banka);
     for (const r of chat.listThreads(100, 0)) expect(r.parentThreadId).toBeNull();
   });
 
-  it('no child of either kind reaches a plan count, the last or the oldest thread of a plan, or the plan listing', () => {
+  it('no child reaches a plan count, the last or the oldest thread of a plan, or the plan listing', () => {
     expect(chat.threadCountForPlan('p.md')).toBe(1);
     expect(chat.findLastThreadIdForPlan('p.md')).toBe(agent);
     expect(chat.findOldestThreadIdForPlan('p.md')).toBe(agent);
@@ -101,9 +96,8 @@ describe('top-level threads of both kinds (M05)', () => {
     expect(chat.listThreadsByArtifact({ threadColumn: 'plan_path', path: 'only-children.md' })).toEqual([]);
   });
 
-  it('brief and patch counters and listings skip children of both kinds', () => {
+  it('brief and patch counters and listings skip children', () => {
     const brief = chat.createThread('brief', { contextType: 'codebase_chat', briefPath: 'v1.md' }).id;
-    chat.createThread('brief banka', { contextType: 'codebase_chat', briefPath: 'v1.md', parentThreadId: agent, spawnedByToolUseId: 'tu_2' });
     chat.createThread('brief step', {
       contextType: 'codebase_chat',
       briefPath: 'v1.md',
@@ -130,17 +124,17 @@ describe('top-level threads of both kinds (M05)', () => {
     expect(exists(wf)).toBe(false);
     expect(exists(sub)).toBe(false);
     expect(messageRows(sub)).toBe(0);
-    // The conversation and its banka are untouched.
+    // The conversation is untouched.
     expect(exists(agent)).toBe(true);
-    expect(exists(banka)).toBe(true);
   });
 
-  it('[entity:delete-api-threads-id] deleting an agent thread sweeps its bankas and their messages', () => {
-    chat.addMessage(banka, 'user', 'child prompt');
+  it('[entity:delete-api-threads-id] deleting an agent thread removes its messages and leaves a delegated thread and the workflow family', () => {
+    const delegated = chat.createThread('delegated', { contextType: 'chat', delegatedBy: `ws/proj/${agent}` }).id;
+    chat.addMessage(agent, 'user', 'prompt');
     chat.deleteThread(agent);
     expect(exists(agent)).toBe(false);
-    expect(exists(banka)).toBe(false);
-    expect(messageRows(banka)).toBe(0);
+    expect(messageRows(agent)).toBe(0);
+    expect(exists(delegated)).toBe(true);
     expect(exists(wf)).toBe(true);
     expect(exists(sub)).toBe(true);
   });

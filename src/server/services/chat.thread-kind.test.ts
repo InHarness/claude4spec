@@ -6,9 +6,9 @@ import { DomainError } from './tags.js';
 
 /**
  * M05 (`2wvhusb1`, database-table `chat-thread`) — the application-side
- * invariants of a thread's kind (no SQL CHECK, L1) and the two kinds of child
- * thread told apart by their marker: a transagent banka
- * (`spawned_by_tool_use_id`) and a workflow sub-thread (`workflow_step_pin`).
+ * invariants of a thread's kind (no SQL CHECK, L1). M05 (`4paokjdg`): the only
+ * child thread is a workflow sub-thread (`workflow_step_pin`, parent of kind
+ * `workflow`); `spawned_by_tool_use_id` is retired and refused on every row.
  */
 
 const RUN_PIN = { runPath: 'runs/r1.json', workflow: 'plan-execution', input: { plan: 'p.md' } };
@@ -63,28 +63,43 @@ describe('assertThreadKindInvariants (M05)', () => {
     ).toThrow(DomainError);
   });
 
-  it('[ac:ac-wiersz-chat-thread-z-niepustym-parent] a child row carries exactly one marker', () => {
+  it('[ac:ac-wiersz-chat-thread-z-niepustym-parent] a child row carries workflow_step_pin', () => {
     const step = { runPath: 'r.json', node: 'builder', path: 'builder' };
-    expect(() => assertThreadKindInvariants(fields({ parentThreadId: 'p', spawnedByToolUseId: 'tu' }), 'agent')).not.toThrow();
     expect(() => assertThreadKindInvariants(fields({ parentThreadId: 'p', workflowStepPin: step }), 'workflow')).not.toThrow();
-    expect(() => assertThreadKindInvariants(fields({ parentThreadId: 'p' }), 'agent')).toThrow(/exactly one/);
-    expect(() =>
-      assertThreadKindInvariants(fields({ parentThreadId: 'p', spawnedByToolUseId: 'tu', workflowStepPin: step }), 'agent'),
-    ).toThrow(/exactly one/);
+    expect(() => assertThreadKindInvariants(fields({ parentThreadId: 'p' }), 'workflow')).toThrow(/workflow_step_pin/);
+    expect(() => assertThreadKindInvariants(fields({ parentThreadId: 'p' }), 'agent')).toThrow(/workflow_step_pin/);
   });
 
-  it('[entity:chat-thread] spawned_by_tool_use_id requires a parent', () => {
-    expect(() => assertThreadKindInvariants(fields({ spawnedByToolUseId: 'tu' }), null)).toThrow(/parent_thread_id/);
-  });
-
-  it('[entity:chat-thread] a banka is a child of an agent thread, a workflow sub-thread a child of a workflow thread', () => {
+  it('[section:4paokjdg] spawned_by_tool_use_id is refused on every row, with or without a parent', () => {
     const step = { runPath: 'r.json', node: 'builder', path: 'builder' };
-    expect(() => assertThreadKindInvariants(fields({ parentThreadId: 'p', spawnedByToolUseId: 'tu' }), 'workflow')).toThrow(
-      /banka/,
+    expect(() => assertThreadKindInvariants(fields({ spawnedByToolUseId: 'tu' }), null)).toThrow(/spawned_by_tool_use_id/);
+    expect(() => assertThreadKindInvariants(fields({ parentThreadId: 'p', spawnedByToolUseId: 'tu' }), 'agent')).toThrow(
+      /spawned_by_tool_use_id/,
     );
+    expect(() =>
+      assertThreadKindInvariants(fields({ parentThreadId: 'p', spawnedByToolUseId: 'tu', workflowStepPin: step }), 'workflow'),
+    ).toThrow(/spawned_by_tool_use_id/);
+  });
+
+  it('[ac:ac-rodzicem-podwatku-workflow-wiersza-z] the parent of a workflow sub-thread exists and is a workflow thread', () => {
+    const step = { runPath: 'r.json', node: 'builder', path: 'builder' };
     expect(() => assertThreadKindInvariants(fields({ parentThreadId: 'p', workflowStepPin: step }), 'agent')).toThrow(
       /sub-thread/,
     );
+    expect(() => assertThreadKindInvariants(fields({ parentThreadId: 'p', workflowStepPin: step }), null)).toThrow(
+      /no existing thread/,
+    );
+  });
+
+  it('[ac:ac-wiersz-chat-thread-z-niepustym-delega] a delegated row has no parent, no spawned_by_tool_use_id and no step pin', () => {
+    const step = { runPath: 'r.json', node: 'builder', path: 'builder' };
+    const delegatedBy = 'ws/proj/caller';
+    expect(() => assertThreadKindInvariants(fields({ delegatedBy }), null)).not.toThrow();
+    expect(() => assertThreadKindInvariants(fields({ delegatedBy, parentThreadId: 'p', workflowStepPin: step }), 'workflow')).toThrow(
+      /delegated/,
+    );
+    expect(() => assertThreadKindInvariants(fields({ delegatedBy, spawnedByToolUseId: 'tu' }), null)).toThrow(/delegated/);
+    expect(() => assertThreadKindInvariants(fields({ delegatedBy, workflowStepPin: step }), null)).toThrow(/delegated/);
   });
 
   it('[entity:chat-thread] an unknown thread kind is refused', () => {
@@ -182,42 +197,59 @@ describe('ChatService.createThread — thread kinds (M05)', () => {
     expect(count()).toBe(1);
   });
 
-  it('[ac:ac-wiersz-chat-thread-z-niepustym-parent] a banka and a workflow sub-thread each carry exactly one marker and are told apart by it', () => {
-    const agentParent = chat.createThread('caller');
+  it('[ac:ac-wiersz-chat-thread-z-niepustym-parent] [ac:ac-rodzicem-podwatku-workflow-wiersza-z] a workflow sub-thread is founded under a workflow thread with its step pin and no tool-use id', () => {
     const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
-    const banka = chat.createThread('banka', { parentThreadId: agentParent.id, spawnedByToolUseId: 'tu_1' });
     const sub = chat.createThread('builder', {
       contextType: 'chat',
       parentThreadId: wf.id,
       workflowStepPin: { runPath: RUN_PIN.runPath, node: 'builder', path: 'builder' },
     });
-    expect(chat.getChildThreadKind(banka.id)).toBe('banka');
-    expect(chat.getChildThreadKind(sub.id)).toBe('workflow-subthread');
-    expect(chat.getChildThreadKind(agentParent.id)).toBeNull();
-    expect(chat.getChildThreadKind(wf.id)).toBeNull();
-    expect(chat.getChildThreadKind('missing')).toBeNull();
-    // The sub-thread is no banka of its parent.
-    expect(chat.listChildThreads(wf.id)).toEqual([]);
-    expect(chat.listChildThreads(agentParent.id).map((c) => c.id)).toEqual([banka.id]);
+    const row = db
+      .prepare(`SELECT parent_thread_id, spawned_by_tool_use_id, workflow_step_pin FROM chat_thread WHERE id = ?`)
+      .get(sub.id) as { parent_thread_id: string | null; spawned_by_tool_use_id: string | null; workflow_step_pin: string | null };
+    expect(row.parent_thread_id).toBe(wf.id);
+    expect(row.spawned_by_tool_use_id).toBeNull();
+    expect(row.workflow_step_pin).not.toBeNull();
   });
 
-  it('[ac:ac-wiersz-chat-thread-z-niepustym-parent] a child with neither or both markers is refused and leaves no row', () => {
-    const parent = chat.createThread('caller');
-    expect(() => chat.createThread(null, { parentThreadId: parent.id })).toThrow(/exactly one/);
+  it('[ac:ac-wiersz-chat-thread-z-niepustym-parent] a child without workflow_step_pin is refused and leaves no row', () => {
+    const agentParent = chat.createThread('caller');
+    const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
+    expect(() => chat.createThread(null, { parentThreadId: agentParent.id })).toThrow(/workflow_step_pin/);
+    expect(() => chat.createThread(null, { parentThreadId: wf.id })).toThrow(/workflow_step_pin/);
+    expect(count()).toBe(2);
+  });
+
+  it('[section:4paokjdg] a non-empty spawned_by_tool_use_id is refused, with or without a parent, and leaves no row', () => {
+    const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
+    // createThread no longer takes the retired option; the rule is enforced on the
+    // fields every write is checked against.
+    expect(() => assertThreadKindInvariants(fields({ spawnedByToolUseId: 'tu' }), null)).toThrow(/spawned_by_tool_use_id/);
     expect(() =>
-      chat.createThread(null, {
-        parentThreadId: parent.id,
-        spawnedByToolUseId: 'tu',
-        workflowStepPin: { runPath: 'r.json', node: 'builder', path: 'builder' },
-      }),
-    ).toThrow(/exactly one/);
-    expect(count()).toBe(1);
+      assertThreadKindInvariants(
+        fields({ parentThreadId: wf.id, spawnedByToolUseId: 'tu', workflowStepPin: { runPath: 'r.json', node: 'builder', path: 'builder' } }),
+        chat.getThreadKind(wf.id),
+      ),
+    ).toThrow(/spawned_by_tool_use_id/);
+    // Whatever extra key a caller smuggles in, the column stays NULL.
+    const top = chat.createThread('top', { spawnedByToolUseId: 'tu' } as never);
+    expect(
+      (db.prepare(`SELECT spawned_by_tool_use_id AS v FROM chat_thread WHERE id = ?`).get(top.id) as { v: string | null }).v,
+    ).toBeNull();
+    expect(count()).toBe(2);
+  });
+
+  it('[ac:ac-rodzicem-podwatku-workflow-wiersza-z] a sub-thread whose parent does not exist is refused and leaves no row', () => {
+    expect(() =>
+      chat.createThread(null, { parentThreadId: 'missing', workflowStepPin: { runPath: 'r.json', node: 'builder', path: 'builder' } }),
+    ).toThrow(/no existing thread/);
+    expect(count()).toBe(0);
   });
 
   it('[entity:chat-thread] a banka under a workflow thread and a sub-thread under an agent thread are refused', () => {
     const agentParent = chat.createThread('caller');
     const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
-    expect(() => chat.createThread(null, { parentThreadId: wf.id, spawnedByToolUseId: 'tu' })).toThrow(/banka/);
+    expect(() => chat.createThread(null, { parentThreadId: wf.id, spawnedByToolUseId: 'tu' })).toThrow(/workflow_step_pin/);
     expect(() =>
       chat.createThread(null, { parentThreadId: agentParent.id, workflowStepPin: { runPath: 'r.json', node: 'builder', path: 'builder' } }),
     ).toThrow(/sub-thread/);

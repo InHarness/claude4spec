@@ -1530,8 +1530,14 @@ describe('GET /threads — list state of a row (M05 `cux4nyp4`)', () => {
   });
 
   it('markThreadRead refuses an unknown thread and a child thread with NOT_FOUND, writing no read row', () => {
-    const parent = chat.createThread('parent');
-    const banka = chat.createThread('banka', { parentThreadId: parent.id, spawnedByToolUseId: 'tu_1' });
+    const parent = chat.createThread('run', {
+      threadKind: 'workflow',
+      workflowRunPin: { runPath: 'runs/r1.json', workflow: 'plan-execution', input: null },
+    });
+    const sub = chat.createThread('builder', {
+      parentThreadId: parent.id,
+      workflowStepPin: { runPath: 'runs/r1.json', node: 'builder', path: 'builder' },
+    });
 
     const codeOf = (fn: () => unknown): string | undefined => {
       try {
@@ -1542,7 +1548,7 @@ describe('GET /threads — list state of a row (M05 `cux4nyp4`)', () => {
       return undefined;
     };
     expect(codeOf(() => chat.markThreadRead('ghost'))).toBe('NOT_FOUND');
-    expect(codeOf(() => chat.markThreadRead(banka.id))).toBe('NOT_FOUND');
+    expect(codeOf(() => chat.markThreadRead(sub.id))).toBe('NOT_FOUND');
     expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_thread_read`).get()).toEqual({ n: 0 });
   });
 

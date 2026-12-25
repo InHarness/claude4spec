@@ -36,6 +36,7 @@ vi.mock('@inharness-ai/agent-adapters', async (importOriginal) => {
   return {
     ...actual,
     createAdapter: () => ({
+      abort: () => {},
       execute: async function* execute(opts: Record<string, unknown>) {
         const onUserInput = opts.onUserInput as ((r: UserInputRequest) => Promise<UserInputResponse>) | undefined;
         if (hoisted.ask && onUserInput) {
@@ -245,6 +246,18 @@ describe('runAgentTurn — turn start and settle of a top-level thread', () => {
   });
 });
 
+/** M05 (`4paokjdg`): the only child thread — a workflow sub-thread under a workflow thread. */
+function workflowSubThread() {
+  const parent = chat.createThread('run', {
+    threadKind: 'workflow',
+    workflowRunPin: { runPath: `runs/${Math.random().toString(36).slice(2)}.json`, workflow: 'plan-execution', input: null },
+  });
+  return chat.createThread('builder', {
+    parentThreadId: parent.id,
+    workflowStepPin: { runPath: 'runs/r1.json', node: 'builder', path: 'builder' },
+  });
+}
+
 describe('ChatService — settle and turn announcements', () => {
   it('settleTurn of a top-level thread writes last_settled_at and announces turn-settled', () => {
     const t = chat.createThread('t');
@@ -256,12 +269,11 @@ describe('ChatService — settle and turn announcements', () => {
   });
 
   it('a child thread records and announces nothing on start or settle', () => {
-    const parent = chat.createThread('parent');
-    const banka = chat.createThread('banka', { parentThreadId: parent.id, spawnedByToolUseId: 'tu_1' });
+    const sub = workflowSubThread();
     changes = [];
-    chat.announceTurnStarted(banka.id);
-    chat.settleTurn(banka.id);
-    expect(settledAt(banka.id)).toBeNull();
+    chat.announceTurnStarted(sub.id);
+    chat.settleTurn(sub.id);
+    expect(settledAt(sub.id)).toBeNull();
     expect(changes).toEqual([]);
   });
 
@@ -311,12 +323,11 @@ describe('POST /api/chat/user-input — the answer resumes the turn', () => {
   });
 
   it('an answer in a child thread announces nothing', async () => {
-    const parent = chat.createThread('parent');
-    const banka = chat.createThread('banka', { parentThreadId: parent.id, spawnedByToolUseId: 'tu_1' });
-    const { app } = setup(banka.id);
+    const sub = workflowSubThread();
+    const { app } = setup(sub.id);
     changes = [];
 
-    const res = await request(app).post('/chat/user-input').send({ requestId: 'q-1', response: ANSWER, threadId: banka.id });
+    const res = await request(app).post('/chat/user-input').send({ requestId: 'q-1', response: ANSWER, threadId: sub.id });
 
     expect(res.status).toBe(200);
     expect(turnChanges()).toEqual([]);

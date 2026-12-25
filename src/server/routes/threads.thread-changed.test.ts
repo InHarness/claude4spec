@@ -111,16 +111,20 @@ describe('thread:changed — created / updated / deleted of top-level threads', 
   });
 
   it('a child thread never emits thread:changed — founded, written to, renamed or deleted', () => {
-    const parent = chat.createThread('parent');
+    const parent = chat.createThread('run', {
+      threadKind: 'workflow',
+      workflowRunPin: { runPath: 'runs/r1.json', workflow: 'plan-execution', input: {} },
+    });
     events = [];
-    const banka = chat.createThread('banka', { parentThreadId: parent.id, spawnedByToolUseId: 'tu_1' });
-    const continuation = chat.createContinuationThread(banka.id, { parentThreadId: parent.id, spawnedByToolUseId: 'tu_2' });
-    chat.addMessage(banka.id, 'user', 'hi');
-    chat.updateTitle(banka.id, 'renamed');
-    chat.updateThreadSettings(banka.id, { planMode: true });
-    chat.attachPlanToThread(banka.id, 'p.md');
-    chat.deleteThread(continuation.id);
-    chat.deleteThread(banka.id);
+    const sub = chat.createThread('builder', {
+      parentThreadId: parent.id,
+      workflowStepPin: { runPath: 'runs/r1.json', node: 'builder', path: 'builder' },
+    });
+    chat.addMessage(sub.id, 'user', 'hi');
+    chat.updateTitle(sub.id, 'renamed');
+    chat.updateThreadSettings(sub.id, { planMode: true });
+    chat.attachPlanToThread(sub.id, 'p.md');
+    chat.deleteThread(sub.id);
     expect(changes()).toEqual([]);
   });
 
