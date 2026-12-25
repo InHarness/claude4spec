@@ -3654,10 +3654,21 @@ describe('runAgentTurn — the profile gate covers the inline servers too', () =
 describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1.18)', () => {
   async function turnFor(
     contextType: string,
-    opts: { patchPath?: string | null; parentThreadId?: string | null; briefPath?: string | null; delegatedBy?: string | null } = {},
+    opts: {
+      patchPath?: string | null;
+      parentThreadId?: string | null;
+      briefPath?: string | null;
+      delegatedBy?: string | null;
+      /** The step pin of a workflow sub-thread (M05 `4paokjdg`), read by the turn from the chat service. */
+      workflowStepPin?: Record<string, unknown> | null;
+    } = {},
   ): Promise<{ mounted: string[]; servers: Record<string, unknown>; prompt: string }> {
     hoisted.events = [{ type: 'text_delta', text: 'ok' }, { type: 'result', sessionId: 's1' }];
     const { deps } = makeDeps(typeOf(contextType));
+    if (opts.workflowStepPin !== undefined) {
+      (deps.chatService as unknown as { getWorkflowStepPin: (id: string) => unknown }).getWorkflowStepPin = () =>
+        opts.workflowStepPin;
+    }
     (deps as unknown as { listWorkspaceProjects: () => unknown }).listWorkspaceProjects = () => ({ projects: [] });
     (deps as unknown as { specSkillTools: SpecSkillTools }).specSkillTools = new SpecSkillTools(
       { skillsRoot: () => undefined },
@@ -3702,16 +3713,16 @@ describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1
   });
 
   /**
-   * Rozjazd kodu ze specyfikacją (brief pkt 10; M44 `sf7rtxwi`, AC
-   * `ac-watek-context-type-chat-z-parent-thre`): a chat thread carrying ONLY
-   * `parent_thread_id` (no `delegated_by`, no `workflow_step_pin`) still mounts
-   * transagent-tools, because the code has no turn modifier for such a thread —
-   * `src/server/access/turn-modifiers.ts` l. 8–13 knows plan mode, consultation
-   * turn, workflow sub-thread (by `workflow_step_pin`) and delegated thread (by
-   * `delegated_by`) only. Skipped until the code follows the specification.
+   * M05 `4paokjdg`: a thread with `parent_thread_id` is a workflow sub-thread — it carries
+   * `workflow_step_pin` and its parent is a `workflow`-kind thread. A sub-thread of a node with
+   * `enableTransagent: false` loses `threads:dispatch` (M44 `sf7rtxwi`, M72 `0n2vkgtm`), so the
+   * child counterpart of the top-level chat thread has no transagent-tools.
    */
-  it.skip('[ac:ac-watek-context-type-chat-z-parent-thre] a context_type=\'chat\' thread with only parent_thread_id set has no transagent-tools mounted', async () => {
-    const child = await turnFor('chat', { parentThreadId: 'parent-1' });
+  it('[ac:ac-watek-context-type-chat-z-parent-thre] a context_type=\'chat\' workflow sub-thread of a node with enableTransagent: false has no transagent-tools mounted', async () => {
+    const child = await turnFor('chat', {
+      parentThreadId: 'workflow-thread-1',
+      workflowStepPin: { runPath: 'r.json', node: 'n', path: 'n', enableTransagent: false },
+    });
     expect(child.mounted).not.toContain('transagent-tools');
     expect(child.prompt).not.toMatch(/<mcp name="transagent-tools"/);
   });
@@ -3732,11 +3743,10 @@ describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1
     expect(top.mounted).toContain('transagent-tools');
   });
 
-  // Rozjazd kodu ze specyfikacją (brief pkt 10; M44 `sf7rtxwi`, AC `ac-runtransagent-wywolany-w-watku-dziecku`):
-  // a chat thread carrying only `parent_thread_id` still mounts transagent-tools — the code has no
-  // turn modifier for a thread with only `parent_thread_id` (src/server/access/turn-modifiers.ts l. 8–13).
-  it.skip('[ac:ac-runtransagent-wywolany-w-watku-dziecku] runTransagent in a chat thread with only parent_thread_id is impossible: transagent-tools is not mounted', async () => {
-    const child = await turnFor('chat', { parentThreadId: 'parent-1' });
+  // Depth of delegation is one (M44 `sf7rtxwi`, M05 `ihs99qec`): a delegated thread is top-level
+  // (`delegated_by` set, `parent_thread_id` NULL) and the delegated-thread modifier subtracts `threads:dispatch`.
+  it('[ac:ac-runtransagent-wywolany-w-watku-dziecku] runTransagent in a delegated chat thread is impossible: transagent-tools is not mounted', async () => {
+    const child = await turnFor('chat', { parentThreadId: null, delegatedBy: 'ws/proj/caller' });
     expect(child.mounted).not.toContain('transagent-tools');
     expect(child.prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\brunTransagent\b/);
     expect(JSON.stringify(hoisted.lastExecute?.allowedTools ?? [])).not.toContain('runTransagent');
@@ -3805,11 +3815,14 @@ describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1
     expect(patch.prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\blist_plans\b/);
   });
 
-  // Rozjazd kodu ze specyfikacją (brief pkt 10; M05 `iatop5pj`, M44 `sf7rtxwi`): a chat thread
-  // carrying only `parent_thread_id` still lists list_plans on transagent-tools — the code has no
-  // turn modifier for a thread with only `parent_thread_id` (src/server/access/turn-modifiers.ts l. 8–13).
-  it.skip('[section:iatop5pj] a chat thread with only parent_thread_id has no list_plans', async () => {
-    const child = await turnFor('chat', { parentThreadId: 'parent-1' });
+  // M05 `iatop5pj`, M44 `sf7rtxwi`: the companion list_plans follows `threads:dispatch` out through the
+  // workflow sub-thread modifier of a node with `enableTransagent: false` (M72 `0n2vkgtm`); the sub-thread
+  // carries `workflow_step_pin` and a `workflow`-kind parent (M05 `4paokjdg`).
+  it('[section:iatop5pj] a chat workflow sub-thread of a node with enableTransagent: false has no list_plans', async () => {
+    const child = await turnFor('chat', {
+      parentThreadId: 'workflow-thread-1',
+      workflowStepPin: { runPath: 'r.json', node: 'n', path: 'n', enableTransagent: false },
+    });
     expect(child.prompt).not.toMatch(/<mcp name="[^"]*">[^<]*\blist_plans\b/);
   });
 
@@ -6050,11 +6063,10 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(delegated.prompt).not.toMatch(/<mcp name="transagent-tools"/);
   });
 
-  // Rozjazd kodu ze specyfikacją (brief pkt 10; M44 `sf7rtxwi`, AC `ac-watek-dziecko-w-typie-ktorego-wiersz`):
-  // a chat thread carrying only `parent_thread_id` (no `delegated_by`, no `workflow_step_pin`) still mounts
-  // transagent-tools — the code has no turn modifier for such a thread (src/server/access/turn-modifiers.ts l. 8–13).
-  it.skip('[ac:ac-watek-dziecko-w-typie-ktorego-wiersz] a chat thread with only parent_thread_id has transagent-tools stripped', async () => {
-    const child = await turnFor('chat', { parentThreadId: 'parent-1' });
+  // M05 `4paokjdg`: a thread delegated by a workflow sub-thread has no parent — `delegated_by` points at the
+  // sub-thread and `parent_thread_id` is NULL; the delegated-thread modifier strips it (M44 `sf7rtxwi`).
+  it('[ac:ac-watek-dziecko-w-typie-ktorego-wiersz] a chat thread delegated by a workflow sub-thread has transagent-tools stripped', async () => {
+    const child = await turnFor('chat', { parentThreadId: null, delegatedBy: 'ws/proj/workflow-sub-thread-1' });
     expect(child.mounted).not.toContain('transagent-tools');
   });
 
@@ -6698,6 +6710,8 @@ describe('runAgentTurn — servers of a turn per row × project type', () => {
       planMode?: boolean;
       slug?: string;
       briefPath?: string | null;
+      /** The step pin of a workflow sub-thread (M05 `4paokjdg`), read by the turn from the chat service. */
+      workflowStepPin?: Record<string, unknown> | null;
     } = {},
   ): Promise<Map<string, string[]>> {
     const { createEntityToolsServer } = await import('../mcp/entity-tools.js');
@@ -6706,6 +6720,10 @@ describe('runAgentTurn — servers of a turn per row × project type', () => {
     const { createReleaseToolsServer } = await import('../mcp/release-tools/index.js');
     hoisted.events = [{ type: 'text_delta', text: 'ok' }, { type: 'result', sessionId: 's1' }];
     const { deps } = makeDeps(opts.slug ?? 'spec');
+    if (opts.workflowStepPin !== undefined) {
+      (deps.chatService as unknown as { getWorkflowStepPin: (id: string) => unknown }).getWorkflowStepPin = () =>
+        opts.workflowStepPin;
+    }
     (deps as unknown as { listWorkspaceProjects: () => unknown }).listWorkspaceProjects = () => ({ projects: [] });
     (deps as unknown as { specSkillTools: SpecSkillTools }).specSkillTools = new SpecSkillTools(
       { skillsRoot: () => undefined },
@@ -6831,11 +6849,13 @@ describe('runAgentTurn — servers of a turn per row × project type', () => {
     expect(inv.get('c4s-tools')).toContain('ask');
   });
 
-  // Rozjazd kodu ze specyfikacją (brief pkt 10; M44 `sf7rtxwi`, AC `ac-watek-dziecko-w-typie-ktorego-wiersz`):
-  // a chat thread carrying only `parent_thread_id` (no `delegated_by`, no `workflow_step_pin`) still mounts
-  // transagent-tools — the code has no turn modifier for such a thread (src/server/access/turn-modifiers.ts l. 8–13).
-  it.skip('[section:sf7rtxwi] [ac:ac-watek-dziecko-w-typie-ktorego-wiersz] a child thread of chat × spec has no transagent-tools with its companions', async () => {
-    const inv = await inventoryFor('chat', { parentThreadId: 'parent-1' });
+  // M44 `sf7rtxwi`, M72 `0n2vkgtm`: a workflow sub-thread (`workflow_step_pin`, `workflow`-kind parent —
+  // M05 `4paokjdg`) of a node with `enableTransagent: false` loses `threads:dispatch` and its companions.
+  it('[section:sf7rtxwi] [ac:ac-watek-dziecko-w-typie-ktorego-wiersz] a workflow sub-thread of chat × spec of a node with enableTransagent: false has no transagent-tools with its companions', async () => {
+    const inv = await inventoryFor('chat', {
+      parentThreadId: 'workflow-thread-1',
+      workflowStepPin: { runPath: 'r.json', node: 'n', path: 'n', enableTransagent: false },
+    });
     expectServers(inv, [], ['transagent-tools']);
   });
 
