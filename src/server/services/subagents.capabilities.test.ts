@@ -36,7 +36,7 @@ describe('M45 subagents in a `skill` project (2.1.77)', () => {
     // a per-type entity server (`<type>-tools`) of any type in the pool
     spec.host.listAvailable().some((m) => tool.startsWith(`mcp__${m.type}-tools__`));
 
-  it('[ac:ac-w-projekcie-typu-skill-allow-lista-de] in a `skill` project the `spec-explore` allow-list contains no tool of an entity server', () => {
+  it('[ac:ac-w-projekcie-typu-skill-allow-lista-de] [section:37ogwcgx] in a `skill` project the `spec-explore` allow-list contains no tool of an entity server', () => {
     const caps = capsOf('skill');
     expect(caps.has('entities')).toBe(false);
     for (const ct of skill.contextTypes as ChatContextType[]) {
