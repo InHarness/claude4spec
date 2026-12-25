@@ -9,6 +9,7 @@ import { threadsRouter } from './threads.js';
 import { DEFAULT_MODEL } from '../../core/agent/models.js';
 import type { AgentTurnDeps } from './agent-turn.js';
 import type { ChatThreadMeta } from '../../shared/entities.js';
+import { codeKindDeniedDirs } from '../../shared/root-kinds.js';
 
 /**
  * M05 item 33 requires BOTH turn-starting routes to carry their own coverage of the
@@ -529,10 +530,10 @@ describe('POST /api/chat and POST /api/threads/:id/ask — one session lock, one
     // Turn 1 ran with ['a','b'] / ['x','y'] (snapshot in the canonical form the writer
     // stores); Settings now lists the same entries reversed.
     writeConfig({ agent: { allowedPaths: ['b', 'a', 'b'], disallowedPaths: ['y', 'x'] } });
+    // The implicit deny-set is the fixed dir of every `code` kind with
+    // `agentDirectFs: nie` (M05 `nn4361ab`) — read from the enum, not hard-coded.
     const deny = [
-      ...['plans', 'briefs', 'patches', 'entities', 'releases', 'workflow-runs'].map((d) =>
-        path.join(dir, '.claude4spec', d),
-      ),
+      ...codeKindDeniedDirs().map((d) => path.join(dir, d)),
       path.join(dir, 'x'),
       path.join(dir, 'y'),
     ];
