@@ -7,10 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.1.200] - 2026-12-17
+## [2.2.34] - 2026-12-25
+
+Covers 2.1.200–2.2.34: the intermediate versions were never published to npm.
+
+### Breaking
+
+- **Plugins, not entity types, are switched on and off.** The config key `entities` (a whitelist of types) no longer has any effect; `disabledPlugins` (a list of plugin package names) replaces it. There is no automatic conversion: a project that limited its types has to disable plugins instead. `GET /api/_meta/entities` changed shape accordingly.
+- **Host API 2.5.0** (was 2.3.0). A plugin pinned to `~2.3.0` or to exactly `2.3.0` is skipped with `PLUGIN_HOST_API_MISMATCH`.
+- **Artifact reads return windows.** `get_brief`, `get_patch`, `get_plan` and `get_run_input` no longer return a top-level `content` (nor `body` in `get_brief`); the text is in `windows[].content`.
+- **`ask` is a question only.** The consulted project leaves nothing behind but the conversation: no plan, no brief, and no `Plan:` / `Brief:` lines in the answer.
+- Remote Runs need c4s 2.2.30 or newer: raise `c4sVersion` in `.c4s-runner/environment.json`.
+
+### Added
+
+- **Agent project type.** An Agent orchestrates the projects you connect to it: it reads them and dispatches turns and workflow runs there.
+- **Access between projects.** One `access` key in the project config says what a project may read, write or dispatch toward each other project. Refusals across projects share the code `ACCESS_DENIED`. The project config moves to schema version 6 on activation; `code.specProjects` and `skill.uses` become `access` entries, and `skill.contextTypes` is dropped.
+- **Reading long artifacts.** An agent can ask for an outline, several line ranges at once, or pattern hits. A `hash` guard (`CONTENT_CHANGED`) stops it from mixing two versions of a file.
+- **Quick brief implementation.** A new workflow template, `brief-implementation-quick`, works part by part. The thorough template now plans in two steps: waves first, then each wave. An empty Workflow project starts with a template picker.
+- **Browser notifications** when a conversation needs you, with a switch in Settings → Appearance.
+- **Remote Run stages.** The Remote Run page shows the stage tree of the workflow. `c4s run-workflow --wait` accepts `--progress-file <file>`.
+- A screen for a single workflow run, opened from the Workflow runs tab.
+- An agent can create a release when you explicitly agree to it in the conversation.
+- Settings has separate Plugins and Sidebar menu cards.
+- Plugin authors: named validators `kebab-slug` and `pascal-case`, and warnings about missing or suspicious tool declarations.
+
+### Changed
+
+- **Phones and tablets.** Focusing a field no longer zooms the page, the on-screen keyboard no longer covers the field you type in, and on a narrow window the chat takes the full width and has a close button.
+- **Composer drafts** survive a refresh, a tab switch and a failed send.
+- The chat thread list is grouped by artifact and no longer shows workflow threads.
+- The system prompt opens with `<project>`, which carries the agent's role, followed by the new `<project_roots>` block. `<claude4spec_identity>` and `<project_type>` are gone.
+- A project has only the system folders its type uses. Existing folders of other kinds stay on disk but are no longer indexed or committed.
+- Read-only subagents decide which tools they may use from the tool's declared class, not from its name.
+- Registering a project inside, or around, other projects names every conflicting project.
+- The search time budget counts only the time spent on pattern matching, and `search_code` limits the pattern length.
 
 ### Fixed
-- Agents on claude-code can ask you a question (`AskUserQuestion`) under soft path-scope too, and a question left unanswered no longer ends the turn after 10 minutes. This comes from `@inharness-ai/agent-adapters` 0.20.1, which the app now depends on (was 0.20.0).
+
+- Agents on claude-code can ask you a question (`AskUserQuestion`) under soft path-scope too, and a question left unanswered no longer ends the turn after 10 minutes (`@inharness-ai/agent-adapters` 0.20.1).
+- Fenced code blocks without a language render as blocks in chat.
+
+[2.2.34]: https://github.com/InHarness/claude4spec/compare/v2.1.199...v2.2.34
 
 ## [2.1.199] - 2026-12-16
 
