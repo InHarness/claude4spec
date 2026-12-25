@@ -1116,11 +1116,6 @@ export interface ChatThread {
    * thread listing and counter. The client leads the way back to the parent from it.
    */
   parentThreadId: string | null;
-  /** 0.1.69 Transagents: the parent's tool_use id that spawned this child (F5
-   *  reconstruction key together with parent_thread_id). NULL for top-level.
-   *  0.2.111: 1:1 with a `runTransagent` call, a continuation included — the
-   *  dispatcher founds exactly one row per call (no unique index enforces it). */
-  spawnedByToolUseId: string | null;
   /**
    * M05 (`ihs99qec`, `oxnbtn9p`): the delegation marker from
    * `chat_thread.delegated_by` — `<workspace>/<project>/<threadId>` of the
@@ -1153,9 +1148,8 @@ export interface ChatThread {
  * Deviation from the spec, recorded as a patch: the row still extends the whole
  * {@link ChatThread}, so it also carries `contextType`, `hasSystemPrompt` (read
  * by the list consumers — the overlay header, the system-prompt viewer, the
- * artifact threads panel), and `currentTodoItems`, `contextSize`,
- * `spawnedByToolUseId`, which the shared `hydrateThread()` builds for both
- * projections.
+ * artifact threads panel), and `currentTodoItems`, `contextSize`, which the
+ * shared `hydrateThread()` builds for both projections.
  */
 export interface ChatThreadMeta extends ChatThread {
   /**
@@ -1217,15 +1211,13 @@ export interface ChatThreadDetail extends ChatThread {
   /** Empty array when the thread never backgrounded a task. Sorted `created_at ASC`. */
   backgroundTasks: ChatBackgroundTask[];
   queuedMessages: QueuedMessage[];
-  /**
-   * 0.2.87 (M46): the transagent children ("bańki") this thread spawned, resolved from
-   * `parent_thread_id` + `spawned_by_tool_use_id` — the F5 reconstruction key. Carried
-   * here so a reload rebuilds every child panel, a failed child included, without
-   * parsing the `runTransagent` tool_result. Sorted `created_at ASC`.
-   */
-  childThreads: TransagentChildRef[];
 }
 
+/**
+ * A child banka of a thread as `ChatService.listChildThreads()` returns it.
+ * Server-internal: no projection carries it (dto `chat-thread` has no
+ * `childThreads`).
+ */
 export interface TransagentChildRef {
   id: string;
   spawnedByToolUseId: string;

@@ -88,7 +88,6 @@ function detail(over: Partial<ChatThreadDetail> = {}): ChatThreadDetail {
     briefPath: null,
     patchPath: null,
     parentThreadId: null,
-    spawnedByToolUseId: null,
     delegatedBy: null,
     createdAt: '2026-10-27T10:00:00.000Z',
     updatedAt: '2026-10-27T10:00:00.000Z',
@@ -96,7 +95,6 @@ function detail(over: Partial<ChatThreadDetail> = {}): ChatThreadDetail {
     subagentTasks: [],
     backgroundTasks: [],
     queuedMessages: [],
-    childThreads: [],
     ...over,
   };
 }

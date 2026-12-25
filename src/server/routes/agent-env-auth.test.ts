@@ -65,7 +65,6 @@ const thread: ChatThreadMeta = {
   briefPath: null,
   patchPath: null,
   parentThreadId: null,
-  spawnedByToolUseId: null,
   createdAt: new Date(0).toISOString(),
   updatedAt: new Date(0).toISOString(),
   awaitingInput: false,

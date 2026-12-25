@@ -149,8 +149,6 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
         backgroundTasks: result.backgroundTasks,
         // M05: pending queue (position ASC) — restores chips after F5/restart.
         queuedMessages: chat.listQueued(req.params.id),
-        // 0.2.87 (M46): F5 reconstruction of transagent panels from the column pair.
-        childThreads: chat.listChildThreads(req.params.id),
       };
       res.json({ data });
     } catch (err) {

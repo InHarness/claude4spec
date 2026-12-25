@@ -62,7 +62,6 @@ function makeThread(overrides: Partial<ChatThreadMeta> = {}): ChatThreadMeta {
     briefPath: null,
     patchPath: null,
     parentThreadId: null,
-    spawnedByToolUseId: null,
     createdAt: new Date(0).toISOString(),
     updatedAt: new Date(0).toISOString(),
     awaitingInput: false,
@@ -810,15 +809,6 @@ describe('unknown context_type is an application error (0.2.87)', () => {
     expect(res.status).toBe(503);
     expect(res.body.error.code).toBe('AGENT_UNAVAILABLE');
     expect(runAgentTurnMock).not.toHaveBeenCalled();
-  });
-
-  it('GET /:id returns childThreads resolved from the column pair', async () => {
-    const parent = chat.createThread('parent');
-    const child = chat.createThread('child', { parentThreadId: parent.id, spawnedByToolUseId: 'tu_1' });
-
-    const res = await request(app()).get(`/threads/${parent.id}`);
-
-    expect(res.body.data.childThreads).toEqual([{ id: child.id, spawnedByToolUseId: 'tu_1', contextType: 'chat' }]);
   });
 });
 

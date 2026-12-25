@@ -27,7 +27,6 @@ function row(id: string, listedAt: string, over: Partial<ChatThreadMeta> = {}): 
     briefPath: null,
     patchPath: null,
     parentThreadId: null,
-    spawnedByToolUseId: null,
     delegatedBy: null,
     createdAt: '2026-12-01T10:00:00.000Z',
     updatedAt: listedAt,

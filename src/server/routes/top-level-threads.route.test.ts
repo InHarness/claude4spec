@@ -13,10 +13,12 @@ import { runMigrations } from '../db/migrate.js';
 /**
  * M05 (`vxt6l2bs`) over REST — `GET /api/threads` (operation `list_threads`)
  * takes only top-level `agent` threads (no workflow thread, no child), and
- * `GET /api/plans/:planId/last-thread` takes only top-level threads; `DELETE /api/threads/:id` cascades to the children of both kinds.
+ * `GET /api/plans/:planId/last-thread` takes only top-level threads; `DELETE /api/threads/:id`
+ * of a workflow thread cascades to its sub-threads.
  */
 const RUN_PIN = { runPath: 'runs/r1.json', workflow: 'plan-execution', input: { plan: 'p.md' } };
 const STEP_PIN = { runPath: RUN_PIN.runPath, node: 'builder', path: 'builder' };
+const REVIEW_PIN = { runPath: RUN_PIN.runPath, node: 'reviewer', path: 'reviewer' };
 
 describe('thread lists and cascade over REST (M05)', () => {
   let db: Database.Database;
@@ -24,7 +26,7 @@ describe('thread lists and cascade over REST (M05)', () => {
   let app: express.Express;
   let agent: string;
   let wf: string;
-  let banka: string;
+  let reviewer: string;
   let sub: string;
 
   const exists = (id: string) => !!db.prepare('SELECT 1 FROM chat_thread WHERE id = ?').get(id);
@@ -52,8 +54,8 @@ describe('thread lists and cascade over REST (M05)', () => {
       .use(errorHandler);
     agent = chat.createThread('conversation').id;
     wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN }).id;
-    banka = chat.createThread('banka', { parentThreadId: agent, spawnedByToolUseId: 'tu_1', planPath: 'p.md' }).id;
     sub = chat.createThread('builder', { contextType: 'chat', parentThreadId: wf, workflowStepPin: STEP_PIN, planPath: 'p.md' }).id;
+    reviewer = chat.createThread('reviewer', { contextType: 'chat', parentThreadId: wf, workflowStepPin: REVIEW_PIN, planPath: 'p.md' }).id;
   });
   afterEach(() => db.close());
 
@@ -67,14 +69,14 @@ describe('thread lists and cascade over REST (M05)', () => {
     for (const r of rows) expect(r).toMatchObject({ kind: 'agent', parentThreadId: null });
   });
 
-  it('[ac:ac-podwatek-workflow-nie-pojawia-sie-w-g] GET /api/threads carries neither a workflow sub-thread nor a banka', async () => {
+  it('[ac:ac-podwatek-workflow-nie-pojawia-sie-w-g] GET /api/threads carries no workflow sub-thread', async () => {
     const res = await request(app).get('/api/threads?limit=100');
     const listed = (res.body.data as Array<{ id: string }>).map((r) => r.id);
     expect(listed).not.toContain(sub);
-    expect(listed).not.toContain(banka);
+    expect(listed).not.toContain(reviewer);
   });
 
-  it('[entity:get-api-plans-planid-last-thread] GET /api/plans/:planId/last-thread skips children of both kinds that carry the plan', async () => {
+  it('[entity:get-api-plans-planid-last-thread] GET /api/plans/:planId/last-thread skips the workflow sub-threads that carry the plan', async () => {
     const none = await request(app).get('/api/plans/p.md/last-thread');
     expect(none.status).toBe(200);
     expect(none.body.data).toEqual({ threadId: null });
@@ -96,17 +98,17 @@ describe('thread lists and cascade over REST (M05)', () => {
     expect(res.body.data).toEqual({ deleted: true });
     expect(exists(wf)).toBe(false);
     expect(exists(sub)).toBe(false);
+    expect(exists(reviewer)).toBe(false);
     expect(exists(agent)).toBe(true);
-    expect(exists(banka)).toBe(true);
   });
 
-  it('[entity:delete-api-threads-id] DELETE /api/threads/:id of an agent thread sweeps its bankas', async () => {
+  it('[entity:delete-api-threads-id] DELETE /api/threads/:id of an agent thread leaves the workflow thread and its sub-threads', async () => {
     const res = await request(app).delete(`/api/threads/${agent}`);
     expect(res.status).toBe(200);
     expect(exists(agent)).toBe(false);
-    expect(exists(banka)).toBe(false);
     expect(exists(wf)).toBe(true);
     expect(exists(sub)).toBe(true);
+    expect(exists(reviewer)).toBe(true);
     expect((await request(app).delete(`/api/threads/${agent}`)).status).toBe(404);
   });
 });

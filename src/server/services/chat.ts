@@ -832,8 +832,9 @@ export class ChatService {
   }
 
   /**
-   * 0.2.87 (M46): every child banka of a thread, for the detail projection's
-   * `childThreads`. M05 (`2wvhusb1`): a child row carries exactly one marker
+   * 0.2.87 (M46): every child banka of a thread. No projection carries it any
+   * longer (dto `chat-thread` has no `childThreads`); it stays only until the
+   * banka marker leaves the schema. M05 (`2wvhusb1`): a child row carries exactly one marker
    * (see {@link assertThreadKindInvariants}), so `spawned_by_tool_use_id IS NOT
    * NULL` is what tells a banka from a workflow sub-thread (`workflow_step_pin`)
    * — the sub-threads of a workflow thread are not listed here.
@@ -1854,7 +1855,6 @@ export class ChatService {
       briefPath: row.brief_path,
       patchPath: row.patch_path,
       parentThreadId: row.parent_thread_id ?? null,
-      spawnedByToolUseId: row.spawned_by_tool_use_id ?? null,
       delegatedBy: workflow ? null : (row.delegated_by ?? null),
       createdAt: row.created_at,
       updatedAt: row.updated_at,

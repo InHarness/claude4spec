@@ -245,7 +245,6 @@ function thread(over: Partial<ChatThreadMeta> = {}): ChatThreadMeta {
     briefPath: null,
     patchPath: null,
     parentThreadId: null,
-    spawnedByToolUseId: null,
     delegatedBy: null,
     createdAt: '2026-10-27T10:00:00.000Z',
     updatedAt: '2026-10-27T10:00:00.000Z',
@@ -2022,7 +2021,6 @@ describe('ChatOverlay — a child thread opened as a conversation', () => {
       id: 'c1',
       title: 'Builder sub-thread',
       parentThreadId: 't1',
-      spawnedByToolUseId: 'toolu_1',
       ...over,
     });
   /** A child is never on the list: the overlay resolves it from the thread detail. */

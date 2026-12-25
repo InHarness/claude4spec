@@ -9,6 +9,9 @@ import { runMigrations } from '../db/migrate.js';
 import { ChatService } from '../services/chat.js';
 import type { ThreadChange } from '../../shared/types.js';
 
+const RUN_PIN = { runPath: 'runs/r1.json', workflow: 'plan-execution', input: { plan: 'p.md' } };
+const STEP_PIN = { runPath: RUN_PIN.runPath, node: 'builder', path: 'builder' };
+
 /**
  * M05 (`7jn1p21d`, `h0bp59vl`, `o4xar7b1`) — `POST /api/threads/:id/read`:
  * upserts the thread's read state, answers `{ data: ThreadReadState }`, leaves
@@ -66,16 +69,30 @@ describe('POST /api/threads/:id/read', () => {
   });
 
   it('[entity:post-api-threads-id-read] answers 404 NOT_FOUND for an unknown id and for a child thread, writing nothing and announcing nothing', async () => {
-    const parent = chat.createThread('parent');
-    const banka = chat.createThread('banka', { parentThreadId: parent.id, spawnedByToolUseId: 'tu_1' });
+    const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
+    const sub = chat.createThread('builder', { contextType: 'chat', parentThreadId: wf.id, workflowStepPin: STEP_PIN });
     announced = [];
-    for (const id of ['ghost', banka.id]) {
+    for (const id of ['ghost', sub.id]) {
       const res = await request(app).post(`/api/threads/${id}/read`);
       expect(res.status).toBe(404);
       expect(res.body.error.code).toBe('NOT_FOUND');
     }
     expect(db.prepare('SELECT COUNT(*) AS n FROM chat_thread_read').get()).toEqual({ n: 0 });
     expect(announced).toEqual([]);
+  });
+
+  it('[entity:chat-thread] [entity:get-api-threads-id] GET /api/threads/:id carries neither childThreads nor spawnedByToolUseId', async () => {
+    const wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN });
+    const sub = chat.createThread('builder', { contextType: 'chat', parentThreadId: wf.id, workflowStepPin: STEP_PIN });
+    const t = chat.createThread('conversation');
+    for (const id of [wf.id, sub.id, t.id]) {
+      const res = await request(app).get(`/api/threads/${id}`);
+      expect(res.status).toBe(200);
+      expect(res.body.data).not.toHaveProperty('childThreads');
+      expect(res.body.data).not.toHaveProperty('spawnedByToolUseId');
+    }
+    const child = await request(app).get(`/api/threads/${sub.id}`);
+    expect(child.body.data.parentThreadId).toBe(wf.id);
   });
 
   it('[ac:ac-post-api-threads-id-read-nie-zmienia] does not change the thread updatedAt in the GET /api/threads row', async () => {
