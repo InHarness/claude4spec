@@ -125,7 +125,9 @@ describe('M05 — the turn authenticates from the server process env when no key
       else process.env[k] = savedEnv[k];
     }
     await new Promise<void>((resolve) => fakeApi.close(() => resolve()));
-    fs.rmSync(dir, { recursive: true, force: true });
+    // The CLI child may still be flushing files into claude-config when the turn
+    // settles; retry the sweep instead of failing on ENOTEMPTY.
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   const app = (savedKey: string | null) => {

@@ -2614,7 +2614,8 @@ describe('delegated thread — header, list row and the ?thread= link', () => {
     render();
     const label = host.querySelector('[data-thread-title] [data-delegated-by="ws/proj/caller-1"]');
     expect(label?.textContent).toContain('Delegated from:');
-    await click(label!.querySelector('button'));
+    // The caller is a link (`<a href="/p/<P>/?thread=<W>">`) that enters the thread by the rule „Wejście do wątku”.
+    await click(label!.querySelector('a'));
     expect(useChatStore.getState().chatThreadId).toBe('caller-1');
   });
 

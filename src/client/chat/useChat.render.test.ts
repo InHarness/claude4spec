@@ -152,6 +152,13 @@ describe('the shell over the turn hook', () => {
     } as ChatThreadMeta;
     routes['/api/threads?limit=20&offset=0'] = () => json({ data: [thread] });
     await mount(baseOpts({ serverUrl: '' }));
+    // The list is a TanStack infinite query next to the turn hook: on a cold first
+    // mount its first page may land a few macrotasks after `mount()`'s flush.
+    for (let i = 0; i < 100 && list.threads.length === 0; i++) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+    }
     expect(Array.isArray(hook.messages)).toBe(true);
     expect(typeof hook.sendMessage).toBe('function');
     expect(typeof hook.abort).toBe('function');
