@@ -191,7 +191,8 @@ import type { RunnerHostStatus } from '../../shared/runner-hosts.js';
 import { buildC4sToolsServer } from '../mcp/c4s-tools.js';
 import { createMcpServer, mcpTool } from '../plugin-runtime/index.js';
 import { z } from 'zod';
-import { CONTEXT_TYPE_REGISTRY } from '../services/chat-context.js';
+import { CONTEXT_TYPE_REGISTRY, contextTypesFor } from '../services/chat-context.js';
+import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import { CONTEXT_TYPE_ROWS, consultationContextType, rowSelfPasses, validateContextTypeRegistry } from '../services/context-types/registry.js';
 import { turnToolCell } from '../operations/profile-gate.js';
 import { ChatService } from '../services/chat.js';
@@ -252,7 +253,15 @@ function declaredTools(server: string, names: string[]) {
   }).tools;
 }
 
-function makeDeps() {
+/**
+ * M01 `v878dqht`, `qp426hfl`: a project without a type is a Specification, so the
+ * rig's default slug is `spec`. The deps carry what `project-context.ts` hands a
+ * project of that type: the slug, the Capability Model read from the type
+ * registry (M01 `u6mmds6k`) and the project's context-type registry
+ * (M44 `tug9fzdn`: `contextTypesFor(capabilities)`).
+ */
+function makeDeps(slug = 'spec') {
+  const capabilities = hostProjectTypeRegistry().typeOfCopy(slug)!.capabilities;
   const messages: Recorded[] = [];
   // 0.2.8 (C15): the turn-1 resume snapshot, captured instead of persisted.
   const snapshots: Array<Record<string, unknown>> = [];
@@ -315,6 +324,9 @@ function makeDeps() {
     popAllQueued: () => [],
     // 2.1.88: the thread's origin — a consultation thread makes every turn a peer turn.
     isConsultationThread: (_id: string) => false,
+    // The turn announces its start and settles its thread through the chat service.
+    announceTurnStarted: vi.fn(),
+    settleTurn: vi.fn(),
   };
 
   const deps = {
@@ -351,6 +363,9 @@ function makeDeps() {
     ],
     mode: 'dev',
     db: { handle: {} },
+    projectType: slug,
+    capabilities,
+    contextTypes: contextTypesFor(capabilities),
   } as unknown as AgentTurnDeps;
 
   return { deps, messages, snapshots, storedSnapshot };
