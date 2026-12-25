@@ -18,7 +18,6 @@ import type {
   ThreadReadState,
   SubagentTaskStatus,
   TodoItem,
-  TransagentChildRef,
   UsageStats,
 } from '../../shared/entities.js';
 import { DomainError } from './tags.js';
@@ -58,7 +57,6 @@ interface ChatThreadRow {
   brief_path: string | null;
   patch_path: string | null;
   parent_thread_id: string | null;
-  spawned_by_tool_use_id: string | null;
   /** M05 (`oxnbtn9p`): the delegation marker, `<workspace>/<project>/<threadId>`; no FK. */
   delegated_by: string | null;
   created_at: string;
@@ -202,7 +200,7 @@ const THREAD_META_COLUMNS = `t.id, t.title, t.last_session_id,
         t.initial_architecture_config_json, t.current_todo_items, t.plan_mode,
         t.last_usage_json, t.last_context_size, t.plan_path,
         t.context_type, t.thread_kind, t.brief_path, t.patch_path, t.parent_thread_id,
-        t.spawned_by_tool_use_id, t.delegated_by, t.created_at, t.updated_at,
+        t.delegated_by, t.created_at, t.updated_at,
         (t.initial_system_prompt IS NOT NULL) AS has_system_prompt`;
 
 export class ChatService {
@@ -755,30 +753,6 @@ export class ChatService {
       .prepare(`SELECT plan_path FROM chat_thread WHERE id = ?`)
       .get(threadId) as { plan_path: string | null } | undefined;
     return row?.plan_path ?? null;
-  }
-
-  /**
-   * 0.2.87 (M46): every child banka of a thread. No projection carries it any
-   * longer (dto `chat-thread` has no `childThreads`); it stays only until the
-   * banka marker leaves the schema. M05 (`2wvhusb1`): a child row carries exactly one marker
-   * (see {@link assertThreadKindInvariants}), so `spawned_by_tool_use_id IS NOT
-   * NULL` is what tells a banka from a workflow sub-thread (`workflow_step_pin`)
-   * — the sub-threads of a workflow thread are not listed here.
-   */
-  listChildThreads(parentThreadId: string): TransagentChildRef[] {
-    const rows = this.db
-      .prepare(
-        `SELECT id, spawned_by_tool_use_id, context_type
-           FROM chat_thread
-          WHERE parent_thread_id = ? AND spawned_by_tool_use_id IS NOT NULL
-          ORDER BY created_at ASC`,
-      )
-      .all(parentThreadId) as Array<{ id: string; spawned_by_tool_use_id: string; context_type: string }>;
-    return rows.map((r) => ({
-      id: r.id,
-      spawnedByToolUseId: r.spawned_by_tool_use_id,
-      contextType: hydrateContextType(r.context_type),
-    }));
   }
 
   /**

@@ -1110,10 +1110,12 @@ export interface ChatThread {
    */
   patchPath: string | null;
   /**
-   * 0.1.69 Transagents: parent thread id. NULL = top-level thread (appears in
-   * navigation / counters); NOT NULL = a child thread — a banka spawned via
-   * runTransagent or (M05) a workflow sub-thread — hidden, filtered out of every
-   * thread listing and counter. The client leads the way back to the parent from it.
+   * M05 (`4paokjdg`, `6sj17ahs`): `chat_thread.parent_thread_id` — the parent
+   * thread id, or `null` for a top-level thread. Set only in a workflow
+   * sub-thread, the only kind of child thread (its parent is a `workflow`
+   * thread); hidden, filtered out of every thread listing and counter. A
+   * delegated thread has `null` here; its delegator rides `delegatedBy`. The
+   * client leads the way back to the parent from it.
    */
   parentThreadId: string | null;
   /**
@@ -1211,17 +1213,6 @@ export interface ChatThreadDetail extends ChatThread {
   /** Empty array when the thread never backgrounded a task. Sorted `created_at ASC`. */
   backgroundTasks: ChatBackgroundTask[];
   queuedMessages: QueuedMessage[];
-}
-
-/**
- * A child banka of a thread as `ChatService.listChildThreads()` returns it.
- * Server-internal: no projection carries it (dto `chat-thread` has no
- * `childThreads`).
- */
-export interface TransagentChildRef {
-  id: string;
-  spawnedByToolUseId: string;
-  contextType: ChatContextType;
 }
 
 export type ChatMessageStatus = 'streaming' | 'complete';
