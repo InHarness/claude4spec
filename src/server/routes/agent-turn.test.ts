@@ -102,7 +102,28 @@ const hoisted = vi.hoisted(() => ({
    * the only window onto what it handed over (`callerPlanMode`).
    */
   dispatcherOpts: [] as Array<Record<string, unknown>>,
+  /**
+   * 2.2.33 (M05 `iatop5pj`): the `transagent-tools` servers the turn built, in order —
+   * the only window onto the parameters its `runTransagent` declares (`project`).
+   */
+  transagentServers: [] as Array<{ tools: ReadonlyArray<{ name: string; inputSchema: unknown }> }>,
 }));
+
+/**
+ * The real `transagent-tools` factory, wrapped only to record the server it built;
+ * the server itself is the original's.
+ */
+vi.mock('../mcp/transagent-tools.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../mcp/transagent-tools.js')>();
+  return {
+    ...actual,
+    buildTransagentToolsServer: (...args: Parameters<typeof actual.buildTransagentToolsServer>) => {
+      const server = actual.buildTransagentToolsServer(...args);
+      hoisted.transagentServers.push(server);
+      return server;
+    },
+  };
+});
 
 /**
  * The real dispatcher, subclassed only to record its opts; its behaviour is the
@@ -6762,7 +6783,17 @@ describe('runAgentTurn — servers of a turn per row × project type', () => {
     for (const s of absent) expect(servers, s).not.toContain(s);
   };
 
-  it('[section:iatop5pj] [ac:ac-watek-context-type-chat-ma-zamontowan] chat × spec: ask, runTransagent with list_plans and list_patches, entity/reference/release/spec-skill tools; no brief, dispatch, patch, code or implementation tools', async () => {
+  /** The parameters `runTransagent` declares on the `transagent-tools` server the last turn built. */
+  const runTransagentParams = (): string[] | undefined => {
+    const declared = hoisted.transagentServers.at(-1)?.tools.find((t) => t.name === 'runTransagent');
+    if (!declared) return undefined;
+    const schema = declared.inputSchema as unknown;
+    const shape = schema instanceof z.ZodObject ? schema.shape : ((schema as { shape?: object }).shape ?? (schema as object));
+    return Object.keys(shape).sort();
+  };
+
+  it('[section:iatop5pj] [ac:ac-watek-context-type-chat-ma-zamontowan] [ac:ac-w-turze-chat-projektu-typu-spec-dekla] chat × spec: ask, runTransagent without `project` with list_plans and list_patches, entity/reference/release/spec-skill tools; no brief, dispatch, patch, code or implementation tools', async () => {
+    hoisted.transagentServers.length = 0;
     const inv = await inventoryFor('chat');
     expectServers(
       inv,
@@ -6772,6 +6803,9 @@ describe('runAgentTurn — servers of a turn per row × project type', () => {
     expect(inv.get('c4s-tools')).toContain('ask');
     expect(inv.get('transagent-tools')).toEqual(expect.arrayContaining(['runTransagent', 'list_plans', 'list_patches']));
     expect(inv.get('transagent-tools')).not.toContain('list_briefs');
+    const params = runTransagentParams();
+    expect(params).toBeDefined();
+    expect(params).not.toContain('project');
   });
 
   it('[section:sf7rtxwi] chat × spec in plan mode: ask, transagent-tools and read servers stay; spec-skill-tools goes', async () => {
@@ -6805,12 +6839,14 @@ describe('runAgentTurn — servers of a turn per row × project type', () => {
     expectServers(inv, [], ['transagent-tools']);
   });
 
-  it('[section:iatop5pj] [ac:ac-w-turze-chat-projektu-typu-agent-z-pu] chat × agent: ask, runTransagent with list_plans, dispatch-tools; no list_patches, no brief-tools', async () => {
+  it('[section:iatop5pj] [ac:ac-w-turze-chat-projektu-typu-agent-z-pu] chat × agent: ask, runTransagent with `project` and list_plans, dispatch-tools; no list_patches, no brief-tools', async () => {
+    hoisted.transagentServers.length = 0;
     const inv = await inventoryFor('chat', { slug: 'agent' });
     expectServers(inv, ['c4s-tools', 'transagent-tools', 'dispatch-tools'], ['brief-tools']);
     expect(inv.get('c4s-tools')).toContain('ask');
     expect(inv.get('transagent-tools')).toEqual(expect.arrayContaining(['runTransagent', 'list_plans']));
     expect(inv.get('transagent-tools')).not.toContain('list_patches');
+    expect(runTransagentParams()).toContain('project');
     expect(inv.get('dispatch-tools')).toEqual(expect.arrayContaining(['run_workflow', 'stop_workflow', 'get_run_overview']));
   });
 
