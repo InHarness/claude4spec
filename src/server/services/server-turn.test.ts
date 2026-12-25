@@ -34,7 +34,9 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
       cwd: dir,
       roots: [],
       capabilities: new Set(['sources', 'commands', 'briefs']),
-      contextTypes: ['code_reader', 'brief_implementation'],
+      // `code_reader` opens no plain thread (`Wejście: konsultacja`, M62 `m62ctxreg`); a thread
+      // founded without a step pin takes `codebase_chat` (`Wejście: domyślny`, M74 `t6h0l0p3`).
+      contextTypes: ['code_reader', 'brief_implementation', 'codebase_chat'],
     }) as unknown as AgentTurnDeps;
 
   const ok: ServerTurnRunner = async (_deps, input) => {
@@ -94,10 +96,10 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     await expect(openThreadAndRunTurn(withBriefs, { thread: { contextType: 'patch' }, prompt: 'x' }, ok)).rejects.toMatchObject({
       code: 'VALIDATION',
     });
-    // The store's invariant: `brief_implementation` without a step pin.
+    // `brief_implementation` exists only as a workflow sub-thread (M65 `pj3hrslu`): without a step pin it is refused.
     await expect(
       openThreadAndRunTurn(deps(), { thread: { contextType: 'brief_implementation' }, prompt: 'x' }, ok),
-    ).rejects.toThrow(/workflow_step_pin/);
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
     await expect(openThreadAndRunTurn(deps(), { thread: { threadId: 'nope' }, prompt: 'x' }, ok)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect((db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n).toBe(0);
     expect(calls).toHaveLength(0);
@@ -124,12 +126,12 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     await openThreadAndRunTurn(deps(), { thread: { threadId: first.threadId }, prompt: 'nudge' }, ok);
     expect(chat.getWorkflowStepPin(first.threadId)).toEqual(stepPin);
     // A thread founded without a step pin has none.
-    const plain = await openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader' }, prompt: 'go' }, ok);
+    const plain = await openThreadAndRunTurn(deps(), { thread: { contextType: 'codebase_chat' }, prompt: 'go' }, ok);
     expect(chat.getWorkflowStepPin(plain.threadId)).toBeNull();
   });
 
   it('[ac:ac-watek-roli-nie-uruchamia-zadan-w-tle] [section:nue74ncb] background tasks: off on request, always off in a workflow sub-thread, untouched otherwise', async () => {
-    await openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader' }, prompt: 'go', disableBackgroundTasks: true }, ok);
+    await openThreadAndRunTurn(deps(), { thread: { contextType: 'codebase_chat' }, prompt: 'go', disableBackgroundTasks: true }, ok);
     expect(calls[0]!.disableBackgroundTasks).toBe(true);
     const step = await openThreadAndRunTurn(
       deps(),
@@ -139,7 +141,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     expect(calls[1]!.disableBackgroundTasks).toBe(true);
     await openThreadAndRunTurn(deps(), { thread: { threadId: step.threadId }, prompt: 'nudge', disableBackgroundTasks: false }, ok);
     expect(calls[2]!.disableBackgroundTasks).toBe(true);
-    await openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader' }, prompt: 'go' }, ok);
+    await openThreadAndRunTurn(deps(), { thread: { contextType: 'codebase_chat' }, prompt: 'go' }, ok);
     expect(calls[3]!.disableBackgroundTasks).toBeUndefined();
   });
 
@@ -303,7 +305,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
 
   it('[section:nue74ncb] [ac:ac-rodzicem-podwatku-workflow-wiersza-z] a parent that is not a workflow thread, a missing parent or a parent without a step pin is refused and founds no row', async () => {
     const parent = createWorkflowThread(chat, { workflowRunPin: runPin });
-    const agent = await openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader' }, prompt: 'go' }, ok);
+    const agent = await openThreadAndRunTurn(deps(), { thread: { contextType: 'codebase_chat' }, prompt: 'go' }, ok);
     const before = count();
     const stepPin = { runPath: runPin.runPath, node: 'builder', path: 'builder' };
     await expect(
@@ -452,13 +454,16 @@ describe('openThreadAndRunTurn with endTurnOnQuestion (M66 4wjznbrz)', () => {
       cwd: dir,
       roots: [],
       capabilities: new Set(['sources', 'commands', 'briefs']),
-      contextTypes: ['code_reader'],
+      contextTypes: ['codebase_chat'],
     }) as unknown as AgentTurnDeps;
 
   /** A turn that asks once; an abort of its adapter ends it with `ABORTED`. */
   const asking: ServerTurnRunner = async (_deps, input) => {
     let aborted = false;
     activeAdapters.set(input.thread.id, {
+      // The live-join buffer every registered turn has; the headless decline marks its question resolved there.
+      replay: { events: [] },
+      emit: () => {},
       adapter: {
         abort: () => {
           aborts++;
@@ -493,7 +498,7 @@ describe('openThreadAndRunTurn with endTurnOnQuestion (M66 4wjznbrz)', () => {
   it('declines the question, aborts the turn and returns the question text', async () => {
     const result = await openThreadAndRunTurn(
       deps(),
-      { thread: { contextType: 'code_reader' }, prompt: 'go', endTurnOnQuestion: true },
+      { thread: { contextType: 'codebase_chat' }, prompt: 'go', endTurnOnQuestion: true },
       asking,
     );
     expect(aborts).toBe(1);
@@ -503,7 +508,7 @@ describe('openThreadAndRunTurn with endTurnOnQuestion (M66 4wjznbrz)', () => {
   });
 
   it('without the flag the question is declined and the turn goes on', async () => {
-    const result = await openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader' }, prompt: 'go' }, asking);
+    const result = await openThreadAndRunTurn(deps(), { thread: { contextType: 'codebase_chat' }, prompt: 'go' }, asking);
     expect(aborts).toBe(0);
     expect(responses).toEqual([expect.objectContaining({ action: 'decline' })]);
     expect(result).not.toHaveProperty('question');
