@@ -31,19 +31,21 @@ vi.mock('./ChatInputEditor.js', () => ({
   }),
 }));
 
-vi.mock('./ThreadListContext.js', () => ({
-  useThreadListContext: () => ({
-    threads: [],
-    hasMore: false,
-    loadingMore: false,
-    refresh: async () => {},
-    loadMore: async () => {},
-    createThread: async () => null,
-    deleteThread: async () => {},
-    renameThread: async () => {},
-    markRead: async (id: string) => ({ threadId: id, lastReadAt: '2026-12-10T10:00:00.000Z' }),
-  }),
+// One stable value for every render, like the real provider's memoized callbacks:
+// `refresh` is a dependency of an effect in ChatOverlay that sets state, so a new
+// function per render loops forever.
+const threadList = vi.hoisted(() => ({
+  threads: [],
+  hasMore: false,
+  loadingMore: false,
+  refresh: async () => {},
+  loadMore: async () => {},
+  createThread: async () => null,
+  deleteThread: async () => {},
+  renameThread: async () => {},
+  markRead: async (id: string) => ({ threadId: id, lastReadAt: '2026-12-10T10:00:00.000Z' }),
 }));
+vi.mock('./ThreadListContext.js', () => ({ useThreadListContext: () => threadList }));
 
 vi.mock('@tanstack/react-query', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-query')>()),
