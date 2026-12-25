@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../db/migrate.js';
-import { ChatService, assertThreadKindInvariants, childThreadKindOf, type ThreadKindFields } from './chat.js';
+import { ChatService, assertThreadKindInvariants, type ThreadKindFields } from './chat.js';
 import { DomainError } from './tags.js';
 
 /**
@@ -104,19 +104,6 @@ describe('assertThreadKindInvariants (M05)', () => {
 
   it('[entity:chat-thread] an unknown thread kind is refused', () => {
     expect(() => assertThreadKindInvariants(fields({ threadKind: 'other' as never }), null)).toThrow(/thread_kind/);
-  });
-});
-
-describe('childThreadKindOf (M05)', () => {
-  it('[entity:chat-thread] tells a banka from a workflow sub-thread by its marker', () => {
-    expect(childThreadKindOf({ parentThreadId: null, spawnedByToolUseId: null, workflowStepPin: null })).toBeNull();
-    expect(childThreadKindOf({ parentThreadId: 'p', spawnedByToolUseId: 'tu', workflowStepPin: null })).toBe('banka');
-    expect(childThreadKindOf({ parentThreadId: 'p', spawnedByToolUseId: null, workflowStepPin: '{}' })).toBe(
-      'workflow-subthread',
-    );
-    // A row breaking the one-marker rule is not guessed.
-    expect(childThreadKindOf({ parentThreadId: 'p', spawnedByToolUseId: null, workflowStepPin: null })).toBeNull();
-    expect(childThreadKindOf({ parentThreadId: 'p', spawnedByToolUseId: 'tu', workflowStepPin: '{}' })).toBeNull();
   });
 });
 

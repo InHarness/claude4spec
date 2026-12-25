@@ -287,7 +287,9 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     const sub = chat.getThreadMeta(result.threadId)!;
     expect(sub.parentThreadId).toBe(parent);
     expect(sub.kind).toBe('agent');
-    expect(chat.getChildThreadKind(sub.id)).toBe('workflow-subthread');
+    // A workflow sub-thread: an `agent` row whose parent is a `workflow` thread (M05 `6sj17ahs`).
+    expect(chat.getThreadKind(sub.id)).toBe('agent');
+    expect(chat.getThreadKind(parent)).toBe('workflow');
     expect(chat.getWorkflowStepPin(sub.id)).toEqual(stepPin);
     expect(calls[0]!.thread.id).toBe(sub.id);
     expect(calls[0]!.disableBackgroundTasks).toBe(true);

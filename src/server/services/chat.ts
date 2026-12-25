@@ -728,26 +728,6 @@ export class ChatService {
   }
 
   /**
-   * M05 (`2wvhusb1`): which of the two kinds of child thread a row is, told
-   * apart by its marker — `banka` (`spawned_by_tool_use_id`) or
-   * `workflow-subthread` (`workflow_step_pin`); `null` for a top-level thread
-   * and for an unknown id. See {@link childThreadKindOf}.
-   */
-  getChildThreadKind(threadId: string): ChildThreadKind | null {
-    const row = this.db
-      .prepare(`SELECT parent_thread_id, spawned_by_tool_use_id, workflow_step_pin FROM chat_thread WHERE id = ?`)
-      .get(threadId) as
-      | { parent_thread_id: string | null; spawned_by_tool_use_id: string | null; workflow_step_pin: string | null }
-      | undefined;
-    if (!row) return null;
-    return childThreadKindOf({
-      parentThreadId: row.parent_thread_id,
-      spawnedByToolUseId: row.spawned_by_tool_use_id,
-      workflowStepPin: row.workflow_step_pin,
-    });
-  }
-
-  /**
    * M66 (ui-view `workflow-run-page`): the threads pinned to one run — those
    * whose `workflow_step_pin.runPath` is `runPath` — oldest first, each with
    * its pin. The run file holds no thread id (`h1ln6guh`); this is the lookup.
@@ -775,58 +755,6 @@ export class ChatService {
       .prepare(`SELECT plan_path FROM chat_thread WHERE id = ?`)
       .get(threadId) as { plan_path: string | null } | undefined;
     return row?.plan_path ?? null;
-  }
-
-  /**
-   * 0.2.111 (M46): the row a banka CONTINUATION runs on. Every `runTransagent`
-   * call founds its own child row, a continuation included — this one inherits
-   * the referenced banka's binding and session instead of preparing a new one:
-   * `context_type`, the artifact path (`brief_path`/`patch_path`/`plan_path`),
-   * `plan_mode`, `initial_architecture_config_json` and `last_session_id` are
-   * copied; `parent_thread_id`/`spawned_by_tool_use_id` are the CALLER's.
-   * `initial_system_prompt` is not copied and stays NULL — the resuming turn
-   * never writes it (the CLI ignores a system prompt on resume).
-   *
-   * One `INSERT … SELECT`, so the snapshot is copied byte-for-byte (the resume
-   * guard compares against exactly what the session was created with) and the
-   * source row is only read, never updated. The caller validates the source first.
-   */
-  createContinuationThread(
-    sourceThreadId: string,
-    opts: { parentThreadId: string; spawnedByToolUseId: string },
-  ): ChatThread {
-    const id = nanoid(12);
-    const info = this.db
-      .prepare(
-        `INSERT INTO chat_thread (id, title, context_type, brief_path, patch_path, plan_path, plan_mode,
-                                  initial_architecture_config_json, last_session_id,
-                                  parent_thread_id, spawned_by_tool_use_id)
-         SELECT ?, title, context_type, brief_path, patch_path, plan_path, plan_mode,
-                initial_architecture_config_json, last_session_id, ?, ?
-           FROM chat_thread WHERE id = ?`,
-      )
-      .run(id, opts.parentThreadId, opts.spawnedByToolUseId, sourceThreadId);
-    if (info.changes === 0) throw new DomainError('NOT_FOUND', `thread '${sourceThreadId}' not found`);
-    return this.getThreadRow(id);
-  }
-
-  /**
-   * 0.1.69 Transagents (F5 reconstruction): resolve a child banka from the
-   * parent's stored `tool_use(runTransagent)` row via (parent_thread_id,
-   * spawned_by_tool_use_id). Returns the most recent match, or null.
-   */
-  findChildThread(parentThreadId: string, spawnedByToolUseId: string): ChatThread | null {
-    const row = this.db
-      .prepare(
-        `SELECT t.*,
-                (t.initial_system_prompt IS NOT NULL) AS has_system_prompt
-           FROM chat_thread t
-          WHERE t.parent_thread_id = ? AND t.spawned_by_tool_use_id = ?
-          ORDER BY t.created_at DESC
-          LIMIT 1`,
-      )
-      .get(parentThreadId, spawnedByToolUseId) as ChatThreadRow | undefined;
-    return row ? this.hydrateThread(row) : null;
   }
 
   /**
@@ -1930,33 +1858,6 @@ export function normalizeSubagentCompletionStatus(raw: string): SubagentTaskStat
 /** Rows written before 0.2.109 carry raw library strings. */
 function hydrateSubagentStatus(raw: string): SubagentTaskStatus {
   return raw === 'running' ? 'running' : normalizeSubagentCompletionStatus(raw);
-}
-
-/**
- * M05 (`2wvhusb1`): the two kinds of a child thread (`parent_thread_id IS NOT
- * NULL`) — a transagent `banka` (child of an `agent` thread, marked by
- * `spawned_by_tool_use_id`) or a `workflow-subthread` (child of a `workflow`
- * thread, marked by `workflow_step_pin`).
- */
-export type ChildThreadKind = 'banka' | 'workflow-subthread';
-
-/**
- * M05 (`2wvhusb1`): tells a child thread's kind by its marker. A top-level row
- * (no parent) is `null`. A child row carries exactly one marker
- * ({@link assertThreadKindInvariants}); a row that breaks the rule — both or
- * neither marker, possible only through a hand-edited database — reads as
- * `null` rather than being guessed.
- */
-export function childThreadKindOf(row: {
-  parentThreadId: string | null;
-  spawnedByToolUseId: string | null;
-  workflowStepPin: unknown;
-}): ChildThreadKind | null {
-  if (row.parentThreadId === null) return null;
-  const banka = row.spawnedByToolUseId !== null;
-  const subthread = row.workflowStepPin !== null && row.workflowStepPin !== undefined;
-  if (banka === subthread) return null;
-  return banka ? 'banka' : 'workflow-subthread';
 }
 
 /** The fields of a new `chat_thread` row the kind invariants read. */
